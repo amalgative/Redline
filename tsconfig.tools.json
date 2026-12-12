@@ -1,0 +1,38 @@
+{
+  // Typecheck for the AUDIT TOOLS under `tools/`, which no other config sees.
+  //
+  // ⚠⚠ WHY THIS EXISTS: `tsc -p tsconfig.test.json --listFiles` pulls in eight
+  // `tools/*.ts` files — every one of them imported by a test. `bake-audit` and
+  // `interop-audit` are imported by nothing, so they were in NO tsconfig at all,
+  // and `npm test`, `npm run build` and `npm run audit` were all blind to them.
+  //
+  // ▶ Measured 2026-09-06: three `doc.destroy()` calls survived the entire
+  // pdf.js 6 migration there. That API was REMOVED in 6, it was row one of the
+  // migration table, and the compiler named every other site in the repo. These
+  // it could not see. The one in `tools/canvas-drive/` was caught only because
+  // the probe suite RUNS it; nothing runs these two, so they would have stayed
+  // broken until somebody reached for the tool — which is the worst time to
+  // find out.
+  //
+  // ⚠ `.mjs` probes under `tools/canvas-drive/` are still outside this. They
+  // cannot be typechecked, and the probe suite running them is the only gate
+  // they have. That is a real remaining gap, not an oversight.
+  //
+  // ⚠⚠ 2026-09-07 — TYPECHECKING THEM WAS NOT ENOUGH, AND THE PROOF IS DATED.
+  // This config catches a REMOVED API (`doc.destroy()` → TS2339, mutation-proved
+  // in de7922f). It cannot catch an API whose SHAPE moved while its type stayed
+  // assignable. `probe-bbox.ts` read `constructPath`'s arguments the pdf.js 4
+  // way, its `Array.isArray(a[1])` guard stayed TRUE on 6, and it decoded ZERO
+  // coordinates — printing ten `MISSING` rows and exiting 0 from the pdf.js 6
+  // merge until somebody ran it. `tsc` was clean over that file the whole time.
+  // ▶ Both tools are now RUN by `npm run audit:tools`, chained into `npm test`.
+  // **Typecheck and run answer different questions; this file only ever
+  // answered the first one.**
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "noEmit": true
+  },
+  "include": ["tools/bake-audit/**/*.ts", "tools/interop-audit/**/*.ts"],
+  "exclude": []
+}

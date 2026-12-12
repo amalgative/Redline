@@ -1,0 +1,227 @@
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Tooltip } from "./common/Tooltip";
+import { DEFAULT_FAMILIES, filterFamilies, type FontFamilyEntry } from "../engine/fonts/fontCatalog";
+import { useFontStore } from "../state/fontStore";
+import { cssFontFamily } from "../engine/fonts/cssFamily";
+
+/**
+ * `spec.md` §62.2 — a searchable picker over the computer's font FAMILIES, each row
+ * drawn in its own font.
+ *
+ * ⚠ Redline-only, not in `ui/common/`: `Select` there is held byte-identical with
+ * Draft (the landing rule), and a search field is not a change to make to a shared
+ * control from one side.
+ * ⚠ It opens the list on FIRST OPEN, never at mount: in the web preview that is the
+ * moment the browser asks for permission, and §62.1 forbids asking at launch.
+ */
+
+/** Rows rendered at once. Past this the user is asked to keep typing — a thousand
+ *  rows each loading its own font is slow to open for no benefit. */
+const ROW_LIMIT = 200;
+
+/**
+ * The saved family is shown even when this computer lacks it (§62.4), marked, and
+ * never replaced by the picker's own idea of the nearest installed font.
+ */
+export function FontPicker({
+  value,
+  onChange,
+  tooltipPlacement = "top",
+}: {
+  value: string;
+  onChange: (family: string) => void;
+  tooltipPlacement?: "top" | "bottom" | "left" | "right";
+}) {
+  const { status, families, reason, load } = useFontStore();
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [highlight, setHighlight] = useState(0);
+  const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number; width: number } | null>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listId = useId();
+
+  // ⚠ When the list is unavailable (or still loading) the six old names stay
+  // choosable, so the picker never offers LESS than it did before §62.
+  const all: FontFamilyEntry[] = useMemo(
+    () =>
+      families.length
+        ? families
+        : DEFAULT_FAMILIES.map((name) => ({ name, hasBold: true, hasItalic: true, hasBoldItalic: true })),
+    [families],
+  );
+  const shown = useMemo(() => filterFamilies(all, query), [all, query]);
+  const visible = shown.slice(0, ROW_LIMIT);
+  const installed = status !== "ready" || all.some((f) => f.name.toLowerCase() === value.trim().toLowerCase());
+
+  const close = (refocus = true) => {
+    setOpen(false);
+    setPos(null);
+    setQuery("");
+    if (refocus) btnRef.current?.focus();
+  };
+  const openMenu = () => {
+    void load();
+    setHighlight(0);
+    setOpen(true);
+  };
+  const choose = (f: FontFamilyEntry | undefined) => {
+    if (!f) return;
+    onChange(f.name);
+    close();
+  };
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const btn = btnRef.current;
+    const pop = popRef.current;
+    if (!btn || !pop) return;
+    const r = btn.getBoundingClientRect();
+    const below = window.innerHeight - r.bottom;
+    const openUp = below < pop.offsetHeight + 8 && r.top > below;
+    const pw = Math.max(pop.offsetWidth, r.width);
+    setPos({
+      left: Math.max(4, Math.min(r.left, window.innerWidth - pw - 4)),
+      width: r.width,
+      ...(openUp ? { bottom: window.innerHeight - r.top + 2 } : { top: r.bottom + 2 }),
+    });
+  }, [open]);
+
+  /* ⚠⚠ Focus AFTER the popup is positioned, never in the effect above. Until `pos`
+     is set the popup is `visibility: hidden`, and a hidden input silently refuses
+     focus — so the first keystrokes went to the CANVAS as tool shortcuts, which
+     closed the picker (probe-fonts, first run: the filter read as empty). */
+  useEffect(() => {
+    if (open && pos) inputRef.current?.focus();
+  }, [open, pos]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (!btnRef.current?.contains(t) && !popRef.current?.contains(t)) close(false);
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      e.preventDefault();
+      close();
+    };
+    window.addEventListener("mousedown", onDown, true);
+    window.addEventListener("keydown", onEsc, true);
+    return () => {
+      window.removeEventListener("mousedown", onDown, true);
+      window.removeEventListener("keydown", onEsc, true);
+    };
+  }, [open]);
+
+  useEffect(() => setHighlight(0), [query]);
+
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setHighlight((h) => Math.min(h + 1, visible.length - 1));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setHighlight((h) => Math.max(h - 1, 0));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      choose(visible[highlight]);
+    } else if (e.key === "Tab") close(false);
+  };
+
+  return (
+    <>
+      <Tooltip content={installed ? "Font" : `Font — ${value} is not installed on this computer`} placement={tooltipPlacement}>
+        <button
+          ref={btnRef}
+          type="button"
+          role="combobox"
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          aria-controls={open ? listId : undefined}
+          aria-label="Font"
+          className={`uisel font-picker${installed ? "" : " font-missing"}`}
+          data-font-picker
+          onClick={() => (open ? close() : openMenu())}
+          onKeyDown={(e) => {
+            if (!open && ["ArrowDown", "Enter", " "].includes(e.key)) {
+              e.preventDefault();
+              openMenu();
+            }
+          }}
+        >
+          <span className="uisel-label" style={{ fontFamily: `${cssFontFamily(value)}, sans-serif` }}>
+            {value}
+          </span>
+          <span className="uisel-caret" aria-hidden="true">
+            ▾
+          </span>
+        </button>
+      </Tooltip>
+      {open &&
+        createPortal(
+          <div
+            ref={popRef}
+            className="uisel-popup font-picker-pop"
+            data-font-picker-pop
+            style={{
+              position: "fixed",
+              left: pos?.left ?? -9999,
+              top: pos?.top,
+              bottom: pos?.bottom,
+              minWidth: Math.max(pos?.width ?? 0, 240),
+              visibility: pos ? "visible" : "hidden",
+            }}
+          >
+            <input
+              ref={inputRef}
+              className="font-picker-search"
+              type="search"
+              placeholder="Search fonts"
+              aria-label="Search fonts"
+              aria-controls={listId}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={onKey}
+            />
+            {!installed && <div className="font-picker-note">{value} is not installed on this computer. Text keeps that font name.</div>}
+            {status === "loading" && <div className="font-picker-note">Listing this computer's fonts…</div>}
+            {reason && <div className="font-picker-note">{reason}</div>}
+            <div id={listId} role="listbox" aria-label="Fonts" className="font-picker-list">
+              {visible.map((f, i) => (
+                <div
+                  key={f.name}
+                  role="option"
+                  aria-selected={f.name.toLowerCase() === value.trim().toLowerCase()}
+                  className={
+                    "uisel-option" +
+                    (i === highlight ? " highlight" : "") +
+                    (f.name.toLowerCase() === value.trim().toLowerCase() ? " selected" : "")
+                  }
+                  style={{ fontFamily: `${cssFontFamily(f.name)}, sans-serif` }}
+                  onMouseEnter={() => setHighlight(i)}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    choose(f);
+                  }}
+                >
+                  {f.name}
+                </div>
+              ))}
+              {shown.length === 0 && <div className="font-picker-note">No font matches “{query}”.</div>}
+              {shown.length > ROW_LIMIT && (
+                <div className="font-picker-note">
+                  {shown.length - ROW_LIMIT} more — keep typing to narrow the list.
+                </div>
+              )}
+            </div>
+          </div>,
+          document.body,
+        )}
+    </>
+  );
+}
+

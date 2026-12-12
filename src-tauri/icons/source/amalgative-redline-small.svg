@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Amalgative Redline">
+  <title>Amalgative Redline</title>
+  <rect width="100" height="100" rx="22" fill="#000000"/>
+  <!-- The reference A, unaltered, in Redline's colour. -->
+  <path d="M 26 76.5 L 74 23.5 L 74 76.5 L 62 76.5 L 62 54.6 L 42.2 76.5 Z" fill="#EF4444"/>
+</svg>

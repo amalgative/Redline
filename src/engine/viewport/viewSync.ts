@@ -1,0 +1,149 @@
+import { MAX_ZOOM, MIN_ZOOM, type ViewportState } from "./ViewportTransform";
+
+/**
+ * §509 Synchronize Document / §511 Synchronize Page — what a FOLLOWER pane
+ * should show when the leader moves.
+ *
+ * ## ⚠⚠ The two modes differ in ONE thing, and the spec says which
+ *
+ * §509: *"synchronizes the viewing windows … **by page index**, thus viewing
+ * page 1 on document A will cause document B to automatically also view page
+ * 1."*
+ *
+ * §511: *"synchronizes the viewing windows … **without regard to page index**,
+ * allowing you to synchronize different pages across documents or different
+ * pages in the same multi-page document."*
+ *
+ * So **both** sync the viewing window — the pan and the zoom. Only §509 also
+ * drags the page index along. §511 exists precisely so a reader can hold two
+ * DIFFERENT sheets side by side and have them move together, which is the
+ * overlay-comparison workflow this whole feature is for.
+ *
+ * ⚠ Getting that backwards — treating §511 as "sync the page but not the view"
+ * — would produce two panes that jump to the same sheet and then scroll
+ * independently, which is the opposite of what the sentence describes and would
+ * still look like *something* working.
+ *
+ * ## ⚠⚠ "The same place" between sheets of different sizes
+ *
+ * Panes are not the same size and sheets are not the same size — a 612×792
+ * sheet beside a 792×612 one is ordinary in AEC, and this repo's own sample is
+ * exactly that. Copying `scale` and `offset` verbatim would put the follower
+ * somewhere unrelated the moment either differs.
+ *
+ * The invariant used instead is **the fraction of the sheet on screen, and the
+ * fractional point at the centre.** If the leader is showing the middle of its
+ * sheet at 40% of the sheet's width, the follower shows the middle of ITS sheet
+ * at 40% of its own width. For identical panes and identical sheets that is the
+ * identity, which `viewSync.test.ts` pins first.
+ */
+
+/** Off, §509 by page index, or §511 the view only. */
+export type ViewSyncMode = "off" | "document" | "page";
+
+/** A pane's size in CSS pixels. */
+export interface Surface {
+  width: number;
+  height: number;
+}
+
+/** A sheet's presented size in points. */
+export interface Sheet {
+  width: number;
+  height: number;
+}
+
+export interface SyncSource {
+  /** 0-based page the leader is showing. */
+  page: number;
+  viewport: ViewportState;
+  sheet: Sheet;
+  surface: Surface;
+}
+
+export interface SyncTarget {
+  pageCount: number;
+  sheet: Sheet;
+  surface: Surface;
+}
+
+/**
+ * §509 — the page a follower should turn to, or `null` to leave it alone.
+ *
+ * ⚠ Clamped to the follower's own length: two documents rarely have the same
+ * page count, and asking for page 40 of a 12-page set must show its last sheet
+ * rather than nothing at all. ⚠ `page` mode returns null by design — that is
+ * §511's *"without regard to page index"* in one line.
+ */
+export function followerPage(
+  mode: ViewSyncMode,
+  source: SyncSource,
+  target: SyncTarget,
+): number | null {
+  if (mode !== "document") return null;
+  if (target.pageCount <= 0) return null;
+  return Math.min(Math.max(Math.trunc(source.page), 0), target.pageCount - 1);
+}
+
+/** The fractional point at the centre of the leader's window, 0..1 per axis. */
+function centreFraction(source: SyncSource): { fx: number; fy: number } {
+  const { scale, offsetX, offsetY } = source.viewport;
+  const cx = (source.surface.width / 2 - offsetX) / scale;
+  const cy = (source.surface.height / 2 - offsetY) / scale;
+  return {
+    fx: source.sheet.width > 0 ? cx / source.sheet.width : 0,
+    fy: source.sheet.height > 0 ? cy / source.sheet.height : 0,
+  };
+}
+
+/**
+ * The viewport a follower should adopt, or `null` when sync is off.
+ *
+ * ⚠⚠ **Both §509 and §511 sync the view.** The mode changes only whether the
+ * page comes with it — see {@link followerPage} and this module's header.
+ */
+export function followerViewport(
+  mode: ViewSyncMode,
+  source: SyncSource,
+  target: SyncTarget,
+): ViewportState | null {
+  if (mode === "off") return null;
+  if (source.viewport.scale <= 0) return null;
+  if (!source.sheet.width || !source.sheet.height) return null;
+  if (!target.sheet.width || !target.sheet.height) return null;
+
+  /**
+   * Keep the same FRACTION of the sheet visible. Leader shows
+   * `surface.width / scale` points of a `sheet.width`-point sheet; the follower
+   * must show the same share of its own.
+   */
+  const visibleFraction = source.surface.width / source.viewport.scale / source.sheet.width;
+  const rawScale = target.surface.width / (visibleFraction * target.sheet.width);
+  // ⚠ Clamped by the same bounds the wheel obeys: a follower outside them would
+  // be a zoom the user cannot get back from with the controls they have.
+  const scale = Math.min(Math.max(rawScale, MIN_ZOOM), MAX_ZOOM);
+
+  const { fx, fy } = centreFraction(source);
+  return {
+    scale,
+    offsetX: target.surface.width / 2 - fx * target.sheet.width * scale,
+    offsetY: target.surface.height / 2 - fy * target.sheet.height * scale,
+  };
+}
+
+/**
+ * Whether the two sync modes may be on together.
+ *
+ * ⚠ They may not: §511 is *"without regard to page index"* and §509 is *"by
+ * page index"*, so "both on" has no meaning — the menu offers them as
+ * alternatives and this is the rule the menu is built from.
+ */
+export const SYNC_MODES: readonly { mode: ViewSyncMode; label: string; section: number }[] = [
+  { mode: "document", label: "Synchronize Document", section: 509 },
+  { mode: "page", label: "Synchronize Page", section: 511 },
+];
+
+/** Turning a mode on turns the other off; turning it on twice turns it off. */
+export function toggleSyncMode(current: ViewSyncMode, clicked: ViewSyncMode): ViewSyncMode {
+  return current === clicked ? "off" : clicked;
+}

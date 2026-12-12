@@ -1,0 +1,347 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { DockviewPanelApi } from "dockview-react";
+import { useDockOrientation } from "./useDockOrientation";
+import { history } from "../../engine/commands/history";
+import { DeleteMarkupsCommand, ModifyMarkupsCommand } from "../../engine/commands/markupCommands";
+import { CompositeCommand, FlagsCommand } from "../../engine/commands/flagCommands";
+import { useDocumentsStore } from "../../state/documentsStore";
+import { EMPTY_SCENE, useSceneStore } from "../../state/sceneStore";
+import { useFlagsStore } from "../../state/flagsStore";
+import { useSettingsStore } from "../../state/settingsStore";
+import { resolvePageLabel } from "../../state/pageModelStore";
+import { type FlagMarkup } from "../../engine/scene/markup";
+import {
+  describeFlagAction,
+  flagViews,
+  reorderedKeys,
+  type FlagRect,
+  type FlagView,
+} from "../../engine/flags/flags";
+import { runFlagAction } from "../../engine/flags/runFlagAction";
+import { FlagPropertiesDialog, type FlagProps } from "../FlagPropertiesDialog";
+import { FlagActionDialog } from "../FlagActionDialog";
+import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
+import { useShell } from "../shell/ShellContext";
+import { bus } from "../../ipc/bus";
+import { conductor } from "../../engine/conductor/conductor";
+import { PanelMenu, actionItem, usePanelMenu } from "./panelMenu";
+
+/**
+ * Flags panel (Feature_list.md §1554-1651).
+ *
+ * A flag is NOT necessarily a markup, so this panel is not a filter over
+ * `scene.markups`: it merges LINKED flags (flag markups, owned by the scene)
+ * with UNLINKED flags (panel-only records in `flagsStore`) into one ordered
+ * list — see `engine/flags/flags.ts`.
+ *
+ * Toolbar (§1560-1570): Flag (add linked) · Add (add unlinked) · Delete ·
+ * Action · Properties. Rows show a link symbol on linked flags (§1576) and
+ * extend to full width on the current page (§1644); drag a row to reorder
+ * (§1647).
+ */
+export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const orientation = useDockOrientation(api, wrapRef);
+  const shell = useShell();
+  const activeDocId = useDocumentsStore((s) => s.activeDocId);
+  const doc = useDocumentsStore((s) => s.documents.find((d) => d.id === s.activeDocId));
+  const scene = useSceneStore((s) => (activeDocId ? s.scenes[activeDocId] : undefined) ?? EMPTY_SCENE);
+  const docFlags = useFlagsStore((s) => s.ofDoc(activeDocId));
+
+  const [selected, setSelected] = useState<string | null>(null);
+  const [propsFor, setPropsFor] = useState<FlagView | null>(null);
+  const [actionFor, setActionFor] = useState<FlagView | null>(null);
+  const [pickedRect, setPickedRect] = useState<{ page: number; rect: FlagRect } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; flag: FlagView } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const dragKey = useRef<string | null>(null);
+
+  const flagMarkups = useMemo(
+    () => scene.markups.filter((m): m is FlagMarkup => m.type === "flag"),
+    [scene.markups],
+  );
+  const views = useMemo(() => flagViews(docFlags, flagMarkups), [docFlags, flagMarkups]);
+  const markupById = useMemo(() => new Map(flagMarkups.map((m) => [m.id, m])), [flagMarkups]);
+  const sel = views.find((v) => v.key === selected) ?? null;
+
+  // A rectangle dragged for Snapshot View comes back on the bus; reopen the
+  // Action dialog on the flag that asked for it, with the rect filled in.
+  const awaitingRect = useRef<FlagView | null>(null);
+  useEffect(
+    () =>
+      bus.on("flags:snapshotPicked", (p) => {
+        if (p.docId !== activeDocId) return;
+        const target = awaitingRect.current;
+        awaitingRect.current = null;
+        useSceneStore.getState().setActiveTool("select");
+        if (!target) return;
+        setPickedRect({ page: p.page, rect: p.rect });
+        setActionFor(target);
+      }),
+    [activeDocId],
+  );
+
+  // Auto-clear a failed action's message (also click-to-dismiss, like the menu bar).
+  useEffect(() => {
+    if (!error) return;
+    const t = setTimeout(() => setError(null), 6000);
+    return () => clearTimeout(t);
+  }, [error]);
+
+  /** Add a LINKED flag: arm the Flag tool; the next click on the sheet drops it. */
+  const addLinked = () => void conductor.dispatch("tool.setActive", { tool: "flag" });
+
+  /**
+   * Add an UNLINKED flag on the current page (§1597-1599) — panel-only.
+   *
+   * ⚠ Through `flag.create` (convention rule 5) rather than the `FlagsCommand`
+   * this built inline. The action's unlinked branch is the same `newFlagRecord`
+   * and the same command with the same label, so nothing about the flag changes;
+   * what changes is that the toolbar, the background menu and an AI client all
+   * make one.
+   *
+   * ⚠ The panel still SELECTS the new row, and it has to read the id back out of
+   * the dispatch to do it — the action mints it. Selecting a flag is view state
+   * and stays here.
+   */
+  const addUnlinked = () => {
+    if (!activeDocId) return;
+    void conductor
+      .dispatch("flag.create", { docId: activeDocId, page: doc?.currentPage ?? 0 })
+      .then((r) => {
+        if (r.ok) setSelected(`u:${(r.result as { id: string }).id}`);
+      });
+  };
+
+  const remove = (v: FlagView) => {
+    if (!activeDocId) return;
+    if (v.linked) history.execute(new DeleteMarkupsCommand(activeDocId, [v.id]));
+    else
+      history.execute(
+        new FlagsCommand(activeDocId, "Delete flag", () => {
+          useFlagsStore.getState().removeUnlinked(activeDocId, v.id);
+        }, v.title),
+      );
+    if (selected === v.key) setSelected(null);
+  };
+
+  /** Run the flag's Action (§1614) — the row's primary click. */
+  const activate = (v: FlagView) => {
+    if (!activeDocId) return;
+    setSelected(v.key);
+    if (v.linked) useSceneStore.getState().setSelection(activeDocId, [v.id]);
+    const err = runFlagAction(activeDocId, v, markupById.get(v.id), { openFile: shell.openRecent });
+    if (err) setError(err);
+  };
+
+  /** Apply Flag Properties. Title/colour write through to a linked flag's markup
+   *  (they cannot differ, §1607-1608); bold/italic is panel-only either way. */
+  const applyProps = (v: FlagView, p: FlagProps, setAsDefault: boolean) => {
+    if (!activeDocId) return;
+    const styleCmd = new FlagsCommand(activeDocId, "Flag properties", () => {
+      if (v.linked) useFlagsStore.getState().setLinkedStyle(activeDocId, v.id, { bold: p.bold, italic: p.italic });
+      else {
+        const rec = docFlags.unlinked.find((r) => r.id === v.id);
+        if (rec)
+          useFlagsStore
+            .getState()
+            .replaceUnlinked(activeDocId, { ...rec, title: p.title, color: p.color, bold: p.bold, italic: p.italic });
+      }
+    }, p.title);
+
+    const markup = v.linked ? markupById.get(v.id) : undefined;
+    if (markup) {
+      const next: FlagMarkup = { ...markup, label: p.title || undefined, strokeColor: p.color };
+      history.execute(
+        new CompositeCommand("Flag properties", [
+          new ModifyMarkupsCommand(activeDocId, [markup], [next]),
+          styleCmd,
+        ], p.title),
+      );
+    } else {
+      history.execute(styleCmd);
+    }
+
+    // §1610-1612: Set as Default is for unlinked flags only.
+    if (setAsDefault && !v.linked) {
+      useSettingsStore
+        .getState()
+        .update((s) => ({ ...s, flagDefaults: { color: p.color, bold: p.bold, italic: p.italic } }));
+    }
+  };
+
+  const applyAction = (v: FlagView, action: FlagView["action"]) => {
+    if (!activeDocId || v.linked) return; // linked actions are fixed (§1615)
+    const rec = docFlags.unlinked.find((r) => r.id === v.id);
+    if (!rec) return;
+    history.execute(
+      new FlagsCommand(activeDocId, "Flag action", () => {
+        useFlagsStore.getState().replaceUnlinked(activeDocId, { ...rec, action });
+      }),
+    );
+  };
+
+  /** Get Rectangle: close the dialog, arm the snapshot-region tool, and wait for
+   *  the drag to come back on the bus. */
+  const getRectangle = (v: FlagView) => {
+    awaitingRect.current = v;
+    setActionFor(null);
+    setPickedRect(null);
+    useSceneStore.getState().setActiveTool("snapshotregion");
+  };
+
+  const onDrop = (targetKey: string) => {
+    const key = dragKey.current;
+    dragKey.current = null;
+    if (!activeDocId || !key || key === targetKey) return;
+    const to = views.findIndex((v) => v.key === targetKey);
+    if (to < 0) return;
+    const order = reorderedKeys(views, key, to);
+    history.execute(
+      new FlagsCommand(activeDocId, "Reorder flags", () => {
+        useFlagsStore.getState().setOrder(activeDocId, order);
+      }),
+    );
+  };
+
+  const menuItems = (v: FlagView): ContextMenuItem[] => [
+    { label: "Go to flag", onClick: () => activate(v) },
+    ...(v.linked
+      ? []
+      : [{ label: "Action…", onClick: () => { setPickedRect(null); setActionFor(v); } }]),
+    { label: "Properties…", onClick: () => setPropsFor(v) },
+    { label: "Delete", onClick: () => remove(v), separatorBefore: true },
+  ];
+
+  /**
+   * The BACKGROUND menu — the two ways to make a flag, on the surface a document
+   * with no flags is entirely made of.
+   *
+   * ⚠ Both are offered, and their labels say which is which. §1554's two kinds
+   * are not interchangeable — one marks the DRAWING, one marks the SHEET — and a
+   * single "Add flag" here would pick one of them on the drafter's behalf.
+   */
+  const bgMenu = usePanelMenu();
+  const bgItems: ContextMenuItem[] = [
+    actionItem("tool.setActive", { tool: "flag" }, {
+      label: "Add linked flag",
+      disabled: !activeDocId,
+      title: activeDocId ? "Arms the Flag tool — then click the sheet (Shift+F)" : "Open a document first",
+    }),
+    actionItem("flag.create", () => ({ docId: activeDocId, page: doc?.currentPage ?? 0 }), {
+      label: "Add unlinked flag",
+      disabled: !activeDocId,
+      title: activeDocId ? "Panel-only, on this page — invisible on the drawing" : "Open a document first",
+    }),
+  ];
+
+  const currentPage = doc?.currentPage ?? -1;
+
+  return (
+    <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`}>
+      <div className="pnl-head">
+        <span className="pnl-title">Flags</span>
+        <span className="pnl-count">{views.length}</span>
+      </div>
+      {/* Flags toolbar — §1560-1570. */}
+      <div className="pnl-toolbar">
+        <button className="tool" onClick={addLinked} disabled={!activeDocId} title="Add a linked flag — then click the sheet (Shift+F)">
+          Flag
+        </button>
+        <button className="tool" onClick={addUnlinked} disabled={!activeDocId} title="Add an unlinked flag on this page (panel only)">
+          Add
+        </button>
+        <button className="tool" onClick={() => sel && remove(sel)} disabled={!sel} title="Delete the selected flag">
+          Delete
+        </button>
+        <button
+          className="tool"
+          onClick={() => { setPickedRect(null); if (sel) setActionFor(sel); }}
+          disabled={!sel || sel.linked}
+          title={sel?.linked ? "A linked flag's action is fixed: jump to its location" : "Set the selected flag's action"}
+        >
+          Action
+        </button>
+        <button className="tool" onClick={() => sel && setPropsFor(sel)} disabled={!sel} title="Flag properties">
+          Properties
+        </button>
+      </div>
+      {error && <p className="pnl-note err" onClick={() => setError(null)}>{error}</p>}
+      <div className="pnl-body pnl-scroll" onContextMenu={bgMenu.open}>
+        {!activeDocId ? (
+          <p className="pnl-note">Open a document to see its flags.</p>
+        ) : views.length === 0 ? (
+          <p className="pnl-note">
+            No flags yet. <strong>Flag</strong> (or Shift+F) drops one on the sheet; <strong>Add</strong> makes a
+            panel-only flag for this page.
+          </p>
+        ) : (
+          <ul className="pnl-flags" role="list">
+            {views.map((v) => (
+              <li
+                key={v.key}
+                draggable
+                onDragStart={() => (dragKey.current = v.key)}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  onDrop(v.key);
+                }}
+              >
+                <button
+                  className={
+                    `pnl-flag-row${v.key === selected ? " sel" : ""}` +
+                    // §1644: a flag on the page you're looking at runs full width.
+                    (v.page === currentPage ? " oncur" : "")
+                  }
+                  onClick={() => activate(v)}
+                  onDoubleClick={() => setPropsFor(v)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setSelected(v.key);
+                    setMenu({ x: e.clientX, y: e.clientY, flag: v });
+                  }}
+                  title={describeFlagAction(v.action)}
+                >
+                  <span className="pnl-flag-chip" style={{ background: v.color }} aria-hidden="true" />
+                  <span
+                    className="pnl-flag-label"
+                    style={{ fontWeight: v.bold ? 700 : undefined, fontStyle: v.italic ? "italic" : undefined }}
+                  >
+                    {v.title}
+                  </span>
+                  <span className="pnl-flag-page">p. {resolvePageLabel(activeDocId, v.page, null)}</span>
+                  {/* §1576: linked flags carry a symbol, unlinked ones don't. */}
+                  {v.linked && <span className="pnl-flag-link" title="Linked — has a markup on the sheet">⛓</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          items={menuItems(menu.flag)}
+          onClose={() => setMenu(null)}
+        />
+      )}
+      <PanelMenu anchor={bgMenu.anchor} items={bgItems} onClose={bgMenu.close} />
+      <FlagPropertiesDialog
+        flag={propsFor}
+        onClose={() => setPropsFor(null)}
+        onApply={(p, asDefault) => propsFor && applyProps(propsFor, p, asDefault)}
+      />
+      <FlagActionDialog
+        flag={actionFor}
+        pageCount={doc?.pageCount ?? 1}
+        pickedRect={pickedRect}
+        onGetRectangle={() => actionFor && getRectangle(actionFor)}
+        onClose={() => { setActionFor(null); setPickedRect(null); }}
+        onApply={(a) => actionFor && applyAction(actionFor, a)}
+      />
+    </div>
+  );
+}

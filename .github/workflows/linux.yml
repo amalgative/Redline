@@ -1,0 +1,203 @@
+# Build the Linux bundles — AppImage, .deb and .rpm, with the OCR sidecar and bundled
+# licences — sign the AppImage, and on a release tag publish them to that tag's GitHub
+# Release with the Linux update feed.
+
+name: linux bundles
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag or SHA to build without publishing (default: the ref this run is on; a tag publishes)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build AppImage, deb, rpm
+    if: github.repository == 'amalgative/Redline' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: cargo-linux-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: cargo-linux-${{ runner.os }}-
+
+      - name: System dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev \
+            build-essential file patchelf rpm \
+            tesseract-ocr tesseract-ocr-eng
+
+      - run: npm ci
+
+      - name: Stage and verify the OCR sidecar
+        run: npm run ocr:sidecar
+
+      - name: Stage OCR library licence texts for .deb and .rpm
+        run: npm run licences:packages
+
+      - name: Build the Linux bundles
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not a repository secret." \
+                 "The bundles are still built and uploaded; only the updater signature is missing."
+            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+          elif [ -z "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" ]; then
+            unset TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+          fi
+          npm run tauri build -- --config src-tauri/tauri.ocr.conf.json
+
+      - name: What was produced
+        if: always()
+        run: |
+          find src-tauri/target/release/bundle -maxdepth 2 -type f \
+            \( -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' -o -name '*.sig' \) \
+            -printf '  %10s  %p\n' | sort -k2 || true
+          if ! ls src-tauri/target/release/bundle/appimage/*.AppImage >/dev/null 2>&1; then
+            echo "::error::no AppImage was produced"
+          elif ! ls src-tauri/target/release/bundle/appimage/*.AppImage.sig >/dev/null 2>&1; then
+            echo "::warning::the AppImage is UNSIGNED — the updater will refuse it"
+          fi
+
+      - name: Purge the runner's Tesseract so nothing can mask the bundle
+        run: |
+          set -euo pipefail
+          sudo apt-get purge -y 'tesseract-ocr*' 'libtesseract*' 'liblept*'
+          sudo apt-get autoremove -y
+          sudo ldconfig
+          if ldconfig -p | grep -qE 'libtesseract|liblept'; then
+            echo "::error::system Tesseract libraries are still resolvable"
+            ldconfig -p | grep -E 'libtesseract|liblept'
+            exit 1
+          fi
+
+      - name: Verify .deb installed OCR layout and licences
+        run: |
+          set -euo pipefail
+          product=$(node -p "require('./src-tauri/tauri.conf.json').productName")
+          deb=$(ls src-tauri/target/release/bundle/deb/*.deb | head -1)
+          root="$RUNNER_TEMP/deb-root"
+          dpkg-deb -x "$deb" "$root"
+          res="$root/usr/lib/$product"
+          test -x "$root/usr/bin/tesseract"
+          test -f "$res/tessdata/eng.traineddata"
+          test -f "$res/tessdata/configs/tsv"
+          test -f "$res/licences/INDEX.tsv"
+          test -f "$res/licences/SOURCE-OFFER.txt"
+          libs=$(find "$res/lib" -maxdepth 1 -type f | wc -l)
+          [ "$libs" -gt 0 ]
+          ldd "$root/usr/bin/tesseract" > "$RUNNER_TEMP/ldd.txt" 2>&1 || true
+          if grep -q 'not found' "$RUNNER_TEMP/ldd.txt"; then cat "$RUNNER_TEMP/ldd.txt"; exit 1; fi
+          env -i PATH=/usr/bin:/bin TESSDATA_PREFIX="$res/tessdata" "$root/usr/bin/tesseract" --list-langs > "$RUNNER_TEMP/langs.txt" 2>&1
+          grep -qx 'eng' "$RUNNER_TEMP/langs.txt"
+
+      - name: Verify AppImage OCR layout
+        run: |
+          set -euo pipefail
+          product=$(node -p "require('./src-tauri/tauri.conf.json').productName")
+          app=$(ls src-tauri/target/release/bundle/appimage/*.AppImage | head -1)
+          cd "$RUNNER_TEMP"
+          chmod +x "$GITHUB_WORKSPACE/$app"
+          "$GITHUB_WORKSPACE/$app" --appimage-extract > /dev/null
+          res="$RUNNER_TEMP/squashfs-root/usr/lib/$product"
+          test -x squashfs-root/usr/bin/tesseract
+          test -f "$res/tessdata/eng.traineddata"
+          ldd squashfs-root/usr/bin/tesseract > ldd-appimage.txt 2>&1 || true
+          if grep -q 'not found' ldd-appimage.txt; then cat ldd-appimage.txt; exit 1; fi
+          env -i PATH=/usr/bin:/bin TESSDATA_PREFIX="$res/tessdata" squashfs-root/usr/bin/tesseract --list-langs > langs-appimage.txt 2>&1
+          grep -qx 'eng' langs-appimage.txt
+
+      - name: Verify .rpm manifest carries OCR sidecar and licences
+        run: |
+          set -euo pipefail
+          product=$(node -p "require('./src-tauri/tauri.conf.json').productName")
+          rpmf=$(ls src-tauri/target/release/bundle/rpm/*.rpm | head -1)
+          rpm -qlp "$rpmf" > "$RUNNER_TEMP/rpm-files.txt"
+          for want in "/usr/bin/tesseract" "/usr/lib/$product/tessdata/eng.traineddata" "/usr/lib/$product/tessdata/configs/tsv" "/usr/lib/$product/licences/INDEX.tsv"; do
+            grep -qxF "$want" "$RUNNER_TEMP/rpm-files.txt"
+          done
+
+      - name: Upload the bundles
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: amalgative-redline-linux
+          if-no-files-found: error
+          path: |
+            src-tauri/target/release/bundle/appimage/*.AppImage
+            src-tauri/target/release/bundle/appimage/*.AppImage.sig
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/rpm/*.rpm
+
+      - name: Upload what the publish reads
+        uses: actions/upload-artifact@v4
+        with:
+          name: publish-inputs-linux
+          if-no-files-found: error
+          path: src/version.ts
+
+  publish:
+    name: publish to the GitHub Release
+    needs: build
+    if: github.repository == 'amalgative/Redline' && github.ref_type == 'tag' && !inputs.ref
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+
+      - name: The gate passed on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/ciChecks.mjs gate-passed "$GITHUB_SHA"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: amalgative-redline-linux
+          path: src-tauri/target/release/bundle
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: publish-inputs-linux
+          path: src
+
+      - run: node tools/publish.mjs --dry-run
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/publish.mjs

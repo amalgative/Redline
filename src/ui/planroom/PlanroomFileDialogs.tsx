@@ -1,0 +1,350 @@
+/**
+ * The Plan Room's file dialogs — `spec.md` §64.1 (add), §64.3 (check-out, check-in, break).
+ *
+ * ⚠⚠ Every refusal shown here is the SERVER's sentence, unedited: for a lock it names the
+ * holder and since when (§64.3 — a refusal that does not generates a phone call every time).
+ * ⚠ Uploads report progress per file and hash what they send (the client does both).
+ */
+
+import { useEffect, useMemo, useState } from "react";
+import { useDocumentsStore } from "../../state/documentsStore";
+import { pickDocuments } from "../../ipc/commands";
+import { lockModeAllowed, type LockMode, type PlanroomFileSummary } from "../../ipc/planroomProtocol";
+import { currentPlanroomSession, flushFileRoom, refreshPlanroom } from "../planroomSession";
+import { diskSource, openDocumentSource, type UploadSource } from "../huddles/uploadToHuddle";
+import { Select } from "../common/Select";
+import { Toggle } from "../common/Toggle";
+import { FLUSH_BEFORE_CHECKIN, LOCK_EXPLAINED, checkoutLine } from "./planroomModel";
+
+type Row = { key: string; name: string; phase: "waiting" | "uploading" | "done" | "failed"; progress: number; message?: string };
+
+/** Sources from the open documents (as toggles) and from disk. */
+function useSources() {
+  const documents = useDocumentsStore((s) => s.documents);
+  const [picked, setPicked] = useState<Record<string, boolean>>({});
+  const [disk, setDisk] = useState<UploadSource[]>([]);
+  const sources = useMemo(() => [...documents.filter((d) => picked[d.id]).map(openDocumentSource), ...disk], [documents, picked, disk]);
+  const choose = async () => {
+    const paths = await pickDocuments();
+    setDisk((cur) => [...cur, ...paths.map(diskSource)]);
+  };
+  const clear = () => { setPicked({}); setDisk([]); };
+  return { documents, picked, setPicked, disk, sources, choose, clear };
+}
+
+/* ── Add files (Manage) ───────────────────────────────────────────────────── */
+
+export function AddFilesDialog({ folder, onClose }: { folder: string; onClose: () => void }) {
+  const src = useSources();
+  const [note, setNote] = useState("");
+  const [rows, setRows] = useState<Row[]>([]);
+  const [busy, setBusy] = useState(false);
+  const sourceOf = useMemo(() => new Map<string, UploadSource>(), []);
+
+  const uploadOne = async (row: Row, s: UploadSource) => {
+    const session = currentPlanroomSession();
+    const set = (patch: Partial<Row>) => setRows((rs) => rs.map((r) => (r.key === row.key ? { ...r, ...patch } : r)));
+    if (!session) { set({ phase: "failed", message: "Not in a Plan Room." }); return; }
+    set({ phase: "uploading", progress: 0, message: undefined });
+    try {
+      const bytes = await s.bytes();
+      const r = await session.addFile(folder, row.name, bytes, { ...(note.trim() ? { note: note.trim() } : {}), onProgress: (f) => set({ progress: f }) });
+      set(r.ok ? { phase: "done", progress: 1 } : { phase: "failed", message: r.message });
+    } catch (e) {
+      set({ phase: "failed", message: `${row.name}: ${e instanceof Error ? e.message : String(e)}` });
+    }
+  };
+
+  const go = async () => {
+    setBusy(true);
+    const planned = src.sources.map((s) => ({ row: { key: s.key, name: s.name, phase: "waiting" as const, progress: 0 }, s }));
+    for (const p of planned) sourceOf.set(p.row.key, p.s);
+    setRows(planned.map((p) => p.row));
+    for (const p of planned) await uploadOne(p.row, p.s);
+    setBusy(false);
+    void refreshPlanroom();
+  };
+
+  const done = rows.filter((r) => r.phase === "done").length;
+  const failed = rows.filter((r) => r.phase === "failed").length;
+  return (
+    <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
+      <div className="modal" data-testid="planroom-add" onClick={(e) => e.stopPropagation()}>
+        <header className="modal-head"><strong>{`Add files to ${folder}`}</strong></header>
+        <div className="modal-body">
+          {rows.length === 0 ? (
+            <>
+              <div data-testid="planroom-add-docs">
+                {src.documents.length === 0 && src.disk.length === 0 ? <p className="hint">No documents open. Choose files, or open some first.</p> : null}
+                {src.documents.map((d) => <Toggle key={d.id} label={d.name} checked={!!src.picked[d.id]} onChange={(v) => src.setPicked((p) => ({ ...p, [d.id]: v }))} />)}
+                {src.disk.map((d) => <p key={d.key} className="hint" data-testid="planroom-add-diskfile">{d.name}</p>)}
+                <button type="button" className="tool" data-testid="planroom-add-choose" onClick={() => void src.choose()}>Choose files…</button>
+              </div>
+              <label className="frow">
+                <span>Note</span>
+                <input className="pnl-input" data-testid="planroom-add-note" value={note} placeholder="optional — e.g. issued for coordination" onChange={(e) => setNote(e.target.value)} />
+              </label>
+              <p className="hint">Each file becomes version 1. A name already in this folder is refused — rename one of them first.</p>
+            </>
+          ) : (
+            <>
+              <ul className="pnl-list" data-testid="planroom-add-uploads">
+                {rows.map((r) => (
+                  <li key={r.key} className="huddle-row" data-testid="planroom-add-upload" data-phase={r.phase}>
+                    <span>{r.name}</span>
+                    <span className="hint">{r.phase === "uploading" ? `${Math.round(r.progress * 100)}%` : r.phase === "done" ? "added as v1" : r.phase === "failed" ? r.message : "waiting"}</span>
+                    {r.phase === "failed" && sourceOf.get(r.key) ? (
+                      <button type="button" className="tool" data-testid="planroom-add-retry" onClick={() => void uploadOne(r, sourceOf.get(r.key)!).then(() => refreshPlanroom())}>Retry</button>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+              <p className="hint" data-testid="planroom-add-summary">
+                {failed ? `${done} of ${rows.length} added — ${failed} failed.` : done === rows.length ? `All ${rows.length} added.` : `Uploading ${done + 1} of ${rows.length}…`}
+              </p>
+            </>
+          )}
+        </div>
+        <footer className="modal-foot">
+          <span className="spacer" />
+          {rows.length === 0 ? (
+            <>
+              <button className="tool" onClick={onClose}>Cancel</button>
+              <button className="btn" data-testid="planroom-add-go" disabled={src.sources.length === 0} onClick={() => void go()}>Add</button>
+            </>
+          ) : (
+            <button className="btn" data-testid="planroom-add-done" disabled={busy} onClick={onClose}>Done</button>
+          )}
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+/* ── Check out (Markup) ───────────────────────────────────────────────────── */
+
+export function CheckOutDialog({ file, setting, onClose }: { file: PlanroomFileSummary; setting: LockMode; onClose: () => void }) {
+  const [mode, setMode] = useState<LockMode>(setting);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const go = async () => {
+    setBusy(true);
+    setMessage(null);
+    const r = await currentPlanroomSession()?.checkout(file.fileId, { mode, ...(note.trim() ? { note: note.trim() } : {}) });
+    setBusy(false);
+    void refreshPlanroom();
+    /* ⚠ The server's sentence — it names the holder. */
+    if (r && !r.ok) { setMessage(r.message); return; }
+    onClose();
+  };
+  return (
+    <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
+      <div className="modal" data-testid="planroom-checkout" onClick={(e) => e.stopPropagation()}>
+        <header className="modal-head"><strong>{`Check out ${file.name}`}</strong></header>
+        <div className="modal-body">
+          <label className="frow">
+            <span>Lock</span>
+            <Select<LockMode>
+              value={mode}
+              ariaLabel="Lock mode for this check-out"
+              onChange={setMode}
+              /* ⚠ Only as strict or stricter than the Plan Room's setting — never looser (§64.3). */
+              options={(["drawing", "document"] as const).filter((m) => lockModeAllowed(setting, m)).map((m) => ({ value: m, label: m === "drawing" ? "The drawing only" : "The whole document" }))}
+            />
+          </label>
+          <p className="hint" data-testid="planroom-checkout-explained">{LOCK_EXPLAINED[mode]}</p>
+          {setting === "document" ? <p className="hint">This Plan Room locks the whole document on check-out; a check-out cannot loosen that.</p> : null}
+          <label className="frow">
+            <span>Note</span>
+            <input className="pnl-input" data-testid="planroom-checkout-note" value={note} placeholder="optional — what you are changing" onChange={(e) => setNote(e.target.value)} />
+          </label>
+          <p className="hint">Everyone sees who has it and since when. Check in to publish a new version, or undo the check-out to abandon it.</p>
+          {message ? <p className="pnl-note pnl-note--warn" data-testid="planroom-checkout-message">{message}</p> : null}
+        </div>
+        <footer className="modal-foot">
+          <span className="spacer" />
+          <button className="tool" onClick={onClose} disabled={busy}>Cancel</button>
+          <button className="btn" data-testid="planroom-checkout-go" disabled={busy} onClick={() => void go()}>{busy ? "Checking out…" : "Check out"}</button>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+/* ── Check in (the holder) ────────────────────────────────────────────────── */
+
+export function CheckInDialog({ file, onClose }: { file: PlanroomFileSummary; onClose: () => void }) {
+  const src = useSources();
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [result, setResult] = useState<string | null>(null);
+  const one = src.sources.length === 1 ? src.sources[0]! : null;
+  const whole = file.checkout?.mode === "document";
+
+  const go = async () => {
+    const session = currentPlanroomSession();
+    if (!session || !one) return;
+    setBusy(true);
+    setMessage(null);
+    /* ⚠⚠ Under a whole-document lock, the holder's markups reach the room BEFORE the check-in
+       (PLANROOM.md §10) — the check-in carries only the PDF, and after it the lock is gone. */
+    setProgress("Sending your markups to the Plan Room…");
+    const flushed = await flushFileRoom(file.fileId);
+    if (!flushed.ok && whole) { setBusy(false); setProgress(null); setMessage(flushed.message); return; }
+    try {
+      const bytes = await one.bytes();
+      setProgress("Uploading 0%");
+      const r = await session.checkin(file.fileId, bytes, { ...(note.trim() ? { note: note.trim() } : {}), onProgress: (f) => setProgress(`Uploading ${Math.round(f * 100)}%`) });
+      setProgress(null);
+      if (!r.ok) { setMessage(r.message); return; }
+      setResult(r.value.unchanged
+        ? "Those are the same bytes as the current version, so no version was made. The check-out is released."
+        : `Checked in as v${r.value.version}. The check-out is released.`);
+    } catch (e) {
+      setProgress(null);
+      setMessage(`${one.name}: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setBusy(false);
+      void refreshPlanroom();
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
+      <div className="modal" data-testid="planroom-checkin" onClick={(e) => e.stopPropagation()}>
+        <header className="modal-head"><strong>{`Check in ${file.name}`}</strong></header>
+        {result === null ? (
+          <div className="modal-body">
+            <p className="hint">Choose the new PDF — a file on disk, or a document open here. It becomes the next version, v{file.currentVersion + 1}.</p>
+            <div data-testid="planroom-checkin-docs">
+              {src.documents.map((d) => <Toggle key={d.id} label={d.name} checked={!!src.picked[d.id]} onChange={(v) => src.setPicked((p) => ({ ...(v ? {} : p), [d.id]: v }))} />)}
+              {src.disk.map((d) => <p key={d.key} className="hint" data-testid="planroom-checkin-diskfile">{d.name}</p>)}
+              <button type="button" className="tool" data-testid="planroom-checkin-choose" onClick={() => { src.clear(); void src.choose(); }}>Choose the new PDF…</button>
+            </div>
+            {src.sources.length > 1 ? <p className="pnl-note pnl-note--warn">Choose ONE PDF — a check-in is one new version of one file.</p> : null}
+            <label className="frow">
+              <span>Note</span>
+              <input className="pnl-input" data-testid="planroom-checkin-note" value={note} placeholder="what changed" onChange={(e) => setNote(e.target.value)} />
+            </label>
+            {whole ? <p className="hint" data-testid="planroom-checkin-flush-note">{FLUSH_BEFORE_CHECKIN}</p> : null}
+            {progress ? <p className="hint" data-testid="planroom-checkin-progress">{progress}</p> : null}
+            {message ? <p className="pnl-note pnl-note--warn" data-testid="planroom-checkin-message">{message}</p> : null}
+          </div>
+        ) : (
+          <div className="modal-body"><p data-testid="planroom-checkin-result">{result}</p></div>
+        )}
+        <footer className="modal-foot">
+          <span className="spacer" />
+          {result === null ? (
+            <>
+              <button className="tool" onClick={onClose} disabled={busy}>Cancel</button>
+              <button className="btn" data-testid="planroom-checkin-go" disabled={busy || !one} onClick={() => void go()}>{busy ? "Checking in…" : "Check in"}</button>
+            </>
+          ) : (
+            <button className="btn" data-testid="planroom-checkin-done" onClick={onClose}>Done</button>
+          )}
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+/* ── Break a check-out (host) ─────────────────────────────────────────────── */
+
+/**
+ * ⚠⚠ TWO steps, the server's: the warning is ASKED FOR and shown before anything is broken,
+ * and the confirm names the holder that warning named — a lock that changed hands meanwhile is
+ * refused rather than broken blind (PLANROOM.md §9.1).
+ */
+export function BreakLockDialog({ file, onClose }: { file: PlanroomFileSummary; onClose: () => void }) {
+  const [preview, setPreview] = useState<{ holder: string; line: string; warning: string } | null>(null);
+  const [busy, setBusy] = useState(true);
+  const [message, setMessage] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void currentPlanroomSession()?.breakPreview(file.fileId).then((r) => {
+      if (!live) return;
+      setBusy(false);
+      if (!r.ok) { setMessage(r.message); return; }
+      setPreview({ holder: r.value.checkout.holder, line: checkoutLine(r.value.checkout), warning: r.value.warning });
+    });
+    return () => { live = false; };
+  }, [file.fileId]);
+  const go = async () => {
+    if (!preview) return;
+    setBusy(true);
+    const r = await currentPlanroomSession()?.breakCheckout(file.fileId, preview.holder);
+    setBusy(false);
+    void refreshPlanroom();
+    if (r && !r.ok) { setMessage(r.message); setPreview(null); return; }
+    onClose();
+  };
+  return (
+    <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
+      <div className="modal" data-testid="planroom-break" onClick={(e) => e.stopPropagation()}>
+        <header className="modal-head"><strong>{`Break the check-out of ${file.name}`}</strong></header>
+        <div className="modal-body">
+          {preview ? (
+            <>
+              <p data-testid="planroom-break-holder">{preview.line}</p>
+              <p className="pnl-note pnl-note--warn" data-testid="planroom-break-warning">{preview.warning}</p>
+              <p className="hint">A lock never runs out on its own; breaking it is deliberate, and it is recorded with your name.</p>
+            </>
+          ) : busy ? <p className="hint">Asking the server who holds it…</p> : null}
+          {message ? <p className="pnl-note pnl-note--warn" data-testid="planroom-break-message">{message}</p> : null}
+        </div>
+        <footer className="modal-foot">
+          <span className="spacer" />
+          <button className="tool" onClick={onClose} disabled={busy && preview !== null}>Cancel</button>
+          <button className="btn" data-testid="planroom-break-go" disabled={busy || !preview} onClick={() => void go()}>{preview ? `Break ${preview.holder}'s check-out` : "Break"}</button>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+/* ── One line of text: a new folder, a rename, a move ─────────────────────── */
+
+export function PlanroomPromptDialog(a: {
+  title: string; label: string; initial: string; go: string; hint?: string; testid: string;
+  onSubmit: (value: string) => Promise<string | null>; onClose: () => void;
+}) {
+  const [value, setValue] = useState(a.initial);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const submit = async () => {
+    setBusy(true);
+    setMessage(null);
+    const err = await a.onSubmit(value.trim());
+    setBusy(false);
+    if (err) { setMessage(err); return; }
+    void refreshPlanroom();
+    a.onClose();
+  };
+  return (
+    <div className="modal-backdrop" onClick={busy ? undefined : a.onClose}>
+      <div className="modal" data-testid={a.testid} onClick={(e) => e.stopPropagation()}>
+        <header className="modal-head"><strong>{a.title}</strong></header>
+        <div className="modal-body">
+          <label className="frow">
+            <span>{a.label}</span>
+            <input className="pnl-input" data-testid={`${a.testid}-input`} autoFocus value={value}
+              onChange={(e) => setValue(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && value.trim()) void submit(); if (e.key === "Escape") a.onClose(); }} />
+          </label>
+          {a.hint ? <p className="hint">{a.hint}</p> : null}
+          {message ? <p className="pnl-note pnl-note--warn" data-testid={`${a.testid}-message`}>{message}</p> : null}
+        </div>
+        <footer className="modal-foot">
+          <span className="spacer" />
+          <button className="tool" onClick={a.onClose} disabled={busy}>Cancel</button>
+          <button className="btn" data-testid={`${a.testid}-go`} disabled={busy || !value.trim()} onClick={() => void submit()}>{a.go}</button>
+        </footer>
+      </div>
+    </div>
+  );
+}
+

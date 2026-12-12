@@ -1,0 +1,233 @@
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+
+export interface ContextMenuItem {
+  label: ReactNode;
+  /** Not called for an item with a `submenu` — that one opens its fly-out instead. */
+  onClick: () => void;
+  disabled?: boolean;
+  /**
+   * Why, on hover — and the reason a DISABLED item exists at all.
+   *
+   * ⚠⚠ **Added because a panel's docstring already claimed it was here.**
+   * `FileAttachments` said "every disabled item carries the same REASON string
+   * its button carries", and the type had nowhere to put one: the buttons had
+   * tooltips, the menu items had nothing. That was survivable only while the
+   * buttons were there to be hovered instead. A greyed item with no explanation
+   * is the thing that panel goes out of its way to avoid.
+   */
+  title?: string;
+  /** Draw a thin divider above this item. */
+  separatorBefore?: boolean;
+  /**
+   * A fly-out of further items, ONE level deep (an item inside it cannot open another).
+   * It opens when the pointer rests on the item or the item is pressed.
+   */
+  submenu?: ContextMenuItem[];
+  /**
+   * This item is one of a set of choices, and this says whether it is the current one.
+   * A list in which ANY item sets it grows a tick column, so the labels stay aligned.
+   */
+  checked?: boolean;
+}
+
+interface ContextMenuProps {
+  /** Anchor point in viewport (client) pixels — usually the right-click position. */
+  x: number;
+  y: number;
+  items: ContextMenuItem[];
+  onClose: () => void;
+}
+
+/**
+ * A body-portaled right-click menu, positioned at the cursor and flipped away
+ * from the nearest window edge. Reuses the square `.uisel-popup` styling shared
+ * with Select. Closes on item choice, click-away, Escape, or a scroll of anything
+ * BEHIND it.
+ *
+ * ⚠ A scroll INSIDE the menu does not close it. It used to — any scroll at all did — and
+ * the menu had no height cap either, so a long one (Group by lists thirty-odd columns)
+ * ran off the window with no way to reach its end. It is capped to the window in
+ * `tokens.css` and scrolls; the listener below tells the two kinds of scroll apart.
+ */
+export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
+  const ref = useRef<HTMLDivElement>(null);
+  const subRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  /** The open fly-out: which item, and where that item sat when it opened. */
+  const [sub, setSub] = useState<{ index: number; left: number; right: number; top: number } | null>(null);
+  const [subPos, setSubPos] = useState<{ left: number; top: number } | null>(null);
+  const hover = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Place at the cursor, nudged back inside the viewport if it would overflow.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const pad = 6;
+    let left = x;
+    let top = y;
+    if (left + r.width > window.innerWidth - pad) left = Math.max(pad, x - r.width);
+    if (top + r.height > window.innerHeight - pad) top = Math.max(pad, y - r.height);
+    setPos({ left, top });
+  }, [x, y]);
+
+  // The fly-out sits beside its item, on whichever side has room, and is pulled up when it
+  // would run off the bottom.
+  useLayoutEffect(() => {
+    const el = subRef.current;
+    if (!sub || !el) {
+      setSubPos(null);
+      return;
+    }
+    const r = el.getBoundingClientRect();
+    const pad = 6;
+    let left = sub.right + 2;
+    if (left + r.width > window.innerWidth - pad) left = Math.max(pad, sub.left - r.width - 2);
+    let top = sub.top - 3;
+    if (top + r.height > window.innerHeight - pad) top = Math.max(pad, window.innerHeight - pad - r.height);
+    setSubPos({ left, top });
+  }, [sub]);
+
+  // Dismiss on Escape or a scroll behind the menu; click-away is handled by the backdrop.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    const onScroll = (e: Event) => {
+      const t = e.target as Node | null;
+      if (t && subRef.current?.contains(t)) return;
+      // The list itself scrolled: the menu stays, but an open fly-out's item has moved.
+      if (t && ref.current?.contains(t)) {
+        setSub(null);
+        return;
+      }
+      onClose();
+    };
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [onClose]);
+
+  useEffect(
+    () => () => {
+      if (hover.current) clearTimeout(hover.current);
+    },
+    [],
+  );
+
+  const openSub = (index: number | null, el: HTMLElement | null) => {
+    if (hover.current) clearTimeout(hover.current);
+    if (index === null || !el) return setSub(null);
+    const r = el.getBoundingClientRect();
+    setSub({ index, left: r.left, right: r.right, top: r.top });
+  };
+  /**
+   * Resting on an item opens its fly-out, and resting on a different one closes it — after a
+   * beat, so a pointer travelling diagonally to the fly-out does not lose it on the way.
+   */
+  const rest = (index: number | null, el: HTMLElement) => {
+    if (hover.current) clearTimeout(hover.current);
+    hover.current = setTimeout(() => openSub(index, el), 140);
+  };
+
+  const row = (it: ContextMenuItem, i: number, top: boolean, ticks: boolean) => {
+    const parent = top && !!it.submenu;
+    const choice = it.checked !== undefined;
+    return (
+      <div
+        key={i}
+        role={choice ? "menuitemradio" : "menuitem"}
+        aria-checked={choice ? !!it.checked : undefined}
+        aria-disabled={it.disabled || undefined}
+        aria-haspopup={parent ? "menu" : undefined}
+        aria-expanded={parent ? sub?.index === i : undefined}
+        title={it.title}
+        className={
+          "uisel-option" +
+          (it.disabled ? " disabled" : "") +
+          (parent ? " ctx-parent" : "") +
+          (parent && sub?.index === i ? " ctx-open" : "")
+        }
+        style={it.separatorBefore ? { borderTop: "1px solid var(--border)", marginTop: 2, paddingTop: 4 } : undefined}
+        onPointerEnter={top ? (e) => rest(parent && !it.disabled ? i : null, e.currentTarget) : undefined}
+        onPointerDown={(e) => {
+          e.preventDefault();
+          if (it.disabled) return;
+          if (parent) return openSub(i, e.currentTarget);
+          it.onClick();
+          onClose();
+        }}
+      >
+        {ticks && (
+          <span className="ctx-tick" aria-hidden="true">
+            {it.checked ? "✓" : ""}
+          </span>
+        )}
+        {parent ? <span className="ctx-label">{it.label}</span> : it.label}
+        {parent && (
+          <span className="ctx-caret" aria-hidden="true">
+            ▸
+          </span>
+        )}
+      </div>
+    );
+  };
+  const flyout = sub ? items[sub.index]?.submenu : undefined;
+  const hasTicks = (list: ContextMenuItem[]) => list.some((it) => it.checked !== undefined);
+
+  return createPortal(
+    <>
+      {/* Full-window backdrop catches the click-away (and any right-click). */}
+      <div
+        className="context-menu-backdrop"
+        style={{ position: "fixed", inset: 0 }}
+        onPointerDown={onClose}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          onClose();
+        }}
+      />
+      <div
+        ref={ref}
+        role="menu"
+        className="uisel-popup context-menu"
+        style={{
+          position: "fixed",
+          left: pos?.left ?? -9999,
+          top: pos?.top ?? -9999,
+          // ⚠ NO inline zIndex. It is `.uisel-popup.context-menu` in tokens.css,
+          // because an inline style beats the class and silently did for 320/321.
+          visibility: pos ? "visible" : "hidden",
+        }}
+      >
+        {items.map((it, i) => row(it, i, true, hasTicks(items)))}
+      </div>
+      {flyout && (
+        <div
+          ref={subRef}
+          role="menu"
+          className="uisel-popup context-menu context-submenu"
+          style={{
+            position: "fixed",
+            left: subPos?.left ?? -9999,
+            top: subPos?.top ?? -9999,
+            visibility: subPos ? "visible" : "hidden",
+          }}
+          onPointerEnter={() => {
+            if (hover.current) clearTimeout(hover.current);
+          }}
+        >
+          {flyout.map((it, i) => row(it, i, false, hasTicks(flyout)))}
+        </div>
+      )}
+    </>,
+    document.body,
+  );
+}

@@ -1,0 +1,387 @@
+/**
+ * The Plan Room panel — `spec.md` §64. "My Plan Rooms", and the open Plan Room: its folder
+ * tree, each file with its CURRENT version and its check-out ("Checked out by … since …",
+ * §64.3), each file's history newest first with a superseded version unmistakable (§64.5),
+ * and the actions each role may take.
+ *
+ * ⚠ Reads ONE session (`planroomSession.ts`'s store): closing the panel does not leave.
+ * ⚠ What this panel HIDES by role, the server REFUSES by role (`PLANROOM_ACTIONS`, one table
+ * for both). Hiding is courtesy; the server's sentence is shown when it refuses anyway.
+ * ⚠ §63.9: every name here is a typed claim on a self-hosted server, and the panel says so;
+ * the server — and on it, the folder — is named, because that is where the drawings are.
+ */
+
+import { useState } from "react";
+import { create } from "zustand";
+import { useSettingsStore } from "../../state/settingsStore";
+import { useDocumentsStore } from "../../state/documentsStore";
+import { confirmAction } from "../../state/confirmStore";
+import { pickSavePdf, writeFileBytes } from "../../ipc/commands";
+import { mayTakePlanroom, type PlanroomFileSummary, type PlanroomRole } from "../../ipc/planroomProtocol";
+import {
+  closePlanroomFile,
+  currentPlanroomSession,
+  dismissPlanroomMerge,
+  fetchVersionBytes,
+  leavePlanroom,
+  loadHistory,
+  openPlanroomFile,
+  refreshPlanroom,
+  usePlanroomStore,
+} from "../planroomSession";
+import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
+import { mergeReportSentence } from "../huddles/huddlesModel";
+import { CreatePlanroomDialog, JoinPlanroomDialog, type PlanroomJoinPrefill } from "./PlanroomJoinDialogs";
+import { AddFilesDialog, BreakLockDialog, CheckInDialog, CheckOutDialog, PlanroomPromptDialog } from "./PlanroomFileDialogs";
+import { PlanroomShareDialog } from "./PlanroomShareDialog";
+import { PlanroomHuddleDialog } from "./PlanroomHuddleDialog";
+import { PlanroomPeopleSection, PlanroomSettingsSection } from "./PlanroomPeople";
+import {
+  PLANROOM_NAME_NOT_PROOF,
+  checkoutLine,
+  flattenTree,
+  folderIsEmpty,
+  forgetPlanroom,
+  formatDate,
+  humanBytes,
+  markupSetLine,
+  planroomRoleLabel,
+  sameIdentity,
+  storedAtLine,
+  versionStatus,
+} from "./planroomModel";
+
+/** The panel's dialogs, opened from anywhere — its buttons, its rows, its background menu. */
+export type PlanroomDialog =
+  | null
+  | { kind: "create" }
+  | { kind: "join"; prefill?: PlanroomJoinPrefill }
+  | { kind: "add"; folder: string }
+  | { kind: "checkout"; fileId: string }
+  | { kind: "checkin"; fileId: string }
+  | { kind: "break"; fileId: string }
+  | { kind: "newFolder"; parent: string }
+  | { kind: "moveFolder"; path: string }
+  | { kind: "renameFile"; fileId: string }
+  | { kind: "moveFile"; fileId: string }
+  | { kind: "share"; fileId: string; version?: number }
+  | { kind: "huddle"; pinned?: { fileId: string; version: number } };
+const usePlanroomDialog = create<{ dialog: PlanroomDialog }>(() => ({ dialog: null }));
+export const openPlanroomDialog = (d: PlanroomDialog): void => usePlanroomDialog.setState({ dialog: d });
+
+export function PlanroomView() {
+  const collab = useSettingsStore((s) => s.settings.collab);
+  const update = useSettingsStore((s) => s.update);
+  const phase = usePlanroomStore((s) => s.phase);
+  const problem = usePlanroomStore((s) => (s.phase !== "in" ? s.problem : null));
+  const dialog = usePlanroomDialog((s) => s.dialog);
+  const [mineMenu, setMineMenu] = useState<{ x: number; y: number; id: string } | null>(null);
+  const servers = [...new Set([...collab.planrooms.map((p) => p.server), ...collab.huddles.map((h) => h.server)].filter(Boolean))];
+  const prefillOf = (id: string): PlanroomJoinPrefill | null => {
+    const p = collab.planrooms.find((x) => x.planroomId === id);
+    return p ? { server: p.server, code: p.code, identity: p.identity, ...(p.hostKey ? { hostKey: p.hostKey } : {}) } : null;
+  };
+  const mineItems = (id: string): ContextMenuItem[] => {
+    const pre = prefillOf(id);
+    if (!pre) return [];
+    return [
+      { label: "Open…", onClick: () => openPlanroomDialog({ kind: "join", prefill: pre }) },
+      { label: "Copy join code", onClick: () => void navigator.clipboard?.writeText(pre.code ?? "") },
+      { label: "Forget on this computer", separatorBefore: true, onClick: () => update((s) => ({ ...s, collab: forgetPlanroom(s.collab, id) })) },
+    ];
+  };
+
+  return (
+    <div className="pnl-section" data-testid="planroom-panel">
+      <div className="pnl-subhead">
+        <span>Plan Rooms</span>
+        {phase !== "in" ? (
+          <span className="pnl-btnrow">
+            <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-open-create" onClick={() => openPlanroomDialog({ kind: "create" })}>Create</button>
+            <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-open-join" onClick={() => openPlanroomDialog({ kind: "join" })}>Join</button>
+          </span>
+        ) : null}
+      </div>
+      {problem ? <p className="pnl-note pnl-note--warn" data-testid="planroom-left-because">{problem}</p> : null}
+      {phase === "in" ? <OpenPlanroom /> : collab.planrooms.length === 0 ? (
+        <p className="pnl-empty-msg" data-testid="planrooms-empty">No Plan Rooms yet. Create one on your firm's server, or join one with the server and code you were given.</p>
+      ) : (
+        <ul className="pnl-list" data-testid="planrooms-mine">
+          {collab.planrooms.map((p) => (
+            <li key={p.planroomId} className="huddle-row" data-testid="planroom-mine-row"
+              onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setMineMenu({ x: e.clientX, y: e.clientY, id: p.planroomId }); }}>
+              <button type="button" className="pnl-linkbtn" title={`${p.server} — ${planroomRoleLabel(p.role)}`}
+                onClick={() => openPlanroomDialog({ kind: "join", prefill: prefillOf(p.planroomId) ?? {} })}>
+                {p.title || p.planroomId}
+              </button>
+              <span className="hint" data-testid="planroom-mine-where">{`${planroomRoleLabel(p.role)} · on ${p.server.replace(/^https?:\/\//, "")}`}</span>
+              <button type="button" className="pnl-btn pnl-btn--sm" title="Forget this Plan Room on this computer (it is not deleted)"
+                onClick={() => update((s) => ({ ...s, collab: forgetPlanroom(s.collab, p.planroomId) }))}>Forget</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {mineMenu ? <ContextMenu x={mineMenu.x} y={mineMenu.y} items={mineItems(mineMenu.id)} onClose={() => setMineMenu(null)} /> : null}
+      {dialog ? <Dialogs dialog={dialog} servers={servers} /> : null}
+    </div>
+  );
+}
+
+function Dialogs({ dialog, servers }: { dialog: NonNullable<PlanroomDialog>; servers: string[] }) {
+  const summary = usePlanroomStore((s) => s.summary);
+  const close = () => openPlanroomDialog(null);
+  const session = currentPlanroomSession();
+  const fileOf = (id: string) => summary?.files.find((f) => f.fileId === id);
+  const msg = (r: { ok: boolean; message?: string } | undefined) => (r && !r.ok ? (r.message ?? "Refused.") : null);
+  switch (dialog.kind) {
+    case "create": return <CreatePlanroomDialog servers={servers} onClose={close} />;
+    case "join": return <JoinPlanroomDialog servers={servers} prefill={dialog.prefill ?? {}} onClose={close} />;
+    case "add": return <AddFilesDialog folder={dialog.folder} onClose={close} />;
+    case "checkout": { const f = fileOf(dialog.fileId); return f && summary ? <CheckOutDialog file={f} setting={summary.lockMode} onClose={close} /> : null; }
+    case "checkin": { const f = fileOf(dialog.fileId); return f ? <CheckInDialog file={f} onClose={close} /> : null; }
+    case "break": { const f = fileOf(dialog.fileId); return f ? <BreakLockDialog file={f} onClose={close} /> : null; }
+    case "share": { const f = fileOf(dialog.fileId); return f ? <PlanroomShareDialog file={f} {...(dialog.version !== undefined ? { version: dialog.version } : {})} onClose={close} /> : null; }
+    case "huddle": return summary ? <PlanroomHuddleDialog files={summary.files} {...(dialog.pinned ? { pinned: dialog.pinned } : {})} onClose={close} /> : null;
+    case "newFolder":
+      return (
+        <PlanroomPromptDialog title={`New folder in ${dialog.parent}`} label="Name" initial="" go="Create" testid="planroom-newfolder"
+          hint="Folders are how files are laid out here — not a register: no metadata, no permissions of their own."
+          onSubmit={async (name) => msg(await session?.createFolder(`${dialog.parent === "/" ? "" : dialog.parent}/${name}`))} onClose={close} />
+      );
+    case "moveFolder":
+      return (
+        <PlanroomPromptDialog title={`Rename or move ${dialog.path}`} label="New path" initial={dialog.path} go="Move" testid="planroom-movefolder"
+          hint="Everything inside moves with it. A path is / then folder names, e.g. /Architectural/Level 2."
+          onSubmit={async (to) => msg(await session?.moveFolder(dialog.path, to))} onClose={close} />
+      );
+    case "renameFile": {
+      const f = fileOf(dialog.fileId);
+      return f ? (
+        <PlanroomPromptDialog title={`Rename ${f.name}`} label="Name" initial={f.name} go="Rename" testid="planroom-rename"
+          hint="Its markups and its history stay with it — only the name changes."
+          onSubmit={async (name) => msg(await session?.patchFile(f.fileId, { name }))} onClose={close} />
+      ) : null;
+    }
+    case "moveFile": {
+      const f = fileOf(dialog.fileId);
+      return f ? (
+        <PlanroomPromptDialog title={`Move ${f.name}`} label="To folder" initial={f.folder} go="Move" testid="planroom-move"
+          hint={`Folders here: ${(summary?.folders ?? []).concat("/").sort().join(", ")}`}
+          onSubmit={async (folder) => msg(await session?.patchFile(f.fileId, { folder }))} onClose={close} />
+      ) : null;
+    }
+  }
+}
+
+function OpenPlanroom() {
+  const summary = usePlanroomStore((s) => s.summary);
+  const problem = usePlanroomStore((s) => s.problem);
+  const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
+  const [history, setHistory] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const session = currentPlanroomSession();
+  if (!summary || !session) return <p className="pnl-note" data-testid="planroom-loading">{problem ?? "Reading the Plan Room…"}</p>;
+  const role = summary.role as PlanroomRole;
+  const me = session.identity;
+  const may = (a: Parameters<typeof mayTakePlanroom>[1]) => mayTakePlanroom(role, a);
+  const tree = flattenTree(summary);
+  const openMenu = (e: React.MouseEvent, items: ContextMenuItem[]) => { e.preventDefault(); e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, items }); };
+  const report = (r: { ok: boolean; message?: string } | undefined) => { setNote(r && !r.ok ? (r.message ?? "Refused.") : null); void refreshPlanroom(); };
+
+  const folderItems = (path: string): ContextMenuItem[] => [
+    ...(may("addFile") ? [{ label: "Add files here…", onClick: () => openPlanroomDialog({ kind: "add", folder: path }) }] : []),
+    ...(may("editFolders") ? [
+      { label: "New folder inside…", onClick: () => openPlanroomDialog({ kind: "newFolder", parent: path }) },
+      ...(path !== "/" ? [
+        { label: "Rename or move…", onClick: () => openPlanroomDialog({ kind: "moveFolder", path }) },
+        { label: "Delete (only when empty)", disabled: !folderIsEmpty(summary, path), onClick: () => void session.deleteFolder(path).then(report) },
+      ] : []),
+    ] : []),
+    { label: "Refresh", separatorBefore: true, onClick: () => void refreshPlanroom() },
+  ];
+
+  const fileItems = (f: PlanroomFileSummary): ContextMenuItem[] => {
+    const c = f.checkout;
+    const mine = !!c && sameIdentity(c.holder, me);
+    return [
+      { label: "Open", onClick: () => void openPlanroomFile(f.fileId) },
+      { label: "History", onClick: () => { setHistory(f.fileId); void loadHistory(f.fileId); } },
+      { label: "Download a copy…", onClick: () => void download(f.fileId, f.name).then(setNote) },
+      ...(may("share") ? [{ label: "Share a link…", onClick: () => openPlanroomDialog({ kind: "share", fileId: f.fileId }) }] : []),
+      ...(may("startHuddle") ? [{ label: "Start a Huddle from this…", onClick: () => openPlanroomDialog({ kind: "huddle", pinned: { fileId: f.fileId, version: f.currentVersion } }) }] : []),
+      ...(!c && may("checkOut") ? [{ label: "Check out…", separatorBefore: true, onClick: () => openPlanroomDialog({ kind: "checkout", fileId: f.fileId }) }] : []),
+      ...(mine ? [
+        { label: "Check in…", separatorBefore: true, onClick: () => openPlanroomDialog({ kind: "checkin", fileId: f.fileId }) },
+        { label: "Undo check-out", onClick: () => void undo(f) },
+      ] : []),
+      ...(c && !mine && may("breakCheckOut") ? [{ label: "Break check-out…", separatorBefore: true, onClick: () => openPlanroomDialog({ kind: "break", fileId: f.fileId }) }] : []),
+      ...(may("editFile") ? [
+        { label: "Rename…", separatorBefore: true, onClick: () => openPlanroomDialog({ kind: "renameFile", fileId: f.fileId }) },
+        { label: "Move…", onClick: () => openPlanroomDialog({ kind: "moveFile", fileId: f.fileId }) },
+      ] : []),
+      ...(may("deleteFile") ? [{ label: "Delete…", onClick: () => void del(f) }] : []),
+    ];
+  };
+
+  const undo = async (f: PlanroomFileSummary) => {
+    const ok = await confirmAction({ message: `Undo your check-out of ${f.name}? Nothing is published; the lock is released.`, confirmLabel: "Undo check-out" });
+    if (ok) report(await session.undoCheckout(f.fileId));
+  };
+  const del = async (f: PlanroomFileSummary) => {
+    const ok = await confirmAction({ message: `Delete ${f.name} from the Plan Room? Every version, its markups and its share links are deleted for everyone.`, confirmLabel: "Delete the file" });
+    if (!ok) return;
+    closePlanroomFile(f.fileId);
+    report(await session.deleteFile(f.fileId));
+  };
+
+  return (
+    <div data-testid="planroom-open">
+      <p className="pnl-sub" data-testid="planroom-title"><strong>{summary.title}</strong></p>
+      <p className="hint" data-testid="planroom-role">{`you: ${planroomRoleLabel(role)} (as ${me}) · check-outs lock ${summary.lockMode === "document" ? "the whole document" : "the drawing"}`}</p>
+      {/* §64.14 / §63.9 — where the drawings are is said, never implied to be a cloud. */}
+      <p className="hint" data-testid="planroom-stored">{storedAtLine(session.base, summary.storedAt)}</p>
+      <p className="hint" data-testid="planroom-not-proof">{PLANROOM_NAME_NOT_PROOF}</p>
+      <div className="pnl-btnrow">
+        {may("addFile") ? <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-add-open" onClick={() => openPlanroomDialog({ kind: "add", folder: "/" })}>Add files…</button> : null}
+        {may("editFolders") ? <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-newfolder-open" onClick={() => openPlanroomDialog({ kind: "newFolder", parent: "/" })}>New folder…</button> : null}
+        {may("startHuddle") && summary.files.length ? <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-huddle-open" onClick={() => openPlanroomDialog({ kind: "huddle" })}>Start a Huddle…</button> : null}
+        <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-refresh" onClick={() => void refreshPlanroom()}>Refresh</button>
+      </div>
+
+      <ul className="planroom-tree" data-testid="planroom-tree">
+        {tree.map((folder) => (
+          <li key={folder.path} className={`planroom-folder planroom-depth-${Math.min(folder.depth, 6)}`} data-testid="planroom-folder" data-path={folder.path}>
+            <div className="huddle-row planroom-folder-head" onContextMenu={(e) => openMenu(e, folderItems(folder.path))}>
+              <span className="planroom-folder-name">{folder.path === "/" ? "/ (top)" : folder.name}</span>
+              {folder.files.length === 0 ? <span className="hint">empty</span> : null}
+            </div>
+            <ul className="pnl-list">
+              {folder.files.map((f) => <FileRow key={f.fileId} file={f} me={me} onMenu={(e) => openMenu(e, fileItems(f))} showHistory={history === f.fileId} onHistory={() => { const on = history !== f.fileId; setHistory(on ? f.fileId : null); if (on) void loadHistory(f.fileId); }} onNote={setNote} />)}
+            </ul>
+          </li>
+        ))}
+      </ul>
+      {summary.files.length === 0 ? <p className="pnl-empty-msg" data-testid="planroom-no-files">{may("addFile") ? "No files yet. Add the drawings you want to keep here." : "No files yet."}</p> : null}
+      {note ? <p className="pnl-note pnl-note--warn" data-testid="planroom-note">{note}</p> : null}
+      {problem ? <p className="pnl-note pnl-note--warn" data-testid="planroom-problem">{problem}</p> : null}
+      {/* §64.2 — who may join; Manage and the host. ⚠ Without it a default (invitation-only)
+          Plan Room can be joined by nobody but its host. */}
+      {may("invite") ? <PlanroomPeopleSection session={session} summary={summary} /> : null}
+      {may("settings") ? <PlanroomSettingsSection key={summary.planroomId} session={session} summary={summary} /> : null}
+      <div className="pnl-btnrow">
+        <button type="button" className="pnl-btn" data-testid="planroom-leave" onClick={() => leavePlanroom()}>Leave</button>
+      </div>
+      {menu ? <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} /> : null}
+    </div>
+  );
+}
+
+/** Download a version to disk — hash-checked on the way in (the client refuses a damaged one). */
+async function download(fileId: string, name: string, version?: number): Promise<string | null> {
+  const got = await fetchVersionBytes(fileId, version);
+  if (!got.ok) return got.message;
+  const n = got.version;
+  const path = await pickSavePdf(n && version !== undefined ? name.replace(/(\.pdf)?$/i, ` (v${n})$1`) : name);
+  if (!path) return null;
+  try {
+    await writeFileBytes(path, got.bytes, "application/pdf");
+    return null;
+  } catch (e) {
+    return `Could not save it: ${e instanceof Error ? e.message : String(e)}`;
+  }
+}
+
+function FileRow({ file, me, onMenu, showHistory, onHistory, onNote }: {
+  file: PlanroomFileSummary; me: string; onMenu: (e: React.MouseEvent) => void; showHistory: boolean; onHistory: () => void; onNote: (m: string | null) => void;
+}) {
+  const room = usePlanroomStore((s) => s.rooms[file.fileId]);
+  const opening = usePlanroomStore((s) => s.opening[file.fileId]);
+  const setActive = useDocumentsStore((s) => s.setActiveDoc);
+  const c = file.checkout;
+  const mine = !!c && sameIdentity(c.holder, me);
+  return (
+    <li className="planroom-file" data-testid="planroom-file" data-file={file.fileId} data-version={file.currentVersion} data-checkout={c ? (mine ? "mine" : "other") : "none"}>
+      <div className="huddle-row" onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); onMenu(e); }}>
+        <button type="button" className="pnl-linkbtn" data-testid="planroom-file-open" onClick={() => (room ? setActive(room.localDocId) : void openPlanroomFile(file.fileId))}>
+          {file.name}
+        </button>
+        <span className="hint" data-testid="planroom-file-version">{`v${file.currentVersion} · ${humanBytes(file.bytes)}`}</span>
+        <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-file-history" onClick={onHistory}>{showHistory ? "Hide history" : "History"}</button>
+        <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-file-actions" title="Check out, check in, share, rename…" onClick={(e) => onMenu(e)}>⋯</button>
+      </div>
+      {/* ⚠⚠ §64.3 — the holder and the date, everywhere the file appears. */}
+      {c ? <p className={mine ? "hint" : "pnl-note pnl-note--warn"} data-testid="planroom-file-checkout">{checkoutLine(c, me)}{c.note ? ` — “${c.note}”` : ""}</p> : null}
+      {opening?.phase === "downloading" ? <p className="hint" data-testid="planroom-file-note">downloading…</p>
+        : opening?.phase === "failed" ? <p className="pnl-note pnl-note--warn" data-testid="planroom-file-note">{opening.message}</p>
+        : room && room.state.phase === "refused" ? <p className="pnl-note pnl-note--warn" data-testid="planroom-file-note">{`closed by the server: ${room.state.message ?? room.state.code}`}</p>
+        : room ? <p className="hint" data-testid="planroom-file-note">{`open${room.readOnly ? " — read-only" : ""} · ${room.peers.length + 1} here`}</p> : null}
+      {room && room.version < file.currentVersion ? (
+        <p className="pnl-note pnl-note--warn" data-testid="planroom-file-stale">
+          {`The copy open here is v${room.version}; the current version is v${file.currentVersion}. `}
+          <button type="button" className="pnl-linkbtn" data-testid="planroom-file-reopen" onClick={() => void openPlanroomFile(file.fileId)}>Open v{file.currentVersion}</button>
+        </p>
+      ) : null}
+      {room?.refused ? <p className="pnl-note pnl-note--warn" data-testid="planroom-file-refused">{room.refused}</p> : null}
+      {/* §63.15 — a reconnect is reported honestly, as in a Huddle (main 9c38b591). */}
+      {room?.merge ? (
+        <p className={room.merge.lost.length ? "pnl-note pnl-note--warn" : "hint"} data-testid="planroom-file-merge">
+          {mergeReportSentence(room.merge)}{" "}
+          <button type="button" className="pnl-linkbtn" onClick={() => dismissPlanroomMerge(file.fileId)}>Dismiss</button>
+        </p>
+      ) : null}
+      {showHistory ? <FileHistory file={file} onNote={onNote} /> : null}
+    </li>
+  );
+}
+
+/** §64.5 — newest first; the current one marked; a superseded one UNMISTAKABLE; §64.4's markup sets beside the version they reviewed. */
+function FileHistory({ file, onNote }: { file: PlanroomFileSummary; onNote: (m: string | null) => void }) {
+  const h = usePlanroomStore((s) => s.histories[file.fileId]);
+  const role = usePlanroomStore((s) => s.summary?.role);
+  if (!h) return <p className="hint" data-testid="planroom-history-loading">Reading the history…</p>;
+  return (
+    <div className="planroom-history" data-testid="planroom-history">
+      <ul className="pnl-list">
+        {h.versions.map((v) => {
+          const status = versionStatus(v);
+          return (
+            <li key={v.version} className={`huddle-row planroom-version${v.current ? " planroom-version--current" : " planroom-version--superseded"}`}
+              data-testid="planroom-version" data-version={v.version} data-status={v.removedAt !== undefined ? "removed" : v.current ? "current" : "superseded"}>
+              <span>
+                <strong>{`v${v.version}`}</strong>
+                {" "}
+                <span className={v.current ? "planroom-tag planroom-tag--current" : "planroom-tag planroom-tag--superseded"} data-testid="planroom-version-status">{status.toUpperCase()}</span>
+                {` ${v.author} · ${formatDate(v.at)} · ${humanBytes(v.bytes)}${v.note ? ` — “${v.note}”` : ""}`}
+              </span>
+              {v.removedAt === undefined ? (
+                <>
+                  <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-version-open" onClick={() => void openPlanroomFile(file.fileId, v.version)}>{v.current ? "Open" : "Open (read-only)"}</button>
+                  <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-version-download" onClick={() => void download(file.fileId, file.name, v.version).then(onNote)}>Download…</button>
+                  {role && mayTakePlanroom(role, "share") ? (
+                    <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-version-share" onClick={() => openPlanroomDialog({ kind: "share", fileId: file.fileId, version: v.version })}>Share…</button>
+                  ) : null}
+                  {role && mayTakePlanroom(role, "startHuddle") ? (
+                    <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-version-huddle" title={`Start a Huddle reviewing v${v.version}`}
+                      onClick={() => openPlanroomDialog({ kind: "huddle", pinned: { fileId: file.fileId, version: v.version } })}>Review…</button>
+                  ) : null}
+                </>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+      {h.markupSets.length ? (
+        <>
+          <div className="pnl-subhead"><span>Markup sets from Huddles</span></div>
+          <ul className="pnl-list" data-testid="planroom-markupsets">
+            {h.markupSets.map((m) => (
+              <li key={m.id} className="huddle-row" data-testid="planroom-markupset" data-version={m.version}>
+                <span data-testid="planroom-markupset-line">{markupSetLine(m, h.currentVersion)}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+    </div>
+  );
+}

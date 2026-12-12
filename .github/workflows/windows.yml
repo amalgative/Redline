@@ -1,0 +1,155 @@
+# Build the Windows installers — the NSIS setup `.exe` and the `.msi`, with the OCR
+# sidecar — sign them, verify the installed sidecar, and on a release tag publish them
+# to that tag's GitHub Release with the Windows update feed.
+
+name: windows installers
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag or SHA to build without publishing (default: the ref this run is on; a tag publishes)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build .exe and .msi
+    if: github.repository == 'amalgative/Redline' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: cargo-windows-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: cargo-windows-${{ runner.os }}-
+
+      - run: npm ci
+
+      - name: Install Tesseract
+        run: |
+          choco install tesseract --yes --no-progress
+          $dir = 'C:\Program Files\Tesseract-OCR'
+          if (-not (Test-Path "$dir\tesseract.exe")) { throw "Tesseract did not install to $dir" }
+          if (-not (Test-Path "$dir\tessdata\eng.traineddata")) { throw "Tesseract install has no eng.traineddata" }
+          $dir | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          & "$dir\tesseract.exe" --version
+
+      - name: Stage and verify the OCR sidecar
+        run: npm run ocr:sidecar
+
+      - name: Build the Windows installers
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) {
+            Write-Warning "TAURI_SIGNING_PRIVATE_KEY is not a repository secret. The installers are still built and uploaded; only the updater signature is missing."
+            Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY -ErrorAction SilentlyContinue
+            Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
+          } elseif (-not $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) {
+            Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
+          }
+          npm run tauri build -- --config src-tauri/tauri.ocr.conf.json --config src-tauri/tauri.ocr.windows.conf.json
+
+      - name: Install it, and run the INSTALLED sidecar with a stripped PATH
+        run: |
+          $setup = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          if (-not $setup) { throw "no NSIS installer was produced" }
+          $root = 'C:\amed-install'
+          $p = Start-Process -Wait -PassThru -FilePath $setup.FullName -ArgumentList '/S', "/D=$root"
+          if ($p.ExitCode -ne 0) { throw "the installer exited $($p.ExitCode)" }
+          $exe = Join-Path $root 'tesseract.exe'
+          if (-not (Test-Path $exe)) { throw "installed tree has no tesseract.exe" }
+          if (-not (Test-Path (Join-Path $root 'tessdata\eng.traineddata'))) { throw "installed tree has no tessdata\eng.traineddata" }
+          if (-not (Test-Path (Join-Path $root 'tessdata\configs\tsv'))) { throw "installed tree has no tessdata\configs\tsv" }
+          $dlls = @(Get-ChildItem $root -Filter *.dll)
+          if ($dlls.Count -eq 0) { throw "no DLL was installed beside tesseract.exe" }
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $env:TESSDATA_PREFIX = Join-Path $root 'tessdata'
+          $ver = & $exe --version 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "installed tesseract would not start (exit $LASTEXITCODE):`n$ver" }
+          $langs = & $exe --list-langs 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "--list-langs failed (exit $LASTEXITCODE):`n$langs" }
+          if ($langs -notmatch '(?m)^\s*eng\s*$') { throw "installed sidecar does not list eng:`n$langs" }
+
+      - name: Upload the installers
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: amalgative-redline-windows
+          if-no-files-found: error
+          path: |
+            src-tauri/target/release/bundle/nsis/*-setup.exe
+            src-tauri/target/release/bundle/nsis/*-setup.exe.sig
+            src-tauri/target/release/bundle/msi/*.msi
+            src-tauri/target/release/bundle/msi/*.msi.sig
+
+      - name: Upload what the publish reads
+        uses: actions/upload-artifact@v4
+        with:
+          name: publish-inputs-windows
+          if-no-files-found: error
+          path: src/version.ts
+
+  publish:
+    name: publish to the GitHub Release
+    needs: build
+    if: github.repository == 'amalgative/Redline' && github.ref_type == 'tag' && !inputs.ref
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+
+      - name: The gate passed on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/ciChecks.mjs gate-passed "$GITHUB_SHA"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: amalgative-redline-windows
+          path: src-tauri/target/release/bundle
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: publish-inputs-windows
+          path: src
+
+      - run: node tools/publish.mjs --dry-run
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/publish.mjs

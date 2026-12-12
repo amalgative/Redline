@@ -1,0 +1,448 @@
+import { useRef, useState } from "react";
+import type { DockviewPanelApi } from "dockview-react";
+import { useDockOrientation } from "./useDockOrientation";
+import { useSettingsStore } from "../../state/settingsStore";
+import { useDocumentsStore } from "../../state/documentsStore";
+import { useSceneStore } from "../../state/sceneStore";
+import type { CustomTool } from "../../engine/settings/schema";
+import {
+  applyTool,
+  addToMyTools,
+  canCaptureTool,
+  deleteMyTool,
+  moveMyTool,
+  renameMyTool,
+  revealToolNames,
+  saveMarkupAsTool,
+  setToolSection,
+  addMyToolsSection,
+  renameMyToolsSection,
+  deleteMyToolsSection,
+  addToFavorites,
+  removeFromFavorites,
+  FAVORITES_SECTION,
+  orderByKeys,
+  useRecentToolsStore,
+  DEFAULT_TOOLS,
+  toolBelongsToPanel,
+  setMaxRecents,
+  toolSetLegendSubjects,
+} from "../../engine/toolbox/toolbox";
+import { bus } from "../../ipc/bus";
+import { TAKEOFF_GROUPS } from "../../engine/toolbox/takeoffCatalog";
+import { AnyToolSwatch, UNDO_HINT } from "./toolboxParts";
+import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
+import { confirmAction } from "../../state/confirmStore";
+import { claimUndoScope } from "../../state/undoScopeStore";
+
+const claimSettingsUndo = claimUndoScope("settings");
+
+/** §1826 Maximum Recents — the one-click values offered in the properties menu.
+ *  Any value 1-50 is reachable from Settings ▸ Panels ▸ Takeoff Hanger. */
+const RECENTS_PRESETS = [6, 12, 25, 50] as const;
+
+/** Which tool set a row belongs to — governs its row context menu + editability. */
+type ToolSet = "my" | "default" | "recent";
+
+/**
+ * Takeoff Hanger panel — saved measurement/shape presets. **Recent Tools**
+ * (session), **My Tools** (persisted, custom sections) + a read-only **Default
+ * Tools** set and the estimator **Takeoff** catalog (`TAKEOFF_GROUPS`). Symbols
+ * live in the separate Stamp Collection panel. Click a tool to activate its base
+ * tool with the saved appearance; the rail **Takeoff** tool re-fires the last one.
+ */
+export function TakeoffHangerPanel({ api }: { api: DockviewPanelApi }) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const orientation = useDockOrientation(api, wrapRef);
+
+  const allMyTools = useSettingsStore((s) => s.settings.customTools);
+  const view = useSettingsStore((s) => s.settings.toolbox.view);
+  const iconSize = useSettingsStore((s) => s.settings.toolbox.iconSize);
+  const hiddenSections = useSettingsStore((s) => s.settings.toolbox.hiddenSections);
+  const mySections = useSettingsStore((s) => s.settings.toolbox.sections);
+  const categoryOrder = useSettingsStore((s) => s.settings.toolbox.categoryOrder);
+  const allRecents = useRecentToolsStore((s) => s.recents);
+  const clearRecents = useRecentToolsStore((s) => s.clear);
+  const maxRecents = useSettingsStore((s) => s.settings.toolbox.maxRecents);
+
+  // ⚠ The shared rule, not a local filter — see `toolBelongsToPanel`. Stamps
+  // (library symbols AND composite groups) belong to the Stamp Collection; a
+  // composite used to be listed in both panels.
+  const myTools = allMyTools.filter((t) => toolBelongsToPanel(t, "toolbox"));
+  const recents = allRecents.filter((t) => toolBelongsToPanel(t, "toolbox"));
+
+  // Selected single markup (for "Add to My Tools").
+  const activeDocId = useDocumentsStore((s) => s.activeDocId);
+  const scene = useSceneStore((s) => (activeDocId ? s.scenes[activeDocId] : undefined));
+  const selectedMarkup =
+    scene && scene.selection.length === 1
+      ? scene.markups.find((m) => m.id === scene.selection[0])
+      : undefined;
+  const capturable = canCaptureTool(selectedMarkup);
+
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [editing, setEditing] = useState<string | null>(null);
+  const [editingSection, setEditingSection] = useState<string | null>(null);
+  const [newSectionOpen, setNewSectionOpen] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
+
+  const setView = (v: "symbol" | "detail") =>
+    useSettingsStore.getState().update((s) => ({ ...s, toolbox: { ...s.toolbox, view: v } }));
+  const setIconSize = (n: number) =>
+    useSettingsStore.getState().update((s) => ({ ...s, toolbox: { ...s.toolbox, iconSize: n } }));
+
+  const addSelectionToMyTools = () => {
+    if (selectedMarkup) saveMarkupAsTool(selectedMarkup);
+  };
+
+  const openPanelMenu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const items: ContextMenuItem[] = [
+      { label: view === "symbol" ? "✓ Symbol view" : "Symbol view", onClick: () => setView("symbol") },
+      { label: view === "detail" ? "✓ Detail view" : "Detail view", onClick: () => setView("detail") },
+      { label: "Add selected markup to My Tools", separatorBefore: true, disabled: !capturable, onClick: addSelectionToMyTools },
+      { label: "Clear Recent Tools", disabled: recents.length === 0, onClick: clearRecents },
+      // §1826 Maximum Recents, where the spec puts it — the Recent Tools
+      // properties menu. ⚠ Presets rather than a field because this menu has no
+      // way to take a typed value and the app has no text prompt (only
+      // `confirmAction`, which is a boolean). The exact number is in Settings ▸
+      // Panels ▸ Takeoff Hanger; these are the four worth one click.
+      ...RECENTS_PRESETS.map((n, i): ContextMenuItem => ({
+        label: `${maxRecents === n ? "✓ " : ""}Maximum Recents: ${n}`,
+        separatorBefore: i === 0,
+        onClick: () => setMaxRecents(n),
+      })),
+    ];
+    setMenu({ x: r.left, y: r.bottom, items });
+  };
+
+  /** Delete a saved tool — behind a confirmation. See `deleteStamp` in
+   *  `StampCollectionPanel` for the measurement: defect 34, no dialog and no
+   *  undo, and the Ctrl+Z that followed edited the DOCUMENT instead. */
+  const deleteTool = async (tool: CustomTool) => {
+    const ok = await confirmAction({
+      message: `Delete the tool “${tool.name}”? ${UNDO_HINT}`,
+      confirmLabel: "Delete",
+    });
+    if (ok) deleteMyTool(tool.id);
+  };
+
+  const openToolMenu = (
+    e: React.MouseEvent,
+    tool: CustomTool,
+    set: ToolSet,
+    index: number,
+    siblings: readonly CustomTool[],
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const moveTargets: ContextMenuItem[] = [
+      ...mySections
+        .filter((name) => name !== tool.section)
+        .map((name, i): ContextMenuItem => ({
+          label: `Move to “${name}”`,
+          separatorBefore: i === 0,
+          onClick: () => setToolSection(tool.id, name),
+        })),
+      ...(tool.section ? [{ label: "Move to My Tools (ungrouped)", onClick: () => setToolSection(tool.id, undefined) } as ContextMenuItem] : []),
+    ];
+    const sibIds = siblings.map((t) => t.id);
+    const inFav = tool.section === FAVORITES_SECTION;
+    const favItem: ContextMenuItem = inFav
+      ? { label: "Remove from Favorites", onClick: () => removeFromFavorites(tool.id) }
+      : { label: "Add to Favorites", onClick: () => addToFavorites(tool) };
+    const items: ContextMenuItem[] =
+      set === "my"
+        ? [
+            { label: "Apply", onClick: () => applyTool(tool) },
+            { ...favItem, separatorBefore: true },
+            // ⚠ Defect 32: the name row only exists in Detail view, so renaming
+            // shows it. `toolbox.view` defaults to "detail", which is the only
+            // reason this panel never showed the defect — the code is identical.
+            { label: "Rename", onClick: () => { revealToolNames("toolbox"); setEditing(tool.id); } },
+            // ⚠ One slot in THIS section's rendered list — defect 33 in `moveMyTool`.
+            { label: "Move Up", disabled: index === 0, onClick: () => moveMyTool(tool.id, -1, sibIds) },
+            { label: "Move Down", disabled: index === siblings.length - 1, onClick: () => moveMyTool(tool.id, 1, sibIds) },
+            ...moveTargets,
+            { label: "Delete", separatorBefore: true, onClick: () => deleteTool(tool) },
+          ]
+        : [
+            { label: "Apply", onClick: () => applyTool(tool) },
+            { label: "Add to Favorites", separatorBefore: true, onClick: () => addToFavorites(tool) },
+            { label: "Add to My Tools", onClick: () => addToMyTools(tool) },
+          ];
+    setMenu({ x: e.clientX, y: e.clientY, items });
+  };
+
+  const renderTool = (tool: CustomTool, set: ToolSet, index: number, siblings: readonly CustomTool[]) => {
+    const isEditing = editing === tool.id;
+    return (
+      <div key={tool.id} className={`tbx-tool tbx-tool--${view}`} onContextMenu={(e) => openToolMenu(e, tool, set, index, siblings)}>
+        <button className="tbx-tool-btn" onClick={() => applyTool(tool)} title={`Apply ${tool.name}`}>
+          <AnyToolSwatch tool={tool} size={iconSize} />
+          {view === "detail" &&
+            (isEditing ? (
+              <input
+                className="tbx-rename"
+                autoFocus
+                defaultValue={tool.name}
+                onClick={(e) => e.stopPropagation()}
+                onBlur={(e) => {
+                  renameMyTool(tool.id, e.target.value.trim() || tool.name);
+                  setEditing(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") e.currentTarget.blur();
+                  if (e.key === "Escape") setEditing(null);
+                }}
+              />
+            ) : (
+              <span className="tbx-tool-name">{tool.name}</span>
+            ))}
+        </button>
+      </div>
+    );
+  };
+
+  /**
+   * A tool set's own properties menu (§1816).
+   *
+   * ⚠⚠ **It used to be wired only for USER SECTIONS**, so Recent Tools, My Tools
+   * and every catalog category had no set-level menu at all — right-clicking
+   * them answered nothing. Hide belongs on all of them, so the menu is now on
+   * every set head and the section-only items are the conditional part.
+   *
+   * ⚠ Hide is offered ONLY because §1794's Tool Chest menu can bring the set
+   * back. A Hide without that is a one-way door out of the panel, and the panel
+   * is where a user would look for the way in.
+   */
+  const openSectionMenu = (e: React.MouseEvent, key: string, title: string, name: string | undefined, tools: readonly CustomTool[]) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const items: ContextMenuItem[] = [];
+    /*
+     * §1814 — "Legend: Creates a Markups Legend specific to the tools in the tool set." A legend
+     * MARKUP on this sheet counting what this set's tools tagged, matched by subject on every
+     * page. ⚠ Its subjects are a SNAPSHOT (`toolSetLegendSubjects`): the legend must read the
+     * same on a colleague's machine, which has no copy of this tool set.
+     * ⚠ Only tools that TAG a subject count (`toolPresetSubject`); a set with none offers the
+     * item disabled and says why, rather than placing a legend that can never list anything.
+     */
+    const subjects = toolSetLegendSubjects(tools);
+    items.push({
+      label: "Legend",
+      disabled: subjects.length === 0,
+      title:
+        subjects.length === 0
+          ? "None of this set's tools tags its markups with a subject, so a legend of this set would list nothing. Measurement tools with a subject do."
+          : `Place a legend of ${subjects.length} subject${subjects.length === 1 ? "" : "s"} from “${title}” on this sheet`,
+      onClick: () => bus.emit("legend:place", { scope: "toolset", toolSubjects: subjects, toolSetName: title }),
+    });
+    if (name != null) {
+      items.push(
+        { label: "Rename", onClick: () => setEditingSection(name) },
+        { label: "Delete section", onClick: () => deleteMyToolsSection(name, "toolbox") },
+      );
+    }
+    items.push({
+      label: "Hide this tool set",
+      separatorBefore: items.length > 0,
+      title: `Hide “${title}” — bring it back from the Tool sets menu at the top of this panel`,
+      onClick: () => setHidden(key, true),
+    });
+    setMenu({ x: e.clientX, y: e.clientY, items });
+  };
+
+  const section = (
+    key: string,
+    title: string,
+    tools: readonly CustomTool[],
+    set: ToolSet,
+    empty: string,
+    sectionName?: string,
+  ) => {
+    if (hiddenSections.includes(key)) return null;
+    const isCollapsed = collapsed[key];
+    const isEditing = sectionName != null && editingSection === sectionName;
+    return (
+      <section className="tbx-set" key={key}>
+        <button
+          className="tbx-set-head"
+          onClick={() => setCollapsed((c) => ({ ...c, [key]: !c[key] }))}
+          onContextMenu={(e) => openSectionMenu(e, key, title, sectionName, tools)}
+        >
+          <span className={`tbx-caret${isCollapsed ? " collapsed" : ""}`}>▾</span>
+          {isEditing ? (
+            <input
+              className="tbx-rename tbx-set-title"
+              autoFocus
+              defaultValue={sectionName}
+              onClick={(e) => e.stopPropagation()}
+              onBlur={(e) => {
+                renameMyToolsSection(sectionName!, e.target.value, "toolbox");
+                setEditingSection(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.currentTarget.blur();
+                if (e.key === "Escape") setEditingSection(null);
+              }}
+            />
+          ) : (
+            <span className="tbx-set-title">{title}</span>
+          )}
+          <span className="pnl-count">{tools.length}</span>
+        </button>
+        {!isCollapsed &&
+          (tools.length === 0 ? (
+            <p className="pnl-note tbx-empty">{empty}</p>
+          ) : (
+            <div className={`tbx-grid tbx-grid--${view}`}>{tools.map((t, i) => renderTool(t, set, i, tools))}</div>
+          ))}
+      </section>
+    );
+  };
+
+  // Read-only catalog categories (Default Tools + the Takeoff catalog), in the
+  // user's saved order.
+  const catalog = orderByKeys(
+    [
+      { key: "default", title: "Default Tools", tools: DEFAULT_TOOLS },
+      ...TAKEOFF_GROUPS.map((g) => ({ key: `tko-${g.group}`, title: g.label, tools: g.tools })),
+    ],
+    (c) => c.key,
+    categoryOrder,
+  );
+
+  /**
+   * ⚠⚠ **Every tool set this panel has, in display order — ONE list.**
+   *
+   * The panel used to spell its sets out at the render site and nowhere else.
+   * §1794's Tool Chest menu has to offer exactly the same sets, and writing them
+   * out a second time there is how `LINE_STYLES` became six places in four
+   * shapes and how `PAGE_TEMPLATES` and `MEDIA` drifted apart in membership
+   * (rules 7 and 36). A set added below appears in the menu without anyone
+   * remembering to add it — which is the property that matters, because a set
+   * missing from the menu can be HIDDEN with no way to bring it back.
+   */
+  const toolSets = [
+    { key: "recent", title: "Recent Tools", tools: recents, set: "recent" as ToolSet, empty: "Tools you apply appear here (cleared when the app closes).", sectionName: undefined as string | undefined },
+    { key: "my", title: "My Tools", tools: myTools.filter((t) => !t.section || !mySections.includes(t.section)), set: "my" as ToolSet, empty: "No saved tools yet. Select a markup and “Add selected to My Tools”.", sectionName: undefined as string | undefined },
+    ...mySections.map((name) => ({
+      key: `mysec-${name}`,
+      title: name,
+      tools: myTools.filter((t) => t.section === name),
+      set: "my" as ToolSet,
+      empty: `Empty — right-click a tool ▸ Move to “${name}”.`,
+      sectionName: name as string | undefined,
+    })),
+    ...catalog.map((c) => ({ key: c.key, title: c.title, tools: c.tools, set: "default" as ToolSet, empty: "", sectionName: undefined as string | undefined })),
+  ];
+
+  const setHidden = (key: string, hidden: boolean) =>
+    useSettingsStore.getState().update((st) => ({
+      ...st,
+      toolbox: {
+        ...st.toolbox,
+        hiddenSections: hidden
+          ? [...new Set([...st.toolbox.hiddenSections, key])]
+          : st.toolbox.hiddenSections.filter((k) => k !== key),
+      },
+    }));
+
+  /**
+   * §1794 **the Tool Chest menu** — every tool set, with a tick when it is
+   * shown. Selecting one toggles it.
+   *
+   * ⚠⚠ **This is what makes Hide safe, and it had to exist first.** §1816 says
+   * a hidden set is brought back *"from the Tool Chest menu at the top of the
+   * Tool Chest panel"* — so the way back lives in the panel HEADER, not inside
+   * a set's own context menu. Put it anywhere that a hidden set owns and hiding
+   * the last visible set leaves a panel with nothing in it and no way out but
+   * the Settings dialog.
+   */
+  const openSetsMenu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const anyHidden = toolSets.some((t) => hiddenSections.includes(t.key));
+    const items: ContextMenuItem[] = [
+      ...toolSets.map((t): ContextMenuItem => {
+        const hidden = hiddenSections.includes(t.key);
+        return {
+          label: `${hidden ? "\u00a0\u00a0" : "✓ "}${t.title}`,
+          title: hidden ? `Show “${t.title}” in the panel` : `Hide “${t.title}” from the panel`,
+          onClick: () => setHidden(t.key, !hidden),
+        };
+      }),
+      {
+        label: "Show all tool sets",
+        separatorBefore: true,
+        disabled: !anyHidden,
+        title: anyHidden ? undefined : "Nothing is hidden",
+        onClick: () =>
+          useSettingsStore.getState().update((st) => ({ ...st, toolbox: { ...st.toolbox, hiddenSections: [] } })),
+      },
+    ];
+    setMenu({ x: r.left, y: r.bottom, items });
+  };
+
+  return (
+    // ⚠ Touching this panel aims `Ctrl+Z` at the SETTINGS stack — the same
+    // claim the Stamp Collection makes, and `state/undoScopeStore.ts` explains it.
+    <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`} onPointerDownCapture={claimSettingsUndo}>
+      <div className="pnl-head">
+        <span className="pnl-title">Takeoff Hanger</span>
+        <button className="pnl-head-btn" onClick={openSetsMenu} aria-label="Tool sets" aria-haspopup="menu" title="Tool sets — show or hide">
+          ☰
+        </button>
+        <button className="pnl-head-btn" onClick={openPanelMenu} aria-label="Takeoff Hanger menu" aria-haspopup="menu" title="Takeoff Hanger menu">
+          ⋮
+        </button>
+      </div>
+
+      <div className="pnl-body pnl-scroll">
+        <div className="tbx-actions">
+          <button className="tbx-add-btn" onClick={addSelectionToMyTools} disabled={!capturable} title={capturable ? "Save the selected markup's style as a tool" : "Select a single line/shape/text markup to save it"}>
+            + Add selected to My Tools
+          </button>
+          {newSectionOpen ? (
+            <input
+              className="tbx-newsec"
+              autoFocus
+              placeholder="Section name…"
+              onBlur={(e) => {
+                addMyToolsSection(e.target.value, "toolbox");
+                setNewSectionOpen(false);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.currentTarget.blur();
+                if (e.key === "Escape") setNewSectionOpen(false);
+              }}
+            />
+          ) : (
+            <button className="tbx-add-btn tbx-newsec-btn" onClick={() => setNewSectionOpen(true)}>
+              + New section
+            </button>
+          )}
+        </div>
+        {toolSets.map((t) => section(t.key, t.title, t.tools, t.set, t.empty, t.sectionName))}
+        {/* ⚠ Every set hidden is a reachable state, and an empty panel with no
+            explanation is how a user concludes the panel is broken. The way out
+            is named, because it is not in this panel's body. */}
+        {toolSets.every((t) => hiddenSections.includes(t.key)) && (
+          <p className="pnl-note">
+            Every tool set is hidden. Use the <strong>Tool sets</strong> menu at the top of this panel to
+            show one again.
+          </p>
+        )}
+      </div>
+
+      <div className="tbx-foot">
+        <span className="tbx-foot-label">Size</span>
+        <input className="tbx-size" type="range" min={20} max={64} step={2} value={iconSize} onChange={(e) => setIconSize(Number(e.target.value))} aria-label="Tool size" />
+      </div>
+
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
+    </div>
+  );
+}

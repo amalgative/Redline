@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "externalBin": [
+      "binaries/tesseract"
+    ],
+    "resources": {
+      "binaries/lib/*": "lib/",
+      "binaries/tessdata/*": "tessdata/",
+      "binaries/tessdata/configs/*": "tessdata/configs/",
+      "binaries/tessdata/tessconfigs/*": "tessdata/tessconfigs/",
+      "binaries/licences/*": "licences/"
+    }
+  }
+}

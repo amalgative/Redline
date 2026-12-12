@@ -1,0 +1,6128 @@
+/* Design tokens (placeholder "Glassmorphic Dark" palette — refine in Phase 1). */
+:root {
+  --bg-app: #0f1013;
+  --bg-panel: #16181d;
+  --bg-elev: #1c1f26;
+  --border: #2a2e37;
+  /*
+   * ⚠⚠ **A SECOND border at WCAG 1.4.11's 3:1, for the few controls a border ALONE
+   * identifies** — the colour swatches and the native colour inputs, which carry an
+   * ARBITRARY fill and are bounded by nothing else. `--border` above reaches only
+   * 1.21-1.51 against its surfaces and is PINNED there deliberately
+   * (`themeContrast.test.ts`): a re-derived classification of all its rules
+   * (2026-09-19) found the rest are separators, panel edges, or controls a FILL
+   * already identifies, and every one of those is exempt.
+   *
+   * ⚠ **This literal is the DARK preset's value only, and it is a PRE-PAINT FALLBACK.**
+   * The live value is COMPUTED per palette by `strongBorder()` and written here by
+   * `applyTheme`, exactly as `--accent-fg` is — so it follows a custom theme too.
+   * ⚠ It is held equal to `strongBorder(THEME_PRESETS.dark)` by a test, because a
+   * hand-copied derived value is the kind that goes stale in silence.
+   */
+  --border-strong: #676a70;
+  --text: #e6e8ec;
+  --text-dim: #9aa0ab;
+  --accent: #00a2ff;
+  --accent-fg: #001018; /* auto-set to a contrasting color by the theme engine */
+  --selection: #00a2ff; /* selected-item highlight */
+  /*
+   * ⚠⚠⚠ **REFERENCED TWELVE TIMES IN THIS FILE AND DECLARED NOWHERE UNTIL
+   * 2026-09-03.** Every one of those hover rules resolved to nothing, so the
+   * hover state simply did not paint. One site had already worked around it
+   * locally — `var(--bg-hover, var(--bg-elev))` — without fixing the root, which
+   * is how a missing token survives being noticed.
+   *
+   * ⚠ `classNames.test.ts` cannot see this: it proves a CLASS resolves to a
+   * rule, not that the rule's CUSTOM PROPERTIES resolve to a value. That gap is
+   * closed by `themeTokens.test.ts`, added with this line.
+   *
+   * ⚠ Set to `--bg-elev` because that is what the existing workaround already
+   * assumed. It is NOT in `THEME_TOKENS`, so a custom theme does not get a
+   * separate control for it — it follows the elevated surface, which is the
+   * behaviour those twelve rules were written expecting.
+   */
+  --bg-hover: var(--bg-elev);
+  /*
+   * ⚠⚠ **THREE MORE NAMES FOR ONE THING, all read by this sheet and written by
+   * nothing until 2026-09-03.** `--bg` (a toggle, an input, a chip), `--bg-input`
+   * (two inputs) and `--bg-sunken` (a switch track) are every one of them "the
+   * recessed surface a control sits in", and every rule using them painted
+   * NOTHING — the control showed whatever was behind it.
+   *
+   * ⚠ `var(--bg-input, var(--bg-elev))` at `.pnl-inp` was the one site that
+   * worked, by fallback. `var(--bg-input, var(--bg))` and
+   * `var(--bg-sunken, var(--bg))` did NOT: a fallback chain whose every term is
+   * undeclared paints no more than a bare one, which is the case the first two
+   * versions of `themeTokens.test.ts` both missed.
+   *
+   * ⚠⚠ **THIS IS A VISIBLE CHANGE and it is worth a second opinion:** those
+   * controls were transparent and are now the app's darkest surface, which is
+   * what "sunken" and "input" were asking for. ⛔ Consolidating the three names
+   * into one is a separate tidy — aliasing them here fixes the paint without
+   * touching thirteen rules in the same commit.
+   */
+  --bg: var(--bg-app);
+  --bg-input: var(--bg-app);
+  --bg-sunken: var(--bg-app);
+  --danger: #ff5c5c;
+  --topbar-h: 44px;
+  --ui-scale: 1; /* interface size multiplier (chrome only; set by theme engine) */
+}
+
+/* Bind dockview's theme variables to our tokens so the dock (grip, tabs,
+   separators) follows the active theme. Overrides the themeAbyss defaults. */
+.dockroot {
+  --dv-group-view-background-color: var(--bg-app);
+  --dv-tabs-and-actions-container-background-color: var(--bg-panel);
+  --dv-activegroup-visiblepanel-tab-background-color: var(--bg-elev);
+  --dv-activegroup-hiddenpanel-tab-background-color: var(--bg-panel);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--bg-panel);
+  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--bg-panel);
+  --dv-activegroup-visiblepanel-tab-color: var(--text);
+  --dv-activegroup-hiddenpanel-tab-color: var(--text-dim);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--text);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--text-dim);
+  --dv-separator-border: var(--border);
+  --dv-tab-divider-color: var(--border);
+  --dv-paneview-header-border-color: var(--border);
+  --dv-icon-hover-background-color: var(--bg-elev);
+  --dv-active-sash-color: var(--accent);
+  --dv-tabs-container-scrollbar-color: var(--border);
+  --dv-tabs-and-actions-container-height: calc(28px * var(--ui-scale));
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: calc(13px * var(--ui-scale));
+  line-height: 1.4;
+  color: var(--text);
+  background: var(--bg-app);
+  overflow: hidden;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.topbar {
+  height: var(--topbar-h);
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.btn {
+  height: 28px;
+  padding: 0 14px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  border: 0;
+  border-radius: 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/**
+ * The DESTRUCTIVE button in a confirm.
+ *
+ * ⚠⚠ **This rule did not exist, and the class was already being used.**
+ * `FileChooser`'s overwrite prompt carries `btn btn-danger` on Replace and
+ * `btn btn-primary` on Keep it — with a comment saying the destructive action
+ * must not look primary — but neither modifier had a rule anywhere in the app.
+ * `.btn` IS the accent fill, so BOTH buttons rendered as the same blue block and
+ * the choice about destroying a file was a coin-toss. Seen by photographing the
+ * prompt, which is the only way it could be seen: nothing in either test suite
+ * renders CSS. `Move to Trash` had the same class and the same problem.
+ *
+ * ⚠ Outlined rather than filled-red, because that is the app's OWN destructive
+ * idiom — `.tool.danger` (danger text on a danger-tinted border). A red fill
+ * would be a second visual language for the same idea, and would also read as
+ * the recommended action by sheer weight.
+ */
+.btn-danger {
+  background: transparent;
+  color: var(--danger);
+  border: 1px solid rgba(255, 92, 92, 0.4);
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: rgba(255, 92, 92, 0.12);
+  border-color: var(--danger);
+}
+
+.toolgroup {
+  display: flex;
+  gap: 4px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border);
+}
+
+.tool {
+  height: 26px;
+  padding: 0 10px;
+  background: var(--bg-elev);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 0;
+  cursor: pointer;
+}
+
+.tool:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.tool.active {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.tool:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.tool.danger {
+  color: var(--danger);
+  border-color: rgba(255, 92, 92, 0.4);
+}
+
+.tool.danger:hover:not(:disabled) {
+  border-color: var(--danger);
+}
+
+.btn-row {
+  display: flex;
+  gap: 6px;
+}
+
+/* Inline text editor: reads as typing directly on the document — transparent
+   background, no shadow, just a faint dashed frame marking the edit region and an
+   accent caret. Padding is set inline (scaled to the zoom) to line the glyphs up
+   with where the committed text renders. */
+.text-editor-overlay {
+  z-index: 200;
+  margin: 0;
+  border: 1px dashed var(--accent);
+  background: transparent;
+  caret-color: var(--accent);
+  resize: none;
+  overflow: hidden;
+  outline: none;
+}
+
+/* Positioning context for on-canvas overlays (tool hints) that must sit above
+   the imperatively-appended canvases. */
+.viewport-wrap {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+/* Subtle usage hint for a multi-step tool, centred near the top of the canvas. */
+.tool-hint {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 90%;
+  padding: 5px 12px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  font-size: calc(11px * var(--ui-scale, 1));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+  pointer-events: none;
+  z-index: 50;
+  opacity: 0.92;
+}
+
+.setting {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border);
+  color: var(--text-dim);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.setting input {
+  cursor: pointer;
+}
+
+.spacer {
+  flex: 1 1 auto;
+}
+
+.title {
+  font-weight: 600;
+}
+
+.meta {
+  color: var(--text-dim);
+}
+
+.error {
+  color: var(--danger);
+}
+
+/* Row that holds the document stage plus an optional left/right quick-settings
+   bar. Fills the space between the top bars and the bottom sheet / status bar. */
+.stage-row {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: row;
+}
+.stage {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg-app);
+}
+
+/* Dockview host fills the stage; align its theme vars to our tokens. */
+.dockroot {
+  width: 100%;
+  height: 100%;
+}
+
+.dockroot .dv-react-part {
+  height: 100%;
+}
+
+/*
+ * ⚠⚠ A SPLIT'S DIVIDER MUST PAINT UNDER THE MENU BAR, or it eats menu clicks.
+ * dockview gives `.dv-sash` z-index 99 and nothing between it and the root makes
+ * a stacking context, so it competed with `.menubar` (50) — whose dropdowns are
+ * capped at 50 by that same context — and won. The sash is a transparent strip,
+ * so nothing LOOKED wrong: with two panes stacked, View ▸ Unsplit sat on the
+ * divider and a click on it did nothing (probe-multiview, measured 2026-09-16:
+ * elementFromPoint at the row's centre was `div.dv-sash`).
+ * ⚠ Only the sash. Isolating the whole dock would also sink the dialogs panels
+ * render (FlagsPanel, BookmarksPanel) under the menu bar. Drop targets stay
+ * high: they exist only mid-drag, when no menu is open.
+ */
+.dockroot .dv-split-view-container .dv-sash-container .dv-sash {
+  z-index: 40;
+}
+
+/* Menu bar */
+.menubar {
+  height: calc(28px * var(--ui-scale));
+  flex: 0 0 auto;
+  display: flex;
+  align-items: stretch;
+  padding: 0 6px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+  user-select: none;
+  -webkit-user-select: none;
+  position: relative;
+  z-index: 50;
+}
+
+/* Web build only: the menu bar is flush under the browser toolbar, so give it a
+   few px of top padding + extra height for a comfortable, non-cramped hit area.
+   (In the Tauri desktop build there is no browser chrome, so this is skipped.) */
+:root[data-web="true"] .menubar {
+  height: calc(34px * var(--ui-scale));
+  padding-top: 6px;
+  box-sizing: border-box;
+}
+
+.menu {
+  position: relative;
+  display: flex;
+}
+
+.menubar-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 10px;
+  margin-left: 6px;
+  border-left: 1px solid var(--border);
+}
+
+.mb-btn {
+  height: calc(22px * var(--ui-scale));
+  padding: 0 9px;
+  background: var(--bg-elev);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 0;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.mb-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.mb-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.menubar-spacer {
+  flex: 1 1 auto;
+}
+
+/*
+ * ⚠⚠ **THIS MESSAGE HAS ITS OWN ROW, AND IT IS NOT A FLEX ITEM OF `.menubar`.**
+ * It used to be, and `flex-shrink` — never its own `max-width: 40%`, whatever
+ * the handoff said — cut it. The bar's fixed chrome (menus 465px, actions
+ * 159px, the two selects 177px, profile 90px) wants 891px before the message
+ * asks for anything, so at the app's own `minWidth` of 800 the leftover was
+ * NEGATIVE and a failed save warned the user with ZERO characters. Measured
+ * 2026-08-29, re-measured in a second tree 2026-08-30, both by driving the app
+ * and counting characters whose Range rect lands inside the content box:
+ *
+ *   1280px (the DEFAULT window)   53 of 136 chars — clause cut mid-word
+ *    800px (the app's minWidth)    0 of 136 — nothing at all
+ *
+ * ⚠⚠ **No `max-width` value fixed that at any supported width**, which is why
+ * the cap is gone rather than raised: it never bound, so it never meant
+ * anything here. The row is `.menubar-msgrow` below, and it exists only while
+ * a message is showing — `MenuBar.tsx` renders it conditionally, so nothing is
+ * displaced when there is nothing to say.
+ *
+ * ⚠ The ellipsis is KEPT deliberately. A full-width row fits the save-failure
+ * sentence at 800px with room to spare, but no row is wide enough for every
+ * possible message (a long path in a reason string, say), and a message that
+ * silently wrapped the bar to two rows would move the canvas. See
+ * `probe-savebanner.mjs`, whose control asserts this element can still be cut.
+ */
+.menubar-error {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--danger);
+  background: none;
+  border: 0;
+  padding: 0 6px;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+  min-width: 0;
+}
+.menubar-error:hover {
+  text-decoration: underline;
+}
+/* The banner's one action — Reload, when part of the app failed to load
+   (engine/errors/assetLoad.ts). A real button beside the sentence, in the
+   danger colour so it reads as belonging to it. */
+.menubar-error-action {
+  flex: none;
+  color: var(--danger);
+  background: none;
+  border: 1px solid var(--danger);
+  border-radius: 4px;
+  padding: 0 8px;
+  margin-left: 4px;
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.start-browser-hint {
+  display: block;
+  margin-top: 8px;
+}
+.menubar-error-action:hover {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+}
+
+/*
+ * ⚠⚠ **A NOTICE IS NOT AN ERROR, AND THE COLOUR IS THE ENTIRE MESSAGE.**
+ * `.menubar-error` is `color: var(--danger)`, so reusing it unchanged for
+ * "saved, but …" would tell the user the save FAILED. The class is kept for the
+ * layout it already solves — max-width, ellipsis, click-to-dismiss — and only
+ * the colour changes.
+ *
+ * ⚠⚠ **THIS USED TO BE AN INLINE `style={{ color }}` IN `MenuBar.tsx`, AND THE
+ * REASON GIVEN FOR IT WAS FALSE.** That comment said `tokens.css` *"is
+ * byte-identical with amalgative_draft for its first ~2 378 lines"*, so a rule
+ * here would owe that repo a matching commit. **Measured 2026-08-29: the two
+ * files differ at LINE 1, BYTE 4** — and Draft's own copy opens with a banner
+ * saying exactly that, *"NOT a byte-identical prefix, and never grep for one …
+ * both files carried that claim; the editor's was corrected first."* The
+ * correction reached `tokens.css` and never reached `MenuBar.tsx`, which is the
+ * file somebody changing this colour actually opens.
+ *
+ * ⚠ Two-class specificity (0,2,0) rather than relying on source order, so it
+ * still wins if either rule moves.
+ */
+.menubar-error.menubar-notice {
+  color: var(--text-dim);
+}
+/* The notice's Reload (a newer web version is on the server, `ipc/webUpdate.ts`).
+   ⚠ Accent, not danger — nothing has failed. */
+.menubar-error-action.menubar-notice-action {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.menubar-error-action.menubar-notice-action:hover {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+/*
+ * ⚠⚠ **THE MESSAGE ROW — transient, and that is the point.** `MenuBar.tsx`
+ * renders this element only while an error or a notice is up, so it costs the
+ * canvas ~28px while a message is showing and nothing at all otherwise. Of the
+ * three options the ninth session left open — an own row, collapsing the theme
+ * and profile selects to icons below some width, or a toast outside the bar —
+ * this is the one that takes space from NO existing control at any width.
+ *
+ * ⚠ There is no media query and no breakpoint on purpose. The message was cut
+ * at 1600px too (102 of 134 characters, measured), so a rule that only engaged
+ * below 1024 would have left the widest windows still truncating; and a
+ * breakpoint is one more number to drift from the four the probe drives.
+ */
+.menubar-msgrow {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  min-height: calc(28px * var(--ui-scale));
+  padding: 0 6px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+  user-select: none;
+  -webkit-user-select: none;
+  position: relative;
+  /*
+   * ⚠ Under `.menubar`'s 50 so an open menu paints OVER this row rather than
+   * being clipped behind it — the dropdown opens straight into the space this
+   * row occupies. **Driven, not assumed** (2026-08-30, 1024px): the File
+   * dropdown's box is y 33–444 and the row's is y 34–62, so they genuinely
+   * overlap, and `document.elementFromPoint` inside the overlap returns a
+   * `.menu-item` belonging to the dropdown. `probe-savebanner.mjs` asserts it.
+   */
+  z-index: 49;
+}
+
+/* In its own row the message may use the whole width — the cap it had as a flex
+   item of the bar is exactly what stopped it saying anything at 800px. */
+.menubar-msgrow .menubar-error {
+  flex: 1 1 auto;
+  max-width: 100%;
+}
+
+/* Menu-bar icon toggle (Dark Sheets), left of the theme + profile dropdowns. */
+.mb-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(24px * var(--ui-scale));
+  height: calc(24px * var(--ui-scale));
+  margin-right: 6px;
+  padding: 0;
+  background: var(--bg-elev);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 0;
+  cursor: pointer;
+}
+.mb-icon-btn:hover {
+  border-color: var(--accent);
+}
+.mb-icon-btn.active {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+}
+.menubar-theme {
+  display: flex;
+  align-items: center;
+  margin-right: 6px;
+}
+
+.menu-title {
+  padding: 0 10px;
+  background: none;
+  border: 0;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.menu-title:hover,
+.menu-title.open {
+  background: var(--bg-elev);
+}
+
+.menu-dropdown {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  min-width: 210px;
+  padding: 4px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 0;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  z-index: 60;
+  /*
+   * ⚠⚠ **WITHOUT THESE TWO LINES A LONG MENU IS UNREACHABLE, not merely ugly.**
+   * The dropdown had no height limit and no scroll, so on a window shorter than
+   * the menu the overflow was CLIPPED by the window: Document ran past the
+   * bottom edge and everything below Compare Documents — Apply Redactions,
+   * Reduce File Size, Repair PDF, Preflight, Flatten Markups — could not be
+   * reached at all. Reported 2026-09-08.
+   *
+   * ⚠ The subtraction is the MENUBAR's own height expression, not a guess: the
+   * bar is this dropdown's offset parent and sits at the top of the webview
+   * (the title bar is native chrome, outside it), so the space beneath the bar
+   * is what the menu has. `--ui-scale` is in both, so this tracks the UI scale.
+   */
+  max-height: calc(100vh - 28px * var(--ui-scale) - 8px);
+  overflow-y: auto;
+}
+
+.menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* Submenu: a parent item that flies its children out to the right on hover. */
+.menu-subwrap {
+  position: relative;
+}
+
+.menu-parent.open {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.menu-arrow {
+  margin-left: auto;
+  color: inherit;
+  opacity: 0.8;
+  font-size: 0.8em;
+}
+
+.menu-submenu {
+  /*
+   * ⚠⚠ `fixed`, and POSITIONED FROM JS in `MenuBar.tsx` — it must escape
+   * `.menu-dropdown`, which scrolls and therefore CLIPS. As `absolute` at
+   * `left: 100%` it rendered outside that clip box and vanished entirely the
+   * day the dropdown gained `overflow-y`. See MenuRow's own note.
+   * ⚠ No `top`/`left` here: the inline style owns them, and a value here would
+   * win for the first paint and jump.
+   */
+  position: fixed;
+  min-width: 200px;
+  padding: 4px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 0;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  z-index: 61;
+  /*
+   * ⚠ Same guard as `.menu-dropdown`, weaker on purpose. A submenu opens beside
+   * the item that owns it, so its distance from the top of the window is not
+   * expressible here — this bounds it to the WINDOW, which keeps a long submenu
+   * scrollable rather than clipped, but one opened near the bottom still gets
+   * less room than it could use. ⚠ The complete answer is measuring and
+   * flipping, as `common/Select.tsx` does; that is a bigger change than the
+   * reported defect needed and is recorded here rather than silently skipped.
+   */
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+}
+
+.menu-item:hover:not(.disabled) {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.menu-item.disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.menu-check {
+  width: 12px;
+  flex: 0 0 auto;
+  color: var(--accent);
+}
+
+.menu-item:hover:not(.disabled) .menu-check {
+  color: var(--accent-fg);
+}
+
+.menu-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(16px * var(--ui-scale));
+  height: calc(16px * var(--ui-scale));
+  color: var(--text);
+}
+.menu-icon svg {
+  width: calc(15px * var(--ui-scale));
+  height: calc(15px * var(--ui-scale));
+}
+.menu-item:hover:not(.disabled) .menu-icon {
+  color: var(--accent-fg);
+}
+
+.menu-label {
+  flex: 1 1 auto;
+}
+
+.menu-shortcut {
+  color: var(--text-dim);
+  font-size: calc(11px * var(--ui-scale));
+}
+
+.menu-item:hover:not(.disabled) .menu-shortcut {
+  color: var(--accent-fg);
+}
+
+.menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border);
+}
+
+/* Non-clickable section heading inside a dropdown (tool groups). */
+.menu-header {
+  padding: 4px 10px 2px;
+  color: var(--text-dim);
+  font-size: calc(10px * var(--ui-scale));
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Bottom sheet (Markups List host) */
+.bottomsheet {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg-panel);
+  border-top: 1px solid var(--border);
+}
+
+.sheet-handle {
+  flex: 0 0 auto;
+  height: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: ns-resize;
+  background: var(--bg-elev);
+  border-bottom: 1px solid var(--border);
+  touch-action: none;
+}
+
+.sheet-handle:hover {
+  background: var(--border);
+}
+
+.sheet-grip {
+  width: 40px;
+  height: 3px;
+  border-radius: 0;
+  background: var(--text-dim);
+  opacity: 0.5;
+}
+
+/* Status bar footer */
+.statusbar {
+  flex: 0 0 auto;
+  height: calc(26px * var(--ui-scale));
+  /* Grid so the centre column (page-nav) is pinned to the exact middle of the
+     bar regardless of how wide the left/right groups are. */
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 2px;
+  padding: 0 8px;
+  background: var(--bg-panel);
+  border-top: 1px solid var(--border);
+  color: var(--text-dim);
+  font-size: calc(12px * var(--ui-scale));
+  white-space: nowrap;
+  /* visible so the layout popover can open upward; horizontal spill is clipped
+     by the body's own overflow:hidden at the viewport edge. */
+  overflow: visible;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Footer sections: left controls · centred page-nav · right controls. The side
+   cells clip (rather than overlap the centre) as a safety net; the JS collapse
+   hides whole groups by priority before it ever comes to that. */
+.sb-left,
+.sb-right {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  overflow: hidden;
+}
+.sb-right {
+  justify-content: flex-end;
+}
+/* Side groups keep their natural width (never squish) so that when they don't
+   fit their cell they OVERFLOW — which is what the JS collapse detects to hide
+   the next group by priority. */
+.sb-left > *,
+.sb-right > * {
+  flex: 0 0 auto;
+}
+.sb-center {
+  display: flex;
+  align-items: center;
+  justify-self: center;
+}
+
+.sb-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: calc(20px * var(--ui-scale));
+  padding: 0 8px;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  color: var(--text);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sb-toggle:hover {
+  background: var(--bg-elev);
+}
+
+/* Blue when the markups list is open. */
+.sb-toggle.active {
+  color: var(--accent);
+}
+
+.sb-chevron {
+  color: var(--text-dim);
+  font-size: 10px;
+}
+
+.sb-count {
+  min-width: 18px;
+  padding: 0 6px;
+  text-align: center;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 0;
+  color: var(--text-dim);
+  font-size: calc(11px * var(--ui-scale));
+}
+
+.sb-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 6px;
+  margin-left: 4px;
+  border-left: 1px solid var(--border);
+}
+
+.sb-btn {
+  height: calc(20px * var(--ui-scale));
+  min-width: 22px;
+  padding: 0 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-elev);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 0;
+  font: inherit;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sb-btn:hover:not(:disabled):not([aria-disabled="true"]):not(.active) {
+  border-color: var(--accent);
+}
+
+/* The small arrow beside the status bar's Snap button. */
+.sb-btn.sb-caret {
+  min-width: 14px;
+  padding: 0 3px;
+  margin-left: -1px;
+}
+/* The tick column of that arrow's menu — a fixed width, so the three labels line up. */
+.sb-snap-check {
+  display: inline-block;
+  width: 14px;
+  color: var(--accent);
+}
+
+.sb-btn.sb-icon {
+  padding: 0 5px;
+}
+.sb-btn.sb-icon svg {
+  display: block;
+  width: calc(15px * var(--ui-scale));
+  height: calc(15px * var(--ui-scale));
+}
+
+.sb-zoom {
+  width: 96px;
+  height: 4px;
+  cursor: pointer;
+  accent-color: var(--accent);
+}
+
+.sb-zoompct {
+  /* Fixed width (fits up to "6400%") so the % — the right edge of the left
+     cluster — holds its position as the digit count changes; it only moves when
+     the whole zoom group collapses. */
+  width: calc(52px * var(--ui-scale));
+  text-align: right;
+  color: var(--text);
+  border-left: 0;
+  padding: 0 4px;
+}
+
+/* Responsive-collapse: peripheral groups hidden by priority when the bar is too
+   narrow to fit them (see StatusBar's ResizeObserver). */
+.sb-hidden {
+  display: none !important;
+}
+
+.sb-pagelabel {
+  border-left: 0;
+  padding: 0 6px;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+/* Click-to-edit text (zoom % / page number) — looks like the label, hints edit. */
+.sb-editable {
+  background: none;
+  border: 0;
+  font: inherit;
+  cursor: text;
+}
+.sb-editable:hover:not(:disabled) {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.sb-editable:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.sb-numinput {
+  width: calc(44px * var(--ui-scale));
+  height: calc(18px * var(--ui-scale));
+  padding: 0 4px;
+  background: var(--bg-elev);
+  color: var(--text);
+  border: 1px solid var(--accent);
+  border-radius: 0;
+  font: inherit;
+  text-align: right;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+/* Hide the native number-input spinner arrows. */
+.sb-numinput::-webkit-outer-spin-button,
+.sb-numinput::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.sb-pages {
+  border-left: 0;
+  padding-left: 0;
+  margin-left: 0;
+}
+
+.sb-preset:disabled,
+.sb-btn:disabled,
+.sb-btn[aria-disabled="true"],
+.sb-zoom:disabled,
+.sb-toggle:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.sb-btn.active {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+}
+
+.sb-spacer {
+  flex: 1 1 auto;
+}
+
+/* Reusable custom Select (square, portaled popup) */
+.uisel {
+  height: calc(26px * var(--ui-scale));
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 8px;
+  background: var(--bg-elev);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 0;
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.uisel:hover:not(:disabled),
+.uisel[aria-expanded="true"] {
+  border-color: var(--accent);
+}
+
+.uisel:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.uisel-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: inline-flex;
+  align-items: center;
+}
+.uisel-label svg {
+  display: block;
+  width: calc(15px * var(--ui-scale));
+  height: calc(15px * var(--ui-scale));
+}
+
+.sb-toggle-ico {
+  display: inline-flex;
+  align-items: center;
+}
+.sb-toggle-ico svg {
+  display: block;
+  width: calc(15px * var(--ui-scale));
+  height: calc(15px * var(--ui-scale));
+}
+
+.uisel-caret {
+  flex: 0 0 auto;
+  color: var(--text-dim);
+  font-size: 10px;
+}
+
+.uisel-popup {
+  padding: 4px;
+  max-height: 264px;
+  overflow-y: auto;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  /*
+   * ⚠⚠⚠ **ABOVE THE LICENCE GATE, and it was 300 — which made the gate's
+   * language chooser IMPOSSIBLE TO OPEN.**
+   *
+   * `Select` portals its list to `document.body`, so it competes in the ROOT
+   * stacking context with whatever opened it. `.lic-overlay` in the vendored
+   * `licensing/ui/licensing.css` is `position: fixed; inset: 0; z-index: 9999`
+   * with an OPAQUE background — so at 300 the list opened, stayed in the DOM,
+   * and painted entirely behind the gate. The trigger focused, nothing
+   * appeared, and it read as a dead control.
+   *
+   * ⚠ Found in DRAFT, by driving its AppImage: two input paths focused the
+   * trigger with no menu, then reproducing the gate's rule in a browser and
+   * asking `elementFromPoint` what was on top. **All three applications carried
+   * the same 300/9999 pair.**
+   *
+   * ⚠⚠ **BUT THE GATE HALF IS LATENT HERE, AND THE COMMIT THAT LANDED THIS SAID
+   * OTHERWISE.** `4a4396d`'s message claims *"its gate has a language chooser
+   * for the same reason Draft's does"*. **Redline's gate has none** —
+   * `main.tsx` renders `<LicenseGate host={redlineHost}>` with no
+   * `languageChooser`, the prop is optional, and the vendored `LicenseGate.tsx`
+   * says it outright: *"Redline and Sequence pass nothing and render nothing."*
+   * Only Draft passes one. Flagged by Draft 2026-08-29 and verified here.
+   * The FIX is right; only the stated reason was, and a published commit message
+   * cannot be corrected — so the correction lives here and in `HANDOFF.md`.
+   *
+   * ⚠ **The half that was LIVE here is the tooltip**: at 300 this sat under
+   * `.tooltip` (9000), so a menu somebody opened on purpose rendered beneath a
+   * hover hint. Deliberately above it now.
+   */
+  z-index: 10000;
+}
+
+.uisel-option {
+  padding: 5px 10px;
+  color: var(--text);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* Right-click context menu: tighter, smaller rows, as tall as its items — up to the
+   window. ⚠ It used to say `max-height: none; overflow: visible` ("no scroll, it flips to
+   stay on-screen"), and flipping only helps a menu SHORTER than the window: the Markups
+   List's Group by menu lists every column and ran off the bottom with no way to reach its
+   end. Capped to the window now, and it scrolls (`ContextMenu.tsx` keeps it open while it
+   does). */
+.context-menu {
+  max-height: calc(100vh - 12px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 3px;
+  min-width: 150px;
+}
+/* An item that opens a fly-out: its caret sits at the far edge, and it stays lit while
+   the fly-out is open so it is plain which item the second list belongs to. */
+.context-menu .uisel-option.ctx-parent {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+.context-menu .ctx-label {
+  flex: 1 1 auto;
+}
+.context-menu .ctx-caret {
+  opacity: 0.7;
+  font-size: 0.85em;
+}
+/* The tick column of a list of choices — a fixed width, ticked or not, so labels align. */
+.context-menu .ctx-tick {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 1.3em;
+}
+.context-menu .uisel-option.ctx-open:not(.disabled) {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+/* One above the menu it came from, so it never opens underneath its own parent. */
+.uisel-popup.context-submenu {
+  z-index: 10003;
+}
+
+/*
+ * ⚠⚠ **THESE TWO USED TO BE INLINE STYLES ON `ContextMenu.tsx` — 320 and 321 —
+ * AND AN INLINE STYLE BEATS A CLASS.** So the element declared
+ * `className="uisel-popup context-menu"`, whose entire documented purpose above
+ * is to sit at 10000, and then painted at **321** anyway. The class was dead on
+ * the one element that most looked like it was using it.
+ *
+ * ⚠⚠ **`uiselPopupZIndex.test.ts` COULD NOT SEE IT.** That guard reads the
+ * stylesheets and compares numbers; an inline style is not in a stylesheet, so
+ * it stayed green about an element sitting three orders of magnitude below
+ * where it claimed to be. **A guard blind in the direction it is pointed.**
+ * The values live here now precisely so that guard can read them, and it has
+ * been taught to refuse an inline `zIndex` on anything carrying `uisel-popup`.
+ *
+ * ⚠ Found by the Draft session 2026-08-29, which surveyed all five Amalgative
+ * apps and fixed its own. ⚠ **Draft's severity does not transfer unexamined:**
+ * measured here, the only things above 321 that a context menu can meet are
+ * `.tooltip` (9000), the licence gate (9999, modal) and `.uisel-popup` (10000).
+ * Redline's `Tooltip` hides on `mousedown`, `mouseleave` and `blur`, so the
+ * overlap needs a focus-shown tooltip and a right-click that does not blur it —
+ * narrow, not the routine collision Draft has. **The defect fixed here is the
+ * dead class and the false reading it gives every future editor**, with the
+ * paint order as the consequence rather than the headline.
+ *
+ * ⚠ 10001/10002 rather than sharing 10000: among EQUAL z-indexes DOM order
+ * decides, and nobody decided that. Draft and Sequence picked the same two
+ * numbers independently.
+ */
+.context-menu-backdrop {
+  z-index: 10001;
+}
+.uisel-popup.context-menu {
+  z-index: 10002;
+}
+.context-menu .uisel-option {
+  padding: 3px 10px;
+  font-size: calc(12px * var(--ui-scale, 1));
+  line-height: 1.35;
+  border-radius: 0;
+}
+.context-menu .uisel-option:hover:not(.disabled) {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.uisel-option.highlight {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.uisel-option.selected {
+  font-weight: 600;
+}
+
+.uisel-option.disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* §62.2 — the font picker. ⚠ The POPUP does not scroll, its LIST does: `.uisel-popup`
+   scrolls as a whole, which would carry the search field out of view. */
+.uisel-popup.font-picker-pop {
+  display: flex;
+  flex-direction: column;
+  max-height: 360px;
+  overflow: hidden;
+}
+.font-picker-search {
+  flex: 0 0 auto;
+  margin: 0 0 4px;
+  padding: 4px 6px;
+  background: var(--bg-input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  font: inherit;
+}
+.font-picker-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+.font-picker-note {
+  padding: 4px 10px;
+  color: var(--text-dim);
+  font-size: 0.9em;
+  white-space: normal;
+  max-width: 280px;
+}
+/* §45.1 — Edit Text. */
+.modal.edit-text-dialog {
+  max-width: 520px;
+}
+.edit-text-other-font {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.edit-text-dialog .frow input {
+  flex: 1 1 auto;
+  min-width: 280px;
+}
+/* §45.2 — Edit Paragraph: the paragraph as one flowing text. ⚠ Its own rule, not
+   `.pnl-textarea`: that one is sized by a PANEL's column and inherits a panel's colours, and
+   in a dialog it rendered as a narrow white box over the hint above it (seen in the probe's
+   screenshot — it resolved as a class and looked wrong, which is what Rule 81 is for). */
+.edit-paragraph-text {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 9em;
+  margin: 8px 0;
+  padding: 6px 8px;
+  resize: vertical;
+  font: inherit;
+  line-height: 1.4;
+  background: var(--bg-elev);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 0;
+}
+
+/* §58.1 — Save a Copy as PDF/A. */
+.modal.pdfa-dialog {
+  max-width: 560px;
+}
+.pdfa-font {
+  gap: 12px;
+}
+.pdfa-font select {
+  min-width: 200px;
+}
+.pdfa-report {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  line-height: 1.5;
+}
+
+/* §62.4 — a saved family this computer lacks: still shown, visibly not drawn in itself. */
+.uisel.font-missing .uisel-label {
+  font-style: italic;
+  text-decoration: underline dotted;
+}
+.props-toggle:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* Context sizing */
+.frow .uisel {
+  width: 160px;
+}
+
+.mk-status .uisel {
+  width: 100%;
+  height: calc(22px * var(--ui-scale));
+}
+
+.sb-group .uisel {
+  height: calc(20px * var(--ui-scale));
+  padding: 0 7px;
+  gap: 5px;
+}
+
+.sb-item {
+  padding: 0 8px;
+  border-left: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.sb-file {
+  color: var(--text);
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Feet + inches entry (calibration dialog): two inputs with unit labels. */
+.cal-ftin {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cal-ftin input {
+  width: 64px;
+}
+
+.cal-ftin-sym {
+  color: var(--text-dim);
+}
+
+.sb-scale {
+  color: var(--text);
+}
+
+.sb-scale-off {
+  color: var(--text-dim);
+}
+
+.sb-cursor {
+  font-variant-numeric: tabular-nums;
+  min-width: 168px;
+}
+
+/* Markups List panel */
+.mk-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-panel);
+}
+
+.mk-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* Search bar (toggled by the gutter magnifier). */
+.mk-searchbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel);
+}
+
+.mk-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: calc(22px * var(--ui-scale));
+  padding: 0 6px;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg-app);
+  border: 1px solid var(--border);
+  border-radius: 0;
+  outline: none;
+}
+
+.mk-search-input:focus {
+  border-color: var(--accent);
+}
+
+.mk-search-clear {
+  flex: 0 0 auto;
+  width: calc(18px * var(--ui-scale));
+  height: calc(18px * var(--ui-scale));
+  padding: 0;
+  font-size: calc(14px * var(--ui-scale));
+  line-height: 1;
+  color: var(--text-dim);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.mk-search-clear:hover {
+  color: var(--text);
+}
+
+.mk-search-count {
+  flex: 0 0 auto;
+  color: var(--text-dim);
+  font-size: calc(11px * var(--ui-scale));
+  font-variant-numeric: tabular-nums;
+}
+
+/* Gutter header holds the column chooser + the search magnifier. */
+.mk-gutter-tools {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+}
+
+.mk-search-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(18px * var(--ui-scale));
+  height: calc(18px * var(--ui-scale));
+  padding: 0;
+  color: var(--text-dim);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  cursor: pointer;
+}
+
+.mk-search-btn:hover {
+  color: var(--text);
+}
+
+.mk-search-btn.active {
+  color: var(--accent);
+}
+
+/* Leading gutter column: the column-chooser lives in its header cell; each body
+   cell holds the per-markup show/hide eye toggle. */
+.mk-gutter {
+  width: 1%;
+  padding: 0 !important;
+  text-align: center;
+}
+
+/* Per-row canvas-visibility eye toggle. */
+.mk-eye {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(20px * var(--ui-scale));
+  height: calc(18px * var(--ui-scale));
+  padding: 0;
+  color: var(--text-dim);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  cursor: pointer;
+}
+
+.mk-eye:hover {
+  color: var(--text);
+}
+
+/* Hidden markup: the eye reads "off", and the row's data cells dim (the eye
+   itself stays legible so it can be toggled back). */
+.mk-eye.off {
+  color: var(--accent);
+}
+
+.mk-row.mk-hidden td:not(.mk-gutter) {
+  opacity: 0.4;
+}
+
+/* Column chooser button (down-arrow) + popup menu. */
+.mk-cols {
+  position: relative;
+  display: inline-flex;
+}
+
+.mk-cols-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(18px * var(--ui-scale));
+  height: calc(18px * var(--ui-scale));
+  padding: 0;
+  color: var(--text-dim);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  cursor: pointer;
+}
+
+.mk-cols-btn:hover {
+  color: var(--text);
+  background: var(--bg-panel);
+}
+
+/* Portaled to <body> (position + placement set inline, edge-aware). */
+.mk-cols-menu {
+  z-index: 300;
+  min-width: 140px;
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 4px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  scrollbar-width: thin;
+}
+
+.mk-cols-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  font-size: calc(12px * var(--ui-scale));
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.mk-cols-item:hover {
+  background: var(--bg-panel);
+}
+
+.mk-cols-item input {
+  accent-color: var(--accent);
+}
+
+/* "Add column…" at the foot of the column chooser, and the name box it turns into. */
+.mk-cols-add {
+  margin-top: 4px;
+  padding: 4px 8px 2px;
+  border-top: 1px solid var(--border);
+}
+.mk-cols-addbtn {
+  padding: 2px 0;
+  font: inherit;
+  font-size: calc(12px * var(--ui-scale));
+  color: var(--accent);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.mk-cols-add .mk-edit-input {
+  width: 100%;
+}
+
+/* Saved views: the menu's rows — a name to apply, and a × to delete. */
+.mk-views-menu {
+  min-width: 190px;
+}
+.mk-views-none {
+  margin: 0;
+  padding: 4px 8px;
+  font-size: calc(12px * var(--ui-scale));
+  color: var(--text-dim);
+}
+.mk-views-item {
+  display: flex;
+  align-items: center;
+}
+.mk-views-item:hover {
+  background: var(--bg-panel);
+}
+.mk-views-apply {
+  flex: 1 1 auto;
+  padding: 4px 8px;
+  font: inherit;
+  font-size: calc(12px * var(--ui-scale));
+  color: var(--text);
+  text-align: left;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.mk-views-del {
+  flex: 0 0 auto;
+  width: 20px;
+  padding: 0;
+  font: inherit;
+  color: var(--text-dim);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.mk-views-del:hover {
+  color: var(--danger, var(--text));
+}
+.mk-cols-add .mk-cols-addbtn {
+  display: block;
+}
+
+/* Group by: a heading row per group. Click folds it. */
+.mk-group {
+  cursor: pointer;
+  background: var(--bg-panel);
+}
+.mk-group td {
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--border);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.mk-group:hover {
+  background: var(--bg-elev);
+}
+.mk-group-chev {
+  display: inline-block;
+  width: 14px;
+  color: var(--text-dim);
+}
+.mk-group-name {
+  color: var(--text);
+}
+.mk-group-count {
+  margin-left: 8px;
+  font-weight: 400;
+  color: var(--text-dim);
+}
+/* The tick column of the Group by menu. */
+.mk-group-tick {
+  display: inline-block;
+  width: 14px;
+  color: var(--accent);
+}
+
+.mk-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: calc(12px * var(--ui-scale));
+}
+
+.mk-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  text-align: left;
+  padding: 6px 10px;
+  font-weight: 600;
+  color: var(--text-dim);
+  background: var(--bg-elev);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.mk-table td {
+  height: calc(24px * var(--ui-scale));
+  padding: 0 10px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+/* Sortable header: the label is a full-cell button with a direction caret. */
+.mk-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: -6px -10px;
+  padding: 6px 10px;
+  width: calc(100% + 20px);
+  font: inherit;
+  font-weight: 600;
+  color: inherit;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  cursor: pointer;
+}
+
+.mk-sort:hover {
+  color: var(--text);
+  background: var(--bg-panel);
+}
+
+.mk-sort.active {
+  color: var(--text);
+}
+
+.mk-sort-caret {
+  font-size: calc(9px * var(--ui-scale));
+  color: var(--accent);
+}
+
+/**
+ * A reply row in a markup's thread — read-only for 1.0.
+ *
+ * ⚠⚠ **This file is NOT byte-for-byte with `amalgative_draft`, whatever the
+ * comment here used to say — measured 2026-08-20.** 4,493 lines against Draft's
+ * 5,150, sharing 84%, and **the two diverge at line 13**, inside the `:root`
+ * token block itself (Draft carries version-graph lane colours this repo has no
+ * use for). The "byte-identical for its first ~2,378 lines" claim further down
+ * is wrong the same way.
+ *
+ * ⚠ What is really true: LONG RUNS are shared — `E119-1177`, `E1191-1496`,
+ * `E1498-1844`, `E1846-2184` — and each product has appended its own panels
+ * around them. So a change to a rule inside a shared run is worth carrying
+ * across; a new rule for a panel only this product has is not.
+ *
+ * ⚠ THIS RULE is one of the divergences: it does not exist in Draft, which has
+ * no Markups List. It was added under the byte-for-byte comment, by the commit
+ * that wrote it — so the invariant was already broken by the change asserting it.
+ *
+ * This rule stays deliberately minimal: the indent is inline (it is per-depth
+ * data, not a style) and this only softens the row so a thread reads as
+ * subordinate to the markup above it.
+ */
+.mk-row.mk-reply td:not(.mk-gutter) {
+  font-size: 0.94em;
+  color: var(--text-dim, inherit);
+}
+
+.mk-row {
+  cursor: pointer;
+}
+
+.mk-row:hover {
+  background: var(--bg-elev);
+}
+
+.mk-selected {
+  background: color-mix(in srgb, var(--selection) 18%, transparent);
+}
+
+.mk-selected:hover {
+  background: color-mix(in srgb, var(--selection) 26%, transparent);
+}
+
+.mk-num,
+.mk-page {
+  color: var(--text-dim);
+  text-align: right;
+  width: 1%;
+}
+
+.mk-subject {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mk-bookmark {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-dim);
+}
+
+/* Checkbox columns (Checkmark, Lock). */
+.mk-check {
+  width: 1%;
+  text-align: center;
+}
+
+.mk-check input {
+  accent-color: var(--accent);
+  cursor: pointer;
+  vertical-align: middle;
+}
+
+/* Comments + custom column cells (double-click to edit). */
+.mk-comments {
+  max-width: 260px;
+}
+
+.mk-custom {
+  max-width: 200px;
+}
+
+/* Draggable header (column reorder). */
+.mk-table thead th.mk-draggable {
+  cursor: grab;
+}
+
+.mk-table thead th.mk-drag-over {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.mk-editable {
+  display: block;
+  min-width: 24px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: text;
+}
+
+.mk-edit-input {
+  width: 100%;
+  height: calc(20px * var(--ui-scale));
+  padding: 0 4px;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg-app);
+  border: 1px solid var(--accent);
+  border-radius: 0;
+  outline: none;
+}
+
+.mk-date {
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.mk-swatch {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--text);
+  border-radius: 0;
+  vertical-align: middle;
+}
+
+/* Portaled hover/focus tooltip (ui/common/Tooltip.tsx) */
+.tooltip {
+  position: fixed;
+  z-index: 9000;
+  pointer-events: none;
+  max-width: 260px;
+  padding: 3px 7px;
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: nowrap;
+  color: var(--text);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 0;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+.tooltip[data-placement="left"] { transform: translate(-100%, -50%); }
+.tooltip[data-placement="right"] { transform: translate(0, -50%); }
+/* top/bottom: horizontal anchor depends on data-align (keeps it on-screen). */
+.tooltip[data-placement="top"] { transform: translate(-50%, -100%); }
+.tooltip[data-placement="top"][data-align="start"] { transform: translate(0, -100%); }
+.tooltip[data-placement="top"][data-align="end"] { transform: translate(-100%, -100%); }
+.tooltip[data-placement="bottom"] { transform: translate(-50%, 0); }
+.tooltip[data-placement="bottom"][data-align="start"] { transform: translate(0, 0); }
+.tooltip[data-placement="bottom"][data-align="end"] { transform: translate(-100%, 0); }
+
+/* Quick-settings / properties bar (top, below the menu) */
+.props-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: calc(30px * var(--ui-scale));
+  padding: 0 8px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+  font-size: calc(12px * var(--ui-scale));
+  overflow-x: auto;
+  white-space: nowrap;
+  user-select: none;
+  -webkit-user-select: none;
+  z-index: 40;
+}
+.props-label {
+  color: var(--text-dim);
+  font-size: calc(11px * var(--ui-scale));
+  padding-right: 4px;
+}
+.props-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  border-left: 1px solid var(--border);
+  height: 70%;
+}
+.props-group:first-of-type { border-left: none; }
+.props-ctl {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--text);
+}
+.props-ctl input[type="number"] { width: calc(46px * var(--ui-scale)); }
+/* Opacity sliders match the status-bar zoom slider (thin track, accent thumb). */
+.props-ctl input[type="range"] {
+  width: calc(64px * var(--ui-scale));
+  height: 4px;
+  cursor: pointer;
+  accent-color: var(--accent);
+}
+/* ⚠ WCAG 1.4.11: the fill here is ARBITRARY (a colour the user picked or the app
+   sampled), so this border is the control's ONLY boundary. See `strongBorder()`. */
+.props-ctl input[type="color"] {
+  width: 20px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  cursor: pointer;
+}
+.props-swatch {
+  display: none; /* the native color input shows the swatch; keep markup simple */
+}
+.props-ico { color: var(--text-dim); }
+.props-comment {
+  width: calc(90px * var(--ui-scale));
+  height: 18px;
+  padding: 0 4px;
+  background: var(--bg-elev);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 0;
+  font: inherit;
+}
+.props-comment:focus { outline: none; border-color: var(--accent); }
+
+/* Editable size combobox (font size / stroke width): text field + preset caret,
+   styled to match the square Select. No spinner arrows. */
+.numsel {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 0;
+}
+.numsel:focus-within { border-color: var(--accent); }
+.numsel-input {
+  width: calc(30px * var(--ui-scale));
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: right;
+  padding: 0 2px;
+  font: inherit;
+  -moz-appearance: textfield;
+}
+.numsel-input::-webkit-outer-spin-button,
+.numsel-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.numsel-input:focus { outline: none; }
+.numsel-suffix {
+  color: var(--text-dim);
+  font-size: calc(10px * var(--ui-scale));
+  padding-right: 1px;
+}
+.numsel-caret {
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 0 3px;
+  font-size: calc(10px * var(--ui-scale));
+  line-height: 1;
+}
+.numsel-caret:hover { color: var(--accent); }
+
+/* Colour swatch with a palette popup (fill / highlight — includes a "None"). */
+.colorfield {
+  width: 22px;
+  height: 16px;
+  border: 1px solid var(--border);
+  border-radius: 0;
+  padding: 0;
+  cursor: pointer;
+  background: var(--bg-elev);
+}
+.colorfield--none {
+  background:
+    linear-gradient(to top left, transparent calc(50% - 1px), var(--danger) 50%, transparent calc(50% + 1px)),
+    var(--bg-elev);
+}
+.colorfield-pop {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  padding: 6px;
+  z-index: 100;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: max-content;
+}
+.colorfield-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 18px);
+  gap: 4px;
+}
+/* ⚠ WCAG 1.4.11: the fill here is ARBITRARY (a colour the user picked or the app
+   sampled), so this border is the control's ONLY boundary. See `strongBorder()`. */
+.colorfield-sw {
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--border-strong);
+  border-radius: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.colorfield-sw.selected {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+}
+.colorfield-none,
+.colorfield-custom {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: none;
+  border: 0;
+  color: var(--text);
+  cursor: pointer;
+  padding: 2px 0;
+  font: inherit;
+  position: relative;
+}
+.colorfield-none.selected { color: var(--accent); }
+/* ⚠ WCAG 1.4.11: the fill here is ARBITRARY (a colour the user picked or the app
+   sampled), so this border is the control's ONLY boundary. See `strongBorder()`. */
+.colorfield-none-sw {
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--border-strong);
+  background:
+    linear-gradient(to top left, transparent calc(50% - 1px), var(--danger) 50%, transparent calc(50% + 1px)),
+    var(--bg-elev);
+}
+.props-toggle {
+  min-width: 22px;
+  height: 20px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+  border-radius: 0;
+}
+.props-toggle.on {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+}
+
+/* Quick-settings bar edges. Top (default) = border-bottom; bottom flips it. */
+/* Nothing to edit (navigation tool, no selection) with "reserve its space" on: the
+   bar keeps its background and border and only its controls go. ⚠ Not
+   `visibility: hidden` on the bar — that painted the strip in the app background
+   instead, so the bar changed colour on every select/deselect. */
+.props-bar--idle { pointer-events: none; }
+.props-bar--idle > * { visibility: hidden; }
+.props-bar--bottom {
+  border-bottom: none;
+  border-top: 1px solid var(--border);
+}
+/* Left/right = a vertical strip: controls stack top-to-bottom and the bar takes
+   a fixed width instead of a fixed height. */
+.props-bar--vertical {
+  flex-direction: column;
+  align-items: stretch;
+  height: auto;
+  width: calc(190px * var(--ui-scale));
+  padding: 6px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  white-space: normal;
+  border-bottom: none;
+}
+.props-bar--left { border-right: 1px solid var(--border); }
+.props-bar--right { border-left: 1px solid var(--border); }
+.props-bar--vertical .props-label {
+  padding: 0 0 4px;
+}
+.props-bar--vertical .props-group {
+  border-left: none;
+  border-top: 1px solid var(--border);
+  height: auto;
+  width: 100%;
+  padding: 6px 0 0;
+  flex-wrap: wrap;
+}
+.props-bar--vertical .props-group:first-of-type { border-top: none; }
+.props-bar--vertical .props-ctl { flex: 1 1 auto; }
+.props-bar--vertical .props-ctl input[type="number"],
+.props-bar--vertical .props-ctl input[type="range"] { width: 100%; }
+
+.mk-swatch-edit {
+  cursor: pointer;
+  position: relative;
+}
+
+.mk-empty td {
+  padding: 16px 10px;
+  color: var(--text-dim);
+  text-align: center;
+}
+
+.viewport {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  touch-action: none;
+}
+
+/* Selectable text overlay (pdf.js text layer). Laid out at scale 1 and
+   CSS-transformed onto the raster; click-through unless the Text Select tool is
+   active. Text is transparent — only the native selection highlight shows. */
+.text-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  overflow: hidden;
+  line-height: 1;
+  z-index: 3;
+  pointer-events: none;
+  forced-color-adjust: none;
+}
+
+/**
+ * ⚠⚠ ABOVE the interaction canvas, and without this the overlay never sees a
+ * pointer at all. `CanvasStack` stacks its four canvases at z-index 1-4, so the
+ * interaction canvas covered this at 3: `elementFromPoint` over a text span
+ * returned the CANVAS, no drag ever reached a span, and `window.getSelection()`
+ * stayed empty. Text Select and the text Highlight tool could not work by
+ * pointer — measured in single mode on shipped code, so it long predates the
+ * continuous column.
+ *
+ * ⚠ Only while ACTIVE. The inactive overlay is `pointer-events: none` and must
+ * stay click-through, or it would swallow every drawing tool's gesture. Raising
+ * it unconditionally is the version of this fix that breaks the app.
+ *
+ * ⚠ The viewport's own handlers are on the CONTAINER, so they still fire —
+ * events from a span bubble to it exactly as events from the canvas did.
+ */
+.text-layer.active {
+  pointer-events: auto;
+  z-index: 5;
+}
+
+.text-layer span,
+.text-layer br {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/**
+ * ⚠⚠⚠ pdf.js 6 STOPPED SIZING ITS OWN SPANS, AND WE NEVER SHIPPED ITS CSS.
+ *
+ * 4.10.38 wrote the geometry INLINE on every span:
+ *
+ *   style="font-size: calc(var(--scale-factor)*85.68px); transform: scaleX(1.03668)"
+ *
+ * 6.3.289 writes CUSTOM PROPERTIES instead and expects a stylesheet to turn
+ * them into geometry:
+ *
+ *   style="--font-height: 85.68px; --scale-x: 1.0366760027647006"
+ *
+ * We render pdf.js's text layer into our OWN `.text-layer` host and have never
+ * shipped `pdf_viewer.css` — which cost nothing while the spans styled
+ * themselves. Measured 2026-09-06, same document, same host, both engines:
+ *
+ *   engine     computed font-size     span rect
+ *   4.10.38    85.68px                255.55 x 69.68
+ *   6.3.289    13px  (the DEFAULT)    37.42 x 10.57
+ *
+ * ⚠⚠ **Every span collapses to the browser's default font size**, so the whole
+ * text layer sits at roughly a seventh of its true size, misaligned with the
+ * glyphs beneath it. Nothing throws, nothing warns, and the page LOOKS right —
+ * the layer is `color: transparent`.
+ *
+ * ▶ It surfaced as two probes failing on a text drag that would not cross a
+ * page gap, because a DOM `Range` walks boxes and these boxes are the wrong
+ * ones. ⚠ That is the narrowest symptom of a layer-wide defect: selection
+ * ACCURACY on a single page was wrong too and no assertion covered it.
+ *
+ * ⚠ The rules below are pdf.js 6's own, from `pdfjs-dist/web/pdf_viewer.css`,
+ * scoped to our host. `--total-scale-factor` (set beside `--scale-factor` in
+ * `Viewport.tsx`) is what they multiply by — that variable was necessary and
+ * NOT sufficient, and on its own it changed nothing measurable.
+ */
+.text-layer {
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+
+.text-layer > :not(.markedContent),
+.text-layer .markedContent span:not(.markedContent) {
+  --font-height: 0;
+  --scale-x: 1;
+  --rotate: 0deg;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+
+/*
+ * ⚠⚠⚠ **`-webkit-user-select` BESIDE EVERY `user-select`, AND THE PREFIX IS THE
+ * POINT.** Reported by the owner on macOS 2026-09-08: Text Select, Select Redact and
+ * Highlight all fail to select — and Preview selects the same file happily.
+ *
+ * ▶ Measured: the file is fine and the text layer is fine. Driven in the browser
+ * build against his exact document, `.text-layer` renders 47 spans with the
+ * right text, gains `active`, computes `pointer-events: auto` and
+ * `user-select: text`, and a drag selects "eview there is nothing in that file
+ * to sh". **Chromium is not where this breaks.**
+ *
+ * ⚠ The desktop app is a WKWebView on macOS and WebKitGTK on Linux, and this
+ * stylesheet contained the unprefixed property **21 times and the prefixed one
+ * ZERO times**. Selectability here depends on a child re-enabling selection
+ * inside an ancestor that switched it off, which is exactly the shape WebKit has
+ * historically wanted the prefix for.
+ *
+ * ⚠⚠ **THIS IS UNVERIFIED ON macOS AND IS NOT CLAIMED AS THE FIX.** No WebKit
+ * engine will run on the machine this was written on — the Playwright build
+ * downloads and its host dependencies are missing — so the hypothesis could not
+ * be executed. What justifies the change anyway is that it is free and correct
+ * regardless: an app shipping on two WebKit-family runtimes should carry the
+ * prefix. **The owner's next build is the instrument.** If it does not fix it, the
+ * next thing to look at is whether the WKWebView is delivering pointer events to
+ * the text layer at all, which this does not address.
+ */
+.text-layer.active span {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.text-layer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0 0;
+  z-index: -1;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.text-layer ::selection {
+  background: color-mix(in srgb, var(--selection) 40%, transparent);
+}
+
+.viewport-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: var(--text-dim);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* ── the start screen (no document open) ──────────────────────────────────
+   ⚠ Sits inside `.viewport-empty`, which already centres it; everything here
+   is the internal layout only. Colours come from the same tokens the panels
+   use, so it follows the theme rather than defining its own. */
+.start-screen {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  width: min(420px, 82%);
+  color: var(--text);
+  /* ⚠ The container is `user-select: none` for the watermark case; the recent
+     list is real content a user may want to copy a path out of. */
+  user-select: text;
+  -webkit-user-select: text;
+}
+.start-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.start-head strong {
+  font-size: 15px;
+}
+.start-actions {
+  display: flex;
+  gap: 8px;
+}
+.start-recent {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.start-recent-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.start-recent-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  /* ⚠ RECENT_LIMIT is 12; a full list must scroll rather than push the buttons
+     off a short window. */
+  max-height: 240px;
+  overflow-y: auto;
+}
+/* ⚠ The row and its Remove sit side by side. `min-width: 0` on the row is what
+   lets the filename ellipsis rather than shove the Remove off the edge — a flex
+   item's default `min-width: auto` refuses to shrink below its content. */
+.start-recent-item {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+/* ⚠⚠ Quiet at rest, NOT invisible. A control revealed only on hover cannot be
+   found by someone who does not already know it is there, and cannot be reached
+   at all by touch. It is dimmed rather than hidden, and comes to full strength
+   on hover and on keyboard focus alike. */
+.start-recent-drop {
+  flex: 0 0 auto;
+  background: none;
+  border: 0;
+  border-radius: 3px;
+  padding: 2px 6px;
+  color: var(--text-dim);
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.55;
+}
+.start-recent-drop:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+  opacity: 1;
+}
+.start-recent-drop:focus-visible {
+  outline: 1px solid var(--accent);
+  opacity: 1;
+}
+.start-recent-row {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 3px;
+  padding: 4px 6px;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.start-recent-row:hover {
+  background: var(--bg-hover);
+}
+.start-recent-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* The center placeholder group (no document open) KEEPS its tab strip, empty, so
+   opening the first document or closing the last one does not move everything
+   below it by the strip's height (owner, 2026-09-14: "the tab bar is always
+   there"). ⚠ It used to be `display: none`. The placeholder's own tab is hidden
+   and inert: it has no title, and dragging it would move the placeholder. */
+.dv-groupview:has(.blank-tab) .dv-tab {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* Grip "tab" drag handle for chrome rails (replaces the title header). Scoped to
+   the rail group via :has. Vertical rail (header on top): a short, full-width
+   grab strip. */
+.dv-groupview:has(.grip-tab):not(.dv-groupview-header-left) {
+  --dv-tabs-and-actions-container-height: 12px;
+}
+
+.dv-groupview:has(.grip-tab):not(.dv-groupview-header-left) .dv-tabs-and-actions-container,
+.dv-groupview:has(.grip-tab):not(.dv-groupview-header-left) .dv-scrollable,
+.dv-groupview:has(.grip-tab):not(.dv-groupview-header-left) .dv-tabs-container,
+.dv-groupview:has(.grip-tab):not(.dv-groupview-header-left) .dv-tab {
+  height: 12px;
+  min-height: 12px;
+}
+
+.dv-groupview:has(.grip-tab):not(.dv-groupview-header-left) .dv-scrollable,
+.dv-groupview:has(.grip-tab):not(.dv-groupview-header-left) .dv-tabs-container,
+.dv-groupview:has(.grip-tab):not(.dv-groupview-header-left) .dv-tab,
+.dv-groupview:has(.grip-tab):not(.dv-groupview-header-left) .dv-react-part {
+  width: 100%;
+  padding: 0;
+}
+
+/* Horizontal rail (docked top/bottom): the grip header moves to the far left as
+   a narrow, full-height grab strip. */
+.dv-groupview-header-left:has(.grip-tab) .dv-tabs-and-actions-container,
+.dv-groupview-header-left:has(.grip-tab) .dv-scrollable,
+.dv-groupview-header-left:has(.grip-tab) .dv-tabs-container,
+.dv-groupview-header-left:has(.grip-tab) .dv-tab {
+  width: 12px;
+  min-width: 12px;
+  height: 100%;
+}
+
+.dv-groupview-header-left:has(.grip-tab) .dv-tab,
+.dv-groupview-header-left:has(.grip-tab) .dv-react-part {
+  padding: 0;
+}
+
+/* Rotate the dot grid so it reads vertically in the narrow side strip. */
+.dv-groupview-header-left:has(.grip-tab) .grip-tab svg {
+  transform: rotate(90deg);
+}
+
+/* The empty draggable filler steals space from a single tab — hide it. */
+.dv-groupview:has(.grip-tab) .dv-void-container {
+  display: none;
+}
+
+.grip-tab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  color: var(--text-dim);
+  cursor: grab;
+}
+
+.grip-tab:hover {
+  color: var(--text);
+}
+
+.grip-tab svg {
+  display: block;
+}
+
+/* Tool chest side panel — a vertical stack of small square icon buttons */
+.tools-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 0;
+  height: 100%;
+  overflow-y: auto;
+  scrollbar-width: none; /* rail stays exactly button-width */
+  background: var(--bg-panel);
+}
+
+.tools-panel::-webkit-scrollbar {
+  display: none;
+}
+
+/* Docked top/bottom: a horizontal strip — buttons flow along a row. */
+.tools-panel--horizontal {
+  flex-direction: row;
+  padding: 0 5px;
+  height: 100%;
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.tool-btn {
+  flex: 0 0 auto;
+  width: calc(24px * var(--ui-scale));
+  height: calc(24px * var(--ui-scale));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: var(--bg-elev);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 0;
+  cursor: pointer;
+}
+
+.tool-btn svg {
+  display: block;
+  width: calc(16px * var(--ui-scale));
+  height: calc(16px * var(--ui-scale));
+}
+
+.tool-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.tool-btn.active {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+}
+
+/* aria-disabled (not the `disabled` attribute) so hover/tooltips still fire on
+   "coming soon" placeholders. */
+.tool-btn:disabled,
+.tool-btn[aria-disabled="true"] {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.tool-btn:disabled:hover,
+.tool-btn[aria-disabled="true"]:hover {
+  border-color: var(--border);
+  color: var(--text);
+}
+
+/* Divider between tool groups. Adapts to the rail's orientation: a short
+   horizontal line in the vertical rail, a short vertical line in the strip. */
+.tool-sep {
+  flex: 0 0 auto;
+  background: var(--border);
+}
+
+.tools-panel--vertical .tool-sep {
+  width: calc(18px * var(--ui-scale));
+  height: 1px;
+  margin: 2px 0;
+}
+
+.tools-panel--horizontal .tool-sep {
+  width: 1px;
+  height: calc(18px * var(--ui-scale));
+  margin: 0 2px;
+}
+
+/* Two-column tool chest (Settings ▸ Layout ▸ Toolbar). useRail doubles the
+   rail's fixed cross-axis; buttons wrap into two lanes, and a group separator
+   spans the full lane so each group starts a fresh pair. The wrap axis mirrors
+   the rail orientation: a vertical rail flows in rows (separator = full width),
+   a horizontal strip flows in columns (separator = full height). */
+.tools-panel--cols2.tools-panel--vertical {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  justify-content: center;
+}
+.tools-panel--cols2.tools-panel--vertical .tool-sep {
+  flex: 0 0 100%;
+  width: calc(40px * var(--ui-scale));
+  height: 1px;
+  margin: 2px auto;
+}
+.tools-panel--cols2.tools-panel--horizontal {
+  flex-direction: column;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  justify-content: center;
+}
+.tools-panel--cols2.tools-panel--horizontal .tool-sep {
+  flex: 0 0 100%;
+  width: 1px;
+  height: calc(40px * var(--ui-scale));
+  margin: auto 2px;
+}
+
+/* Pages panel — a virtualized grid of page thumbnails + a size bar. */
+.pages-panel-wrap {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg-panel);
+}
+
+/* Page-management action row at the top of the Pages panel. */
+.pages-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.pages-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(24px * var(--ui-scale, 1));
+  height: calc(24px * var(--ui-scale, 1));
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.pages-tool-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.pages-tool-btn:disabled {
+  color: var(--text-dim);
+  opacity: 0.5;
+  cursor: default;
+}
+
+.pages-tool-danger:hover:not(:disabled) {
+  color: var(--danger, #e5534b);
+}
+
+.pages-tool-sep {
+  width: 1px;
+  align-self: stretch;
+  margin: 2px 4px;
+  background: var(--border);
+}
+
+/* The "Pages menu" (⋮) dropdown button sits at the far end of the toolbar. */
+.pages-tool-menu {
+  margin-left: auto;
+}
+
+.pages-panel {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 8px;
+  scrollbar-width: thin;
+}
+
+.pages-empty {
+  align-items: center;
+  justify-content: center;
+  color: var(--text-dim);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Virtualizer spacer — rows are absolutely positioned inside it. */
+.pages-inner {
+  position: relative;
+  width: 100%;
+}
+
+/* A virtualized row of thumbnails (multiple columns when wide). */
+.pages-row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  /* Center the thumbnail column(s) in the panel. Each thumbnail is centered
+     within its button, so centering the button keeps every thumbnail's center on
+     the panel centerline — no left/right jump when labels (sheet titles) differ
+     in width and flex the button. */
+  justify-content: center;
+}
+
+/* Cell wraps the thumbnail button + the between-pages insert affordance. */
+.page-cell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.page-thumb-row {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+/* "+" insertion bar in the gap below a thumbnail — reveals on cell hover, clicks
+   to insert a blank sheet at that boundary (between this page and the next). */
+.page-insert-after {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -6px;
+  height: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.08s;
+  z-index: 2;
+}
+
+.page-cell:hover .page-insert-after {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.page-insert-after::before {
+  content: "";
+  position: absolute;
+  left: 6%;
+  right: 6%;
+  top: 50%;
+  height: 2px;
+  transform: translateY(-1px);
+  background: var(--accent);
+}
+
+.page-insert-plus {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-fg, #fff);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.page-thumb {
+  display: block;
+  border: 1px solid var(--border);
+  background: #fff;
+  overflow: hidden;
+}
+
+.page-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.page-thumb-row:hover .page-thumb {
+  border-color: var(--accent);
+}
+
+/* Keyboard focus ring (roving tabindex) — distinct from the active outline. */
+.page-thumb-row:focus {
+  outline: none;
+}
+
+.page-thumb-row:focus-visible .page-thumb {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.page-thumb-row.active .page-thumb {
+  border-color: var(--selection);
+  outline: 2px solid var(--selection);
+  outline-offset: 0;
+}
+
+.page-thumb-row.active .page-thumb-label {
+  color: var(--selection);
+  font-weight: 600;
+}
+
+/**
+ * A MULTI-SELECTED page (Shift/Ctrl-click), which is not the same thing as the
+ * ACTIVE page — the one on screen in the viewport.
+ *
+ * ⚠⚠ The two states must stay visually distinct, because they answer different
+ * questions and a command scopes to the SELECTION. A user who cannot tell the
+ * two apart cannot tell what Delete is about to take. Active keeps its outline;
+ * selected gets a tinted wash and a solid border, so a page that is both reads
+ * as both.
+ */
+.page-thumb-row.selected .page-thumb {
+  border-color: var(--selection);
+  background: color-mix(in srgb, var(--selection) 18%, transparent);
+}
+
+.page-thumb-row.selected .page-thumb-label {
+  color: var(--selection);
+}
+
+/* Two lines under a thumbnail (constrained to the thumbnail width, inline):
+   line 1 = the page label/sheet title (ellipsis, full on hover), line 2 = the
+   sequential position in the document. */
+.page-thumb-label {
+  font-size: calc(11px * var(--ui-scale));
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow: hidden;
+  height: calc(11px * 1.2 * 2 * var(--ui-scale)); /* two lines */
+}
+.page-thumb-title {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.page-thumb-seq {
+  color: var(--text-dim);
+  font-size: calc(10.5px * var(--ui-scale));
+}
+/* Inline page-label editor (Pages panel right-click ▸ Edit page label). */
+.page-label-input {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  text-align: center;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg-elev);
+  border: 1px solid var(--accent);
+  border-radius: 0;
+  padding: 0 2px;
+  outline: none;
+}
+
+/* Skeleton shimmer while a thumbnail renders (spec §Loading Skeletons). */
+.page-thumb-skeleton {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(
+    90deg,
+    var(--bg-elev) 25%,
+    var(--border) 50%,
+    var(--bg-elev) 75%
+  );
+  background-size: 200% 100%;
+  animation: thumb-shimmer 1.2s ease-in-out infinite;
+}
+
+@keyframes thumb-shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+/* Size bar at the bottom of the Pages panel — scales the thumbnails. */
+.pages-sizebar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-elev);
+}
+
+.pages-size-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  background: transparent;
+  color: var(--text-dim);
+  border: 0;
+  border-radius: 0;
+  cursor: pointer;
+}
+
+.pages-size-btn:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.pages-size-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.pages-size-slider {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 18px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* Docked top/bottom (horizontal strip): the grab bar (grip header, via
+   setHeaderPosition:left) and the size bar move to the left as vertical chrome,
+   and the thumbnail grid fills the rest. */
+.pages-panel-wrap--horizontal {
+  flex-direction: row;
+}
+
+.pages-panel-wrap--horizontal .pages-sizebar {
+  order: -1;
+  flex-direction: column;
+  border-top: 0;
+  border-right: 1px solid var(--border);
+  padding: 8px 4px;
+}
+
+.pages-panel-wrap--horizontal .pages-size-slider {
+  writing-mode: vertical-lr;
+  width: 18px;
+  height: auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Bookmarks panel — a virtualized, collapsible outline tree. */
+/* Generic stub-panel shell (AI / Folder drawers). */
+.pnl-wrap {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg-panel);
+  color: var(--text);
+  font-size: calc(12px * var(--ui-scale));
+}
+
+.pnl-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  padding: calc(6px * var(--ui-scale)) calc(8px * var(--ui-scale));
+  border-bottom: 1px solid var(--border);
+}
+
+.pnl-title {
+  font-weight: 600;
+  flex: 1 1 auto;
+}
+
+.pnl-count {
+  flex: 0 0 auto;
+  min-width: 18px;
+  padding: 0 5px;
+  text-align: center;
+  font-size: 0.8em;
+  color: var(--text-dim);
+  background: var(--bg-hover);
+}
+
+/* Takeoff totals table (Measurements panel). */
+.pnl-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85em;
+}
+
+.pnl-table th,
+.pnl-table td {
+  padding: 3px 6px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.pnl-table th {
+  color: var(--text-dim);
+  font-weight: 600;
+}
+
+.pnl-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.pnl-unit {
+  color: var(--text-dim);
+  font-size: 0.85em;
+}
+
+/* Undo History rows. */
+.pnl-scroll {
+  gap: 0;
+}
+
+/* A panel's own button strip (Flags toolbar, Search actions) under the header. */
+.pnl-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(3px * var(--ui-scale));
+  padding: calc(4px * var(--ui-scale)) calc(6px * var(--ui-scale));
+  border-bottom: 1px solid var(--border);
+}
+
+.pnl-toolbar .tool {
+  padding: calc(2px * var(--ui-scale)) calc(7px * var(--ui-scale));
+  font-size: 0.82em;
+}
+
+/* Flags panel — one row per flag: colour chip, title, page, and a link symbol on
+   linked flags. A flag on the CURRENT page runs to the panel's full width; flags
+   on other pages are inset (Feature_list.md §1644). */
+.pnl-flags {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.pnl-flags li {
+  display: flex;
+  align-items: center;
+}
+
+.pnl-flag-row {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+  padding: calc(4px * var(--ui-scale)) calc(6px * var(--ui-scale));
+  margin-right: calc(18px * var(--ui-scale));
+  border: 0;
+  border-radius: 0 3px 3px 0;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  font-size: 0.9em;
+  transition: margin-right 120ms ease, background 120ms ease;
+}
+
+.pnl-flag-row.oncur {
+  margin-right: 0;
+  background: var(--bg-elev);
+}
+
+.pnl-flag-row:hover {
+  background: var(--bg-hover);
+}
+
+.pnl-flag-row.sel {
+  color: var(--accent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+/* The flag's colour, as a miniature signature tab. */
+.pnl-flag-chip {
+  flex: 0 0 auto;
+  width: calc(13px * var(--ui-scale));
+  height: calc(9px * var(--ui-scale));
+  border-radius: 1px;
+  clip-path: polygon(0 0, 100% 0, 72% 50%, 100% 100%, 0 100%);
+}
+
+.pnl-flag-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pnl-flag-page {
+  flex: 0 0 auto;
+  font-size: 0.8em;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.pnl-flag-link {
+  flex: 0 0 auto;
+  font-size: 0.8em;
+  color: var(--text-dim);
+}
+
+/* Flag Properties colour row. */
+.flag-swatches {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* ⚠ WCAG 1.4.11: the fill here is ARBITRARY (a colour the user picked or the app
+   sampled), so this border is the control's ONLY boundary. See `strongBorder()`. */
+.flag-swatch {
+  width: 20px;
+  height: 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 2px;
+  cursor: pointer;
+  padding: 0;
+  clip-path: polygon(0 0, 100% 0, 72% 50%, 100% 100%, 0 100%);
+}
+
+.flag-swatch.sel {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ⚠ WCAG 1.4.11: the fill here is ARBITRARY (a colour the user picked or the app
+   sampled), so this border is the control's ONLY boundary. See `strongBorder()`. */
+.flag-color-input {
+  width: 28px;
+  height: 20px;
+  padding: 0;
+  background: transparent;
+  border: 1px solid var(--border-strong);
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.flag-style-row {
+  display: flex;
+  gap: 4px;
+}
+
+/* A checkbox row in a dialog reads left-to-right, not label-then-control. */
+.frow.check {
+  justify-content: flex-start;
+  gap: 8px;
+}
+
+/* ── Search panel ────────────────────────────────────────────────────────── */
+.pnl-search-form {
+  display: flex;
+  flex-direction: column;
+  gap: calc(5px * var(--ui-scale));
+  padding: calc(6px * var(--ui-scale));
+  border-bottom: 1px solid var(--border);
+}
+
+.pnl-search-input,
+.pnl-search-scope {
+  width: 100%;
+  height: calc(26px * var(--ui-scale));
+  padding: 0 calc(7px * var(--ui-scale));
+  background: var(--bg-elev);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 0;
+  font: inherit;
+}
+
+.pnl-search-input:focus {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.pnl-search-opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(4px * var(--ui-scale)) calc(9px * var(--ui-scale));
+  font-size: 0.8em;
+  color: var(--text-dim);
+}
+
+.pnl-search-opts label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.pnl-search-form .pnl-toolbar {
+  padding: 0;
+  border-bottom: 0;
+}
+
+/* Indeterminate-length page sweep — the spec's "progress bar" for long searches. */
+.pnl-progress {
+  height: 3px;
+  background: var(--bg-elev);
+  overflow: hidden;
+}
+
+.pnl-progress-bar {
+  height: 100%;
+  background: var(--accent);
+  transition: width 120ms linear;
+}
+
+.pnl-search-group + .pnl-search-group {
+  margin-top: calc(6px * var(--ui-scale));
+}
+
+.pnl-search-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* Visual search (§1376) ---------------------------------------------------- */
+.pnl-mode-row .tool.sel {
+  background: var(--bg-elev);
+  color: var(--text);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.pnl-visual-opts label {
+  display: flex;
+  align-items: center;
+  gap: calc(6px * var(--ui-scale));
+}
+
+.pnl-visual-opts input[type="range"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  accent-color: var(--accent);
+}
+
+.pnl-visual-opts label.disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Collapsible section header ---------------------------------------------- */
+.pnl-disclosure {
+  display: flex;
+  align-items: center;
+  gap: calc(5px * var(--ui-scale));
+  width: 100%;
+  padding: calc(3px * var(--ui-scale)) calc(2px * var(--ui-scale));
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 0.8em;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pnl-disclosure:hover {
+  color: var(--text);
+}
+
+.pnl-disclosure-caret {
+  flex: 0 0 auto;
+  width: 1em;
+}
+
+/* Collapsed still says what is ON, so a search never behaves oddly for a reason
+   the user can't see. */
+.pnl-disclosure-summary {
+  margin-left: auto;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text-dim);
+  opacity: 0.85;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Switch-style toggle (ui/common/Toggle.tsx) ------------------------------- */
+.ui-toggle {
+  display: flex;
+  align-items: center;
+  gap: calc(7px * var(--ui-scale));
+  width: 100%;
+  padding: calc(3px * var(--ui-scale)) calc(2px * var(--ui-scale));
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85em;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ui-toggle:hover:not(.disabled) .ui-toggle-track {
+  border-color: var(--accent);
+}
+
+.ui-toggle.disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ui-toggle-track {
+  flex: 0 0 auto;
+  position: relative;
+  width: calc(26px * var(--ui-scale));
+  height: calc(14px * var(--ui-scale));
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-sunken, var(--bg));
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.ui-toggle.on .ui-toggle-track {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.ui-toggle-thumb {
+  position: absolute;
+  top: 50%;
+  left: calc(2px * var(--ui-scale));
+  width: calc(9px * var(--ui-scale));
+  height: calc(9px * var(--ui-scale));
+  border-radius: 50%;
+  background: var(--text-dim);
+  transform: translateY(-50%);
+  transition: left 120ms ease, background 120ms ease;
+}
+
+.ui-toggle.on .ui-toggle-thumb {
+  left: calc(14px * var(--ui-scale));
+  background: #fff;
+}
+
+.ui-toggle-label {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ui-toggle-note {
+  flex: 0 0 auto;
+  color: var(--text-dim);
+  font-size: 0.9em;
+}
+
+/* The picked area, so you can see what's being searched for. */
+.pnl-visual-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: calc(6px * var(--ui-scale));
+  padding: calc(6px * var(--ui-scale));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 4px);
+  background: var(--bg-elev);
+}
+
+.pnl-visual-preview img {
+  max-width: 100%;
+  max-height: calc(150px * var(--ui-scale));
+  object-fit: contain;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+}
+
+.pnl-visual-preview-meta {
+  display: flex;
+  flex-direction: column;
+  gap: calc(5px * var(--ui-scale));
+  font-size: 0.8em;
+  color: var(--text-dim);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.pnl-visual-swatch-row {
+  display: flex;
+  align-items: center;
+  gap: calc(6px * var(--ui-scale));
+}
+
+.pnl-visual-swatch-row input[type="range"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  accent-color: var(--accent);
+}
+
+/* ⚠ WCAG 1.4.11: the fill here is ARBITRARY (a colour the user picked or the app
+   sampled), so this border is the control's ONLY boundary. See `strongBorder()`. */
+.pnl-visual-swatch {
+  width: calc(14px * var(--ui-scale));
+  height: calc(14px * var(--ui-scale));
+  border: 1px solid var(--border-strong);
+  border-radius: 2px;
+  flex: 0 0 auto;
+}
+
+/* An armed toggle in the visual toolbar. */
+.pnl-search-form .tool.sel {
+  background: var(--bg-hover);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.pnl-visual-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.pnl-visual-hit {
+  display: flex;
+  align-items: center;
+  gap: calc(6px * var(--ui-scale));
+  width: 100%;
+  text-align: left;
+  padding: calc(3px * var(--ui-scale)) calc(6px * var(--ui-scale));
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  font-size: 0.85em;
+}
+
+.pnl-visual-hit:hover {
+  background: var(--bg-hover);
+}
+
+.pnl-visual-hit.sel {
+  background: var(--bg-elev);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+/* Fixed box so a row of results reads as a column, whatever the symbol size. */
+.pnl-visual-thumb {
+  flex: 0 0 auto;
+  width: calc(34px * var(--ui-scale));
+  height: calc(34px * var(--ui-scale));
+  object-fit: contain;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+}
+
+/* A result row: checkbox (or its spacer) + the hit button (§1412). */
+.pnl-search-row {
+  display: flex;
+  align-items: baseline;
+  gap: calc(4px * var(--ui-scale));
+}
+
+.pnl-search-check {
+  flex: 0 0 auto;
+  width: calc(13px * var(--ui-scale));
+  height: calc(13px * var(--ui-scale));
+  margin: 0 0 0 calc(4px * var(--ui-scale));
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* Markup hits keep the column but show nothing — the gap is the message. */
+.pnl-search-check--none {
+  cursor: default;
+}
+
+/* Results toolbar sits between the form and the list. */
+.pnl-toolbar--results {
+  gap: calc(8px * var(--ui-scale));
+  align-items: center;
+}
+
+.pnl-toolbar--results .pnl-count {
+  margin-left: auto;
+}
+
+.pnl-check {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(4px * var(--ui-scale));
+  font-size: 0.85em;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.pnl-check input {
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.pnl-menu-wrap {
+  position: relative;
+}
+
+.pnl-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 3px);
+  z-index: 40;
+  min-width: 190px;
+  padding: calc(3px * var(--ui-scale)) 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 4px);
+  background: var(--bg-elev);
+  box-shadow: var(--shadow-menu, 0 6px 18px rgb(0 0 0 / 0.4));
+}
+
+.pnl-menu .menu-item {
+  width: 100%;
+}
+
+.pnl-search-hit {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+  padding: calc(4px * var(--ui-scale)) calc(6px * var(--ui-scale));
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  font-size: 0.85em;
+  line-height: 1.35;
+}
+
+.pnl-search-hit:hover {
+  background: var(--bg-hover);
+}
+
+.pnl-search-hit.sel {
+  background: var(--bg-elev);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.pnl-search-page {
+  flex: 0 0 auto;
+  min-width: 2.4em;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.9em;
+}
+
+.pnl-search-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pnl-search-text mark {
+  background: rgba(255, 200, 0, 0.35);
+  color: var(--text);
+  padding: 0 1px;
+}
+
+.pnl-search-src {
+  flex: 0 0 auto;
+  font-size: 0.78em;
+  color: var(--text-dim);
+  border: 1px solid var(--border);
+  padding: 0 3px;
+}
+
+/* A panel-level error (a flag action that couldn't run) — click to dismiss. */
+.pnl-note.err {
+  color: var(--danger, #ff6b6b);
+  cursor: pointer;
+  padding: calc(4px * var(--ui-scale)) calc(6px * var(--ui-scale));
+}
+
+.pnl-hist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.pnl-hist-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: calc(4px * var(--ui-scale)) calc(6px * var(--ui-scale));
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  font-size: 0.9em;
+}
+
+.pnl-hist-row:hover {
+  background: var(--bg-hover);
+}
+
+/* The topmost row = the current document state. */
+.pnl-hist-row.current {
+  color: var(--accent);
+}
+
+.pnl-hist-row.current::before {
+  content: "▸ ";
+  color: var(--accent);
+}
+
+/* The "Before edits" baseline row at the bottom. */
+.pnl-hist-base {
+  color: var(--text-dim);
+  font-style: italic;
+  border-top: 1px solid var(--border);
+}
+
+.pnl-hist-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pnl-hist-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pnl-hist-detail {
+  font-size: 0.85em;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/*
+ * ⚠⚠ The AI transcript reuses the history ROW but not its CONTENT SHAPE. A
+ * Version History detail is one short phrase and SHOULD clip; an assistant's
+ * answer is prose, and `nowrap` + `ellipsis` made every reply unreadable past
+ * the panel width — at ANY width, since it never wraps. Measured on the desktop
+ * build 2026-08-31: the answer rendered as "PDF redaction is the permanent
+ * removal or obscuring of sensi…" and could only be read by widening the panel
+ * until the whole sentence fitted on one line.
+ * ⚠ `pre-wrap`, not `normal`: a model's newlines are part of its answer.
+ * ⚠ `overflow-wrap: anywhere` so one unbroken token — a URL, a base64 blob, a
+ * 400-id tool payload — widens nothing and hides nothing.
+ * ⚠ A MODIFIER rather than a change to the base: `HistoryPanel` and
+ * `VersionPanel` share that class and are correct to clip.
+ */
+.pnl-hist-detail--wrap {
+  white-space: pre-wrap;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+
+.pnl-hist-time {
+  flex: 0 0 auto;
+  font-size: 0.8em;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Measurements panel — Page Scale + Measurement Properties sections. */
+.pnl-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pnl-section + .pnl-section {
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.pnl-kv {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.9em;
+}
+
+.pnl-kv > span:first-child {
+  color: var(--text-dim);
+}
+
+.pnl-scope {
+  color: var(--accent);
+  font-style: normal;
+}
+
+.pnl-scale {
+  padding: 4px 6px;
+  background: var(--bg-hover);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow-x: auto;
+}
+
+.pnl-scale-off {
+  color: var(--text-dim);
+}
+
+.pnl-btnrow {
+  display: flex;
+  gap: 4px;
+}
+
+.pnl-btn2 {
+  flex: 1 1 0;
+  padding: 4px 8px;
+  background: var(--bg-elev);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 0;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.9em;
+  white-space: nowrap;
+}
+
+.pnl-btn2:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.pnl-btn2:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.pnl-wide {
+  flex: none;
+  width: 100%;
+}
+.pnl-inline {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.pnl-grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pnl-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.85em;
+  color: var(--text-dim);
+}
+
+.pnl-inp {
+  padding: 3px 6px;
+  background: var(--bg-input, var(--bg-elev));
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 0;
+  font: inherit;
+}
+
+.pnl-inp:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.pnl-textarea {
+  resize: vertical;
+  min-height: 2.4em;
+  font: inherit;
+}
+.pnl-num {
+  width: 72px;
+}
+
+.pnl-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: calc(8px * var(--ui-scale));
+  scrollbar-width: thin;
+  display: flex;
+  flex-direction: column;
+  gap: calc(8px * var(--ui-scale));
+}
+
+.pnl-body--center {
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.pnl-lead {
+  color: var(--text-dim);
+  line-height: 1.45;
+  margin: 0;
+}
+
+.pnl-list {
+  margin: 0;
+  padding-left: 1.1em;
+  color: var(--text-dim);
+  line-height: 1.6;
+}
+
+.pnl-composer {
+  display: flex;
+  flex-direction: column;
+  gap: calc(6px * var(--ui-scale));
+}
+
+.pnl-input {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  background: var(--bg-elev);
+  color: var(--text);
+  border: 1px solid var(--border);
+  padding: calc(6px * var(--ui-scale));
+  font: inherit;
+}
+
+.pnl-btn {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border: none;
+  padding: calc(5px * var(--ui-scale)) calc(10px * var(--ui-scale));
+  cursor: pointer;
+  font: inherit;
+  align-self: flex-start;
+}
+
+.pnl-btn--sm {
+  padding: calc(3px * var(--ui-scale)) calc(8px * var(--ui-scale));
+  font-size: calc(11px * var(--ui-scale));
+}
+
+.pnl-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.pnl-note,
+.pnl-empty-msg {
+  color: var(--text-dim);
+  margin: 0;
+}
+
+.pnl-empty-msg {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Non-growing padded block (the Folder panel's coming-soon hint). */
+.pnl-body--pad {
+  flex: 0 0 auto;
+}
+
+/* Section header inside a panel (e.g. Folder ▸ Recent). */
+.pnl-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: 0 0 auto;
+  padding: calc(4px * var(--ui-scale)) calc(8px * var(--ui-scale));
+  border-bottom: 1px solid var(--border);
+  font-size: calc(10px * var(--ui-scale));
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-dim);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.pnl-link {
+  background: none;
+  border: none;
+  color: var(--accent);
+  cursor: pointer;
+  font: inherit;
+  font-size: calc(10px * var(--ui-scale));
+  padding: 0;
+}
+
+.pnl-recent {
+  list-style: none;
+  margin: 0;
+  padding: calc(2px * var(--ui-scale)) 0;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+}
+
+.pnl-recent-row {
+  display: flex;
+  align-items: center;
+}
+
+.pnl-recent-open {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: left;
+  background: none;
+  border: none;
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  padding: calc(4px * var(--ui-scale)) calc(8px * var(--ui-scale));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pnl-recent-open:hover {
+  background: var(--bg-hover);
+}
+
+.pnl-recent-x {
+  flex: 0 0 auto;
+  opacity: 0;
+  background: none;
+  border: none;
+  color: var(--text-dim);
+  cursor: pointer;
+  font-size: calc(11px * var(--ui-scale));
+  padding: 0 calc(8px * var(--ui-scale));
+}
+
+.pnl-recent-row:hover .pnl-recent-x,
+.pnl-recent-x:focus-visible {
+  opacity: 1;
+}
+
+.bmk-wrap {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg-panel);
+}
+
+.bmk-panel {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 4px 0;
+  scrollbar-width: thin;
+}
+
+.bmk-empty {
+  align-items: center;
+  justify-content: center;
+  color: var(--text-dim);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Virtualizer spacer — rows are absolutely positioned inside it. */
+.bmk-inner {
+  position: relative;
+  width: 100%;
+}
+
+.bmk-row-outer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+}
+
+.bmk-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  height: 100%;
+  padding-right: 8px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  font-size: calc(12px * var(--ui-scale));
+}
+
+/* Header-only bookmark (no resolvable destination) — dimmed, not navigable. */
+.bmk-row.header {
+  color: var(--text-dim);
+  cursor: default;
+}
+
+.bmk-row:hover {
+  background: var(--bg-elev);
+}
+
+.bmk-row:focus {
+  outline: none;
+}
+
+.bmk-row:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.bmk-row.active {
+  background: color-mix(in srgb, var(--selection) 22%, transparent);
+  color: var(--text);
+}
+
+.bmk-twisty {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(16px * var(--ui-scale));
+  height: 100%;
+  color: var(--text-dim);
+}
+
+.bmk-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/*
+ * ── THE FILE CHOOSER MOUNTED FOR THE FIRST-RUN AGREEMENT ──────────────────────
+ *
+ * ⛔ "Save a copy…" on the first-run agreement did NOTHING (found 2026-10-07): that
+ * screen is drawn INSTEAD of the application, and the chooser lives in the
+ * application, so nothing answered the request. `ui/gateFileChooser.tsx` mounts one
+ * for that question — and it has to be seen over the agreement, which is
+ * `.lic-overlay`: fixed, full-window, OPAQUE, z-index 9999.
+ *
+ * ⚠⚠ EQUAL to the gate, on purpose, and the tie is decided: the mounted chooser is
+ * appended to `<body>` after `#root`, so it paints above the gate it was opened
+ * from. There is no whole number between the gate's 9999 and the popup layer at
+ * 10000, and the chooser's own format list is a popup that has to open above it.
+ * The gate keeps 9999 — the licence hub's rule; this is the user's own save window,
+ * opened by the gate's own button (owner, 2026-10-07: "Show the chooser there too").
+ *
+ * ⚠⚠ THIS FILE REFUSES A TIE ELSEWHERE, AND THE TWO COMMENTS DO NOT DISAGREE. The
+ * context-menu layers say "10001/10002 rather than sharing 10000: among EQUAL
+ * z-indexes DOM order decides, and nobody decided that". Here somebody did: the
+ * order is fixed by one line (`document.body.appendChild`), nothing else on the
+ * page is at 9999 outside `#root`, and `saveCopyChooser.test.ts` fails if either
+ * the number or that line moves; `probe-savecopy` asks the page what is on top.
+ * The other way out is to move the whole popup scale up and give this its own
+ * number (Draft renumbered to 10000 / 10100 / 10200 the same day). Not done here,
+ * days before a release: it moves `.uisel-popup` and both context-menu layers and
+ * every test that names them. If the scale is ever renumbered, give this a number
+ * of its own then and delete this paragraph.
+ *
+ * ⚠ SCOPED TO `.filedlg-over-gate`, AND IT HAS TO BE. Redline's chooser has no
+ * backdrop class of its own — it uses `.modal-backdrop`, which every modal in the
+ * app uses. Raising that would put every dialog over the consent screen. Draft's
+ * chooser has its own class, so the same-looking change there moves one thing.
+ *
+ * ⚠ The app's tooltips (9000) would be under this chooser — and there are none to
+ * bury: `Tooltip` is used by the application, which is not on screen here. Do not
+ * raise `.tooltip` to fix it.
+ *
+ * ⚠ FROM A HELP DIALOG NOTHING HERE APPLIES, AND NOTHING WAS BROKEN — though it was
+ * reported as broken, twice, from reading the numbers. A Help dialog also says
+ * `z-index: 9999`, but `MenuBar` draws it INSIDE `.menubar`, which is its own
+ * stacking context at 50; so in the window it sits at 50, under the chooser's
+ * ordinary `.modal-backdrop` (100). MEASURED on the unfixed code: with the agreement
+ * open from Help, what is at the chooser's centre is the chooser. (Draft draws its
+ * Help dialogs elsewhere and DID bury its chooser — which is what the hub's
+ * `--lic-help-z` is for. Redline does not set it.) `saveCopyChooser.test.ts` holds
+ * the arrangement that makes this true, and `probe-savecopy` looks.
+ */
+.filedlg-over-gate .modal-backdrop {
+  z-index: 9999;
+}
+
+/* Settings modal */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+}
+
+.modal {
+  width: 420px;
+  max-width: 92vw;
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 0;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+
+.theme-presets {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-bottom: 4px;
+}
+
+.modal-wide {
+  width: 820px;
+  max-width: 92vw;
+  height: 86vh;
+  max-height: 760px;
+}
+
+.modal-head,
+.modal-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+}
+
+.modal-head {
+  border-bottom: 1px solid var(--border);
+}
+
+/**
+ * ⚠⚠ **Do not "fix" a stacked modal title here.** The chooser's header read
+ * "Save" / "PDF" on two lines with the Hidden files toggle beside it instead of
+ * at the right edge, and this rule looks like the culprit. It is not: the toggle
+ * was the one swallowing the row (`.ui-toggle` is `width: 100%` and the header
+ * had not passed `inline` — see `Toggle`'s own prop note, which records it taking
+ * 641px of 935 in Manage). Constraining the title here instead shrank it to
+ * "Save …" and left the toggle exactly where it was. The title grows, and that is
+ * fine, because a right-hand control is pinned by the `.spacer`, not by this.
+ */
+.modal-head strong {
+  flex: 1 1 auto;
+}
+
+.modal-foot {
+  border-top: 1px solid var(--border);
+}
+
+.modal-main {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.tabbar-v {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 8px;
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+  flex: 0 0 auto;
+  min-width: 132px;
+}
+
+.tab {
+  padding: 7px 12px;
+  background: none;
+  color: var(--text-dim);
+  border: 0;
+  border-left: 2px solid transparent;
+  border-radius: 0;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tab:hover {
+  color: var(--text);
+}
+
+.tab.active {
+  color: var(--text);
+  background: var(--bg-elev);
+  border-left-color: var(--accent);
+}
+
+.modal-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 4px 16px 12px;
+}
+
+.modal-body section {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.modal-body section:last-child {
+  border-bottom: 0;
+}
+
+.modal-body h4 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-dim);
+}
+
+.frow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+}
+
+.frow > span {
+  color: var(--text);
+}
+
+/* ⚠⚠ **`input:not([type])` IS NOT REDUNDANT.** `type` defaults to text in HTML,
+   but `input[type="text"]` is an ATTRIBUTE selector and matches nothing unless
+   the attribute is actually written. Draft found this as a live defect on
+   2026-08-14 — twelve untyped `<input>`s rendering in the BROWSER'S chrome inside
+   dark dialogs, measured in the running app at `rgb(59,59,59)` with a `2px inset`
+   bevel beside a themed control in the same dialog.
+   ⚠ It matters here because the portable plot controls arriving from Draft
+   (`PlotSetupControls`, `PlotSheetsControl`) write `className="input"` with NO
+   type, so without this they would render unthemed the moment a host renders
+   them — and no gate would say so. */
+.frow input[type="text"],
+.frow input[type="number"],
+.frow input:not([type]),
+.frow select {
+  width: 160px;
+  height: 26px;
+  padding: 0 8px;
+  background: var(--bg-elev);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 0;
+}
+
+/* ⚠ WCAG 1.4.11: the fill here is ARBITRARY (a colour the user picked or the app
+   sampled), so this border is the control's ONLY boundary. See `strongBorder()`. */
+.frow input[type="color"] {
+  width: 40px;
+  height: 26px;
+  padding: 0;
+  background: none;
+  border: 1px solid var(--border-strong);
+  border-radius: 0;
+}
+
+.hint {
+  margin: 0;
+  color: var(--text-dim);
+}
+
+/* ⚠ Arrived with Draft's portable plot surface (2026-08-14): `Fieldset.tsx`
+   renders a command's keyboard chord beside the group title with this class, and
+   the Editor had no rule for it — a class that styles nothing, which is the one
+   defect neither repo's gates can see. Values taken from Draft's `tokens.css` so
+   the shared component looks the same in both applications. */
+.menu-chord {
+  margin-left: calc(10px * var(--ui-scale));
+  color: var(--text);
+  opacity: 0.7;
+}
+
+/* Custom scale "(paper) = (real)" entry row (Settings ▸ Defaults ▸ Scales;
+   also the Measurements panel one-off entry). Wraps on a narrow panel. */
+.scale-def {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.scale-def input[type="number"] {
+  width: 52px;
+}
+.scale-eq {
+  padding: 0 2px;
+  color: var(--text-dim);
+}
+.scale-grouphdr {
+  margin-top: 8px;
+  font-size: 0.85em;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+
+/* Small inline disclosure link (panel "Custom scale…" toggle). */
+/* Row remove button — the ✕ on a Set entry or a redaction mark.
+   ⚠ This rule did not exist. The class was applied in two panels and styled
+   nowhere, so the buttons rendered as DEFAULT browser buttons: a light grey
+   chrome with a dark glyph, on a dark panel. Reported as "the X buttons are
+   white", and that is exactly what an unstyled <button> looks like here. */
+.pnl-flag-del {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  background: none;
+  color: var(--text-dim);
+  border: 1px solid transparent;
+  border-radius: 0;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.pnl-flag-del:hover:not(:disabled) {
+  color: var(--danger);
+  border-color: var(--border);
+}
+
+.pnl-flag-del:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.pnl-linkbtn {
+  align-self: flex-start;
+  padding: 2px 0;
+  background: none;
+  border: 0;
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.85em;
+  cursor: pointer;
+}
+.pnl-linkbtn:hover {
+  text-decoration: underline;
+}
+.pnl-linkbtn:disabled {
+  color: var(--text-dim);
+  cursor: default;
+  text-decoration: none;
+}
+
+/* §1281-1301 — the Sets panel's tag list: one row per tag, in display order,
+   each carrying its own reorder and remove. */
+.pnl-taglist {
+  list-style: none;
+  margin: 0 0 calc(4px * var(--ui-scale));
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.pnl-tagrow {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 0.85em;
+}
+/* ⚠ `min-width: 0` so a long tag name ellipses instead of pushing the reorder
+   and remove buttons out of the panel — a flex item will not shrink below its
+   content without it. */
+.pnl-tagname {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+.pnl-tagbtn {
+  flex: 0 0 auto;
+  background: none;
+  border: 0;
+  border-radius: 3px;
+  padding: 1px 4px;
+  color: var(--text-dim);
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+}
+.pnl-tagbtn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.pnl-tagbtn:focus-visible {
+  outline: 1px solid var(--accent);
+}
+/* ⚠ Dimmed, not hidden. A reorder arrow that disappears at the first and last
+   row shifts the remaining buttons under the pointer between clicks. */
+.pnl-tagbtn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.pnl-tagadd {
+  display: flex;
+  align-items: center;
+  gap: calc(4px * var(--ui-scale));
+  margin-bottom: calc(6px * var(--ui-scale));
+}
+.pnl-tagadd .pnl-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Settings checkboxes render as squared on/off switches (square to match the
+   app's square-corner design). Scoped to the settings modal so the Markups-list
+   and Layers checkboxes elsewhere keep their native look. */
+.modal-body input[type="checkbox"],
+.filedlg input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 34px;
+  height: 18px;
+  margin: 0;
+  flex: none;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 0;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+.modal-body input[type="checkbox"]::before,
+.filedlg input[type="checkbox"]::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  background: var(--text-dim);
+  transition: left 0.12s ease, background 0.12s ease;
+}
+.modal-body input[type="checkbox"]:checked,
+.filedlg input[type="checkbox"]:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.modal-body input[type="checkbox"]:checked::before,
+.filedlg input[type="checkbox"]:checked::before {
+  left: 18px;
+  background: var(--accent-fg);
+}
+.modal-body input[type="checkbox"]:focus-visible,
+.filedlg input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Settings ▸ Layout — horizontal sub-tab strip (General / Toolbar / Activity Bar) */
+.subtabbar {
+  display: flex;
+  /* ⚠ WRAPS. Defaults has nine tabs and the dialog is 820px wide: on one line the last ones
+     ran off the side and the whole page had to be scrolled sideways to reach them (owner,
+     2026-10-03). A second line of tabs is always in view. */
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+/* Settings search (`ui/settingsSearch.ts`). */
+.settings-search {
+  flex: 0 1 260px;
+  height: 26px;
+  padding: 0 8px;
+  font: inherit;
+  background: var(--bg-elev);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 0;
+}
+/* ONE rule hides everything the search filtered out. ⚠ `!important`: a hidden row must lose
+   to `.frow { display: flex }` and to any inline display a component sets on itself. */
+[data-search-hide] {
+  display: none !important;
+}
+/* The heading over a tab's matches — "General ▸ General" — and the way back to that tab. */
+.settings-hit-sub {
+  display: block;
+  width: 100%;
+  margin: 14px 0 0;
+  padding: 4px 0;
+  background: none;
+  color: var(--accent);
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  font: inherit;
+  font-size: calc(11px * var(--ui-scale));
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  text-align: left;
+  cursor: pointer;
+}
+.settings-hit-sub:hover {
+  color: var(--text);
+}
+.subtab {
+  padding: 6px 14px;
+  background: none;
+  color: var(--text-dim);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.subtab:hover {
+  color: var(--text);
+}
+.subtab.active {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+
+/* Settings ▸ Profiles rows */
+.profile-row { gap: 8px; }
+.profile-name {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+.profile-active {
+  color: var(--accent);
+  font-size: calc(11px * var(--ui-scale));
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.profile-actions {
+  display: inline-flex;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+/* ── Settings ▸ Profiles ▸ role workspaces + the Profile Creator (spec §23,
+      Feature_list.md:17-19). Prefix `pv-` = profile view.
+      ⚠ Every class here is rendered by `ui/ProfileCreator.tsx`; `classNames.test.ts`
+      is what proves the two agree, and it reads this file with comments stripped —
+      so a name mentioned only in this comment does NOT count as defined. */
+.pv-creator { display: block; }
+.pv-views { margin-bottom: 8px; }
+.pv-view-row { gap: 8px; }
+.pv-view-row.active .pv-view-name { color: var(--accent); }
+.pv-view-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.pv-source {
+  color: var(--text-dim);
+  font-size: calc(10px * var(--ui-scale));
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.pv-warnings {
+  margin: 4px 0 10px;
+  padding-left: 18px;
+  color: var(--danger);
+  font-size: calc(11px * var(--ui-scale));
+}
+.pv-axis { margin: 10px 0; }
+.pv-cols {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+.pv-col {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.pv-col-head {
+  color: var(--text-dim);
+  font-size: calc(11px * var(--ui-scale));
+  margin-bottom: 4px;
+}
+.pv-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  min-height: 60px;
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-sunken);
+}
+.pv-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px;
+  border-radius: 3px;
+  cursor: grab;
+}
+.pv-item:hover { background: var(--bg-hover); }
+.pv-item.dragging { opacity: 0.5; }
+.pv-grip {
+  color: var(--text-dim);
+  flex: none;
+}
+.pv-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pv-move {
+  flex: none;
+  padding: 0 6px;
+}
+.pv-empty {
+  color: var(--text-dim);
+  font-size: calc(11px * var(--ui-scale));
+  padding: 3px 4px;
+}
+.pv-actions { gap: 6px; }
+/* ⚠ Hidden, not absent: the Import… button clicks it. `display: none` on an
+   input still accepts a programmatic .click() in every browser this ships to. */
+.pv-file { display: none; }
+.pv-status { color: var(--text); }
+
+/* Status-bar profiles trigger: badge icon + active name. */
+.sb-profile-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* Settings ▸ Layout ▸ Activity Bar rows */
+.act-panel-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.act-panel-name svg {
+  flex: none;
+  color: var(--text-dim);
+}
+.act-reorder {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.act-move {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-elev);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 0;
+  cursor: pointer;
+  line-height: 1;
+}
+.act-move:hover:not(:disabled) {
+  background: var(--bg-hover, var(--bg-elev));
+  border-color: var(--accent);
+}
+.act-move:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* Layers panel */
+.lyr-wrap {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg-panel);
+  font-size: calc(12px * var(--ui-scale));
+}
+
+.lyr-empty {
+  align-items: center;
+  justify-content: center;
+  color: var(--text-dim);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.lyr-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: 0 0 auto;
+  height: calc(26px * var(--ui-scale));
+  padding: 0 4px 0 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.lyr-title {
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: calc(11px * var(--ui-scale));
+}
+
+.lyr-add {
+  width: calc(20px * var(--ui-scale));
+  height: calc(20px * var(--ui-scale));
+  padding: 0;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 0;
+  color: var(--text);
+  cursor: pointer;
+  font-size: calc(14px * var(--ui-scale));
+  line-height: 1;
+}
+
+.lyr-add:hover {
+  border-color: var(--accent);
+}
+
+.lyr-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 2px 0;
+  scrollbar-width: thin;
+}
+
+.lyr-hint {
+  padding: 8px;
+  color: var(--text-dim);
+}
+
+.lyr-section {
+  padding: 6px 8px 2px;
+  margin-top: 4px;
+  border-top: 1px solid var(--border);
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: calc(10px * var(--ui-scale));
+}
+
+.lyr-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: calc(24px * var(--ui-scale));
+  padding: 0 4px 0 2px;
+  /* Left stripe tinted by the layer's colorHint (transparent when unset). */
+  border-left: 3px solid transparent;
+}
+
+.lyr-row.active {
+  background: color-mix(in srgb, var(--selection) 22%, transparent);
+}
+
+.lyr-row:hover {
+  background: var(--bg-elev);
+}
+
+.lyr-row.active:hover {
+  background: color-mix(in srgb, var(--selection) 28%, transparent);
+}
+
+.lyr-icn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(20px * var(--ui-scale));
+  height: calc(20px * var(--ui-scale));
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.lyr-icn.off {
+  color: var(--text-dim);
+}
+
+.lyr-icn.on {
+  color: var(--accent);
+}
+
+.lyr-radio {
+  flex: 0 0 auto;
+  margin: 0 2px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* Compact color-hint swatch (native color input, chrome stripped). */
+/* ⚠ WCAG 1.4.11: the fill here is ARBITRARY (a colour the user picked or the app
+   sampled), so this border is the control's ONLY boundary. See `strongBorder()`. */
+.lyr-swatch {
+  flex: 0 0 auto;
+  width: calc(15px * var(--ui-scale));
+  height: calc(15px * var(--ui-scale));
+  padding: 0;
+  margin: 0 1px;
+  background: none;
+  border: 1px solid var(--border-strong);
+  border-radius: 0;
+  cursor: pointer;
+}
+
+.lyr-swatch::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.lyr-swatch::-webkit-color-swatch {
+  border: none;
+}
+
+.lyr-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text);
+  cursor: default;
+}
+
+.lyr-name--ocg {
+  padding-left: 2px;
+  color: var(--text-dim);
+}
+
+.lyr-name-edit {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: calc(18px * var(--ui-scale));
+  padding: 0 2px;
+  background: var(--bg-elev);
+  border: 1px solid var(--accent);
+  border-radius: 0;
+  color: var(--text);
+  font-size: inherit;
+}
+
+.lyr-count {
+  flex: 0 0 auto;
+  min-width: calc(16px * var(--ui-scale));
+  text-align: right;
+  color: var(--text-dim);
+  font-size: calc(10px * var(--ui-scale));
+}
+
+.lyr-act {
+  flex: 0 0 auto;
+  width: calc(18px * var(--ui-scale));
+  height: calc(18px * var(--ui-scale));
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: var(--text-dim);
+  cursor: pointer;
+  font-size: calc(11px * var(--ui-scale));
+  line-height: 1;
+}
+
+.lyr-act:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.lyr-act:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.lyr-del:hover {
+  color: #ff5b52;
+}
+
+/* ── Toolbox panel ──────────────────────────────────────────────────────── */
+.pnl-head-btn {
+  flex: 0 0 auto;
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  font-size: 1.1em;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 3px;
+}
+.pnl-head-btn:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+
+.tbx-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: calc(6px * var(--ui-scale)) calc(8px * var(--ui-scale)) 0;
+}
+.tbx-newsec-btn {
+  font-size: 0.8em;
+  color: var(--text-dim);
+}
+.tbx-newsec {
+  width: 100%;
+  padding: calc(4px * var(--ui-scale)) 6px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.85em;
+}
+.tbx-add-btn {
+  width: 100%;
+  padding: calc(4px * var(--ui-scale)) 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-elev);
+  color: var(--text);
+  cursor: pointer;
+  font-size: 0.85em;
+}
+.tbx-add-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--accent);
+}
+.tbx-add-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.tbx-set {
+  border-bottom: 1px solid var(--border);
+}
+.tbx-set-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+  padding: calc(5px * var(--ui-scale)) calc(8px * var(--ui-scale));
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  font-size: 0.78em;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.tbx-set-head:hover {
+  color: var(--text);
+}
+.tbx-set-title {
+  flex: 1 1 auto;
+}
+.tbx-caret {
+  display: inline-block;
+  width: 10px;
+  transition: transform 0.12s ease;
+}
+.tbx-caret.collapsed {
+  transform: rotate(-90deg);
+}
+
+.tbx-empty {
+  padding: 0 calc(10px * var(--ui-scale)) calc(8px * var(--ui-scale));
+}
+
+.tbx-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 calc(8px * var(--ui-scale)) calc(8px * var(--ui-scale));
+}
+.tbx-grid--detail {
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tbx-tool-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  padding: 3px;
+  width: 100%;
+}
+.tbx-tool--symbol .tbx-tool-btn {
+  width: auto;
+  padding: 4px;
+  background: var(--bg-elev);
+  border-color: var(--border);
+}
+.tbx-tool-btn:hover {
+  border-color: var(--accent);
+  background: var(--bg-hover);
+}
+.tbx-swatch {
+  flex: 0 0 auto;
+  display: block;
+}
+.tbx-tool-name {
+  flex: 1 1 auto;
+  text-align: left;
+  font-size: 0.88em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tbx-rename {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 0.88em;
+  padding: 1px 4px;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.tbx-foot {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: calc(5px * var(--ui-scale)) calc(8px * var(--ui-scale));
+  border-top: 1px solid var(--border);
+}
+.tbx-foot-label {
+  font-size: 0.78em;
+  color: var(--text-dim);
+}
+.tbx-size {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* ── Compare Documents dialog (§275) ─────────────────────────────────────── */
+
+/* A hint that reports something the user has to act on — an unpaired page, a
+   truncated result, a sheet-size mismatch. Deliberately a HINT and not an error:
+   the comparison still ran, and the thing it is reporting is about the drawings
+   rather than about a failure. */
+.hint.warn {
+  color: var(--danger);
+}
+
+/**
+ * The batch dialog's before/after preview.
+ *
+ * ⚠ **Two equal columns, and the canvases scale to them** — the two sheets are
+ * being compared, so one wider than the other is a difference the eye reads as
+ * the operation's doing. A quarter turn also swaps a page's aspect, which is
+ * the whole point of looking, so the height is capped rather than the width and
+ * both sides get the same cap.
+ */
+.batch-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 0;
+}
+
+.batch-shots {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  align-items: start;
+}
+
+.batch-shots figure {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.batch-shots canvas {
+  max-width: 100%;
+  max-height: 220px;
+  /* A PDF page is transparent where nothing is drawn; without a fill the sheet
+     reads as a hole in a dark dialog rather than as paper. */
+  background: #fff;
+  border: 1px solid var(--border);
+}
+
+.batch-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.batch-pager .btn {
+  min-width: 32px;
+  padding: 0 10px;
+}
+
+.compare-pick {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.compare-pick input[type="number"] {
+  width: 56px;
+}
+
+.compare-swatches {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.compare-result {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: calc(8px * var(--ui-scale));
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+/* ── Reduce File Size / Repair PDF dialog (§289, §291) ───────────────────── */
+
+.opt-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+.opt-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.opt-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.opt-label em {
+  color: var(--text-dim);
+  font-style: normal;
+}
+/* An option the file doesn't carry stays VISIBLE but inert — "not in this file"
+   is a useful answer, and hiding the row makes the list change shape per
+   document, which reads as a bug. */
+.opt-absent {
+  opacity: 0.55;
+}
+
+/* Slope entry (§966) — unit picker + value, side by side in one field row. */
+.slope-entry {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.slope-entry select {
+  flex: 0 0 auto;
+}
+.slope-entry input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* §1742 Stitching — the layout preview. ⚠ A schematic of where the sheets land,
+   not the composed drawing; the copy beneath it says so. */
+.pnl-stitch-preview {
+  padding: calc(6px * var(--ui-scale)) calc(8px * var(--ui-scale));
+  border-bottom: 1px solid var(--border);
+}
+
+.pnl-stitch-canvas {
+  display: block;
+  width: 100%;
+  /* Fixed height so the docked panel does not resize as sheets are paired. */
+  height: calc(150px * var(--ui-scale));
+  background: var(--surface-2, rgba(0, 0, 0, 0.18));
+  border: 1px solid var(--border);
+  border-radius: 2px;
+}
+
+/* ── Print dialog (§H3) ────────────────────────────────────────────────────
+ * ⚠ Appended at the END, deliberately: Draft has no print subsystem, so this is
+ * an editor-only divergence rather than a shared change needing a matching
+ * commit in the sibling repo. That reasoning stands.
+ *
+ * ⚠⚠ **The premise given for it does not.** "Byte-identical for its first
+ * ~2,378 lines" was measured on 2026-08-20 and is false — the two files diverge
+ * at **line 13**, inside the `:root` block. There is no clean prefix boundary to
+ * be past; there are long shared RUNS with each product's own panels appended
+ * around them. See the note at `.mk-row.mk-reply`.
+ */
+.print-body {
+  display: grid;
+  grid-template-columns: minmax(260px, 320px) 1fr;
+  gap: calc(14px * var(--ui-scale));
+  overflow: hidden;
+  min-height: 0;
+}
+
+.print-settings {
+  overflow-y: auto;
+  min-height: 0;
+  padding-right: calc(6px * var(--ui-scale));
+}
+
+/* The preview is the composed artifact, so it gets the room. */
+.print-preview {
+  display: flex;
+  flex-direction: column;
+  gap: calc(6px * var(--ui-scale));
+  min-height: 0;
+  min-width: 0;
+}
+
+.print-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(8px * var(--ui-scale));
+  font-size: calc(11px * var(--ui-scale));
+  color: var(--text-dim);
+}
+
+.print-preview-nav {
+  display: flex;
+  align-items: center;
+  gap: calc(4px * var(--ui-scale));
+}
+
+/* `contain` so a large composed sheet cannot stretch the dialog. */
+.print-preview-canvas {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  object-fit: contain;
+  width: 100%;
+  background: var(--bg-canvas, #fff);
+  border: 1px solid var(--border);
+}
+
+/* ── The file chooser (§13) ───────────────────────────────────────────────────
+ *
+ * The 43 `.filedlg-*` rules from `amalgative_draft`'s `theme/tokens.css`,
+ * alongside `ui/common/FileChooser.tsx`.
+ *
+ * ⚠⚠ **Forgetting this was a real defect, and only LOOKING found it.** The
+ * component came across, typechecked, mounted and opened — and every row read
+ * `AppImages2026-08-11`, because `.filedlg-name` and `.filedlg-when` had no
+ * rules and the columns collapsed into one run of text. Five green gates said
+ * nothing; there is no test here that renders a stylesheet.
+ *
+ * ⚠ Extracted by RULE, not by line range. A first attempt took Draft's lines
+ * 4690-4920, which began mid-comment, ended mid-rule, and swept in Draft's own
+ * `.newfile-*` rules on the way — three CSS syntax errors, and esbuild only
+ * warned. Selector-matched extraction cannot cut a rule in half.
+ *
+ * ⚠ It needed no adaptation: both apps define the same eight tokens
+ * (`--bg-app`, `--bg-elev`, `--accent`, `--accent-fg`, `--border`, `--danger`,
+ * `--text`, `--text-dim`), which is why a component from another repo looks
+ * native here rather than merely functional.
+ */
+.filedlg {
+  /* ⚠ Positioned so the overwrite question can be an overlay INSIDE the dialog.
+     `.modal` is static, so without this the overlay would size itself against
+     the viewport and cover the whole app. */
+  position: relative;
+  width: min(900px, 92vw);
+  height: min(620px, 86vh);
+  display: flex;
+  flex-direction: column;
+}
+.filedlg-crumbs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.filedlg-crumb {
+  background: transparent;
+  border: none;
+  color: var(--text-dim);
+  font: inherit;
+  padding: 2px 4px;
+  cursor: pointer;
+  border-radius: 3px;
+}
+.filedlg-crumb:hover { color: var(--text); background: var(--bg-elev); }
+.filedlg-crumb:last-child { color: var(--text); font-weight: 600; }
+.filedlg-main {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.filedlg-preview {
+  width: 264px;
+  flex: 0 0 auto;
+  border-left: 1px solid var(--border);
+  overflow: auto;
+  padding: 8px 10px;
+}
+.filedlg-places {
+  width: 160px;
+  flex: 0 0 auto;
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+  padding: 6px 0;
+}
+.filedlg-place {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  color: var(--text);
+  font: inherit;
+  padding: 5px 12px;
+  cursor: pointer;
+}
+.filedlg-place:hover { background: var(--bg-elev); }
+.filedlg-place.is-current { background: var(--bg-elev); color: var(--accent); }
+.filedlg-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+.filedlg-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.filedlg-row:hover { background: var(--bg-elev); }
+.filedlg-row.is-selected { background: var(--accent); color: var(--accent-fg); }
+.filedlg-row.is-dir .filedlg-name { font-weight: 600; }
+/**
+ * A FILE in the folder picker — listed, but not a thing you can choose.
+ *
+ * ⚠ It stays in the list because "does this folder hold my drawings" is exactly
+ * the question somebody choosing an output folder is answering. Dimming is what
+ * stops the dead end being a surprise: double-clicking one used to CLOSE the
+ * dialog with the file as the chosen folder, and the batch behind it reported
+ * `Not a directory (os error 20)`.
+ *
+ * ⚠ It still takes `:hover` and can still be clicked to select — the preview
+ * reads off the caret, and looking at a PDF is a reasonable thing to want here.
+ */
+.filedlg-row.is-inert { opacity: 0.55; }
+.filedlg-name { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filedlg-size { flex: 0 0 auto; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.filedlg-row.is-selected .filedlg-size { color: var(--accent-fg); opacity: 0.8; }
+.filedlg-empty, .filedlg-error { padding: 12px; color: var(--text-dim); }
+.filedlg-error { color: var(--danger); }
+.filedlg-foot { display: flex; align-items: center; gap: 8px; }
+.filedlg-nameinput { flex: 1 1 auto; min-width: 200px; }
+.filedlg-filter { color: var(--text-dim); }
+.filedlg-hidden { display: flex; align-items: center; gap: 6px; color: var(--text-dim); }
+.filedlg-confirm {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--bg-app) 88%, transparent);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px;
+  text-align: center;
+}
+.filedlg-confirm-actions { display: flex; gap: 8px; }
+.filedlg-path {
+  flex: 1 1 220px;
+  min-width: 140px;
+  font: inherit;
+}
+.filedlg-when {
+  flex: 0 0 auto;
+  width: 92px;
+  text-align: right;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.filedlg-row.is-selected .filedlg-when { color: var(--accent-fg); opacity: 0.8; }
+.filedlg-format { min-width: 200px; }
+.filedlg-place-head {
+  display: block;
+  padding: 8px 12px 2px;
+  color: var(--text-dim);
+  font-size: 0.85em;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.filedlg-recent { color: var(--text-dim); font-size: 0.95em; }
+.filedlg-recent:hover { color: var(--text); }
+.filedlg-fav-row { display: flex; align-items: center; }
+.filedlg-fav-row .filedlg-place { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filedlg-unpin {
+  flex: 0 0 auto;
+  background: transparent;
+  border: none;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 0 8px;
+  /* ⚠ Only on hover of the ROW, so a sidebar of favourites is not a column of
+     delete buttons — the common act is going there, not un-pinning. */
+  opacity: 0;
+}
+.filedlg-fav-row:hover .filedlg-unpin { opacity: 1; }
+.filedlg-unpin:hover { color: var(--danger); }
+.filedlg-warn { color: var(--danger); }
+.filedlg-confirm .filedlg-nameinput {
+  flex: 0 0 auto;
+  width: min(360px, 80%);
+}
+.filedlg-note { color: var(--text-dim); }
+.filedlg-detail {
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 320px;
+}
+
+/* The host's preview node sits in `.filedlg-preview`; these style what the
+   editor puts there. ⚠ Both rules are the PORTABLE shell's, not pdf.js's — a
+   host rendering something else reuses them unchanged. */
+.filedlg-thumb {
+  max-width: 100%;
+  max-height: 320px;
+  border: 1px solid var(--border);
+  background: var(--bg-app);
+  object-fit: contain;
+}
+.filedlg-thumb--empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 120px;
+  padding: 12px;
+  color: var(--text-dim);
+}
+
+/* ⚠ The footer stacks: name bar, then format, then the buttons — each spanning
+   the dialog. Draft's original packed all three into one strip; this is the
+   Editor's layout call (the owner's), and the reason `.filedlg-foot` is a column
+   here and a row there. */
+.filedlg-foot { flex-direction: row; align-items: stretch; gap: 8px; }
+.filedlg-foot-fields { display: flex; flex-direction: column; gap: 8px; flex: 1 1 auto; min-width: 0; }
+.filedlg-foot-row { display: flex; align-items: center; gap: 8px; width: 100%; }
+.filedlg-foot-row .filedlg-nameinput { flex: 1 1 auto; min-width: 0; }
+.filedlg-foot-row .filedlg-format { flex: 1 1 auto; width: 100%; min-width: 0; }
+.filedlg-foot-actions { display: flex; flex-direction: column; gap: 8px; flex: 0 0 auto; justify-content: flex-start; }
+.filedlg-foot-actions .btn { flex: 0 0 auto; min-width: 120px; }
+/* The address is the whole bar now that the read-only crumbs are gone. */
+.filedlg-crumbs .filedlg-path { flex: 1 1 auto; min-width: 0; }
+
+/* The preview's zoom. ⚠ Portable — these belong to `ChooserThumbnail`, which
+   knows nothing about PDFs, so a host previewing something else reuses them. */
+.filedlg-thumbwrap { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.filedlg-thumbscroll { overflow: auto; max-height: 320px; border: 1px solid var(--border); background: var(--bg-app); }
+.filedlg-thumbscroll .filedlg-thumb { display: block; border: 0; max-width: none; max-height: none; height: auto; }
+.filedlg-zoom { display: flex; align-items: center; gap: 8px; }
+.filedlg-zoom input[type="range"] { flex: 1 1 auto; min-width: 0; }
+
+/* ⚠ One control HEIGHT across the chooser, so a button sits on the same line as
+   the field it acts on. The buttons were the app's default size — fine in a
+   toolbar, oversized beside a text input — and the mismatch read as two
+   different dialogs stitched together. Set on the shared height rather than per
+   button, so a control added later inherits it instead of drifting. */
+.filedlg-crumbs .btn,
+.filedlg-foot .btn,
+.filedlg-nameinput,
+.filedlg-path,
+.filedlg-format > * {
+  min-height: 28px;
+  height: 28px;
+  padding-top: 0;
+  padding-bottom: 0;
+  line-height: 26px;
+}
+.filedlg-crumbs .btn, .filedlg-foot .btn { padding-left: 10px; padding-right: 10px; }
+.filedlg-foot-actions .btn { min-width: 96px; }
+/* Square corners on the chooser's fields — the app's own edge. */
+.filedlg-nameinput, .filedlg-path, .filedlg-format > * { border-radius: 0; }
+/* Preview controls, pinned under the image at the panel's bottom. */
+.filedlg-thumbwrap { flex: 1 1 auto; }
+.filedlg-thumbscroll { flex: 1 1 auto; }
+.filedlg-thumbbars { margin-top: auto; display: flex; flex-direction: column; gap: 6px; }
+.filedlg-thumbpager { display: flex; align-items: center; gap: 8px; }
+.filedlg-thumbpager .btn { min-width: 32px; height: 28px; line-height: 26px; padding: 0 8px; }
+.filedlg-thumbcount { color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.filedlg-zoom .btn { height: 28px; line-height: 26px; padding: 0 10px; }
+/* No drop shadow on the chooser's fields. */
+.filedlg-nameinput, .filedlg-path, .filedlg-format > * { box-shadow: none; }
+/* ⚠ The action column's rows line up with the FIELD rows beside them: Open with
+   the name bar, Cancel with the format row. Same 28px height and same 8px gap,
+   so the two columns read as one grid rather than two lists that happen to be
+   adjacent. */
+.filedlg-foot-actions .btn { height: 28px; line-height: 26px; padding: 0 10px; }
+.filedlg-thumbpager .spacer { flex: 1 1 auto; }
+
+/* ── Chooser control geometry ────────────────────────────────────────────────
+   ⚠ One 28px row EVERYWHERE, set on the rows rather than per control, so the
+   two footer columns line up structurally instead of by coincidence: Open with
+   the name bar, Cancel with the format row. They were ~7px out because each
+   column sized itself from its own contents. */
+.filedlg-foot-fields > *,
+.filedlg-foot-actions > * { height: 28px; flex: 0 0 28px; }
+.filedlg-foot-fields, .filedlg-foot-actions { align-items: stretch; }
+
+/* Square, identical navigation buttons. */
+.filedlg-crumbs .btn { width: 28px; min-width: 28px; padding: 0; text-align: center; }
+/* …except the two that carry words. */
+.filedlg-crumbs .btn.filedlg-wide { width: auto; min-width: 0; padding: 0 10px; }
+
+/* Fit and the two page buttons are one size. */
+.filedlg-thumbpager .btn, .filedlg-zoom .btn { width: 44px; min-width: 44px; padding: 0; text-align: center; }
+
+/* ⚠ No drop shadow anywhere in the dialog's fields — including the Select's
+   inner control, which a rule scoped to the wrapper never reached. */
+.filedlg input, .filedlg select, .filedlg button, .filedlg .uisel-trigger,
+.filedlg-format, .filedlg-format * { box-shadow: none; }
+
+/* ⚠ The preview column fills its panel so `margin-top:auto` on the bars can
+   actually push them to the BOTTOM; without a height to fill they simply sat
+   under the image. */
+.filedlg-preview { display: flex; flex-direction: column; align-self: stretch; }
+.filedlg-thumbwrap { height: 100%; }
+
+/* ⚠ The footer's outer edges line up with the TOP BAR's: Rename's left edge
+   under ←, and Open/Cancel's right edge under "+ Folder". `.modal-foot` and
+   `.filedlg-crumbs` carried different horizontal padding, so the two rows of
+   controls were inset by different amounts and the dialog read as two panels
+   stacked rather than one. Set together so they cannot drift apart again. */
+.filedlg-crumbs, .filedlg-foot { padding-left: 12px; padding-right: 12px; }
+.filedlg-thumbscroll { user-select: none; }
+
+/* ⚠ The square accent toggle was scoped to `.modal-body`, and the chooser's
+   Hidden files sits in the dialog HEADER — outside it — so it fell back to the
+   browser's default checkbox. That is why it kept looking foreign however many
+   times the markup changed: the markup was right by the second attempt and the
+   STYLE never reached it. The selectors above are extended rather than copied,
+   so "what a checkbox looks like" stays defined once. */
+
+/* ── Class names that were rendered but styled by nothing ──────────────────────
+   Added 2026-08-26 with `ui/classNames.test.ts`, the guard that found them.
+
+   ⚠⚠ Every rule below is for a class a component ALREADY renders. They were not
+   invented here — the markup was written expecting a stylesheet that never
+   arrived, so these elements have been drawing unstyled. `StitchingPanel`
+   accounted for nine of them on its own, which is most of that panel's nested
+   region list.
+
+   ⚠ Deliberately minimal, and built from the tokens and idioms the neighbouring
+   `.pnl-*` rules already use (`--ui-scale`, `--text-dim`, `--border`) rather
+   than from taste. Two other unresolved classes were REMOVED instead of styled,
+   because they duplicated a rule that already applied: `btn-primary` always
+   rode alongside `.btn`, and `className="input"` duplicated the 24 bare `input`
+   element rules above.
+
+   ⚠⚠ **NOT VISUALLY VERIFIED.** The dev build opens on the Beta Licence gate,
+   so nobody has looked at these on screen. They are conservative by
+   construction — spacing, dimmed text, alignment — but "conservative" is a
+   claim about intent, not a measurement. */
+
+/* Stitching panel — the per-page nested region list. */
+.pnl-row-group {
+  list-style: none;
+  margin: 0 0 calc(6px * var(--ui-scale));
+  padding: 0;
+}
+
+/* The Huddles panel's and dialogs' rows (§63.5) — a name, its state words, and its
+   buttons. ⚠ A WRAPPING flex row with a gap: `pnl-row-group` (a list item, not a row) ran
+   "A-101.pdfopen · 2 here" together, found by the support site's screenshots, not by a
+   probe. The first child takes the room and may wrap its own text; buttons never shrink.
+   Redline-only: Draft has no Huddles. */
+.huddle-row {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(4px * var(--ui-scale)) calc(8px * var(--ui-scale));
+  margin: 0 0 calc(6px * var(--ui-scale));
+  padding: 0;
+}
+.huddle-row > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.huddle-row > button {
+  flex: 0 0 auto;
+}
+/* §63.5 — a row's counts ("12 pages · 3 markups · looking: …") on a line of their own, so
+   a ~470 px panel with a manager's controls still reads it whole. */
+.huddle-row > .huddle-row-detail {
+  flex: 1 1 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The Plan Room panel (§64) — a folder tree flattened into rows, indented by DEPTH class
+   (no inline style: `inlineOverridesClass.test.ts`), each file a block of rows: its name
+   and version, its check-out line, and — opened — its history. Redline-only: Draft has no
+   Plan Room. */
+.planroom-tree {
+  list-style: none;
+  margin: calc(6px * var(--ui-scale)) 0;
+  padding: 0;
+}
+.planroom-folder {
+  list-style: none;
+  margin: 0 0 calc(4px * var(--ui-scale));
+}
+.planroom-depth-0 { padding-left: 0; }
+.planroom-depth-1 { padding-left: calc(12px * var(--ui-scale)); }
+.planroom-depth-2 { padding-left: calc(24px * var(--ui-scale)); }
+.planroom-depth-3 { padding-left: calc(36px * var(--ui-scale)); }
+.planroom-depth-4 { padding-left: calc(48px * var(--ui-scale)); }
+.planroom-depth-5 { padding-left: calc(60px * var(--ui-scale)); }
+.planroom-depth-6 { padding-left: calc(72px * var(--ui-scale)); }
+.planroom-folder-head {
+  margin-bottom: calc(2px * var(--ui-scale));
+}
+.planroom-folder-name {
+  font-weight: 600;
+  color: var(--text-dim);
+}
+.planroom-file {
+  list-style: none;
+  margin: 0 0 calc(6px * var(--ui-scale)) calc(8px * var(--ui-scale));
+}
+.planroom-history {
+  margin: calc(4px * var(--ui-scale)) 0 calc(8px * var(--ui-scale)) calc(10px * var(--ui-scale));
+  padding-left: calc(8px * var(--ui-scale));
+  border-left: 2px solid var(--border);
+}
+.planroom-version--superseded {
+  opacity: 0.72;
+}
+/* ⚠ §64.5: a superseded version is UNMISTAKABLE — a word in capitals in a tinted tag, not a
+   shade of grey a person has to compare against the row above. */
+.planroom-tag {
+  display: inline-block;
+  padding: 0 calc(4px * var(--ui-scale));
+  border-radius: 3px;
+  font-size: 0.78em;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+.planroom-tag--current {
+  color: var(--accent);
+  border: 1px solid var(--accent);
+}
+.planroom-tag--superseded {
+  color: var(--warn, var(--danger, #ff6b6b));
+  border: 1px solid var(--warn, var(--danger, #ff6b6b));
+}
+
+.pnl-sub {
+  display: flex;
+  flex-direction: column;
+  gap: calc(2px * var(--ui-scale));
+  padding-left: calc(10px * var(--ui-scale));
+}
+
+.pnl-subrow {
+  display: flex;
+  align-items: center;
+  gap: calc(6px * var(--ui-scale));
+  padding: calc(2px * var(--ui-scale)) calc(4px * var(--ui-scale));
+  border-radius: 3px;
+}
+
+.pnl-subrow-label {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Stitching ▸ a region's or matchline's appearance swatch (§1762). The CHIP takes the
+   item's own line colour from an inline `background` — a property this rule deliberately
+   does not declare, so the inline value overrides nothing — and the button around it is
+   the ordinary `.tool`. */
+.stitch-swatch {
+  padding: 0 4px;
+}
+.stitch-chip {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.pnl-ico {
+  flex: 0 0 auto;
+  opacity: 0.7;
+  font-size: 0.9em;
+}
+
+.pnl-rename {
+  cursor: text;
+}
+
+.pnl-inline-input,
+.pnl-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg-input, var(--bg));
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: calc(1px * var(--ui-scale)) calc(4px * var(--ui-scale));
+}
+
+.pnl-toolbar-label {
+  align-self: center;
+  color: var(--text-dim);
+  font-size: 0.82em;
+}
+
+/* ⚠ A variant of `.pnl-note`, so it inherits that rule and only recolours. */
+.pnl-note--warn {
+  color: var(--warn, var(--danger, #ff6b6b));
+}
+
+/* Forms panel — a labelled control row. */
+.pnl-ctl {
+  display: flex;
+  align-items: center;
+  gap: calc(6px * var(--ui-scale));
+  padding: calc(2px * var(--ui-scale)) 0;
+}
+
+/* Bookmarks panel — the Structure tree (§1539) and its empty state. */
+.bmk-structure {
+  display: flex;
+  flex-direction: column;
+  gap: calc(1px * var(--ui-scale));
+  padding: calc(4px * var(--ui-scale)) 0;
+}
+
+.bmk-structure-row {
+  display: flex;
+  align-items: center;
+  gap: calc(6px * var(--ui-scale));
+  padding: calc(2px * var(--ui-scale)) calc(6px * var(--ui-scale));
+  border-radius: 3px;
+}
+
+.bmk-empty-body {
+  padding: calc(6px * var(--ui-scale));
+}
+
+/* Manage Structures dialog — the object tree. */
+.struct-tree {
+  display: flex;
+  flex-direction: column;
+  gap: calc(1px * var(--ui-scale));
+  /*
+   * ⚠ Grows with the window, but stops before the dialog owns the screen.
+   * Resolved 2026-08-29 by the owner, from a measurement rather than a reading:
+   * the element used to force a fixed `16rem` inline, so the tree showed 256px
+   * at EVERY height while this rule said 40vh — 576px at a 1440p window, more
+   * than double the rows. `min()` keeps the growth and bounds it: 320px at
+   * h=800 (40vh wins), 384px from h=960 up. The inline is gone; this rule is
+   * now the only thing setting the height.
+   */
+  max-height: min(40vh, 24rem);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: calc(4px * var(--ui-scale));
+}
+
+/* Menu bar — the profile chip at the right-hand end. */
+.menubar-profile {
+  display: flex;
+  align-items: center;
+  gap: calc(6px * var(--ui-scale));
+  margin-left: auto;
+  color: var(--text-dim);
+}
+
+/* Pages panel — the markup-count badge on a thumbnail. */
+.page-thumb-markups {
+  color: var(--text-dim);
+  font-size: 0.78em;
+}
+
+/* Viewport — §543's hover card for a markup's reply thread. ⚠ Positioned by the
+   component's own inline style; this only gives it a surface to read against. */
+.reply-preview {
+  position: absolute;
+  z-index: 6;
+  max-width: 280px;
+  padding: calc(6px * var(--ui-scale)) calc(8px * var(--ui-scale));
+  background: var(--bg-panel, var(--bg));
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 35%);
+  pointer-events: none;
+}
+
+/* Document tab — this document's markups are NOT reaching disk.
+   ⚠⚠ The attribute is set on dockview's OWN `.dv-default-tab` div (App.tsx's
+   ViewTab passes it through, and DockviewDefaultTab spreads unrecognised props
+   onto that element), so nothing about the tab's markup changes — the same
+   reason the ✕ goes through `closeActionOverride`.
+   ⚠ A DOT, not a glyph in the label: the label is the document's name and its
+   identity, and this must not be mistakable for part of a filename. It sits
+   before the name and uses `--danger`, which is where this app already puts
+   "something is wrong". */
+.dv-default-tab[data-save-failed="true"] .dv-default-tab-content::before {
+  content: "";
+  display: inline-block;
+  width: calc(6px * var(--ui-scale));
+  height: calc(6px * var(--ui-scale));
+  margin-right: calc(5px * var(--ui-scale));
+  vertical-align: middle;
+  border-radius: 50%;
+  background: var(--danger);
+}
+
+/* ── Model view (§H10.2) ───────────────────────────────────────────────────
+ * ⚠⚠ The `<canvas>` these rules size is a SEPARATE WebGL context in its own
+ * dock panel — NOT a fourth layer of `plan.md` A5's raster/markup/interaction
+ * stack, which §H10.2 forbids ("a WebGL context inside that stack would fight
+ * the 2D compositor"). Nothing here touches `.canvas-stack`.
+ *
+ * ⚠ Appended at the END, like the Print block above and for the same reason:
+ * Draft has its own 3D pane (`View3D.tsx`, its Phase 4) with a different
+ * boundary, so this is an editor-only divergence rather than a shared change
+ * needing a matching commit in the sibling repo.
+ */
+.m3d-stage {
+  position: relative;
+  /* ⚠ A FIXED height, not `flex: 1`. The renderer resizes from the element's
+     own client box; in a flex column that is still settling it measures 0 for a
+     frame and the first render is thrown away against a 1 × 1 viewport. */
+  height: calc(240px * var(--ui-scale));
+  margin: 6px;
+  background: var(--bg-sunken, var(--bg-app));
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.m3d-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  /* The orbit drag is a pointer gesture; a text cursor over it reads as
+     selectable content. */
+  cursor: grab;
+  touch-action: none;
+}
+.m3d-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 12px;
+  text-align: center;
+  color: var(--text-dim);
+  font-size: calc(11px * var(--ui-scale));
+  pointer-events: none;
+}
+.m3d-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 6px 6px;
+}
+.m3d-tree {
+  list-style: none;
+  margin: 0;
+  padding: 0 6px 6px;
+  max-height: calc(200px * var(--ui-scale));
+  overflow: auto;
+}
+.m3d-node {
+  display: block;
+  width: 100%;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--text);
+  font-size: calc(11px * var(--ui-scale));
+  text-align: left;
+  cursor: pointer;
+}
+.m3d-node:hover { background: var(--bg-hover, var(--bg-elev)); }
+.m3d-node.active {
+  background: var(--bg-elev);
+  color: var(--accent);
+}
+.m3d-props {
+  padding: 0 12px 8px;
+  font-size: calc(11px * var(--ui-scale));
+}
+/* ⚠ Visually hidden, NOT `display: none`: a display-none input cannot be
+   clicked programmatically in every engine, and the button above drives it. */
+.pnl-hidden-file {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+/* ── Palettes panel (`color-palettes`) ─────────────────────────────────────
+   ⚠ Swatches and the native colour input are bounded by NOTHING but their
+   border, which is exactly the case `--border-strong` exists for (WCAG 1.4.11,
+   3:1) — see its declaration on `:root`. `--border` would resolve to 1.21-1.51
+   against these surfaces and is pinned there deliberately. */
+.pal-target {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.pal-targetbtn {
+  background: var(--bg-elev);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 0;
+  padding: 2px 10px;
+  cursor: pointer;
+  font: inherit;
+}
+.pal-targetbtn:hover {
+  background: var(--bg-hover);
+}
+.pal-targetbtn[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+}
+.pal-set {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 0;
+}
+.pal-set + .pal-set {
+  border-top: 1px solid var(--border);
+}
+.pal-sethead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+/* ⚠ `min-width: 0` so a long palette name ellipses instead of pushing Rename
+   and Delete out of the panel — a flex item will not shrink below its content
+   without it. Same rule as `.pnl-tagname`. */
+.pal-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.pal-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.pal-sw {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 0;
+  cursor: pointer;
+}
+.pal-sw:hover {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+}
+/* The "+" that opens the OS colour picker. ⚠ The input itself is hidden inside
+   the label rather than removed: `display: none` on a file/colour input makes
+   it unfocusable, and the label is the only way to reach it by keyboard. */
+.pal-add {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 1px dashed var(--border-strong);
+  color: var(--text-dim);
+  cursor: pointer;
+  line-height: 1;
+}
+.pal-add input {
+  position: absolute;
+  width: 0;
+  height: 0;
+  opacity: 0;
+}
+.pal-inv {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pal-invrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pal-preview {
+  width: 64px;
+  height: 16px;
+  flex: none;
+  color: var(--text);
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+}
+.pal-invlabel {
+  color: var(--text-dim);
+  font-size: 0.9em;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── the §725 / §796 EDITORS (0.8.0) ───────────────────────────────────────
+   ⚠ A set nested INSIDE a section (`.pal-subset`) is indented and ruled on the
+   left, because `.pal-set + .pal-set`'s top border cannot tell a sibling
+   section from a child set — without this, a line-style set and the Hatch
+   patterns section read as the same level of the tree. */
+.pal-subset {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 4px 0 4px 6px;
+  padding-left: 6px;
+  border-left: 2px solid var(--border);
+}
+.pal-style {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.pal-els {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-left: 8px;
+  padding: 4px 0 4px 6px;
+  border-left: 1px dashed var(--border);
+}
+.pal-el {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+/* The element's kind, or a family's number. ⚠ Fixed width so the fields beside
+   it line up down the list — a ragged left edge is what makes a column of small
+   inputs unreadable. */
+.pal-elkind {
+  flex: none;
+  width: 44px;
+  color: var(--text-dim);
+  font-size: 0.85em;
+  text-transform: lowercase;
+}
+/* ⚠⚠ `--border`, NOT `--border-strong`, and that decision was MADE rather than
+   defaulted: `themeContrast.test.ts` pins the set of rules painting with the
+   strong token and fails on a GAIN as loudly as on a loss. It exists for
+   controls whose FILL is arbitrary — a swatch, a native colour input — so the
+   border is their only boundary. This is an ordinary text field on
+   `--bg-input`, the same case as `.pnl-inline-input` above, which is pale on
+   purpose. The guard caught this and the classification was re-made. */
+.pal-num {
+  background: var(--bg-input, var(--bg-elev));
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 1px 4px;
+  font: inherit;
+  font-size: 0.9em;
+  min-width: 0;
+}
+.pal-num:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}

@@ -1,0 +1,94 @@
+{
+  "checkedOn": "2026-12-12",
+  "note": "Run: node tools/dep-check.mjs \u2014 then update checkedOn and behind.",
+  "behind": {
+    "@tanstack/react-virtual": {
+      "installed": "3.14.7",
+      "latest": "3.14.34"
+    },
+    "@tauri-apps/api": {
+      "installed": "2.11.1",
+      "latest": "2.13.0"
+    },
+    "@tauri-apps/cli": {
+      "installed": "2.11.4",
+      "latest": "2.13.0"
+    },
+    "@tauri-apps/plugin-dialog": {
+      "installed": "2.7.2",
+      "latest": "2.9.0"
+    },
+    "@tauri-apps/plugin-process": {
+      "installed": "2.3.1",
+      "latest": "2.4.0"
+    },
+    "@tauri-apps/plugin-updater": {
+      "installed": "2.11.0",
+      "latest": "2.14.1"
+    },
+    "@types/node": {
+      "installed": "26.1.1",
+      "latest": "26.6.12"
+    },
+    "@types/react": {
+      "installed": "19.2.17",
+      "latest": "19.3.3"
+    },
+    "@types/react-dom": {
+      "installed": "19.2.3",
+      "latest": "19.3.0"
+    },
+    "@types/three": {
+      "installed": "0.185.4",
+      "latest": "0.187.0"
+    },
+    "@vitejs/plugin-react": {
+      "installed": "4.7.0",
+      "latest": "6.3.1"
+    },
+    "dockview": {
+      "installed": "7.0.2",
+      "latest": "8.11.1"
+    },
+    "dockview-react": {
+      "installed": "7.0.2",
+      "latest": "8.11.1"
+    },
+    "pdfjs-dist": {
+      "installed": "6.3.289",
+      "latest": "6.5.438"
+    },
+    "react": {
+      "installed": "19.2.7",
+      "latest": "19.3.1"
+    },
+    "react-dom": {
+      "installed": "19.2.7",
+      "latest": "19.3.1"
+    },
+    "three": {
+      "installed": "0.185.1",
+      "latest": "0.187.0"
+    },
+    "tsx": {
+      "installed": "4.23.1",
+      "latest": "4.23.15"
+    },
+    "typescript": {
+      "installed": "5.8.3",
+      "latest": "7.0.2"
+    },
+    "vite": {
+      "installed": "7.3.6",
+      "latest": "8.4.2"
+    },
+    "zod": {
+      "installed": "3.25.76",
+      "latest": "4.6.7"
+    },
+    "zustand": {
+      "installed": "5.0.14",
+      "latest": "5.1.0"
+    }
+  }
+}

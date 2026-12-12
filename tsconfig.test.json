@@ -1,0 +1,30 @@
+{
+  // Typecheck for the `node --test` suites only. They run through node's own
+  // type stripping, so nothing is emitted here — this exists so a broken test is
+  // a build error rather than something you find at runtime.
+  //
+  // ⚠ THIS IS NOT A TYPECHECK OF THE APP. Only the test files are listed;
+  // TypeScript pulls in whatever they IMPORT, so any source file no test reaches
+  // — most of `src/ui`, including Viewport.tsx — is never looked at. Running
+  // `tsc -p tsconfig.test.json` and reading "no errors" as "the app compiles"
+  // has already hidden a `Cannot find name` in Viewport.tsx and a resolver
+  // written against `all` (which silently resolves to a legacy DOM global).
+  //
+  // For the whole app use `npm run typecheck` (or `npm run build`, which does
+  // the same check before bundling).
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "noEmit": true
+  },
+  // vite-env.d.ts declares the `?url` import form the renderer uses; without it
+  // any test that transitively reaches PdfJsRenderer fails to typecheck. (At
+  // RUNTIME the same import is handled by scripts/test-hooks.mjs.)
+  // `tools/door-census.d.ts` types the census TOOL so `doorCensus.test.ts` can
+  // import it instead of re-implementing the scan — a test with its own copy of
+  // that logic could agree with itself while both drifted from what the tool
+  // reports to a human. Same reason `vite-env.d.ts` is listed: a declaration
+  // the tests need that no test file itself declares.
+  "include": ["src/**/*.test.ts", "src/vite-env.d.ts", "tools/door-census.d.mts"],
+  "exclude": []
+}

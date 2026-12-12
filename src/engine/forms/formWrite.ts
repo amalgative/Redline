@@ -1,0 +1,525 @@
+import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFRef, PDFString } from "pdf-lib";
+import { canonicalToUser, type PdfBox, type Quarter } from "../export/pageTransform";
+import { assertNotSigned } from "./formValues";
+import { sweepOrphans, transitiveClosure } from "../documents/objectGraph";
+import type { FormFieldType } from "./forms";
+import { pdfText } from "../pdfText";
+
+/**
+ * Placing and removing interactive form fields (§585-599, §1682).
+ *
+ * The read half (`forms.ts`, the Forms panel) shipped first; this is the write
+ * half it listed as deliberately missing. Both go through the same document —
+ * a field is added by rewriting the PDF's bytes and re-reading, exactly as
+ * attachments and Flatten do, so there is ONE source of truth for what fields
+ * exist: the document itself. Nothing is mirrored in a store that could drift.
+ *
+ * ⚠ `/Btn` and `/Ch` each cover several of the spec's seven types, and the
+ * difference is in the `/Ff` flag bits — see `fieldTypeOf` in `forms.ts` for the
+ * reading side of the same trap. pdf-lib's typed constructors set those bits, so
+ * they are used rather than hand-built dictionaries wherever one exists.
+ */
+
+/** Where a new field goes, in CANONICAL coordinates (what the canvas hands us). */
+export interface FieldPlacement {
+  type: FormFieldType;
+  /** 0-based page index. */
+  page: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** Optional explicit name; otherwise one is generated and made unique. */
+  name?: string;
+}
+
+/** Every field name already used in the document, so a new one can avoid them. */
+async function existingNames(doc: PDFDocument): Promise<Set<string>> {
+  const out = new Set<string>();
+  try {
+    for (const f of doc.getForm().getFields()) out.add(f.getName());
+  } catch {
+    // A malformed /AcroForm must not stop a field being added; the uniqueness
+    // check simply has less to work with.
+  }
+  return out;
+}
+
+const BASE_NAME: Record<FormFieldType, string> = {
+  text: "Text",
+  checkbox: "Check Box",
+  radio: "Radio Group",
+  button: "Button",
+  dropdown: "Dropdown",
+  listbox: "List Box",
+  signature: "Signature",
+};
+
+/** `Text 1`, `Text 2`, … — the first name not already taken. */
+function uniqueName(taken: ReadonlySet<string>, base: string): string {
+  for (let i = 1; ; i++) {
+    const candidate = `${base} ${i}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+}
+
+/**
+ * Add one field and return the new document bytes.
+ *
+ * ⚠ The rect arrives in CANONICAL space and must go through `pageTransform`,
+ * like every other geometry write. A page with a non-origin CropBox or its own
+ * `/Rotate` otherwise places the field offset from where the user dragged —
+ * the defect that already hit markup export, snap-to-content, Named
+ * Destinations and the Forms panel's own reader.
+ */
+export async function addFormField(
+  pdf: ArrayBuffer,
+  place: FieldPlacement,
+): Promise<{ bytes: Uint8Array; name: string }> {
+  // ⚠⚠ §H6, and it lives HERE rather than only in the conductor action.
+  // `form.addField` checked this; the Forms panel called straight into this
+  // function and did not, so the rule was enforced for the assistant and
+  // bypassed by the human. The guard belongs at the write, where every caller
+  // reaches it.
+  await assertNotSigned(pdf, "Adding a field");
+  const doc = await PDFDocument.load(pdf, { updateMetadata: false, throwOnInvalidObject: false });
+  const pages = doc.getPages();
+  const page = pages[place.page];
+  if (!page) throw new Error(`No page ${place.page + 1} in this document`);
+
+  const view = page.getCropBox();
+  const box: PdfBox = { x0: view.x, y0: view.y, x1: view.x + view.width, y1: view.y + view.height };
+  const m = canonicalToUser(box, ((page.getRotation().angle % 360) + 360) % 360 as Quarter);
+  const a = { x: m[0] * place.x + m[2] * place.y + m[4], y: m[1] * place.x + m[3] * place.y + m[5] };
+  const b = {
+    x: m[0] * (place.x + place.width) + m[2] * (place.y + place.height) + m[4],
+    y: m[1] * (place.x + place.width) + m[3] * (place.y + place.height) + m[5],
+  };
+  const rect = {
+    x: Math.min(a.x, b.x),
+    y: Math.min(a.y, b.y),
+    width: Math.abs(b.x - a.x),
+    height: Math.abs(b.y - a.y),
+  };
+
+  const name = place.name?.trim() || uniqueName(await existingNames(doc), BASE_NAME[place.type]);
+  const form = doc.getForm();
+
+  switch (place.type) {
+    case "text":
+      form.createTextField(name).addToPage(page, rect);
+      break;
+    case "checkbox":
+      form.createCheckBox(name).addToPage(page, rect);
+      break;
+    case "radio":
+      // A radio GROUP needs at least one option to be a usable control; one is
+      // created so the field isn't a group nobody can pick from. Further options
+      // are an editing operation, not a placement one.
+      form.createRadioGroup(name).addOptionToPage("Option 1", page, rect);
+      break;
+    case "dropdown":
+      form.createDropdown(name).addToPage(page, rect);
+      break;
+    case "listbox":
+      form.createOptionList(name).addToPage(page, rect);
+      break;
+    case "button":
+      form.createButton(name).addToPage(name, page, rect);
+      break;
+    case "signature": {
+      // ⚠ pdf-lib has no signature-field constructor, so this one is built by
+      // hand: a `/Widget` annotation that is also the field (`/FT /Sig`), which
+      // is the standard merged form for a single-widget field.
+      const dict = doc.context.obj({
+        Type: "Annot",
+        Subtype: "Widget",
+        FT: PDFName.of("Sig"),
+        T: pdfText(name),
+        F: 4, // Print
+        Rect: [rect.x, rect.y, rect.x + rect.width, rect.y + rect.height],
+      });
+      const ref = doc.context.register(dict);
+      const annots = page.node.Annots();
+      if (annots) annots.push(ref);
+      else page.node.set(PDFName.of("Annots"), doc.context.obj([ref]));
+      // It must also be listed in /AcroForm /Fields or conforming readers ignore
+      // it — a widget alone is not a field.
+      const acro = doc.context.lookup(doc.catalog.get(PDFName.of("AcroForm")));
+      if (acro instanceof PDFDict) {
+        const fields = doc.context.lookup(acro.get(PDFName.of("Fields")));
+        if (fields instanceof PDFArray) fields.push(ref);
+        else acro.set(PDFName.of("Fields"), doc.context.obj([ref]));
+      } else {
+        doc.catalog.set(
+          PDFName.of("AcroForm"),
+          doc.context.obj({ Fields: doc.context.obj([ref]) }),
+        );
+      }
+      break;
+    }
+  }
+
+  return { bytes: await doc.save(), name };
+}
+
+/**
+ * A field's `/T`.
+ *
+ * ⚠ It comes back as a **PDFHexString** (UTF-16BE) as often as a PDFString —
+ * pdf-lib writes `<FEFF…>`. Checking only for PDFString means the name never
+ * matches and Delete silently does nothing, which is exactly how this first
+ * failed.
+ */
+function titleOf(d: unknown): string | undefined {
+  if (!(d instanceof PDFDict)) return undefined;
+  const t = d.get(PDFName.of("T"));
+  return t instanceof PDFString || t instanceof PDFHexString ? t.decodeText() : undefined;
+}
+
+/**
+ * The dictionary that IS the field called `name` — the one carrying `/T`.
+ *
+ * ⚠⚠ **Scans the PAGES as well as `/AcroForm /Fields`, for the reason
+ * `signedFields` records in `formValues.ts`.** `FHES_Bid_Set_Drawings.pdf`
+ * has an `/AcroForm` that is an EMPTY dictionary while twelve real field
+ * widgets hang off the pages, so a reader that trusts the catalog finds
+ * nothing on the one real file we ship. "No catalog form" is not "no fields",
+ * and a rename that quietly matched nothing is the same silent no-op that
+ * `deleteFormField`'s own docstring was written about.
+ *
+ * ⚠ A widget merged with its field carries `/T` itself; a widget in a `/Kids`
+ * array does not, and its `/Parent` does. Both walk to the same dictionary.
+ */
+function findFieldDict(doc: PDFDocument, name: string): PDFDict | undefined {
+  const acro = doc.context.lookup(doc.catalog.get(PDFName.of("AcroForm")));
+  const fields = acro instanceof PDFDict ? doc.context.lookup(acro.get(PDFName.of("Fields"))) : undefined;
+  if (fields instanceof PDFArray) {
+    for (const ref of fields.asArray()) {
+      const d = doc.context.lookup(ref);
+      if (d instanceof PDFDict && titleOf(d) === name) return d;
+    }
+  }
+  for (const page of doc.getPages()) {
+    const annots = page.node.lookup(PDFName.of("Annots"));
+    if (!(annots instanceof PDFArray)) continue;
+    for (let i = 0; i < annots.size(); i++) {
+      const w = annots.lookup(i);
+      if (!(w instanceof PDFDict)) continue;
+      if (titleOf(w) === name) return w;
+      const parent = w.lookup(PDFName.of("Parent"));
+      if (parent instanceof PDFDict && titleOf(parent) === name) return parent;
+    }
+  }
+  return undefined;
+}
+
+/** Every name a field in this document already uses. Same two-place scan. */
+function allFieldNames(doc: PDFDocument): Set<string> {
+  const out = new Set<string>();
+  const acro = doc.context.lookup(doc.catalog.get(PDFName.of("AcroForm")));
+  const fields = acro instanceof PDFDict ? doc.context.lookup(acro.get(PDFName.of("Fields"))) : undefined;
+  if (fields instanceof PDFArray) {
+    for (const ref of fields.asArray()) {
+      const t = titleOf(doc.context.lookup(ref));
+      if (t) out.add(t);
+    }
+  }
+  for (const page of doc.getPages()) {
+    const annots = page.node.lookup(PDFName.of("Annots"));
+    if (!(annots instanceof PDFArray)) continue;
+    for (let i = 0; i < annots.size(); i++) {
+      const w = annots.lookup(i);
+      if (!(w instanceof PDFDict)) continue;
+      const t = titleOf(w) ?? titleOf(w.lookup(PDFName.of("Parent")));
+      if (t) out.add(t);
+    }
+  }
+  return out;
+}
+
+/**
+ * Every field name in the document.
+ *
+ * ⚠ Exists so a caller can tell "deleted it" from "there was nothing to
+ * delete" — `deleteFormField` treats a missing name as a no-op, which is right
+ * for the operation and useless as a report. Reads BOTH places a field can
+ * live, for the reason `findFieldDict` records.
+ */
+export async function formFieldNames(pdf: ArrayBuffer): Promise<string[]> {
+  const doc = await PDFDocument.load(pdf, { updateMetadata: false, throwOnInvalidObject: false });
+  return [...allFieldNames(doc)];
+}
+
+/**
+ * Rename a field.
+ *
+ * ⚠⚠ **REFUSES a name that is already taken, rather than renaming around it.**
+ * Two fields sharing a `/T` are ONE logical field in PDF — the rule
+ * `form.addField`'s description already states — so a rename onto an existing
+ * name does not produce two fields with the same label, it silently MERGES
+ * them, and a viewer will then fill both from one value. The conductor refuses
+ * a clashing explicit name for exactly this reason; so does this.
+ *
+ * ⚠ Written as a `PDFHexString` (UTF-16BE) rather than a literal, because a
+ * literal `PDFString` cannot carry a name outside PDFDocEncoding — a signature
+ * block labelled with an accented name would be written wrong. `titleOf` reads
+ * both, and pdf-lib's own writer does the same thing.
+ */
+export async function renameFormField(pdf: ArrayBuffer, from: string, to: string): Promise<Uint8Array> {
+  const next = to.trim();
+  if (!next) throw new Error("A field name cannot be empty.");
+  await assertNotSigned(pdf, "Renaming a field");
+  const doc = await PDFDocument.load(pdf, { updateMetadata: false, throwOnInvalidObject: false });
+  if (next === from) return doc.save();
+  if (allFieldNames(doc).has(next)) {
+    throw new Error(
+      `This document already has a field called “${next}”. ` +
+        `Two fields with one name are a single field in PDF, so nothing was renamed.`,
+    );
+  }
+  const field = findFieldDict(doc, from);
+  if (!field) throw new Error(`No field called “${from}” in this document.`);
+  field.set(PDFName.of("T"), PDFHexString.fromText(next));
+  return doc.save();
+}
+
+/** `/Ff` bit 2 (value 2) — the field must be filled before the form submits. */
+/**
+ * `/Ff` bit positions (PDF 32000-1 tables 226-228), as `1 << (bit - 1)`.
+ *
+ * ⚠⚠ The same integer decides what a `/Btn` or `/Ch` **is** — radio vs check
+ * box, dropdown vs list box — which is why every writer here read-modify-writes
+ * the whole value and never assigns one. `fieldTypeOf` in `forms.ts` reads those
+ * same bits back, so a bare assignment silently changes a field's TYPE.
+ */
+const FF_READ_ONLY = 1 << 0;
+const FF_REQUIRED = 1 << 1;
+const FF_MULTILINE = 1 << 12;
+const FF_PASSWORD = 1 << 13;
+const FF_MULTI_SELECT = 1 << 21;
+const FF_COMB = 1 << 24;
+
+/** Annotation `/F` flag: bit 2 = Hidden. ⚠ On the WIDGET, not the field. */
+const ANNOT_HIDDEN = 1 << 1;
+
+/**
+ * The per-type field properties this editor can write (§1688).
+ *
+ * ⚠⚠ **Formatting, validation and calculation scripts are NOT here.** Those are
+ * `/AA` JavaScript, which needs the 🔴 JS interpreter (`TODO.md` tier E, and the
+ * same overlap `F8` records). A properties editor that wrote a validation script
+ * nothing in this app can run would produce a field that behaves one way here
+ * and another in Acrobat — worse than not offering it.
+ *
+ * ⚠ Appearance (border/background `/MK`) is also absent: what the editor should
+ * offer there is a spec question, and `Feature_list.md` is not in the repo.
+ *
+ * Every key is OPTIONAL and absent means "leave alone" — never "clear". A
+ * properties dialog that sent its whole state would otherwise wipe a field's
+ * unrelated settings on any edit.
+ */
+export interface FieldProperties {
+  readOnly?: boolean;
+  required?: boolean;
+  /** Text fields. */
+  multiline?: boolean;
+  password?: boolean;
+  comb?: boolean;
+  /** Text fields — `/MaxLen`. ⚠ `null` REMOVES the limit; absent leaves it. */
+  maxLength?: number | null;
+  /** Choice fields — the pickable values (`/Opt`). */
+  options?: readonly string[];
+  multiSelect?: boolean;
+  /** `/DV`, the value a Reset returns to. ⚠ `null` removes it. */
+  defaultValue?: string | null;
+  /** Widget `/F` bit 2. ⚠ Applied to every widget the field owns. */
+  hidden?: boolean;
+}
+
+/** Every widget annotation belonging to a field: the dict itself, or its /Kids. */
+function widgetsOf(doc: PDFDocument, field: PDFDict): PDFDict[] {
+  const kids = doc.context.lookup(field.get(PDFName.of("Kids")));
+  if (kids instanceof PDFArray) {
+    const out: PDFDict[] = [];
+    for (const ref of kids.asArray()) {
+      const d = doc.context.lookup(ref);
+      if (d instanceof PDFDict) out.push(d);
+    }
+    if (out.length) return out;
+  }
+  // A single-widget field merges the field and its annotation into one dict.
+  return [field];
+}
+
+/**
+ * Set per-type properties on one field (§1688).
+ *
+ * ⚠⚠ **Absent means LEAVE ALONE.** See `FieldProperties`. This is the rule that
+ * lets a dialog send only what the user touched.
+ *
+ * ⚠ `/Ff` is read-modify-written as a whole, for the type-preservation reason
+ * above. `hidden` goes on every WIDGET rather than the field, because that is
+ * where `/F` lives — a field with several widgets (a radio group always has
+ * several) would otherwise hide only the one that happened to be the field dict.
+ *
+ * ⚠ Refuses on a signed document, like every other writer here: changing a
+ * field's flags invalidates the signature that covered it.
+ */
+export async function setFieldProperties(
+  pdf: ArrayBuffer,
+  name: string,
+  props: FieldProperties,
+): Promise<Uint8Array> {
+  await assertNotSigned(pdf, "Changing a field's properties");
+  const doc = await PDFDocument.load(pdf, { updateMetadata: false, throwOnInvalidObject: false });
+  const field = findFieldDict(doc, name);
+  if (!field) throw new Error(`No field called “${name}” in this document.`);
+
+  const raw = field.lookup(PDFName.of("Ff"));
+  let ff = raw instanceof PDFNumber ? raw.asNumber() : 0;
+  const bit = (mask: number, on: boolean | undefined) => {
+    if (on === undefined) return;
+    ff = on ? ff | mask : ff & ~mask;
+  };
+  bit(FF_READ_ONLY, props.readOnly);
+  bit(FF_REQUIRED, props.required);
+  bit(FF_MULTILINE, props.multiline);
+  bit(FF_PASSWORD, props.password);
+  bit(FF_COMB, props.comb);
+  bit(FF_MULTI_SELECT, props.multiSelect);
+  field.set(PDFName.of("Ff"), PDFNumber.of(ff));
+
+  if (props.maxLength !== undefined) {
+    if (props.maxLength === null) field.delete(PDFName.of("MaxLen"));
+    else field.set(PDFName.of("MaxLen"), PDFNumber.of(Math.max(0, Math.floor(props.maxLength))));
+  }
+
+  if (props.options !== undefined) {
+    field.set(
+      PDFName.of("Opt"),
+      doc.context.obj(props.options.map((o) => pdfText(o)) as never),
+    );
+  }
+
+  if (props.defaultValue !== undefined) {
+    if (props.defaultValue === null) field.delete(PDFName.of("DV"));
+    else field.set(PDFName.of("DV"), pdfText(props.defaultValue));
+  }
+
+  if (props.hidden !== undefined) {
+    for (const w of widgetsOf(doc, field)) {
+      const f = w.lookup(PDFName.of("F"));
+      const flags = f instanceof PDFNumber ? f.asNumber() : 0;
+      w.set(PDFName.of("F"), PDFNumber.of(props.hidden ? flags | ANNOT_HIDDEN : flags & ~ANNOT_HIDDEN));
+    }
+  }
+
+  return doc.save();
+}
+
+/**
+ * Mark a field required, or not (`/Ff` bit 2).
+ *
+ * ⚠ Read-modify-write of the WHOLE `/Ff`, never an assignment. The same integer
+ * carries the bits that decide what a `/Btn` or a `/Ch` actually IS — radio vs
+ * check box, dropdown vs list box, as `fieldTypeOf` in `forms.ts` records — so
+ * writing a bare `2` would turn a radio group into a check box on the way past.
+ */
+export async function setFieldRequired(pdf: ArrayBuffer, name: string, required: boolean): Promise<Uint8Array> {
+  // ⚠ Delegates rather than duplicating the read-modify-write. Two writers of
+  // one `/Ff` is the "two paths reasoning separately about one thing" shape
+  // that has cost this branch four defects; `setFieldProperties` leaves every
+  // bit it was not asked about alone, so this stays exactly equivalent.
+  return setFieldProperties(pdf, name, { required });
+}
+
+/**
+ * Remove a field by name, with every widget that belongs to it.
+ *
+ * ⚠ Removing it from `/AcroForm /Fields` alone leaves the widget ANNOTATION on
+ * the page — still drawn, still clickable, and read straight back by the Forms
+ * panel. The user deletes it, watches it stay, and is right to distrust the
+ * button. The same shape of bug as deleting an attachment from only one of the
+ * two places a PDF keeps it.
+ *
+ * ⚠⚠⚠ **AND UNLINKING IT FROM BOTH IS STILL NOT DELETING IT.** pdf-lib's
+ * `save()` writes every indirect object in the context, referenced or not —
+ * measured 2026-09-02 — so a field taken out of `/Fields` AND out of `/Annots`
+ * kept its dictionary, **`/V` and all**. A field holding a name, a signature
+ * block, a national-insurance number: the user deletes it, the panel agrees it
+ * is gone, and the value is one decompression away in the file they send out.
+ * ✅ The objects this call detaches are swept — `documents/objectGraph.ts`, the
+ * same walk §179 and §289 use.
+ */
+export async function deleteFormField(pdf: ArrayBuffer, name: string): Promise<Uint8Array> {
+  await assertNotSigned(pdf, "Deleting a field");
+  const doc = await PDFDocument.load(pdf, { updateMetadata: false, throwOnInvalidObject: false });
+
+  // Collect the refs this field owns: the field dict and any /Kids widgets.
+  const doomed = new Set<string>();
+  /* ⚠ The same objects as REFS, for the sweep below. A string set answers "is
+     this one of them"; only a ref can be deleted, and looking one up by scanning
+     every indirect object inside a loop is the O(n²) that turned a mutation run
+     into a two-minute timeout in `applyRedactions`. */
+  const detached: PDFRef[] = [];
+  const acro = doc.context.lookup(doc.catalog.get(PDFName.of("AcroForm")));
+  const fields = acro instanceof PDFDict ? doc.context.lookup(acro.get(PDFName.of("Fields"))) : undefined;
+  if (fields instanceof PDFArray) {
+    const keep: PDFRef[] = [];
+    for (const ref of fields.asArray()) {
+      const d = doc.context.lookup(ref);
+      if (titleOf(d) !== name) {
+        if (ref instanceof PDFRef) keep.push(ref);
+        continue;
+      }
+      if (ref instanceof PDFRef) { doomed.add(String(ref)); detached.push(ref); }
+      // A field with several widgets keeps them in /Kids — a radio group always
+      // does, so missing these leaves the buttons on the page.
+      const kids = d instanceof PDFDict ? doc.context.lookup(d.get(PDFName.of("Kids"))) : undefined;
+      if (kids instanceof PDFArray) {
+        for (const kid of kids.asArray()) if (kid instanceof PDFRef) { doomed.add(String(kid)); detached.push(kid); }
+      }
+    }
+    if (acro instanceof PDFDict) acro.set(PDFName.of("Fields"), doc.context.obj(keep as never));
+  }
+
+  /**
+   * ⚠⚠ **A field need not be in `/AcroForm /Fields` at all**, and the pass
+   * above finds nothing for one that is not — Delete then reports success and
+   * the field stays on the sheet, the very failure this function's docstring
+   * was written about, one level further out. `FHES_Bid_Set_Drawings.pdf` is
+   * that document: an empty `/AcroForm`, twelve widgets on the pages. So the
+   * page scan dooms by NAME as well as by ref.
+   */
+  const byName = (ref: unknown): boolean => {
+    const d = doc.context.lookup(ref as PDFRef);
+    return titleOf(d) === name;
+  };
+
+  for (const page of doc.getPages()) {
+    const annots = page.node.Annots();
+    if (!annots) continue;
+    const keep = annots
+      .asArray()
+      .filter((ref) => !(ref instanceof PDFRef && (doomed.has(String(ref)) || byName(ref))));
+    if (keep.length !== annots.size()) {
+      const kept = new Set(keep.map(String));
+      for (const ref of annots.asArray()) {
+        if (ref instanceof PDFRef && !kept.has(String(ref))) detached.push(ref);
+      }
+      page.node.set(PDFName.of("Annots"), doc.context.obj(keep as never));
+    }
+  }
+
+  /*
+   * ⚠⚠ **Only what this call detached.** The closure picks up the appearance
+   * streams and the `/Kids` under each removed widget; the sweep then keeps
+   * anything the finished document can still reach, so a `/DR` font or an `/AP`
+   * a surviving field shares is untouched. It is not a garbage collector —
+   * objects the file arrived with unreferenced stay.
+   */
+  sweepOrphans(doc, transitiveClosure(doc, detached));
+
+  return doc.save();
+}

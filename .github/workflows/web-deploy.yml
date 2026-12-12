@@ -1,0 +1,115 @@
+# The web version — build it and publish it to GitHub Pages at https://redline.amalgative.com,
+# after the gate passes on main, deploying exactly the commit the gate checked.
+
+name: web-deploy
+
+on:
+  workflow_run:
+    workflows: [gate]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build the web version
+    if: >-
+      github.repository == 'amalgative/Redline' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      entry: ${{ steps.artefact.outputs.entry }}
+      worker: ${{ steps.artefact.outputs.worker }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: The gate passed on this commit
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/ciChecks.mjs gate-passed "$GITHUB_SHA"
+
+      - name: Build the web version
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run build
+          npm run audit
+          cp dist/index.html dist/404.html
+
+      - name: What was built
+        id: artefact
+        run: |
+          set -euo pipefail
+          entry=$(grep -oE '/assets/index-[A-Za-z0-9_-]+\.js' dist/index.html | head -1)
+          worker=$(ls dist/assets | grep -E '^pdf\.worker\.min-.*\.mjs$' | head -1)
+          [ -n "$entry" ] || { echo "::error::dist/index.html names no /assets/index-*.js"; exit 1; }
+          [ -n "$worker" ] || { echo "::error::dist/assets has no pdf.worker.min-*.mjs"; exit 1; }
+          echo "entry=$entry" >> "$GITHUB_OUTPUT"
+          echo "worker=$worker" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    name: deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+  verify:
+    name: the live site serves THIS build
+    needs: [build, deploy]
+    runs-on: ubuntu-latest
+    steps:
+      - name: redline.amalgative.com names this build's entry
+        env:
+          ENTRY: ${{ needs.build.outputs.entry }}
+        run: |
+          for i in $(seq 1 24); do
+            if curl -fsS "https://redline.amalgative.com/?deploy=$GITHUB_RUN_ID-$i" -o live.html && grep -qF "$ENTRY" live.html; then
+              echo "## Web version deployed" >> "$GITHUB_STEP_SUMMARY"
+              echo "https://redline.amalgative.com/ serves $ENTRY" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::error::after 12 minutes https://redline.amalgative.com/ still does not name $ENTRY"
+          exit 1
+
+      - name: the pdf.js worker is served as JavaScript
+        env:
+          WORKER: ${{ needs.build.outputs.worker }}
+        run: |
+          ctype=$(curl -fsSI "https://redline.amalgative.com/assets/$WORKER" | tr -d '\r' | awk -F': ' 'tolower($1)=="content-type"{print $2}')
+          echo "worker content-type: $ctype"
+          case "$ctype" in *javascript*) ;; *) echo "::error::$WORKER is served as '$ctype' — module scripts will not load"; exit 1;; esac
+          echo "worker served as $ctype" >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,11 @@
+{
+  "_comment": "tools/appimage-licences.mjs and tools/package-licences.mjs BOTH read this, over DIFFERENT library sets, so docFallback is keyed by SURFACE first and then by distribution (os-release ID). An entry that the surface reading it does not need is REFUSED as stale — which is why the surfaces are separate: `hyphen` is a WebKit dependency the AppImage carries and the OCR library set in the .deb/.rpm has nothing to do with it, so one shared list made each tool refuse the other's entry. Found 2026-10-21, the first run of the .deb/.rpm step. Each entry names a package whose ONLY licence statement is its own README/AUTHORS, with the reason.",
+  "docFallback": {
+    "appimage": {
+      "fedora": {
+        "hyphen": "Fedora's hyphen package installs no COPYING (rpm -qL and rpm -qd list none); its README states the licence ('LibHnj is dual licensed under LGPL and MPL' — COPYING upstream adds GPL) and AUTHORS the authors. The LGPL texts themselves are in the glib2/gtk3 directories beside it. Debian/Ubuntu's libhyphen0 has a full copyright file, so CI does not need this."
+      }
+    },
+    "packages": {}
+  }
+}

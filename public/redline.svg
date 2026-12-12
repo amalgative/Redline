@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Amalgative Redline">
+  <title>Amalgative Redline</title>
+  <rect width="100" height="100" rx="22" fill="#000000"/>
+  <!-- ⚠ FULL overlap (−12), unlike Sequence's −6, and for the opposite reason.
+       An S has no stem: its identifying spine is upper-left, so at −12 it fell
+       behind the A's stem and read "AG". An R's own left stem lands EXACTLY on
+       the A's stem (both x 42..54) and merges with it — the system working as
+       documented, "a second letter that shares the A's right stem". The R's
+       bowl and leg are both right of x 54 and clear it entirely.
+       ⚠ The outer translate is DERIVED: the union is 6..82, so centring 76 in
+       100 needs 12 clear each side → 6. Recompute if the overlap changes.
+       ⚠ The bowl is a true ARC, not the chamfers the first version used —
+       owner's call, 2026-08-26. Wall thickness is held at 12 (the stem weight)
+       on all three sides: outer r 16.25 against inner r 4.25 gives 12 at the
+       widest, 35.5−23.5 at the top and 56−44 at the bottom. -->
+  <g transform="translate(6,0)">
+    <g transform="translate(-12,0)">
+      <path d="M 54 23.5 L 66 23.5 L 66 76.5 L 54 76.5 Z
+               M 66 23.5 L 78 23.5 A 16.25 16.25 0 0 1 78 56 L 66 56 Z
+               M 66 35.5 L 78 35.5 A 4.25 4.25 0 0 1 78 44 L 66 44 Z
+" fill="#EF4444" fill-rule="evenodd"/>
+      <!-- ⚠⚠ THE LEG IS ITS OWN PATH AND OVERLAPS THE BOWL, rather than a
+           subpath abutting it. Reported 2026-08-26 as "a weird open spot where
+           the right leg connects to the D part of the R", and it was real: the
+           bowl's outer arc lands at (78,56) with a HORIZONTAL tangent, so
+           between y 55.5 and y 56 it sweeps 4 units left while the leg's top
+           edge sat flat at y 56. That opened a thin black wedge above the leg's
+           top-right corner — two shapes touching at a single point, which is
+           never a join.
+           ⚠ It springs from y 52, INSIDE the bowl, so the two overlap and the
+           junction is solid whatever the arc does. Its edges keep the original
+           slope (12 across 20.5 down), so the leg's weight and angle are
+           unchanged — only its top is extended.
+           ⚠ SEPARATE PATH, not another subpath: under `evenodd` an overlapping
+           subpath would XOR the overlap into a HOLE, which is the same defect
+           in a worse form. -->
+      <path d="M 65.32 52 L 77.32 52 L 94 76.5 L 82 76.5 Z" fill="#EF4444"/>
+    </g>
+    <!-- The reference A, unaltered — the same path as every -small variant and
+         as amalgative-sequence.svg. Painted ON TOP, so it owns the shared stem. -->
+    <path d="M 6 76.5 L 54 23.5 L 54 76.5 L 42 76.5 L 42 54.6 L 22.2 76.5 Z" fill="#ffffff"/>
+  </g>
+</svg>

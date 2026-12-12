@@ -1,0 +1,247 @@
+import { useEffect, useMemo, useState } from "react";
+import { parsePageRange } from "../engine/export/pageOps";
+import { Select } from "./common/Select";
+import { Toggle } from "./common/Toggle";
+import { RASTER_FORMATS } from "../engine/export/rasterEncode";
+import { describeRasterExport, exportPagesAsImages } from "../engine/export/exportRaster";
+import { describeTextExport, exportPagesAsText } from "../engine/export/exportText";
+import { pickSaveAnyFile, pickSaveDirectory, writeFileBytes, writeTextFile } from "../ipc/commands";
+import { joinPath } from "./common/fileDialogModel";
+
+/**
+ * File ▸ Export ▸ Image / Text (Feature_list.md F13).
+ *
+ * ⚠ **One dialog, opened preset by format** — the pattern Print Pages
+ * established: two menu items that differ only in what they start on, rather
+ * than two dialogs that start identical and drift. `PrintDialog`'s own note
+ * says a copy is a second place for a default to go wrong.
+ *
+ * ⚠⚠ **Images write one file per SHEET; text writes one file.** That is not a
+ * detail — it decides which picker to open, and a user who chose a filename and
+ * got twelve of them would rightly call it broken. The dialog says which before
+ * the picker appears.
+ *
+ * ⚠ PDF/A is deliberately NOT here. It is a conformance format (colour
+ * profiles, full font embedding, a validator to prove it) and shares nothing
+ * with these two but a menu; it stays `soon()`.
+ */
+
+interface Props {
+  open: boolean;
+  docId: string | null;
+  docName: string;
+  pageCount: number;
+  /** Which format to open on — the menu item decides. */
+  initialFormat?: ExportFormat;
+  /**
+   * Page range to open with, e.g. `"2-4"`. Empty ⇒ every page.
+   *
+   * ⚠ §1901's **Export Pages** opens the same dialog scoped to the Pages
+   * panel's selection — one dialog, two entry points, the way Print Pages does
+   * it. File ▸ Export stays document-wide by name.
+   */
+  initialRange?: string;
+  onClose: () => void;
+  onDone: (message: string) => void;
+  onError: (message: string) => void;
+}
+
+export type ExportFormat = "png" | "jpg" | "txt" | "html";
+
+const isImage = (f: ExportFormat) => f === "png" || f === "jpg";
+
+export function ExportFormatDialog({
+  open, docId, docName, pageCount, initialFormat, initialRange, onClose, onDone, onError,
+}: Props) {
+  const [format, setFormat] = useState<ExportFormat>(initialFormat ?? "png");
+  const [range, setRange] = useState("");
+  const [includeMarkups, setIncludeMarkups] = useState(true);
+  const [scale, setScale] = useState(2);
+  const [quality, setQuality] = useState(0.9);
+  const [busy, setBusy] = useState(false);
+
+  /**
+   * Adopt the caller's format each time the dialog OPENS.
+   *
+   * ⚠⚠ **`useState(initialFormat)` reads it only on FIRST MOUNT**, and this
+   * dialog stays mounted with `open` toggling — so File ▸ Export ▸ Text opened
+   * on whatever the previous export had used. Measured: the probe asked for
+   * Text and got `multipage-5.png`. The Print dialog has the same shape and the
+   * same fix; I did not carry it across, and the bytes-oracle is what caught it.
+   *
+   * ⚠ Keyed on `open` alone — changing it mid-session would yank the control
+   * out from under someone who had just chosen a different format.
+   */
+  useEffect(() => {
+    if (!open) return;
+    if (initialFormat) setFormat(initialFormat);
+    // ⚠ Set unconditionally, including to "" — Export Pages with nothing
+    // selected means the whole document, and carrying the LAST export's range
+    // over would silently narrow it.
+    setRange(initialRange ?? "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  // Blank range = every page. ⚠ Export defaults to ALL, unlike Print, which
+  // defaults to the current page: exporting is an archival act on a document,
+  // printing is usually the sheet in front of you.
+  const indices = useMemo(() => {
+    const text = range.trim();
+    if (!text) return Array.from({ length: pageCount }, (_, i) => i);
+    return parsePageRange(text, pageCount);
+  }, [range, pageCount]);
+
+  if (!open) return null;
+
+  const img = isImage(format);
+  const valid = indices.length > 0 && !!docId;
+
+  const run = async () => {
+    if (!valid || !docId || busy) return;
+    setBusy(true);
+    try {
+      if (img) {
+        const mime = format === "jpg" ? "image/jpeg" : "image/png";
+        const r = await exportPagesAsImages(docId, indices, {
+          mime, scale, quality, includeMarkups, baseName: docName,
+        });
+        if (!r.files.length) {
+          /*
+           * ⚠ A refusal, never a silent success — the rule `batch/cropNote` and
+           * `page.setup` both follow.
+           *
+           * ⚠⚠ **NOT REACHABLE FROM THE UI, AND THAT IS RECORDED RATHER THAN
+           * TREATED AS A GAP.** Flagged 2026-09-01 by the coverage report as an
+           * undriven failure path; `exportRaster` returns no files in exactly
+           * two cases — no page was asked for, which `valid` above already
+           * blocks, and EVERY page failing to render or encode, which nothing a
+           * probe can do induces. So it stays as a guard against a future
+           * caller, and a probe for it would have to fake a renderer.
+           * ⚠ It is deliberately NOT deleted: `describeRasterExport`'s own
+           * docstring notes "0 files is true when no page was asked for and
+           * true when every page failed", so the engine already distinguishes
+           * a case this dialog would otherwise report as success.
+           */
+          onError(`Nothing was exported — ${describeRasterExport(r)}.`);
+          return;
+        }
+        const dir = await pickSaveDirectory();
+        if (dir == null) return; // cancelled
+        for (const f of r.files) await writeFileBytes(joinPath(dir, f.name), f.bytes, mime);
+        onDone(`Exported ${describeRasterExport(r)} to ${dir || "your downloads"}.`);
+      } else {
+        const r = await exportPagesAsText(docId, indices, { format: format as "txt" | "html", title: docName });
+        const target = await pickSaveAnyFile(`${docName.replace(/\.[a-z0-9]+$/i, "")}.${format}`);
+        if (!target) return; // cancelled
+        await writeTextFile(target, r.text, format === "html" ? "text/html" : "text/plain");
+        /**
+         * ⚠⚠ The note says when the result is EMPTY. A scanned drawing set has
+         * no text layer, so "12 pages exported" is true and useless — the user
+         * has to be told rather than opening the file and wondering.
+         */
+        /**
+         * ⚠ `describeTextExport` is a CLAUSE ("2 of 3 pages carry text"), not a
+         * noun phrase — embedding it after "Exported" produced *"Exported 1 of 1
+         * page carry text to x.txt"*. The destination leads, the finding
+         * follows.
+         */
+        onDone(`Saved ${target} — ${describeTextExport(r)}.`);
+      }
+      onClose();
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter") void run();
+    else if (e.key === "Escape") onClose();
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()} onKeyDown={onKey}>
+        <header className="modal-head"><strong>Export</strong></header>
+        <div className="modal-body">
+          <label className="frow">
+            <span>Format</span>
+            <Select<ExportFormat>
+              value={format}
+              ariaLabel="Export format"
+              onChange={setFormat}
+              options={[
+                ...RASTER_FORMATS.map((f) => ({ value: (f.ext === "jpg" ? "jpg" : "png") as ExportFormat, label: f.label })),
+                { value: "txt", label: "Text (.txt) — the content layer" },
+                { value: "html", label: "HTML (.html) — the content layer" },
+              ]}
+            />
+          </label>
+
+          <label className="frow">
+            <span>Pages</span>
+            <input
+              type="text"
+              autoFocus
+              placeholder={`e.g. 1-3, 5 (default: all ${pageCount})`}
+              value={range}
+              onChange={(e) => setRange(e.target.value)}
+            />
+          </label>
+
+          {img && (
+            <>
+              <label className="frow">
+                <span>Resolution</span>
+                <Select<string>
+                  value={String(scale)}
+                  ariaLabel="Resolution"
+                  onChange={(v) => setScale(Number(v))}
+                  options={[
+                    { value: "1", label: "72 dpi — screen" },
+                    { value: "2", label: "144 dpi — default" },
+                    { value: "4", label: "288 dpi — print" },
+                  ]}
+                />
+              </label>
+              {format === "jpg" && (
+                <label className="frow">
+                  <span>JPEG quality</span>
+                  <input type="number" min={0.1} max={1} step={0.05} value={quality}
+                    aria-label="JPEG quality"
+                    onChange={(e) => setQuality(Math.max(0.1, Math.min(1, Number(e.target.value) || 0.9)))} />
+                </label>
+              )}
+              <Toggle
+                label="Include markups"
+                checked={includeMarkups}
+                onChange={setIncludeMarkups}
+                ariaLabel="Include markups"
+              />
+            </>
+          )}
+
+          {/* ⚠⚠ Said BEFORE the picker opens. Choosing a filename and getting
+              twelve files is the surprise this sentence exists to prevent. */}
+          <p className="hint">
+            {!valid
+              ? "Enter a valid page range."
+              : img
+                ? `${indices.length} ${indices.length === 1 ? "page" : "pages"} → ${indices.length} ${
+                    indices.length === 1 ? "file" : "separate files"
+                  }, named by sheet. You will be asked for a FOLDER.`
+                : `${indices.length} ${indices.length === 1 ? "page" : "pages"} → one ${format.toUpperCase()} file. ⚠ Only text that is in the document's content layer — a scanned sheet has none.`}
+          </p>
+        </div>
+        <footer className="modal-foot">
+          <span className="spacer" />
+          <button className="tool" onClick={onClose}>Cancel</button>
+          <button className="btn" onClick={() => void run()} disabled={!valid || busy}>
+            {busy ? "Exporting…" : "Export"}
+          </button>
+        </footer>
+      </div>
+    </div>
+  );
+}

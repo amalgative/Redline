@@ -1,0 +1,533 @@
+# Changelog — Amalgative Redline
+
+Written for **testers**, not for developers: what changed for you, not which
+module moved. `Removed` is never skipped — it is what justifies a major bump.
+
+Versions are `X.Y.Z` with a channel suffix: **B**eta, **RC**, **R**elease.
+`0.7.1 B` is a beta of 0.7.1 — every new beta is the next number, so an installed
+copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
+
+## Unreleased
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+---
+
+## 0.7.5 R — 2026-12-12
+### Added
+
+- **A legend can be placed on the sheet as a markup.** View ▸ **Place Legend on This Sheet**
+  puts a live summary of the markups — a colour swatch, the count and the total for each
+  subject — in the middle of the sheet, selected. Drag it anywhere, drag a corner to resize it
+  (its text scales to fit), and place as many as you like. Right-click ▸ **Legend Settings…**
+  sets its title, whether it totals this sheet or every sheet, takeoffs only, and how many
+  rows it shows. Its numbers are never typed or stored: they are counted from the drawing every
+  time it is shown or saved, with each sheet measured at its own scale. It is drawn into saved
+  and flattened PDFs, so it shows in other PDF programs. Not carried by XFDF.
+- **A tool set can make its own legend.** Right-click a tool set in the Takeoff Hanger ▸
+  **Legend** places a legend that counts the markups made with that set's takeoff tools, on
+  every sheet. Tool sets whose tools do not tag their markups (ordinary shapes) offer it greyed
+  out, with the reason.
+
+- **Document ▸ Save a Tagged Copy… writes a copy of a drawing set that a screen reader can
+  navigate.** Each sheet becomes a figure titled by its sheet number, with a description you
+  write (a sheet you leave empty says only "Drawing sheet" and its number — nothing looks at
+  the drawing to describe it). Markups, links and form fields join the reading structure, a
+  markup announced by its comment or subject. You choose the language; the title starts as
+  the document's own, or the file name — and says which. The open document is not changed.
+  The copy is marked as PDF/UA only when every rule this app can check passes; otherwise the
+  report says which rule stands in the way (most often a font that is not embedded, or a
+  form field with no label — label those in Document ▸ Accessibility…). Text drawn on a
+  sheet is inside its figure, so a screen reader reads the description, not the notes and
+  dimensions; that is said in the dialog. A document that is already tagged, encrypted or
+  signed is refused, with the reason.
+- **Your own line styles can be used on markups.** Styles you create in the Palettes panel —
+  rails at an offset, repeated text such as "GAS", repeated symbols — now appear in the
+  **Style** list of lines, polylines, polygons, rectangles and ellipses, after the built-in
+  styles. Choosing one copies it into that markup, so it looks the same to anyone who opens the
+  file, and editing or deleting the style later does not change markups already drawn (the
+  list then shows it as "kept in this markup"). A style is drawn as designed at a line width of
+  1 pt and grows with the markup's line width. It is drawn on screen, in an exported PDF (as
+  annotations or flattened) and survives XFDF. Measurements and arrows keep the built-in
+  styles. In an exported PDF, repeated text uses Helvetica, so characters it cannot show are
+  replaced in the drawing.
+- **Your own hatch patterns can be used on markups.** Patterns you create or import (`.pat`)
+  in the Palettes panel now appear in the **Hatch** list of any filled shape or area, after
+  the six built-in ones. Choosing one copies the pattern into that markup, so it looks the
+  same to anyone who opens the file — and editing or deleting the pattern in your palette
+  later does not change markups already drawn (the list then shows it as "kept in this
+  markup"). The pattern is drawn on screen, in an exported PDF (as annotations or flattened)
+  and survives XFDF. A pattern too fine to draw over a very large shape is not drawn at all,
+  rather than partly.
+
+- **Edit a whole paragraph of the drawing's own text.** Edit ▸ PDF Content ▸ **Edit
+  Paragraph**: click a line and Redline highlights the paragraph it belongs to (shift-click
+  adds or removes a line), click it again, and retype it. The text is re-wrapped in the
+  paragraph's own font, in the file itself, and one **Undo Edit Text** puts it back. Redline
+  refuses — and says why — when the font has no character you typed, when the new text needs
+  more lines than the empty space below the paragraph, or when the text is drawn at an angle.
+  Lines that do not share a left edge are re-wrapped left-aligned, and you are told before
+  anything is written.
+
+- **Create one drawing from stitched sheets.** Stitching panel ▸ **Create Stitched Drawing**
+  builds a single page holding every placed sheet, each cut to its region, and opens it as a
+  new document, "<name> (stitched).pdf" — so you can pan, zoom and measure across the seam,
+  then save, export or print it like any other PDF. The sheets stay vector; markups are baked
+  in when **Include markups** is on (hidden ones are left out). The scale carries over only
+  when every sheet agrees; otherwise the new drawing is left uncalibrated and the panel says
+  so. A layout larger than 200 inches is reported rather than tiled.
+
+- **Stitching regions and matchlines are drawn on the drawing.** Before, they showed only
+  in the Stitching panel. Each one has an **Appearance** (the colour chip on its row, or
+  right-click ▸ Appearance…): line colour, width and style, opacity, and for a region a
+  fill, fill opacity, Highlight and a hatch. **Show on sheet** in the panel hides them
+  without changing the stitched result. They are not printed or exported.
+
+- **My Huddles shows who hosts each Huddle.** The name appears once your copy has joined a
+  Huddle on a server that sends it (server 0.1.0 with Huddle schema 1.2.0 or later); on an
+  older server it appears after you have been in the Huddle at the same time as the host.
+
+- **A new version is offered as a button on the start screen.** With no document open, a
+  blue **Update to …** button appears beside New PDF… and Open… whenever a newer version is
+  available. It opens the same update window as the small notice at the bottom right, which
+  stays for when a document is open. Nothing downloads or installs until you say so there.
+
+- **Search in Settings.** A search box at the top of Settings finds a setting by any words in
+  its name or its explanation — "zoom speed", "snap", "reply" — across every tab at once.
+  Results are listed under the tab they live on, the controls work right there, and clicking
+  a tab's name in the results opens that tab. Escape clears the search.
+
+- **A Snap button on the status bar, beside zoom.** One click turns snapping on or off. Off,
+  it remembers which kinds were on — grid, markups, PDF content — and brings those back; the
+  first time, it turns on snapping to markups and to the drawing's own lines. The small arrow
+  beside it ticks the three kinds individually. View ▸ Grid & Snap and Settings still work
+  and always show the same ticks. The button can be hidden in Settings ▸ Interface ▸ Status
+  Bar.
+
+- **Label your markups, and group the Markups List by anything.** Every markup has a
+  **Label** — a short name of your own, typed in the list's new Label column or in
+  Properties. A new **Group by** button in the list's header gathers the rows under a heading
+  per label (or per page, author, status, layer, date, or any column of your own), with a
+  count on each heading; click a heading to fold it. Unlabelled markups are the last group.
+  For a flag and a symbol, the label is the caption they already show on the sheet.
+
+- **Saved views of the Markups List.** Arrange the list — which columns show and in what
+  order, the sort, the grouping, the search — and save it under a name from the new **Saved
+  views** button in the list's header. Click a view to switch to it; the menu ticks the view
+  the list is in, and marks it with a dot once you have changed something, with **Update** to
+  keep the change. Add as many as you like, and remove one with its ×.
+
+- **The Markups List reopens as you left it.** Its columns, their order, the sort and the
+  grouping now come back when Redline starts, whether or not you saved them as a view — until
+  now the list forgot its arrangement every time Redline closed. The search box always starts
+  empty, so nothing is hidden without a reason on screen.
+
+- **Add a column from the Markups List itself.** The column menu now ends with **Add
+  column…** — type a name and the column is there, ready to fill in and to group by. Before,
+  a column of your own could only be made in Settings ▸ General ▸ Columns.
+- **More on a right-click in the Markups List.** A row's menu now also has **Properties**,
+  **Rename** (type a new Subject in the row), **Edit Label**, **Set Status**, **Copy**,
+  **Duplicate**, **Move to Layer**, **Group** / **Ungroup**, **Order** (front, forward,
+  backward, back) and **Select All Like This** — every markup with the same subject, label,
+  type or page, with the count shown before you choose. With several rows selected the menu
+  says how many it will act on, and a label typed after **Edit Label** goes on all of them as
+  one undo step; Rename is always the one row. A locked markup shows the editing items greyed,
+  with the reason. Subject can also be typed in place by double-clicking it, like Label.
+- **A right-click on a Markups List column heading** sorts by it ascending or descending in
+  one step, clears the sort, groups by that column, or hides it. A column you added can be
+  renamed there and deleted; deleting one that holds values in the open document asks first,
+  and says how many markups have one.
+
+### Changed
+
+- **Redline is open source.** It is released under the Apache License 2.0. There is no
+  agreement to accept when it starts, and builds no longer stop working after a date. Help ▸
+  **License…** shows the license and can save a copy; Help ▸ About and Settings ▸ License name
+  it. To report a problem you can still email us (Help ▸ Report an Issue… or Request a
+  Feature…); Help ▸ **Open an Issue on GitHub…** is the public route — issues there are public
+  and need a GitHub account, so keep project names and drawings to email.
+- **"License", not "Licence".** Help ▸ **License…**, Settings ▸ **License**,
+  and the messages that say a font's license does not allow it to be embedded, now use the
+  spelling the other Amalgative apps use.
+
+- **Opening a Huddle document does not download it when you already have it.** If the
+  same drawing is open in Redline, or you opened or uploaded it earlier in the session,
+  your copy is used — after the server confirms it is the document the Huddle holds now.
+  The document's row says so. Copies are kept across restarts too, up to 1 GB, in both
+  the desktop app and the browser; **Settings ▸ Connections ▸ Collaboration** shows how much
+  is kept and clears it.
+
+- **Help dialogs behave as proper dialogs.** Help ▸ **License…**, Help ▸ **About** and
+  Help ▸ **Acknowledgements** now keep the Tab key inside the dialog and put the keyboard
+  back where it was when you close them; before, closing one left the keyboard nowhere. A
+  screen reader is also told the dialog's name.
+
+- **The app's icon is the "AR" monogram at every size.** On Linux the window, dock and
+  task-switcher icon was a bare red "A"; small Windows icons (title bar, taskbar, file
+  lists) were too. The browser-tab icon of the web version is the same mark.
+
+### Fixed
+
+- **Help ▸ Acknowledgements now credits the text-recognition engine and the libraries packed
+  with it.** Every installer has carried Tesseract, its English language data, Leptonica and
+  the libraries they load — and the list of open-source components named none of them. Each
+  is now listed with its license, and the list carries a written offer of source code for the
+  ones under the GNU licenses. They are separate files beside a separate program; none is
+  built into Redline itself. The build now refuses to pack a library the list does not
+  credit, so this cannot quietly come back.
+- **The Linux AppImage carries the licenses of the system libraries inside it.** An AppImage
+  brings its own copies of graphics, text, network and other libraries from the system it was
+  built on, and carried none of their license texts. It now does, with a list of which package
+  each library came from and how to get its source code.
+- **Single Page view shows the page you are on.** In Single Page view — the default — every
+  page after the first showed page 1's drawing, and page 1's markups, while the page number,
+  the tools and text selection all followed the real page. So a markup drawn on page 5 was
+  saved on page 5 but could not be seen there. This has been wrong since 0.7.1. Continuous
+  view was not affected.
+
+- **Go to markup works from another page.** In the Markups List, **Go to markup** did nothing
+  when the markup was on a page other than the one showing. The same was true of clicking a
+  field in the Forms panel, a hit in Search & Redact, and a file attachment pinned to a page.
+  All four now go to the page first, and the view lands on the markup itself — including when
+  the two pages are different sizes, where it could stop beside it.
+
+- **Settings ▸ Defaults: all nine tabs are in view.** The row of tabs ran off the side of the
+  window, so the last one could only be reached by scrolling the whole page sideways. The row
+  now wraps onto a second line.
+
+- **The Markups List's column menu can be scrolled.** With more columns than fit, turning the
+  wheel over the menu closed it instead of scrolling it.
+
+- **A hatch chosen with nothing selected is remembered.** Picking a hatch pattern (or its
+  scale) for a tool with no markup selected — so new shapes get it — was forgotten the next
+  time Redline started.
+
+- **Text you type survives in the saved PDF.** A comment, author name, subject, reply,
+  bookmark title, sheet number (page label), form field name or option, form field label
+  or 3D model name was written to the PDF damaged whenever it contained an em dash, curly
+  quotes, a symbol such as Ω or →, or any non-Latin script — another PDF program then
+  showed different characters. Worse, a comment with an unmatched parenthesis, such as
+  *"a) check this"*, made that markup unreadable to other programs, and a backslash was
+  dropped. Plain English text was always written correctly, which is why this went unseen.
+  All of it is now written correctly. A PDF saved by an earlier version keeps the damaged
+  text; if you still have its Redline project (`.amed`), saving again from there repairs it.
+- **A link to a web address containing accents or other non-English characters** is
+  written in the standard encoded form, so it opens the same page in every program.
+- **Password-protecting a PDF no longer alters its text.** In a PDF made by another
+  program, text containing a parenthesis, a backslash or an accented letter could come
+  out changed after a password was added.
+
+- **A Callout's leader keeps its own colour and thickness when a marked-up PDF is saved
+  with its markups as annotations and opened again** — for example after a consultant
+  sends it back. The leader used to return in the box's colour, and at a default thickness
+  when the box outline was switched off.
+- **A shape with its outline switched off stays that way through the same trip.** A
+  fill-only rectangle, ellipse or polygon used to come back with a hairline outline.
+- **Polygon Cutout and Ellipse Cutout cut the Area you selected.** Choosing either tool
+  used to drop the selection, so the cut always went to whichever Area was on top under
+  your first click — with one Area inside another, the outer one could not be cut there.
+- **A long menu can be scrolled.** The Markups List's **Group by** menu lists every column
+  and ran off the bottom of the window, with no way to reach the rest. Menus are now kept
+  inside the window and scroll, and stay open while they do.
+- **The Markups List's four header buttons say what they are.** Choose columns, Saved views,
+  Group by and Search markups showed no hint when the pointer rested on them in the desktop
+  app. They now show the app's own.
+
+### Removed
+
+- **The beta license agreement and the beta's expiry date.** Redline no longer asks you to
+  agree to anything when it starts, and no build expires. Help ▸ **End User License
+  Agreement…** is now Help ▸ **License…** and shows the open-source license.
+
+---
+
+## 0.7.4 B — 2026-10-01
+### Added
+
+### Changed
+
+- **The licence agreement's subtitle now says which date is which**: "Amalgative Redline
+  0.7.3 B (released 2026-09-27) · Beta license agreement, text revised 2026-09-14". The
+  old "revised …" date read as the app's own release date.
+
+### Fixed
+
+- **Linux with an NVIDIA graphics card: the app no longer opens to a blank window.** The
+  title bar appeared and nothing else drew. Until this release reaches you, start the app
+  from a terminal with `WEBKIT_DISABLE_DMABUF_RENDERER=1` in front of its command.
+- **Highlighting text marks the text you dragged over.** On some drawings (for example
+  plotted title-block sheets), a drag just below a line of text could highlight a
+  different part of the sheet, such as the title block.
+- **A Callout with a border width of 0 draws no border and no leader.** Before, width 0
+  still drew a hairline. A PDF whose callout says `/W 0` now opens with its outline off.
+- **The font list on a Mac no longer shows fonts whose names start with "."** — about 90
+  of macOS's own system fonts that no other app lists, and most of which did nothing when
+  picked. The Mac's system font no longer appears as "System Font" either.
+
+### Removed
+
+---
+
+## 0.7.3 B — 2026-09-27
+### Added
+
+> **New: working together.** Huddles and the Plan Room need an **Amalgative server that your
+> firm runs on its own network** — download it from amalgative.com/software/server/. During
+> the beta it is free and needs no licence key, and anyone with the server's host code can
+> start a Huddle. Both are in the **desktop app** only. Amalgative-hosted (cloud) Huddles
+> are not available yet: they need Amalgative accounts, which do not exist yet.
+
+- **Plan Room (preview): a shared document store on your firm's server.** Folders, files
+  and their versions — history newest first, with superseded versions unmistakable and
+  opening read-only. **Check out** a file to work on it: drawing-only (markups stay open)
+  or the whole document (everyone else is read-only, and the banner says who holds it);
+  check in, undo, or break a stale lock after a warning that names the holder. **Share
+  links** to one version, with expiry, password and "no download" (which the dialog says is
+  a request, not a lock). **Start a Huddle** from Plan Room files; when it finishes, its
+  markups come back as a set beside the version they reviewed ("reviewed at v2; current is
+  v3"). **People and settings**: invite people with a role, change or remove them, and
+  choose whether anyone with the code may join (switching to invitation-only first names
+  who would lose access). The host sets the title, the default lock mode, how long old
+  versions are kept and a password, and can delete the Plan Room.
+- **Huddles: live review of several PDFs at once.** Start a Huddle on your firm's server
+  with any number of open documents or files. Each document uploads with its own
+  progress, and one that fails can be retried by itself. You get a join code and a
+  host key. The host key is saved on your computer and is what makes you the host.
+- **Join a Huddle** with the server address, the code, the password if there is one,
+  and your name. A refusal says exactly what was wrong and is never retried behind your
+  back. A wrong code and a Huddle that does not exist read the same.
+- **Roles**: View, Markup, Manage and Host. A role change reaches people who are
+  already connected straight away.
+- **Invite people by email** with a role, or let **anyone with the code** in with a role
+  you choose. Switching to invite-only first names who it would disconnect. Where the
+  server cannot send mail, you get the invitation as text to copy.
+- **Confirmed email addresses**: where the server has email set up, an invitee can
+  confirm their address with a 6-digit emailed code, and the host can require it.
+  Beside every name, Redline says whether it is **verified** or **unverified — name as
+  typed**. On a self-hosted server, a name is otherwise only what someone typed.
+- **Document manager** for the host and Manage attendees: add documents to a running
+  Huddle, rename, reorder, and set each to Open for markup, Locked or Removed. Removed
+  can be undone, and the markups are kept.
+- **Read-only documents say why.** A banner names the reason (your role, a lock, a
+  removal, or the Huddle being finished), and the drawing tools are disabled with that
+  reason as their tooltip, rather than failing when used.
+- **Finish the Huddle**: every document freezes at once, then your computer builds the
+  archive. That archive holds each document with editable markups, optional flattened
+  copies, and a markup report covering every document as CSV and PDF. If finishing is
+  interrupted, the Huddle stays frozen and can be resumed or cancelled back to Open.
+  Choose how long it is kept (default 30 days, or until you delete it). The delete date
+  is shown on the panel and the dialogs.
+- **Downloads for everyone who attended**: each document with editable markups or
+  flattened, plus the report, produced on your own computer from the final markups.
+- **Emails to invitees** when a Huddle finishes (each person gets their own download
+  links) or reopens. People who walked into an open Huddle are never emailed.
+- **Presenter mode.** The host or a Manage attendee chooses who presents. Everyone else can
+  **Follow** them with one switch: Redline opens the document they are on and turns the
+  page when they do. Turning a page yourself stops following, and says so; one click
+  resumes. The presenter sees how many people are following. Nobody can move anyone
+  else's screen.
+- **See each other's cursors** in a Huddle document: everyone on the same page sees where
+  the others are pointing, with their name. Cursors are never part of the drawing or any
+  export.
+- **Who is where, in the Huddles panel.** Each document shows its page count, how many
+  markups it has, and who is looking at it; each person shows what they are looking at
+  ("on A-101, page 3"). My Huddles says how many others were there when you last looked.
+  A document added from a file on disk shows "— pages" until you open it.
+- **An honest report after a disconnection.** When a Huddle document reconnects, Redline
+  says how long you were away, how many of your changes were merged, and which were lost to
+  a later change by someone else (and by whom) — each with **Restore mine**. Edits made
+  while disconnected are no longer lost or left showing differently on your screen.
+- **Reopen for another round.** Markups become editable again, and the previous round's
+  archive stays exactly as it was.
+- **The Huddles panel** (Window ▸ Panels ▸ Huddles) lists every Huddle this computer has
+  joined or hosted, with its server and state. It says where a Huddle is stored, and
+  it says when the connection drops. The host of a finished Huddle can **change its
+  delete date**. A host can take over from another computer by entering the **host key**
+  in Join; a wrong key is said, not silently ignored.
+- **Check my Huddles in the background** (off by default) lets Redline ask whether a
+  Huddle has finished, so a copy you open can be offered its final markups. It starts off
+  after the update even if you had turned on "Enable collaboration" before — the switch has
+  a new job.
+- **Huddles and the Plan Room are in the desktop app.** The web version at
+  redline.amalgative.com does not show them: a web page cannot reach a server on your
+  firm's network.
+- In a Huddle, **each markup's author is the name you joined with**, so the report
+  says who drew what.
+- **Bring the final markups into my copy.** When a Huddle has finished, your own copy of
+  a drawing is recognised by its content, not its name. It is offered the final markups
+  on the document, each time you open it, and from the Huddles panel. Nothing of yours
+  is overwritten. Markups changed on both sides are listed with one click to take the
+  Huddle's version, and markups the Huddle deleted are listed rather than removed. The
+  whole import is one undo step.
+
+### Changed
+
+### Fixed
+
+### Removed
+
+---
+
+## 0.7.2 B — 2026-09-22
+> Every release is simply the next number — fixes and new features alike — so a patch
+> number does not mean "fixes only".
+
+### Added
+
+- **Edit the drawing's own text** — Edit ▸ PDF Content ▸ Edit Text changes text that
+  is part of the PDF, in the drawing's own font. When that font has no glyph for a
+  character you type, you can pick an embedded font to redraw the text in instead.
+  Text Redline cannot safely change is refused with the reason, not altered.
+- **Fonts installed on your computer** — pick any installed font for a text markup
+  from a searchable list; bold and italic follow the family. Saved files embed the
+  fonts they use. A character the font lacks is borrowed from an installed fallback
+  font, and the save tells you when that happened.
+- **Styled text inside one markup** — bold, italic, size and colour can change
+  within a single text box, and the saved PDF matches what is on screen.
+- **Save a Copy as PDF/A** (File menu) — asks what to do about fonts that are not
+  installed, reports what it changed, and keeps your markups.
+- **Accessibility** — Document ▸ Accessibility… lets you set the title, language and
+  figure descriptions. Preflight gains a PDF/UA-1 report that says what it checked
+  and what a person still has to judge. Redline never claims conformance for you.
+- **3D Model panel** (preview) — view glTF/GLB models, orbit them, pick a part on
+  the canvas to find it in the tree, and move or resize a model's window on the
+  page. IFC files show their building data as a tree. U3D can be written into a
+  PDF; PRC/U3D models inside PDFs are still not displayed.
+- **Palettes panel** (preview) — colour palettes for stroke and fill, plus a
+  line-style editor and a hatch-pattern editor with `.pat` pattern-file import, all kept
+  in sets. Custom line styles and hatch patterns cannot yet be applied to a markup.
+- **Page origin and typed coordinates** — set an origin per page or per scale
+  region (default: the lower-left corner of the sheet), type coordinates from it
+  for the first and later points of any drawing tool, and read them in the status
+  bar. Clear resets it.
+- **Hot folders** — watch a folder and run an action on files dropped into it;
+  a deny list keeps it from running anything unsafe.
+- **Macros across several documents** at once.
+- **Profiles and role presets** — five starting presets for common roles.
+
+### Changed
+
+- The light theme now meets WCAG AA contrast, and borders that are a control's
+  only edge meet the 3:1 non-text contrast rule.
+
+### Fixed
+
+- Redaction no longer drops certain escaped characters from a drawing's text.
+- A redaction bar is marked as an artifact in tagged PDFs, and a redacted figure no
+  longer keeps a description of what was removed.
+- A document calibrated only through a Viewport region keeps its scale on reopen.
+- Three picks along a straight line are refused again for a three-point tool.
+- A split view's divider no longer covers the menus (View ▸ Unsplit is clickable).
+- Dragging to select text works at any zoom, with a markup selected, and when the
+  pointer leaves the canvas.
+
+### Removed
+
+---
+
+## 0.7.1 B — 2026-09-14
+### Changed
+
+- **Version names are shorter** — this build is `0.7.1 B`, and each new beta is the
+  next number (`0.7.2 B`, …), which is what lets the app offer it to you as an update.
+- **The licence agreement is dated, not numbered** — it now reads *Beta license
+  agreement · revised 2026-09-14*. Its wording changed, so the first time this build
+  starts you will be asked to accept it again. Later updates will not ask.
+- **Help ▸ About shows when the build was made** as well as when it was released,
+  when the two differ. Dates are Pacific time.
+
+### Fixed
+
+- **Escape closes Help ▸ About and the licence agreement.** Before, only clicking
+  outside the window closed them.
+
+---
+
+## 0.7.0 B1 — 2026-09-14
+The **first public beta** of Amalgative Redline, a PDF editor for architecture,
+engineering and construction drawings. Nothing before this build was distributed,
+so everything below is new to you.
+
+### Added
+
+- **Markups** — revision clouds, text boxes and callouts, highlight / underline /
+  strikeout / squiggly, pen and eraser, stamps, hatch and fill patterns, legends,
+  snapshots, and file attachments on a markup. Tool chests and tool sets.
+- **Works with files from other markup applications** — markups are written as real
+  PDF annotations, and markups made elsewhere open as editable markups: groups,
+  callouts, flags, stamps and highlights included.
+- **Review** — a status on every markup, replies (reply, reply to a reply, edit and
+  delete your own, with reply indicators on the sheet), flags and punch items, a
+  Markups List with custom columns and export, a PDF summary report, and spell check.
+- **Takeoff and measurement** — calibrate a scale; measure length, area, perimeter,
+  count, angle, radius and diameter; volume from an area and a depth; rise and drop
+  on a linear run; cutouts in an area; Dynamic Fill; **Sketch to Scale** (type a
+  length while you draw); Spaces.
+- **Pages and documents** — insert, extract, replace, crop and rotate pages; split
+  and combine; page labels; headers and footers; Bates numbering; watermarks; slip
+  sheets; compare and overlay two revisions; bookmarks; links and auto-linking;
+  layers; document properties; reduce file size; repair a damaged PDF; flatten and
+  unflatten markups.
+- **Sheet sets** — multi-file sets, stitching, and side-by-side views that pan
+  together.
+- **Redaction** — mark content, then **apply** to remove it from the file itself, not
+  just cover it. See the limits below.
+- **Digital signatures** — import a digital ID (`.p12` / `.pfx`) or create a self-signed
+  one, sign a PDF, verify the signatures in a document, check whether a certificate has
+  been revoked, add a trusted timestamp, and add long-term validation.
+- **Forms and security** — form fields and signature fields, reading and setting a
+  document's security, preflight checks against PDF/A-1b, PDF/X-1a and PDF/E-1, and
+  PDF portfolios.
+- **And** — OCR to make a scanned sheet searchable, print and batch print with a live
+  preview and tiling, recorded batch actions, XFDF / FDF export, version history,
+  grid and snap, rulers, a loupe, and saved workspace profiles.
+- **AI assistant** — use your own API key for Anthropic, OpenAI or Google Gemini, run a
+  local model with Ollama or LM Studio, or point it at any OpenAI-compatible server. Your
+  key is kept out of the app's web view. See the limits below.
+- **Updates inside the app** — Redline checks for a new build when it starts and every
+  four hours (turn that off in *Settings ▸ Updates*), and installs one only when you
+  choose. The AppImage, the Windows installer and the macOS app update themselves;
+  the `.deb` and `.rpm` are updated through your package manager.
+
+### Changed
+
+- Nothing — this is the first public build.
+
+### Fixed
+
+- Nothing — this is the first public build.
+
+### Removed
+
+- Nothing — this is the first public build.
+
+### Known limits of this beta
+
+- **The Windows installer is not code-signed.** Windows Defender SmartScreen may block
+  it — choose *More info*, then *Run anyway* — then right-click the installer and choose
+  *Run as administrator*.
+- **It expires 120 days after its release date.**
+- **Windows and Linux only.** macOS follows.
+- **No live collaboration** in 1.0 — it is planned for 1.1.
+- **Scanning uses a camera, not a scanner.** To bring in a scanned sheet, scan it to a
+  PDF with your system's scanning app and use *Document ▸ Insert ▸ Pages from PDF*.
+- **Redaction refuses a page it cannot prove it redacted** — some fonts, for example —
+  and names that page, rather than removing part of it and saying it succeeded. That
+  page is left untouched.
+- **Printing to scale** is exact in the file sent to the printer; it has not yet been
+  measured on paper.
+- **The AI assistant has been tried live with LM Studio only.** Google Gemini's
+  request format was corrected after a live check, but a full answer has not yet been
+  confirmed; Anthropic, OpenAI and Ollama have not been connected to their real
+  services. Please report what happens when you connect one.
+- **Batch Sign & Seal** is not in this beta — sign documents one at a time.
+- **Not in this beta**: converting a file *to* PDF/A (checking one is), scripting,
+  viewing 3D models (3D content is detected and explained, not shown), audio and video
+  annotations, a live quantity link to a spreadsheet, export to office document formats, editing a
+  page's text and images, and accessibility tagging.

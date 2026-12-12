@@ -1,0 +1,320 @@
+import { useRef, useState } from "react";
+import type { DockviewPanelApi } from "dockview-react";
+import { useDockOrientation } from "./useDockOrientation";
+import { useSettingsStore } from "../../state/settingsStore";
+import { useDocumentsStore } from "../../state/documentsStore";
+import { useSceneStore } from "../../state/sceneStore";
+import type { CustomTool } from "../../engine/settings/schema";
+import {
+  applyTool,
+  deleteMyTool,
+  moveMyTool,
+  renameMyTool,
+  revealToolNames,
+  saveMarkupAsStamp,
+  saveMarkupsAsStamp,
+  setToolSection,
+  addMyToolsSection,
+  renameMyToolsSection,
+  deleteMyToolsSection,
+  orderByKeys,
+  SYMBOL_TOOLS,
+  toolBelongsToPanel,
+} from "../../engine/toolbox/toolbox";
+import { getSymbol, SYMBOL_GROUPS } from "../../engine/symbols/symbols";
+import { AnyToolSwatch, UNDO_HINT } from "./toolboxParts";
+import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
+import { confirmAction } from "../../state/confirmStore";
+import { claimUndoScope } from "../../state/undoScopeStore";
+
+const claimSettingsUndo = claimUndoScope("settings");
+
+/** Which set a row belongs to — My Stamps are editable; library rows read-only. */
+type StampSet = "my" | "library";
+
+/**
+ * Stamp Collection panel — the symbol/stamp library (`SYMBOL_GROUPS`) plus the
+ * user's personal collection (**My Stamps**, persisted symbol presets) with
+ * custom sections. Toolbar: new section · "+ Add selected as stamp" (captures a
+ * placed symbol). Clicking a stamp arms the Stamp tool with that glyph; the rail
+ * **Stamp** tool re-places the last one.
+ */
+export function StampCollectionPanel({ api }: { api: DockviewPanelApi }) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const orientation = useDockOrientation(api, wrapRef);
+
+  const allMyTools = useSettingsStore((s) => s.settings.customTools);
+  const view = useSettingsStore((s) => s.settings.stampCollection.view);
+  const iconSize = useSettingsStore((s) => s.settings.stampCollection.iconSize);
+  const hiddenSections = useSettingsStore((s) => s.settings.stampCollection.hiddenSections);
+  const mySections = useSettingsStore((s) => s.settings.stampCollection.sections);
+  const categoryOrder = useSettingsStore((s) => s.settings.stampCollection.categoryOrder);
+
+  // ⚠ Through the shared rule, never a local filter — three hand-rolled copies
+  // of this question disagreed about composite stamps, and section rename/delete
+  // (which routes through `toolBelongsToPanel`) orphaned them.
+  const myStamps = allMyTools.filter((t) => toolBelongsToPanel(t, "stampCollection"));
+
+  const activeDocId = useDocumentsStore((s) => s.activeDocId);
+  const scene = useSceneStore((s) => (activeDocId ? s.scenes[activeDocId] : undefined));
+  const selectedMarkups = scene ? scene.markups.filter((m) => scene.selection.includes(m.id)) : [];
+  // Any non-empty selection can be saved: a lone symbol stays a symbol stamp;
+  // anything else (multi-select, or a single non-symbol) becomes a composite group.
+  const capturable = selectedMarkups.length >= 1;
+
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [editing, setEditing] = useState<string | null>(null);
+  const [editingSection, setEditingSection] = useState<string | null>(null);
+  const [newSectionOpen, setNewSectionOpen] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
+
+  const setView = (v: "symbol" | "detail") =>
+    useSettingsStore.getState().update((s) => ({ ...s, stampCollection: { ...s.stampCollection, view: v } }));
+  const setIconSize = (n: number) =>
+    useSettingsStore.getState().update((s) => ({ ...s, stampCollection: { ...s.stampCollection, iconSize: n } }));
+
+  const addSelectionAsStamp = () => {
+    if (selectedMarkups.length === 1 && selectedMarkups[0].type === "symbol") saveMarkupAsStamp(selectedMarkups[0]);
+    else if (selectedMarkups.length) saveMarkupsAsStamp(selectedMarkups);
+  };
+  // Placing a stamp: a group arms the composite placer; a symbol arms the glyph.
+  const placeStamp = (t: CustomTool) =>
+    t.baseTool === "group" ? useSceneStore.getState().setActiveStampGroup(t) : applyTool(t);
+
+  const openPanelMenu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const items: ContextMenuItem[] = [
+      { label: view === "symbol" ? "✓ Symbol view" : "Symbol view", onClick: () => setView("symbol") },
+      { label: view === "detail" ? "✓ Detail view" : "Detail view", onClick: () => setView("detail") },
+      { label: "Add selection as stamp", separatorBefore: true, disabled: !capturable, onClick: addSelectionAsStamp },
+    ];
+    setMenu({ x: r.left, y: r.bottom, items });
+  };
+
+  /**
+   * Delete a saved stamp — behind a confirmation, because nothing else guards it.
+   *
+   * ⚠⚠ **Defect 34.** Deleting a My Stamp was one click with no dialog (✅ measured
+   * on `:97`: 24 frames across the click, mean screen brightness flat at 0.3514 in
+   * every one, so nothing was ever presented) and there was **no undo for
+   * settings** — worse, the `Ctrl+Z` a user reached for next travelled past this
+   * into the DOCUMENT history: it removed two markups from the sheet instead
+   * (Markups List 4 → 2). A composite stamp is not cheap to recreate either; it
+   * captured a selection that may no longer exist.
+   *
+   * ⚠ **Both halves are built now, and they are different guards.** The confirm
+   * is the owner's call of 2026-08-13; the settings undo stack
+   * (`engine/settings/settingsHistory.ts`) is his call of 2026-08-14, and it is
+   * why {@link UNDO_HINT} replaced the "This cannot be undone." this dialog used
+   * to say. The confirm still earns its place — undo does not help a user who
+   * did not notice.
+   *
+   * ⚠ This is NOT one of defect 24's nine sites. Those had written
+   * `if (!window.confirm(…)) return;` and lost the guard to the platform; this one
+   * never had a guard at all.
+   */
+  const deleteStamp = async (tool: CustomTool) => {
+    const ok = await confirmAction({
+      message: `Delete the stamp “${tool.name}”? ${UNDO_HINT}`,
+      confirmLabel: "Delete",
+    });
+    if (ok) deleteMyTool(tool.id);
+  };
+
+  const openStampMenu = (
+    e: React.MouseEvent,
+    tool: CustomTool,
+    set: StampSet,
+    index: number,
+    siblings: readonly CustomTool[],
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const moveTargets: ContextMenuItem[] = [
+      ...mySections
+        .filter((name) => name !== tool.section)
+        .map((name, i): ContextMenuItem => ({
+          label: `Move to “${name}”`,
+          separatorBefore: i === 0,
+          onClick: () => setToolSection(tool.id, name),
+        })),
+      ...(tool.section ? [{ label: "Move to My Stamps (ungrouped)", onClick: () => setToolSection(tool.id, undefined) } as ContextMenuItem] : []),
+    ];
+    // ⚠ Up/Down move one slot in THIS section's rendered list — see defect 33 in
+    // `moveMyTool`. The bound and the swap must read the same list, or a greyed
+    // item is just the defect in a different costume.
+    const sibIds = siblings.map((t) => t.id);
+    const items: ContextMenuItem[] =
+      set === "my"
+        ? [
+            { label: "Place", onClick: () => placeStamp(tool) },
+            // ⚠ Defect 32: the name row only exists in Detail view, so renaming
+            // shows it. `revealToolNames` carries the reasoning.
+            { label: "Rename", separatorBefore: true, onClick: () => { revealToolNames("stampCollection"); setEditing(tool.id); } },
+            { label: "Move Up", disabled: index === 0, onClick: () => moveMyTool(tool.id, -1, sibIds) },
+            { label: "Move Down", disabled: index === siblings.length - 1, onClick: () => moveMyTool(tool.id, 1, sibIds) },
+            ...moveTargets,
+            { label: "Delete", separatorBefore: true, onClick: () => deleteStamp(tool) },
+          ]
+        : [{ label: "Place", onClick: () => placeStamp(tool) }];
+    setMenu({ x: e.clientX, y: e.clientY, items });
+  };
+
+  const renderStamp = (tool: CustomTool, set: StampSet, index: number, siblings: readonly CustomTool[]) => {
+    const isEditing = editing === tool.id;
+    return (
+      <div key={tool.id} className={`tbx-tool tbx-tool--${view}`} onContextMenu={(e) => openStampMenu(e, tool, set, index, siblings)}>
+        <button className="tbx-tool-btn" onClick={() => placeStamp(tool)} title={`Place ${tool.name}`}>
+          <AnyToolSwatch tool={tool} size={iconSize} />
+          {view === "detail" &&
+            (isEditing ? (
+              <input
+                className="tbx-rename"
+                autoFocus
+                defaultValue={tool.name}
+                onClick={(e) => e.stopPropagation()}
+                onBlur={(e) => {
+                  renameMyTool(tool.id, e.target.value.trim() || tool.name);
+                  setEditing(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") e.currentTarget.blur();
+                  if (e.key === "Escape") setEditing(null);
+                }}
+              />
+            ) : (
+              <span className="tbx-tool-name">{tool.name}</span>
+            ))}
+        </button>
+      </div>
+    );
+  };
+
+  const openSectionMenu = (e: React.MouseEvent, name: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setMenu({
+      x: e.clientX,
+      y: e.clientY,
+      items: [
+        { label: "Rename", onClick: () => setEditingSection(name) },
+        { label: "Delete section", separatorBefore: true, onClick: () => deleteMyToolsSection(name, "stampCollection") },
+      ],
+    });
+  };
+
+  const section = (
+    key: string,
+    title: string,
+    tools: readonly CustomTool[],
+    set: StampSet,
+    empty: string,
+    sectionName?: string,
+  ) => {
+    if (hiddenSections.includes(key)) return null;
+    const isCollapsed = collapsed[key];
+    const isEditing = sectionName != null && editingSection === sectionName;
+    return (
+      <section className="tbx-set" key={key}>
+        <button
+          className="tbx-set-head"
+          onClick={() => setCollapsed((c) => ({ ...c, [key]: !c[key] }))}
+          onContextMenu={sectionName != null ? (e) => openSectionMenu(e, sectionName) : undefined}
+        >
+          <span className={`tbx-caret${isCollapsed ? " collapsed" : ""}`}>▾</span>
+          {isEditing ? (
+            <input
+              className="tbx-rename tbx-set-title"
+              autoFocus
+              defaultValue={sectionName}
+              onClick={(e) => e.stopPropagation()}
+              onBlur={(e) => {
+                renameMyToolsSection(sectionName!, e.target.value, "stampCollection");
+                setEditingSection(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.currentTarget.blur();
+                if (e.key === "Escape") setEditingSection(null);
+              }}
+            />
+          ) : (
+            <span className="tbx-set-title">{title}</span>
+          )}
+          <span className="pnl-count">{tools.length}</span>
+        </button>
+        {!isCollapsed &&
+          (tools.length === 0 ? (
+            <p className="pnl-note tbx-empty">{empty}</p>
+          ) : (
+            <div className={`tbx-grid tbx-grid--${view}`}>{tools.map((t, i) => renderStamp(t, set, i, tools))}</div>
+          ))}
+      </section>
+    );
+  };
+
+  // Library categories (the symbol registry, grouped), in the user's saved order.
+  const catalog = orderByKeys(
+    SYMBOL_GROUPS.map((g) => ({
+      key: `sym-${g.group}`,
+      title: g.label,
+      tools: SYMBOL_TOOLS.filter((t) => getSymbol(t.symbolId ?? "")?.group === g.group),
+    })),
+    (c) => c.key,
+    categoryOrder,
+  );
+
+  return (
+    // ⚠ Touching this panel aims `Ctrl+Z` at the SETTINGS stack. Capture phase,
+    // because the rename input stops propagation. `state/undoScopeStore.ts` has
+    // the rest — the context-menu verbs are covered by the other half of the
+    // rule, since the menu is a portal and its clicks land on neither surface.
+    <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`} onPointerDownCapture={claimSettingsUndo}>
+      <div className="pnl-head">
+        <span className="pnl-title">Stamp Collection</span>
+        <button className="pnl-head-btn" onClick={openPanelMenu} aria-label="Stamp Collection menu" aria-haspopup="menu" title="Stamp Collection menu">
+          ⋮
+        </button>
+      </div>
+
+      <div className="pnl-body pnl-scroll">
+        <div className="tbx-actions">
+          <button className="tbx-add-btn" onClick={addSelectionAsStamp} disabled={!capturable} title={capturable ? "Save the selection to My Stamps (multi-select → a composite group stamp)" : "Select one or more markups to save them as a stamp"}>
+            + Add selected as stamp
+          </button>
+          {newSectionOpen ? (
+            <input
+              className="tbx-newsec"
+              autoFocus
+              placeholder="Section name…"
+              onBlur={(e) => {
+                addMyToolsSection(e.target.value, "stampCollection");
+                setNewSectionOpen(false);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.currentTarget.blur();
+                if (e.key === "Escape") setNewSectionOpen(false);
+              }}
+            />
+          ) : (
+            <button className="tbx-add-btn tbx-newsec-btn" onClick={() => setNewSectionOpen(true)}>
+              + New section
+            </button>
+          )}
+        </div>
+        {section("my", "My Stamps", myStamps.filter((t) => !t.section || !mySections.includes(t.section)), "my", "No saved stamps yet. Select a placed stamp and “Add selected as stamp”.")}
+        {mySections.map((name) =>
+          section(`mysec-${name}`, name, myStamps.filter((t) => t.section === name), "my", "Empty — right-click a stamp ▸ Move to “" + name + "”.", name),
+        )}
+        {catalog.map((c) => section(c.key, c.title, c.tools, "library", ""))}
+      </div>
+
+      <div className="tbx-foot">
+        <span className="tbx-foot-label">Size</span>
+        <input className="tbx-size" type="range" min={20} max={64} step={2} value={iconSize} onChange={(e) => setIconSize(Number(e.target.value))} aria-label="Stamp size" />
+      </div>
+
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
+    </div>
+  );
+}

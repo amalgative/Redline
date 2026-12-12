@@ -1,0 +1,111 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { ACTIVITY_PANELS, effectiveStage, isPanelEnabled, isPanelVisible } from "./activityPanels.ts";
+import type { Channel } from "../../licensing/core/types.ts";
+
+/**
+ * The panel stage gate on EVERY channel — and the deferred rule the owner asked
+ * for on 2026-09-13: collaboration is not active in 1.0 and moves to 1.1 or later.
+ *
+ * ⚠⚠ **NO ASSERTION ON `isPanelPreview`, AND THAT IS A FINDING, NOT A GAP IN
+ * THIS FILE.** Measured 2026-09-13: it has NO caller anywhere in `src/` — no UI
+ * renders a "Preview" badge at all, whatever `stage.ts` says preview carries.
+ * Asserting it here made it the one symbol `doorCensus` newly counted as
+ * reachable only from tests (54 → 55), which was the census reporting truthfully
+ * on a function with no door. Left as found; recorded in HANDOFF.
+ *
+ * ⚠ Unit tests run under node, where `import.meta.env` is undefined, so
+ * `panelChannel()` resolves to `VERSION.channel` here. Every assertion below
+ * passes the channel EXPLICITLY; the dev-server half is `probe-panelchannel.mjs`.
+ */
+
+const CHANNELS: Channel[] = ["dev", "beta", "rc", "release"];
+const byId = (id: string) => {
+  const p = ACTIVITY_PANELS.find((x) => x.id === id);
+  assert.ok(p, `no activity panel "${id}" — did it get renamed?`);
+  return p;
+};
+
+/* ⚠⚠ H1.9 (2026-09-23) took `deferred` OFF Collaboration — now the Huddles panel, shipping
+   in 0.7.3 — and it was the only deferred panel. The rule is not dropped with it: like the
+   planned rule below, it now runs over a SYNTHETIC deferred panel, so it can never be
+   about nothing. */
+const syntheticDeferred = { ...byId("collaboration"), deferred: "9.9" };
+
+test("⚠⚠⚠ a deferred panel is usable in DEV and hidden on beta, rc and release", () => {
+  assert.equal(isPanelVisible(syntheticDeferred, "dev"), true, "hidden in the dev server — the deferred work and its probes lose it");
+  assert.equal(isPanelEnabled(syntheticDeferred, "dev"), true, "visible but unclickable in dev — `planned` semantics leaked in");
+  for (const ch of ["beta", "rc", "release"] as Channel[]) {
+    assert.equal(isPanelVisible(syntheticDeferred, ch), false, `⚠⚠⚠ a deferred panel is VISIBLE on ${ch}`);
+    assert.equal(isPanelEnabled(syntheticDeferred, ch), false, `a deferred panel is enabled on ${ch}`);
+  }
+});
+
+test("⚠⚠ the Huddles panel (id `collaboration`) is NOT deferred any more — testers see it on beta (0.7.3)", () => {
+  const huddles = byId("collaboration");
+  assert.equal(huddles.label, "Huddles");
+  assert.equal(huddles.deferred, undefined, "still deferred — 0.7.3's testers would not see Huddles");
+  /* ⚠ `true` = the desktop app: the panel is `desktopOnly`, and under node there is no Tauri. */
+  assert.equal(isPanelVisible(huddles, "beta", true), true);
+  assert.equal(isPanelEnabled(huddles, "beta", true), true);
+});
+
+test("⚠⚠ the rule is DEFERRED-only — a preview panel without it still shows in beta", () => {
+  /* The control. A "fix" that hid every preview panel from beta would pass the
+     test above and silently change what testers get for every other preview. */
+  const synthetic = { ...byId("collaboration"), deferred: undefined, desktopOnly: undefined };
+  assert.equal(effectiveStage(synthetic, "beta"), "preview");
+  assert.equal(isPanelVisible(synthetic, "beta"), true, "a plain preview panel is hidden on beta — the deferred rule is too broad");
+  assert.equal(isPanelVisible(synthetic, "release"), false, "a preview panel shows in release — the vendored rule changed");
+});
+
+test("⚠ planned panels: visible-but-disabled in dev, hidden everywhere else — what stage.ts says", () => {
+  /* ⚠ Real planned panels, PLUS a synthetic one: no panel is planned today, and a
+     loop over only the real ones would pass over nothing. */
+  const synthetic = { ...byId("color-palettes"), stage: "planned" as const, deferred: undefined };
+  const planned = [...ACTIVITY_PANELS.filter((x) => x.stage === "planned" && !x.deferred), synthetic];
+  assert.ok(planned.length > 0);
+  for (const p of planned) {
+    assert.equal(isPanelVisible(p, "dev"), true, `${p.id} hidden in dev — "the inventory stays honest" is false`);
+    assert.equal(isPanelEnabled(p, "dev"), false, `${p.id} clickable in dev though it is not built`);
+    for (const ch of ["beta", "rc", "release"] as Channel[]) assert.equal(isPanelVisible(p, ch), false, `${p.id} visible on ${ch}`);
+  }
+});
+
+test("⚠ shipped panels are visible and enabled on every channel", () => {
+  for (const p of ACTIVITY_PANELS.filter((x) => x.stage === "shipped")) {
+    for (const ch of CHANNELS) {
+      assert.equal(isPanelEnabled(p, ch), true, `${p.id} (shipped) not enabled on ${ch}`);
+    }
+  }
+});
+
+/*
+ * ⚠⚠ NO TEST HERE FOR THE POINT-FREE FILTER TRAP — AND THAT IS MEASURED, NOT
+ * AN OMISSION. `ACTIVITY_PANELS.filter(isPanelVisible)` passes the array INDEX
+ * as `channel`. A test comparing `visiblePanels()` with an explicit beta filter
+ * was written, then mutation-tested on 2026-09-13 with the bug reintroduced —
+ * and it PASSED: with no non-deferred `preview` panel, a garbage channel hides
+ * exactly what `beta` hides, so the two sets are identical either way. A vacuous
+ * test looks like coverage, so it was deleted.
+ * ▶ The real guard is the compiler: the same mutation fails `tsc` with TS2769
+ * ("No overload matches this call") — in `npm run build`, and in `npm test`'s
+ * `tsc -p tsconfig.test.json`, because this file imports the module.
+ */
+
+/* ⚠⚠ owner, 2026-09-23: Huddles and the Plan Room are HIDDEN in the browser build. An https
+   page cannot reach the http:// server on a firm's network they live on. */
+test("⚠⚠ desktop-only panels: hidden in the BROWSER build on beta, rc and release — shown in the desktop app and in dev", () => {
+  const desktopOnly = ACTIVITY_PANELS.filter((p) => p.desktopOnly);
+  assert.deepEqual(desktopOnly.map((p) => p.id).sort(), ["collaboration", "planroom"], "the desktop-only set moved — the owner's decision named these two");
+  for (const p of desktopOnly) {
+    assert.equal(isPanelVisible(p, "dev", false), true, `${p.id} hidden in the dev server — its probes lose it`);
+    assert.equal(isPanelEnabled(p, "dev", false), true, `${p.id} unclickable in the dev server`);
+    assert.equal(isPanelVisible(p, "beta", false), false, `⚠⚠ ${p.id} VISIBLE in the browser beta — it can never reach a server there`);
+    assert.equal(isPanelEnabled(p, "beta", false), false, `${p.id} enabled in the browser beta`);
+    assert.equal(isPanelVisible(p, "beta", true), true, `⚠⚠ ${p.id} HIDDEN in the desktop beta — the rule is too broad`);
+    for (const ch of ["rc", "release"] as Channel[]) assert.equal(isPanelVisible(p, ch, false), false, `${p.id} visible in the browser on ${ch}`);
+  }
+  /* The control: a shipped panel without the field is untouched by the host. */
+  assert.equal(isPanelVisible(byId("pages"), "beta", false), true, "a plain panel vanished from the browser build — the rule is not scoped to the field");
+});

@@ -1,0 +1,371 @@
+import { create } from "zustand";
+import { MAX_HISTORY_TURNS, type HistoryTurn } from "../engine/ai/runtime";
+import { subscribeAiStream } from "../engine/ai/stream";
+import { conductor, type DispatchResult } from "../engine/conductor/conductor";
+import type { TurnEvent } from "../engine/ai/agent";
+
+/**
+ * The AI panel's state (`spec_hard.md` §H1.5: *"replace the stub: transcript,
+ * composer, tool-call cards"*).
+ *
+ * ⚠ **The logic lives here and not in the component**, for the same reason
+ * `aiApprovalStore` gives: this repo has no jsdom and no React testing library,
+ * so anything inside a component is testable only by scanning its source.
+ * Everything that can be got wrong — the mode → action mapping, the transcript
+ * mapping, a failed dispatch, a thrown dispatch, and clearing `running` on every
+ * path — is in this file and tested properly.
+ *
+ * ⚠⚠ **The panel dispatches through the CONDUCTOR, never through
+ * `aiRunProfile` directly.** §0.3 makes the conductor the one schema-validated
+ * seam; going around it would give the panel a path the MCP bridge and the
+ * Action Wizard do not have, and the profile id would stop being validated
+ * against `PROFILE_IDS` on the way in.
+ *
+ * ⚠⚠ **This panel is NOT the approval gate.** `App.tsx` installs
+ * `aiApprovalStore.request` as the host's `confirm` and mounts `ApprovalDialog`
+ * unconditionally, because a dispatch can arrive from the MCP bridge with no
+ * panel open. Nothing here may re-implement or bypass that — see §H1.3.
+ */
+
+/** The composer's mode when the question goes to the model with no tools. */
+export const ASK_MODE = "ask";
+
+/**
+ * One line of the transcript.
+ *
+ * ⚠ The four middle kinds mirror {@link TurnEvent} exactly, on purpose. §H1.6
+ * gate 4 asks that *"the gate blocks `markup.delete` and the transcript shows
+ * the blocked call"* — a transcript that folded `blocked` into `stopped`, or
+ * dropped it, would make a refused agent and a well-behaved one look identical.
+ */
+export type TranscriptEntry =
+  | { id: number; kind: "prompt"; text: string; mode: string }
+  | { id: number; kind: "text"; text: string }
+  | { id: number; kind: "tool"; name: string; input: Record<string, unknown>; ok: boolean; result: unknown }
+  | { id: number; kind: "blocked"; name: string; input: Record<string, unknown>; reason: string }
+  | { id: number; kind: "stopped"; reason: string }
+  /** A dispatch that failed, or threw. Shown, never swallowed. */
+  | { id: number; kind: "error"; text: string }
+  /** Steps / changes / why it stopped, after a turn. */
+  | { id: number; kind: "summary"; text: string };
+
+let nextId = 1;
+const id = () => nextId++;
+
+/** Test seam: transcript ids are monotonic, so a test can pin them. */
+export function resetTranscriptIds(): void {
+  nextId = 1;
+}
+
+interface AiPanelStore {
+  /** Oldest first — the panel renders it top to bottom. */
+  entries: TranscriptEntry[];
+  /** `ASK_MODE`, or a profile id from `PROFILE_IDS`. */
+  mode: string;
+  draft: string;
+  /**
+   * The assistant's text as it streams, before the turn finishes.
+   *
+   * ⚠ Cleared on `end` and replaced by the real transcript entries: this is a
+   * PREVIEW, never the record. Leaving it up would show the answer twice — once
+   * live and once as the committed line — and the two can differ, because the
+   * transcript is built from the turn's events and this is raw provider text.
+   */
+  streaming: string;
+  /**
+   * The run this panel adopted, or null.
+   *
+   * ⚠ In the STORE as well as in the module-level `adopted`, because the panel
+   * needs it to enable Cancel — and a component cannot read a module variable
+   * reactively. The two are set together; `adopted` is what the subscriber
+   * filters on, this is what the view renders from.
+   */
+  runId: string | null;
+  /** Ask the running turn to stop. */
+  cancel: (dispatch?: Dispatch) => Promise<void>;
+  /**
+   * A turn is in flight.
+   *
+   * ⚠ Load-bearing beyond the spinner: `send` refuses to start a second turn
+   * while one is running. Two overlapping turns would put two requests in the
+   * approval queue at once, and `ApprovalDialog` shows only `queue[0]` —
+   * deliberately, because a stacked dialog lets a click answer the wrong
+   * request.
+   */
+  running: boolean;
+  setMode: (mode: string) => void;
+  setDraft: (draft: string) => void;
+  clear: () => void;
+  /** ⚠ `dispatch` is injectable so a turn can be tested without a key. */
+  send: (dispatch?: Dispatch) => Promise<void>;
+}
+
+export type Dispatch = (name: string, params: unknown) => Promise<DispatchResult>;
+
+const defaultDispatch: Dispatch = (name, params) => conductor.dispatch(name, params);
+
+/**
+ * A finished `ai.runProfile` result as transcript lines.
+ *
+ * ⚠ The result arrives as `unknown` — `DispatchResult.result` is deliberately
+ * untyped, because `dispatch` is the boundary an MCP client also crosses. So
+ * every field is read defensively rather than asserted: a shape change upstream
+ * must degrade to a visible line, not to a `TypeError` inside a React render.
+ */
+export function entriesFromTurn(result: unknown): TranscriptEntry[] {
+  const out: TranscriptEntry[] = [];
+  const r = (result ?? {}) as Record<string, unknown>;
+  const events = Array.isArray(r.events) ? (r.events as TurnEvent[]) : [];
+
+  for (const ev of events) {
+    switch (ev?.kind) {
+      case "text":
+        out.push({ id: id(), kind: "text", text: ev.text });
+        break;
+      case "tool":
+        out.push({ id: id(), kind: "tool", name: ev.name, input: ev.input, ok: ev.ok, result: ev.result });
+        break;
+      case "blocked":
+        out.push({ id: id(), kind: "blocked", name: ev.name, input: ev.input, reason: ev.reason });
+        break;
+      case "stopped":
+        out.push({ id: id(), kind: "stopped", reason: ev.reason });
+        break;
+      // ⚠ A `default` that DROPS is how a new event kind ships invisibly. The
+      // HANDOFF records a switch sweep that ignored `default:` and reported a
+      // clean result; this one is loud instead, because an event the panel does
+      // not understand is exactly the thing worth seeing.
+      default:
+        out.push({
+          id: id(),
+          kind: "error",
+          text: `The assistant reported something this panel does not understand: ${JSON.stringify(ev)}`,
+        });
+    }
+  }
+
+  out.push({ id: id(), kind: "summary", text: turnSummary(r) });
+  return out;
+}
+
+/**
+ * ⚠ **`mutations` is stated in as many words, not implied.** §H1.3 makes undo
+ * the backstop and §H1.6 gate 3 requires one ⌘Z to reverse the whole turn — a
+ * user who cannot tell whether the drawing changed cannot know whether to press
+ * it. `0` is worth saying too: "it read and answered" is a different outcome
+ * from "it drew something", and silence looks the same as both.
+ */
+export function turnSummary(r: Record<string, unknown>): string {
+  const steps = typeof r.steps === "number" ? r.steps : 0;
+  const mutations = typeof r.mutations === "number" ? r.mutations : 0;
+  const stop = typeof r.stopReason === "string" ? r.stopReason : "unknown";
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const changes =
+    mutations === 0
+      ? "no changes to the document"
+      : `${plural(mutations, "change")} — one Undo reverses the whole turn`;
+  return `${plural(steps, "step")} · ${changes} · stopped: ${STOP_WORDING[stop] ?? stop}`;
+}
+
+/**
+ * ⚠ Plain words for the wire's stop reasons. `max_steps` and `max_tokens` in
+ * particular read as success otherwise: the turn ended without an error and
+ * without finishing, and the difference is the whole point of showing it.
+ */
+const STOP_WORDING: Record<string, string> = {
+  end_turn: "finished",
+  max_steps: "step limit reached — it was still going, and nothing further was run",
+  max_tokens: "length limit reached — the answer is cut short",
+  refusal: "the model refused",
+  error: "error",
+  cancelled: "cancelled",
+};
+
+/**
+ * The run this panel is showing, or null.
+ *
+ * ⚠⚠ ONE run, adopted at its `start`. `stream.ts` is a global channel and an MCP
+ * client's turn can genuinely overlap the panel's, so painting whatever arrived
+ * last would show the panel someone else's prose. The panel adopts the first
+ * `start` that arrives while IT is running and ignores every other run until
+ * that one ends.
+ */
+let adopted: string | null = null;
+
+/**
+ * The conversation so far, as `ai.runProfile` wants it.
+ *
+ * ⚠⚠ Built from the TRANSCRIPT, which is the record, rather than kept as a
+ * second list beside it. Two structures holding "what was said" drift the first
+ * time one of them is cleared, and `clear()` already exists.
+ *
+ * ⚠ Only `prompt` (the user) and `text` (the assistant) become history. A
+ * `tool` line is what the assistant DID, and the params carry text only — see
+ * `HistoryTurn`. Feeding a tool line in as assistant prose would tell the model
+ * it had said "markup.draw", which it did not.
+ * ⚠ `error` and `stopped` lines are excluded too: they are the app talking about
+ * the turn, not either party in it.
+ *
+ * ⚠ Trimmed to the LAST `MAX_HISTORY_TURNS`, and the cap refuses rather than
+ * truncates on the action side — so the panel does the dropping deliberately and
+ * visibly here, instead of discovering a zod error mid-conversation.
+ */
+function historyFrom(entries: TranscriptEntry[]): HistoryTurn[] {
+  const out: HistoryTurn[] = [];
+  for (const e of entries) {
+    if (e.kind === "prompt") out.push({ role: "user", text: e.text });
+    else if (e.kind === "text") out.push({ role: "assistant", text: e.text });
+  }
+  return out.slice(-MAX_HISTORY_TURNS);
+}
+
+export const useAiPanelStore = create<AiPanelStore>((set, get) => ({
+  entries: [],
+  streaming: "",
+  runId: null,
+  mode: ASK_MODE,
+  draft: "",
+  running: false,
+
+  setMode: (mode) => set({ mode }),
+  setDraft: (draft) => set({ draft }),
+  clear: () => set({ entries: [] }),
+
+  /**
+   * Ask the running turn to stop.
+   *
+   * ⚠⚠ Through the CONDUCTOR, like everything else this panel does — the same
+   * §0.3 rule that keeps `send` off `aiRunProfile`. `ai.cancelRun` is therefore
+   * reachable from the MCP bridge too, which is the point: "stop what you are
+   * doing" is exactly an instruction an AI client should be able to carry out.
+   *
+   * ⚠ `running` is NOT cleared here. The turn ends on its own terms — the loop
+   * notices the flag at its next step boundary and returns a `cancelled` stop
+   * reason with a transcript — and clearing the spinner early would tell the
+   * user it had stopped while it was still finishing a provider round-trip.
+   *
+   * ⚠ Takes the same injectable `dispatch` as `send`, so the refusal path is
+   * testable without a conductor.
+   */
+  cancel: async (dispatch = defaultDispatch) => {
+    const { runId } = get();
+    if (!runId) return;
+    await dispatch("ai.cancelRun", { runId });
+  },
+
+  send: async (dispatch = defaultDispatch) => {
+    const { draft, mode, running } = get();
+    const prompt = draft.trim();
+    // ⚠ Both guards, and neither is cosmetic: an empty prompt fails `ai.ask`'s
+    // `min(1)` at the schema and would render as an error the user caused by
+    // pressing a button they should not have been offered.
+    if (running || !prompt) return;
+
+    const append = (...items: TranscriptEntry[]) => set((s) => ({ entries: [...s.entries, ...items] }));
+
+    // ⚠ Echoed BEFORE the request, and the draft cleared with it. A turn can run
+    // for minutes (§H1.2a rule 4 — adaptive thinking is on by default), and a
+    // composer that still holds the text with nothing on screen reads as a
+    // button that did nothing.
+    // ⚠ Captured BEFORE this prompt is appended: including it would send the
+    // question twice — once as history and once as the prompt — and a model
+    // shown the same question twice tends to answer the first one.
+    const history = historyFrom(get().entries);
+    append({ id: id(), kind: "prompt", text: prompt, mode });
+    set({ draft: "", running: true, streaming: "", runId: null });
+    // ⚠ Cleared BEFORE the dispatch, not after the previous turn: a listener
+    // that adopted a run and never saw its `end` would otherwise keep the last
+    // preview on screen under the next question.
+    adopted = null;
+
+    try {
+      const res =
+        mode === ASK_MODE
+          ? await dispatch("ai.ask", { prompt })
+          : // ⚠ The mode goes through UNCHANGED. Substituting a default profile
+            // for an unrecognised one would run the Auto-Drafter for someone who
+            // asked for the auditor — `runtime.ts`'s `profileById` refuses by
+            // name for exactly this reason, and that refusal must reach here.
+            await dispatch("ai.runProfile", {
+              profile: mode,
+              prompt,
+              ...(history.length ? { history } : {}),
+            });
+
+      if (!res.ok) {
+        // ⚠ The WHOLE error string. `blockingReasons` concatenates every reason
+        // a run cannot start, and `runtime.ts` says why both halves matter: a
+        // summary here sends the user to fix one of two problems and discover
+        // the other on the next attempt.
+        append({ id: id(), kind: "error", text: res.error });
+      } else if (mode === ASK_MODE) {
+        append(...entriesFromAsk(res.result));
+      } else {
+        append(...entriesFromTurn(res.result));
+      }
+    } catch (err) {
+      // ⚠ `dispatch` is documented never to throw, so this cannot fire today —
+      // and it is not decoration: `aiPanelStore.test.ts` injects a throwing
+      // dispatch and asserts both the line and that `running` clears. Without
+      // it a future throw would leave the panel spinning for ever with no way
+      // back, which is worse than any message.
+      append({ id: id(), kind: "error", text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      set({ running: false, streaming: "", runId: null });
+    }
+  },
+}));
+
+/**
+ * An `ai.ask` answer as transcript lines.
+ *
+ * ⚠ §H1.2a rule 5: a refusal *"arrives as a normal HTTP 200 with empty or
+ * partial content"*, and `AskResult` carries it in `message` with `stopReason:
+ * "refusal"`. Rendering only `text` would show a blank assistant reply for a
+ * model that stated a reason.
+ */
+export function entriesFromAsk(result: unknown): TranscriptEntry[] {
+  const out: TranscriptEntry[] = [];
+  const r = (result ?? {}) as Record<string, unknown>;
+  if (typeof r.text === "string" && r.text.trim()) out.push({ id: id(), kind: "text", text: r.text });
+  if (typeof r.message === "string" && r.message.trim()) out.push({ id: id(), kind: "stopped", reason: r.message });
+  // ⚠ The empty case is stated rather than left blank. An answer with no text
+  // and no message is indistinguishable from a panel that failed to render one.
+  if (!out.length) {
+    out.push({
+      id: id(),
+      kind: "stopped",
+      reason: "The model returned no text and gave no reason. Nothing was run.",
+    });
+  }
+  return out;
+}
+
+/**
+ * Wire the live stream into the panel.
+ *
+ * ⚠ Module scope, once — a subscription created inside the component would be
+ * re-created on every render and, worse, would not exist while the panel is
+ * closed, so a turn started from the MCP bridge would stream into nothing and
+ * then appear all at once. The panel is a VIEW of this store, not its owner.
+ *
+ * ⚠ Guarded on `running`: an MCP turn with no panel involvement must not put
+ * its prose in this panel's composer area. Only a run that starts while the
+ * panel is running is adopted, and only that run's text is shown.
+ */
+subscribeAiStream((e) => {
+  const st = useAiPanelStore.getState();
+  if (e.kind === "start") {
+    if (st.running && adopted === null) {
+      adopted = e.runId;
+      useAiPanelStore.setState({ runId: e.runId });
+    }
+    return;
+  }
+  if (e.runId !== adopted) return;
+  if (e.kind === "text") useAiPanelStore.setState({ streaming: e.text });
+  else {
+    adopted = null;
+    useAiPanelStore.setState({ streaming: "", runId: null });
+  }
+});

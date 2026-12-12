@@ -1,0 +1,103 @@
+/** Renders a LOGICAL page index to a thumbnail Blob — resolves the page-order
+ *  model (source page + rotation, or a synthesized blank) outside the cache. */
+export type ThumbRenderFn = (index: number, targetWidthPx: number) => Promise<Blob>;
+
+/**
+ * Per-document lazy thumbnail cache for the Pages panel. Renders page rasters at
+ * a small scale off a provided render function (which resolves the page-order
+ * model), one at a time (a sequential queue, newest-request-first) so scrolling a
+ * 1000+ page set never saturates the pdf.js worker or blocks the main thread.
+ * Cached as object URLs by LOGICAL index and revoked on {@link clear}/{@link
+ * dispose} — a page-model change clears the whole cache (a logical index then
+ * maps to a different source). Lives in the docRegistry, one per open document.
+ */
+export class ThumbnailCache {
+  private readonly render: ThumbRenderFn;
+  private readonly urls = new Map<number, string>();
+  /** Pages queued or in-flight, mapped to their requested target width. */
+  private readonly pending = new Map<number, number>();
+  private current: number | null = null; // page currently rendering
+  private readonly listeners = new Set<() => void>();
+  private disposed = false;
+
+  constructor(render: ThumbRenderFn) {
+    this.render = render;
+  }
+
+  /** The object URL for a rendered page, or undefined if not ready yet. */
+  get(index: number): string | undefined {
+    return this.urls.get(index);
+  }
+
+  /**
+   * Ensure a page thumbnail is rendered. No-op if already cached or queued.
+   * Newly requested pages jump ahead of the queue (front of the pending map),
+   * so the pages the user is currently looking at render first.
+   */
+  request(index: number, targetWidthPx: number): void {
+    if (this.disposed) return;
+    if (this.urls.has(index) || this.pending.has(index) || this.current === index) return;
+    this.pending.set(index, targetWidthPx);
+    void this.pump();
+  }
+
+  subscribe(cb: () => void): () => void {
+    this.listeners.add(cb);
+    return () => this.listeners.delete(cb);
+  }
+
+  /** Revoke every object URL and stop the queue. */
+  dispose(): void {
+    this.disposed = true;
+    this.pending.clear();
+    for (const url of this.urls.values()) URL.revokeObjectURL(url);
+    this.urls.clear();
+    this.listeners.clear();
+  }
+
+  /** Drop all cached thumbnails (a page-model change remapped logical indices).
+   *  Keeps the cache alive; the panel re-requests visible pages. */
+  clear(): void {
+    if (this.disposed) return;
+    this.pending.clear();
+    for (const url of this.urls.values()) URL.revokeObjectURL(url);
+    this.urls.clear();
+    this.emit();
+  }
+
+  private emit(): void {
+    for (const cb of this.listeners) cb();
+  }
+
+  /** Drain the queue one render at a time (most-recently-requested first). */
+  private async pump(): Promise<void> {
+    if (this.disposed || this.current !== null) return;
+    // Take the most recently added pending page (Map preserves insertion order).
+    const next = this.takeLatest();
+    if (next === undefined) return;
+    const [index, width] = next;
+    this.current = index;
+    try {
+      const blob = await this.render(index, width);
+      if (this.disposed) {
+        return;
+      }
+      this.urls.set(index, URL.createObjectURL(blob));
+      this.emit();
+    } catch {
+      /* leave uncached — a later request can retry */
+    } finally {
+      this.current = null;
+      if (!this.disposed && this.pending.size > 0) void this.pump();
+    }
+  }
+
+  private takeLatest(): [number, number] | undefined {
+    let last: number | undefined;
+    for (const k of this.pending.keys()) last = k;
+    if (last === undefined) return undefined;
+    const width = this.pending.get(last)!;
+    this.pending.delete(last);
+    return [last, width];
+  }
+}

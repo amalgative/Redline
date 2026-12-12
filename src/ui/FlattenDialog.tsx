@@ -1,0 +1,108 @@
+import { useState } from "react";
+import { Select } from "./common/Select";
+import { describeFlatten, type FlattenScope } from "../engine/flatten/flatten";
+
+/**
+ * Document ▸ Flatten Markups (§295, §400).
+ *
+ * Two things this dialog exists to get right:
+ *
+ * ⚠ **The irreversible case is the DEFAULT.** §297 makes recovery opt-in, so a
+ * user who just clicks through loses editability permanently. The warning says
+ * "CANNOT be undone" in those words rather than hedging, and the confirm button
+ * changes label to match what is actually about to happen.
+ *
+ * ⚠ **Scope is explicit.** §295 is document-wide, but flattening everything when
+ * the user meant the three markups they had selected is not recoverable without
+ * the recovery option. So the scope is a choice, shown with its count.
+ */
+
+interface Props {
+  open: boolean;
+  /** How many markups each scope would consume, for the labels and the warning. */
+  counts: { all: number; page: number; selection: number };
+  currentPage: string;
+  onClose: () => void;
+  onFlatten: (scope: FlattenScope, allowRecovery: boolean) => void;
+  /** The 0-based page a "this page" flatten would apply to. */
+  pageIndex: number;
+  selectionIds: readonly string[];
+}
+
+type ScopeKind = "all" | "page" | "selection";
+
+export function FlattenDialog({
+  open, counts, currentPage, onClose, onFlatten, pageIndex, selectionIds,
+}: Props) {
+  const [kind, setKind] = useState<ScopeKind>("all");
+  const [allowRecovery, setAllowRecovery] = useState(true);
+
+  if (!open) return null;
+
+  const count = counts[kind];
+  const scope: FlattenScope =
+    kind === "all"
+      ? { kind: "all" }
+      : kind === "page"
+        ? { kind: "page", page: pageIndex }
+        : { kind: "selection", ids: selectionIds };
+
+  const submit = () => {
+    if (count === 0) return;
+    onFlatten(scope, allowRecovery);
+    onClose();
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <header className="modal-head">
+          <strong>Flatten Markups</strong>
+        </header>
+        <div className="modal-body">
+          <label className="frow">
+            <span>Flatten</span>
+            <Select<ScopeKind>
+              value={kind}
+              ariaLabel="Flatten scope"
+              onChange={setKind}
+              options={[
+                { value: "all", label: `Whole document (${counts.all})` },
+                { value: "page", label: `Page ${currentPage} (${counts.page})` },
+                { value: "selection", label: `Selection (${counts.selection})` },
+              ]}
+            />
+          </label>
+
+          <label className="frow">
+            <span>Allow markup recovery</span>
+            <input
+              type="checkbox"
+              checked={allowRecovery}
+              onChange={(e) => setAllowRecovery(e.target.checked)}
+            />
+          </label>
+
+          <p className="hint">
+            {count === 0
+              ? "Nothing to flatten in this scope."
+              : describeFlatten(count, allowRecovery)}
+          </p>
+          {allowRecovery && count > 0 && (
+            <p className="hint">
+              Recovery keeps this document&rsquo;s pre-flatten bytes in memory, so Unflatten works
+              until the document is closed. It is not saved into the file.
+            </p>
+          )}
+        </div>
+        <footer className="modal-foot">
+          <span className="spacer" />
+          <button className="tool" onClick={onClose}>Cancel</button>
+          <button className="btn" onClick={submit} disabled={count === 0}>
+            {allowRecovery ? "Flatten" : "Flatten permanently"}
+          </button>
+        </footer>
+      </div>
+    </div>
+  );
+}

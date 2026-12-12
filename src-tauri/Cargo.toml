@@ -1,0 +1,118 @@
+[package]
+name = "amalgative-redline"
+version = "0.7.5"
+description = "Amalgative Redline — AEC PDF editor"
+authors = ["Amalgative"]
+license = "Apache-2.0"
+edition = "2021"
+
+[lib]
+# `_lib` suffix keeps the lib name distinct from the bin name (Windows quirk).
+name = "amalgative_redline_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+# The in-app updater (owner, 2026-09-14: "updater first") — ported from Draft.
+# `process` supplies relaunch(): the updater does not restart on Linux by itself.
+tauri-plugin-updater = "2.10.1"
+tauri-plugin-process = "2"
+# ⚠ macOS hands an opened document over as a `file://` URL, and the path inside
+# it is percent-encoded — a name with a space arrives as `%20`. `openwith.rs`
+# needs the type to decode it; tauri already depends on this, so it costs
+# nothing but the explicit line.
+url = "2"
+# Recoverable delete: the file chooser moves to the system trash rather than
+# destroying a file, and REPORTS when it cannot (see `delete_path`).
+trash = "5"
+rusqlite = { version = "0.32", features = ["bundled"] }
+base64 = "0.22"
+# ⚠ §0.1: object-graph access for the Rust PDF writer. Raw byte assembly does
+# the incremental append itself — lopdf is here to READ the base file's object
+# ids and trailer, not to re-serialise it (re-serialising is precisely what
+# pdf-lib does and why it cannot sign).
+lopdf = { version = "0.36", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.13.4", default-features = false, features = ["rustls", "json", "stream", "http2"] }
+tokio = { version = "1.53.1", features = ["rt", "macros"] }
+futures-util = { version = "0.3.33", default-features = false, features = ["std"] }
+x509-cert = { version = "0.3.0", features = ["pem"] }
+# ⚠ The OS root store, for §H6.6's second trust source. Already in the tree
+# via reqwest/rustls — this makes it a direct dependency rather than adding one.
+# ⚠⚠ It is a TLS root program; `ids/anchors.rs` says why that matters.
+rustls-native-certs = "0.8.4"
+# ⚠⚠ The OS credential store, for §H6b.2's refresh token — a bearer credential
+# that can send envelopes, and the one thing that must NOT go in settings.json
+# (which `MySignatures` fills with pictures and which is copied between machines
+# on purpose). ⚠ Platform backends only: `apple-native` on macOS,
+# `windows-native` on Windows, Secret Service on Linux. No fallback file store —
+# a "keychain" that is a file is worse than saying there is no keychain.
+keyring = { version = "4.2.0", default-features = false, features = ["v1", "apple-native-keyring-store", "windows-native-keyring-store", "zbus-secret-service-keyring-store"] }
+p12-keystore = "0.3.1"
+rcgen = "0.14.10"
+rand = "0.10.2"
+sha2 = "0.11.0"
+time = { version = "0.3.55", default-features = false }
+# ⚠⚠⚠ TWO PRERELEASE CRYPTO CRATES, PINNED EXACTLY, AND THE `=` IS THE POINT.
+#
+# §H6.3 Phase 3 needs detached CMS SignedData and an RSA signature, and the
+# RustCrypto tree that pairs with our `der 0.8` / `x509-cert 0.3` is pre-1.0.
+# Both are pinned with `=` so an upgrade is a DECISION someone makes, never a
+# `cargo update` — an API break in a signing path is not a thing to discover
+# from a red build on an unrelated day. `ids/store.rs` pins the same way against
+# rcgen, after a default validity of 1975→4096 was found by running the gate.
+#
+# ⚠ `cms` is NOT new exposure: `p12-keystore`, which already ships in this
+# binary, depends on `cms 0.3.0-pre.1` today. Declaring it directly adds a
+# dependency edge, not a prerelease. `rsa` IS new, and that was the owner's call
+# on 2026-09-08 — the alternative was three platform-native signers, and Linux
+# has no obvious one, which is exactly why `plan.md` A10 chose pure Rust.
+#
+# ⚠⚠⚠ **THESE ARE MEANT TO BE REPLACED. CHECK FOR THE STABLE RELEASE.**
+# Owner's standing instruction, 2026-09-08: keep checking, and move to the real
+# release as soon as each is out. A pinned prerelease is a holding position, not
+# a decision — and the `=` pins mean nothing will move on its own, so the check
+# has to be deliberate:
+#
+#     cargo search rsa --limit 1 && cargo search cms --limit 1
+#     # or, for what a `=` pin is hiding:
+#     cargo upgrade --dry-run --incompatible    # cargo-edit
+#
+# ⚠ `crypto_pins.rs` asserts these exact strings, so it goes red the moment
+# somebody edits a version here — which is where the upgrade conversation should
+# start. ⚠ It CANNOT tell you a stable release exists: a test that reached the
+# network would fail on a plane. The check above is a human one.
+# ▶ When rsa 0.10 ships stable: drop the `-rc`, drop the `=`, run
+#   `cargo test` and the §H6.5 Acrobat gate again — a signature is the one thing
+#   here that a green suite does not prove.
+#
+# ⚠⚠ NO `builder` FEATURE ON `cms`, and it is not an oversight: enabling it
+# pulls `sha3 0.11.0-rc.7`, which DOES NOT COMPILE against the resolved `digest`
+# — `unresolved import digest::common::BlockSizes`. So the SignedData is
+# assembled from cms's ASN.1 TYPES by hand. Turning the feature on to "simplify"
+# breaks the build outright.
+rsa = { version = "=0.10.0-rc.18", default-features = false, features = ["std", "sha2", "encoding"] }
+cms = { version = "=0.3.0-pre.1", default-features = false, features = ["std"] }
+der = { version = "=0.8.2", features = ["std", "oid"] }
+const-oid = { version = "=0.10.2", features = ["db"] }
+spki = "=0.8.0"
+sha1 = "0.11.0"
+fontdb = "0.24.0"
+
+# ⚠⚠ macOS ONLY — and it was not, which broke the first Windows build (2026-09-14):
+# as a plain dependency it compiled `security-framework` → `core-foundation` for
+# Windows, which fails (`cannot find unix in os`, `unresolved import
+# libc::PATH_MAX`). Linux compiled it too, pointlessly. It is here only to turn on
+# the `keychain` feature for `keyring`'s Apple store, which only exists on macOS.
+[target.'cfg(target_os = "macos")'.dependencies]
+# ⚠ `keychain`, not `protected`. `protected` puts the item behind the Secure
+# Enclave's access control, which prompts the user for Touch ID or a password
+# EVERY time — for a token this app reads on every send, that is a dialog per
+# envelope. The ordinary login keychain is the right store: unlocked with the
+# user's session, and no other application can read our item.
+apple-native-keyring-store = { version = "1.0.2", features = ["keychain"] }

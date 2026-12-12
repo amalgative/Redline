@@ -1,0 +1,381 @@
+import { useLinksStore } from "../../state/linksStore";
+import { useSceneStore } from "../../state/sceneStore";
+import { useDocumentsStore } from "../../state/documentsStore";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { DockviewPanelApi } from "dockview-react";
+import { useDockOrientation } from "./useDockOrientation";
+import { useShell } from "../shell/ShellContext";
+import { useSessionStore } from "../../state/sessionStore";
+import { useRecentFilesStore } from "../../state/recentFilesStore";
+import { hasTauri, listDirectory, parentDirectory, pickFolder, type DirEntry } from "../../ipc/commands";
+import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
+
+/**
+ * Folder panel — Bluebeam's **File Access** panel (Feature_list.md §1652-1671).
+ *
+ * §1654 gives it three modes, and the panel switches between them rather than
+ * showing one list:
+ *  - **Recent Files** (§1656) — previously opened documents. Shared with
+ *    File ▸ Open Recent via {@link useRecentFilesStore}, so the two can't drift.
+ *  - **Explorer** (§1658) — browse local folders and open what's in them.
+ *  - **File Exchange** (§1660) — listed DISABLED with its reason: it tracks
+ *    markups through a third-party storage provider, which is an integration,
+ *    not a file list.
+ *
+ * ⚠ **Explorer lists only documents and directories.** A project folder is full
+ * of CAD backups, spreadsheets and `.DS_Store`; listing everything buries the
+ * three drawings the user came for. Directories always show, so a folder holding
+ * nothing openable is still navigable. The filter and the ordering live in Rust
+ * (`commands::list_directory`) next to the read, and are unit-tested there —
+ * including the case-insensitive sort, because the order the OS returns entries
+ * in is filesystem-dependent and a set would otherwise list differently on two
+ * machines.
+ *
+ * ⚠ **Desktop only.** The web build has no real paths, so Explorer says why
+ * instead of offering a picker that cannot work.
+ *
+ * **Deliberate gaps, both stated rather than hidden:**
+ * - **Reopen files from last session** (§1662) needs the set of open documents
+ *   persisted across runs — a store and a settings key, not a file list.
+ * - **Hyperlinking from the panel** (§1664-1671) — hover a row, then drag the
+ *   link area on the open PDF. The pieces exist (the hyperlink tool and
+ *   `RegionPickTool`), but it is a cross-panel interaction and its own change.
+ */
+
+type Mode = "recent" | "explorer";
+
+export function FolderPanel({ api }: { api: DockviewPanelApi }) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  useDockOrientation(api, wrapRef);
+  const shell = useShell();
+  const recent = useRecentFilesStore((s) => s.recent);
+  const clear = useRecentFilesStore((s) => s.clear);
+  const remove = useRecentFilesStore((s) => s.remove);
+
+  const [mode, setMode] = useState<Mode>("recent");
+  /**
+   * The folder being browsed, seeded from the SESSION so it survives a restart.
+   *
+   * ⚠ Read once, as the initial value, rather than subscribed: the panel owns
+   * this while it is open, and subscribing would fight the user mid-browse if
+   * anything else ever wrote it.
+   *
+   * ⚠ Persisted in the session and NOT in `settings.json` — settings is the
+   * portable exported template, and a machine-specific absolute path in it
+   * would travel to another machine and point at nothing.
+   */
+  const [dir, setDir] = useState<string | null>(() => useSessionStore.getState().session.folderDir);
+  const [entries, setEntries] = useState<DirEntry[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  /** Recent rows and Explorer rows share a menu; `isDir` picks the verbs. */
+  const [menu, setMenu] = useState<
+    { x: number; y: number; path: string; name: string; isDir: boolean; recent: boolean } | null
+  >(null);
+  const [loading, setLoading] = useState(false);
+
+  const browse = useCallback(async (path: string) => {
+    setLoading(true);
+    setError(null);
+    try {
+      setEntries(await listDirectory(path));
+      setDir(path);
+      // ⚠ Recorded only AFTER a successful listing. Remembering a folder that
+      // failed to read would reinstate the same error on every launch, and the
+      // panel would open broken with no way to tell why.
+      useSessionStore.getState().setFolderDir(path);
+    } catch (e) {
+      // A folder that can't be read (permissions, an unmounted volume) reports
+      // itself; the previous listing stays on screen rather than blanking.
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  // Re-read when the user switches back to Explorer: a folder browsed a minute
+  // ago may have gained the sheet they just exported into it.
+  //
+  // ⚠ Falls back to the SESSION when `dir` is still null. The initial value
+  // above is read lazily at first render, but `sessionLoad()` is ASYNC — a
+  // layout that restores this panel open at launch mounts it before hydration
+  // lands, and it would then show "no folder" having just read one off disk.
+  // Nothing here depends on the user being slower than a file read.
+  useEffect(() => {
+    if (mode !== "explorer") return;
+    const target = dir ?? useSessionStore.getState().session.folderDir;
+    if (target) void browse(target);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode]);
+
+  const up = async () => {
+    if (!dir) return;
+    const parent = await parentDirectory(dir);
+    if (parent) void browse(parent);
+  };
+
+  /**
+   * Why Explorer cannot browse, or `null` when it can.
+   *
+   * ⚠ ONE source, shared by every disabled control and the body text, so a
+   * tooltip and the panel cannot end up explaining the same state two ways.
+   */
+  const explorerBlocked: string | null = hasTauri()
+    ? null
+    : "Browsing folders needs the desktop app — run `npm run tauri dev`. This web preview has no filesystem paths.";
+
+  const size = (bytes: number) =>
+    bytes >= 1024 * 1024
+      ? `${(bytes / 1024 / 1024).toFixed(1)} MB`
+      : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+
+  // §1664 — a hyperlink is drawn ON a document, so the affordance needs one.
+  const activeDocId = useDocumentsStore((st) => st.activeDocId);
+
+  /**
+   * §1664 — arm a hyperlink that will point at this file.
+   *
+   * ⚠ Requires an open document: the link is drawn ON a PDF, and arming the
+   * tool with nothing to draw on would leave the user in a mode that cannot
+   * finish. The button says so rather than being silently inert.
+   */
+  /**
+   * One menu for both modes.
+   *
+   * ⚠ "Remove from recent" is offered ONLY on a Recent row: an Explorer row's
+   * file is on disk, and an item that looked like it deleted a file when it only
+   * forgets it — or worse, that a user READ as deleting a file — is the wrong
+   * thing to put in a file browser. Nothing here touches the filesystem.
+   */
+  const rowMenuItems = (m: { path: string; name: string; isDir: boolean; recent: boolean }): ContextMenuItem[] => {
+    if (m.isDir) {
+      return [{ label: "Open folder", onClick: () => void browse(m.path) }];
+    }
+    return [
+      { label: "Open", onClick: () => shell.openRecent(m.path) },
+      {
+        label: `Link to ${m.name}…`,
+        separatorBefore: true,
+        onClick: () => linkTo(m.path, m.name),
+        // Same reason the button gives: a hyperlink is drawn ON a document.
+        disabled: !activeDocId,
+      },
+      ...(m.recent
+        ? [
+            { label: "Remove from recent", separatorBefore: true, onClick: () => remove(m.path) },
+            { label: "Clear recent files", onClick: () => clear() },
+          ]
+        : []),
+    ];
+  };
+
+  const linkTo = (path: string, name: string) => {
+    if (!activeDocId) return;
+    useLinksStore.getState().setPendingLinkFile({ path, name });
+    useSceneStore.getState().setActiveTool("hyperlink");
+  };
+
+  return (
+    <div ref={wrapRef} className="pnl-wrap">
+      <div className="pnl-head">
+        <span className="pnl-title">Folder</span>
+      </div>
+
+      {/* §1654 File Access toolbar — the three modes. */}
+      <div className="pnl-toolbar">
+        <button className={`tool${mode === "recent" ? " sel" : ""}`} onClick={() => setMode("recent")}>
+          Recent
+        </button>
+        <button className={`tool${mode === "explorer" ? " sel" : ""}`} onClick={() => setMode("explorer")}>
+          Explorer
+        </button>
+        <button
+          className="tool"
+          disabled
+          title="File Exchange tracks markups through a storage provider — an integration, not a file list"
+        >
+          File Exchange
+        </button>
+      </div>
+
+      {mode === "recent" ? (
+        <>
+          <div className="pnl-subhead">
+            <span>Recent</span>
+            {recent.length > 0 && (
+              <button className="pnl-link" onClick={() => clear()}>
+                Clear
+              </button>
+            )}
+          </div>
+          {recent.length === 0 ? (
+            <div className="pnl-body pnl-body--center">
+              <p className="pnl-empty-msg">No recent files</p>
+            </div>
+          ) : (
+            <ul className="pnl-recent">
+              {recent.map((r) => (
+                <li key={r.path} className="pnl-recent-row">
+                  <button
+                    className="pnl-recent-open"
+                    title={r.path}
+                    onClick={() => shell.openRecent(r.path)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setMenu({ x: e.clientX, y: e.clientY, path: r.path, name: r.name, isDir: false, recent: true });
+                    }}
+                  >
+                    {r.name}
+                  </button>
+                  <button
+                    className="pnl-recent-x"
+                    aria-label={`Link to ${r.name}`}
+                    title={
+                      activeDocId
+                        ? `Create a hyperlink to ${r.name} — then drag the area on the open PDF`
+                        : "Open a PDF first — a hyperlink is drawn on a document"
+                    }
+                    disabled={!activeDocId}
+                    onClick={() => linkTo(r.path, r.name)}
+                  >
+                    🔗
+                  </button>
+                  <button
+                    className="pnl-recent-x"
+                    aria-label={`Remove ${r.name} from recent`}
+                    onClick={() => remove(r.path)}
+                  >
+                    ✕
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      ) : (
+        <>
+          {/* ⚠⚠ A DISABLED CONTROL MUST SAY WHY, ON ITSELF. "Open Folder… is
+              greyed out" was reported as a bug, and the explanation was sitting
+              in the panel body where it did not connect to the button — hovering
+              said nothing at all. This repo's own convention, which the §H7
+              panels state and test, is that the reason belongs on the control.
+              ⚠ The likeliest cause is the least obvious one, so the message
+              names it: `tauri dev` serves the app at the SAME URL the plain vite
+              server uses (`devUrl` is http://localhost:1420), so opening that
+              URL in an ordinary browser gives the app with no Tauri — and every
+              filesystem control greys out with nothing said. */}
+          <div className="pnl-toolbar">
+            <button
+              className="tool"
+              disabled={!hasTauri()}
+              title={explorerBlocked ?? "Choose a folder to browse"}
+              onClick={() => void pickFolder().then((p) => { if (p) void browse(p); })}
+            >
+              Open Folder…
+            </button>
+            <button
+              className="tool"
+              disabled={!dir}
+              title={explorerBlocked ?? (dir ? "Go to the parent folder" : "Open a folder first")}
+              onClick={() => void up()}
+            >
+              Up
+            </button>
+          </div>
+
+          {!hasTauri() ? (
+            <div className="pnl-body pnl-body--pad">
+              <p className="pnl-lead">
+                Browsing folders needs the desktop app — this is the web preview, which has no
+                filesystem paths, so <strong>Open Folder…</strong> is disabled.
+              </p>
+              {/* ⚠ The actionable half. `tauri dev` and `npm run dev` serve the
+                  same URL, so "I am looking at localhost:1420" does not tell you
+                  which one you have — and in a browser every filesystem feature
+                  is inert. Naming the command turns a mystery into a fix. */}
+              <p className="pnl-note">
+                Run <code>npm run tauri dev</code> and use the window it opens. The plain{" "}
+                <code>npm run dev</code> server shows this same page at the same address, but without
+                the desktop runtime.
+              </p>
+            </div>
+          ) : (
+            <>
+              {dir && (
+                <div className="pnl-subhead">
+                  <span title={dir}>{dir.split(/[\\/]/).pop() || dir}</span>
+                </div>
+              )}
+              {error && (
+                <p className="pnl-note err" onClick={() => setError(null)}>
+                  {error}
+                </p>
+              )}
+              {!dir ? (
+                <div className="pnl-body pnl-body--pad">
+                  <p className="pnl-lead">
+                    <strong>Open Folder…</strong> to browse a project folder. Only PDFs, <code>.amed</code>{" "}
+                    projects and sub-folders are listed — a drawing folder is full of files you can't
+                    open here, and listing them would bury the ones you can.
+                  </p>
+                </div>
+              ) : loading ? (
+                <div className="pnl-body pnl-body--center">
+                  <p className="pnl-empty-msg">Reading…</p>
+                </div>
+              ) : entries.length === 0 ? (
+                <div className="pnl-body pnl-body--center">
+                  <p className="pnl-empty-msg">No documents or sub-folders here</p>
+                </div>
+              ) : (
+                <ul className="pnl-recent">
+                  {entries.map((e) => (
+                    <li key={e.path} className="pnl-recent-row">
+                      <button
+                        className="pnl-recent-open"
+                        title={e.path}
+                        onClick={() => (e.isDir ? void browse(e.path) : shell.openRecent(e.path))}
+                        onContextMenu={(ev) => {
+                          ev.preventDefault();
+                          setMenu({
+                            x: ev.clientX,
+                            y: ev.clientY,
+                            path: e.path,
+                            name: e.name,
+                            isDir: e.isDir,
+                            recent: false,
+                          });
+                        }}
+                      >
+                        {e.isDir ? "📁 " : ""}
+                        {e.name}
+                      </button>
+                      {!e.isDir && <span className="pnl-flag-page">{size(e.size)}</span>}
+                      {!e.isDir && (
+                        <button
+                          className="pnl-recent-x"
+                          aria-label={`Link to ${e.name}`}
+                          title={
+                            activeDocId
+                              ? `Create a hyperlink to ${e.name} — then drag the area on the open PDF`
+                              : "Open a PDF first — a hyperlink is drawn on a document"
+                          }
+                          disabled={!activeDocId}
+                          onClick={() => linkTo(e.path, e.name)}
+                        >
+                          🔗
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          )}
+        </>
+      )}
+      {menu && (
+        <ContextMenu x={menu.x} y={menu.y} items={rowMenuItems(menu)} onClose={() => setMenu(null)} />
+      )}
+    </div>
+  );
+}

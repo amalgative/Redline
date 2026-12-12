@@ -1,0 +1,496 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutStore } from "../state/layoutStore";
+import { EMPTY_SCENE, useSceneStore } from "../state/sceneStore";
+import { useDocumentsStore } from "../state/documentsStore";
+import { useAppStore } from "../state/store";
+import { useSettingsStore } from "../state/settingsStore";
+import { useCalibrationStore } from "../state/calibrationStore";
+import { resolveCalibration, resolveOrigin } from "../engine/measure/calibration";
+import { toOriginCoords } from "../engine/measure/pageOrigin";
+import { formatLength } from "../engine/measure/format";
+import { MAX_ZOOM, MIN_ZOOM } from "../engine/viewport/ViewportTransform";
+import { bus } from "../ipc/bus";
+import { useShell } from "./shell/ShellContext";
+import { LAYOUT_PRESETS } from "./shell/layouts";
+import { Select } from "./common/Select";
+import { Tooltip } from "./common/Tooltip";
+import { ContextMenu } from "./common/ContextMenu";
+import { anySnap, snapSummary, toggleSnap, toggleSnapKind, type SnapBehavior, type SnapKinds } from "../engine/settings/snapToggle";
+import { ViewIcon } from "./icons";
+import { useUpdaterStore } from "../state/updaterStore";
+import { indicatorLabel, prominence } from "../updater/core/policy";
+import { DEFAULT_UPDATER_TEXT } from "../updater/defaultText";
+
+// Log-mapped zoom slider: even feel across the whole 0.1×–64× range.
+const SLIDER_MAX = 1000;
+const LOG_SPAN = Math.log(MAX_ZOOM / MIN_ZOOM);
+const scaleToSlider = (s: number) => {
+  // Never let a non-finite scale reach the slider's `value` (React warns on NaN).
+  const safe = Number.isFinite(s) ? s : 1;
+  return Math.round((Math.log(Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, safe)) / MIN_ZOOM) / LOG_SPAN) * SLIDER_MAX);
+};
+const sliderToScale = (v: number) => MIN_ZOOM * Math.exp((v / SLIDER_MAX) * LOG_SPAN);
+
+/**
+ * Persistent footer status bar (spec §2.0). Always visible — the Markups List
+ * bottom sheet collapses *into* this bar. Hosts the layout preset selector,
+ * zoom controls (slider + fit page / fit width), page navigation, active file,
+ * and the live cursor position (canonical PDF points).
+ */
+export function StatusBar() {
+  const shell = useShell();
+  const collapsed = useLayoutStore((s) => s.markupsCollapsed);
+  const toggleMarkups = useLayoutStore((s) => s.toggleMarkups);
+  const activeDocId = useDocumentsStore((s) => s.activeDocId);
+  const doc = useDocumentsStore((s) => s.documents.find((d) => d.id === s.activeDocId) ?? null);
+  const setCurrentPage = useDocumentsStore((s) => s.setCurrentPage);
+  const count = useSceneStore(
+    (s) => (activeDocId ? s.scenes[activeDocId] : undefined) ?? EMPTY_SCENE,
+  ).markups.length;
+  const scale = useAppStore((s) => s.viewport.scale);
+
+  // Live cursor readout. Coalesce high-frequency pointer events with rAF so the
+  // footer never re-renders more than once per frame.
+  const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
+  const pending = useRef<{ x: number; y: number } | null>(null);
+  const raf = useRef<number | null>(null);
+  useEffect(() => {
+    return bus.on("cursor:moved", (p) => {
+      pending.current = p;
+      if (raf.current != null) return;
+      raf.current = requestAnimationFrame(() => {
+        raf.current = null;
+        setCursor(pending.current);
+      });
+    });
+  }, []);
+  useEffect(() => () => { if (raf.current != null) cancelAnimationFrame(raf.current); }, []);
+
+  const fileName = doc?.name ?? null;
+  const pageCount = doc?.pageCount ?? 0;
+  const page = doc?.currentPage ?? 0;
+  const hasDoc = !!activeDocId;
+
+  // Per-element visibility (Settings ▸ Interface ▸ Status Bar).
+  const sb = useSettingsStore((s) => s.settings.layout.statusBar);
+
+  const footerRef = useRef<HTMLElement>(null);
+
+  // Inline editing of the zoom % and page number (click → type a value → Enter).
+  const [edit, setEdit] = useState<null | "zoom" | "page">(null);
+  const [draft, setDraft] = useState("");
+  const beginEdit = (which: "zoom" | "page", initial: string) => {
+    setDraft(initial);
+    setEdit(which);
+  };
+  const commitZoom = () => {
+    const pct = parseFloat(draft);
+    if (Number.isFinite(pct) && pct > 0) bus.emit("view:setZoom", pct / 100);
+    setEdit(null);
+  };
+  const commitPage = () => {
+    const n = parseInt(draft, 10);
+    if (activeDocId && Number.isFinite(n)) setCurrentPage(activeDocId, n - 1); // clamps
+    setEdit(null);
+  };
+
+  // Active page's effective scale (Set Scale tool): page override → set default.
+  const units = useSettingsStore((s) => s.settings.units);
+  const pageViewMode = useSettingsStore((s) => s.settings.behavior.pageViewMode);
+  const sideBySide = useSettingsStore((s) => s.settings.behavior.pageSideBySide);
+  const togglePageViewMode = () =>
+    useSettingsStore.getState().update((s) => ({
+      ...s,
+      behavior: { ...s.behavior, pageViewMode: s.behavior.pageViewMode === "single" ? "continuous" : "single" },
+    }));
+  // Snapping (`engine/settings/snapToggle.ts`). The button is on when ANY kind is on — there
+  // is no master switch, so View ▸ Grid & Snap's ticks can never disagree with it.
+  const snapGrid = useSettingsStore((s) => s.settings.behavior.snapToGrid);
+  const snapMarkup = useSettingsStore((s) => s.settings.behavior.snapToMarkup);
+  const snapContent = useSettingsStore((s) => s.settings.behavior.snapToContent);
+  const snapKinds: SnapKinds = { grid: snapGrid, markup: snapMarkup, content: snapContent };
+  const snapOn = anySnap(snapKinds);
+  const writeSnap = (f: (b: SnapBehavior) => SnapBehavior) =>
+    useSettingsStore.getState().update((s) => ({ ...s, behavior: { ...s.behavior, ...f(s.behavior) } }));
+  const [snapMenu, setSnapMenu] = useState<{ x: number; y: number } | null>(null);
+  const snapItem = (kind: keyof SnapKinds, label: string) => ({
+    label: (
+      <>
+        <span className="sb-snap-check">{snapKinds[kind] ? "✓" : ""}</span>
+        {label}
+      </>
+    ),
+    onClick: () => writeSnap((b) => toggleSnapKind(b, kind)),
+  });
+  const docCal = useCalibrationStore((s) => (activeDocId ? s.byDoc[activeDocId] : undefined));
+  const pageCal = docCal?.pages[page];
+  const calibration = pageCal ?? docCal?.default ?? undefined;
+  const inheritedFromSet = !pageCal && !!docCal?.default;
+
+  // Responsive collapse: as the bar narrows, hide peripheral groups by ascending
+  // `data-sbcollapse` priority (1 = first to go: scale → location → filename →
+  // zoom → view buttons → layout) until the single row fits. The markups toggle
+  // and the page-nav are never tagged, so they always stay. Re-runs on resize
+  // (ResizeObserver) and when the visible content changes (deps below).
+  useLayoutEffect(() => {
+    const footer = footerRef.current;
+    if (!footer) return;
+    const relayout = () => {
+      // Each side (grid cell) is measured on its own: reveal all its tagged
+      // groups, then hide them by ascending priority until the side fits its
+      // cell — so the centred page-nav is never crowded or overlapped. Overflow
+      // is the span of the visible children (last.right − first.left), which
+      // works whether the side is left- or right-aligned (scrollWidth misses the
+      // right side's left-spilling overflow).
+      for (const side of footer.querySelectorAll<HTMLElement>(".sb-left, .sb-right")) {
+        const items = Array.from(
+          side.querySelectorAll<HTMLElement>("[data-sbcollapse]"),
+        ).sort((a, b) => Number(a.dataset.sbcollapse) - Number(b.dataset.sbcollapse));
+        items.forEach((el) => el.classList.remove("sb-hidden"));
+        const overflows = () => {
+          const kids = Array.from(side.children).filter(
+            (c) => !c.classList.contains("sb-hidden") && c.getBoundingClientRect().width > 0,
+          );
+          if (kids.length === 0) return false;
+          const first = kids[0].getBoundingClientRect();
+          const last = kids[kids.length - 1].getBoundingClientRect();
+          return last.right - first.left > side.clientWidth + 1;
+        };
+        for (const el of items) {
+          if (!overflows()) break;
+          el.classList.add("sb-hidden");
+        }
+      }
+    };
+    relayout();
+    const ro = new ResizeObserver(relayout);
+    ro.observe(footer);
+    return () => ro.disconnect();
+  }, [hasDoc, pageCount, page, calibration, inheritedFromSet, fileName, sb]);
+
+  return (
+    <footer className="statusbar" ref={footerRef}>
+      {/* LEFT: markups toggle · layout · view controls */}
+      <div className="sb-left">
+      {/* markups toggle */}
+      {sb.markupList && (
+      <Tooltip content={`${collapsed ? "Show" : "Collapse"} markups list (${count})`} placement="top">
+        <button
+          className={`sb-toggle${collapsed ? "" : " active"}`}
+          aria-label="Markups list"
+          aria-pressed={!collapsed}
+          onClick={toggleMarkups}
+        >
+          <span className="sb-toggle-ico"><ViewIcon id="markups" /></span>
+          <span className="sb-count">{count}</span>
+        </button>
+      </Tooltip>
+      )}
+
+      {/* layout + new-view */}
+      {sb.layout && (
+      <div className="sb-group" data-sbcollapse="6">
+        <Select
+          value=""
+          buttonLabel={<ViewIcon id="layout" />}
+          tooltip="Viewport layout"
+          disabled={!hasDoc}
+          ariaLabel="Viewport layout"
+          options={LAYOUT_PRESETS.map((p) => ({ value: p.id, label: p.label }))}
+          onChange={(id) => {
+            const p = LAYOUT_PRESETS.find((x) => x.id === id);
+            if (p) shell.applyLayout(p);
+          }}
+        />
+        <Tooltip content="New view of the active document" placement="top">
+          <button className="sb-btn sb-icon" aria-disabled={!hasDoc} aria-label="New view"
+            onClick={() => hasDoc && shell.newView()}>
+            <ViewIcon id="addView" />
+          </button>
+        </Tooltip>
+      </div>
+      )}
+
+      {/* Viewport controls: page-view mode + 1:1 + fit */}
+      {sb.viewport && (
+      <div className="sb-group" data-sbcollapse="5">
+        <Tooltip
+          placement="top"
+          content={
+            /* ⚠ This button owns the SCROLL axis only; §485's spread is its own
+               setting on the View menu. The wording follows both so it cannot
+               claim "one page" while two are on screen. */
+            pageViewMode === "single"
+              ? sideBySide
+                ? "Side-by-side — showing one spread; wheel pans. Click to scroll through pages."
+                : "Single page — showing one page; wheel pans. Click to scroll through pages."
+              : sideBySide
+                ? "Continuous side-by-side — the wheel steps a spread at a time. Click for one spread."
+                : "Scroll through pages — the wheel steps a page at a time. Click for single page."
+          }
+        >
+          <button
+            className={`sb-btn sb-icon${pageViewMode === "continuous" ? " active" : ""}`}
+            aria-label="Page view mode"
+            aria-pressed={pageViewMode === "continuous"}
+            onClick={togglePageViewMode}
+          >
+            <ViewIcon id={pageViewMode === "continuous" ? "pageScroll" : "pageSingle"} />
+          </button>
+        </Tooltip>
+        <Tooltip content="Actual size — zoom to 100% (1:1)" placement="top">
+          <button className="sb-btn sb-icon" aria-disabled={!hasDoc} aria-label="Actual size"
+            onClick={() => hasDoc && bus.emit("view:command", "actualSize")}>
+            <ViewIcon id="actualSize" />
+          </button>
+        </Tooltip>
+        <Tooltip content="Fit page — zoom so the whole page fits the view" placement="top">
+          <button className="sb-btn sb-icon" aria-disabled={!hasDoc} aria-label="Fit page"
+            onClick={() => hasDoc && bus.emit("view:command", "fit")}>
+            <ViewIcon id="fit" />
+          </button>
+        </Tooltip>
+        <Tooltip content="Fit width — zoom so the page fills the view horizontally" placement="top">
+          <button className="sb-btn sb-icon" aria-disabled={!hasDoc} aria-label="Fit width"
+            onClick={() => hasDoc && bus.emit("view:command", "fitWidth")}>
+            <ViewIcon id="fitWidth" />
+          </button>
+        </Tooltip>
+      </div>
+      )}
+      </div>
+
+      {/* CENTER: page navigation — pinned to the exact middle by the grid column. */}
+      <div className="sb-center">
+      {hasDoc && sb.pages && (
+        <div className="sb-group sb-pages">
+          <Tooltip content="First page" placement="top">
+            <button className="sb-btn" aria-disabled={page <= 0} aria-label="First page"
+              onClick={() => activeDocId && page > 0 && setCurrentPage(activeDocId, 0)}>
+              ⏮
+            </button>
+          </Tooltip>
+          <Tooltip content="Previous page" placement="top">
+            <button className="sb-btn" aria-disabled={page <= 0} aria-label="Previous page"
+              onClick={() => activeDocId && page > 0 && setCurrentPage(activeDocId, page - 1)}>
+              ◀
+            </button>
+          </Tooltip>
+          {edit === "page" ? (
+            <span className="sb-item sb-pagelabel">
+              Page{" "}
+              <input
+                className="sb-numinput"
+                type="number"
+                autoFocus
+                onFocus={(e) => e.currentTarget.select()}
+                aria-label="Page number"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") commitPage();
+                  else if (e.key === "Escape") setEdit(null);
+                }}
+                onBlur={() => setEdit(null)}
+              />
+              /{pageCount}
+            </span>
+          ) : (
+            <Tooltip content="Page — click to type a number" placement="top">
+              <button
+                className="sb-item sb-pagelabel sb-editable"
+                aria-label="Page number (click to edit)"
+                onClick={() => beginEdit("page", String(page + 1))}
+              >
+                Page {page + 1}/{pageCount}
+              </button>
+            </Tooltip>
+          )}
+          <Tooltip content="Next page" placement="top">
+            <button className="sb-btn" aria-disabled={page >= pageCount - 1} aria-label="Next page"
+              onClick={() => activeDocId && page < pageCount - 1 && setCurrentPage(activeDocId, page + 1)}>
+              ▶
+            </button>
+          </Tooltip>
+          <Tooltip content="Last page" placement="top">
+            <button className="sb-btn" aria-disabled={page >= pageCount - 1} aria-label="Last page"
+              onClick={() => activeDocId && page < pageCount - 1 && setCurrentPage(activeDocId, pageCount - 1)}>
+              ⏭
+            </button>
+          </Tooltip>
+        </div>
+      )}
+      </div>
+
+      {/* RIGHT: zoom · scale · location · file name */}
+      <div className="sb-right">
+      <UpdateIndicator />
+      {/* Zoom cluster (right of the page-nav): − · slider · + · editable % */}
+      {sb.zoom && (
+      <div className="sb-group" data-sbcollapse="4">
+        <Tooltip content="Zoom out" placement="top">
+          <button className="sb-btn" aria-disabled={!hasDoc} aria-label="Zoom out"
+            onClick={() => hasDoc && bus.emit("view:command", "zoomOut")}>
+            −
+          </button>
+        </Tooltip>
+        <input
+          className="sb-zoom"
+          type="range"
+          min={0}
+          max={SLIDER_MAX}
+          value={scaleToSlider(scale)}
+          disabled={!hasDoc}
+          title="Zoom"
+          onChange={(e) => bus.emit("view:setZoom", sliderToScale(Number(e.target.value)))}
+        />
+        <Tooltip content="Zoom in" placement="top">
+          <button className="sb-btn" aria-disabled={!hasDoc} aria-label="Zoom in"
+            onClick={() => hasDoc && bus.emit("view:command", "zoomIn")}>
+            +
+          </button>
+        </Tooltip>
+        {edit === "zoom" ? (
+          <input
+            className="sb-numinput"
+            type="number"
+            autoFocus
+            onFocus={(e) => e.currentTarget.select()}
+            aria-label="Zoom percent"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") commitZoom();
+              else if (e.key === "Escape") setEdit(null);
+            }}
+            onBlur={() => setEdit(null)}
+          />
+        ) : (
+          <Tooltip content="Zoom — click to type a %" placement="top">
+            <button
+              className="sb-item sb-zoompct sb-editable"
+              disabled={!hasDoc}
+              aria-label="Zoom percent (click to edit)"
+              onClick={() => beginEdit("zoom", String(Math.round(scale * 100)))}
+            >
+              {Math.round(scale * 100)}%
+            </button>
+          </Tooltip>
+        )}
+      </div>
+      )}
+
+      {/* Snap: one button for all of it, and a small menu for which kinds (owner, 2026-10-03). */}
+      {sb.snap && (
+      <div className="sb-group" data-sbcollapse="3.5">
+        <Tooltip content={snapSummary(snapKinds)} placement="top">
+          <button
+            className={`sb-btn sb-icon${snapOn ? " active" : ""}`}
+            aria-label="Snapping"
+            aria-pressed={snapOn}
+            onClick={() => writeSnap(toggleSnap)}
+          >
+            <ViewIcon id="snap" />
+          </button>
+        </Tooltip>
+        <Tooltip content="Choose what to snap to" placement="top">
+          <button
+            className="sb-btn sb-caret"
+            aria-label="Snap to…"
+            aria-haspopup="menu"
+            aria-expanded={!!snapMenu}
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              // The menu flips above its anchor when it would run off the window's bottom,
+              // which down here is always.
+              setSnapMenu({ x: r.left, y: r.top });
+            }}
+          >
+            ▾
+          </button>
+        </Tooltip>
+        {snapMenu && (
+          <ContextMenu
+            x={snapMenu.x}
+            y={snapMenu.y}
+            items={[snapItem("grid", "Snap to grid"), snapItem("markup", "Snap to markups"), snapItem("content", "Snap to PDF content")]}
+            onClose={() => setSnapMenu(null)}
+          />
+        )}
+      </div>
+      )}
+
+      {/* scale */}
+      {hasDoc && sb.scale && (
+        <span
+          className={`sb-item sb-scale${calibration ? "" : " sb-scale-off"}`}
+          title="Page scale — Set Scale (S) to calibrate"
+          data-sbcollapse="1"
+        >
+          {calibration
+            ? (calibration.name && !calibration.isAnisotropic
+                ? calibration.name
+                : calibration.isAnisotropic
+                  ? `H 1" = ${formatLength(72 * calibration.scaleX, calibration, units)} · V 1" = ${formatLength(72 * calibration.scaleY, calibration, units)}`
+                  : `1" = ${formatLength(72 * calibration.scaleX, calibration, units)}`) +
+              (inheritedFromSet ? " (set)" : "")
+            : "Uncalibrated"}
+        </span>
+      )}
+      {/* location (cursor) */}
+      {sb.cursorLocation && (
+        <span className="sb-item sb-cursor" data-sbcollapse="2">
+          {(() => {
+            if (!cursor) return "x —, y —";
+            /*
+             * §43.1.3 — over a page or Viewport with an origin, the readout is the
+             * coordinate a user would TYPE to land here: from the origin, along its
+             * axes, in the drawing's units. Elsewhere it stays in PDF points and says
+             * `pt`, so the two can never be read as each other.
+             * ⚠ `units.system === "pixel"` keeps points: that setting asks for them.
+             */
+            const o = resolveOrigin(docCal, page, cursor);
+            const c = o ? resolveCalibration(docCal, page, cursor) : undefined;
+            if (o && c && units.system !== "pixel") {
+              const r = toOriginCoords(cursor, o.origin, c);
+              const where = o.scope === "region" ? "viewport origin" : "origin";
+              return `X ${formatLength(r.x, c, units)}, Y ${formatLength(r.y, c, units)} from ${where}`;
+            }
+            return `x ${cursor.x.toFixed(1)}, y ${cursor.y.toFixed(1)} pt`;
+          })()}
+        </span>
+      )}
+      {/* current file name */}
+      {sb.fileName && fileName && (
+        <span className="sb-item sb-file" title={doc?.path ?? undefined} data-sbcollapse="3">
+          {fileName}
+        </span>
+      )}
+      </div>
+    </footer>
+  );
+}
+
+/**
+ * The update indicator — `updates.md` §5: quiet when an update is waiting, louder
+ * after seven days of "Later", never modal. Silent while checking or on a failed
+ * check (the vendored `indicatorLabel` returns null): a notification every four
+ * hours saying nothing happened would be noise. Clicking opens the panel.
+ */
+function UpdateIndicator() {
+  const state = useUpdaterStore();
+  const label = indicatorLabel(state, DEFAULT_UPDATER_TEXT);
+  if (label === null) return null;
+  const loud = prominence(Date.now(), state) === "prominent";
+  return (
+    <button
+      type="button"
+      className={`sb-toggle sb-update${loud ? " active" : ""}`}
+      title={`${label} — click for details`}
+      data-update-indicator
+      onClick={() => bus.emit("updater:open", undefined)}
+    >
+      {label}
+    </button>
+  );
+}

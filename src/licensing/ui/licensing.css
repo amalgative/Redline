@@ -1,0 +1,231 @@
+/* ⚠ VENDORED from amalgative-support/licence/src/ui/licensing.css - DO NOT EDIT HERE. */
+/*
+ * The gate should look like it was always part of the application.
+ *
+ * Every colour is a var() with a fallback, so this file works dropped into any
+ * of the three apps and picks up whichever theme is live — including Sequence's
+ * OLED black and the light themes. No framework, no new dependency.
+ */
+
+.lic-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--bg, #12141a);
+  color: var(--fg, #e6e8ee);
+  font: 14px/1.55 var(--ui-font, system-ui, -apple-system, "Segoe UI", sans-serif);
+}
+
+/*
+ * The Help dialogs (About, the agreement, Acknowledgements) on a layer the HOST
+ * chooses: set `--lic-help-z` on `:root` (or any ancestor). Unset, they stay at
+ * the gate's 9999.
+ *
+ * ⚠⚠ Found in Draft, 2026-10-07, measured in WebKitGTK: a Help dialog's
+ * "Save a copy" asks the HOST for a save window, and a host's in-app chooser
+ * sits on the host's own modal layer — far below 9999. The chooser opened
+ * BEHIND this overlay, which is opaque and covers the window: nothing appeared.
+ *
+ * ⚠ A host whose `saveTextAs` opens an IN-APP chooser sets it BELOW that
+ * chooser and ABOVE everything a Help dialog must cover — only the host knows
+ * both. A host that opens the system's save window needs nothing: that is its
+ * own window. The first-run gate keeps 9999 — nothing of the application may
+ * paint over consent (`spec.md` §6.4).
+ */
+.lic-overlay.lic-help {
+  z-index: var(--lic-help-z, 9999);
+}
+
+.lic-card {
+  width: min(780px, 100%);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-elev, #1c1f26);
+  border: 1px solid var(--border, #2b3038);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.lic-body { display: flex; flex-direction: column; min-height: 0; padding: 22px 26px; gap: 14px; }
+.lic-narrow { max-width: 60ch; }
+.lic-head h1, .lic-body h1 { margin: 0; font-size: 20px; font-weight: 600; }
+.lic-quiet { margin: 0; color: var(--fg-dim, #98a0ae); font-size: 12.5px; }
+
+/* -- the agreement ------------------------------------------------------- */
+
+.eula-wrap { display: flex; flex-direction: column; min-height: 0; }
+
+.eula-scroll {
+  /* 55vh keeps the checkbox and the buttons on screen at 768px height, which is
+     still the floor for a site laptop. */
+  height: 55vh;
+  overflow-y: auto;
+  padding: 16px 20px;
+  background: var(--bg, #12141a);
+  border: 1px solid var(--border, #2b3038);
+  border-radius: 6px;
+  /* A measure this long is unpleasant to read; the agreement is 12 KB and
+     someone is being asked to actually read it. */
+  font-size: 13.5px;
+}
+.eula-scroll:focus-visible { outline: 2px solid var(--accent, #4a9eff); outline-offset: -2px; }
+
+.eula-h { margin: 20px 0 8px; font-size: 15px; font-weight: 600; }
+.eula-h:first-child { margin-top: 0; }
+.eula-p { margin: 0 0 10px; }
+.eula-list { margin: 0 0 12px; padding-left: 22px; }
+.eula-list li { margin-bottom: 5px; }
+.eula-rule { margin: 16px 0; border: 0; border-top: 1px solid var(--border, #2b3038); }
+.eula-end { margin-top: 20px; text-align: center; color: var(--fg-dim, #98a0ae); font-size: 12px; }
+.eula-scroll code { font-family: var(--mono-font, ui-monospace, monospace); font-size: 12.5px; }
+/* An open product's licence: its own plain text, verbatim. Wrapped rather than
+   scrolled sideways — licence texts are hard-wrapped near 80 columns, and a narrow
+   window must not hide the end of a clause. */
+.eula-plain { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.5 var(--mono-font, ui-monospace, monospace); }
+
+/* -- the footer ---------------------------------------------------------- */
+
+.lic-foot { display: flex; flex-direction: column; gap: 12px; }
+
+.lic-agree { display: flex; gap: 9px; align-items: flex-start; cursor: pointer; }
+.lic-agree input { margin-top: 3px; flex: none; }
+/* Greyed, but the label still says WHY — a disabled control with no reason is
+   the worst kind. */
+.lic-disabled { color: var(--fg-dim, #98a0ae); cursor: default; }
+
+.lic-who {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border, #2b3038);
+  border-radius: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+.lic-who legend { padding: 0 6px; color: var(--fg-dim, #98a0ae); font-size: 12px; }
+.lic-who label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; flex: 1 1 220px; }
+.lic-who input {
+  padding: 6px 8px;
+  background: var(--bg, #12141a);
+  color: inherit;
+  border: 1px solid var(--border, #2b3038);
+  border-radius: 4px;
+  font: inherit;
+}
+.lic-who .lic-quiet { flex: 1 1 100%; }
+
+/* -- actions ------------------------------------------------------------- */
+
+.lic-actions { display: flex; gap: 10px; align-items: center; }
+.lic-actions.lic-stack { flex-direction: column; align-items: stretch; }
+.lic-spacer { flex: 1; }
+
+.lic-btn {
+  padding: 8px 16px;
+  background: var(--bg-elev, #1c1f26);
+  color: inherit;
+  border: 1px solid var(--border, #2b3038);
+  border-radius: 5px;
+  font: inherit;
+  cursor: pointer;
+}
+.lic-btn:hover:not(:disabled) { border-color: var(--fg-dim, #98a0ae); }
+.lic-btn:disabled { opacity: 0.45; cursor: default; }
+.lic-primary { background: var(--accent, #4a9eff); border-color: var(--accent, #4a9eff); color: var(--accent-fg, #08111c); font-weight: 600; }
+.lic-danger { border-color: var(--danger, #d9534f); color: var(--danger, #d9534f); }
+.lic-plain { background: transparent; border-color: transparent; color: var(--fg-dim, #98a0ae); }
+.lic-plain:hover { color: inherit; }
+.lic-small { padding: 4px 10px; font-size: 12px; }
+
+/* -- the expiry banner --------------------------------------------------- */
+
+.lic-banner {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 7px 14px;
+  background: var(--warn-bg, #3a2f16);
+  color: var(--warn-fg, #f0d79a);
+  border-bottom: 1px solid var(--border, #2b3038);
+  font: 13px/1.4 var(--ui-font, system-ui, sans-serif);
+}
+.lic-banner span { flex: 1; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .lic-overlay { animation: lic-in 120ms ease-out; }
+  @keyframes lic-in { from { opacity: 0; } to { opacity: 1; } }
+}
+
+/* -- Help dialogs -------------------------------------------------------- */
+
+.lic-version { margin: 0; font-size: 15px; color: var(--fg-dim, #98a0ae); }
+.lic-facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 4px 0; font-size: 13px; }
+.lic-facts dt { color: var(--fg-dim, #98a0ae); }
+.lic-facts dd { margin: 0; }
+.lic-ident {
+  margin: 0; padding: 8px 10px; overflow-x: auto;
+  background: var(--bg, #12141a); border: 1px solid var(--border, #2b3038); border-radius: 4px;
+  font: 12px/1.5 var(--mono-font, ui-monospace, monospace);
+  /* Selectable and wrapped-free: it is meant to be copied verbatim. */
+  user-select: all; white-space: pre;
+}
+.lic-accepted { margin: 10px 0 0; font-size: 12.5px; color: var(--fg-dim, #98a0ae); }
+/* About's report buttons: whole buttons wrap to a new row; a label never breaks mid-button. */
+.lic-report { display: flex; flex-direction: column; gap: 6px; }
+.lic-report .lic-actions { flex-wrap: wrap; }
+.lic-report .lic-btn { white-space: nowrap; }
+.lic-dialog-foot { padding: 0 26px 20px; }
+
+.lic-filter {
+  padding: 7px 10px; background: var(--bg, #12141a); color: inherit;
+  border: 1px solid var(--border, #2b3038); border-radius: 5px; font: inherit;
+}
+
+.ack-row { border-bottom: 1px solid var(--border, #2b3038); }
+.ack-row:last-child { border-bottom: 0; }
+/* The NAME column keeps a floor and the LICENCE column a ceiling. With `1fr auto auto`, an
+   `auto` licence cell sized to its whole expression — some packages declare ~600 characters,
+   "LGPL-2.1-only AND BSD-2-Clause AND … AND BSL-1.0" — took the row and left the name ONE
+   character wide (its `overflow-wrap: anywhere` lets it shrink that far). `fit-content(36ch)`
+   is "MIT"-narrow for a short expression and 36ch for a long one, which then WRAPS — every word
+   of it still on screen, nothing behind a hover. Pinned by amalgative-support's
+   `licence/src/ui/ackLayout.test.ts`. */
+.ack-head {
+  display: grid; grid-template-columns: minmax(12ch, 1fr) auto fit-content(36ch) 14px; gap: 12px; align-items: baseline;
+  width: 100%; padding: 7px 2px; background: none; border: 0; color: inherit;
+  font: inherit; text-align: left; cursor: pointer;
+}
+.ack-head:disabled { cursor: default; }
+.ack-head:hover:not(:disabled) .ack-name { text-decoration: underline; }
+.ack-name { font-weight: 500; overflow-wrap: anywhere; }
+.ack-ver, .ack-lic { color: var(--fg-dim, #98a0ae); font-size: 12px; }
+/* `anywhere`, not `break-word`: only `anywhere` lowers the min-content size, so a single
+   unbroken token longer than the ceiling cannot hold the column open past it. */
+.ack-lic { overflow-wrap: anywhere; }
+.ack-arrow { color: var(--fg-dim, #98a0ae); }
+.ack-text {
+  margin: 0 0 10px; padding: 10px 12px; max-height: 320px; overflow: auto;
+  background: var(--bg-elev, #1c1f26); border-radius: 4px;
+  font: 11.5px/1.5 var(--mono-font, ui-monospace, monospace); white-space: pre-wrap;
+}
+
+/* -- Settings ▸ Licence -------------------------------------------------- */
+
+.licpanel { display: flex; flex-direction: column; gap: 22px; max-width: 62ch; }
+.licpanel section { display: flex; flex-direction: column; gap: 8px; }
+.licpanel h3 { margin: 0; font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--fg-dim, #98a0ae); }
+.licpanel p { margin: 0; font-size: 13px; }
+.licpanel .lic-actions { margin-top: 2px; }
+/* Amber rather than red: an expiry inside the window is a prompt, not a fault. */
+.licpanel-warn { color: var(--warn-fg, #f0d79a); }
+
+/* ⚠ The language control on the gate. Top-right of the header, quiet — it is a
+   correction for the few whose machine we could not match, not a question. */
+.lic-lang {
+  float: right;
+  margin: 0 0 4px 12px;
+}

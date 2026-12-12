@@ -1,0 +1,454 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  describeCameraError,
+  listCameras,
+  mediaDevicesHost,
+  openCamera,
+  type CameraDevice,
+  type CameraStream,
+} from "../engine/scan/camera";
+import { describeScan, runCameraScan, type ScanTarget } from "../engine/scan/pipeline";
+import type { Point, Quad } from "../engine/scan/perspective";
+import type { Bitmap } from "../engine/ocr/deskew";
+import type { ScanPage } from "../engine/scan/scanToPdf";
+import {
+  DEFAULT_SHEET,
+  SHEET_CHOICES,
+  deskewCaveat,
+  initialScanState,
+  insertAction,
+  moveCorner,
+  normaliseQuad,
+  quadProblem,
+  resolutionFor,
+  scannerStatus,
+  seedQuad,
+  sheetInches,
+  traySummary,
+  type ScanDialogState,
+  type Shot,
+} from "./scanDialogModel";
+
+/**
+ * §H5 Phase 1 — Document ▸ Insert ▸ From Scanner/Camera…
+ *
+ * **Camera only. Zero native code, all three platforms** — §H5.2's Phase 1. The
+ * scanner is Phase 2 (SANE, Linux) and Phase 3 (hand off to the OS app), and the
+ * menu row said `soon(…)` until this landed.
+ *
+ * ## ⚠ Every number and every sentence is decided in `scanDialogModel.ts`
+ *
+ * Not tidiness: the unit suite does not render and a probe reads what is on
+ * screen rather than whether it is right, so arithmetic inside this JSX would be
+ * checkable by neither. `ocrDialogModel.ts` makes the same argument.
+ *
+ * ## ⚠⚠ THE TWO THINGS THIS DIALOG EXISTS TO SAY OUT LOUD
+ *
+ * 1. **What resolution this really is**, per sheet, BEFORE the shutter — a 4K
+ *    capture of an ARCH-D sheet is 107 DPI against §H5.3's 300 floor.
+ * 2. **That straightening is not a substitute for dragging the corners** — §H4a's
+ *    ±15° is a scanner's range, and past ~18° it reports a tilted page as
+ *    straight. The warning shows on exactly one combination and disappears the
+ *    moment a corner moves.
+ *
+ * ## ⚠⚠ THE CAMERA IS STOPPED ON EVERY EXIT PATH
+ *
+ * A stream left running keeps the indicator light on after the dialog closes,
+ * which users correctly read as a program spying on them. The effect's cleanup
+ * is the single owner of that — not the Cancel handler, which is one path of
+ * several (Escape, the backdrop, an unmount, a re-open on another device).
+ */
+
+export interface ScanDialogProps {
+  open: boolean;
+  /** For the "insert after page N" wording. 0 when no document is open. */
+  pageCount: number;
+  /** 0-based. */
+  currentPage: number;
+  onClose: () => void;
+  /** Hands over the finished captures. The caller owns the document and undo. */
+  onInsert: (pages: ScanPage[], target: ScanTarget) => void;
+}
+
+/** How wide the preview is drawn, in CSS pixels. The frame is scaled to it. */
+const PREVIEW_W = 520;
+
+export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: ScanDialogProps) {
+  const [state, setState] = useState<ScanDialogState>(initialScanState);
+  const [devices, setDevices] = useState<CameraDevice[]>([]);
+  const [labelsKnown, setLabelsKnown] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [frame, setFrame] = useState<{ width: number; height: number } | null>(null);
+  const [dragging, setDragging] = useState<number | null>(null);
+  /**
+   * What the LAST capture's chain actually did.
+   *
+   * ⚠⚠ **A step that silently skipped and a step that silently failed produce
+   * the same image.** `runCameraScan` reports both and this is where it is read:
+   * "Not rectified — three of those corners are in a line" is something the user
+   * fixes by moving a handle, and without it the only difference from a
+   * successful capture is a thumbnail nobody can judge at 48px.
+   * ⚠ The LAST one, not all of them: the settings apply to every shot, so a list
+   * would repeat the same sentence per thumbnail.
+   */
+  const [lastScan, setLastScan] = useState<string | null>(null);
+
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const streamRef = useRef<CameraStream | null>(null);
+  /** ⚠ The captured PIXELS, off React state — a few 4K bitmaps in a `useState`
+   *  is tens of megabytes copied on every keystroke. */
+  const pixelsRef = useRef<Map<string, Bitmap>>(new Map());
+
+  /**
+   * Open the camera, and stop it on every exit.
+   *
+   * ⚠⚠ The cleanup is the ONLY place the stream is stopped. Cancel, Escape, the
+   * backdrop and an unmount are four paths to the same close, and a `stop()` in
+   * the button handler covers one of them.
+   */
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    setError(null);
+    setState(initialScanState());
+    pixelsRef.current.clear();
+    setLastScan(null);
+
+    const run = async () => {
+      const video = videoRef.current;
+      const canvas = canvasRef.current;
+      if (!video || !canvas) return;
+      const host = mediaDevicesHost(video, canvas);
+      try {
+        const stream = await openCamera(host);
+        if (cancelled) {
+          stream.stop();
+          return;
+        }
+        streamRef.current = stream;
+        const s = stream.settings();
+        setFrame({ width: s.width, height: s.height });
+        setState((prev) => ({ ...prev, quad: seedQuad(s.width, s.height) }));
+        /* ⚠ Enumerated AFTER the stream opens: `enumerateDevices` withholds
+           labels until permission has been granted once, so a list read before
+           this is a column of empty strings. */
+        const list = await listCameras(host);
+        if (cancelled) return;
+        setDevices(list.devices);
+        setLabelsKnown(list.labelsKnown);
+      } catch (e) {
+        if (!cancelled) setError(describeCameraError(e));
+      }
+    };
+    void run();
+
+    return () => {
+      cancelled = true;
+      streamRef.current?.stop();
+      streamRef.current = null;
+    };
+  }, [open]);
+
+  const resolution = useMemo(
+    () => resolutionFor(frame?.width ?? 0, state.sheetId),
+    [frame?.width, state.sheetId],
+  );
+  const caveat = deskewCaveat(state, frame);
+  const problem = quadProblem(state.quad);
+  const action = insertAction(state);
+  const scale = frame ? PREVIEW_W / frame.width : 1;
+
+  const toFrame = useCallback(
+    (e: { clientX: number; clientY: number }, box: DOMRect): Point => ({
+      x: (e.clientX - box.left) / scale,
+      y: (e.clientY - box.top) / scale,
+    }),
+    [scale],
+  );
+
+  const capture = async () => {
+    const stream = streamRef.current;
+    if (!stream || !frame) return;
+    const raw = await stream.grab();
+    if (!raw) {
+      setError("The camera stopped before the picture was taken. Try again.");
+      return;
+    }
+    const quad = state.quad === null ? null : normaliseQuad(state.quad);
+    const { image, report } = runCameraScan(raw, quad, state.post);
+    setLastScan(describeScan(report));
+    const id = `shot-${Date.now()}-${state.shots.length}`;
+    pixelsRef.current.set(id, image);
+
+    /* A thumbnail, drawn small so the tray does not hold four 4K images. */
+    const canvas = canvasRef.current;
+    let thumb = "";
+    if (canvas) {
+      const tw = 96;
+      const th = Math.max(1, Math.round((image.height / image.width) * tw));
+      canvas.width = tw;
+      canvas.height = th;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        const src = new ImageData(new Uint8ClampedArray(image.data), image.width, image.height);
+        const bmp = await createImageBitmap(src);
+        ctx.drawImage(bmp, 0, 0, tw, th);
+        bmp.close();
+        thumb = canvas.toDataURL("image/png");
+      }
+    }
+    const shot: Shot = { id, width: image.width, height: image.height, thumb };
+    setState((prev) => ({ ...prev, shots: [...prev.shots, shot] }));
+  };
+
+  const removeShot = (id: string) => {
+    pixelsRef.current.delete(id);
+    setState((prev) => ({ ...prev, shots: prev.shots.filter((s) => s.id !== id) }));
+  };
+
+  const submit = () => {
+    if (!action.enabled) return;
+    const pages: ScanPage[] = [];
+    for (const s of state.shots) {
+      const image = pixelsRef.current.get(s.id);
+      if (!image) continue;
+      /* ⚠ The DPI travels WITH the page, because it is what decides the page's
+         real size — and a wrongly-sized page makes every measurement taken on it
+         wrong, silently. `scanToPdf.ts`'s header carries the argument. */
+      pages.push({ image, dpi: resolution.dpi });
+    }
+    if (pages.length === 0) return;
+    onInsert(pages, state.target);
+    onClose();
+  };
+
+  if (!open) return null;
+
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape") onClose();
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal modal-wide" onClick={(e) => e.stopPropagation()} onKeyDown={onKey}>
+        <header className="modal-head">
+          <strong>From Scanner or Camera</strong>
+        </header>
+        <div className="modal-body">
+          {error ? (
+            <p className="hint warn" data-testid="scan-error">
+              {error}
+            </p>
+          ) : null}
+
+          {/* The preview, with the four handles over it. */}
+          <div
+            data-testid="scan-preview"
+            style={{ position: "relative", width: PREVIEW_W, maxWidth: "100%", userSelect: "none" }}
+            onPointerMove={(e) => {
+              if (dragging === null || state.quad === null || !frame) return;
+              const box = e.currentTarget.getBoundingClientRect();
+              setState((prev) => ({
+                ...prev,
+                quad: prev.quad === null ? null : moveCorner(prev.quad, dragging, toFrame(e, box), frame),
+              }));
+            }}
+            onPointerUp={() => setDragging(null)}
+            onPointerLeave={() => setDragging(null)}
+          >
+            <video
+              ref={videoRef}
+              data-testid="scan-video"
+              playsInline
+              muted
+              style={{ width: "100%", display: "block", background: "var(--surface-2)" }}
+            />
+            {state.quad?.map((p, i) => (
+              <div
+                key={i}
+                data-testid={`scan-handle-${i}`}
+                role="slider"
+                tabIndex={0}
+                aria-label={["Top left", "Top right", "Bottom right", "Bottom left"][i]}
+                aria-valuenow={Math.round(p.x)}
+                onPointerDown={() => setDragging(i)}
+                style={{
+                  position: "absolute",
+                  left: p.x * scale - 7,
+                  top: p.y * scale - 7,
+                  width: 14,
+                  height: 14,
+                  borderRadius: 7,
+                  border: "2px solid var(--accent)",
+                  background: "var(--surface-1)",
+                  cursor: "grab",
+                }}
+              />
+            ))}
+          </div>
+
+          {problem ? (
+            <p className="hint warn" data-testid="scan-quad-problem">
+              {problem}
+            </p>
+          ) : null}
+
+          {/* ⚠⚠ §H5.2: "every branch here ends somewhere useful". The row is
+              called From Scanner/Camera and this build has no scanner, so the
+              person who came here for one is told, and given a path that
+              already works. */}
+          <p className="hint" data-testid="scan-scanner-status">
+            {scannerStatus(typeof navigator === "undefined" ? "" : navigator.platform)}
+          </p>
+
+          <label className="frow">
+            <span>Camera</span>
+            <select
+              data-testid="scan-device"
+              value={state.deviceId ?? ""}
+              disabled={devices.length === 0}
+              onChange={(e) => setState((p) => ({ ...p, deviceId: e.target.value }))}
+            >
+              {devices.map((d, i) => (
+                <option key={d.id} value={d.id}>
+                  {d.label === "" ? `Camera ${i + 1}` : d.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {!labelsKnown && devices.length > 0 ? (
+            <p className="hint" data-testid="scan-labels-hint">
+              Allow camera access to see the device names.
+            </p>
+          ) : null}
+
+          {/* ⚠⚠ The sheet size is what makes the resolution figure below mean
+              anything, so it sits immediately above it. */}
+          <label className="frow">
+            <span>Sheet size</span>
+            <select
+              data-testid="scan-sheet"
+              value={state.sheetId}
+              onChange={(e) => setState((p) => ({ ...p, sheetId: e.target.value }))}
+            >
+              {SHEET_CHOICES.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className={resolution.verdict === "ocr" ? "hint" : "hint warn"} data-testid="scan-resolution">
+            {resolution.sentence}
+          </p>
+
+          <label className="frow">
+            <span>Correct perspective</span>
+            <input
+              type="checkbox"
+              data-testid="scan-perspective"
+              checked={state.post.perspective !== false}
+              onChange={(e) => setState((p) => ({ ...p, post: { ...p.post, perspective: e.target.checked } }))}
+            />
+          </label>
+          <label className="frow">
+            <span>Straighten</span>
+            <input
+              type="checkbox"
+              data-testid="scan-deskew"
+              checked={state.post.deskew === true}
+              onChange={(e) => setState((p) => ({ ...p, post: { ...p.post, deskew: e.target.checked } }))}
+            />
+          </label>
+          {caveat ? (
+            <p className="hint warn" data-testid="scan-deskew-caveat">
+              {caveat}
+            </p>
+          ) : null}
+          <label className="frow">
+            <span>Remove specks</span>
+            <input
+              type="checkbox"
+              data-testid="scan-despeckle"
+              checked={state.post.despeckle === true}
+              onChange={(e) => setState((p) => ({ ...p, post: { ...p.post, despeckle: e.target.checked } }))}
+            />
+          </label>
+
+          <label className="frow">
+            <span>Add</span>
+            <select
+              data-testid="scan-target"
+              value={state.target.kind}
+              onChange={(e) =>
+                setState((p) => ({
+                  ...p,
+                  target:
+                    e.target.value === "new-document"
+                      ? { kind: "new-document" }
+                      : { kind: "insert-pages", after: currentPage },
+                }))
+              }
+            >
+              <option value="new-document">As a new document</option>
+              <option value="insert-pages" disabled={pageCount === 0}>
+                {`After page ${currentPage + 1} of this document`}
+              </option>
+            </select>
+          </label>
+
+          <div data-testid="scan-tray" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {state.shots.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                className="tool"
+                data-testid="scan-shot"
+                title="Remove this photograph"
+                onClick={() => removeShot(s.id)}
+              >
+                {s.thumb === "" ? `${s.width}×${s.height}` : <img src={s.thumb} alt="" width={48} />}
+              </button>
+            ))}
+          </div>
+          <p className="hint" data-testid="scan-tray-summary">
+            {traySummary(state, resolution)}
+          </p>
+          {lastScan ? (
+            <p className="hint" data-testid="scan-last">
+              {lastScan}
+            </p>
+          ) : null}
+        </div>
+        <footer className="modal-foot">
+          <button type="button" className="btn" data-testid="scan-capture" disabled={!frame} onClick={() => void capture()}>
+            Take photograph
+          </button>
+          <span className="spacer" />
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn"
+            data-testid="scan-insert"
+            disabled={!action.enabled}
+            title={action.reason ?? ""}
+            onClick={submit}
+          >
+            {action.label}
+          </button>
+        </footer>
+        {/* ⚠ Off-screen rather than hidden: a `display:none` canvas has no
+            backing store in some engines and `drawImage` into it is a no-op. */}
+        <canvas ref={canvasRef} style={{ position: "absolute", left: -10000, top: -10000 }} />
+      </div>
+    </div>
+  );
+}
+
+/** ⚠ Re-exported so `App.tsx` need not reach into the model for one type. */
+export type { ScanTarget };
+export const SCAN_DEFAULT_SHEET_INCHES = sheetInches(DEFAULT_SHEET);
+export type { Quad };

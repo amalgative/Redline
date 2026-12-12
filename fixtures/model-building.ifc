@@ -1,0 +1,120 @@
+ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('model-building.ifc','2026-09-19T00:00:00',('Amalgative'),('Amalgative'),
+  'make-ifc-fixture.mjs','Amalgative Redline fixture','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPERSON($,'Fixture','Amalgative',$,$,$,$,$);
+#2=IFCORGANIZATION($,'Amalgative','Fixture organisation',$,$);
+#3=IFCPERSONANDORGANIZATION(#1,#2,$);
+#4=IFCAPPLICATION(#2,'1.0','make-ifc-fixture.mjs','AMED-IFC-FIXTURE');
+#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1750000000);
+#6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);
+#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);
+#9=IFCSIUNIT(*,.MASSUNIT.,.KILO.,.GRAM.);
+#10=IFCUNITASSIGNMENT((#6,#7,#8,#9));
+#11=IFCCARTESIANPOINT((0.,0.,0.));
+#12=IFCDIRECTION((0.,0.,1.));
+#13=IFCDIRECTION((1.,0.,0.));
+#14=IFCAXIS2PLACEMENT3D(#11,#12,#13);
+#15=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#14,$);
+#16=IFCLOCALPLACEMENT($,#14);
+#17=IFCPROJECT('Z5ghSWncAaBKwNz2BZDEUh',#5,'Amalgative Fixture Project','A building small enough to commit',$,$,$,(#15),#10);
+#18=IFCSITE('35JKt28$x1JbRgE$BdYJbB',#5,'Fixture Site',$,$,#16,$,$,.ELEMENT.,$,$,$,$,$);
+#19=IFCBUILDING('dFs3qPKVmZLvG2I4Wmvgdc',#5,'Fixture Building',$,$,#16,$,$,.ELEMENT.,$,$,$);
+#20=IFCBUILDINGSTOREY('iWh0r8sZfs0P4wb_K4XqwK',#5,'Level 1',$,$,#16,$,$,.ELEMENT.,0.);
+#21=IFCBUILDINGSTOREY('vYSxixg1H9qdEExP74piZC',#5,'Level 2',$,$,#16,$,$,.ELEMENT.,3200.);
+/* The spatial decomposition. ⚠ RelatingObject is attribute 5 here and the
+   RELATED list is 6 — the opposite way round from the containment relation
+   below, which is the single commonest way to build an inverted IFC tree. */
+#22=IFCRELAGGREGATES('12kjLf9ikO3C8kn761EFRj',#5,$,$,#17,(#18));
+#23=IFCRELAGGREGATES('7UN9rZ_FBIFtVfcF28Km8Y',#5,$,$,#18,(#19));
+#24=IFCRELAGGREGATES('vr0BYEJkkNdYfV0wWYR4JJ',#5,$,$,#19,(#20,#21));
+/* ⚠⚠⚠ REAL GEOMETRY, PRESENT ON PURPOSE. §H10.1a route 1 reads metadata and
+   NOT this: an IfcBooleanClippingResult is the CSG subtraction that needs a
+   solid modeller. It is here so `ifc.test.ts` can prove the tree never
+   mentions it — a parser that ignores geometry and one that has never seen
+   any are indistinguishable on a file with none. */
+#25=IFCCARTESIANPOINT((0.,0.));
+#26=IFCDIRECTION((1.,0.));
+#27=IFCAXIS2PLACEMENT2D(#25,#26);
+#28=IFCRECTANGLEPROFILEDEF(.AREA.,'Wall 200mm',#27,5000.,200.);
+#29=IFCEXTRUDEDAREASOLID(#28,#14,#12,3200.);
+#30=IFCPLANE(#14);
+#31=IFCHALFSPACESOLID(#30,.F.);
+#32=IFCBOOLEANCLIPPINGRESULT(.DIFFERENCE.,#29,#31);
+#33=IFCSHAPEREPRESENTATION(#15,'Body','Clipping',(#32));
+#34=IFCPRODUCTDEFINITIONSHAPE($,$,(#33));
+#35=IFCWALLSTANDARDCASE('$psw4dTh2Ed5oHIfrTZIde',#5,'Basic Wall:Exterior - 200mm','Load-bearing exterior',$,#16,#34,'W-101',.STANDARD.);
+/* ⚠ A record split across lines, with an escaped quote and a \X2\ escape in
+   its name: 'Mur b\X2\00E9\X0\ton ''A''' decodes to  Mur béton 'A' . A
+   line-based reader gets the name wrong AND the attribute count wrong. */
+#36=IFCWALLSTANDARDCASE('4qAtQ3nBVORIRftiFew0be',#5,
+    'Mur b\X2\00E9\X0\ton ''A''',$,$,#16,$,'W-201',
+    .STANDARD.);
+#37=IFCSLAB('t$leOhEJnork6i28ERzYEo',#5,'Floor:Generic 150mm',$,$,#16,$,'F-101',.FLOOR.);
+#38=IFCCOLUMN('QRCO4q4DAUXS2FloHNrwhb',#5,'Steel Column 203UC46',$,$,#16,$,'C-101',.COLUMN.);
+#39=IFCOPENINGELEMENT('y6WZ31oR$dtFdyrmyc8Sdp',#5,'Opening - Door',$,$,#16,$,'O-101',.OPENING.);
+#40=IFCDOOR('Hqb9Jm6l$Ucpl8qDoE21x7',#5,'Single-Flush:0915 x 2134mm',$,$,#16,$,'D-101',2134.,915.,.DOOR.,.SINGLE_SWING_LEFT.,$);
+/* An entity type the spelling table deliberately does NOT carry — it must
+   come through in the file's own upper case rather than be guessed. */
+#41=IFCAUDIOVISUALAPPLIANCE('k3UFiXrdjVMT9Bo_X1Nll9',#5,'Ceiling Projector',$,$,#16,$,'AV-201',.PROJECTOR.);
+/* ⚠⚠ In NO spatial structure, and it has properties. A walk built only from
+   the spatial chain drops it silently, which is exactly the shape of defect
+   `Feature_list.md:205` would be marked done over. */
+#42=IFCFURNITURE('I_Gcn1XFAljP5cw_C8HRyl',#5,'Loose Desk (unplaced)',$,$,$,$,'FF-001',.TABLE.);
+#43=IFCRELCONTAINEDINSPATIALSTRUCTURE('tCqwvCHUGYZa33zJ_s6xdI',#5,$,$,(#35,#37,#38),#20);
+#44=IFCRELCONTAINEDINSPATIALSTRUCTURE('0y9wMsSjYWUpAlrZtkIFaR',#5,$,$,(#36,#41),#21);
+#45=IFCRELVOIDSELEMENT('B32vItdh78P5NM1s5$VbfK',#5,$,$,#35,#39);
+#46=IFCRELFILLSELEMENT('CllJZ2XTxxMqSPy$04yxOT',#5,$,$,#39,#40);
+/* ⚠ The name is TWO HOPS away: usage -> layer set -> LayerSetName. A lookup
+   that only understands IfcMaterial reports this wall as having none. */
+#47=IFCMATERIAL('Concrete, Cast In Situ',$,$);
+#48=IFCMATERIALLAYER(#47,200.,.F.,'Core',$,$,$);
+#49=IFCMATERIALLAYERSET((#48),'Exterior - 200mm Concrete',$);
+#50=IFCMATERIALLAYERSETUSAGE(#49,.AXIS2.,.POSITIVE.,0.,$);
+#51=IFCMATERIAL('Steel, S355',$,$);
+#52=IFCRELASSOCIATESMATERIAL('mRqRSpVZ2f5S2Ey2qAJx0x',#5,$,$,(#35),#50);
+#53=IFCRELASSOCIATESMATERIAL('I_Gq1ZcIHIFmTU72t9L_uA',#5,$,$,(#38),#51);
+#54=IFCPROPERTYSINGLEVALUE('LoadBearing',$,IFCBOOLEAN(.T.),$);
+#55=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);
+#56=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('REI 60'),$);
+#57=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('EW-200'),$);
+#58=IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCREAL(0.23),$);
+/* ⚠⚠ A BOUNDED value and a COMPLEX one: neither is a single scalar. The tree
+   must COUNT them, not render '[object Object]' — see gltf.ts's same rule. */
+#59=IFCPROPERTYBOUNDEDVALUE('AcousticRating',$,IFCREAL(52.),IFCREAL(45.),$,$);
+#60=IFCPROPERTYSINGLEVALUE('Layer',$,IFCLABEL('Core'),$);
+#61=IFCCOMPLEXPROPERTY('Buildup',$,'LayerSet',(#60));
+#62=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('New'),IFCLABEL('Approved')),$);
+#63=IFCPROPERTYSET('lQPe1vq4LxOenu2Uc1nNAS',#5,'Pset_WallCommon',$,(#54,#55,#56,#57,#58,#59,#61,#62));
+#64=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.F.),$);
+#65=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('EI 30'),$);
+#66=IFCPROPERTYSET('K2Is1$A16F5JYTLiBZk$gQ',#5,'Pset_DoorCommon',$,(#64,#65));
+#67=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('DESK-STD'),$);
+#68=IFCPROPERTYSET('fFjSFljkyAN07r8J9mCtA_',#5,'Pset_FurnitureTypeCommon',$,(#67));
+#69=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('AV-PROJ-01'),$);
+#70=IFCPROPERTYSET('vIG81Ri4J3LnBhopE0AEvr',#5,'Pset_ManufacturerTypeInformation',$,(#69));
+#71=IFCQUANTITYLENGTH('Length',$,$,5.,$);
+#72=IFCQUANTITYLENGTH('Height',$,$,3.2,$);
+#73=IFCQUANTITYAREA('NetSideArea',$,$,15.04,$);
+#74=IFCQUANTITYVOLUME('NetVolume',$,$,3.008,$);
+#75=IFCQUANTITYCOUNT('Count',$,$,1.,$);
+#76=IFCELEMENTQUANTITY('x_42Y9vZi3WiEjBWrhhCNM',#5,'Qto_WallBaseQuantities',$,'BaseQuantities',(#71,#72,#73,#74,#75));
+/* ⚠ A Revit export puts a great deal on the TYPE rather than the occurrence.
+   A tree reading only IfcRelDefinesByProperties shows this column as bare. */
+#77=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('203UC46'),$);
+#78=IFCPROPERTYSINGLEVALUE('Slope',$,IFCREAL(0.),$);
+#79=IFCPROPERTYSET('8wizK2JcEeRuZR_5VfGMmh',#5,'Pset_ColumnCommon',$,(#77,#78));
+#80=IFCCOLUMNTYPE('yIKqFsEg8OQkOhYs8181r5',#5,'UC-Series:203UC46',$,$,(#79),$,'UC46',$,.COLUMN.);
+#81=IFCRELDEFINESBYTYPE('Dx0IVlguQK6NvyTDwqtx1r',#5,$,$,(#38),#80);
+#82=IFCRELDEFINESBYPROPERTIES('sBfJM_xxtPEC9$lf2Jc_9Q',#5,$,$,(#35,#36),#63);
+#83=IFCRELDEFINESBYPROPERTIES('ZB0cXkP2LVq5lzT0Y_QyZt',#5,$,$,(#35),#76);
+#84=IFCRELDEFINESBYPROPERTIES('3YwKBZ4qzreH0aTpYP6_bs',#5,$,$,(#40),#66);
+#85=IFCRELDEFINESBYPROPERTIES('tnPZS269KJcu6id905B9I1',#5,$,$,(#42),#68);
+#86=IFCRELDEFINESBYPROPERTIES('_NUUdTjfBA4vXijy9$y0PT',#5,$,$,(#41),#70);
+ENDSEC;
+END-ISO-10303-21;

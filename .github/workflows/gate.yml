@@ -1,0 +1,67 @@
+# The gate — runs on every push to main and every pull request in the public repository
+# (github.com/amalgative/Redline), and by hand.
+#
+# Uses only GitHub-owned actions (`actions/*`) and runs the exact seven steps of
+# `tools/gate.mjs` (`GATE_STEPS`), held in sync by `src/engine/testing/gateSteps.test.ts`.
+
+name: gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gate-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  gate:
+    name: npm run gate
+    if: github.repository == 'amalgative/Redline' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: System packages for Tauri / WebKitGTK
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libjavascriptcoregtk-4.1-dev libsoup-3.0-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: cargo-gate-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: cargo-gate-${{ runner.os }}-
+
+      - run: npm ci
+
+      - run: npm test
+
+      - run: npm run build
+
+      - run: npm run audit
+
+      - run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - run: cargo check --manifest-path src-tauri/Cargo.toml
+
+      - run: npm run notices:check
+
+      - name: window permissions against Tauri's generated ACL
+        env:
+          AMED_REQUIRE_TAURI_GEN: "1"
+        run: node --import tsx --import ./scripts/test-hooks.mjs --test src/ui/windowCapability.test.ts
