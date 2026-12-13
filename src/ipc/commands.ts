@@ -1353,8 +1353,24 @@ export async function idUntrust(id: string): Promise<void> {
  * reach `manifest()`, the MCP bridge and a macro on disk; see
  * `engine/conductor/actions.ts`'s Digital IDs block.
  */
+export interface SignAppearancePayload {
+  page: number;
+  rect: [number, number, number, number];
+  showName: boolean;
+  showDate: boolean;
+  showReason: boolean;
+  showLocation: boolean;
+  showLabels: boolean;
+  showBorder: boolean;
+  graphicLayout: "left" | "top" | "background" | "only";
+  graphicWidth?: number;
+  graphicHeight?: number;
+  graphicRgbBase64?: string;
+  graphicAlphaBase64?: string;
+}
+
 export async function signDocument(req: {
-  /** The BAKED bytes — what would be exported, markups included. */
+  /** The BAKED bytes — what would be exported, markups included (or raw bytes when countersigning). */
   pdf: Uint8Array;
   outputPath: string;
   id: string;
@@ -1378,6 +1394,10 @@ export async function signDocument(req: {
    * certification is allowed per document.
    */
   certify: string;
+  /** Existing unsigned `/FT /Sig` field name to bind this signature to. */
+  targetField?: string;
+  /** Visual appearance settings & optional raster graphic for visible signatures. */
+  appearance?: SignAppearancePayload;
 }): Promise<void> {
   if (!hasTauri()) throw new Error(IDS_UNAVAILABLE_IN_BROWSER);
   await invoke("pdf_sign", {
@@ -1394,6 +1414,8 @@ export async function signDocument(req: {
     location: req.location,
     timestampUrl: req.timestampUrl,
     certify: req.certify,
+    targetField: req.targetField ?? null,
+    appearance: req.appearance ?? null,
   });
 }
 

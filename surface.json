@@ -211,6 +211,7 @@
     "view.navigate"
   ],
   "settings": [
+    "activeSignatureAppearanceId",
     "activeSignatureId",
     "ai.baseUrl",
     "ai.enabled",
@@ -334,6 +335,7 @@
     "signature.imageDataUrl",
     "signature.name",
     "signature.title",
+    "signatureAppearances",
     "signatures",
     "sketchToScale.ortho",
     "stampCollection.categoryOrder",

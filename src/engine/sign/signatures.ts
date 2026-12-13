@@ -178,6 +178,53 @@ function fieldNameOf(w: PDFDict): string {
   return parts.join(".");
 }
 
+export interface SignatureWidget {
+  fieldName: string;
+  page: number;
+  rect?: [number, number, number, number];
+  signed: boolean;
+  required: boolean;
+}
+
+/**
+ * Fast, pure-JS widget scan of `/FT /Sig` annotations across all pages.
+ * Does NOT run cryptographic verification — intended for viewport overlays
+ * and signature-count badges without triggering Rust `pdf_verify`.
+ */
+export async function readSignatureWidgets(pdf: ArrayBuffer): Promise<SignatureWidget[]> {
+  const doc = await PDFDocument.load(pdf, { updateMetadata: false, throwOnInvalidObject: false });
+  const out: SignatureWidget[] = [];
+  const pages = doc.getPages();
+  for (let pageIndex = 0; pageIndex < pages.length; pageIndex++) {
+    const annots = pages[pageIndex].node.lookup(PDFName.of("Annots"));
+    if (!(annots instanceof PDFArray)) continue;
+    for (let i = 0; i < annots.size(); i++) {
+      const w = annots.lookup(i);
+      if (!(w instanceof PDFDict)) continue;
+      const parent = w.lookup(PDFName.of("Parent"));
+      const ft = w.lookup(PDFName.of("FT")) ?? (parent instanceof PDFDict ? parent.lookup(PDFName.of("FT")) : undefined);
+      if (String(ft) !== "/Sig") continue;
+      const holder = w.has(PDFName.of("V")) ? w : parent instanceof PDFDict ? parent : w;
+      const name = fieldNameOf(w) || `(unnamed #${out.length + 1})`;
+      const ffRaw =
+        w.lookup(PDFName.of("Ff")) ?? (parent instanceof PDFDict ? parent.lookup(PDFName.of("Ff")) : undefined);
+      const required = ffRaw instanceof PDFNumber ? (ffRaw.asNumber() & 2) !== 0 : false;
+      const rectRaw = w.lookup(PDFName.of("Rect"));
+      const rect: [number, number, number, number] | undefined =
+        rectRaw instanceof PDFArray && rectRaw.size() === 4
+          ? (Array.from({ length: 4 }, (_, k) => {
+              const n = rectRaw.lookup(k);
+              return n instanceof PDFNumber ? n.asNumber() : 0;
+            }) as [number, number, number, number])
+          : undefined;
+      const v = holder.lookup(PDFName.of("V"));
+      const signed = v instanceof PDFDict;
+      out.push({ fieldName: name, page: pageIndex, ...(rect ? { rect } : {}), signed, required });
+    }
+  }
+  return out;
+}
+
 /**
  * Every signature field in the document, signed or not.
  *

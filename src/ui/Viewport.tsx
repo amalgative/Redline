@@ -155,6 +155,8 @@ import { useLayoutStore } from "../state/layoutStore";
 import { bus, type AppEvents } from "../ipc/bus";
 import { currentAuthor } from "../state/authorStore";
 import { decideCaret } from "./textCaretSnap";
+import { readSignatureWidgets } from "../engine/sign/signatures";
+import { applyMatrix, userToCanonical } from "../engine/export/pageTransform";
 
 /** A "view:revealRect" request plus the zoom in force when it was made (what an
  *  "Inherit Zoom" flag jump restores after the page load re-fits the sheet). */
@@ -654,11 +656,17 @@ export function Viewport({ docId }: { docId: string }) {
   const shownPageRef = useRef<number | null>(null);
   /** Hyperlink currently under the cursor — drives the highlight + pointer. */
   const hoverLinkRef = useRef<string | null>(null);
+  /** Unsigned signature fields (canonical coords) on the active PDF, for click-to-sign overlays. */
+  const sigFieldsRef = useRef<
+    Array<{ fieldName: string; page: number; required: boolean; x: number; y: number; width: number; height: number }>
+  >([]);
+  const hoverSigFieldRef = useRef<string | null>(null);
   /** §543 — the markup whose reply badge the cursor is over, if any. */
   const hoverReplyRef = useRef<string | null>(null);
   const [hoverReply, setHoverReply] = useState<{ id: string; x: number; y: number } | null>(null);
   // Mirrored into state purely so the cursor style re-renders.
   const [hoverLink, setHoverLink] = useState<string | null>(null);
+  const [hoverSigField, setHoverSigField] = useState<string | null>(null);
   /** Where the pointer went down, to tell a click from a drag when following a link. */
   const downScreenRef = useRef<{ x: number; y: number } | null>(null);
   /**
@@ -2313,6 +2321,63 @@ export function Viewport({ docId }: { docId: string }) {
     return undefined;
   }
 
+  function sigFieldAt(p: Point) {
+    const list = sigFieldsRef.current;
+    const page = pageIndexRef.current;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const f = list[i];
+      if (f.page !== page) continue;
+      if (p.x >= f.x && p.x <= f.x + f.width && p.y >= f.y && p.y <= f.y + f.height) return f;
+    }
+    return undefined;
+  }
+
+  /**
+   * Unsigned signature widgets on visible pages — clickable sign-here boxes
+   * drawn on the interaction layer so users see where to click and sign.
+   */
+  function drawSignatureFields(ctx: CanvasRenderingContext2D): void {
+    const list = sigFieldsRef.current;
+    if (!list.length) return;
+    const shown = new Set(sheetsToDraw().map((sh) => sh.box.page));
+    const hovered = hoverSigFieldRef.current;
+    ctx.save();
+    for (const f of list) {
+      if (!shown.has(f.page)) continue;
+      const a = canonToScreen(f.x, f.y, f.page);
+      const b = canonToScreen(f.x + f.width, f.y + f.height, f.page);
+      const x = Math.min(a.x, b.x);
+      const y = Math.min(a.y, b.y);
+      const w = Math.abs(b.x - a.x);
+      const h = Math.abs(b.y - a.y);
+      if (w < 2 || h < 2) continue;
+      const on = hovered === f.fieldName;
+      ctx.fillStyle = on ? "rgba(37, 99, 235, 0.16)" : "rgba(37, 99, 235, 0.07)";
+      ctx.strokeStyle = on ? "#1d4ed8" : "rgba(37, 99, 235, 0.72)";
+      ctx.lineWidth = on ? 2 : 1.25;
+      ctx.setLineDash(on ? [] : [5, 3]);
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeRect(x, y, w, h);
+      if (w >= 48 && h >= 16) {
+        ctx.setLineDash([]);
+        ctx.font = "600 10px system-ui, sans-serif";
+        ctx.textBaseline = "middle";
+        const label = f.required ? `Sign (req): ${f.fieldName}` : `Sign: ${f.fieldName}`;
+        const padX = 5;
+        const maxLabelW = Math.max(20, w - 8);
+        const text = ctx.measureText(label).width <= maxLabelW ? label : "Click to sign";
+        const textW = Math.min(maxLabelW, ctx.measureText(text).width + padX * 2);
+        const pillH = 15;
+        const pillY = Math.min(y + 3, y + h - pillH);
+        ctx.fillStyle = on ? "#1d4ed8" : "rgba(37, 99, 235, 0.88)";
+        ctx.fillRect(x + 3, pillY, textW, pillH);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(text, x + 3 + padX, pillY + pillH / 2, maxLabelW - padX);
+      }
+    }
+    ctx.restore();
+  }
+
   /**
    * Hyperlink regions on this page, drawn on the interaction layer.
    *
@@ -2517,6 +2582,7 @@ export function Viewport({ docId }: { docId: string }) {
       }
       // Search hits sit under the other aids (so rulers/crosshair stay legible)
       // but over the ghosts. Screen-px space, outside the rotation transform.
+      drawSignatureFields(ctx);
       drawHyperlinks(ctx);
       drawSearchHits(ctx);
       drawReplyIndicators(ctx);
@@ -3568,6 +3634,57 @@ export function Viewport({ docId }: { docId: string }) {
       sharpRegionRef.current = null; // its bitmap reflects the old OCG state
       load(pageOf());
     });
+    const loadSigWidgets = async () => {
+      const rt = docRegistry.get(docId);
+      if (!rt) {
+        sigFieldsRef.current = [];
+        return;
+      }
+      try {
+        const widgets = await readSignatureWidgets(rt.pdfBytes.slice(0));
+        if (cancelled) return;
+        const geomCache = new Map<number, { box: { x0: number; y0: number; x1: number; y1: number }; rotate: 0 | 90 | 180 | 270 }>();
+        const mapped: typeof sigFieldsRef.current = [];
+        for (const w of widgets) {
+          if (w.signed || !w.rect) continue;
+          const rw = Math.abs(w.rect[2] - w.rect[0]);
+          const rh = Math.abs(w.rect[3] - w.rect[1]);
+          if (rw <= 1 || rh <= 1) continue;
+          let geom = geomCache.get(w.page);
+          if (!geom) {
+            geom = (await rt.renderer.pageGeometry?.(w.page)) ?? { box: { x0: 0, y0: 0, x1: 0, y1: 0 }, rotate: 0 };
+            geomCache.set(w.page, geom);
+          }
+          const m = userToCanonical(geom.box, geom.rotate);
+          const a = applyMatrix(m, w.rect[0], w.rect[1]);
+          const b = applyMatrix(m, w.rect[2], w.rect[3]);
+          mapped.push({
+            fieldName: w.fieldName,
+            page: w.page,
+            required: w.required,
+            x: Math.min(a.x, b.x),
+            y: Math.min(a.y, b.y),
+            width: Math.abs(b.x - a.x),
+            height: Math.abs(b.y - a.y),
+          });
+        }
+        if (cancelled) return;
+        sigFieldsRef.current = mapped;
+        drawGhostRef.current();
+      } catch {
+        sigFieldsRef.current = [];
+      }
+    };
+    void loadSigWidgets();
+    const unsubBytes = bus.on("document:bytesChanged", ({ docId: id }) => {
+      if (id === docId) void loadSigWidgets();
+    });
+    const unsubSigsChanged = bus.on("signatures:changed", ({ docId: id }) => {
+      if (id === docId) void loadSigWidgets();
+    });
+    const unsubFieldPlaced = bus.on("forms:fieldPlaced", ({ docId: id, error }) => {
+      if (id === docId && !error) void loadSigWidgets();
+    });
     // The page-order model changed (reorder/insert/delete/rotate): a logical
     // index now maps to a different source/rotation, so every cached raster is
     // stale — drop them all and re-render the (clamped) current page.
@@ -3585,6 +3702,9 @@ export function Viewport({ docId }: { docId: string }) {
       unsubRaster();
       unsubPages();
       unsubContent();
+      unsubBytes();
+      unsubSigsChanged();
+      unsubFieldPlaced();
     };
   }, [docId, showPage]);
 
@@ -4315,14 +4435,16 @@ export function Viewport({ docId }: { docId: string }) {
     if (activeTool === "loupe" && contRect) {
       scheduleLoupe(e.clientX - contRect.left, e.clientY - contRect.top);
     }
-    // Hyperlink hover: highlight the region and switch to a pointer, so a link
-    // is discoverable rather than an invisible hotspot you must already know of.
+    // Hyperlink & signature-field hover: highlight the region and switch to a pointer
     if (useSceneStore.getState().activeTool === "select") {
       const hp = docPoint(e);
       const over = hp ? hyperlinkAt(hp)?.id ?? null : null;
-      if (over !== hoverLinkRef.current) {
+      const overSig = !over && hp ? sigFieldAt(hp)?.fieldName ?? null : null;
+      if (over !== hoverLinkRef.current || overSig !== hoverSigFieldRef.current) {
         hoverLinkRef.current = over;
+        hoverSigFieldRef.current = overSig;
         setHoverLink(over);
+        setHoverSigField(overSig);
         drawGhostRef.current();
       }
     }
@@ -4437,6 +4559,11 @@ export function Viewport({ docId }: { docId: string }) {
             fallbackPage: link.page,
           });
           if (err) useAppStore.getState().setError?.(err);
+          return;
+        }
+        const sigField = sigFieldAt(p);
+        if (sigField) {
+          bus.emit("sign:open", { targetField: sigField.fieldName });
           return;
         }
       }
@@ -5226,9 +5353,11 @@ export function Viewport({ docId }: { docId: string }) {
      * exists because "more outline when hovering" is also true of a box that
      * never goes away.
      */
-    if (hoverLinkRef.current !== null) {
+    if (hoverLinkRef.current !== null || hoverSigFieldRef.current !== null) {
       hoverLinkRef.current = null;
+      hoverSigFieldRef.current = null;
       setHoverLink(null);
+      setHoverSigField(null);
       drawGhostRef.current();
     }
     if (useSettingsStore.getState().settings.behavior.showCrosshair) drawGhostRef.current();
@@ -5487,7 +5616,7 @@ export function Viewport({ docId }: { docId: string }) {
            * Costs nothing at runtime; do not "clean it up".
            */
           data-doc-id={docIdRef.current ?? undefined}
-          style={{ cursor: hoverLink ? "pointer" : formatArmed ? "copy" : cursorForTool(activeTool) }}
+          style={{ cursor: hoverLink || hoverSigField ? "pointer" : formatArmed ? "copy" : cursorForTool(activeTool) }}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}

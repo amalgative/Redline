@@ -217,7 +217,25 @@ export type AppEvents = {
     /** `""` to sign, or a `DocMdpLevel` to CERTIFY at that level. ⚠ Only one
      *  certification is allowed per document, and it is refused by name. */
     certify: string;
+    /** Existing unsigned `/FT /Sig` field name to sign into, if any. */
+    targetField?: string;
+    /** Visible appearance settings & optional raster graphic. */
+    appearance?: import("./commands").SignAppearancePayload;
+    /** Open the newly written signed PDF automatically (default true). */
+    openAfter?: boolean;
   };
+  /** Open the Sign Document dialog (optionally targeting an unsigned field or freshly dragged box). */
+  "sign:open": {
+    targetField?: string;
+    placement?: { page: number; rect: [number, number, number, number] };
+    certify?: boolean;
+  };
+  /** Open the Manage Digital IDs / Trusted Certificates / Appearances modal. */
+  "digitalIds:manage": Record<string, never>;
+  /** Emitted after Digital IDs or trusted certificates are modified in Manage IDs. */
+  "digitalIds:changed": Record<string, never>;
+  /** Emitted after a document is signed or timestamped so panels/banners refresh. */
+  "signatures:changed": { docId: string };
   /**
    * Open a dock panel by id — the generalisation of `search:run`'s "open the
    * dock, the store already holds what to run".

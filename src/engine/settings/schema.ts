@@ -1242,6 +1242,25 @@ const UserSettingsObject = z.object({
     .default([]),
   /** Which saved signature the Signature tool stamps. ⚠ Empty = none chosen. */
   activeSignatureId: z.string().catch("").default(""),
+  /** Saved cryptographic signature appearance templates (Bluebeam Manage Appearances style). */
+  signatureAppearances: survivors(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      graphicId: z.string(),
+      graphicLayout: z.enum(["left", "top", "background", "only"]),
+      showName: z.boolean(),
+      showDate: z.boolean(),
+      showReason: z.boolean(),
+      showLocation: z.boolean(),
+      showLabels: z.boolean(),
+      showBorder: z.boolean(),
+    }),
+  )
+    .catch([])
+    .default([]),
+  /** Active signature appearance template id, or `""` for built-in default. */
+  activeSignatureAppearanceId: z.string().catch("").default(""),
   /**
    * Believe the operating system's root certificates as well as the ones the
    * user imported — `spec_hard.md` §H6.6.
@@ -1341,6 +1360,7 @@ const UserSettingsObject = z.object({
 });
 export type CustomScalePreset = z.infer<typeof UserSettingsObject>["scalePresets"]["custom"][number];
 export type MarkupCustomColumn = z.infer<typeof UserSettingsObject>["markupCustomColumns"][number];
+export type SignatureAppearanceTemplate = z.infer<typeof UserSettingsObject>["signatureAppearances"][number];
 export const UserSettingsSchema = UserSettingsObject.default({});
 export type UserSettings = z.infer<typeof UserSettingsObject>;
 

@@ -135,6 +135,24 @@ pub fn id_untrust(app: AppHandle, id: String) -> Result<(), String> {
 /// ⚠⚠ `async`, and that is forced by the timestamp: RFC 3161 puts a NETWORK
 /// ROUND TRIP in the middle of what looks like one operation. A blocking fetch
 /// on a synchronous command would freeze the window while a TSA thinks.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SignAppearanceInput {
+    pub page: usize,
+    pub rect: [f32; 4],
+    pub show_name: bool,
+    pub show_date: bool,
+    pub show_reason: bool,
+    pub show_location: bool,
+    pub show_labels: bool,
+    pub show_border: bool,
+    pub graphic_layout: String,
+    pub graphic_width: Option<u32>,
+    pub graphic_height: Option<u32>,
+    pub graphic_rgb_base64: Option<String>,
+    pub graphic_alpha_base64: Option<String>,
+}
+
 #[tauri::command]
 pub async fn pdf_sign(
     app: AppHandle,
@@ -151,9 +169,11 @@ pub async fn pdf_sign(
     // "signing, but more" — it says what may still be changed afterwards, and
     // the three answers are different promises about the document's future.
     certify: String,
+    target_field: Option<String>,
+    appearance: Option<SignAppearanceInput>,
 ) -> Result<(), String> {
     use base64::Engine;
-    use crate::pdf::sign::{embed, prepare, SignOptions};
+    use crate::pdf::sign::{embed, prepare, AppearanceGraphic, SignAppearance, SignOptions};
 
     let base = base64::engine::general_purpose::STANDARD
         .decode(pdf_base64.as_bytes())
@@ -163,6 +183,41 @@ pub async fn pdf_sign(
     let p12 = std::fs::read(dir.join("key.p12"))
         .map_err(|e| format!("that digital ID has no key on this machine: {e}"))?;
     let signer = super::signer::load(&p12, &passphrase).map_err(|e| e.to_string())?;
+
+    let parsed_appearance = if let Some(a) = appearance {
+        let graphic = if let (Some(w), Some(h), Some(rgb_b64)) =
+            (a.graphic_width, a.graphic_height, a.graphic_rgb_base64)
+        {
+            let rgb = base64::engine::general_purpose::STANDARD
+                .decode(rgb_b64.as_bytes())
+                .map_err(|e| format!("signature graphic RGB could not be decoded: {e}"))?;
+            let alpha = match a.graphic_alpha_base64 {
+                Some(alpha_b64) if !alpha_b64.is_empty() => Some(
+                    base64::engine::general_purpose::STANDARD
+                        .decode(alpha_b64.as_bytes())
+                        .map_err(|e| format!("signature graphic alpha could not be decoded: {e}"))?,
+                ),
+                _ => None,
+            };
+            Some(AppearanceGraphic { width: w, height: h, rgb, alpha })
+        } else {
+            None
+        };
+        Some(SignAppearance {
+            page: a.page,
+            rect: a.rect,
+            show_name: a.show_name,
+            show_date: a.show_date,
+            show_reason: a.show_reason,
+            show_location: a.show_location,
+            show_labels: a.show_labels,
+            show_border: a.show_border,
+            graphic,
+            graphic_layout: a.graphic_layout,
+        })
+    } else {
+        None
+    };
 
     let opts = SignOptions {
         name,
@@ -181,6 +236,8 @@ pub async fn pdf_sign(
             "form-fill-and-annotate" => Some(crate::pdf::sign::DocMdp::FormFillAndAnnotate),
             other => return Err(format!("{other:?} is not a certification level")),
         },
+        target_field: target_field.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+        appearance: parsed_appearance,
     };
 
     /*

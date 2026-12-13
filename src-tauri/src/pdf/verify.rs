@@ -685,49 +685,138 @@ fn byte_range(sig: &lopdf::Dictionary) -> Option<[u64; 4]> {
     Some(out)
 }
 
+fn sig_field_name(doc: &Document, dict: &lopdf::Dictionary) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut cur: Option<lopdf::Dictionary> = Some(dict.clone());
+    let mut seen = std::collections::HashSet::<(u32, u16)>::new();
+    while let Some(d) = cur {
+        if let Ok(t) = d.get(b"T").and_then(|o| o.as_str()) {
+            let s = super::sign::decode_pdf_text(t);
+            if !s.is_empty() {
+                parts.push(s);
+            }
+        }
+        cur = match d.get(b"Parent") {
+            Ok(Object::Reference(id)) if seen.insert(*id) => {
+                doc.get_object(*id).and_then(|o| o.as_dict()).ok().cloned()
+            }
+            _ => None,
+        };
+    }
+    parts.reverse();
+    parts.join(".")
+}
+
 /// Every signed field, as `(fully-qualified name, signature dictionary)`.
 fn signature_fields(doc: &Document) -> Vec<(String, lopdf::Dictionary)> {
+    use std::collections::HashSet;
+
     let mut out = Vec::new();
-    let Ok(Object::Reference(root)) = doc.trailer.get(b"Root") else {
-        return out;
-    };
-    let Ok(catalog) = doc.get_object(*root).and_then(|o| o.as_dict()) else {
-        return out;
-    };
-    let form = match catalog.get(b"AcroForm") {
-        Ok(Object::Reference(id)) => doc.get_object(*id).and_then(|o| o.as_dict()).ok().cloned(),
-        Ok(Object::Dictionary(d)) => Some(d.clone()),
-        _ => None,
-    };
-    let Some(form) = form else { return out };
-    let fields = match form.get(b"Fields") {
-        Ok(Object::Array(a)) => a.clone(),
-        Ok(Object::Reference(id)) => doc
-            .get_object(*id)
-            .and_then(|o| o.as_array())
-            .cloned()
-            .unwrap_or_default(),
-        _ => return out,
-    };
-    for f in fields {
-        let Ok((_, obj)) = doc.dereference(&f) else { continue };
-        let Ok(dict) = obj.as_dict() else { continue };
-        if dict.get(b"FT").ok().and_then(|o| o.as_name().ok()) != Some(b"Sig") {
-            continue;
+    let mut seen_ids = HashSet::<(u32, u16)>::new();
+    let mut seen_names = HashSet::<String>::new();
+
+    let mut push_dict = |obj_id: Option<(u32, u16)>, dict: &lopdf::Dictionary, fallback_parent: Option<&lopdf::Dictionary>| {
+        if let Some(id) = obj_id {
+            if !seen_ids.insert(id) {
+                return;
+            }
         }
-        let name = dict
-            .get(b"T")
-            .ok()
-            .and_then(|o| o.as_str().ok())
-            .map(|b| String::from_utf8_lossy(b).into_owned())
-            .unwrap_or_default();
-        // ⚠ `/V` absent means an EMPTY field, not a bad signature — skipped, so
-        // it never appears as a verdict about nothing.
-        let Ok(v) = dict.get(b"V") else { continue };
-        if let Ok(sig) = doc.dereference(v).and_then(|(_, o)| o.as_dict()) {
-            out.push((name, sig.clone()));
+        let ft_is_sig = dict.get(b"FT").ok().and_then(|o| o.as_name().ok()) == Some(b"Sig")
+            || fallback_parent
+                .and_then(|p| p.get(b"FT").ok())
+                .and_then(|o| o.as_name().ok())
+                == Some(b"Sig");
+        if !ft_is_sig {
+            return;
+        }
+        let v_obj = dict.get(b"V").ok().or_else(|| fallback_parent.and_then(|p| p.get(b"V").ok()));
+        let Some(v) = v_obj else { return };
+        if matches!(v, Object::Null) {
+            return;
+        }
+        let Ok((_, sig_obj)) = doc.dereference(v) else { return };
+        let Ok(sig) = sig_obj.as_dict() else { return };
+
+        let name = sig_field_name(doc, dict);
+        if !name.is_empty() && !seen_names.insert(name.clone()) {
+            return;
+        }
+        out.push((name, sig.clone()));
+    };
+
+    if let Ok(Object::Reference(root)) = doc.trailer.get(b"Root") {
+        if let Ok(catalog) = doc.get_object(*root).and_then(|o| o.as_dict()) {
+            let form = match catalog.get(b"AcroForm") {
+                Ok(Object::Reference(id)) => doc.get_object(*id).and_then(|o| o.as_dict()).ok().cloned(),
+                Ok(Object::Dictionary(d)) => Some(d.clone()),
+                _ => None,
+            };
+            if let Some(form) = form {
+                let fields = match form.get(b"Fields") {
+                    Ok(Object::Array(a)) => a.clone(),
+                    Ok(Object::Reference(id)) => doc
+                        .get_object(*id)
+                        .and_then(|o| o.as_array())
+                        .cloned()
+                        .unwrap_or_default(),
+                    _ => Vec::new(),
+                };
+                for f in fields {
+                    let obj_id = match f {
+                        Object::Reference(id) => Some(id),
+                        _ => None,
+                    };
+                    let Ok((_, obj)) = doc.dereference(&f) else { continue };
+                    let Ok(dict) = obj.as_dict() else { continue };
+                    if dict.get(b"V").is_ok() {
+                        push_dict(obj_id, dict, None);
+                    } else if let Ok(kids) = dict.get(b"Kids").and_then(|o| o.as_array()) {
+                        for k in kids {
+                            let kid_id = match k {
+                                Object::Reference(id) => Some(*id),
+                                _ => None,
+                            };
+                            if let Ok((_, ko)) = doc.dereference(k) {
+                                if let Ok(kd) = ko.as_dict() {
+                                    push_dict(kid_id, kd, Some(dict));
+                                }
+                            }
+                        }
+                    } else {
+                        push_dict(obj_id, dict, None);
+                    }
+                }
+            }
         }
     }
+
+    // Also walk page /Annots for signature widgets omitted from /AcroForm /Fields.
+    for (_, page_id) in doc.get_pages() {
+        let Ok(page) = doc.get_object(page_id).and_then(|o| o.as_dict()) else { continue };
+        let annots = match page.get(b"Annots") {
+            Ok(Object::Array(a)) => a.clone(),
+            Ok(Object::Reference(id)) => doc
+                .get_object(*id)
+                .and_then(|o| o.as_array())
+                .cloned()
+                .unwrap_or_default(),
+            _ => continue,
+        };
+        for item in annots {
+            let obj_id = match item {
+                Object::Reference(id) => Some(id),
+                _ => None,
+            };
+            let Ok((_, obj)) = doc.dereference(&item) else { continue };
+            let Ok(dict) = obj.as_dict() else { continue };
+            let parent = match dict.get(b"Parent") {
+                Ok(Object::Reference(pid)) => doc.get_object(*pid).and_then(|o| o.as_dict()).ok(),
+                _ => None,
+            };
+            push_dict(obj_id, dict, parent);
+        }
+    }
+
     out
 }
 

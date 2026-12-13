@@ -1,0 +1,625 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { bus, type AppEvents } from "../ipc/bus";
+import { idList, type DigitalId } from "../ipc/commands";
+import { docRegistry } from "../engine/documents/registry";
+import { readSignatures, type SignatureInfo } from "../engine/sign/signatures";
+import {
+  DEFAULT_APPEARANCE,
+  buildSignAppearancePayload,
+  drawAppearancePreview,
+  formatDisplayDate,
+  templateToDraft,
+  type AppearanceDraft,
+  type GraphicLayout,
+} from "../engine/sign/signAppearance";
+import { armSignPlacement } from "../engine/sign/signPlacement";
+import { newId } from "../engine/scene/markup";
+import { useDocumentsStore } from "../state/documentsStore";
+import { useSceneStore } from "../state/sceneStore";
+import { useSettingsStore } from "../state/settingsStore";
+import { ALL_FILES, requestFilePath } from "./common/fileDialogRequest";
+
+const REASON_PRESETS = [
+  "I am approving this document",
+  "I have reviewed this document",
+  "Issued for Construction",
+  "Issued for Permit",
+];
+
+function stemOf(name: string): string {
+  return name.replace(/\.pdf$/i, "").replace(/\.amed$/i, "") || "document";
+}
+
+function isNonZeroRect(r?: [number, number, number, number]): boolean {
+  if (!r) return false;
+  return Math.abs(r[2] - r[0]) > 1 && Math.abs(r[3] - r[1]) > 1;
+}
+
+export function SignDocumentDialog({
+  open,
+  request,
+  onClose,
+}: {
+  open: boolean;
+  request: AppEvents["sign:open"] | null;
+  onClose: () => void;
+}) {
+  const activeDocId = useDocumentsStore((s) => s.activeDocId);
+  const activeDocName = useDocumentsStore((s) => (s.activeDocId ? s.getActive()?.name : null)) ?? "document.pdf";
+  const settings = useSettingsStore((s) => s.settings);
+  const savedGraphics = settings.signatures;
+  const templates = settings.signatureAppearances;
+  const configuredTsa = settings.timestampUrl;
+
+  const [ids, setIds] = useState<DigitalId[]>([]);
+  const [selectedId, setSelectedId] = useState("");
+  const [sigs, setSigs] = useState<SignatureInfo[]>([]);
+  const [hasMarkups, setHasMarkups] = useState(false);
+
+  const [mode, setMode] = useState<"field" | "placed" | "invisible">("invisible");
+  const [targetField, setTargetField] = useState("");
+  const [placed, setPlaced] = useState<{ page: number; rect: [number, number, number, number] } | null>(null);
+
+  const [certify, setCertify] = useState("");
+  const [reason, setReason] = useState("");
+  const [location, setLocation] = useState("");
+  const [useTsa, setUseTsa] = useState(true);
+  const [pass, setPass] = useState("");
+
+  const [templateId, setTemplateId] = useState("");
+  const [draft, setDraft] = useState<AppearanceDraft>({ ...DEFAULT_APPEARANCE });
+  const [saveTplName, setSaveTplName] = useState("");
+  const [savingTpl, setSavingTpl] = useState(false);
+
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const previewRef = useRef<HTMLCanvasElement | null>(null);
+  const graphicImgRef = useRef<HTMLImageElement | null>(null);
+  const [imgTick, setImgTick] = useState(0);
+
+  const reloadIds = async () => {
+    try {
+      const list = await idList();
+      setIds(list);
+      setSelectedId((prev) => (prev && list.some((d) => d.id === prev) ? prev : list[0]?.id ?? ""));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    return bus.on("digitalIds:changed", () => {
+      void reloadIds();
+    });
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    setError(null);
+    setPass("");
+    setBusy(false);
+    setSavingTpl(false);
+    setSaveTplName("");
+    setUseTsa(Boolean(configuredTsa.trim()));
+
+    const activeTpl = templates.find((t) => t.id === settings.activeSignatureAppearanceId) ?? templates[0];
+    setTemplateId(activeTpl?.id ?? "");
+    setDraft(templateToDraft(activeTpl));
+
+    void reloadIds();
+
+    const docId = useDocumentsStore.getState().activeDocId;
+    const rt = docId ? docRegistry.get(docId) : null;
+    if (docId && rt) {
+      setHasMarkups((useSceneStore.getState().scenes[docId]?.markups.length ?? 0) > 0);
+      void readSignatures(rt.pdfBytes.slice(0), settings.trustSystemRoots)
+        .then((all) => {
+          setSigs(all);
+          const unsigned = all.filter((s) => !s.signed);
+          const signedAny = all.some((s) => s.signed);
+          setCertify(request?.certify && !signedAny ? "form-fill" : "");
+
+          if (request?.placement) {
+            setPlaced(request.placement);
+            setMode("placed");
+            setTargetField("");
+          } else if (request?.targetField) {
+            setMode("field");
+            setTargetField(request.targetField);
+            setPlaced(null);
+          } else if (unsigned.length > 0) {
+            setMode("field");
+            setTargetField(unsigned[0].fieldName);
+            setPlaced(null);
+          } else {
+            setMode("invisible");
+            setTargetField("");
+            setPlaced(null);
+          }
+        })
+        .catch(() => {
+          setSigs([]);
+        });
+    }
+  }, [open, request, activeDocId]);
+
+  const unsignedFields = useMemo(() => sigs.filter((s) => !s.signed), [sigs]);
+  const signedFields = useMemo(() => sigs.filter((s) => s.signed), [sigs]);
+  const alreadySigned = signedFields.length > 0;
+  const alreadyCertified = signedFields.some((s) => !!s.certifies);
+  const selectedIdentity = ids.find((d) => d.id === selectedId) ?? null;
+  const selectedFieldObj = unsignedFields.find((f) => f.fieldName === targetField) ?? null;
+
+  const isVisible =
+    (mode === "placed" && placed !== null && isNonZeroRect(placed.rect)) ||
+    (mode === "field" && selectedFieldObj !== null && isNonZeroRect(selectedFieldObj.rect));
+
+  const chosenGraphic = savedGraphics.find((g) => g.id === draft.graphicId) ?? null;
+
+  useEffect(() => {
+    if (!chosenGraphic?.src) {
+      graphicImgRef.current = null;
+      setImgTick((n) => n + 1);
+      return;
+    }
+    const img = new Image();
+    img.onload = () => {
+      graphicImgRef.current = img;
+      setImgTick((n) => n + 1);
+    };
+    img.onerror = () => {
+      graphicImgRef.current = null;
+      setImgTick((n) => n + 1);
+    };
+    img.src = chosenGraphic.src;
+  }, [chosenGraphic?.src]);
+
+  useEffect(() => {
+    if (!open || !isVisible) return;
+    const canvas = previewRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    drawAppearancePreview(ctx, canvas.width, canvas.height, {
+      draft,
+      signerName: selectedIdentity?.subject ?? "Your Name",
+      dateText: formatDisplayDate(),
+      reason: reason.trim(),
+      location: location.trim(),
+      graphicImg: graphicImgRef.current,
+    });
+  }, [open, isVisible, draft, selectedIdentity?.subject, reason, location, imgTick]);
+
+  if (!open) return null;
+
+  const pickOnSheet = () => {
+    if (!activeDocId) return;
+    armSignPlacement(activeDocId, { certify: Boolean(certify) });
+    useSceneStore.getState().setActiveTool("formfield");
+    setPass("");
+    onClose();
+  };
+
+  const applyTemplate = (id: string) => {
+    setTemplateId(id);
+    const tpl = templates.find((t) => t.id === id);
+    setDraft(templateToDraft(tpl));
+    useSettingsStore.getState().update((st) => ({ ...st, activeSignatureAppearanceId: id }));
+  };
+
+  const saveTemplate = () => {
+    const label = saveTplName.trim() || "Custom Appearance";
+    const id = newId();
+    useSettingsStore.getState().update((st) => ({
+      ...st,
+      signatureAppearances: [...st.signatureAppearances, { ...draft, id, name: label }],
+      activeSignatureAppearanceId: id,
+    }));
+    setTemplateId(id);
+    setSaveTplName("");
+    setSavingTpl(false);
+  };
+
+  const submit = async () => {
+    if (!activeDocId || !selectedIdentity || !pass) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const outputPath = await requestFilePath({
+        mode: "save",
+        title: certify ? "Save certified PDF" : "Save signed PDF",
+        formats: [{ label: "PDF", extensions: ["pdf"] }, ALL_FILES],
+        defaultName: `${stemOf(activeDocName)}-signed.pdf`,
+      });
+      if (!outputPath) {
+        setBusy(false);
+        return;
+      }
+
+      let appearancePayload = undefined;
+      if (mode === "placed" && placed) {
+        appearancePayload = await buildSignAppearancePayload({
+          page: placed.page,
+          rect: placed.rect,
+          draft,
+          graphicDataUrl: chosenGraphic?.src,
+        });
+      } else if (mode === "field" && selectedFieldObj && isNonZeroRect(selectedFieldObj.rect) && selectedFieldObj.rect) {
+        appearancePayload = await buildSignAppearancePayload({
+          page: selectedFieldObj.page ?? 0,
+          rect: selectedFieldObj.rect,
+          draft,
+          graphicDataUrl: chosenGraphic?.src,
+        });
+      }
+
+      const [pw, id, subject, why, loc, tsa, mdp, fld] = [
+        pass,
+        selectedIdentity.id,
+        selectedIdentity.subject,
+        reason.trim(),
+        location.trim(),
+        useTsa ? configuredTsa.trim() : "",
+        alreadySigned || alreadyCertified ? "" : certify,
+        mode === "field" && targetField ? targetField : undefined,
+      ];
+      setPass("");
+      onClose();
+
+      bus.emit("sign:document", {
+        outputPath,
+        id,
+        passphrase: pw,
+        name: subject,
+        reason: why,
+        location: loc,
+        timestampUrl: tsa,
+        certify: mdp,
+        targetField: fld,
+        appearance: appearancePayload,
+        openAfter: true,
+      });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setBusy(false);
+    }
+  };
+
+  const canSign = Boolean(activeDocId && selectedIdentity && pass && (mode !== "field" || targetField));
+
+  return (
+    <div className="modal-backdrop">
+      <div className="modal modal-wide">
+        <header className="modal-head">
+          <strong>{certify ? "Certify Document" : "Sign Document"}</strong>
+          <button
+            type="button"
+            className="tool"
+            onClick={() => bus.emit("digitalIds:manage", {})}
+            disabled={busy}
+          >
+            Manage IDs…
+          </button>
+        </header>
+
+        <div className="modal-body">
+          {error && <p className="pnl-note err">{error}</p>}
+
+          {alreadySigned && hasMarkups && (
+            <p className="pnl-note--warn">
+              This document is already signed. Signing appends an incremental signature to the saved PDF so
+              previous signatures stay valid; unexported markups in the viewer cannot be baked into an already
+              signed file.
+            </p>
+          )}
+
+          <section>
+            <h4>1. Placement &amp; Target</h4>
+            <div className="pnl-toolbar">
+              {unsignedFields.length > 0 && (
+                <button
+                  type="button"
+                  className={mode === "field" ? "tool sel" : "tool"}
+                  onClick={() => setMode("field")}
+                >
+                  Existing field ({unsignedFields.length})
+                </button>
+              )}
+              <button
+                type="button"
+                className={mode === "placed" ? "tool sel" : "tool"}
+                onClick={placed ? () => setMode("placed") : pickOnSheet}
+              >
+                {placed ? `Box on page ${placed.page + 1}` : "Place on sheet…"}
+              </button>
+              {mode === "placed" && (
+                <button type="button" className="tool" onClick={pickOnSheet}>
+                  Redraw box…
+                </button>
+              )}
+              <button
+                type="button"
+                className={mode === "invisible" ? "tool sel" : "tool"}
+                onClick={() => setMode("invisible")}
+              >
+                Invisible signature
+              </button>
+            </div>
+
+            {mode === "field" && unsignedFields.length > 0 && (
+              <label className="frow">
+                <span>Signature field</span>
+                <select value={targetField} onChange={(e) => setTargetField(e.target.value)}>
+                  {unsignedFields.map((f) => (
+                    <option key={f.fieldName} value={f.fieldName}>
+                      {f.fieldName}
+                      {f.page !== null ? ` (page ${f.page + 1})` : ""}
+                      {f.required ? " — required" : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            {mode === "placed" && placed && (
+              <p className="hint">
+                Visible signature box on page {placed.page + 1} (
+                {Math.round(Math.abs(placed.rect[2] - placed.rect[0]))}×
+                {Math.round(Math.abs(placed.rect[3] - placed.rect[1]))} pt).
+              </p>
+            )}
+
+            {mode === "invisible" && (
+              <p className="hint">
+                Invisible signatures protect the document without drawing a visible block on the page. Click
+                “Place on sheet…” to draw a visible signature box instead.
+              </p>
+            )}
+          </section>
+
+          <section>
+            <h4>2. Signing Identity &amp; Details</h4>
+            {ids.length === 0 ? (
+              <div className="frow">
+                <span className="hint">No digital ID found on this machine yet.</span>
+                <button type="button" className="tool" onClick={() => bus.emit("digitalIds:manage", {})}>
+                  Create or Import ID…
+                </button>
+              </div>
+            ) : (
+              <label className="frow">
+                <span>Sign as</span>
+                <select value={selectedId} onChange={(e) => setSelectedId(e.target.value)}>
+                  {ids.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.subject}
+                      {d.selfSigned ? " (self-signed)" : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            <label className="frow">
+              <span>Passphrase</span>
+              <input
+                type="password"
+                aria-label="Digital ID passphrase"
+                placeholder="Enter passphrase for selected ID"
+                value={pass}
+                onChange={(e) => setPass(e.target.value)}
+              />
+            </label>
+
+            <label className="frow">
+              <span>Signature type</span>
+              <select
+                value={alreadySigned || alreadyCertified ? "" : certify}
+                disabled={alreadySigned || alreadyCertified}
+                title={
+                  alreadyCertified
+                    ? "Document is already certified"
+                    : alreadySigned
+                      ? "Certification must be the first signature on a document"
+                      : "Sign normally or certify permissions"
+                }
+                onChange={(e) => setCertify(e.target.value)}
+              >
+                <option value="">Approval signature</option>
+                <option value="no-changes">Certify — no further changes allowed</option>
+                <option value="form-fill">Certify — allow form filling and signatures</option>
+                <option value="form-fill-and-annotate">Certify — allow form filling, signatures, and markups</option>
+              </select>
+            </label>
+
+            <label className="frow">
+              <span>Reason</span>
+              <input
+                type="text"
+                list="redline-sign-reasons"
+                placeholder="Optional (e.g. Issued for Construction)"
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+              />
+              <datalist id="redline-sign-reasons">
+                {REASON_PRESETS.map((r) => (
+                  <option key={r} value={r} />
+                ))}
+              </datalist>
+            </label>
+
+            <label className="frow">
+              <span>Location</span>
+              <input
+                type="text"
+                placeholder="Optional (e.g. City, State)"
+                value={location}
+                onChange={(e) => setLocation(e.target.value)}
+              />
+            </label>
+
+            {configuredTsa.trim() ? (
+              <label className="frow check">
+                <input type="checkbox" checked={useTsa} onChange={(e) => setUseTsa(e.target.checked)} />
+                <span>Include trusted timestamp ({configuredTsa.trim()})</span>
+              </label>
+            ) : (
+              <p className="hint">
+                No timestamp authority configured (signing time will use this computer’s clock). Set one in Manage IDs.
+              </p>
+            )}
+          </section>
+
+          {isVisible && (
+            <section>
+              <h4>3. Appearance</h4>
+              <div className="frow">
+                <span>Template</span>
+                <span className="act-reorder">
+                  <select value={templateId} onChange={(e) => applyTemplate(e.target.value)}>
+                    <option value="">Standard Signature</option>
+                    {templates.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                  {!savingTpl ? (
+                    <button type="button" className="tool" onClick={() => setSavingTpl(true)}>
+                      Save template…
+                    </button>
+                  ) : (
+                    <>
+                      <input
+                        type="text"
+                        placeholder="Template name"
+                        value={saveTplName}
+                        onChange={(e) => setSaveTplName(e.target.value)}
+                      />
+                      <button type="button" className="tool" onClick={saveTemplate}>
+                        Save
+                      </button>
+                      <button type="button" className="tool" onClick={() => setSavingTpl(false)}>
+                        Cancel
+                      </button>
+                    </>
+                  )}
+                </span>
+              </div>
+
+              <label className="frow">
+                <span>Graphic / Seal</span>
+                <select
+                  value={draft.graphicId}
+                  onChange={(e) => setDraft((d) => ({ ...d, graphicId: e.target.value }))}
+                >
+                  <option value="">None (text only)</option>
+                  {savedGraphics.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              {draft.graphicId && (
+                <label className="frow">
+                  <span>Graphic layout</span>
+                  <select
+                    value={draft.graphicLayout}
+                    onChange={(e) => setDraft((d) => ({ ...d, graphicLayout: e.target.value as GraphicLayout }))}
+                  >
+                    <option value="left">Graphic left, details right</option>
+                    <option value="top">Graphic above details</option>
+                    <option value="background">Watermark behind details</option>
+                    <option value="only">Graphic only</option>
+                  </select>
+                </label>
+              )}
+
+              <div className="pnl-toolbar">
+                <label className="frow check">
+                  <input
+                    type="checkbox"
+                    checked={draft.showName}
+                    onChange={(e) => setDraft((d) => ({ ...d, showName: e.target.checked }))}
+                  />
+                  <span>Name</span>
+                </label>
+                <label className="frow check">
+                  <input
+                    type="checkbox"
+                    checked={draft.showDate}
+                    onChange={(e) => setDraft((d) => ({ ...d, showDate: e.target.checked }))}
+                  />
+                  <span>Date</span>
+                </label>
+                <label className="frow check">
+                  <input
+                    type="checkbox"
+                    checked={draft.showReason}
+                    onChange={(e) => setDraft((d) => ({ ...d, showReason: e.target.checked }))}
+                  />
+                  <span>Reason</span>
+                </label>
+                <label className="frow check">
+                  <input
+                    type="checkbox"
+                    checked={draft.showLocation}
+                    onChange={(e) => setDraft((d) => ({ ...d, showLocation: e.target.checked }))}
+                  />
+                  <span>Location</span>
+                </label>
+                <label className="frow check">
+                  <input
+                    type="checkbox"
+                    checked={draft.showLabels}
+                    onChange={(e) => setDraft((d) => ({ ...d, showLabels: e.target.checked }))}
+                  />
+                  <span>Field labels</span>
+                </label>
+                <label className="frow check">
+                  <input
+                    type="checkbox"
+                    checked={draft.showBorder}
+                    onChange={(e) => setDraft((d) => ({ ...d, showBorder: e.target.checked }))}
+                  />
+                  <span>Border</span>
+                </label>
+              </div>
+
+              <div>
+                <canvas
+                  ref={previewRef}
+                  width={360}
+                  height={112}
+                  aria-label="Live signature appearance preview"
+                  style={{ display: "block", width: "100%", maxWidth: 360, height: 112 }}
+                />
+              </div>
+            </section>
+          )}
+        </div>
+
+        <div className="modal-foot">
+          <span className="hint">Writes a signed copy and opens it immediately.</span>
+          <div className="btn-row">
+            <button type="button" className="tool" onClick={onClose} disabled={busy}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="tool active"
+              disabled={busy || !canSign}
+              onClick={() => void submit()}
+            >
+              {busy ? "Signing…" : certify ? "Certify & Save…" : "Sign & Save…"}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

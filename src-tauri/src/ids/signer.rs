@@ -888,6 +888,7 @@ mod end_to_end {
                 signed_at: super::super::commands::pdf_date_now(),
                 certify: None,
                 kind: crate::pdf::sign::SigKind::Signature,
+                ..Default::default()
             };
             let signed = sign(&base, &opts, |d| {
                 detached_cms(&s, d, super::tests::now()).map_err(|e| e.to_string())

@@ -19,6 +19,24 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.7.7 R — 2026-12-13
+### Added
+
+- **Visible digital signatures & click-to-sign.** Click any unsigned signature box on the sheet, press **Sign…** on an awaiting field in the Signatures panel, or drag a signature box directly on the page to open the **Sign Document** dialog with a live appearance preview, saved appearance templates, reusable wet-ink/seal graphics, Reason presets, Location, Sign vs. Certify (DocMDP), and optional RFC 3161 timestamping.
+- **Document signature status bar.** A slim bar above the viewport reports whether the open PDF is verified, signed with an untrusted certificate, modified after signing, or awaiting signatures, with one-click **Sign Next Field…** and **Signatures** shortcuts.
+
+### Changed
+
+- **Document-first Signatures panel.** Document signatures and awaiting fields now appear first; Digital IDs, Trusted Certificates, Appearance templates, and Timestamp settings live in **Manage IDs…**, and visual wet-ink stamps sit in a collapsible **Fill & Sign (Visual Stamp)** section at the bottom.
+
+### Fixed
+
+- Countersigning an already-signed PDF now appends incrementally without rewriting and invalidating prior signatures, assigns unique field names (`Signature1`, `Signature2`, …), binds cleanly into existing unsigned signature fields, and opens the newly signed PDF automatically.
+
+### Removed
+
+---
+
 ## 0.7.6 R — 2026-12-13
 ### Added
 

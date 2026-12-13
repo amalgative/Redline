@@ -170,6 +170,7 @@ const BRIDGED: {
    */
   { rust: "SignerRequest", mode: "passthrough", file: "ipc/commands.ts", anchor: "DocusignSignerRequest" },
   { rust: "TabRequest", mode: "passthrough", file: "ipc/commands.ts", anchor: "DocusignTabRequest" },
+  { rust: "SignAppearanceInput", mode: "passthrough", file: "ipc/commands.ts", anchor: "SignAppearancePayload" },
   { rust: "CommitRow", mode: "passthrough", file: "engine/version/repo.ts", anchor: "Commit" },
   { rust: "EntryRow", mode: "passthrough", file: "engine/version/repo.ts", anchor: "CommitEntry" },
   { rust: "BlobRow", mode: "passthrough", file: "engine/version/repo.ts", anchor: "Blob" },

@@ -281,12 +281,16 @@ import { ApprovalDialog } from "./ai/ApprovalDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { PasswordDialog } from "./PasswordDialog";
 import { DocusignSendDialog } from "./DocusignSendDialog";
+import { SignDocumentDialog } from "./SignDocumentDialog";
+import { ManageDigitalIdsDialog } from "./ManageDigitalIdsDialog";
+import { SignatureBanner } from "./SignatureBanner";
+import { readSignatureWidgets } from "../engine/sign/signatures";
 import { describeSkew, detectPageSkew } from "../engine/ocr/pageSkew";
 import { askPassword, usePasswordStore } from "../state/passwordStore";
 import { setAiHost } from "../engine/ai/runtime";
 import { useAppStore } from "../state/store";
 import { useLayoutStore } from "../state/layoutStore";
-import { bus } from "../ipc/bus";
+import { bus, type AppEvents } from "../ipc/bus";
 import { confirmAction, useConfirmStore } from "../state/confirmStore";
 import { useUpdaterStore } from "../state/updaterStore";
 import { UpdatePanel } from "../updater/ui/UpdatePanel";
@@ -1324,6 +1328,8 @@ export default function App() {
   const [docusignOpen, setDocusignOpen] = useState(false);
   const [docusignPdf, setDocusignPdf] = useState<ArrayBuffer | null>(null);
   const [docusignName, setDocusignName] = useState("document.pdf");
+  const [signReq, setSignReq] = useState<AppEvents["sign:open"] | null>(null);
+  const [manageIdsOpen, setManageIdsOpen] = useState(false);
   const [newPdfOpen, setNewPdfOpen] = useState(false);
   const [extractOpen, setExtractOpen] = useState(false);
   /**
@@ -5113,6 +5119,9 @@ export default function App() {
     [],
   );
 
+  useEffect(() => bus.on("sign:open", (req) => setSignReq(req)), []);
+  useEffect(() => bus.on("digitalIds:manage", () => setManageIdsOpen(true)), []);
+
   useEffect(
     () =>
       bus.on("sign:document", (e) => {
@@ -5124,8 +5133,17 @@ export default function App() {
             return;
           }
           try {
-            const baked = await exportOptionsFor(docId, rt, () => {});
-            const out = await exportAnnotatedPdf(rt.pdfBytes.slice(0), baked.markups, baked.options);
+            // Countersigning must append incrementally to the already-signed PDF
+            // bytes — baking through pdf-lib would rewrite every byte and break
+            // existing signatures.
+            const alreadySigned = (await readSignatureWidgets(rt.pdfBytes.slice(0))).some((w) => w.signed);
+            let out: Uint8Array;
+            if (alreadySigned) {
+              out = new Uint8Array(rt.pdfBytes.slice(0));
+            } else {
+              const baked = await exportOptionsFor(docId, rt, () => {});
+              out = await exportAnnotatedPdf(rt.pdfBytes.slice(0), baked.markups, baked.options);
+            }
             await signDocument({
               pdf: out,
               outputPath: e.outputPath,
@@ -5136,22 +5154,25 @@ export default function App() {
               location: e.location,
               timestampUrl: e.timestampUrl,
               certify: e.certify,
+              targetField: e.targetField,
+              appearance: e.appearance,
             });
             setNotice(
               `${e.certify ? "Certified" : "Signed"} — written to ${e.outputPath.split("/").pop() ?? e.outputPath}`,
             );
+            if (e.openAfter !== false && hasTauri()) {
+              await openPath(e.outputPath);
+            }
+            bus.emit("signatures:changed", { docId });
           } catch (err) {
             // ⚠ SHOWN. "Wrong passphrase" is the one message the whole store
             // goes to trouble to distinguish, and swallowing it here throws
             // that away at the last step.
-            // ⚠⚠ `setError`, NOT `setNotice` — the colour IS the message, and the
-            // one this carries most often is "wrong passphrase", which the
-            // store goes to real trouble to distinguish from "invalid file".
             setError(err instanceof Error ? err.message : String(err));
           }
         })();
       }),
-    [setError, setNotice],
+    [openPath, setError, setNotice],
   );
 
   /**
@@ -5644,6 +5665,7 @@ export default function App() {
       <div className="app">
         <MenuBar />
         {quickSettingsEdge === "top" && <PropertiesBar />}
+        <SignatureBanner />
 
         <div className="stage-row">
           {quickSettingsEdge === "left" && <PropertiesBar />}
@@ -5683,6 +5705,15 @@ export default function App() {
           pdf={docusignPdf}
           fileName={docusignName}
           onClose={() => setDocusignOpen(false)}
+        />
+        <SignDocumentDialog
+          open={signReq !== null}
+          request={signReq}
+          onClose={() => setSignReq(null)}
+        />
+        <ManageDigitalIdsDialog
+          open={manageIdsOpen}
+          onClose={() => setManageIdsOpen(false)}
         />
         <NewPdfDialog
           open={newPdfOpen}
