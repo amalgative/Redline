@@ -256,11 +256,11 @@ export function planRelease(v, bump, releaseTags, today) {
  */
 
 /**
- * The updater endpoint with its CHANNEL segment set — `…/releases/download/feed-<channel>/{{target}}-{{arch}}.json`
- * (or legacy `…/<product>/<channel>/{{target}}-{{arch}}.json`). Anything else is returned unchanged.
+ * The updater endpoint with its CHANNEL segment set — `…/releases/download/updates-<channel>/{{target}}-{{arch}}.json`
+ * (or legacy `feed-<channel>` / `…/<product>/<channel>/{{target}}-{{arch}}.json`). Anything else is returned unchanged.
  */
 export function endpointForChannel(endpoint, channel) {
-  const gh = endpoint.replace(/^(https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/download\/)feed-[^/]+(\/\{\{target\}\}-\{\{arch\}\}\.json)$/, `$1feed-${channel}$2`);
+  const gh = endpoint.replace(/^(https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/download\/)(feed|updates)-[^/]+(\/\{\{target\}\}-\{\{arch\}\}\.json)$/, `$1$2-${channel}$3`);
   if (gh !== endpoint) return gh;
   return endpoint.replace(/^(https:\/\/[^/]+\/[^/]+\/)[^/]+(\/\{\{target\}\}-\{\{arch\}\}\.json)$/, `$1${channel}$2`);
 }

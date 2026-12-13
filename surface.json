@@ -1,11 +1,8 @@
 {
   "panels": {
-    "3d-model": "preview",
     "ai": "shipped",
     "audit-log": "shipped",
     "bookmarks": "shipped",
-    "collaboration": "preview",
-    "color-palettes": "preview",
     "files": "shipped",
     "flags": "shipped",
     "forms": "shipped",
@@ -13,7 +10,6 @@
     "links": "shipped",
     "measurements": "shipped",
     "pages": "shipped",
-    "planroom": "preview",
     "properties": "shipped",
     "redaction": "shipped",
     "search": "shipped",

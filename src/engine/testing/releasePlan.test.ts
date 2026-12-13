@@ -125,6 +125,10 @@ test("⚠⚠ feeds: a build reaches its own channel's installs and every LESS st
 });
 
 test("⚠ the endpoint follows the channel — only the channel segment moves", () => {
+  const upd = "https://github.com/amalgative/Redline/releases/download/updates-beta/{{target}}-{{arch}}.json";
+  assert.equal(endpointForChannel(upd, "rc"), "https://github.com/amalgative/Redline/releases/download/updates-rc/{{target}}-{{arch}}.json");
+  assert.equal(endpointForChannel(upd, "release"), "https://github.com/amalgative/Redline/releases/download/updates-release/{{target}}-{{arch}}.json");
+  assert.equal(endpointForChannel(upd, "beta"), upd);
   const gh = "https://github.com/amalgative/Redline/releases/download/feed-beta/{{target}}-{{arch}}.json";
   assert.equal(endpointForChannel(gh, "rc"), "https://github.com/amalgative/Redline/releases/download/feed-rc/{{target}}-{{arch}}.json");
   assert.equal(endpointForChannel(gh, "release"), "https://github.com/amalgative/Redline/releases/download/feed-release/{{target}}-{{arch}}.json");
@@ -404,7 +408,7 @@ test("⚠ release.mjs's heading and releaseFacts agree — the release commit mu
 
 test("⚠⚠ a release refuses an updater key that is missing, Draft's, or not wired to sign and fetch", () => {
   const fp = (k: string) => k.startsWith("DEV") ? "a9844c6847878b4a" : k.startsWith("DRAFT") ? "769e6e556f428029" : "2b1360916ee4b1d6";
-  const good = { bundle: { createUpdaterArtifacts: true }, plugins: { updater: { pubkey: "REDLINE", endpoints: ["https://github.com/amalgative/Redline/releases/download/feed-beta/{{target}}-{{arch}}.json"] } } };
+  const good = { bundle: { createUpdaterArtifacts: true }, plugins: { updater: { pubkey: "REDLINE", endpoints: ["https://github.com/amalgative/Redline/releases/download/updates-beta/{{target}}-{{arch}}.json"] } } };
   assert.equal(updaterKeyRefusal(good, fp), null, "Redline's own, signing, with an endpoint — the control");
   assert.match(updaterKeyRefusal({}, fp) ?? "", /no plugins\.updater\.pubkey/);
   assert.match(updaterKeyRefusal({ ...good, plugins: { updater: { ...good.plugins.updater, pubkey: "DEV" } } }, fp) ?? "", /DEVELOPMENT/);

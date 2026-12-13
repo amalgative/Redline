@@ -19,6 +19,21 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.7.6 R — 2026-12-13
+### Added
+
+### Changed
+
+### Fixed
+
+- Publish self-update manifests to `updates-<channel>` GitHub Release feeds.
+
+### Removed
+
+- Preview-stage panels (3D Model, Collaboration, Color Palettes, Planroom) are hidden on the release channel (they remain available on preview/dev builds).
+
+---
+
 ## 0.7.5 R — 2026-12-12
 ### Added
 

@@ -73,7 +73,7 @@ const GOOD = {
   [`rpm/${PRODUCT}-${VERSION}-1.x86_64.rpm`]: "rpm",
 };
 
-test("⚠ the control: a correct Linux build publishes — AppImage upload name drops version, feeds write to feed-beta", () => {
+test("⚠ the control: a correct Linux build publishes — AppImage upload name drops version, feeds write to updates-beta", () => {
   const root = appRoot(GOOD);
   try {
     const { code, puts, out } = dryRun(root);
@@ -83,7 +83,7 @@ test("⚠ the control: a correct Linux build publishes — AppImage upload name 
     assert.ok(puts.some((l) => l.includes(`v${VERSION}-beta/Amalgative-Redline_amd64.AppImage`)), out);
     assert.ok(puts.some((l) => l.includes(`v${VERSION}-beta/Amalgative-Redline_${VERSION}_amd64.deb`)), out);
     assert.ok(puts.some((l) => l.includes(`v${VERSION}-beta/Amalgative-Redline-${VERSION}-1.x86_64.rpm`)), out);
-    assert.ok(puts.some((l) => l.includes("feed-beta/linux-x86_64.json")), out);
+    assert.ok(puts.some((l) => l.includes("updates-beta/linux-x86_64.json")), out);
   } finally {
     root.cleanup();
   }
@@ -176,7 +176,7 @@ test("⚠⚠ Tauri 2 bare macOS .app.tar.gz infers arch from companion .dmg and 
     assert.equal(code, 0, out);
     assert.equal(puts.length, 4, `dmg + tar.gz + sig + feed expected:\n${out}`);
     assert.ok(puts.some((l) => l.includes(`v${VERSION}-beta/Amalgative-Redline_aarch64.app.tar.gz`)), out);
-    assert.ok(puts.some((l) => l.includes("feed-beta/darwin-aarch64.json")), out);
+    assert.ok(puts.some((l) => l.includes("updates-beta/darwin-aarch64.json")), out);
     assert.ok(
       out.includes('"darwin-aarch64":{"signature":"MAC-SIG","url":"https://github.com/amalgative/Redline/releases/download/v0.7.5-beta/Amalgative-Redline_aarch64.app.tar.gz"}'),
       out,
@@ -279,15 +279,15 @@ test("⚠⚠ the updater manifest: each Windows installer under its own key, the
           return [key, JSON.parse(json.join(" "))];
         }),
     );
-    assert.deepEqual(Object.keys(manifests).sort(), ["feed-beta/linux-x86_64.json", "feed-beta/windows-x86_64.json"], out);
-    const win = manifests["feed-beta/windows-x86_64.json"];
+    assert.deepEqual(Object.keys(manifests).sort(), ["updates-beta/linux-x86_64.json", "updates-beta/windows-x86_64.json"], out);
+    const win = manifests["updates-beta/windows-x86_64.json"];
     const base = `https://github.com/${PUBLIC_REPO}/releases/download/v${VERSION}-beta`;
     assert.deepEqual(win, {
       "windows-x86_64-msi": { signature: "MSI-SIG", url: `${base}/Amalgative-Redline_${VERSION}_x64_en-US.msi` },
       "windows-x86_64-nsis": { signature: "EXE-SIG", url: `${base}/Amalgative-Redline_${VERSION}_x64-setup.exe` },
       "windows-x86_64": { signature: "EXE-SIG", url: `${base}/Amalgative-Redline_${VERSION}_x64-setup.exe` },
     });
-    assert.deepEqual(Object.keys(manifests["feed-beta/linux-x86_64.json"]), ["linux-x86_64"]);
+    assert.deepEqual(Object.keys(manifests["updates-beta/linux-x86_64.json"]), ["linux-x86_64"]);
   } finally {
     root.cleanup();
   }
@@ -295,9 +295,9 @@ test("⚠⚠ the updater manifest: each Windows installer under its own key, the
 
 test("⚠⚠ an rc is written into the beta feed too, and a release into beta and rc", () => {
   const want: Record<string, string[]> = {
-    beta: ["feed-beta/linux-x86_64.json"],
-    rc: ["feed-beta/linux-x86_64.json", "feed-rc/linux-x86_64.json"],
-    release: ["feed-beta/linux-x86_64.json", "feed-rc/linux-x86_64.json", "feed-release/linux-x86_64.json"],
+    beta: ["updates-beta/linux-x86_64.json"],
+    rc: ["updates-beta/linux-x86_64.json", "updates-rc/linux-x86_64.json"],
+    release: ["updates-beta/linux-x86_64.json", "updates-rc/linux-x86_64.json", "updates-release/linux-x86_64.json"],
   };
   for (const channel of Object.keys(want)) {
     const root = appRoot(GOOD);

@@ -2,8 +2,8 @@
 /**
  * Publish a built release to GitHub Releases, and write the update feeds.
  *
- *   https://github.com/amalgative/Redline/releases/download/v<canonical>/<artifact>            immutable
- *   https://github.com/amalgative/Redline/releases/download/feed-<channel>/<target>-<arch>.json   rewritten
+ *   https://github.com/amalgative/Redline/releases/download/v<canonical>/<artifact>               immutable
+ *   https://github.com/amalgative/Redline/releases/download/updates-<channel>/<target>-<arch>.json   rewritten
  *
  * ⚠⚠ **A VERSION'S ASSETS ARE IMMUTABLE AND THIS REFUSES TO OVERWRITE ONE.** An artifact
  * that changes under an installed app is the worst failure this system can have: the

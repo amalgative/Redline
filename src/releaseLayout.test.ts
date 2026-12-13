@@ -51,7 +51,7 @@ test("⛔ uploadName: an AppImage loses its `_X.Y.Z_`, and nothing else does", (
 
 test("⛔ the addresses: one repository, a tag per version, a release per channel's feed", () => {
   assert.equal(PUBLIC_REPOSITORY, PRODUCT_REPO);
-  assert.equal(updaterEndpoint("beta"), `https://github.com/${PRODUCT_REPO}/releases/download/feed-beta/{{target}}-{{arch}}.json`);
+  assert.equal(updaterEndpoint("beta"), `https://github.com/${PRODUCT_REPO}/releases/download/updates-beta/{{target}}-{{arch}}.json`);
   assert.equal(
     assetUrl(versionTag("0.7.5-beta"), "Amalgative-Redline_amd64.AppImage"),
     `https://github.com/${PRODUCT_REPO}/releases/download/v0.7.5-beta/Amalgative-Redline_amd64.AppImage`,
@@ -66,7 +66,7 @@ test("⛔ the addresses: one repository, a tag per version, a release per channe
       assert.ok(FEED_CHANNELS.includes(feed), `${channel} writes ${feed}`);
     }
   }
-  assert.equal(feedTag("beta"), "feed-beta");
+  assert.equal(feedTag("beta"), "updates-beta");
 });
 
 test("⛔⛔ the old feed address redirects to the new feed, file for file", () => {
