@@ -8,8 +8,7 @@
       "binaries/lib/*": "lib/",
       "binaries/tessdata/*": "tessdata/",
       "binaries/tessdata/configs/*": "tessdata/configs/",
-      "binaries/tessdata/tessconfigs/*": "tessdata/tessconfigs/",
-      "binaries/licences/*": "licences/"
+      "binaries/tessdata/tessconfigs/*": "tessdata/tessconfigs/"
     }
   }
 }

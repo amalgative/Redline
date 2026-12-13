@@ -146,6 +146,9 @@ function repack(appImage) {
     return;
   }
 
+  const ch = spawnSync("chmod", ["-R", "a+rX", appDir], { stdio: "inherit" });
+  if (ch.status !== 0) fail(`could not normalize AppDir permissions (chmod exit ${ch.status})`);
+
   const cache = process.env.XDG_CACHE_HOME || join(homedir(), ".cache");
   const plugin = process.env.LINUXDEPLOY_PLUGIN_APPIMAGE || join(cache, "tauri", "linuxdeploy-plugin-appimage.AppImage");
   if (!existsSync(plugin)) fail(`${plugin} is not there — it is the packer Tauri's own build downloaded; run \`npm run tauri build\` first`);

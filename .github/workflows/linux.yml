@@ -72,7 +72,7 @@ jobs:
           elif [ -z "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" ]; then
             unset TAURI_SIGNING_PRIVATE_KEY_PASSWORD
           fi
-          npm run tauri build -- --config src-tauri/tauri.ocr.conf.json
+          npm run tauri build -- --config src-tauri/tauri.ocr.conf.json --config src-tauri/tauri.ocr.linux.conf.json
 
       - name: What was produced
         if: always()
