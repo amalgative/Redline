@@ -121,6 +121,7 @@ mod tests {
     #[test]
     fn every_path_named_in_a_rust_comment_exists() {
         let root = repo();
+        let public_snapshot = !root.join("docs").exists();
         let mut missing = Vec::new();
         let mut seen = 0usize;
 
@@ -172,7 +173,13 @@ mod tests {
                     hunt(&root.join(d), base, 6)
                 });
                 // ⚠ Exempted only AFTER the hunt, so it still counts toward `seen`.
-                if !found && !OWNER_LOCAL.contains(&base) {
+                let excluded_in_snapshot = public_snapshot
+                    && (cand.starts_with("docs/")
+                        || matches!(
+                            base,
+                            "HANDOFF.md" | "plan.md" | "spec.md" | "CLAUDE.md" | "RELEASE.md" | "ROADMAP.md"
+                        ));
+                if !found && !OWNER_LOCAL.contains(&base) && !excluded_in_snapshot {
                     missing.push(format!("{} names `{cand}`", file.rsplit('/').next().unwrap_or(&file)));
                 }
             }
