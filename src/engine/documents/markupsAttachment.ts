@@ -1,4 +1,4 @@
-import { MARKUPS_ATTACHMENT } from "../export/exportPdf";
+import { MARKUPS_ATTACHMENT } from "../export/pdf/payloadData";
 
 /** pdf.js's attachment shape, as `PDFDocumentProxy.getAttachments` returns it. */
 export type PdfJsAttachments = Record<string, { filename?: string; content?: Uint8Array } | undefined> | null;

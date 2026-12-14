@@ -132,3 +132,15 @@ test("⚠ the confirm mentions unmatched and empty source fields", () => {
   assert.match(msg, /not in this document/i);
   assert.match(msg, /empty there/i);
 });
+
+test("⚠ readFormValues returns full radio group option names, not 1-character truncation", async () => {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([200, 200]);
+  const r = doc.getForm().createRadioGroup("Tier");
+  r.addOptionToPage("Option 1", page, { x: 10, y: 10, width: 12, height: 12 });
+  r.addOptionToPage("Option 2", page, { x: 40, y: 10, width: 12, height: 12 });
+  r.select("Option 2");
+  const bytes = await doc.save();
+  const values = await readFormValues(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
+  assert.deepEqual(values.find((v) => v.name === "Tier"), { name: "Tier", value: "Option 2" });
+});

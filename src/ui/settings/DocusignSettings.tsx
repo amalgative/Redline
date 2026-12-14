@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { redlineHost } from "../../licensing/redlineHost";
 import { useSettingsStore } from "../../state/settingsStore";
 import {
+  hasTauri,
   docusignBeginConnect,
   docusignCompleteConnect,
   docusignDisconnect,
@@ -36,6 +37,8 @@ export function DocusignSettings() {
   const [session, setSession] = useState<DocusignSession | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const desktop = hasTauri();
+  const desktopReason = desktop ? undefined : "DocuSign accounts require the Amalgative Redline desktop app.";
 
   useEffect(() => {
     // ⚠ Failure is SILENT here and only here: in a browser build there is no
@@ -128,11 +131,12 @@ export function DocusignSettings() {
         <button
           type="button"
           className="tool"
-          disabled={busy || !settings.docusignIntegrationKey.trim()}
+          disabled={!desktop || busy || !settings.docusignIntegrationKey.trim()}
           title={
-            settings.docusignIntegrationKey.trim()
+            desktopReason ??
+            (settings.docusignIntegrationKey.trim()
               ? "Sign in to DocuSign in your browser"
-              : "Enter an integration key first"
+              : "Enter an integration key first")
           }
           onClick={() => void connect()}
         >
@@ -146,8 +150,8 @@ export function DocusignSettings() {
         <button
           type="button"
           className="tool"
-          disabled={busy || !settings.docusignIntegrationKey.trim()}
-          title="Bring back a connection saved on this computer, without signing in again"
+          disabled={!desktop || busy || !settings.docusignIntegrationKey.trim()}
+          title={desktopReason ?? "Bring back a connection saved on this computer, without signing in again"}
           onClick={() => void restore()}
         >
           Use saved connection
@@ -155,8 +159,8 @@ export function DocusignSettings() {
         <button
           type="button"
           className="tool"
-          disabled={busy || !session?.connected}
-          title="Forget this connection, and remove the saved credential from this computer"
+          disabled={!desktop || busy || !session?.connected}
+          title={desktopReason ?? "Forget this connection, and remove the saved credential from this computer"}
           onClick={() => void docusignDisconnect().then(setSession)}
         >
           Disconnect

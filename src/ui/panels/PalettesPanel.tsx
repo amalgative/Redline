@@ -42,19 +42,12 @@ const claimSettingsUndo = claimUndoScope("settings");
  * - **§796 hatch patterns** — an editor plus `.pat` import, collected in sets.
  *   `engine/palettes/hatchSets.ts` and `engine/palettes/patFile.ts`.
  *
- * ## ⚠⚠ THE LINE-STYLE AND HATCH CLAUSE THAT IS NOT BUILT, SAID ON SCREEN TOO
+ * ## Line-style and hatch application
  *
- * §725 and §796 each END with a sentence about APPLICATION — a new style
- * *"will appear in the Style lists"*, a new pattern *"in the Hatch dropdowns"*.
- * **Neither is built**, because `MarkupStyle.lineStyle` and `MarkupStyle.hatch`
- * are closed unions that the canvas renderer, the exporter and the markup schema
- * all switch on. Each section carries a note saying so, `activityPanels.ts`'s
- * `reason` says it, ROADMAP row 18 says it, and `sourceHygiene.test.ts` holds
- * the claim with a probe that fires the day either ships.
- *
- * ⚠ Saying it in four places is the feature, not decoration: this repo shipped
- * Flag as complete from a one-line ROADMAP entry while `Feature_list.md`
- * §1554-1625 specified about twice as much.
+ * §725 and §796 custom line styles (`lineStylePath.ts` / `lineStyleChoices.ts`)
+ * and custom hatch patterns (`hatchSets.ts` / `hatchChoices.ts`) now appear in
+ * the Style and Hatch pickers (`PropertiesBar` and `PropertiesPanel`) and render
+ * on screen as well as baking to PDF and XFDF.
  *
  * ## ⚠⚠ THE PREVIEWS READ ONE TABLE EACH, THEY DO NOT RESTATE ANY
  *

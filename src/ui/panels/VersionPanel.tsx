@@ -359,8 +359,8 @@ export function VersionPanel({ api }: { api: DockviewPanelApi }) {
           // ⚠ An ANSWER, not an error — the same distinction `version.list`
           // draws. A plain PDF simply has no history yet.
           <p className="pnl-note">
-            {doc.name} has no <code>.amed</code> project file, so it has no version history yet. Save it as a
-            project to start one.
+            {doc.name} has no <code>.amed</code> project file, so it has no version history yet. Use{" "}
+            <strong>File ▸ Save As…</strong> to save the PDF to disk and start version history.
           </p>
         ) : commits.length === 0 ? (
           <p className="pnl-note">No versions yet — commit to create a restore point you can come back to.</p>

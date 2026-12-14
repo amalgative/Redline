@@ -15,7 +15,11 @@ import { ColorField } from "../common/ColorField";
 import { COLOR_FIELD_TEXT } from "../colorFieldText";
 import { SizeSelect } from "../common/SizeSelect";
 import { Select } from "../common/Select";
-import { LINE_STYLE_OPTS } from "../lineStyles";
+import type { HatchId } from "../../engine/scene/hatch";
+import { customHatchOf, type CustomHatchPattern } from "../../engine/palettes/hatchSets";
+import type { CustomLineStyle } from "../../engine/palettes/lineStyleSets";
+import { hatchChoices, hatchChoiceValue } from "../hatchChoices";
+import { lineStyleChoices, lineStyleChoiceValue } from "../lineStyleChoices";
 import { labelPatch, markupLabel } from "../../engine/scene/markupLabel";
 
 /**
@@ -30,7 +34,14 @@ import { labelPatch, markupLabel } from "../../engine/scene/markupLabel";
 const WIDTH_PRESETS = [0.5, 1, 2, 3, 4, 6, 8, 12];
 const pct = (v: number | undefined, dflt = 1) => Math.round((v ?? dflt) * 100);
 const fmt = (n: number) => (Math.abs(n) >= 100 ? n.toFixed(0) : n.toFixed(1));
-const NAV_TOOLS = new Set(["select", "pan", "zoom", "textselect", "stamp", "setscale", "regionscale", "labelregion"]);
+const NAV_TOOLS = new Set([
+  "select", "pan", "zoom", "textselect", "loupe", "lasso", "eraser",
+  "redactselect", "signature", "setscale", "setorigin", "regionscale",
+  "labelregion", "snapshotregion", "croppage", "eraseregion", "edittext",
+  "editparagraph", "formfield", "hyperlink", "visualregion", "space",
+  "spacepoly", "polygoncutout", "ellipsecutout", "matchline",
+  "stitchregion", "capture", "stamp", "image", "registerpoint",
+]);
 const FILL_TYPES = new Set(["rectangle", "ellipse", "polygon", "area", "highlight"]);
 /** The style-override slot in settings.toolDefaults for a drawing tool. */
 function toolSlot(tool: string): "measure" | "line" | "rectangle" | "ellipse" | "arrow" | "global" {
@@ -48,6 +59,8 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
   const pendingSubject = useSceneStore((s) => s.pendingSubject);
   const settings = useSettingsStore((s) => s.settings);
   const statuses = settings.markupStatuses;
+  const hatchSets = settings.hatchPatternSets;
+  const lineStyleSets = settings.lineStyleSets;
 
   // Undo coalescing: capture `before` on the first change of an interaction,
   // live-replace (repaints via the scene subscription), commit once on release.
@@ -180,11 +193,24 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
               </label>
               <label className="pnl-field">
                 <span>Line style</span>
-                <Select<LineStyle>
-                  value={((ts.lineStyle as LineStyle) ?? "solid")}
+                <Select<string>
+                  value={lineStyleChoiceValue(
+                    { lineStyle: (ts.lineStyle as LineStyle) ?? "solid", customLine: ts.customLine as CustomLineStyle | undefined },
+                    [activeTool],
+                    lineStyleSets,
+                  )}
                   ariaLabel="Line style"
-                  onChange={(v) => setToolShape({ lineStyle: v })}
-                  options={LINE_STYLE_OPTS}
+                  onChange={(v) => {
+                    const shapeArg = { lineStyle: (ts.lineStyle as LineStyle) ?? "solid", customLine: ts.customLine };
+                    const choice = lineStyleChoices(shapeArg, [activeTool], lineStyleSets).find((c) => c.value === v);
+                    if (!choice || choice.value === "custom:kept") return;
+                    setToolShape(choice.patch);
+                  }}
+                  options={lineStyleChoices(
+                    { lineStyle: (ts.lineStyle as LineStyle) ?? "solid", customLine: ts.customLine },
+                    [activeTool],
+                    lineStyleSets,
+                  ).map(({ value, label }) => ({ value, label }))}
                 />
               </label>
               <label className="pnl-field">
@@ -214,6 +240,63 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
                   />
                 </label>
               )}
+              {hasFill && ts.fillColor != null && (
+                <label className="pnl-field">
+                  <span>Hatch</span>
+                  <Select<string>
+                    value={hatchChoiceValue(
+                      {
+                        hatch: ts.hatch as HatchId | undefined,
+                        customHatch: ts.customHatch as CustomHatchPattern | undefined,
+                        fillColor: (ts.fillColor as string | null) ?? null,
+                      },
+                      hatchSets,
+                    )}
+                    ariaLabel="Hatch / fill pattern"
+                    onChange={(v) => {
+                      const shapeArg = {
+                        hatch: ts.hatch as HatchId | undefined,
+                        customHatch: ts.customHatch,
+                        fillColor: (ts.fillColor as string | null) ?? null,
+                      };
+                      const choice = hatchChoices(shapeArg, hatchSets).find((c) => c.value === v);
+                      if (!choice || choice.value === "custom:kept") return;
+                      setToolShape({ hatch: choice.hatch, customHatch: choice.customHatch });
+                    }}
+                    options={hatchChoices(
+                      {
+                        hatch: ts.hatch as HatchId | undefined,
+                        customHatch: ts.customHatch,
+                        fillColor: (ts.fillColor as string | null) ?? null,
+                      },
+                      hatchSets,
+                    ).map(({ value, label }) => ({ value, label }))}
+                  />
+                </label>
+              )}
+              {hasFill &&
+                ts.fillColor != null &&
+                (ts.hatch ||
+                  customHatchOf({ customHatch: ts.customHatch, fillColor: (ts.fillColor as string | null) ?? "#000" })) && (
+                  <label className="pnl-field">
+                    <span>Hatch scale</span>
+                    <input
+                      key={`tool-hs-${activeTool}`}
+                      className="pnl-inp pnl-num"
+                      type="number"
+                      min={0.5}
+                      max={3}
+                      step={0.25}
+                      defaultValue={(ts.hatchScale as number) ?? 1}
+                      onBlur={(e) =>
+                        setToolShape({
+                          hatchScale: Math.max(0.5, Math.min(3, Number(e.target.value) || 1)),
+                        })
+                      }
+                      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+                    />
+                  </label>
+                )}
             </section>
           )}
         </div>
@@ -342,11 +425,26 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
           </label>
           <label className="pnl-field">
             <span>Line style</span>
-            <Select<LineStyle>
-              value={((first.lineStyle as LineStyle) ?? "solid")}
+            <Select<string>
+              value={lineStyleChoiceValue(
+                { lineStyle: (first.lineStyle as LineStyle) ?? "solid", customLine: first.customLine },
+                selected.map((m) => m.type),
+                lineStyleSets,
+              )}
               ariaLabel="Line style"
-              onChange={(v) => set({ lineStyle: v } as Partial<Markup>)}
-              options={LINE_STYLE_OPTS}
+              onChange={(v) => {
+                const shapeArg = { lineStyle: (first.lineStyle as LineStyle) ?? "solid", customLine: first.customLine };
+                const choice = lineStyleChoices(shapeArg, selected.map((m) => m.type), lineStyleSets).find(
+                  (c) => c.value === v,
+                );
+                if (!choice || choice.value === "custom:kept") return;
+                set(choice.patch as Partial<Markup>);
+              }}
+              options={lineStyleChoices(
+                { lineStyle: (first.lineStyle as LineStyle) ?? "solid", customLine: first.customLine },
+                selected.map((m) => m.type),
+                lineStyleSets,
+              ).map(({ value, label }) => ({ value, label }))}
             />
           </label>
           <label className="pnl-field">
@@ -377,6 +475,62 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
               onCommit={commit}
             />
           </label>
+          {first.fillColor != null && (
+            <label className="pnl-field">
+              <span>Hatch</span>
+              <Select<string>
+                value={hatchChoiceValue(
+                  {
+                    hatch: first.hatch as HatchId | undefined,
+                    customHatch: first.customHatch,
+                    fillColor: (first.fillColor as string | null) ?? null,
+                  },
+                  hatchSets,
+                )}
+                ariaLabel="Hatch / fill pattern"
+                onChange={(v) => {
+                  const shapeArg = {
+                    hatch: first.hatch as HatchId | undefined,
+                    customHatch: first.customHatch,
+                    fillColor: (first.fillColor as string | null) ?? null,
+                  };
+                  const choice = hatchChoices(shapeArg, hatchSets).find((c) => c.value === v);
+                  if (!choice || choice.value === "custom:kept") return;
+                  set({ hatch: choice.hatch, customHatch: choice.customHatch } as Partial<Markup>);
+                }}
+                options={hatchChoices(
+                  {
+                    hatch: first.hatch as HatchId | undefined,
+                    customHatch: first.customHatch,
+                    fillColor: (first.fillColor as string | null) ?? null,
+                  },
+                  hatchSets,
+                ).map(({ value, label }) => ({ value, label }))}
+              />
+            </label>
+          )}
+          {first.fillColor != null &&
+            (first.hatch ||
+              customHatchOf({ customHatch: first.customHatch, fillColor: (first.fillColor as string | null) ?? "#000" })) && (
+              <label className="pnl-field">
+                <span>Hatch scale</span>
+                <input
+                  key={`${first.id}-hs`}
+                  className="pnl-inp pnl-num"
+                  type="number"
+                  min={0.5}
+                  max={3}
+                  step={0.25}
+                  defaultValue={(first.hatchScale as number) ?? 1}
+                  onBlur={(e) =>
+                    set({
+                      hatchScale: Math.max(0.5, Math.min(3, Number(e.target.value) || 1)),
+                    } as Partial<Markup>)
+                  }
+                  onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+                />
+              </label>
+            )}
           {first.fillColor != null && (
             <label className="pnl-field">
               <span>Fill opacity</span>

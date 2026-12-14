@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { bus, type AppEvents } from "../ipc/bus";
-import { idList, type DigitalId } from "../ipc/commands";
+import { hasTauri, idList, type DigitalId } from "../ipc/commands";
 import { docRegistry } from "../engine/documents/registry";
 import { readSignatures, type SignatureInfo } from "../engine/sign/signatures";
 import {
@@ -51,6 +51,7 @@ export function SignDocumentDialog({
   const savedGraphics = settings.signatures;
   const templates = settings.signatureAppearances;
   const configuredTsa = settings.timestampUrl;
+  const desktop = hasTauri();
 
   const [ids, setIds] = useState<DigitalId[]>([]);
   const [selectedId, setSelectedId] = useState("");
@@ -93,6 +94,11 @@ export function SignDocumentDialog({
   }, []);
 
   const reloadIds = async (isCancelled?: () => boolean) => {
+    if (!hasTauri()) {
+      setIds([]);
+      setSelectedId("");
+      return;
+    }
     try {
       const list = await idList();
       if (isCancelled?.()) return;
@@ -103,6 +109,15 @@ export function SignDocumentDialog({
       setError(e instanceof Error ? e.message : String(e));
     }
   };
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busy) onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, busy, onClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -154,7 +169,7 @@ export function SignDocumentDialog({
           setSigs(all);
           const unsigned = all.filter((s) => !s.signed);
           const signedAny = all.some((s) => s.signed);
-          setCertify(request?.certify && !signedAny ? "form-fill" : "");
+          setCertify((prev) => (request?.certify && !signedAny ? prev || "form-fill-and-annotate" : ""));
 
           if (!request?.placement && !request?.targetField) {
             if (unsigned.length > 0) {
@@ -348,23 +363,24 @@ export function SignDocumentDialog({
   };
 
   const canSign = Boolean(
-    activeDocId &&
+    desktop &&
+      activeDocId &&
       selectedIdentity &&
-      pass &&
       (mode !== "field" || targetField) &&
       (mode !== "placed" || Boolean(placed)),
   );
 
   return (
-    <div className="modal-backdrop">
-      <div className="modal modal-wide">
+    <div className="modal-backdrop" onClick={() => !busy && onClose()}>
+      <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
           <strong>{certify ? "Certify Document" : "Sign Document"}</strong>
           <button
             type="button"
             className="tool"
             onClick={() => bus.emit("digitalIds:manage", {})}
-            disabled={busy}
+            disabled={busy || !desktop}
+            title={desktop ? "Manage digital IDs and trusted certificates" : "Requires the desktop app"}
           >
             Manage IDs…
           </button>
@@ -447,7 +463,11 @@ export function SignDocumentDialog({
 
           <section>
             <h4>2. Signing Identity &amp; Details</h4>
-            {ids.length === 0 ? (
+            {!desktop ? (
+              <p className="pnl-note">
+                Cryptographic signing requires the Amalgative Redline desktop app.
+              </p>
+            ) : ids.length === 0 ? (
               <div className="frow">
                 <span className="hint">No digital ID found on this machine yet.</span>
                 <button type="button" className="tool" onClick={() => bus.emit("digitalIds:manage", {})}>

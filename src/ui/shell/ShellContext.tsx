@@ -2,6 +2,7 @@ import { createContext, useContext } from "react";
 import type { SplitDirection } from "./multiView";
 import type { LayoutPreset } from "./layouts";
 import type { MarkupsExportFormat } from "../../engine/export/markupsExport";
+import type { BatchKind } from "../BatchDialog";
 
 /**
  * Ids of the dockable dockview panels the shell can add/remove. The Markups List
@@ -85,7 +86,7 @@ export interface ShellApi {
    * it by hand — a kind added to the dialog but not here compiles everywhere
    * except the menu entry that opens it.
    */
-  batch: (kind: "rotate" | "crop" | "split" | "headers" | "stamp" | "watermark" | "slip" | "link" | "compare" | "overlay" | "print") => void;
+  batch: (kind: BatchKind) => void;
   /**
    * Automate ▸ Script… — replay a recorded macro over MANY FILES
    * (`Feature_list.md` §394 / §203, spec §39.0).
@@ -169,6 +170,8 @@ export interface ShellApi {
   /** Edit ▸ Multiply: open the grid-of-copies dialog (columns × rows + spacing). */
   multiply: () => void;
   openDocument: () => void;
+  /** Document ▸ Insert ▸ Layered Pages… — overlay another PDF onto the open doc in a new OCG layer. */
+  insertLayeredPages: () => void;
   /** Open a document from a known path (File ▸ Open Recent, Folder panel). */
   openRecent: (path: string) => void;
   /** File ▸ Reopen Files from Last Session (§1662) — reopen the previous

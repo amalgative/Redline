@@ -9,9 +9,9 @@ import {
 } from "../engine/search/textSearch";
 
 /**
- * Search scopes (Feature_list.md §1330). Three are live; three are listed but
- * DISABLED because the subsystems they read don't exist yet — shipping them as
- * dead menu entries would look like coverage we don't have.
+ * Search scopes (Feature_list.md §1330). All six text scopes are live: current
+ * document, current page, all open documents, current Set, Recents, and Folder
+ * (the last two scan PDFs on disk in the desktop app).
  */
 export type SearchScope = "document" | "page" | "openDocs" | "set" | "recents" | "folder";
 
@@ -25,10 +25,7 @@ export const SEARCH_SCOPE_LABELS: Record<SearchScope, string> = {
 };
 
 /** Why a scope isn't selectable yet (absent → it is). */
-export const SEARCH_SCOPE_DEFERRED: Partial<Record<SearchScope, string>> = {
-  recents: "Needs a background index of unopened files",
-  folder: "Needs folder listing + a background index of unopened files",
-};
+export const SEARCH_SCOPE_DEFERRED: Partial<Record<SearchScope, string>> = {};
 
 export type SearchStatus = "idle" | "running" | "done" | "cancelled";
 
@@ -81,6 +78,8 @@ export const VISUAL_OPTION_DEFERRED: Record<string, string> = {
 interface SearchStore {
   query: string;
   scope: SearchScope;
+  folderPath: string;
+  includeSubfolders: boolean;
   options: SearchOptions;
   results: SearchHit[];
   /** The hit the viewport is showing (highlighted brighter than the rest). */
@@ -98,6 +97,8 @@ interface SearchStore {
 
   setQuery: (q: string) => void;
   setScope: (s: SearchScope) => void;
+  setFolderPath: (path: string) => void;
+  setIncludeSubfolders: (on: boolean) => void;
   setOptions: (patch: Partial<SearchOptions>) => void;
   setActive: (id: string | null) => void;
   toggleChecked: (id: string) => void;
@@ -154,6 +155,8 @@ export const isCheckable = (hit: SearchHit): boolean => hit.source === "page";
 export const useSearchStore = create<SearchStore>((set, get) => ({
   query: "",
   scope: "document",
+  folderPath: "",
+  includeSubfolders: false,
   options: DEFAULT_SEARCH_OPTIONS,
   results: [],
   activeId: null,
@@ -193,6 +196,8 @@ export const useSearchStore = create<SearchStore>((set, get) => ({
 
   setQuery: (query) => set({ query }),
   setScope: (scope) => set({ scope }),
+  setFolderPath: (folderPath) => set({ folderPath }),
+  setIncludeSubfolders: (includeSubfolders) => set({ includeSubfolders }),
   setOptions: (patch) => set((s) => ({ options: { ...s.options, ...patch } })),
   setActive: (activeId) => set({ activeId }),
 

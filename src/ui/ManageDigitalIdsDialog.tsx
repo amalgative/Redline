@@ -1,11 +1,21 @@
+import { useEffect } from "react";
 import { DigitalIds } from "./panels/DigitalIds";
 
 export function ManageDigitalIdsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   return (
-    <div className="modal-backdrop">
-      <div className="modal modal-wide">
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
           <strong>Manage Digital IDs &amp; Trust</strong>
         </header>

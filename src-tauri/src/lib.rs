@@ -158,6 +158,7 @@ pub fn run() {
             commands::rename_path,
             commands::delete_path,
             commands::create_file,
+            commands::open_attachment_temp,
             commands::amed_open,
             commands::amed_save,
             commands::amed_save_doc,

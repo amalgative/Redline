@@ -14,7 +14,7 @@ import type {
   TextRun,
 } from "./PdfRenderer";
 import { componentsToHex } from "../bookmarks/outlineColor";
-import { parseMarkupsPayload, type MarkupsPayload } from "../export/exportPdf";
+import { parseMarkupsPayload, type MarkupsPayload } from "../export/pdf/payloadData";
 import { markupsAttachmentContent, type PdfJsAttachments } from "../documents/markupsAttachment";
 import { ALL_ALLOWED, permissionsFromPdfJs, type Permissions } from "../security/permissions";
 import { isEncryptedPdf } from "../documents/encryption";
@@ -267,6 +267,9 @@ export class PdfJsRenderer implements PdfRenderer {
 
     try {
       this.doc = await task.promise;
+      if (this.hidden.size > 0 && this.doc.annotationStorage) {
+        for (const id of this.hidden) this.doc.annotationStorage.setValue(id, { noView: true });
+      }
     } catch (e) {
       // ⚠ A typed error, so a caller can tell "needs a password" from "this
       // file is corrupt" — a batch must report those differently.

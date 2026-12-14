@@ -23,6 +23,8 @@ import { useLayoutStore } from "../state/layoutStore";
 import { useAppStore } from "../state/store";
 import { launchExternal } from "./launchExternal";
 import { bus } from "../ipc/bus";
+import { hasTauri } from "../ipc/commands";
+import { armFieldPlacement } from "../engine/forms/fieldPlacement";
 import { dismissWebUpdate } from "../ipc/webUpdate";
 import { conductor } from "../engine/conductor/conductor";
 import { pasteLabel, usePageClipboardStore } from "../engine/pages/pageClipboard";
@@ -543,6 +545,7 @@ export function MenuBar() {
   const stampView = useSettingsStore((s) => s.settings.stampCollection.view);
   const setStampView = (v: "symbol" | "detail") =>
     useSettingsStore.getState().update((s) => ({ ...s, stampCollection: { ...s.stampCollection, view: v } }));
+  const desktop = hasTauri();
 
   // Close on outside click / Escape.
   useEffect(() => {
@@ -623,12 +626,6 @@ export function MenuBar() {
       ]
     : [{ label: "No recent files", disabled: true }];
 
-  // Roadmap stub: a disabled "coming soon" menu entry (like the tool chest's
-  // disabled placeholders) so the planned Document/Edit/View/Automate commands are
-  // visible in the UI before they're built. See ROADMAP.md. Wire each up (route
-  // through the conductor) as it lands, replacing the stub.
-  const soon = (label: string): MenuItem => ({ label, disabled: true });
-
   const menus: Menu[] = [
     {
       label: "File",
@@ -660,12 +657,7 @@ export function MenuBar() {
           separatorBefore: true,
           disabled: !hasDoc,
           children: [
-            /**
-             * ⚠ PDF/A stays a stub deliberately. It is a CONFORMANCE format —
-             * colour profiles, full font embedding, and a validator to prove
-             * it — and shares nothing with the two below but this menu.
-             */
-            soon("PDF/A…"),
+            { label: "PDF/A…", action: shell.saveCopyPdfA, disabled: !hasDoc },
             /**
              * ⚠⚠ This read "Image (PNG / JPEG / TIFF)…". **A browser canvas
              * cannot encode TIFF** — `toBlob` does PNG, JPEG and WebP — so the
@@ -847,7 +839,7 @@ export function MenuBar() {
           children: [
             { label: "Blank Page", action: insertBlankPage, disabled: !hasDoc },
             { label: "Pages from PDF…", action: insertExternalPages, disabled: !hasDoc },
-            soon("Layered Pages…"),
+            { label: "Layered Pages…", action: shell.insertLayeredPages, disabled: !hasDoc },
             /**
              * §H5 Phase 1 — was `soon()` until the CAMERA half shipped.
              *
@@ -1141,6 +1133,62 @@ export function MenuBar() {
           action: shell.unflattenMarkups,
           disabled: !unflattenCount,
         },
+        {
+          label: "Signatures",
+          separatorBefore: true,
+          children: [
+            {
+              label: "Sign Document…",
+              action: () => bus.emit("sign:open", {}),
+              disabled: !hasDoc || !desktop,
+              title: !desktop
+                ? "Signing is available in the desktop app"
+                : !hasDoc
+                  ? "Open a document first"
+                  : "Sign this document with a Digital ID",
+            },
+            {
+              label: "Certify Document…",
+              action: () => bus.emit("sign:open", { certify: true }),
+              disabled: !hasDoc || !desktop,
+              title: !desktop
+                ? "Certification is available in the desktop app"
+                : !hasDoc
+                  ? "Open a document first"
+                  : "Certify this document and lock future changes",
+            },
+            {
+              label: "Add Signature Field",
+              action: () => {
+                if (!activeDocId) return;
+                armFieldPlacement(activeDocId, "signature");
+                useSceneStore.getState().setActiveTool("formfield");
+              },
+              disabled: !hasDoc,
+              title: hasDoc ? "Drag a signature field onto the sheet" : "Open a document first",
+            },
+            {
+              label: "Send via DocuSign…",
+              separatorBefore: true,
+              action: () => bus.emit("docusign:open", {}),
+              disabled: !hasDoc || !desktop,
+              title: !desktop
+                ? "DocuSign is available in the desktop app"
+                : !hasDoc
+                  ? "Open a document first"
+                  : "Send signature fields via DocuSign",
+            },
+            {
+              label: "Manage Digital IDs…",
+              separatorBefore: true,
+              action: () => bus.emit("digitalIds:manage", {}),
+              disabled: !desktop,
+              title: !desktop
+                ? "Digital IDs are managed in the desktop app"
+                : "Manage Digital IDs, trusted certificates, and signature appearances",
+            },
+          ],
+        },
       ],
     },
     {
@@ -1359,18 +1407,18 @@ export function MenuBar() {
         { label: "Compare Documents…", action: () => shell.batch("compare"), separatorBefore: true },
         { label: "Overlay Pages…", action: () => shell.batch("overlay") },
         { label: "Slip Sheet…", action: () => shell.batch("slip") },
-        { ...soon("Sign & Seal…"), separatorBefore: true },
+        { label: "Sign & Seal…", action: () => shell.batch("sign"), separatorBefore: true },
         { label: "Security…", action: shell.security, disabled: !hasDoc },
-        { ...soon("OCR…"), separatorBefore: true },
+        { label: "OCR…", action: () => shell.batch("ocr"), separatorBefore: true },
         // §394 — "Scripts can be created and executed for multiple PDFs". The
         // Action Wizard's multi-document runner (spec §39.0, §203). ⚠ Like the
         // batch rows above it this operates on a GROUP OF FILES, so it needs no
         // document open and is never disabled on that basis.
         { label: "Script…", action: shell.macroRunner },
-        soon("Reduce File Size…"),
-        soon("Repair PDF…"),
-        soon("Flatten Markups…"),
-        { ...soon("Summary Report…"), separatorBefore: true },
+        { label: "Reduce File Size…", action: () => shell.batch("reduce") },
+        { label: "Repair PDF…", action: () => shell.batch("repair") },
+        { label: "Flatten Markups…", action: () => shell.batch("flatten") },
+        { label: "Summary Report…", action: () => shell.batch("summary"), separatorBefore: true },
         { label: "Print…", action: () => shell.batch("print") },
       ],
     },

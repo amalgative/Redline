@@ -2,6 +2,7 @@ import { PdfJsRenderer } from "../render/PdfJsRenderer";
 import type { OutlineNode, RenderedPage } from "../render/PdfRenderer";
 import type { ThumbnailCache } from "../render/ThumbnailCache";
 import { bus } from "../../ipc/bus";
+import { notePdfBytesMutated } from "./unsaved";
 import type { PageEntry } from "../../state/pageModelStore";
 import { SELF_SOURCE } from "../../state/pageModelStore";
 
@@ -250,5 +251,6 @@ export async function replaceDocumentBytes(docId: string, bytes: ArrayBuffer): P
   await rt.renderer.load(bytes);
   rt.pdfBytes = bytes;
   invalidatePageCaches(docId);
+  notePdfBytesMutated(docId);
   bus.emit("document:bytesChanged", { docId });
 }

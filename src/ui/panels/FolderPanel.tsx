@@ -121,7 +121,9 @@ export function FolderPanel({ api }: { api: DockviewPanelApi }) {
    */
   const explorerBlocked: string | null = hasTauri()
     ? null
-    : "Browsing folders needs the desktop app — run `npm run tauri dev`. This web preview has no filesystem paths.";
+    : import.meta.env.DEV
+      ? "Browsing folders needs the desktop app — run `npm run tauri dev`. This web preview has no filesystem paths."
+      : "Browsing local folders requires the Amalgative Redline desktop app — browsers do not expose filesystem paths.";
 
   const size = (bytes: number) =>
     bytes >= 1024 * 1024
@@ -293,9 +295,18 @@ export function FolderPanel({ api }: { api: DockviewPanelApi }) {
                   which one you have — and in a browser every filesystem feature
                   is inert. Naming the command turns a mystery into a fix. */}
               <p className="pnl-note">
-                Run <code>npm run tauri dev</code> and use the window it opens. The plain{" "}
-                <code>npm run dev</code> server shows this same page at the same address, but without
-                the desktop runtime.
+                {import.meta.env.DEV ? (
+                  <>
+                    Run <code>npm run tauri dev</code> and use the window it opens. The plain{" "}
+                    <code>npm run dev</code> server shows this same page at the same address, but
+                    without the desktop runtime.
+                  </>
+                ) : (
+                  <>
+                    Use <strong>File ▸ Open…</strong> to open PDFs from your computer, or install
+                    the desktop app for full folder browsing.
+                  </>
+                )}
               </p>
             </div>
           ) : (

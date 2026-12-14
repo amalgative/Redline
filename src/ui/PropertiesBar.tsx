@@ -73,7 +73,14 @@ const ALIGN_OPTS: { value: "left" | "center" | "right"; glyph: React.ReactNode }
 // without it the tool showed stroke controls only, and the fill's own colour was
 // unreachable from the bar that claimed to be editing the tool.
 const FILL_TYPES = new Set(["rectangle", "ellipse", "polygon", "area", "highlight", "dynamicfill"]);
-const NAV_TOOLS = new Set(["select", "pan", "zoom", "textselect"]);
+const NAV_TOOLS = new Set([
+  "select", "pan", "zoom", "textselect", "loupe", "lasso", "eraser",
+  "redactselect", "signature", "setscale", "setorigin", "regionscale",
+  "labelregion", "snapshotregion", "croppage", "eraseregion", "edittext",
+  "editparagraph", "formfield", "hyperlink", "visualregion", "space",
+  "spacepoly", "polygoncutout", "ellipsecutout", "matchline",
+  "stitchregion", "capture", "stamp", "image",
+]);
 
 interface ShapeStyle {
   strokeColor: string;

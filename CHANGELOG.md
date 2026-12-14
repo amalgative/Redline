@@ -19,6 +19,32 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.7.12 R — 2026-12-14
+### Added
+
+- **Interactive Forms on canvas**: highlight fillable fields (`Highlight` in the Forms panel), click checkboxes/radio buttons directly on the sheet, type inline into text fields and dropdown/listbox widgets with `Tab`/`Shift+Tab` navigation, and turn on `Edit Fields` to hover, select, drag-move, and resize widgets across zoomed/rotated pages.
+- **Forms panel editing**: edit field values, rename fields (including hierarchical `Parent.Child` names), add radio options to existing groups, edit field properties (`multiline`, `password`, `comb`, `multiSelect`, `defaultValue`, `maxLength`, options), adjust `X/Y/W/H` geometry numerically, and import/export FDF/XFDF or reset/flatten via the `Data ▾` toolbar menu.
+- **Document ▸ Signatures menu**: added top-level menu actions for **Sign Document…**, **Certify Document…**, **Add Signature Field**, **Send via DocuSign…**, and **Manage Digital IDs…**, plus **Get Rectangle…** support for Snapshot View actions in the **Links** panel and **File ▸ Export ▸ PDF/A…**.
+- **Palettes panel promoted to release builds**: custom colour palettes, custom line styles (§725), and custom hatch patterns / `.pat` import (§796) are now enabled on release builds.
+- **Automate batch operations**: wired **Flatten Markups…**, **Reduce File Size…**, **Repair PDF…**, **Summary Report…**, **OCR…**, and **Sign & Seal…** into the multi-file batch dialog.
+- **File Attachments Open (desktop)**: open non-executable embedded PDF attachments in their OS default application with sanitized temporary staging and an executable/script safety denylist.
+- **3D Model drag-to-place, Search Recents/Folder scopes & Layered Pages**: drag a rectangle on the sheet when adding a 3D model window (with a default-size fallback), search PDFs across **Recents** and **Folder** (including subfolders) on desktop, and overlay external PDFs onto named OCG layers via **Document ▸ Insert ▸ Layered Pages…**.
+
+### Changed
+
+- Decoupled markup payload parsing (`src/engine/export/pdf/payloadData.ts`) from the PDF export/baking pipeline and lazy-loaded `exportPdf.ts` on demand at save and export call sites to keep the startup bundle smaller.
+- Decomposed inline viewport editors/overlays (`src/ui/viewport/useViewportEditors.ts`, `ViewportOverlays.tsx`) and document/markup shell handlers (`src/ui/shell/useTextEditAndMarkupsIo.ts`, `useDocumentActions.ts`) out of `Viewport.tsx` and `App.tsx`.
+
+### Fixed
+
+- **Digital signatures & DocuSign**: verified SHA-384 and SHA-512 CMS digests plus `ETSI.RFC3161` `/DocTimeStamp` tokens in Rust, prevented false `modified-after` warnings on countersigned/timestamped/LTV PDFs, preserved `/Certify` state across dialog reopens, warned before overwriting signed PDFs with Save/Save As, mapped rotated signature widgets in DocuSign envelopes, avoided blocking or hung local OAuth/signing listeners, added honest desktop-only gating for signing/DocuSign/Digital IDs on the web, and fixed high-DPI/zoom coordinate scaling in My Signatures `DrawPad`.
+- **Forms & PDF round-trips**: tracked PDF byte changes so form edits prompt to save before closing, preserved page hidden state across reloads, preserved radio values through FDF export and merge, skipped push buttons when resetting forms, reattached AcroForm dictionaries when extracting/splitting pages, and disarmed conflicting canvas placement modes when switching tools.
+- **Panels & properties**: fixed a React hooks order crash in the Layers panel, prevented preview/desktop-only panels from appearing in reordered Activity Bar lists, fixed Scan dialog camera reloads, added all four text-markup checks to the Search panel filter menu, improved Settings stamp/tool ownership and JSON import error reporting, and brought custom line styles and hatch patterns to the Properties panel.
+
+### Removed
+
+---
+
 ## 0.7.11 R — 2026-12-13
 ### Added
 

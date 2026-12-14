@@ -33,8 +33,8 @@
  *
  * - **No unit conversion.** `.pat` numbers are drawing units; they are kept
  *   verbatim, as `render/dash.ts` keeps a foreign dash array verbatim and for
- *   its stated reason (*"we must not eat what we can model"*). Scaling belongs
- *   to whatever applies the pattern, which is not built — see `hatchSets.ts`.
+ *   its stated reason (*"we must not eat what we can model"*). Scaling is
+ *   applied via `MarkupStyle.hatchScale` at render and export time — see `hatchSets.ts`.
  * - **No `%UNITS` / `%TYPE` handling.** Those appear as `;`-comments in every
  *   file measured and are read as comments. A bare `%` line is refused rather
  *   than skipped, because skipping a directive we do not understand is deciding

@@ -68,6 +68,7 @@ export function resetPlan(fields: readonly FormField[]): ResetPlan {
       plan.signatures.push(f.name);
       continue;
     }
+    if (f.type === "button") continue;
     if (f.readOnly) plan.readOnly.push(f.name);
     plan.clear.push({ name: f.name, type: f.type, to: clearedValue(f.type) });
   }

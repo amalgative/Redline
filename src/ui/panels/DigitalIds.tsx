@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { bus } from "../../ipc/bus";
 import {
   batchSign,
+  hasTauri,
   idDelete,
   idExport,
   idExportTrusted,
@@ -57,8 +58,17 @@ export function DigitalIds() {
   const trustSystemRoots = settings.trustSystemRoots;
   const templates = settings.signatureAppearances;
   const savedGraphics = settings.signatures;
+  const desktop = hasTauri();
+  const desktopReason = desktop
+    ? undefined
+    : "Digital IDs, trust store, and TSA operations require the Amalgative Redline desktop app.";
 
   const refresh = useCallback(async () => {
+    if (!hasTauri()) {
+      setIds([]);
+      setTrusted([]);
+      return;
+    }
     const [nextIds, nextTrusted] = await Promise.all([idList(), idListTrusted()]);
     setIds(nextIds);
     setTrusted(nextTrusted);
@@ -188,6 +198,7 @@ export function DigitalIds() {
       </nav>
 
       <div className="modal-body">
+        {!desktop && <p className="pnl-note">{desktopReason}</p>}
         {error && <p className="pnl-note err">{error}</p>}
         {note && <p className="pnl-note">{note}</p>}
 
@@ -251,10 +262,22 @@ export function DigitalIds() {
             ))}
 
             <div className="pnl-toolbar">
-              <button type="button" className="tool" disabled={busy} onClick={() => toggle("generate")}>
+              <button
+                type="button"
+                className="tool"
+                disabled={!desktop || busy}
+                title={desktopReason ?? "Generate a new self-signed digital ID"}
+                onClick={() => toggle("generate")}
+              >
                 Generate ID…
               </button>
-              <button type="button" className="tool" disabled={busy} onClick={() => toggle("import")}>
+              <button
+                type="button"
+                className="tool"
+                disabled={!desktop || busy}
+                title={desktopReason ?? "Import an existing .p12 or .pfx digital ID"}
+                onClick={() => toggle("import")}
+              >
                 Import .p12…
               </button>
             </div>
@@ -262,19 +285,20 @@ export function DigitalIds() {
             {mode === "import" && (
               <div className="pnl-toolbar">
                 <button type="button" className="tool" onClick={chooseP12}>
-                  {path ? (path.split("/").pop() ?? path) : "Choose .p12…"}
+                  {path ? (path.split(/[\\/]/).pop() ?? path) : "Choose .p12…"}
                 </button>
                 <input
                   type="password"
                   aria-label="Passphrase for the digital ID file"
-                  placeholder="Passphrase"
+                  placeholder="Passphrase (optional)"
                   value={pass}
                   onChange={(e) => setPass(e.target.value)}
                 />
                 <button
                   type="button"
                   className="tool"
-                  disabled={busy || !path || !pass}
+                  disabled={!desktop || busy || !path}
+                  title={desktopReason ?? "Import selected digital ID file"}
                   onClick={() => {
                     const [p, pw] = [path, pass];
                     clear();
@@ -446,7 +470,13 @@ export function DigitalIds() {
             ))}
 
             <div className="pnl-toolbar">
-              <button type="button" className="tool" disabled={busy} onClick={() => toggle("trust")}>
+              <button
+                type="button"
+                className="tool"
+                disabled={!desktop || busy}
+                title={desktopReason ?? "Paste a PEM certificate to trust"}
+                onClick={() => toggle("trust")}
+              >
                 Import trusted PEM…
               </button>
             </div>
@@ -636,7 +666,8 @@ export function DigitalIds() {
                 <button
                   type="button"
                   className="tool"
-                  disabled={busy || !activeDocId || !timestampUrl.trim()}
+                  disabled={!desktop || busy || !activeDocId || !timestampUrl.trim()}
+                  title={desktopReason ?? "Append an RFC 3161 document timestamp"}
                   onClick={() =>
                     void requestFilePath({
                       mode: "save",
@@ -653,7 +684,8 @@ export function DigitalIds() {
                 <button
                   type="button"
                   className="tool"
-                  disabled={busy || !activeDocId || !timestampUrl.trim()}
+                  disabled={!desktop || busy || !activeDocId || !timestampUrl.trim()}
+                  title={desktopReason ?? "Embed long-term validation data (/DSS) and timestamp"}
                   onClick={() =>
                     void requestFilePath({
                       mode: "save",

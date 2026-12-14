@@ -827,6 +827,18 @@ export async function writeFileBytes(
   await invoke("write_file_bytes", { path, base64Data: arrayBufferToBase64(buf as ArrayBuffer) });
 }
 
+/** Open an embedded PDF attachment in its OS default application (desktop only). */
+export async function openAttachmentTemp(name: string, bytes: Uint8Array): Promise<void> {
+  if (!hasTauri()) {
+    throw new Error("Opening attachments in their default app requires the desktop app.");
+  }
+  const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  await invoke("open_attachment_temp", {
+    name,
+    base64Bytes: arrayBufferToBase64(buf as ArrayBuffer),
+  });
+}
+
 /** File picker for saving a PDF; browser returns just a filename for download. */
 export async function pickSavePdf(defaultName: string): Promise<string | null> {
   if (!hasTauri()) return nativeFilesAvailable() ? await pickSaveNative(defaultName) : defaultName;

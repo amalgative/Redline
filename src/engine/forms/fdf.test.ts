@@ -265,3 +265,18 @@ test("⚠ a text field's value passes through untouched", () => {
   );
   assert.equal(values.Field, "Off", "a text field holding the word Off is not a checkbox");
 });
+
+test("⚠⚠ a radio group exports and imports its option name, not boolean true/Yes", () => {
+  const fdf = formFdf([f({ name: "Plan", type: "radio", value: "Enterprise" })]);
+  assert.match(fdf, /\/V\/Enterprise/);
+  const { values } = fdfToFieldValues(
+    [{ name: "Plan", value: "Enterprise", valueIsName: true }],
+    [f({ name: "Plan", type: "radio" })],
+  );
+  assert.equal(values.Plan, "Enterprise");
+  const { values: cleared } = fdfToFieldValues(
+    [{ name: "Plan", value: "Off", valueIsName: true }],
+    [f({ name: "Plan", type: "radio" })],
+  );
+  assert.equal(cleared.Plan, "");
+});

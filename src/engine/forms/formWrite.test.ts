@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PDFDocument, PDFArray, PDFDict, PDFHexString, PDFName, PDFNumber, PDFString } from "pdf-lib";
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
-import { addFormField, deleteFormField, renameFormField, setFieldProperties, setFieldRequired } from "./formWrite.ts";
+import { addFormField, addRadioOption, deleteFormField, moveResizeFormField, renameFormField, setFieldProperties, setFieldRequired } from "./formWrite.ts";
 import { readFormFields } from "./forms.ts";
 import type { RawAnnot } from "../import/pdfAnnotImport.ts";
 
@@ -494,4 +494,48 @@ test("⚠ setFieldRequired still behaves exactly as before — it now delegates"
 test("⚠ an unknown field name is refused by name, not silently ignored", async () => {
   const { pdf } = await oneField("text");
   await assert.rejects(() => setFieldProperties(pdf, "Nope", { readOnly: true }), /No field called/);
+});
+
+test("addRadioOption adds a second option to a radio group and reads both back", async () => {
+  const r1 = await addFormField(await blank(), { type: "radio", page: 0, x: 50, y: 700, width: 14, height: 14, name: "Tier" });
+  const r2 = await addRadioOption(ab(r1.bytes), "Tier", { page: 0, x: 90, y: 700, width: 14, height: 14 });
+  assert.equal(r2.optionName, "Option 2");
+  const got = await fieldsOf(r2.bytes);
+  assert.equal(got.length, 2);
+  assert.deepEqual(got.map((g) => g.buttonValue).sort(), ["Option 1", "Option 2"]);
+});
+
+test("moveResizeFormField updates the widget rect in canonical coordinates", async () => {
+  const { pdf, name } = await oneField("text");
+  const moved = await moveResizeFormField(pdf, name, { page: 0, x: 120, y: 500, width: 180, height: 28 });
+  const [f] = await fieldsOf(moved);
+  assert.ok(Math.abs(f.x - 120) < 0.5 && Math.abs(f.y - 500) < 0.5);
+  assert.ok(Math.abs(f.width - 180) < 0.5 && Math.abs(f.height - 28) < 0.5);
+});
+
+test("explicit duplicate field name is refused cleanly", async () => {
+  const r = await addFormField(await blank(), { type: "signature", page: 0, x: 50, y: 650, width: 150, height: 40, name: "SigA" });
+  await assert.rejects(
+    () => addFormField(ab(r.bytes), { type: "signature", page: 0, x: 250, y: 650, width: 150, height: 40, name: "SigA" }),
+    /already has a field called/,
+  );
+});
+
+test("hierarchical field names (Parent.Child) resolve in rename, properties, and delete", async () => {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([612, 792]);
+  const f = doc.getForm().createTextField("Address.City");
+  f.addToPage(page, { x: 50, y: 700, width: 120, height: 20 });
+  const bytes = await doc.save();
+
+  const updated = await setFieldProperties(ab(bytes), "Address.City", { required: true });
+  const got = await fieldsOf(updated);
+  assert.equal(got[0]?.name, "Address.City");
+  assert.equal(got[0]?.required, true);
+
+  const renamed = await renameFormField(ab(updated), "Address.City", "Address.CityName");
+  assert.equal((await fieldsOf(renamed))[0]?.name, "Address.CityName");
+
+  const deleted = await deleteFormField(ab(renamed), "Address.CityName");
+  assert.equal((await fieldsOf(deleted)).length, 0);
 });

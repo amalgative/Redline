@@ -266,6 +266,17 @@ test("no /ByteRange at all is unsupported — what it covers cannot be establish
   assert.match(v.state === "unsupported" ? v.reason : "", /ByteRange/);
 });
 
+test("followedBySignature prevents false modified-after on countersigned/timestamped/LTV revisions and accepts ETSI.RFC3161", () => {
+  const v = verdict({
+    ...base,
+    bytesAfter: 5000,
+    followedBySignature: true,
+    subFilter: "ETSI.RFC3161",
+    crypto: { ...OK, trusted: true, coversWholeDocument: false },
+  });
+  assert.equal(v.state, "valid");
+});
+
 test("⚠ a REQUIRED signature field reports it — /Ff bit 2, without any cryptography", async () => {
   // "Which of these blocks actually HAS to be signed" is a question about an
   // unexecuted document, and the panel both shows and toggles the answer.

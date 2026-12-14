@@ -1,198 +1,21 @@
 import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFString } from "pdf-lib";
-import { type Markup } from "../../scene/markup";
-import type { Layer } from "../../scene/layer";
-import { type DocCalibration, type ScaleCalibration } from "../../measure/calibration";
-import type { PageOrigin } from "../../measure/pageOrigin";
-import { EMPTY_DOC_FLAGS, parseDocFlags, type DocFlags } from "../../flags/flags";
-import { EMPTY_DOC_LINKS, parseDocLinks, type DocLinks } from "../../links/links";
-import { EMPTY_DOC_SPACES, parseDocSpaces, type DocSpaces } from "../../spaces/spaces";
-import { EMPTY_STITCH, parseDocStitch, type DocStitch } from "../../pages/stitchDoc";
-import { type HeaderFooterConfig } from "../../headers/headers";
-import { type WatermarkConfig } from "../../watermark/watermark";
 import { readAttachments } from "../../attachments/attachments";
 import { sweepOrphans, transitiveClosure } from "../../documents/objectGraph";
+import {
+  EMPTY_CALIBRATION,
+  MARKUPS_ATTACHMENT,
+  MARKUPS_FORMAT_VERSION,
+  parseMarkupsPayload,
+  type MarkupsPayload,
+} from "./payloadData";
 
-/** Embedded-file name carrying the editable markup data for round-trip re-edit. */
-export const MARKUPS_ATTACHMENT = "amalgative-markups.json";
-
-/**
- * Current embedded-payload schema version. v1 was a bare `Markup[]`; v2 wraps it
- * in an envelope that also carries markup layers + the active layer; v3 adds the
- * panel-only flag state (unlinked flags have no markup to ride on); v4 adds the
- * XFDF passthrough vault. Readers still accept every older form (see
- * parseMarkupsPayload) — a pre-v4 document simply has an empty vault.
- */
-export const MARKUPS_FORMAT_VERSION = 4;
-
-export const EMPTY_CALIBRATION: DocCalibration = { regions: [], default: null, pages: {} };
-
-/** The scene state that round-trips through a saved PDF. */
-export interface MarkupsPayload {
-  markups: Markup[];
-  layers: Layer[];
-  activeLayerId: string | null;
-  /** Scale-calibration cascade (set default + per-page). */
-  calibration: DocCalibration;
-  /** Panel-only flag state: unlinked flags, panel text style, display order.
-   *  Linked flags need nothing here — they ARE markups. */
-  flags: DocFlags;
-  /** Places + hyperlinks (Feature_list §1709-1740). Neither is a markup, so
-   *  neither rides in `markups`. */
-  links: DocLinks;
-  /** Rooms/zones that auto-tag markups (Feature_list §137). Not markups either. */
-  spaces: DocSpaces;
-  /** Stitching regions, matchlines and pairings (§1742-1760). Not markups (see
-   *  `pages/stitchDoc.ts`). ⚠ OPTIONAL, and no MARKUPS_FORMAT_VERSION bump:
-   *  every file written before this key existed simply has no stitching, which
-   *  `EMPTY_STITCH` already means. Bumping would make older files unreadable to
-   *  buy nothing. */
-  stitch?: DocStitch;
-  /** Headers & Footers (§267-271). Optional — absent means none. */
-  headerFooter?: HeaderFooterConfig | null;
-  /**
-   * The watermark drawn over every page it applies to.
-   *
-   * ⚠ Optional and no format-version bump, for the reason the sibling above
-   * gives: a file written before this key simply has no watermark, which is what
-   * its absence already means. Compatible in both directions.
-   */
-  watermark?: WatermarkConfig | null;
-  /**
-   * XFDF rule R5's passthrough vault: verbatim XML of annotations imported from
-   * another tool that we have no model for.
-   *
-   * Persisted because the vault is worthless if it only lives for one session —
-   * import someone's review XFDF, save, reopen, export, and their annotations
-   * would be gone again. Not markups (we can't render or edit them), so a
-   * sibling of `markups` like `flags` and `links`, not a field on one.
-   */
-  xfdfVault: string[];
-}
-
-/**
- * §43.1 — one saved origin, or null when it is not one.
- *
- * ⚠ ONE reader for both levels. It exists because there were two readings of the
- * same shape in this file — a validating one for pages and an unchecked cast for
- * regions — and the second is invisible until somebody's file is wrong.
- */
-function readOrigin(v: unknown): PageOrigin | null {
-  const o = v as { point?: { x?: unknown; y?: unknown }; angleDeg?: unknown } | null | undefined;
-  if (!o || typeof o.point?.x !== "number" || typeof o.point?.y !== "number" || typeof o.angleDeg !== "number") {
-    return null;
-  }
-  /* ⚠ NaN and Infinity are `typeof "number"`. A NaN origin does not throw — it
-     makes every coordinate measured from it NaN, silently. */
-  if (!Number.isFinite(o.point.x) || !Number.isFinite(o.point.y) || !Number.isFinite(o.angleDeg)) return null;
-  return { point: { x: o.point.x, y: o.point.y }, angleDeg: o.angleDeg };
-}
-
-/** Read a saved calibration, accepting the new object OR the old per-page record. */
-function readCalibration(o: Record<string, unknown>): DocCalibration {
-  const c = o.calibration;
-  if (c && typeof c === "object" && "pages" in (c as object)) {
-    const dc = c as { default?: unknown; pages?: unknown; regions?: unknown; origins?: unknown };
-    /*
-     * §43.1 — page origins, keyed by page like `pages`.
-     * ⚠⚠ This reader rebuilds the calibration FIELD BY FIELD, so a field it does not
-     * name is DROPPED on every reopen: origins set, saved into the file, and gone the
-     * next time it is opened. (Region origins always survived — a region is read
-     * whole.) Only entries shaped like an origin are kept; a document that never had
-     * any gets no `origins` key at all, as before.
-     */
-    const origins: Record<number, PageOrigin> = {};
-    if (dc.origins && typeof dc.origins === "object") {
-      for (const [k, v] of Object.entries(dc.origins as Record<string, unknown>)) {
-        const o = readOrigin(v);
-        if (o) origins[Number(k)] = o;
-      }
-    }
-    /*
-     * ⚠⚠ A REGION's origin goes through the SAME check, and it did not used to.
-     * The line below read `dc.regions as DocCalibration["regions"]` — an unchecked
-     * cast — so a page origin was validated and a Viewport's was taken on trust,
-     * from the same file, one line apart. A region carrying `{point:{x:"0"},…}`
-     * (a hand-edited `.amed`, a foreign writer, a truncated save) became NaN at
-     * `toOriginCoords`, and NaN does not throw: the readout goes blank and every
-     * typed coordinate inside that Viewport lands nowhere, with nothing refused.
-     * ⚠ A bad origin drops the ORIGIN, never the region — the region carries a
-     * SCALE, and losing that silently reverts real measurements to points, which
-     * `hasCalibrationState` already records as the more expensive failure.
-     */
-    const regions = (Array.isArray(dc.regions) ? (dc.regions as DocCalibration["regions"]) : []).map((r) => {
-      if (!("origin" in r)) return r;
-      const o = readOrigin((r as { origin?: unknown }).origin);
-      if (o) return { ...r, origin: o };
-      const { origin: _bad, ...rest } = r;
-      return rest as typeof r;
-    });
-    return {
-      regions,
-      default: (dc.default as ScaleCalibration | null) ?? null,
-      pages: (dc.pages && typeof dc.pages === "object" ? dc.pages : {}) as Record<number, ScaleCalibration>,
-      ...(Object.keys(origins).length ? { origins } : {}),
-    };
-  }
-  // Legacy: a bare per-page record under `calibrations`.
-  if (o.calibrations && typeof o.calibrations === "object") {
-    return { regions: [], default: null, pages: o.calibrations as Record<number, ScaleCalibration> };
-  }
-  return { regions: [], default: null, pages: {} };
-}
-
-/** Normalize either the legacy bare `Markup[]` or a v2 envelope into a payload. */
-export function parseMarkupsPayload(raw: unknown): MarkupsPayload | null {
-  if (Array.isArray(raw)) {
-    // Legacy v1: a bare markup array, no layer/calibration metadata.
-    return {
-      markups: raw as Markup[],
-      layers: [],
-      activeLayerId: null,
-      calibration: EMPTY_CALIBRATION,
-      flags: EMPTY_DOC_FLAGS,
-      links: EMPTY_DOC_LINKS,
-      spaces: EMPTY_DOC_SPACES,
-      stitch: EMPTY_STITCH,
-      xfdfVault: [],
-    };
-  }
-  if (raw && typeof raw === "object") {
-    const o = raw as Record<string, unknown>;
-    if (Array.isArray(o.markups)) {
-      return {
-        markups: o.markups as Markup[],
-        layers: Array.isArray(o.layers) ? (o.layers as Layer[]) : [],
-        activeLayerId: typeof o.activeLayerId === "string" ? o.activeLayerId : null,
-        calibration: readCalibration(o),
-        // Absent before v3 — a pre-v3 document simply has no unlinked flags.
-        flags: parseDocFlags(o.flags) ?? EMPTY_DOC_FLAGS,
-        // Absent before links existed — an older document simply has none.
-        links: parseDocLinks(o.links) ?? EMPTY_DOC_LINKS,
-        spaces: parseDocSpaces(o.spaces) ?? EMPTY_DOC_SPACES,
-        // ⚠⚠ This line was MISSING, and `App.tsx`'s reopen guards on
-        // `payload?.stitch` — so the guard was permanently false, the restore
-        // never ran, and the autosave wrote the empty store back over the file.
-        // Opening a document destroyed its stitching. See `parseDocStitch`.
-        stitch: parseDocStitch(o.stitch) ?? EMPTY_STITCH,
-        // ⚠ No MARKUPS_FORMAT_VERSION bump for this key. The version is
-        // INFORMATIONAL — nothing above reads it to decide what to parse, every
-        // field is read defensively — so an optional new sibling is compatible
-        // in both directions: an older build ignores it, and a newer one treats
-        // its absence as "no headers". The owner has flagged format-version
-        // churn as expensive to walk back, so it is not spent where it buys
-        // nothing.
-        headerFooter: (o.headerFooter as HeaderFooterConfig | undefined) ?? null,
-        watermark: (o.watermark as WatermarkConfig | undefined) ?? null,
-        // Absent before v4. Strings only — anything else in that slot is not
-        // XML we wrote and must not be echoed back into an export.
-        xfdfVault: Array.isArray(o.xfdfVault)
-          ? (o.xfdfVault as unknown[]).filter((v): v is string => typeof v === "string")
-          : [],
-      };
-    }
-  }
-  return null;
-}
+export {
+  EMPTY_CALIBRATION,
+  MARKUPS_ATTACHMENT,
+  MARKUPS_FORMAT_VERSION,
+  parseMarkupsPayload,
+  type MarkupsPayload,
+};
 
 /**
  * Read the editable payload back out of PDF bytes — the inverse of

@@ -212,47 +212,15 @@ export const ACTIVITY_PANELS: ActivityPanelDef[] = [
   },
   { id: "audit-log", label: "History", stage: "shipped" },
   /**
-   * ⚠⚠⚠ **`preview`, AND THE REASON IS THE HONEST PART: THREE COLLECTIONS,
-   * TWO MISSING CLAUSES.**
+   * **Palettes (`color-palettes`) — promoted to `shipped`.**
    *
-   * Built for 0.8.0 (owner, 2026-09-20). The register's old `reason` promised
-   * *"custom colour palettes, line styles and hatch patterns"*, and all three
-   * now exist as editors. ⚠⚠ What does NOT is the last sentence of
-   * `Feature_list.md` §725 and of §796 — a custom style appearing in the Style
-   * lists, a custom pattern in the Hatch dropdowns — because `MarkupStyle`'s
-   * `lineStyle` and `hatch` are closed unions that both renderers and the
-   * exporter switch on. The panel says so on screen in the same words.
-   *
-   * ⚠ `preview` and not `shipped`, deliberately. `stage.ts` defines it as *"built
-   * enough to try"* — visible in dev and beta, hidden in release — which is
-   * exactly what two thirds of a register entry is. Marking it `shipped` would
-   * put *"Palettes is done"* into the Command Register while
-   * `Feature_list.md` §725 and §796 are untouched, which is the failure this
-   * repo already paid for once: Flag was marked complete from a one-line ROADMAP
-   * entry with about half of §1554-1625 unbuilt.
-   * ⚠ `register-gaps.mjs` keys `unbuilt` off `stage !== "shipped"`, so the row
-   * stays `signposted` — correct, and for the right reason.
-   *
-   * ⚠⚠ **NO `deferred` FIELD.** What ships is meant to ship; it is not a 1.1
-   * deferral like Collaboration's. A beta tester sees the panel and can use the
-   * colour palettes, which is the point of `preview`.
-   *
-   * ⚠⚠ **THIS ENTRY WAS ONE OF `probe-panelchannel.mjs`'S TWO DISCRIMINATORS**
-   * (`planned` panels are visible in dev and hidden on beta, so they told the
-   * two channels apart). Moving it off `planned` takes it out of that set. That
-   * probe no longer names ids at all — it DERIVES the set from this register and
-   * asserts its size first. See its header.
+   * Colour palettes (2026-09-20), `Feature_list.md` §725 custom line styles
+   * (`lineStyleSets.ts` / `lineStylePath.ts` / `lineStyleChoices.ts`) and §796
+   * custom hatch patterns + `.pat` import (`hatchSets.ts` / `patFile.ts` /
+   * `hatchChoices.ts`) now ship end-to-end across the UI pickers, canvas
+   * renderers, and PDF/XFDF export.
    */
-  {
-    id: "color-palettes",
-    label: "Palettes",
-    stage: "preview",
-    reason:
-      "colour palettes, the line-style editor (Feature_list §725) and the hatch-pattern editor " +
-      "with .pat import (§796) are all built, as sets; what is NOT is applying a custom style or " +
-      "pattern to a markup — §725's \u201cappear in the Style lists\u201d and §796's \u201cHatch " +
-      "dropdowns\u201d need both renderers and the exporter, and the panel says so on screen",
-  },
+  { id: "color-palettes", label: "Palettes", stage: "shipped" },
 ];
 
 /**
@@ -281,7 +249,7 @@ export function orderActivityPanels(order: readonly string[]): ActivityPanelDef[
       seen.add(id);
     }
   }
-  for (const p of ACTIVITY_PANELS) if (!seen.has(p.id)) out.push(p);
+  for (const p of shown) if (!seen.has(p.id)) out.push(p);
   return out;
 }
 

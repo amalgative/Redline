@@ -9,7 +9,6 @@ import {
   SEARCH_SCOPE_DEFERRED,
   SEARCH_SCOPE_LABELS,
   useSearchStore,
-  VISUAL_OPTION_DEFERRED,
   type SearchScope,
 } from "../../state/searchStore";
 import {
@@ -25,14 +24,46 @@ import { hyperlinksForCheckedHits } from "../../engine/search/hyperlinkChecked";
 import { textMarkupsForCheckedHits } from "../../engine/search/textMarkupChecked";
 import type { TextMarkupStyle } from "../../engine/scene/markup";
 import { useLinksStore } from "../../state/linksStore";
-import { runSearch, type SearchHit, type SearchTarget } from "../../engine/search/textSearch";
+import { matchRunsForPage, runSearch, searchRegex, type SearchHit, type SearchTarget } from "../../engine/search/textSearch";
 import { searchTargetsForScope } from "../../engine/search/scope";
 import { resolvePageLabel } from "../../state/pageModelStore";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
 import { bus } from "../../ipc/bus";
+import { hasTauri, listDirectory, pickSaveDirectory, readPdfBytes } from "../../ipc/commands";
+import { PdfJsRenderer } from "../../engine/render/PdfJsRenderer";
+import { useRecentFilesStore } from "../../state/recentFilesStore";
+import { useShell } from "../shell/ShellContext";
 import { useSetsStore } from "../../state/setsStore";
 import { Toggle } from "../common/Toggle";
 import { sortSetEntries } from "../../engine/sets/sets";
+
+const FILE_DOC_PREFIX = "file:";
+
+async function collectFolderPdfs(rootDir: string, recursive: boolean, limit = 500): Promise<string[]> {
+  const queue = [rootDir];
+  const seen = new Set<string>();
+  const pdfs: string[] = [];
+  while (queue.length > 0 && pdfs.length < limit) {
+    const dir = queue.shift()!;
+    if (seen.has(dir)) continue;
+    seen.add(dir);
+    let entries;
+    try {
+      entries = await listDirectory(dir);
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (entry.isDir) {
+        if (recursive && !seen.has(entry.path)) queue.push(entry.path);
+      } else if (/\.pdf$/i.test(entry.name)) {
+        pdfs.push(entry.path);
+        if (pdfs.length >= limit) break;
+      }
+    }
+  }
+  return pdfs;
+}
 
 /**
  * Search panel — Text and Visual search (Feature_list.md §1311-1420). Ctrl/Cmd+F
@@ -50,11 +81,9 @@ import { sortSetEntries } from "../../engine/sets/sets";
  * rather than including something in the run. Pages / Markups / Case / Whole
  * Words stay checkboxes because they are exactly that: things to include.
  *
- * Deliberate gaps, all listed with a reason rather than hidden: Recents / Folder
- * scopes and Include Sub-Folders (need a background index of unopened files),
- * and Replace Checked (§1366 — see {@link REPLACE_WHY}).
- * `VISUAL_OPTION_DEFERRED` is empty now that §1394 has shipped; it stays because
- * listing a reason beats a control that silently does nothing.
+ * Deliberate gaps, listed with a reason rather than hidden: Replace Checked
+ * (§1366 — see {@link REPLACE_WHY}). Recents and Folder text scopes (with
+ * optional subfolder recursion) scan PDFs on disk in the desktop app.
  */
 
 /**
@@ -109,6 +138,8 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
   const {
     query,
     scope,
+    folderPath,
+    includeSubfolders,
     options,
     results,
     activeId,
@@ -116,6 +147,8 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
     progress,
     setQuery,
     setScope,
+    setFolderPath,
+    setIncludeSubfolders,
     setOptions,
     setActive,
     begin,
@@ -127,6 +160,9 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
     toggleChecked,
     checkAll,
   } = useSearchStore();
+  const shell = useShell();
+  const recentFiles = useRecentFilesStore((s) => s.recent);
+  const desktop = hasTauri();
 
   /**
    * The result-row menu. ⚠ Distinct from `menuOpen` (the Check Options
@@ -405,7 +441,110 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
   );
 
   const start = () => {
-    if (!query.trim() || !targets.length) return;
+    if (!query.trim()) return;
+    if (scope === "recents" || scope === "folder") {
+      if (!desktop) return;
+      const re = searchRegex(query, options);
+      if (!re) return;
+      let cancelled = false;
+      let openRun: { cancel: () => void } | null = null;
+      begin(
+        {
+          cancel: () => {
+            cancelled = true;
+            openRun?.cancel();
+          },
+        },
+        1,
+      );
+      void (async () => {
+        try {
+          const paths =
+            scope === "recents"
+              ? [...new Set(recentFiles.map((r) => r.path).filter((p) => /\.pdf$/i.test(p)))]
+              : folderPath
+                ? await collectFolderPdfs(folderPath, includeSubfolders)
+                : [];
+          if (cancelled || paths.length === 0) {
+            finish(cancelled);
+            return;
+          }
+          const openByPath = new Map(documents.filter((d) => d.path).map((d) => [d.path!, d]));
+          const openTargets: SearchTarget[] = [];
+          const diskPaths: string[] = [];
+          for (const p of paths) {
+            const open = openByPath.get(p);
+            if (open) {
+              openTargets.push({ docId: open.id, pages: Array.from({ length: open.pageCount }, (_, i) => i) });
+            } else {
+              diskPaths.push(p);
+            }
+          }
+          let donePages = 0;
+          let totalPages = openTargets.reduce((n, t) => n + t.pages.length, 0) + diskPaths.length;
+          setProgress(0, Math.max(1, totalPages));
+
+          if (openTargets.length > 0 && !cancelled) {
+            await new Promise<void>((resolve) => {
+              const baseDone = donePages;
+              openRun = runSearch(query, options, openTargets, {
+                onHits: (hits) => addHits(hits),
+                onProgress: (d) => setProgress(baseDone + d, totalPages),
+                onDone: () => {
+                  donePages = baseDone + openTargets.reduce((n, t) => n + t.pages.length, 0);
+                  openRun = null;
+                  resolve();
+                },
+              });
+            });
+          }
+
+          for (const diskPath of diskPaths) {
+            if (cancelled) break;
+            const r = new PdfJsRenderer();
+            try {
+              const raw = await readPdfBytes(diskPath);
+              if (cancelled) break;
+              await r.load(raw.slice(0));
+              const count = r.pageCount();
+              totalPages += Math.max(0, count - 1);
+              setProgress(donePages, Math.max(1, totalPages));
+              const docKey = `${FILE_DOC_PREFIX}${diskPath}`;
+              for (let p = 0; p < count; p++) {
+                if (cancelled) break;
+                if (options.searchPages) {
+                  try {
+                    const runs = await r.getPageTextRuns(p);
+                    const pageHits = matchRunsForPage(
+                      docKey,
+                      p,
+                      runs,
+                      new RegExp(re.source, re.flags),
+                    );
+                    if (pageHits.length) addHits(pageHits);
+                  } catch {
+                    // malformed page stream must not abort folder/recent sweep
+                  }
+                }
+                donePages++;
+                setProgress(donePages, Math.max(1, totalPages));
+              }
+            } catch {
+              donePages++;
+              setProgress(donePages, Math.max(1, totalPages));
+            } finally {
+              r.destroy();
+            }
+          }
+          finish(cancelled);
+        } catch {
+          finish(cancelled);
+        }
+      })();
+      return;
+    }
+
+    if (!targets.length) return;
     const total = targets.reduce((n, t) => n + t.pages.length, 0);
     const run = runSearch(query, options, targets, {
       onHits: (hits) => addHits(hits),
@@ -500,6 +639,10 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
 
   const goTo = (h: SearchHit) => {
     setActive(h.id);
+    if (h.docId.startsWith(FILE_DOC_PREFIX)) {
+      shell.openRecent(h.docId.slice(FILE_DOC_PREFIX.length));
+      return;
+    }
     useDocumentsStore.getState().setActiveDoc(h.docId);
     useDocumentsStore.getState().setCurrentPage(h.docId, h.page);
     if (h.markupId) useSceneStore.getState().setSelection(h.docId, [h.markupId]);
@@ -606,9 +749,15 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
             onChange={(e) => setScope(e.target.value as SearchScope)}
           >
             {SCOPES.map((s) => (
-              <option key={s} value={s} disabled={!!SEARCH_SCOPE_DEFERRED[s] || s === "openDocs"}>
+              <option key={s} value={s} disabled={!!SEARCH_SCOPE_DEFERRED[s] || s === "openDocs" || s === "recents" || s === "folder"}>
                 {SEARCH_SCOPE_LABELS[s]}
-                {s === "openDocs" ? " — this document only" : SEARCH_SCOPE_DEFERRED[s] ? " — not available" : ""}
+                {s === "openDocs"
+                  ? " — this document only"
+                  : s === "recents" || s === "folder"
+                    ? " — text search only"
+                    : SEARCH_SCOPE_DEFERRED[s]
+                      ? " — not available"
+                      : ""}
               </option>
             ))}
           </select>
@@ -680,9 +829,6 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
               }
               note={limitNote ?? undefined}
             />
-            {Object.entries(VISUAL_OPTION_DEFERRED).map(([label, why]) => (
-              <Toggle key={label} label={label} checked={false} onChange={() => {}} disabled title={why} note="not built" />
-            ))}
           </div>)}
 
           {!template && (
@@ -728,13 +874,37 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
             </option>
           ))}
         </select>
-        {SEARCH_SCOPE_DEFERRED[scope] && <p className="pnl-note">{SEARCH_SCOPE_DEFERRED[scope]}</p>}
         {scope === "set" && !targets.length && (
           <p className="pnl-note">
             {openSet
               ? "No pages in this Set belong to an open document — open the files to search them."
               : "No Set is open. Create one in the Sets panel."}
           </p>
+        )}
+        {scope === "recents" && !desktop && (
+          <p className="pnl-note">Searching Recent files requires the desktop app.</p>
+        )}
+        {scope === "recents" && desktop && !recentFiles.some((r) => /\.pdf$/i.test(r.path)) && (
+          <p className="pnl-note">No recent PDF files recorded yet.</p>
+        )}
+        {scope === "folder" && !desktop && (
+          <p className="pnl-note">Searching a folder requires the desktop app.</p>
+        )}
+        {scope === "folder" && desktop && (
+          <div className="pnl-toolbar">
+            <button
+              className="tool"
+              onClick={() => void pickSaveDirectory().then((dir) => dir && setFolderPath(dir))}
+              title="Pick a folder of PDFs to search"
+            >
+              Choose Folder…
+            </button>
+            {folderPath && (
+              <span className="pnl-search-src" title={folderPath}>
+                {folderPath.split(/[\\/]/).pop() || folderPath}
+              </span>
+            )}
+          </div>
         )}
 
         <button
@@ -785,16 +955,27 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
           </label>
           <Toggle
             label="Include Sub-Folders"
-            checked={false}
-            onChange={() => {}}
-            disabled
-            note="needs Folder scope"
-            title="Only applies to the Folder scope, which needs a background index of unopened files"
+            checked={includeSubfolders}
+            onChange={setIncludeSubfolders}
+            disabled={scope !== "folder" || !desktop}
+            note={scope === "folder" ? (desktop ? undefined : "desktop app") : "Folder scope"}
+            title="Recurse into nested subfolders when searching a Folder"
           />
         </div>)}
 
         <div className="pnl-toolbar">
-          <button className="btn" onClick={start} disabled={!query.trim() || !targets.length}>
+          <button
+            className="btn"
+            onClick={start}
+            disabled={
+              !query.trim() ||
+              (scope === "recents"
+                ? !desktop || !recentFiles.some((r) => /\.pdf$/i.test(r.path))
+                : scope === "folder"
+                  ? !desktop || !folderPath
+                  : !targets.length)
+            }
+          >
             Search
           </button>
           <button className="tool" onClick={() => step(-1)} disabled={!results.length} title="Previous hit">
@@ -855,6 +1036,16 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                     <button className="menu-item" role="menuitem" onClick={hyperlinkChecked}>
                       Hyperlink Checked
                     </button>
+                    {TEXT_MARKUP_ORDER.map((style) => (
+                      <button
+                        key={style}
+                        className="menu-item"
+                        role="menuitem"
+                        onClick={() => textMarkupChecked(style)}
+                      >
+                        {TEXT_MARKUP_LABEL[style]} Checked
+                      </button>
+                    ))}
                     <button
                       className="menu-item"
                       role="menuitem"
@@ -1022,7 +1213,10 @@ function groupResults(
   for (const h of results) {
     let g = out.find((x) => x.docId === h.docId);
     if (!g) {
-      g = { docId: h.docId, name: documents.find((d) => d.id === h.docId)?.name ?? "Document", hits: [] };
+      const name = h.docId.startsWith(FILE_DOC_PREFIX)
+        ? (h.docId.slice(FILE_DOC_PREFIX.length).split(/[\\/]/).pop() ?? "Document")
+        : (documents.find((d) => d.id === h.docId)?.name ?? "Document");
+      g = { docId: h.docId, name, hits: [] };
       out.push(g);
     }
     g.hits.push(h);

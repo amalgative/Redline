@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react";
 import {
+  docusignDownload,
   docusignSend,
   docusignSession,
   docusignSignInApp,
   docusignStatus,
+  hasTauri,
+  pickSavePdf,
   type DocusignSession,
 } from "../ipc/commands";
 import { signersForAssignments, type FieldAssignment } from "../engine/sign/docusignTabs";
@@ -65,14 +68,31 @@ export function DocusignSendDialog({
   const [status, setStatus] = useState<string | null>(null);
   /** ⚠ The confirmation is a SECOND step, never the first click. */
   const [confirming, setConfirming] = useState(false);
+  const desktop = hasTauri();
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busy) onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, busy, onClose]);
 
   useEffect(() => {
     if (!open || !pdf) return;
     setError(null);
     setSent(null);
+    setCaptives([]);
+    setSignOutcome(null);
+    setStatus(null);
     setConfirming(false);
     setSubject(`Please sign ${fileName}`);
-    docusignSession().then(setSession).catch(() => setSession(null));
+    if (!desktop) {
+      setSession(null);
+    } else {
+      docusignSession().then(setSession).catch(() => setSession(null));
+    }
     readSignatures(pdf.slice(0))
       .then((all) => {
         // ⚠ UNSIGNED only. Sending on a block somebody already signed either
@@ -116,7 +136,6 @@ export function DocusignSendDialog({
           .filter((s) => s.captive)
           .map(({ index, email, name }) => ({ index, email, name })),
       );
-      setConfirming(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setConfirming(false);
@@ -125,21 +144,45 @@ export function DocusignSendDialog({
     }
   };
 
-  const ready = session?.connected === true && assignments.length > 0 && fields.length > 0;
+  const ready = desktop && session?.connected === true && assignments.length > 0 && fields.length > 0;
+
+  const downloadCompleted = async () => {
+    if (!sent) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const base = fileName.replace(/\.pdf$/i, "") || "document";
+      const documentPath = await pickSavePdf(`${base}-signed.pdf`);
+      if (!documentPath) return;
+      const certificatePath = /\.pdf$/i.test(documentPath)
+        ? documentPath.replace(/\.pdf$/i, "-certificate.pdf")
+        : `${documentPath}-certificate.pdf`;
+      await docusignDownload({ envelopeId: sent, documentPath, certificatePath });
+      setStatus("Saved signed PDF and Certificate of Completion.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
-    <div className="modal-backdrop">
-      <div className="modal">
+    <div className="modal-backdrop" onClick={() => !busy && onClose()}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
           <strong>Send for signature</strong>
         </header>
 
         <div className="modal-body">
-          {!session?.connected && (
+          {!desktop ? (
+            <p className="hint">
+              Sending documents through DocuSign requires the Amalgative Redline desktop app.
+            </p>
+          ) : !session?.connected ? (
             <p className="hint">
               No DocuSign account is connected. Connect one in Settings ▸ Tools ▸ Signature first.
             </p>
-          )}
+          ) : null}
           {fields.length === 0 && !error && (
             <p className="hint">
               This document has no unsigned signature fields. Use <strong>Add Signature Field</strong> in the
@@ -299,6 +342,15 @@ export function DocusignSendDialog({
                 }
               >
                 Check status
+              </button>
+              <button
+                type="button"
+                className="tool"
+                disabled={busy}
+                onClick={() => void downloadCompleted()}
+                title="Download the completed signed PDF and DocuSign Certificate of Completion"
+              >
+                Download Signed + Certificate…
               </button>
             </div>
           )}

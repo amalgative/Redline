@@ -29,7 +29,7 @@ import { docRegistry, replaceDocumentBytes } from "../../engine/documents/regist
 import { bus } from "../../ipc/bus";
 import { describe3DContent, find3DAnnotations, type Model3DAnnotation } from "../../engine/documents/model3d";
 import { findEmbeddedModels, type EmbeddedModel } from "../../engine/model3d/embedded";
-import { classifyModel, create3DPdf, defaultPlacement, embed3DContent } from "../../engine/model3d/embed";
+import { classifyModel, create3DPdf, defaultPlacement, embed3DContent, type Embed3DPlacement } from "../../engine/model3d/embed";
 import { find3DWindows, model3DWindowMarkups } from "../../engine/model3d/window";
 import { describeGltf, readGltf } from "../../engine/model3d/gltf";
 import { describeIfc, IFC_NO_GEOMETRY, looksLikeIfc, readIfc } from "../../engine/model3d/ifc";
@@ -78,12 +78,9 @@ import {
  *   resizing and moving existing 3D model windows"*) — **CLOSED, 2026-09-19.**
  *   The resize/move half is `src/engine/model3d/window.ts`, which mints a
  *   `model3d` proxy markup on the PAGE canvas and writes a moved `/Rect` back.
- *   The ADD half is this panel's *Add to PDF…*, through
- *   `src/engine/model3d/embed.ts`.
- *   ⚠ **Drag-to-place is not built** — we place the window at a default rect
- *   (60% of the page) and let the grips do the rest, where Bluebeam lets you
- *   draw the frame out. That is the one part of this clause still owed, and it
- *   is registered in `sourceHygiene.test.ts`'s UNBUILT list so it is re-checked.
+ *   The ADD half is this panel's *Add to PDF…*, which arms drag-to-place on
+ *   the sheet (`snapshotregion`) with a one-click *Place at default size*
+ *   fallback, embedding via `src/engine/model3d/embed.ts`.
  * - **`Feature_list.md:420`** (*"3D PDF files can be created from U3D and IFC"*)
  *   — **CLOSED FOR U3D; the IFC half is REFUSED, not owed.** With no document
  *   open the same button reads *New 3D PDF…* and `create3DPdf` builds one.
@@ -348,6 +345,89 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
    */
   const embedRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const pendingEmbedRef = useRef<{ fileName: string; bytes: Uint8Array; warnings: string[] } | null>(null);
+  const [placingName, setPlacingName] = useState<string | null>(null);
+
+  const finishEmbed = useCallback(
+    async (
+      docId: string,
+      pending: { fileName: string; bytes: Uint8Array; warnings: string[] },
+      place: Embed3DPlacement,
+    ) => {
+      const rt = docRegistry.get(docId);
+      if (!rt) return;
+      setBusy(true);
+      try {
+        const r = await embed3DContent(rt.pdfBytes.slice(0), { fileName: pending.fileName, bytes: pending.bytes }, place);
+        const next = r.bytes.buffer.slice(r.bytes.byteOffset, r.bytes.byteOffset + r.bytes.byteLength) as ArrayBuffer;
+        await replaceDocumentBytes(docId, next);
+
+        const added = model3DWindowMarkups(
+          (await find3DWindows(next)).filter((w) => w.name === r.name),
+          { layerId: null },
+        );
+        if (added.length) useSceneStore.getState().insertMarkups(docId, added);
+
+        // ⚠ A warning is not a failure — it is shown and the model is still there.
+        setProblem(
+          pending.warnings.length
+            ? `Added ${pending.fileName} to page ${place.page + 1}. ${pending.warnings.join(" ")}`
+            : `Added ${pending.fileName} to page ${place.page + 1} — drag its frame to move or resize it.`,
+        );
+      } catch (err) {
+        setProblem(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [],
+  );
+
+  useEffect(
+    () =>
+      bus.on("flags:snapshotPicked", (p) => {
+        if (p.docId !== activeDocId || !pendingEmbedRef.current) return;
+        const pending = pendingEmbedRef.current;
+        pendingEmbedRef.current = null;
+        setPlacingName(null);
+        useSceneStore.getState().setActiveTool("select");
+        const place: Embed3DPlacement = {
+          page: p.page,
+          x: p.rect.minX,
+          y: p.rect.minY,
+          width: Math.max(24, p.rect.maxX - p.rect.minX),
+          height: Math.max(24, p.rect.maxY - p.rect.minY),
+        };
+        void finishEmbed(p.docId, pending, place);
+      }),
+    [activeDocId, finishEmbed],
+  );
+
+  useEffect(() => {
+    pendingEmbedRef.current = null;
+    setPlacingName(null);
+  }, [activeDocId]);
+
+  const placeAtDefault = async () => {
+    const docId = activeDocId;
+    const pending = pendingEmbedRef.current;
+    const rt = docId ? docRegistry.get(docId) : undefined;
+    if (!docId || !rt || !pending) return;
+    pendingEmbedRef.current = null;
+    setPlacingName(null);
+    useSceneStore.getState().setActiveTool("select");
+    const page = Math.max(0, useDocumentsStore.getState().getActive()?.currentPage ?? 0);
+    const place = await defaultPlacement(rt.pdfBytes.slice(0), page);
+    await finishEmbed(docId, pending, place);
+  };
+
+  const cancelPlacement = () => {
+    pendingEmbedRef.current = null;
+    setPlacingName(null);
+    setProblem(null);
+    useSceneStore.getState().setActiveTool("select");
+  };
+
   const onEmbed = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
@@ -390,27 +470,10 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
         return;
       }
 
-      // ⚠ The page the user is LOOKING AT, not page 1 — a model dropped onto a
-      // 86-sheet set from the panel would otherwise land on a sheet they are not
-      // on and read as "nothing happened".
-      const page = Math.max(0, useDocumentsStore.getState().getActive()?.currentPage ?? 0);
-      const place = await defaultPlacement(rt.pdfBytes.slice(0), page);
-      const r = await embed3DContent(rt.pdfBytes.slice(0), { fileName: file.name, bytes }, place);
-      const next = r.bytes.buffer.slice(r.bytes.byteOffset, r.bytes.byteOffset + r.bytes.byteLength) as ArrayBuffer;
-      await replaceDocumentBytes(docId, next);
-
-      const added = model3DWindowMarkups(
-        (await find3DWindows(next)).filter((w) => w.name === r.name),
-        { layerId: null },
-      );
-      if (added.length) useSceneStore.getState().insertMarkups(docId, added);
-
-      // ⚠ A warning is not a failure — it is shown and the model is still there.
-      setProblem(
-        kind.warnings.length
-          ? `Added ${file.name} to page ${page + 1}. ${kind.warnings.join(" ")}`
-          : `Added ${file.name} to page ${page + 1} — drag its frame to move or resize it.`,
-      );
+      pendingEmbedRef.current = { fileName: file.name, bytes, warnings: kind.warnings };
+      setPlacingName(file.name);
+      useSceneStore.getState().setActiveTool("snapshotregion");
+      setProblem(`Drag a rectangle on the sheet to place ${file.name}, or click Place at default size.`);
     } catch (err) {
       setProblem(err instanceof Error ? err.message : String(err));
     } finally {
@@ -609,6 +672,17 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
       {problem ? (
         <div className="pnl-note pnl-note--warn" data-testid="model3d-problem">
           {problem}
+        </div>
+      ) : null}
+
+      {placingName ? (
+        <div className="pnl-btnrow">
+          <button className="tool" disabled={busy} onClick={() => void placeAtDefault()}>
+            Place at default size
+          </button>
+          <button className="tool" disabled={busy} onClick={cancelPlacement}>
+            Cancel
+          </button>
         </div>
       ) : null}
 

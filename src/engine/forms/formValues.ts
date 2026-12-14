@@ -226,23 +226,48 @@ export async function setFieldValues(
         if (on) field.check();
         else field.uncheck();
       } else if (field instanceof PDFRadioGroup || field instanceof PDFDropdown) {
-        const options = field.getOptions();
-        const match = options.find((o) => o.toLowerCase() === raw.trim().toLowerCase());
-        if (!match) {
-          // ⚠ pdf-lib will store an unlisted value; a viewer then shows a
-          // blank field, which reads as "the fill did not work".
-          skipped.push({ name, reason: `not one of its options: ${options.join(", ")}` });
-          continue;
+        if (raw.trim() === "") {
+          field.clear();
+        } else {
+          const options = field.getOptions();
+          const match = options.find((o) => o.toLowerCase() === raw.trim().toLowerCase());
+          if (!match) {
+            // ⚠ pdf-lib will store an unlisted value; a viewer then shows a
+            // blank field, which reads as "the fill did not work".
+            skipped.push({ name, reason: `not one of its options: ${options.join(", ")}` });
+            continue;
+          }
+          field.select(match);
         }
-        field.select(match);
       } else if (field instanceof PDFOptionList) {
-        const options = field.getOptions();
-        const match = options.find((o) => o.toLowerCase() === raw.trim().toLowerCase());
-        if (!match) {
-          skipped.push({ name, reason: `not one of its options: ${options.join(", ")}` });
-          continue;
+        if (raw.trim() === "") {
+          field.clear();
+        } else {
+          const options = field.getOptions();
+          if (field.isMultiselect() && raw.includes(",")) {
+            const parts = raw.split(",").map((s) => s.trim()).filter(Boolean);
+            const matched: string[] = [];
+            let bad = false;
+            for (const part of parts) {
+              const m = options.find((o) => o.toLowerCase() === part.toLowerCase());
+              if (!m) {
+                skipped.push({ name, reason: `not one of its options: ${options.join(", ")}` });
+                bad = true;
+                break;
+              }
+              matched.push(m);
+            }
+            if (bad) continue;
+            field.select(matched);
+          } else {
+            const match = options.find((o) => o.toLowerCase() === raw.trim().toLowerCase());
+            if (!match) {
+              skipped.push({ name, reason: `not one of its options: ${options.join(", ")}` });
+              continue;
+            }
+            field.select(match);
+          }
         }
-        field.select(match);
       } else if (field instanceof PDFSignature) {
         skipped.push({ name, reason: "signature fields cannot be filled as text" });
         continue;

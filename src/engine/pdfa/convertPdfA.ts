@@ -1,5 +1,5 @@
 import { PDFArray, PDFDict, PDFDocument, PDFName } from "pdf-lib";
-import { MARKUPS_ATTACHMENT } from "../export/exportPdf";
+import { MARKUPS_ATTACHMENT } from "../export/pdf/payloadData";
 import { addOutputIntent, describeAttachments, writeFileId, writeMetadata, type AttachmentFacts } from "./pdfaDocument";
 import { embedFonts, type FontOutcome, type FontProblem, type PdfaFontSource } from "./pdfaFonts";
 

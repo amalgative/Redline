@@ -6,7 +6,7 @@ import { useDocumentsStore } from "../../state/documentsStore";
 import { useSettingsStore } from "../../state/settingsStore";
 import { useSceneStore } from "../../state/sceneStore";
 import { docRegistry, replaceDocumentBytes } from "../../engine/documents/registry";
-import { checkRevocation, type RevocationReport } from "../../ipc/commands";
+import { checkRevocation, hasTauri, type RevocationReport } from "../../ipc/commands";
 import { bus } from "../../ipc/bus";
 import { readSignatures, type SignatureInfo, type SignatureStatus, verdict } from "../../engine/sign/signatures";
 import { signedRefusal } from "../../engine/forms/formValues";
@@ -120,6 +120,10 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
 
   const signed = sigs.filter((s) => s.signed);
   const unsigned = sigs.filter((s) => !s.signed);
+  const desktop = hasTauri();
+  const desktopReason = desktop
+    ? undefined
+    : "Cryptographic signing, verification, Digital IDs, and DocuSign require the Amalgative Redline desktop app.";
 
   /**
    * ⚠⚠ **Built by the engine (`signedRefusal`), never duplicated in prose.**
@@ -195,7 +199,8 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
     {
       label: "Sign this field…",
       onClick: () => bus.emit("sign:open", { targetField: field }),
-      disabled: busy || !activeDocId,
+      disabled: !desktop || busy || !activeDocId,
+      title: desktopReason,
     },
     {
       label: "Go to field",
@@ -231,7 +236,7 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
       "Sign Document…",
       "Opens SignDocumentDialog for interactive signing — requires a user-typed passphrase and native save dialog, so signing is deliberately not a conductor action.",
       () => bus.emit("sign:open", {}),
-      { disabled: !activeDocId || busy },
+      { disabled: !desktop || !activeDocId || busy, title: desktopReason },
     ),
     uiItem(
       "Add Signature Field",
@@ -246,6 +251,7 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
       "Manage Digital IDs…",
       "Open the Digital IDs, Trusted Certificates, Appearances, and Timestamp dialog.",
       () => bus.emit("digitalIds:manage", {}),
+      { disabled: !desktop, title: desktopReason },
     ),
   ];
 
@@ -254,11 +260,12 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
       <div className="pnl-toolbar">
         <button
           className="tool active"
-          disabled={!activeDocId || busy}
+          disabled={!desktop || !activeDocId || busy}
           title={
-            activeDocId
+            desktopReason ??
+            (activeDocId
               ? "Sign or certify this document into a new PDF (supports visible boxes, seals, and existing fields)"
-              : "Open a document to sign it"
+              : "Open a document to sign it")
           }
           onClick={() => bus.emit("sign:open", {})}
         >
@@ -274,15 +281,16 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
         </button>
         <button
           className="pnl-btn pnl-btn--sm"
-          title="Manage your digital IDs, trusted certificates, appearance templates, and timestamp authority"
+          disabled={!desktop}
+          title={desktopReason ?? "Manage your digital IDs, trusted certificates, appearance templates, and timestamp authority"}
           onClick={() => bus.emit("digitalIds:manage", {})}
         >
           Manage IDs…
         </button>
         <button
           className="pnl-btn pnl-btn--sm"
-          disabled={busy || !activeDocId || !signed.length}
-          title="Ask each signer's certificate authority whether the certificate has been revoked. This contacts them over the network."
+          disabled={!desktop || busy || !activeDocId || !signed.length}
+          title={desktopReason ?? "Ask each signer's certificate authority whether the certificate has been revoked. This contacts them over the network."}
           onClick={() => {
             const rt = activeDocId ? docRegistry.get(activeDocId) : null;
             if (!rt) return;
@@ -298,8 +306,8 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
         </button>
         <button
           className="pnl-btn pnl-btn--sm"
-          disabled={busy || !activeDocId}
-          title="Send this drawing to DocuSign for signature. You will see what is being sent, and to whom, before anything goes."
+          disabled={!desktop || busy || !activeDocId}
+          title={desktopReason ?? "Send this drawing to DocuSign for signature. You will see what is being sent, and to whom, before anything goes."}
           onClick={() => bus.emit("docusign:open", {})}
         >
           Send…
@@ -314,6 +322,11 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
       </div>
 
       <div className="pnl-body pnl-scroll" onContextMenu={bgMenu.open}>
+        {!desktop && (
+          <div className="pnl-note">
+            {desktopReason} Visual Fill &amp; Sign stamps below work in the browser.
+          </div>
+        )}
         {error && <div className="pnl-note err">{error}</div>}
         {addDenied && <div className="pnl-note err">{addDenied}</div>}
         {note && (
@@ -332,10 +345,20 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
               <strong>Add Signature Field</strong> to place fields for others.
             </p>
             <div className="pnl-toolbar">
-              <button className="tool active" onClick={placeAndSign}>
+              <button
+                className="tool active"
+                disabled={!desktop}
+                title={desktopReason ?? "Draw a signature box on the sheet and sign it"}
+                onClick={placeAndSign}
+              >
                 Place &amp; Sign Box…
               </button>
-              <button className="tool" onClick={() => bus.emit("sign:open", {})}>
+              <button
+                className="tool"
+                disabled={!desktop}
+                title={desktopReason ?? "Sign without a visible signature box"}
+                onClick={() => bus.emit("sign:open", {})}
+              >
                 Sign Invisible…
               </button>
             </div>

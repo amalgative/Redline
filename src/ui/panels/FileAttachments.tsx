@@ -10,7 +10,7 @@ import {
   type PdfAttachment,
 } from "../../engine/attachments/attachments";
 import { docRegistry, replaceDocumentBytes } from "../../engine/documents/registry";
-import { pickAnyFile, pickSaveAnyFile, readFileBytes, writeFileBytes } from "../../ipc/commands";
+import { hasTauri, openAttachmentTemp, pickAnyFile, pickSaveAnyFile, readFileBytes, writeFileBytes } from "../../ipc/commands";
 import { bus } from "../../ipc/bus";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
 import { PanelMenu, uiItem, usePanelMenu } from "./panelMenu";
@@ -30,11 +30,9 @@ import { confirmAction } from "../../state/confirmStore";
  * /EmbeddedFiles` tree and `/FileAttachment` annotations — see
  * `engine/attachments/attachments.ts`.
  *
- * **Deliberate gaps, listed disabled with their reason rather than hidden:**
- * - **Open** (§1112) needs a shell "open with the OS default application" IPC,
- *   which does not exist yet and is a new native capability, not a file read.
- * - **Open** is the only one left: it needs a shell "open with the OS default
- *   application" IPC, which is a new native capability rather than a file read.
+ * **Open** (§1112) writes a sanitized non-executable temporary copy on desktop
+ * and opens it in the OS default application (disabled in the web preview,
+ * where no OS launcher is available).
  *
  * Add New (§1119) and Delete (§1121) write the document's embedded-file tree and
  * then swap the document's bytes, exactly as Flatten does — the renderer reloads
@@ -147,6 +145,17 @@ export function FileAttachments({ docId }: { docId: string | null }) {
     }
   };
 
+  const openAttachment = async (a: PdfAttachment) => {
+    setNote(null);
+    if (!hasTauri() || !isSaveable(a) || busy) return;
+    try {
+      await openAttachmentTemp(a.name, a.bytes);
+      setNote(`Opened ${a.name} in default application.`);
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   if (!docId) return null;
 
   /**
@@ -160,11 +169,11 @@ export function FileAttachments({ docId }: { docId: string | null }) {
   const rowMenuItems = (a: PdfAttachment): ContextMenuItem[] => [
     {
       label: "Open",
-      onClick: () => {},
-      // Unbuilt, and stated as such rather than hidden (§1112 needs an OS
-      // "open with" capability the app does not have).
-      disabled: true,
-      title: "Opening a file needs an OS 'open with' capability we don't have yet",
+      onClick: () => void openAttachment(a),
+      disabled: !hasTauri() || !isSaveable(a) || busy,
+      title: !hasTauri()
+        ? "Opening attachments in their default app requires the desktop app"
+        : (unsaveableReason(a) ?? "Open in the default application"),
     },
     {
       label: "Save a copy…",
@@ -235,6 +244,7 @@ export function FileAttachments({ docId }: { docId: string | null }) {
                       revealOnPage({ docId, page: a.page, mode: "inherit" });
                     }
                   }}
+                  onDoubleClick={() => void openAttachment(a)}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     setSel(`${a.name}-${i}`);

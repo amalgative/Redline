@@ -147,50 +147,80 @@ pub struct Connected {
     pub environment: String,
 }
 
+fn accept_with_timeout<F>(
+    listener: std::net::TcpListener,
+    timeout: std::time::Duration,
+    should_abort: F,
+) -> Result<std::net::TcpStream, String>
+where
+    F: Fn() -> bool,
+{
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                stream.set_nonblocking(false).map_err(|e| e.to_string())?;
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+                return Ok(stream);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                if should_abort() {
+                    return Err("the window was closed before completing".to_string());
+                }
+                if std::time::Instant::now() >= deadline {
+                    return Err("timed out waiting for DocuSign to respond".to_string());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err(e) => return Err(format!("the sign-in never came back: {e}")),
+        }
+    }
+}
+
 /// Wait for the browser to come back, then redeem the code.
 ///
-/// ⚠ Blocks on the loopback until the user finishes or the timeout expires. The
+/// ⚠ Blocks on the loopback (off Tokio workers) until the user finishes or the timeout expires. The
 /// UI calls it right after opening the browser and shows "waiting for DocuSign".
 #[tauri::command]
 pub async fn docusign_complete_connect(_app: AppHandle) -> Result<Connected, String> {
-    use std::io::{Read, Write};
-
     let listener = LISTENER
         .lock()
         .map_err(|_| "the sign-in state was poisoned".to_string())?
         .take()
         .ok_or_else(|| "no sign-in is in progress".to_string())?;
-    // ⚠ Five minutes. A person may have to find a password manager, and a short
-    // timeout turns a slow sign-in into an error they cannot interpret.
-    listener
-        .set_nonblocking(false)
-        .map_err(|e| e.to_string())?;
 
-    let (mut stream, _) = listener.accept().map_err(|e| format!("the sign-in never came back: {e}"))?;
-    let mut buf = [0u8; 8192];
-    let n = stream.read(&mut buf).map_err(|e| e.to_string())?;
-    let request = String::from_utf8_lossy(&buf[..n]).into_owned();
-    let query = request
-        .lines()
-        .next()
-        .and_then(|l| l.split_whitespace().nth(1))
-        .and_then(|p| p.split_once('?').map(|(_, q)| q.to_string()))
-        .unwrap_or_default();
+    let query = tauri::async_runtime::spawn_blocking(move || {
+        use std::io::{Read, Write};
+        let mut stream = accept_with_timeout(listener, std::time::Duration::from_secs(300), || false)?;
+        let mut buf = [0u8; 8192];
+        let n = stream.read(&mut buf).map_err(|e| e.to_string())?;
+        let request = String::from_utf8_lossy(&buf[..n]).into_owned();
+        let query = request
+            .lines()
+            .next()
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|p| p.split_once('?').map(|(_, q)| q.to_string()))
+            .unwrap_or_default();
 
-    /*
-     * ⚠ The browser is answered BEFORE anything else can fail, so the user sees
-     * a page rather than a hung tab — whatever happens next is reported inside
-     * the app, where they are looking.
-     */
-    let page = "You can close this tab and go back to Amalgative Redline.";
-    let _ = stream.write_all(
-        format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
-            page.len()
-        )
-        .as_bytes(),
-    );
-    let _ = stream.flush();
+        /*
+         * ⚠ The browser is answered BEFORE anything else can fail, so the user sees
+         * a page rather than a hung tab — whatever happens next is reported inside
+         * the app, where they are looking.
+         */
+        let page = "You can close this tab and go back to Amalgative Redline.";
+        let _ = stream.write_all(
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+                page.len()
+            )
+            .as_bytes(),
+        );
+        let _ = stream.flush();
+        Ok::<String, String>(query)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
 
     let pending = PENDING
         .lock()
@@ -555,9 +585,15 @@ pub async fn docusign_sign_in_app(
      * finished has not necessarily closed it. DocuSign appends `event=` to the
      * return URL, and that is the only statement about what happened.
      */
+    let app_watch = app.clone();
     let outcome = tauri::async_runtime::spawn_blocking(move || {
         use std::io::{Read, Write};
-        let (mut stream, _) = listener.accept().map_err(|e| e.to_string())?;
+        let mut stream = accept_with_timeout(listener, std::time::Duration::from_secs(900), move || {
+            use tauri::Manager as _;
+            app_watch
+                .get_webview_window(super::isolation::SIGNING_WINDOW_LABEL)
+                .is_none()
+        })?;
         let mut buf = [0u8; 4096];
         let n = stream.read(&mut buf).map_err(|e| e.to_string())?;
         let request = String::from_utf8_lossy(&buf[..n]).into_owned();

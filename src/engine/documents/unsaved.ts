@@ -51,6 +51,17 @@ const baseline: Record<Target, Map<string, string>> = {
   sidecar: new Map<string, string>(),
   pdf: new Map<string, string>(),
 };
+/** Documents whose underlying `rt.pdfBytes` changed directly (forms, signatures, etc.)
+ *  without a markup-envelope change, so `isPdfStale` must prompt to save. */
+const pdfBytesDirty = new Set<string>();
+
+/**
+ * Mark a document's in-memory `pdfBytes` as having unpersisted changes on disk
+ * (e.g. form field authoring/filling). Cleared once the PDF bytes are saved.
+ */
+export function notePdfBytesMutated(docId: string): void {
+  pdfBytesDirty.add(docId);
+}
 
 /**
  * Record an envelope as persisted — at open, and after every successful write.
@@ -74,12 +85,14 @@ export function noteSaved(docId: string, envelope: string): void {
  */
 export function notePdfSaved(docId: string, envelope: string): void {
   baseline.pdf.set(docId, envelope);
+  pdfBytesDirty.delete(docId);
 }
 
 /** Drop a closed document. ⚠ BOTH baselines — see the note on `baseline`. */
 export function forgetDoc(docId: string): void {
   baseline.sidecar.delete(docId);
   baseline.pdf.delete(docId);
+  pdfBytesDirty.delete(docId);
 }
 
 /**
@@ -112,6 +125,7 @@ export function isUnsaved(docId: string, envelope: string): boolean {
  * `cadence.ts`'s "trains people to dismiss it" failure, built in on day one.
  */
 export function isPdfStale(docId: string, envelope: string): boolean {
+  if (pdfBytesDirty.has(docId)) return true;
   const known = baseline.pdf.get(docId);
   return known === undefined || envelope !== known;
 }
@@ -120,6 +134,7 @@ export function isPdfStale(docId: string, envelope: string): boolean {
 export function resetUnsavedTracking(): void {
   baseline.sidecar.clear();
   baseline.pdf.clear();
+  pdfBytesDirty.clear();
 }
 
 /** ⚠ Tests only. */

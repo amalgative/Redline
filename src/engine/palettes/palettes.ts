@@ -18,9 +18,8 @@
  * module implements the one of the three things that has no spec section behind
  * it. ▶ **The two that DO have one are now built** — `lineStyleSets.ts` (§725)
  * and `hatchSets.ts` + `patFile.ts` (§796), 2026-09-20 — and all three share
- * `sets.ts`'s list rules. ⚠ One clause of each section remains: applying a
- * custom line-style or hatch pattern to a markup is not built. `sourceHygiene.test.ts` holds
- * that claim with a probe that fires the day it ships.
+ * `sets.ts`'s list rules. Both application clauses (custom styles/hatches in
+ * pickers, canvas rendering, and PDF/XFDF export) now ship too.
  *
  * ⚠ Recording the absence rather than inventing a spec for it: this repo shipped
  * "Flag" as complete from a one-line ROADMAP entry while `Feature_list.md`

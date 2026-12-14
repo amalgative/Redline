@@ -1,4 +1,3 @@
-import { cssFontFamily } from "../engine/fonts/cssFamily";
 import {
   useCallback,
   useEffect,
@@ -7,7 +6,6 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { createPortal } from "react-dom";
 import { CanvasStack, type StackSheet } from "../engine/render/CanvasStack";
 import type { RegionRaster, RenderedPage, TextLayerHandle } from "../engine/render/PdfRenderer";
 import { drawGrips, drawGroupGrips, drawMarkup, drawNoteBubble, drawSelection, hasWash } from "../engine/render/MarkupRenderer";
@@ -53,8 +51,8 @@ import {
   type PageRotation,
 } from "../engine/viewport/pageRotation";
 import { hitTestMarkup, type Point } from "../engine/geometry/hitTest";
-import { groupSiblingIds, isCompositeGroup, lengthDimLabelAnchor, resolveConnectors, measureLabelAnchor, newId, reorderForZ, type CalloutMarkup, type Markup, type TextMarkup, type ZOrderOp } from "../engine/scene/markup";
-import { hitReplyBadge, replyPreview } from "../engine/scene/replyIndicator";
+import { groupSiblingIds, isCompositeGroup, resolveConnectors, newId, reorderForZ, type CalloutMarkup, type Markup, type TextMarkup, type ZOrderOp } from "../engine/scene/markup";
+import { hitReplyBadge } from "../engine/scene/replyIndicator";
 import { placeEditedTextBox } from "../engine/scene/textBox";
 import { effectiveHidden, effectiveLocked, layerMap } from "../engine/scene/layer";
 import {
@@ -76,7 +74,7 @@ import {
   removePolyVertex,
   togglePolyVertexArc,
 } from "../engine/scene/transform";
-import { ContextMenu, type ContextMenuItem } from "./common/ContextMenu";
+import type { ContextMenuItem } from "./common/ContextMenu";
 import { conductor } from "../engine/conductor/conductor";
 import { formatLength } from "../engine/measure/format";
 import { measureLabelText } from "../engine/measure/labelText";
@@ -88,15 +86,12 @@ import {
   paintSearchHits,
   paintSignatureFields,
   paintViewportAids,
-} from "./viewport/viewportOverlays";
+} from "./viewport/viewportCanvasOverlays";
 import { getTool } from "../engine/tools/tools";
-import { effectiveOrtho, NO_SCALE_REASON, parsePrecisionInput, projectNextPoint } from "../engine/measure/precisionInput";
 import { defaultOrigin, originRefusal, type PageOrigin } from "../engine/measure/pageOrigin";
 import { regionAt, resolveCalibration } from "../engine/measure/calibration";
 import { DEFAULT_LEGEND_BOX, resolveLegend } from "../engine/measure/legendMarkup";
 import { SetOriginCommand } from "../engine/commands/originCommands";
-import { UNIT_SYMBOL } from "../engine/measure/units";
-import { displayLengthUnit } from "../engine/measure/format";
 import type { ToolContext } from "../engine/tools/Tool";
 import type { ScrollMode, SpreadWidth } from "../engine/viewport/pageLayout";
 import {
@@ -104,9 +99,9 @@ import {
   followerViewport,
   type ViewSyncMode,
 } from "../engine/viewport/viewSync";
-import { docRegistry, sourceRendererFor } from "../engine/documents/registry";
-import { LOUPE_SIZE_PX, loupeRegion, loupeRenderScale } from "../engine/render/loupe";
-import { resolvePageEntry } from "../state/pageModelStore";
+import { docRegistry, replaceDocumentBytes, sourceRendererFor } from "../engine/documents/registry";
+import { loupeRegion, loupeRenderScale } from "../engine/render/loupe";
+import { resolvePageEntry, SELF_SOURCE, usePageModelStore } from "../state/pageModelStore";
 import { makeBlankPage } from "../engine/render/blankPage";
 import { onImageLoaded } from "../engine/render/imageStore";
 import { pickImage, readClipboardImage } from "../ipc/commands";
@@ -143,7 +138,6 @@ import type { Hyperlink } from "../engine/links/links";
 import { runAction } from "../engine/flags/runFlagAction";
 import { resolveToolStyle } from "../engine/settings/schema";
 import { useAppStore } from "../state/store";
-import { useLayoutStore } from "../state/layoutStore";
 import { bus, type AppEvents } from "../ipc/bus";
 import {
   calloutHugWidthPx,
@@ -164,6 +158,24 @@ import {
   ZOOM_TOOL_STEP,
   type TextDragAnchor,
 } from "./viewport/viewportHelpers";
+import { createViewportEditors, type EditorState } from "./viewport/useViewportEditors";
+import { ViewportOverlays, type PrecisionState } from "./viewport/ViewportOverlays";
+import type { ActiveFormEditor } from "./viewport/FormFieldEditor";
+import {
+  applyFormDrag,
+  cursorForFormHandle,
+  hitFormField,
+  hitFormHandle,
+  nextFillableField,
+  paintFormFields,
+  type FormHandle,
+  type FormRect,
+} from "./viewport/formFieldInteraction";
+import { scanFormFields } from "../engine/forms/formScan";
+import type { FormField } from "../engine/forms/forms";
+import { disarmFieldPlacement } from "../engine/forms/fieldPlacement";
+import { disarmSignPlacement } from "../engine/sign/signPlacement";
+import { useFormsUiStore } from "../state/formsUiStore";
 import { currentAuthor } from "../state/authorStore";
 import { decideCaret } from "./textCaretSnap";
 import { readSignatureWidgets } from "../engine/sign/signatures";
@@ -185,45 +197,6 @@ type RevealRequest = AppEvents["view:revealRect"] & { scale: number };
  * ▶ `textMarkWiring.test.ts` asserts no site tests `"highlight"` on its own.
  */
 export const isTextMarkTool = (t: string): boolean => t === "highlight" || t === "redactselect";
-
-interface EditorState {
-  left: number; // screen (fixed) px
-  top: number;
-  widthPx: number;
-  fontPx: number;
-  fontFamily: string;
-  color: string;
-  bold: boolean;
-  italic: boolean;
-  underline: boolean;
-  align: "left" | "center" | "right";
-  lineHeight: number;
-  content: string;
-  /** Text-box inner padding in screen px (2 canonical pt × zoom) so the editor's
-   *  glyphs align with where the committed text renders. */
-  pad: number;
-  /** true = the box auto-sizes to content (grows as you type); false = keep the
-   *  fixed dragged size (`boxHeight`). Text mode only. */
-  autoSize: boolean;
-  /** Fixed box height (canonical) for a click-dragged / kept-size text box. */
-  boxHeight?: number;
-  markupId: string | null; // set when editing an existing text markup
-  anchor: Point; // canonical top-left of the box
-  /** "text" edits a text markup; "dimnote" edits a Length Dimension's label note;
-   *  "dimtext" edits a manual Dimension's user text; "callout" edits a callout's
-   *  text box (creating one when `markupId` is null, using `calloutTip`). */
-  mode: "text" | "dimnote" | "dimtext" | "callout" | "note";
-  /** Callout create mode: the pending leader (box-side → tip, canonical) for the
-   *  new callout. */
-  calloutLeader?: Point[];
-  /** Callout create mode: `anchor` is the box CENTRE (canonical), not the
-   *  top-left — the box stays centred on the double-click point (via a CSS
-   *  translate) so the leader ends there and text spans symmetrically. */
-  boxCenter?: boolean;
-  /** Callout mode: the max box width (screen px) the text wraps at. `widthPx`
-   *  hugs the text as you type up to this cap; beyond it the text wraps. */
-  maxWidthPx?: number;
-}
 
 /**
  * A document-bound canvas viewport. Renders the markups of the document `docId`
@@ -385,20 +358,7 @@ export function Viewport({ docId }: { docId: string }) {
    * field says which way it is about to go. It is display state only — the
    * commit reads `ev.shiftKey` from the Enter itself, which cannot be stale.
    */
-  const [precision, setPrecision] = useState<
-    {
-      left: number;
-      top: number;
-      text: string;
-      shift: boolean;
-      /**
-       * §43.1 — set when the field opened with NO shape in progress, to type a FIRST
-       * point from the origin. The point the cursor was over: the scale and the
-       * origin are resolved THERE, since there is no anchor to resolve them at.
-       */
-      startAt?: Point;
-    } | null
-  >(null);
+  const [precision, setPrecision] = useState<PrecisionState | null>(null);
   /** The last canonical point the pointer was over — where a typed first point is looked up. */
   /**
    * ⚠ CANONICAL, despite what the old name (`cursorPdfRef`) said — `docPoint` returns
@@ -509,9 +469,21 @@ export function Viewport({ docId }: { docId: string }) {
   const hoverLinkRef = useRef<string | null>(null);
   /** Unsigned signature fields (canonical coords) on the active PDF, for click-to-sign overlays. */
   const sigFieldsRef = useRef<
-    Array<{ fieldName: string; page: number; required: boolean; x: number; y: number; width: number; height: number }>
+    Array<{ fieldName: string; page: number; required: boolean; signed?: boolean; x: number; y: number; width: number; height: number }>
   >([]);
   const hoverSigFieldRef = useRef<string | null>(null);
+  /** Interactive form fields (canonical coords) on visible/all pages, for click-to-fill and Edit Fields mode. */
+  const formFieldsRef = useRef<FormField[]>([]);
+  const hoverFormFieldRef = useRef<string | null>(null);
+  const [formCursor, setFormCursor] = useState<string | null>(null);
+  const [formEditor, setFormEditor] = useState<ActiveFormEditor | null>(null);
+  const formDragRef = useRef<{
+    field: FormField;
+    handle: FormHandle;
+    startPt: Point;
+    orig: FormRect;
+    rect: FormRect;
+  } | null>(null);
   /** §543 — the markup whose reply badge the cursor is over, if any. */
   const hoverReplyRef = useRef<string | null>(null);
   const [hoverReply, setHoverReply] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -1431,239 +1403,16 @@ export function Viewport({ docId }: { docId: string }) {
     };
   }
 
-  // Open the DOM textarea overlay for new or existing text.
-  function openTextEditor(opts: { x: number; y: number; markupId?: string; width?: number; height?: number }): void {
-    const page = pageRef.current;
-    const container = containerRef.current;
-    if (!page || !container) return;
-    const vp = vpRef.current;
-    const rect = container.getBoundingClientRect();
-    const screen = canonToScreen(opts.x, opts.y);
-
-    const t = useSettingsStore.getState().settings.text;
-    let s = {
-      fontFamily: t.fontFamily,
-      fontSizePt: t.fontSize,
-      color: t.color,
-      bold: t.bold,
-      italic: t.italic,
-      underline: t.underline,
-      align: t.align,
-      lineHeight: t.lineHeight,
-    };
-    let content = "";
-    // A click-dragged box sets the width (text wraps to it); else a default.
-    let widthPx = opts.width && opts.width > 4 ? opts.width * vp.scale : 240;
-    // A dragged box (has a height) is fixed-size; a plain click auto-sizes.
-    let autoSize = !(opts.height && opts.height > 4);
-    let boxHeight = opts.height && opts.height > 4 ? opts.height : undefined;
-    // A note reuses this editor for its BODY text — same textarea, different
-    // commit path (mode "note" writes `content` back onto the note markup).
-    let mode: "text" | "note" = "text";
-    if (opts.markupId) {
-      const note = scene().markups.find((x) => x.id === opts.markupId);
-      if (note && note.type === "note") {
-        mode = "note";
-        content = note.content;
-        widthPx = 220;
-        autoSize = true;
-        boxHeight = undefined;
-      }
-    }
-    if (opts.markupId) {
-      const m = scene().markups.find((x) => x.id === opts.markupId);
-      if (m && m.type === "text") {
-        s = {
-          fontFamily: m.fontFamily,
-          fontSizePt: m.fontSize,
-          color: m.textColor,
-          bold: m.bold,
-          italic: m.italic,
-          underline: m.underline,
-          align: m.align,
-          lineHeight: m.lineHeight,
-        };
-        content = m.content;
-        widthPx = Math.max(80, m.width * vp.scale);
-        autoSize = m.autoSize ?? true;
-        boxHeight = m.height;
-      }
-    }
-    editorActiveRef.current = true;
-    justOpenedRef.current = true;
-    setEditor({
-      left: rect.left + screen.x,
-      top: rect.top + screen.y,
-      widthPx,
-      fontPx: s.fontSizePt * vp.scale,
-      fontFamily: s.fontFamily,
-      color: s.color,
-      bold: s.bold,
-      italic: s.italic,
-      underline: s.underline,
-      align: s.align,
-      lineHeight: s.lineHeight,
-      content,
-      pad: 2 * vp.scale,
-      autoSize,
-      boxHeight,
-      markupId: opts.markupId ?? null,
-      anchor: { x: opts.x, y: opts.y },
-      mode,
-    });
-  }
-
-  // Open the inline note editor over a measurement's value label (double-click)
-  // to edit its `labelComment` — Length, Multi-Length, Perimeter, Area and Length
-  // Dimension. Reuses the same portaled <textarea> as the text tool.
-  function openDimNoteEditor(markupId: string): void {
-    const page = pageRef.current;
-    const container = containerRef.current;
-    if (!page || !container) return;
-    const m = scene().markups.find((x) => x.id === markupId);
-    const anchor = m && measureLabelAnchor(m);
-    if (!m || !anchor) return;
-    const vp = vpRef.current;
-    const rect = container.getBoundingClientRect();
-    const screen = canonToScreen(anchor.x, anchor.y);
-    const fontPx = (m.labelSize ?? 11) * Math.max(vp.scale, 0.6);
-    const widthPx = 160;
-    editorActiveRef.current = true;
-    justOpenedRef.current = true;
-    setEditor({
-      // Centre the box roughly on the label chip.
-      left: rect.left + screen.x - widthPx / 2,
-      top: rect.top + screen.y - fontPx,
-      widthPx,
-      fontPx,
-      fontFamily: "sans-serif",
-      color: m.labelColor ?? "#111111",
-      bold: false,
-      italic: false,
-      underline: false,
-      align: "center",
-      lineHeight: 1.2,
-      content: m.labelComment ?? "",
-      pad: 2 * Math.max(vp.scale, 0.6),
-      autoSize: true,
-      markupId,
-      anchor,
-      mode: "dimnote",
-    });
-  }
-
-  // Open the inline editor over a manual Dimension's label to edit its user text.
-  function openDimTextEditor(markupId: string): void {
-    const page = pageRef.current;
-    const container = containerRef.current;
-    if (!page || !container) return;
-    const m = scene().markups.find((x) => x.id === markupId);
-    if (!m || m.type !== "lengthdim") return;
-    const vp = vpRef.current;
-    const rect = container.getBoundingClientRect();
-    const anchor = lengthDimLabelAnchor(m);
-    const screen = canonToScreen(anchor.x, anchor.y);
-    const fontPx = (m.labelSize ?? 11) * Math.max(vp.scale, 0.6);
-    const widthPx = 160;
-    editorActiveRef.current = true;
-    justOpenedRef.current = true;
-    setEditor({
-      left: rect.left + screen.x - widthPx / 2,
-      top: rect.top + screen.y - fontPx,
-      widthPx,
-      fontPx,
-      fontFamily: "sans-serif",
-      color: m.labelColor ?? "#111111",
-      bold: false,
-      italic: false,
-      underline: false,
-      align: "center",
-      lineHeight: 1.2,
-      content: m.manualText ?? "",
-      pad: 2 * Math.max(vp.scale, 0.6),
-      autoSize: true,
-      markupId,
-      anchor,
-      mode: "dimtext",
-    });
-  }
-
-  // Open the DOM textarea overlay for a callout's text box — creating a new
-  // callout (with `tip` as its leader target) or editing an existing one. Reuses
-  // the same portaled <textarea> + dockview-blur guard as the text tool.
-  function openCalloutEditor(opts: { boxAnchor?: Point; leader?: Point[]; markupId?: string }): void {
-    const page = pageRef.current;
-    const container = containerRef.current;
-    if (!page || !container) return;
-    const vp = vpRef.current;
-    const rect = container.getBoundingClientRect();
-    const t = useSettingsStore.getState().settings.text;
-    let s = {
-      fontFamily: t.fontFamily,
-      fontSizePt: t.fontSize,
-      color: t.color,
-      bold: t.bold,
-      italic: t.italic,
-      underline: t.underline,
-      align: t.align,
-      lineHeight: t.lineHeight,
-    };
-    let content = "";
-    // `capPx` is the wrap cap; the box hugs the text up to it. `widthPx` is the
-    // live hugged width.
-    let capPx = 240;
-    // The callout editor is CENTRE-anchored: `anchor` is the box centre. A new
-    // callout centres on the double-click point (so the leader ends there and the
-    // text spans symmetrically); a new one also defaults to centre-aligned text.
-    let anchor = opts.boxAnchor ?? { x: 0, y: 0 };
-    let leader = opts.leader;
-    if (opts.markupId) {
-      const m = scene().markups.find((x) => x.id === opts.markupId);
-      if (!m || m.type !== "callout") return;
-      s = {
-        fontFamily: m.fontFamily,
-        fontSizePt: m.fontSize,
-        color: m.textColor,
-        bold: m.bold,
-        italic: m.italic,
-        underline: m.underline,
-        align: m.align,
-        lineHeight: m.lineHeight,
-      };
-      content = m.content;
-      capPx = Math.max(80, m.width * vp.scale);
-      anchor = { x: m.x + m.width / 2, y: m.y + m.height / 2 }; // box centre
-      leader = undefined;
-    } else {
-      s.align = "center";
-    }
-    const widthPx = calloutHugWidthPx(content, s.fontSizePt * vp.scale, s, capPx, vp.scale);
-    const screen = canonToScreen(anchor.x, anchor.y);
-    editorActiveRef.current = true;
-    justOpenedRef.current = true;
-    setEditor({
-      left: rect.left + screen.x,
-      top: rect.top + screen.y,
-      widthPx,
-      maxWidthPx: capPx,
-      fontPx: s.fontSizePt * vp.scale,
-      fontFamily: s.fontFamily,
-      color: s.color,
-      bold: s.bold,
-      italic: s.italic,
-      underline: s.underline,
-      align: s.align,
-      lineHeight: s.lineHeight,
-      content,
-      pad: 2 * vp.scale,
-      autoSize: true,
-      markupId: opts.markupId ?? null,
-      anchor,
-      mode: "callout",
-      calloutLeader: leader,
-      boxCenter: true,
-    });
-  }
+  const { openTextEditor, openDimNoteEditor, openDimTextEditor, openCalloutEditor } = createViewportEditors({
+    pageRef,
+    containerRef,
+    vpRef,
+    editorActiveRef,
+    justOpenedRef,
+    canonToScreen,
+    scene,
+    setEditor,
+  });
 
   function drawMarkupsLayer(): void {
     const stack = stackRef.current;
@@ -2228,6 +1977,20 @@ export function Viewport({ docId }: { docId: string }) {
       }
       // Search hits sit under the other aids (so rulers/crosshair stay legible)
       // but over the ghosts. Screen-px space, outside the rotation transform.
+      const formsUi = useFormsUiStore.getState();
+      paintFormFields(
+        ctx,
+        formFieldsRef.current,
+        new Set(sheetsToDraw().map((sh) => sh.box.page)),
+        {
+          highlight: formsUi.highlightFields,
+          editMode: formsUi.editFieldsMode,
+          hoveredId: hoverFormFieldRef.current,
+          selectedId: formsUi.selected?.docId === docIdRef.current ? formsUi.selected.id : null,
+          drag: formDragRef.current ? { fieldId: formDragRef.current.field.id, rect: formDragRef.current.rect } : null,
+          canonToScreen,
+        },
+      );
       drawSignatureFields(ctx);
       drawHyperlinks(ctx);
       drawSearchHits(ctx);
@@ -2755,11 +2518,20 @@ export function Viewport({ docId }: { docId: string }) {
       // Cancel any in-progress shape when the active tool changes.
       const at = useSceneStore.getState().activeTool;
       if (at !== prevToolRef.current) {
+        if (prevToolRef.current === "formfield") {
+          disarmFieldPlacement();
+          disarmSignPlacement();
+        }
         getTool(prevToolRef.current).cancel();
         prevToolRef.current = at;
+        if (at !== "select") setFormEditor(null);
         drawGhostRef.current();
       }
       drawMarkupsRef.current();
+    });
+    const unsubFormsUi = useFormsUiStore.subscribe((st) => {
+      if (st.editFieldsMode) setFormEditor(null);
+      drawGhostRef.current();
     });
     // Calibration regions (Viewports) are drawn on the markup layer — repaint
     // when they change.
@@ -2780,6 +2552,7 @@ export function Viewport({ docId }: { docId: string }) {
 
     return () => {
       unsub();
+      unsubFormsUi();
       unsubCal();
       unsubSpaces();
       unsubStitch();
@@ -3292,10 +3065,17 @@ export function Viewport({ docId }: { docId: string }) {
         const geomCache = new Map<number, { box: { x0: number; y0: number; x1: number; y1: number }; rotate: 0 | 90 | 180 | 270 }>();
         const mapped: typeof sigFieldsRef.current = [];
         for (const w of widgets) {
-          if (w.signed || !w.rect) continue;
+          if (!w.rect) continue;
           const rw = Math.abs(w.rect[2] - w.rect[0]);
           const rh = Math.abs(w.rect[3] - w.rect[1]);
           if (rw <= 1 || rh <= 1) continue;
+          const model = usePageModelStore.getState().modelOf(docId);
+          const logicalPages = model.length
+            ? model
+                .map((ent, idx) => (ent.source === SELF_SOURCE && !ent.blank && ent.sourceIndex === w.page ? idx : -1))
+                .filter((idx) => idx >= 0)
+            : [w.page];
+          if (!logicalPages.length) continue;
           let geom = geomCache.get(w.page);
           if (!geom) {
             geom = (await rt.renderer.pageGeometry?.(w.page)) ?? { box: { x0: 0, y0: 0, x1: 0, y1: 0 }, rotate: 0 };
@@ -3304,15 +3084,18 @@ export function Viewport({ docId }: { docId: string }) {
           const m = userToCanonical(geom.box, geom.rotate);
           const a = applyMatrix(m, w.rect[0], w.rect[1]);
           const b = applyMatrix(m, w.rect[2], w.rect[3]);
-          mapped.push({
-            fieldName: w.fieldName,
-            page: w.page,
-            required: w.required,
-            x: Math.min(a.x, b.x),
-            y: Math.min(a.y, b.y),
-            width: Math.abs(b.x - a.x),
-            height: Math.abs(b.y - a.y),
-          });
+          for (const logicalPage of logicalPages) {
+            mapped.push({
+              fieldName: w.fieldName,
+              page: logicalPage,
+              required: w.required,
+              signed: w.signed,
+              x: Math.min(a.x, b.x),
+              y: Math.min(a.y, b.y),
+              width: Math.abs(b.x - a.x),
+              height: Math.abs(b.y - a.y),
+            });
+          }
         }
         if (cancelled) return;
         sigFieldsRef.current = mapped;
@@ -3321,15 +3104,49 @@ export function Viewport({ docId }: { docId: string }) {
         sigFieldsRef.current = [];
       }
     };
+    const loadFormFields = async () => {
+      const rt = docRegistry.get(docId);
+      if (!rt) {
+        formFieldsRef.current = [];
+        return;
+      }
+      try {
+        const prev = formFieldsRef.current;
+        const count = usePageModelStore.getState().countOf(docId) || rt.renderer.pageCount();
+        const pages = Array.from({ length: count }, (_, i) => i);
+        const scanned = await scanFormFields(docId, pages);
+        if (cancelled) return;
+        const curSel = useFormsUiStore.getState().selected;
+        if (curSel?.docId === docId && !scanned.some((f) => f.id === curSel.id)) {
+          const old = prev.find((f) => f.id === curSel.id);
+          const match = old && scanned.find((f) => f.name === old.name && (f.widgetIndex ?? 0) === (old.widgetIndex ?? 0));
+          useFormsUiStore.getState().setSelectedField(docId, match?.id ?? null);
+        }
+        formFieldsRef.current = scanned;
+        drawGhostRef.current();
+      } catch {
+        formFieldsRef.current = [];
+      }
+    };
     void loadSigWidgets();
+    void loadFormFields();
     const unsubBytes = bus.on("document:bytesChanged", ({ docId: id }) => {
-      if (id === docId) void loadSigWidgets();
+      if (id === docId) {
+        void loadSigWidgets();
+        void loadFormFields();
+      }
     });
     const unsubSigsChanged = bus.on("signatures:changed", ({ docId: id }) => {
-      if (id === docId) void loadSigWidgets();
+      if (id === docId) {
+        void loadSigWidgets();
+        void loadFormFields();
+      }
     });
     const unsubFieldPlaced = bus.on("forms:fieldPlaced", ({ docId: id, error }) => {
-      if (id === docId && !error) void loadSigWidgets();
+      if (id === docId && !error) {
+        void loadSigWidgets();
+        void loadFormFields();
+      }
     });
     // The page-order model changed (reorder/insert/delete/rotate): a logical
     // index now maps to a different source/rotation, so every cached raster is
@@ -3340,6 +3157,7 @@ export function Viewport({ docId }: { docId: string }) {
       sharpRegionRef.current = null;
       // A logical index now maps to different source geometry.
       contentIndexRef.current = null;
+      void loadFormFields();
       load(pageOf());
     });
     return () => {
@@ -3916,6 +3734,52 @@ export function Viewport({ docId }: { docId: string }) {
    *  nothing. See `state/undoScopeStore.ts`. */
   const claimDocumentUndo = claimUndoScope("document");
 
+  const openFormEditorFor = (f: FormField) => {
+    const container = containerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const a = canonToScreen(f.x, f.y + f.height, f.page);
+    const b = canonToScreen(f.x, f.y, f.page);
+    const c = canonToScreen(f.x + f.width, f.y, f.page);
+    const left = rect.left + Math.min(a.x, c.x);
+    const top = rect.top + Math.min(a.y, b.y);
+    const widthPx = Math.abs(c.x - a.x);
+    const heightPx = Math.abs(b.y - a.y);
+    const fontPx = Math.max(10, Math.min(18, Math.round(heightPx * 0.65)));
+    setFormEditor({ field: f, left, top, widthPx, heightPx, fontPx });
+  };
+
+  const commitFormFieldValue = async (
+    f: FormField,
+    value: string,
+    tabDelta: -1 | 0 | 1 = 0,
+  ): Promise<void> => {
+    setFormEditor(null);
+    const currentDocId = docIdRef.current;
+    const rt = docRegistry.get(currentDocId);
+    if (rt && value !== f.value) {
+      try {
+        const { setFieldValues } = await import("../engine/forms/formValues");
+        const res = await setFieldValues(rt.pdfBytes.slice(0), { [f.name]: value });
+        if (res.skipped.length) {
+          useAppStore.getState().setError?.(res.skipped[0].reason);
+        } else {
+          const buf = res.bytes.buffer.slice(res.bytes.byteOffset, res.bytes.byteOffset + res.bytes.byteLength) as ArrayBuffer;
+          await replaceDocumentBytes(currentDocId, buf);
+        }
+      } catch (err) {
+        useAppStore.getState().setError?.(err instanceof Error ? err.message : String(err));
+      }
+    }
+    if (tabDelta !== 0) {
+      const next = nextFillableField(formFieldsRef.current, f, tabDelta < 0);
+      if (next) {
+        useFormsUiStore.getState().setSelectedField(currentDocId, next.id);
+        openFormEditorFor(next);
+      }
+    }
+  };
+
   const onPointerDown = (e: ReactPointerEvent) => {
     downScreenRef.current = { x: e.clientX, y: e.clientY };
     gestureRef.current = true;
@@ -3925,7 +3789,7 @@ export function Viewport({ docId }: { docId: string }) {
     retargetFromPointer(e.clientX, e.clientY);
     claimDocumentUndo();
     activateSelf();
-    if (editor) return; // let the textarea blur (commit); don't start a new action
+    if (editor || formEditor) return; // let blur commit; don't start a new action
     if (e.button === 1 || spaceHeld.current) {
       e.preventDefault();
       panning.current = { x: e.clientX, y: e.clientY };
@@ -3933,6 +3797,28 @@ export function Viewport({ docId }: { docId: string }) {
       return;
     }
     if (e.button !== 0) return;
+    if (useSceneStore.getState().activeTool === "select" && useFormsUiStore.getState().editFieldsMode) {
+      const fpt = docPoint(e);
+      if (fpt) {
+        const formsUi = useFormsUiStore.getState();
+        const curSelId = formsUi.selected?.docId === docIdRef.current ? formsUi.selected.id : null;
+        const curSel = curSelId
+          ? formFieldsRef.current.find((f) => f.id === curSelId && f.page === pageIndexRef.current)
+          : undefined;
+        const tolPt = 8 / Math.max(vpRef.current.scale, 0.1);
+        const selHandle = curSel ? hitFormHandle(curSel, fpt, tolPt) : null;
+        const target = selHandle ? curSel : hitFormField(formFieldsRef.current, pageIndexRef.current, fpt, true);
+        if (target) {
+          const handle = selHandle && target.id === curSel?.id ? selHandle : "body";
+          formsUi.setSelectedField(docIdRef.current, target.id);
+          const orig = { x: target.x, y: target.y, width: target.width, height: target.height };
+          formDragRef.current = { field: target, handle, startPt: fpt, orig, rect: orig };
+          (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+          drawGhostRef.current();
+          return;
+        }
+      }
+    }
     // Format Painter: when the brush is armed, a left-click paints the copied
     // appearance onto the clicked markup and STAYS armed (Bluebeam-style), whatever
     // the active tool. A click on empty space is a no-op (brush stays armed; Esc
@@ -4081,16 +3967,52 @@ export function Viewport({ docId }: { docId: string }) {
     if (activeTool === "loupe" && contRect) {
       scheduleLoupe(e.clientX - contRect.left, e.clientY - contRect.top);
     }
-    // Hyperlink & signature-field hover: highlight the region and switch to a pointer
-    if (useSceneStore.getState().activeTool === "select") {
+    // Hyperlink, signature-field, & form-field hover: highlight the region and update cursor
+    if (useSceneStore.getState().activeTool === "select" && !formDragRef.current) {
       const hp = docPoint(e);
       const over = hp ? hyperlinkAt(hp)?.id ?? null : null;
       const overSig = !over && hp ? sigFieldAt(hp)?.fieldName ?? null : null;
-      if (over !== hoverLinkRef.current || overSig !== hoverSigFieldRef.current) {
+      const formsUi = useFormsUiStore.getState();
+      let overForm: string | null = null;
+      let nextFormCursor: string | null = null;
+      if (!over && !overSig && hp) {
+        if (formsUi.editFieldsMode) {
+          const curSelId = formsUi.selected?.docId === docIdRef.current ? formsUi.selected.id : null;
+          const curSel = curSelId
+            ? formFieldsRef.current.find((f) => f.id === curSelId && f.page === pageIndexRef.current)
+            : undefined;
+          const tolPt = 8 / Math.max(vpRef.current.scale, 0.1);
+          const h = curSel ? hitFormHandle(curSel, hp, tolPt) : null;
+          if (h && curSel) {
+            overForm = curSel.id;
+            nextFormCursor = cursorForFormHandle(h);
+          } else {
+            const hf = hitFormField(formFieldsRef.current, pageIndexRef.current, hp, true);
+            if (hf) {
+              overForm = hf.id;
+              nextFormCursor = "move";
+            }
+          }
+        } else if (!hitTestTop(hp)) {
+          const hf = hitFormField(formFieldsRef.current, pageIndexRef.current, hp, false);
+          if (hf && !hf.readOnly) {
+            overForm = hf.id;
+            nextFormCursor = hf.type === "text" ? "text" : "pointer";
+          }
+        }
+      }
+      if (
+        over !== hoverLinkRef.current ||
+        overSig !== hoverSigFieldRef.current ||
+        overForm !== hoverFormFieldRef.current ||
+        nextFormCursor !== formCursor
+      ) {
         hoverLinkRef.current = over;
         hoverSigFieldRef.current = overSig;
+        hoverFormFieldRef.current = overForm;
         setHoverLink(over);
         setHoverSigField(overSig);
+        setFormCursor(nextFormCursor);
         drawGhostRef.current();
       }
     }
@@ -4146,6 +4068,15 @@ export function Viewport({ docId }: { docId: string }) {
       drawGhostRef.current();
       return;
     }
+    if (formDragRef.current) {
+      const ptDrag = docPoint(e);
+      if (ptDrag) {
+        const drag = formDragRef.current;
+        drag.rect = applyFormDrag(drag.orig, drag.handle, ptDrag.x - drag.startPt.x, ptDrag.y - drag.startPt.y);
+        drawGhostRef.current();
+      }
+      return;
+    }
     const pt = docPoint(e);
     cursorCanonRef.current = pt;
     bus.emit("cursor:moved", pt ? { x: pt.x, y: pt.y } : null);
@@ -4173,7 +4104,40 @@ export function Viewport({ docId }: { docId: string }) {
     // pointerleave synthesises an up for it.
     const hadGesture = gestureRef.current;
     gestureRef.current = false;
-    if (editor) return;
+    if (formDragRef.current) {
+      const drag = formDragRef.current;
+      formDragRef.current = null;
+      const movedRect =
+        Math.abs(drag.rect.x - drag.orig.x) > 0.5 ||
+        Math.abs(drag.rect.y - drag.orig.y) > 0.5 ||
+        Math.abs(drag.rect.width - drag.orig.width) > 0.5 ||
+        Math.abs(drag.rect.height - drag.orig.height) > 0.5;
+      if (movedRect && drag.field.name) {
+        const currentDocId = docIdRef.current;
+        const rt = docRegistry.get(currentDocId);
+        const hasModel = usePageModelStore.getState().countOf(currentDocId) > 0;
+        const entry = hasModel ? resolvePageEntry(currentDocId, drag.field.page) : undefined;
+        if (rt && (!hasModel || (entry && !entry.blank && entry.source === SELF_SOURCE))) {
+          void (async () => {
+            try {
+              const { moveResizeFormField } = await import("../engine/forms/formWrite");
+              const out = await moveResizeFormField(rt.pdfBytes.slice(0), drag.field.name, {
+                page: entry?.sourceIndex ?? drag.field.page,
+                ...drag.rect,
+                widgetIndex: drag.field.widgetIndex,
+              });
+              const buf = out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength) as ArrayBuffer;
+              await replaceDocumentBytes(currentDocId, buf);
+            } catch (err) {
+              useAppStore.getState().setError?.(err instanceof Error ? err.message : String(err));
+            }
+          })();
+        }
+      }
+      drawGhostRef.current();
+      return;
+    }
+    if (editor || formEditor) return;
     // Follow a hyperlink: a plain click (no drag) with the Select tool, on a
     // link region. Checked before the normal select/draw handling so a link
     // isn't shadowed by whatever markup happens to sit under it.
@@ -4209,8 +4173,25 @@ export function Viewport({ docId }: { docId: string }) {
         }
         const sigField = sigFieldAt(p);
         if (sigField) {
-          bus.emit("sign:open", { targetField: sigField.fieldName });
+          if (sigField.signed) bus.emit("panel:open", { id: "signatures" });
+          else bus.emit("sign:open", { targetField: sigField.fieldName });
           return;
+        }
+        if (!useFormsUiStore.getState().editFieldsMode && !hitTestTop(p)) {
+          const ff = hitFormField(formFieldsRef.current, pageIndexRef.current, p, false);
+          if (ff && !ff.readOnly) {
+            useFormsUiStore.getState().setSelectedField(docIdRef.current, ff.id);
+            if (ff.type === "checkbox") {
+              const nextVal = /^(true|yes|on|1|checked)$/i.test(ff.value.trim()) ? "false" : "true";
+              void commitFormFieldValue(ff, nextVal, 0);
+            } else if (ff.type === "radio") {
+              const opt = ff.buttonValue ?? ff.options?.[0] ?? "";
+              if (opt) void commitFormFieldValue(ff, opt, 0);
+            } else {
+              openFormEditorFor(ff);
+            }
+            return;
+          }
         }
       }
     }
@@ -4999,11 +4980,13 @@ export function Viewport({ docId }: { docId: string }) {
      * exists because "more outline when hovering" is also true of a box that
      * never goes away.
      */
-    if (hoverLinkRef.current !== null || hoverSigFieldRef.current !== null) {
+    if (hoverLinkRef.current !== null || hoverSigFieldRef.current !== null || hoverFormFieldRef.current !== null) {
       hoverLinkRef.current = null;
       hoverSigFieldRef.current = null;
+      hoverFormFieldRef.current = null;
       setHoverLink(null);
       setHoverSigField(null);
+      setFormCursor(null);
       drawGhostRef.current();
     }
     if (useSettingsStore.getState().settings.behavior.showCrosshair) drawGhostRef.current();
@@ -5262,446 +5245,53 @@ export function Viewport({ docId }: { docId: string }) {
            * Costs nothing at runtime; do not "clean it up".
            */
           data-doc-id={docIdRef.current ?? undefined}
-          style={{ cursor: hoverLink || hoverSigField ? "pointer" : formatArmed ? "copy" : cursorForTool(activeTool, isTextMarkTool) }}
+          style={{
+            cursor:
+              hoverLink || hoverSigField
+                ? "pointer"
+                : formCursor
+                  ? formCursor
+                  : formatArmed
+                    ? "copy"
+                    : cursorForTool(activeTool, isTextMarkTool),
+          }}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerLeave={onPointerLeave}
           onContextMenu={onContextMenu}
         />
-        {/**
-          * The loupe's lens. ⚠ Inline styles with CSS variables, the same shape
-          * the precision field below uses — no new class name, so no rule in
-          * `theme/tokens.css` and therefore no second commit in `amalgative_draft`,
-          * which shares that file byte-for-byte.
-          *
-          * ⚠ `data-loupe` is what the probe finds it by. A class name would be
-          * styling that a redesign may rename; this attribute exists to be
-          * queried and says so.
-          */}
-        {activeTool === "loupe" && loupeAt && (
-          <canvas
-            ref={loupeCanvasRef}
-            data-loupe="1"
-            width={Math.round(LOUPE_SIZE_PX * (window.devicePixelRatio || 1))}
-            height={Math.round(LOUPE_SIZE_PX * (window.devicePixelRatio || 1))}
-            style={{
-              position: "absolute",
-              left: loupeAt.left,
-              top: loupeAt.top,
-              width: LOUPE_SIZE_PX,
-              height: LOUPE_SIZE_PX,
-              zIndex: 25,
-              borderRadius: "50%",
-              border: "2px solid var(--border)",
-              boxShadow: "0 2px 8px rgba(0,0,0,0.35)",
-              background: "var(--bg-elev)",
-              // ⚠ The lens must never eat the pointer it is following.
-              pointerEvents: "none",
-            }}
-          />
-        )}
-        {(originNotice || toolHint) && !editor && !precision && (
-          <div className="tool-hint">{originNotice ?? toolHint}</div>
-        )}
-        {precision && (() => {
-          /*
-           * §138 Sketch to Scale — the field the owner ruled for (2026-09-01).
-           *
-           * ⚠⚠ **INLINE STYLES, DELIBERATELY.** `classNames.test.ts` requires
-           * every rendered class to resolve to a rule, and it exists because a
-           * dialog once shipped with EIGHT invented names and rendered unstyled.
-           * Inline styles built from defined tokens cannot invent anything.
-           *
-           * ⚠ It reads the settings/calibration stores at RENDER, not at open:
-           * the unit shown must be the unit `parseDistance` will actually use,
-           * and reading it once at open would show a stale one after a change.
-           */
-          const settings = useSettingsStore.getState().settings;
-          const pg = pageIndexRef.current;
-          const anchorTool = getTool(useSceneStore.getState().activeTool);
-          const anchor = anchorTool.precisionAnchor?.() ?? null;
-          /* §43.1 — with no shape yet, the scale and the origin are looked up where the
-             pointer was when the field opened. ⚠ Never both: an anchor, once there is
-             one, is where the next point is measured from. */
-          const lookupAt = anchor ?? precision.startAt ?? null;
-          const cal = lookupAt
-            ? useCalibrationStore.getState().resolve(docIdRef.current, pg, lookupAt)
-            : null;
-          const originInfo = lookupAt
-            ? useCalibrationStore.getState().resolveOrigin(docIdRef.current, pg, lookupAt)
-            : null;
-          const unit = cal?.unit ?? displayLengthUnit(settings.units);
-          const parsed = parsePrecisionInput(precision.text, unit);
-          /*
-           * §43.0's ortho, as the owner ruled it: a persistent mode that Shift
-           * INVERTS for one segment. ⚠ Read live so the line below tells the
-           * truth while the key is down, not what was true when the field
-           * opened.
-           */
-          const ortho = effectiveOrtho(orthoSetting, precision.shift);
-          /**
-           * ⚠⚠⚠ **THE PROJECTION RUNS AT RENDER, AND THAT IS THE FIX, NOT AN
-           * OPTIMISATION.** The echo used to be built from the PARSE alone, and
-           * the parse is not what gets drawn:
-           *   · with ortho on, `12' @45` draws at 90° while the echo said 45°;
-           *   · a distance with no angle said *"along the current direction"*
-           *     and drew due EAST, because no direction was ever passed;
-           *   · every refusal the PROJECTION makes — an uncalibrated sheet,
-           *     `d=12'`, `@45` with no length — showed nothing at all. Enter
-           *     did nothing, silently, with the field still open and its
-           *     cheerful echo unchanged.
-           * `projectNextPoint` is pure, so asking it what will actually happen
-           * costs a call and removes three ways for the field to state
-           * something the tool is about to contradict.
-           */
-          const projected =
-            parsed.ok && lookupAt && cal
-              ? projectNextPoint(anchor, parsed.input, cal, unit, {
-                  ortho,
-                  currentAngleDeg: anchorTool.precisionDirection?.() ?? undefined,
-                  origin: originInfo?.origin ?? null,
-                })
-              : null;
-          /** The origin's rotation: typed angles are read against ITS +X (§43.1.2). */
-          const rot = originInfo?.origin.angleDeg ?? 0;
-          const typedAngle = parsed.ok && parsed.input.kind === "polar" ? parsed.input.angleDeg : null;
-          /*
-           * ⚠⚠ THE ECHO IS NOT DECORATION — it is the other half of two
-           * decisions the parser cannot enforce on its own. A BARE number means
-           * whatever unit is shown here, and `@10,5` (offset) is one keystroke
-           * from `@10.5` (angle), which anyone writing decimals with a comma
-           * types by accident. Both are invisible without this line.
-           */
-          /*
-           * ⚠⚠ THE `!anchor` BRANCH IS NOT DEFENSIVE PADDING — WITHOUT IT THE
-           * FIELD BLAMES THE WRONG THING. `cal` is resolved AT the anchor, so a
-           * gesture that ended while the field was open leaves both null and the
-           * next branch reports "this sheet has no scale" about a perfectly
-           * calibrated sheet. `commit` returns silently in that state, so this
-           * line is the only thing the user gets.
-           */
-          const bad = !parsed.ok
-            ? parsed.reason
-            : !lookupAt
-              ? "That drawing is no longer in progress — press Escape and start again."
-              : !cal
-                ? NO_SCALE_REASON
-                : projected && !projected.ok
-                  ? projected.reason
-                  : null;
-          /** What the segment about to be drawn IS, in the user's own units. */
-          const describe = (): string => {
-            if (!parsed.ok) return "";
-            if (parsed.input.kind === "offset") {
-              return `offset ${parsed.input.dx}, ${parsed.input.dy} ${UNIT_SYMBOL[parsed.input.unit]}`;
-            }
-            if (parsed.input.kind === "absolute") {
-              /* ⚠⚠ THE DECIMAL-COMMA RULE (§43.1.2): "10,5" meaning ten and a half is a
-                 POINT here, and this line is the only place the user can see which was
-                 understood before Enter commits it. It must name it as a point. */
-              const from = originInfo?.scope === "region" ? "the viewport's origin" : "the page's origin";
-              return `point ${parsed.input.x}, ${parsed.input.y} ${UNIT_SYMBOL[parsed.input.unit]} from ${from}`;
-            }
-            if (parsed.input.kind !== "polar") return "";
-            const length =
-              parsed.input.distance !== null
-                ? `${parsed.input.distance}${UNIT_SYMBOL[parsed.input.unit ?? unit]}`
-                : "";
-            if (!projected?.ok || projected.angleDeg === null) return length;
-            /* ⚠ Say WHERE the angle came from whenever it is not the one typed,
-               or the number reads as a misprint of it. */
-            /* ⚠ Read against the origin's +X: on a rotated origin the page angle differs
-               from the typed one by the rotation, and comparing them raw would blame
-               ortho for every entry. With no origin `rot` is 0 and nothing changes. */
-            /* ⚠ Only a ROTATED origin changes the frame. With none, the angle shown and
-               the comparison are exactly §43.0's — `@270` still reads 270°, not -90°. */
-            const wrap = (a: number) => ((((a % 360) + 540) % 360) - 180);
-            const shown = rot ? wrap(projected.angleDeg - rot) : projected.angleDeg;
-            const differs = rot
-              ? typedAngle !== null && Math.abs(shown - wrap(typedAngle)) > 1e-9
-              : typedAngle !== null && Math.abs(projected.angleDeg - typedAngle) > 1e-9;
-            const from =
-              typedAngle === null
-                ? " — the way you are pointing"
-                : differs
-                  ? ` — ortho, not the ${typedAngle}° typed`
-                  : "";
-            return `${length} at ${Math.round(shown * 10) / 10}°${rot ? " from the origin's X" : ""}${from}`.trim();
-          };
-          const echo = bad ?? describe();
-
-          const close = () => {
-            setPrecision(null);
-            drawGhostRef.current();
-          };
-          const commit = (shiftHeld: boolean) => {
-            const tool = getTool(useSceneStore.getState().activeTool);
-            const from = tool.precisionAnchor?.() ?? null;
-            if (!tool.precisionCommit || !cal) return;
-            /* §43.1 — no anchor: only a field opened to START a shape may commit, and
-               only through precisionStart. ⚠ A gesture that ended while the field was
-               open (no anchor, no startAt) still commits nothing, as before. */
-            if (!from && !(precision.startAt && tool.precisionStart)) return;
-            const r = projectNextPoint(from, precision.text, cal, unit, {
-              ortho: effectiveOrtho(orthoSetting, shiftHeld),
-              currentAngleDeg: tool.precisionDirection?.() ?? undefined,
-              origin: originInfo?.origin ?? null,
-            });
-            /* ⚠ A refusal LEAVES THE FIELD OPEN with its reason on screen —
-               which is now true, because `bad` above shows the projection's
-               reason too. Closing it would discard what the user typed and tell
-               them nothing: the failure this whole feature must not have. */
-            if (!r.ok) return;
-            if (from) tool.precisionCommit(r.point, makeToolCtx());
-            else tool.precisionStart!(r.point, makeToolCtx());
-            close();
-          };
-
-          return (
-            <div
-              style={{
-                position: "absolute", left: precision.left, top: precision.top, zIndex: 30,
-                background: "var(--bg-elev)", border: "1px solid var(--border)",
-                borderRadius: 4, padding: "4px 6px", minWidth: 190,
-                font: "12px/1.4 system-ui, sans-serif", color: "var(--text)",
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                <input
-                  ref={precisionRef}
-                  autoFocus
-                  value={precision.text}
-                  onChange={(ev) => setPrecision((q) => (q ? { ...q, text: ev.target.value } : q))}
-                  onKeyDown={(ev) => {
-                    // ⚠ Stopped, or the canvas shortcut map sees every letter
-                    // and switches tools out from under the field.
-                    ev.stopPropagation();
-                    setPrecision((q) => (q && q.shift !== ev.shiftKey ? { ...q, shift: ev.shiftKey } : q));
-                    if (ev.key === "Enter") { ev.preventDefault(); commit(ev.shiftKey); }
-                    else if (ev.key === "Escape") { ev.preventDefault(); close(); }
-                  }}
-                  /*
-                   * ⚠ Shift is a MODE INVERSION here, so its release matters as
-                   * much as its press — without this the line below stays stuck
-                   * on whatever it said while the key was down.
-                   *
-                   * ⚠⚠ **AND IT DELIBERATELY DOES NOT `stopPropagation`, UNLIKE
-                   * THE KEYDOWN ABOVE.** That one must stop, or the canvas
-                   * shortcut map switches tools out from under the field. The
-                   * window KEYUP listener does exactly one thing — clear
-                   * `spaceHeld` — and unlike the keydown map it has NO
-                   * `isTyping` guard, so swallowing it strands the viewport in
-                   * space-pan for anyone who was holding Space when the field
-                   * opened. **Symmetry would have been the bug.**
-                   */
-                  onKeyUp={(ev) => {
-                    setPrecision((q) => (q && q.shift !== ev.shiftKey ? { ...q, shift: ev.shiftKey } : q));
-                  }}
-                  style={{
-                    flex: 1, minWidth: 0, background: "var(--bg-panel)",
-                    border: "1px solid var(--border)", borderRadius: 3,
-                    color: "var(--text)", font: "inherit", padding: "2px 4px",
-                  }}
-                />
-                {/* ⚠ The active unit, always visible: a bare number means THIS. */}
-                <span style={{ color: "var(--text-dim)" }}>{UNIT_SYMBOL[unit]}</span>
-              </div>
-              <div style={{ color: bad ? "var(--danger)" : "var(--text-dim)", marginTop: 3 }}>{echo}</div>
-              {/*
-                * §138 — **THE ORTHO AFFORDANCE.** Until now ortho was a stored
-                * setting with no control anywhere and nothing on screen saying
-                * it was on: a mode that silently squares every typed angle is
-                * indistinguishable from a projection that is wrong.
-                *
-                * ⚠ It lives HERE because here is the only place ortho does
-                * anything — it constrains a typed segment and nothing else —
-                * and because the override is Shift, which the user's hands are
-                * already on. The persistent copy is Settings ▸ Grid & Snap.
-                * ⚠⚠ `onMouseDown` preventDefault keeps focus in the input: a
-                * toggle that emptied the field to change a mode would cost the
-                * user the dimension they were halfway through typing.
-                */}
-              <button
-                type="button"
-                aria-pressed={ortho}
-                title="Ortho constrains a typed segment to the nearest quarter turn. Hold Shift to invert it for one segment."
-                onMouseDown={(ev) => ev.preventDefault()}
-                onClick={() =>
-                  useSettingsStore.getState().update((st) => ({
-                    ...st,
-                    sketchToScale: { ...st.sketchToScale, ortho: !st.sketchToScale.ortho },
-                  }))
-                }
-                style={{
-                  marginTop: 4, width: "100%", textAlign: "left", cursor: "pointer",
-                  /* ⚠ Only tokens that EXIST in tokens.css. A `var(--x, fallback)`
-                     for a token nobody defined renders the fallback for ever and
-                     reads in review as a colour that is being used. */
-                  background: ortho ? "var(--bg-panel)" : "transparent",
-                  border: `1px solid ${ortho ? "var(--accent)" : "var(--border)"}`, borderRadius: 3,
-                  color: ortho ? "var(--accent)" : "var(--text-dim)",
-                  font: "inherit", padding: "1px 4px",
-                }}
-              >
-                {ortho ? "Ortho on" : "Ortho off"}
-                <span style={{ color: "var(--text-dim)" }}>
-                  {precision.shift
-                    ? ` · Shift held — ${orthoSetting ? "freed" : "constrained"}`
-                    : ` · Shift ${orthoSetting ? "frees" : "constrains"}`}
-                </span>
-              </button>
-            </div>
-          );
-        })()}
-        {hoverReply && (() => {
-          /**
-           * §543's hover preview — the thread, over the sheet, without opening a
-           * panel.
-           *
-           * ⚠ Resolved from the id at RENDER time. An undo, a delete, or another
-           * session's change can take the markup away between the pointer move
-           * that opened this and the paint that shows it.
-           */
-          const m = (useSceneStore.getState().scenes[docIdRef.current]?.markups ?? [])
-            .find((x) => x.id === hoverReply.id);
-          if (!m?.replies?.length) return null;
-          const { lines, more } = replyPreview(m);
-          return (
-            <div
-              className="reply-preview"
-              /**
-               * ⚠ `onPointerEnter` keeps the card up while the pointer is ON it.
-               * Without it the card vanishes the moment you move toward the row
-               * you meant to click — the classic hover-menu failure.
-               */
-              onPointerEnter={() => { hoverReplyRef.current = m.id; }}
-              onPointerLeave={() => { hoverReplyRef.current = null; setHoverReply(null); drawGhostRef.current(); }}
-              onClick={() => {
-                /**
-                 * §543's second half: jump to the Markups List.
-                 *
-                 * ⚠⚠ The list is a bottom SHEET, not a dockview panel, so
-                 * `bus.emit("panel:open", …)` does not reach it — `TOGGLEABLE`
-                 * in `App.tsx` has no `markups` id and an unknown id is a
-                 * deliberate no-op there. The first version of this line emitted
-                 * an event that did not exist at all and typechecked clean,
-                 * because `tsconfig.test.json` never looks at this file.
-                 *
-                 * ⚠ `setMarkupsCollapsed(false)`, not `toggleMarkups()`: this
-                 * must SHOW the list, and a toggle would hide it for anyone who
-                 * already had it open — the majority case for someone reading
-                 * replies.
-                 */
-                if (docIdRef.current) useSceneStore.getState().setSelection(docIdRef.current, [m.id]);
-                useLayoutStore.getState().setMarkupsCollapsed(false);
-                hoverReplyRef.current = null;
-                setHoverReply(null);
-              }}
-              style={{
-                position: "absolute",
-                left: hoverReply.x,
-                top: hoverReply.y + 4,
-                zIndex: 6,
-                maxWidth: 280,
-                padding: "0.45em 0.6em",
-                borderRadius: 4,
-                background: "var(--bg-elev, #222)",
-                color: "var(--text, #eee)",
-                border: "1px solid var(--border, #444)",
-                boxShadow: "0 2px 8px rgba(0,0,0,0.35)",
-                font: "12px system-ui, sans-serif",
-                cursor: "pointer",
-                pointerEvents: "auto",
-              }}
-            >
-              {more > 0 && (
-                <div style={{ opacity: 0.6, marginBottom: "0.3em" }}>
-                  +{more} earlier {more === 1 ? "reply" : "replies"}
-                </div>
-              )}
-              {/* ⚠ Indented per DEPTH, as Revu's own tooltip does — measured
-                  2026-08-20. A flat card would say a reply answering another
-                  reply answered the markup. */}
-              {lines.map((l, i) => (
-                <div
-                  key={i}
-                  style={{
-                    marginBottom: i === lines.length - 1 ? 0 : "0.3em",
-                    paddingLeft: `${l.depth * 1.1}em`,
-                  }}
-                >
-                  <strong>{l.author}</strong>
-                  {": "}
-                  {l.text}
-                </div>
-              ))}
-              <div style={{ opacity: 0.6, marginTop: "0.35em" }}>Click to open in the Markups List</div>
-            </div>
-          );
-        })()}
       </div>
-      {ctxMenu && (
-        <ContextMenu x={ctxMenu.x} y={ctxMenu.y} items={ctxMenu.items} onClose={() => setCtxMenu(null)} />
-      )}
-      {editor &&
-        createPortal(
-          <textarea
-            ref={editorTextRef}
-            className="text-editor-overlay"
-            autoFocus
-            value={editor.content}
-            rows={1}
-            onChange={(e) => {
-              const value = e.target.value;
-              setEditor((ed) => {
-                if (!ed) return ed;
-                // Callout boxes hug the text width (up to their cap) as you type.
-                if (ed.mode === "callout") {
-                  const cap = ed.maxWidthPx ?? ed.widthPx;
-                  const widthPx = calloutHugWidthPx(value, ed.fontPx, ed, cap, vpRef.current.scale);
-                  return { ...ed, content: value, widthPx };
-                }
-                return { ...ed, content: value };
-              });
-            }}
-            onBlur={() => {
-              // Ignore the transient blur from dockview grabbing panel focus when
-              // the editor opens — take focus back instead of committing empty.
-              if (justOpenedRef.current) {
-                editorTextRef.current?.focus();
-                return;
-              }
-              commitText();
-            }}
-            onKeyDown={(e) => {
-              e.stopPropagation();
-              if (e.key === "Escape") {
-                e.preventDefault();
-                finishTextEditor();
-              } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-                e.preventDefault();
-                commitText();
-              }
-            }}
-            style={{
-              position: "fixed",
-              left: editor.left,
-              top: editor.top,
-              // Centre-anchored callout box: left/top are the box CENTRE, so a
-              // translate keeps it centred on the double-click point as it grows.
-              transform: editor.boxCenter ? "translate(-50%, -50%)" : undefined,
-              width: editor.widthPx,
-              padding: editor.pad,
-              font: `${editor.italic ? "italic " : ""}${editor.bold ? "bold " : ""}${editor.fontPx}px ${cssFontFamily(editor.fontFamily)}`,
-              lineHeight: String(editor.lineHeight),
-              color: editor.color,
-              textAlign: editor.align,
-              textDecoration: editor.underline ? "underline" : "none",
-            }}
-          />,
-          document.body,
-        )}
+      <ViewportOverlays
+        docIdRef={docIdRef}
+        pageIndexRef={pageIndexRef}
+        vpRef={vpRef}
+        loupeCanvasRef={loupeCanvasRef}
+        precisionRef={precisionRef}
+        editorTextRef={editorTextRef}
+        justOpenedRef={justOpenedRef}
+        hoverReplyRef={hoverReplyRef}
+        drawGhostRef={drawGhostRef}
+        activeTool={activeTool}
+        loupeAt={loupeAt}
+        originNotice={originNotice}
+        toolHint={toolHint}
+        precision={precision}
+        setPrecision={setPrecision}
+        orthoSetting={orthoSetting}
+        makeToolCtx={makeToolCtx}
+        hoverReply={hoverReply}
+        setHoverReply={setHoverReply}
+        ctxMenu={ctxMenu}
+        setCtxMenu={setCtxMenu}
+        editor={editor}
+        setEditor={setEditor}
+        commitText={commitText}
+        finishTextEditor={finishTextEditor}
+        formEditor={formEditor}
+        onCommitFormField={(f, val, tabDelta) => void commitFormFieldValue(f, val, tabDelta)}
+        onCancelFormField={() => setFormEditor(null)}
+      />
     </>
   );
 }

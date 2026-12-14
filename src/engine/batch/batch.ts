@@ -9,6 +9,8 @@ import { isEmptyWatermark, type WatermarkConfig } from "../watermark/watermark";
 import { getSymbol } from "../symbols/symbols";
 import { detectPattern } from "../sets/revisions";
 import { isEmptyHeaderFooter, type HeaderFooterConfig } from "../headers/headers";
+import { reduceFileSize, repairPdf, formatSize, type OptimizeOptions } from "../documents/optimize";
+import { buildSummary, renderSummaryPdf, type SummaryOptions } from "../export/summaryReport";
 import { stem } from "./stem";
 import {
   cropNote,
@@ -169,7 +171,11 @@ export type BatchOp =
    * every other batch op follows, and it is why this is not simply
    * `print.batch` over paths.
    */
-  | { kind: "print"; job: PrintJob };
+  | { kind: "print"; job: PrintJob }
+  | { kind: "reduce"; options: OptimizeOptions }
+  | { kind: "repair" }
+  | { kind: "flatten" }
+  | { kind: "summary"; options: SummaryOptions };
 
 
 /**
@@ -193,6 +199,8 @@ export const RUN_SUMMARY = {
   compare: "Cloud the differences between each original and its revision",
   overlay: "Stack the chosen files into one PDF, each as its own layer",
   slip: "Replace each sheet's content with its new revision",
+  ocr: "Recognise text on scanned pages and embed an invisible searchable text layer",
+  sign: "Apply a digital signature to every chosen PDF and write signed copies",
 } as const;
 
 /** Human description of an op, for the confirmation line and the report. */
@@ -219,6 +227,14 @@ export function describeOp(op: BatchOp): string {
       return "printer" in op.job.target && op.job.target.printer
         ? `Print to ${op.job.target.printer} (${describeScaling(op.job.scaling)})`
         : `Compose a print-ready PDF (${describeScaling(op.job.scaling)})`;
+    case "reduce":
+      return "Reduce file size by removing unused objects and packing object streams";
+    case "repair":
+      return "Rebuild the cross-reference table and rewrite each PDF cleanly";
+    case "flatten":
+      return "Bake embedded markups into page content so they cannot be edited";
+    case "summary":
+      return `Create a markups summary report grouped by ${op.options.groupBy}`;
   }
 }
 
@@ -393,6 +409,68 @@ export async function runBatch(
         );
         out = r.bytes;
         note = headerNote(op.pages, r);
+      } else if (op.kind === "reduce") {
+        const ab = input.bytes.buffer.slice(input.bytes.byteOffset, input.bytes.byteOffset + input.bytes.byteLength) as ArrayBuffer;
+        const r = await reduceFileSize(ab, op.options);
+        if (r.grew) {
+          results.push({
+            input: input.name,
+            outputs: [],
+            note: `already compact (${formatSize(r.before)} → ${formatSize(r.after)} if rewritten; skipped)`,
+          });
+          continue;
+        }
+        out = r.bytes;
+        note = `saved ${formatSize(r.saved)} (${formatSize(r.before)} → ${formatSize(r.after)})`;
+      } else if (op.kind === "repair") {
+        const ab = input.bytes.buffer.slice(input.bytes.byteOffset, input.bytes.byteOffset + input.bytes.byteLength) as ArrayBuffer;
+        const r = await repairPdf(ab);
+        out = r.bytes;
+        note = r.notes.join(" ") || undefined;
+      } else if (op.kind === "flatten") {
+        const payload = await readMarkupsPayload(input.bytes);
+        if (!payload || !payload.markups.length) {
+          results.push({ input: input.name, outputs: [], note: "no embedded markups to flatten" });
+          continue;
+        }
+        const ab = input.bytes.buffer.slice(input.bytes.byteOffset, input.bytes.byteOffset + input.bytes.byteLength) as ArrayBuffer;
+        const { exportAnnotatedPdf } = await import("../export/exportPdf");
+        out = await exportAnnotatedPdf(ab, payload.markups, {
+          layers: payload.layers,
+          activeLayerId: payload.activeLayerId,
+          calibration: payload.calibration,
+          flags: payload.flags,
+          links: payload.links,
+          spaces: payload.spaces,
+          stitch: payload.stitch,
+          markupOutput: "content",
+        });
+        note = `${payload.markups.length} markup${payload.markups.length === 1 ? "" : "s"} flattened`;
+      } else if (op.kind === "summary") {
+        const payload = await readMarkupsPayload(input.bytes);
+        if (!payload || !payload.markups.length) {
+          results.push({ input: input.name, outputs: [], note: "no embedded markups found" });
+          continue;
+        }
+        const reportTitle = op.options.title || `${base} — Markups Summary`;
+        const summary = buildSummary(
+          payload.markups,
+          { ...op.options, title: reportTitle },
+          (p) => String(p + 1),
+        );
+        const reportBytes = await renderSummaryPdf(summary, {
+          documentName: input.name,
+          title: reportTitle,
+          generated: `${now.date} ${now.time}`,
+        });
+        const name = `${base}-summary.pdf`;
+        files.push({ name, bytes: reportBytes });
+        results.push({
+          input: input.name,
+          outputs: [name],
+          note: `${summary.total} markup${summary.total === 1 ? "" : "s"}`,
+        });
+        continue;
       } else {
         const r = await cropPagesInPlace(input.bytes, op.inset, op.pages);
         out = r.bytes;

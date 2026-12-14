@@ -6,7 +6,7 @@ import { parseMacro } from "../../engine/macro/macro";
 import { conductor } from "../../engine/conductor/conductor";
 import { docRegistry } from "../../engine/documents/registry";
 import { PdfJsRenderer } from "../../engine/render/PdfJsRenderer";
-import { pickSaveDirectory, readPdfBytes, writeFileBytes } from "../../ipc/commands";
+import { ocrPage, pickSaveDirectory, readPdfBytes, signDocument, writeFileBytes } from "../../ipc/commands";
 import { currentAuthor } from "../../state/authorStore";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { askPassword } from "../../state/passwordStore";
@@ -14,6 +14,52 @@ import type { BatchKind } from "../BatchDialog";
 
 interface BatchOperationsDeps {
   setError: (msg: string | null) => void;
+}
+
+export interface BatchOcrOptions {
+  lang: string;
+  dpi: number;
+  deskew: boolean;
+}
+
+export interface BatchSignOptions {
+  id: string;
+  passphrase: string;
+  name: string;
+  reason: string;
+  location: string;
+  timestampUrl: string;
+  certify: string;
+}
+
+async function deskewPngDataUrl(dataUrl: string): Promise<string> {
+  const img = new Image();
+  await new Promise<void>((res, rej) => {
+    img.onload = () => res();
+    img.onerror = () => rej(new Error("the page raster could not be decoded"));
+    img.src = dataUrl;
+  });
+  const c = document.createElement("canvas");
+  c.width = img.naturalWidth;
+  c.height = img.naturalHeight;
+  const ctx = c.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return dataUrl;
+  ctx.drawImage(img, 0, 0);
+  const bmp = ctx.getImageData(0, 0, c.width, c.height);
+  const [{ deskewAsync, detectSkewAsync }, { worthCorrecting }] = await Promise.all([
+    import("../../engine/ocr/worker"),
+    import("../../engine/ocr/pageSkew"),
+  ]);
+  const angle = await detectSkewAsync(bmp);
+  if (!worthCorrecting(angle)) return dataUrl;
+  const straight = await deskewAsync(bmp, -angle);
+  const out = document.createElement("canvas");
+  out.width = straight.width;
+  out.height = straight.height;
+  const octx = out.getContext("2d");
+  if (!octx) return dataUrl;
+  octx.putImageData(new ImageData(straight.data, straight.width, straight.height), 0, 0);
+  return out.toDataURL("image/png");
 }
 
 /** Read multiple PDF files from disk as `{ name, bytes }` batch inputs. */
@@ -433,6 +479,142 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
     [batchFiles, setError],
   );
 
+  /** Automate ▸ OCR… — recognise scanned pages across many PDFs. */
+  const runBatchOcrOp = useCallback(
+    async (opts: BatchOcrOptions) => {
+      if (!batchFiles.length) return;
+      try {
+        setError(null);
+        setBatchResults(null);
+        const dir = await pickSaveDirectory();
+        if (dir === null) return;
+        const [{ runOcr, describeOcr }, { appendTextLayer }, { summarize }] = await Promise.all([
+          import("../../engine/ocr/pipeline"),
+          import("../../engine/ocr/textLayer"),
+          import("../../engine/batch/batch"),
+        ]);
+        const results: BatchFileResult[] = [];
+        const outputs: { name: string; bytes: Uint8Array }[] = [];
+        for (let i = 0; i < batchFiles.length; i++) {
+          const path = batchFiles[i];
+          const name = path.split(/[\\/]/).pop() ?? path;
+          setBatchRunning({ index: i, total: batchFiles.length, name });
+          const r = new PdfJsRenderer();
+          try {
+            const raw = await readPdfBytes(path);
+            await r.load(raw.slice(0));
+            const count = r.pageCount();
+            const sizes = new Map<number, { width: number; height: number }>();
+            for (let p = 0; p < count; p++) {
+              const sz = await r.pageSize(p);
+              if (sz) sizes.set(p, { width: sz.width, height: sz.height });
+            }
+            let written: Uint8Array | null = null;
+            const res = await runOcr(
+              Array.from({ length: count }, (_, p) => p),
+              opts.lang,
+              {
+                pageSize: (p) => sizes.get(p) ?? null,
+                existingText: (p) => r.getPageText(p),
+                raster: async (p, scale) => {
+                  const rendered = await r.renderPage(p, scale, 0);
+                  if (rendered.bitmap instanceof HTMLCanvasElement) {
+                    return rendered.bitmap.toDataURL("image/png");
+                  }
+                  const c = document.createElement("canvas");
+                  const rs = rendered.renderScale ?? scale;
+                  c.width = Math.max(1, Math.round(rendered.width * rs));
+                  c.height = Math.max(1, Math.round(rendered.height * rs));
+                  const ctx = c.getContext("2d");
+                  if (!ctx) return null;
+                  ctx.drawImage(rendered.bitmap, 0, 0, c.width, c.height);
+                  return c.toDataURL("image/png");
+                },
+                recognise: (imageBase64, lang, dpi, pageRotation) =>
+                  ocrPage({ imageBase64, lang, dpi, pageRotation }),
+                source: () => new Uint8Array(raw),
+                append: async (source, byPage) => {
+                  const appended = await appendTextLayer(source, byPage);
+                  return { bytes: appended.bytes, wordsPlaced: appended.wordsPlaced };
+                },
+                write: async (bytes) => {
+                  written = bytes;
+                },
+                deskew: deskewPngDataUrl,
+              },
+              { targetDpi: opts.dpi, deskew: opts.deskew },
+            );
+            if (written) {
+              await writeFileBytes(dir ? `${dir}/${name}` : name, written);
+              outputs.push({ name, bytes: written });
+              results.push({ input: name, outputs: [name], note: describeOcr(res) });
+            } else {
+              results.push({ input: name, outputs: [], note: describeOcr(res) });
+            }
+          } catch (e) {
+            results.push({ input: name, outputs: [], error: e instanceof Error ? e.message : String(e) });
+          } finally {
+            r.destroy();
+          }
+        }
+        setBatchResults(results);
+        setBatchSummary(summarize({ files: outputs, results }));
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        setBatchRunning(null);
+      }
+    },
+    [batchFiles, setError],
+  );
+
+  /** Automate ▸ Sign & Seal… — digitally sign or certify each chosen PDF. */
+  const runBatchSignOp = useCallback(
+    async (opts: BatchSignOptions) => {
+      if (!batchFiles.length) return;
+      try {
+        setError(null);
+        setBatchResults(null);
+        const dir = await pickSaveDirectory();
+        if (dir === null) return;
+        const { summarize } = await import("../../engine/batch/batch");
+        const results: BatchFileResult[] = [];
+        const outputs: { name: string; bytes: Uint8Array }[] = [];
+        for (let i = 0; i < batchFiles.length; i++) {
+          const path = batchFiles[i];
+          const name = path.split(/[\\/]/).pop() ?? path;
+          setBatchRunning({ index: i, total: batchFiles.length, name });
+          try {
+            const raw = await readPdfBytes(path);
+            const outputPath = dir ? `${dir}/${name}` : name;
+            await signDocument({
+              pdf: new Uint8Array(raw),
+              outputPath,
+              id: opts.id,
+              passphrase: opts.passphrase,
+              name: opts.name,
+              reason: opts.reason,
+              location: opts.location,
+              timestampUrl: opts.timestampUrl,
+              certify: opts.certify,
+            });
+            outputs.push({ name, bytes: new Uint8Array(0) });
+            results.push({ input: name, outputs: [name], note: opts.certify ? "certified" : "signed" });
+          } catch (e) {
+            results.push({ input: name, outputs: [], error: e instanceof Error ? e.message : String(e) });
+          }
+        }
+        setBatchResults(results);
+        setBatchSummary(summarize({ files: outputs, results }));
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        setBatchRunning(null);
+      }
+    },
+    [batchFiles, setError],
+  );
+
   return {
     batchKind,
     setBatchKind,
@@ -463,5 +645,7 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
     runBatchCompareOp,
     runBatchLinkOp,
     runBatchOp,
+    runBatchOcrOp,
+    runBatchSignOp,
   };
 }

@@ -26,6 +26,8 @@ import { fileURLToPath } from "node:url";
  */
 
 const APP = readFileSync(fileURLToPath(new URL("./App.tsx", import.meta.url)), "utf8");
+const DOC_ACTIONS = readFileSync(fileURLToPath(new URL("./shell/useDocumentActions.ts", import.meta.url)), "utf8");
+const MANUFACTURED_SRC = `${APP}\n${DOC_ACTIONS}`;
 
 /** The `addPanel({…})` object literal containing each `component: "viewport"`. */
 function viewportPanelBlocks(): string[] {
@@ -103,16 +105,16 @@ const MANUFACTURED = [
 
 test("⚠ the manufactured-name sweep actually finds its call sites", () => {
   for (const needle of MANUFACTURED) {
-    const n = APP.split(needle).length - 1;
-    assert.equal(n, 1, `App.tsx contains ${needle} ${n} times, expected exactly 1 — the sweep below uses indexOf`);
+    const n = MANUFACTURED_SRC.split(needle).length - 1;
+    assert.equal(n, 1, `App.tsx + useDocumentActions.ts contains ${needle} ${n} times, expected exactly 1 — the sweep below uses indexOf`);
   }
 });
 
 test("⚠⚠ every manufactured document name is deduped before it becomes a tab", () => {
   for (const needle of MANUFACTURED) {
-    const at = APP.indexOf(needle);
+    const at = MANUFACTURED_SRC.indexOf(needle);
     // The call wraps the literal, so `uniqueDocumentName(` opens immediately before it.
-    const before = APP.slice(Math.max(0, at - 120), at);
+    const before = MANUFACTURED_SRC.slice(Math.max(0, at - 120), at);
     assert.match(
       before,
       /uniqueDocumentName\($/,

@@ -413,8 +413,8 @@ const UNBUILT: readonly UnbuiltClaim[] = [
   },
   {
     files: ["SearchPanel.tsx"],
-    why: "Feature_list §1366 — Replace Checked rewrites the PDF content layer, which is 🔴 content editing. §1330/§1351's Recents and Folder scopes need a background index of unopened files.",
-    matches: /replace|content stream|§1366|§1330|§1351|recents|folder/i,
+    why: "Feature_list §1366 — Replace Checked rewrites the PDF content layer, which is 🔴 content editing.",
+    matches: /replace|content stream|§1366/i,
     probe: /\breplaceChecked\s*\(|\breplaceInContentLayer\s*\(/,
   },
   // ⚠⚠ The Combine/Package entry was REMOVED on 2026-08-06 because both
@@ -430,12 +430,6 @@ const UNBUILT: readonly UnbuiltClaim[] = [
     why: "Feature_list §585 (Auto Create is a detection problem), §1704, §611, §607, §609 — all listed with their reasons in the panel's own docstring. ⚠ §1688 was REMOVED from this list on 2026-08-06: per-type properties (read-only, required, hidden, max-length, choice options) now ship via `setFieldProperties`. What remains of §1688 is formatting/validation/calculation JavaScript, which needs the 🔴 interpreter — that half is covered by the probe below.",
     matches: /auto.?create|field appearance|validation|calculation|javascript|toolbar it is meant to mirror|§585|§1704|§1688|§611|§607|§609/i,
     probe: /\bautoCreateFormFields\s*\(|\bsetFieldValidationScript\s*\(|\bsetFieldFormatScript\s*\(/,
-  },
-  {
-    files: ["LinksPanel.tsx"],
-    why: "Get Rectangle for a hyperlink's action needs a canvas capture mode the Links panel does not own.",
-    matches: /rectangle|capture mode|hyperlink's action/i,
-    probe: /\bgetRectangleForLink\s*\(/,
   },
   /**
    * ⚠ Registered 2026-08-26, found by widening the vocabulary — this claim is
@@ -457,12 +451,6 @@ const UNBUILT: readonly UnbuiltClaim[] = [
     why: "Feature_list §360 — 'Markup Spelling Mistakes: Performs spell checks for PDF content'. The page's words are content-layer ink resolved through pdf.js, so a sweep's results are bounded by extraction quality nothing here has measured. Decided against by the owner 2026-08-26 in favour of §358 over markups and form fields; see docs/TODO.md F3.",
     matches: /§360|page content|content-layer|spell|sweep/i,
     probe: /\bcheckContentSpelling\s*\(|\bspellCheckPageContent\s*\(/,
-  },
-  {
-    files: ["FileAttachments.tsx"],
-    why: "Feature_list §1112 — opening an attachment in its default application needs a shell 'open with the OS default' IPC that no build has. The row is carried DISABLED with that reason rather than hidden, and Save a copy… (which the app CAN do) sits beside it.",
-    matches: /§1112|open|OS|default application/i,
-    probe: /\bopenWithDefaultApp\s*\(|\bopenAttachmentExternally\s*\(|\bshellOpenPath\s*\(/,
   },
   {
     files: ["revisionCopy.ts"],
@@ -512,57 +500,10 @@ const UNBUILT: readonly UnbuiltClaim[] = [
      * the canvas painter and from the PDF writer, so there are three of them and
      * a hit on any one means this claim wants re-reading.
      */
-    files: ["activityPanels.ts", "stage.ts", "PalettesPanel.tsx", "palettes.ts", "lineStyleSets.ts", "hatchSets.ts", "patFile.ts"],
-    why: "Collaboration (a separate server product) is 🔴 in the ROADMAP, and its launcher is disabled WITH its reason, per §H's detect·retain·report rule. ⚠ 3D Model is NOT 🔴 — §H10.2's Model view ships as `preview` since 2026-09-19 and its launcher is enabled; its row's claim is about `Feature_list.md:354`/`:420`/`:205`, which the Model3DPanel entry below owns. PRC/U3D MESH rendering stays unbuilt by §H10.1's ruling rather than by backlog. Palettes: colour palettes (2026-09-20), Feature_list §725's LINE-STYLE editor and §796's HATCH-PATTERN editor with .pat import all SHIP. What does NOT is the last clause of each — a custom style appearing in the Style lists, a custom pattern in the Hatch dropdowns and in a baked export. `MarkupStyle.lineStyle` and `MarkupStyle.hatch` are closed unions the canvas renderer, the exporter and the markup schema all switch on, so wiring them is a change to all three with its own gate; a pattern that reached the screen and not the PDF is the drift `engine/scene/hatch.ts` records catching nobody. Each unbuilt clause is stated on screen in the panel, per §H's detect·retain·report rule. ⚠ `stage.ts` joined this entry 2026-08-26: its docstring calls Collaboration \"partly unbuilt\" to argue that build-state and entitlement must stay two fields, which is the same claim about the same subsystem and answers to the same probe.",
-    matches: /collaborat|3d|palette|mesh|hatch|line.?style|pattern|authoring|editor|dropdown|style list|applied|not paid for|licence|not built yet|inventory stays honest|§725|§796|\.pat\b/i,
-    probe: /\bconnectCollabSession\s*\(|\brenderMesh\s*\(|\bapplyCustomLineStyle\s*\(|\bpaintCustomHatchCell\s*\(|\bcustomHatchCellStream\s*\(/,
-  },
-  {
-    /**
-     * §H10's Model view — what it READS versus what Bluebeam parity ASKS FOR.
-     *
-     * ⚠⚠ The claims here are not "3D is not built". 3D *is* built, for the one
-     * row §H10.1 says to build: glTF/GLB, parsed and rendered. What is claimed
-     * unbuilt is the AUTHORING half — so the panel states it rather than
-     * letting a working viewport imply a finished section. Owner, 2026-09-19:
-     * Redline may go beyond the reference editor's features — exceeding the list is free,
-     * **substituting for it is not**, and `:420` in particular is not
-     * discharged by anything glTF.
-     *
-     * ⚠⚠⚠ **THIS ENTRY SAID "THREE SEPARATE PARITY CLAUSES" AND `why` SAID THE
-     * MODEL VIEW ONLY READS. BOTH WENT STALE ON 2026-09-19 AND NOTHING NOTICED
-     * — the register stayed green because the FILE still carried a matching
-     * claim line, which is exactly the "right value, false reason" failure
-     * `CLAUDE.md` records.** What actually changed that day, in three commits:
-     * `:205`'s IFC half CLOSED (`c9e66ac5` — `ifc.ts` parses a real IFC, so
-     * "driven by glTF extras, no IFC file is parsed" is simply false now);
-     * `:354`'s RESIZE/MOVE half SHIPPED (`a1455641` — `window.ts` writes a
-     * moved `/Rect` back, though not from this panel); and §44.2's canvas→tree
-     * PICKING shipped, which was never one of the claims here.
-     * ▶ **What is left, and it is ONE-AND-A-HALF clauses, not three**:
-     * `:354`'s ADD half and `:420`.
-     *
-     * ⚠⚠ ~~The `probe` regex below is UNCHANGED on purpose even though IFC is
-     * now parsed: `parseIfcModel` was never this codebase's spelling (it is
-     * `readIfc`), so the pattern is a must-miss that still misses.~~
-     * **REWRITTEN 2026-09-19.** That reasoning was sound and the entry it
-     * guarded stopped being true the same day: `create3DPdf(` — which the old
-     * probe DID name, correctly — landed in `engine/model3d/embed.ts`, and this
-     * guard went red on a claim that had become a lie. ▶ **The probe caught the
-     * thing it was written to catch**, which is the only reason this entry is
-     * narrow now rather than quietly stale. A must-miss name is still the
-     * technique; `parseIfcModel` is simply no longer the gap.
-     */
-    files: ["Model3DPanel.tsx"],
-    why: "DRAG-TO-PLACE is not built: an added 3D model window lands at a DEFAULT rect (60% of the page) and is then moved and resized with the ordinary grips, where Bluebeam lets you draw the frame out at placement time. ⚠⚠ NARROWED 2026-09-19, twice in one day, and both corrections are the same mistake caught by the same guard. It first said §354 entire and that no IFC file is parsed — false the moment window.ts and ifc.ts landed. It then said §354's ADD half and §420 were unbuilt — false the moment engine/model3d/embed.ts landed, and this guard's probe (which already named `create3DPdf(`) is what said so. ⚠ §420's IFC half is NOT in this entry and must not be added to it: it is a REFUSAL, not a backlog item — ISO 32000 defines only PRC and U3D as 3D payloads, so it needs a CSG-boolean geometry reader AND a U3D encoder, and IFC_NO_3D_PDF states that on screen. A refusal registered as 'not built' would be lowered by somebody one day. ⚠ PRC/U3D MESH rendering belongs to the panelWiring entry above, not here.",
-    matches: /drag.?to.?place|draw the frame out|default rect/i,
-    /* ⚠ The name a drag-to-place implementation would need, on the pattern
-       `fieldPlacement.ts` already uses for arming a drag (`armFieldPlacement`).
-       ⚠⚠ `create3DPdf(` was in this list until 2026-09-19 and is REMOVED because
-       it now exists — that is the probe doing its job, not a pattern to relax.
-       ⚠ And the limit this registry already records applies: a probe proves a
-       NAME is absent, never the behaviour. */
-    probe: /\barmModel3DPlacement\s*\(|\bplaceModel3DWindow\s*\(/,
+    files: ["activityPanels.ts", "stage.ts"],
+    why: "Collaboration (a separate server product) is 🔴 in the ROADMAP, and its launcher is disabled WITH its reason, per §H's detect·retain·report rule. ⚠ 3D Model is NOT 🔴 — §H10.2's Model view ships as `preview` since 2026-09-19 and its launcher is enabled; its row's claim is about `Feature_list.md:354`/`:420`/`:205`, which the Model3DPanel entry below owns. PRC/U3D MESH rendering stays unbuilt by §H10.1's ruling rather than by backlog. ⚠ `stage.ts` joined this entry 2026-08-26: its docstring calls Collaboration \"partly unbuilt\" to argue that build-state and entitlement must stay two fields, which is the same claim about the same subsystem and answers to the same probe.",
+    matches: /collaborat|3d|mesh|not paid for|licence|not built yet|inventory stays honest/i,
+    probe: /\bconnectCollabSession\s*\(|\brenderMesh\s*\(/,
   },
   {
     /**
@@ -737,18 +678,10 @@ const NOT_A_CLAIM: readonly string[] = [
   "snap.ts:20", // corrected-history note (moved 15 → 20 when §533 guidelines were added)
 
   // ── Surfaced by PER-CLAIM matching, 2026-08-26 ────────────────────────────
-  // Three lines in registered files whose subject sits on a NEIGHBOURING line.
+  // Lines in registered files whose subject sits on a NEIGHBOURING line.
   // ⚠ That is the honest cost of matching the claim line alone rather than a
   // window: each of these is now a decision somebody made, instead of a
   // coincidence of layout vouching for it.
-  "FormsPanel.tsx:61", // (60 → 61 with the revealOnPage import, 2026-10-03) a docstring HEADING ("what is deliberately NOT built") — the claims it introduces are the bullets below, each matched on its own
-  // ⚠⚠ `note="not built"` inside a `.map()` over `VISUAL_OPTION_DEFERRED`,
-  // which is **EMPTY** since §1394 shipped — so it renders nothing and the
-  // claim is unreachable. Kept as the mechanism for listing a reason beside a
-  // deferred control, exactly like `FLAG_ACTION_DEFERRED = {}` in `flags.ts`
-  // (whose docstring had gone stale on top of the same empty map).
-  "SearchPanel.tsx:684",
-
   // ── The `unbuilt` vocabulary, swept 2026-08-26 ────────────────────────────
   // Twelve lines the widened matcher now sees. ⚠ Every one was READ before it
   // was exempted — five others in the same sweep turned out to be FALSE and

@@ -117,6 +117,15 @@ export function LayersPanel({ api }: { api: DockviewPanelApi }) {
     };
   }, [rt, ocgKey]);
 
+  /**
+   * The BACKGROUND menu — the space below the rows, and the whole body while the
+   * list is empty.
+   *
+   * ⚠ Declared before any early return so opening the first document or closing
+   * the last one never changes the hook count between renders.
+   */
+  const bgMenu = usePanelMenu();
+
   if (!activeDocId) {
     return (
       <div ref={wrapRef} className={`lyr-wrap lyr-wrap--${orientation} lyr-empty`}>
@@ -219,15 +228,6 @@ export function LayersPanel({ api }: { api: DockviewPanelApi }) {
     });
   };
 
-  /**
-   * The BACKGROUND menu — the space below the rows, and the whole body while the
-   * list is empty.
-   *
-   * ⚠ One item, deliberately. Everything else this panel does needs a layer to
-   * do it to, and a background menu padded with rows that are always disabled
-   * teaches a drafter that right-clicking here is not worth doing.
-   */
-  const bgMenu = usePanelMenu();
   const bgItems: ContextMenuItem[] = [
     actionItem("layer.create", () => ({ docId, name: `Layer ${layers.length + 1}` }), {
       label: "New layer",

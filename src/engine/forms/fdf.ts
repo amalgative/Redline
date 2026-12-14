@@ -116,8 +116,13 @@ const checkboxName = (value: string) =>
 export function formFdf(fields: readonly FormField[], sourceName = ""): string {
   const typeOf = new Map(fields.map((f) => [f.name, f.type]));
   const entries = formDataRows(fields).map((r) => {
-    const isBool = typeOf.get(r.name) === "checkbox" || typeOf.get(r.name) === "radio";
-    const v = isBool ? pdfName(checkboxName(r.value)) : pdfString(r.value);
+    const kind = typeOf.get(r.name);
+    const v =
+      kind === "checkbox"
+        ? pdfName(checkboxName(r.value))
+        : kind === "radio"
+          ? pdfName(r.value.trim() || "Off")
+          : pdfString(r.value);
     return `<</T${pdfString(r.name)}/V${v}>>`;
   });
   return [
@@ -370,9 +375,11 @@ export function fdfToFieldValues(
       continue;
     }
     values[p.name] =
-      type === "checkbox" || type === "radio"
+      type === "checkbox"
         ? String(p.value.toLowerCase() !== "off")
-        : p.value;
+        : type === "radio"
+          ? (p.value.toLowerCase() === "off" ? "" : p.value)
+          : p.value;
   }
   return { values, unknown };
 }

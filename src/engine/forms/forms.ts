@@ -47,6 +47,16 @@ export interface FormField {
   hidden: boolean;
   /** Choice fields only: the display values a user can pick. */
   options?: string[];
+  maxLength?: number;
+  multiline?: boolean;
+  password?: boolean;
+  comb?: boolean;
+  multiSelect?: boolean;
+  defaultValue?: string;
+  /** Radio button widget's export state name (`buttonValue` in pdf.js). */
+  buttonValue?: string;
+  /** 0-based widget index among widgets sharing `name` on this page. */
+  widgetIndex?: number;
 }
 
 /**
@@ -97,6 +107,7 @@ export function readFormFields(
 ): FormField[] {
   const m = userToCanonical(geometry.box, geometry.rotate);
   const out: FormField[] = [];
+  const perNameCount = new Map<string, number>();
   for (const a of annots) {
     if (a.subtype !== "Widget") continue;
     const type = fieldTypeOf(a);
@@ -115,11 +126,17 @@ export function readFormFields(
       ?.map((o) => o?.displayValue ?? o?.exportValue ?? "")
       .filter((s): s is string => !!s);
 
+    const fieldName = typeof a.fieldName === "string" ? a.fieldName : "";
+    const widgetIndex = perNameCount.get(fieldName) ?? 0;
+    perNameCount.set(fieldName, widgetIndex + 1);
+    const defaultValue = valueOf(a.defaultFieldValue);
+    const password = typeof a.fieldFlags === "number" && (a.fieldFlags & (1 << 13)) !== 0;
+
     out.push({
       id: typeof a.id === "string" ? a.id : `${page}:${out.length}`,
       // An unnamed widget still exists and still tabs; showing it blank is
       // honest, and the panel labels it.
-      name: typeof a.fieldName === "string" ? a.fieldName : "",
+      name: fieldName,
       type,
       page,
       x: Math.min(p0.x, p1.x),
@@ -130,6 +147,14 @@ export function readFormFields(
       readOnly: !!a.readOnly,
       required: !!a.required,
       hidden: !!a.hidden,
+      widgetIndex,
+      ...(typeof a.maxLen === "number" && a.maxLen > 0 ? { maxLength: a.maxLen } : {}),
+      ...(a.multiLine ? { multiline: true } : {}),
+      ...(password ? { password: true } : {}),
+      ...(a.comb ? { comb: true } : {}),
+      ...(a.multiSelect ? { multiSelect: true } : {}),
+      ...(defaultValue ? { defaultValue } : {}),
+      ...(typeof a.buttonValue === "string" && a.buttonValue ? { buttonValue: a.buttonValue } : {}),
       ...(options && options.length ? { options } : {}),
     });
   }

@@ -1,5 +1,6 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { revealOnPage } from "../../engine/viewport/revealOnPage";
+import { bus } from "../../ipc/bus";
 import type { DockviewPanelApi } from "dockview-react";
 import { useDockOrientation } from "./useDockOrientation";
 import { useDocumentsStore } from "../../state/documentsStore";
@@ -20,7 +21,7 @@ import {
   type Hyperlink,
   type Place,
 } from "../../engine/links/links";
-import { describeFlagAction, type FlagAction, type FlagView } from "../../engine/flags/flags";
+import { describeFlagAction, type FlagAction, type FlagRect, type FlagView } from "../../engine/flags/flags";
 import { hyperlinksFromUrlHits, urlPattern } from "../../engine/links/urlLinks";
 import { DEFAULT_SEARCH_OPTIONS, runSearch, type SearchHit } from "../../engine/search/textSearch";
 import { FlagActionDialog } from "../FlagActionDialog";
@@ -46,10 +47,11 @@ import { confirmAction } from "../../state/confirmStore";
  * runner flags use), and they export as PDF `/Link` annotations so they work in
  * Acrobat and Revu.
  *
- * **Not built yet**, and named rather than hidden: Get Rectangle for a hyperlink's
- * Snapshot View action; Batch Link (§378) and hyperlinking from the Folder panel
- * (§1664). Hyperlink Checked (§1420) lives in the Search panel; Create Hyperlinks
- * from URLs (§569) is the "From URLs" button below.
+ * Snapshot View actions pick a rectangle on the canvas via Get Rectangle (same
+ * `snapshotregion` tool flags use). Batch Link (§378) ships under Automate ▸ Link…;
+ * hyperlinking from the Folder panel (§1664) is planned separately. Hyperlink Checked
+ * (§1420) lives in the Search panel; Create Hyperlinks from URLs (§569) is the
+ * "From URLs" button below.
  */
 export function LinksPanel({ api }: { api: DockviewPanelApi }) {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -223,6 +225,33 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
    * presented as one (`linked: false`, which is what makes actions editable).
    */
   const [actionFor, setActionFor] = useState<Hyperlink | null>(null);
+  const [pickedRect, setPickedRect] = useState<{ page: number; rect: FlagRect } | null>(null);
+  const awaitingRect = useRef<Hyperlink | null>(null);
+
+  useEffect(
+    () =>
+      bus.on("flags:snapshotPicked", (p) => {
+        if (p.docId !== activeDocId || !awaitingRect.current) return;
+        const target = awaitingRect.current;
+        awaitingRect.current = null;
+        useSceneStore.getState().setActiveTool("select");
+        setPickedRect({ page: p.page, rect: p.rect });
+        setActionFor(target);
+      }),
+    [activeDocId],
+  );
+
+  const openActionFor = (h: Hyperlink) => {
+    setPickedRect(null);
+    setActionFor(h);
+  };
+
+  const getRectangle = (h: Hyperlink) => {
+    awaitingRect.current = h;
+    setActionFor(null);
+    setPickedRect(null);
+    useSceneStore.getState().setActiveTool("snapshotregion");
+  };
   const asFlagView = (h: Hyperlink): FlagView => ({
     key: h.id,
     linked: false,
@@ -267,7 +296,7 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
    *  instead of a rename, because §1729's link IS its action. */
   const linkMenuItems = (h: Hyperlink): ContextMenuItem[] => [
     { label: "Go to link", onClick: () => goToLink(h) },
-    { label: "Edit Action…", separatorBefore: true, onClick: () => setActionFor(h) },
+    { label: "Edit Action…", separatorBefore: true, onClick: () => openActionFor(h) },
     {
       label: "Delete",
       onClick: () => activeDocId && store.getState().removeHyperlink(activeDocId, h.id),
@@ -412,7 +441,7 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
                 disabled={!selLink}
                 onClick={() => {
                   const h = links.hyperlinks.find((x) => x.id === selLink);
-                  if (h) setActionFor(h);
+                  if (h) openActionFor(h);
                 }}
                 title="Define what happens when this link is clicked"
               >
@@ -455,7 +484,7 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
                     <button
                       className={`pnl-flag-row${h.id === selLink ? " sel" : ""}`}
                       onClick={() => goToLink(h)}
-                      onDoubleClick={() => setActionFor(h)}
+                      onDoubleClick={() => openActionFor(h)}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         setSelLink(h.id);
@@ -496,14 +525,12 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
       <FlagActionDialog
         flag={actionFor ? asFlagView(actionFor) : null}
         pageCount={doc?.pageCount ?? 1}
-        pickedRect={null}
-        onGetRectangle={() => {
-          // Snapshot rectangles are picked with the same region tool flags use;
-          // wiring that through for hyperlinks is a follow-up, so say so rather
-          // than silently doing nothing.
-          setError("Get Rectangle isn't wired for hyperlinks yet — use a flag for a Snapshot View action.");
+        pickedRect={pickedRect}
+        onGetRectangle={() => actionFor && getRectangle(actionFor)}
+        onClose={() => {
+          setActionFor(null);
+          setPickedRect(null);
         }}
-        onClose={() => setActionFor(null)}
         onApply={(a) => actionFor && applyAction(actionFor, a)}
       />
     </div>

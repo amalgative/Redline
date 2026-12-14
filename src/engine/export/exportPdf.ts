@@ -446,6 +446,7 @@ export async function finishPageSubset(
   const out = await PDFDocument.load(bytes);
   await writeLinks(out, out.getPages(), p.links, p.spaces);
   bakePageLabels(out, pageLabels);
+  reattachAcroForm(out);
   await attachPayload(out, p);
   return await out.save();
 }

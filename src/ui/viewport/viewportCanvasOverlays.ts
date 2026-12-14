@@ -26,6 +26,7 @@ export interface OverlaySigField {
   fieldName: string;
   page: number;
   required: boolean;
+  signed?: boolean;
   x: number;
   y: number;
   width: number;
@@ -186,6 +187,31 @@ export function paintSignatureFields(
     const h = Math.abs(b.y - a.y);
     if (w < 2 || h < 2) continue;
     const on = hovered === f.fieldName;
+    if (f.signed) {
+      if (!on) continue;
+      ctx.fillStyle = "rgba(21, 128, 61, 0.14)";
+      ctx.strokeStyle = "#15803d";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([]);
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeRect(x, y, w, h);
+      if (w >= 48 && h >= 16) {
+        ctx.font = "600 10px system-ui, sans-serif";
+        ctx.textBaseline = "middle";
+        const label = `Inspect: ${f.fieldName}`;
+        const padX = 5;
+        const maxLabelW = Math.max(20, w - 8);
+        const text = ctx.measureText(label).width <= maxLabelW ? label : "Inspect signature";
+        const textW = Math.min(maxLabelW, ctx.measureText(text).width + padX * 2);
+        const pillH = 15;
+        const pillY = Math.min(y + 3, y + h - pillH);
+        ctx.fillStyle = "#15803d";
+        ctx.fillRect(x + 3, pillY, textW, pillH);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(text, x + 3 + padX, pillY + pillH / 2, maxLabelW - padX);
+      }
+      continue;
+    }
     ctx.fillStyle = on ? "rgba(37, 99, 235, 0.16)" : "rgba(37, 99, 235, 0.07)";
     ctx.strokeStyle = on ? "#1d4ed8" : "rgba(37, 99, 235, 0.72)";
     ctx.lineWidth = on ? 2 : 1.25;

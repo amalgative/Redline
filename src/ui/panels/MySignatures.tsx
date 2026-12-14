@@ -111,7 +111,7 @@ export function MySignatures() {
           than inferred. */}
       <p className="pnl-note err">
         A placed signature is a <strong>picture</strong> — it is not a digital signature and proves
-        nothing about who placed it. To sign with a certificate, use Digital IDs below.
+        nothing about who placed it. To sign with a certificate, use Sign… or Manage IDs… above.
       </p>
 
       {signatures.length === 0 && mode === "none" && (
@@ -198,8 +198,12 @@ function DrawPad({ onSave }: { onSave: (s: SavedSignature) => void }) {
   const drawing = useRef(false);
 
   const pt = (e: React.PointerEvent) => {
-    const r = (e.target as HTMLCanvasElement).getBoundingClientRect();
-    return { x: e.clientX - r.left, y: e.clientY - r.top };
+    const c = e.target as HTMLCanvasElement;
+    const r = c.getBoundingClientRect();
+    return {
+      x: ((e.clientX - r.left) * c.width) / Math.max(r.width, 1),
+      y: ((e.clientY - r.top) * c.height) / Math.max(r.height, 1),
+    };
   };
 
   const paint = () => {

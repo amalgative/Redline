@@ -76,6 +76,7 @@ const PREVIEW_W = 520;
 export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: ScanDialogProps) {
   const [state, setState] = useState<ScanDialogState>(initialScanState);
   const [devices, setDevices] = useState<CameraDevice[]>([]);
+  const [activeDeviceId, setActiveDeviceId] = useState<string | null>(null);
   const [labelsKnown, setLabelsKnown] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [frame, setFrame] = useState<{ width: number; height: number } | null>(null);
@@ -109,11 +110,18 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
    */
   useEffect(() => {
     if (!open) return;
-    let cancelled = false;
     setError(null);
     setState(initialScanState());
     pixelsRef.current.clear();
     setLastScan(null);
+    setFrame(null);
+    setActiveDeviceId(null);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    setError(null);
 
     const run = async () => {
       const video = videoRef.current;
@@ -121,7 +129,7 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
       if (!video || !canvas) return;
       const host = mediaDevicesHost(video, canvas);
       try {
-        const stream = await openCamera(host);
+        const stream = await openCamera(host, state.deviceId ?? undefined);
         if (cancelled) {
           stream.stop();
           return;
@@ -137,6 +145,7 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
         if (cancelled) return;
         setDevices(list.devices);
         setLabelsKnown(list.labelsKnown);
+        setActiveDeviceId(s.deviceId ?? list.devices[0]?.id ?? null);
       } catch (e) {
         if (!cancelled) setError(describeCameraError(e));
       }
@@ -148,7 +157,7 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
       streamRef.current?.stop();
       streamRef.current = null;
     };
-  }, [open]);
+  }, [open, state.deviceId]);
 
   const resolution = useMemo(
     () => resolutionFor(frame?.width ?? 0, state.sheetId),
@@ -306,7 +315,7 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
             <span>Camera</span>
             <select
               data-testid="scan-device"
-              value={state.deviceId ?? ""}
+              value={state.deviceId ?? activeDeviceId ?? ""}
               disabled={devices.length === 0}
               onChange={(e) => setState((p) => ({ ...p, deviceId: e.target.value }))}
             >

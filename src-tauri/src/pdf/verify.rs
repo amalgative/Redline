@@ -42,7 +42,7 @@ use cms::content_info::ContentInfo;
 use cms::signed_data::{SignedData, SignerIdentifier};
 use const_oid::db::{rfc5911, rfc5912};
 use der::asn1::OctetString;
-use der::{Decode, Encode};
+use der::{Decode, Encode, Reader as _};
 use lopdf::{Document, Object};
 use serde::Serialize;
 use x509_cert::certificate::Certificate;
@@ -181,7 +181,8 @@ fn verify_one(
      * silently reported "invalid" for a format it never attempted would be
      * making the §H6.4 error on somebody's valid document.
      */
-    if sub_filter != "adbe.pkcs7.detached" && sub_filter != "ETSI.CAdES.detached" {
+    let is_doc_ts = sub_filter == "ETSI.RFC3161";
+    if sub_filter != "adbe.pkcs7.detached" && sub_filter != "ETSI.CAdES.detached" && !is_doc_ts {
         return Verdict::unsupported(
             field,
             format!("this build reads adbe.pkcs7.detached signatures, and that one is {sub_filter:?}"),
@@ -208,7 +209,7 @@ fn verify_one(
         .copied()
         .collect();
 
-    match check_cms(contents, &covered, anchors, prints) {
+    match check_cms(contents, &covered, is_doc_ts, anchors, prints) {
         Ok(mut v) => {
             v.field = field.to_string();
             v.covers_whole_document = covers_whole_document;
@@ -220,11 +221,22 @@ fn verify_one(
     }
 }
 
+fn hash_bytes(oid: &const_oid::ObjectIdentifier, data: &[u8]) -> std::result::Result<Vec<u8>, String> {
+    use sha2::Digest;
+    match *oid {
+        rfc5912::ID_SHA_256 => Ok(sha2_256(data).to_vec()),
+        rfc5912::ID_SHA_384 => Ok(sha2::Sha384::digest(data).to_vec()),
+        rfc5912::ID_SHA_512 => Ok(sha2::Sha512::digest(data).to_vec()),
+        other => Err(format!("digest algorithm {other} is not one this build checks")),
+    }
+}
+
 /// The cryptography. ⚠ Returns a Verdict with the PDF-level fields unset — the
 /// caller fills those, so neither half can silently answer the other's question.
 fn check_cms(
     contents: &[u8],
     covered: &[u8],
+    is_doc_ts: bool,
     anchors: &[Certificate],
     prints: &[(String, crate::ids::anchors::Source)],
 ) -> std::result::Result<Verdict, String> {
@@ -249,20 +261,6 @@ fn check_cms(
         .as_slice()
         .first()
         .ok_or("the signature carries no SignerInfo")?;
-    // ⚠ Only SHA-2. A SHA-1 signature is refused by NAME rather than verified —
-    // reporting a collision-broken digest as "valid" is not a service.
-    let digest = match si.digest_alg.oid {
-        rfc5912::ID_SHA_256 => sha2_256(covered).to_vec(),
-        rfc5912::ID_SHA_384 => {
-            use sha2::Digest;
-            sha2::Sha384::digest(covered).to_vec()
-        }
-        rfc5912::ID_SHA_512 => {
-            use sha2::Digest;
-            sha2::Sha512::digest(covered).to_vec()
-        }
-        other => return Err(format!("digest algorithm {other} is not one this build checks")),
-    };
 
     let attrs = si
         .signed_attrs
@@ -281,7 +279,37 @@ fn check_cms(
      * `signature_valid` asks whether the key really made it. A tampered document
      * fails the first; a forged signature fails the second.
      */
-    let digest_matches = stated.as_bytes() == digest.as_slice();
+    let digest_matches = if is_doc_ts {
+        let tst_holder = signed
+            .encap_content_info
+            .econtent
+            .as_ref()
+            .ok_or("the timestamp token carries no TSTInfo content")?
+            .decode_as::<OctetString>()
+            .map_err(|e| format!("the timestamp token TSTInfo could not be decoded: {e}"))?;
+        let tst_bytes = tst_holder.as_bytes();
+        let tst_digest = hash_bytes(&si.digest_alg.oid, tst_bytes)?;
+        let mut reader = der::SliceReader::new(tst_bytes)
+            .map_err(|e| format!("the timestamp TSTInfo could not be read: {e}"))?;
+        let imprint = der::Reader::sequence(&mut reader, |seq| {
+            let _version: der::asn1::Int = seq.decode()?;
+            let _policy: der::asn1::ObjectIdentifier = seq.decode()?;
+            let imprint: crate::ids::timestamp::MessageImprint = seq.decode()?;
+            while !der::Reader::is_finished(seq) {
+                let _: der::asn1::Any = seq.decode()?;
+            }
+            Ok::<_, der::Error>(imprint)
+        })
+        .map_err(|e| format!("the timestamp TSTInfo sequence is invalid: {e}"))?;
+        let covered_digest = hash_bytes(&imprint.hash_algorithm.oid, covered)?;
+        stated.as_bytes() == tst_digest.as_slice()
+            && imprint.hashed_message.as_bytes() == covered_digest.as_slice()
+    } else {
+        // ⚠ Only SHA-2. A SHA-1 signature is refused by NAME rather than verified —
+        // reporting a collision-broken digest as "valid" is not a service.
+        let digest = hash_bytes(&si.digest_alg.oid, covered)?;
+        stated.as_bytes() == digest.as_slice()
+    };
 
     /*
      * ⚠⚠ The pool is the signature's OWN certificates PLUS the user's trust
@@ -295,7 +323,7 @@ fn check_cms(
     let mut pool = all_certificates(&signed);
     pool.extend_from_slice(anchors);
     let leaf = leaf_certificate(&signed, si).ok_or("the signature carries no signer certificate")?;
-    let signature_valid = verify_signature(&leaf, attrs, si.signature.as_bytes())?;
+    let signature_valid = verify_signature(&leaf, attrs, si.signature.as_bytes(), &si.digest_alg.oid)?;
 
     let der = leaf.to_der().map_err(|e| format!("certificate: {e}"))?;
     let _ = &der;
@@ -345,14 +373,15 @@ fn check_cms(
         issuer,
         expired: at > na,
         not_yet_valid: at < nb,
-        timestamped: si
-            .unsigned_attrs
-            .as_ref()
-            .is_some_and(|u| {
-                u.as_slice()
-                    .iter()
-                    .any(|a| a.oid == crate::ids::timestamp::ID_AA_TIME_STAMP_TOKEN)
-            }),
+        timestamped: is_doc_ts
+            || si
+                .unsigned_attrs
+                .as_ref()
+                .is_some_and(|u| {
+                    u.as_slice()
+                        .iter()
+                        .any(|a| a.oid == crate::ids::timestamp::ID_AA_TIME_STAMP_TOKEN)
+                }),
         unsupported: None,
     })
 }
@@ -478,6 +507,7 @@ fn verify_signature(
     leaf: &Certificate,
     attrs: &x509_cert::attr::Attributes,
     signature: &[u8],
+    digest_oid: &const_oid::ObjectIdentifier,
 ) -> std::result::Result<bool, String> {
     use rsa::pkcs1v15::{Signature, VerifyingKey};
     use rsa::pkcs8::DecodePublicKey;
@@ -498,7 +528,12 @@ fn verify_signature(
      */
     let to_verify = attrs.to_der().map_err(|e| format!("signed attributes: {e}"))?;
     let sig = Signature::try_from(signature).map_err(|e| format!("signature value: {e}"))?;
-    Ok(VerifyingKey::<sha2::Sha256>::new(key).verify(&to_verify, &sig).is_ok())
+    match *digest_oid {
+        rfc5912::ID_SHA_256 => Ok(VerifyingKey::<sha2::Sha256>::new(key).verify(&to_verify, &sig).is_ok()),
+        rfc5912::ID_SHA_384 => Ok(VerifyingKey::<sha2::Sha384>::new(key).verify(&to_verify, &sig).is_ok()),
+        rfc5912::ID_SHA_512 => Ok(VerifyingKey::<sha2::Sha512>::new(key).verify(&to_verify, &sig).is_ok()),
+        other => Err(format!("digest algorithm {other} is not one this build checks")),
+    }
 }
 
 fn sha2_256(data: &[u8]) -> [u8; 32] {
@@ -1260,5 +1295,153 @@ mod chain_tests {
         .unwrap();
         assert!(signed_by(&inter, &root), "the root really did sign the intermediate");
         assert!(!signed_by(&root, &inter), "and not the other way round");
+    }
+
+    fn test_rsa_self_signed(cn: &str) -> (Certificate, rsa::RsaPrivateKey) {
+        use rsa::pkcs8::EncodePrivateKey;
+        let mut rng = rand::rng();
+        let priv_key = rsa::RsaPrivateKey::new(&mut rng, 2048).unwrap();
+        let pem = priv_key.to_pkcs8_pem(rsa::pkcs8::LineEnding::LF).unwrap();
+        let kp = rcgen::KeyPair::from_pkcs8_pem_and_sign_algo(&pem, &rcgen::PKCS_RSA_SHA256).unwrap();
+        let mut params = rcgen::CertificateParams::new(vec![]).unwrap();
+        params.distinguished_name.push(rcgen::DnType::CommonName, cn);
+        let cert = params.self_signed(&kp).unwrap();
+        (Certificate::from_der(cert.der()).unwrap(), priv_key)
+    }
+
+    #[test]
+    fn rsa_sha384_signature_verifies_in_verify_signature() {
+        use rsa::pkcs1v15::SigningKey;
+        use rsa::signature::{SignatureEncoding, Signer};
+
+        let (leaf, priv_key) = test_rsa_self_signed("Verify SHA-384");
+        let data = b"document payload for sha384 verify check";
+        let digest = {
+            use sha2::Digest;
+            sha2::Sha384::digest(data).to_vec()
+        };
+        let mut attrs = x509_cert::attr::Attributes::default();
+        attrs
+            .insert(x509_cert::attr::Attribute {
+                oid: rfc5911::ID_MESSAGE_DIGEST,
+                values: vec![der::Any::encode_from(&OctetString::new(digest).unwrap()).unwrap()]
+                    .try_into()
+                    .unwrap(),
+            })
+            .unwrap();
+        let encoded_attrs = attrs.to_der().unwrap();
+        let sig: rsa::pkcs1v15::Signature = SigningKey::<sha2::Sha384>::new(priv_key).sign(&encoded_attrs);
+        let ok = verify_signature(&leaf, &attrs, &sig.to_vec(), &rfc5912::ID_SHA_384).unwrap();
+        assert!(ok, "RSA SHA-384 signature must verify cleanly");
+    }
+
+    #[test]
+    fn doc_timestamp_etsi_rfc3161_verifies_cleanly() {
+        use cms::content_info::CmsVersion;
+        use cms::signed_data::{
+            EncapsulatedContentInfo, SignerInfo, SignerInfos, SignedData,
+        };
+        use der::asn1::SetOfVec;
+        use rsa::pkcs1v15::SigningKey;
+        use rsa::signature::{SignatureEncoding, Signer};
+
+        let (tsa_cert, priv_key) = test_rsa_self_signed("Test TSA");
+
+        let covered = b"%PDF-1.7 sample covered bytes for timestamp";
+        let covered_digest = sha2_256(covered);
+        let mut tst_info = Vec::new();
+        {
+            #[derive(der::Sequence)]
+            struct MiniTstInfo {
+                version: u8,
+                policy: der::asn1::ObjectIdentifier,
+                imprint: crate::ids::timestamp::MessageImprint,
+                serial: u8,
+                gen_time: der::asn1::GeneralizedTime,
+            }
+            let mini = MiniTstInfo {
+                version: 1,
+                policy: const_oid::ObjectIdentifier::new_unwrap("1.2.3.4"),
+                imprint: crate::ids::timestamp::MessageImprint {
+                    hash_algorithm: spki::AlgorithmIdentifierOwned {
+                        oid: rfc5912::ID_SHA_256,
+                        parameters: None,
+                    },
+                    hashed_message: OctetString::new(covered_digest.to_vec()).unwrap(),
+                },
+                serial: 1,
+                gen_time: der::asn1::GeneralizedTime::from_unix_duration(std::time::Duration::from_secs(1_750_000_000)).unwrap(),
+            };
+            mini.encode_to_vec(&mut tst_info).unwrap();
+        }
+        let tst_digest = sha2_256(&tst_info);
+        let mut signed_attrs = SetOfVec::new();
+        signed_attrs
+            .insert(x509_cert::attr::Attribute {
+                oid: rfc5911::ID_CONTENT_TYPE,
+                values: vec![der::Any::encode_from(&const_oid::ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.16.1.4")).unwrap()]
+                    .try_into()
+                    .unwrap(),
+            })
+            .unwrap();
+        signed_attrs
+            .insert(x509_cert::attr::Attribute {
+                oid: rfc5911::ID_MESSAGE_DIGEST,
+                values: vec![der::Any::encode_from(&OctetString::new(tst_digest.to_vec()).unwrap()).unwrap()]
+                    .try_into()
+                    .unwrap(),
+            })
+            .unwrap();
+        let encoded_attrs = signed_attrs.to_der().unwrap();
+        let sig: rsa::pkcs1v15::Signature = SigningKey::<sha2::Sha256>::new(priv_key).sign(&encoded_attrs);
+
+        let sid = SignerIdentifier::IssuerAndSerialNumber(cms::cert::IssuerAndSerialNumber {
+            issuer: tsa_cert.tbs_certificate().issuer().clone(),
+            serial_number: tsa_cert.tbs_certificate().serial_number().clone(),
+        });
+        let si = SignerInfo {
+            version: CmsVersion::V1,
+            sid,
+            digest_alg: spki::AlgorithmIdentifierOwned {
+                oid: rfc5912::ID_SHA_256,
+                parameters: None,
+            },
+            signed_attrs: Some(signed_attrs),
+            signature_algorithm: spki::AlgorithmIdentifierOwned {
+                oid: rfc5912::SHA_256_WITH_RSA_ENCRYPTION,
+                parameters: None,
+            },
+            signature: OctetString::new(sig.to_vec()).unwrap(),
+            unsigned_attrs: None,
+        };
+        let mut digest_algs = SetOfVec::new();
+        digest_algs
+            .insert(spki::AlgorithmIdentifierOwned { oid: rfc5912::ID_SHA_256, parameters: None })
+            .unwrap();
+        let mut certs = SetOfVec::new();
+        certs
+            .insert(cms::cert::CertificateChoices::Certificate(tsa_cert))
+            .unwrap();
+        let sd = SignedData {
+            version: CmsVersion::V3,
+            digest_algorithms: digest_algs,
+            encap_content_info: EncapsulatedContentInfo {
+                econtent_type: const_oid::ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.16.1.4"),
+                econtent: Some(der::Any::encode_from(&OctetString::new(tst_info).unwrap()).unwrap()),
+            },
+            certificates: Some(cms::signed_data::CertificateSet(certs)),
+            crls: None,
+            signer_infos: SignerInfos(vec![si].try_into().unwrap()),
+        };
+        let ci = ContentInfo {
+            content_type: rfc5911::ID_SIGNED_DATA,
+            content: der::Any::encode_from(&sd).unwrap(),
+        };
+        let token = ci.to_der().unwrap();
+        let v = check_cms(&token, covered, true, &[], &[]).unwrap();
+        assert_eq!(v.unsupported, None);
+        assert!(v.digest_matches);
+        assert!(v.signature_valid);
+        assert!(v.timestamped);
     }
 }

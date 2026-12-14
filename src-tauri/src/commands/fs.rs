@@ -47,6 +47,97 @@ pub fn write_file_bytes(path: String, base64_data: String) -> Result<(), String>
     std::fs::write(&path, bytes).map_err(|e| e.to_string())
 }
 
+const UNSAFE_ATTACHMENT_EXTS: &[&str] = &[
+    "exe", "msi", "bat", "cmd", "com", "scr", "pif", "vbs", "vbe", "js", "jse", "wsf", "wsh",
+    "ps1", "psm1", "sh", "bash", "zsh", "csh", "ksh", "app", "dmg", "pkg", "deb", "rpm",
+    "appimage", "run", "jar", "hta", "cpl", "reg", "lnk", "url", "desktop", "command", "tool",
+    "action", "workflow",
+];
+
+fn validate_and_stage_attachment(
+    dir: &std::path::Path,
+    name: &str,
+    bytes: &[u8],
+) -> Result<PathBuf, String> {
+    let raw_base = name
+        .rsplit(['/', '\\'])
+        .next()
+        .and_then(|s| PathBuf::from(s).file_name().map(|f| f.to_string_lossy().into_owned()))
+        .unwrap_or_default();
+    let sanitized: String = raw_base
+        .chars()
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control()
+            {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let sanitized = sanitized.trim_matches(|c: char| c == ' ' || c == '.');
+    if sanitized.is_empty() || sanitized == "." || sanitized == ".." {
+        return Err("Refusing to open an attachment with an invalid filename.".to_string());
+    }
+    if let Some(ext) = std::path::Path::new(sanitized)
+        .extension()
+        .and_then(|e| e.to_str())
+    {
+        let lower = ext.to_ascii_lowercase();
+        if UNSAFE_ATTACHMENT_EXTS.contains(&lower.as_str()) {
+            return Err(format!(
+                "Cannot open executable or script attachment (.{lower}) directly. Use Save a copy… instead."
+            ));
+        }
+    }
+    std::fs::create_dir_all(dir).map_err(|e| format!("could not create temporary folder: {e}"))?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let dest = dir.join(format!("{stamp}-{sanitized}"));
+    std::fs::write(&dest, bytes).map_err(|e| format!("could not write temporary attachment: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(dest)
+}
+
+/// Write a sanitized temporary copy of a PDF attachment and open it in the OS default viewer.
+#[tauri::command]
+pub fn open_attachment_temp(name: String, base64_bytes: String) -> Result<(), String> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(base64_bytes.as_bytes())
+        .map_err(|e| format!("attachment data could not be decoded: {e}"))?;
+    let dir = std::env::temp_dir().join("amalgative-redline-attachments");
+    let path = validate_and_stage_attachment(&dir, &name, &bytes)?;
+    #[cfg(target_os = "linux")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(&path);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("open");
+        c.arg(&path);
+        c
+    };
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("cmd");
+        c.args(["/C", "start", ""]);
+        c.arg(&path);
+        c
+    };
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|e| format!("could not launch default application: {e}"))
+}
+
 /* ── Folder panel: Explorer mode (Feature_list.md §1652-1662) ─────────────── */
 
 /// One entry in a browsed directory.
@@ -563,6 +654,25 @@ mod tests {
 
         let explorer = list_directory(dir.to_string_lossy().to_string()).unwrap();
         assert!(explorer.iter().any(|x| x.name == "dangling.pdf"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validate_and_stage_attachment_sanitizes_paths_and_blocks_executables() {
+        let dir = std::env::temp_dir().join("amalgative_attachment_stage_test");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let safe = validate_and_stage_attachment(&dir, "../../sub\\notes?.txt", b"hello").unwrap();
+        assert_eq!(safe.parent().unwrap(), dir);
+        let staged_name = safe.file_name().unwrap().to_string_lossy();
+        assert!(staged_name.ends_with("-notes_.txt"), "unexpected staged name: {staged_name}");
+        assert_eq!(std::fs::read(&safe).unwrap(), b"hello");
+
+        let blocked = validate_and_stage_attachment(&dir, "payload.sh", b"#!/bin/sh").unwrap_err();
+        assert!(blocked.contains("Save a copy"));
+        let blocked_win = validate_and_stage_attachment(&dir, "C:\\temp\\run.exe", b"MZ").unwrap_err();
+        assert!(blocked_win.contains(".exe"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

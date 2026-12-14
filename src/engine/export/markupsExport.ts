@@ -9,8 +9,7 @@ function typeLabel(m: Markup): string {
   if (m.type === "polylength") return m.closed ? "Perimeter" : "Multi-Length";
   return m.type.charAt(0).toUpperCase() + m.type.slice(1);
 }
-import type { MarkupsPayload } from "./exportPdf";
-import { MARKUPS_FORMAT_VERSION } from "./exportPdf";
+import { MARKUPS_FORMAT_VERSION, type MarkupsPayload } from "./pdf/payloadData";
 import { exportXfdf, type XfdfExportOptions } from "./xfdf";
 
 export type MarkupsExportFormat = "json" | "csv" | "markdown" | "xml" | "xfdf";

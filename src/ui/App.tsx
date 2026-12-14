@@ -63,8 +63,6 @@ const PreflightDialog = lazy(() => import("./PreflightDialog").then((m) => ({ de
 const PdfaDialog = lazy(() => import("./PdfaDialog").then((m) => ({ default: m.PdfaDialog })));
 const EditTextDialog = lazy(() => import("./EditTextDialog").then((m) => ({ default: m.EditTextDialog })));
 const EditParagraphDialog = lazy(() => import("./EditParagraphDialog").then((m) => ({ default: m.EditParagraphDialog })));
-import { useEditParagraphStore, type ParagraphSelection } from "../state/editParagraphStore";
-import type { PageTextRun } from "../engine/edit/pageText";
 import { VERSION } from "../version";
 const AccessibilityDialog = lazy(() => import("./AccessibilityDialog").then((m) => ({ default: m.AccessibilityDialog })));
 const TaggedCopyDialog = lazy(() => import("./TaggedCopyDialog").then((m) => ({ default: m.TaggedCopyDialog })));
@@ -77,8 +75,6 @@ const MacroRunnerDialog = lazy(() => import("./MacroRunnerDialog").then((m) => (
 import { useLegendStore } from "../state/legendStore";
 const LegendDialog = lazy(() => import("./LegendDialog").then((m) => ({ default: m.LegendDialog })));
 import { useRegistrationStore } from "../state/registrationStore";
-import type { FlattenScope } from "../engine/flatten/flatten";
-import type { SummaryOptions } from "../engine/export/summaryReport";
 const SummaryReportDialog = lazy(() => import("./SummaryReportDialog").then((m) => ({ default: m.SummaryReportDialog })));
 import { useHeaderFooterStore } from "../state/headerFooterStore";
 const HeaderFooterDialog = lazy(() => import("./HeaderFooterDialog").then((m) => ({ default: m.HeaderFooterDialog })));
@@ -89,7 +85,6 @@ import { forgetStripWarning } from "../state/stripWarnStore";
 import { headerCtxFor, legendCtxFor, resolveExportLabels, resolveSubsetLabels } from "../engine/export/exportContext";
 const FlattenDialog = lazy(() => import("./FlattenDialog").then((m) => ({ default: m.FlattenDialog })));
 const CombineDialog = lazy(() => import("./CombineDialog").then((m) => ({ default: m.CombineDialog })));
-import type { CombineOptions } from "../engine/documents/combine";
 import { forgetDocumentState } from "../engine/documents/forgetDocument";
 const PrintDialog = lazy(() => import("./PrintDialog").then((m) => ({ default: m.PrintDialog })));
 import { isRightsManaged, rightsManagedReason, securityHandlerOf } from "../engine/documents/encryption";
@@ -108,7 +103,6 @@ import {
   pickSaveDirectory,
   pickTextFile,
   readPdfBytes,
-  saveTextViaPicker,
   sidecarPath,
   takePendingOpens,
   onOpenWith,
@@ -127,13 +121,12 @@ import {
   timestampDocument,
   addLtv,
 } from "../ipc/commands";
-import { exportAnnotatedPdf, finishPageSubset, parseMarkupsPayload, MARKUPS_FORMAT_VERSION, type MarkupsPayload } from "../engine/export/exportPdf";
+import { parseMarkupsPayload, MARKUPS_FORMAT_VERSION, type MarkupsPayload } from "../engine/export/pdf/payloadData";
 import { summarizeDegrades } from "../engine/export/degradeSummary";
 import { summarizeFontFallbacks } from "../engine/fonts/fontFallbackSummary";
 import type { FontFallback } from "../engine/fonts/prepareFace";
 import { exportFontsNow, pdfaFontSourceNow, useFontStore } from "../state/fontStore";
 import type { AnnotDegrade } from "../engine/export/pdfAnnots";
-import type { MarkupsExportFormat } from "../engine/export/markupsExport";
 import { AddMarkupsCommand } from "../engine/commands/markupCommands";
 import { AddMarkupCommand, ModifyMarkupsCommand } from "../engine/commands/markupCommands";
 const SpellCheckDialog = lazy(() => import("./SpellCheckDialog").then((m) => ({ default: m.SpellCheckDialog })));
@@ -161,8 +154,6 @@ import { isEmptyStitch, nextMatchlineName } from "../engine/pages/stitchDoc";
 import { EMPTY_DOC_SPACES, isEmptyDocSpaces, nextSpaceColor, nextSpaceName } from "../engine/spaces/spaces";
 import { EMPTY_DOC_LINKS, isEmptyDocLinks } from "../engine/links/links";
 import { EMPTY_DOC_FLAGS, isEmptyDocFlags } from "../engine/flags/flags";
-import { buildPageSpace } from "../engine/export/pageSpace";
-import { exportXfdf, parseXfdf } from "../engine/export/xfdf";
 import { useXfdfVaultStore } from "../state/xfdfVaultStore";
 import { startMcpBridge, stopMcpBridge } from "../engine/conductor/mcpBridge";
 import { newId, markupBounds, type Markup } from "../engine/scene/markup";
@@ -247,6 +238,8 @@ import { usePrintActions } from "./shell/usePrintActions";
 import { useBatchOperations } from "./shell/useBatchOperations";
 import { usePageLabelActions } from "./shell/usePageLabelActions";
 import { useOcrActions } from "./shell/useOcrActions";
+import { useTextEditAndMarkupsIo } from "./shell/useTextEditAndMarkupsIo";
+import { useDocumentActions } from "./shell/useDocumentActions";
 
 /**
  * Resolve the per-logical-page labels to bake into /PageLabels on export, or
@@ -548,6 +541,7 @@ async function askToBakePdf(
     if (answer === "cancel") return false;
     if (answer === "deny") continue;
     try {
+      const { exportAnnotatedPdf } = await import("../engine/export/exportPdf");
       const baked = await exportOptionsFor(d.id, rt, () => {});
       const out = await exportAnnotatedPdf(rt.pdfBytes.slice(0), baked.markups, baked.options);
       await writeFileBytes(known, out);
@@ -753,6 +747,8 @@ export default function App() {
     runBatchCompareOp,
     runBatchLinkOp,
     runBatchOp,
+    runBatchOcrOp,
+    runBatchSignOp,
     ...batchOps
   } = useBatchOperations({ setError });
   const { numberPages, createPageLabels, startLabelRegionDraw } = usePageLabelActions({
@@ -763,6 +759,8 @@ export default function App() {
     setError,
     setNotice,
   });
+  const { editText, setEditText, editPara, setEditPara, measureParagraph, exportMarkups, importMarkups } =
+    useTextEditAndMarkupsIo({ setError, setNotice });
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   /**
@@ -832,17 +830,6 @@ export default function App() {
   const [legendOpen, setLegendOpen] = useState(false);
   const [optimize, setOptimize] = useState<{ mode: OptimizeMode } | null>(null);
   const [pdfaOpen, setPdfaOpen] = useState(false);
-  /** §45.1 — the text run a click picked, while its dialog is open. */
-  const [editText, setEditText] = useState<{
-    docId: string;
-    run: PageTextRun;
-    error: string | null;
-    busy: boolean;
-    missing: string[] | null;
-    suggestions: string[];
-  } | null>(null);
-  /** §45.2 — the paragraph whose dialog is open, with the text it showed. */
-  const [editPara, setEditPara] = useState<{ selection: ParagraphSelection; shown: string; ragged: boolean; error: string | null; busy: boolean } | null>(null);
   const [preflightOpen, setPreflightOpen] = useState(false);
   const [a11yOpen, setA11yOpen] = useState(false);
   const [tagCopyOpen, setTagCopyOpen] = useState(false);
@@ -956,7 +943,8 @@ export default function App() {
         settings: useSettingsStore,
         layout: useLayoutStore,
         history,
-        exportPdf: exportAnnotatedPdf,
+        exportPdf: (...args: Parameters<typeof import("../engine/export/exportPdf").exportAnnotatedPdf>) =>
+          import("../engine/export/exportPdf").then((m) => m.exportAnnotatedPdf(...args)),
         PdfJsRenderer,
         registry: docRegistry,
         dock: () => dockApiRef.current,
@@ -1729,6 +1717,18 @@ export default function App() {
     const active = useDocumentsStore.getState().getActive();
     const rt = active ? docRegistry.get(active.id) : undefined;
     if (!active || !rt) return;
+    const { signedFields } = await import("../engine/forms/formValues");
+    const signed = await signedFields(rt.pdfBytes.slice(0));
+    if (signed.length > 0) {
+      const names = signed.map((s) => s.name).join(", ");
+      const ok = await useConfirmStore.getState().ask({
+        message:
+          `“${active.name}” carries ${signed.length} digital signature${signed.length === 1 ? "" : "s"} (${names}). ` +
+          `Saving rewrites the PDF and invalidates existing signatures. Continue and overwrite?`,
+        confirmLabel: "Save & Invalidate Signatures",
+      });
+      if (!ok) return;
+    }
     try {
       // §450 — "Printing is temporarily disabled while a document is being
       // saved." Both save paths bake the same bytes, so both raise the flag.
@@ -1744,6 +1744,7 @@ export default function App() {
        */
       const degrades: { reason: AnnotDegrade }[] = [];
       const fontFallbacks: FontFallback[] = [];
+      const { exportAnnotatedPdf } = await import("../engine/export/exportPdf");
       const baked = await exportOptionsFor(active.id, rt, (_m, reason) => degrades.push({ reason }), (f) => fontFallbacks.push(f));
       const out = await exportAnnotatedPdf(rt.pdfBytes.slice(0), baked.markups, baked.options);
       const known = active.path && /\.pdf$/i.test(active.path) ? active.path : null;
@@ -1792,6 +1793,18 @@ export default function App() {
     const active = useDocumentsStore.getState().getActive();
     const rt = active ? docRegistry.get(active.id) : undefined;
     if (!active || !rt) return;
+    const { signedFields } = await import("../engine/forms/formValues");
+    const signed = await signedFields(rt.pdfBytes.slice(0));
+    if (signed.length > 0) {
+      const names = signed.map((s) => s.name).join(", ");
+      const ok = await useConfirmStore.getState().ask({
+        message:
+          `“${active.name}” carries ${signed.length} digital signature${signed.length === 1 ? "" : "s"} (${names}). ` +
+          `The saved copy will be re-serialized and will not keep valid signatures (the original stays untouched). Continue?`,
+        confirmLabel: "Save Copy",
+      });
+      if (!ok) return;
+    }
     try {
       // §450 — "Printing is temporarily disabled while a document is being
       // saved." Both save paths bake the same bytes, so both raise the flag.
@@ -1802,6 +1815,7 @@ export default function App() {
       // a markup is the identical failure onto a different path.
       const degrades: { reason: AnnotDegrade }[] = [];
       const fontFallbacks: FontFallback[] = [];
+      const { exportAnnotatedPdf } = await import("../engine/export/exportPdf");
       const baked = await exportOptionsFor(active.id, rt, (_m, reason) => degrades.push({ reason }), (f) => fontFallbacks.push(f));
       const out = await exportAnnotatedPdf(rt.pdfBytes.slice(0), baked.markups, baked.options);
       const target = await pickSavePdf((active.name || "markup").replace(/\.pdf$/i, "") + " copy.pdf");
@@ -1854,6 +1868,34 @@ export default function App() {
       setError(e instanceof Error ? e.message : String(e));
     }
   }, [setError]);
+
+  const insertLayeredPagesIntoActive = useCallback(async () => {
+    const docId = useDocumentsStore.getState().activeDocId;
+    const rt = docId ? docRegistry.get(docId) : null;
+    if (!docId || !rt) {
+      setError("Open a document before inserting layered pages.");
+      return;
+    }
+    try {
+      setError(null);
+      const src = await pickDocumentSource();
+      if (!src) return;
+      const raw = src.kind === "path" ? await readPdfBytes(src.path) : src.bytes;
+      const srcName = src.kind === "path" ? (src.path.split(/[\\/]/).pop() ?? src.path) : src.name;
+      const defaultLayer = srcName.replace(/\.pdf$/i, "") || "Inserted Layer";
+      const entered = window.prompt("Layer name for inserted pages:", defaultLayer);
+      if (entered === null) return;
+      const layerName = entered.trim() || defaultLayer;
+      const startPage = Math.max(0, useDocumentsStore.getState().getActive()?.currentPage ?? 0);
+      const { insertLayeredPages } = await import("../engine/pages/layeredInsert");
+      const res = await insertLayeredPages(rt.pdfBytes.slice(0), raw.slice(0), { layerName, startPage });
+      const next = res.bytes.buffer.slice(res.bytes.byteOffset, res.bytes.byteOffset + res.bytes.byteLength) as ArrayBuffer;
+      await replaceDocumentBytes(docId, next);
+      setNotice(`Overlaid ${res.overlaidPages} page${res.overlaidPages === 1 ? "" : "s"} onto layer “${res.layerName}”.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, [setError, setNotice]);
 
   /**
    * §H5 Phase 1 — put finished captures into a document.
@@ -2244,78 +2286,7 @@ export default function App() {
     [setError, setNotice],
   );
 
-  // §45.1 — the Edit Text tool clicked: find the run under it and open its dialog.
-  // ⚠ The tool STAYS armed, so the next piece of text is one click away.
-  useEffect(
-    () =>
-      bus.on("edit:textPicked", ({ docId, page, point }) => {
-        void import("../engine/edit/editTextRun")
-          .then(({ pickTextRun }) => pickTextRun(docId, page, point))
-          .then((r) => (r.kind === "run" ? setEditText({ docId, run: r.run, error: null, busy: false, missing: null, suggestions: [] }) : setNotice(r.message)))
-          .catch((e) => setError(e instanceof Error ? e.message : String(e)));
-      }),
-    [setError, setNotice],
-  );
-
-  // §45.2 — the Edit Paragraph tool clicked a line: highlight its paragraph, change the
-  // highlight (Shift), or — on a line already highlighted — open the dialog.
-  const openParagraph = useCallback(
-    async (selection: ParagraphSelection) => {
-      const { selectionText, isRagged } = await import("../engine/edit/editParagraphRun");
-      const shown = selectionText(selection);
-      if (shown === null) setNotice("Some of this paragraph's characters can't be read from the file, so it can't be edited safely.");
-      else setEditPara({ selection, shown, ragged: isRagged(selection), error: null, busy: false });
-    },
-    [setNotice],
-  );
-  useEffect(
-    () =>
-      bus.on("edit:paragraphPicked", ({ docId, page, point, shift }) => {
-        void import("../engine/edit/editParagraphRun")
-          .then(({ pickParagraphLine }) => pickParagraphLine(docId, page, point, shift))
-          .then(async (r) => {
-            if (r.kind === "message") setNotice(r.message);
-            else if (r.kind === "open") await openParagraph(r.selection);
-          })
-          .catch((e) => setError(e instanceof Error ? e.message : String(e)));
-      }),
-    [setError, setNotice, openParagraph],
-  );
-  // Stable for the dialog's effect: it re-measures only when the text or the selection changes.
-  const editParaSel = editPara?.selection ?? null;
-  const measureParagraph = useCallback(
-    async (text: string) => {
-      if (!editParaSel) return { ok: false as const, message: "" };
-      const { measureParagraphEdit } = await import("../engine/edit/editParagraphRun");
-      return measureParagraphEdit(editParaSel, text);
-    },
-    [editParaSel],
-  );
-  // Enter opens the highlighted paragraph; Escape drops the highlight. ⚠ Only while the tool
-  // is armed and no dialog or field has the keyboard — Enter belongs to whatever is focused.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (useSceneStore.getState().activeTool !== "editparagraph" || editPara) return;
-      const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
-      const sel = useEditParagraphStore.getState().selection;
-      if (!sel) return;
-      if (e.key === "Enter") {
-        e.preventDefault();
-        void openParagraph(sel);
-      } else if (e.key === "Escape") useEditParagraphStore.getState().set(null);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [editPara, openParagraph]);
-  // The highlight belongs to the tool: leaving the tool drops it.
-  useEffect(
-    () =>
-      useSceneStore.subscribe((s, prev) => {
-        if (prev.activeTool === "editparagraph" && s.activeTool !== "editparagraph") useEditParagraphStore.getState().set(null);
-      }),
-    [],
-  );
+  // (Text editing & markups export/import live in ./shell/useTextEditAndMarkupsIo.ts.)
 
   // The crop tool dragged a rectangle — crop that page and revert to Select.
   useEffect(
@@ -2392,110 +2363,6 @@ export default function App() {
       void insertExternalPages(docId, at);
     });
   }, [insertExternalPages]);
-
-  // Export the active document's markups to JSON / CSV / Markdown / XML / XFDF
-  // (File ▸ Markup List ▸ Export). JSON round-trips everything; XFDF round-trips
-  // the Tier A types and reports the rest.
-  const exportMarkups = useCallback(async (format: MarkupsExportFormat) => {
-    const active = useDocumentsStore.getState().getActive();
-    if (!active) return;
-    try {
-      setError(null);
-      const scene = sceneOf(useSceneStore.getState(), active.id);
-      const { serializeMarkups, MARKUPS_EXPORT_META } = await import("../engine/export/markupsExport");
-      // XFDF geometry is PDF USER space, so it needs each page's CropBox +
-      // /Rotate to map out of canonical. Fetched only for the pages that carry
-      // markups, and only for this one format.
-      const meta = MARKUPS_EXPORT_META[format];
-      const base = (active.name || "markups").replace(/\.pdf$/i, "");
-      let text: string;
-      if (format === "xfdf") {
-        // XFDF geometry is PDF USER space, so it needs each page's CropBox +
-        // /Rotate to map out of canonical. Called directly (not through
-        // serializeMarkups) so the skipped-type report can be surfaced —
-        // dropping types silently is the failure mode the conformance doc
-        // warns about.
-        const pageSpace = await buildPageSpace(active.id, scene.markups);
-        const res = exportXfdf(scene.markups, {
-          pageSpace,
-          href: active.name || undefined,
-          // R5 — hand back what we imported but could not model.
-          foreign: useXfdfVaultStore.getState().ofDoc(active.id),
-        });
-        text = res.xml;
-        if (res.skipped.length) {
-          const total = res.skipped.reduce((n, s) => n + s.count, 0);
-          setError(
-            `Exported ${scene.markups.length - total} of ${scene.markups.length} markups. ` +
-              `Not yet supported in XFDF: ` +
-              res.skipped.map((s) => `${s.count}× ${s.type}`).join(", ") +
-              ". Use JSON for a full round-trip.",
-          );
-        }
-      } else {
-        text = serializeMarkups(format, {
-          markups: scene.markups,
-          layers: scene.layers,
-          activeLayerId: scene.activeLayerId,
-          calibration: useCalibrationStore.getState().ofDoc(active.id),
-          flags: useFlagsStore.getState().ofDoc(active.id),
-          links: useLinksStore.getState().ofDoc(active.id),
-          spaces: useSpacesStore.getState().ofDoc(active.id),
-          xfdfVault: useXfdfVaultStore.getState().ofDoc(active.id),
-        });
-      }
-      await saveTextViaPicker(`${base}-markups.${meta.ext}`, meta.ext, text, meta.mime);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  }, [setError]);
-
-  // Import markups from a JSON envelope OR an XFDF sidecar into the active
-  // document (undoable). IDs are regenerated and markups re-homed to the active
-  // layer so importing into any document is safe.
-  const importMarkups = useCallback(async () => {
-    const active = useDocumentsStore.getState().getActive();
-    if (!active) return;
-    try {
-      setError(null);
-      const raw = await pickTextFile(".json,.xfdf,application/json,application/vnd.adobe.xfdf");
-      if (!raw) return;
-      let markups: Markup[];
-      if (/^\s*<\?xml|<xfdf[\s>]/.test(raw)) {
-        // XFDF geometry is user space; map it back through each page's CropBox +
-        // /Rotate. Page geometry is fetched for every page of the doc, since we
-        // don't know which the sidecar targets until it's parsed.
-        const probe = parseXfdf(raw, { newId });
-        const space = await buildPageSpace(active.id, probe.markups);
-        const res = parseXfdf(raw, { pageSpace: space, newId });
-        markups = res.markups;
-        // R5: annotations we can't model are kept verbatim so a later export
-        // doesn't delete them. Appended, so importing a second reviewer's
-        // sidecar doesn't discard the first one's.
-        useXfdfVaultStore.getState().add(active.id, res.foreign);
-        if (!markups.length && !res.foreign.length)
-          throw new Error("No importable annotations in that XFDF.");
-        // Never degrade silently (conformance doc §Foreign-provenance).
-        if (res.skipped.length) {
-          setError(
-            `Imported ${markups.length}. ` +
-              res.skipped.map((s) => `${s.count}× <${s.tag}>`).join(", ") +
-              ` can't be edited here, but ${res.skipped.length === 1 ? "it is" : "they are"} ` +
-              `preserved and will be written back on export.`,
-          );
-        }
-      } else {
-        const payload = parseMarkupsPayload(JSON.parse(raw));
-        if (!payload) throw new Error("Unrecognised markups file (expected JSON or XFDF)");
-        markups = payload.markups;
-      }
-      const layerId = sceneOf(useSceneStore.getState(), active.id).activeLayerId;
-      const imported = markups.map((m) => ({ ...m, id: newId(), layerId }));
-      if (imported.length) history.execute(new AddMarkupsCommand(active.id, imported));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  }, [setError]);
 
   // Ctrl/Cmd+S saves the PDF; Ctrl/Cmd+Shift+S is Save As; Ctrl/Cmd+N is New PDF;
   // Ctrl/Cmd+P opens Print (Feature_list.md:62).
@@ -3016,37 +2883,27 @@ export default function App() {
     [openBytes],
   );
 
-  const newFromTemplate = useCallback(async () => {
-    try {
-      setError(null);
-      const src = await pickDocumentSource();
-      if (!src) return;
-      const bytes = src.kind === "path" ? await readPdfBytes(src.path) : src.bytes;
-      const base = (src.kind === "path" ? fileNameOf(src.path) : src.name).replace(/\.pdf$/i, "");
-      await openBytes(uniqueDocumentName(`${base} (from template).pdf`, openDocumentNames()), bytes);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  }, [openBytes, setError]);
-
-  const createNewPdf = useCallback(
-    async (opts: { width: number; height: number; pageCount: number }) => {
-      try {
-        setError(null);
-        setLoading(true);
-        const { createBlankPdf } = await import("../engine/export/newPdf");
-        const bytes = await createBlankPdf(opts);
-        const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-        const name = uniqueDocumentName("Untitled.pdf", openDocumentNames());
-        await finishOpen(buf, { path: null, amedPath: null, name, markupsRaw: null });
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-      } finally {
-        setLoading(false);
-      }
-    },
-    [finishOpen, setError, setLoading],
-  );
+  const {
+    combineOpen,
+    setCombineOpen,
+    combineBusy,
+    combineError,
+    setCombineError,
+    newFromTemplate,
+    createNewPdf,
+    generateSummary,
+    flattenMarkups,
+    unflattenMarkups,
+    runCombine,
+  } = useDocumentActions({
+    openDocumentNames,
+    openPath,
+    openBytes,
+    finishOpen,
+    setError,
+    setNotice,
+    setLoading,
+  });
 
   // Document ▸ Extract Pages: bake the active doc (markups + page order/rotation
   // flattened), copy the chosen LOGICAL pages into a new PDF, and save/download
@@ -3059,6 +2916,7 @@ export default function App() {
       try {
         setError(null);
         setLoading(true);
+        const { exportAnnotatedPdf, finishPageSubset } = await import("../engine/export/exportPdf");
         const scene = sceneOf(useSceneStore.getState(), active.id);
         const baked = await exportAnnotatedPdf(
           rt.pdfBytes.slice(0),
@@ -3140,11 +2998,6 @@ export default function App() {
 
   /* ── Flatten / Unflatten markups (§295, §297) ───────────────────────────── */
   const [flattenOpen, setFlattenOpen] = useState(false);
-  /* File ▸ Combine… — the stapler. `files` is only the seed; the DIALOG owns the
-     order once it is open, because rearranging is the operation's whole point. */
-  const [combineOpen, setCombineOpen] = useState(false);
-  const [combineBusy, setCombineBusy] = useState(false);
-  const [combineError, setCombineError] = useState<string | null>(null);
   const [printOpen, setPrintOpen] = useState(false);
   // Which entry point opened Print — File ▸ Print is document-scoped, §1905's
   // Print Pages opens on the Pages panel's selection. One dialog, two defaults.
@@ -3158,145 +3011,7 @@ export default function App() {
   const [securityOpen, setSecurityOpen] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(false);
 
-  /** §402 — publish the markups as a PDF report. */
-  const generateSummary = useCallback(async (opts: SummaryOptions) => {
-    const active = useDocumentsStore.getState().getActive();
-    if (!active) return;
-    try {
-      setError(null);
-      setLoading(true);
-      const scene = sceneOf(useSceneStore.getState(), active.id);
-      const labels = docRegistry.get(active.id)?.pageLabels ?? null;
-      const { buildSummary, renderSummaryPdf } = await import("../engine/export/summaryReport");
-      const summary = buildSummary(
-        scene.markups,
-        opts,
-        (p) => resolvePageLabel(active.id, p, labels),
-      );
-      const bytes = await renderSummaryPdf(summary, {
-        documentName: active.name || "Document",
-        title: opts.title,
-        generated: new Date().toLocaleString(),
-      });
-      const stem = (active.name || "document").replace(/\.pdf$/i, "");
-      const target = await pickSavePdf(`${stem} — markups summary.pdf`);
-      if (!target) return;
-      await writeFileBytes(target, bytes);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  }, [setError, setLoading]);
-
-  /**
-   * Per-page token values for Headers & Footers.
-   *
-   * Built HERE, from the stores, so `engine/headers` stays pure — it never reads
-   * a store and never touches the clock, which is what lets it be tested.
-   */
-  /**
-   * §141 — the scale and units the legend's totals are formatted in.
-   *
-   * ⚠ Passed rather than defaulted inside the exporter. `buildLegend` formats
-   * every total through the units, so a guessed default prints numbers in the
-   * wrong system — confidently, in ink, on a drawing someone builds from. The
-   * exporter draws NOTHING when this is absent, which is the recoverable failure.
-   */
-
-
-  /**
-   * Bake markups into the page content and drop them from the scene.
-   *
-   * ⚠ The bake runs the REAL exporter, which also flattens page order, rotation,
-   * crops and labels into the bytes — that is what makes the result a plain PDF.
-   * So the page model is reset to identity afterwards: the bytes now embody it,
-   * and leaving the old model in place would apply every reorder a second time.
-   */
-  const flattenMarkups = useCallback(
-    async (scope: FlattenScope, allowRecovery: boolean) => {
-      const active = useDocumentsStore.getState().getActive();
-      const rt = active ? docRegistry.get(active.id) : undefined;
-      if (!active || !rt) return;
-      const docId = active.id;
-      try {
-        setError(null);
-        setLoading(true);
-        // ⚠ The whole sequence lives in `engine/flatten/flattenRun` so the
-        // conductor's `flatten.apply` cannot drift from this menu item.
-        const { flattenDocument } = await import("../engine/flatten/flattenRun");
-        await flattenDocument(docId, scope, allowRecovery);
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-      } finally {
-        setLoading(false);
-      }
-    },
-    [setError, setLoading],
-  );
-
-  /** §297 — put back exactly what the last recoverable flatten took. */
-  const unflattenMarkups = useCallback(async () => {
-    const active = useDocumentsStore.getState().getActive();
-    const rt = active ? docRegistry.get(active.id) : undefined;
-    if (!active || !rt) return;
-    const docId = active.id;
-    try {
-      setError(null);
-      setLoading(true);
-      const { unflattenDocument } = await import("../engine/flatten/flattenRun");
-      await unflattenDocument(docId);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  }, [setError, setLoading]);
-
   /* ── Automate ▸ batch over MANY FILES (§364-390) live in ./shell/useBatchOperations.ts ─ */
-
-  /**
-   * File ▸ Combine… — read the chosen PDFs, staple them, write, then OPEN it.
-   *
-   * ⚠⚠ **THE DESTINATION IS ASKED FOR BEFORE ANY WORK**, which is this file's own
-   * rule for every batch: *"cancelling must cost nothing, and asking after a long
-   * run would strand the results."* A hundred-sheet combine that ends in a
-   * cancelled save dialog has spent the time for nothing.
-   *
-   * ⚠ It OPENS the result. Combine exists to make a file to send or archive, and
-   * a file you cannot see is one you have to go and find to check.
-   */
-  const runCombine = useCallback(
-    async (files: readonly string[], options: CombineOptions) => {
-      setCombineError(null);
-      const target = await pickSavePdf("Combined.pdf");
-      if (!target) return;
-      setCombineBusy(true);
-      try {
-        const sources = [];
-        for (const path of files) {
-          sources.push({
-            name: path.split(/[\\/]/).pop() ?? path,
-            bytes: new Uint8Array(await readPdfBytes(path)),
-          });
-        }
-        const { combineDocuments: runCombineDocuments } = await import("../engine/documents/combine");
-        const r = await runCombineDocuments(sources, options);
-        await writeFileBytes(target, r.bytes);
-        setCombineOpen(false);
-        /* ⚠ The notes carry what was SKIPPED. A combine that is quietly short is
-           the failure the engine's result type exists to prevent, and dropping
-           the notes here would put it back. */
-        setNotice([`Combined ${r.pages} page(s) into ${target}.`, ...r.notes].join(" "));
-        await openPath(target);
-      } catch (e) {
-        setCombineError(e instanceof Error ? e.message : String(e));
-      } finally {
-        setCombineBusy(false);
-      }
-    },
-    [openPath, setNotice],
-  );
 
   /**
    * ⚠⚠ **The macro batch's HOST — the one thing only this file can supply.**
@@ -3345,6 +3060,7 @@ export default function App() {
       bake: async (docId) => {
         const rt = docRegistry.get(docId);
         if (!rt) throw new Error("this document was closed before its result could be written");
+        const { exportAnnotatedPdf } = await import("../engine/export/exportPdf");
         const baked = await exportOptionsFor(docId, rt, () => {});
         return await exportAnnotatedPdf(rt.pdfBytes.slice(0), baked.markups, baked.options);
       },
@@ -3386,6 +3102,7 @@ export default function App() {
       try {
         setError(null);
         setLoading(true);
+        const { exportAnnotatedPdf } = await import("../engine/export/exportPdf");
         const scene = sceneOf(useSceneStore.getState(), active.id);
         const baked = await exportAnnotatedPdf(
           rt.pdfBytes.slice(0),
@@ -3701,6 +3418,7 @@ export default function App() {
             if (alreadySigned) {
               out = new Uint8Array(rt.pdfBytes.slice(0));
             } else {
+              const { exportAnnotatedPdf } = await import("../engine/export/exportPdf");
               const baked = await exportOptionsFor(docId, rt, () => {});
               out = await exportAnnotatedPdf(rt.pdfBytes.slice(0), baked.markups, baked.options);
             }
@@ -4075,6 +3793,7 @@ export default function App() {
       createPageLabels: () => setLabelsOpen(true),
       multiply: () => setMultiplyOpen(true),
       openDocument,
+      insertLayeredPages: () => void insertLayeredPagesIntoActive(),
       openRecent: (path: string) => void openPath(path),
       lastSessionCount: () => useSessionStore.getState().session.previous.length,
       /**
@@ -4594,6 +4313,7 @@ export default function App() {
                 const active = useDocumentsStore.getState().getActive();
                 const rt = active ? docRegistry.get(active.id) : undefined;
                 if (!active || !rt) throw new Error("No document is open.");
+                const { exportAnnotatedPdf } = await import("../engine/export/exportPdf");
                 const baked = await exportOptionsFor(active.id, rt, () => {});
                 return exportAnnotatedPdf(rt.pdfBytes.slice(0), baked.markups, baked.options);
               }}
@@ -4665,6 +4385,7 @@ export default function App() {
                 const active = useDocumentsStore.getState().getActive();
                 const rt = active ? docRegistry.get(active.id) : undefined;
                 if (!active || !rt) throw new Error("No document is open.");
+                const { exportAnnotatedPdf } = await import("../engine/export/exportPdf");
                 const baked = await exportOptionsFor(active.id, rt, () => {});
                 return exportAnnotatedPdf(rt.pdfBytes.slice(0), baked.markups, baked.options);
               }}
@@ -4963,6 +4684,8 @@ export default function App() {
               onRunLink={() => void runBatchLinkOp()}
               onRunCompare={() => void runBatchCompareOp()}
               onRunOverlay={() => void runBatchOverlayOp()}
+              onRunOcr={(o) => void runBatchOcrOp(o)}
+              onRunSign={(o) => void runBatchSignOp(o)}
               onClose={() => {
                 // ⚠ Stop the comparison before dropping the dialog — see
                 // `compareRunRef`. Every other batch finishes too fast to matter.

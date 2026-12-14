@@ -1,4 +1,5 @@
 import { PDFDocument } from "pdf-lib";
+import { mapRect, normalizeQuarter, userToCanonical } from "../export/pageTransform";
 import { readSignatures } from "./signatures";
 import type { DocusignSignerRequest, DocusignTabRequest } from "../../ipc/commands";
 
@@ -84,19 +85,35 @@ export async function signersForAssignments(
     const page = pages[f.page];
     if (!page) throw new TabError(`“${a.fieldName}” names page ${f.page + 1}, which is not in this document.`);
     const box = page.getCropBox();
+    const rot = normalizeQuarter(page.getRotation().angle);
+    const pdfBox = { x0: box.x, y0: box.y, x1: box.x + box.width, y1: box.y + box.height };
+    const [x0, y0, x1, y1] = f.rect;
+    const mapped = mapRect(userToCanonical(pdfBox, rot), { minX: x0, minY: y0, maxX: x1, maxY: y1 });
+    const canonWidth = rot === 90 || rot === 270 ? box.height : box.width;
+    const canonHeight = rot === 90 || rot === 270 ? box.width : box.height;
 
-    const [x0, , , y1] = f.rect;
-    const tab: DocusignTabRequest = {
-      pageIndex: f.page,
-      x: x0,
-      // ⚠⚠ `y1` — the TOP edge. See the header: `y0` hangs the block below the
-      // box the user drew, by the height of that box.
-      y: y1,
-      pageWidth: box.width,
-      pageHeight: box.height,
-      pageX0: box.x,
-      pageY0: box.y,
-    };
+    const tab: DocusignTabRequest =
+      rot === 0
+        ? {
+            pageIndex: f.page,
+            x: mapped.minX + box.x,
+            // ⚠ `maxY` — the TOP edge in PDF user space (Y up), matching CropBox origin.
+            y: mapped.maxY + box.y,
+            pageWidth: box.width,
+            pageHeight: box.height,
+            pageX0: box.x,
+            pageY0: box.y,
+          }
+        : {
+            pageIndex: f.page,
+            x: mapped.minX,
+            // ⚠ `maxY` — the displayed TOP edge in Y-up canonical space.
+            y: mapped.maxY,
+            pageWidth: canonWidth,
+            pageHeight: canonHeight,
+            pageX0: 0,
+            pageY0: 0,
+          };
     out.push({
       email: a.email.trim(),
       name: a.name.trim(),

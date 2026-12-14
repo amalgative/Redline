@@ -31,7 +31,7 @@ import { parseMarkupsPayload } from "./exportPdf.ts";
  */
 
 const APP = readFileSync(fileURLToPath(new URL("../../ui/App.tsx", import.meta.url)), "utf8");
-const EXPORT = readFileSync(fileURLToPath(new URL("./pdf/payload.ts", import.meta.url)), "utf8");
+const EXPORT = readFileSync(fileURLToPath(new URL("./pdf/payloadData.ts", import.meta.url)), "utf8");
 
 test("⚠⚠ a payload carrying stitching parses back with it", () => {
   const raw = {

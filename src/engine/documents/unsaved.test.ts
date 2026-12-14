@@ -5,6 +5,7 @@ import {
   isPdfStale,
   isUnsaved,
   noteSaved,
+  notePdfBytesMutated,
   notePdfSaved,
   resetUnsavedTracking,
   trackedDocCount,
@@ -135,4 +136,15 @@ test("⚠⚠ forgetDoc clears BOTH baselines — a half-forgotten document is a 
   assert.equal(trackedDocCount(), 0, "the sidecar baseline leaked after close");
   assert.equal(trackedPdfCount(), 0, "the PDF baseline leaked after close — a reused id inherits it");
   assert.equal(isPdfStale("doc", ENV_B), true, "a forgotten document must fall back to the safe direction");
+});
+
+test("⚠⚠ notePdfBytesMutated marks the PDF stale without a markup-envelope change, and notePdfSaved clears it", () => {
+  resetUnsavedTracking();
+  noteSaved("doc", ENV_A);
+  notePdfSaved("doc", ENV_A);
+  assert.equal(isPdfStale("doc", ENV_A), false);
+  notePdfBytesMutated("doc");
+  assert.equal(isPdfStale("doc", ENV_A), true, "form/byte edits must make the PDF stale even with unchanged markups");
+  notePdfSaved("doc", ENV_A);
+  assert.equal(isPdfStale("doc", ENV_A), false, "saving the PDF clears pdfBytesDirty");
 });

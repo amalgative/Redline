@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { bus } from "../ipc/bus";
+import { hasTauri } from "../ipc/commands";
 import { docRegistry } from "../engine/documents/registry";
 import { readSignatures, type SignatureInfo } from "../engine/sign/signatures";
 import { useDocumentsStore } from "../state/documentsStore";
@@ -10,6 +11,7 @@ type Summary =
   | { kind: "problem"; text: string }
   | { kind: "verified"; count: number; certified: boolean }
   | { kind: "untrusted"; text: string }
+  | { kind: "unverified"; text: string }
   | { kind: "awaiting"; count: number; nextField: string };
 
 function summarize(sigs: SignatureInfo[]): Summary {
@@ -51,9 +53,17 @@ function summarize(sigs: SignatureInfo[]): Summary {
     const first = signed[0];
     const who = first.signer || first.fieldName;
     const suffix = unsigned.length ? ` · ${unsigned.length} field(s) awaiting signature` : "";
+    if (signed.some((s) => s.status.state === "untrusted-issuer")) {
+      return {
+        kind: "untrusted",
+        text: `Signed by ${who}${signed.length > 1 ? ` (+${signed.length - 1})` : ""} — certificate not in a trusted list${suffix}.`,
+      };
+    }
     return {
-      kind: "untrusted",
-      text: `Signed by ${who}${signed.length > 1 ? ` (+${signed.length - 1})` : ""} — certificate not in a trusted list${suffix}.`,
+      kind: "unverified",
+      text: hasTauri()
+        ? `Signed by ${who}${signed.length > 1 ? ` (+${signed.length - 1})` : ""} — could not verify cryptographically${suffix}.`
+        : `Signed by ${who}${signed.length > 1 ? ` (+${signed.length - 1})` : ""} — verification requires the desktop app${suffix}.`,
     };
   }
 
@@ -132,7 +142,7 @@ export function SignatureBanner() {
     );
   }
 
-  if (summary.kind === "untrusted") {
+  if (summary.kind === "untrusted" || summary.kind === "unverified") {
     return (
       <div className="menubar-msgrow" role="status">
         <button type="button" className="menubar-error menubar-notice" onClick={openPanel}>

@@ -1,4 +1,4 @@
-import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFRef, PDFString } from "pdf-lib";
+import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, type PDFPage, PDFRef, PDFString } from "pdf-lib";
 import { canonicalToUser, type PdfBox, type Quarter } from "../export/pageTransform";
 import { assertNotSigned } from "./formValues";
 import { sweepOrphans, transitiveClosure } from "../documents/objectGraph";
@@ -63,6 +63,33 @@ function uniqueName(taken: ReadonlySet<string>, base: string): string {
   }
 }
 
+function canonicalRectToUser(
+  page: PDFPage,
+  place: { x: number; y: number; width: number; height: number },
+): { x: number; y: number; width: number; height: number } {
+  const view = page.getCropBox();
+  const box: PdfBox = { x0: view.x, y0: view.y, x1: view.x + view.width, y1: view.y + view.height };
+  const m = canonicalToUser(box, ((page.getRotation().angle % 360) + 360) % 360 as Quarter);
+  const a = { x: m[0] * place.x + m[2] * place.y + m[4], y: m[1] * place.x + m[3] * place.y + m[5] };
+  const b = {
+    x: m[0] * (place.x + place.width) + m[2] * (place.y + place.height) + m[4],
+    y: m[1] * (place.x + place.width) + m[3] * (place.y + place.height) + m[5],
+  };
+  return {
+    x: Math.min(a.x, b.x),
+    y: Math.min(a.y, b.y),
+    width: Math.abs(b.x - a.x),
+    height: Math.abs(b.y - a.y),
+  };
+}
+
+function uniqueOptionName(taken: ReadonlySet<string>): string {
+  for (let i = 1; ; i++) {
+    const candidate = `Option ${i}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+}
+
 /**
  * Add one field and return the new document bytes.
  *
@@ -87,22 +114,17 @@ export async function addFormField(
   const page = pages[place.page];
   if (!page) throw new Error(`No page ${place.page + 1} in this document`);
 
-  const view = page.getCropBox();
-  const box: PdfBox = { x0: view.x, y0: view.y, x1: view.x + view.width, y1: view.y + view.height };
-  const m = canonicalToUser(box, ((page.getRotation().angle % 360) + 360) % 360 as Quarter);
-  const a = { x: m[0] * place.x + m[2] * place.y + m[4], y: m[1] * place.x + m[3] * place.y + m[5] };
-  const b = {
-    x: m[0] * (place.x + place.width) + m[2] * (place.y + place.height) + m[4],
-    y: m[1] * (place.x + place.width) + m[3] * (place.y + place.height) + m[5],
-  };
-  const rect = {
-    x: Math.min(a.x, b.x),
-    y: Math.min(a.y, b.y),
-    width: Math.abs(b.x - a.x),
-    height: Math.abs(b.y - a.y),
-  };
+  const rect = canonicalRectToUser(page, place);
 
-  const name = place.name?.trim() || uniqueName(await existingNames(doc), BASE_NAME[place.type]);
+  const explicit = place.name?.trim();
+  const taken = await existingNames(doc);
+  if (explicit) {
+    for (const existing of allFieldNames(doc)) taken.add(existing);
+    if (taken.has(explicit)) {
+      throw new Error(`This document already has a field called “${explicit}”.`);
+    }
+  }
+  const name = explicit || uniqueName(taken, BASE_NAME[place.type]);
   const form = doc.getForm();
 
   switch (place.type) {
@@ -115,7 +137,7 @@ export async function addFormField(
     case "radio":
       // A radio GROUP needs at least one option to be a usable control; one is
       // created so the field isn't a group nobody can pick from. Further options
-      // are an editing operation, not a placement one.
+      // can be added via `addRadioOption`.
       form.createRadioGroup(name).addOptionToPage("Option 1", page, rect);
       break;
     case "dropdown":
@@ -137,6 +159,7 @@ export async function addFormField(
         FT: PDFName.of("Sig"),
         T: pdfText(name),
         F: 4, // Print
+        P: page.ref,
         Rect: [rect.x, rect.y, rect.x + rect.width, rect.y + rect.height],
       });
       const ref = doc.context.register(dict);
@@ -161,6 +184,56 @@ export async function addFormField(
   }
 
   return { bytes: await doc.save(), name };
+}
+
+/** Add an option widget to an existing radio button group. */
+export async function addRadioOption(
+  pdf: ArrayBuffer,
+  fieldName: string,
+  place: { page: number; x: number; y: number; width: number; height: number; optionName?: string },
+): Promise<{ bytes: Uint8Array; optionName: string }> {
+  await assertNotSigned(pdf, "Adding a radio option");
+  const doc = await PDFDocument.load(pdf, { updateMetadata: false, throwOnInvalidObject: false });
+  const page = doc.getPages()[place.page];
+  if (!page) throw new Error(`No page ${place.page + 1} in this document`);
+  const rect = canonicalRectToUser(page, place);
+  let group;
+  try {
+    group = doc.getForm().getRadioGroup(fieldName);
+  } catch {
+    throw new Error(`No radio button group called “${fieldName}” in this document.`);
+  }
+  const optionName = place.optionName?.trim() || uniqueOptionName(new Set(group.getOptions()));
+  group.addOptionToPage(optionName, page, rect);
+  return { bytes: await doc.save(), optionName };
+}
+
+/** Move or resize one widget of an existing form field (coordinates in canonical pt). */
+export async function moveResizeFormField(
+  pdf: ArrayBuffer,
+  name: string,
+  place: { page: number; x: number; y: number; width: number; height: number; widgetIndex?: number },
+): Promise<Uint8Array> {
+  await assertNotSigned(pdf, "Moving or resizing a field");
+  const doc = await PDFDocument.load(pdf, { updateMetadata: false, throwOnInvalidObject: false });
+  const field = findFieldDict(doc, name);
+  if (!field) throw new Error(`No field called “${name}” in this document.`);
+  const page = doc.getPages()[place.page];
+  if (!page) throw new Error(`No page ${place.page + 1} in this document`);
+  const rect = canonicalRectToUser(page, place);
+  const widgets = widgetsOf(doc, field);
+  const onPage = (page.node.Annots()?.asArray() ?? [])
+    .map((ref) => doc.context.lookup(ref))
+    .filter((d): d is PDFDict => d instanceof PDFDict && widgets.includes(d));
+  const candidates = onPage.length ? onPage : widgets;
+  const idx = Math.max(0, Math.min(candidates.length - 1, place.widgetIndex ?? 0));
+  const target = candidates[idx];
+  if (!target) throw new Error(`No widget found for “${name}”.`);
+  target.set(
+    PDFName.of("Rect"),
+    doc.context.obj([rect.x, rect.y, rect.x + rect.width, rect.y + rect.height]),
+  );
+  return doc.save();
 }
 
 /**
@@ -191,14 +264,40 @@ function titleOf(d: unknown): string | undefined {
  * ⚠ A widget merged with its field carries `/T` itself; a widget in a `/Kids`
  * array does not, and its `/Parent` does. Both walk to the same dictionary.
  */
+function qualifiedNameOf(dict: unknown): string | undefined {
+  if (!(dict instanceof PDFDict)) return undefined;
+  const parts: string[] = [];
+  const seen = new Set<PDFDict>();
+  let cur: unknown = dict;
+  while (cur instanceof PDFDict && !seen.has(cur)) {
+    seen.add(cur);
+    const t = titleOf(cur);
+    if (t) parts.push(t);
+    cur = cur.lookup(PDFName.of("Parent"));
+  }
+  return parts.length ? parts.reverse().join(".") : undefined;
+}
+
+function walkFieldTree(doc: PDFDocument, arr: PDFArray, visit: (d: PDFDict) => boolean): PDFDict | undefined {
+  for (const ref of arr.asArray()) {
+    const d = doc.context.lookup(ref);
+    if (!(d instanceof PDFDict)) continue;
+    if (titleOf(d) && visit(d)) return d;
+    const kids = doc.context.lookup(d.get(PDFName.of("Kids")));
+    if (kids instanceof PDFArray) {
+      const hit = walkFieldTree(doc, kids, visit);
+      if (hit) return hit;
+    }
+  }
+  return undefined;
+}
+
 function findFieldDict(doc: PDFDocument, name: string): PDFDict | undefined {
   const acro = doc.context.lookup(doc.catalog.get(PDFName.of("AcroForm")));
   const fields = acro instanceof PDFDict ? doc.context.lookup(acro.get(PDFName.of("Fields"))) : undefined;
   if (fields instanceof PDFArray) {
-    for (const ref of fields.asArray()) {
-      const d = doc.context.lookup(ref);
-      if (d instanceof PDFDict && titleOf(d) === name) return d;
-    }
+    const hit = walkFieldTree(doc, fields, (d) => qualifiedNameOf(d) === name);
+    if (hit) return hit;
   }
   for (const page of doc.getPages()) {
     const annots = page.node.lookup(PDFName.of("Annots"));
@@ -206,9 +305,9 @@ function findFieldDict(doc: PDFDocument, name: string): PDFDict | undefined {
     for (let i = 0; i < annots.size(); i++) {
       const w = annots.lookup(i);
       if (!(w instanceof PDFDict)) continue;
-      if (titleOf(w) === name) return w;
+      if (qualifiedNameOf(w) === name) return titleOf(w) ? w : (w.lookup(PDFName.of("Parent")) as PDFDict);
       const parent = w.lookup(PDFName.of("Parent"));
-      if (parent instanceof PDFDict && titleOf(parent) === name) return parent;
+      if (parent instanceof PDFDict && qualifiedNameOf(parent) === name) return parent;
     }
   }
   return undefined;
@@ -220,10 +319,11 @@ function allFieldNames(doc: PDFDocument): Set<string> {
   const acro = doc.context.lookup(doc.catalog.get(PDFName.of("AcroForm")));
   const fields = acro instanceof PDFDict ? doc.context.lookup(acro.get(PDFName.of("Fields"))) : undefined;
   if (fields instanceof PDFArray) {
-    for (const ref of fields.asArray()) {
-      const t = titleOf(doc.context.lookup(ref));
-      if (t) out.add(t);
-    }
+    walkFieldTree(doc, fields, (d) => {
+      const q = qualifiedNameOf(d);
+      if (q) out.add(q);
+      return false;
+    });
   }
   for (const page of doc.getPages()) {
     const annots = page.node.lookup(PDFName.of("Annots"));
@@ -231,7 +331,7 @@ function allFieldNames(doc: PDFDocument): Set<string> {
     for (let i = 0; i < annots.size(); i++) {
       const w = annots.lookup(i);
       if (!(w instanceof PDFDict)) continue;
-      const t = titleOf(w) ?? titleOf(w.lookup(PDFName.of("Parent")));
+      const t = qualifiedNameOf(w) ?? qualifiedNameOf(w.lookup(PDFName.of("Parent")));
       if (t) out.add(t);
     }
   }
@@ -280,7 +380,9 @@ export async function renameFormField(pdf: ArrayBuffer, from: string, to: string
   }
   const field = findFieldDict(doc, from);
   if (!field) throw new Error(`No field called “${from}” in this document.`);
-  field.set(PDFName.of("T"), PDFHexString.fromText(next));
+  const parentPrefix = qualifiedNameOf(field.lookup(PDFName.of("Parent")));
+  const partial = parentPrefix && next.startsWith(`${parentPrefix}.`) ? next.slice(parentPrefix.length + 1) : next;
+  field.set(PDFName.of("T"), PDFHexString.fromText(partial));
   return doc.save();
 }
 
@@ -376,19 +478,28 @@ export async function setFieldProperties(
   const field = findFieldDict(doc, name);
   if (!field) throw new Error(`No field called “${name}” in this document.`);
 
-  const raw = field.lookup(PDFName.of("Ff"));
-  let ff = raw instanceof PDFNumber ? raw.asNumber() : 0;
-  const bit = (mask: number, on: boolean | undefined) => {
-    if (on === undefined) return;
-    ff = on ? ff | mask : ff & ~mask;
-  };
-  bit(FF_READ_ONLY, props.readOnly);
-  bit(FF_REQUIRED, props.required);
-  bit(FF_MULTILINE, props.multiline);
-  bit(FF_PASSWORD, props.password);
-  bit(FF_COMB, props.comb);
-  bit(FF_MULTI_SELECT, props.multiSelect);
-  field.set(PDFName.of("Ff"), PDFNumber.of(ff));
+  const hasFlagEdit =
+    props.readOnly !== undefined ||
+    props.required !== undefined ||
+    props.multiline !== undefined ||
+    props.password !== undefined ||
+    props.comb !== undefined ||
+    props.multiSelect !== undefined;
+  if (hasFlagEdit) {
+    const raw = field.lookup(PDFName.of("Ff"));
+    let ff = raw instanceof PDFNumber ? raw.asNumber() : 0;
+    const bit = (mask: number, on: boolean | undefined) => {
+      if (on === undefined) return;
+      ff = on ? ff | mask : ff & ~mask;
+    };
+    bit(FF_READ_ONLY, props.readOnly);
+    bit(FF_REQUIRED, props.required);
+    bit(FF_MULTILINE, props.multiline);
+    bit(FF_PASSWORD, props.password);
+    bit(FF_COMB, props.comb);
+    bit(FF_MULTI_SELECT, props.multiSelect);
+    field.set(PDFName.of("Ff"), PDFNumber.of(ff));
+  }
 
   if (props.maxLength !== undefined) {
     if (props.maxLength === null) field.delete(PDFName.of("MaxLen"));
@@ -464,25 +575,41 @@ export async function deleteFormField(pdf: ArrayBuffer, name: string): Promise<U
      into a two-minute timeout in `applyRedactions`. */
   const detached: PDFRef[] = [];
   const acro = doc.context.lookup(doc.catalog.get(PDFName.of("AcroForm")));
-  const fields = acro instanceof PDFDict ? doc.context.lookup(acro.get(PDFName.of("Fields"))) : undefined;
-  if (fields instanceof PDFArray) {
-    const keep: PDFRef[] = [];
-    for (const ref of fields.asArray()) {
-      const d = doc.context.lookup(ref);
-      if (titleOf(d) !== name) {
-        if (ref instanceof PDFRef) keep.push(ref);
-        continue;
-      }
-      if (ref instanceof PDFRef) { doomed.add(String(ref)); detached.push(ref); }
-      // A field with several widgets keeps them in /Kids — a radio group always
-      // does, so missing these leaves the buttons on the page.
-      const kids = d instanceof PDFDict ? doc.context.lookup(d.get(PDFName.of("Kids"))) : undefined;
-      if (kids instanceof PDFArray) {
-        for (const kid of kids.asArray()) if (kid instanceof PDFRef) { doomed.add(String(kid)); detached.push(kid); }
+  const collectSubtree = (dict: unknown) => {
+    if (!(dict instanceof PDFDict)) return;
+    const kids = doc.context.lookup(dict.get(PDFName.of("Kids")));
+    if (kids instanceof PDFArray) {
+      for (const kid of kids.asArray()) {
+        if (kid instanceof PDFRef) {
+          doomed.add(String(kid));
+          detached.push(kid);
+          collectSubtree(doc.context.lookup(kid));
+        }
       }
     }
-    if (acro instanceof PDFDict) acro.set(PDFName.of("Fields"), doc.context.obj(keep as never));
-  }
+  };
+  const pruneArray = (container: PDFDict, key: string) => {
+    const arr = doc.context.lookup(container.get(PDFName.of(key)));
+    if (!(arr instanceof PDFArray)) return;
+    const keep: PDFRef[] = [];
+    let changed = false;
+    for (const ref of arr.asArray()) {
+      const d = doc.context.lookup(ref);
+      if (qualifiedNameOf(d) === name) {
+        changed = true;
+        if (ref instanceof PDFRef) {
+          doomed.add(String(ref));
+          detached.push(ref);
+        }
+        collectSubtree(d);
+      } else {
+        if (ref instanceof PDFRef) keep.push(ref);
+        if (d instanceof PDFDict) pruneArray(d, "Kids");
+      }
+    }
+    if (changed) container.set(PDFName.of(key), doc.context.obj(keep as never));
+  };
+  if (acro instanceof PDFDict) pruneArray(acro, "Fields");
 
   /**
    * ⚠⚠ **A field need not be in `/AcroForm /Fields` at all**, and the pass
@@ -494,7 +621,7 @@ export async function deleteFormField(pdf: ArrayBuffer, name: string): Promise<U
    */
   const byName = (ref: unknown): boolean => {
     const d = doc.context.lookup(ref as PDFRef);
-    return titleOf(d) === name;
+    return qualifiedNameOf(d) === name || (d instanceof PDFDict && qualifiedNameOf(d.lookup(PDFName.of("Parent"))) === name);
   };
 
   for (const page of doc.getPages()) {

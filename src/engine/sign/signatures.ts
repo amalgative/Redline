@@ -262,6 +262,22 @@ export async function readSignatures(
   }
   const pages = doc.getPages();
 
+  const rawSigned: Array<{
+    name: string;
+    pageIndex: number | null;
+    rect?: [number, number, number, number];
+    required: boolean;
+    signer?: string;
+    signedAt?: number;
+    reason?: string;
+    location?: string;
+    contactInfo?: string;
+    subFilter?: string;
+    certifies?: DocMdpLevel;
+    byteRange?: [number, number, number, number];
+    bytesAfter?: number;
+  }> = [];
+
   for (let pageIndex = 0; pageIndex < pages.length; pageIndex++) {
     const annots = pages[pageIndex].node.lookup(PDFName.of("Annots"));
     if (!(annots instanceof PDFArray)) continue;
@@ -273,8 +289,8 @@ export async function readSignatures(
       if (String(ft) !== "/Sig") continue;
 
       const holder = w.has(PDFName.of("V")) ? w : parent instanceof PDFDict ? parent : w;
-      const name = fieldNameOf(w) || `(unnamed #${out.size + 1})`;
-      if (out.has(name)) continue;
+      const name = fieldNameOf(w) || `(unnamed #${out.size + rawSigned.length + 1})`;
+      if (out.has(name) || rawSigned.some((s) => s.name === name)) continue;
 
       // ⚠ `/Ff` is inheritable, so a widget in a /Kids array carries it on the
       // parent field — the same walk `/FT` needs one block up.
@@ -323,38 +339,60 @@ export async function readSignatures(
       // bytes are not "a later revision". Anything larger genuinely is.
       const bytesAfter = coveredEnd === undefined ? undefined : Math.max(0, fileLength - coveredEnd);
 
-      const signer = str(v.lookup(PDFName.of("Name")));
-      const signedAt = parsePdfDate(str(v.lookup(PDFName.of("M"))));
-      const subFilter = String(v.lookup(PDFName.of("SubFilter")) ?? "").replace(/^\//, "") || undefined;
-      const certifies = docMdpOf(v);
-
-      out.set(name, {
-        fieldName: name,
-        page: pageIndex,
+      rawSigned.push({
+        name,
+        pageIndex,
         ...(rect ? { rect } : {}),
-        signed: true,
         required,
-        signer,
-        signedAt,
+        signer: str(v.lookup(PDFName.of("Name"))),
+        signedAt: parsePdfDate(str(v.lookup(PDFName.of("M")))),
         reason: str(v.lookup(PDFName.of("Reason"))),
         location: str(v.lookup(PDFName.of("Location"))),
         contactInfo: str(v.lookup(PDFName.of("ContactInfo"))),
-        subFilter,
-        certifies,
+        subFilter: String(v.lookup(PDFName.of("SubFilter")) ?? "").replace(/^\//, "") || undefined,
+        certifies: docMdpOf(v),
         byteRange,
         bytesAfter,
-        crypto: findings.get(name),
-        status: verdict({
-          byteRange,
-          bytesAfter,
-          subFilter,
-          signer,
-          signedAt,
-          certifies,
-          crypto: findings.get(name),
-        }),
       });
     }
+  }
+
+  // Incremental countersigning, timestamping, or /DSS LTV updates leave earlier
+  // signatures ending before EOF while the latest signature/timestamp covers EOF.
+  const hasCoveringTail = rawSigned.some(
+    (s) => s.bytesAfter !== undefined && s.bytesAfter <= EOF_SLACK,
+  );
+  for (const s of rawSigned) {
+    const followedBySignature =
+      hasCoveringTail && s.bytesAfter !== undefined && s.bytesAfter > EOF_SLACK;
+    const crypto = findings.get(s.name);
+    out.set(s.name, {
+      fieldName: s.name,
+      page: s.pageIndex,
+      ...(s.rect ? { rect: s.rect } : {}),
+      signed: true,
+      required: s.required,
+      signer: s.signer,
+      signedAt: s.signedAt,
+      reason: s.reason,
+      location: s.location,
+      contactInfo: s.contactInfo,
+      subFilter: s.subFilter,
+      certifies: s.certifies,
+      byteRange: s.byteRange,
+      bytesAfter: s.bytesAfter,
+      crypto,
+      status: verdict({
+        byteRange: s.byteRange,
+        bytesAfter: s.bytesAfter,
+        followedBySignature,
+        subFilter: s.subFilter,
+        signer: s.signer,
+        signedAt: s.signedAt,
+        certifies: s.certifies,
+        crypto,
+      }),
+    });
   }
   return [...out.values()];
 }
@@ -373,6 +411,7 @@ const EOF_SLACK = 32;
 export function verdict(s: {
   byteRange?: [number, number, number, number];
   bytesAfter?: number;
+  followedBySignature?: boolean;
   subFilter?: string;
   signer?: string;
   signedAt?: number;
@@ -390,7 +429,7 @@ export function verdict(s: {
   if (!s.byteRange) {
     return { state: "unsupported", reason: "The signature has no /ByteRange, so what it covers cannot be established." };
   }
-  if (s.bytesAfter !== undefined && s.bytesAfter > EOF_SLACK) {
+  if (!s.followedBySignature && s.bytesAfter !== undefined && s.bytesAfter > EOF_SLACK) {
     // revision 1 = the document as this signature covered it.
     return { state: "modified-after", revision: 1 };
   }
@@ -423,7 +462,7 @@ export function verdict(s: {
    * the ordinary case — as though something were wrong with the signature.
    */
   if (!c.digestMatches) return { state: "invalid-digest" };
-  if (!c.coversWholeDocument) return { state: "modified-after", revision: 1 };
+  if (!s.followedBySignature && !c.coversWholeDocument) return { state: "modified-after", revision: 1 };
   if (!c.signatureValid) return { state: "invalid-signature", signer: c.signer || (s.signer ?? "") };
   /*
    * ⚠⚠ **REVOKED RANKS ABOVE EXPIRED AND ABOVE IDENTITY, AND BELOW THE

@@ -146,3 +146,24 @@ test("the refusals name the field, so the user knows which row to fix", async ()
     (e: Error) => e.message.includes("Block B"),
   );
 });
+
+test("rotated pages map signature field rects into displayed canonical coordinates", async () => {
+  const { degrees } = await import("pdf-lib");
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([612, 792]);
+  page.setRotation(degrees(90));
+  const bytes = await doc.save();
+  const added = await addFormField(
+    bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
+    { type: "signature", page: 0, x: 100, y: 200, width: 140, height: 40, name: "SigRot" },
+  );
+  const [signer] = await signersForAssignments(
+    added.bytes.buffer.slice(added.bytes.byteOffset, added.bytes.byteOffset + added.bytes.byteLength) as ArrayBuffer,
+    [{ fieldName: "SigRot", email: "s@example.com", name: "Signer" }],
+  );
+  const tab = signer.tabs[0];
+  assert.equal(tab.pageWidth, 792);
+  assert.equal(tab.pageHeight, 612);
+  assert.ok(Math.abs(tab.x - 100) < 0.5);
+  assert.ok(Math.abs(tab.y - 240) < 0.5);
+});

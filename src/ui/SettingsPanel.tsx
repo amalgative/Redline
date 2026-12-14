@@ -43,7 +43,7 @@ import { ScalesSettings } from "./settings/ScalesSettings";
 import { ShortcutsSettings } from "./settings/ShortcutsSettings";
 import { SYMBOL_GROUPS } from "../engine/symbols/symbols";
 import { TAKEOFF_GROUPS } from "../engine/toolbox/takeoffCatalog";
-import { orderByKeys, setMaxRecents } from "../engine/toolbox/toolbox";
+import { orderByKeys, setMaxRecents, toolBelongsToPanel } from "../engine/toolbox/toolbox";
 import { confirmAction } from "../state/confirmStore";
 import { TOOL_DEFAULT_LINE_STYLE_OPTS } from "./lineStyles";
 import { FontPicker } from "./FontPicker";
@@ -75,6 +75,7 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
    * index of setting names. `is(name)` is what each tab's block asks instead of `sub === name`.
    */
   const [query, setQuery] = useState("");
+  const [importError, setImportError] = useState<string | null>(null);
   const terms = useMemo(() => queryTerms(query), [query]);
   const searching = terms.length > 0;
   const is = (name: string) => searching || sub === name;
@@ -106,7 +107,10 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
   // The box has the keyboard when Settings opens: "type what you are looking for".
   useEffect(() => {
     if (open) setTimeout(() => searchRef.current?.focus(), 0);
-    else setQuery("");
+    else {
+      setQuery("");
+      setImportError(null);
+    }
   }, [open]);
 
   const selectGroup = (name: string) => {
@@ -208,7 +212,9 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
   ) => {
     const prefs = settings[panel];
     const orderedCats = orderByKeys(cats, (c) => c.key, prefs.categoryOrder);
-    const owned = settings.customTools.filter((t) => (cfg.symbolOnly ? t.baseTool === "symbol" : t.baseTool !== "symbol"));
+    const owned = settings.customTools.filter((t) =>
+      toolBelongsToPanel(t, cfg.symbolOnly ? "stampCollection" : "toolbox"),
+    );
     return (
       <section>
         <label className="frow"><span>Default view</span>
@@ -286,12 +292,15 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
     await writeTextFile(path, JSON.stringify(useSettingsStore.getState().settings, null, 2));
   };
   const doImport = async () => {
+    setImportError(null);
     const path = await pickOpenJson();
     if (!path) return;
     try {
       setSettings(parseSettings(JSON.parse(await readTextFile(path))));
-    } catch {
-      /* malformed file — ignore, keep current settings */
+    } catch (e) {
+      setImportError(
+        e instanceof Error ? `Could not import settings: ${e.message}` : "Could not import settings — invalid JSON file.",
+      );
     }
   };
 
@@ -437,6 +446,7 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
                     <button className="tool" onClick={doImport}>Import…</button>
                   </span>
                 </div>
+                {importError && <p className="pnl-note err" role="alert">{importError}</p>}
                 <p className="hint">Reset to defaults lives under Advanced ▸ Developer.</p>
               </section>
             )}

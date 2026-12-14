@@ -240,3 +240,25 @@ test("⚠⚠ FHES's /AcroForm is EMPTY — the catalog is not where its signatur
   assert.ok(!(fields instanceof Arr) || fields.size() === 0, "and it lists no fields");
   assert.equal(doc.getForm().getFields().length, 0, "so pdf-lib's own getFields() finds nothing");
 });
+
+test("dropdown and radio fields can be cleared with empty string, and multi-select listbox accepts comma-separated options", async () => {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([300, 300]);
+  const form = doc.getForm();
+  const dd = form.createDropdown("Role");
+  dd.setOptions(["Owner", "Reviewer"]);
+  dd.addToPage(page, { x: 10, y: 200, width: 100, height: 20 });
+  dd.select("Owner");
+  const list = form.createOptionList("Tags");
+  list.setOptions(["A", "B", "C"]);
+  list.enableMultiselect();
+  list.addToPage(page, { x: 10, y: 140, width: 100, height: 40 });
+  const bytes = await doc.save();
+  const ab = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+
+  const res1 = await setFieldValues(ab, { Role: "", Tags: "A, C" });
+  assert.deepEqual(res1.skipped, []);
+  const d1 = await PDFDocument.load(res1.bytes);
+  assert.deepEqual(d1.getForm().getDropdown("Role").getSelected(), []);
+  assert.deepEqual(d1.getForm().getOptionList("Tags").getSelected(), ["A", "C"]);
+});

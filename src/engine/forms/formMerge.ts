@@ -46,8 +46,8 @@ export async function readFormValues(pdf: ArrayBuffer): Promise<SourceValue[]> {
       if (typeof f.getText === "function") value = String(f.getText() ?? "");
       else if (typeof f.isChecked === "function") value = f.isChecked() ? "true" : "false";
       else if (typeof f.getSelected === "function") {
-        const sel = f.getSelected() as string[] | undefined;
-        value = sel?.[0] ?? "";
+        const sel = f.getSelected() as string | string[] | undefined;
+        value = Array.isArray(sel) ? sel.join(", ") : typeof sel === "string" ? sel : "";
       }
     } catch {
       // ⚠ One unreadable field must not discard the rest — a source form is

@@ -11,7 +11,7 @@
 
 import { amedLoadHuddle, amedSaveHuddle } from "../../ipc/commands";
 import { readEmbeddedFiles } from "../../engine/documents/nameTree";
-import { MARKUPS_ATTACHMENT, parseMarkupsPayload } from "../../engine/export/exportPdf";
+import { MARKUPS_ATTACHMENT, parseMarkupsPayload } from "../../engine/export/pdf/payloadData";
 import type { CarryBackSide } from "../../engine/huddle/carryBack";
 import { findHuddleLink, parseHuddleLinks, serializeHuddleLinks, withHuddleLink, type HuddleLink } from "../../engine/huddle/huddleLinks";
 

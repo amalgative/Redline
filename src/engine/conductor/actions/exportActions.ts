@@ -12,7 +12,6 @@ import { arrayBufferToBase64, hasTauri, readFileBytes, writeFileBytes, writeText
 import { exportXfdf } from "../../export/xfdf";
 import type { MarkupsExportFormat } from "../../export/markupsExport";
 import { buildPageSpace } from "../../export/pageSpace";
-import { exportAnnotatedPdf } from "../../export/exportPdf";
 import { countDegrades, summarizeDegrades } from "../../export/degradeSummary";
 import { summarizeFontFallbacks } from "../../fonts/fontFallbackSummary";
 import type { FontFallback } from "../../fonts/prepareFace";
@@ -257,6 +256,7 @@ export function registerExportActions(): void {
       const fontFallbacks: FontFallback[] = [];
       const onFontFallback = (f: FontFallback) => fontFallbacks.push(f);
       const fonts = await exportFontsNow();
+      const { exportAnnotatedPdf } = await import("../../export/exportPdf");
       // ⚠ Key for key the same as `saveDocument` in App.tsx; see the note above.
       const out = await exportAnnotatedPdf(rt.pdfBytes.slice(0), scene.markups, {
         layers: scene.layers,

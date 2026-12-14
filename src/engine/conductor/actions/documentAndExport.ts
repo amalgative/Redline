@@ -317,7 +317,7 @@ export function registerDocumentAndExportActions(): void {
     kind: "effect",
     params: z.object({
       docId: z.string().optional(),
-      type: z.enum(["text", "checkbox", "radio", "dropdown", "optionList", "button", "signature"]),
+      type: z.enum(["text", "checkbox", "radio", "dropdown", "listbox", "optionList", "button", "signature"]),
       page: z.number().int().min(0),
       rect: z.object({ minX: z.number(), minY: z.number(), maxX: z.number(), maxY: z.number() }),
       name: z.string().optional(),
@@ -342,7 +342,7 @@ export function registerDocumentAndExportActions(): void {
       ]);
       if (signed.length) throw new Error(signedRefusal(signed, "Adding a field"));
       const r = await addFormField(rt.pdfBytes.slice(0), {
-        type: type as never,
+        type: (type === "optionList" ? "listbox" : type) as never,
         page,
         x: rect.minX,
         y: rect.minY,

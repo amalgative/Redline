@@ -828,3 +828,73 @@ test("⚠ summarize and the per-file rows agree — the dialog must not contradi
   assert.doesNotMatch(summarize(r), /failed/, "summarize called it a success…");
   assert.equal(r.results.filter((x) => x.error).length, 0, "…while a row carried an error, which renders as ✕");
 });
+
+test("reduce, repair, flatten, and summary describe themselves and handle plain and marked-up PDFs", async () => {
+  const { DEFAULT_OPTIMIZE_OPTIONS } = await import("../documents/optimize.ts");
+  const { DEFAULT_SUMMARY_OPTIONS } = await import("../export/summaryReport.ts");
+  const { exportAnnotatedPdf } = await import("../export/exportPdf.ts");
+  const { DEFAULT_STYLE } = await import("../scene/markup.ts");
+  assert.match(describeOp({ kind: "reduce", options: DEFAULT_OPTIMIZE_OPTIONS }), /Reduce file size/i);
+  assert.match(describeOp({ kind: "repair" }), /Rebuild/i);
+  assert.match(describeOp({ kind: "flatten" }), /Bake embedded markups/i);
+  assert.match(describeOp({ kind: "summary", options: DEFAULT_SUMMARY_OPTIONS }), /summary report/i);
+
+  const plain = await pdf([{ w: 612, h: 792 }]);
+  const repairRes = await runBatch([{ name: "plain.pdf", bytes: plain }], { kind: "repair" });
+  assert.equal(repairRes.files.length, 1);
+  assert.equal(repairRes.results[0].error, undefined);
+
+  const reduceRes = await runBatch([{ name: "plain.pdf", bytes: plain }], {
+    kind: "reduce",
+    options: DEFAULT_OPTIMIZE_OPTIONS,
+  });
+  assert.equal(reduceRes.results[0].error, undefined);
+  assert.ok(reduceRes.files.length === 1 || /already compact/.test(reduceRes.results[0].note ?? ""));
+
+  const flatPlain = await runBatch([{ name: "plain.pdf", bytes: plain }], { kind: "flatten" });
+  assert.equal(flatPlain.files.length, 0);
+  assert.match(flatPlain.results[0].note ?? "", /no embedded markups/);
+
+  const sumPlain = await runBatch([{ name: "plain.pdf", bytes: plain }], {
+    kind: "summary",
+    options: DEFAULT_SUMMARY_OPTIONS,
+  });
+  assert.equal(sumPlain.files.length, 0);
+  assert.match(sumPlain.results[0].note ?? "", /no embedded markups/);
+
+  const marked = await exportAnnotatedPdf(
+    plain.buffer.slice(plain.byteOffset, plain.byteOffset + plain.byteLength) as ArrayBuffer,
+    [
+      {
+        id: "m1",
+        type: "rectangle",
+        page: 0,
+        author: "Tester",
+        subject: "Check",
+        createdAt: 1_700_000_000_000,
+        layerId: "layer-default",
+        locked: false,
+        x: 50,
+        y: 50,
+        width: 120,
+        height: 60,
+        ...DEFAULT_STYLE,
+        strokeColor: "#ff0000",
+        comments: "Batch note",
+      } as never,
+    ],
+    { markupOutput: "annotations" },
+  );
+
+  const flatMarked = await runBatch([{ name: "marked.pdf", bytes: marked }], { kind: "flatten" });
+  assert.equal(flatMarked.files.length, 1);
+  assert.match(flatMarked.results[0].note ?? "", /1 markup flattened/);
+
+  const sumMarked = await runBatch([{ name: "marked.pdf", bytes: marked }], {
+    kind: "summary",
+    options: DEFAULT_SUMMARY_OPTIONS,
+  });
+  assert.equal(sumMarked.files.length, 1);
+  assert.equal(sumMarked.files[0].name, "marked-summary.pdf");
+  assert.match(sumMarked.results[0].note ?? "", /1 markup/);
+});

@@ -8,6 +8,11 @@ import type { StampAnchor } from "../engine/batch/batch";
 import { LETTER, MEDIA, defaultPrintJob, type MediaSize, type PrintScaling } from "../engine/print/job";
 import { listPrinters, type PrinterInfo } from "../engine/print/spool";
 import { PdfJsRenderer } from "../engine/render/PdfJsRenderer";
+import { DEFAULT_OPTIMIZE_OPTIONS, type OptimizeOptions } from "../engine/documents/optimize";
+import { DEFAULT_SUMMARY_OPTIONS, type SummaryGroupBy } from "../engine/export/summaryReport";
+import { idList, ocrEngine, type DigitalId, type OcrEngineReport } from "../ipc/commands";
+import { useSettingsStore } from "../state/settingsStore";
+import type { BatchOcrOptions, BatchSignOptions } from "./shell/useBatchOperations";
 
 /**
  * The Automate menu's batch dialog (§364-390) — one dialog for every batch
@@ -24,7 +29,24 @@ import { PdfJsRenderer } from "../engine/render/PdfJsRenderer";
  * a row, and failures are listed with their reason rather than summarised away.
  */
 
-export type BatchKind = "rotate" | "crop" | "split" | "headers" | "stamp" | "watermark" | "slip" | "link" | "compare" | "overlay" | "print";
+export type BatchKind =
+  | "rotate"
+  | "crop"
+  | "split"
+  | "headers"
+  | "stamp"
+  | "watermark"
+  | "slip"
+  | "link"
+  | "compare"
+  | "overlay"
+  | "print"
+  | "reduce"
+  | "repair"
+  | "flatten"
+  | "summary"
+  | "ocr"
+  | "sign";
 
 interface Props {
   open: boolean;
@@ -43,6 +65,8 @@ interface Props {
   onRunCompare?: () => void;
   /** §382 only — overlay every picked file, or the pages of a single one. */
   onRunOverlay?: () => void;
+  onRunOcr?: (opts: BatchOcrOptions) => void;
+  onRunSign?: (opts: BatchSignOptions) => void;
   onClose: () => void;
   onRun: (op: BatchOp) => void;
   /**
@@ -92,11 +116,17 @@ const TITLE: Record<BatchKind, string> = {
   compare: "Batch Compare Documents",
   overlay: "Batch Overlay Pages",
   print: "Batch Print",
+  reduce: "Batch Reduce File Size",
+  repair: "Batch Repair PDFs",
+  flatten: "Batch Flatten Markups",
+  summary: "Batch Summary Reports",
+  ocr: "Batch OCR",
+  sign: "Batch Sign & Seal",
 };
 
 export function BatchDialog({
   open, kind, available, files, onPickFiles, onClose, onRun, running, results, summary, headerSeed,
-  replacements = [], onPickReplacements, onRunSlip, onRunLink, onRunCompare, onRunOverlay, previewOp,
+  replacements = [], onPickReplacements, onRunSlip, onRunLink, onRunCompare, onRunOverlay, onRunOcr, onRunSign, previewOp,
 }: Props) {
   // The shared Select is string-keyed, so the quarter turn round-trips as text.
   const [by, setBy] = useState<"90" | "180" | "270">("90");
@@ -162,6 +192,23 @@ export function BatchDialog({
   const [printers, setPrinters] = useState<PrinterInfo[]>([]);
   const [printerError, setPrinterError] = useState<string | null>(null);
   const [printer, setPrinter] = useState("");
+  const [reduceOpts, setReduceOpts] = useState<OptimizeOptions>(DEFAULT_OPTIMIZE_OPTIONS);
+  const [summaryGroup, setSummaryGroup] = useState<SummaryGroupBy>(DEFAULT_SUMMARY_OPTIONS.groupBy);
+  const [summaryOnlyComments, setSummaryOnlyComments] = useState(DEFAULT_SUMMARY_OPTIONS.onlyWithComments);
+  const [summaryTitle, setSummaryTitle] = useState("");
+  const [ocrCheck, setOcrCheck] = useState<OcrEngineReport | null>(null);
+  const [ocrLang, setOcrLang] = useState("eng");
+  const [ocrDpi, setOcrDpi] = useState("300");
+  const [ocrDeskew, setOcrDeskew] = useState(true);
+  const [signIds, setSignIds] = useState<DigitalId[]>([]);
+  const [signIdsLoaded, setSignIdsLoaded] = useState(false);
+  const [signId, setSignId] = useState("");
+  const [signPassphrase, setSignPassphrase] = useState("");
+  const [signName, setSignName] = useState("");
+  const [signReason, setSignReason] = useState("");
+  const [signLocation, setSignLocation] = useState("");
+  const [signCertify, setSignCertify] = useState("");
+  const [signTimestampUrl, setSignTimestampUrl] = useState(() => useSettingsStore.getState().settings.timestampUrl);
 
   /**
    * ⚠⚠ **The page range does NOT follow you from one operation to the next.**
@@ -189,6 +236,25 @@ export function BatchDialog({
         ? { kind: "rotate", by: 90 } // unused: compare runs through onRunCompare
       : kind === "overlay"
         ? { kind: "rotate", by: 90 } // unused: overlay runs through onRunOverlay
+      : kind === "ocr"
+        ? { kind: "rotate", by: 90 } // unused: ocr runs through onRunOcr
+      : kind === "sign"
+        ? { kind: "rotate", by: 90 } // unused: sign runs through onRunSign
+      : kind === "reduce"
+        ? { kind: "reduce", options: reduceOpts }
+      : kind === "repair"
+        ? { kind: "repair" }
+      : kind === "flatten"
+        ? { kind: "flatten" }
+      : kind === "summary"
+        ? {
+            kind: "summary",
+            options: {
+              groupBy: summaryGroup,
+              onlyWithComments: summaryOnlyComments,
+              title: summaryTitle.trim(),
+            },
+          }
       : kind === "print"
         ? {
             kind: "print",
@@ -273,7 +339,13 @@ export function BatchDialog({
   const configProblem =
     kind === "headers" && isEmptyHeaderFooter(hf)
       ? "Every header and footer slot is empty — nothing would be drawn."
-      : null;
+      : kind === "ocr" && ocrCheck && !ocrCheck.available
+        ? ocrCheck.reason || "OCR engine is not available."
+        : kind === "sign" && !signIdsLoaded
+          ? "Loading Digital IDs…"
+          : kind === "sign" && !signId
+            ? "No Digital ID selected. Add or generate one in Manage Digital IDs first."
+            : null;
 
   /* ── The preview ───────────────────────────────────────────────────────── */
 
@@ -484,6 +556,49 @@ export function BatchDialog({
     });
     return () => { live = false; };
   }, [open, kind]);
+
+  useEffect(() => {
+    if (!open || !available || kind !== "ocr") return;
+    let live = true;
+    void ocrEngine()
+      .then((rep) => {
+        if (!live) return;
+        setOcrCheck(rep);
+        if (rep.languages.length) {
+          setOcrLang((prev) => (rep.languages.includes(prev) ? prev : rep.languages[0]));
+        }
+      })
+      .catch((e) => {
+        if (!live) return;
+        setOcrCheck({
+          available: false,
+          version: null,
+          languages: [],
+          reason: e instanceof Error ? e.message : String(e),
+        });
+      });
+    return () => { live = false; };
+  }, [open, available, kind]);
+
+  useEffect(() => {
+    if (!open || !available || kind !== "sign") return;
+    let live = true;
+    setSignIdsLoaded(false);
+    setSignTimestampUrl(useSettingsStore.getState().settings.timestampUrl);
+    void idList()
+      .then((list) => {
+        if (!live) return;
+        setSignIds(list);
+        setSignIdsLoaded(true);
+        setSignId((prev) => (list.some((x) => x.id === prev) ? prev : list[0]?.id ?? ""));
+      })
+      .catch(() => {
+        if (!live) return;
+        setSignIds([]);
+        setSignIdsLoaded(true);
+      });
+    return () => { live = false; };
+  }, [open, available, kind]);
 
   if (!open) return null;
 
@@ -956,6 +1071,246 @@ export function BatchDialog({
                 </>
               )}
 
+              {kind === "reduce" && (
+                <>
+                  <label className="frow">
+                    <span>Object streams</span>
+                    <input
+                      type="checkbox"
+                      checked={reduceOpts.objectStreams}
+                      onChange={(e) => setReduceOpts((o) => ({ ...o, objectStreams: e.target.checked }))}
+                    />
+                  </label>
+                  <label className="frow">
+                    <span>Remove JavaScript</span>
+                    <input
+                      type="checkbox"
+                      checked={reduceOpts.javascript}
+                      onChange={(e) => setReduceOpts((o) => ({ ...o, javascript: e.target.checked }))}
+                    />
+                  </label>
+                  <label className="frow">
+                    <span>Remove page thumbnails</span>
+                    <input
+                      type="checkbox"
+                      checked={reduceOpts.thumbnails}
+                      onChange={(e) => setReduceOpts((o) => ({ ...o, thumbnails: e.target.checked }))}
+                    />
+                  </label>
+                  <label className="frow">
+                    <span>Remove attachments</span>
+                    <input
+                      type="checkbox"
+                      checked={reduceOpts.attachments}
+                      onChange={(e) => setReduceOpts((o) => ({ ...o, attachments: e.target.checked }))}
+                    />
+                  </label>
+                  <label className="frow">
+                    <span>Remove PieceInfo</span>
+                    <input
+                      type="checkbox"
+                      checked={reduceOpts.pieceInfo}
+                      onChange={(e) => setReduceOpts((o) => ({ ...o, pieceInfo: e.target.checked }))}
+                    />
+                  </label>
+                  <label className="frow">
+                    <span>Remove XMP metadata</span>
+                    <input
+                      type="checkbox"
+                      checked={reduceOpts.metadata}
+                      onChange={(e) => setReduceOpts((o) => ({ ...o, metadata: e.target.checked }))}
+                    />
+                  </label>
+                  <label className="frow">
+                    <span>Remove structure tree</span>
+                    <input
+                      type="checkbox"
+                      checked={reduceOpts.structureTree}
+                      onChange={(e) => setReduceOpts((o) => ({ ...o, structureTree: e.target.checked }))}
+                    />
+                  </label>
+                  <p className="hint">
+                    Drops unreferenced objects and packs object streams. Files that would grow are skipped rather than saved larger.
+                  </p>
+                </>
+              )}
+
+              {kind === "repair" && (
+                <p className="hint">
+                  Parses and rewrites each PDF cleanly into a single cross-reference revision. Encrypted inputs are reported and skipped.
+                </p>
+              )}
+
+              {kind === "flatten" && (
+                <p className="hint">
+                  Bakes embedded Redline markups directly into each PDF&rsquo;s page content so they cannot be moved or edited afterwards.
+                </p>
+              )}
+
+              {kind === "summary" && (
+                <>
+                  <label className="frow">
+                    <span>Group by</span>
+                    <Select<SummaryGroupBy>
+                      value={summaryGroup}
+                      ariaLabel="Group markups by"
+                      onChange={setSummaryGroup}
+                      options={[
+                        { value: "page", label: "Page" },
+                        { value: "subject", label: "Subject" },
+                        { value: "author", label: "Author" },
+                        { value: "none", label: "Ungrouped" },
+                      ]}
+                    />
+                  </label>
+                  <label className="frow">
+                    <span>Report title</span>
+                    <input
+                      type="text"
+                      value={summaryTitle}
+                      placeholder="Default per file name"
+                      onChange={(e) => setSummaryTitle(e.target.value)}
+                    />
+                  </label>
+                  <label className="frow">
+                    <span>Only markups with comments</span>
+                    <input
+                      type="checkbox"
+                      checked={summaryOnlyComments}
+                      onChange={(e) => setSummaryOnlyComments(e.target.checked)}
+                    />
+                  </label>
+                  <p className="hint">
+                    Generates one <code>-summary.pdf</code> report per file that carries embedded Redline markups.
+                  </p>
+                </>
+              )}
+
+              {kind === "ocr" && (
+                <>
+                  <label className="frow">
+                    <span>Language</span>
+                    {ocrCheck?.languages.length ? (
+                      <Select<string>
+                        value={ocrLang}
+                        ariaLabel="OCR language"
+                        onChange={setOcrLang}
+                        options={ocrCheck.languages.map((l) => ({ value: l, label: l }))}
+                      />
+                    ) : (
+                      <input type="text" value={ocrLang} onChange={(e) => setOcrLang(e.target.value)} />
+                    )}
+                  </label>
+                  <label className="frow">
+                    <span>Target DPI</span>
+                    <Select<string>
+                      value={ocrDpi}
+                      ariaLabel="Target DPI"
+                      onChange={setOcrDpi}
+                      options={[
+                        { value: "150", label: "150 DPI" },
+                        { value: "200", label: "200 DPI" },
+                        { value: "300", label: "300 DPI" },
+                        { value: "400", label: "400 DPI" },
+                      ]}
+                    />
+                  </label>
+                  <label className="frow">
+                    <span>Deskew scan rasters</span>
+                    <input
+                      type="checkbox"
+                      checked={ocrDeskew}
+                      onChange={(e) => setOcrDeskew(e.target.checked)}
+                    />
+                  </label>
+                  {configProblem && <p className="hint warn">{configProblem}</p>}
+                  <p className="hint">
+                    Adds an invisible searchable text layer to scanned pages; pages that already carry extractable text are skipped.
+                  </p>
+                </>
+              )}
+
+              {kind === "sign" && (
+                <>
+                  <label className="frow">
+                    <span>Digital ID</span>
+                    <Select<string>
+                      value={signId}
+                      ariaLabel="Digital ID"
+                      onChange={setSignId}
+                      options={
+                        signIds.length
+                          ? signIds.map((d) => ({ value: d.id, label: `${d.subject} (${d.issuer})` }))
+                          : [{ value: "", label: signIdsLoaded ? "No Digital IDs found" : "Loading…" }]
+                      }
+                    />
+                  </label>
+                  <label className="frow">
+                    <span>Passphrase</span>
+                    <input
+                      type="password"
+                      value={signPassphrase}
+                      placeholder="Digital ID passphrase"
+                      onChange={(e) => setSignPassphrase(e.target.value)}
+                    />
+                  </label>
+                  <label className="frow">
+                    <span>Signature type</span>
+                    <Select<string>
+                      value={signCertify}
+                      ariaLabel="Signature type"
+                      onChange={setSignCertify}
+                      options={[
+                        { value: "", label: "Approval signature" },
+                        { value: "no-changes", label: "Certify — no further changes allowed" },
+                        { value: "form-fill", label: "Certify — allow form filling and signatures" },
+                        { value: "form-fill-and-annotate", label: "Certify — allow form filling, signatures, and markups" },
+                      ]}
+                    />
+                  </label>
+                  <label className="frow">
+                    <span>Signer name (optional)</span>
+                    <input
+                      type="text"
+                      value={signName}
+                      placeholder="Defaults to Digital ID subject"
+                      onChange={(e) => setSignName(e.target.value)}
+                    />
+                  </label>
+                  <label className="frow">
+                    <span>Reason</span>
+                    <input
+                      type="text"
+                      value={signReason}
+                      placeholder="Optional (e.g. Issued for Construction)"
+                      onChange={(e) => setSignReason(e.target.value)}
+                    />
+                  </label>
+                  <label className="frow">
+                    <span>Location</span>
+                    <input
+                      type="text"
+                      value={signLocation}
+                      placeholder="Optional"
+                      onChange={(e) => setSignLocation(e.target.value)}
+                    />
+                  </label>
+                  <label className="frow">
+                    <span>Timestamp URL</span>
+                    <input
+                      type="text"
+                      value={signTimestampUrl}
+                      placeholder="Optional RFC 3161 TSA URL"
+                      onChange={(e) => setSignTimestampUrl(e.target.value)}
+                    />
+                  </label>
+                  {configProblem && <p className="hint warn">{configProblem}</p>}
+                  <p className="hint">
+                    Writes an incrementally signed PDF copy of each chosen file into the output folder you pick next.
+                  </p>
+                </>
+              )}
+
               {/**
                 * ⚠⚠ **What the operation DOES, on one real file, before it runs
                 * on forty.** The bytes on the right are the ones that would be
@@ -1098,7 +1453,19 @@ export function BatchDialog({
                     ? onRunCompare?.()
                     : kind === "overlay"
                       ? onRunOverlay?.()
-                      : onRun(op)
+                      : kind === "ocr"
+                        ? onRunOcr?.({ lang: ocrLang, dpi: Number(ocrDpi) || 300, deskew: ocrDeskew })
+                        : kind === "sign"
+                          ? onRunSign?.({
+                              id: signId,
+                              passphrase: signPassphrase,
+                              name: signName.trim(),
+                              reason: signReason.trim(),
+                              location: signLocation.trim(),
+                              timestampUrl: signTimestampUrl.trim(),
+                              certify: signCertify,
+                            })
+                          : onRun(op)
             }
             disabled={!canRun}
           >

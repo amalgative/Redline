@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { visible as stageVisible } from "../../licensing/core/stage.ts";
-import { ACTIVITY_PANELS, isPanelEnabled } from "./activityPanels.ts";
+import { ACTIVITY_PANELS, isPanelEnabled, orderActivityPanels } from "./activityPanels.ts";
 
 /**
  * A panel has to cross FIVE registries to be reachable, and four of them are
@@ -840,4 +840,21 @@ test("⚠⚠ a BETA or RELEASE build exposes no `planned` panel by ANY route", (
   // which is the whole reason the disabled-with-a-reason convention existed.
   const inDev = ACTIVITY_PANELS.filter((p) => stageVisible(p.stage, "dev"));
   assert.equal(inDev.length, ACTIVITY_PANELS.length, "a dev build must still show the whole roadmap");
+});
+
+test("⚠ orderActivityPanels with a non-empty order never leaks hidden panels", () => {
+  assert.deepEqual(
+    orderActivityPanels(["markups"]).map((p) => p.id).sort(),
+    orderActivityPanels([]).map((p) => p.id).sort(),
+    "trailing append in orderActivityPanels must stay restricted to visible panels",
+  );
+});
+
+test("⚠ LayersPanel calls usePanelMenu() before any early return", () => {
+  const src = read("./LayersPanel.tsx");
+  const hookAt = src.indexOf("usePanelMenu()");
+  const returnAt = src.indexOf("if (!activeDocId)");
+  assert.ok(hookAt > 0, "usePanelMenu() call not found in LayersPanel.tsx");
+  assert.ok(returnAt > 0, "if (!activeDocId) early return not found in LayersPanel.tsx");
+  assert.ok(hookAt < returnAt, "usePanelMenu() must run unconditionally before early returns");
 });

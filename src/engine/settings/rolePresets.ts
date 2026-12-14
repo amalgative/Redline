@@ -261,13 +261,8 @@ export const ROLE_PRESETS: WorkspaceView[] = [
   ),
   /**
    * §23: Pages / Layers, Colour Palettes / Style Properties, pen, highlighter,
-   * shapes and custom stamps.
-   *
-   * ⚠ `color-palettes` is `stage: "planned"` in `ACTIVITY_PANELS`, so it is
-   * hidden outside the dev server whatever this says. Listing it is deliberate:
-   * the view records the role's intent, and `orderActivityPanels` filters by
-   * stage at the single producer, so nothing here can leak a planned panel into
-   * a release build.
+   * shapes and custom stamps. `color-palettes` is `stage: "shipped"` in
+   * `ACTIVITY_PANELS`.
    */
   preset(
     "role-design-creative",

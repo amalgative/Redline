@@ -219,6 +219,48 @@ function markupText(m: Markup): string {
   return parts.filter(Boolean).join(" · ");
 }
 
+/** Build a flat text + start-offset index from positioned `TextRun`s. */
+function buildRunIndex(runs: TextRun[]): PageIndex {
+  let text = "";
+  const starts: number[] = [];
+  for (const r of runs) {
+    if (text && !/\s$/.test(text) && !/^\s/.test(r.str)) text += " ";
+    starts.push(text.length);
+    text += r.str;
+  }
+  return { text, runs, starts };
+}
+
+/** Match a compiled search regex against positioned text runs on a page. */
+export function matchRunsForPage(
+  docId: string,
+  page: number,
+  runs: TextRun[],
+  re: RegExp,
+): SearchHit[] {
+  const idx = buildRunIndex(runs);
+  if (!idx.text) return [];
+  const hits: SearchHit[] = [];
+  re.lastIndex = 0;
+  for (let m = re.exec(idx.text); m; m = re.exec(idx.text)) {
+    const start = m.index;
+    const end = start + m[0].length;
+    const rects = rectsForSpan(idx, start, end);
+    hits.push({
+      id: `${docId}:${page}:p${start}`,
+      docId,
+      page,
+      source: "page",
+      match: m[0],
+      ...makeSnippet(idx.text, start, end),
+      rects,
+      bounds: unionRect(rects),
+    });
+    if (m[0].length === 0) re.lastIndex++;
+  }
+  return hits;
+}
+
 /** Search one page of one document. */
 async function searchPage(
   docId: string,

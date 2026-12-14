@@ -88,6 +88,13 @@ export interface RawAnnot {
   /** `/Ch` with the Combo flag is a dropdown; without it, a list box. */
   combo?: boolean;
   options?: { exportValue?: string; displayValue?: string }[];
+  maxLen?: number | null;
+  multiLine?: boolean;
+  comb?: boolean;
+  multiSelect?: boolean;
+  fieldFlags?: number;
+  defaultFieldValue?: string | string[] | null;
+  buttonValue?: string | null;
   /** The annotation's OWN `/Contents`, read from the dictionary. Preferred over
    *  pdf.js's, which inherits the group leader's text for a grouped annotation
    *  (PDF 12.5.6.2) and so reports one caption for a whole tool stamp. */
