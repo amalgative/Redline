@@ -1,4 +1,3 @@
-import { linkPiecesForPage } from "../engine/batch/linkPieces";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   DockviewDefaultTab,
@@ -40,13 +39,11 @@ import { gridPositions, type LayoutPreset } from "./shell/layouts";
 const SettingsPanel = lazy(() => import("./SettingsPanel").then((m) => ({ default: m.SettingsPanel })));
 import { CalibrationDialog } from "./CalibrationDialog";
 const NewPdfDialog = lazy(() => import("./NewPdfDialog").then((m) => ({ default: m.NewPdfDialog })));
-import { createBlankPdf } from "../engine/export/newPdf";
 const ExtractPagesDialog = lazy(() => import("./ExtractPagesDialog").then((m) => ({ default: m.ExtractPagesDialog })));
 const OcrDialog = lazy(() => import("./OcrDialog").then((m) => ({ default: m.OcrDialog })));
 const ScanDialog = lazy(() => import("./ScanDialog").then((m) => ({ default: m.ScanDialog })));
-import { describeSizing, scanToPdf, type ScanPage } from "../engine/scan/scanToPdf";
+import type { ScanPage } from "../engine/scan/scanToPdf";
 import type { ScanTarget } from "../engine/scan/pipeline";
-import type { SheetSize } from "./ocrDialogModel";
 const PageSetupDialog = lazy(() => import("./PageSetupDialog").then((m) => ({ default: m.PageSetupDialog })));
 import type { ExportFormat } from "./ExportFormatDialog";
 const ExportFormatDialog = lazy(() => import("./ExportFormatDialog").then((m) => ({ default: m.ExportFormatDialog })));
@@ -56,12 +53,10 @@ const ReplacePagesDialog = lazy(() => import("./ReplacePagesDialog").then((m) =>
 import type { SplitMode } from "./SplitDocumentDialog";
 const SplitDocumentDialog = lazy(() => import("./SplitDocumentDialog").then((m) => ({ default: m.SplitDocumentDialog })));
 const NumberPagesDialog = lazy(() => import("./NumberPagesDialog").then((m) => ({ default: m.NumberPagesDialog })));
-import type { LabelSource } from "./CreatePageLabelsDialog";
 const CreatePageLabelsDialog = lazy(() => import("./CreatePageLabelsDialog").then((m) => ({ default: m.CreatePageLabelsDialog })));
 const MultiplyDialog = lazy(() => import("./MultiplyDialog").then((m) => ({ default: m.MultiplyDialog })));
 const CompareDocumentsDialog = lazy(() => import("./CompareDocumentsDialog").then((m) => ({ default: m.CompareDocumentsDialog })));
 const OverlayPagesDialog = lazy(() => import("./OverlayPagesDialog").then((m) => ({ default: m.OverlayPagesDialog })));
-import { buildOverlayPdf } from "../engine/pages/overlay";
 import type { OptimizeMode } from "./OptimizeDialog";
 const OptimizeDialog = lazy(() => import("./OptimizeDialog").then((m) => ({ default: m.OptimizeDialog })));
 const PreflightDialog = lazy(() => import("./PreflightDialog").then((m) => ({ default: m.PreflightDialog })));
@@ -76,29 +71,14 @@ const TaggedCopyDialog = lazy(() => import("./TaggedCopyDialog").then((m) => ({ 
 const LegendMarkupDialog = lazy(() => import("./LegendMarkupDialog").then((m) => ({ default: m.LegendMarkupDialog })));
 import { extractPages, splitByPageCount, splitByFileSize } from "../engine/export/pageOps";
 import { describeSubsetLosses, remapToPageSubset } from "../engine/pages/pageSubset";
-import { runBatch, runSlipSheet, summarize, type BatchFileResult, type BatchOp } from "../engine/batch/batch";
-import { runBatchCompare, summarizeCompare } from "../engine/batch/batchCompare";
-import { runBatchOverlay, summarizeOverlay } from "../engine/batch/batchOverlay";
-import {
-  macroBatchHost,
-  macroBatchProblem,
-  runMacroBatch,
-  setMacroBatchHost,
-  summarizeMacroBatch,
-  type MacroBatchFileResult,
-} from "../engine/batch/batchMacro";
-import { parseMacro } from "../engine/macro/macro";
+import { setMacroBatchHost } from "../engine/batch/batchMacro";
+import type { BatchOp } from "../engine/batch/batch";
 const MacroRunnerDialog = lazy(() => import("./MacroRunnerDialog").then((m) => ({ default: m.MacroRunnerDialog })));
 import { useLegendStore } from "../state/legendStore";
 const LegendDialog = lazy(() => import("./LegendDialog").then((m) => ({ default: m.LegendDialog })));
 import { useRegistrationStore } from "../state/registrationStore";
-import {
-  buildSheetIndex, findSheetReferences, writeSheetLinks,
-  type LinkHit, type SheetRef, type TextPiece,
-} from "../engine/batch/batchLink";
 import type { FlattenScope } from "../engine/flatten/flatten";
-import { flattenDocument, unflattenDocument } from "../engine/flatten/flattenRun";
-import { buildSummary, renderSummaryPdf, type SummaryOptions } from "../engine/export/summaryReport";
+import type { SummaryOptions } from "../engine/export/summaryReport";
 const SummaryReportDialog = lazy(() => import("./SummaryReportDialog").then((m) => ({ default: m.SummaryReportDialog })));
 import { useHeaderFooterStore } from "../state/headerFooterStore";
 const HeaderFooterDialog = lazy(() => import("./HeaderFooterDialog").then((m) => ({ default: m.HeaderFooterDialog })));
@@ -106,19 +86,13 @@ import { useWatermarkStore } from "../state/watermarkStore";
 const WatermarkDialog = lazy(() => import("./WatermarkDialog").then((m) => ({ default: m.WatermarkDialog })));
 const SecurityDialog = lazy(() => import("./SecurityDialog").then((m) => ({ default: m.SecurityDialog })));
 import { forgetStripWarning } from "../state/stripWarnStore";
-import { encryptPdfBytes } from "../engine/security/encryptPdf";
 import { headerCtxFor, legendCtxFor, resolveExportLabels, resolveSubsetLabels } from "../engine/export/exportContext";
 const FlattenDialog = lazy(() => import("./FlattenDialog").then((m) => ({ default: m.FlattenDialog })));
 const CombineDialog = lazy(() => import("./CombineDialog").then((m) => ({ default: m.CombineDialog })));
-import { combineDocuments as runCombineDocuments, type CombineOptions } from "../engine/documents/combine";
+import type { CombineOptions } from "../engine/documents/combine";
 import { forgetDocumentState } from "../engine/documents/forgetDocument";
 const PrintDialog = lazy(() => import("./PrintDialog").then((m) => ({ default: m.PrintDialog })));
-import { composeSetForPrint, runPrintJob, spoolComposedFiles } from "../engine/print/printRun";
-import { describeCollation } from "../engine/sets/printSet";
 import { isRightsManaged, rightsManagedReason, securityHandlerOf } from "../engine/documents/encryption";
-import { useSetsStore } from "../state/setsStore";
-import type { PrintJob } from "../engine/print/job";
-import type { BatchKind } from "./BatchDialog";
 const BatchDialog = lazy(() => import("./BatchDialog").then((m) => ({ default: m.BatchDialog })));
 import { PdfJsRenderer } from "../engine/render/PdfJsRenderer";
 import {
@@ -159,7 +133,7 @@ import { summarizeFontFallbacks } from "../engine/fonts/fontFallbackSummary";
 import type { FontFallback } from "../engine/fonts/prepareFace";
 import { exportFontsNow, pdfaFontSourceNow, useFontStore } from "../state/fontStore";
 import type { AnnotDegrade } from "../engine/export/pdfAnnots";
-import { serializeMarkups, MARKUPS_EXPORT_META, type MarkupsExportFormat } from "../engine/export/markupsExport";
+import type { MarkupsExportFormat } from "../engine/export/markupsExport";
 import { AddMarkupsCommand } from "../engine/commands/markupCommands";
 import { AddMarkupCommand, ModifyMarkupsCommand } from "../engine/commands/markupCommands";
 const SpellCheckDialog = lazy(() => import("./SpellCheckDialog").then((m) => ({ default: m.SpellCheckDialog })));
@@ -190,17 +164,9 @@ import { EMPTY_DOC_FLAGS, isEmptyDocFlags } from "../engine/flags/flags";
 import { buildPageSpace } from "../engine/export/pageSpace";
 import { exportXfdf, parseXfdf } from "../engine/export/xfdf";
 import { useXfdfVaultStore } from "../state/xfdfVaultStore";
-import { currentOutline } from "../engine/bookmarks/outlineState";
 import { startMcpBridge, stopMcpBridge } from "../engine/conductor/mcpBridge";
 import { newId, markupBounds, type Markup } from "../engine/scene/markup";
 import { docRegistry, ensurePageLabels, registerAuxSource, exportSourcesFor, sourceRendererFor, replaceDocumentBytes, type DocRuntime } from "../engine/documents/registry";
-import { eraseRegions, undoErase } from "../engine/edit/eraseRun";
-import { pageSnapshotDataUrl } from "../engine/pages/pageSnapshot";
-import { runOcr, describeOcr, trimmedChars } from "../engine/ocr/pipeline";
-import { deskewAsync, detectSkewAsync } from "../engine/ocr/worker";
-import { worthCorrecting } from "../engine/ocr/pageSkew";
-import { appendTextLayer } from "../engine/ocr/textLayer";
-import { ocrEngine, ocrPage, type OcrEngineReport } from "../ipc/commands";
 import { ThumbnailCache } from "../engine/render/ThumbnailCache";
 import { history } from "../engine/commands/history";
 import { parseSettingsChecked } from "../engine/settings/schema";
@@ -261,12 +227,11 @@ import { useAiPanelStore } from "../state/aiPanelStore";
 import { ApprovalDialog } from "./ai/ApprovalDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { PasswordDialog } from "./PasswordDialog";
-import { DocusignSendDialog } from "./DocusignSendDialog";
+const DocusignSendDialog = lazy(() => import("./DocusignSendDialog").then((m) => ({ default: m.DocusignSendDialog })));
 const SignDocumentDialog = lazy(() => import("./SignDocumentDialog").then((m) => ({ default: m.SignDocumentDialog })));
 const ManageDigitalIdsDialog = lazy(() => import("./ManageDigitalIdsDialog").then((m) => ({ default: m.ManageDigitalIdsDialog })));
 import { SignatureBanner } from "./SignatureBanner";
 import { readSignatureWidgets } from "../engine/sign/signatures";
-import { describeSkew, detectPageSkew } from "../engine/ocr/pageSkew";
 import { askPassword, usePasswordStore } from "../state/passwordStore";
 import { setAiHost } from "../engine/ai/runtime";
 import { useAppStore } from "../state/store";
@@ -278,6 +243,10 @@ const UpdatePanel = lazy(() => import("../updater/ui/UpdatePanel").then((m) => (
 import { currentAuthor } from "../state/authorStore";
 import { startMarkupListMemory } from "./panels/markupListMemory";
 import { fileNameOf, importPdfAnnotations } from "./shell/appDocumentHelpers";
+import { usePrintActions } from "./shell/usePrintActions";
+import { useBatchOperations } from "./shell/useBatchOperations";
+import { usePageLabelActions } from "./shell/usePageLabelActions";
+import { useOcrActions } from "./shell/useOcrActions";
 
 /**
  * Resolve the per-logical-page labels to bake into /PageLabels on export, or
@@ -747,6 +716,54 @@ export default function App() {
   const setError = useAppStore((s) => s.setError);
   const setNotice = useAppStore((s) => s.setNotice);
 
+  const {
+    setCollation,
+    printSetCompose,
+    runSetPrint,
+    saveSetPrintReady,
+    runPrint,
+    savePrintReady,
+  } = usePrintActions({ setError, setNotice });
+  const {
+    batchKind,
+    setBatchKind,
+    batchFiles,
+    setBatchFiles,
+    slipFiles,
+    setSlipFiles,
+    batchRunning,
+    compareRunRef,
+    batchResults,
+    batchSummary,
+    openBatch,
+    macroOpen,
+    setMacroOpen,
+    macroFiles,
+    setMacroFiles,
+    macroText,
+    setMacroText,
+    macroContinue,
+    setMacroContinue,
+    macroRunning,
+    macroResults,
+    macroSummary,
+    runScriptBatch,
+    runSlipSheetOp,
+    runBatchOverlayOp,
+    runBatchCompareOp,
+    runBatchLinkOp,
+    runBatchOp,
+    ...batchOps
+  } = useBatchOperations({ setError });
+  const { numberPages, createPageLabels, startLabelRegionDraw } = usePageLabelActions({
+    setError,
+    setLoading,
+  });
+  const { ocrReq, setOcrReq, recogniseText, runOcrJob, checkScanSkew } = useOcrActions({
+    setError,
+    setNotice,
+  });
+
   const [settingsOpen, setSettingsOpen] = useState(false);
   /**
    * The update panel — opened only by the user (status-bar indicator, Help ▸ Check
@@ -798,12 +815,6 @@ export default function App() {
    * unavailable states have three different fixes.
    */
   const [scanOpen, setScanOpen] = useState(false);
-  const [ocrReq, setOcrReq] = useState<{
-    engine: OcrEngineReport;
-    sheets: SheetSize[];
-    /** §H4d's `ocr.estimate` input — trimmed extractable characters per page. */
-    textChars: Map<number, number>;
-  } | null>(null);
   const [pageSetupOpen, setPageSetupOpen] = useState(false);
   const [spellOpen, setSpellOpen] = useState(false);
   const spellWords = useSettingsStore((s) => s.settings.behavior.spellUserWords);
@@ -1633,124 +1644,7 @@ export default function App() {
 
   // Primary Save = a round-trip PDF (markups drawn + editable data embedded) for
   // the ACTIVE document.
-  /**
-   * File ▸ Print — compose and spool (§H3).
-   *
-   * ⚠ The dialog hands back the SAME `PrintJob` its preview was composed from,
-   * and `runPrintJob` composes again from that job rather than reusing the
-   * preview's bytes. Composing twice is cheap; spooling bytes that came from a
-   * job the user then changed is the failure where paper disagrees with what
-   * they approved.
-   */
-  /**
-   * §1194 Print Set — compose the active Set through the shared dialog.
-   *
-   * ⚠ Memoised, because `PrintDialog` re-composes whenever this identity
-   * changes and a fresh closure per render would recompose forever.
-   */
-  const printSetCompose = useCallback(async (job: PrintJob) => {
-    const set = useSetsStore.getState().set;
-    if (!set) throw new Error("No Set is open.");
-    const r = await composeSetForPrint(set, job);
-    // ⚠ Surfaced in the dialog BEFORE anything is printed: a stack two sheets
-    // short is checked against the index, and by then the paper is spent.
-    setSetCollation(describeCollation(r.collation));
-    return r;
-  }, []);
-
-  const runSetPrint = useCallback(async (job: PrintJob) => {
-    const set = useSetsStore.getState().set;
-    if (!set) return;
-    try {
-      setError(null);
-      setNotice(null);
-      const r = await composeSetForPrint(set, job);
-      if ("printer" in job.target && job.target.printer) {
-        const [spooled] = await spoolComposedFiles(
-          [{ name: `${set.name}.pdf`, bytes: r.bytes }], job.target.printer, job,
-        );
-        if (!spooled.ok) throw new Error(spooled.error ?? "Spooling failed.");
-        setNotice(`Sent ${r.sheets} sheet(s) of "${set.name}" to ${job.target.printer}. ${describeCollation(r.collation)}.`);
-      } else {
-        setError("Choose a printer, or use Save print-ready PDF.");
-      }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  }, [setError, setNotice]);
-
-  const saveSetPrintReady = useCallback(async (job: PrintJob) => {
-    const set = useSetsStore.getState().set;
-    if (!set) return;
-    try {
-      setError(null);
-      setNotice(null);
-      const r = await composeSetForPrint(set, job);
-      const target = await pickSavePdf(`${set.name} — print.pdf`);
-      if (!target) return;
-      await writeFileBytes(target, r.bytes);
-      setNotice(`Saved ${r.sheets} sheet(s) to ${target}. ${describeCollation(r.collation)}.`);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  }, [setError, setNotice]);
-
-  /**
-   * The Pages panel's selection, as logical indices, read at the moment a print
-   * job runs.
-   *
-   * ⚠⚠ **Both call sites below passed `selected: []`.** `pagesToPrint` has a
-   * complete `"selected"` branch and nothing had ever fed it — a finished engine
-   * path reachable only through a caller that hardcoded the empty case, so
-   * choosing "Selected pages" would have refused with *"that page selection
-   * matches no page"* and looked like the selection was the broken part.
-   *
-   * ⚠ Read through `getState()` rather than a hook: this runs inside a callback
-   * at print time, and the answer must be the selection as it is THEN.
-   */
-  const selectedPageIndices = useCallback((docId: string): number[] => {
-    const sel = usePageSelectionStore.getState().byDoc[docId];
-    return sel ? selectedIndices(sel, usePageModelStore.getState().modelOf(docId)) : [];
-  }, []);
-
-  const runPrint = useCallback(async (job: PrintJob) => {
-    const active = useDocumentsStore.getState().getActive();
-    if (!active) return;
-    try {
-      setError(null);
-      setNotice(null);
-      const r = await runPrintJob(active.id, job, { current: active.currentPage, selected: selectedPageIndices(active.id) });
-      // ⚠ A NOTICE, not an error — the same call `exportPdf`'s degrade surface
-      // made: a successful job reported through `.menubar-error` (which renders
-      // in `--danger`) reads as a failure.
-      const bits = [`Sent ${r.sheets} sheet${r.sheets === 1 ? "" : "s"} to ${r.target}.`];
-      if (r.note) bits.push(r.note);
-      if (r.ignoredOptions?.length) bits.push(`This platform ignored: ${r.ignoredOptions.join(", ")}.`);
-      setNotice(bits.join(" "));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  }, [setError, setNotice, selectedPageIndices]);
-
-  /** File ▸ Print ▸ Save print-ready PDF — §H3.1's degrade, and useful alone. */
-  const savePrintReady = useCallback(async (job: PrintJob) => {
-    const active = useDocumentsStore.getState().getActive();
-    if (!active) return;
-    try {
-      setError(null);
-      setNotice(null);
-      const target = await pickSavePdf(`${(active.name || "document").replace(/\.pdf$/i, "")}-print.pdf`);
-      if (!target) return;
-      const r = await runPrintJob(
-        active.id,
-        { ...job, target: { savePdf: target } },
-        { current: active.currentPage, selected: selectedPageIndices(active.id) },
-      );
-      setNotice([`Saved ${r.sheets} sheet${r.sheets === 1 ? "" : "s"} to ${target}.`, r.note].filter(Boolean).join(" "));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  }, [setError, setNotice, selectedPageIndices]);
+  // (Print actions live in ./shell/usePrintActions.ts.)
 
   /**
    * Make a document BE the file it has just been written to.
@@ -1994,6 +1888,7 @@ export default function App() {
           /* ⚠ `after` is the index of the page they FOLLOW; `page.insertExternal`
              takes the index they are inserted AT. `insertScanPages`' own tests
              pin the same off-by-one from the other side. */
+          const { describeSizing, scanToPdf } = await import("../engine/scan/scanToPdf");
           const { bytes, pages: sizings } = await scanToPdf(pages);
           const reg = await registerAuxSource(active.id, bytes);
           if (!reg) return;
@@ -2007,6 +1902,7 @@ export default function App() {
           return;
         }
 
+        const { describeSizing, scanToPdf } = await import("../engine/scan/scanToPdf");
         const { bytes, pages: sizings } = await scanToPdf(pages);
         await openBytes(
           uniqueDocumentName("Scan.pdf", openDocumentNames()),
@@ -2340,7 +2236,8 @@ export default function App() {
       bus.on("edit:erasePicked", ({ docId, page, rect }) => {
         useSceneStore.getState().setActiveTool("select");
         setNotice("Erasing…");
-        void eraseRegions(docId, [{ page, ...rect }])
+        void import("../engine/edit/eraseRun")
+          .then(({ eraseRegions }) => eraseRegions(docId, [{ page, ...rect }]))
           .then((o) => setNotice(o.message))
           .catch((e) => setError(e instanceof Error ? e.message : String(e)));
       }),
@@ -2505,6 +2402,7 @@ export default function App() {
     try {
       setError(null);
       const scene = sceneOf(useSceneStore.getState(), active.id);
+      const { serializeMarkups, MARKUPS_EXPORT_META } = await import("../engine/export/markupsExport");
       // XFDF geometry is PDF USER space, so it needs each page's CropBox +
       // /Rotate to map out of canonical. Fetched only for the pages that carry
       // markups, and only for this one format.
@@ -3136,6 +3034,7 @@ export default function App() {
       try {
         setError(null);
         setLoading(true);
+        const { createBlankPdf } = await import("../engine/export/newPdf");
         const bytes = await createBlankPdf(opts);
         const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
         const name = uniqueDocumentName("Untitled.pdf", openDocumentNames());
@@ -3252,7 +3151,6 @@ export default function App() {
   const [printScope, setPrintScope] = useState<"document" | "selection">("document");
   /** §1194 — Print Set runs through the SAME dialog, from collated bytes. */
   const [printSetOpen, setPrintSetOpen] = useState(false);
-  const [setCollation, setSetCollation] = useState<string | null>(null);
   /** §450 — printing is disabled while a document is being saved. */
   const [savingNow, setSavingNow] = useState(false);
   const [headerOpen, setHeaderOpen] = useState(false);
@@ -3269,6 +3167,7 @@ export default function App() {
       setLoading(true);
       const scene = sceneOf(useSceneStore.getState(), active.id);
       const labels = docRegistry.get(active.id)?.pageLabels ?? null;
+      const { buildSummary, renderSummaryPdf } = await import("../engine/export/summaryReport");
       const summary = buildSummary(
         scene.markups,
         opts,
@@ -3325,6 +3224,7 @@ export default function App() {
         setLoading(true);
         // ⚠ The whole sequence lives in `engine/flatten/flattenRun` so the
         // conductor's `flatten.apply` cannot drift from this menu item.
+        const { flattenDocument } = await import("../engine/flatten/flattenRun");
         await flattenDocument(docId, scope, allowRecovery);
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
@@ -3344,6 +3244,7 @@ export default function App() {
     try {
       setError(null);
       setLoading(true);
+      const { unflattenDocument } = await import("../engine/flatten/flattenRun");
       await unflattenDocument(docId);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -3352,25 +3253,7 @@ export default function App() {
     }
   }, [setError, setLoading]);
 
-  /* ── Automate ▸ batch over MANY FILES (§364-390) ────────────────────────── */
-  // Distinct from the Document-menu ops above: those run against the OPEN
-  // document's live scene and page model, while a batch runs over files on disk
-  // that were never opened, have no scene, and must not be modified.
-  const [batchKind, setBatchKind] = useState<BatchKind | null>(null);
-  const [batchFiles, setBatchFiles] = useState<string[]>([]);
-  const [slipFiles, setSlipFiles] = useState<string[]>([]);
-  const [batchRunning, setBatchRunning] = useState<{ index: number; total: number; name: string } | null>(null);
-  /**
-   * The in-flight §380 comparison, so closing the dialog can stop it.
-   *
-   * ⚠ Only Batch Compare needs this. The other batches are byte edits measured
-   * in milliseconds per file; this one rasterizes every page of every pair, so
-   * abandoning the dialog without cancelling leaves minutes of work running and
-   * then writes files nobody is waiting for.
-   */
-  const compareRunRef = useRef<{ cancel: () => void } | null>(null);
-  const [batchResults, setBatchResults] = useState<BatchFileResult[] | null>(null);
-  const [batchSummary, setBatchSummary] = useState<string | null>(null);
+  /* ── Automate ▸ batch over MANY FILES (§364-390) live in ./shell/useBatchOperations.ts ─ */
 
   /**
    * File ▸ Combine… — read the chosen PDFs, staple them, write, then OPEN it.
@@ -3397,6 +3280,7 @@ export default function App() {
             bytes: new Uint8Array(await readPdfBytes(path)),
           });
         }
+        const { combineDocuments: runCombineDocuments } = await import("../engine/documents/combine");
         const r = await runCombineDocuments(sources, options);
         await writeFileBytes(target, r.bytes);
         setCombineOpen(false);
@@ -3413,23 +3297,6 @@ export default function App() {
     },
     [openPath, setNotice],
   );
-
-  const openBatch = useCallback((kind: BatchKind) => {
-    setBatchKind(kind);
-    setBatchFiles([]);
-    setSlipFiles([]);
-    setBatchResults(null);
-    setBatchSummary(null);
-  }, []);
-
-  /* ── Automate ▸ Script… — §39.0's macro runner over MANY FILES ──────────── */
-  const [macroOpen, setMacroOpen] = useState(false);
-  const [macroFiles, setMacroFiles] = useState<string[]>([]);
-  const [macroText, setMacroText] = useState("");
-  const [macroContinue, setMacroContinue] = useState(false);
-  const [macroRunning, setMacroRunning] = useState<{ index: number; total: number; name: string } | null>(null);
-  const [macroResults, setMacroResults] = useState<MacroBatchFileResult[] | null>(null);
-  const [macroSummary, setMacroSummary] = useState<string | null>(null);
 
   /**
    * ⚠⚠ **The macro batch's HOST — the one thing only this file can supply.**
@@ -3490,473 +3357,23 @@ export default function App() {
     return () => setMacroBatchHost(null);
   }, [finishOpen]);
 
-  const openMacroRunner = useCallback(() => {
-    setMacroOpen(true);
-    setMacroFiles([]);
-    setMacroResults(null);
-    setMacroSummary(null);
-  }, []);
-
-  /**
-   * Run the macro over the chosen files.
-   *
-   * ⚠⚠ **The refusals happen BEFORE the folder is chosen**, which is this
-   * file's rule for every batch: cancelling must cost nothing, and a run refused
-   * after the picker has been answered has spent the user's attention for
-   * nothing. The dialog already shows the same sentence — this re-asks the
-   * ENGINE rather than trusting the dialog's copy, because the two can only
-   * agree if one of them is the authority.
-   *
-   * ⚠ The previously active document is restored afterwards. Every file the
-   * batch opens becomes the active one in turn (that is how the steps reach it),
-   * so without this a run leaves the user looking at whatever dockview activated
-   * when the last worker closed.
-   */
-  const runMacroBatchOp = useCallback(async () => {
-    if (!macroFiles.length) return;
-    const parsed = parseMacro(macroText);
-    if (!parsed.ok) {
-      setError(parsed.error);
-      return;
-    }
-    const problem = macroBatchProblem(parsed.macro, (n) => conductor.has(n));
-    if (problem) {
-      setError(problem);
-      return;
-    }
-    const host = macroBatchHost();
-    if (!host) {
-      setError("Running a macro over many files needs a window that can open documents.");
-      return;
-    }
-    const wasActive = useDocumentsStore.getState().activeDocId;
-    try {
-      setError(null);
-      setMacroResults(null);
-      setMacroSummary(null);
-      const dir = await pickSaveDirectory();
-      if (dir === null) return;
-      const inputs = [];
-      for (const path of macroFiles) {
-        inputs.push({ name: path.split(/[\\/]/).pop() ?? path, bytes: new Uint8Array(await readPdfBytes(path)) });
-      }
-      const result = await runMacroBatch(inputs, parsed.macro, host, {
-        ...(macroContinue ? { continueOnError: true } : {}),
-        // ⚠ The same prompt `macro.run` uses. Once per file — see
-        // `MacroBatchOptions.secret` for why the runner does not cache it.
-        secret: (req) =>
-          askPassword({
-            name: `step ${req.index + 1} — ${req.action}`,
-            reason: "macro",
-            attempt: 1,
-            question:
-              `This macro's step ${req.index + 1} (${req.action}) needs the ${req.field}. ` +
-              `Macro files never store passwords, so it was not saved with the recording.`,
-          }),
-        onProgress: (index, name) => setMacroRunning({ index, total: inputs.length, name }),
-      });
-      for (const f of result.files) {
-        await writeFileBytes(dir ? `${dir}/${f.name}` : f.name, f.bytes);
-      }
-      setMacroResults(result.results);
-      setMacroSummary(summarizeMacroBatch(result));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setMacroRunning(null);
-      if (wasActive && docRegistry.has(wasActive)) useDocumentsStore.getState().setActiveDoc(wasActive);
-    }
-  }, [macroFiles, macroText, macroContinue, setError]);
-
-  /** §390 — pair each sheet with its new revision and swap the content. */
-  const runSlipSheetOp = useCallback(async () => {
-    if (!batchFiles.length || !slipFiles.length) return;
-    try {
-      setError(null);
-      setBatchResults(null);
-      const dir = await pickSaveDirectory();
-      if (dir === null) return;
-      const read = async (paths: string[]) => {
-        const out = [];
-        for (const path of paths) {
-          out.push({ name: path.split(/[\\/]/).pop() ?? path, bytes: new Uint8Array(await readPdfBytes(path)) });
-        }
-        return out;
-      };
-      const targets = await read(batchFiles);
-      const replacements = await read(slipFiles);
-      const result = await runSlipSheet(targets, replacements, (index, name) =>
-        setBatchRunning({ index, total: targets.length, name }),
-      );
-      for (const f of result.files) await writeFileBytes(dir ? `${dir}/${f.name}` : f.name, f.bytes);
-      setBatchResults(result.results);
-      setBatchSummary(summarize(result));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBatchRunning(null);
-    }
-  }, [batchFiles, slipFiles, setError]);
-
-  /** §382 Batch Overlay — stack a group of files, or one file's pages, as layers. */
-  const runBatchOverlayOp = useCallback(async () => {
-    if (!batchFiles.length) return;
-    try {
-      setError(null);
-      setBatchResults(null);
-      const dir = await pickSaveDirectory();
-      if (dir === null) return;
-      const inputs = [];
-      for (const path of batchFiles) {
-        inputs.push({ name: path.split(/[\\/]/).pop() ?? path, bytes: new Uint8Array(await readPdfBytes(path)) });
-      }
-      setBatchRunning({ index: 0, total: inputs.length, name: inputs[0]?.name ?? "" });
-      const res = await runBatchOverlay(inputs);
-      for (const f of res.files) await writeFileBytes(dir ? `${dir}/${f.name}` : f.name, f.bytes);
-      // ⚠ One output from many inputs, so the per-file rows report what each
-      // input BECAME — a layer, or a failure — rather than a file it produced.
-      setBatchResults([
-        ...res.layers.map((name) => ({ input: name, outputs: res.files.map((f) => f.name), note: "layer" })),
-        ...res.failed.map((f) => ({ input: f.input, outputs: [], error: f.error })),
-      ]);
-      setBatchSummary(summarizeOverlay(res));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBatchRunning(null);
-    }
-  }, [batchFiles, setError]);
-
-  /**
-   * §380 Batch Compare — compare two groups of drawings and cloud the differences.
-   *
-   * ⚠ Unlike every other batch, this one can take minutes: it rasterizes every
-   * page of every pair. `batchRunning` drives the dialog's progress line, and the
-   * run is cancellable — closing the dialog mid-run must stop the work rather
-   * than leave it burning a core and writing files nobody is waiting for.
-   */
-  const runBatchCompareOp = useCallback(async () => {
-    if (!batchFiles.length || !slipFiles.length) return;
-    try {
-      setError(null);
-      setBatchResults(null);
-      // The output folder is chosen BEFORE any work, as with every other batch:
-      // cancelling here must cost nothing, and asking after a long run would
-      // strand the results.
-      const dir = await pickSaveDirectory();
-      if (dir === null) return;
-      const read = async (paths: string[]) => {
-        const out = [];
-        for (const path of paths) {
-          out.push({ name: path.split(/[\\/]/).pop() ?? path, bytes: new Uint8Array(await readPdfBytes(path)) });
-        }
-        return out;
-      };
-      const originals = await read(batchFiles);
-      const revised = await read(slipFiles);
-      const run = runBatchCompare(
-        originals,
-        revised,
-        { author: currentAuthor() },
-        {
-          onProgress: (index, total, name) => setBatchRunning({ index, total, name }),
-        },
-      );
-      compareRunRef.current = run;
-      const result = await run.done;
-      compareRunRef.current = null;
-      for (const f of result.files) await writeFileBytes(dir ? `${dir}/${f.name}` : f.name, f.bytes);
-      // ⚠ Mapped into the shared results shape, which carries only name/outputs/
-      // error — the per-sheet difference counts live in the summary line, so a
-      // sheet that compared clean is still listed rather than vanishing.
-      setBatchResults(
-        result.results.map((r) => ({
-          input: `${r.input} ↔ ${r.comparedWith}`,
-          outputs: r.outputs,
-          ...(r.error
-            ? { error: r.error }
-            : r.outputs.length
-              ? {}
-              // ⚠ A `note`, NOT an error — identical sheets are the answer, not a
-              // fault. It still says how many pages were read, so "compared and
-              // clean" cannot be mistaken for "never compared".
-              : { note: `no differences (${r.pagesCompared} page${r.pagesCompared === 1 ? "" : "s"} compared)` }),
-        })),
-      );
-      setBatchSummary(summarizeCompare(result));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      compareRunRef.current = null;
-      setBatchRunning(null);
-    }
-  }, [batchFiles, slipFiles, setError]);
-
-  /**
-   * §378 Batch Link — turn every sheet-number reference in a group of files into
-   * a link to the sheet it names.
-   *
-   * ⚠ Text extraction needs a RENDERER, so this lives here rather than in
-   * `engine/batch/batchLink.ts`, which stays pure and tested. Each file gets a
-   * throwaway renderer; they are destroyed as we go, because a drawing set is
-   * eighty files and holding eighty pdf.js documents open would exhaust memory.
-   *
-   * ⚠ Runs in TWO passes. The index has to be complete before any file is
-   * scanned — a reference on the first sheet to the last one must resolve, and a
-   * single pass would only ever link backwards.
-   */
-  const runBatchLinkOp = useCallback(async () => {
-    if (!batchFiles.length) return;
-    try {
-      setError(null);
-      setBatchResults(null);
-      const dir = await pickSaveDirectory();
-      if (dir === null) return;
-
-      const loaded: {
-        name: string;
-        bytes: Uint8Array;
-        labels: (string | null)[];
-        pages: number;
-        /** The label read FAILED — this file's sheets are absent from the index. */
-        labelsFailed: boolean;
-      }[] = [];
-      // Pass 1: read every file's sheet numbers.
-      for (const [i, path] of batchFiles.entries()) {
-        const name = path.split(/[\\/]/).pop() ?? path;
-        setBatchRunning({ index: i, total: batchFiles.length, name });
-        const bytes = new Uint8Array(await readPdfBytes(path));
-        const r = new PdfJsRenderer();
-        await r.load(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
-        /**
-         * ⚠⚠ **A FAILED LABEL READ IS NOT A FILE WITH NO SHEET NUMBERS.** This
-         * was `.catch(() => null) ?? []`, and the `[]` dropped every one of that
-         * file's pages out of `buildSheetIndex` — so a reference to any of its
-         * sheets, **from any file in the batch**, resolved to nothing and the
-         * link was never written. The outputs were still produced and reported
-         * as successes, with cross-references silently missing.
-         *
-         * ⚠ `pageLabels()` resolving to `null` is different and stays `[]`: that
-         * is a file with no `/PageLabels`, which for a single-sheet drawing falls
-         * back to its own name below.
-         */
-        let labels: (string | null)[] = [];
-        let labelsFailed = false;
-        try {
-          labels = (await r.pageLabels()) ?? [];
-        } catch {
-          labelsFailed = true;
-        }
-        loaded.push({ name, bytes, labels, pages: r.pageCount(), labelsFailed });
-        r.destroy();
-      }
-
-      const sheets: SheetRef[] = [];
-      for (const f of loaded) {
-        for (let p = 0; p < f.pages; p++) {
-          // The sheet number is the page label; a single-sheet file with none
-          // falls back to its own name, which is what a drawing set uses.
-          const label = (f.labels[p] ?? "").trim() || (f.pages === 1 ? f.name.replace(/\.[^.]+$/, "") : "");
-          if (label) sheets.push({ sheet: label, file: f.name, page: p });
-        }
-      }
-      const index = buildSheetIndex(sheets);
-
-      // Pass 2: scan each file's text and write its links.
-      const results: BatchFileResult[] = [];
-      const outFiles: { name: string; bytes: Uint8Array }[] = [];
-      for (const [i, f] of loaded.entries()) {
-        setBatchRunning({ index: i, total: loaded.length, name: f.name });
-        try {
-          const r = new PdfJsRenderer();
-          await r.load(f.bytes.buffer.slice(f.bytes.byteOffset, f.bytes.byteOffset + f.bytes.byteLength) as ArrayBuffer);
-          const hits: LinkHit[] = [];
-          /** Pages left unlinked because an input could not be read. */
-          const unreadable: { geometry: number[]; text: number[] } = { geometry: [], text: [] };
-          for (let p = 0; p < f.pages; p++) {
-            /**
-             * ⚠⚠⚠ **NO GEOMETRY MEANS NO LINKS ON THIS PAGE — it does NOT mean
-             * "assume the CropBox is at the origin".** Runs are CANONICAL; a
-             * `/Rect` is user space. On an origin-CropBox page they are the same
-             * and on a cropped sheet they are not, which is the trap this
-             * codebase has now hit four times. `pageGeometry` carried
-             * `.catch(() => null)` and the branch below it silently chose the
-             * first reading, writing DISPLACED link rects into an output PDF.
-             *
-             * ▶ Wrong is worse than absent: a missing link is visible to the
-             * person who looks for it, and a link that opens the wrong sheet is
-             * not. `linkPieces.ts` has no null-geometry path to fall into, and
-             * the skipped pages are reported on this file's result below.
-             */
-            let geo;
-            try {
-              geo = await r.pageGeometry(p);
-            } catch {
-              unreadable.geometry.push(p);
-              continue;
-            }
-            /**
-             * ⚠ A failed text read is ABSENT rather than wrong — no reference is
-             * found, so no link is written — but it was reported as a clean file
-             * with no references on that sheet. It is stated now.
-             */
-            let runs;
-            try {
-              runs = await r.getPageTextRuns(p);
-            } catch {
-              unreadable.text.push(p);
-              continue;
-            }
-            const pieces: TextPiece[] = linkPiecesForPage(runs, geo);
-            const selfSheet = (f.labels[p] ?? "").trim() || f.name.replace(/\.[^.]+$/, "");
-            hits.push(...findSheetReferences(pieces, p, index, { file: f.name, sheet: selfSheet }));
-          }
-          r.destroy();
-          const written = await writeSheetLinks(f.bytes, hits, f.name);
-          /**
-           * ⚠⚠ **AN INCOMPLETE RUN MUST SAY SO ON THE FILE IT IS INCOMPLETE
-           * FOR.** Every clause here names something that was NOT done: pages
-           * whose geometry or text could not be read and were therefore left
-           * unlinked, and a file whose own sheet numbers could not be read and
-           * which nothing else in the batch can link TO.
-           *
-           * ⚠ `note`, not `error`. `batch.ts` is explicit that both mean "this
-           * file produced nothing" and that reporting a partial outcome through
-           * `error` renders it as a FAILURE — the inversion Batch Compare paid
-           * for. The file WAS processed and its other pages ARE linked.
-           */
-          const gaps: string[] = [];
-          if (unreadable.geometry.length) {
-            gaps.push(
-              `${unreadable.geometry.length} page(s) left unlinked — the page geometry could not ` +
-                `be read, and a link placed without it would open the wrong part of the sheet`,
-            );
-          }
-          if (unreadable.text.length) {
-            gaps.push(`${unreadable.text.length} page(s) left unlinked — the text could not be read`);
-          }
-          if (f.labelsFailed) {
-            gaps.push(`this file's sheet numbers could not be read, so nothing links TO its sheets`);
-          }
-          const note = (base: string) => [base, ...gaps].filter(Boolean).join("; ");
-          if (written.written) {
-            outFiles.push({ name: f.name, bytes: written.bytes });
-            results.push({
-              input: f.name,
-              outputs: [f.name],
-              ...(gaps.length ? { note: note("").replace(/^; /, "") } : {}),
-            });
-          } else {
-            // ⚠ A note, not an error: a sheet that names no other sheet is a
-            // normal drawing, not a failed file. Same inversion as Compare's.
-            results.push({ input: f.name, outputs: [], note: note("no sheet references found") });
-          }
-        } catch (e) {
-          results.push({ input: f.name, outputs: [], error: e instanceof Error ? e.message : String(e) });
-        }
-      }
-
-      for (const f of outFiles) await writeFileBytes(dir ? `${dir}/${f.name}` : f.name, f.bytes);
-      setBatchResults(results);
-      setBatchSummary(summarize({ files: outFiles, results }));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBatchRunning(null);
-    }
-  }, [batchFiles, setError]);
+  const openMacroRunner = batchOps.openMacroRunner;
 
   /**
    * Run `op` over ONE file, for the dialog's preview — the REAL runner, on the
-   * real bytes.
-   *
-   * ⚠⚠ **A preview that drew the settings instead of running them would be a
-   * second implementation of the operation, and the two would drift.**
-   * `PrintDialog` states the same rule about its own: the preview "cannot lie
-   * about scale, page range, tiling or what a markup layer" does. Here it
-   * matters twice over, because Rotate ADDS to each page's existing `/Rotate` —
-   * a simulated quarter turn would show the same angle on every sheet of a
-   * mixed set, which is the one thing somebody previews a batch to check.
-   *
-   * ⚠ Memoised: `BatchDialog` re-previews whenever this identity changes, and a
-   * fresh closure per render would preview forever.
+   * real bytes (pinned in `App.tsx` by `batchPreview.test.ts`).
    */
   const previewBatchOp = useCallback(async (op: BatchOp, path: string) => {
     const bytes = new Uint8Array(await readPdfBytes(path));
     const name = path.split(/[\\/]/).pop() ?? path;
+    const { runBatch } = await import("../engine/batch/batch");
     const r = await runBatch([{ name, bytes }], op);
-    // ⚠ The runner's OWN message, verbatim — an encrypted file says so here
-    // rather than after the output folder has been chosen and the run has gone.
     const failed = r.results[0]?.error;
     if (failed) throw new Error(failed);
     const after = r.files[0]?.bytes;
     if (!after) throw new Error("this operation produced no file to preview");
     return { before: bytes, after };
   }, []);
-
-  const runBatchOp = useCallback(
-    async (op: BatchOp) => {
-      if (!batchFiles.length) return;
-      try {
-        setError(null);
-        setBatchResults(null);
-        /**
-         * ⚠⚠ **Batch Print to a PRINTER asks for no folder** — §404 is "printing
-         * of multiple PDFs", and a folder picker in the middle of that is a
-         * question about an artifact the user never asked to keep. Every other
-         * batch, and Batch Print's own save-to-folder target, still chooses the
-         * folder BEFORE any work: cancelling must cost nothing, and asking after
-         * a long run would strand the results.
-         */
-        const toPrinter =
-          op.kind === "print" && "printer" in op.job.target && !!op.job.target.printer
-            ? op.job.target.printer
-            : null;
-        const dir = toPrinter ? "" : await pickSaveDirectory();
-        if (dir === null) return;
-        const inputs = [];
-        for (const path of batchFiles) {
-          inputs.push({ name: path.split(/[\\/]/).pop() ?? path, bytes: new Uint8Array(await readPdfBytes(path)) });
-        }
-        const result = await runBatch(inputs, op, (index, name) =>
-          setBatchRunning({ index, total: inputs.length, name }),
-        );
-        if (toPrinter && op.kind === "print") {
-          // ⚠ The spool is a SECOND pass over what composed, and its failures
-          // are merged into the same per-file report. A queue that goes offline
-          // halfway through forty drawings must leave thirty-nine rows saying
-          // what happened — not a green report and a silent printer.
-          const spooled = await spoolComposedFiles(
-            result.files, toPrinter, op.job,
-            (index, name) => setBatchRunning({ index, total: result.files.length, name }),
-          );
-          const failed = new Map(spooled.filter((x) => !x.ok).map((x) => [x.name, x.error ?? "spooling failed"]));
-          for (const r of result.results) {
-            const bad = r.outputs.map((n) => failed.get(n)).find(Boolean);
-            if (bad) {
-              r.error = bad;
-              r.outputs = [];
-            }
-          }
-          // ⚠ Drop what did not reach the queue from the output list too, or
-          // `summarize` reports "37 of 40 files → 40 outputs, 3 failed" — a
-          // sentence that contradicts itself in its own second clause.
-          result.files = result.files.filter((f) => !failed.has(f.name));
-        } else {
-          for (const f of result.files) {
-            await writeFileBytes(dir ? `${dir}/${f.name}` : f.name, f.bytes);
-          }
-        }
-        setBatchResults(result.results);
-        setBatchSummary(summarize(result));
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-      } finally {
-        setBatchRunning(null);
-      }
-    },
-    [batchFiles, setError],
-  );
 
   // Document ▸ Split Document: bake the active doc, split into parts by page
   // count or file size, and write each part. Desktop writes numbered files into
@@ -4006,128 +3423,7 @@ export default function App() {
     [setError, setLoading],
   );
 
-  // Document ▸ Number Pages: apply a numbering scheme as per-page label overrides
-  // (undoable via the conductor); the exporter bakes them into /PageLabels.
-  const numberPages = useCallback((labels: { page: number; label: string }[]) => {
-    const active = useDocumentsStore.getState().getActive();
-    if (!active || !labels.length) return;
-    void conductor.dispatch("page.setLabels", { docId: active.id, labels });
-  }, []);
-
-  // Read the text inside a canonical rect on each page in `indices` and apply it
-  // as that page's label (undoable page.setLabels). Shared by the Create Page
-  // Labels region flows — a pre-selected rectangle and the in-tool "draw region".
-  const applyRegionLabels = useCallback(
-    async (rect: { minX: number; minY: number; maxX: number; maxY: number }, indices: number[]) => {
-      const active = useDocumentsStore.getState().getActive();
-      const rt = active ? docRegistry.get(active.id) : undefined;
-      if (!active || !rt || !indices.length) return;
-      try {
-        setError(null);
-        setLoading(true);
-        const b = { x: rect.minX, y: rect.minY, width: rect.maxX - rect.minX, height: rect.maxY - rect.minY };
-        const labels: { page: number; label: string }[] = [];
-        for (const page of indices) {
-          const text = await rt.renderer.getPageTextInRegion(page, b);
-          if (text) labels.push({ page, label: text });
-        }
-        if (!labels.length) {
-          setError("No text found in that region on the selected pages.");
-          return;
-        }
-        await conductor.dispatch("page.setLabels", { docId: active.id, labels });
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-      } finally {
-        setLoading(false);
-      }
-    },
-    [setError, setLoading],
-  );
-
-  // Document ▸ Create Page Labels: derive labels from bookmarks (each page's first
-  // outline title) or a page region. Region source uses the selected rectangle's
-  // bounds; the dialog's "Draw region" path instead activates the label-region
-  // tool (below) and applies once a rectangle is dragged. Applies via the same
-  // undoable page.setLabels seam.
-  const createPageLabels = useCallback(
-    async (source: LabelSource, indices: number[]) => {
-      const active = useDocumentsStore.getState().getActive();
-      const rt = active ? docRegistry.get(active.id) : undefined;
-      if (!active || !rt || !indices.length) return;
-      if (source === "region") {
-        const scene = sceneOf(useSceneStore.getState(), active.id);
-        const sel = scene.markups.find((m) => m.id === scene.selection[0]);
-        if (!sel) {
-          setError("Select a single rectangle to use as the label region.");
-          return;
-        }
-        await applyRegionLabels(markupBounds(sel), indices);
-        return;
-      }
-      try {
-        setError(null);
-        setLoading(true);
-        const want = new Set(indices);
-        const labels: { page: number; label: string }[] = [];
-        /**
-         * ⚠⚠ **THE TENTH WRITER OF THE POISONED OUTLINE CACHE, AND IT WROTE THE
-         * SAME LIE.** This read `getOutline().catch(() => null)` and CACHED that
-         * null on `rt.outline`, so a failed read became, for the rest of the
-         * session, "this document has no bookmarks" — to the Bookmarks panel, to
-         * `bookmark.list`, and to whatever the AI was told next.
-         *
-         * ⚠ `currentOutline` exists so no caller does this by hand. It caches a
-         * SUCCESS, propagates a failure, and the rejection lands in the `catch`
-         * fourteen lines below, which calls `setError` — so the user is told the
-         * bookmarks could not be read instead of *"No bookmarks point to the
-         * selected pages"*, which is a confident statement about their file.
-         */
-        const outline = await currentOutline(active.id);
-        const firstByPage = new Map<number, string>();
-        const walk = (nodes: import("../engine/render/PdfRenderer").OutlineNode[]) => {
-          for (const n of nodes) {
-            if (n.pageIndex != null && n.title && !firstByPage.has(n.pageIndex))
-              firstByPage.set(n.pageIndex, n.title);
-            if (n.children.length) walk(n.children);
-          }
-        };
-        if (outline) walk(outline);
-        for (const [page, title] of firstByPage) if (want.has(page)) labels.push({ page, label: title });
-        if (!labels.length) {
-          setError("No bookmarks point to the selected pages.");
-          return;
-        }
-        await conductor.dispatch("page.setLabels", { docId: active.id, labels });
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-      } finally {
-        setLoading(false);
-      }
-    },
-    [applyRegionLabels, setError, setLoading],
-  );
-
-  // Create Page Labels ▸ Draw region: activate the label-region tool and remember
-  // the page range; when the user drags a rectangle the Viewport emits
-  // `pageLabels:regionPicked`, which the effect below turns into labels.
-  const pendingLabelRangeRef = useRef<number[] | null>(null);
-  const startLabelRegionDraw = useCallback(
-    (indices: number[]) => {
-      pendingLabelRangeRef.current = indices;
-      useSceneStore.getState().setActiveTool("labelregion");
-      setError("Drag a rectangle on the page to set the label region (Esc to cancel).");
-    },
-    [setError],
-  );
-  useEffect(() => {
-    return bus.on("pageLabels:regionPicked", ({ rect }) => {
-      const indices = pendingLabelRangeRef.current;
-      pendingLabelRangeRef.current = null;
-      useSceneStore.getState().setActiveTool("select");
-      if (indices && indices.length) void applyRegionLabels(rect, indices);
-    });
-  }, [applyRegionLabels]);
+  // (Page numbering and label derivation live in ./shell/usePageLabelActions.ts.)
 
   // The REAL Open: native file dialog on desktop, browser file input in the web
   // preview (opens whichever real file the user chooses).
@@ -4355,205 +3651,7 @@ export default function App() {
    * dialog has to render, and `mod.rs`'s three unavailable states have three
    * different fixes — a `setError` threw all three into one line.
    */
-  const recogniseText = useCallback(async () => {
-    const docId = useDocumentsStore.getState().activeDocId;
-    const rt = docId ? docRegistry.get(docId) : null;
-    if (!docId || !rt) {
-      setError("Open a document before recognising its text.");
-      return;
-    }
-    setNotice("Checking the OCR engine…");
-    /* ⚠ Typed explicitly: without it the catch branch's `languages: []` narrows
-       to `never[]` and every later use of a language code is an error. */
-    const engine: OcrEngineReport = await ocrEngine().catch((e) => ({
-      available: false,
-      version: null,
-      languages: [] as string[],
-      reason: e instanceof Error ? e.message : String(e),
-    }));
-
-    /*
-     * ⚠⚠ **The page SIZES, gathered here and not read out of `rt.pageSizes`.**
-     * That map is a lazily-filled cache — it answers only for pages somebody has
-     * already looked at — so a fresh 86-sheet document would hand the dialog one
-     * entry and the resolution figure would describe the cover sheet. ⚠ A page
-     * that cannot be sized is OMITTED rather than defaulted: the dialog says the
-     * sizes are not known, which is true, instead of predicting 300 DPI from a
-     * size it invented.
-     */
-    const count = useDocumentsStore.getState().getActive()?.pageCount ?? 0;
-    const sheets: SheetSize[] = [];
-    /**
-     * §H4d's `ocr.estimate`, measured HERE so the confirmation can lead with the
-     * number of pages anything will actually happen to.
-     *
-     * ⚠⚠ **A page whose text cannot be read is OMITTED, never recorded as 0.**
-     * Zero characters means "scanned, and OCR would recognise it" — the exact
-     * opposite of "we could not tell" — so a failure counted as zero would
-     * promise a run over a page that then refuses.
-     * ⚠ Text extraction only: no raster, no engine. It is a fraction of what the
-     * run itself does on the same pages, and the run re-checks anyway — the
-     * estimate is a promise, never a substitute for the refusal.
-     */
-    const textChars = new Map<number, number>();
-    if (count > 0) setNotice(`Checking ${count} page${count === 1 ? "" : "s"}…`);
-    for (let p = 0; p < count; p++) {
-      const cached = rt.pageSizes.get(p);
-      if (cached) {
-        sheets.push({ page: p, width: cached.width, height: cached.height });
-      } else {
-        try {
-          const s = await rt.renderer.pageSize(p);
-          if (s) sheets.push({ page: p, width: s.width, height: s.height });
-        } catch {
-          /* omitted — see above */
-        }
-      }
-      try {
-        textChars.set(p, trimmedChars(await rt.renderer.getPageText(p)));
-      } catch {
-        /* omitted, not zeroed — see above */
-      }
-    }
-    setNotice(null);
-    setOcrReq({ engine, sheets, textChars });
-  }, [setError, setNotice]);
-
-  /**
-   * §H4d — the RUN, once the dialog has said what to do.
-   *
-   * ⚠⚠ **The refusals are the feature.** A page that already carries selectable
-   * text is skipped with a reason (§H4's gate: *"OCR of an already-text page
-   * must be refused, not run twice"*), and so is one that will not rasterize.
-   * `engine/ocr/pipeline.ts` owns those rules and takes every side effect as an
-   * argument; what lives HERE is only the wiring, so the ordering and the
-   * arithmetic stay testable under `node --test`.
-   */
-  const runOcrJob = useCallback(
-    async (o: { pages: number[]; lang: string; dpi: number; deskew: boolean }) => {
-      const docId = useDocumentsStore.getState().activeDocId;
-      const rt = docId ? docRegistry.get(docId) : null;
-      if (!docId || !rt) {
-        setError("Open a document before recognising its text.");
-        return;
-      }
-      try {
-        const result = await runOcr(
-          o.pages,
-          o.lang,
-          {
-            // ⚠ The page's own size, not the runtime's raster maps: those are
-            // lazily filled, so they answer only for pages already looked at.
-            pageSize: (p) => rt.pageSizes.get(p) ?? null,
-            existingText: (p) => rt.renderer.getPageText(p),
-            raster: (p, scale) => pageSnapshotDataUrl(docId, p, { includeMarkups: false, scale }),
-            recognise: (imageBase64, l, dpi, pageRotation) => ocrPage({ imageBase64, lang: l, dpi, pageRotation }),
-            source: () => new Uint8Array(rt.pdfBytes.slice(0)),
-            append: async (source, byPage) => {
-              const r = await appendTextLayer(source, byPage);
-              return { bytes: r.bytes, wordsPlaced: r.wordsPlaced };
-            },
-            write: async (bytes) => {
-              // ⚠ EXACTLY these bytes, never `.buffer.slice(0)` — see `sourceHygiene.test.ts`.
-              await replaceDocumentBytes(docId, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
-            },
-            onProgress: (done, total) =>
-              setNotice(`Recognising text — page ${Math.min(done + 1, total)} of ${total}…`),
-            /*
-             * §H4d's deskew-first. ⚠⚠ **The RASTER is straightened, never the
-             * page.** §H4a's report writes nothing on purpose: correcting a page
-             * means replacing its content with an image, which flattens a vector
-             * sheet silently. Rotating the pixels handed to Tesseract changes
-             * nothing in the document, and §H4b says its accuracy collapses on
-             * skewed input.
-             *
-             * ⚠ The DOM half lives here for the same reason `checkScanSkew`'s
-             * does — `deskew.ts` takes a decoder as an argument precisely so it
-             * can run under `node --test`, which has neither `Image` nor canvas.
-             */
-            deskew: async (dataUrl) => {
-              const img = new Image();
-              await new Promise<void>((res, rej) => {
-                img.onload = () => res();
-                img.onerror = () => rej(new Error("the page raster could not be decoded"));
-                img.src = dataUrl;
-              });
-              const c = document.createElement("canvas");
-              c.width = img.naturalWidth;
-              c.height = img.naturalHeight;
-              const ctx = c.getContext("2d", { willReadFrequently: true });
-              if (!ctx) return dataUrl;
-              ctx.drawImage(img, 0, 0);
-              const bmp = ctx.getImageData(0, 0, c.width, c.height);
-              const angle = await detectSkewAsync(bmp);
-              /*
-               * ⚠⚠ **A straight page is left ALONE, and that is not an
-               * optimisation.** `rotateBilinear` resamples every pixel, so
-               * rotating by 0.05° blurs a scan that had nothing wrong with it —
-               * and blur is what §H4b says recognition is weakest against.
-               * `worthCorrecting` is §H4a's own 0.2° threshold, reused rather
-               * than re-chosen.
-               */
-              if (!worthCorrecting(angle)) return dataUrl;
-              const straight = await deskewAsync(bmp, -angle);
-              const out = document.createElement("canvas");
-              out.width = straight.width;
-              out.height = straight.height;
-              const octx = out.getContext("2d");
-              if (!octx) return dataUrl;
-              octx.putImageData(new ImageData(straight.data, straight.width, straight.height), 0, 0);
-              return out.toDataURL("image/png");
-            },
-          },
-          { targetDpi: o.dpi, deskew: o.deskew },
-        );
-        setNotice(describeOcr(result));
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-      }
-    },
-    [setError, setNotice],
-  );
-
-  const checkScanSkew = useCallback(async () => {
-    const docId = useDocumentsStore.getState().activeDocId;
-    const rt = docId ? docRegistry.get(docId) : null;
-    if (!docId || !rt) {
-      setError("Open a document before checking it for skew.");
-      return;
-    }
-    setNotice("Measuring skew…");
-    try {
-      // ⚠ The page count lives on the DOCUMENT, not the runtime — the runtime
-      // holds lazily-rendered rasters, so its maps are only as long as what has
-      // been looked at, and using them would measure the pages already visited.
-      const count = useDocumentsStore.getState().getActive()?.pageCount ?? 0;
-      const pages = Array.from({ length: count }, (_, i) => i);
-      const results = await detectPageSkew(docId, pages, async (dataUrl) => {
-        /*
-         * ⚠ The DOM half lives HERE, not in the engine: `pageSkew.ts` takes the
-         * decoder as an argument precisely so it can be tested under
-         * `node --test`, which has neither `Image` nor a canvas.
-         */
-        const img = new Image();
-        await new Promise<void>((res, rej) => {
-          img.onload = () => res();
-          img.onerror = () => rej(new Error("the page raster could not be decoded"));
-          img.src = dataUrl;
-        });
-        const c = document.createElement("canvas");
-        c.width = img.naturalWidth;
-        c.height = img.naturalHeight;
-        const ctx = c.getContext("2d", { willReadFrequently: true });
-        if (!ctx) return null;
-        ctx.drawImage(img, 0, 0);
-        return ctx.getImageData(0, 0, c.width, c.height);
-      });
-      setNotice(describeSkew(results));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  }, [setError, setNotice]);
+  // (OCR & scan-skew actions live in ./shell/useOcrActions.ts.)
 
   /**
    * §H6b — open the DocuSign send dialog with the document's CURRENT bytes.
@@ -4857,7 +3955,8 @@ export default function App() {
       undoEraseContent: () => {
         const id = useDocumentsStore.getState().activeDocId;
         if (!id) return;
-        void undoErase(id)
+        void import("../engine/edit/eraseRun")
+          .then(({ undoErase }) => undoErase(id))
           .then((what) => setNotice(what ? `Put back: ${what}` : "There is nothing to put back."))
           .catch((e) => setError(e instanceof Error ? e.message : String(e)));
       },
@@ -5167,15 +4266,17 @@ export default function App() {
             shipped with no guard at all. See `state/confirmStore.ts`. */}
         <ConfirmDialog />
         <PasswordDialog />
-        {/* §H6b. ⚠ Always mounted like the other gates: the dialog IS the
-            per-send confirmation, so it must exist wherever the request can
-            arrive from. */}
-        <DocusignSendDialog
-          open={docusignOpen}
-          pdf={docusignPdf}
-          fileName={docusignName}
-          onClose={() => setDocusignOpen(false)}
-        />
+        {/* §H6b. ⚠ Lazy-loaded; opened via `docusignOpen` request. */}
+        <Suspense fallback={null}>
+          {docusignOpen && (
+            <DocusignSendDialog
+              open
+              pdf={docusignPdf}
+              fileName={docusignName}
+              onClose={() => setDocusignOpen(false)}
+            />
+          )}
+        </Suspense>
         <Suspense fallback={null}>
           {signReq !== null && (
             <SignDocumentDialog
@@ -5661,6 +4762,7 @@ export default function App() {
                 if (!a || !b) throw new Error("One of those documents is no longer open.");
                 const nameOf = (id: string) =>
                   openDocuments.find((d) => d.id === id)?.name ?? "Document";
+                const { buildOverlayPdf } = await import("../engine/pages/overlay");
                 const res = await buildOverlayPdf([
                   { name: nameOf(baseId), bytes: new Uint8Array(a.pdfBytes), pages: Array.from({ length: a.renderer.pageCount() }, (_, i) => i) },
                   {
@@ -5748,6 +4850,7 @@ export default function App() {
                      * `useObjectStreams: false`; taking the runtime's bytes straight
                      * here means nothing runs after it.
                      */
+                    const { encryptPdfBytes } = await import("../engine/security/encryptPdf");
                     const out = await encryptPdfBytes(rt.pdfBytes.slice(0), {
                       ownerPassword,
                       userPassword,
@@ -5895,7 +4998,7 @@ export default function App() {
               continueOnError={macroContinue}
               onContinueOnError={setMacroContinue}
               onClose={() => setMacroOpen(false)}
-              onRun={() => void runMacroBatchOp()}
+              onRun={() => void runScriptBatch()}
               running={macroRunning}
               results={macroResults}
               summary={macroSummary}

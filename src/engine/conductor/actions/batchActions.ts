@@ -7,10 +7,9 @@ import { askPassword } from "../../../state/passwordStore";
 import { DEFAULT_WATERMARK } from "../../watermark/watermark";
 import { pageRangeIsParseable } from "../../export/pageOps";
 import { DEFAULT_HEADER_FOOTER, isEmptyHeaderFooter } from "../../headers/headers";
-import { runBatch, runSlipSheet, summarize as summarizeBatch, describeOp, type BatchOp } from "../../batch/batch";
+import type { BatchOp } from "../../batch/batch";
 import { describeMacroRun, effectStepNote, macroBatchHost, macroBatchProblem, runMacroBatch, summarizeMacroBatch } from "../../batch/batchMacro";
-import { describeHotFolder, hotFolder, hotFolderConfigProblem, runningHotFolders, startHotFolder, stopHotFolder, summarizeSweep, sweepHotFolder, type HotFolderConfig, type HotFolderState, type MacroWorkflow } from "../../batch/hotFolder";
-import { hotFolderFs } from "../../../ipc/hotFolderFs";
+import type { HotFolderConfig, HotFolderState, MacroWorkflow } from "../../batch/hotFolder";
 import { getSymbol } from "../../symbols/symbols";
 
 export function registerBatchActions(): void {
@@ -28,7 +27,10 @@ export function registerBatchActions(): void {
 
   /** Read, run, write, report — the shape every Automate entry shares. */
   async function runBatchAction(files: string[], outputDir: string, op: BatchOp) {
-    const inputs = await readBatchInputs(files);
+    const [{ runBatch, summarize: summarizeBatch, describeOp }, inputs] = await Promise.all([
+      import("../../batch/batch"),
+      readBatchInputs(files),
+    ]);
     const res = await runBatch(inputs, op);
     const written = await writeBatchOutputs(outputDir, res.files);
     return {
@@ -284,7 +286,11 @@ export function registerBatchActions(): void {
       outputDir: z.string(),
     }),
     handler: async ({ originals, revisions, outputDir }) => {
-      const [a, b] = await Promise.all([readBatchInputs(originals), readBatchInputs(revisions)]);
+      const [{ runSlipSheet, summarize: summarizeBatch }, a, b] = await Promise.all([
+        import("../../batch/batch"),
+        readBatchInputs(originals),
+        readBatchInputs(revisions),
+      ]);
       const res = await runSlipSheet(a, b);
       const written = await writeBatchOutputs(outputDir, res.files);
       // ⚠ The engine reports BOTH kinds of leftover as `results` entries with
@@ -590,7 +596,7 @@ export function registerBatchActions(): void {
    * ⚠ One owner for the refusal, called by both doors. Two copies is how one of
    * them gets a new check and the other does not.
    */
-  function vetHotFolder(p: {
+  async function vetHotFolder(p: {
     id: string;
     watchPath: string;
     workflowId: string;
@@ -603,7 +609,8 @@ export function registerBatchActions(): void {
     continueOnError?: boolean;
     maxBytes?: number;
     sweepMs?: number;
-  }): { config: HotFolderConfig; workflow: MacroWorkflow } {
+  }): Promise<{ config: HotFolderConfig; workflow: MacroWorkflow }> {
+    const { hotFolderConfigProblem } = await import("../../batch/hotFolder");
     const parsed = parseMacro(p.macro);
     if (!parsed.ok) throw new Error(parsed.error);
     const workflow: MacroWorkflow = {
@@ -662,7 +669,7 @@ export function registerBatchActions(): void {
     kind: "effect",
     params: z.object(HOT_FOLDER_PARAMS),
     handler: async (p) => {
-      const { config, workflow } = vetHotFolder(p);
+      const { config, workflow } = await vetHotFolder(p);
       const host = hotFolderHost();
       const state: HotFolderState = {
         configId: config.id,
@@ -676,6 +683,10 @@ export function registerBatchActions(): void {
         lastSweepAt: null,
         lastError: null,
       };
+      const [{ describeHotFolder, summarizeSweep, sweepHotFolder }, { hotFolderFs }] = await Promise.all([
+        import("../../batch/hotFolder"),
+        import("../../../ipc/hotFolderFs"),
+      ]);
       const sweep = await sweepHotFolder(config, workflow, { fs: hotFolderFs, host }, state);
       return {
         operation: describeHotFolder(config, workflow),
@@ -705,8 +716,12 @@ export function registerBatchActions(): void {
       sweepMs: z.number().int().min(250).optional().describe("Gap between sweeps. Default 2000 ms."),
     }),
     handler: async (p) => {
-      const { config, workflow } = vetHotFolder(p);
+      const { config, workflow } = await vetHotFolder(p);
       const host = hotFolderHost();
+      const [{ describeHotFolder, startHotFolder }, { hotFolderFs }] = await Promise.all([
+        import("../../batch/hotFolder"),
+        import("../../../ipc/hotFolderFs"),
+      ]);
       const h = startHotFolder(config, workflow, { fs: hotFolderFs, host }, (n) => conductor.has(n));
       return {
         operation: describeHotFolder(config, workflow),
@@ -725,6 +740,7 @@ export function registerBatchActions(): void {
     kind: "effect",
     params: z.object({ id: z.string().min(1) }),
     handler: async ({ id }) => {
+      const { hotFolder, stopHotFolder } = await import("../../batch/hotFolder");
       const h = hotFolder(id);
       const before = h ? reportState(h.state) : null;
       const stopped = await stopHotFolder(id);
@@ -739,12 +755,14 @@ export function registerBatchActions(): void {
       "HOTFOLDER_STATUS: every hot folder currently running (§55), with what each has done — sweeps, files processed, files failed, files still being copied, and the last sweep-level error such as an unmounted share. Call this to find out whether a daemon is alive and keeping up. ⚠ `waiting` is files mid-copy, which is normal; a `lastError` that persists is not.",
     kind: "read",
     params: z.object({}),
-    handler: () =>
-      runningHotFolders().map((h) => ({
+    handler: async () => {
+      const { runningHotFolders } = await import("../../batch/hotFolder");
+      return runningHotFolders().map((h) => ({
         ...reportState(h.state),
         watchPath: h.config.watchPath,
         logPath: h.config.logPath,
         workflow: h.workflow.name,
-      })),
+      }));
+    },
   });
 }

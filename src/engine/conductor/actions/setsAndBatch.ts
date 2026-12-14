@@ -3,20 +3,10 @@ import { z } from "zod";
 import { conductor } from "../conductor";
 import { useDocumentsStore } from "../../../state/documentsStore";
 import { newId } from "../../scene/markup";
-import { runBatchCompare, summarizeCompare } from "../../batch/batchCompare";
-import { runBatchOverlay, summarizeOverlay } from "../../batch/batchOverlay";
-import { writeFileBytes } from "../../../ipc/commands";
-import { composeDocumentForPrint, composeSetForPrint, readSetEntrySource, runPrintJob, spoolComposedFiles } from "../../print/printRun";
-import { collateSet, describeCollation } from "../../sets/printSet";
-import { packageSet, packageSources } from "../../sets/publish";
+import { arrayBufferToBase64, hasTauri, readTextFile, writeFileBytes } from "../../../ipc/commands";
 import { MEDIA, defaultPrintJob, type MediaSize, type PrintJob } from "../../print/job";
-import { arrayBufferToBase64 } from "../../../ipc/commands";
-import { hasTauri } from "../../../ipc/commands";
 import { useSetsStore } from "../../../state/setsStore";
-import { sortSetEntries } from "../../sets/sets";
-import { DEFAULT_SET_OPTIONS, type SetEntry } from "../../sets/sets";
-import { parseSet } from "../../sets/sets";
-import { readTextFile } from "../../../ipc/commands";
+import { DEFAULT_SET_OPTIONS, parseSet, sortSetEntries, type SetEntry } from "../../sets/sets";
 import { resolvePageLabel } from "../../../state/pageModelStore";
 import { currentAuthor } from "../../../state/authorStore";
 
@@ -46,7 +36,10 @@ export function registerSetsAndBatchActions(): void {
       suffix: z.string().optional(),
     }),
     handler: async ({ originals, revised, outputDir, suffix }) => {
-      const inputs = await readBatchInputs([...originals, ...revised]);
+      const [{ runBatchCompare, summarizeCompare }, inputs] = await Promise.all([
+        import("../../batch/batchCompare"),
+        readBatchInputs([...originals, ...revised]),
+      ]);
       const o = inputs.slice(0, originals.length);
       const r = inputs.slice(originals.length);
       const run = runBatchCompare(o, r, {
@@ -78,7 +71,10 @@ export function registerSetsAndBatchActions(): void {
       name: z.string().optional(),
     }),
     handler: async ({ files, outputDir, name }) => {
-      const inputs = await readBatchInputs(files);
+      const [{ runBatchOverlay, summarizeOverlay }, inputs] = await Promise.all([
+        import("../../batch/batchOverlay"),
+        readBatchInputs(files),
+      ]);
       const res = await runBatchOverlay(inputs, name ? { name } : {});
       const written = await writeBatchOutputs(outputDir, res.files);
       return {
@@ -361,6 +357,7 @@ export function registerSetsAndBatchActions(): void {
     }),
     handler: async ({ docId, job }) => {
       const id = resolveDocId(docId);
+      const { composeDocumentForPrint } = await import("../../print/printRun");
       const r = await composeDocumentForPrint(id, printJobFrom(job, id), printCtxFor(id));
       // ⚠ Bytes as base64, not a raw array: a 90-sheet plot through the MCP
       // bridge as a JSON number-per-byte array is orders of magnitude larger
@@ -392,6 +389,7 @@ export function registerSetsAndBatchActions(): void {
     }),
     handler: async ({ docId, job }) => {
       const id = resolveDocId(docId);
+      const { runPrintJob } = await import("../../print/printRun");
       return runPrintJob(id, printJobFrom(job, id), printCtxFor(id));
     },
   });
@@ -413,6 +411,10 @@ export function registerSetsAndBatchActions(): void {
       // ⚠ A Set has no docId, so the job's defaults are seeded from the ACTIVE
       // document only to get a target; the sheets come from the Set.
       const resolved = printJobFrom(job, useDocumentsStore.getState().activeDocId ?? "");
+      const [{ composeSetForPrint, spoolComposedFiles }, { describeCollation }] = await Promise.all([
+        import("../../print/printRun"),
+        import("../../sets/printSet"),
+      ]);
       const r = await composeSetForPrint(set, resolved, {
         includeSuperseded: includeSuperseded ?? false,
       });
@@ -462,6 +464,10 @@ export function registerSetsAndBatchActions(): void {
     handler: async ({ outputPath, includeSuperseded }) => {
       const set = useSetsStore.getState().set;
       if (!set) throw new Error("No Set is open. Use set.open or set.new first.");
+      const [{ collateSet, describeCollation }, { readSetEntrySource }] = await Promise.all([
+        import("../../sets/printSet"),
+        import("../../print/printRun"),
+      ]);
       // ⚠ The SAME collator Print Set uses. §1188 is not a second combiner —
       // see sets/publish.ts for the near-duplicate that was written and deleted.
       const r = await collateSet(set, readSetEntrySource, {
@@ -496,6 +502,10 @@ export function registerSetsAndBatchActions(): void {
     handler: async ({ outputPath }) => {
       const set = useSetsStore.getState().set;
       if (!set) throw new Error("No Set is open. Use set.open or set.new first.");
+      const [{ packageSet, packageSources }, { readSetEntrySource }] = await Promise.all([
+        import("../../sets/publish"),
+        import("../../print/printRun"),
+      ]);
       // ⚠ In the Set's order and by SOURCE, not by entry — see `packageSources`,
       // which the panel's Package uses too so the two cannot drift.
       const files: { fileName: string; bytes: Uint8Array }[] = [];
@@ -535,6 +545,7 @@ export function registerSetsAndBatchActions(): void {
       const ids = docIds?.length
         ? docIds
         : useDocumentsStore.getState().documents.map((d) => d.id);
+      const { runPrintJob } = await import("../../print/printRun");
       const results: { docId: string; ok: boolean; sheets?: number; error?: string }[] = [];
       for (const id of ids) {
         try {

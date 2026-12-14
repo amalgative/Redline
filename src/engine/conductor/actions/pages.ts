@@ -16,7 +16,6 @@ import { usePageModelStore } from "../../../state/pageModelStore";
 import { useCalibrationStore } from "../../../state/calibrationStore";
 import { bus } from "../../../ipc/bus";
 import { writeClipboardImage } from "../../../ipc/commands";
-import { buildOverlayPdf } from "../../pages/overlay";
 import { isNearIdentity, registerFrom3Points } from "../../compare/registration";
 import type { Point } from "../../scene/markup";
 
@@ -608,6 +607,7 @@ export function registerPageActions(): void {
       // ⚠ SOURCE bytes, not an export of the live scene — baking each document's
       // markups in would layer the reviewers' clouds too, and a reader could not
       // tell a drawing change from someone's comment.
+      const { buildOverlayPdf } = await import("../../pages/overlay");
       const res = await buildOverlayPdf([
         {
           name: nameOf(baseDocId),

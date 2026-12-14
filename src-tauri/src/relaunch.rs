@@ -15,6 +15,8 @@ use std::ffi::OsString;
 #[cfg(any(target_os = "macos", test))]
 use std::path::{Path, PathBuf};
 use tauri::AppHandle;
+#[cfg(target_os = "macos")]
+use tauri::Manager;
 
 /// Shell snippet passed to `/bin/sh -c` with `$1 = <pid>` and `$2 = <bundle.app>`.
 #[cfg(any(target_os = "macos", test))]

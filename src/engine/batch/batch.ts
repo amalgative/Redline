@@ -9,6 +9,7 @@ import { isEmptyWatermark, type WatermarkConfig } from "../watermark/watermark";
 import { getSymbol } from "../symbols/symbols";
 import { detectPattern } from "../sets/revisions";
 import { isEmptyHeaderFooter, type HeaderFooterConfig } from "../headers/headers";
+import { stem } from "./stem";
 import {
   cropNote,
   cropPagesInPlace,
@@ -35,6 +36,7 @@ export {
   rotatePagesInPlace,
   scopedPages,
   scopeNote,
+  stem,
   type CropInset,
   type Quarter90,
   type StampAnchor,
@@ -110,7 +112,7 @@ export interface BatchResult {
  * that writes `A-101.pdf.pdf` for one operation and `A-101.pdf` for another is
  * two features disagreeing about the same folder.
  */
-export const stem = (name: string): string => name.replace(/\.pdf$/i, "") || "document";
+/** Filename stem (`./stem.ts` holds the shared helper). */
 
 
 /* ── The batch runner ────────────────────────────────────────────────────── */

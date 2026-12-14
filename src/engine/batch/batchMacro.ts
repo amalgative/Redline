@@ -2,7 +2,8 @@ import { history } from "../commands/history";
 import { describeWriteFailure } from "../documents/encryption";
 import { effectSteps, replayMacro, type Macro, type StepOutcome } from "../macro/macro";
 import type { SecretRequest } from "../macro/secrets";
-import { stem, type BatchFileResult, type BatchInput, type BatchOutput } from "./batch";
+import { stem } from "./stem";
+import type { BatchFileResult, BatchInput, BatchOutput } from "./batch";
 
 /**
  * The Action Wizard's MULTI-DOCUMENT RUNNER — spec §39.0's other half, and
@@ -121,38 +122,14 @@ export interface MacroBatchHost {
   /**
    * Open `input` and make it the document conductor actions will target.
    * Resolves with its document id.
-   *
-   * ⚠ The runner never sets the active document itself — it has no store to
-   * reach. A host whose `open` leaves some other document active will replay the
-   * macro into that one, silently and forty times.
    */
   open(input: BatchInput): Promise<string>;
   /** The bytes to write for `docId`, with the macro's work in them. */
   bake(docId: string): Promise<Uint8Array>;
-  /**
-   * Discard `docId` and everything hanging off it.
-   *
-   * ⚠ Called in a `finally` for every file that opened, including the ones that
-   * failed. A batch that leaks a renderer per file exhausts memory partway
-   * through a set — which would fail the files that had not started yet for no
-   * reason of their own, the outcome `runBatch`'s sequential loop exists to
-   * avoid.
-   */
+  /** Discard `docId` and everything hanging off it. */
   close(docId: string): Promise<void>;
 }
 
-/**
- * ⚠⚠ **Module-level, because the two ends never meet** — the same reasoning
- * `macro.ts`'s `replaying` flag records. The host can only be built where
- * `finishOpen` and the dock api are (the App), and the callers are a conductor
- * action and a dialog, neither of which can be handed one through a prop.
- *
- * ⚠ A build with no host — a test, the web preview, a future headless daemon
- * that has not supplied its own — gets `null` and must SAY so. It must not fall
- * back to "run the macro against whatever happens to be open", which would take
- * a forty-file instruction and apply it once, to the wrong document, reporting
- * success.
- */
 let host: MacroBatchHost | null = null;
 
 /** Install the host. Pass `null` on teardown. */

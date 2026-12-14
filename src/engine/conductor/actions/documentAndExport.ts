@@ -11,7 +11,6 @@ import { assertAllowed, isAllowed, ALL_ALLOWED, isUnrestricted, refusalReason, r
 import { RestoreCommitCommand } from "../../commands/markupCommands";
 import { versionStoreFor } from "../../version/amedStore";
 import { checkout as checkoutCommit, commitMarkups, diffCommits, headCommit, listCommits as listVersionCommits, sheetHash, tagCommit } from "../../version/repo";
-import { encryptPdfBytes } from "../../security/encryptPdf";
 import { isEncryptedPdf } from "../../documents/encryption";
 import { writeFileBytes } from "../../../ipc/commands";
 import { readSignatures } from "../../sign/signatures";
@@ -21,7 +20,6 @@ import { useHeaderFooterStore } from "../../../state/headerFooterStore";
 import { readAttachments, formatSize, isSaveable, unsaveableReason } from "../../attachments/attachments";
 import { scanFormFields } from "../../forms/formScan";
 import { setFieldValues, signedFields, signedRefusal } from "../../forms/formValues";
-import { addFormField, deleteFormField, formFieldNames, renameFormField, setFieldProperties, setFieldRequired } from "../../forms/formWrite";
 import { DEFAULT_HEADER_FOOTER, isEmptyHeaderFooter } from "../../headers/headers";
 import { hasTauri } from "../../../ipc/commands";
 import { aiAsk, aiRunProfile, cancelTurn, runningTurns, MAX_HISTORY_TURNS } from "../../ai/runtime";
@@ -338,7 +336,10 @@ export function registerDocumentAndExportActions(): void {
       // the only guard. It stays because it refuses BEFORE loading the document
       // for a write, and it now uses the engine's own sentence rather than a
       // third hand-written copy of it.
-      const signed = await signedFields(rt.pdfBytes.slice(0));
+      const [{ addFormField }, signed] = await Promise.all([
+        import("../../forms/formWrite"),
+        signedFields(rt.pdfBytes.slice(0)),
+      ]);
       if (signed.length) throw new Error(signedRefusal(signed, "Adding a field"));
       const r = await addFormField(rt.pdfBytes.slice(0), {
         type: type as never,
@@ -408,6 +409,7 @@ export function registerDocumentAndExportActions(): void {
       newName: z.string().min(1),
     }),
     handler: async ({ docId, name, newName }) => {
+      const { renameFormField } = await import("../../forms/formWrite");
       await fieldWrite(docId, (pdf) => renameFormField(pdf, name, newName));
       return { name: newName, previousName: name, savedToDisk: false };
     },
@@ -425,6 +427,7 @@ export function registerDocumentAndExportActions(): void {
       required: z.boolean(),
     }),
     handler: async ({ docId, name, required }) => {
+      const { setFieldRequired } = await import("../../forms/formWrite");
       await fieldWrite(docId, (pdf) => setFieldRequired(pdf, name, required));
       return { name, required, savedToDisk: false };
     },
@@ -453,6 +456,7 @@ export function registerDocumentAndExportActions(): void {
       defaultValue: z.string().nullable().optional(),
     }),
     handler: async ({ docId, name, ...props }) => {
+      const { setFieldProperties } = await import("../../forms/formWrite");
       // ⚠ The rest-spread is what preserves "absent = leave alone": zod strips
       // unknown keys and leaves optional ones undefined, which is exactly the
       // contract `setFieldProperties` reads.
@@ -472,6 +476,7 @@ export function registerDocumentAndExportActions(): void {
       const id = resolveDocId(docId);
       const rt = docRegistry.get(id);
       if (!rt) throw new Error(`Document ${id} has no runtime — it is not open.`);
+      const { deleteFormField, formFieldNames } = await import("../../forms/formWrite");
       // ⚠ Measured BEFORE the write, because afterwards the answer is always no
       // — and "I deleted it" about a name that never existed is the report that
       // sends someone looking for a field that was never there.
@@ -727,6 +732,7 @@ export function registerDocumentAndExportActions(): void {
         if (typeof v === "boolean") permissions[k as Capability] = v;
       }
 
+      const { encryptPdfBytes } = await import("../../security/encryptPdf");
       const bytes = await encryptPdfBytes(rt.pdfBytes.slice(0), {
         ownerPassword,
         userPassword: userPassword ?? "",

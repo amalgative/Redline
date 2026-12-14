@@ -4,14 +4,13 @@ import { conductor } from "../conductor";
 import { useDocumentsStore } from "../../../state/documentsStore";
 import { sceneOf, useSceneStore } from "../../../state/sceneStore";
 import { useSettingsStore } from "../../../state/settingsStore";
-import { docRegistry } from "../../documents/registry";
-import { estimateOcr, trimmedChars } from "../../ocr/pipeline";
-import { usePageModelStore } from "../../../state/pageModelStore";
+import { docRegistry, exportSourcesFor, replaceDocumentBytes } from "../../documents/registry";
+import { usePageModelStore, resolvePageLabel } from "../../../state/pageModelStore";
 import { useCalibrationStore } from "../../../state/calibrationStore";
 import { useLegendStore } from "../../../state/legendStore";
-import { writeFileBytes } from "../../../ipc/commands";
+import { arrayBufferToBase64, hasTauri, readFileBytes, writeFileBytes, writeTextFile } from "../../../ipc/commands";
 import { exportXfdf } from "../../export/xfdf";
-import { serializeMarkups, MARKUPS_EXPORT_META, type MarkupsExportFormat } from "../../export/markupsExport";
+import type { MarkupsExportFormat } from "../../export/markupsExport";
 import { buildPageSpace } from "../../export/pageSpace";
 import { exportAnnotatedPdf } from "../../export/exportPdf";
 import { countDegrades, summarizeDegrades } from "../../export/degradeSummary";
@@ -19,24 +18,13 @@ import { summarizeFontFallbacks } from "../../fonts/fontFallbackSummary";
 import type { FontFallback } from "../../fonts/prepareFace";
 import { exportFontsNow } from "../../../state/fontStore";
 import type { AnnotDegrade } from "../../export/pdfAnnots";
-import { exportSourcesFor } from "../../documents/registry";
-import { readProperties, writeProperties, EDITABLE_FIELDS } from "../../documents/properties";
-import { analyzeDocument, reduceFileSize, repairPdf, DEFAULT_OPTIMIZE_OPTIONS, savedPercent, type OptimizeOptions } from "../../documents/optimize";
-import { replaceDocumentBytes } from "../../documents/registry";
-import { describePreflight, preflight } from "../../preflight/rules";
-import { arrayBufferToBase64 } from "../../../ipc/commands";
-import { flattenDocument, unflattenDocument } from "../../flatten/flattenRun";
+import type { OptimizeOptions } from "../../documents/optimize";
 import { unflattenable } from "../../flatten/flatten";
 import { useFlattenStore } from "../../../state/flattenStore";
 import { headerCtxFor, legendCtxFor, resolveExportLabels } from "../../export/exportContext";
 import { useHeaderFooterStore } from "../../../state/headerFooterStore";
 import { useWatermarkStore } from "../../../state/watermarkStore";
-import { buildSummary, renderSummaryPdf } from "../../export/summaryReport";
 import { useXfdfVaultStore } from "../../../state/xfdfVaultStore";
-import { writeTextFile, hasTauri } from "../../../ipc/commands";
-import { readFileBytes } from "../../../ipc/commands";
-import { combineDocuments } from "../../documents/combine";
-import { resolvePageLabel } from "../../../state/pageModelStore";
 import { useSpacesStore } from "../../../state/spacesStore";
 import { useStitchStore } from "../../../state/stitchStore";
 import { useFlagsStore } from "../../../state/flagsStore";
@@ -151,6 +139,7 @@ export function registerExportActions(): void {
     handler: async ({ docId, format, path }) => {
       const id = resolveDocId(docId);
       const scene = sceneOf(useSceneStore.getState(), id);
+      const { serializeMarkups, MARKUPS_EXPORT_META } = await import("../../export/markupsExport");
       // ⚠ "xfdf" is excluded from this action's enum on purpose: it needs the
       // pageSpace mapping, and `serializeMarkups` cannot report `skipped`.
       // export.xfdf exists precisely so neither is lost.
@@ -202,6 +191,7 @@ export function registerExportActions(): void {
       const scene = sceneOf(useSceneStore.getState(), id);
       const labels = docRegistry.get(id)?.pageLabels ?? null;
       const reportTitle = title ?? "Markups Summary";
+      const { buildSummary, renderSummaryPdf } = await import("../../export/summaryReport");
       const summary = buildSummary(
         scene.markups,
         { title: reportTitle, onlyWithComments: onlyWithComments ?? false, groupBy },
@@ -365,6 +355,7 @@ export function registerExportActions(): void {
       const id = resolveDocId(docId);
       const rt = docRegistry.get(id);
       if (!rt) throw new Error(`Document ${id} has no runtime — it is not open.`);
+      const { readProperties, EDITABLE_FIELDS } = await import("../../documents/properties");
       const { props, security } = await readProperties(rt.pdfBytes.slice(0));
       return {
         ...props,
@@ -408,6 +399,7 @@ export function registerExportActions(): void {
       if (!given.length) {
         throw new Error("Nothing to change — pass at least one of title, author, subject or keywords.");
       }
+      const { readProperties, writeProperties } = await import("../../documents/properties");
       const { props } = await readProperties(rt.pdfBytes.slice(0));
       // ⚠ Merge onto the CURRENT values: writeProperties sets all four, so
       // sending only `title` with the rest defaulted would blank the others.
@@ -456,6 +448,7 @@ export function registerExportActions(): void {
       const id = resolveDocId(docId);
       const rt = docRegistry.get(id);
       if (!rt) throw new Error(`Document ${id} has no runtime — it is not open.`);
+      const { analyzeDocument, reduceFileSize, DEFAULT_OPTIMIZE_OPTIONS, savedPercent } = await import("../../documents/optimize");
       if (analyzeOnly) {
         const candidates = await analyzeDocument(rt.pdfBytes.slice(0));
         return {
@@ -537,6 +530,7 @@ export function registerExportActions(): void {
       /* ⚠ The page MODEL's length, not the renderer's: inserted, extracted and
          blank pages make the two disagree, and this must answer for the pages a
          run would visit. Same source `document.getProperties` uses. */
+      const { estimateOcr, trimmedChars } = await import("../../ocr/pipeline");
       const count = usePageModelStore.getState().modelOf(id).length || rt.renderer.pageCount();
       const wanted = pages?.length ? pages.filter((p) => p >= 0 && p < count) : Array.from({ length: count }, (_, i) => i);
       const counts: { page: number; chars: number }[] = [];
@@ -579,6 +573,7 @@ export function registerExportActions(): void {
       const rt = docRegistry.get(id);
       if (!rt) throw new Error(`Document ${id} has no runtime — it is not open.`);
       requireFileWrites("a repaired PDF", false);
+      const { repairPdf } = await import("../../documents/optimize");
       const r = await repairPdf(rt.pdfBytes.slice(0));
       await writeFileBytes(path, r.bytes);
       return {
@@ -614,6 +609,7 @@ export function registerExportActions(): void {
       const id = resolveDocId(docId);
       const rt = docRegistry.get(id);
       if (!rt) throw new Error(`Document ${id} has no runtime — it is not open.`);
+      const { preflight, describePreflight } = await import("../../preflight/rules");
       const r = await preflight(rt.pdfBytes.slice(0), standard ?? "pdfx1a");
       return { ...r, summary: describePreflight(r) };
     },
@@ -639,6 +635,7 @@ export function registerExportActions(): void {
         const bytes = await readFileBytes(path);
         sources.push({ name: path.split(/[\\/]/).pop() ?? path, bytes: new Uint8Array(bytes) });
       }
+      const { combineDocuments } = await import("../../documents/combine");
       const r = await combineDocuments(sources, { bookmarks, attachments, layers });
       const report = {
         pages: r.pages,
@@ -686,6 +683,7 @@ export function registerExportActions(): void {
     handler: async ({ docId, scope, allowRecovery }) => {
       const id = resolveDocId(docId);
       const recover = allowRecovery ?? true;
+      const { flattenDocument } = await import("../../flatten/flattenRun");
       const r = await flattenDocument(id, scope ?? { kind: "all" }, recover);
       if (!r.flattened) {
         // ⚠ Nothing matched is a legitimate answer and must not read as
@@ -722,6 +720,7 @@ export function registerExportActions(): void {
     params: z.object({ docId: z.string().optional() }),
     handler: async ({ docId }) => {
       const id = resolveDocId(docId);
+      const { unflattenDocument } = await import("../../flatten/flattenRun");
       const available = unflattenable(useFlattenStore.getState().ofDoc(id));
       const restored = await unflattenDocument(id);
       return {

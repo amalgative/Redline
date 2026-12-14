@@ -19,6 +19,21 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.7.11 R — 2026-12-13
+### Added
+
+### Changed
+
+- Extracted print, multi-file batch/macro, page-labeling, and OCR shell handlers from `src/ui/App.tsx` into dedicated `src/ui/shell/` hooks and lazy-loaded on-demand dialogs/engines (`DocusignSendDialog`, `eraseRun`, `batch`, `hotFolder`, `printRun`, `combine`, `preflight`, `optimize`, `formWrite`, `flattenRun`, `summaryReport`, OCR pipeline) to reduce the entry JavaScript bundle.
+
+### Fixed
+
+- Fixed macOS compilation of `src-tauri/src/relaunch.rs` (`use tauri::Manager;` under `#[cfg(target_os = "macos")]` for `app.env()`).
+
+### Removed
+
+---
+
 ## 0.7.10 R — 2026-12-13
 ### Added
 

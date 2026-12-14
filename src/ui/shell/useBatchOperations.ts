@@ -1,0 +1,467 @@
+import { useCallback, useRef, useState } from "react";
+import type { BatchFileResult, BatchOp } from "../../engine/batch/batch";
+import type { LinkHit, SheetRef, TextPiece } from "../../engine/batch/batchLink";
+import { macroBatchHost, macroBatchProblem, runMacroBatch, summarizeMacroBatch, type MacroBatchFileResult } from "../../engine/batch/batchMacro";
+import { parseMacro } from "../../engine/macro/macro";
+import { conductor } from "../../engine/conductor/conductor";
+import { docRegistry } from "../../engine/documents/registry";
+import { PdfJsRenderer } from "../../engine/render/PdfJsRenderer";
+import { pickSaveDirectory, readPdfBytes, writeFileBytes } from "../../ipc/commands";
+import { currentAuthor } from "../../state/authorStore";
+import { useDocumentsStore } from "../../state/documentsStore";
+import { askPassword } from "../../state/passwordStore";
+import type { BatchKind } from "../BatchDialog";
+
+interface BatchOperationsDeps {
+  setError: (msg: string | null) => void;
+}
+
+/** Read multiple PDF files from disk as `{ name, bytes }` batch inputs. */
+async function readBatchFiles(paths: string[]) {
+  const out = [];
+  for (const path of paths) {
+    out.push({ name: path.split(/[\\/]/).pop() ?? path, bytes: new Uint8Array(await readPdfBytes(path)) });
+  }
+  return out;
+}
+
+/**
+ * Multi-file Automate batch and macro-runner state + handlers extracted from `App.tsx`.
+ */
+export function useBatchOperations({ setError }: BatchOperationsDeps) {
+  const [batchKind, setBatchKind] = useState<BatchKind | null>(null);
+  const [batchFiles, setBatchFiles] = useState<string[]>([]);
+  const [slipFiles, setSlipFiles] = useState<string[]>([]);
+  const [batchRunning, setBatchRunning] = useState<{ index: number; total: number; name: string } | null>(null);
+  /**
+   * The in-flight §380 comparison, so closing the dialog can stop it.
+   *
+   * ⚠ Only Batch Compare needs this. The other batches are byte edits measured
+   * in milliseconds per file; this one rasterizes every page of every pair, so
+   * abandoning the dialog without cancelling leaves minutes of work running and
+   * then writes files nobody is waiting for.
+   */
+  const compareRunRef = useRef<{ cancel: () => void } | null>(null);
+  const [batchResults, setBatchResults] = useState<BatchFileResult[] | null>(null);
+  const [batchSummary, setBatchSummary] = useState<string | null>(null);
+
+  const openBatch = useCallback((kind: BatchKind) => {
+    setBatchKind(kind);
+    setBatchFiles([]);
+    setSlipFiles([]);
+    setBatchResults(null);
+    setBatchSummary(null);
+  }, []);
+
+  /* ── Automate ▸ Script… — §39.0's macro runner over MANY FILES ──────────── */
+  const [macroOpen, setMacroOpen] = useState(false);
+  const [macroFiles, setMacroFiles] = useState<string[]>([]);
+  const [macroText, setMacroText] = useState("");
+  const [macroContinue, setMacroContinue] = useState(false);
+  const [macroRunning, setMacroRunning] = useState<{ index: number; total: number; name: string } | null>(null);
+  const [macroResults, setMacroResults] = useState<MacroBatchFileResult[] | null>(null);
+  const [macroSummary, setMacroSummary] = useState<string | null>(null);
+
+  const openMacroRunner = useCallback(() => {
+    setMacroOpen(true);
+    setMacroFiles([]);
+    setMacroResults(null);
+    setMacroSummary(null);
+  }, []);
+
+  /**
+   * Run the macro over the chosen files.
+   *
+   * ⚠⚠ **The refusals happen BEFORE the folder is chosen**, which is this
+   * file's rule for every batch: cancelling must cost nothing, and a run refused
+   * after the picker has been answered has spent the user's attention for
+   * nothing. The dialog already shows the same sentence — this re-asks the
+   * ENGINE rather than trusting the dialog's copy, because the two can only
+   * agree if one of them is the authority.
+   *
+   * ⚠ The previously active document is restored afterwards. Every file the
+   * batch opens becomes the active one in turn (that is how the steps reach it),
+   * so without this a run leaves the user looking at whatever dockview activated
+   * when the last worker closed.
+   */
+  const runScriptBatch = useCallback(async () => {
+    if (!macroFiles.length) return;
+    const parsed = parseMacro(macroText);
+    if (!parsed.ok) {
+      setError(parsed.error);
+      return;
+    }
+    const problem = macroBatchProblem(parsed.macro, (n) => conductor.has(n));
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    const host = macroBatchHost();
+    if (!host) {
+      setError("Running a macro over many files needs a window that can open documents.");
+      return;
+    }
+    const wasActive = useDocumentsStore.getState().activeDocId;
+    try {
+      setError(null);
+      setMacroResults(null);
+      setMacroSummary(null);
+      const dir = await pickSaveDirectory();
+      if (dir === null) return;
+      const inputs = await readBatchFiles(macroFiles);
+      const result = await runMacroBatch(inputs, parsed.macro, host, {
+        ...(macroContinue ? { continueOnError: true } : {}),
+        // ⚠ The same prompt `macro.run` uses. Once per file — see
+        // `MacroBatchOptions.secret` for why the runner does not cache it.
+        secret: (req) =>
+          askPassword({
+            name: `step ${req.index + 1} — ${req.action}`,
+            reason: "macro",
+            attempt: 1,
+            question:
+              `This macro's step ${req.index + 1} (${req.action}) needs the ${req.field}. ` +
+              `Macro files never store passwords, so it was not saved with the recording.`,
+          }),
+        onProgress: (index, name) => setMacroRunning({ index, total: inputs.length, name }),
+      });
+      for (const f of result.files) {
+        await writeFileBytes(dir ? `${dir}/${f.name}` : f.name, f.bytes);
+      }
+      setMacroResults(result.results);
+      setMacroSummary(summarizeMacroBatch(result));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setMacroRunning(null);
+      if (wasActive && docRegistry.has(wasActive)) useDocumentsStore.getState().setActiveDoc(wasActive);
+    }
+  }, [macroFiles, macroText, macroContinue, setError]);
+
+  /** §390 — pair each sheet with its new revision and swap the content. */
+  const runSlipSheetOp = useCallback(async () => {
+    if (!batchFiles.length || !slipFiles.length) return;
+    try {
+      setError(null);
+      setBatchResults(null);
+      const dir = await pickSaveDirectory();
+      if (dir === null) return;
+      const { runSlipSheet, summarize } = await import("../../engine/batch/batch");
+      const targets = await readBatchFiles(batchFiles);
+      const replacements = await readBatchFiles(slipFiles);
+      const result = await runSlipSheet(targets, replacements, (index, name) =>
+        setBatchRunning({ index, total: targets.length, name }),
+      );
+      for (const f of result.files) await writeFileBytes(dir ? `${dir}/${f.name}` : f.name, f.bytes);
+      setBatchResults(result.results);
+      setBatchSummary(summarize(result));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBatchRunning(null);
+    }
+  }, [batchFiles, slipFiles, setError]);
+
+  /** §382 Batch Overlay — stack a group of files, or one file's pages, as layers. */
+  const runBatchOverlayOp = useCallback(async () => {
+    if (!batchFiles.length) return;
+    try {
+      setError(null);
+      setBatchResults(null);
+      const dir = await pickSaveDirectory();
+      if (dir === null) return;
+      const { runBatchOverlay, summarizeOverlay } = await import("../../engine/batch/batchOverlay");
+      const inputs = await readBatchFiles(batchFiles);
+      setBatchRunning({ index: 0, total: inputs.length, name: inputs[0]?.name ?? "" });
+      const res = await runBatchOverlay(inputs);
+      for (const f of res.files) await writeFileBytes(dir ? `${dir}/${f.name}` : f.name, f.bytes);
+      // ⚠ One output from many inputs, so the per-file rows report what each
+      // input BECAME — a layer, or a failure — rather than a file it produced.
+      setBatchResults([
+        ...res.layers.map((name) => ({ input: name, outputs: res.files.map((f) => f.name), note: "layer" })),
+        ...res.failed.map((f) => ({ input: f.input, outputs: [], error: f.error })),
+      ]);
+      setBatchSummary(summarizeOverlay(res));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBatchRunning(null);
+    }
+  }, [batchFiles, setError]);
+
+  /**
+   * §380 Batch Compare — compare two groups of drawings and cloud the differences.
+   *
+   * ⚠ Unlike every other batch, this one can take minutes: it rasterizes every
+   * page of every pair. `batchRunning` drives the dialog's progress line, and the
+   * run is cancellable — closing the dialog mid-run must stop the work rather
+   * than leave it burning a core and writing files nobody is waiting for.
+   */
+  const runBatchCompareOp = useCallback(async () => {
+    if (!batchFiles.length || !slipFiles.length) return;
+    try {
+      setError(null);
+      setBatchResults(null);
+      // The output folder is chosen BEFORE any work, as with every other batch:
+      // cancelling here must cost nothing, and asking after a long run would
+      // strand the results.
+      const dir = await pickSaveDirectory();
+      if (dir === null) return;
+      const { runBatchCompare, summarizeCompare } = await import("../../engine/batch/batchCompare");
+      const originals = await readBatchFiles(batchFiles);
+      const revised = await readBatchFiles(slipFiles);
+      const run = runBatchCompare(
+        originals,
+        revised,
+        { author: currentAuthor() },
+        {
+          onProgress: (index, total, name) => setBatchRunning({ index, total, name }),
+        },
+      );
+      compareRunRef.current = run;
+      const result = await run.done;
+      compareRunRef.current = null;
+      for (const f of result.files) await writeFileBytes(dir ? `${dir}/${f.name}` : f.name, f.bytes);
+      // ⚠ Mapped into the shared results shape, which carries only name/outputs/
+      // error — the per-sheet difference counts live in the summary line, so a
+      // sheet that compared clean is still listed rather than vanishing.
+      setBatchResults(
+        result.results.map((r) => ({
+          input: `${r.input} ↔ ${r.comparedWith}`,
+          outputs: r.outputs,
+          ...(r.error
+            ? { error: r.error }
+            : r.outputs.length
+              ? {}
+              // ⚠ A `note`, NOT an error — identical sheets are the answer, not a
+              // fault. It still says how many pages were read, so "compared and
+              // clean" cannot be mistaken for "never compared".
+              : { note: `no differences (${r.pagesCompared} page${r.pagesCompared === 1 ? "" : "s"} compared)` }),
+        })),
+      );
+      setBatchSummary(summarizeCompare(result));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      compareRunRef.current = null;
+      setBatchRunning(null);
+    }
+  }, [batchFiles, slipFiles, setError]);
+
+  /**
+   * §378 Batch Link — turn every sheet-number reference in a group of files into
+   * a link to the sheet it names.
+   *
+   * ⚠ Text extraction needs a RENDERER, so this lives here rather than in
+   * `engine/batch/batchLink.ts`, which stays pure and tested. Each file gets a
+   * throwaway renderer; they are destroyed as we go, because a drawing set is
+   * eighty files and holding eighty pdf.js documents open would exhaust memory.
+   *
+   * ⚠ Runs in TWO passes. The index has to be complete before any file is
+   * scanned — a reference on the first sheet to the last one must resolve, and a
+   * single pass would only ever link backwards.
+   */
+  const runBatchLinkOp = useCallback(async () => {
+    if (!batchFiles.length) return;
+    try {
+      setError(null);
+      setBatchResults(null);
+      const dir = await pickSaveDirectory();
+      if (dir === null) return;
+      const [
+        { buildSheetIndex, findSheetReferences, writeSheetLinks },
+        { linkPiecesForPage },
+        { summarize },
+      ] = await Promise.all([
+        import("../../engine/batch/batchLink"),
+        import("../../engine/batch/linkPieces"),
+        import("../../engine/batch/batch"),
+      ]);
+
+      const loaded: {
+        name: string;
+        bytes: Uint8Array;
+        labels: (string | null)[];
+        pages: number;
+        /** The label read FAILED — this file's sheets are absent from the index. */
+        labelsFailed: boolean;
+      }[] = [];
+      // Pass 1: read every file's sheet numbers.
+      for (const [i, path] of batchFiles.entries()) {
+        const name = path.split(/[\\/]/).pop() ?? path;
+        setBatchRunning({ index: i, total: batchFiles.length, name });
+        const bytes = new Uint8Array(await readPdfBytes(path));
+        const r = new PdfJsRenderer();
+        await r.load(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
+        let labels: (string | null)[] = [];
+        let labelsFailed = false;
+        try {
+          labels = (await r.pageLabels()) ?? [];
+        } catch {
+          labelsFailed = true;
+        }
+        loaded.push({ name, bytes, labels, pages: r.pageCount(), labelsFailed });
+        r.destroy();
+      }
+
+      const sheets: SheetRef[] = [];
+      for (const f of loaded) {
+        for (let p = 0; p < f.pages; p++) {
+          const label = (f.labels[p] ?? "").trim() || (f.pages === 1 ? f.name.replace(/\.[^.]+$/, "") : "");
+          if (label) sheets.push({ sheet: label, file: f.name, page: p });
+        }
+      }
+      const index = buildSheetIndex(sheets);
+
+      // Pass 2: scan each file's text and write its links.
+      const results: BatchFileResult[] = [];
+      const outFiles: { name: string; bytes: Uint8Array }[] = [];
+      for (const [i, f] of loaded.entries()) {
+        setBatchRunning({ index: i, total: loaded.length, name: f.name });
+        try {
+          const r = new PdfJsRenderer();
+          await r.load(f.bytes.buffer.slice(f.bytes.byteOffset, f.bytes.byteOffset + f.bytes.byteLength) as ArrayBuffer);
+          const hits: LinkHit[] = [];
+          /** Pages left unlinked because an input could not be read. */
+          const unreadable: { geometry: number[]; text: number[] } = { geometry: [], text: [] };
+          for (let p = 0; p < f.pages; p++) {
+            let geo;
+            try {
+              geo = await r.pageGeometry(p);
+            } catch {
+              unreadable.geometry.push(p);
+              continue;
+            }
+            let runs;
+            try {
+              runs = await r.getPageTextRuns(p);
+            } catch {
+              unreadable.text.push(p);
+              continue;
+            }
+            const pieces: TextPiece[] = linkPiecesForPage(runs, geo);
+            const selfSheet = (f.labels[p] ?? "").trim() || f.name.replace(/\.[^.]+$/, "");
+            hits.push(...findSheetReferences(pieces, p, index, { file: f.name, sheet: selfSheet }));
+          }
+          r.destroy();
+          const written = await writeSheetLinks(f.bytes, hits, f.name);
+          const gaps: string[] = [];
+          if (unreadable.geometry.length) {
+            gaps.push(
+              `${unreadable.geometry.length} page(s) left unlinked — the page geometry could not ` +
+                `be read, and a link placed without it would open the wrong part of the sheet`,
+            );
+          }
+          if (unreadable.text.length) {
+            gaps.push(`${unreadable.text.length} page(s) left unlinked — the text could not be read`);
+          }
+          if (f.labelsFailed) {
+            gaps.push(`this file's sheet numbers could not be read, so nothing links TO its sheets`);
+          }
+          const note = (base: string) => [base, ...gaps].filter(Boolean).join("; ");
+          if (written.written) {
+            outFiles.push({ name: f.name, bytes: written.bytes });
+            results.push({
+              input: f.name,
+              outputs: [f.name],
+              ...(gaps.length ? { note: note("").replace(/^; /, "") } : {}),
+            });
+          } else {
+            results.push({ input: f.name, outputs: [], note: note("no sheet references found") });
+          }
+        } catch (e) {
+          results.push({ input: f.name, outputs: [], error: e instanceof Error ? e.message : String(e) });
+        }
+      }
+
+      for (const f of outFiles) await writeFileBytes(dir ? `${dir}/${f.name}` : f.name, f.bytes);
+      setBatchResults(results);
+      setBatchSummary(summarize({ files: outFiles, results }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBatchRunning(null);
+    }
+  }, [batchFiles, setError]);
+
+  const runBatchOp = useCallback(
+    async (op: BatchOp) => {
+      if (!batchFiles.length) return;
+      try {
+        setError(null);
+        setBatchResults(null);
+        const toPrinter =
+          op.kind === "print" && "printer" in op.job.target && !!op.job.target.printer
+            ? op.job.target.printer
+            : null;
+        const dir = toPrinter ? "" : await pickSaveDirectory();
+        if (dir === null) return;
+        const { runBatch, summarize } = await import("../../engine/batch/batch");
+        const inputs = await readBatchFiles(batchFiles);
+        const result = await runBatch(inputs, op, (index, name) =>
+          setBatchRunning({ index, total: inputs.length, name }),
+        );
+        if (toPrinter && op.kind === "print") {
+          const { spoolComposedFiles } = await import("../../engine/print/printRun");
+          const spooled = await spoolComposedFiles(
+            result.files,
+            toPrinter,
+            op.job,
+            (index, name) => setBatchRunning({ index, total: result.files.length, name }),
+          );
+          const failed = new Map(spooled.filter((x) => !x.ok).map((x) => [x.name, x.error ?? "spooling failed"]));
+          for (const r of result.results) {
+            const bad = r.outputs.map((n) => failed.get(n)).find(Boolean);
+            if (bad) {
+              r.error = bad;
+              r.outputs = [];
+            }
+          }
+          result.files = result.files.filter((f) => !failed.has(f.name));
+        } else {
+          for (const f of result.files) {
+            await writeFileBytes(dir ? `${dir}/${f.name}` : f.name, f.bytes);
+          }
+        }
+        setBatchResults(result.results);
+        setBatchSummary(summarize(result));
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        setBatchRunning(null);
+      }
+    },
+    [batchFiles, setError],
+  );
+
+  return {
+    batchKind,
+    setBatchKind,
+    batchFiles,
+    setBatchFiles,
+    slipFiles,
+    setSlipFiles,
+    batchRunning,
+    compareRunRef,
+    batchResults,
+    batchSummary,
+    openBatch,
+    macroOpen,
+    setMacroOpen,
+    macroFiles,
+    setMacroFiles,
+    macroText,
+    setMacroText,
+    macroContinue,
+    setMacroContinue,
+    macroRunning,
+    macroResults,
+    macroSummary,
+    openMacroRunner,
+    runScriptBatch,
+    runSlipSheetOp,
+    runBatchOverlayOp,
+    runBatchCompareOp,
+    runBatchLinkOp,
+    runBatchOp,
+  };
+}
