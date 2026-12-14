@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { check as tauriCheck } from "@tauri-apps/plugin-updater";
 import { hasTauri, installSource } from "../ipc/commands";
 import type { InstallSource, UpdateOffer, UpdaterHost } from "./core/host";
@@ -59,8 +60,13 @@ export const redlineUpdaterHost: UpdaterHost = {
    * On Windows the installer has already ended this process, and relaunch never runs.
    */
   async installAndRestart() {
+    if (!hasTauri()) return;
     if (!pending) throw new Error("no update has been downloaded");
     await pending.install();
+    if (cachedSource === "macos-app") {
+      await invoke("relaunch_macos_app");
+      return;
+    }
     const { relaunch } = await import("@tauri-apps/plugin-process");
     await relaunch();
   },

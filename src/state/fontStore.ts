@@ -33,8 +33,10 @@ interface FontStore {
   /** Why the list is short or absent — shown by the picker (§62.1). */
   reason: string | null;
   source: FontSource;
-  /** Load once; later calls return the same promise's result. */
-  load(): Promise<void>;
+  /** Load once; later calls return the same promise's result (`retry` re-asks after unavailability). */
+  load(opts?: { retry?: boolean }): Promise<void>;
+  /** Load desktop fonts, or web fonts ONLY if `local-fonts` permission is already granted (never prompts). */
+  loadIfGranted(): Promise<void>;
   /** §62.3 — the export's lookup, or undefined when there is no list to look in. */
   exportFonts(): ExportFonts | undefined;
   /** Tests and probes only: swap the source and forget what was loaded. */
@@ -74,16 +76,40 @@ interface LocalFontData {
   blob(): Promise<Blob>;
 }
 
+/** True on web builds running in a browser exposing `window.queryLocalFonts()`. */
+export function supportsLocalFonts(): boolean {
+  if (hasTauri() || typeof window === "undefined") return false;
+  return typeof (window as unknown as { queryLocalFonts?: unknown }).queryLocalFonts === "function";
+}
+
 export const webSource = (): FontSource => ({
   kind: "web",
   async list() {
-    const query = (window as unknown as { queryLocalFonts?: () => Promise<LocalFontData[]> }).queryLocalFonts;
-    if (!query) throw new Error("NO_API");
+    const query =
+      typeof window !== "undefined"
+        ? (window as unknown as { queryLocalFonts?: () => Promise<readonly LocalFontData[]> }).queryLocalFonts
+        : undefined;
+    if (typeof query !== "function") throw new Error("NO_API");
     const all = await query.call(window);
-    return all
+    // ⚠ Chromium resolves `[]` instead of throwing when `local-fonts` permission is
+    // denied or called without user activation. Treat empty as denied so we do not
+    // lock into "ready" with 0 families and flag every font as not installed.
+    if (!all || all.length === 0) throw new Error("PERMISSION_DENIED");
+    const faces: SourceFace[] = [];
+    for (const d of all) {
+      const family = typeof d.family === "string" ? d.family.replace(/["']/g, "").trim() : "";
+      const postScriptName = typeof d.postscriptName === "string" ? d.postscriptName.trim() : "";
       // ⚠ Either name: macOS's system font is "System Font" by family and `.`-prefixed by PostScript name.
-      .filter((d) => !isPrivateFamily(d.family) && !isPrivateFamily(d.postscriptName))
-      .map((d) => ({ family: d.family, postScriptName: d.postscriptName, ...parseStyleName(d.style), handle: d }));
+      if (!family || isPrivateFamily(family) || isPrivateFamily(postScriptName)) continue;
+      // ⚠ Keep `handle: d` unspread so WebIDL prototype methods (`d.blob()`) stay intact.
+      faces.push({
+        family,
+        postScriptName,
+        ...parseStyleName(typeof d.style === "string" ? d.style : ""),
+        handle: d,
+      });
+    }
+    return faces;
   },
   async file(face) {
     const d = face.handle as LocalFontData;
@@ -105,10 +131,11 @@ export const useFontStore = create<FontStore>((set, get) => ({
   reason: null,
   source: defaultSource(),
 
-  load() {
-    if (get().status === "ready" || get().status === "unavailable") return Promise.resolve();
+  load(opts) {
+    if (get().status === "ready") return Promise.resolve();
+    if (get().status === "unavailable" && !opts?.retry) return Promise.resolve();
     if (inflight) return inflight;
-    set({ status: "loading" });
+    set({ status: "loading", reason: null });
     const source = get().source;
     inflight = source
       .list()
@@ -132,6 +159,26 @@ export const useFontStore = create<FontStore>((set, get) => ({
         inflight = null;
       });
     return inflight;
+  },
+
+  async loadIfGranted() {
+    const { status, source } = get();
+    if (status === "ready") return;
+    if (source.kind === "desktop") {
+      await get().load();
+      return;
+    }
+    if (source.kind !== "web" || !supportsLocalFonts()) return;
+    try {
+      const perms = typeof navigator !== "undefined" ? navigator.permissions : undefined;
+      if (!perms || typeof perms.query !== "function") return;
+      const perm = await perms.query({ name: "local-fonts" as PermissionName });
+      if (perm?.state !== "granted") return;
+    } catch {
+      return;
+    }
+    if (get().source !== source) return;
+    await get().load({ retry: true });
   },
 
   exportFonts() {
@@ -164,8 +211,7 @@ export const useFontStore = create<FontStore>((set, get) => ({
  * web preview never waits — its list costs a permission prompt (§62.1).
  */
 export async function exportFontsNow(): Promise<ExportFonts | undefined> {
-  const store = useFontStore.getState();
-  if (store.source.kind === "desktop") await store.load();
+  await useFontStore.getState().loadIfGranted();
   return useFontStore.getState().exportFonts();
 }
 
@@ -198,10 +244,9 @@ export function pdfaSourceFrom(faces: readonly SourceFace[], file: (f: SourceFac
   };
 }
 
-/** §58.1 — the converter's font source now; loads the list on the desktop first. */
+/** §58.1 — the converter's font source now; loads the list on desktop or granted web first. */
 export async function pdfaFontSourceNow(): Promise<PdfaFontSource> {
-  const store = useFontStore.getState();
-  if (store.source.kind === "desktop") await store.load();
+  await useFontStore.getState().loadIfGranted();
   const { faces, source } = useFontStore.getState();
   return pdfaSourceFrom(faces, (f) => source.file(f));
 }

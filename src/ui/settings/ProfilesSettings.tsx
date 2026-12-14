@@ -1,0 +1,81 @@
+import { useState } from "react";
+import { useProfilesStore } from "../../state/profilesStore";
+import { ProfileCreator } from "../ProfileCreator";
+
+/** Saved settings-template profiles & `.amedprofile` role workspace creator. */
+export function ProfilesSettings() {
+  const profiles = useProfilesStore((s) => s.profiles);
+  const activeProfileId = useProfilesStore((s) => s.activeProfileId);
+  const [newProfileName, setNewProfileName] = useState("");
+
+  return (
+    <section>
+      <p className="hint">
+        A profile is a saved snapshot of every setting (theme, layout,
+        toolbar / activity-bar arrangement, units, defaults…). Apply one to
+        switch your whole setup on the fly. Saving captures the current
+        settings; applying replaces them.
+      </p>
+
+      <h4>Saved profiles</h4>
+      {profiles.length === 0 && (
+        <p className="hint">No profiles yet — save the current settings below.</p>
+      )}
+      {profiles.map((p) => (
+        <div className="frow profile-row" key={p.id}>
+          <input
+            className="profile-name"
+            type="text"
+            value={p.name}
+            aria-label={`Profile name for ${p.name}`}
+            onChange={(e) => useProfilesStore.getState().rename(p.id, e.target.value)}
+          />
+          {activeProfileId === p.id && <span className="profile-active">active</span>}
+          <span className="profile-actions">
+            <button className="tool" onClick={() => useProfilesStore.getState().apply(p.id)}>Apply</button>
+            <button className="tool" title="Overwrite with the current settings"
+              onClick={() => useProfilesStore.getState().overwrite(p.id)}>Update</button>
+            <button className="tool danger" onClick={() => useProfilesStore.getState().remove(p.id)}>Delete</button>
+          </span>
+        </div>
+      ))}
+
+      <h4>Save current settings</h4>
+      <div className="frow">
+        <input
+          className="profile-name"
+          type="text"
+          placeholder="Profile name"
+          aria-label="New profile name"
+          value={newProfileName}
+          onChange={(e) => setNewProfileName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && newProfileName.trim()) {
+              useProfilesStore.getState().saveCurrent(newProfileName);
+              setNewProfileName("");
+            }
+          }}
+        />
+        <button
+          className="tool"
+          disabled={!newProfileName.trim()}
+          onClick={() => {
+            useProfilesStore.getState().saveCurrent(newProfileName);
+            setNewProfileName("");
+          }}
+        >
+          Save as new
+        </button>
+      </div>
+
+      {/*
+        ⚠ spec §23 / `Feature_list.md:17-19` — the five role workspaces,
+        the `.amedprofile` registry and the drag-and-drop Creator. A
+        SECOND axis, not more of the list above: a saved profile
+        replaces the whole settings template, a role view merges a
+        layout. `engine/settings/rolePresets.ts` carries the argument.
+      */}
+      <ProfileCreator />
+    </section>
+  );
+}

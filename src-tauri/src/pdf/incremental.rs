@@ -516,7 +516,7 @@ mod tests {
      * rather than looking like a test someone quietly dropped.
      */
     #[test]
-    fn an_xref_stream_base_is_APPENDED_TO_now_and_still_parses() {
+    fn an_xref_stream_base_is_appended_to_now_and_still_parses() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/sample.pdf");
         let base = match std::fs::read(path) {
             Ok(b) => b,
@@ -574,7 +574,7 @@ mod tests {
      * fixture and the table path proved only against a PDF this file wrote.
      */
     #[test]
-    fn a_real_TABLE_fixture_survives_the_append_and_still_parses() {
+    fn a_real_table_fixture_survives_the_append_and_still_parses() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/form-fields.pdf");
         let base = match std::fs::read(path) {
             Ok(b) => b,

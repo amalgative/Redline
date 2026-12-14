@@ -5,6 +5,7 @@ import {
   appearanceLines,
   computeAppearanceRegions,
   formatDisplayDate,
+  previewCanvasSize,
 } from "./signAppearance.ts";
 
 test("appearanceLines respects field and label toggles", () => {
@@ -66,6 +67,24 @@ test("computeAppearanceRegions splits left, top, background, and graphic-only cl
   });
   assert.ok(only.imgBox);
   assert.equal(only.textBox, null);
+
+  const bg = computeAppearanceRegions({
+    width: 240,
+    height: 80,
+    hasGraphic: true,
+    hasText: true,
+    layout: "background",
+  });
+  assert.deepEqual(bg.imgBox, bg.textBox);
+});
+
+test("previewCanvasSize preserves aspect ratio within bounded preview box", () => {
+  assert.deepEqual(previewCanvasSize(0, 0), { width: 360, height: 112 });
+  assert.deepEqual(previewCanvasSize(240, 80), { width: 360, height: 120 });
+  assert.deepEqual(previewCanvasSize(120, 120), { width: 180, height: 180 });
+  const tall = previewCanvasSize(80, 160);
+  assert.equal(tall.height, 180);
+  assert.equal(tall.width, 140); // clamped to minimum width 140
 });
 
 test("formatDisplayDate formats deterministic UTC strings", () => {

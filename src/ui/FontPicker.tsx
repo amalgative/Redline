@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "re
 import { createPortal } from "react-dom";
 import { Tooltip } from "./common/Tooltip";
 import { DEFAULT_FAMILIES, filterFamilies, type FontFamilyEntry } from "../engine/fonts/fontCatalog";
-import { useFontStore } from "../state/fontStore";
+import { supportsLocalFonts, useFontStore } from "../state/fontStore";
 import { cssFontFamily } from "../engine/fonts/cssFamily";
 
 /**
@@ -12,8 +12,10 @@ import { cssFontFamily } from "../engine/fonts/cssFamily";
  * ⚠ Redline-only, not in `ui/common/`: `Select` there is held byte-identical with
  * Draft (the landing rule), and a search field is not a change to make to a shared
  * control from one side.
- * ⚠ It opens the list on FIRST OPEN, never at mount: in the web preview that is the
- * moment the browser asks for permission, and §62.1 forbids asking at launch.
+ * ⚠ In the web preview, opening the picker silently reads local fonts only if
+ * `local-fonts` permission is already granted, and otherwise offers an explicit
+ * `"Load system fonts…"` button so clicking it provides user activation without
+ * ambushing users on first dropdown open or at launch (§62.1).
  */
 
 /** Rows rendered at once. Past this the user is asked to keep typing — a thousand
@@ -33,7 +35,7 @@ export function FontPicker({
   onChange: (family: string) => void;
   tooltipPlacement?: "top" | "bottom" | "left" | "right";
 }) {
-  const { status, families, reason, load } = useFontStore();
+  const { status, families, reason, source, load, loadIfGranted } = useFontStore();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState(0);
@@ -55,6 +57,7 @@ export function FontPicker({
   const shown = useMemo(() => filterFamilies(all, query), [all, query]);
   const visible = shown.slice(0, ROW_LIMIT);
   const installed = status !== "ready" || all.some((f) => f.name.toLowerCase() === value.trim().toLowerCase());
+  const canLoadLocalFonts = source.kind === "web" && status !== "ready" && supportsLocalFonts();
 
   const close = (refocus = true) => {
     setOpen(false);
@@ -63,7 +66,12 @@ export function FontPicker({
     if (refocus) btnRef.current?.focus();
   };
   const openMenu = () => {
-    void load();
+    if (source.kind === "web") {
+      if (supportsLocalFonts()) void loadIfGranted();
+      else void load();
+    } else {
+      void load();
+    }
     setHighlight(0);
     setOpen(true);
   };
@@ -87,7 +95,7 @@ export function FontPicker({
       width: r.width,
       ...(openUp ? { bottom: window.innerHeight - r.top + 2 } : { top: r.bottom + 2 }),
     });
-  }, [open]);
+  }, [open, status]);
 
   /* ⚠⚠ Focus AFTER the popup is positioned, never in the effect above. Until `pos`
      is set the popup is `visibility: hidden`, and a hidden input silently refuses
@@ -115,7 +123,7 @@ export function FontPicker({
       window.removeEventListener("mousedown", onDown, true);
       window.removeEventListener("keydown", onEsc, true);
     };
-  }, [open]);
+  }, [open, status]);
 
   useEffect(() => setHighlight(0), [query]);
 
@@ -218,6 +226,18 @@ export function FontPicker({
                 </div>
               )}
             </div>
+            {canLoadLocalFonts && (
+              <button
+                type="button"
+                className="tool"
+                data-load-local-fonts
+                disabled={status === "loading"}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => void load({ retry: true })}
+              >
+                Load system fonts…
+              </button>
+            )}
           </div>,
           document.body,
         )}

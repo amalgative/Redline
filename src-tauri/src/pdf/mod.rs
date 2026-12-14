@@ -28,6 +28,7 @@ pub mod dss;
 pub mod incremental;
 pub mod objects;
 pub mod sign;
+mod sign_appearance;
 pub mod verify;
 
 /// Everything this module can fail at.
@@ -48,6 +49,7 @@ pub enum PdfError {
     /// Declared in §0.1 and not built yet. ⚠ Named rather than silent: a verb
     /// that returns a plausible-looking result it did not compute is the failure
     /// this whole codebase keeps writing tests against.
+    #[allow(dead_code)]
     NotImplemented(&'static str),
 }
 
@@ -67,6 +69,7 @@ impl std::error::Error for PdfError {}
 pub type Result<T> = std::result::Result<T, PdfError>;
 
 /// Encryption parameters — §0.1's second verb.
+#[allow(dead_code)]
 #[derive(Debug, Clone, Default)]
 pub struct EncryptParams {
     pub owner_password: String,
@@ -74,11 +77,13 @@ pub struct EncryptParams {
 }
 
 /// §0.1 verb 2. Not built — `spec_hard.md` §H7 owns it.
+#[allow(dead_code)]
 pub fn encrypt(_base: &[u8], _params: EncryptParams) -> Result<Vec<u8>> {
     Err(PdfError::NotImplemented("PDF encryption (§0.1 verb 2)"))
 }
 
 /// §0.1 verb 3. Not built — content editing is 🔴 in the spec's own ranking.
+#[allow(dead_code)]
 pub fn rewrite_content_stream(_base: &[u8], _page: u32, _ops: &[u8]) -> Result<Vec<u8>> {
     Err(PdfError::NotImplemented("content-stream rewriting (§0.1 verb 3)"))
 }

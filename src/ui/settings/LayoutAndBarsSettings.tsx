@@ -1,0 +1,218 @@
+import { type Edge, type LayoutSettings } from "../../engine/settings/schema";
+import { useSettingsStore } from "../../state/settingsStore";
+import { Select } from "../common/Select";
+import { PanelIcon } from "../icons";
+import {
+  isActivityPanelVisible,
+  isPanelEnabled,
+  orderActivityPanels,
+} from "../panels/activityPanels";
+import { orderToolGroups } from "../toolList";
+
+const EDGE_OPTIONS: { value: Edge; label: string }[] = [
+  { value: "left", label: "Left" },
+  { value: "right", label: "Right" },
+  { value: "top", label: "Top" },
+  { value: "bottom", label: "Bottom" },
+];
+
+const STARTUP_OPTIONS: { value: "none" | "pages" | "bookmarks" | "layers"; label: string }[] = [
+  { value: "none", label: "None" },
+  { value: "pages", label: "Pages" },
+  { value: "bookmarks", label: "Bookmarks" },
+  { value: "layers", label: "Layers" },
+];
+
+function useLayoutActions() {
+  const settings = useSettingsStore((s) => s.settings);
+  const update = useSettingsStore((s) => s.update);
+  const setLayout = (p: Partial<LayoutSettings>) =>
+    update((s) => ({ ...s, layout: { ...s.layout, ...p } }));
+  return { settings, setLayout };
+}
+
+/** Dock positions and quick-settings bar visibility. */
+export function LayoutSettingsTab() {
+  const { settings, setLayout } = useLayoutActions();
+  return (
+    <section>
+      <h4>Interface element locations</h4>
+      <label className="frow"><span>Activity bar</span>
+        <Select<Edge> value={settings.layout.activityBar} ariaLabel="Activity bar position"
+          onChange={(v) => setLayout({ activityBar: v })} options={EDGE_OPTIONS} /></label>
+      <label className="frow"><span>Panels (Pages / Bookmarks / Layers)</span>
+        <Select<Edge> value={settings.layout.drawers} ariaLabel="Panels position"
+          onChange={(v) => setLayout({ drawers: v })} options={EDGE_OPTIONS} /></label>
+      <label className="frow"><span>Tool bar</span>
+        <Select<Edge> value={settings.layout.toolbar} ariaLabel="Tool bar position"
+          onChange={(v) => setLayout({ toolbar: v })} options={EDGE_OPTIONS} /></label>
+      <label className="frow"><span>Quick settings bar</span>
+        <Select<"top" | "bottom" | "left" | "right" | "off"> value={settings.layout.quickSettings} ariaLabel="Quick settings bar"
+          onChange={(v) => setLayout({ quickSettings: v })}
+          options={[
+            { value: "top", label: "Top" },
+            { value: "bottom", label: "Bottom" },
+            { value: "left", label: "Left" },
+            { value: "right", label: "Right" },
+            { value: "off", label: "Off" },
+          ]} /></label>
+      <label className="frow"><span>Always show quick settings bar</span>
+        <input type="checkbox" checked={settings.layout.quickSettingsAlways}
+          onChange={(e) => setLayout({ quickSettingsAlways: e.target.checked })} /></label>
+      <label className="frow"><span>Reserve its space when hidden (no layout jump)</span>
+        <input type="checkbox" checked={settings.layout.quickSettingsReserveSpace}
+          onChange={(e) => setLayout({ quickSettingsReserveSpace: e.target.checked })} /></label>
+      <p className="hint">
+        Where the interface rails and drawers dock. Drawers open just inside their
+        edge — between the rail and the document. The quick settings bar shows
+        context-sensitive style controls; "Always show" keeps it visible even with no
+        tool or selection active (it then edits the default style). "Reserve its space"
+        keeps its slot when it auto-hides so the activity bar, tool bar, and document
+        don't jump. Changes apply live.
+      </p>
+    </section>
+  );
+}
+
+/** Toggle visibility of individual status bar widgets. */
+export function StatusBarSettingsTab() {
+  const { settings, setLayout } = useLayoutActions();
+  return (
+    <section>
+      <h4>Status bar elements</h4>
+      {(
+        [
+          ["markupList", "Markups list toggle"],
+          ["viewport", "Viewport controls (page view · 1:1 · fit)"],
+          ["layout", "Layout & new view"],
+          ["pages", "Page navigation"],
+          ["zoom", "Zoom"],
+          ["snap", "Snapping on / off"],
+          ["scale", "Scale"],
+          ["cursorLocation", "Cursor location (x, y)"],
+          ["fileName", "Current file name"],
+        ] as const
+      ).map(([key, label]) => (
+        <label className="frow" key={key}>
+          <span>{label}</span>
+          <input
+            type="checkbox"
+            checked={settings.layout.statusBar[key]}
+            aria-label={`Show ${label} in the status bar`}
+            onChange={(e) =>
+              setLayout({ statusBar: { ...settings.layout.statusBar, [key]: e.target.checked } })
+            }
+          />
+        </label>
+      ))}
+      <p className="hint">
+        Show or hide each element of the footer status bar. The page navigation stays
+        centred; hidden elements simply drop out. Changes apply live.
+      </p>
+    </section>
+  );
+}
+
+/** Toolbar column layout and tool-group visibility/order. */
+export function ToolbarSettingsTab() {
+  const { settings, setLayout } = useLayoutActions();
+  const moveToolGroup = (id: string, dir: -1 | 1) => {
+    const ids = orderToolGroups(settings.layout.toolGroupOrder).map((g) => g.id);
+    const i = ids.indexOf(id);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    setLayout({ toolGroupOrder: ids });
+  };
+
+  return (
+    <section>
+      <label className="frow"><span>Columns</span>
+        <Select<"1" | "2"> value={String(settings.layout.toolbarColumns) as "1" | "2"} ariaLabel="Tool bar columns"
+          onChange={(v) => setLayout({ toolbarColumns: v === "2" ? 2 : 1 })}
+          options={[{ value: "1", label: "1 (single)" }, { value: "2", label: "2 (wide)" }]} /></label>
+      <p className="hint">Number of icons across the tool chest.</p>
+
+      <h4>Toolbar groups</h4>
+      {orderToolGroups(settings.layout.toolGroupOrder).map((g, i, arr) => (
+        <div className="frow" key={g.id}>
+          <span>{g.label}</span>
+          <span className="act-reorder">
+            <button type="button" className="act-move" aria-label={`Move ${g.label} up`}
+              disabled={i === 0} onClick={() => moveToolGroup(g.id, -1)}>↑</button>
+            <button type="button" className="act-move" aria-label={`Move ${g.label} down`}
+              disabled={i === arr.length - 1} onClick={() => moveToolGroup(g.id, 1)}>↓</button>
+            <input
+              type="checkbox"
+              aria-label={`Show ${g.label} on the toolbar`}
+              checked={settings.layout.toolGroups[g.id] !== false}
+              onChange={(e) =>
+                setLayout({
+                  toolGroups: { ...settings.layout.toolGroups, [g.id]: e.target.checked },
+                })
+              }
+            />
+          </span>
+        </div>
+      ))}
+      <p className="hint">Show, hide, and reorder each tool group on the toolbar.</p>
+    </section>
+  );
+}
+
+/** Activity bar startup drawer and panel visibility/order. */
+export function ActivityBarSettingsTab() {
+  const { settings, setLayout } = useLayoutActions();
+  const moveActivityPanel = (id: string, dir: -1 | 1) => {
+    const ids = orderActivityPanels(settings.layout.activityPanelOrder).map((p) => p.id);
+    const i = ids.indexOf(id as (typeof ids)[number]);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    setLayout({ activityPanelOrder: ids });
+  };
+
+  return (
+    <section>
+      <label className="frow"><span>Open on startup</span>
+        <Select<"none" | "pages" | "bookmarks" | "layers">
+          value={settings.layout.startupPanel} ariaLabel="Panel to open on startup"
+          onChange={(v) => setLayout({ startupPanel: v })} options={STARTUP_OPTIONS} /></label>
+      <p className="hint">Which drawer opens automatically when the app launches.</p>
+
+      <h4>Panels</h4>
+      {orderActivityPanels(settings.layout.activityPanelOrder).map((p, i, arr) => (
+        <div className="frow" key={p.id}>
+          <span className="act-panel-name">
+            <PanelIcon id={p.id} />
+            {p.label}
+            {!isPanelEnabled(p) && <span className="hint"> — {p.reason}</span>}
+          </span>
+          <span className="act-reorder">
+            <button type="button" className="act-move" aria-label={`Move ${p.label} up`}
+              disabled={i === 0} onClick={() => moveActivityPanel(p.id, -1)}>↑</button>
+            <button type="button" className="act-move" aria-label={`Move ${p.label} down`}
+              disabled={i === arr.length - 1} onClick={() => moveActivityPanel(p.id, 1)}>↓</button>
+            <input
+              type="checkbox"
+              aria-label={`Show ${p.label} on the activity bar`}
+              checked={isActivityPanelVisible(settings.layout.activityPanels, p.id)}
+              onChange={(e) =>
+                setLayout({
+                  activityPanels: {
+                    ...settings.layout.activityPanels,
+                    [p.id]: e.target.checked,
+                  },
+                })
+              }
+            />
+          </span>
+        </div>
+      ))}
+      <p className="hint">
+        Show, hide, and reorder the panels on the activity-bar rail. Hidden
+        panels stay reachable from Window ▸ Panels.
+      </p>
+    </section>
+  );
+}

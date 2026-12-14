@@ -216,7 +216,7 @@ test("⚠ the markup.modify patch schema accepts `cutouts`", async () => {
   // The same zod whitelist that silently swallowed `slope`. A field on the model
   // but not in that schema is stripped without a word.
   const { readFileSync } = await import("node:fs");
-  const src = readFileSync("src/engine/conductor/actions.ts", "utf8");
+  const src = readFileSync("src/engine/conductor/actions/markups.ts", "utf8");
   const start = src.indexOf("const markupPatch");
   const schema = src.slice(start, src.indexOf("conductor.register", start));
   assert.ok(schema.includes("cutouts:"), "`cutouts` must be in the markup.modify whitelist");

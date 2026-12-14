@@ -1,11 +1,18 @@
-import { PDFArray, PDFBool, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFRef, decodePDFRawStream } from "pdf-lib";
-import { closedSubpathBounds, type Bounds } from "./apPath.ts";
-import { recoverPdfImage, type PdfImageInfo } from "./pdfImage.ts";
-import { normalAppearance } from "./apRaster.ts";
-import { parseSlope } from "../measure/slope";
+import { PDFBool, PDFDict, PDFDocument, PDFName, PDFRef } from "pdf-lib";
 import { readPdfText } from "../pdfText";
-import { normalizePattern, type CustomHatchPattern } from "../palettes/hatchSets";
-import { normalizeStyle, type CustomLineStyle } from "../palettes/lineStyleSets";
+import { type CustomHatchPattern } from "../palettes/hatchSets";
+import { type CustomLineStyle } from "../palettes/lineStyleSets";
+import {
+  decodeAmedComposites,
+  readAnnotImageSrc,
+  readBorderWidth,
+  readFrameBounds,
+  readMeasureScale,
+  readNumberArray,
+  resolveReplyThreads,
+  type LookupDict,
+  type RawReplyEntry,
+} from "./annotDictHelpers.ts";
 
 /**
  * The annotation-dictionary keys pdf.js doesn't surface.
@@ -428,84 +435,6 @@ export interface AnnotDictInfo extends AmedFields {
   };
 }
 
-/** The narrow shape we need from a pdf-lib dictionary. */
-interface LookupDict {
-  lookup(k: PDFName): unknown;
-}
-
-/**
- * Pull the page scale out of a `/Measure` dictionary.
- *
- * `/X` is the number format for the X axis; its `/C` is real-world units per
- * default-user-space unit (a PDF point), and `/U` is the unit's symbol. Revu
- * writes `0.01388889` + `(')` for 1" = 1', i.e. 1/72 foot per point — the same
- * quantity as our `ScaleCalibration.scaleX`, so no conversion is needed.
- */
-function readMeasureScale(
-  dict: LookupDict,
-): { perPoint: number; unit: string; fractionalPrecision?: number } | undefined {
-  for (const key of ["Measure", "BBMeasure"]) {
-    const m = dict.lookup(PDFName.of(key));
-    if (!m || typeof (m as LookupDict).lookup !== "function") continue;
-    const x = (m as LookupDict).lookup(PDFName.of("X"));
-    const first =
-      x && typeof (x as { lookup?: unknown }).lookup === "function"
-        ? (x as { lookup(i: number): unknown }).lookup(0)
-        : undefined;
-    if (!first || typeof (first as LookupDict).lookup !== "function") continue;
-    const c = (first as LookupDict).lookup(PDFName.of("C"));
-    const u = (first as LookupDict).lookup(PDFName.of("U"));
-    const perPoint =
-      c && typeof (c as { asNumber?: unknown }).asNumber === "function"
-        ? (c as { asNumber(): number }).asNumber()
-        : NaN;
-    if (!Number.isFinite(perPoint) || perPoint <= 0) continue;
-    const unit =
-      u && typeof (u as { decodeText?: unknown }).decodeText === "function"
-        ? (u as { decodeText(): string }).decodeText()
-        : "";
-    // `/D` under `/F /F` is the fraction DENOMINATOR the sheet was authored at
-    // (ISO 32000-1 Table 96). Revu writes 4 — quarter inches — and reading it is
-    // what stops us reporting `4'-4 15/16"` for a dimension the file calls
-    // `4'-5"`. Only meaningful for a fractional format: under `/F /D` the same
-    // key is a power-of-ten decimal precision, which is a different quantity.
-    const f = (first as LookupDict).lookup(PDFName.of("F"));
-    const d = (first as LookupDict).lookup(PDFName.of("D"));
-    const isFraction = f instanceof PDFName && f.asString() === "/F";
-    const den =
-      d && typeof (d as { asNumber?: unknown }).asNumber === "function"
-        ? (d as { asNumber(): number }).asNumber()
-        : NaN;
-    // Our formatter divides an inch by this, so it must be a whole power of two
-    // in the range the UI offers; anything else would render fractions no user
-    // could have picked and no dropdown could show.
-    const usable = isFraction && FRACTION_DENOMINATORS.has(den);
-    return { perPoint, unit, ...(usable ? { fractionalPrecision: den } : {}) };
-  }
-  return undefined;
-}
-
-/** The fraction denominators our formatter and the Units UI both support. */
-const FRACTION_DENOMINATORS = new Set([2, 4, 8, 16, 32, 64]);
-
-/**
- * The bounds of the frame an annotation's appearance stream draws.
- *
- * Decoding can fail on a damaged or unusually-encoded stream. That is not worth
- * failing an import over — without it the callout simply keeps today's
- * rectangular frame, which is what it had before any of this existed.
- */
-function readFrameBounds(annot: PDFDict): Bounds | undefined {
-  try {
-    const as = annot.lookup(PDFName.of("AS"));
-    const form = normalAppearance(annot, as instanceof PDFName ? as : undefined);
-    if (!(form instanceof PDFRawStream)) return undefined;
-    return closedSubpathBounds(decodePDFRawStream(form).decode()) ?? undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /** pdf.js's `Ref.toString()` form, so the two sides can be joined. */
 export const refKey = (ref: PDFRef): string =>
   ref.generationNumber ? `${ref.objectNumber}R${ref.generationNumber}` : `${ref.objectNumber}R`;
@@ -598,9 +527,7 @@ export async function readAnnotDicts(bytes: ArrayBuffer): Promise<Map<string, An
   // Every /IRT that is not a /Group member — see `isReply`.
   const replies = new Set<string>();
   /** Each reply's own fields, keyed by its ref. Resolved into threads below. */
-  const replyOf = new Map<string, {
-    parent: string; author: string; text: string; createdAt?: string; modifiedAt?: string; state?: string;
-  }>();
+  const replyOf = new Map<string, RawReplyEntry>();
 
   for (const page of doc.getPages()) {
     const annots = page.node.Annots();
@@ -704,19 +631,8 @@ export async function readAnnotDicts(bytes: ArrayBuffer): Promise<Map<string, An
 
       const contents = str("Contents");
 
-      // /IC — pdf.js does not surface this for Polygon and friends.
-      const icRaw = raw.get?.(PDFName.of("IC"));
-      let interiorColor: number[] | undefined;
-      if (icRaw && typeof (icRaw as { asArray?: unknown }).asArray === "function") {
-        const parts = (icRaw as { asArray(): unknown[] }).asArray();
-        const nums = parts
-          .map((v) => (v && typeof (v as { asNumber?: unknown }).asNumber === "function"
-            ? (v as { asNumber(): number }).asNumber()
-            : NaN))
-          .filter((n) => Number.isFinite(n));
-        // An EMPTY /IC array means "no fill" — a real value, not a missing one.
-        if (nums.length >= 1) interiorColor = nums;
-      }
+      const icNums = readNumberArray(raw, "IC");
+      const interiorColor = icNums && icNums.length >= 1 ? icNums : undefined;
 
       /**
        * ⚠ `/IT`, falling back to our private `/AmedIntent`.
@@ -762,17 +678,8 @@ export async function readAnnotDicts(bytes: ArrayBuffer): Promise<Map<string, An
             ? (csRaw as { decodeText(): string }).decodeText()
             : undefined;
 
-      const clRaw = raw.get?.(PDFName.of("CL"));
-      let calloutLine: number[] | undefined;
-      if (clRaw && typeof (clRaw as { asArray?: unknown }).asArray === "function") {
-        const nums = (clRaw as { asArray(): unknown[] })
-          .asArray()
-          .map((v) => (v && typeof (v as { asNumber?: unknown }).asNumber === "function"
-            ? (v as { asNumber(): number }).asNumber()
-            : NaN))
-          .filter((n) => Number.isFinite(n));
-        if (nums.length === 4 || nums.length === 6) calloutLine = nums;
-      }
+      const clNums = readNumberArray(raw, "CL");
+      const calloutLine = clNums && (clNums.length === 4 || clNums.length === 6) ? clNums : undefined;
 
       const boolOf = (key: string): boolean | undefined => {
         const v = raw.get?.(PDFName.of(key));
@@ -787,67 +694,18 @@ export async function readAnnotDicts(bytes: ArrayBuffer): Promise<Map<string, An
       let lineEnding: string | undefined;
       if (leRaw instanceof PDFName) lineEnding = leRaw.asString().replace(/^\//, "");
       else if (leRaw && typeof (leRaw as { asArray?: unknown }).asArray === "function") {
-        // [start, end] — a callout's head is the END.
         const parts = (leRaw as { asArray(): unknown[] }).asArray();
         const last = parts[parts.length - 1];
         if (last instanceof PDFName) lineEnding = last.asString().replace(/^\//, "");
       }
 
-      const lRaw = raw.get?.(PDFName.of("L"));
-      let line: number[] | undefined;
-      if (lRaw && typeof (lRaw as { asArray?: unknown }).asArray === "function") {
-        const nums = (lRaw as { asArray(): unknown[] })
-          .asArray()
-          .map((v) => (v && typeof (v as { asNumber?: unknown }).asNumber === "function"
-            ? (v as { asNumber(): number }).asNumber()
-            : NaN))
-          .filter((n) => Number.isFinite(n));
-        if (nums.length === 4) line = nums;
-      }
+      const lNums = readNumberArray(raw, "L");
+      const line = lNums && lNums.length === 4 ? lNums : undefined;
 
-      /**
-       * `/BS /W` — the border width, read from the dictionary because **pdf.js
-       * silently replaces it with 1**.
-       *
-       * ⚠⚠ `AnnotationBorderStyle.setWidth` discards any width greater than
-       * HALF the `/Rect`'s width or height and substitutes 1, with only a
-       * `warn()`. For a line or a pen stroke that condition is not an edge
-       * case, it is the normal one: our `/Rect` is the geometry padded by
-       * `strokeWidth / 2`, so a horizontal line's Rect is exactly `strokeWidth`
-       * tall and the width is ALWAYS more than half of it.
-       *
-       * ⚠⚠ Measured on `BB_test.pdf`: a save/reopen took Revu strokes of 8.61,
-       * 1.94, 1.94 and 1.23 pt, and a 12 pt pen, all to **1 pt**. Visible,
-       * destructive, and silent. Revu's own file survives its FIRST import only
-       * because Revu writes a much looser `/Rect` than we do, so the clamp does
-       * not trigger — which is exactly the kind of accident that keeps a bug
-       * invisible until someone round-trips.
-       *
-       * ⚠ Same family as `/NM`, `/Subj`, `/IC` and `/FillOpacity` above: where
-       * pdf.js does not surface a value, or surfaces a mangled one, the
-       * dictionary is the source of truth.
-       */
-      const bsRaw = raw.get?.(PDFName.of("BS"));
-      let borderWidth: number | undefined;
-      if (bsRaw && typeof (bsRaw as { get?: unknown }).get === "function") {
-        const wRaw = (bsRaw as { get(k: unknown): unknown }).get(PDFName.of("W"));
-        const w = wRaw && typeof (wRaw as { asNumber?: unknown }).asNumber === "function"
-          ? (wRaw as { asNumber(): number }).asNumber()
-          : NaN;
-        if (Number.isFinite(w) && w >= 0) borderWidth = w;
-      }
+      const borderWidth = readBorderWidth(raw);
 
-      const rdRaw = raw.get?.(PDFName.of("RD"));
-      let rectDifference: number[] | undefined;
-      if (rdRaw && typeof (rdRaw as { asArray?: unknown }).asArray === "function") {
-        const nums = (rdRaw as { asArray(): unknown[] })
-          .asArray()
-          .map((v) => (v && typeof (v as { asNumber?: unknown }).asNumber === "function"
-            ? (v as { asNumber(): number }).asNumber()
-            : NaN))
-          .filter((n) => Number.isFinite(n));
-        if (nums.length === 4) rectDifference = nums;
-      }
+      const rdNums = readNumberArray(raw, "RD");
+      const rectDifference = rdNums && rdNums.length === 4 ? rdNums : undefined;
 
       // `/Shape` + the frame geometry behind it. Only read when the shape is
       // something other than a rectangle: the rectangular path is long-tested,
@@ -899,98 +757,7 @@ export async function readAnnotDicts(bytes: ArrayBuffer): Promise<Map<string, An
       const angle1 = num("Angle1");
       const angle2 = num("Angle2");
 
-      /**
-       * ⚠ The `/Image` XObject is a STREAM: its keys live on `.dict`, and
-       * testing the object itself for `PDFDict` finds nothing — which reads as
-       * "there is no image" rather than "look one level in". That cost a wrong
-       * assertion when this format was first measured.
-       */
-      const imageSrc = await (async () => {
-        /**
-         * ⚠⚠ **`get` does not resolve an indirect object.** `/Image` is written
-         * as a reference, so `dict.get` hands back a `PDFRef` and every
-         * `instanceof PDFRawStream` test fails — silently, and indistinguishably
-         * from "this annotation carries no image". The branch simply never fired
-         * and the KNOWN-loss test went on passing.
-         */
-        const ref = dict.get?.(PDFName.of("Image")) as unknown;
-        const raw = ref instanceof PDFRef ? doc.context.lookup(ref) : ref;
-        if (!(raw instanceof PDFRawStream)) return undefined;
-
-        /**
-         * The XObject's dictionary, lifted into the decoder's plain shape.
-         *
-         * ⚠ Written as a function over any stream because the `/SMask` is
-         * ANOTHER image XObject with the same keys — same `/Filter`, its own
-         * `/DecodeParms`, its own dimensions. Reading it with a second,
-         * hand-copied set of lookups is how the two would come to disagree
-         * about (say) a predictor, which does not fail: it produces an alpha
-         * channel sheared relative to the picture it masks.
-         */
-        const infoOf = (st: PDFRawStream): PdfImageInfo | null => {
-          const d = st.dict;
-          const n = (k: string, from: PDFDict = d) => {
-            const v = from.lookup(PDFName.of(k));
-            return v && typeof (v as { asNumber?: unknown }).asNumber === "function"
-              ? (v as unknown as { asNumber(): number }).asNumber()
-              : undefined;
-          };
-          const nm = (k: string) => {
-            const v = d.lookup(PDFName.of(k));
-            return v instanceof PDFName ? v.asString().replace(/^\//, "") : undefined;
-          };
-          const parms = d.lookup(PDFName.of("DecodeParms"));
-          const pn = (k: string) => (parms instanceof PDFDict ? n(k, parms) : undefined);
-          const w = n("Width");
-          const h = n("Height");
-          if (w === undefined || h === undefined) return null;
-          /**
-           * ⚠ `/Decode [1 0]` on a soft mask inverts the alpha ramp. Read off
-           * the FIRST element rather than compared against a whole array, so a
-           * `[1.0 0.0]` written as reals is not mistaken for identity.
-           */
-          const dec = d.lookup(PDFName.of("Decode"));
-          const first = dec instanceof PDFArray ? dec.lookup(0) : undefined;
-          const firstNum =
-            first && typeof (first as { asNumber?: unknown }).asNumber === "function"
-              ? (first as unknown as { asNumber(): number }).asNumber()
-              : undefined;
-          return {
-            width: w, height: h,
-            bitsPerComponent: n("BitsPerComponent"),
-            colorSpace: nm("ColorSpace"),
-            filter: nm("Filter"),
-            predictor: pn("Predictor"),
-            colors: pn("Colors"),
-            columns: pn("Columns"),
-            decodeInverted: firstNum === 1,
-            matte: d.lookup(PDFName.of("Matte")) !== undefined,
-          };
-        };
-
-        const info = infoOf(raw);
-        if (!info) return undefined;
-
-        /**
-         * ⚠⚠ The `/SMask` is where a transparent PNG's alpha lives, and it is an
-         * INDIRECT reference like `/Image` itself — the same `lookup`, for the
-         * same reason. Absent for an opaque image, which is the common case and
-         * costs nothing.
-         */
-        const smRef = raw.dict.get(PDFName.of("SMask")) as unknown;
-        const sm = smRef instanceof PDFRef ? doc.context.lookup(smRef) : smRef;
-        const smInfo = sm instanceof PDFRawStream ? infoOf(sm) : null;
-
-        // ⚠ RAW bytes, not decoded: the opaque Flate path re-wraps the
-        // compressed payload as a PNG IDAT, so decoding here would undo the
-        // whole trick. The alpha path decodes for itself, inside the decoder.
-        const rec = await recoverPdfImage(
-          info,
-          raw.getContents(),
-          sm instanceof PDFRawStream && smInfo ? { info: smInfo, bytes: sm.getContents() } : undefined,
-        );
-        return rec?.dataUrl;
-      })();
+      const imageSrc = await readAnnotImageSrc(doc, raw);
 
       /**
        * ⚠⚠ Our own model fields, written back by `pdfAnnots.ts` as private
@@ -1030,100 +797,7 @@ export async function readAnnotDicts(bytes: ArrayBuffer): Promise<Map<string, An
         const v = bool(`Amed${k[0].toUpperCase()}${k.slice(1)}`);
         if (v !== undefined) amed[k] = v;
       }
-      /**
-       * ⚠⚠ Reassemble §966's slope from its two scalars, and remove the parts.
-       *
-       * ⚠ **The delete is for THIS type, not for the markup.** Mutation-tested
-       * 2026-08-27: leaving `slopeUnit`/`slopeValue` in place breaks nothing,
-       * because `pdfAnnotImport.ts`'s `AMED_FIELDS` is a whitelist copy and
-       * never lifts them onto the model. It stays because `AnnotDictInfo` is
-       * consumed directly elsewhere and should describe the model's shape
-       * rather than this key's wire format — but it is not what protects the
-       * markup, and saying so would be a rationale no test backs.
-       *
-       * ⚠ BOTH or NEITHER, matching the writer: half a spec is not a slope.
-       */
-      /**
-       * ⚠⚠ Decode the two composites from JSON, or DROP them.
-       *
-       * ⚠ A malformed value loses that field, never the annotation — the same
-       * rule `xfdf.ts` applies to a broken `amed:replies`. Throwing here would
-       * fail an entire import over one markup's metadata.
-       *
-       * ⚠ The shape is checked, not trusted: these strings come from a file
-       * that may have been written by anything. An array landing in `custom`,
-       * or a non-array in `endAttach`, would put a shape on the model that
-       * `MarkupMeta` does not declare and that nothing downstream re-checks.
-       */
-      /* §796 — the custom hatch: parsed and RE-VALIDATED, or dropped (the markup is not). */
-      if (typeof amed.customHatch === "string") {
-        let decoded: CustomHatchPattern | null = null;
-        try {
-          decoded = normalizePattern(JSON.parse(amed.customHatch));
-        } catch { /* malformed — the field is lost, the markup is not */ }
-        if (decoded) amed.customHatch = decoded;
-        else delete amed.customHatch;
-      }
-      /* §725 — the custom line style, on the same terms as the hatch above. */
-      if (typeof amed.customLine === "string") {
-        let decoded: CustomLineStyle | null = null;
-        try {
-          decoded = normalizeStyle(JSON.parse(amed.customLine));
-        } catch { /* malformed — the field is lost, the markup is not */ }
-        if (decoded) amed.customLine = decoded;
-        else delete amed.customLine;
-      }
-      if (typeof amed.custom === "string") {
-        let decoded: Record<string, string> | undefined;
-        try {
-          const v: unknown = JSON.parse(amed.custom);
-          if (v && typeof v === "object" && !Array.isArray(v)) {
-            const out: Record<string, string> = {};
-            for (const [k, val] of Object.entries(v)) if (typeof val === "string") out[k] = val;
-            if (Object.keys(out).length) decoded = out;
-          }
-        } catch { /* malformed — the field is lost, the markup is not */ }
-        if (decoded) amed.custom = decoded;
-        else delete amed.custom;
-      }
-      if (typeof amed.endAttach === "string") {
-        let decoded: (string | null)[] | undefined;
-        try {
-          const v: unknown = JSON.parse(amed.endAttach);
-          if (Array.isArray(v) && v.every((x) => typeof x === "string" || x === null)) {
-            decoded = v as (string | null)[];
-          }
-        } catch { /* malformed — the field is lost, the markup is not */ }
-        if (decoded) amed.endAttach = decoded;
-        else delete amed.endAttach;
-      }
-
-      /**
-       * §966's slope, VALIDATED rather than merely type-checked.
-       *
-       * ⚠⚠ This was `typeof … === "string" && typeof … === "number"`, which
-       * passes `unit: "banana"` and `value: NaN` — a string is a string and
-       * **`NaN` is a number**. A foreign or corrupt file could therefore put a
-       * `SlopeSpec` into the model that the type says is impossible.
-       *
-       * ▶ Measured 2026-09-05, the consequence is not a wrong number:
-       * `slopeGradient` falls off its switch and returns `undefined`,
-       * `slopeMultiplier` guards on `Number.isFinite` and returns **1**, so a
-       * 100 ft run stays 100. **The slope is silently DROPPED** — the markup
-       * shows one and the total omits it, which is a quieter fault than a bad
-       * figure but still a drawing disagreeing with its quantity.
-       *
-       * ⚠ `parseSlope` existed for exactly this and had no caller: it was found
-       * by `tools/door-census.mjs`, not by anyone reading this line.
-       */
-      const parsedSlope = parseSlope({ unit: amed.slopeUnit, value: amed.slopeValue });
-      if (parsedSlope) amed.slope = parsedSlope;
-      delete amed.slopeUnit;
-      delete amed.slopeValue;
-
-      const labelBgRaw = amedStr("AmedLabelBg");
-      if (labelBgRaw === "none") amed.labelBg = null;
-      else if (labelBgRaw) amed.labelBg = labelBgRaw;
+      decodeAmedComposites(amed, amedStr("AmedLabelBg"));
 
       if (
         nm || subj || blend || cloud || contents || interiorColor || intent || scale || hasMeasure || countStyle ||
@@ -1191,47 +865,7 @@ export async function readAnnotDicts(bytes: ArrayBuffer): Promise<Map<string, An
     out.set(reply, { ...(out.get(reply) ?? {}), isReply: true });
   }
 
-  /**
-   * Resolve every reply to the MARKUP that owns its thread, keeping the shape.
-   *
-   * ⚠⚠ A reply's `/IRT` may point at another REPLY — measured in Revu
-   * (`38R → 32R`), and the reason `Reply.inReplyTo` exists. Walking up to the
-   * first non-reply gives the owning markup; the immediate parent, when it is a
-   * reply, becomes `inReplyTo`.
-   *
-   * ⚠ The walk is BOUNDED. A file whose `/IRT` chain loops — malformed, or
-   * hostile — would otherwise hang the import; `seen` stops it and the reply is
-   * dropped rather than attached to a guess.
-   */
-  const ownerOf = (start: string): string | undefined => {
-    let at = replyOf.get(start)?.parent;
-    const seen = new Set<string>([start]);
-    while (at && replyOf.has(at)) {
-      if (seen.has(at)) return undefined;
-      seen.add(at);
-      at = replyOf.get(at)!.parent;
-    }
-    return at;
-  };
-  const threads = new Map<string, ReplyInfo[]>();
-  for (const [key, r] of replyOf) {
-    const owner = ownerOf(key);
-    if (!owner) continue;
-    const list = threads.get(owner) ?? [];
-    list.push({
-      id: nmOf.get(key) || key,
-      author: r.author,
-      text: r.text,
-      createdAt: r.createdAt,
-      ...(r.modifiedAt ? { modifiedAt: r.modifiedAt } : {}),
-      ...(replyOf.has(r.parent) ? { inReplyTo: nmOf.get(r.parent) || r.parent } : {}),
-      ...(r.state ? { status: r.state } : {}),
-    });
-    // ⚠ `get ?? []` then `push` builds a list and THROWS IT AWAY when the key is
-    // new — every thread came back empty and the import looked like it had
-    // simply not run.
-    threads.set(owner, list);
-  }
+  const threads = resolveReplyThreads(replyOf, nmOf);
   for (const [owner, list] of threads) {
     out.set(owner, { ...(out.get(owner) ?? {}), replies: list });
   }

@@ -35,7 +35,7 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -146,7 +146,7 @@ jobs:
 
       - name: Upload the bundles
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: amalgative-redline-linux
           if-no-files-found: error
@@ -157,7 +157,7 @@ jobs:
             src-tauri/target/release/bundle/rpm/*.rpm
 
       - name: Upload what the publish reads
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: publish-inputs-linux
           if-no-files-found: error
@@ -185,12 +185,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node tools/ciChecks.mjs gate-passed "$GITHUB_SHA"
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: amalgative-redline-linux
           path: src-tauri/target/release/bundle
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: publish-inputs-linux
           path: src

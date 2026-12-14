@@ -8,6 +8,7 @@ import {
   buildSignAppearancePayload,
   drawAppearancePreview,
   formatDisplayDate,
+  previewCanvasSize,
   templateToDraft,
   type AppearanceDraft,
   type GraphicLayout,
@@ -58,7 +59,11 @@ export function SignDocumentDialog({
 
   const [mode, setMode] = useState<"field" | "placed" | "invisible">("invisible");
   const [targetField, setTargetField] = useState("");
-  const [placed, setPlaced] = useState<{ page: number; rect: [number, number, number, number] } | null>(null);
+  const [placed, setPlaced] = useState<{
+    page: number;
+    rect: [number, number, number, number];
+    visualSize?: { w: number; h: number };
+  } | null>(null);
 
   const [certify, setCertify] = useState("");
   const [reason, setReason] = useState("");
@@ -76,14 +81,25 @@ export function SignDocumentDialog({
 
   const previewRef = useRef<HTMLCanvasElement | null>(null);
   const graphicImgRef = useRef<HTMLImageElement | null>(null);
+  const mountedRef = useRef(true);
+  const passInputRef = useRef<HTMLInputElement | null>(null);
   const [imgTick, setImgTick] = useState(0);
 
-  const reloadIds = async () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const reloadIds = async (isCancelled?: () => boolean) => {
     try {
       const list = await idList();
+      if (isCancelled?.()) return;
       setIds(list);
       setSelectedId((prev) => (prev && list.some((d) => d.id === prev) ? prev : list[0]?.id ?? ""));
     } catch (e) {
+      if (isCancelled?.()) return;
       setError(e instanceof Error ? e.message : String(e));
     }
   };
@@ -97,18 +113,36 @@ export function SignDocumentDialog({
 
   useEffect(() => {
     if (!open) return;
+    let cancelled = false;
     setError(null);
     setPass("");
     setBusy(false);
     setSavingTpl(false);
     setSaveTplName("");
     setUseTsa(Boolean(configuredTsa.trim()));
+    setCertify(request?.certify ? "form-fill-and-annotate" : "");
+
+    // Apply explicit placement or target field synchronously so async signature
+    // reading failures or slow parses never overwrite the user's chosen target.
+    if (request?.placement) {
+      setPlaced(request.placement);
+      setMode("placed");
+      setTargetField("");
+    } else if (request?.targetField) {
+      setMode("field");
+      setTargetField(request.targetField);
+      setPlaced(null);
+    } else {
+      setPlaced(null);
+      setTargetField("");
+      setMode("invisible");
+    }
 
     const activeTpl = templates.find((t) => t.id === settings.activeSignatureAppearanceId) ?? templates[0];
     setTemplateId(activeTpl?.id ?? "");
     setDraft(templateToDraft(activeTpl));
 
-    void reloadIds();
+    void reloadIds(() => cancelled);
 
     const docId = useDocumentsStore.getState().activeDocId;
     const rt = docId ? docRegistry.get(docId) : null;
@@ -116,33 +150,36 @@ export function SignDocumentDialog({
       setHasMarkups((useSceneStore.getState().scenes[docId]?.markups.length ?? 0) > 0);
       void readSignatures(rt.pdfBytes.slice(0), settings.trustSystemRoots)
         .then((all) => {
+          if (cancelled) return;
           setSigs(all);
           const unsigned = all.filter((s) => !s.signed);
           const signedAny = all.some((s) => s.signed);
           setCertify(request?.certify && !signedAny ? "form-fill" : "");
 
-          if (request?.placement) {
-            setPlaced(request.placement);
-            setMode("placed");
-            setTargetField("");
-          } else if (request?.targetField) {
-            setMode("field");
-            setTargetField(request.targetField);
-            setPlaced(null);
-          } else if (unsigned.length > 0) {
-            setMode("field");
-            setTargetField(unsigned[0].fieldName);
-            setPlaced(null);
-          } else {
-            setMode("invisible");
-            setTargetField("");
-            setPlaced(null);
+          if (!request?.placement && !request?.targetField) {
+            if (unsigned.length > 0) {
+              setMode("field");
+              setTargetField(unsigned[0].fieldName);
+              setPlaced(null);
+            } else {
+              setMode("invisible");
+              setTargetField("");
+              setPlaced(null);
+            }
           }
         })
         .catch(() => {
+          if (cancelled) return;
           setSigs([]);
         });
+    } else {
+      setSigs([]);
+      setHasMarkups(false);
     }
+
+    return () => {
+      cancelled = true;
+    };
   }, [open, request, activeDocId]);
 
   const unsignedFields = useMemo(() => sigs.filter((s) => !s.signed), [sigs]);
@@ -155,6 +192,20 @@ export function SignDocumentDialog({
   const isVisible =
     (mode === "placed" && placed !== null && isNonZeroRect(placed.rect)) ||
     (mode === "field" && selectedFieldObj !== null && isNonZeroRect(selectedFieldObj.rect));
+
+  const targetBoxW =
+    mode === "placed" && placed
+      ? placed.visualSize?.w ?? Math.abs(placed.rect[2] - placed.rect[0])
+      : mode === "field" && selectedFieldObj?.rect
+        ? Math.abs(selectedFieldObj.rect[2] - selectedFieldObj.rect[0])
+        : 0;
+  const targetBoxH =
+    mode === "placed" && placed
+      ? placed.visualSize?.h ?? Math.abs(placed.rect[3] - placed.rect[1])
+      : mode === "field" && selectedFieldObj?.rect
+        ? Math.abs(selectedFieldObj.rect[3] - selectedFieldObj.rect[1])
+        : 0;
+  const previewSize = previewCanvasSize(targetBoxW, targetBoxH);
 
   const chosenGraphic = savedGraphics.find((g) => g.id === draft.graphicId) ?? null;
 
@@ -190,7 +241,7 @@ export function SignDocumentDialog({
       location: location.trim(),
       graphicImg: graphicImgRef.current,
     });
-  }, [open, isVisible, draft, selectedIdentity?.subject, reason, location, imgTick]);
+  }, [open, isVisible, draft, selectedIdentity?.subject, reason, location, imgTick, previewSize.width, previewSize.height]);
 
   if (!open) return null;
 
@@ -266,7 +317,6 @@ export function SignDocumentDialog({
         mode === "field" && targetField ? targetField : undefined,
       ];
       setPass("");
-      onClose();
 
       bus.emit("sign:document", {
         outputPath,
@@ -280,6 +330,16 @@ export function SignDocumentDialog({
         targetField: fld,
         appearance: appearancePayload,
         openAfter: true,
+        onDone: (err) => {
+          if (!mountedRef.current) return;
+          setBusy(false);
+          if (err) {
+            setError(err);
+            requestAnimationFrame(() => passInputRef.current?.focus());
+          } else {
+            onClose();
+          }
+        },
       });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -287,7 +347,13 @@ export function SignDocumentDialog({
     }
   };
 
-  const canSign = Boolean(activeDocId && selectedIdentity && pass && (mode !== "field" || targetField));
+  const canSign = Boolean(
+    activeDocId &&
+      selectedIdentity &&
+      pass &&
+      (mode !== "field" || targetField) &&
+      (mode !== "placed" || Boolean(placed)),
+  );
 
   return (
     <div className="modal-backdrop">
@@ -366,8 +432,8 @@ export function SignDocumentDialog({
             {mode === "placed" && placed && (
               <p className="hint">
                 Visible signature box on page {placed.page + 1} (
-                {Math.round(Math.abs(placed.rect[2] - placed.rect[0]))}×
-                {Math.round(Math.abs(placed.rect[3] - placed.rect[1]))} pt).
+                {Math.round(placed.visualSize?.w ?? Math.abs(placed.rect[2] - placed.rect[0]))}×
+                {Math.round(placed.visualSize?.h ?? Math.abs(placed.rect[3] - placed.rect[1]))} pt).
               </p>
             )}
 
@@ -405,11 +471,15 @@ export function SignDocumentDialog({
             <label className="frow">
               <span>Passphrase</span>
               <input
+                ref={passInputRef}
                 type="password"
                 aria-label="Digital ID passphrase"
                 placeholder="Enter passphrase for selected ID"
                 value={pass}
                 onChange={(e) => setPass(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && canSign && !busy) void submit();
+                }}
               />
             </label>
 
@@ -593,10 +663,10 @@ export function SignDocumentDialog({
               <div>
                 <canvas
                   ref={previewRef}
-                  width={360}
-                  height={112}
+                  width={previewSize.width}
+                  height={previewSize.height}
                   aria-label="Live signature appearance preview"
-                  style={{ display: "block", width: "100%", maxWidth: 360, height: 112 }}
+                  style={{ display: "block", width: previewSize.width, maxWidth: "100%", height: "auto" }}
                 />
               </div>
             </section>

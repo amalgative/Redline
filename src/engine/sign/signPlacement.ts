@@ -1,7 +1,7 @@
 import { PDFDocument } from "pdf-lib";
 import { bus } from "../../ipc/bus";
 import { docRegistry } from "../documents/registry";
-import { canonicalToUser, type PdfBox, type Quarter } from "../export/pageTransform";
+import { canonicalToUser, mapRect, normalizeQuarter, type PdfBox } from "../export/pageTransform";
 import { disarmFieldPlacement } from "../forms/fieldPlacement";
 import { useSceneStore } from "../../state/sceneStore";
 
@@ -35,6 +35,25 @@ export function armSignPlacement(docId: string, opts: { certify?: boolean } = {}
   });
 }
 
+/**
+ * Convert a dragged rectangle in canonical (displayed, cropped) coordinates into
+ * PDF user-space `[x0, y0, x1, y1]`, mapping all four corners so quarter-turn
+ * rotations and offset CropBoxes stay exact.
+ */
+export function canonicalRectToPdfRect(
+  rect: { minX: number; minY: number; maxX: number; maxY: number },
+  box: PdfBox,
+  rotationAngle: number,
+): [number, number, number, number] {
+  const x0 = Math.min(rect.minX, rect.maxX);
+  const y0 = Math.min(rect.minY, rect.maxY);
+  const x1 = Math.max(rect.minX, rect.maxX);
+  const y1 = Math.max(rect.minY, rect.maxY);
+  const rot = normalizeQuarter(rotationAngle);
+  const mapped = mapRect(canonicalToUser(box, rot), { minX: x0, minY: y0, maxX: x1, maxY: y1 });
+  return [mapped.minX, mapped.minY, mapped.maxX, mapped.maxY];
+}
+
 async function handlePicked(
   docId: string,
   page: number,
@@ -56,22 +75,12 @@ async function handlePicked(
     if (!pg) return;
     const view = pg.getCropBox();
     const box: PdfBox = { x0: view.x, y0: view.y, x1: view.x + view.width, y1: view.y + view.height };
-    const rot = ((((pg.getRotation().angle % 360) + 360) % 360) as Quarter);
-    const m = canonicalToUser(box, rot);
-    const x0 = Math.min(rect.minX, rect.maxX);
-    const y0 = Math.min(rect.minY, rect.maxY);
-    const x1 = x0 + width;
-    const y1 = y0 + height;
-    const a = { x: m[0] * x0 + m[2] * y0 + m[4], y: m[1] * x0 + m[3] * y0 + m[5] };
-    const b = { x: m[0] * x1 + m[2] * y1 + m[4], y: m[1] * x1 + m[3] * y1 + m[5] };
-    const pdfRect: [number, number, number, number] = [
-      Math.min(a.x, b.x),
-      Math.min(a.y, b.y),
-      Math.max(a.x, b.x),
-      Math.max(a.y, b.y),
-    ];
+    const pdfRect = canonicalRectToPdfRect(rect, box, pg.getRotation().angle);
     useSceneStore.getState().setActiveTool("select");
-    bus.emit("sign:open", { placement: { page, rect: pdfRect }, certify });
+    bus.emit("sign:open", {
+      placement: { page, rect: pdfRect, visualSize: { w: width, h: height } },
+      certify,
+    });
   } catch {
     // Ignore invalid PDF parse on cancelled drag
   }

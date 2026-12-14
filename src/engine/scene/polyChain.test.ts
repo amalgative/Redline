@@ -80,7 +80,7 @@ test("⚠⚠ every drawing site READS the seam — not `m.points` behind its bac
   // row-menu guard was decoration twice (HANDOFF 2026-07-29).
   const files = {
     "../render/MarkupRenderer.ts": 2, // polyline/pen + polygon
-    "../export/exportPdf.ts": 4, // polyline/pen ×2 (cloud + lines), polygon ×2
+    "../export/pdf/drawMarkup.ts": 4, // polyline/pen ×2 (cloud + lines), polygon ×2
     "../geometry/hitTest.ts": 3, // polyline/pen, polygon fill + chain
   };
   for (const [rel, min] of Object.entries(files)) {

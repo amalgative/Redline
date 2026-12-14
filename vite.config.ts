@@ -35,4 +35,20 @@ export default defineConfig(async () => ({
       ignored: ["**/src-tauri/**"],
     },
   },
+
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return undefined;
+          if (id.includes("node_modules/three/")) return "vendor-three";
+          if (id.includes("node_modules/pdfjs-dist/")) return "vendor-pdfjs";
+          if (id.includes("node_modules/pdf-lib/")) return "vendor-pdflib";
+          if (id.includes("node_modules/dockview")) return "vendor-dockview";
+          if (id.includes("node_modules/react/") || id.includes("node_modules/react-dom/")) return "vendor-react";
+          return undefined;
+        },
+      },
+    },
+  },
 }));

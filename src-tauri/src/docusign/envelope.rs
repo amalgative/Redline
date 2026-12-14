@@ -156,7 +156,7 @@ mod tests {
     /// ⚠ The failure the test above is guarding against, written out so the two
     /// are visibly different numbers rather than a claim that they are.
     #[test]
-    fn ignoring_the_cropbox_origin_would_give_a_DIFFERENT_answer() {
+    fn ignoring_the_cropbox_origin_would_give_a_different_answer() {
         let trimmed = PageBox { x0: 36.0, y0: 36.0, width: 720.0, height: 1008.0 };
         let right = to_docusign(TabAt { page_index: 0, x: 36.0, y: 1044.0 }, trimmed, "1").unwrap();
         let naive_y = format!("{:.0}", trimmed.height - 1044.0); // origin ignored

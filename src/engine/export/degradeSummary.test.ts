@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { countDegrades, summarizeDegrades } from "./degradeSummary.ts";
 
@@ -68,7 +68,14 @@ test("counts are exact", () => {
 
 const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
 const APP = read("../../ui/App.tsx");
-const ACTIONS = read("../conductor/actions.ts");
+const ACTIONS_DIR = fileURLToPath(new URL("../conductor/actions", import.meta.url));
+const ACTIONS = [
+  read("../conductor/actions.ts"),
+  ...readdirSync(ACTIONS_DIR)
+    .filter((f) => f.endsWith(".ts"))
+    .sort()
+    .map((f) => readFileSync(`${ACTIONS_DIR}/${f}`, "utf8")),
+].join("\n");
 const MENU = read("../../ui/MenuBar.tsx");
 const STORE = read("../../state/store.ts");
 

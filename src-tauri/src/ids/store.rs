@@ -404,7 +404,7 @@ mod tests {
      * with an absurd validity parses perfectly.
      */
     #[test]
-    fn a_generated_certificate_has_a_SANE_validity_period() {
+    fn a_generated_certificate_has_a_sane_validity_period() {
         use x509_cert::der::Decode;
         let root = tmp();
         let made = generate(&root, "Date Check", "pw").unwrap();

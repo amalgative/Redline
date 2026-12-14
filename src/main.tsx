@@ -1,6 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./ui/App";
+import { BootErrorBoundary, renderBootError } from "./ui/BootErrorBoundary";
 import { hasTauri } from "./ipc/commands";
 import { browserSidecar } from "./ipc/browserSidecar";
 import { primeInstallSource } from "./updater/redlineUpdaterHost";
@@ -58,12 +59,19 @@ void primeInstallSource();
  * user name for the optional name field, and a promise resolving mid-render
  * would fill that field in under the user's cursor.
  */
-void primeLicenseHost().then(() => {
-  ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-    <React.StrictMode>
-      <LicenseGate host={redlineHost}>
-        <App />
-      </LicenseGate>
-    </React.StrictMode>,
-  );
-});
+void primeLicenseHost()
+  .then(() => {
+    ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+      <React.StrictMode>
+        <BootErrorBoundary>
+          <LicenseGate host={redlineHost}>
+            <App />
+          </LicenseGate>
+        </BootErrorBoundary>
+      </React.StrictMode>,
+    );
+  })
+  .catch((err: unknown) => {
+    console.error("Boot failed:", err);
+    renderBootError(document.getElementById("root"), err);
+  });

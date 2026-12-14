@@ -52,7 +52,7 @@ const ourHead = (sw: number) => arrowHeadLength(sw);
  * the canvas and the bake cannot disagree about it.
  */
 function sourceHeadSites(): string[] {
-  const bake = readFileSync(fileURLToPath(new URL("./exportPdf.ts", import.meta.url)), "utf8");
+  const bake = readFileSync(fileURLToPath(new URL("./pdf/drawMarkup.ts", import.meta.url)), "utf8");
   const canvas = readFileSync(fileURLToPath(new URL("../render/MarkupRenderer.ts", import.meta.url)), "utf8");
   return [
     ...bake.matchAll(/const head = ([^;\n]+);/g),

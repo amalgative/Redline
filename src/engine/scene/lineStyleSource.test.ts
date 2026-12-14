@@ -128,7 +128,7 @@ test("⚠⚠ NOBODY re-enumerates the vocabulary — scanned in every SHAPE, not
      * our style names as the TARGET of a mapping from something else, which is
      * the opposite of re-declaring the vocabulary:
      */
-    ["engine/import/pdfAnnotImport.ts", "classifies a FOREIGN dash array into one of our names"],
+    ["engine/import/pdfAnnotHelpers.ts", "classifies a FOREIGN dash array into one of our names"],
     ["engine/export/dashRevuMeasured.test.ts", "maps REVU's six style names onto ours"],
   ]);
   /**

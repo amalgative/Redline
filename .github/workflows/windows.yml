@@ -38,7 +38,7 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -98,7 +98,7 @@ jobs:
 
       - name: Upload the installers
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: amalgative-redline-windows
           if-no-files-found: error
@@ -109,7 +109,7 @@ jobs:
             src-tauri/target/release/bundle/msi/*.msi.sig
 
       - name: Upload what the publish reads
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: publish-inputs-windows
           if-no-files-found: error
@@ -137,12 +137,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node tools/ciChecks.mjs gate-passed "$GITHUB_SHA"
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: amalgative-redline-windows
           path: src-tauri/target/release/bundle
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: publish-inputs-windows
           path: src

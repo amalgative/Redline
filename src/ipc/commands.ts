@@ -2,6 +2,7 @@ import type { OcrPage } from "../engine/ocr/textLayer";
 import { isProfileFileName } from "../engine/settings/profileRegistry";
 import type { InstallSource } from "../updater/core/host";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { requestFilePath, requestFilePaths } from "../ui/common/fileDialogRequest";
 import { browserSidecar } from "./browserSidecar";
 import { isBrowserFilePath, isHandlePath, JSON_FILES, nativeFilesAvailable, PDF_FILES, pickBrowserFiles, pickOpenNative, pickSaveNative, readBrowserFileBytes, writeHandleBytes } from "./browserFiles";
@@ -440,7 +441,6 @@ export async function takePendingOpens(): Promise<string[]> {
  */
 export async function onOpenWith(handler: (paths: string[]) => void): Promise<() => void> {
   if (!hasTauri()) return () => {};
-  const { listen } = await import("@tauri-apps/api/event");
   const un = await listen<string[]>("open-with", (e) => handler(e.payload ?? []));
   return un;
 }

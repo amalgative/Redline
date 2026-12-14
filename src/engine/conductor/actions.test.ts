@@ -197,13 +197,25 @@ test("⚠ a path that cannot be read fails the CALL rather than being skipped", 
  * compile-time link to the thing it gates needs a test or it silently drifts.
  * ───────────────────────────────────────────────────────────────────────── */
 
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { WRITING_KINDS, outsideUndoStack, type ActionKind } from "./conductor.ts";
 
-/** Every `conductor.register({...})` literal in actions.ts, brace-matched. */
+/** Read the conductor actions facade plus all domain modules under `./actions/`. */
+function readActionsSrc(): string {
+  const dir = fileURLToPath(new URL("./actions", import.meta.url));
+  return [
+    readFileSync(fileURLToPath(new URL("./actions.ts", import.meta.url)), "utf8"),
+    ...readdirSync(dir)
+      .filter((f) => f.endsWith(".ts"))
+      .sort()
+      .map((f) => readFileSync(`${dir}/${f}`, "utf8")),
+  ].join("\n");
+}
+
+/** Every `conductor.register({...})` literal across actions modules, brace-matched. */
 function registerBlocks(): { name: string; kind: ActionKind; body: string }[] {
-  const src = readFileSync(fileURLToPath(new URL("./actions.ts", import.meta.url)), "utf8");
+  const src = readActionsSrc();
   const out: { name: string; kind: ActionKind; body: string }[] = [];
   const opener = /conductor\.register\(\{/g;
   let m: RegExpExecArray | null;
@@ -1198,7 +1210,7 @@ test("⚠ export.pdf passes exportAnnotatedPdf the SAME arguments Save does", ()
   // object did NOT make this compile-checked** — every key is optional, so
   // dropping one at either site still compiles and silently exports a document
   // missing it. That is the `TIER_A` shape, so it keeps the same kind of guard.
-  const here = readFileSync(fileURLToPath(new URL("./actions.ts", import.meta.url)), "utf8");
+  const here = readActionsSrc();
   const app = readFileSync(fileURLToPath(new URL("../../ui/App.tsx", import.meta.url)), "utf8");
 
   // ⚠⚠ The options moved out of `saveDocument` into `exportOptionsFor` on
@@ -1380,7 +1392,7 @@ test("⚠ the file-write refusal only offers an inline alternative where one EXI
   // actions that reach it. Where they fail earlier, skip the assertion rather
   // than pretend it ran.
   for (const r of [inline, binary]) assert.equal(r.ok, false);
-  const src = readFileSync(fileURLToPath(new URL("./actions.ts", import.meta.url)), "utf8");
+  const src = readActionsSrc();
   assert.match(src, /requireFileWrites\("an XFDF sidecar"\)/, "xfdf keeps the inline hint");
   assert.match(src, /requireFileWrites\("the markup list"\)/, "markupList keeps the inline hint");
   for (const w of ["a summary report", "a PDF", "an optimized PDF", "a repaired PDF"]) {
@@ -1515,7 +1527,7 @@ test("⚠ header.apply MERGES — the six slots are stored together", async () =
   ensure();
   // Sending one slot with the rest defaulted would clear the other five, on a
   // setting the user cannot see until export.
-  const src = readFileSync(fileURLToPath(new URL("./actions.ts", import.meta.url)), "utf8");
+  const src = readActionsSrc();
   const at = src.indexOf('name: "header.apply"');
   assert.ok(at > 0);
   const body = src.slice(at, at + 3000);
@@ -1538,7 +1550,7 @@ test("header.get reports 'not configured' distinctly from an empty config", asyn
   // No document open here, so it refuses; the shape is pinned by the handler's
   // isEmptyHeaderFooter branch, asserted in source rather than guessed.
   assert.equal(res.ok, false);
-  const src = readFileSync(fileURLToPath(new URL("./actions.ts", import.meta.url)), "utf8");
+  const src = readActionsSrc();
   assert.match(src.slice(src.indexOf('name: "header.get"')), /configured: false/);
 });
 
@@ -1571,7 +1583,7 @@ test("⚠ doc.getOutline reads the LIVE tree, not the renderer's original", () =
   // Once the Bookmarks panel renames, adds or moves anything, `rt.outline` is
   // the live tree and the renderer's answer is stale — returned with no error
   // and a perfectly plausible shape. This action shipped with that.
-  const src = readFileSync(fileURLToPath(new URL("./actions.ts", import.meta.url)), "utf8");
+  const src = readActionsSrc();
   const at = src.indexOf('name: "doc.getOutline"');
   assert.ok(at > 0);
   // ⚠ Strip comments first: the handler's own comment EXPLAINS the bug by
@@ -1600,7 +1612,7 @@ test("⚠ every outline WRITE goes through editOutline, which sets outlineEdited
    * test already strips for exactly this reason — its first version matched its
    * own comment. This one did not, and the two sit eight lines apart.
    */
-  const src = stripComments(readFileSync(fileURLToPath(new URL("./actions.ts", import.meta.url)), "utf8"));
+  const src = stripComments(readActionsSrc());
   assert.ok(src.includes("registerConductorActions"), "the strip ate actions.ts — every check below is vacuous");
   for (const n of ['name: "bookmark.create"', 'name: "bookmark.move"']) {
     const at = src.indexOf(n);
@@ -1801,7 +1813,7 @@ test("⚠ flag.create handles BOTH kinds — a linked flag is a markup, an unlin
   ensure();
   // §1554. Shipping only the markup half is exactly how Flag came to be marked
   // complete while half-built. The two paths use different commands.
-  const src = readFileSync(fileURLToPath(new URL("./actions.ts", import.meta.url)), "utf8");
+  const src = readActionsSrc();
   const at = src.indexOf('name: "flag.create"');
   const body = src.slice(at, at + 3200);
   assert.match(body, /AddMarkupCommand/, "linked flags route AddMarkupCommand");
@@ -1849,7 +1861,7 @@ test("⚠ symbol.place refuses an unknown id rather than placing an invisible ma
   assert.equal(res.ok, false);
   // Same ordering caveat as above: assert the refusal, pin the wording at
   // source so the test does not depend on which guard fires first.
-  const src = readFileSync(fileURLToPath(new URL("./actions.ts", import.meta.url)), "utf8");
+  const src = readActionsSrc();
   const at = src.indexOf('name: "symbol.place"');
   assert.match(src.slice(at, at + 3600), /Use symbol\.list to find valid ids/);
 });
@@ -1862,7 +1874,7 @@ test("symbol.place needs either a point or a rect", async () => {
   // the message in the source where it is unambiguous.
   const res = await conductor.dispatch("symbol.place", { symbolId: "keynote", page: 0 });
   assert.equal(res.ok, false);
-  const src = readFileSync(fileURLToPath(new URL("./actions.ts", import.meta.url)), "utf8");
+  const src = readActionsSrc();
   const at = src.indexOf('name: "symbol.place"');
   assert.match(src.slice(at, at + 3600), /Pass either `at`/);
 });
@@ -1871,7 +1883,7 @@ test("⚠ symbol.place reports when a label was IGNORED because the symbol has n
   ensure();
   // Storing a label on a symbol with no label slot means it is never drawn and
   // silently lost. The result says so rather than implying it was applied.
-  const src = readFileSync(fileURLToPath(new URL("./actions.ts", import.meta.url)), "utf8");
+  const src = readActionsSrc();
   const at = src.indexOf('name: "symbol.place"');
   const body = src.slice(at, at + 3600);
   assert.match(body, /labelIgnored/);
@@ -1915,7 +1927,7 @@ test("⚠ set.open rejects a file that is not a Set rather than opening nothing"
   // `parseSet` returns null for anything else. Reporting success there would
   // leave the user looking at their PREVIOUS Set and believing it is the new
   // one — the worst kind of wrong, because the app looks fine.
-  const src = readFileSync(fileURLToPath(new URL("./actions.ts", import.meta.url)), "utf8");
+  const src = readActionsSrc();
   const at = src.indexOf('name: "set.open"');
   const body = src.slice(at, at + 2600);
   assert.match(body, /if \(!parsed\) throw/);
@@ -1929,7 +1941,7 @@ test("⚠ set.open reports how many entries are UNLOADED", () => {
   const t = conductor.manifest().find((x) => x.name === "set.open");
   assert.ok(t);
   assert.match(t.description, /loaded: false|unloaded|not open/i);
-  const src = readFileSync(fileURLToPath(new URL("./actions.ts", import.meta.url)), "utf8");
+  const src = readActionsSrc();
   assert.match(src.slice(src.indexOf('name: "set.open"'), src.indexOf('name: "set.open"') + 2600), /unloaded:/);
 });
 
@@ -2093,7 +2105,7 @@ test("⚠ batch.slipSheet's description points at notReplaced, and the handler b
   const t = conductor.manifest().find((x) => x.name === "batch.slipSheet");
   assert.ok(t);
   assert.match(t.description, /notReplaced/);
-  const src = readFileSync(fileURLToPath(new URL("./actions.ts", import.meta.url)), "utf8");
+  const src = readActionsSrc();
   const at = src.indexOf('name: "batch.slipSheet"');
   const body = src.slice(at, at + 3000);
   assert.match(body, /notReplaced:/);
@@ -2180,7 +2192,7 @@ test("⚠ form.addField applies the SAME §H6 refusal as form.setValue", () => {
   // Adding a field changes the AcroForm, which invalidates a signature just as
   // surely as changing a value. A refusal on one and not the other would be an
   // arbitrary-looking hole.
-  const src = readFileSync(fileURLToPath(new URL("./actions.ts", import.meta.url)), "utf8");
+  const src = readActionsSrc();
   const at = src.indexOf('name: "form.addField"');
   const body = src.slice(at, at + 2600);
   assert.match(body, /signedFields\(/);
@@ -2197,7 +2209,7 @@ test("⚠ form.addField reports the name it ACTUALLY used", async () => {
   // with the specified name". Two fields sharing a name are one logical field
   // in PDF, so a silent rename would either merge them or hand back a name the
   // caller never asked for.
-  const src = readFileSync(fileURLToPath(new URL("./actions.ts", import.meta.url)), "utf8");
+  const src = readActionsSrc();
   const at = src.indexOf('name: "form.addField"');
   // ⚠ Bound the slice to the NEXT registration, not a magic character count —
   // the first version used 2600 and broke the moment the description grew.

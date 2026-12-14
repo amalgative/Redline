@@ -11,10 +11,7 @@ import { createPortal } from "react-dom";
 import { CanvasStack, type StackSheet } from "../engine/render/CanvasStack";
 import type { RegionRaster, RenderedPage, TextLayerHandle } from "../engine/render/PdfRenderer";
 import { drawGrips, drawGroupGrips, drawMarkup, drawNoteBubble, drawSelection, hasWash } from "../engine/render/MarkupRenderer";
-import {
-  compactSpans, lineFontSize, measureRuns, resolvedRunsOf, resolveSpanStyle, wrapSpans,
-  type ResolvedTextStyle, type TextSpan,
-} from "../engine/scene/textSpan";
+import { compactSpans } from "../engine/scene/textSpan";
 import { SUBJECT } from "../engine/tools/tools";
 import { snapPoint, snapTranslation, type SnapGuide, type SnapKind } from "../engine/geometry/snap";
 import { PointIndex } from "../engine/geometry/contentPoints";
@@ -56,8 +53,8 @@ import {
   type PageRotation,
 } from "../engine/viewport/pageRotation";
 import { hitTestMarkup, type Point } from "../engine/geometry/hitTest";
-import { groupSiblingIds, isCompositeGroup, lengthDimLabelAnchor, markupBounds, resolveConnectors, measureLabelAnchor, newId, reorderForZ, type CalloutMarkup, type Markup, type TextMarkup, type ZOrderOp } from "../engine/scene/markup";
-import { REPLY_BADGE, hitReplyBadge, replyBadgeLabel, replyBadgeRect, replyPreview } from "../engine/scene/replyIndicator";
+import { groupSiblingIds, isCompositeGroup, lengthDimLabelAnchor, resolveConnectors, measureLabelAnchor, newId, reorderForZ, type CalloutMarkup, type Markup, type TextMarkup, type ZOrderOp } from "../engine/scene/markup";
+import { hitReplyBadge, replyPreview } from "../engine/scene/replyIndicator";
 import { placeEditedTextBox } from "../engine/scene/textBox";
 import { effectiveHidden, effectiveLocked, layerMap } from "../engine/scene/layer";
 import {
@@ -81,21 +78,17 @@ import {
 } from "../engine/scene/transform";
 import { ContextMenu, type ContextMenuItem } from "./common/ContextMenu";
 import { conductor } from "../engine/conductor/conductor";
-import { formatLength, lengthUnitLabel } from "../engine/measure/format";
+import { formatLength } from "../engine/measure/format";
 import { measureLabelText } from "../engine/measure/labelText";
-import { convertLength, type RealUnit } from "../engine/measure/units";
 import { useCalibrationStore } from "../state/calibrationStore";
+import { type AidTheme } from "../engine/render/viewportAids";
 import {
-  drawCrosshair,
-  drawGrid,
-  drawRulers,
-  drawScreenDim,
-  drawSnapGuide,
-  drawSnapIndicator,
-  type AidTheme,
-  type RulerModel,
-  drawLegend,
-} from "../engine/render/viewportAids";
+  computeReplyBadges,
+  paintReplyIndicators,
+  paintSearchHits,
+  paintSignatureFields,
+  paintViewportAids,
+} from "./viewport/viewportOverlays";
 import { getTool } from "../engine/tools/tools";
 import { effectiveOrtho, NO_SCALE_REASON, parsePrecisionInput, projectNextPoint } from "../engine/measure/precisionInput";
 import { defaultOrigin, originRefusal, type PageOrigin } from "../engine/measure/pageOrigin";
@@ -132,7 +125,6 @@ import {
 } from "../engine/commands/markupCommands";
 import { sceneOf, useSceneStore, type ToolId } from "../state/sceneStore";
 import { useDocumentsStore } from "../state/documentsStore";
-import { buildLegend } from "../engine/measure/legend";
 import { useSettingsStore } from "../state/settingsStore";
 import { drawPeers } from "./collabCursors";
 import { reportPresence, useCollabStore } from "./useCollabSession";
@@ -153,6 +145,25 @@ import { resolveToolStyle } from "../engine/settings/schema";
 import { useAppStore } from "../state/store";
 import { useLayoutStore } from "../state/layoutStore";
 import { bus, type AppEvents } from "../ipc/bus";
+import {
+  calloutHugWidthPx,
+  cursorForTool,
+  ellipsize,
+  HIT_TOL_PX,
+  isNavTool,
+  MAX_REGION_DIM,
+  MAX_RENDER_SCALE,
+  measureTextBox,
+  OVERSCAN_PT,
+  PRECISION_HINT,
+  REGION_MARGIN,
+  SHARP_DEBOUNCE_MS,
+  SHARP_TOLERANCE,
+  TEXT_DRAG_PENDING,
+  TOOL_HINTS,
+  ZOOM_TOOL_STEP,
+  type TextDragAnchor,
+} from "./viewport/viewportHelpers";
 import { currentAuthor } from "../state/authorStore";
 import { decideCaret } from "./textCaretSnap";
 import { readSignatureWidgets } from "../engine/sign/signatures";
@@ -161,73 +172,6 @@ import { applyMatrix, userToCanonical } from "../engine/export/pageTransform";
 /** A "view:revealRect" request plus the zoom in force when it was made (what an
  *  "Inherit Zoom" flag jump restores after the page load re-fits the sheet). */
 type RevealRequest = AppEvents["view:revealRect"] & { scale: number };
-
-const HIT_TOL_PX = 6;
-/** Per-click zoom factor for the Zoom tool (Alt-click zooms out by 1/step). */
-const ZOOM_TOOL_STEP = 1.4;
-
-// Sharp re-render (deblur): after a zoom/pan settles, re-rasterize the VISIBLE
-// slice of the page at ~vp.scale × devicePixelRatio instead of upscaling the
-// 72-DPI bitmap. Because only the visible slice is rendered, cost stays bounded
-// by the viewport size at any zoom on any sheet size.
-const SHARP_DEBOUNCE_MS = 140; // wait for the gesture to settle before re-rendering
-// Region pixel count is inherently ~viewport-sized (the slice shrinks in points
-// as zoom grows), so this cap only guards pathological zoom, not normal memory.
-const MAX_RENDER_SCALE = 96; // device-px/point ceiling (~4800% stays pixel-perfect)
-const SHARP_TOLERANCE = 0.2; // skip a re-render when within 20% of the target density
-// Render this multiple of the visible rect so panning stays covered without a new
-// render (cheap: heavy-sheet render cost is op-bound, not pixel-bound), capped so
-// the region raster's larger side stays within MAX_REGION_DIM device px.
-/**
- * How much PAPER, in points, to rasterize beyond the visible window in a
- * continuous column. Roughly a third of a letter sheet: enough that an ordinary
- * scroll meets a page that is already drawn, small enough that a 300-page set
- * never has more than a few rasters live.
- */
-const OVERSCAN_PT = 260;
-const REGION_MARGIN = 2;
-const MAX_REGION_DIM = 4096;
-
-/** On-canvas usage hints for multi-step tools whose gesture isn't obvious —
- *  shown as a subtle banner while the tool is active (before the editor opens). */
-const TOOL_HINTS: Record<string, string> = {
-  callout: "Click the arrow target · click to add bends · double-click or Enter to place the text box",
-  arrow: "Click the arrowhead target · click to add bends · double-click or Enter for the tail · or drag from the head",
-  zoom: "Click to zoom in · Ctrl/Alt-click to zoom out · drag a box to zoom to it",
-  // §45.2 — three gestures, none of them guessable.
-  editparagraph: "Click a line of the drawing's text to pick its paragraph · Shift-click adds or removes a line · click the paragraph again, or press Enter, to edit it",
-};
-
-/**
- * §138 — the hint that makes Sketch to Scale FINDABLE.
- *
- * ⚠⚠⚠ **THE FEATURE SHIPPED WITH NO SURFACE AT ALL**, and the Command Register
- * is what said so: it reported Sketch to Scale **Absent** on the day it shipped,
- * correctly by its own definition — *"nothing in the product refers to it at
- * all"*. No menu item, no registry action, no tool row, only a keystroke. A user
- * who had not read the handoff could not find it.
- *
- * ⚠ Shown for **every tool that offers the seam**, derived from
- * `precisionCommit` rather than from a list of ids — the same rule the feature
- * itself follows, so a tool that gains precision input gains the hint with it
- * and nothing has to be remembered.
- */
-const PRECISION_HINT = `Type a length while drawing to place it exactly — 12'-6", 400mm, @45`;
-
-/** Shorten a picked phrase for a menu label, on a word boundary where possible. */
-function ellipsize(s: string, max = 32): string {
-  if (s.length <= max) return s;
-  const cut = s.slice(0, max);
-  const sp = cut.lastIndexOf(" ");
-  return `${(sp > max * 0.6 ? cut.slice(0, sp) : cut).trimEnd()}…`;
-}
-
-/** Navigation tools drive the viewport (pan/zoom) or a DOM overlay (textselect)
- *  rather than mutating the scene, so the canvas pointer handlers skip the
- *  markup tool registry for them. */
-type NavTool = "pan" | "zoom" | "textselect";
-const isNavTool = (t: ToolId): t is NavTool =>
-  t === "pan" || t === "zoom" || t === "textselect";
 
 /**
  * Tools that build markups out of a TEXT SELECTION rather than a drag.
@@ -241,28 +185,6 @@ const isNavTool = (t: ToolId): t is NavTool =>
  * ▶ `textMarkWiring.test.ts` asserts no site tests `"highlight"` on its own.
  */
 export const isTextMarkTool = (t: string): boolean => t === "highlight" || t === "redactselect";
-
-/**
- * A text drag whose press found NO run near enough to anchor on (see
- * `textCaretAt`). It is still the app's drag — the browser must not extend a
- * selection from where it was pressed, because between runs that position is a
- * DOM index (`textCaretSnap.ts`) — and it anchors on the first run the pointer
- * reaches.
- */
-const TEXT_DRAG_PENDING = { pending: true } as const;
-type TextDragAnchor = { node: Node; offset: number } | typeof TEXT_DRAG_PENDING;
-
-/** CSS cursor for the active tool over the page (nav tools get affordances). */
-const cursorForTool = (t: ToolId): string =>
-  t === "pan"
-    ? "grab"
-    : t === "zoom"
-      ? "zoom-in"
-      : t === "textselect" || isTextMarkTool(t)
-        ? "text"
-        : t === "labelregion" || t === "regionscale" || t === "setscale"
-          ? "crosshair"
-          : "default";
 
 interface EditorState {
   left: number; // screen (fixed) px
@@ -301,77 +223,6 @@ interface EditorState {
   /** Callout mode: the max box width (screen px) the text wraps at. `widthPx`
    *  hugs the text as you type up to this cap; beyond it the text wraps. */
   maxWidthPx?: number;
-}
-
-/** Callout editing box width (screen px) that HUGS the typed text up to a wrap
- *  cap — so the live box matches the committed fit-to-text box. */
-function calloutHugWidthPx(
-  content: string,
-  fontPx: number,
-  s: { italic: boolean; bold: boolean; fontFamily: string; lineHeight: number },
-  capPx: number,
-  scale: number,
-): number {
-  const nat = measureTextBox(content || " ", fontPx / scale, s, capPx / scale);
-  // A few px of slack so a line that fits at the cap isn't wrapped early by
-  // sub-pixel rounding between canvas measurement and the textarea's own layout.
-  return Math.min(capPx, nat.width * scale + 4);
-}
-
-/** Fit a text box (canonical width/height) to typed content, WRAPPING at
- *  `maxWidthPt` — shared by the Text and Callout commit paths so both size their
- *  boxes identically to what the editor showed. Short content hugs its natural
- *  width; content that overflows `maxWidthPt` wraps and the box grows taller.
- *
- *  ⚠⚠ **PER-RUN AWARE since `engine/scene/textSpan.ts`.** Measuring a box whose
- *  runs are not all one size at the BOX's font under-sizes it and the tall run is
- *  clipped — the same defect `export/textLayout.ts` exists to prevent, on the
- *  other side of the seam. ⚠ With no `spans` every run resolves to the box style
- *  and this measures exactly what it always did. */
-function measureTextBox(
-  content: string,
-  fontPt: number,
-  s: {
-    italic: boolean; bold: boolean; fontFamily: string; lineHeight: number;
-    textColor?: string; underline?: boolean; spans?: TextSpan[];
-  },
-  maxWidthPt: number,
-): { width: number; height: number } {
-  const pad = 4;
-  const meas = document.createElement("canvas").getContext("2d");
-  const paras = content.split("\n");
-  if (!meas) return { width: maxWidthPt, height: paras.length * fontPt * s.lineHeight + pad };
-  const box = {
-    content,
-    fontFamily: s.fontFamily,
-    fontSize: fontPt,
-    bold: s.bold,
-    italic: s.italic,
-    underline: s.underline ?? false,
-    textColor: s.textColor,
-    spans: s.spans,
-  };
-  const measure = (t: string, st: ResolvedTextStyle): number => {
-    meas.font = `${st.italic ? "italic " : ""}${st.bold ? "bold " : ""}${st.fontSize}px ${cssFontFamily(st.fontFamily)}`;
-    return meas.measureText(t).width;
-  };
-  const blank = resolveSpanStyle(box);
-  const inner = Math.max(1, maxWidthPt - pad);
-  const wrapped = wrapSpans(resolvedRunsOf(box), measure, inner);
-  // No paragraph needed wrapping → hug the widest line; else use the full width.
-  const wrappedMore = wrapped.length > paras.length;
-  let maxW = 20;
-  for (const ln of wrapped) {
-    // ⚠ A blank line still measures a space, as it always has — dropping it to
-    // zero would let an empty first paragraph shrink the box.
-    maxW = Math.max(maxW, ln.runs.length ? measureRuns(ln.runs, measure) : measure(" ", blank));
-  }
-  const width = wrappedMore ? maxWidthPt : Math.min(maxWidthPt, maxW + pad);
-  // ⚠ Summed per line, not `wrapped.length * fontPt * lineHeight`: a line
-  // carrying a bigger run is taller. Identical when nothing overrides the size.
-  const height =
-    wrapped.reduce((h, ln) => h + lineFontSize(ln, fontPt) * s.lineHeight, 0) + pad;
-  return { width, height };
 }
 
 /**
@@ -2193,119 +2044,25 @@ export function Viewport({ docId }: { docId: string }) {
     return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
   }
 
-  /** Ruler units per canonical PDF point along the page's X / Y axes, plus the
-   *  short unit caption.
-   *
-   *  "auto" is scale-aware: a calibrated page reads in real drawing units,
-   *  otherwise raw points ("pt"). An explicit unit is a PAPER measurement taken
-   *  straight off the page geometry (1 pt = 1/72 in) and deliberately ignores
-   *  calibration — that's what makes it useful for checking sheet layout. */
-  function rulerScale(): { perPointX: number; perPointY: number; label: string } {
-    const page = pageRef.current;
-    const settings = useSettingsStore.getState().settings;
-    const u = settings.units;
-    const ru = settings.behavior.rulerUnit;
-    if (ru !== "auto") {
-      const per = ru === "pt" ? 1 : ru === "in" ? 1 / 72 : ru === "mm" ? 25.4 / 72 : 2.54 / 72;
-      return { perPointX: per, perPointY: per, label: ru };
-    }
-    const cal =
-      page && u.system !== "pixel"
-        ? useCalibrationStore
-            .getState()
-            .resolve(docIdRef.current, pageIndexRef.current, { x: page.width / 2, y: page.height / 2 })
-        : undefined;
-    if (!cal) return { perPointX: 1, perPointY: 1, label: "pt" };
-    const target: RealUnit = u.system === "metric" ? u.metricUnit : u.imperialUnit === "inches" ? "inch" : "foot";
-    return {
-      perPointX: convertLength(cal.scaleX, cal.unit, target),
-      perPointY: convertLength(cal.scaleY, cal.unit, target),
-      label: lengthUnitLabel(u),
-    };
-  }
-
-  /** Draw the enabled view aids (dim veil, crosshair, rulers) on the interaction
-   *  ctx in screen-px space. Order matters: the veil covers the whole viewport,
-   *  so the crosshair and rulers paint over it and stay legible. */
+  /** Draw the enabled view aids (dim veil, grid, snap, crosshair, rulers, legend). */
   function drawViewportAids(ctx: CanvasRenderingContext2D): void {
-    const behavior = useSettingsStore.getState().settings.behavior;
-    const snapHit = snapHitRef.current;
-    if (
-      !behavior.screenDim && !behavior.showCrosshair && !behavior.showRulers &&
-      !behavior.showGrid && !snapHit
-    ) return;
-    const stack = stackRef.current;
-    if (!stack) return;
-    const { w, h } = stack.cssSize;
-    const rect = pageScreenRect();
-
-    drawScreenDim(ctx, w, h, behavior.screenDim);
-
-    // Grid sits under the other aids so the crosshair/rulers stay readable.
-    if (behavior.showGrid && rect) {
-      drawGrid(ctx, rect, behavior.gridSpacing * vpRef.current.scale, aidThemeRef.current.border);
-    }
-    // Where the last snap latched on — cleared when a gesture ends.
-    if (snapHit) {
-      /**
-       * ⚠ §533's guideline is drawn FIRST, so the indicator sits on top of it
-       * rather than being crossed out by it. Both points are mapped through
-       * `canonToScreen`, so the line is correct on a rotated sheet and on any
-       * page of the column without a second mapping to keep in step.
-       */
-      if (snapHit.guide) {
-        const ga = canonToScreen(snapHit.guide.a.x, snapHit.guide.a.y);
-        const gb = canonToScreen(snapHit.guide.b.x, snapHit.guide.b.y);
-        drawSnapGuide(ctx, ga, gb, w, h, behavior.crosshairColor);
-      }
-      const sp = canonToScreen(snapHit.point.x, snapHit.point.y);
-      drawSnapIndicator(ctx, sp.x, sp.y, snapHit.kind, behavior.crosshairColor);
-    }
-
-    // Crosshair follows the cursor; hidden while panning / box-zoom / editing.
-    const cur = cursorScreenRef.current;
-    if (behavior.showCrosshair && cur && !panning.current && !zoomBoxRef.current && !editorActiveRef.current) {
-      drawCrosshair(ctx, cur.x, cur.y, w, h, behavior.crosshairColor);
-    }
-
-    if (behavior.showRulers) {
-      const { rotate } = pageOrient();
-      const swap = rotate === 90 || rotate === 270;
-      const sc = rulerScale();
-      const perPointH = swap ? sc.perPointY : sc.perPointX;
-      const perPointV = swap ? sc.perPointX : sc.perPointY;
-      const scale = vpRef.current.scale || 1;
-      const model: RulerModel = {
-        width: w,
-        height: h,
-        originX: rect ? rect.x : 0,
-        originY: rect ? rect.y : 0,
-        unitsPerPxH: perPointH / scale,
-        unitsPerPxV: perPointV / scale,
-        unitLabel: sc.label,
-        theme: aidThemeRef.current,
-        cursor: cur,
-      };
-      drawRulers(ctx, model);
-    }
-
-    // §141 — the live takeoff summary, last so it sits over the other aids.
-    // ⚠ Rebuilt from the scene on every paint rather than cached: that is what
-    // makes it "dynamic", and a legend that lagged an edit would be worse than
-    // none, because it would look authoritative while being wrong.
-    if (behavior.showLegend) {
-      const scene = sceneOf(useSceneStore.getState(), docIdRef.current);
-      const cal = useCalibrationStore.getState().resolve(docIdRef.current, pageIndexRef.current);
-      const pageMarkups = scene.markups.filter((m) => m.page === pageIndexRef.current);
-      const legend = buildLegend(pageMarkups, cal, useSettingsStore.getState().settings.units);
-      drawLegend(ctx, legend.rows, legend.hiddenRows, {
-        view: { x: 0, y: 0, w, h },
-        title: `Page ${pageIndexRef.current + 1} — ${pageMarkups.length} markups`,
-        fg: aidThemeRef.current.text,
-        bg: aidThemeRef.current.panel,
-        border: aidThemeRef.current.border,
-      });
-    }
+    const page = pageRef.current;
+    paintViewportAids({
+      ctx,
+      docId: docIdRef.current,
+      pageIndex: pageIndexRef.current,
+      pageWidth: page?.width ?? null,
+      pageHeight: page?.height ?? null,
+      scale: vpRef.current.scale,
+      cssSize: stackRef.current?.cssSize ?? null,
+      screenRect: pageScreenRect(),
+      pageRotate: pageOrient().rotate,
+      aidTheme: aidThemeRef.current,
+      snapHit: snapHitRef.current,
+      cursorScreen: cursorScreenRef.current,
+      hideCrosshair: Boolean(panning.current || zoomBoxRef.current || editorActiveRef.current),
+      canonToScreen,
+    });
   }
 
   /** The hyperlink whose rectangle contains a canonical point, if any. Later
@@ -2337,45 +2094,13 @@ export function Viewport({ docId }: { docId: string }) {
    * drawn on the interaction layer so users see where to click and sign.
    */
   function drawSignatureFields(ctx: CanvasRenderingContext2D): void {
-    const list = sigFieldsRef.current;
-    if (!list.length) return;
-    const shown = new Set(sheetsToDraw().map((sh) => sh.box.page));
-    const hovered = hoverSigFieldRef.current;
-    ctx.save();
-    for (const f of list) {
-      if (!shown.has(f.page)) continue;
-      const a = canonToScreen(f.x, f.y, f.page);
-      const b = canonToScreen(f.x + f.width, f.y + f.height, f.page);
-      const x = Math.min(a.x, b.x);
-      const y = Math.min(a.y, b.y);
-      const w = Math.abs(b.x - a.x);
-      const h = Math.abs(b.y - a.y);
-      if (w < 2 || h < 2) continue;
-      const on = hovered === f.fieldName;
-      ctx.fillStyle = on ? "rgba(37, 99, 235, 0.16)" : "rgba(37, 99, 235, 0.07)";
-      ctx.strokeStyle = on ? "#1d4ed8" : "rgba(37, 99, 235, 0.72)";
-      ctx.lineWidth = on ? 2 : 1.25;
-      ctx.setLineDash(on ? [] : [5, 3]);
-      ctx.fillRect(x, y, w, h);
-      ctx.strokeRect(x, y, w, h);
-      if (w >= 48 && h >= 16) {
-        ctx.setLineDash([]);
-        ctx.font = "600 10px system-ui, sans-serif";
-        ctx.textBaseline = "middle";
-        const label = f.required ? `Sign (req): ${f.fieldName}` : `Sign: ${f.fieldName}`;
-        const padX = 5;
-        const maxLabelW = Math.max(20, w - 8);
-        const text = ctx.measureText(label).width <= maxLabelW ? label : "Click to sign";
-        const textW = Math.min(maxLabelW, ctx.measureText(text).width + padX * 2);
-        const pillH = 15;
-        const pillY = Math.min(y + 3, y + h - pillH);
-        ctx.fillStyle = on ? "#1d4ed8" : "rgba(37, 99, 235, 0.88)";
-        ctx.fillRect(x + 3, pillY, textW, pillH);
-        ctx.fillStyle = "#ffffff";
-        ctx.fillText(text, x + 3 + padX, pillY + pillH / 2, maxLabelW - padX);
-      }
-    }
-    ctx.restore();
+    paintSignatureFields(
+      ctx,
+      sigFieldsRef.current,
+      new Set(sheetsToDraw().map((sh) => sh.box.page)),
+      hoverSigFieldRef.current,
+      canonToScreen,
+    );
   }
 
   /**
@@ -2437,107 +2162,28 @@ export function Viewport({ docId }: { docId: string }) {
     ctx.restore();
   }
 
-  /**
-   * §543 — every reply badge on this page, with the markup it belongs to.
-   *
-   * ⚠ One computation, used by the draw AND by the hit test. Two would be the
-   * duplication class this repo has paid for seven times, in the shape it is
-   * least visible: a badge drawn where the cursor is not.
-   */
+  /** §543 — every reply badge on visible pages, shared by draw and hit-test. */
   function replyBadges(): { m: Markup; rect: { x: number; y: number; w: number; h: number } }[] {
-    if (!useSettingsStore.getState().settings.behavior.alwaysShowReplyIndicators) return [];
-    const shown = new Set(sheetsToDraw().map((sh) => sh.box.page));
-    const out: { m: Markup; rect: { x: number; y: number; w: number; h: number } }[] = [];
-    for (const m of useSceneStore.getState().scenes[docIdRef.current]?.markups ?? []) {
-      // ⚠ `hidden` markups are hidden. A badge floating over nothing would be a
-      // ghost the user cannot click through to anything visible.
-      if (!shown.has(m.page) || m.hidden || !m.replies?.length) continue;
-      const b = markupBounds(m);
-      const p1 = canonToScreen(b.minX, b.minY, m.page);
-      const p2 = canonToScreen(b.maxX, b.maxY, m.page);
-      // ⚠ min/max rather than assuming p1 < p2 — rotation flips them, and the
-      // badge would fly off the far corner of a rotated sheet.
-      const sb = {
-        minX: Math.min(p1.x, p2.x), minY: Math.min(p1.y, p2.y),
-        maxX: Math.max(p1.x, p2.x), maxY: Math.max(p1.y, p2.y),
-      };
-      out.push({ m, rect: replyBadgeRect(sb, m.replies.length) });
-    }
-    return out;
+    return computeReplyBadges(
+      docIdRef.current,
+      new Set(sheetsToDraw().map((sh) => sh.box.page)),
+      canonToScreen,
+    );
   }
 
-  /**
-   * §543 *Always Show Reply Indicators* — a count badge on any markup carrying a
-   * thread, so a consultant's comment is visible on the SHEET.
-   *
-   * ⚠⚠ Without it a reply is only findable by opening the Markups List and
-   * scrolling to the right row, which is how a review round trip stays one-way
-   * in practice even once the thread imports correctly.
-   *
-   * ⚠ Interaction layer, screen space — beside the hyperlink outlines above.
-   * It never reaches an export, which is what makes screen space right here.
-   */
+  /** §543 reply indicator pills drawn on the interaction layer in screen space. */
   function drawReplyIndicators(ctx: CanvasRenderingContext2D): void {
-    const badges = replyBadges();
-    if (!badges.length) return;
-    const hovered = hoverReplyRef.current;
-    ctx.save();
-    ctx.font = `600 ${REPLY_BADGE.fontPx}px system-ui, sans-serif`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    for (const { m, rect } of badges) {
-      const on = m.id === hovered;
-      const r = rect.h / 2;
-      ctx.beginPath();
-      // A pill: round at both ends, wider when the count needs the room.
-      ctx.moveTo(rect.x + r, rect.y);
-      ctx.lineTo(rect.x + rect.w - r, rect.y);
-      ctx.arc(rect.x + rect.w - r, rect.y + r, r, -Math.PI / 2, Math.PI / 2);
-      ctx.lineTo(rect.x + r, rect.y + rect.h);
-      ctx.arc(rect.x + r, rect.y + r, r, Math.PI / 2, -Math.PI / 2);
-      ctx.closePath();
-      ctx.fillStyle = on ? "#00a2ff" : "rgba(0,162,255,0.85)";
-      ctx.fill();
-      ctx.strokeStyle = "rgba(255,255,255,0.9)";
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      ctx.fillStyle = "#fff";
-      ctx.fillText(replyBadgeLabel(m.replies!.length), rect.x + rect.w / 2, rect.y + r + 0.5);
-    }
-    ctx.restore();
+    paintReplyIndicators(ctx, replyBadges(), hoverReplyRef.current);
   }
 
-  /**
-   * Text-search hits on this page (Feature_list.md §1360). Drawn on the
-   * interaction layer in SCREEN space — via `canonToScreen`, so rotation is
-   * handled — which keeps them out of the markup layer and therefore out of the
-   * PDF bake: a highlight is a view aid, not an annotation. The active hit is
-   * drawn stronger so stepping through results is legible.
-   */
+  /** Text-search result highlights drawn in screen space on the interaction layer. */
   function drawSearchHits(ctx: CanvasRenderingContext2D): void {
-    const { results, activeId } = useSearchStore.getState();
-    if (!results.length) return;
-    const docId = docIdRef.current;
-    const shown = new Set(sheetsToDraw().map((sh) => sh.box.page));
-    ctx.save();
-    for (const hit of results) {
-      if (hit.docId !== docId || !shown.has(hit.page)) continue;
-      const active = hit.id === activeId;
-      ctx.fillStyle = active ? "rgba(255,163,0,0.55)" : "rgba(255,225,0,0.32)";
-      ctx.strokeStyle = active ? "#ff8a00" : "rgba(200,160,0,0.55)";
-      ctx.lineWidth = active ? 1.5 : 1;
-      for (const r of hit.rects) {
-        const a = canonToScreen(r.minX, r.minY, hit.page);
-        const b = canonToScreen(r.maxX, r.maxY, hit.page);
-        const x = Math.min(a.x, b.x);
-        const y = Math.min(a.y, b.y);
-        const w = Math.max(2, Math.abs(b.x - a.x));
-        const h = Math.max(2, Math.abs(b.y - a.y));
-        ctx.fillRect(x, y, w, h);
-        ctx.strokeRect(x, y, w, h);
-      }
-    }
-    ctx.restore();
+    paintSearchHits(
+      ctx,
+      docIdRef.current,
+      new Set(sheetsToDraw().map((sh) => sh.box.page)),
+      canonToScreen,
+    );
   }
 
   function drawGhostLayer(): void {
@@ -5616,7 +5262,7 @@ export function Viewport({ docId }: { docId: string }) {
            * Costs nothing at runtime; do not "clean it up".
            */
           data-doc-id={docIdRef.current ?? undefined}
-          style={{ cursor: hoverLink || hoverSigField ? "pointer" : formatArmed ? "copy" : cursorForTool(activeTool) }}
+          style={{ cursor: hoverLink || hoverSigField ? "pointer" : formatArmed ? "copy" : cursorForTool(activeTool, isTextMarkTool) }}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}

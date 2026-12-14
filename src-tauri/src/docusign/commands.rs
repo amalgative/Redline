@@ -273,6 +273,7 @@ struct Session {
     environment: Environment,
     /// ⚠ Kept so a refresh can be made without asking the UI again. It is a
     /// PUBLIC client ID (see `settings.docusignIntegrationKey`), not a secret.
+    #[allow(dead_code)]
     integration_key: String,
 }
 

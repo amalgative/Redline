@@ -195,18 +195,7 @@ struct BasicOcspResponse {
     certs: Option<Vec<Certificate>>,
 }
 
-/// Ask a responder about `leaf`, and believe the answer only if it checks out.
-///
-/// ⚠⚠⚠ **`issuer` is the certificate this build will verify the response
-/// against.** A responder may delegate to its own certificate, in which case
-/// that certificate must be signed by the issuer AND carry
-/// `id-kp-OCSPSigning` — without both checks, anyone able to answer the request
-/// could sign their own "good".
-pub async fn check(leaf: &Certificate, issuer: &Certificate) -> Status {
-    check_with_response(leaf, issuer).await.0
-}
-
-/// The same, keeping the responder's RAW reply.
+/// The responder's reply, keeping the RAW bytes alongside the status.
 ///
 /// ## ⚠⚠ WHY THE BYTES COME BACK TOO
 ///
@@ -217,6 +206,8 @@ pub async fn check(leaf: &Certificate, issuer: &Certificate) -> Status {
 ///
 /// ⚠ Returned rather than stashed in a global: hidden state shared between two
 /// calls is a race waiting for the day something checks two signatures at once.
+/// ⚠ `issuer` is the certificate this build will verify the response against:
+/// a delegated responder must be signed by the issuer AND carry `id-kp-OCSPSigning`.
 pub async fn check_with_response(
     leaf: &Certificate,
     issuer: &Certificate,
@@ -582,7 +573,7 @@ mod tests {
      * authenticate tells us nothing at all.
      */
     #[test]
-    fn tampering_with_the_signed_data_or_the_signature_gives_UNKNOWN() {
+    fn tampering_with_the_signed_data_or_the_signature_gives_unknown() {
         for (label, at) in [("signed data", regions().1), ("signature", regions().2)] {
             let (mut der, _, _, _) = regions();
             der[at] ^= 0xFF;

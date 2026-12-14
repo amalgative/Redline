@@ -1125,7 +1125,7 @@ mod chain_tests {
      * is the test that says otherwise.
      */
     #[test]
-    fn trusting_the_ROOT_makes_a_leaf_two_steps_below_it_trusted() {
+    fn trusting_the_root_makes_a_leaf_two_steps_below_it_trusted() {
         let pdf = signed_with_chain();
         assert!(!one(&pdf, &[]).trusted);
         let v = one(&pdf, &[anchor("chain-test-root.pem")]);
@@ -1213,7 +1213,7 @@ mod chain_tests {
      * subject and a different key. The walk must refuse to follow it.
      */
     #[test]
-    fn an_impostor_intermediate_with_the_right_NAME_is_not_followed() {
+    fn an_impostor_intermediate_with_the_right_name_is_not_followed() {
         use x509_cert::der::Decode;
         let pdf = signed_with_chain();
         let real = pdf.clone();

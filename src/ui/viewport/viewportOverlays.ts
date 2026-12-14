@@ -1,0 +1,299 @@
+import type { Point } from "../../engine/geometry/hitTest";
+import { markupBounds, type Markup } from "../../engine/scene/markup";
+import { REPLY_BADGE, replyBadgeLabel, replyBadgeRect } from "../../engine/scene/replyIndicator";
+import { lengthUnitLabel } from "../../engine/measure/format";
+import { convertLength, type RealUnit } from "../../engine/measure/units";
+import { buildLegend } from "../../engine/measure/legend";
+import {
+  drawCrosshair,
+  drawGrid,
+  drawLegend,
+  drawRulers,
+  drawScreenDim,
+  drawSnapGuide,
+  drawSnapIndicator,
+  type AidTheme,
+  type RulerModel,
+} from "../../engine/render/viewportAids";
+import type { SnapGuide, SnapKind } from "../../engine/geometry/snap";
+import type { PageRotation } from "../../engine/viewport/pageRotation";
+import { useCalibrationStore } from "../../state/calibrationStore";
+import { useSceneStore } from "../../state/sceneStore";
+import { useSearchStore } from "../../state/searchStore";
+import { useSettingsStore } from "../../state/settingsStore";
+
+export interface OverlaySigField {
+  fieldName: string;
+  page: number;
+  required: boolean;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface ViewportAidsParams {
+  ctx: CanvasRenderingContext2D;
+  docId: string;
+  pageIndex: number;
+  pageWidth: number | null;
+  pageHeight: number | null;
+  scale: number;
+  cssSize: { w: number; h: number } | null;
+  screenRect: { x: number; y: number; w: number; h: number } | null;
+  pageRotate: PageRotation;
+  aidTheme: AidTheme;
+  snapHit: { point: Point; kind: SnapKind; guide?: SnapGuide } | null;
+  cursorScreen: { x: number; y: number } | null;
+  hideCrosshair: boolean;
+  canonToScreen: (x: number, y: number, page?: number) => { x: number; y: number };
+}
+
+/**
+ * Ruler units per canonical PDF point along the page's X / Y axes, plus the
+ * short unit caption ("auto" follows drawing scale; explicit units read paper).
+ */
+function computeRulerScale(opts: {
+  docId: string;
+  pageIndex: number;
+  pageWidth: number | null;
+  pageHeight: number | null;
+}): { perPointX: number; perPointY: number; label: string } {
+  const settings = useSettingsStore.getState().settings;
+  const u = settings.units;
+  const ru = settings.behavior.rulerUnit;
+  if (ru !== "auto") {
+    const per = ru === "pt" ? 1 : ru === "in" ? 1 / 72 : ru === "mm" ? 25.4 / 72 : 2.54 / 72;
+    return { perPointX: per, perPointY: per, label: ru };
+  }
+  const cal =
+    opts.pageWidth !== null && opts.pageHeight !== null && u.system !== "pixel"
+      ? useCalibrationStore
+          .getState()
+          .resolve(opts.docId, opts.pageIndex, { x: opts.pageWidth / 2, y: opts.pageHeight / 2 })
+      : undefined;
+  if (!cal) return { perPointX: 1, perPointY: 1, label: "pt" };
+  const target: RealUnit = u.system === "metric" ? u.metricUnit : u.imperialUnit === "inches" ? "inch" : "foot";
+  return {
+    perPointX: convertLength(cal.scaleX, cal.unit, target),
+    perPointY: convertLength(cal.scaleY, cal.unit, target),
+    label: lengthUnitLabel(u),
+  };
+}
+
+/** Draw enabled view aids (dim veil, grid, snap guide/indicator, crosshair, rulers, legend). */
+export function paintViewportAids(p: ViewportAidsParams): void {
+  const {
+    ctx,
+    docId,
+    pageIndex,
+    pageWidth,
+    pageHeight,
+    scale,
+    cssSize,
+    screenRect,
+    pageRotate,
+    aidTheme,
+    snapHit,
+    cursorScreen,
+    hideCrosshair,
+    canonToScreen,
+  } = p;
+  const behavior = useSettingsStore.getState().settings.behavior;
+  if (
+    !behavior.screenDim &&
+    !behavior.showCrosshair &&
+    !behavior.showRulers &&
+    !behavior.showGrid &&
+    !snapHit
+  ) {
+    return;
+  }
+  if (!cssSize) return;
+  const { w, h } = cssSize;
+
+  drawScreenDim(ctx, w, h, behavior.screenDim);
+
+  if (behavior.showGrid && screenRect) {
+    drawGrid(ctx, screenRect, behavior.gridSpacing * scale, aidTheme.border);
+  }
+  if (snapHit) {
+    if (snapHit.guide) {
+      const ga = canonToScreen(snapHit.guide.a.x, snapHit.guide.a.y);
+      const gb = canonToScreen(snapHit.guide.b.x, snapHit.guide.b.y);
+      drawSnapGuide(ctx, ga, gb, w, h, behavior.crosshairColor);
+    }
+    const sp = canonToScreen(snapHit.point.x, snapHit.point.y);
+    drawSnapIndicator(ctx, sp.x, sp.y, snapHit.kind, behavior.crosshairColor);
+  }
+
+  if (behavior.showCrosshair && cursorScreen && !hideCrosshair) {
+    drawCrosshair(ctx, cursorScreen.x, cursorScreen.y, w, h, behavior.crosshairColor);
+  }
+
+  if (behavior.showRulers) {
+    const swap = pageRotate === 90 || pageRotate === 270;
+    const sc = computeRulerScale({ docId, pageIndex, pageWidth, pageHeight });
+    const perPointH = swap ? sc.perPointY : sc.perPointX;
+    const perPointV = swap ? sc.perPointX : sc.perPointY;
+    const effectiveScale = scale || 1;
+    const model: RulerModel = {
+      width: w,
+      height: h,
+      originX: screenRect ? screenRect.x : 0,
+      originY: screenRect ? screenRect.y : 0,
+      unitsPerPxH: perPointH / effectiveScale,
+      unitsPerPxV: perPointV / effectiveScale,
+      unitLabel: sc.label,
+      theme: aidTheme,
+      cursor: cursorScreen,
+    };
+    drawRulers(ctx, model);
+  }
+
+  if (behavior.showLegend) {
+    const scene = useSceneStore.getState().scenes[docId] ?? { markups: [] };
+    const cal = useCalibrationStore.getState().resolve(docId, pageIndex);
+    const pageMarkups = scene.markups.filter((m) => m.page === pageIndex);
+    const legend = buildLegend(pageMarkups, cal, useSettingsStore.getState().settings.units);
+    drawLegend(ctx, legend.rows, legend.hiddenRows, {
+      view: { x: 0, y: 0, w, h },
+      title: `Page ${pageIndex + 1} — ${pageMarkups.length} markups`,
+      fg: aidTheme.text,
+      bg: aidTheme.panel,
+      border: aidTheme.border,
+    });
+  }
+}
+
+/** Paint clickable dashed sign-here boxes for unsigned signature widgets on visible sheets. */
+export function paintSignatureFields(
+  ctx: CanvasRenderingContext2D,
+  list: OverlaySigField[],
+  shownPages: Set<number>,
+  hovered: string | null,
+  canonToScreen: (x: number, y: number, page?: number) => { x: number; y: number },
+): void {
+  if (!list.length) return;
+  ctx.save();
+  for (const f of list) {
+    if (!shownPages.has(f.page)) continue;
+    const a = canonToScreen(f.x, f.y, f.page);
+    const b = canonToScreen(f.x + f.width, f.y + f.height, f.page);
+    const x = Math.min(a.x, b.x);
+    const y = Math.min(a.y, b.y);
+    const w = Math.abs(b.x - a.x);
+    const h = Math.abs(b.y - a.y);
+    if (w < 2 || h < 2) continue;
+    const on = hovered === f.fieldName;
+    ctx.fillStyle = on ? "rgba(37, 99, 235, 0.16)" : "rgba(37, 99, 235, 0.07)";
+    ctx.strokeStyle = on ? "#1d4ed8" : "rgba(37, 99, 235, 0.72)";
+    ctx.lineWidth = on ? 2 : 1.25;
+    ctx.setLineDash(on ? [] : [5, 3]);
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeRect(x, y, w, h);
+    if (w >= 48 && h >= 16) {
+      ctx.setLineDash([]);
+      ctx.font = "600 10px system-ui, sans-serif";
+      ctx.textBaseline = "middle";
+      const label = f.required ? `Sign (req): ${f.fieldName}` : `Sign: ${f.fieldName}`;
+      const padX = 5;
+      const maxLabelW = Math.max(20, w - 8);
+      const text = ctx.measureText(label).width <= maxLabelW ? label : "Click to sign";
+      const textW = Math.min(maxLabelW, ctx.measureText(text).width + padX * 2);
+      const pillH = 15;
+      const pillY = Math.min(y + 3, y + h - pillH);
+      ctx.fillStyle = on ? "#1d4ed8" : "rgba(37, 99, 235, 0.88)";
+      ctx.fillRect(x + 3, pillY, textW, pillH);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText(text, x + 3 + padX, pillY + pillH / 2, maxLabelW - padX);
+    }
+  }
+  ctx.restore();
+}
+
+/** Shared screen-space computation for §543 reply badges (used by paint + hit-test). */
+export function computeReplyBadges(
+  docId: string,
+  shownPages: Set<number>,
+  canonToScreen: (x: number, y: number, page?: number) => Point,
+): { m: Markup; rect: { x: number; y: number; w: number; h: number } }[] {
+  if (!useSettingsStore.getState().settings.behavior.alwaysShowReplyIndicators) return [];
+  const out: { m: Markup; rect: { x: number; y: number; w: number; h: number } }[] = [];
+  for (const m of useSceneStore.getState().scenes[docId]?.markups ?? []) {
+    if (!shownPages.has(m.page) || m.hidden || !m.replies?.length) continue;
+    const b = markupBounds(m);
+    const p1 = canonToScreen(b.minX, b.minY, m.page);
+    const p2 = canonToScreen(b.maxX, b.maxY, m.page);
+    const sb = {
+      minX: Math.min(p1.x, p2.x),
+      minY: Math.min(p1.y, p2.y),
+      maxX: Math.max(p1.x, p2.x),
+      maxY: Math.max(p1.y, p2.y),
+    };
+    out.push({ m, rect: replyBadgeRect(sb, m.replies.length) });
+  }
+  return out;
+}
+
+/** Draw §543 reply indicator pills on visible sheets. */
+export function paintReplyIndicators(
+  ctx: CanvasRenderingContext2D,
+  badges: { m: Markup; rect: { x: number; y: number; w: number; h: number } }[],
+  hoveredId: string | null,
+): void {
+  if (!badges.length) return;
+  ctx.save();
+  ctx.font = `600 ${REPLY_BADGE.fontPx}px system-ui, sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (const { m, rect } of badges) {
+    const on = m.id === hoveredId;
+    const r = rect.h / 2;
+    ctx.beginPath();
+    ctx.moveTo(rect.x + r, rect.y);
+    ctx.lineTo(rect.x + rect.w - r, rect.y);
+    ctx.arc(rect.x + rect.w - r, rect.y + r, r, -Math.PI / 2, Math.PI / 2);
+    ctx.lineTo(rect.x + r, rect.y + rect.h);
+    ctx.arc(rect.x + r, rect.y + r, r, Math.PI / 2, -Math.PI / 2);
+    ctx.closePath();
+    ctx.fillStyle = on ? "#00a2ff" : "rgba(0,162,255,0.85)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255,255,255,0.9)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = "#fff";
+    ctx.fillText(replyBadgeLabel(m.replies!.length), rect.x + rect.w / 2, rect.y + r + 0.5);
+  }
+  ctx.restore();
+}
+
+/** Draw text-search result boxes on visible sheets in screen space. */
+export function paintSearchHits(
+  ctx: CanvasRenderingContext2D,
+  docId: string,
+  shownPages: Set<number>,
+  canonToScreen: (x: number, y: number, page?: number) => { x: number; y: number },
+): void {
+  const { results, activeId } = useSearchStore.getState();
+  if (!results.length) return;
+  ctx.save();
+  for (const hit of results) {
+    if (hit.docId !== docId || !shownPages.has(hit.page)) continue;
+    const active = hit.id === activeId;
+    ctx.fillStyle = active ? "rgba(255,163,0,0.55)" : "rgba(255,225,0,0.32)";
+    ctx.strokeStyle = active ? "#ff8a00" : "rgba(200,160,0,0.55)";
+    ctx.lineWidth = active ? 1.5 : 1;
+    for (const r of hit.rects) {
+      const a = canonToScreen(r.minX, r.minY, hit.page);
+      const b = canonToScreen(r.maxX, r.maxY, hit.page);
+      const x = Math.min(a.x, b.x);
+      const y = Math.min(a.y, b.y);
+      const w = Math.max(2, Math.abs(b.x - a.x));
+      const h = Math.max(2, Math.abs(b.y - a.y));
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeRect(x, y, w, h);
+    }
+  }
+  ctx.restore();
+}

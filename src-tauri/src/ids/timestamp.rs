@@ -237,6 +237,7 @@ async fn post(url: &str, body: Vec<u8>) -> Result<Vec<u8>> {
 /// encodings — so position means nothing. Use `signer_in` to find the leaf and
 /// match issuers by SIGNATURE, never by index. (Assuming index 0 was the leaf
 /// cost one silently-skipped OCSP lookup in the gate.)
+#[cfg(test)]
 pub fn certificates_in(token: &[u8]) -> Result<Vec<x509_cert::certificate::Certificate>> {
     use cms::content_info::ContentInfo;
     use cms::signed_data::SignedData;
@@ -265,6 +266,7 @@ pub fn certificates_in(token: &[u8]) -> Result<Vec<x509_cert::certificate::Certi
 /// ⚠ Found through the `SignerInfo`'s own identifier, exactly as `pdf/verify.rs`
 /// does for a document signature — the one correct way to say "this is the
 /// signer" when a blob carries several certificates.
+#[cfg(test)]
 pub fn signer_in(
     token: &[u8],
 ) -> Result<(x509_cert::certificate::Certificate, Vec<x509_cert::certificate::Certificate>)> {

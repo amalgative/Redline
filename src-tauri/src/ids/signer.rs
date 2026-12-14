@@ -538,7 +538,7 @@ mod tests {
      * for the wrong reason.
      */
     #[test]
-    fn the_signer_is_always_named_by_issuer_and_serial_even_when_an_SKI_EXISTS() {
+    fn the_signer_is_always_named_by_issuer_and_serial_even_when_an_ski_exists() {
         use x509_cert::ext::pkix::SubjectKeyIdentifier;
         let p12 = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/ocsp-test.p12")).unwrap();
         let s = load(&p12, "ocsppw").unwrap();

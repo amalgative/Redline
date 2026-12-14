@@ -52,15 +52,6 @@ pub struct Gathered {
     pub gaps: Vec<String>,
 }
 
-impl Gathered {
-    /// ⚠ Not `is_ok()`. A caller must decide what an incomplete path means for
-    /// them — writing the `/DSS` anyway is often right, and claiming long-term
-    /// validity for it is not.
-    pub fn complete(&self) -> bool {
-        self.gaps.is_empty()
-    }
-}
-
 /// Walk `leaf` up through `pool`, collecting each certificate and its
 /// revocation answer.
 ///

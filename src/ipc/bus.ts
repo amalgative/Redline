@@ -223,11 +223,13 @@ export type AppEvents = {
     appearance?: import("./commands").SignAppearancePayload;
     /** Open the newly written signed PDF automatically (default true). */
     openAfter?: boolean;
+    /** Callback invoked once signing completes or fails, keeping the dialog able to surface errors. */
+    onDone?: (error: string | null) => void;
   };
   /** Open the Sign Document dialog (optionally targeting an unsigned field or freshly dragged box). */
   "sign:open": {
     targetField?: string;
-    placement?: { page: number; rect: [number, number, number, number] };
+    placement?: { page: number; rect: [number, number, number, number]; visualSize?: { w: number; h: number } };
     certify?: boolean;
   };
   /** Open the Manage Digital IDs / Trusted Certificates / Appearances modal. */

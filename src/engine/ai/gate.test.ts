@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { conductor } from "../conductor/conductor.ts";
 import { registerConductorActions } from "../conductor/actions.ts";
@@ -28,8 +28,16 @@ function ensure() {
   }
 }
 
-const actionsSrc = () =>
-  readFileSync(fileURLToPath(new URL("../conductor/actions.ts", import.meta.url)), "utf8");
+const actionsSrc = () => {
+  const dir = fileURLToPath(new URL("../conductor/actions", import.meta.url));
+  return [
+    readFileSync(fileURLToPath(new URL("../conductor/actions.ts", import.meta.url)), "utf8"),
+    ...readdirSync(dir)
+      .filter((f) => f.endsWith(".ts"))
+      .sort()
+      .map((f) => readFileSync(`${dir}/${f}`, "utf8")),
+  ].join("\n");
+};
 
 /** Each `conductor.register({...})` literal, brace-matched. */
 function registerBlocks(): { name: string; body: string }[] {

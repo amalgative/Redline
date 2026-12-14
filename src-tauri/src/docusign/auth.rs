@@ -419,7 +419,7 @@ mod tests {
     }
 
     #[test]
-    fn no_integration_key_is_NOT_a_malformed_url() {
+    fn no_integration_key_is_not_a_malformed_url() {
         // ⚠ `NotConfigured` says "connect an account", which is what the user
         // must do. A generic failure would send them debugging a URL.
         assert_eq!(

@@ -151,16 +151,12 @@ test("⚠⚠ every class the API-key row uses EXISTS in the stylesheet", () => {
   // ⚠ Inventing one is worse here than elsewhere: `tokens.css` is byte-shared
   // with `amalgative_draft` by copy-paste (CLAUDE.md), so a new class means a
   // second commit in a second repo or a silent divergence.
-  const panel = src("../ui/SettingsPanel.tsx");
+  const panel = src("../ui/settings/AiAndMcpSettings.tsx");
   const css = src("../theme/tokens.css");
 
   // The API-key row, bounded by two stable landmarks rather than a line count.
   const from = panel.indexOf("<span>API key</span>");
-  // ⚠ The landmark was `{sub === "MCP"` until Settings search (2026-10-03) made every tab's
-  // condition `is("MCP")` and put a `tabHeading` before it. It went red at once, which is
-  // this assertion doing its job: a landmark that silently stopped matching would have let
-  // the scan run to the end of the file.
-  const to = panel.indexOf('{tabHeading("MCP")}', from);
+  const to = panel.indexOf("export function McpSettingsTab", from);
   assert.ok(from > 0, "the API key row moved — this scan is looking at nothing");
   assert.ok(to > from, "the end landmark moved — the scan would run past the section");
   // ⚠ COMMENTS STRIPPED FIRST. Without this the scan failed on `row, gap` — the

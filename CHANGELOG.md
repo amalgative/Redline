@@ -19,6 +19,38 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.7.9 R — 2026-12-13
+### Added
+
+- Web builds in Chromium-based browsers now load installed system fonts automatically when permission is already granted and offer an explicit **Load system fonts…** button in the font picker without prompting at launch or on dropdown open.
+
+### Changed
+
+### Fixed
+
+- macOS in-app updates now relaunch the replaced `.app` bundle through LaunchServices after the exiting process finishes and serve webview assets with `Cache-Control: no-store`, preventing a blank white window after updating.
+- Added a root boot error boundary and startup failure fallback screen so unexpected boot or render errors display a recovery view with a **Reload** button instead of a blank page.
+
+### Removed
+
+---
+
+## 0.7.8 R — 2026-12-13
+### Added
+
+### Changed
+
+### Fixed
+
+- Visible digital signatures on rotated sheets (90°/180°/270°) now orient upright and horizontal instead of sideways.
+- Watermark (`background`) signature graphics now bake into the signed PDF at translucent watermark opacity matching the live preview.
+- Signature appearance text fitting now uses consistent Helvetica glyph-width estimates so Date and Reason lines are no longer prematurely truncated inside standard signature boxes.
+- The **Sign Document** dialog now sizes its live appearance preview proportionally to the dragged box or target field, applies dragged placements and clicked fields reliably on open, and stays open with error feedback and passphrase focus if signing fails.
+
+### Removed
+
+---
+
 ## 0.7.7 R — 2026-12-13
 ### Added
 

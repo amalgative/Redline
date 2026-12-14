@@ -206,7 +206,7 @@ test("⚠ the markup.modify patch schema accepts `slope`", async () => {
   // source — crude, but it fails loudly if `slope` is ever dropped from the
   // whitelist, which is the whole point.
   const { readFileSync } = await import("node:fs");
-  const src = readFileSync("src/engine/conductor/actions.ts", "utf8");
+  const src = readFileSync("src/engine/conductor/actions/markups.ts", "utf8");
   const start = src.indexOf("const markupPatch");
   assert.ok(start > 0, "markupPatch schema not found — has it been renamed?");
   const schema = src.slice(start, src.indexOf("conductor.register", start));

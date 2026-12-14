@@ -192,8 +192,14 @@ test("⚠⚠ the CANVAS and the EXPORTER take their radius from one place", () =
    * Found by rendering an export, not by any assertion here.
    */
   const dir = fileURLToPath(new URL(".", import.meta.url));
-  const renderer = readFileSync(join(dir, "MarkupRenderer.ts"), "utf8");
-  const exporter = readFileSync(join(dir, "../export/pdfAnnots.ts"), "utf8");
+  const renderer =
+    readFileSync(join(dir, "MarkupRenderer.ts"), "utf8") +
+    "\n" +
+    readFileSync(join(dir, "markupPrimitives.ts"), "utf8");
+  const exporter =
+    readFileSync(join(dir, "../export/pdfAnnots.ts"), "utf8") +
+    "\n" +
+    readFileSync(join(dir, "../export/annots/geometry.ts"), "utf8");
   for (const [name, src] of [["MarkupRenderer", renderer], ["pdfAnnots", exporter]] as const) {
     assert.match(src, /cloudRadius\(/, `${name} no longer derives its cloud radius from cloudRadius()`);
   }

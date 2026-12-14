@@ -102,6 +102,7 @@ pub enum Disposition {
     /// Delivered. ⚠ Irreversible.
     Send,
     /// A draft in the sender's account. Nobody is emailed.
+    #[cfg_attr(not(test), allow(dead_code))]
     Draft,
 }
 
@@ -496,7 +497,7 @@ mod tests {
      * `null` would make every recipient captive and email nobody.
      */
     #[test]
-    fn a_captive_recipient_carries_clientUserId_and_an_emailed_one_omits_it() {
+    fn a_captive_recipient_carries_client_user_id_and_an_emailed_one_omits_it() {
         let captive = serde_json::to_string(&one_signer(true)).unwrap();
         let emailed = serde_json::to_string(&one_signer(false)).unwrap();
         assert!(captive.contains(r#""clientUserId":"redline-1""#), "{captive}");

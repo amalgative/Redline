@@ -143,8 +143,8 @@ test("⚠⚠ markupBounds and drawMarkup handle the SAME types — two whitelist
     const body = src.slice(sw, src.indexOf("\n}", sw));
     return [...body.matchAll(/case\s+"([a-z0-9]+)"/gi)].map((m) => m[1]).sort();
   };
-  const draw = casesIn(read("./exportPdf.ts"), "export function drawMarkup");
-  const bounds = casesIn(read("../scene/markup.ts"), "export function markupBounds");
+  const draw = casesIn(read("./pdf/drawMarkup.ts"), "export function drawMarkup");
+  const bounds = casesIn(read("../scene/markupGeometry.ts"), "export function markupBounds");
   /**
    * ⚠⚠ **ONE DELIBERATE ASYMMETRY, AND IT IS THE SAFE DIRECTION.**
    *

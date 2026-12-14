@@ -27,7 +27,7 @@ import { ACTIVITY_PANELS, isPanelEnabled } from "./activityPanels.ts";
 
 const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const APP = read("../App.tsx");
+const DOCK_LAYOUT = read("../shell/dockLayout.tsx");
 const SHELL = read("../shell/ShellContext.tsx");
 
 /** Ids inside a `Record<PanelId, …>`-shaped object literal named `name`. */
@@ -61,9 +61,9 @@ function keysOf(source: string, name: string): string[] {
 // ⚠ The trailing `;` is optional: the LAST member of the union carries one,
 // and requiring its absence silently dropped whichever id happened to be last.
 const panelIds = [...SHELL.matchAll(/^\s*\|\s*"([a-z0-9-]+)";?\s*$/gm)].map((m) => m[1]);
-const toggleable = keysOf(APP, "TOGGLEABLE");
-const drawerWidth = keysOf(APP, "DRAWER_WIDTH");
-const dockComponents = keysOf(APP, "DOCK_COMPONENTS");
+const toggleable = keysOf(DOCK_LAYOUT, "TOGGLEABLE");
+const drawerWidth = keysOf(DOCK_LAYOUT, "DRAWER_WIDTH");
+const dockComponents = keysOf(DOCK_LAYOUT, "DOCK_COMPONENTS");
 /**
  * The panels that must be fully wired.
  *
@@ -146,7 +146,7 @@ test("⚠ the §H2 Version Control panel crossed all five registries", () => {
   assert.ok(drawerWidth.includes("version-control"), "missing from DRAWER_WIDTH");
   assert.ok(dockComponents.includes("version-control"), "missing from DOCK_COMPONENTS");
   assert.ok(enabledActivity.includes("version-control"), "not enabled in ACTIVITY_PANELS");
-  assert.match(APP, /import \{ VersionPanel \}/, "VersionPanel is not imported");
+  assert.match(DOCK_LAYOUT, /import \{ VersionPanel \}/, "VersionPanel is not imported");
 });
 
 test("⚠ the §H6 Signatures panel crossed all five registries", () => {
@@ -155,7 +155,7 @@ test("⚠ the §H6 Signatures panel crossed all five registries", () => {
   assert.ok(drawerWidth.includes("signatures"), "missing from DRAWER_WIDTH");
   assert.ok(dockComponents.includes("signatures"), "missing from DOCK_COMPONENTS");
   assert.ok(enabledActivity.includes("signatures"), "not enabled in ACTIVITY_PANELS");
-  assert.match(APP, /import \{ SignaturesPanel \}/, "SignaturesPanel is not imported");
+  assert.match(DOCK_LAYOUT, /import \{ SignaturesPanel \}/, "SignaturesPanel is not imported");
 });
 
 /**
@@ -712,7 +712,7 @@ test("⚠⚠ ALL THREE surfaces show it — rail tooltip, Window menu row, Setti
   // the fix is a guard people delete.
   assert.doesNotMatch(rail, /\$\{it\.label\} \(coming soon\)/, "the rail still builds the generic message");
 
-  const settings = read("../SettingsPanel.tsx");
+  const settings = read("../settings/LayoutAndBarsSettings.tsx");
   assert.match(settings, /\{p\.reason\}/, "the Settings activity-bar list does not show the reason");
   assert.doesNotMatch(settings, /\(coming soon\)<\/span>/, "Settings still shows the generic message");
 

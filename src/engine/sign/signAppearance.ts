@@ -233,6 +233,21 @@ export async function buildSignAppearancePayload(opts: {
 }
 
 /**
+ * Compute bounded live-preview canvas dimensions matching the target box's
+ * aspect ratio so square seals or tall stamps preview proportionally.
+ */
+export function previewCanvasSize(boxW: number, boxH: number): { width: number; height: number } {
+  if (!(boxW > 1 && boxH > 1)) return { width: 360, height: 112 };
+  const maxW = 360;
+  const maxH = 180;
+  const scale = Math.min(maxW / boxW, maxH / boxH);
+  return {
+    width: Math.max(140, Math.min(maxW, Math.round(boxW * scale))),
+    height: Math.max(72, Math.min(maxH, Math.round(boxH * scale))),
+  };
+}
+
+/**
  * Render a live preview on a 2D canvas matching `pdf/sign.rs`'s `/AP /N` layout.
  */
 export function drawAppearancePreview(

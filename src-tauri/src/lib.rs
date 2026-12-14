@@ -17,6 +17,7 @@ mod licensing;
 mod updater;
 mod migrate;
 pub mod openwith;
+mod relaunch;
 mod commands;
 mod db;
 mod print;
@@ -90,6 +91,21 @@ pub fn run() {
                     let _ = app.emit("native-menu", event.id().0.clone());
                 });
             }
+            let win_cfg = app
+                .config()
+                .app
+                .windows
+                .first()
+                .cloned()
+                .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "missing main window config"))?;
+            tauri::WebviewWindowBuilder::from_config(app.handle(), &win_cfg)?
+                .on_web_resource_request(|_req, resp| {
+                    resp.headers_mut().insert(
+                        tauri::http::header::CACHE_CONTROL,
+                        tauri::http::HeaderValue::from_static("no-store"),
+                    );
+                })
+                .build()?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -155,6 +171,7 @@ pub fn run() {
             commands::session_save,
             commands::settings_load,
             updater::install_source,
+            relaunch::relaunch_macos_app,
             licensing::license_load,
             licensing::license_save,
             licensing::license_path,

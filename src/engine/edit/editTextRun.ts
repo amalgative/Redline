@@ -54,8 +54,7 @@ export type ApplyResult = { ok: true; message: string } | { ok: false; message: 
  * installed metric-compatible lookalikes. Loads the font list first on the desktop.
  */
 export async function suggestFamilies(run: PageTextRun): Promise<string[]> {
-  const store = useFontStore.getState();
-  if (store.source.kind === "desktop") await store.load();
+  await useFontStore.getState().loadIfGranted();
   const families = useFontStore.getState().families.map((f) => f.name);
   const lower = new Map(families.map((f) => [f.toLowerCase(), f]));
   const parsed = parseFontName(`/${run.fontName}`);
