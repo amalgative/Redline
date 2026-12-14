@@ -1,8 +1,9 @@
 import { create } from "zustand";
 import { fontFileBytes, fontList, hasTauri } from "../ipc/commands";
 import { faceFor, familiesOf, installedFallbacks, isPrivateFamily, parseStyleName, type CatalogFace, type FontFamilyEntry } from "../engine/fonts/fontCatalog";
+import { extractFace, faceOffsets, fontMetaOf, isSfntBytes } from "../engine/fonts/sfnt";
 import type { ExportFonts, FaceFile } from "../engine/fonts/prepareFace";
-import { LOOKALIKES, type PdfaFontSource } from "../engine/pdfa/pdfaFonts";
+import { LOOKALIKES, type PdfaFontSource } from "../engine/pdfa/pdfaFontNames";
 
 /**
  * `spec.md` §62 — the computer's fonts, for the picker and for export.
@@ -28,6 +29,8 @@ type Status = "idle" | "loading" | "ready" | "unavailable";
 
 interface FontStore {
   status: Status;
+  sourceFaces: SourceFace[];
+  uploadedFaces: SourceFace[];
   faces: SourceFace[];
   families: FontFamilyEntry[];
   /** Why the list is short or absent — shown by the picker (§62.1). */
@@ -41,6 +44,43 @@ interface FontStore {
   exportFonts(): ExportFonts | undefined;
   /** Tests and probes only: swap the source and forget what was loaded. */
   setSource(source: FontSource): void;
+}
+
+interface UploadedHandle {
+  readonly uploaded: true;
+  readonly bytes: Uint8Array;
+  readonly index?: number;
+  readonly postScriptName?: string;
+}
+
+function isUploadedHandle(handle: unknown): handle is UploadedHandle {
+  return typeof handle === "object" && handle !== null && (handle as { uploaded?: unknown }).uploaded === true;
+}
+
+async function readFaceFile(source: FontSource, face: SourceFace): Promise<FaceFile> {
+  if (isUploadedHandle(face.handle)) {
+    return {
+      bytes: face.handle.bytes,
+      ...(face.handle.index !== undefined ? { index: face.handle.index } : {}),
+      ...(face.handle.postScriptName !== undefined ? { postScriptName: face.handle.postScriptName } : {}),
+    };
+  }
+  return await source.file(face);
+}
+
+const faceSlotKey = (f: CatalogFace) => `${f.family.trim().toLowerCase()}|${f.weight >= 600 ? 1 : 0}|${f.italic ? 1 : 0}`;
+
+function mergeCatalogFaces(base: readonly SourceFace[], extra: readonly SourceFace[]): SourceFace[] {
+  const merged = [...base];
+  const seen = new Set(base.map(faceSlotKey));
+  for (const f of extra) {
+    const k = faceSlotKey(f);
+    if (!seen.has(k)) {
+      seen.add(k);
+      merged.push(f);
+    }
+  }
+  return merged;
 }
 
 /* ── the two real sources ──────────────────────────────────────────────── */
@@ -126,6 +166,8 @@ let inflight: Promise<void> | null = null;
 
 export const useFontStore = create<FontStore>((set, get) => ({
   status: "idle",
+  sourceFaces: [],
+  uploadedFaces: [],
   faces: [],
   families: [],
   reason: null,
@@ -139,9 +181,16 @@ export const useFontStore = create<FontStore>((set, get) => ({
     const source = get().source;
     inflight = source
       .list()
-      .then((faces) => {
+      .then((listed) => {
         if (get().source !== source) return;
-        set({ status: "ready", faces, families: familiesOf(faces), reason: faces.length ? null : "No fonts were found on this computer." });
+        const faces = mergeCatalogFaces(listed, get().uploadedFaces);
+        set({
+          status: "ready",
+          sourceFaces: listed,
+          faces,
+          families: familiesOf(faces),
+          reason: faces.length ? null : "No fonts were found on this computer.",
+        });
       })
       .catch((e: unknown) => {
         if (get().source !== source) return;
@@ -150,10 +199,17 @@ export const useFontStore = create<FontStore>((set, get) => ({
         const reason =
           source.kind === "web"
             ? msg === "NO_API"
-              ? "This browser cannot list your computer's fonts. Chromium-based browsers and the desktop app can."
+              ? "This browser cannot list your computer's fonts. Chromium-based browsers and the desktop app can, or you can load a font file below."
               : "Permission to use your computer's fonts was not given, so only the standard fonts are listed."
             : `Your computer's fonts could not be listed: ${msg}`;
-        set({ status: "unavailable", faces: [], families: [], reason });
+        const uploadedFaces = get().uploadedFaces;
+        set({
+          status: "unavailable",
+          sourceFaces: [],
+          faces: uploadedFaces,
+          families: familiesOf(uploadedFaces),
+          reason,
+        });
       })
       .finally(() => {
         inflight = null;
@@ -182,15 +238,15 @@ export const useFontStore = create<FontStore>((set, get) => ({
   },
 
   exportFonts() {
-    const { status, faces, families, source } = get();
-    // ⚠ No list, no lookup: without one every family would be reported as "not
-    // installed", which is false for a web preview that was simply never given
-    // permission. Export then behaves exactly as it did before §62.
-    if (status !== "ready") return undefined;
+    const { status, faces, uploadedFaces, families, source } = get();
+    // ⚠ No list and no uploaded font file, no lookup: without one every family
+    // would be reported as "not installed", which is false for a web preview that
+    // was simply never given permission.
+    if (status !== "ready" && uploadedFaces.length === 0) return undefined;
     return {
       lookup: async (family, bold, italic) => {
         const face = faceFor(faces, family, bold, italic);
-        return face ? await source.file(face) : null;
+        return face ? await readFaceFile(source, face) : null;
       },
       fallbackFamilies: installedFallbacks(families),
     };
@@ -198,9 +254,148 @@ export const useFontStore = create<FontStore>((set, get) => ({
 
   setSource(source) {
     inflight = null;
-    set({ source, status: "idle", faces: [], families: [], reason: null });
+    set({ source, status: "idle", sourceFaces: [], uploadedFaces: [], faces: [], families: [], reason: null });
   },
 }));
+
+const cleanFamilyName = (raw: string): string =>
+  raw.replace(/[\u0000-\u001f"']/g, "").replace(/\s+/g, " ").trim();
+
+const familyFromFileName = (fileName: string): string =>
+  cleanFamilyName(fileName.replace(/^.*[/\\]/, "").replace(/\.(ttf|otf|ttc|woff2?)$/i, "").replace(/[_-]+/g, " "));
+
+export type LoadFontFileResult =
+  | { readonly status: "loaded"; readonly family: string }
+  | { readonly status: "failed" };
+
+/**
+ * Register local font file bytes (`.ttf`, `.otf`, `.ttc`, `.woff`, `.woff2`) into
+ * `document.fonts` for canvas rendering and into `useFontStore` for export. Works
+ * in Safari, Firefox, and Chromium without requiring `window.queryLocalFonts()`.
+ */
+export async function loadFontFileBytes(fileName: string, bytes: Uint8Array): Promise<LoadFontFileResult> {
+  const candidates: {
+    family: string;
+    postScriptName: string;
+    weight: number;
+    italic: boolean;
+    faceBytes: Uint8Array;
+  }[] = [];
+
+  if (isSfntBytes(bytes)) {
+    const offsets = faceOffsets(bytes);
+    if (offsets.length === 0) return { status: "failed" };
+    for (let index = 0; index < offsets.length; index++) {
+      const meta = fontMetaOf(bytes, offsets[index]!);
+      const fam = cleanFamilyName(meta.family ?? familyFromFileName(fileName));
+      if (!fam || isPrivateFamily(fam)) continue;
+      const standalone = extractFace(bytes, index);
+      if (!standalone) return { status: "failed" };
+      const { weight, italic } = parseStyleName(meta.style ?? fileName);
+      candidates.push({
+        family: fam,
+        postScriptName: meta.postScriptName?.trim() || `${fam}-${weight}${italic ? "i" : ""}`,
+        weight,
+        italic,
+        faceBytes: standalone,
+      });
+    }
+  } else {
+    const fam = familyFromFileName(fileName);
+    if (!fam || isPrivateFamily(fam)) return { status: "failed" };
+    const { weight, italic } = parseStyleName(fileName);
+    candidates.push({
+      family: fam,
+      postScriptName: `${fam}-${weight}${italic ? "i" : ""}`,
+      weight,
+      italic,
+      faceBytes: bytes.slice(),
+    });
+  }
+
+  if (candidates.length === 0) return { status: "failed" };
+
+  if (
+    typeof FontFace === "function" &&
+    typeof document !== "undefined" &&
+    document.fonts &&
+    typeof document.fonts.add === "function"
+  ) {
+    for (const c of candidates) {
+      try {
+        const ff = new FontFace(c.family, c.faceBytes.slice().buffer, {
+          weight: String(c.weight),
+          style: c.italic ? "italic" : "normal",
+        });
+        await ff.load();
+        document.fonts.add(ff);
+      } catch {
+        return { status: "failed" };
+      }
+    }
+  }
+
+  const nextUploaded = [...useFontStore.getState().uploadedFaces];
+  for (const c of candidates) {
+    const face: SourceFace = {
+      family: c.family,
+      postScriptName: c.postScriptName,
+      weight: c.weight,
+      italic: c.italic,
+      handle: {
+        uploaded: true,
+        bytes: c.faceBytes,
+        index: 0,
+        postScriptName: c.postScriptName,
+      } satisfies UploadedHandle,
+    };
+    const key = faceSlotKey(face);
+    const existing = nextUploaded.findIndex((u) => faceSlotKey(u) === key);
+    if (existing >= 0) nextUploaded[existing] = face;
+    else nextUploaded.push(face);
+  }
+  const { sourceFaces } = useFontStore.getState();
+  const faces = mergeCatalogFaces(sourceFaces, nextUploaded);
+  useFontStore.setState({
+    uploadedFaces: nextUploaded,
+    faces,
+    families: familiesOf(faces),
+  });
+  return { status: "loaded", family: candidates[0]!.family };
+}
+
+/** Open a file picker to load `.ttf`, `.otf`, `.ttc`, `.woff`, or `.woff2` fonts in the browser. */
+export async function pickAndLoadFontFiles(): Promise<string[]> {
+  if (hasTauri() || typeof document === "undefined") return [];
+  const files = await new Promise<File[]>((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = ".ttf,.otf,.ttc,.woff,.woff2";
+    input.multiple = true;
+    input.style.display = "none";
+    document.body.appendChild(input);
+    let settled = false;
+    const finish = (selected: FileList | null): void => {
+      if (settled) return;
+      settled = true;
+      input.removeEventListener("change", onChange);
+      input.removeEventListener("cancel", onCancel);
+      input.remove();
+      resolve(selected ? Array.from(selected) : []);
+    };
+    const onChange = (): void => finish(input.files);
+    const onCancel = (): void => finish(null);
+    input.addEventListener("change", onChange);
+    input.addEventListener("cancel", onCancel);
+    input.click();
+  });
+  const loaded: string[] = [];
+  for (const file of files) {
+    const res = await loadFontFileBytes(file.name, new Uint8Array(await file.arrayBuffer()));
+    if (res.status === "loaded") loaded.push(res.family);
+  }
+  return loaded;
+}
 
 /**
  * §62.3 — the fonts an export should embed, read at the moment of export.
@@ -248,5 +443,5 @@ export function pdfaSourceFrom(faces: readonly SourceFace[], file: (f: SourceFac
 export async function pdfaFontSourceNow(): Promise<PdfaFontSource> {
   await useFontStore.getState().loadIfGranted();
   const { faces, source } = useFontStore.getState();
-  return pdfaSourceFrom(faces, (f) => source.file(f));
+  return pdfaSourceFrom(faces, (f) => readFaceFile(source, f));
 }

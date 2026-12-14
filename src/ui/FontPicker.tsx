@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "re
 import { createPortal } from "react-dom";
 import { Tooltip } from "./common/Tooltip";
 import { DEFAULT_FAMILIES, filterFamilies, type FontFamilyEntry } from "../engine/fonts/fontCatalog";
-import { supportsLocalFonts, useFontStore } from "../state/fontStore";
+import { pickAndLoadFontFiles, supportsLocalFonts, useFontStore } from "../state/fontStore";
 import { cssFontFamily } from "../engine/fonts/cssFamily";
 
 /**
@@ -46,18 +46,23 @@ export function FontPicker({
   const listId = useId();
 
   // ⚠ When the list is unavailable (or still loading) the six old names stay
-  // choosable, so the picker never offers LESS than it did before §62.
-  const all: FontFamilyEntry[] = useMemo(
-    () =>
-      families.length
-        ? families
-        : DEFAULT_FAMILIES.map((name) => ({ name, hasBold: true, hasItalic: true, hasBoldItalic: true })),
-    [families],
-  );
+  // choosable alongside any font files loaded by the user in this browser session.
+  const all: FontFamilyEntry[] = useMemo(() => {
+    if (status === "ready" && families.length) return families;
+    const seen = new Set(families.map((f) => f.name.toLowerCase()));
+    const defaults = DEFAULT_FAMILIES.filter((name) => !seen.has(name.toLowerCase())).map((name) => ({
+      name,
+      hasBold: true,
+      hasItalic: true,
+      hasBoldItalic: true,
+    }));
+    return [...families, ...defaults];
+  }, [status, families]);
   const shown = useMemo(() => filterFamilies(all, query), [all, query]);
   const visible = shown.slice(0, ROW_LIMIT);
   const installed = status !== "ready" || all.some((f) => f.name.toLowerCase() === value.trim().toLowerCase());
   const canLoadLocalFonts = source.kind === "web" && status !== "ready" && supportsLocalFonts();
+  const canLoadFontFile = source.kind === "web";
 
   const close = (refocus = true) => {
     setOpen(false);
@@ -236,6 +241,24 @@ export function FontPicker({
                 onClick={() => void load({ retry: true })}
               >
                 Load system fonts…
+              </button>
+            )}
+            {canLoadFontFile && (
+              <button
+                type="button"
+                className="tool"
+                data-load-font-file
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() =>
+                  void pickAndLoadFontFiles().then((loaded) => {
+                    if (loaded.length > 0) {
+                      onChange(loaded[0]!);
+                      close();
+                    }
+                  })
+                }
+              >
+                Load font file…
               </button>
             )}
           </div>,

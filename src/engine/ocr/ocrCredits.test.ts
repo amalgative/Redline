@@ -238,7 +238,7 @@ test("⛔⛔ EVERY route to an installer is asked: the build wrapper refuses to 
   assert.match(block, /if \(missing\.length\) \{[\s\S]*?process\.exit\(1\);/);
   assert.match(block, /if \(staged\.length === 0\) \{[\s\S]*?process\.exit\(1\);/, "an empty tree would be packed as credited");
   // …and each route really does pass that argument when it packs the engine.
-  for (const route of [".github/workflows/linux.yml", ".github/workflows/windows.yml"]) {
+  for (const route of [".github/workflows/linux.yml", ".github/workflows/macos.yml", ".github/workflows/windows.yml"]) {
     assert.match(readFileSync(root(route), "utf8"), /tauri\.ocr\.conf\.json/, `${route} no longer names the OCR config — does it still pack the engine, and by what argument?`);
   }
   for (const route of ["tools/hostbuild/linux-build.sh", "tools/macos-release.sh", "tools/hostbuild/win-build.ps1"]) {

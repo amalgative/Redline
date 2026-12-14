@@ -39,39 +39,41 @@ import { balancedFraction, toggledDirection, type SplitDirection } from "./shell
 import { gridPositions, type LayoutPreset } from "./shell/layouts";
 const SettingsPanel = lazy(() => import("./SettingsPanel").then((m) => ({ default: m.SettingsPanel })));
 import { CalibrationDialog } from "./CalibrationDialog";
-import { NewPdfDialog } from "./NewPdfDialog";
+const NewPdfDialog = lazy(() => import("./NewPdfDialog").then((m) => ({ default: m.NewPdfDialog })));
 import { createBlankPdf } from "../engine/export/newPdf";
-import { ExtractPagesDialog } from "./ExtractPagesDialog";
+const ExtractPagesDialog = lazy(() => import("./ExtractPagesDialog").then((m) => ({ default: m.ExtractPagesDialog })));
 const OcrDialog = lazy(() => import("./OcrDialog").then((m) => ({ default: m.OcrDialog })));
 const ScanDialog = lazy(() => import("./ScanDialog").then((m) => ({ default: m.ScanDialog })));
 import { describeSizing, scanToPdf, type ScanPage } from "../engine/scan/scanToPdf";
 import type { ScanTarget } from "../engine/scan/pipeline";
 import type { SheetSize } from "./ocrDialogModel";
-import { PageSetupDialog } from "./PageSetupDialog";
-import { ExportFormatDialog, type ExportFormat } from "./ExportFormatDialog";
+const PageSetupDialog = lazy(() => import("./PageSetupDialog").then((m) => ({ default: m.PageSetupDialog })));
+import type { ExportFormat } from "./ExportFormatDialog";
+const ExportFormatDialog = lazy(() => import("./ExportFormatDialog").then((m) => ({ default: m.ExportFormatDialog })));
 import { usePageSelectionStore } from "../state/pageSelectionStore";
 import { selectedIndices } from "../engine/pages/pageSelection";
-import { ReplacePagesDialog } from "./ReplacePagesDialog";
-import { SplitDocumentDialog, type SplitMode } from "./SplitDocumentDialog";
-import { NumberPagesDialog } from "./NumberPagesDialog";
-import { CreatePageLabelsDialog, type LabelSource } from "./CreatePageLabelsDialog";
-import { MultiplyDialog } from "./MultiplyDialog";
+const ReplacePagesDialog = lazy(() => import("./ReplacePagesDialog").then((m) => ({ default: m.ReplacePagesDialog })));
+import type { SplitMode } from "./SplitDocumentDialog";
+const SplitDocumentDialog = lazy(() => import("./SplitDocumentDialog").then((m) => ({ default: m.SplitDocumentDialog })));
+const NumberPagesDialog = lazy(() => import("./NumberPagesDialog").then((m) => ({ default: m.NumberPagesDialog })));
+import type { LabelSource } from "./CreatePageLabelsDialog";
+const CreatePageLabelsDialog = lazy(() => import("./CreatePageLabelsDialog").then((m) => ({ default: m.CreatePageLabelsDialog })));
+const MultiplyDialog = lazy(() => import("./MultiplyDialog").then((m) => ({ default: m.MultiplyDialog })));
 const CompareDocumentsDialog = lazy(() => import("./CompareDocumentsDialog").then((m) => ({ default: m.CompareDocumentsDialog })));
 const OverlayPagesDialog = lazy(() => import("./OverlayPagesDialog").then((m) => ({ default: m.OverlayPagesDialog })));
 import { buildOverlayPdf } from "../engine/pages/overlay";
-import { OptimizeDialog, type OptimizeMode } from "./OptimizeDialog";
+import type { OptimizeMode } from "./OptimizeDialog";
+const OptimizeDialog = lazy(() => import("./OptimizeDialog").then((m) => ({ default: m.OptimizeDialog })));
 const PreflightDialog = lazy(() => import("./PreflightDialog").then((m) => ({ default: m.PreflightDialog })));
 const PdfaDialog = lazy(() => import("./PdfaDialog").then((m) => ({ default: m.PdfaDialog })));
-import { EditTextDialog } from "./EditTextDialog";
-import { EditParagraphDialog } from "./EditParagraphDialog";
-import { applyParagraphEdit, isRagged, measureParagraphEdit, pickParagraphLine, selectionText } from "../engine/edit/editParagraphRun";
+const EditTextDialog = lazy(() => import("./EditTextDialog").then((m) => ({ default: m.EditTextDialog })));
+const EditParagraphDialog = lazy(() => import("./EditParagraphDialog").then((m) => ({ default: m.EditParagraphDialog })));
 import { useEditParagraphStore, type ParagraphSelection } from "../state/editParagraphStore";
-import { applyTextEdit, applyTextEditInFont, pickTextRun, suggestFamilies, undoTextEdit } from "../engine/edit/editTextRun";
 import type { PageTextRun } from "../engine/edit/pageText";
 import { VERSION } from "../version";
 const AccessibilityDialog = lazy(() => import("./AccessibilityDialog").then((m) => ({ default: m.AccessibilityDialog })));
 const TaggedCopyDialog = lazy(() => import("./TaggedCopyDialog").then((m) => ({ default: m.TaggedCopyDialog })));
-import { LegendMarkupDialog } from "./LegendMarkupDialog";
+const LegendMarkupDialog = lazy(() => import("./LegendMarkupDialog").then((m) => ({ default: m.LegendMarkupDialog })));
 import { extractPages, splitByPageCount, splitByFileSize } from "../engine/export/pageOps";
 import { describeSubsetLosses, remapToPageSubset } from "../engine/pages/pageSubset";
 import { runBatch, runSlipSheet, summarize, type BatchFileResult, type BatchOp } from "../engine/batch/batch";
@@ -88,7 +90,7 @@ import {
 import { parseMacro } from "../engine/macro/macro";
 const MacroRunnerDialog = lazy(() => import("./MacroRunnerDialog").then((m) => ({ default: m.MacroRunnerDialog })));
 import { useLegendStore } from "../state/legendStore";
-import { LegendDialog } from "./LegendDialog";
+const LegendDialog = lazy(() => import("./LegendDialog").then((m) => ({ default: m.LegendDialog })));
 import { useRegistrationStore } from "../state/registrationStore";
 import {
   buildSheetIndex, findSheetReferences, writeSheetLinks,
@@ -99,14 +101,14 @@ import { flattenDocument, unflattenDocument } from "../engine/flatten/flattenRun
 import { buildSummary, renderSummaryPdf, type SummaryOptions } from "../engine/export/summaryReport";
 const SummaryReportDialog = lazy(() => import("./SummaryReportDialog").then((m) => ({ default: m.SummaryReportDialog })));
 import { useHeaderFooterStore } from "../state/headerFooterStore";
-import { HeaderFooterDialog } from "./HeaderFooterDialog";
+const HeaderFooterDialog = lazy(() => import("./HeaderFooterDialog").then((m) => ({ default: m.HeaderFooterDialog })));
 import { useWatermarkStore } from "../state/watermarkStore";
-import { WatermarkDialog } from "./WatermarkDialog";
-import { SecurityDialog } from "./SecurityDialog";
+const WatermarkDialog = lazy(() => import("./WatermarkDialog").then((m) => ({ default: m.WatermarkDialog })));
+const SecurityDialog = lazy(() => import("./SecurityDialog").then((m) => ({ default: m.SecurityDialog })));
 import { forgetStripWarning } from "../state/stripWarnStore";
 import { encryptPdfBytes } from "../engine/security/encryptPdf";
 import { headerCtxFor, legendCtxFor, resolveExportLabels, resolveSubsetLabels } from "../engine/export/exportContext";
-import { FlattenDialog } from "./FlattenDialog";
+const FlattenDialog = lazy(() => import("./FlattenDialog").then((m) => ({ default: m.FlattenDialog })));
 const CombineDialog = lazy(() => import("./CombineDialog").then((m) => ({ default: m.CombineDialog })));
 import { combineDocuments as runCombineDocuments, type CombineOptions } from "../engine/documents/combine";
 import { forgetDocumentState } from "../engine/documents/forgetDocument";
@@ -160,7 +162,7 @@ import type { AnnotDegrade } from "../engine/export/pdfAnnots";
 import { serializeMarkups, MARKUPS_EXPORT_META, type MarkupsExportFormat } from "../engine/export/markupsExport";
 import { AddMarkupsCommand } from "../engine/commands/markupCommands";
 import { AddMarkupCommand, ModifyMarkupsCommand } from "../engine/commands/markupCommands";
-import { SpellCheckDialog } from "./SpellCheckDialog";
+const SpellCheckDialog = lazy(() => import("./SpellCheckDialog").then((m) => ({ default: m.SpellCheckDialog })));
 import { allTargets } from "../engine/spell/targets";
 import { scanFormFields } from "../engine/forms/formScan";
 import { setFieldValues } from "../engine/forms/formValues";
@@ -272,7 +274,7 @@ import { useLayoutStore } from "../state/layoutStore";
 import { bus, type AppEvents } from "../ipc/bus";
 import { confirmAction, useConfirmStore } from "../state/confirmStore";
 import { useUpdaterStore } from "../state/updaterStore";
-import { UpdatePanel } from "../updater/ui/UpdatePanel";
+const UpdatePanel = lazy(() => import("../updater/ui/UpdatePanel").then((m) => ({ default: m.UpdatePanel })));
 import { currentAuthor } from "../state/authorStore";
 import { startMarkupListMemory } from "./panels/markupListMemory";
 import { fileNameOf, importPdfAnnotations } from "./shell/appDocumentHelpers";
@@ -829,7 +831,7 @@ export default function App() {
     suggestions: string[];
   } | null>(null);
   /** §45.2 — the paragraph whose dialog is open, with the text it showed. */
-  const [editPara, setEditPara] = useState<{ selection: ParagraphSelection; shown: string; error: string | null; busy: boolean } | null>(null);
+  const [editPara, setEditPara] = useState<{ selection: ParagraphSelection; shown: string; ragged: boolean; error: string | null; busy: boolean } | null>(null);
   const [preflightOpen, setPreflightOpen] = useState(false);
   const [a11yOpen, setA11yOpen] = useState(false);
   const [tagCopyOpen, setTagCopyOpen] = useState(false);
@@ -2350,7 +2352,8 @@ export default function App() {
   useEffect(
     () =>
       bus.on("edit:textPicked", ({ docId, page, point }) => {
-        void pickTextRun(docId, page, point)
+        void import("../engine/edit/editTextRun")
+          .then(({ pickTextRun }) => pickTextRun(docId, page, point))
           .then((r) => (r.kind === "run" ? setEditText({ docId, run: r.run, error: null, busy: false, missing: null, suggestions: [] }) : setNotice(r.message)))
           .catch((e) => setError(e instanceof Error ? e.message : String(e)));
       }),
@@ -2360,20 +2363,22 @@ export default function App() {
   // §45.2 — the Edit Paragraph tool clicked a line: highlight its paragraph, change the
   // highlight (Shift), or — on a line already highlighted — open the dialog.
   const openParagraph = useCallback(
-    (selection: ParagraphSelection) => {
+    async (selection: ParagraphSelection) => {
+      const { selectionText, isRagged } = await import("../engine/edit/editParagraphRun");
       const shown = selectionText(selection);
       if (shown === null) setNotice("Some of this paragraph's characters can't be read from the file, so it can't be edited safely.");
-      else setEditPara({ selection, shown, error: null, busy: false });
+      else setEditPara({ selection, shown, ragged: isRagged(selection), error: null, busy: false });
     },
     [setNotice],
   );
   useEffect(
     () =>
       bus.on("edit:paragraphPicked", ({ docId, page, point, shift }) => {
-        void pickParagraphLine(docId, page, point, shift)
-          .then((r) => {
+        void import("../engine/edit/editParagraphRun")
+          .then(({ pickParagraphLine }) => pickParagraphLine(docId, page, point, shift))
+          .then(async (r) => {
             if (r.kind === "message") setNotice(r.message);
-            else if (r.kind === "open") openParagraph(r.selection);
+            else if (r.kind === "open") await openParagraph(r.selection);
           })
           .catch((e) => setError(e instanceof Error ? e.message : String(e)));
       }),
@@ -2382,7 +2387,11 @@ export default function App() {
   // Stable for the dialog's effect: it re-measures only when the text or the selection changes.
   const editParaSel = editPara?.selection ?? null;
   const measureParagraph = useCallback(
-    (text: string) => (editParaSel ? measureParagraphEdit(editParaSel, text) : Promise.resolve({ ok: false as const, message: "" })),
+    async (text: string) => {
+      if (!editParaSel) return { ok: false as const, message: "" };
+      const { measureParagraphEdit } = await import("../engine/edit/editParagraphRun");
+      return measureParagraphEdit(editParaSel, text);
+    },
     [editParaSel],
   );
   // Enter opens the highlighted paragraph; Escape drops the highlight. ⚠ Only while the tool
@@ -2396,7 +2405,7 @@ export default function App() {
       if (!sel) return;
       if (e.key === "Enter") {
         e.preventDefault();
-        openParagraph(sel);
+        void openParagraph(sel);
       } else if (e.key === "Escape") useEditParagraphStore.getState().set(null);
     };
     window.addEventListener("keydown", onKey);
@@ -4857,7 +4866,8 @@ export default function App() {
       undoEditText: () => {
         const id = useDocumentsStore.getState().activeDocId;
         if (!id) return;
-        void undoTextEdit(id)
+        void import("../engine/edit/editTextRun")
+          .then(({ undoTextEdit }) => undoTextEdit(id))
           .then((what) => setNotice(what ? `Undid the text edit ${what}` : "There is no text edit to undo."))
           .catch((e) => setError(e instanceof Error ? e.message : String(e)));
       },
@@ -5145,9 +5155,11 @@ export default function App() {
         <Suspense fallback={null}>
           {settingsOpen && <SettingsPanel open onClose={() => setSettingsOpen(false)} />}
         </Suspense>
-        {updatePanelOpen && (
-          <UpdatePanel onClose={() => setUpdatePanelOpen(false)} prepareToRestart={prepareToRestartForUpdate} />
-        )}
+        <Suspense fallback={null}>
+          {updatePanelOpen && (
+            <UpdatePanel onClose={() => setUpdatePanelOpen(false)} prepareToRestart={prepareToRestartForUpdate} />
+          )}
+        </Suspense>
         {/* §H1.3 — always mounted, so an MCP or macro dispatch is still gated. */}
         <ApprovalDialog />
         {/* ⚠⚠ Always mounted, and it replaces `window.confirm`, which PRESENTS
@@ -5179,31 +5191,39 @@ export default function App() {
             />
           )}
         </Suspense>
-        <NewPdfDialog
-          open={newPdfOpen}
-          onClose={() => setNewPdfOpen(false)}
-          onCreate={(opts) => void createNewPdf(opts)}
-        />
-        <ExportFormatDialog
-          open={exportReq !== null}
-          docId={activeDocIdReactive}
-          docName={useDocumentsStore.getState().getActive()?.name ?? "document"}
-          pageCount={activePageCount}
-          initialFormat={exportReq?.format ?? "png"}
-          initialRange={exportReq?.range ?? ""}
-          onClose={() => setExportReq(null)}
-          onDone={(m) => { setError(null); setNotice(m); }}
-          onError={(m) => setError(m)}
-        />
+        <Suspense fallback={null}>
+          {newPdfOpen && (
+            <NewPdfDialog
+              open
+              onClose={() => setNewPdfOpen(false)}
+              onCreate={(opts) => void createNewPdf(opts)}
+            />
+          )}
+          {exportReq !== null && (
+            <ExportFormatDialog
+              open
+              docId={activeDocIdReactive}
+              docName={useDocumentsStore.getState().getActive()?.name ?? "document"}
+              pageCount={activePageCount}
+              initialFormat={exportReq.format}
+              initialRange={exportReq.range}
+              onClose={() => setExportReq(null)}
+              onDone={(m) => { setError(null); setNotice(m); }}
+              onError={(m) => setError(m)}
+            />
+          )}
+        </Suspense>
         {/**
           * §356/§358 Check Spelling. ⚠ Markup text only in this slice — the
           * menu label says so; correcting a FORM FIELD rewrites the document's
           * bytes through `setFieldValues`, which has to batch rather than fire
           * per word inside a walker.
           */}
-        <SpellCheckDialog
-          open={spellOpen}
-          userWords={spellWords}
+        <Suspense fallback={null}>
+          {spellOpen && (
+            <SpellCheckDialog
+              open
+              userWords={spellWords}
           collect={async () => {
             const id = useDocumentsStore.getState().activeDocId;
             if (!id) return [];
@@ -5311,13 +5331,17 @@ export default function App() {
             return true;
           }}
         />
-        <PageSetupDialog
-          open={pageSetupOpen}
-          docId={activeDocIdReactive}
-          pageCount={activePageCount}
-          currentPage={activeCurrentPage}
-          onClose={() => setPageSetupOpen(false)}
-        />
+          )}
+          {pageSetupOpen && (
+            <PageSetupDialog
+              open
+              docId={activeDocIdReactive}
+              pageCount={activePageCount}
+              currentPage={activeCurrentPage}
+              onClose={() => setPageSetupOpen(false)}
+            />
+          )}
+        </Suspense>
         <Suspense fallback={null}>
           {scanOpen && (
             <ScanDialog
@@ -5343,29 +5367,37 @@ export default function App() {
             />
           )}
         </Suspense>
-        <ExtractPagesDialog
-          open={extractOpen}
-          pageCount={activePageCount}
-          currentPage={activeCurrentPage}
-          onClose={() => setExtractOpen(false)}
-          onExtract={(indices, del) => void extractDocPages(indices, del)}
-        />
-        <ReplacePagesDialog
-          open={replaceOpen}
-          pageCount={activePageCount}
-          currentPage={activeCurrentPage}
-          sourcePageCount={replaceSrc?.pageCount ?? 0}
-          sourceName={replaceSrc?.name ?? null}
-          onPickFile={() => void pickReplacementSource()}
-          onClose={() => setReplaceOpen(false)}
-          onApply={(o) => void replaceDocPages(o.targets, o.sourcePages)}
-        />
-        <SplitDocumentDialog
-          open={splitOpen}
-          pageCount={activePageCount}
-          onClose={() => setSplitOpen(false)}
-          onSplit={(mode, value) => void splitDoc(mode, value)}
-        />
+        <Suspense fallback={null}>
+          {extractOpen && (
+            <ExtractPagesDialog
+              open
+              pageCount={activePageCount}
+              currentPage={activeCurrentPage}
+              onClose={() => setExtractOpen(false)}
+              onExtract={(indices, del) => void extractDocPages(indices, del)}
+            />
+          )}
+          {replaceOpen && (
+            <ReplacePagesDialog
+              open
+              pageCount={activePageCount}
+              currentPage={activeCurrentPage}
+              sourcePageCount={replaceSrc?.pageCount ?? 0}
+              sourceName={replaceSrc?.name ?? null}
+              onPickFile={() => void pickReplacementSource()}
+              onClose={() => setReplaceOpen(false)}
+              onApply={(o) => void replaceDocPages(o.targets, o.sourcePages)}
+            />
+          )}
+          {splitOpen && (
+            <SplitDocumentDialog
+              open
+              pageCount={activePageCount}
+              onClose={() => setSplitOpen(false)}
+              onSplit={(mode, value) => void splitDoc(mode, value)}
+            />
+          )}
+        </Suspense>
         <Suspense fallback={null}>
           {preflightOpen && (
             <PreflightDialog
@@ -5382,66 +5414,73 @@ export default function App() {
             />
           )}
         </Suspense>
-        <EditParagraphDialog
-          selection={editPara?.selection ?? null}
-          shown={editPara?.shown ?? ""}
-          ragged={editPara ? isRagged(editPara.selection) : false}
-          error={editPara?.error ?? null}
-          busy={editPara?.busy ?? false}
-          measure={measureParagraph}
-          onClose={() => setEditPara(null)}
-          onApply={(text) => {
-            if (!editPara) return;
-            const state = editPara;
-            setEditPara({ ...state, busy: true, error: null });
-            void applyParagraphEdit(state.selection, state.shown, text)
-              .then((r) => {
-                if (r.ok) {
-                  setEditPara(null);
-                  setNotice(r.message);
-                } else setEditPara({ ...state, busy: false, error: r.message });
-              })
-              .catch((e) => setEditPara({ ...state, busy: false, error: e instanceof Error ? e.message : String(e) }));
-          }}
-        />
-        <EditTextDialog
-          run={editText?.run ?? null}
-          error={editText?.error ?? null}
-          missing={editText?.missing ?? null}
-          suggestions={editText?.suggestions ?? []}
-          busy={editText?.busy ?? false}
-          onClose={() => setEditText(null)}
-          onApply={(text) => {
-            if (!editText) return;
-            const state = editText;
-            setEditText({ ...state, busy: true, error: null });
-            void applyTextEdit(state.docId, state.run, text)
-              .then(async (r) => {
-                if (r.ok) {
-                  setEditText(null);
-                  setNotice(r.message);
-                } else if (r.missing) {
-                  // §45.1.3 — the font lacks characters: offer another, best match first.
-                  const suggestions = await suggestFamilies(state.run);
-                  setEditText({ ...state, busy: false, error: r.message, missing: r.missing, suggestions });
-                } else setEditText({ ...state, busy: false, error: r.message });
-              })
-              .catch((e) => setEditText({ ...state, busy: false, error: e instanceof Error ? e.message : String(e) }));
-          }}
-          onApplyInFont={(text, family) => {
-            if (!editText) return;
-            const state = editText;
-            setEditText({ ...state, busy: true });
-            void applyTextEditInFont(state.docId, state.run, text, family)
-              .then((r) => {
-                if (r.ok) {
-                  setEditText(null);
-                  setNotice(r.message);
-                } else setEditText({ ...state, busy: false, error: r.message });
-              })
-              .catch((e) => setEditText({ ...state, busy: false, error: e instanceof Error ? e.message : String(e) }));
-          }}
-        />
+        <Suspense fallback={null}>
+          {editPara && (
+            <EditParagraphDialog
+              selection={editPara.selection}
+              shown={editPara.shown}
+              ragged={editPara.ragged}
+              error={editPara.error}
+              busy={editPara.busy}
+              measure={measureParagraph}
+              onClose={() => setEditPara(null)}
+              onApply={(text) => {
+                const state = editPara;
+                setEditPara({ ...state, busy: true, error: null });
+                void import("../engine/edit/editParagraphRun")
+                  .then(({ applyParagraphEdit }) => applyParagraphEdit(state.selection, state.shown, text))
+                  .then((r) => {
+                    if (r.ok) {
+                      setEditPara(null);
+                      setNotice(r.message);
+                    } else setEditPara({ ...state, busy: false, error: r.message });
+                  })
+                  .catch((e) => setEditPara({ ...state, busy: false, error: e instanceof Error ? e.message : String(e) }));
+              }}
+            />
+          )}
+          {editText && (
+            <EditTextDialog
+              run={editText.run}
+              error={editText.error}
+              missing={editText.missing}
+              suggestions={editText.suggestions}
+              busy={editText.busy}
+              onClose={() => setEditText(null)}
+              onApply={(text) => {
+                const state = editText;
+                setEditText({ ...state, busy: true, error: null });
+                void import("../engine/edit/editTextRun")
+                  .then(({ applyTextEdit }) => applyTextEdit(state.docId, state.run, text))
+                  .then(async (r) => {
+                    if (r.ok) {
+                      setEditText(null);
+                      setNotice(r.message);
+                    } else if (r.missing) {
+                      // §45.1.3 — the font lacks characters: offer another, best match first.
+                      const { suggestFamilies } = await import("../engine/edit/editTextRun");
+                      const suggestions = await suggestFamilies(state.run);
+                      setEditText({ ...state, busy: false, error: r.message, missing: r.missing, suggestions });
+                    } else setEditText({ ...state, busy: false, error: r.message });
+                  })
+                  .catch((e) => setEditText({ ...state, busy: false, error: e instanceof Error ? e.message : String(e) }));
+              }}
+              onApplyInFont={(text, family) => {
+                const state = editText;
+                setEditText({ ...state, busy: true });
+                void import("../engine/edit/editTextRun")
+                  .then(({ applyTextEditInFont }) => applyTextEditInFont(state.docId, state.run, text, family))
+                  .then((r) => {
+                    if (r.ok) {
+                      setEditText(null);
+                      setNotice(r.message);
+                    } else setEditText({ ...state, busy: false, error: r.message });
+                  })
+                  .catch((e) => setEditText({ ...state, busy: false, error: e instanceof Error ? e.message : String(e) }));
+              }}
+            />
+          )}
+        </Suspense>
         <Suspense fallback={null}>
           {pdfaOpen && (
             <PdfaDialog
@@ -5496,21 +5535,23 @@ export default function App() {
             />
           )}
         </Suspense>
-        <LegendMarkupDialog
-          legend={(() => {
-            if (!legendEdit) return null;
-            const m = sceneOf(useSceneStore.getState(), legendEdit.docId).markups.find((x) => x.id === legendEdit.id);
-            return m && m.type === "legend" ? m : null;
-          })()}
-          // ⚠ One undoable edit, the same command the properties bar uses.
-          onApply={(next) => {
-            if (!legendEdit) return;
-            const before = sceneOf(useSceneStore.getState(), legendEdit.docId).markups.find((x) => x.id === legendEdit.id);
-            if (before) history.execute(new ModifyMarkupsCommand(legendEdit.docId, [before], [next]));
-            setLegendEdit(null);
-          }}
-          onClose={() => setLegendEdit(null)}
-        />
+        <Suspense fallback={null}>
+          {legendEdit && (
+            <LegendMarkupDialog
+              legend={(() => {
+                const m = sceneOf(useSceneStore.getState(), legendEdit.docId).markups.find((x) => x.id === legendEdit.id);
+                return m && m.type === "legend" ? m : null;
+              })()}
+              // ⚠ One undoable edit, the same command the properties bar uses.
+              onApply={(next) => {
+                const before = sceneOf(useSceneStore.getState(), legendEdit.docId).markups.find((x) => x.id === legendEdit.id);
+                if (before) history.execute(new ModifyMarkupsCommand(legendEdit.docId, [before], [next]));
+                setLegendEdit(null);
+              }}
+              onClose={() => setLegendEdit(null)}
+            />
+          )}
+        </Suspense>
         <Suspense fallback={null}>
           {tagCopyOpen && (
             <TaggedCopyDialog
@@ -5552,37 +5593,43 @@ export default function App() {
             />
           )}
         </Suspense>
-        <OptimizeDialog
-          open={!!optimize}
-          mode={optimize?.mode ?? "reduce"}
-          documentName={useDocumentsStore.getState().getActive()?.name ?? "document"}
-          // The runtime's own bytes — the file as opened, not a re-export, so
-          // "before" is the size the user sees on disk.
-          bytes={(() => {
-            const a = useDocumentsStore.getState().getActive();
-            return a ? (docRegistry.get(a.id)?.pdfBytes ?? null) : null;
-          })()}
-          onClose={() => setOptimize(null)}
-          onSave={(out, name) => {
-            void (async () => {
-              try {
-                const target = await pickSavePdf(name);
-                if (!target) return;
-                await writeFileBytes(target, out);
-              } catch (e) {
-                setError(e instanceof Error ? e.message : String(e));
-              }
-            })();
-          }}
-        />
-        <LegendDialog
-          open={legendOpen}
-          config={useLegendStore.getState().ofDoc(activeDocIdReactive)}
-          onClose={() => setLegendOpen(false)}
-          onApply={(cfg) => {
-            if (activeDocIdReactive) useLegendStore.getState().setDoc(activeDocIdReactive, cfg);
-          }}
-        />
+        <Suspense fallback={null}>
+          {optimize && (
+            <OptimizeDialog
+              open
+              mode={optimize.mode}
+              documentName={useDocumentsStore.getState().getActive()?.name ?? "document"}
+              // The runtime's own bytes — the file as opened, not a re-export, so
+              // "before" is the size the user sees on disk.
+              bytes={(() => {
+                const a = useDocumentsStore.getState().getActive();
+                return a ? (docRegistry.get(a.id)?.pdfBytes ?? null) : null;
+              })()}
+              onClose={() => setOptimize(null)}
+              onSave={(out, name) => {
+                void (async () => {
+                  try {
+                    const target = await pickSavePdf(name);
+                    if (!target) return;
+                    await writeFileBytes(target, out);
+                  } catch (e) {
+                    setError(e instanceof Error ? e.message : String(e));
+                  }
+                })();
+              }}
+            />
+          )}
+          {legendOpen && (
+            <LegendDialog
+              open
+              config={useLegendStore.getState().ofDoc(activeDocIdReactive)}
+              onClose={() => setLegendOpen(false)}
+              onApply={(cfg) => {
+                if (activeDocIdReactive) useLegendStore.getState().setDoc(activeDocIdReactive, cfg);
+              }}
+            />
+          )}
+        </Suspense>
         <Suspense fallback={null}>
           {overlayOpen && (
             <OverlayPagesDialog
@@ -5680,61 +5727,69 @@ export default function App() {
             />
           )}
         </Suspense>
-        <SecurityDialog
-          open={securityOpen}
-          documentName={useDocumentsStore.getState().getActive()?.name ?? "document"}
-          onClose={() => setSecurityOpen(false)}
-          onProtect={({ ownerPassword, userPassword, permissions }) => {
-            void (async () => {
-              try {
-                const rt = activeDocIdReactive ? docRegistry.get(activeDocIdReactive) : null;
-                if (!rt) return;
-                /**
-                 * ⚠⚠ **ENCRYPTION IS THE LAST THING THAT TOUCHES THESE BYTES,
-                 * and that is the whole reason Protect writes a COPY.** Anything
-                 * that mutates the document afterwards adds plaintext to a file
-                 * claiming to be encrypted, and objects inside an `ObjStm` must
-                 * not be individually encrypted while `optimize.ts` defaults
-                 * object streams to true. `encryptPdfBytes` forces
-                 * `useObjectStreams: false`; taking the runtime's bytes straight
-                 * here means nothing runs after it.
-                 */
-                const out = await encryptPdfBytes(rt.pdfBytes.slice(0), {
-                  ownerPassword,
-                  userPassword,
-                  permissions,
-                });
-                const base = (useDocumentsStore.getState().getActive()?.name ?? "document").replace(/\.pdf$/i, "");
-                const target = await pickSavePdf(`${base} protected.pdf`);
-                if (!target) return;
-                await writeFileBytes(target, out);
-              } catch (e) {
-                setError(e instanceof Error ? e.message : String(e));
-              }
-            })();
-          }}
-        />
-        <WatermarkDialog
-          open={watermarkOpen}
-          initial={useWatermarkStore.getState().ofDoc(activeDocIdReactive)}
-          onClose={() => setWatermarkOpen(false)}
-          onApply={(cfg) => {
-            if (!activeDocIdReactive) return;
-            if (cfg) useWatermarkStore.getState().setDoc(activeDocIdReactive, cfg);
-            else useWatermarkStore.getState().clearDoc(activeDocIdReactive);
-          }}
-        />
-        <HeaderFooterDialog
-          open={headerOpen}
-          initial={useHeaderFooterStore.getState().ofDoc(activeDocIdReactive)}
-          sample={headerCtxFor(activeDocIdReactive ?? "")(activeCurrentPage)}
-          onClose={() => setHeaderOpen(false)}
-          onApply={(cfg) => {
-            if (!activeDocIdReactive) return;
-            if (cfg) useHeaderFooterStore.getState().setDoc(activeDocIdReactive, cfg);
-            else useHeaderFooterStore.getState().clearDoc(activeDocIdReactive);
-          }}
-        />
+        <Suspense fallback={null}>
+          {securityOpen && (
+            <SecurityDialog
+              open
+              documentName={useDocumentsStore.getState().getActive()?.name ?? "document"}
+              onClose={() => setSecurityOpen(false)}
+              onProtect={({ ownerPassword, userPassword, permissions }) => {
+                void (async () => {
+                  try {
+                    const rt = activeDocIdReactive ? docRegistry.get(activeDocIdReactive) : null;
+                    if (!rt) return;
+                    /**
+                     * ⚠⚠ **ENCRYPTION IS THE LAST THING THAT TOUCHES THESE BYTES,
+                     * and that is the whole reason Protect writes a COPY.** Anything
+                     * that mutates the document afterwards adds plaintext to a file
+                     * claiming to be encrypted, and objects inside an `ObjStm` must
+                     * not be individually encrypted while `optimize.ts` defaults
+                     * object streams to true. `encryptPdfBytes` forces
+                     * `useObjectStreams: false`; taking the runtime's bytes straight
+                     * here means nothing runs after it.
+                     */
+                    const out = await encryptPdfBytes(rt.pdfBytes.slice(0), {
+                      ownerPassword,
+                      userPassword,
+                      permissions,
+                    });
+                    const base = (useDocumentsStore.getState().getActive()?.name ?? "document").replace(/\.pdf$/i, "");
+                    const target = await pickSavePdf(`${base} protected.pdf`);
+                    if (!target) return;
+                    await writeFileBytes(target, out);
+                  } catch (e) {
+                    setError(e instanceof Error ? e.message : String(e));
+                  }
+                })();
+              }}
+            />
+          )}
+          {watermarkOpen && (
+            <WatermarkDialog
+              open
+              initial={useWatermarkStore.getState().ofDoc(activeDocIdReactive)}
+              onClose={() => setWatermarkOpen(false)}
+              onApply={(cfg) => {
+                if (!activeDocIdReactive) return;
+                if (cfg) useWatermarkStore.getState().setDoc(activeDocIdReactive, cfg);
+                else useWatermarkStore.getState().clearDoc(activeDocIdReactive);
+              }}
+            />
+          )}
+          {headerOpen && (
+            <HeaderFooterDialog
+              open
+              initial={useHeaderFooterStore.getState().ofDoc(activeDocIdReactive)}
+              sample={headerCtxFor(activeDocIdReactive ?? "")(activeCurrentPage)}
+              onClose={() => setHeaderOpen(false)}
+              onApply={(cfg) => {
+                if (!activeDocIdReactive) return;
+                if (cfg) useHeaderFooterStore.getState().setDoc(activeDocIdReactive, cfg);
+                else useHeaderFooterStore.getState().clearDoc(activeDocIdReactive);
+              }}
+            />
+          )}
+        </Suspense>
         <Suspense fallback={null}>
           {printOpen && (
             <PrintDialog
@@ -5777,15 +5832,19 @@ export default function App() {
             />
           )}
         </Suspense>
-        <FlattenDialog
-          open={flattenOpen}
-          counts={flattenCounts}
-          currentPage={String(activeCurrentPage + 1)}
-          pageIndex={activeCurrentPage}
-          selectionIds={activeSelection}
-          onClose={() => setFlattenOpen(false)}
-          onFlatten={(scope, allowRecovery) => void flattenMarkups(scope, allowRecovery)}
-        />
+        <Suspense fallback={null}>
+          {flattenOpen && (
+            <FlattenDialog
+              open
+              counts={flattenCounts}
+              currentPage={String(activeCurrentPage + 1)}
+              pageIndex={activeCurrentPage}
+              selectionIds={activeSelection}
+              onClose={() => setFlattenOpen(false)}
+              onFlatten={(scope, allowRecovery) => void flattenMarkups(scope, allowRecovery)}
+            />
+          )}
+        </Suspense>
         <Suspense fallback={null}>
           {batchKind !== null && (
             <BatchDialog
@@ -5843,27 +5902,35 @@ export default function App() {
             />
           )}
         </Suspense>
-        <NumberPagesDialog
-          open={numberOpen}
-          pageCount={activePageCount}
-          onClose={() => setNumberOpen(false)}
-          onApply={numberPages}
-        />
-        <CreatePageLabelsDialog
-          open={labelsOpen}
-          pageCount={activePageCount}
-          hasRegion={regionSelected}
-          onClose={() => setLabelsOpen(false)}
-          onCreate={(source, indices) => void createPageLabels(source, indices)}
-          onDrawRegion={(indices) => startLabelRegionDraw(indices)}
-        />
-        <MultiplyDialog
-          open={multiplyOpen}
-          selWidth={multiplySelW}
-          selHeight={multiplySelH}
-          onClose={() => setMultiplyOpen(false)}
-          onApply={(opts) => void conductor.dispatch("markup.multiply", opts)}
-        />
+        <Suspense fallback={null}>
+          {numberOpen && (
+            <NumberPagesDialog
+              open
+              pageCount={activePageCount}
+              onClose={() => setNumberOpen(false)}
+              onApply={numberPages}
+            />
+          )}
+          {labelsOpen && (
+            <CreatePageLabelsDialog
+              open
+              pageCount={activePageCount}
+              hasRegion={regionSelected}
+              onClose={() => setLabelsOpen(false)}
+              onCreate={(source, indices) => void createPageLabels(source, indices)}
+              onDrawRegion={(indices) => startLabelRegionDraw(indices)}
+            />
+          )}
+          {multiplyOpen && (
+            <MultiplyDialog
+              open
+              selWidth={multiplySelW}
+              selHeight={multiplySelH}
+              onClose={() => setMultiplyOpen(false)}
+              onApply={(opts) => void conductor.dispatch("markup.multiply", opts)}
+            />
+          )}
+        </Suspense>
         <CalibrationDialog />
         {/**
          * ⚠⚠ Mounted ONCE, and it is what answers `requestFilePath`. Every Open,

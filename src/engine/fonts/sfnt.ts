@@ -19,6 +19,15 @@ const u32 = (d: Uint8Array, o: number): number | null =>
   o + 4 <= d.length ? ((d[o] << 24) >>> 0) + (d[o + 1] << 16) + (d[o + 2] << 8) + d[o + 3] : null;
 const tagAt = (d: Uint8Array, o: number) => String.fromCharCode(d[o], d[o + 1], d[o + 2], d[o + 3]);
 
+const SFNT_TAGS = new Set([0x00010000, 0x4f54544f, 0x74727565, 0x74746366]);
+
+/** True when `d` begins with a raw OpenType/TrueType/collection SFNT header. */
+export function isSfntBytes(d: Uint8Array): boolean {
+  if (d.length < 12) return false;
+  const tag = u32(d, 0);
+  return tag !== null && SFNT_TAGS.has(tag);
+}
+
 /** Where each face's table directory starts: `[0]` for a single font. */
 export function faceOffsets(d: Uint8Array): number[] {
   if (d.length < 12) return [];
@@ -89,6 +98,59 @@ export function embeddingOf(d: Uint8Array, faceAt: number): Embedding | null {
   const restricted = (fs & 0x000e) === 0x0002;
   const bitmapOnly = (fs & 0x0200) !== 0;
   return { embeddable: !restricted && !bitmapOnly, noSubset: (fs & 0x0100) !== 0 };
+}
+
+function readNameIds(d: Uint8Array, faceAt: number, preferredIds: readonly number[]): string | null {
+  const name = tables(d, faceAt)?.find((t) => t.tag === "name");
+  if (!name) return null;
+  const base = name.offset;
+  const count = u16(d, base + 2);
+  const strings = u16(d, base + 4);
+  if (count === null || strings === null) return null;
+  let bestScore = -1;
+  let best: string | null = null;
+  for (let i = 0; i < count; i++) {
+    const r = base + 6 + 12 * i;
+    const platform = u16(d, r);
+    const nameId = u16(d, r + 6);
+    const len = u16(d, r + 8);
+    const off = u16(d, r + 10);
+    if (platform === null || nameId === null || len === null || off === null || len === 0) continue;
+    const idRank = preferredIds.indexOf(nameId);
+    if (idRank < 0) continue;
+    if (platform !== 3 && platform !== 0 && platform !== 1) continue;
+    const s = base + strings + off;
+    if (s + len > d.length) continue;
+    let decoded = "";
+    if (platform === 3 || platform === 0) {
+      for (let k = 0; k + 1 < len; k += 2) decoded += String.fromCharCode((d[s + k] << 8) | d[s + k + 1]);
+    } else {
+      decoded = String.fromCharCode(...d.subarray(s, s + len));
+    }
+    const clean = decoded.replace(/[\u0000-\u001f"']/g, "").replace(/\s+/g, " ").trim();
+    if (!clean) continue;
+    const score = (preferredIds.length - idRank) * 10 + (platform === 3 ? 3 : platform === 0 ? 2 : 1);
+    if (score > bestScore) {
+      bestScore = score;
+      best = clean;
+    }
+  }
+  return best;
+}
+
+/**
+ * Extract family (nameID 16 or 1), style/subfamily (nameID 17 or 2), and
+ * PostScript name (nameID 6) from one face in an SFNT file.
+ */
+export function fontMetaOf(
+  d: Uint8Array,
+  faceAt: number,
+): { family: string | null; style: string | null; postScriptName: string | null } {
+  return {
+    family: readNameIds(d, faceAt, [16, 1]),
+    style: readNameIds(d, faceAt, [17, 2]),
+    postScriptName: postScriptName(d, faceAt),
+  };
 }
 
 /**

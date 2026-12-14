@@ -146,7 +146,7 @@ test("⚠ the §H2 Version Control panel crossed all five registries", () => {
   assert.ok(drawerWidth.includes("version-control"), "missing from DRAWER_WIDTH");
   assert.ok(dockComponents.includes("version-control"), "missing from DOCK_COMPONENTS");
   assert.ok(enabledActivity.includes("version-control"), "not enabled in ACTIVITY_PANELS");
-  assert.match(DOCK_LAYOUT, /import \{ VersionPanel \}/, "VersionPanel is not imported");
+  assert.match(DOCK_LAYOUT, /const VersionPanel = lazy\(\(\) => import\(["']\.\.\/panels\/VersionPanel["']\)/, "VersionPanel is not imported");
 });
 
 test("⚠ the §H6 Signatures panel crossed all five registries", () => {
@@ -155,7 +155,7 @@ test("⚠ the §H6 Signatures panel crossed all five registries", () => {
   assert.ok(drawerWidth.includes("signatures"), "missing from DRAWER_WIDTH");
   assert.ok(dockComponents.includes("signatures"), "missing from DOCK_COMPONENTS");
   assert.ok(enabledActivity.includes("signatures"), "not enabled in ACTIVITY_PANELS");
-  assert.match(DOCK_LAYOUT, /import \{ SignaturesPanel \}/, "SignaturesPanel is not imported");
+  assert.match(DOCK_LAYOUT, /const SignaturesPanel = lazy\(\(\) => import\(["']\.\.\/panels\/SignaturesPanel["']\)/, "SignaturesPanel is not imported");
 });
 
 /**

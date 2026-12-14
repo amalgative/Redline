@@ -41,6 +41,7 @@ export default defineConfig(async () => ({
       output: {
         manualChunks(id) {
           if (!id.includes("node_modules")) return undefined;
+          if (id.includes("node_modules/@pdf-lib/fontkit/")) return "vendor-fontkit";
           if (id.includes("node_modules/three/")) return "vendor-three";
           if (id.includes("node_modules/pdfjs-dist/")) return "vendor-pdfjs";
           if (id.includes("node_modules/pdf-lib/")) return "vendor-pdflib";

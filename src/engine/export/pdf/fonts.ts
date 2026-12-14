@@ -2,9 +2,13 @@ import { PDFDocument, StandardFonts, radians, rgb, type PDFFont, type PDFImage, 
 import { type Markup, type Point } from "../../scene/markup";
 import { layoutTextBlock } from "../textLayout";
 import type { ResolvedTextStyle, TextSpan } from "../../scene/textSpan";
-import fontkit from "@pdf-lib/fontkit";
 import { prepareFace, type ExportFonts, type FontFallbackReason } from "../../fonts/prepareFace";
 import { isWinAnsiEncodable, winAnsiSafe } from "../winAnsi";
+
+type FontkitArg = Parameters<PDFDocument["registerFontkit"]>[0];
+let fontkitPromise: Promise<FontkitArg> | null = null;
+const loadFontkit = () =>
+  (fontkitPromise ??= import("@pdf-lib/fontkit").then((m) => ((m as unknown as { default?: FontkitArg }).default ?? m) as FontkitArg));
 
 export function hexToRgb(hex: string) {
   const h = hex.replace("#", "");
@@ -202,7 +206,7 @@ export async function embedTextFonts(doc: PDFDocument, markups: Markup[], fonts?
       const file = await fonts!.lookup(family, b, i);
       const prepared = file ? prepareFace(file) : { fallback: "not-installed" as const };
       if ("fallback" in prepared) return prepared.fallback;
-      doc.registerFontkit(fontkit);
+      doc.registerFontkit(await loadFontkit());
       const font = await doc.embedFont(prepared.bytes, { subset: prepared.subset });
       return { font, has: faceHasGlyph(font) };
     } catch {

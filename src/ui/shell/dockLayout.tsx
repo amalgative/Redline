@@ -1,36 +1,40 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 import type { DockviewApi, IDockviewPanelProps } from "dockview-react";
 import type { Edge, LayoutSettings } from "../../engine/settings/schema";
 import type { PanelId } from "./ShellContext";
 import { ViewportPanel } from "../panels/ViewportPanel";
 import { ToolsPanel } from "../panels/ToolsPanel";
 import { ActivityBar } from "../panels/ActivityBar";
-import { PagesPanel } from "../panels/PagesPanel";
-import { BookmarksPanel } from "../panels/BookmarksPanel";
-import { LayersPanel } from "../panels/LayersPanel";
-import { FolderPanel } from "../panels/FolderPanel";
-import { AiPanel } from "../panels/AiPanel";
-import { MeasurementsPanel } from "../panels/MeasurementsPanel";
-import { PropertiesPanel } from "../panels/PropertiesPanel";
-import { TakeoffHangerPanel } from "../panels/TakeoffHangerPanel";
-import { StampCollectionPanel } from "../panels/StampCollectionPanel";
-import { HistoryPanel } from "../panels/HistoryPanel";
-import { FlagsPanel } from "../panels/FlagsPanel";
-import { SearchPanel } from "../panels/SearchPanel";
-import { SetsPanel } from "../panels/SetsPanel";
-import { RedactionPanel } from "../panels/RedactionPanel";
-import { LinksPanel } from "../panels/LinksPanel";
-import { FormsPanel } from "../panels/FormsPanel";
-import { SpacesPanel } from "../panels/SpacesPanel";
-import { SignaturesPanel } from "../panels/SignaturesPanel";
-import { PalettesPanel } from "../panels/PalettesPanel";
-import { VersionPanel } from "../panels/VersionPanel";
-import { StitchingPanel } from "../panels/StitchingPanel";
-import { CollabPanel } from "../panels/CollabPanel";
-import { PlanroomPanel } from "../panels/PlanroomPanel";
 import { StartScreen } from "../StartScreen";
 
+const PagesPanel = lazy(() => import("../panels/PagesPanel").then((m) => ({ default: m.PagesPanel })));
+const BookmarksPanel = lazy(() => import("../panels/BookmarksPanel").then((m) => ({ default: m.BookmarksPanel })));
+const LayersPanel = lazy(() => import("../panels/LayersPanel").then((m) => ({ default: m.LayersPanel })));
+const FolderPanel = lazy(() => import("../panels/FolderPanel").then((m) => ({ default: m.FolderPanel })));
+const AiPanel = lazy(() => import("../panels/AiPanel").then((m) => ({ default: m.AiPanel })));
+const MeasurementsPanel = lazy(() => import("../panels/MeasurementsPanel").then((m) => ({ default: m.MeasurementsPanel })));
+const PropertiesPanel = lazy(() => import("../panels/PropertiesPanel").then((m) => ({ default: m.PropertiesPanel })));
+const TakeoffHangerPanel = lazy(() => import("../panels/TakeoffHangerPanel").then((m) => ({ default: m.TakeoffHangerPanel })));
+const StampCollectionPanel = lazy(() => import("../panels/StampCollectionPanel").then((m) => ({ default: m.StampCollectionPanel })));
+const HistoryPanel = lazy(() => import("../panels/HistoryPanel").then((m) => ({ default: m.HistoryPanel })));
+const FlagsPanel = lazy(() => import("../panels/FlagsPanel").then((m) => ({ default: m.FlagsPanel })));
+const SearchPanel = lazy(() => import("../panels/SearchPanel").then((m) => ({ default: m.SearchPanel })));
+const SetsPanel = lazy(() => import("../panels/SetsPanel").then((m) => ({ default: m.SetsPanel })));
+const RedactionPanel = lazy(() => import("../panels/RedactionPanel").then((m) => ({ default: m.RedactionPanel })));
+const LinksPanel = lazy(() => import("../panels/LinksPanel").then((m) => ({ default: m.LinksPanel })));
+const FormsPanel = lazy(() => import("../panels/FormsPanel").then((m) => ({ default: m.FormsPanel })));
+const SpacesPanel = lazy(() => import("../panels/SpacesPanel").then((m) => ({ default: m.SpacesPanel })));
+const SignaturesPanel = lazy(() => import("../panels/SignaturesPanel").then((m) => ({ default: m.SignaturesPanel })));
+const PalettesPanel = lazy(() => import("../panels/PalettesPanel").then((m) => ({ default: m.PalettesPanel })));
+const VersionPanel = lazy(() => import("../panels/VersionPanel").then((m) => ({ default: m.VersionPanel })));
+const StitchingPanel = lazy(() => import("../panels/StitchingPanel").then((m) => ({ default: m.StitchingPanel })));
+const CollabPanel = lazy(() => import("../panels/CollabPanel").then((m) => ({ default: m.CollabPanel })));
+const PlanroomPanel = lazy(() => import("../panels/PlanroomPanel").then((m) => ({ default: m.PlanroomPanel })));
 const Model3DPanel = lazy(() => import("../panels/Model3DPanel").then((m) => ({ default: m.Model3DPanel })));
+
+const lazyPanel = (node: ReactNode, label = "Loading…") => (
+  <Suspense fallback={<div style={{ padding: 12, opacity: 0.7 }}>{label}</div>}>{node}</Suspense>
+);
 
 /** dockview id of the always-present tool chest side panel. */
 export const TOOLS_PANEL_ID = "tools";
@@ -77,34 +81,30 @@ export const DOCK_COMPONENTS: Record<string, React.FunctionComponent<IDockviewPa
   viewport: (props) => <ViewportPanel docId={props.params.docId as string} />,
   tools: (props) => <ToolsPanel api={props.api} />,
   activity: (props) => <ActivityBar api={props.api} />,
-  pages: (props) => <PagesPanel api={props.api} />,
-  bookmarks: (props) => <BookmarksPanel api={props.api} />,
-  layers: (props) => <LayersPanel api={props.api} />,
-  files: (props) => <FolderPanel api={props.api} />,
-  ai: (props) => <AiPanel api={props.api} />,
-  measurements: (props) => <MeasurementsPanel api={props.api} />,
-  properties: (props) => <PropertiesPanel api={props.api} />,
-  toolbox: (props) => <TakeoffHangerPanel api={props.api} />,
-  "stamp-collection": (props) => <StampCollectionPanel api={props.api} />,
-  flags: (props) => <FlagsPanel api={props.api} />,
-  search: (props) => <SearchPanel api={props.api} />,
-  sets: (props) => <SetsPanel api={props.api} />,
-  redaction: (props) => <RedactionPanel api={props.api} />,
-  links: (props) => <LinksPanel api={props.api} />,
-  forms: (props) => <FormsPanel api={props.api} />,
-  spaces: (props) => <SpacesPanel api={props.api} />,
-  stitching: (props) => <StitchingPanel api={props.api} />,
-  collaboration: () => <CollabPanel />,
-  planroom: () => <PlanroomPanel />,
-  "audit-log": (props) => <HistoryPanel api={props.api} />,
-  "version-control": (props) => <VersionPanel api={props.api} />,
-  "3d-model": (props) => (
-    <Suspense fallback={<div style={{ padding: 12, opacity: 0.7 }}>Loading 3D viewer…</div>}>
-      <Model3DPanel api={props.api} />
-    </Suspense>
-  ),
-  signatures: (props) => <SignaturesPanel api={props.api} />,
-  "color-palettes": (props) => <PalettesPanel api={props.api} />,
+  pages: (props) => lazyPanel(<PagesPanel api={props.api} />),
+  bookmarks: (props) => lazyPanel(<BookmarksPanel api={props.api} />),
+  layers: (props) => lazyPanel(<LayersPanel api={props.api} />),
+  files: (props) => lazyPanel(<FolderPanel api={props.api} />),
+  ai: (props) => lazyPanel(<AiPanel api={props.api} />),
+  measurements: (props) => lazyPanel(<MeasurementsPanel api={props.api} />),
+  properties: (props) => lazyPanel(<PropertiesPanel api={props.api} />),
+  toolbox: (props) => lazyPanel(<TakeoffHangerPanel api={props.api} />),
+  "stamp-collection": (props) => lazyPanel(<StampCollectionPanel api={props.api} />),
+  flags: (props) => lazyPanel(<FlagsPanel api={props.api} />),
+  search: (props) => lazyPanel(<SearchPanel api={props.api} />),
+  sets: (props) => lazyPanel(<SetsPanel api={props.api} />),
+  redaction: (props) => lazyPanel(<RedactionPanel api={props.api} />),
+  links: (props) => lazyPanel(<LinksPanel api={props.api} />),
+  forms: (props) => lazyPanel(<FormsPanel api={props.api} />),
+  spaces: (props) => lazyPanel(<SpacesPanel api={props.api} />),
+  stitching: (props) => lazyPanel(<StitchingPanel api={props.api} />),
+  collaboration: () => lazyPanel(<CollabPanel />),
+  planroom: () => lazyPanel(<PlanroomPanel />),
+  "audit-log": (props) => lazyPanel(<HistoryPanel api={props.api} />),
+  "version-control": (props) => lazyPanel(<VersionPanel api={props.api} />),
+  "3d-model": (props) => lazyPanel(<Model3DPanel api={props.api} />, "Loading 3D viewer…"),
+  signatures: (props) => lazyPanel(<SignaturesPanel api={props.api} />),
+  "color-palettes": (props) => lazyPanel(<PalettesPanel api={props.api} />),
   empty: () => <StartScreen />,
 };
 

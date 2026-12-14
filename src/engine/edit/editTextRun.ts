@@ -5,7 +5,7 @@ import { pageTextRuns, replaceTextRun, replaceTextRunInFont, type PageTextRun, t
 import { useFontStore } from "../../state/fontStore";
 import { faceFor } from "../fonts/fontCatalog";
 import { prepareFace } from "../fonts/prepareFace";
-import { LOOKALIKES, parseFontName } from "../pdfa/pdfaFonts";
+import { LOOKALIKES, parseFontName } from "../pdfa/pdfaFontNames";
 
 /**
  * §45.1 — Edit Text as operations on an OPEN document (`eraseRun.ts`'s split: the

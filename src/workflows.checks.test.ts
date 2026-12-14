@@ -101,7 +101,7 @@ const PR_TRIGGERS = ["pull_request", "pull_request_target"];
 const runsOnPullRequest = (f: string) => PR_TRIGGERS.some((t) => t in (WF[f]!.on ?? {}));
 
 test("⚠ the instrument reads every workflow whole", () => {
-  assert.deepEqual(FILES, ["gate.yml", "linux.yml", "web-deploy.yml", "windows.yml"]);
+  assert.deepEqual(FILES, ["gate.yml", "linux.yml", "macos.yml", "web-deploy.yml", "windows.yml"]);
   for (const f of FILES) {
     assert.ok(Object.keys(WF[f]!.on ?? {}).length > 0, `${f}: no triggers read`);
     assert.ok(jobsOf(f).length > 0, `${f}: no jobs read`);
@@ -113,7 +113,7 @@ test("⚠ the instrument reads every workflow whole", () => {
 
 test("⛔ triggers match the public CI/release pattern", () => {
   assert.deepEqual(WF["gate.yml"]!.on, { push: { branches: ["main"] }, pull_request: null, workflow_dispatch: null });
-  for (const f of ["linux.yml", "windows.yml"]) {
+  for (const f of ["linux.yml", "macos.yml", "windows.yml"]) {
     const on = WF[f]!.on;
     assert.deepEqual(Object.keys(on).sort(), ["push", "workflow_dispatch"], f);
     assert.deepEqual(on.push, { tags: ["v*"] }, f);
@@ -164,6 +164,7 @@ test("⛔ least privilege, repo guards, and GitHub-owned actions only", () => {
   }
   assert.deepEqual(writers.sort(), [
     'linux.yml:publish {"contents":"write","actions":"read"}',
+    'macos.yml:publish {"contents":"write","actions":"read"}',
     'web-deploy.yml:deploy {"pages":"write","id-token":"write"}',
     'windows.yml:publish {"contents":"write","actions":"read"}',
   ]);
@@ -195,7 +196,7 @@ test("⛔ release publish jobs check gate-passed, download artifacts, and never 
   const buildIdx = linuxRuns.findIndex((r) => r.includes("npm run tauri build"));
   assert.ok(sidecarIdx >= 0 && licIdx > sidecarIdx && buildIdx > licIdx, "linux.yml must run ocr:sidecar then licences:packages before tauri build");
 
-  for (const f of ["linux.yml", "windows.yml"]) {
+  for (const f of ["linux.yml", "macos.yml", "windows.yml"]) {
     const pub = WF[f]!.jobs.publish!;
     assert.equal(pub.needs, "build", f);
     assert.equal(pub.if, `github.repository == '${PUBLIC_REPO}' && github.ref_type == 'tag' && !inputs.ref`, f);

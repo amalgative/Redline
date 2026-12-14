@@ -1,0 +1,180 @@
+# Build the unsigned macOS Apple Silicon bundles — .dmg and updater .app.tar.gz,
+# with the OCR sidecar — sign the updater archive with Tauri's key, verify the
+# sidecar and bundle metadata, and on a release tag publish them to that tag's
+# GitHub Release with the macOS update feed. (Mac App Store builds are signed
+# separately.)
+
+name: macos bundles
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag or SHA to build without publishing (default: the ref this run is on; a tag publishes)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build .dmg and updater archive
+    if: github.repository == 'amalgative/Redline' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    timeout-minutes: 90
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: cargo-macos-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: cargo-macos-${{ runner.os }}-
+
+      - name: Install Tesseract
+        run: |
+          brew install tesseract
+          which tesseract
+          tesseract --version
+
+      - run: npm ci
+
+      - name: Stage and verify the OCR sidecar
+        run: npm run ocr:sidecar
+
+      - name: Build the unsigned macOS bundles
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not a repository secret." \
+                 "The bundles are still built and uploaded; only the updater signature is missing."
+            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+          elif [ -z "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" ]; then
+            unset TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+          fi
+          npm run tauri build -- --config src-tauri/tauri.ocr.conf.json --bundles app,dmg
+
+      - name: What was produced
+        if: always()
+        run: |
+          find src-tauri/target/release/bundle -maxdepth 2 -type f \
+            \( -name '*.dmg' -o -name '*.app.tar.gz' -o -name '*.sig' \) \
+            -exec ls -lh {} + || true
+          if ! ls src-tauri/target/release/bundle/dmg/*_aarch64.dmg >/dev/null 2>&1; then
+            echo "::error::no aarch64 .dmg was produced"
+          fi
+          if ! ls src-tauri/target/release/bundle/macos/*.app.tar.gz >/dev/null 2>&1; then
+            echo "::error::no .app.tar.gz updater archive was produced"
+          elif ! ls src-tauri/target/release/bundle/macos/*.app.tar.gz.sig >/dev/null 2>&1; then
+            echo "::warning::the .app.tar.gz updater archive is UNSIGNED — the updater will refuse it"
+          fi
+
+      - name: Verify unsigned .app, .dmg, and bundled OCR sidecar
+        run: |
+          set -euo pipefail
+          product=$(node -p "require('./src-tauri/tauri.conf.json').productName")
+          version=$(node -p "require('./version.json').version")
+          app="src-tauri/target/release/bundle/macos/$product.app"
+          dmg=$(ls src-tauri/target/release/bundle/dmg/*_aarch64.dmg | head -1)
+          test -d "$app"
+          test -f "$dmg"
+          exec_name=$(defaults read "$PWD/$app/Contents/Info" CFBundleExecutable)
+          arches=$(lipo -archs "$app/Contents/MacOS/$exec_name")
+          if [ "$arches" != "arm64" ]; then
+            echo "::error::expected arm64 binary, got: $arches"
+            exit 1
+          fi
+          plist_ver=$(defaults read "$PWD/$app/Contents/Info" CFBundleShortVersionString)
+          if [ "$plist_ver" != "$version" ]; then
+            echo "::error::CFBundleShortVersionString ($plist_ver) != version.json ($version)"
+            exit 1
+          fi
+          min_sys=$(defaults read "$PWD/$app/Contents/Info" LSMinimumSystemVersion)
+          if [ "$min_sys" != "11.0" ]; then
+            echo "::error::LSMinimumSystemVersion ($min_sys) != 11.0"
+            exit 1
+          fi
+          sidecar="$app/Contents/MacOS/tesseract"
+          test -x "$sidecar"
+          otool -L "$sidecar" > "$RUNNER_TEMP/sidecar-otool.txt"
+          if grep -E '/opt/homebrew|/usr/local/Cellar' "$RUNNER_TEMP/sidecar-otool.txt"; then
+            echo "::error::bundled OCR sidecar still references Homebrew"
+            exit 1
+          fi
+          env -i PATH=/usr/bin:/bin TESSDATA_PREFIX="$PWD/$app/Contents/Resources/tessdata" \
+            "$PWD/$sidecar" --list-langs > "$RUNNER_TEMP/langs.txt" 2>&1
+          grep -qx 'eng' "$RUNNER_TEMP/langs.txt"
+
+      - name: Upload the bundles
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: amalgative-redline-macos
+          if-no-files-found: error
+          path: |
+            src-tauri/target/release/bundle/dmg/*.dmg
+            src-tauri/target/release/bundle/macos/*.app.tar.gz
+            src-tauri/target/release/bundle/macos/*.app.tar.gz.sig
+
+      - name: Upload what the publish reads
+        uses: actions/upload-artifact@v7
+        with:
+          name: publish-inputs-macos
+          if-no-files-found: error
+          path: src/version.ts
+
+  publish:
+    name: publish to the GitHub Release
+    needs: build
+    if: github.repository == 'amalgative/Redline' && github.ref_type == 'tag' && !inputs.ref
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+
+      - name: The gate passed on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/ciChecks.mjs gate-passed "$GITHUB_SHA"
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: amalgative-redline-macos
+          path: src-tauri/target/release/bundle
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: publish-inputs-macos
+          path: src
+
+      - run: node tools/publish.mjs --dry-run
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/publish.mjs

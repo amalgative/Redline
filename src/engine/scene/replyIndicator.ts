@@ -22,7 +22,7 @@
 
 import type { Markup } from "./markup";
 // ⚠ ONE traversal for the card and the Markups List rows — see `replyPreview`.
-import { replyRows } from "../../ui/panels/MarkupsListPanel";
+import { replyRows } from "./replyThread";
 
 /** Badge geometry, in SCREEN pixels. See the note above on why. */
 export const REPLY_BADGE = {

@@ -1,6 +1,7 @@
-import { useRef, type PointerEvent as ReactPointerEvent } from "react";
-import { MarkupsListPanel } from "./MarkupsListPanel";
+import { lazy, Suspense, useRef, type PointerEvent as ReactPointerEvent } from "react";
 import { useLayoutStore } from "../../state/layoutStore";
+
+const MarkupsListPanel = lazy(() => import("./MarkupsListPanel").then((m) => ({ default: m.MarkupsListPanel })));
 
 /**
  * The Markups List bottom sheet (spec §2.0) — resizable via a top drag handle,
@@ -54,7 +55,9 @@ export function BottomSheet() {
       >
         <span className="sheet-grip" />
       </div>
-      <MarkupsListPanel />
+      <Suspense fallback={null}>
+        <MarkupsListPanel />
+      </Suspense>
     </section>
   );
 }

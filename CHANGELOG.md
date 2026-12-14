@@ -19,6 +19,22 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.7.10 R — 2026-12-13
+### Added
+
+- Web builds now support loading local font files (`.ttf`, `.otf`, `.ttc`, `.woff`, `.woff2`) from any browser via **Load font file…** in the font picker for both canvas rendering and PDF export.
+
+### Changed
+
+- Faster startup on the web and desktop: `@pdf-lib/fontkit`, toggleable drawer panels, and modal dialogs now load on demand, cutting the initial app script size in half.
+- Unsigned macOS (Apple Silicon) builds (`.dmg` and in-app updater archives) are now built and published via GitHub Actions; signed macOS builds are distributed through the Mac App Store.
+
+### Fixed
+
+### Removed
+
+---
+
 ## 0.7.9 R — 2026-12-13
 ### Added
 
