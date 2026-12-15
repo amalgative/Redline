@@ -430,6 +430,7 @@ const UserSettingsObject = z.object({
       src: z.string(),
       w: z.number(),
       h: z.number(),
+      placedHeight: z.number().positive().optional(),
     }),
   )
     .catch([])

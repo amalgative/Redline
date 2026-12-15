@@ -19,6 +19,22 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.7.14 R — 2026-12-15
+### Added
+
+### Changed
+
+- **Redline icon red default accent theme**: switched default `accent`, `selection`, and `grip` colors across Dark (`#ef4a4a`), OLED (`#ef4444`), and Light (`#c23737`) presets to the Amalgative Redline emblem red hue while preserving WCAG AA contrast.
+- **Intuitive E-Signature (Fill & Sign) workflow**: redesigned the **Signatures** panel to open **E-Signature (Fill & Sign)** directly at the top in browser sessions (and with a clear summary on desktop), added direct inputs for **Full Name** (synced with signer identity settings and Digital ID generation), **Title / Role**, **Reason**, **Location**, **Date**, **Type / Draw / Import** tabs with style and ink controls, an optional Amalgative Redline **AR** watermark behind the signature (on by default), a live preview of the composed signature block, and one-click **Save & Place on Sheet** with an active canvas placement banner.
+
+### Fixed
+
+- **Start Screen button wrapping**: prevented `.btn` and `.tool` action buttons on the Start Screen (`New PDF…`, `Open…`, `Combine PDFs…`, `Reopen Last Session`, `Commands`) from wrapping onto multiple lines and overflowing vertically by enforcing `white-space: nowrap`, `display: inline-flex`, and `flex-wrap: wrap` on `.start-actions`.
+
+### Removed
+
+---
+
 ## 0.7.13 R — 2026-12-15
 ### Added
 

@@ -339,7 +339,7 @@ export function Viewport({ docId }: { docId: string }) {
     elev: "#1c1f26",
     border: "#2a2e37",
     text: "#9aa0ab",
-    accent: "#00a2ff",
+    accent: "#ef4a4a",
   });
   const [editor, setEditor] = useState<EditorState | null>(null);
   /**
@@ -2740,7 +2740,7 @@ export function Viewport({ docId }: { docId: string }) {
         elev: v("--bg-elev", "#1c1f26"),
         border: v("--border", "#2a2e37"),
         text: v("--text-dim", "#9aa0ab"),
-        accent: v("--accent", "#00a2ff"),
+        accent: v("--accent", "#ef4a4a"),
       };
       drawGhostRef.current();
     };

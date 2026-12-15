@@ -26,36 +26,19 @@ export const THEME_PRESETS: Record<ThemePreset, ThemeColors> = {
     border: "#2a2e37",
     text: "#e6e8ec",
     textDim: "#9aa0ab",
-    accent: "#00a2ff",
-    selection: "#00a2ff",
-    grip: "#00a2ff",
+    accent: "#ef4a4a",
+    selection: "#ef4a4a",
+    grip: "#ef4a4a",
     danger: "#ff5c5c",
   },
   /**
-   * ⚠⚠ **The accent and danger here are DARKER than the obvious iOS-blue/red, and that
-   * is deliberate — `themeContrast.test.ts` fails if they are lightened back.**
+   * ⚠⚠ **The accent and danger here are DARKER than the full-bright Redline red (#ef4444),
+   * and that is deliberate — `themeContrast.test.ts` fails if they are lightened back.**
    *
-   * Measured 2026-09-19: `#0a84ff` reached only **3.05:1** against `bgElev` and
-   * `#d92d20` only **4.04:1**, both under WCAG AA's 4.5:1 for normal text. That is not
-   * a theoretical reading — **18 rules in `tokens.css` set `color: var(--accent)`**, and
-   * the ones that size their text do so at **9px, 10px, 11px and 0.85em**, far below the
-   * large-text threshold that would have allowed 3:1. `.pnl-link`, `.profile-active`,
-   * `.mk-sort-caret` and `.menu-check` are among them.
-   *
-   * ⚠ **The binding surface is `bgElev` (#e7ebf1), NOT white.** A dark foreground loses
-   * contrast as the background darkens, so the panel white (#ffffff) is the EASIEST of
-   * the three and checking against it alone would have passed a failing palette.
-   *
-   * ⚠ Hue and saturation are preserved (210° and 4°); only value moved, to the first
-   * step clearing 4.5:1 on all three surfaces rather than to a round number.
-   * ⚠⚠ **A VISIBLE CHANGE beyond the hue:** `--accent-fg` is computed by
-   * `contrastColor`, and the darker accent flips it from near-black to near-white, so
-   * accent-filled controls now carry light text (5.10:1). That is correct and automatic
-   * — it is called out because it is the part a screenshot shows and this comment does not.
-   *
-   * ⚠ `selection` and `grip` move WITH `accent` because all three were one colour and
-   * are meant to read as one. They are UI, so 3:1 would have sufficed for them alone;
-   * splitting them to keep a brighter highlight is a design decision, not a fix.
+   * On `light`'s `bgElev` (`#e7ebf1`), `#ef4444` reaches only 3.15:1, under WCAG AA's
+   * 4.5:1 for normal text (18 rules in `tokens.css` set `color: var(--accent)` at 9–11px).
+   * `#c23737` preserves the exact 0° Redline red hue at the first step clearing 4.5:1
+   * on `bgElev`, paired with near-white `--accent-fg` (5.02:1) on filled controls.
    */
   light: {
     bgApp: "#eef1f5",
@@ -64,9 +47,9 @@ export const THEME_PRESETS: Record<ThemePreset, ThemeColors> = {
     border: "#ccd3dd",
     text: "#1b1f27",
     textDim: "#5b636f",
-    accent: "#0868c9",
-    selection: "#0868c9",
-    grip: "#0868c9",
+    accent: "#c23737",
+    selection: "#c23737",
+    grip: "#c23737",
     danger: "#c92a1e",
   },
   oled: {
@@ -76,9 +59,9 @@ export const THEME_PRESETS: Record<ThemePreset, ThemeColors> = {
     border: "#26282e",
     text: "#e6e8ec",
     textDim: "#8b909a",
-    accent: "#00a2ff",
-    selection: "#00a2ff",
-    grip: "#00a2ff",
+    accent: "#ef4444",
+    selection: "#ef4444",
+    grip: "#ef4444",
     danger: "#ff5c5c",
   },
 };

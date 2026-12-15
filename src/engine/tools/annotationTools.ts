@@ -521,7 +521,7 @@ export class SignatureTool implements Tool {
      * second, worse place to learn it.
      */
     if (!sig) return;
-    const { width, height } = placedSize(sig.w, sig.h);
+    const { width, height } = placedSize(sig.w, sig.h, sig.placedHeight);
     const m: Markup = {
       ...common(ctx, "Signature", "signature"),
       type: "image",

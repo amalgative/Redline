@@ -22,9 +22,9 @@
   --border-strong: #676a70;
   --text: #e6e8ec;
   --text-dim: #9aa0ab;
-  --accent: #00a2ff;
-  --accent-fg: #001018; /* auto-set to a contrasting color by the theme engine */
-  --selection: #00a2ff; /* selected-item highlight */
+  --accent: #ef4a4a;
+  --accent-fg: #0a0a0a; /* auto-set to a contrasting color by the theme engine */
+  --selection: #ef4a4a; /* selected-item highlight */
   /*
    * ⚠⚠⚠ **REFERENCED TWELVE TIMES IN THIS FILE AND DECLARED NOWHERE UNTIL
    * 2026-09-03.** Every one of those hover rules resolved to nothing, so the
@@ -134,6 +134,10 @@ body {
 }
 
 .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
   height: 28px;
   padding: 0 14px;
   background: var(--accent);
@@ -185,6 +189,10 @@ body {
 }
 
 .tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
   height: 26px;
   padding: 0 10px;
   background: var(--bg-elev);
@@ -2310,7 +2318,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 18px;
-  width: min(420px, 82%);
+  width: min(560px, 90%);
   color: var(--text);
   /* ⚠ The container is `user-select: none` for the watermark case; the recent
      list is real content a user may want to copy a path out of. */
@@ -2327,7 +2335,14 @@ body {
 }
 .start-actions {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
+}
+.start-actions .btn,
+.start-actions .tool {
+  flex: 0 0 auto;
+  height: 28px;
 }
 .start-recent {
   display: flex;
@@ -6210,4 +6225,111 @@ body {
   border-radius: 3px;
   background: #ffffff;
   border: 1px solid var(--border);
+}
+.pnl-sig-form {
+  display: flex;
+  flex-direction: column;
+  gap: calc(6px * var(--ui-scale));
+  margin-top: calc(6px * var(--ui-scale));
+}
+.pnl-sig-field {
+  display: flex;
+  flex-direction: column;
+  gap: calc(2px * var(--ui-scale));
+  min-width: 0;
+}
+.pnl-sig-label {
+  font-size: 0.78em;
+  color: var(--text-dim);
+}
+.pnl-sig-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: calc(6px * var(--ui-scale));
+}
+.pnl-sig-check {
+  display: flex;
+  align-items: center;
+  gap: calc(6px * var(--ui-scale));
+  font-size: 0.85em;
+  color: var(--text);
+  cursor: pointer;
+}
+.pnl-sig-tabs {
+  display: flex;
+  gap: calc(4px * var(--ui-scale));
+  margin-top: calc(4px * var(--ui-scale));
+}
+.pnl-sig-tabs .tool {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.pnl-sig-canvas {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--border);
+  background: #ffffff;
+  touch-action: none;
+  cursor: crosshair;
+}
+.pnl-sig-card {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 54px;
+  padding: calc(6px * var(--ui-scale)) calc(8px * var(--ui-scale));
+  background: #ffffff;
+  color: #64748b;
+  border: 1px solid var(--border);
+  font-size: 0.8em;
+  text-align: center;
+}
+.pnl-sig-card img {
+  display: block;
+  max-width: 100%;
+  max-height: 88px;
+  object-fit: contain;
+}
+.pnl-sig-actions {
+  display: flex;
+  gap: calc(6px * var(--ui-scale));
+}
+.pnl-sig-actions .btn {
+  flex: 1 1 auto;
+}
+.pnl-sig-banner {
+  padding: calc(6px * var(--ui-scale)) calc(8px * var(--ui-scale));
+  border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--text);
+  font-size: 0.82em;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(6px * var(--ui-scale));
+}
+.pnl-sig-saved {
+  display: flex;
+  flex-direction: column;
+  gap: calc(4px * var(--ui-scale));
+  margin-top: calc(8px * var(--ui-scale));
+}
+.pnl-sig-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(6px * var(--ui-scale));
+  padding: calc(4px * var(--ui-scale)) calc(6px * var(--ui-scale));
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+}
+.pnl-sig-item--active {
+  border-color: var(--accent);
+}
+.pnl-sig-item-thumb {
+  height: 30px;
+  max-width: 140px;
+  object-fit: contain;
 }

@@ -11,7 +11,10 @@ import { test } from "node:test";
 import {
   SIGNATURE_MAX_WIDTH,
   SIGNATURE_PLACED_HEIGHT,
+  formatSignatureDetailLines,
   placedSize,
+  renderSignatureBlock,
+  signatureBlockPlacedHeight,
   strokeBounds,
   strokesToPng,
   usableBox,
@@ -127,4 +130,123 @@ test("⚠ a one-point stroke draws a zero-length line, so the dot appears", () =
   assert.equal(moves.length, 1);
   assert.equal(lines.length, 1, "round caps only cap a segment that exists");
   assert.equal(moves[0].slice(5), lines[0].slice(5), "the segment is zero-length");
+});
+
+test("placedSize honours an optional targetHeight for multi-line blocks", () => {
+  const tall = placedSize(400, 200, 60);
+  assert.equal(tall.height, 60);
+  assert.equal(tall.width, 120);
+  const clamped = placedSize(20000, 10, 60);
+  assert.equal(clamped.width, SIGNATURE_MAX_WIDTH);
+  assert.equal(clamped.height, 60);
+});
+
+test("formatSignatureDetailLines orders non-empty fields and skips blanks", () => {
+  assert.deepEqual(
+    formatSignatureDetailLines({
+      name: " Alex Morgan ",
+      title: "",
+      date: "2026-12-15",
+      reason: "Approved",
+      location: "  ",
+    }),
+    [
+      { bold: true, text: "Alex Morgan" },
+      { bold: false, text: "Date: 2026-12-15" },
+      { bold: false, text: "Reason: Approved" },
+    ],
+  );
+  assert.equal(signatureBlockPlacedHeight(0), SIGNATURE_PLACED_HEIGHT);
+  assert.ok(signatureBlockPlacedHeight(4) > SIGNATURE_PLACED_HEIGHT);
+  assert.equal(signatureBlockPlacedHeight(20), 84);
+});
+
+function blockFakeCanvas() {
+  const ops: string[] = [];
+  return {
+    ops,
+    make: (w: number, h: number) => ({
+      width: w,
+      height: h,
+      getContext: () => {
+        const ctx = {
+          font: "",
+          fillStyle: "",
+          textBaseline: "",
+          globalAlpha: 1,
+          save: () => ops.push("save"),
+          restore: () => ops.push("restore"),
+          translate: (x: number, y: number) => ops.push(`translate ${x},${y}`),
+          scale: (sx: number, sy: number) => ops.push(`scale ${sx},${sy}`),
+          beginPath: () => ops.push("begin"),
+          moveTo: () => {},
+          lineTo: () => {},
+          arc: () => {},
+          closePath: () => {},
+          fill: () => {
+            ops.push(`fill:${ctx.fillStyle}@alpha=${ctx.globalAlpha}`);
+          },
+          measureText: (t: string) => ({
+            width: t.length * 8,
+            actualBoundingBoxAscent: 24,
+            actualBoundingBoxDescent: 8,
+          }),
+          fillText: (t: string, x: number, y: number) => ops.push(`text:${t}@${x},${y}`),
+          fillRect: (x: number, y: number, rw: number, rh: number) =>
+            ops.push(`rect:${x},${y},${rw}x${rh}`),
+        };
+        return ctx as unknown as CanvasRenderingContext2D;
+      },
+      toDataURL: () => "data:image/png;base64,BLOCK",
+    }),
+  };
+}
+
+test("renderSignatureBlock handles empty text and renders typed + details block", () => {
+  const cEmpty = blockFakeCanvas();
+  assert.equal(
+    renderSignatureBlock({
+      mark: { mode: "typed", text: "   " },
+      makeCanvas: cEmpty.make,
+    }),
+    null,
+  );
+
+  const cBare = blockFakeCanvas();
+  const bare = renderSignatureBlock({
+    mark: { mode: "typed", text: "Alex Morgan", styleId: "script" },
+    makeCanvas: cBare.make,
+  });
+  assert.ok(bare);
+  assert.equal(bare.placedHeight, SIGNATURE_PLACED_HEIGHT);
+  assert.ok(cBare.ops.some((op) => op.startsWith("text:Alex Morgan@")));
+  assert.ok(!cBare.ops.some((op) => op.startsWith("rect:")));
+  assert.ok(!cBare.ops.some((op) => op.startsWith("fill:")));
+
+  const cFull = blockFakeCanvas();
+  const full = renderSignatureBlock({
+    mark: { mode: "typed", text: "Alex Morgan", styleId: "serif", color: "#1d4ed8" },
+    details: {
+      name: "Alex Morgan",
+      title: "Principal Engineer",
+      date: "2026-12-15",
+      reason: "Approved",
+      location: "Portland, OR",
+    },
+    watermark: true,
+    makeCanvas: cFull.make,
+  });
+  assert.ok(full);
+  assert.ok(full.h > bare.h, "details block grows image height");
+  assert.equal(full.placedHeight, signatureBlockPlacedHeight(5));
+  const wmIdx = cFull.ops.findIndex((op) => op.startsWith("fill:#ef4444@alpha=0.14"));
+  const wmIdxA = cFull.ops.findIndex((op) => op.startsWith("fill:#475569@alpha=0.14"));
+  const textIdx = cFull.ops.findIndex((op) => op.startsWith("text:Alex Morgan@"));
+  assert.ok(wmIdx >= 0 && wmIdxA > wmIdx, "draws Redline AR watermark fills at low alpha");
+  assert.ok(wmIdxA < textIdx, "watermark is drawn BEHIND signature text");
+  assert.ok(cFull.ops.some((op) => op.startsWith("rect:")), "divider rule drawn");
+  assert.ok(cFull.ops.some((op) => op.startsWith("text:Principal Engineer@")));
+  assert.ok(cFull.ops.some((op) => op.startsWith("text:Date: 2026-12-15@")));
+  assert.ok(cFull.ops.some((op) => op.startsWith("text:Reason: Approved@")));
+  assert.ok(cFull.ops.some((op) => op.startsWith("text:Location: Portland, OR@")));
 });

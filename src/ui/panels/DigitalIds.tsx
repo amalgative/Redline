@@ -104,6 +104,9 @@ export function DigitalIds() {
     if (mode === m) clear();
     else {
       clear();
+      if (m === "generate" && settings.signature.name.trim()) {
+        setName(settings.signature.name.trim());
+      }
       setMode(m);
     }
   };

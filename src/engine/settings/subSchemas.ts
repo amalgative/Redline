@@ -346,8 +346,8 @@ const ThemeColorsObject = z.object({
   border: z.string().catch("#2a2e37"),
   text: z.string().catch("#e6e8ec"),
   textDim: z.string().catch("#9aa0ab"),
-  accent: z.string().catch("#00a2ff"),
-  selection: z.string().catch("#00a2ff"),
+  accent: z.string().catch("#ef4a4a"),
+  selection: z.string().catch("#ef4a4a"),
   grip: z.string().catch("#ffffff"),
   danger: z.string().catch("#ff5c5c"),
 });

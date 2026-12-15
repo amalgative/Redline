@@ -2,7 +2,7 @@
  * Theme-driven colors/sizes used by the Canvas 2D markup renderer (which can't
  * read CSS variables in its hot path). The app sets these when the theme changes.
  */
-let selectionColor = "#00a2ff";
+let selectionColor = "#ef4a4a";
 let gripColor = "#ffffff";
 let gripSize = 4;
 

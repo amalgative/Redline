@@ -67,7 +67,7 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
   const [revocation, setRevocation] = useState<Map<string, RevocationReport>>(new Map());
   const [note, setNote] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ field: string; draft: string } | null>(null);
-  const [fillSignOpen, setFillSignOpen] = useState(false);
+  const [fillSignOpen, setFillSignOpen] = useState(() => !hasTauri());
   const [menu, setMenu] = useState<
     { x: number; y: number; field: string; required: boolean; page: number | null } | null
   >(null);
@@ -257,6 +257,22 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
     ),
   ];
 
+  const fillSignSection = (
+    <div className="pnl-section">
+      <button
+        type="button"
+        className="pnl-disclosure"
+        aria-expanded={fillSignOpen}
+        onClick={() => setFillSignOpen((v) => !v)}
+      >
+        <span className="pnl-disclosure-caret">{fillSignOpen ? "▾" : "▸"}</span>
+        <span>E-Signature (Fill &amp; Sign)</span>
+        <span className="pnl-disclosure-summary">{fillSignOpen ? "Hide" : "Type, draw, or import"}</span>
+      </button>
+      {fillSignOpen && <MySignatures />}
+    </div>
+  );
+
   return (
     <div className="pnl-wrap" ref={wrapRef}>
       <div className="pnl-head">
@@ -267,19 +283,20 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
       </div>
 
       <div className="pnl-toolbar">
-        <button
-          className={!desktop || !activeDocId || busy ? "tool" : "tool active"}
-          disabled={!desktop || !activeDocId || busy}
-          title={
-            desktopReason ??
-            (activeDocId
-              ? "Sign or certify this document into a new PDF"
-              : "Open a document to sign it")
-          }
-          onClick={() => bus.emit("sign:open", {})}
-        >
-          Sign…
-        </button>
+        {desktop && (
+          <button
+            className={!activeDocId || busy ? "tool" : "tool active"}
+            disabled={!activeDocId || busy}
+            title={
+              activeDocId
+                ? "Sign or certify this document into a new PDF"
+                : "Open a document to sign it"
+            }
+            onClick={() => bus.emit("sign:open", {})}
+          >
+            Sign…
+          </button>
+        )}
         <button
           className="tool"
           disabled={!activeDocId || busy || !!addDenied}
@@ -288,39 +305,42 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
         >
           Add Field
         </button>
-        <button
-          className="pnl-btn pnl-btn--sm"
-          disabled={!desktop || busy || !activeDocId || !signed.length}
-          title={desktopReason ?? "Check online (OCSP/CRL) whether certificates were revoked"}
-          onClick={() => {
-            const rt = activeDocId ? docRegistry.get(activeDocId) : null;
-            if (!rt) return;
-            setBusy(true);
-            setError(null);
-            void checkRevocation(rt.pdfBytes.slice(0), trustSystemRoots)
-              .then((rs) => setRevocation(new Map(rs.map((r) => [r.field, r]))))
-              .catch((e) => setError(e instanceof Error ? e.message : String(e)))
-              .finally(() => setBusy(false));
-          }}
-        >
-          Check revocation
-        </button>
-        <button
-          className="pnl-btn pnl-btn--sm"
-          disabled={!desktop}
-          title={desktopReason ?? "Manage Digital IDs, trusted certs, appearances, and TSA"}
-          onClick={() => bus.emit("digitalIds:manage", {})}
-        >
-          Manage IDs…
-        </button>
-        <button
-          className="pnl-btn pnl-btn--sm"
-          disabled={!desktop || busy || !activeDocId}
-          title={desktopReason ?? "Send document via DocuSign…"}
-          onClick={() => bus.emit("docusign:open", {})}
-        >
-          DocuSign…
-        </button>
+        {desktop && (
+          <>
+            <button
+              className="pnl-btn pnl-btn--sm"
+              disabled={busy || !activeDocId || !signed.length}
+              title="Check online (OCSP/CRL) whether certificates were revoked"
+              onClick={() => {
+                const rt = activeDocId ? docRegistry.get(activeDocId) : null;
+                if (!rt) return;
+                setBusy(true);
+                setError(null);
+                void checkRevocation(rt.pdfBytes.slice(0), trustSystemRoots)
+                  .then((rs) => setRevocation(new Map(rs.map((r) => [r.field, r]))))
+                  .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+                  .finally(() => setBusy(false));
+              }}
+            >
+              Check revocation
+            </button>
+            <button
+              className="pnl-btn pnl-btn--sm"
+              title="Manage Digital IDs, trusted certs, appearances, and TSA"
+              onClick={() => bus.emit("digitalIds:manage", {})}
+            >
+              Manage IDs…
+            </button>
+            <button
+              className="pnl-btn pnl-btn--sm"
+              disabled={busy || !activeDocId}
+              title="Send document via DocuSign…"
+              onClick={() => bus.emit("docusign:open", {})}
+            >
+              DocuSign…
+            </button>
+          </>
+        )}
         <span className="pnl-grow" />
         <button className="pnl-btn pnl-btn--sm" onClick={() => void refresh()} disabled={busy || !activeDocId}>
           {busy ? "Reading…" : "Refresh"}
@@ -328,11 +348,6 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
       </div>
 
       <div className="pnl-body pnl-scroll" onContextMenu={bgMenu.open}>
-        {!desktop && (
-          <div className="pnl-note">
-            {desktopReason} Visual stamps below still work in the browser.
-          </div>
-        )}
         {error && <div className="pnl-note err">{error}</div>}
         {addDenied && <div className="pnl-note err">{addDenied}</div>}
         {note && (
@@ -341,9 +356,11 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
           </div>
         )}
 
+        {!desktop && fillSignSection}
+
         {!activeDocId && <div className="pnl-empty-msg">Open a document to sign or inspect signatures.</div>}
 
-        {activeDocId && !busy && !sigs.length && !error && (
+        {desktop && activeDocId && !busy && !sigs.length && !error && (
           <div className="pnl-section">
             <div className="pnl-subhead">No signatures yet</div>
             <p className="pnl-note">
@@ -351,17 +368,15 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
             </p>
             <div className="pnl-toolbar">
               <button
-                className={!desktop ? "tool" : "tool active"}
-                disabled={!desktop}
-                title={desktopReason ?? "Draw a signature box on the sheet and sign it"}
+                className="tool active"
+                title="Draw a signature box on the sheet and sign it"
                 onClick={placeAndSign}
               >
                 Place &amp; Sign Box…
               </button>
               <button
                 className="tool"
-                disabled={!desktop}
-                title={desktopReason ?? "Sign without a visible signature box"}
+                title="Sign without a visible signature box"
                 onClick={() => bus.emit("sign:open", {})}
               >
                 Sign Invisible…
@@ -558,19 +573,12 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
           </div>
         )}
 
-        <div className="pnl-section">
-          <button
-            type="button"
-            className="pnl-disclosure"
-            aria-expanded={fillSignOpen}
-            onClick={() => setFillSignOpen((v) => !v)}
-          >
-            <span className="pnl-disclosure-caret">{fillSignOpen ? "▾" : "▸"}</span>
-            <span>Fill &amp; Sign (Visual Stamp)</span>
-            <span className="pnl-disclosure-summary">{fillSignOpen ? "Hide" : "Saved graphics"}</span>
-          </button>
-          {fillSignOpen && <MySignatures />}
-        </div>
+        {desktop ? fillSignSection : (
+          <div className="pnl-section">
+            <div className="pnl-subhead">Digital Certificate Signing</div>
+            <p className="pnl-note">{desktopReason}</p>
+          </div>
+        )}
       </div>
 
       {menu && (
