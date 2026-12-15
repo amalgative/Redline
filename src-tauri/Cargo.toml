@@ -1,6 +1,6 @@
 [package]
 name = "amalgative-redline"
-version = "0.7.17"
+version = "0.7.18"
 description = "Amalgative Redline — AEC PDF editor"
 authors = ["Amalgative"]
 license = "Apache-2.0"

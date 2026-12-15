@@ -191,15 +191,37 @@ test("⚠⚠⚠ applyView changes LAYOUT ONLY — a saved profile's settings are
   assert.equal(P().activeProfileId, null, "⚠ the two axes have separate markers");
 });
 
-test("the five presets are in the registry before any scan has happened", () => {
-  assert.equal(P().registry.length, 5);
+test("the All view and the five presets are in the registry before any scan has happened", () => {
+  assert.equal(P().registry.length, 6);
   assert.deepEqual(P().registry.map((v) => v.name), [
+    "All",
     "AEC Coordination",
     "Design & Creative",
     "Legal & Compliance",
     "Finance & Accounting",
     "General Review",
   ]);
+});
+
+test("applying role-all restores every panel and tool group without touching authored settings", () => {
+  S().setSettings(
+    parseSettings({
+      signature: { name: "A. Lockwood", title: "PM", imageDataUrl: null },
+      customTools: [{ id: "a", name: "Cloud 2mm", baseTool: "rectangle" }],
+    }),
+  );
+  P().applyView("role-legal-compliance");
+  assert.equal(S().settings.layout.activityPanels.measurements, false);
+  assert.equal(S().settings.layout.toolGroups.measure, false);
+
+  P().applyView("role-all");
+  assert.equal(P().activeViewId, "role-all");
+  assert.equal(S().settings.layout.activityPanels.measurements, true);
+  assert.equal(S().settings.layout.toolGroups.measure, true);
+  assert.equal(S().settings.layout.statusBar.cursorLocation, true);
+  assert.equal(S().settings.layout.statusBar.fileName, true);
+  assert.equal(S().settings.signature.name, "A. Lockwood");
+  assert.equal(S().settings.customTools.length, 1);
 });
 
 test("⚠ applyView on an unknown id does nothing rather than throwing", () => {
@@ -221,14 +243,14 @@ test("⚠⚠ upsertView REFUSES to overwrite a built-in role — the Creator's d
   const after = P().registry.find((v) => v.id === "role-general-review")!;
   assert.equal(after.name, before.name, "a built-in role was replaced");
   assert.equal(after.source, "preset");
-  assert.equal(P().registry.length, 5, "…and no second entry was appended either");
+  assert.equal(P().registry.length, ROLE_PRESETS.length, "…and no second entry was appended either");
 });
 
 test("upsertView adds a new view and then replaces it in place", () => {
   P().upsertView({ id: "mine", name: "Mine", description: "d", source: "file", layout: {} });
-  assert.equal(P().registry.length, 6);
+  assert.equal(P().registry.length, ROLE_PRESETS.length + 1);
   P().upsertView({ id: "mine", name: "Mine v2", description: "d", source: "file", layout: {} });
-  assert.equal(P().registry.length, 6, "a replacement must not append");
+  assert.equal(P().registry.length, ROLE_PRESETS.length + 1, "a replacement must not append");
   assert.equal(P().registry.find((v) => v.id === "mine")?.name, "Mine v2");
   useProfilesStore.setState({ registry: ROLE_PRESETS, registryWarnings: [], activeViewId: null });
 });

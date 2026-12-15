@@ -79,12 +79,12 @@ test("⚠⚠ every tool-group id a preset names is a REAL group", () => {
   }
 });
 
-test("the five roles of Feature_list.md:17 are present, by name", () => {
+test("the All view and the five roles of Feature_list.md:17 are present, by name", () => {
   assert.deepEqual(
     ROLE_PRESETS.map((p) => p.name),
-    ["AEC Coordination", "Design & Creative", "Legal & Compliance", "Finance & Accounting", "General Review"],
+    ["All", "AEC Coordination", "Design & Creative", "Legal & Compliance", "Finance & Accounting", "General Review"],
   );
-  assert.equal(new Set(ROLE_PRESETS.map((p) => p.id)).size, 5, "preset ids are not unique");
+  assert.equal(new Set(ROLE_PRESETS.map((p) => p.id)).size, 6, "preset ids are not unique");
   for (const p of ROLE_PRESETS) {
     assert.equal(p.source, "preset");
     assert.ok(p.description.length > 20, `${p.id} has no usable description`);
@@ -158,7 +158,9 @@ test("⚠⚠⚠ applying a role view changes LAYOUT ONLY — authored content is
     customTools: [{ id: "a", name: "Cloud 2mm", baseTool: "rectangle" }],
     layout: { activityBar: "right", drawers: "right" },
   });
-  const after = { ...live, layout: applyViewLayout(live.layout, ROLE_PRESETS[2]!) };
+  const legalPreset = ROLE_PRESETS.find((p) => p.id === "role-legal-compliance");
+  assert.ok(legalPreset, "missing role-legal-compliance preset");
+  const after = { ...live, layout: applyViewLayout(live.layout, legalPreset) };
 
   assert.equal(after.signature.name, "A. Lockwood");
   assert.deepEqual(after.behavior.spellUserWords, ["arris", "soffit", "mullion"]);
@@ -195,7 +197,9 @@ test("⚠⚠⚠ applying a role view changes LAYOUT ONLY — authored content is
  */
 test("⚠⚠ applying a PARTIAL view replaces the previous panel map rather than merging into it", () => {
   const base = parseSettings({}).layout;
-  const legal = applyViewLayout(base, ROLE_PRESETS[2]!); // measurements: false
+  const legalPreset = ROLE_PRESETS.find((p) => p.id === "role-legal-compliance");
+  assert.ok(legalPreset, "missing role-legal-compliance preset");
+  const legal = applyViewLayout(base, legalPreset); // measurements: false
   assert.equal(legal.activityPanels.measurements, false, "CONTROL: the first view really did hide it");
 
   const partial = applyViewLayout(legal, { layout: { activityPanels: { files: true } } });
@@ -236,5 +240,35 @@ test("⚠ a preset's order lists exactly the panels it shows, and Navigation is 
      */
     assert.equal(preset.layout.toolGroups?.navigate, true, `${preset.id} hides the Navigation tools`);
   }
+});
+
+test("applying role-all shows every panel, every tool group, and every status bar control", () => {
+  const legalPreset = ROLE_PRESETS.find((p) => p.id === "role-legal-compliance");
+  const allPreset = ROLE_PRESETS.find((p) => p.id === "role-all");
+  assert.ok(legalPreset && allPreset, "missing expected presets");
+
+  const start = applyViewLayout(
+    parseSettings({ layout: { activityBar: "right", drawers: "right", toolbar: "left" } }).layout,
+    legalPreset,
+  );
+  assert.equal(start.activityPanels.measurements, false);
+  assert.equal(start.toolGroups.measure, false);
+  assert.equal(start.statusBar.cursorLocation, false);
+
+  const after = applyViewLayout(start, allPreset);
+  for (const id of ALL_PANEL_IDS) {
+    assert.equal(after.activityPanels[id], true, `role-all must show panel "${id}"`);
+  }
+  for (const id of ALL_TOOL_GROUP_IDS) {
+    assert.equal(after.toolGroups[id], true, `role-all must show tool group "${id}"`);
+  }
+  assert.deepEqual(after.activityPanelOrder, [...ALL_PANEL_IDS]);
+  assert.deepEqual(after.toolGroupOrder, [...ALL_TOOL_GROUP_IDS]);
+  for (const [key, value] of Object.entries(after.statusBar)) {
+    assert.equal(value, true, `role-all must enable statusBar.${key}`);
+  }
+  assert.equal(after.activityBar, "right");
+  assert.equal(after.drawers, "right");
+  assert.equal(after.toolbar, "left");
 });
 

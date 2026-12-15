@@ -19,6 +19,19 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.7.18 R — 2026-12-15
+### Added
+
+- **"All" workspace profile**: added a built-in **All** role workspace at the top of the profile picker that shows every side panel, every tool group, and all status bar controls without overwriting your signature, custom tools, or docked edges.
+
+### Changed
+
+### Fixed
+
+### Removed
+
+---
+
 ## 0.7.17 R — 2026-12-15
 ### Added
 

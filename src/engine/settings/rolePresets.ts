@@ -243,6 +243,25 @@ export const DEFAULT_STATUS_BAR: LayoutSettings["statusBar"] = {
  * new preset rather than re-spelling an old one.
  */
 export const ROLE_PRESETS: WorkspaceView[] = [
+  preset(
+    "role-all",
+    "All",
+    "Show everything — all side panels, all tool groups, and every status bar control.",
+    ALL_PANEL_IDS,
+    ALL_TOOL_GROUP_IDS,
+    "none",
+    {
+      markupList: true,
+      viewport: true,
+      layout: true,
+      pages: true,
+      zoom: true,
+      snap: true,
+      scale: true,
+      cursorLocation: true,
+      fileName: true,
+    },
+  ),
   /**
    * §23: Pages / Bookmarks / Layers, Measurements / Hyperlinks, the Markups
    * List, and a toolbar of calibration, length, area, count, clouds, callouts
