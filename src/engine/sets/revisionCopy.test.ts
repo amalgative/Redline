@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   COPIED_FROM, DEFAULT_REVISION_COPY, describePlan, planRevisionCopy,
-  unsupportedReasons, type RevisionCopyOptions,
+  revisionCopyNotes, type RevisionCopyOptions,
 } from "./revisionCopy.ts";
 import { analyseRevisions, DEFAULT_REVISION_OPTIONS } from "./revisions.ts";
 import type { SetEntry } from "./sets.ts";
@@ -164,7 +164,13 @@ test("with both options off the planner does no work at all", () => {
   const b = sheet("A-101_Rev B.pdf", "d2");
   const set = [a, b];
   const plan = planRevisionCopy(set, revInfo(set), DEFAULT_REVISION_COPY, () => [mk("m")], newId);
-  assert.deepEqual(plan, { steps: [], supersede: [], skipped: [] });
+  assert.deepEqual(plan, {
+    steps: [],
+    unflattenSources: [],
+    flattenTargets: [],
+    supersede: [],
+    skipped: [],
+  });
 });
 
 test("the summary counts markups and sheets, and admits what it skipped", () => {
@@ -180,9 +186,35 @@ test("the summary counts markups and sheets, and admits what it skipped", () => 
   assert.match(describePlan(plan), /1 skipped/);
 });
 
-test("§1251 and §1253 say why they are unavailable, rather than pretending", () => {
-  assert.match(unsupportedReasons.unflattenBefore, /recovery data/);
-  assert.match(unsupportedReasons.flattenAfter, /document open/);
+test("§1251 and §1253 plan unflattenSources and flattenTargets across open revision docs", () => {
+  n = 0;
+  const a = sheet("A-101_Rev A.pdf", "d1");
+  const b = sheet("A-101_Rev B.pdf", "d2");
+  const set = [a, b];
+  const plan = planRevisionCopy(
+    set,
+    revInfo(set),
+    opts({ unflattenBefore: true, flattenAfter: true }),
+    () => [],
+    newId,
+    (e) => e.docId === "d1",
+  );
+  assert.deepEqual(plan.unflattenSources.map((e) => e.docId), ["d1"]);
+  assert.equal(plan.skipped.length, 0, "source eligible for unflatten should not be skipped as empty");
+  assert.match(describePlan(plan), /unflatten 1 previous document/);
+
+  const planWithMarks = planRevisionCopy(
+    set,
+    revInfo(set),
+    opts({ unflattenBefore: true, flattenAfter: true }),
+    (e) => (e === a ? [mk("m1")] : []),
+    newId,
+    (e) => e.docId === "d1",
+  );
+  assert.deepEqual(planWithMarks.flattenTargets.map((e) => e.docId), ["d2"]);
+  assert.match(describePlan(planWithMarks), /flatten 1 current document/);
+  assert.match(revisionCopyNotes.unflattenBefore, /this session/i);
+  assert.match(revisionCopyNotes.flattenAfter, /open current revisions/i);
 });
 
 test("⚠⚠ a MULTI-PAGE revision carries each sheet forward to its own sheet", () => {

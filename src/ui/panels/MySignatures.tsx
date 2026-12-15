@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { useSettingsStore } from "../../state/settingsStore";
 import { useSceneStore } from "../../state/sceneStore";
+import { confirmAction } from "../../state/confirmStore";
 import { newId } from "../../engine/scene/markup";
 import { strokesToPng, type SavedSignature, type Stroke } from "../../engine/signature/signatureImage";
 
@@ -27,11 +28,18 @@ import { strokesToPng, type SavedSignature, type Stroke } from "../../engine/sig
  * IMPORT a scan of a wet signature. All three end as the same PNG data URL, so
  * everything downstream — placing, exporting, baking — has one case to handle.
  */
+const TYPE_STYLES = [
+  { id: "script", label: "Script", family: '"Snell Roundhand", "Segoe Script", "Brush Script MT", cursive', style: "normal" },
+  { id: "serif", label: "Serif", family: 'Georgia, "Times New Roman", serif', style: "italic" },
+  { id: "clean", label: "Print", family: '"Inter", "Segoe UI", system-ui, sans-serif', style: "normal" },
+] as const;
+
 export function MySignatures() {
   const signatures = useSettingsStore((s) => s.settings.signatures);
   const activeId = useSettingsStore((s) => s.settings.activeSignatureId);
   const [mode, setMode] = useState<"none" | "draw" | "type">("none");
   const [typed, setTyped] = useState("");
+  const [typeStyle, setTypeStyle] = useState<(typeof TYPE_STYLES)[number]["id"]>("script");
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   const save = (sig: SavedSignature) =>
@@ -43,12 +51,20 @@ export function MySignatures() {
       activeSignatureId: sig.id,
     }));
 
-  const remove = (id: string) =>
+  const remove = async (s: SavedSignature) => {
+    if (
+      !(await confirmAction({
+        message: `Delete saved signature “${s.label}”?`,
+        confirmLabel: "Delete",
+      }))
+    )
+      return;
     useSettingsStore.getState().update((st) => ({
       ...st,
-      signatures: st.signatures.filter((s) => s.id !== id),
-      activeSignatureId: st.activeSignatureId === id ? "" : st.activeSignatureId,
+      signatures: st.signatures.filter((item) => item.id !== s.id),
+      activeSignatureId: st.activeSignatureId === s.id ? "" : st.activeSignatureId,
     }));
+  };
 
   const setActive = (id: string) =>
     useSettingsStore.getState().update((st) => ({ ...st, activeSignatureId: id }));
@@ -66,7 +82,8 @@ export function MySignatures() {
     const canvas = document.createElement("canvas");
     const probe = canvas.getContext("2d");
     if (!probe) return;
-    const font = '48px "Snell Roundhand", "Segoe Script", "Brush Script MT", cursive';
+    const chosen = TYPE_STYLES.find((s) => s.id === typeStyle) ?? TYPE_STYLES[0];
+    const font = `${chosen.style === "italic" ? "italic " : ""}48px ${chosen.family}`;
     probe.font = font;
     const m = probe.measureText(text);
     // ⚠ Measured, not assumed: a script face's ascenders and descenders run well
@@ -109,13 +126,12 @@ export function MySignatures() {
           sentence, and for the same reason: the neighbouring features in THIS
           panel really are cryptographic, so the difference has to be said rather
           than inferred. */}
-      <p className="pnl-note err">
-        A placed signature is a <strong>picture</strong> — it is not a digital signature and proves
-        nothing about who placed it. To sign with a certificate, use Sign… or Manage IDs… above.
+      <p className="pnl-note">
+        Visual stamp only — not a cryptographic signature. Use <strong>Sign…</strong> above for certificate signing.
       </p>
 
       {signatures.length === 0 && mode === "none" && (
-        <p className="pnl-note">Nothing saved yet. Draw one, type one, or import a scan.</p>
+        <p className="pnl-note">No saved signatures. Draw, type, or import an image.</p>
       )}
 
       {signatures.map((s) => (
@@ -128,13 +144,15 @@ export function MySignatures() {
               onChange={() => setActive(s.id)}
               aria-label={`Use ${s.label}`}
             />
-            <img src={s.src} alt={s.label} style={{ height: 24, maxWidth: 160, objectFit: "contain" }} />
+            <span className="pnl-sig-preview">
+              <img src={s.src} alt={s.label} style={{ height: 24, maxWidth: 160, objectFit: "contain" }} />
+            </span>
           </span>
           <span className="act-reorder">
-            <button className="tool" onClick={() => armTool(s.id)} title="Then click on the sheet to place it">
+            <button className="tool" onClick={() => armTool(s.id)} title="Click sheet to place signature">
               Place
             </button>
-            <button className="act-move" aria-label={`Delete ${s.label}`} onClick={() => remove(s.id)}>
+            <button className="act-move" aria-label={`Delete ${s.label}`} onClick={() => void remove(s)}>
               ✕
             </button>
           </span>
@@ -169,6 +187,7 @@ export function MySignatures() {
         <div className="pnl-toolbar">
           <input
             type="text"
+            className="pnl-inp pnl-grow"
             autoFocus
             aria-label="Type your name"
             placeholder="Type your name…"
@@ -176,6 +195,18 @@ export function MySignatures() {
             onChange={(e) => setTyped(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && saveTyped()}
           />
+          <select
+            className="pnl-inp"
+            aria-label="Signature style"
+            value={typeStyle}
+            onChange={(e) => setTypeStyle(e.target.value as (typeof TYPE_STYLES)[number]["id"])}
+          >
+            {TYPE_STYLES.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.label}
+              </option>
+            ))}
+          </select>
           <button className="tool" onClick={saveTyped} disabled={!typed.trim()}>
             Save
           </button>
@@ -192,10 +223,18 @@ export function MySignatures() {
  * two ways anyone actually draws a signature, and `mousedown` reaches neither
  * with pressure or a pen id.
  */
+const INK_COLORS = [
+  { label: "Black", value: "#000000" },
+  { label: "Blue", value: "#1d4ed8" },
+  { label: "Red", value: "#b91c1c" },
+] as const;
+
 function DrawPad({ onSave }: { onSave: (s: SavedSignature) => void }) {
   const ref = useRef<HTMLCanvasElement | null>(null);
   const strokes = useRef<Stroke[]>([]);
   const drawing = useRef(false);
+  const [strokeCount, setStrokeCount] = useState(0);
+  const [inkColor, setInkColor] = useState<string>("#000000");
 
   const pt = (e: React.PointerEvent) => {
     const c = e.target as HTMLCanvasElement;
@@ -206,7 +245,7 @@ function DrawPad({ onSave }: { onSave: (s: SavedSignature) => void }) {
     };
   };
 
-  const paint = () => {
+  const paint = (color = inkColor) => {
     const c = ref.current;
     const ctx = c?.getContext("2d");
     if (!c || !ctx) return;
@@ -214,7 +253,7 @@ function DrawPad({ onSave }: { onSave: (s: SavedSignature) => void }) {
     ctx.lineWidth = 2.5;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
-    ctx.strokeStyle = "#000000";
+    ctx.strokeStyle = color;
     for (const s of strokes.current) {
       if (!s.length) continue;
       ctx.beginPath();
@@ -225,17 +264,26 @@ function DrawPad({ onSave }: { onSave: (s: SavedSignature) => void }) {
   };
 
   return (
-    <div>
+    <div style={{ minWidth: 0, maxWidth: "100%" }}>
       <canvas
         ref={ref}
-        width={320}
-        height={110}
-        style={{ border: "1px solid var(--border)", background: "#fff", touchAction: "none", width: "100%" }}
+        width={240}
+        height={84}
+        style={{
+          display: "block",
+          width: "100%",
+          maxWidth: "100%",
+          boxSizing: "border-box",
+          border: "1px solid var(--border)",
+          background: "#fff",
+          touchAction: "none",
+        }}
         aria-label="Draw your signature"
         onPointerDown={(e) => {
           drawing.current = true;
           (e.target as HTMLCanvasElement).setPointerCapture(e.pointerId);
           strokes.current.push([pt(e)]);
+          setStrokeCount(strokes.current.length);
           paint();
         }}
         onPointerMove={(e) => {
@@ -247,19 +295,52 @@ function DrawPad({ onSave }: { onSave: (s: SavedSignature) => void }) {
         onPointerLeave={() => (drawing.current = false)}
       />
       <div className="pnl-toolbar">
+        {INK_COLORS.map((c) => (
+          <button
+            key={c.value}
+            type="button"
+            className={`tool${inkColor === c.value ? " sel" : ""}`}
+            aria-label={`${c.label} ink`}
+            title={`${c.label} ink`}
+            onClick={() => {
+              setInkColor(c.value);
+              paint(c.value);
+            }}
+          >
+            {c.label}
+          </button>
+        ))}
         <button
+          type="button"
           className="tool"
+          disabled={strokeCount === 0}
+          onClick={() => {
+            strokes.current.pop();
+            setStrokeCount(strokes.current.length);
+            paint();
+          }}
+        >
+          Undo
+        </button>
+        <button
+          type="button"
+          className="tool"
+          disabled={strokeCount === 0}
           onClick={() => {
             strokes.current = [];
+            setStrokeCount(0);
             paint();
           }}
         >
           Clear
         </button>
         <button
+          type="button"
           className="btn"
+          disabled={strokeCount === 0}
           onClick={() => {
             const png = strokesToPng(strokes.current, {
+              color: inkColor,
               makeCanvas: (w, h) => {
                 const c = document.createElement("canvas");
                 c.width = w;

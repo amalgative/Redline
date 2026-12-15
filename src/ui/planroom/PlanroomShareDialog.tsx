@@ -14,6 +14,7 @@ import type { PlanroomFileSummary } from "../../ipc/planroomProtocol";
 import { currentPlanroomSession } from "../planroomSession";
 import { Toggle } from "../common/Toggle";
 import { NO_DOWNLOAD_IS_A_REQUEST, SHARE_COUNT_NOTE, SHARE_REACH, SHARE_TOKEN_ONCE, formatDate } from "./planroomModel";
+import { useModalEscape } from "../useModalEscape";
 
 const DAY = 86_400_000;
 
@@ -24,6 +25,7 @@ export function PlanroomShareDialog({ file, version, onClose }: { file: Planroom
   const [password, setPassword] = useState("");
   const [noDownload, setNoDownload] = useState(false);
   const [busy, setBusy] = useState(false);
+  useModalEscape(!busy, onClose);
   const [message, setMessage] = useState<string | null>(null);
   const [made, setMade] = useState<{ url: string; version: number } | null>(null);
   const [links, setLinks] = useState<ShareRow[] | null>(null);
@@ -60,7 +62,7 @@ export function PlanroomShareDialog({ file, version, onClose }: { file: Planroom
 
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal" data-testid="planroom-share" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={`Share v${v} of ${file.name}`} data-testid="planroom-share" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head"><strong>{`Share v${v} of ${file.name}`}</strong></header>
         <div className="modal-body">
           {/* ⚠⚠ Said first, before anything is made (§63.9). */}

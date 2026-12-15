@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useModalEscape } from "./useModalEscape";
 
 /**
  * Document ▸ Replace Pages (Feature_list.md §257, §1891).
@@ -48,6 +49,7 @@ function parseRange(text: string, max: number): number[] {
 export function ReplacePagesDialog({
   open, pageCount, sourcePageCount, sourceName, currentPage, onPickFile, onClose, onApply,
 }: Props) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const [targetText, setTargetText] = useState("1");
   const [sourceStart, setSourceStart] = useState("1");
 
@@ -58,6 +60,14 @@ export function ReplacePagesDialog({
       setSourceStart("1");
     }
   }, [open, currentPage]);
+
+  useModalEscape(open, onClose, { capture: true });
+
+  useEffect(() => {
+    if (!open) return;
+    const id = window.setTimeout(() => dialogRef.current?.focus(), 0);
+    return () => window.clearTimeout(id);
+  }, [open]);
 
   if (!open) return null;
 
@@ -76,11 +86,15 @@ export function ReplacePagesDialog({
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
+        ref={dialogRef}
         className="modal"
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Replace Pages"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if (e.key === "Enter") submit();
-          else if (e.key === "Escape") onClose();
         }}
       >
         <header className="modal-head">

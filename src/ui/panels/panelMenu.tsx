@@ -118,7 +118,7 @@ export interface PanelItemOpts {
  */
 export function actionItem(
   name: string,
-  params: Record<string, unknown> | (() => Record<string, unknown> | null) = {},
+  params: Record<string, unknown> | (() => Record<string, unknown> | null | Promise<Record<string, unknown> | null>) = {},
   opts: PanelItemOpts = {},
 ): ContextMenuItem {
   const sep = opts.separatorBefore ? { separatorBefore: true } : {};
@@ -134,9 +134,18 @@ export function actionItem(
   return {
     label: opts.label ?? conductor.list().find((a) => a.name === name)?.title ?? name,
     onClick: () => {
-      const p = typeof params === "function" ? params() : params;
-      if (p === null) return;
-      void conductor.dispatch(name, p);
+      if (typeof params !== "function") {
+        void conductor.dispatch(name, params);
+        return;
+      }
+      const res = params();
+      if (res && typeof (res as Promise<unknown>).then === "function") {
+        void (res as Promise<Record<string, unknown> | null>).then((p) => {
+          if (p !== null) void conductor.dispatch(name, p);
+        });
+      } else if (res !== null) {
+        void conductor.dispatch(name, res as Record<string, unknown>);
+      }
     },
     ...(opts.disabled ? { disabled: true } : {}),
     ...(opts.title ? { title: opts.title } : {}),

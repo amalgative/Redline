@@ -110,8 +110,7 @@ export function DocusignSettings() {
         />
       </label>
       <p className="hint" style={{ paddingTop: 4, paddingBottom: 8 }}>
-        ⚠ This is a public client ID, not a password — it ships inside every copy of the app by
-        design. Amalgative cannot create one for you: make it in a DocuSign developer account.
+        Public client ID (not a secret); create one in a DocuSign developer account.
       </p>
       {/* ⚠⚠⚠ ONE CHECKBOX BETWEEN A TEST AND AN EMAIL TO A CLIENT, and both
           report success. Demo is the default and the sentence says why. */}
@@ -124,8 +123,7 @@ export function DocusignSettings() {
         />
       </label>
       <p className="hint" style={{ paddingTop: 4, paddingBottom: 8 }}>
-        Off, envelopes go to DocuSign’s demo environment and <strong>nobody is emailed</strong>.
-        On, they go to real recipients. ⚠ A send is not recallable once it has gone.
+        Off uses DocuSign’s demo sandbox (no emails sent). On sends live envelopes to real recipients and cannot be recalled.
       </p>
       <div className="btn-row">
         <button
@@ -169,9 +167,8 @@ export function DocusignSettings() {
       <p className="hint" style={{ paddingTop: 6 }}>
         {session?.connected
           ? `Connected — account ${session.accountId} (${session.environment}).`
-          : "No DocuSign account is connected."}{" "}
-        ⚠ The credential is kept in this computer’s keychain, never in a settings file — a token that
-        can send envelopes must not travel with your settings. Disconnect removes it.
+          : "No DocuSign account connected."}{" "}
+        Credentials stay in your OS keychain (never exported with settings); Disconnect removes them.
       </p>
       {note && (
         <p className="hint" style={{ paddingTop: 6 }}>

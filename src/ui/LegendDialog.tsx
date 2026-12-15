@@ -7,6 +7,7 @@ import {
   type LegendScope,
 } from "../engine/measure/legendPlace";
 import type { StampAnchor } from "../engine/batch/batch";
+import { useModalEscape } from "./useModalEscape";
 
 /**
  * View ▸ Legend on Export (Feature_list.md §141).
@@ -24,13 +25,13 @@ import type { StampAnchor } from "../engine/batch/batch";
 
 const ANCHORS: { value: StampAnchor; label: string }[] = [
   { value: "topLeft", label: "Top left" },
-  { value: "topCenter", label: "Top centre" },
+  { value: "topCenter", label: "Top center" },
   { value: "topRight", label: "Top right" },
   { value: "midLeft", label: "Middle left" },
-  { value: "center", label: "Centre" },
+  { value: "center", label: "Center" },
   { value: "midRight", label: "Middle right" },
   { value: "bottomLeft", label: "Bottom left" },
-  { value: "bottomCenter", label: "Bottom centre" },
+  { value: "bottomCenter", label: "Bottom center" },
   { value: "bottomRight", label: "Bottom right" },
 ];
 
@@ -50,6 +51,8 @@ export function LegendDialog({ open, config, onClose, onApply }: Props) {
     if (open) setCfg(config ?? DEFAULT_LEGEND_CONFIG);
   }, [open, config]);
 
+  useModalEscape(open, onClose);
+
   if (!open) return null;
 
   const set = <K extends keyof LegendConfig>(k: K, v: LegendConfig[K]) =>
@@ -57,15 +60,13 @@ export function LegendDialog({ open, config, onClose, onApply }: Props) {
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Legend on Export" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
           <strong>Legend on Export</strong>
         </header>
         <div className="modal-body">
           <p className="hint">
-            A summary table of this drawing&rsquo;s markups, by subject, drawn onto the
-            page when the document is exported or saved. The rows are computed from the
-            markups every time it is drawn, so it cannot go stale.
+            Draws an up-to-date markup summary table onto exported or saved sheets.
           </p>
           <p className="hint">
             ⚠ Separate from <strong>View ▸ Dynamic Legend</strong>, which is the on-screen
@@ -150,9 +151,7 @@ export function LegendDialog({ open, config, onClose, onApply }: Props) {
             />
           </div>
           <p className="hint">
-            ⚠ Rows past the limit are <strong>counted and announced</strong> (&ldquo;+3
-            more&rdquo;), never silently dropped — an exported sheet must not imply it
-            shows everything.
+            ⚠ Overflowing rows are counted and announced (&ldquo;+3 more&rdquo;), never silently dropped.
           </p>
         </div>
         <footer className="modal-foot">

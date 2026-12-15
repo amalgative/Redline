@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ALL_ALLOWED, type Capability, type Permissions } from "../engine/security/permissions";
+import { useModalEscape } from "./useModalEscape";
 
 /**
  * Automate ▸ Security… — encrypt a document and set what it permits.
@@ -146,6 +147,8 @@ export function SecurityDialog({ open, documentName, onClose, onProtect }: Props
     setPerms({ ...ALL_ALLOWED });
   }, [open]);
 
+  useModalEscape(open, onClose);
+
   if (!open) return null;
 
   const toggle = (cap: Capability) => setPerms((p) => ({ ...p, [cap]: !p[cap] }));
@@ -155,13 +158,14 @@ export function SecurityDialog({ open, documentName, onClose, onProtect }: Props
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Security" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head"><strong>Security</strong></header>
         <div className="modal-body">
           <label className="frow">
             <span>Owner password</span>
             <input
               type="password"
+              autoFocus
               value={ownerPassword}
               aria-label="Owner password"
               onChange={(e) => setOwner(e.target.value)}

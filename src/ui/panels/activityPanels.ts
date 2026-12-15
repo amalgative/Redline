@@ -119,96 +119,39 @@ export const ACTIVITY_PANELS: ActivityPanelDef[] = [
    * flag covering two deployments should claim, not an engineering one.
    */
   /**
-   * ⚠⚠⚠ **2026-09-13 — THAT SHIPPING DECISION WAS TAKEN, AND IT WAS "NOT IN 1.0".**
-   * The owner: collaboration is not active in 1.0 and moves to 1.1 or later.
-   * RELEASE.md had already recorded the CLIENT as a deliberate 1.1 on
-   * 2026-08-19 — but this panel was `preview`, and **beta builds show preview**,
-   * so every 1.0 beta would have offered testers a Collaboration panel for a
-   * feature that is not shipping — ⚠ with NO badge, because `isPanelPreview`
-   * has no caller anywhere in `src/` (measured the same day): nothing on screen
-   * would have marked it as a preview at all.
-   * ▶ `deferred: "1.1"`: the panel stays `preview` in the dev server — built,
-   * usable, its four probes still running — and resolves as `planned`, hidden,
-   * on beta, rc and release. ⚠ Nothing here changes what collaboration IS; the
-   * self-hosted proof and the cloud gap below are both still true. What changed
-   * is the release, and the reason now says so first.
-   * ⚠ The stage is still `preview`, so `register-gaps.mjs` (which keys `unbuilt`
-   * off `stage !== "shipped"`) keeps the Studio Sessions row `signposted` —
-   * correct either way.
-   */
-  /**
-   * ⚠⚠ **2026-09-23 — H1.9: THE DEFERRAL IS REVERSED, AND ON PURPOSE.** The owner put
-   * collaboration into 0.7.3 as **Huddles** (`spec.md` §63, `docs/COLLAB_PLAN.md`), visible
-   * to testers — and COLLAB_PLAN said `deferred` comes off in the LAST step, H1.9, so that
-   * no tester met a Huddle that could not be started. H1.1–H1.8 landed first, each with its
-   * probes. The id stays `collaboration` (saved layouts name it); the label is "Huddles".
-   * ▶ Still `preview`, and the reason is a CLOUD reason again, narrower than before:
-   * self-hosted Huddles are the product in 0.7.3; cloud Huddles need per-person accounts,
-   * which do not exist (§63.9 — the dialogs say so).
+   * Huddles (`collaboration`) — self-hosted collaboration (`spec.md` §63).
+   * Graduated to `shipped`; remains `desktopOnly` so HTTPS web builds hide it
+   * (`https://` cannot reach a firm's `http://` LAN Huddle server).
    */
   {
     id: "collaboration",
     label: "Huddles",
-    stage: "preview",
+    stage: "shipped",
     desktopOnly: "an https page cannot reach a Huddle server on your firm's network",
-    reason:
-      "self-hosted Huddles only in 0.7.3 — cloud Huddles need Amalgative accounts, which do not exist yet (§63.9)",
   },
   /**
-   * ⚠⚠ **2026-09-23 — the Plan Room (`spec.md` §64, 0.7.4, `docs/COLLAB_PLAN.md` Phase P1).**
-   * `preview`, like Huddles and for the same CLOUD reason: self-hosted Plan Rooms are what
-   * 0.7.4 builds; cloud needs per-person accounts, which do not exist (§63.9). ⚠ And a second
-   * reason that is NOT cloud: §64.8's compare and §64.9's slip-sheet on check-in are 0.7.5, so
-   * a check-in today publishes the new PDF without migrating or flagging markups over changed
-   * regions — the reason says so, rather than letting "preview" stand for it.
+   * Plan Room (`planroom`) — self-hosted Plan Rooms (`spec.md` §64) including
+   * in-place check-in slip-sheet, compare, and markup impact flagging (§64.8–§64.9).
+   * Graduated to `shipped`; remains `desktopOnly` for the same HTTPS constraint.
    */
   {
     id: "planroom",
     label: "Plan Room",
-    stage: "preview",
+    stage: "shipped",
     desktopOnly: "an https page cannot reach a Plan Room server on your firm's network",
-    reason:
-      "self-hosted Plan Rooms only — cloud needs Amalgative accounts, which do not exist yet (§63.9); " +
-      "compare and slip-sheet on check-in (§64.8–§64.9) are 0.7.5, so a check-in publishes the new PDF without migrating markups",
   },
   { id: "toolbox", label: "Takeoff Hanger", stage: "shipped" },
   { id: "stamp-collection", label: "Stamp Collection", stage: "shipped" },
   { id: "version-control", label: "Version Control", stage: "shipped" },
   /**
-   * ⚠⚠ **`preview`, NOT `shipped` — and the reason is a list of clauses, not a
-   * feeling.** §H10.2's Model view is built and it RENDERS: a separate WebGL
-   * `<canvas>` in its own dock panel (outside `plan.md` A5's three-canvas
-   * stack), glTF/GLB parsed and drawn by three.js, the `extras` node tree, and
-   * §H10.1's honest-degrade sentence for the PRC/U3D annotations it will not
-   * fake. `probe-model3d.mjs` drives it and reads the pixels back.
-   *
-   * ⚠ What is NOT built, and is why this is not `shipped`:
-   * `Feature_list.md:354` (place, resize and move a model WINDOW on the page —
-   * this only reads), `:420` (CREATE a 3D PDF from U3D/IFC — owner, 2026-09-19:
-   * exceeding the list is free, substituting for it is not), and `:205`'s IFC
-   * half (the tree is driven by glTF `extras`, which §H10.3 permits, but no IFC
-   * file is parsed). `docs/3D_SCOPE.md` §4 holds the order.
-   *
-   * ⚠ `preview` means dev + beta, hidden in release — testers can try it, a 1.0
-   * buyer is not shown a viewer that cannot yet open the IFC they have. ⚠ No
-   * `deferred` field: unlike Collaboration this is not held back from a
-   * release by a decision, it is simply not finished, which is what `preview`
-   * already says. `register-gaps.mjs` keys `unbuilt` off `stage !== "shipped"`,
-   * so the Register row stays `signposted` — correct.
+   * 3D Model (`3d-model`) — glTF/GLB WebGL viewport + canvas→tree raycast picking,
+   * IFC hierarchy + Pset tree, drag-to-place & 3D window persistence, U3D 3D PDF
+   * creation, and honest PRC/U3D reporting (`spec_hard.md` §H10).
    */
   {
     id: "3d-model",
     label: "3D Model",
-    stage: "preview",
-    /* ⚠ The stage is unchanged and the REASON is not, which is the point:
-       `CLAUDE.md` — *"a right value with a false reason is worse than a wrong
-       value, because nothing fails and the next reader inherits it."* The IFC
-       tree landed on 2026-09-19, so the clause that named it as missing had to
-       go; three others still hold, and `preview` still holds because of them. */
-    reason:
-      "views glTF/GLB models carried in a sheet, trees an IFC's spatial hierarchy and property sets, and " +
-      "reports PRC/U3D honestly without rendering them; placing a model window on a page (:354), creating a " +
-      "3D PDF from U3D/IFC (:420), IFC geometry (§H10.1a's CSG half, ruled out) and canvas→tree picking are not built",
+    stage: "shipped",
   },
   { id: "audit-log", label: "History", stage: "shipped" },
   /**

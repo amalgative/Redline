@@ -33,7 +33,8 @@ export function HatchSection({ sets, edit }: { sets: HatchPatternSet[]; edit: Se
   const [report, setReport] = useState<PatParse | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const total = allCustomHatchPatterns(sets).length;
-  const destination = sets[0];
+  const [importTargetId, setImportTargetId] = useState<string | null>(null);
+  const destination = sets.find((s) => s.id === importTargetId) ?? sets[0];
 
   /**
    * Read a `.pat` file and land what survived.
@@ -55,6 +56,7 @@ export function HatchSection({ sets, edit }: { sets: HatchPatternSet[]; edit: Se
         `${parsed.patterns.length} into ${destination.name}`,
       );
     }
+    setImportTargetId(null);
   };
 
   return (
@@ -76,10 +78,13 @@ export function HatchSection({ sets, edit }: { sets: HatchPatternSet[]; edit: Se
           disabled={!destination}
           title={
             destination
-              ? `Import .pat hatch patterns into “${destination.name}”. Anything unreadable is refused and listed, never guessed at.`
-              : "Create a set first — imported patterns need somewhere to go"
+              ? `Import .pat into “${destination.name}”`
+              : "Create a hatch set first"
           }
-          onClick={() => fileRef.current?.click()}
+          onClick={() => {
+            setImportTargetId(sets[0]?.id ?? null);
+            fileRef.current?.click();
+          }}
         >
           Import .pat…
         </button>
@@ -138,6 +143,17 @@ export function HatchSection({ sets, edit }: { sets: HatchPatternSet[]; edit: Se
             onRename={(n) => edit("Rename hatch set", (list) => renameHatchSet(list, set.id, n), n)}
             onDelete={() => edit("Delete hatch set", (list) => deleteHatchSet(list, set.id), set.name)}
           >
+            <button
+              type="button"
+              className="pnl-btn pnl-btn--sm"
+              title={`Import .pat into “${set.name}”`}
+              onClick={() => {
+                setImportTargetId(set.id);
+                fileRef.current?.click();
+              }}
+            >
+              Import .pat…
+            </button>
             <button
               type="button"
               className="pnl-btn pnl-btn--sm"
@@ -206,7 +222,7 @@ export function HatchSection({ sets, edit }: { sets: HatchPatternSet[]; edit: Se
                         type="button"
                         className="pnl-btn pnl-btn--sm"
                         data-testid="pal-hp-add-family"
-                        title="Add a family of parallel lines — the .pat definition line"
+                        title="Add parallel line family"
                         onClick={() => edit("Add line family", (list) => addFamily(list, set.id, pt.id), pt.name)}
                       >
                         + line family
@@ -235,9 +251,7 @@ export function HatchSection({ sets, edit }: { sets: HatchPatternSet[]; edit: Se
       ))}
 
       <p className="pnl-note" data-testid="pal-hatch-use">
-        The six built-in patterns are read-only. Your patterns appear in the <strong>Hatch</strong> list
-        of any filled shape or area. Choosing one copies it into that markup, so editing or deleting a
-        pattern here does not change markups already drawn.
+        Custom patterns appear in the <strong>Hatch</strong> picker and copy into each markup.
       </p>
     </section>
   );
@@ -267,26 +281,29 @@ function FamilyRow({
       <span className="pal-elkind">{index + 1}</span>
       <Field
         value={String(f.angle)}
-        label="Angle, in degrees"
+        caption="deg"
+        label="Angle (degrees)"
         testid={`pal-fam-angle-${index}`}
-        width={44}
+        width={40}
         onCommit={(t) => {
           const n = strictNumber(t);
           return n === null ? false : onPatch({ angle: n }, "Hatch angle");
         }}
       />
-      <Field value={f.origin.join(" ")} label="Origin, x and y" width={62} onCommit={(t) => pair(t, "origin", "Hatch origin")} />
+      <Field value={f.origin.join(" ")} caption="orig" label="Origin (x y)" width={56} onCommit={(t) => pair(t, "origin", "Hatch origin")} />
       <Field
         value={f.delta.join(" ")}
-        label="Offset along the line, then spacing between lines"
+        caption="step"
+        label="Shift along line, then spacing"
         testid={`pal-fam-delta-${index}`}
-        width={62}
+        width={56}
         onCommit={(t) => pair(t, "delta", "Hatch spacing")}
       />
       <Field
         value={f.dash.join(" ")}
-        label="Dash lengths — negative is a gap, zero is a dot, empty is continuous"
-        width={82}
+        caption="dash"
+        label="Dash lengths (negative = gap, empty = solid)"
+        width={74}
         onCommit={(t) => {
           const d = parseNumberList(t, -1e6, 1e6, 16);
           return d === null ? false : onPatch({ dash: d }, "Hatch dash");
@@ -297,7 +314,7 @@ function FamilyRow({
         className="pnl-btn pnl-btn--sm"
         disabled={last}
         aria-label={`Remove line family ${index + 1}`}
-        title={last ? "A pattern needs at least one family — an empty preview reads as broken" : "Remove this family"}
+        title={last ? "At least one line family is required" : "Remove this family"}
         onClick={onRemove}
       >
         ✕

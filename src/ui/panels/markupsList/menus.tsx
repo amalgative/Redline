@@ -251,7 +251,7 @@ export function ViewsMenu({
                   <button
                     type="button"
                     className="mk-views-apply"
-                    title={st === "changed" ? "The list has changed since this view was applied — click to go back to it" : "Show the list this way"}
+                    title={st === "changed" ? "Modified — click to restore" : "Apply view"}
                     onClick={() => onApply(v)}
                   >
                     <span className="mk-group-tick">{st === "active" ? "✓" : st === "changed" ? "•" : ""}</span>
@@ -271,7 +271,7 @@ export function ViewsMenu({
               )}
               {naming === null ? (
                 <button type="button" className="mk-cols-addbtn" onClick={() => setNaming("")}>
-                  Save this view as…
+                  Save view as…
                 </button>
               ) : (
                 <input

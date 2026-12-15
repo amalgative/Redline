@@ -67,6 +67,7 @@ export function FolderPanel({ api }: { api: DockviewPanelApi }) {
   const [dir, setDir] = useState<string | null>(() => useSessionStore.getState().session.folderDir);
   const [entries, setEntries] = useState<DirEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState("");
   /** Recent rows and Explorer rows share a menu; `isDir` picks the verbs. */
   const [menu, setMenu] = useState<
     { x: number; y: number; path: string; name: string; isDir: boolean; recent: boolean } | null
@@ -176,46 +177,68 @@ export function FolderPanel({ api }: { api: DockviewPanelApi }) {
     useSceneStore.getState().setActiveTool("hyperlink");
   };
 
+  const q = filter.trim().toLowerCase();
+  const shownRecent = q ? recent.filter((r) => r.name.toLowerCase().includes(q)) : recent;
+  const shownEntries = q ? entries.filter((e) => e.name.toLowerCase().includes(q)) : entries;
+
   return (
     <div ref={wrapRef} className="pnl-wrap">
       <div className="pnl-head">
         <span className="pnl-title">Folder</span>
+        {mode === "recent" && recent.length > 0 && (
+          <button className="pnl-head-btn" onClick={() => clear()} title="Clear recent files">
+            Clear
+          </button>
+        )}
       </div>
 
-      {/* §1654 File Access toolbar — the three modes. */}
+      {/* §1654 File Access toolbar */}
       <div className="pnl-toolbar">
-        <button className={`tool${mode === "recent" ? " sel" : ""}`} onClick={() => setMode("recent")}>
+        <button
+          className={`tool${mode === "recent" ? " sel" : ""}`}
+          onClick={() => {
+            setMode("recent");
+            setFilter("");
+          }}
+        >
           Recent
         </button>
-        <button className={`tool${mode === "explorer" ? " sel" : ""}`} onClick={() => setMode("explorer")}>
-          Explorer
-        </button>
         <button
-          className="tool"
-          disabled
-          title="File Exchange tracks markups through a storage provider — an integration, not a file list"
+          className={`tool${mode === "explorer" ? " sel" : ""}`}
+          onClick={() => {
+            setMode("explorer");
+            setFilter("");
+          }}
         >
-          File Exchange
+          Explorer
         </button>
       </div>
 
       {mode === "recent" ? (
         <>
-          <div className="pnl-subhead">
-            <span>Recent</span>
-            {recent.length > 0 && (
-              <button className="pnl-link" onClick={() => clear()}>
-                Clear
-              </button>
-            )}
-          </div>
+          {recent.length >= 4 && (
+            <div style={{ padding: "4px 8px 0" }}>
+              <input
+                className="pnl-inp"
+                type="text"
+                value={filter}
+                placeholder="Filter…"
+                aria-label="Filter recent files"
+                onChange={(e) => setFilter(e.target.value)}
+              />
+            </div>
+          )}
           {recent.length === 0 ? (
             <div className="pnl-body pnl-body--center">
-              <p className="pnl-empty-msg">No recent files</p>
+              <p className="pnl-empty-msg">No recent files.</p>
+            </div>
+          ) : shownRecent.length === 0 ? (
+            <div className="pnl-body pnl-body--center">
+              <p className="pnl-empty-msg">No matching files.</p>
             </div>
           ) : (
             <ul className="pnl-recent">
-              {recent.map((r) => (
+              {shownRecent.map((r) => (
                 <li key={r.path} className="pnl-recent-row">
                   <button
                     className="pnl-recent-open"
@@ -233,20 +256,21 @@ export function FolderPanel({ api }: { api: DockviewPanelApi }) {
                     aria-label={`Link to ${r.name}`}
                     title={
                       activeDocId
-                        ? `Create a hyperlink to ${r.name} — then drag the area on the open PDF`
-                        : "Open a PDF first — a hyperlink is drawn on a document"
+                        ? `Link to ${r.name}`
+                        : "Open a PDF to draw a link"
                     }
                     disabled={!activeDocId}
                     onClick={() => linkTo(r.path, r.name)}
                   >
-                    🔗
+                    <LinkSvg />
                   </button>
                   <button
                     className="pnl-recent-x"
                     aria-label={`Remove ${r.name} from recent`}
+                    title="Remove from recent"
                     onClick={() => remove(r.path)}
                   >
-                    ✕
+                    <CloseSvg />
                   </button>
                 </li>
               ))}
@@ -255,21 +279,11 @@ export function FolderPanel({ api }: { api: DockviewPanelApi }) {
         </>
       ) : (
         <>
-          {/* ⚠⚠ A DISABLED CONTROL MUST SAY WHY, ON ITSELF. "Open Folder… is
-              greyed out" was reported as a bug, and the explanation was sitting
-              in the panel body where it did not connect to the button — hovering
-              said nothing at all. This repo's own convention, which the §H7
-              panels state and test, is that the reason belongs on the control.
-              ⚠ The likeliest cause is the least obvious one, so the message
-              names it: `tauri dev` serves the app at the SAME URL the plain vite
-              server uses (`devUrl` is http://localhost:1420), so opening that
-              URL in an ordinary browser gives the app with no Tauri — and every
-              filesystem control greys out with nothing said. */}
           <div className="pnl-toolbar">
             <button
               className="tool"
               disabled={!hasTauri()}
-              title={explorerBlocked ?? "Choose a folder to browse"}
+              title={explorerBlocked ?? "Choose a folder"}
               onClick={() => void pickFolder().then((p) => { if (p) void browse(p); })}
             >
               Open Folder…
@@ -277,36 +291,28 @@ export function FolderPanel({ api }: { api: DockviewPanelApi }) {
             <button
               className="tool"
               disabled={!dir}
-              title={explorerBlocked ?? (dir ? "Go to the parent folder" : "Open a folder first")}
+              title={explorerBlocked ?? (dir ? "Parent folder" : "Open a folder first")}
               onClick={() => void up()}
             >
               Up
+            </button>
+            <button
+              className="tool"
+              disabled={!hasTauri() || !dir || loading}
+              title={explorerBlocked ?? (dir ? "Refresh folder" : "Open a folder first")}
+              onClick={() => { if (dir) void browse(dir); }}
+            >
+              Refresh
             </button>
           </div>
 
           {!hasTauri() ? (
             <div className="pnl-body pnl-body--pad">
-              <p className="pnl-lead">
-                Browsing folders needs the desktop app — this is the web preview, which has no
-                filesystem paths, so <strong>Open Folder…</strong> is disabled.
-              </p>
-              {/* ⚠ The actionable half. `tauri dev` and `npm run dev` serve the
-                  same URL, so "I am looking at localhost:1420" does not tell you
-                  which one you have — and in a browser every filesystem feature
-                  is inert. Naming the command turns a mystery into a fix. */}
+              <p className="pnl-lead">Folder browsing requires the desktop app.</p>
               <p className="pnl-note">
-                {import.meta.env.DEV ? (
-                  <>
-                    Run <code>npm run tauri dev</code> and use the window it opens. The plain{" "}
-                    <code>npm run dev</code> server shows this same page at the same address, but
-                    without the desktop runtime.
-                  </>
-                ) : (
-                  <>
-                    Use <strong>File ▸ Open…</strong> to open PDFs from your computer, or install
-                    the desktop app for full folder browsing.
-                  </>
-                )}
+                {import.meta.env.DEV
+                  ? <>Run <code>npm run tauri dev</code> to browse local folders.</>
+                  : <>Use <strong>File ▸ Open…</strong> in the web preview.</>}
               </p>
             </div>
           ) : (
@@ -314,6 +320,18 @@ export function FolderPanel({ api }: { api: DockviewPanelApi }) {
               {dir && (
                 <div className="pnl-subhead">
                   <span title={dir}>{dir.split(/[\\/]/).pop() || dir}</span>
+                </div>
+              )}
+              {entries.length >= 4 && (
+                <div style={{ padding: "4px 8px 0" }}>
+                  <input
+                    className="pnl-inp"
+                    type="text"
+                    value={filter}
+                    placeholder="Filter…"
+                    aria-label="Filter folder entries"
+                    onChange={(e) => setFilter(e.target.value)}
+                  />
                 </div>
               )}
               {error && (
@@ -324,9 +342,7 @@ export function FolderPanel({ api }: { api: DockviewPanelApi }) {
               {!dir ? (
                 <div className="pnl-body pnl-body--pad">
                   <p className="pnl-lead">
-                    <strong>Open Folder…</strong> to browse a project folder. Only PDFs, <code>.amed</code>{" "}
-                    projects and sub-folders are listed — a drawing folder is full of files you can't
-                    open here, and listing them would bury the ones you can.
+                    Choose <strong>Open Folder…</strong> to browse PDFs, <code>.amed</code> projects, and subfolders.
                   </p>
                 </div>
               ) : loading ? (
@@ -335,11 +351,15 @@ export function FolderPanel({ api }: { api: DockviewPanelApi }) {
                 </div>
               ) : entries.length === 0 ? (
                 <div className="pnl-body pnl-body--center">
-                  <p className="pnl-empty-msg">No documents or sub-folders here</p>
+                  <p className="pnl-empty-msg">No documents or subfolders.</p>
+                </div>
+              ) : shownEntries.length === 0 ? (
+                <div className="pnl-body pnl-body--center">
+                  <p className="pnl-empty-msg">No matching entries.</p>
                 </div>
               ) : (
                 <ul className="pnl-recent">
-                  {entries.map((e) => (
+                  {shownEntries.map((e) => (
                     <li key={e.path} className="pnl-recent-row">
                       <button
                         className="pnl-recent-open"
@@ -357,7 +377,7 @@ export function FolderPanel({ api }: { api: DockviewPanelApi }) {
                           });
                         }}
                       >
-                        {e.isDir ? "📁 " : ""}
+                        {e.isDir && <FolderSvg />}
                         {e.name}
                       </button>
                       {!e.isDir && <span className="pnl-flag-page">{size(e.size)}</span>}
@@ -367,13 +387,13 @@ export function FolderPanel({ api }: { api: DockviewPanelApi }) {
                           aria-label={`Link to ${e.name}`}
                           title={
                             activeDocId
-                              ? `Create a hyperlink to ${e.name} — then drag the area on the open PDF`
-                              : "Open a PDF first — a hyperlink is drawn on a document"
+                              ? `Link to ${e.name}`
+                              : "Open a PDF to draw a link"
                           }
                           disabled={!activeDocId}
                           onClick={() => linkTo(e.path, e.name)}
                         >
-                          🔗
+                          <LinkSvg />
                         </button>
                       )}
                     </li>
@@ -388,5 +408,29 @@ export function FolderPanel({ api }: { api: DockviewPanelApi }) {
         <ContextMenu x={menu.x} y={menu.y} items={rowMenuItems(menu)} onClose={() => setMenu(null)} />
       )}
     </div>
+  );
+}
+
+function FolderSvg() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" style={{ marginRight: 5, flex: "0 0 auto" }}>
+      <path d="M1.5 3.5h4.5l1.5 1.5h7v7.5h-13z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function LinkSvg() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M6.5 9.5l3-3M5 7l-1.5 1.5a2.1 2.1 0 0 0 3 3L8 10m0-4l1.5-1.5a2.1 2.1 0 0 1 3 3L11 9" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function CloseSvg() {
+  return (
+    <svg width="10" height="10" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
   );
 }

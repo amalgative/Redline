@@ -7,7 +7,7 @@
  * ⚠ What this panel HIDES by role, the server REFUSES by role. Hiding is courtesy.
  */
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useSettingsStore } from "../../state/settingsStore";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { mayTake, type DocumentStatus, type HuddleRole } from "../../ipc/huddleProtocol";
@@ -73,7 +73,7 @@ export function HuddlesPanel() {
       {leftBecause ? <p className="pnl-note pnl-note--warn" data-testid="huddle-left-because">{leftBecause}</p> : null}
       {phase === "in" ? <OpenHuddle /> : (
         collab.huddles.length === 0 ? (
-          <p className="pnl-empty-msg" data-testid="huddles-empty">No Huddles yet. Start one, or join one with the server and code you were given.</p>
+          <p className="pnl-empty-msg" data-testid="huddles-empty">No Huddles yet. Start one or join with a server and code.</p>
         ) : (
           <ul className="pnl-list" data-testid="huddles-mine">
             {collab.huddles.map((h) => (
@@ -90,8 +90,20 @@ export function HuddlesPanel() {
                 {/* §63.9 — the server is named, because it is also where the drawings are. */}
                 {/* §63.5 — "the host" is said only when it is KNOWN (`hostLabel`); a row never guesses one. */}
                 <span className="hint" data-testid="huddle-mine-where">{[entryStateLabel(h), roleLabel(h.role), hostLabel(h), `on ${h.server.replace(/^https?:\/\//, "")}`].filter(Boolean).join(" · ")}</span>
-                <button type="button" className="pnl-btn pnl-btn--sm" data-testid="huddle-mine-forget" title="Forget this Huddle on this computer (it is not deleted)"
-                  onClick={() => update((s) => ({ ...s, collab: forgetHuddle(s.collab, h.huddleId) }))}>Forget</button>
+                <button
+                  type="button"
+                  className="pnl-btn pnl-btn--sm"
+                  data-testid="huddle-mine-more"
+                  title="More actions"
+                  aria-label={`More actions for ${h.title || h.huddleId}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const r = e.currentTarget.getBoundingClientRect();
+                    setMineMenu({ x: r.left, y: r.bottom + 2, id: h.huddleId });
+                  }}
+                >
+                  ⋯
+                </button>
                 {/* §63.5 — ⚠ a count from the last time this person looked, and SAID to be one:
                     this row is not connected, so it is never presented as live. */}
                 {h.here !== undefined ? (
@@ -125,7 +137,12 @@ function OpenHuddle() {
   const [reopening, setReopening] = useState(false);
   const [adding, setAdding] = useState(false);
   const [renaming, setRenaming] = useState<{ docId: string; value: string } | null>(null);
+  const skipRenameBlurRef = useRef(false);
   const [docMenu, setDocMenu] = useState<{ x: number; y: number; docId: string } | null>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const savedCode = useSettingsStore(
+    (s) => s.settings.collab.huddles.find((x) => x.huddleId === huddle?.huddleId)?.code ?? "",
+  );
 
   if (!huddle) {
     return <p className="pnl-note" data-testid="huddle-connecting">{describeState(control)}</p>;
@@ -148,13 +165,31 @@ function OpenHuddle() {
     void change(a.docId, { position: b.position }).then(() => change(b.docId, { position: a.position }));
   };
 
+  const serverHost = currentHuddleSession()?.base.replace(/^https?:\/\//, "") ?? "its server";
+
   return (
     <div data-testid="huddle-open">
-      <p className="pnl-sub" data-testid="huddle-title"><strong>{huddle.title}</strong></p>
-      <p className="hint" data-testid="huddle-state">
-        {`${stateLabel(huddle.state, huddle.purgeAt)} · round ${huddle.round} · you: ${roleLabel(role)}`}
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+        <p className="pnl-sub" data-testid="huddle-title" style={{ margin: 0 }}><strong>{huddle.title}</strong></p>
+        {savedCode ? (
+          <button
+            type="button"
+            className="pnl-btn pnl-btn--sm"
+            data-testid="huddle-copy-code"
+            title="Copy join code"
+            onClick={() => {
+              void navigator.clipboard?.writeText(savedCode);
+              setCopiedCode(true);
+              setTimeout(() => setCopiedCode(false), 1500);
+            }}
+          >
+            {copiedCode ? "Copied" : "Copy code"}
+          </button>
+        ) : null}
+      </div>
+      <p className="hint" data-testid="huddle-state" title={`Stored on ${serverHost}`}>
+        {`${stateLabel(huddle.state, huddle.purgeAt)} · Round ${huddle.round} · ${roleLabel(role)} · ${serverHost}`}
       </p>
-      <p className="hint" data-testid="huddle-server">{`Stored on ${currentHuddleSession()?.base.replace(/^https?:\/\//, "") ?? "its server"}`}</p>
       <PresenterSection role={role} />
       {/* ⚠ A dropped connection is SAID — a panel that goes quiet while retrying reads as a hung app. */}
       {control.phase !== "joined" ? <p className="pnl-note pnl-note--warn" data-testid="huddle-connection">{describeState(control)}</p> : null}
@@ -162,7 +197,7 @@ function OpenHuddle() {
       <div className="pnl-subhead"><span>Documents</span></div>
       {docs.length === 0 ? <p className="pnl-empty-msg">No documents in this Huddle yet.</p> : (
         <ul className="pnl-list" data-testid="huddle-docs">
-          {docs.map((d, i) => {
+          {docs.map((d) => {
             const room = rooms[d.docId];
             const busy = opening[d.docId];
             return (
@@ -176,9 +211,22 @@ function OpenHuddle() {
                     autoFocus
                     value={renaming.value}
                     onChange={(e) => setRenaming({ docId: d.docId, value: e.target.value })}
+                    onBlur={() => {
+                      if (skipRenameBlurRef.current) {
+                        skipRenameBlurRef.current = false;
+                        return;
+                      }
+                      const name = renaming.value.trim();
+                      setRenaming(null);
+                      if (name && name !== d.name) void change(d.docId, { name });
+                    }}
                     onKeyDown={(e) => {
-                      if (e.key === "Escape") setRenaming(null);
+                      if (e.key === "Escape") {
+                        skipRenameBlurRef.current = true;
+                        setRenaming(null);
+                      }
                       if (e.key === "Enter") {
+                        skipRenameBlurRef.current = true;
                         const name = renaming.value.trim();
                         setRenaming(null);
                         if (name && name !== d.name) void change(d.docId, { name });
@@ -215,9 +263,20 @@ function OpenHuddle() {
                       onChange={(s) => void change(d.docId, { status: s })}
                       options={(["open", "locked", "removed"] as const).map((s) => ({ value: s, label: STATUS_LABELS[s] }))}
                     />
-                    <button type="button" className="pnl-btn pnl-btn--sm" data-testid="huddle-doc-rename" title="Rename" onClick={() => setRenaming({ docId: d.docId, value: d.name })}>Rename</button>
-                    <button type="button" className="pnl-btn pnl-btn--sm" data-testid="huddle-doc-up" disabled={i === 0} title="Move up" onClick={() => move(i, -1)}>↑</button>
-                    <button type="button" className="pnl-btn pnl-btn--sm" data-testid="huddle-doc-down" disabled={i === docs.length - 1} title="Move down" onClick={() => move(i, 1)}>↓</button>
+                    <button
+                      type="button"
+                      className="pnl-btn pnl-btn--sm"
+                      data-testid="huddle-doc-actions"
+                      title="Document actions"
+                      aria-label={`Actions for ${d.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const r = e.currentTarget.getBoundingClientRect();
+                        setDocMenu({ x: r.left, y: r.bottom + 2, docId: d.docId });
+                      }}
+                    >
+                      ⋯
+                    </button>
                   </>
                 ) : null}
                 {/* §63.5 — page count, markups, who is looking; its own line so a narrow panel stays readable. */}
@@ -267,14 +326,24 @@ function OpenHuddle() {
       {changeError ? <p className="pnl-note pnl-note--warn" data-testid="huddle-change-error">{changeError}</p> : null}
 
       <div className="pnl-subhead"><span>People</span></div>
-      {notProofShown ? <p className="hint" data-testid="huddle-not-proof">{NAME_NOT_PROOF}</p> : null}
+      {notProofShown ? (
+        <p className="hint" data-testid="huddle-not-proof" title={NAME_NOT_PROOF}>
+          Names are unverified — treat the join code like a meeting link.
+        </p>
+      ) : null}
       <ul className="pnl-list" data-testid="huddle-people">
         {huddle.attendees.map((a) => (
           <li key={a.name} className="huddle-row" data-testid="huddle-person">
             <span>{a.name}</span>
             <span className="hint">{roleLabel(a.role)}</span>
             {/* ⚠⚠ §63.9 — the badge IS the honesty; never hide it for "unverified". */}
-            <span className={a.verified || a.role === "host" ? "hint" : "pnl-note--warn"} data-testid="huddle-person-verified">{personProof(a.role, a.verified)}</span>
+            <span
+              className={a.verified || a.role === "host" ? "hint" : "pnl-note--warn"}
+              data-testid="huddle-person-verified"
+              title={personProof(a.role, a.verified)}
+            >
+              {a.role === "host" ? "Host key" : a.verified ? "Verified" : "Unverified"}
+            </span>
             {/* §63.5 — what they are looking at. */}
             {lookingLabel(a.looking, docs) ? <span className="hint huddle-row-detail" data-testid="huddle-person-looking">{lookingLabel(a.looking, docs)}</span> : null}
           </li>
@@ -321,7 +390,8 @@ function OpenHuddle() {
         <button type="button" className="pnl-btn" data-testid="huddle-leave" onClick={() => leaveHuddle()}>Leave</button>
       </div>
       {docMenu ? (() => {
-        const d = docs.find((x) => x.docId === docMenu.docId);
+        const idx = docs.findIndex((x) => x.docId === docMenu.docId);
+        const d = idx >= 0 ? docs[idx] : undefined;
         if (!d) return null;
         const room = rooms[d.docId];
         const items: ContextMenuItem[] = [
@@ -329,6 +399,8 @@ function OpenHuddle() {
           ...(huddle.state === "finished" && d.status !== "removed" ? [{ label: "Bring into my copy…", onClick: () => setCarrying({ docId: d.docId, name: d.name }) }] : []),
           ...(manages ? [
             { label: "Rename…", separatorBefore: true, onClick: () => setRenaming({ docId: d.docId, value: d.name }) },
+            { label: "Move up", disabled: idx === 0, onClick: () => move(idx, -1) },
+            { label: "Move down", disabled: idx === docs.length - 1, onClick: () => move(idx, 1) },
             ...(["open", "locked", "removed"] as const).filter((st) => st !== d.status).map((st) => ({ label: `Set to ${STATUS_LABELS[st]}`, onClick: () => void change(d.docId, { status: st }) })),
           ] : []),
         ];

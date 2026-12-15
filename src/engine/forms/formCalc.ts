@@ -1,0 +1,382 @@
+import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFString } from "pdf-lib";
+
+/**
+ * Declarative form-field formatting and standard calculations (§1688).
+ *
+ * Uses Adobe Acrobat standard `/AA` JavaScript action calls
+ * (`AFNumber_Format`, `AFPercent_Format`, `AFDate_FormatEx`,
+ * `AFSimple_Calculate`) serialized and parsed deterministically with zero
+ * `eval()` or general JS interpreter needed.
+ */
+
+export type DateFormatPattern = "yyyy-mm-dd" | "mm/dd/yyyy" | "dd/mm/yyyy";
+
+export type FormFieldFormat =
+  | { kind: "none" }
+  | { kind: "number"; decimals: number; thousands: boolean; currencySymbol?: string }
+  | { kind: "percent"; decimals: number }
+  | { kind: "date"; pattern: DateFormatPattern };
+
+export type FormCalcOp = "SUM" | "AVG" | "PRD" | "MIN" | "MAX";
+
+export interface FormFieldCalc {
+  op: FormCalcOp;
+  sources: string[];
+}
+
+export interface FieldActionSpec {
+  format?: FormFieldFormat;
+  calc?: FormFieldCalc;
+}
+
+const VALID_CALC_OPS = new Set<FormCalcOp>(["SUM", "AVG", "PRD", "MIN", "MAX"]);
+const VALID_DATE_PATTERNS = new Set<DateFormatPattern>(["yyyy-mm-dd", "mm/dd/yyyy", "dd/mm/yyyy"]);
+
+function clampDecimals(n: number): number {
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(6, Math.round(n)));
+}
+
+/** Serialize a declarative format rule into standard `/AA /F /JS`. */
+export function serializeFormatAction(fmt: FormFieldFormat): string | null {
+  switch (fmt.kind) {
+    case "none":
+      return null;
+    case "number": {
+      const dec = clampDecimals(fmt.decimals);
+      const sep = fmt.thousands ? 0 : 1;
+      const sym = JSON.stringify(fmt.currencySymbol ?? "");
+      return `AFNumber_Format(${dec}, ${sep}, 0, 0, ${sym}, true);`;
+    }
+    case "percent": {
+      const dec = clampDecimals(fmt.decimals);
+      return `AFPercent_Format(${dec}, 0);`;
+    }
+    case "date":
+      return `AFDate_FormatEx(${JSON.stringify(fmt.pattern)});`;
+  }
+}
+
+/** Parse a standard `/AA /F /JS` action into a declarative format, or null. */
+export function parseFormatAction(js: string): FormFieldFormat | null {
+  const s = js.trim();
+  const num = s.match(
+    /\bAFNumber_Format\(\s*(\d+)\s*,\s*(\d+)\s*,\s*\d+\s*,\s*\d+\s*,\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')\s*,\s*(?:true|false)\s*\)/,
+  );
+  if (num) {
+    const decimals = clampDecimals(Number(num[1]));
+    const sepStyle = Number(num[2]);
+    const thousands = sepStyle % 2 === 0;
+    const rawSym = num[3] !== undefined ? num[3] : (num[4] ?? "");
+    let sym = rawSym;
+    if (num[3] !== undefined) {
+      try {
+        sym = JSON.parse(`"${rawSym}"`) as string;
+      } catch {
+        sym = rawSym;
+      }
+    }
+    return {
+      kind: "number",
+      decimals,
+      thousands,
+      ...(sym ? { currencySymbol: sym } : {}),
+    };
+  }
+
+  const pct = s.match(/\bAFPercent_Format\(\s*(\d+)\s*,\s*\d+\s*\)/);
+  if (pct) {
+    return { kind: "percent", decimals: clampDecimals(Number(pct[1])) };
+  }
+
+  const dt = s.match(/\bAFDate_FormatEx\(\s*(?:"([^"]+)"|'([^']+)')\s*\)/);
+  if (dt) {
+    const raw = (dt[1] ?? dt[2] ?? "").toLowerCase() as DateFormatPattern;
+    if (VALID_DATE_PATTERNS.has(raw)) {
+      return { kind: "date", pattern: raw };
+    }
+  }
+  return null;
+}
+
+/** Serialize a declarative calculation rule into standard `/AA /C /JS`. */
+export function serializeCalcAction(calc: FormFieldCalc): string | null {
+  if (!VALID_CALC_OPS.has(calc.op) || calc.sources.length === 0) return null;
+  const list = calc.sources.map((name) => JSON.stringify(name)).join(", ");
+  return `AFSimple_Calculate(${JSON.stringify(calc.op)}, new Array(${list}));`;
+}
+
+/** Parse a standard `/AA /C /JS` action into a declarative calculation, or null. */
+export function parseCalcAction(js: string): FormFieldCalc | null {
+  const m = js.match(
+    /\bAFSimple_Calculate\(\s*(?:"([A-Z]+)"|'([A-Z]+)')\s*,\s*(?:new\s+Array\s*\(([^)]*)\)|\[([^\]]*)\])\s*\)/,
+  );
+  if (!m) return null;
+  const op = (m[1] ?? m[2] ?? "") as FormCalcOp;
+  if (!VALID_CALC_OPS.has(op)) return null;
+  const inner = (m[3] ?? m[4] ?? "").trim();
+  if (!inner) return { op, sources: [] };
+  const sources: string[] = [];
+  const tokenRe = /"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'/g;
+  let tok: RegExpExecArray | null;
+  while ((tok = tokenRe.exec(inner)) !== null) {
+    if (tok[1] !== undefined) {
+      try {
+        sources.push(JSON.parse(`"${tok[1]}"`) as string);
+      } catch {
+        sources.push(tok[1]);
+      }
+    } else if (tok[2] !== undefined) {
+      sources.push(tok[2].replace(/\\'/g, "'").replace(/\\\\/g, "\\"));
+    }
+  }
+  return { op, sources };
+}
+
+/** Parse a user-entered or formatted numeric string (`$1,234.50`, `(45)`, `25%`). */
+export function parseNumericValue(raw: string): number | null {
+  let s = raw.trim();
+  if (!s) return null;
+  let negative = false;
+  if (s.startsWith("(") && s.endsWith(")")) {
+    negative = true;
+    s = s.slice(1, -1).trim();
+  }
+  let isPercent = false;
+  if (s.endsWith("%")) {
+    isPercent = true;
+    s = s.slice(0, -1).trim();
+  }
+  s = s.replace(/[$€£¥,\s]/g, "");
+  if (!/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(s)) return null;
+  let n = Number(s);
+  if (!Number.isFinite(n)) return null;
+  if (negative) n = -n;
+  if (isPercent) n /= 100;
+  return Object.is(n, -0) ? 0 : n;
+}
+
+function withCommas(fixed: string, thousands: boolean): string {
+  if (!thousands) return fixed;
+  const [intPart, fracPart] = fixed.split(".");
+  const grouped = intPart!.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return fracPart !== undefined ? `${grouped}.${fracPart}` : grouped;
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+function parseDateParts(raw: string, preferDayFirst: boolean): { y: number; m: number; d: number } | null {
+  const s = raw.trim();
+  const iso = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s].*)?$/);
+  if (iso) {
+    const y = Number(iso[1]);
+    const m = Number(iso[2]);
+    const d = Number(iso[3]);
+    if (m >= 1 && m <= 12 && d >= 1 && d <= 31) return { y, m, d };
+    return null;
+  }
+  const slash = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (slash) {
+    const a = Number(slash[1]);
+    const b = Number(slash[2]);
+    const y = Number(slash[3]);
+    let m: number;
+    let d: number;
+    if (a > 12 && b >= 1 && b <= 12) {
+      d = a;
+      m = b;
+    } else if (b > 12 && a >= 1 && a <= 12) {
+      m = a;
+      d = b;
+    } else if (preferDayFirst) {
+      d = a;
+      m = b;
+    } else {
+      m = a;
+      d = b;
+    }
+    if (m >= 1 && m <= 12 && d >= 1 && d <= 31) return { y, m, d };
+  }
+  return null;
+}
+
+/** Format a raw field value according to `fmt`; returns unparseable text untouched. */
+export function formatFieldValue(raw: string, fmt: FormFieldFormat): string {
+  if (fmt.kind === "none") return raw;
+  if (raw.trim() === "") return "";
+
+  if (fmt.kind === "number") {
+    const n = parseNumericValue(raw);
+    if (n === null) return raw;
+    const neg = n < 0;
+    const dec = clampDecimals(fmt.decimals);
+    const body = withCommas(Math.abs(n).toFixed(dec), fmt.thousands);
+    const sym = fmt.currencySymbol ?? "";
+    return `${neg ? "-" : ""}${sym}${body}`;
+  }
+
+  if (fmt.kind === "percent") {
+    const n = parseNumericValue(raw);
+    if (n === null) return raw;
+    const dec = clampDecimals(fmt.decimals);
+    return `${(n * 100).toFixed(dec)}%`;
+  }
+
+  if (fmt.kind === "date") {
+    const parts = parseDateParts(raw, fmt.pattern === "dd/mm/yyyy");
+    if (!parts) return raw;
+    const mm = pad2(parts.m);
+    const dd = pad2(parts.d);
+    const yyyy = String(parts.y);
+    if (fmt.pattern === "yyyy-mm-dd") return `${yyyy}-${mm}-${dd}`;
+    if (fmt.pattern === "dd/mm/yyyy") return `${dd}/${mm}/${yyyy}`;
+    return `${mm}/${dd}/${yyyy}`;
+  }
+
+  return raw;
+}
+
+function cleanNumberText(n: number): string {
+  const fixed = Number(n.toFixed(6));
+  return Object.is(fixed, -0) ? "0" : String(fixed);
+}
+
+/**
+ * Compute updated field values for all calculated fields in `specs` given the
+ * current field values map. Runs up to 8 passes so dependent totals settle and
+ * cyclic references terminate safely.
+ */
+export function evaluateCalculations(
+  values: Readonly<Record<string, string>>,
+  specs: ReadonlyMap<string, FieldActionSpec>,
+): Record<string, string> {
+  const next: Record<string, string> = { ...values };
+  const calcEntries = [...specs.entries()].filter(([, spec]) => spec.calc && spec.calc.sources.length > 0);
+  if (calcEntries.length === 0) return next;
+
+  for (let pass = 0; pass < 8; pass++) {
+    let changed = false;
+    for (const [name, spec] of calcEntries) {
+      const calc = spec.calc!;
+      const nums: number[] = [];
+      for (const src of calc.sources) {
+        if (src === name) continue;
+        const parsed = parseNumericValue(next[src] ?? "");
+        if (parsed !== null) nums.push(parsed);
+      }
+      let out = "";
+      if (nums.length > 0) {
+        let val = 0;
+        switch (calc.op) {
+          case "SUM":
+            val = nums.reduce((a, b) => a + b, 0);
+            break;
+          case "AVG":
+            val = nums.reduce((a, b) => a + b, 0) / nums.length;
+            break;
+          case "PRD":
+            val = nums.reduce((a, b) => a * b, 1);
+            break;
+          case "MIN":
+            val = Math.min(...nums);
+            break;
+          case "MAX":
+            val = Math.max(...nums);
+            break;
+        }
+        const raw = cleanNumberText(val);
+        out = spec.format ? formatFieldValue(raw, spec.format) : raw;
+      }
+      if (next[name] !== out) {
+        next[name] = out;
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+
+  return next;
+}
+
+function textOf(v: unknown): string | undefined {
+  return v instanceof PDFString || v instanceof PDFHexString ? v.decodeText() : undefined;
+}
+
+function fieldNameForDict(dict: PDFDict): string | undefined {
+  const parts: string[] = [];
+  const seen = new Set<PDFDict>();
+  let cur: unknown = dict;
+  while (cur instanceof PDFDict && !seen.has(cur)) {
+    seen.add(cur);
+    const t = textOf(cur.lookup(PDFName.of("T")));
+    if (t) parts.push(t);
+    cur = cur.lookup(PDFName.of("Parent"));
+  }
+  return parts.length ? parts.reverse().join(".") : undefined;
+}
+
+function actionSpecOnDict(dict: PDFDict): FieldActionSpec | null {
+  const aa = dict.lookup(PDFName.of("AA"));
+  if (!(aa instanceof PDFDict)) return null;
+  const fAct = aa.lookup(PDFName.of("F"));
+  const cAct = aa.lookup(PDFName.of("C"));
+  const fJs = fAct instanceof PDFDict ? textOf(fAct.lookup(PDFName.of("JS"))) : undefined;
+  const cJs = cAct instanceof PDFDict ? textOf(cAct.lookup(PDFName.of("JS"))) : undefined;
+  const format = fJs ? parseFormatAction(fJs) ?? undefined : undefined;
+  const calc = cJs ? parseCalcAction(cJs) ?? undefined : undefined;
+  if (!format && !calc) return null;
+  return { ...(format ? { format } : {}), ...(calc ? { calc } : {}) };
+}
+
+/**
+ * Read declarative `/AA /F` and `/AA /C` actions for every named field in a
+ * loaded `PDFDocument` (scanning both `/AcroForm /Fields` and page `/Annots`).
+ */
+export function readDocFieldActions(doc: PDFDocument): Map<string, FieldActionSpec> {
+  const out = new Map<string, FieldActionSpec>();
+  const merge = (name: string | undefined, spec: FieldActionSpec | null) => {
+    if (!name || !spec) return;
+    const prev = out.get(name);
+    out.set(name, {
+      ...(prev?.format || spec.format ? { format: spec.format ?? prev?.format } : {}),
+      ...(prev?.calc || spec.calc ? { calc: spec.calc ?? prev?.calc } : {}),
+    });
+  };
+  const walkArr = (arr: PDFArray) => {
+    for (const ref of arr.asArray()) {
+      const d = doc.context.lookup(ref);
+      if (!(d instanceof PDFDict)) continue;
+      merge(fieldNameForDict(d), actionSpecOnDict(d));
+      const kids = doc.context.lookup(d.get(PDFName.of("Kids")));
+      if (kids instanceof PDFArray) walkArr(kids);
+    }
+  };
+  const acro = doc.context.lookup(doc.catalog.get(PDFName.of("AcroForm")));
+  const fields = acro instanceof PDFDict ? doc.context.lookup(acro.get(PDFName.of("Fields"))) : undefined;
+  if (fields instanceof PDFArray) walkArr(fields);
+
+  for (const page of doc.getPages()) {
+    const annots = page.node.lookup(PDFName.of("Annots"));
+    if (!(annots instanceof PDFArray)) continue;
+    for (let i = 0; i < annots.size(); i++) {
+      const w = annots.lookup(i);
+      if (!(w instanceof PDFDict)) continue;
+      const name = fieldNameForDict(w);
+      merge(name, actionSpecOnDict(w));
+      const parent = w.lookup(PDFName.of("Parent"));
+      if (parent instanceof PDFDict) {
+        merge(fieldNameForDict(parent) ?? name, actionSpecOnDict(parent));
+      }
+    }
+  }
+  return out;
+}
+
+/** Read declarative `/AA` format and calculation actions from PDF bytes. */
+export async function readFieldActions(pdf: ArrayBuffer): Promise<Map<string, FieldActionSpec>> {
+  const doc = await PDFDocument.load(pdf, { updateMetadata: false, throwOnInvalidObject: false });
+  return readDocFieldActions(doc);
+}
+

@@ -3,37 +3,13 @@ import { detectSkewAsync } from "./worker";
 import type { Bitmap } from "./deskew";
 
 /**
- * How skewed is this scan? — `spec_hard.md` §H4a's detection half, with a door.
+ * How skewed is this scan? — `spec_hard.md` §H4a's detection and reporting half.
  *
- * ## ⚠⚠⚠ WHY THIS FILE EXISTS AT ALL
- *
- * §H4a was **built and left unreachable**: `deskew.ts` (203 lines),
- * `despeckle.ts`, and a worker wrapper, with tests including a real-scan gate
- * against `FHES_Bid_Set_Drawings.pdf` — and `tools/door-census.mjs` reports
- * `detectSkewAsync`, `deskewAsync` and `despeckleAsync` as **reachable only from
- * their own tests**. A whole algorithm, tested against a real drawing, that no
- * user could ask a question of.
- *
- * ▶ This is the smallest honest door: **it measures and reports, and changes
- * nothing.** That is deliberate — see the next block.
- *
- * ## ⚠⚠ WHY IT DOES NOT APPLY THE CORRECTION
- *
- * Applying a deskew to a PDF page means **replacing the page's content with a
- * corrected raster**, and nothing in this codebase writes a raster back into a
- * page. That is not a missing function, it is a decision nobody has made:
- *
- * - On a **scanned** sheet the page already IS one image, so re-rastering costs
- *   nothing that was not already lost.
- * - On a **vector** sheet — most of an issued set — it would flatten the drawing
- *   to pixels. ⚠ Silently, and it would look like it worked, which is the
- *   failure mode §H8 names as the worst kind.
- *
- * So `apply` needs a refuse-on-vector rule of the same shape as §H4's *"OCR of
- * an already-text page must be refused with a reason, not run twice"*. Until
- * that is designed, reporting is the honest half, and it is useful alone: a
- * consultant's scan that is 1.4° out is a fact worth knowing before anyone
- * measures across it.
+ * `detectPageSkew` measures skew on pages without altering document bytes so
+ * users can check a drawing before OCR or manual measurement. Applying
+ * straightening/despeckle lives in `pageClean.ts` (`replacePageRasters`), which
+ * enforces a refuse-on-vector/text guard so vector CAD sheets are never
+ * silently flattened to pixels.
  */
 
 /** One page's answer. ⚠ `angle` is degrees; positive is clockwise. */

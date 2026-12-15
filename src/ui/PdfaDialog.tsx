@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { convertToPdfA3b, type PdfaOutcome, type PdfaReport } from "../engine/pdfa/convertPdfA";
 import type { FontProblem, PdfaFontSource } from "../engine/pdfa/pdfaFonts";
 import { describeDocumentRefusal, describeFontProblem, describeReport, pageList } from "../engine/pdfa/pdfaText";
+import { useModalEscape } from "./useModalEscape";
 
 /**
  * File ▸ Save a Copy as PDF/A… — `spec.md` §58.1.
@@ -77,20 +78,21 @@ export function PdfaDialog({ open, documentName, bake, fonts, producer, onSave, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
+  const busy = phase.kind === "working";
+  useModalEscape(open && !busy, onClose);
+
   if (!open) return null;
   const stem = documentName.replace(/\.pdf$/i, "");
-  const busy = phase.kind === "working";
 
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal pdfa-dialog" data-pdfa-dialog onClick={(e) => e.stopPropagation()}>
+      <div className="modal pdfa-dialog" role="dialog" aria-modal="true" aria-label="Save a Copy as PDF/A" data-pdfa-dialog onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
           <strong>Save a Copy as PDF/A</strong>
         </header>
         <div className="modal-body">
           <p className="hint">
-            Writes a PDF/A-3b copy of <strong>{documentName}</strong> for long-term archiving — every font
-            embedded, colours defined, markups kept. The open document is not changed.
+            Writes a PDF/A-3b archive copy of <strong>{documentName}</strong> (fonts embedded, colors defined, markups preserved). The open document stays unchanged.
           </p>
 
           {phase.kind === "working" && <p className="hint" data-pdfa-state="working">Converting…</p>}
@@ -122,8 +124,7 @@ export function PdfaDialog({ open, documentName, bake, fonts, producer, onSave, 
                 </label>
               ))}
               <p className="hint">
-                A similar font keeps the same letter widths, so text stays where it was, but the letters look
-                slightly different. The report will list every substitution.
+                Similar fonts match character widths so layout holds; all substitutions are listed in the report.
               </p>
             </div>
           )}

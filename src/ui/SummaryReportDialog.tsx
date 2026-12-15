@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Select } from "./common/Select";
+import { useModalEscape } from "./useModalEscape";
 import {
   DEFAULT_SUMMARY_OPTIONS, type SummaryGroupBy, type SummaryOptions,
 } from "../engine/export/summaryReport";
@@ -22,21 +23,22 @@ interface Props {
 
 export function SummaryReportDialog({ open, documentName, markupCount, onClose, onGenerate }: Props) {
   const [opts, setOpts] = useState<SummaryOptions>({ ...DEFAULT_SUMMARY_OPTIONS });
+  useModalEscape(open, onClose);
   if (!open) return null;
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Markups Summary" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head"><strong>Markups Summary</strong></header>
         <div className="modal-body">
           <p className="hint">
-            Publishes a PDF report of this document's markups — grouped, numbered and ready to
-            send. For data to open in a spreadsheet, use Markup List ▸ Export instead.
+            Publishes a formatted PDF report of markups (use Markup List ▸ Export for CSV/spreadsheet data).
           </p>
           <label className="frow">
             <span>Title</span>
             <input
               type="text"
+              autoFocus
               placeholder={documentName}
               value={opts.title}
               onChange={(e) => setOpts({ ...opts, title: e.target.value })}
@@ -66,14 +68,18 @@ export function SummaryReportDialog({ open, documentName, markupCount, onClose, 
           </label>
           <p className="hint">
             {markupCount} markup{markupCount === 1 ? "" : "s"} in this document.
-            {" "}⚠ Thumbnail clippings are not included yet — each needs its page region
-            rasterized, which the report generator deliberately can't reach.
+            {" "}⚠ Thumbnail clippings are not included yet.
           </p>
         </div>
         <footer className="modal-foot">
           <span className="spacer" />
           <button className="tool" onClick={onClose}>Cancel</button>
-          <button className="btn" onClick={() => { onGenerate(opts); onClose(); }} disabled={markupCount === 0}>
+          <button
+            className="btn"
+            onClick={() => { onGenerate(opts); onClose(); }}
+            disabled={markupCount === 0}
+            title={markupCount === 0 ? "Add at least one markup first" : undefined}
+          >
             Generate
           </button>
         </footer>

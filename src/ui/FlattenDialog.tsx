@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Select } from "./common/Select";
 import { describeFlatten, type FlattenScope } from "../engine/flatten/flatten";
+import { useModalEscape } from "./useModalEscape";
 
 /**
  * Document ▸ Flatten Markups (§295, §400).
@@ -37,6 +38,8 @@ export function FlattenDialog({
   const [kind, setKind] = useState<ScopeKind>("all");
   const [allowRecovery, setAllowRecovery] = useState(true);
 
+  useModalEscape(open, onClose);
+
   if (!open) return null;
 
   const count = counts[kind];
@@ -55,7 +58,7 @@ export function FlattenDialog({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Flatten Markups" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
           <strong>Flatten Markups</strong>
         </header>
@@ -90,15 +93,19 @@ export function FlattenDialog({
           </p>
           {allowRecovery && count > 0 && (
             <p className="hint">
-              Recovery keeps this document&rsquo;s pre-flatten bytes in memory, so Unflatten works
-              until the document is closed. It is not saved into the file.
+              Recovery keeps pre-flatten bytes in memory (not saved in the file) so Unflatten works until you close the document.
             </p>
           )}
         </div>
         <footer className="modal-foot">
           <span className="spacer" />
           <button className="tool" onClick={onClose}>Cancel</button>
-          <button className="btn" onClick={submit} disabled={count === 0}>
+          <button
+            className="btn"
+            onClick={submit}
+            disabled={count === 0}
+            title={count === 0 ? "Nothing to flatten in the selected scope" : undefined}
+          >
             {allowRecovery ? "Flatten" : "Flatten permanently"}
           </button>
         </footer>

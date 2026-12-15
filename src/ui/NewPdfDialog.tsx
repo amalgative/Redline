@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Select } from "./common/Select";
+import { useModalEscape } from "./useModalEscape";
 import {
   PAGE_TEMPLATES,
   orientedSize,
@@ -29,6 +30,7 @@ function tmplById(id: string): PageTemplate | null {
 }
 
 export function NewPdfDialog({ open, onClose, onCreate }: Props) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const [templateId, setTemplateId] = useState("letter");
   const [orientation, setOrientation] = useState<Orientation>("portrait");
   const [pageCount, setPageCount] = useState("1");
@@ -53,6 +55,14 @@ export function NewPdfDialog({ open, onClose, onCreate }: Props) {
   const customValid = isCustom ? cw > 0 && ch > 0 && Number.isFinite(cw) && Number.isFinite(ch) : true;
   const valid = customValid && count >= 1;
 
+  useModalEscape(open, onClose, { capture: true });
+
+  useEffect(() => {
+    if (!open) return;
+    const id = window.setTimeout(() => dialogRef.current?.focus(), 0);
+    return () => window.clearTimeout(id);
+  }, [open]);
+
   if (!open) return null;
 
   const create = () => {
@@ -76,12 +86,20 @@ export function NewPdfDialog({ open, onClose, onCreate }: Props) {
 
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "Enter") create();
-    else if (e.key === "Escape") onClose();
   };
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} onKeyDown={onKey}>
+      <div
+        ref={dialogRef}
+        className="modal"
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label="New PDF"
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={onKey}
+      >
         <header className="modal-head">
           <strong>New PDF</strong>
         </header>

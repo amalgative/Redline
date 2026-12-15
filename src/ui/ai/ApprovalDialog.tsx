@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { useAiApprovalStore } from "../../state/aiApprovalStore";
 
 /**
@@ -32,11 +33,25 @@ export function ApprovalDialog() {
   // making the next call, so a queue longer than one means two overlapping
   // turns — showing them stacked would let a click answer the wrong request.
   const pending = queue[0];
+
+  useEffect(() => {
+    if (!pending) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        decline(pending.id);
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [pending?.id, decline]);
+
   if (!pending) return null;
 
   return (
     <div className="modal-backdrop">
-      <div className="modal">
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Action approval">
         <div className="modal-body">
           <h4>The assistant wants to run an action</h4>
           <p className="hint">
@@ -91,6 +106,11 @@ export function ApprovalDialog() {
             type="button"
             className="tool"
             disabled={pending.neverAuto}
+            title={
+              pending.neverAuto
+                ? "Destructive or file-writing actions require confirmation every time"
+                : undefined
+            }
             onClick={() => approveForSession(pending.id)}
           >
             Approve for this session

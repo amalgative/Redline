@@ -3,6 +3,7 @@ import { conductor } from "../engine/conductor/conductor";
 import { effectStepNote, macroBatchProblem, type MacroBatchFileResult } from "../engine/batch/batchMacro";
 import { parseMacro } from "../engine/macro/macro";
 import { secretsNeeded } from "../engine/macro/secrets";
+import { useModalEscape } from "./useModalEscape";
 
 /**
  * **Automate ▸ Script… — the Action Wizard's multi-document runner**
@@ -75,6 +76,7 @@ export function MacroRunnerDialog({
   open, available, files, onPickFiles, macroText, onMacroText, onLoadMacro,
   continueOnError, onContinueOnError, onClose, onRun, running, results, summary,
 }: Props) {
+  useModalEscape(open && !running, onClose);
   if (!open) return null;
 
   const text = macroText.trim();
@@ -95,7 +97,7 @@ export function MacroRunnerDialog({
 
   return (
     <div className="modal-backdrop" onClick={running ? undefined : onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Run a Macro over Many PDFs" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
           <strong>Run a Macro over Many PDFs</strong>
         </header>
@@ -240,7 +242,22 @@ export function MacroRunnerDialog({
           <button className="tool" onClick={onClose} disabled={!!running}>
             {results ? "Close" : "Cancel"}
           </button>
-          <button className="btn" onClick={onRun} disabled={!canRun}>
+          <button
+            className="btn"
+            onClick={onRun}
+            disabled={!canRun}
+            title={
+              running
+                ? "Macro run in progress…"
+                : !available
+                  ? "Batch macro runs require the desktop app"
+                  : files.length === 0
+                    ? "Choose PDFs first"
+                    : !macro
+                      ? "Enter a valid macro JSON first"
+                      : problem ?? undefined
+            }
+          >
             {running ? "Running…" : "Run"}
           </button>
         </footer>

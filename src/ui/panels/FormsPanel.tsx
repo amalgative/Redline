@@ -42,7 +42,9 @@ import {
   planMigration,
 } from "../../engine/forms/typewriterMigrate";
 import { conductor } from "../../engine/conductor/conductor";
-import { setFieldValues } from "../../engine/forms/formValues";
+import { setFieldValues, recalculateFormFields } from "../../engine/forms/formValues";
+import { readFieldActions } from "../../engine/forms/formCalc";
+import { FormFieldProperties } from "./FormFieldProperties";
 import { confirmAction } from "../../state/confirmStore";
 
 /**
@@ -112,7 +114,7 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
   const [addType, setAddType] = useState<FormField["type"]>("text");
   const [note, setNote] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; field: FormField } | null>(null);
-  const [dataMenuOpen, setDataMenuOpen] = useState(false);
+  const [dataMenu, setDataMenu] = useState<{ x: number; y: number } | null>(null);
   const setActiveTool = useSceneStore((st) => st.setActiveTool);
   // The source PDF's own labels, so a row names the sheet the way the Pages
   // panel does rather than showing a raw index.
@@ -133,8 +135,17 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
     (async () => {
       // ⚠ The scan lives in `engine/forms/formScan` so the conductor's
       // `form.listFields` cannot read different fields from this panel.
-      const out = await scanFormFields(activeDocId, pages);
-      if (!cancelled) { setFields(out); setBusy(false); }
+      const [out, actions] = await Promise.all([
+        scanFormFields(activeDocId, pages),
+        readFieldActions(rt.pdfBytes.slice(0)),
+      ]);
+      const enriched = out.map((field) => {
+        const spec = actions.get(field.name);
+        return spec
+          ? { ...field, ...(spec.format ? { format: spec.format } : {}), ...(spec.calc ? { calc: spec.calc } : {}) }
+          : field;
+      });
+      if (!cancelled) { setFields(enriched); setBusy(false); }
     })();
     return () => { cancelled = true; };
   }, [activeDocId, pagesKey, reloadKey]);
@@ -169,7 +180,7 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
       if (e.docId !== activeDocId) return;
       setBusy(false);
       // ⚠ The §H6 signed-document refusal arrives here. Shown, never swallowed.
-      setNote(e.error ?? `Added ${e.name}. Save the document to keep it.`);
+      setNote(e.error ?? `Added ${e.name} (unsaved).`);
     });
     return off;
   }, [activeDocId]);
@@ -209,8 +220,13 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
     if (!rt) return;
     setBusy(true);
     try {
-      await applyBytes(await setFieldProperties(rt.pdfBytes.slice(0), f.name, props));
-      setNote(`${what} on ${f.name}. Save the document to keep it.`);
+      let next = await setFieldProperties(rt.pdfBytes.slice(0), f.name, props);
+      if (props.format !== undefined || props.calc !== undefined) {
+        const ab = next.buffer.slice(next.byteOffset, next.byteOffset + next.byteLength) as ArrayBuffer;
+        next = await recalculateFormFields(ab);
+      }
+      await applyBytes(next);
+      setNote(`${what} on ${f.name} (unsaved).`);
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
     } finally {
@@ -230,7 +246,7 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
         return;
       }
       await applyBytes(res.bytes);
-      setNote(`Updated ${f.name}. Save the document to keep it.`);
+      setNote(`Updated ${f.name} (unsaved).`);
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
     } finally {
@@ -246,7 +262,7 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
     setBusy(true);
     try {
       await applyBytes(await renameFormField(rt.pdfBytes.slice(0), f.name, trimmed));
-      setNote(`Renamed “${f.name}” to “${trimmed}”. Save the document to keep it.`);
+      setNote(`Renamed “${f.name}” to “${trimmed}” (unsaved).`);
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
     } finally {
@@ -286,7 +302,7 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
           widgetIndex: f.widgetIndex,
         }),
       );
-      setNote(`Updated geometry for ${f.name}. Save the document to keep it.`);
+      setNote(`Updated geometry for ${f.name} (unsaved).`);
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
     } finally {
@@ -350,7 +366,10 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
     {
       label: "Delete field",
       separatorBefore: true,
-      onClick: () => void removeField(f),
+      onClick: () => {
+        setMenu(null);
+        void removeField(f);
+      },
       disabled: busy || !!formsDenied,
     },
     {
@@ -417,7 +436,7 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
     if (text == null) return;
     const parsed = parseFdf(text);
     if (parsed.length === 0) {
-      setNote("That file carries no form data — §601 reads an FDF.");
+      setNote("No form data found. Choose a valid FDF file.");
       return;
     }
     const docFields = await allDocFields();
@@ -437,7 +456,7 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
       const parts = [`Imported ${res.applied.length} value(s).`];
       if (unknown.length) parts.push(`${unknown.length} not in this document.`);
       if (res.skipped.length) parts.push(`${res.skipped.length} refused: ${res.skipped[0].reason}`);
-      setNote(`${parts.join(" ")} Save the document to keep it.`);
+      setNote(`${parts.join(" ")} (unsaved)`);
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
     } finally {
@@ -492,7 +511,7 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
         parts.push(`${res.toDefault.length} returned to their default value.`);
       }
       if (res.skipped.length) parts.push(`${res.skipped.length} refused: ${res.skipped[0].reason}`);
-      setNote(`${parts.join(" ")} Save the document to keep it.`);
+      setNote(`${parts.join(" ")} (unsaved)`);
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
     } finally {
@@ -559,7 +578,7 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
       }
       if (plan.skipped.length) parts.push(`${plan.skipped.length} left alone.`);
       if (res.skipped.length) parts.push(`${res.skipped.length} refused: ${res.skipped[0].reason}`);
-      setNote(`${parts.join(" ")} Save the document to keep it.`);
+      setNote(`${parts.join(" ")} (unsaved)`);
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
     } finally {
@@ -614,7 +633,7 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
       if (plan.overwrites.length) parts.push(`${plan.overwrites.length} replaced.`);
       if (plan.unknown.length) parts.push(`${plan.unknown.length} not in this document.`);
       if (res.skipped.length) parts.push(`${res.skipped.length} refused: ${res.skipped[0].reason}`);
-      setNote(`${parts.join(" ")} Save the document to keep it.`);
+      setNote(`${parts.join(" ")} (unsaved)`);
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
     } finally {
@@ -721,14 +740,50 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
         title: formsDenied ?? "Move Typewriter text into the fields it covers",
       },
     ),
+  ];
+
+  const dataMenuItems: ContextMenuItem[] = [
+    ...FORM_EXPORT_FORMATS.map((fmt) => ({
+      label: `Export Data (${fmt.toUpperCase()})…`,
+      disabled: !shown.length,
+      title: shown.length ? `Export listed fields as ${fmt.toUpperCase()}` : "No form fields on shown pages",
+      onClick: () => void exportData(fmt),
+    })),
     {
-      label: "Auto Create",
+      label: "Export Data (FDF)…",
+      disabled: !shown.length,
+      title: shown.length ? "Export listed fields as FDF" : "No form fields on shown pages",
+      onClick: () => void exportFdf(),
+    },
+    {
+      label: "Import Data (FDF)…",
       separatorBefore: true,
-      disabled: true,
-      onClick: () => {},
-      title: "Auto Create builds fields from the page's content — a detection problem, not a placement one",
+      disabled: !!formsDenied,
+      title: formsDenied ?? "Read an FDF and fill this form from it",
+      onClick: () => void importFdf(),
+    },
+    {
+      label: "Merge Data…",
+      disabled: !!formsDenied,
+      title: formsDenied ?? "Take form values from another PDF",
+      onClick: () => void mergeData(),
+    },
+    {
+      label: "Migrate Typewritten Text",
+      disabled: !!formsDenied,
+      title: formsDenied ?? "Move Typewriter text into the fields it covers",
+      onClick: () => void migrateTypewritten(),
+    },
+    {
+      label: "Reset Form…",
+      separatorBefore: true,
+      disabled: !!formsDenied,
+      title: formsDenied ?? "Clear every form field in the document",
+      onClick: () => void resetForm(),
     },
   ];
+
+  const selectedField = shown.find((x) => x.id === selected) ?? null;
 
   return (
     <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`}>
@@ -773,105 +828,17 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
         >
           Add Field
         </button>
-        <div className="pnl-menu-wrap">
-          <button
-            className="tool"
-            disabled={!activeDocId || busy}
-            title={activeDocId ? "Import, export, merge, migrate, or clear form data" : "Open a document first"}
-            onClick={() => setDataMenuOpen((v) => !v)}
-          >
-            Data ▾
-          </button>
-          {dataMenuOpen && (
-            <div className="pnl-menu" role="menu">
-              {FORM_EXPORT_FORMATS.map((fmt) => (
-                <button
-                  key={fmt}
-                  className="menu-item"
-                  role="menuitem"
-                  disabled={!shown.length}
-                  title={shown.length ? `Export listed fields as ${fmt.toUpperCase()}` : "No form fields on shown pages"}
-                  onClick={() => {
-                    setDataMenuOpen(false);
-                    void exportData(fmt);
-                  }}
-                >
-                  Export Data ({fmt.toUpperCase()})…
-                </button>
-              ))}
-              <button
-                className="menu-item"
-                role="menuitem"
-                disabled={!shown.length}
-                title={shown.length ? "Export listed fields as FDF" : "No form fields on shown pages"}
-                onClick={() => {
-                  setDataMenuOpen(false);
-                  void exportFdf();
-                }}
-              >
-                Export Data (FDF)…
-              </button>
-              <button
-                className="menu-item"
-                role="menuitem"
-                disabled={!!formsDenied}
-                title={formsDenied ?? "Read an FDF and fill this form from it"}
-                onClick={() => {
-                  setDataMenuOpen(false);
-                  void importFdf();
-                }}
-              >
-                Import Data (FDF)…
-              </button>
-              <button
-                className="menu-item"
-                role="menuitem"
-                disabled={!!formsDenied}
-                title={formsDenied ?? "Take form values from another PDF"}
-                onClick={() => {
-                  setDataMenuOpen(false);
-                  void mergeData();
-                }}
-              >
-                Merge Data…
-              </button>
-              <button
-                className="menu-item"
-                role="menuitem"
-                disabled={!!formsDenied}
-                title={formsDenied ?? "Move Typewriter text into the fields it covers"}
-                onClick={() => {
-                  setDataMenuOpen(false);
-                  void migrateTypewritten();
-                }}
-              >
-                Migrate Typewritten Text
-              </button>
-              <button
-                className="menu-item"
-                role="menuitem"
-                disabled={!!formsDenied}
-                title={formsDenied ?? "Clear every form field in the document"}
-                onClick={() => {
-                  setDataMenuOpen(false);
-                  void resetForm();
-                }}
-              >
-                Reset Form…
-              </button>
-            </div>
-          )}
-        </div>
-        <button className="tool" disabled title="Auto Create builds fields from the page's content — a detection problem, not a placement one">
-          Auto Create
+        <button
+          className="tool"
+          disabled={!activeDocId || busy}
+          title={activeDocId ? "Import, export, merge, migrate, or reset form data" : "Open a document first"}
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            setDataMenu({ x: r.left, y: r.bottom });
+          }}
+        >
+          Data ▾
         </button>
-      </div>
-
-      <div className="pnl-toolbar">
-        <label className="pnl-check" title="List fields on every page, not just this one">
-          <input type="checkbox" checked={showAllPages} onChange={(e) => setShowAllPages(e.target.checked)} />
-          Show All Pages
-        </label>
         <label className="pnl-check" title="Highlight fillable form fields on the sheet">
           <input type="checkbox" checked={highlightFields} onChange={(e) => setHighlightFields(e.target.checked)} />
           Highlight
@@ -880,23 +847,31 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
           <input type="checkbox" checked={editFieldsMode} onChange={(e) => setEditFieldsMode(e.target.checked)} />
           Edit Fields
         </label>
-        <label className="pnl-check" title="The list order IS the tab order">
-          Order Tabs
-          <select className="pnl-inp" value={order} onChange={(e) => setOrder(e.target.value as typeof order)}>
-            <option value="unspecified">Unspecified</option>
-            <option value="row">By Row</option>
-            <option value="column">By Column</option>
-          </select>
-        </label>
       </div>
 
       <div className="pnl-toolbar">
         <input
           className="pnl-search-input"
           placeholder="Filter fields…"
+          aria-label="Filter form fields"
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
+        <label className="pnl-check" title="List fields on all pages">
+          <input type="checkbox" checked={showAllPages} onChange={(e) => setShowAllPages(e.target.checked)} />
+          All pages
+        </label>
+        <select
+          className="pnl-inp"
+          aria-label="Order Tabs"
+          title="List display order"
+          value={order}
+          onChange={(e) => setOrder(e.target.value as typeof order)}
+        >
+          <option value="unspecified">Order: Default</option>
+          <option value="row">Order: By Row</option>
+          <option value="column">Order: By Column</option>
+        </select>
       </div>
 
       <div className="pnl-body pnl-scroll" onContextMenu={bgMenu.open}>
@@ -906,11 +881,18 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
           <p className="pnl-note">Reading form fields…</p>
         ) : !shown.length ? (
           <p className="pnl-note">
-            {filter.trim()
-              ? "No form fields match that filter."
-              : showAllPages
-                ? "This PDF has no interactive form fields."
-                : "No form fields on this page. Try Show All Pages."}
+            {filter.trim() ? (
+              "No form fields match that filter."
+            ) : showAllPages ? (
+              "This PDF has no interactive form fields."
+            ) : (
+              <>
+                No fields on this page.{" "}
+                <button type="button" className="pnl-linkbtn" onClick={() => setShowAllPages(true)}>
+                  Show all pages
+                </button>
+              </>
+            )}
           </p>
         ) : (
           <ul className="pnl-flags" role="list">
@@ -927,7 +909,10 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
                   title={`${TYPE_LABEL[f.type]}${f.value ? ` · ${f.value}` : ""} · p. ${resolvePageLabel(activeDocId, f.page, pageLabels)}`}
                 >
                   <span className="pnl-num">{i + 1}</span>
-                  <span className="pnl-flag-label">{f.name || "(unnamed)"}</span>
+                  <span className="pnl-flag-label">
+                    {f.name || "(unnamed)"}
+                    {f.type === "radio" && f.buttonValue ? ` · ${f.buttonValue}` : ""}
+                  </span>
                   {f.required && <span className="pnl-search-src" title="Required">req</span>}
                   {f.readOnly && <span className="pnl-search-src" title="Read-only">ro</span>}
                   {/* A field flagged hidden is exactly what someone opens this
@@ -952,353 +937,39 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
         )}
         {!!shown.length && order !== "unspecified" && (
           <p className="pnl-note">
-            Tab order is a VIEW of this list — it is not written back to the PDF yet.
+            Display order only (does not change PDF tab order).
           </p>
         )}
-        {/* §1688 — properties of the SELECTED field.
-            ⚠ Rendered from `shown`, so it disappears when the field is filtered
-            away rather than editing something off-screen. */}
-        {(() => {
-          const f = shown.find((x) => x.id === selected);
-          if (!f) return null;
-          const isText = f.type === "text";
-          const isChoice = f.type === "dropdown" || f.type === "listbox";
-          const isRadio = f.type === "radio";
-          const isCheckbox = f.type === "checkbox";
-          const isSig = f.type === "signature";
-          const isButton = f.type === "button";
-          const dis = busy || !!formsDenied;
-          const disReason = formsDenied ?? "Field updates are in progress";
-          const radioOpts = isRadio
-            ? [...new Set((fields ?? []).filter((x) => x.name === f.name).map((x) => x.buttonValue).filter((v): v is string => !!v))]
-            : [];
-          const radioCurrent = isRadio
-            ? ((fields ?? []).find((x) => x.name === f.name && x.value)?.value ?? f.value)
-            : f.value;
-          const fmtPt = (n: number) => Number(n.toFixed(1));
-          return (
-            <div className="pnl-section">
-              <h4>Properties — {f.name || "(unnamed)"}</h4>
-
-              {!isSig && !isButton && isCheckbox ? (
-                <label className="pnl-check">
-                  <input
-                    type="checkbox"
-                    checked={/^(true|yes|on|1|checked)$/i.test(f.value.trim())}
-                    disabled={dis}
-                    title={dis ? disReason : "Toggle checkbox value"}
-                    onChange={(e) => void applyValue(f, e.target.checked ? "true" : "false")}
-                  />
-                  Value: {/^(true|yes|on|1|checked)$/i.test(f.value.trim()) ? "Checked" : "Unchecked"}
-                </label>
-              ) : !isSig && !isButton ? (
-                <label className="pnl-ctl">
-                  Value
-                  {isRadio ? (
-                    <select
-                      key={`${f.id}-rad-${radioCurrent}`}
-                      className="pnl-inp"
-                      value={radioCurrent}
-                      disabled={dis || radioOpts.length === 0}
-                      title={dis ? disReason : radioOpts.length === 0 ? "No radio option names found" : "Pick selected radio option"}
-                      onChange={(e) => void applyValue(f, e.target.value)}
-                    >
-                      <option value="">(cleared)</option>
-                      {radioOpts.map((opt) => (
-                        <option key={opt} value={opt}>{opt}</option>
-                      ))}
-                      {radioCurrent && !radioOpts.includes(radioCurrent) && (
-                        <option value={radioCurrent}>{radioCurrent}</option>
-                      )}
-                    </select>
-                  ) : isChoice ? (
-                    <select
-                      key={`${f.id}-ch-${f.value}`}
-                      className="pnl-inp"
-                      value={f.value}
-                      disabled={dis || !(f.options?.length)}
-                      title={dis ? disReason : !(f.options?.length) ? "Add options below first" : "Pick selected option"}
-                      onChange={(e) => void applyValue(f, e.target.value)}
-                    >
-                      <option value="">(cleared)</option>
-                      {(f.options ?? []).map((opt) => (
-                        <option key={opt} value={opt}>{opt}</option>
-                      ))}
-                      {f.value && !(f.options ?? []).includes(f.value) && (
-                        <option value={f.value}>{f.value}</option>
-                      )}
-                    </select>
-                  ) : f.multiline ? (
-                    <textarea
-                      key={`${f.id}-val-${f.value}`}
-                      rows={3}
-                      className="pnl-inp"
-                      defaultValue={f.value}
-                      disabled={dis}
-                      title={dis ? disReason : "Edit field value"}
-                      onBlur={(e) => {
-                        if (e.target.value !== f.value) void applyValue(f, e.target.value);
-                      }}
-                    />
-                  ) : (
-                    <input
-                      key={`${f.id}-val-${f.value}`}
-                      className="pnl-inp"
-                      type={f.password ? "password" : "text"}
-                      defaultValue={f.value}
-                      disabled={dis}
-                      title={dis ? disReason : "Edit field value (Enter or blur to apply)"}
-                      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-                      onBlur={(e) => {
-                        if (e.target.value !== f.value) void applyValue(f, e.target.value);
-                      }}
-                    />
-                  )}
-                </label>
-              ) : null}
-
-              <label className="pnl-ctl">
-                Field name
-                <input
-                  key={`${f.id}-name-${f.name}`}
-                  className="pnl-inp"
-                  defaultValue={f.name}
-                  disabled={dis || !f.name}
-                  title={dis ? disReason : !f.name ? "Unnamed fields cannot be renamed" : "Rename this field (Enter or blur)"}
-                  onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-                  onBlur={(e) => {
-                    if (e.target.value.trim() && e.target.value.trim() !== f.name) {
-                      void renameField(f, e.target.value);
-                    }
-                  }}
-                />
-              </label>
-
-              {isRadio && (
-                <div>
-                  <button
-                    className="tool"
-                    disabled={dis || !f.name}
-                    title={dis ? disReason : "Drag another button for this radio group on the sheet"}
-                    onClick={() => {
-                      if (!activeDocId || !f.name) return;
-                      setNote(`Drag a rectangle on the sheet to add an option to ${f.name}.`);
-                      armRadioOptionPlacement(activeDocId, f.name);
-                      setActiveTool("formfield");
-                    }}
-                  >
-                    + Add Radio Option
-                  </button>
-                </div>
-              )}
-
-              <label className="pnl-check">
-                <input type="checkbox" checked={f.readOnly} disabled={dis}
-                  title={dis ? disReason : "Disallow typing or picking a new value"}
-                  onChange={(e) => void applyProps(f, { readOnly: e.target.checked }, "Read-only set")} />
-                Read-only
-              </label>
-              <label className="pnl-check">
-                <input type="checkbox" checked={f.required} disabled={dis}
-                  title={dis ? disReason : "Mark field as required before submission"}
-                  onChange={(e) => void applyProps(f, { required: e.target.checked }, "Required set")} />
-                Required
-              </label>
-              <label className="pnl-check">
-                <input type="checkbox" checked={f.hidden} disabled={dis}
-                  title={dis ? disReason : "Hide widget on screen and print"}
-                  onChange={(e) => void applyProps(f, { hidden: e.target.checked }, "Visibility set")} />
-                Hidden
-              </label>
-              {isText && (
-                <>
-                  <label className="pnl-check">
-                    <input type="checkbox" checked={!!f.multiline} disabled={dis}
-                      title={dis ? disReason : "Allow multiple lines of text"}
-                      onChange={(e) => void applyProps(f, { multiline: e.target.checked }, "Multiline set")} />
-                    Multiline
-                  </label>
-                  <label className="pnl-check">
-                    <input type="checkbox" checked={!!f.password} disabled={dis}
-                      title={dis ? disReason : "Mask entered characters as password"}
-                      onChange={(e) => void applyProps(f, { password: e.target.checked }, "Password set")} />
-                    Password
-                  </label>
-                  <label className="pnl-check">
-                    <input type="checkbox" checked={!!f.comb} disabled={dis}
-                      title={dis ? disReason : "Split text into fixed character boxes (requires Max length)"}
-                      onChange={(e) => void applyProps(f, { comb: e.target.checked }, "Comb set")} />
-                    Comb
-                  </label>
-                  <label className="pnl-ctl">
-                    Max length
-                    <input
-                      key={`${f.id}-maxlen-${f.maxLength ?? ""}`}
-                      className="pnl-inp pnl-num"
-                      type="number"
-                      min={0}
-                      defaultValue={f.maxLength != null ? String(f.maxLength) : ""}
-                      disabled={dis}
-                      title={dis ? disReason : "Maximum characters allowed (blank removes limit)"}
-                      placeholder="none"
-                      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-                      onBlur={(e) => {
-                        const raw = e.target.value.trim();
-                        const next = raw === "" ? null : Math.max(0, Math.floor(Number(raw)));
-                        const cur = f.maxLength ?? null;
-                        if (next !== cur) {
-                          void applyProps(f, { maxLength: next }, "Max length set");
-                        }
-                      }}
-                    />
-                  </label>
-                </>
-              )}
-              {f.type === "listbox" && (
-                <label className="pnl-check">
-                  <input type="checkbox" checked={!!f.multiSelect} disabled={dis}
-                    title={dis ? disReason : "Allow selecting multiple list items"}
-                    onChange={(e) => void applyProps(f, { multiSelect: e.target.checked }, "Multi-select set")} />
-                  Multi-select
-                </label>
-              )}
-              {!isSig && !isButton && (
-                <label className="pnl-ctl">
-                  Default value
-                  <input
-                    key={`${f.id}-dv-${f.defaultValue ?? ""}`}
-                    className="pnl-inp"
-                    defaultValue={f.defaultValue ?? ""}
-                    disabled={dis}
-                    title={dis ? disReason : "Default value restored on Reset"}
-                    onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-                    onBlur={(e) => {
-                      const raw = e.target.value.trim();
-                      const next = raw === "" ? null : raw;
-                      const cur = f.defaultValue ?? null;
-                      if (next !== cur) {
-                        void applyProps(f, { defaultValue: next }, "Default value set");
-                      }
-                    }}
-                  />
-                </label>
-              )}
-              {isChoice && (
-                <label className="pnl-ctl">
-                  Options (one per line)
-                  <textarea
-                    key={`${f.id}-opts-${(f.options ?? []).join("\n")}`}
-                    rows={4}
-                    className="pnl-inp"
-                    defaultValue={(f.options ?? []).join("\n")}
-                    disabled={dis}
-                    title={dis ? disReason : "Options shown in the list (one per line)"}
-                    onBlur={(e) => {
-                      const opts = e.target.value.split("\n").map((s) => s.trim()).filter(Boolean);
-                      if (JSON.stringify(opts) !== JSON.stringify(f.options ?? [])) {
-                        void applyProps(f, { options: opts }, "Options set");
-                      }
-                    }}
-                  />
-                </label>
-              )}
-
-              <div className="pnl-subhead">Position &amp; Size (pt)</div>
-              <label className="pnl-field">
-                <span>X</span>
-                <input
-                  key={`${f.id}-x-${fmtPt(f.x)}`}
-                  className="pnl-inp pnl-num"
-                  type="number"
-                  step={1}
-                  defaultValue={fmtPt(f.x)}
-                  disabled={dis || !f.name}
-                  title={dis ? disReason : "Horizontal offset from left crop edge (pt)"}
-                  onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-                  onBlur={(e) => {
-                    const v = Number(e.target.value);
-                    if (Number.isFinite(v) && Math.abs(v - fmtPt(f.x)) > 0.05) {
-                      void moveResizeSelected(f, { x: v });
-                    }
-                  }}
-                />
-              </label>
-              <label className="pnl-field">
-                <span>Y</span>
-                <input
-                  key={`${f.id}-y-${fmtPt(f.y)}`}
-                  className="pnl-inp pnl-num"
-                  type="number"
-                  step={1}
-                  defaultValue={fmtPt(f.y)}
-                  disabled={dis || !f.name}
-                  title={dis ? disReason : "Vertical offset from bottom crop edge (pt)"}
-                  onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-                  onBlur={(e) => {
-                    const v = Number(e.target.value);
-                    if (Number.isFinite(v) && Math.abs(v - fmtPt(f.y)) > 0.05) {
-                      void moveResizeSelected(f, { y: v });
-                    }
-                  }}
-                />
-              </label>
-              <label className="pnl-field">
-                <span>Width</span>
-                <input
-                  key={`${f.id}-w-${fmtPt(f.width)}`}
-                  className="pnl-inp pnl-num"
-                  type="number"
-                  min={2}
-                  step={1}
-                  defaultValue={fmtPt(f.width)}
-                  disabled={dis || !f.name}
-                  title={dis ? disReason : "Field width (pt)"}
-                  onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-                  onBlur={(e) => {
-                    const v = Number(e.target.value);
-                    if (Number.isFinite(v) && Math.abs(v - fmtPt(f.width)) > 0.05) {
-                      void moveResizeSelected(f, { width: v });
-                    }
-                  }}
-                />
-              </label>
-              <label className="pnl-field">
-                <span>Height</span>
-                <input
-                  key={`${f.id}-h-${fmtPt(f.height)}`}
-                  className="pnl-inp pnl-num"
-                  type="number"
-                  min={2}
-                  step={1}
-                  defaultValue={fmtPt(f.height)}
-                  disabled={dis || !f.name}
-                  title={dis ? disReason : "Field height (pt)"}
-                  onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-                  onBlur={(e) => {
-                    const v = Number(e.target.value);
-                    if (Number.isFinite(v) && Math.abs(v - fmtPt(f.height)) > 0.05) {
-                      void moveResizeSelected(f, { height: v });
-                    }
-                  }}
-                />
-              </label>
-
-              {/* ⚠⚠ Stated, not hidden — this panel's own convention. */}
-              <p className="pnl-note">
-                Formatting, validation and calculation scripts are not offered:
-                they are PDF JavaScript, which needs the interpreter this app does not
-                have. Writing one it cannot run would make the field behave differently
-                here and in any viewer that does run them. Border and background
-                appearance are not offered either.
-              </p>
-            </div>
-          );
-        })()}
         {/* ⚠ The tooltip alone is not enough: a user who never hovers sees only
             dead buttons. The reason is stated in the panel as well. */}
         {formsDenied && <p className="pnl-note err">{formsDenied}</p>}
         {note && <p className="pnl-note" onClick={() => setNote(null)}>{note}</p>}
       </div>
+      {selectedField && (
+        <div style={{ maxHeight: "48%", overflowY: "auto", borderTop: "1px solid var(--border)" }}>
+          <FormFieldProperties
+            field={selectedField}
+            allFields={fields ?? []}
+            showAllPages={showAllPages}
+            busy={busy}
+            formsDenied={formsDenied}
+            onApplyValue={applyValue}
+            onRename={renameField}
+            onApplyProps={applyProps}
+            onMoveResize={moveResizeSelected}
+            onAddRadioOption={(rf) => {
+              if (!activeDocId || !rf.name) return;
+              setNote(`Drag a rectangle on the sheet to add an option to ${rf.name}.`);
+              armRadioOptionPlacement(activeDocId, rf.name);
+              setActiveTool("formfield");
+            }}
+            onNote={setNote}
+          />
+        </div>
+      )}
+      {dataMenu && (
+        <ContextMenu x={dataMenu.x} y={dataMenu.y} items={dataMenuItems} onClose={() => setDataMenu(null)} />
+      )}
       {menu && (
         <ContextMenu x={menu.x} y={menu.y} items={rowMenuItems(menu.field)} onClose={() => setMenu(null)} />
       )}

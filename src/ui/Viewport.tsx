@@ -31,6 +31,8 @@ import {
   visibleWindow,
 } from "../engine/viewport/stackTransform";
 import { groupBounds } from "../engine/scene/align";
+import { nudgeDelta, nudgeDirectionFromKey, nudgeMarkups } from "../engine/scene/nudge";
+import { useReadOnlyStore } from "../state/readOnlyStore";
 import {
   clampScale,
   fitPage,
@@ -47,34 +49,21 @@ import { fileDialogShowing } from "./common/fileDialogRequest";
 import {
   applyAffine,
   invertAffine,
+  rotationAffine,
   sourceDims,
   type PageRotation,
 } from "../engine/viewport/pageRotation";
 import { hitTestMarkup, type Point } from "../engine/geometry/hitTest";
-import { groupSiblingIds, isCompositeGroup, resolveConnectors, newId, reorderForZ, type CalloutMarkup, type Markup, type TextMarkup, type ZOrderOp } from "../engine/scene/markup";
+import { groupSiblingIds, isCompositeGroup, resolveConnectors, newId, type CalloutMarkup, type Markup, type TextMarkup } from "../engine/scene/markup";
 import { hitReplyBadge } from "../engine/scene/replyIndicator";
 import { placeEditedTextBox } from "../engine/scene/textBox";
 import { effectiveHidden, effectiveLocked, layerMap } from "../engine/scene/layer";
-import {
-  appendArrowBranch,
-  appendCalloutLeader,
-  arrowBendPoint,
-  calloutBendPoint,
-  insertArrowBend,
-  insertCalloutBend,
-  canArcVertex,
-  insertPolyVertex,
-  nearestArrowBend,
-  nearestCalloutBend,
-  nearestPolyVertex,
-  removeArrowBend,
-  removeArrowBranchNear,
-  removeCalloutBend,
-  removeCalloutLeaderNear,
-  removePolyVertex,
-  togglePolyVertexArc,
-} from "../engine/scene/transform";
 import type { ContextMenuItem } from "./common/ContextMenu";
+import {
+  alignMenuItems,
+  buildMarkupContextItems,
+  insertHereItems,
+} from "./viewport/viewportContextMenu";
 import { conductor } from "../engine/conductor/conductor";
 import { formatLength } from "../engine/measure/format";
 import { measureLabelText } from "../engine/measure/labelText";
@@ -100,6 +89,10 @@ import {
   type ViewSyncMode,
 } from "../engine/viewport/viewSync";
 import { docRegistry, replaceDocumentBytes, sourceRendererFor } from "../engine/documents/registry";
+import { drawHeaderFooterCanvas, drawWatermarkCanvas } from "../engine/render/decorationsCanvas";
+import { headerCtxFor } from "../engine/export/exportContext";
+import { useHeaderFooterStore } from "../state/headerFooterStore";
+import { useWatermarkStore } from "../state/watermarkStore";
 import { loupeRegion, loupeRenderScale } from "../engine/render/loupe";
 import { resolvePageEntry, SELF_SOURCE, usePageModelStore } from "../state/pageModelStore";
 import { makeBlankPage } from "../engine/render/blankPage";
@@ -116,7 +109,6 @@ import {
   AddMarkupsCommand,
   DeleteMarkupsCommand,
   ModifyMarkupsCommand,
-  ReorderMarkupsCommand,
 } from "../engine/commands/markupCommands";
 import { sceneOf, useSceneStore, type ToolId } from "../state/sceneStore";
 import { useDocumentsStore } from "../state/documentsStore";
@@ -288,6 +280,7 @@ export function Viewport({ docId }: { docId: string }) {
    */
   const textHostsRef = useRef<Map<number, { host: HTMLDivElement; handle: TextLayerHandle | null }>>(new Map());
   const setViewport = useAppStore((s) => s.setViewport);
+  const isActiveDoc = useDocumentsStore((s) => s.activeDocId === docId);
   // Reactive active tool — drives the page cursor affordance (nav tools).
   const activeTool = useSceneStore((s) => s.activeTool);
   // Format Painter armed → a "copy" cursor over the page, whatever the tool.
@@ -382,7 +375,7 @@ export function Viewport({ docId }: { docId: string }) {
   const justOpenedRef = useRef(false);
   // Modifier keys for the in-flight pointer event, read by tools via ToolContext
   // (Alt = insert a bend on a selected arrow/callout).
-  const modRef = useRef({ alt: false, shift: false });
+  const modRef = useRef({ alt: false, shift: false, ctrl: false });
   // The markup currently open in the inline editor — its own text/label is
   // suppressed on the canvas so it doesn't draw under the transparent editor.
   const editingIdRef = useRef<string | null>(null);
@@ -1496,6 +1489,12 @@ export function Viewport({ docId }: { docId: string }) {
       const mh = box.sourceHeight;
       const pvp = anchoredVp(box);
       const aff = pageRotationAffine(vpRef.current, layout, pg);
+      const docIdNow = docIdRef.current;
+      const wm = docIdNow ? useWatermarkStore.getState().ofDoc(docIdNow) : null;
+      const hf = docIdNow ? useHeaderFooterStore.getState().ofDoc(docIdNow) : null;
+      if (wm?.behind) {
+        drawWatermarkCanvas(ctx, wm, pg, pvp, box.width, box.height, { invert });
+      }
       ctx.save(); // see the wash pass — transform and clip both accumulate
       if (aff) ctx.transform(aff.a, aff.b, aff.c, aff.d, aff.e, aff.f);
 
@@ -1534,6 +1533,12 @@ export function Viewport({ docId }: { docId: string }) {
           ctx.strokeRect(x + 0.5, y + 0.5, w, h);
         }
         ctx.restore();
+      if (hf && docIdNow) {
+        drawHeaderFooterCanvas(ctx, hf, headerCtxFor(docIdNow)(pg), pvp, box.width, box.height, { invert });
+      }
+      if (wm && !wm.behind) {
+        drawWatermarkCanvas(ctx, wm, pg, pvp, box.width, box.height, { invert });
+      }
       }
 
       // Calibration regions (Viewports): faint dashed rect + a scale-label chip.
@@ -1563,6 +1568,12 @@ export function Viewport({ docId }: { docId: string }) {
           ctx.fillText(label, tl.x + 3, tl.y + 11);
         }
         ctx.restore();
+      if (hf && docIdNow) {
+        drawHeaderFooterCanvas(ctx, hf, headerCtxFor(docIdNow)(pg), pvp, box.width, box.height, { invert });
+      }
+      if (wm && !wm.behind) {
+        drawWatermarkCanvas(ctx, wm, pg, pvp, box.width, box.height, { invert });
+      }
       }
 
       /*
@@ -1724,6 +1735,12 @@ export function Viewport({ docId }: { docId: string }) {
         if (gb) drawGroupGrips(ctx, gb, pvp, mh);
       }
       ctx.restore();
+      if (hf && docIdNow) {
+        drawHeaderFooterCanvas(ctx, hf, headerCtxFor(docIdNow)(pg), pvp, box.width, box.height, { invert });
+      }
+      if (wm && !wm.behind) {
+        drawWatermarkCanvas(ctx, wm, pg, pvp, box.width, box.height, { invert });
+      }
       }
     });
   }
@@ -2322,6 +2339,100 @@ export function Viewport({ docId }: { docId: string }) {
   const loupeSeq = useRef(0);
   const [loupeAt, setLoupeAt] = useState<{ left: number; top: number } | null>(null);
 
+  const drawLoupeScene = useCallback(
+    (
+      c: HTMLCanvasElement,
+      ctx: CanvasRenderingContext2D,
+      bitmap: CanvasImageSource | null,
+      idx: number,
+      region: { x: number; y: number; w: number; h: number },
+      dispW: number,
+      dispH: number,
+      rot: PageRotation,
+    ) => {
+      ctx.clearRect(0, 0, c.width, c.height);
+      if (bitmap) {
+        ctx.drawImage(bitmap, 0, 0, c.width, c.height);
+      } else {
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, c.width, c.height);
+      }
+
+      const lScale = region.w > 0 ? c.width / region.w : 1;
+      const loupeVp: ViewportState = {
+        scale: lScale,
+        offsetX: -region.x * lScale,
+        offsetY: -region.y * lScale,
+      };
+      const sc = scene();
+      const markups = resolveConnectors(sc.markups);
+      const lm = layerMap(sc.layers);
+      const behavior = useSettingsStore.getState().settings.behavior;
+      const invert = behavior.invertPageColors;
+      const hairline = behavior.disableLineWeights;
+      const units = useSettingsStore.getState().settings.units;
+      const docCal = useCalibrationStore.getState().ofDoc(docId);
+      const wm = useWatermarkStore.getState().ofDoc(docId);
+      const hf = useHeaderFooterStore.getState().ofDoc(docId);
+      const { sw, sh } = sourceDims(dispW, dispH, rot);
+      const aff = rotationAffine(loupeVp, rot, sw, sh);
+      const byId = new Map(markups.map((m) => [m.id, m]));
+      const resolveMarkup = (id: string) => byId.get(id);
+
+      if (wm?.behind) {
+        drawWatermarkCanvas(ctx, wm, idx, loupeVp, dispW, dispH, { invert });
+      }
+
+      // Highlight wash pass multiplied over the raster inside the lens.
+      ctx.save();
+      if (aff) ctx.transform(aff.a, aff.b, aff.c, aff.d, aff.e, aff.f);
+      ctx.globalCompositeOperation = "multiply";
+      for (const m of markups) {
+        if (m.page !== idx || effectiveHidden(m, lm) || !hasWash(m)) continue;
+        drawMarkup(ctx, m, loupeVp, sh, { pass: "wash", invert, hairline });
+      }
+      ctx.restore();
+
+      // Ink pass for visible vector markups on the page.
+      ctx.save();
+      if (aff) ctx.transform(aff.a, aff.b, aff.c, aff.d, aff.e, aff.f);
+      const countSeq = new Map<string, number>();
+      for (const m of markups) {
+        if (m.page !== idx || effectiveHidden(m, lm)) continue;
+        let countIndex: number | undefined;
+        if (m.type === "count") {
+          const n = (countSeq.get(m.subject) ?? 0) + 1;
+          countSeq.set(m.subject, n);
+          countIndex = n;
+        }
+        const labelText = measureLabelText(m, docCal, units);
+        const legend =
+          m.type === "legend"
+            ? resolveLegend(m, markups, (p) => (docCal ? resolveCalibration(docCal, p) : undefined), units)
+            : undefined;
+        drawMarkup(ctx, m, loupeVp, sh, {
+          pass: "ink",
+          measureLabel: labelText?.value,
+          segmentLabels: labelText?.segments,
+          countIndex,
+          invert,
+          hairline,
+          resolveMarkup,
+          legend,
+        });
+      }
+      ctx.restore();
+
+      if (hf) {
+        drawHeaderFooterCanvas(ctx, hf, headerCtxFor(docId)(idx), loupeVp, dispW, dispH, { invert });
+      }
+      if (wm && !wm.behind) {
+        drawWatermarkCanvas(ctx, wm, idx, loupeVp, dispW, dispH, { invert });
+      }
+    },
+    [docId],
+  );
+
   const scheduleLoupe = useCallback(
     (sx: number, sy: number) => {
       const page = pageRef.current;
@@ -2329,6 +2440,8 @@ export function Viewport({ docId }: { docId: string }) {
       if (!page || !rt) return setLoupeAt(null);
       const activeBox = pageBox(pageStack(), pageIndexRef.current);
       const vp = activeBox ? anchoredVp(activeBox) : vpRef.current;
+      const dispW = activeBox ? activeBox.width : page.width;
+      const dispH = activeBox ? activeBox.height : page.height;
       // Top-down page points, the space `renderPageRegion` wants — the same
       // conversion the sharp path uses, not `screenToPdf`'s canonical y-up.
       const px = (sx - vp.offsetX) / vp.scale;
@@ -2336,22 +2449,32 @@ export function Viewport({ docId }: { docId: string }) {
       // ⚠ Off the sheet hides the lens rather than clamping to the nearest
       // corner: a lens showing a corner the cursor is not near is worse than no
       // lens, because it looks like it is working.
-      if (px < 0 || py < 0 || px > page.width || py > page.height) return setLoupeAt(null);
+      if (px < 0 || py < 0 || px > dispW || py > dispH) return setLoupeAt(null);
 
       setLoupeAt({ left: sx + 18, top: sy + 18 });
 
-      const region = loupeRegion(px, py, vp.scale, { width: page.width, height: page.height });
+      const region = loupeRegion(px, py, vp.scale, { width: dispW, height: dispH });
       const idx = pageIndexRef.current;
       const entry = resolvePageEntry(docId, idx);
-      if (entry?.blank) return setLoupeAt(null);
-      const renderer = (entry && sourceRendererFor(rt, entry)) || rt.renderer;
+      const rot = activeBox?.rotate ?? effectiveRotation(entry?.rotate);
       const seq = ++loupeSeq.current;
+      if (entry?.blank) {
+        requestAnimationFrame(() => {
+          if (seq !== loupeSeq.current) return;
+          const c = loupeCanvasRef.current;
+          const ctx = c?.getContext("2d");
+          if (!c || !ctx) return;
+          drawLoupeScene(c, ctx, null, idx, region, dispW, dispH, rot);
+        });
+        return;
+      }
+      const renderer = (entry && sourceRendererFor(rt, entry)) || rt.renderer;
       void renderer
         .renderPageRegion(
           entry?.sourceIndex ?? idx,
           loupeRenderScale(vp.scale),
           region,
-          effectiveRotation(entry?.rotate),
+          rot,
           entry?.crop,
         )
         .then((r) => {
@@ -2359,14 +2482,13 @@ export function Viewport({ docId }: { docId: string }) {
           const c = loupeCanvasRef.current;
           const ctx = c?.getContext("2d");
           if (!c || !ctx) return;
-          ctx.clearRect(0, 0, c.width, c.height);
-          ctx.drawImage(r.bitmap, 0, 0, c.width, c.height);
+          drawLoupeScene(c, ctx, r.bitmap, idx, region, dispW, dispH, rot);
         })
         .catch(() => {
           /* a page that will not render leaves the previous frame; not fatal */
         });
     },
-    [docId],
+    [docId, drawLoupeScene],
   );
 
   // Leaving the tool must clear the lens, or it hangs on screen over a tool
@@ -2410,6 +2532,12 @@ export function Viewport({ docId }: { docId: string }) {
     },
     [setViewport, scheduleSharp, paintRaster],
   );
+
+  useEffect(() => {
+    if (!isActiveDoc) return;
+    setViewport(vpRef.current);
+    bus.emit("viewport:changed", vpRef.current);
+  }, [isActiveDoc, setViewport]);
 
   /**
    * Has this document's first raster been fitted yet? See {@link showPage} —
@@ -2549,6 +2677,8 @@ export function Viewport({ docId }: { docId: string }) {
     // appear only on the next unrelated repaint.
     const unsubStitch = useStitchStore.subscribe(() => drawMarkupsRef.current());
     const unsubParagraph = useEditParagraphStore.subscribe(() => drawMarkupsRef.current());
+    const unsubHeaders = useHeaderFooterStore.subscribe(() => drawMarkupsRef.current());
+    const unsubWatermark = useWatermarkStore.subscribe(() => drawMarkupsRef.current());
 
     return () => {
       unsub();
@@ -2557,6 +2687,8 @@ export function Viewport({ docId }: { docId: string }) {
       unsubSpaces();
       unsubStitch();
       unsubParagraph();
+      unsubHeaders();
+      unsubWatermark();
       ro.disconnect();
       stack.destroy();
       stackRef.current = null;
@@ -2831,8 +2963,13 @@ export function Viewport({ docId }: { docId: string }) {
      * layout module was right, its caller simply never gave it the sizes.
      */
     if (pageViewMode !== "continuous" && !sideBySide) {
+      const hadStack = stackSizesRef.current !== null || layoutCacheRef.current !== null;
       stackSizesRef.current = null;
       layoutCacheRef.current = null;
+      if (hadStack) {
+        const v = fitActivePage(fitPage);
+        commit(v ?? vpRef.current);
+      }
       return;
     }
     let cancelled = false;
@@ -3369,7 +3506,8 @@ export function Viewport({ docId }: { docId: string }) {
        * document *behind* the dialog. Driven: 74 markups, one Delete pressed
        * inside an open chooser, 73 left — with the canvas hidden the whole time.
        */
-      if (isTyping(e.target) || !isActive() || fileDialogShowing()) return;
+      const modalOpen = typeof document !== "undefined" && document.querySelector(".modal-backdrop") !== null;
+      if (isTyping(e.target) || !isActive() || fileDialogShowing() || modalOpen) return;
       if (e.code === "Space") spaceHeld.current = true;
       const id = docIdRef.current;
 
@@ -3503,6 +3641,22 @@ export function Viewport({ docId }: { docId: string }) {
             break;
         }
         return;
+      }
+
+      const dir = nudgeDirectionFromKey(e.key);
+      if (dir && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const sc = scene();
+        const readOnly = useReadOnlyStore.getState().docs[id];
+        if (sc.selection.length > 0 && !readOnly) {
+          const step = e.shiftKey ? 10 : 1;
+          const { dx, dy } = nudgeDelta(dir, step, pageOrient().rotate);
+          const { before, after } = nudgeMarkups(sc.markups, sc.selection, sc.layers, dx, dy);
+          if (before.length > 0) {
+            e.preventDefault();
+            history.execute(new ModifyMarkupsCommand(id, before, after));
+            return;
+          }
+        }
       }
 
       /**
@@ -3867,7 +4021,7 @@ export function Viewport({ docId }: { docId: string }) {
     }
     const pt = docPoint(e);
     if (!pt) return;
-    modRef.current = { alt: e.altKey, shift: e.shiftKey };
+    modRef.current = { alt: e.altKey, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey };
     getTool(tool).onPointerDown(snapForTool(pt, e, tool), makeToolCtx());
     (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
   };
@@ -4092,7 +4246,7 @@ export function Viewport({ docId }: { docId: string }) {
     const tool = useSceneStore.getState().activeTool;
     if (isNavTool(tool) || isTextMarkTool(tool)) return; // text layer / nav: no ghost
     // Keep modifiers live during a drag (e.g. Shift = move a callout with its leaders).
-    modRef.current = { alt: e.altKey, shift: e.shiftKey };
+    modRef.current = { alt: e.altKey, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey };
     if (pt) getTool(tool).onPointerMove(snapForTool(pt, e, tool), makeToolCtx());
   };
 
@@ -4288,15 +4442,34 @@ export function Viewport({ docId }: { docId: string }) {
     // selection and offers Align / Distribute (they act on the whole selection).
     const sel = scene().selection;
     const multi = !!hit && sel.length >= 2 && sel.includes(hit.id);
-    const items = hit ? contextItemsFor(hit, pt) : [];
-    if (multi) items.unshift(...alignMenuItems(sel.length));
+    const items = hit
+      ? buildMarkupContextItems(hit, pt, {
+          docId: docIdRef.current,
+          scale: vpRef.current.scale,
+          scene,
+          formatBrushActive: () => !!useSceneStore.getState().formatBrush,
+          dispatch: (cmd, args) => void conductor.dispatch(cmd, args),
+          execute: (cmd) => history.execute(cmd),
+          emitPanelOpen: (panelId) => bus.emit("panel:open", { id: panelId }),
+          emitLegendEdit: (dId, mId) => bus.emit("legend:edit", { docId: dId, id: mId }),
+          getTool,
+          makeToolCtx,
+          openTextEditor,
+          openCalloutEditor,
+          openDimTextEditor,
+          openDimNoteEditor,
+          copySelection,
+          cutSelection,
+        })
+      : [];
+    if (multi) items.unshift(...alignMenuItems(sel.length, docIdRef.current, (cmd, args) => void conductor.dispatch(cmd, args)));
     // Empty space: offer Paste (at the cursor) + Paste in Place when the clipboard
     // has content, then the insert-at-cursor verbs (convention rule 2).
     if (!hit && hasClipboard()) {
       items.push({ label: "Paste here", onClick: () => pasteAt(pt) });
       items.push({ label: "Paste in Place", onClick: () => pasteInPlace() });
     }
-    if (!hit) items.push(...insertHereItems(pt, items.length > 0));
+    if (!hit) items.push(...insertHereItems(pt, items.length > 0, getTool, makeToolCtx));
     if (items.length === 0) {
       setCtxMenu(null);
       return; // nothing actionable under the cursor → let the native menu through
@@ -4318,292 +4491,6 @@ export function Viewport({ docId }: { docId: string }) {
   function searchForText(query: string): void {
     useSearchStore.getState().requestRun(query);
     bus.emit("search:run", undefined);
-  }
-
-  /** Align / distribute items for a multi-selection right-click (act on the whole
-   *  selection via the conductor, so they stay undoable + scriptable). */
-  function alignMenuItems(count: number): ContextMenuItem[] {
-    const align = (mode: string) => () => void conductor.dispatch("markup.align", { docId: docIdRef.current, mode });
-    const dist = (axis: string) => () => void conductor.dispatch("markup.distribute", { docId: docIdRef.current, axis });
-    const items: ContextMenuItem[] = [
-      { label: "Align Left", onClick: align("left") },
-      { label: "Align Right", onClick: align("right") },
-      { label: "Align Top", onClick: align("top") },
-      { label: "Align Bottom", onClick: align("bottom") },
-      { label: "Align Center", onClick: align("centerX") },
-      { label: "Align Middle", onClick: align("centerY") },
-    ];
-    if (count >= 3) {
-      items.push({ label: "Distribute Horizontally", separatorBefore: true, onClick: dist("horizontal") });
-      items.push({ label: "Distribute Vertically", onClick: dist("vertical") });
-    }
-    items.push({ label: "Align Width", separatorBefore: true, onClick: align("sizeW") });
-    items.push({ label: "Align Height", onClick: align("sizeH") });
-    items.push({ label: "Align Size", onClick: align("sizeWH") });
-    items.push({
-      label: "Group",
-      separatorBefore: true,
-      onClick: () => void conductor.dispatch("markup.group", { docId: docIdRef.current }),
-    });
-    return items;
-  }
-
-  /**
-   * The insert-at-cursor verbs for empty sheet (convention rule 2: "new tools
-   * that place things should offer their insert-at-cursor here").
-   *
-   * ⚠⚠ EACH ONE DRIVES THE TOOL ITSELF rather than building a markup. A menu
-   * that constructed its own Note would be a SECOND definition of what placing
-   * one means — a second copy of the size, the subject, the resolved style, the
-   * Recent-Tools recording — and the two would drift the first time either
-   * changed. `Tool` takes canonical `Point`s, not DOM events (the property the
-   * HANDOFF calls out as what makes tools testable), so the same down/up the
-   * Viewport sends on a click works from here.
-   *
-   * ⚠ Both halves are sent even for the tools that only act on one of them:
-   * Note and Flag place on UP, Insert Image on DOWN, and Stamp needs the pair.
-   * Sending both is what makes this one list rather than five special cases.
-   *
-   * ⚠ `getTool(id)` FALLS BACK TO SELECT SILENTLY (HANDOFF trap 12), so an id
-   * that stops existing would quietly turn "Add note here" into a click that
-   * selects nothing. Each entry is checked against the tool it resolved to, and
-   * a mismatch drops the item rather than shipping a dead one.
-   */
-  function insertHereItems(pt: Point, needsSeparator: boolean): ContextMenuItem[] {
-    const PLACERS: { id: string; label: string }[] = [
-      { id: "note", label: "Add note here" },
-      { id: "count", label: "Add count here" },
-      { id: "flag", label: "Add flag here" },
-      { id: "stamp", label: "Place stamp here" },
-      { id: "image", label: "Insert image here…" },
-    ];
-    const out: ContextMenuItem[] = [];
-    for (const p of PLACERS) {
-      const tool = getTool(p.id);
-      if (tool.id !== p.id) continue;
-      out.push({
-        label: p.label,
-        separatorBefore: needsSeparator && out.length === 0,
-        onClick: () => {
-          const ctx = makeToolCtx();
-          tool.onPointerDown(pt, ctx);
-          tool.onPointerUp(pt, ctx);
-        },
-      });
-    }
-    return out;
-  }
-
-  /** Build the context-menu items for the markup under the cursor (canonical pt). */
-  function contextItemsFor(hit: Markup, pt: Point): ContextMenuItem[] {
-    const id = docIdRef.current;
-    /**
-     * ⚠⚠ A LOCKED MARKUP USED TO RETURN NOTHING AT ALL, which made the lock a
-     * one-way door on the canvas: right-clicking it produced the native browser
-     * menu, so the only way back was the Markups List's own row menu or the
-     * Layers panel. Locking is meant to protect a markup from edits, not to hide
-     * the verb that undoes it.
-     *
-     * So a locked markup now gets the two verbs that are not edits — Unlock and
-     * Properties — and nothing else. ⚠ Layer-locking is reported rather than
-     * silently unlockable: `effectiveLocked` is true for both, but unsetting
-     * `locked` on a markup whose LAYER is locked changes a flag and leaves it
-     * exactly as immovable, which reads as a broken menu item. The layer is
-     * named instead, because that is where the user has to go.
-     */
-    if (effectiveLocked(hit, layerMap(scene().layers))) {
-      const layer = hit.layerId == null ? null : layerMap(scene().layers).get(hit.layerId);
-      const byLayer = !hit.locked && !!layer?.locked;
-      return [
-        byLayer
-          ? { label: `Locked by layer “${layer?.name ?? "?"}”`, onClick: () => {}, disabled: true }
-          : {
-              label: "Unlock",
-              onClick: () => void conductor.dispatch("markup.lock", { docId: id, ids: [hit.id], unlock: true }),
-            },
-        { label: "Properties", separatorBefore: true, onClick: () => bus.emit("panel:open", { id: "properties" }) },
-      ];
-    }
-    const snapTol = 12 / vpRef.current.scale; // "near a break point" for leader origin
-    const modify = (before: Markup, after: Markup) =>
-      history.execute(new ModifyMarkupsCommand(id, [before], [after]));
-    const items: ContextMenuItem[] = [];
-
-    if (hit.type === "text") {
-      const tx = hit;
-      items.push({ label: "Edit text", onClick: () => openTextEditor({ x: tx.x, y: tx.y + tx.height, markupId: tx.id }) });
-      items.push({
-        label: "Fit box to text",
-        onClick: () => {
-          const { width, height } = measureTextBox(tx.content, tx.fontSize, tx, tx.width);
-          modify(tx, { ...tx, width, height, y: tx.y + tx.height - height, autoSize: true });
-        },
-      });
-    } else if (hit.type === "callout") {
-      const co = hit;
-      items.push({ label: "Edit text", onClick: () => openCalloutEditor({ markupId: co.id }) });
-      // Right-clicking near a break point makes the new leader start FROM it.
-      items.push({
-        label: "Add leader",
-        separatorBefore: true,
-        onClick: () => {
-          const near = nearestCalloutBend(co, pt, snapTol);
-          const origin = near ? calloutBendPoint(co, near) : null;
-          const target = origin ? { x: origin.x + 40, y: origin.y - 24 } : undefined;
-          modify(co, appendCalloutLeader(co, target, origin));
-        },
-      });
-      items.push({ label: "Add break point here", onClick: () => modify(co, insertCalloutBend(co, pt)) });
-      // Remove options appear whenever there's something to remove (nearest to the
-      // click), not only when the cursor is right on a bend.
-      const bend = nearestCalloutBend(co, pt, Infinity);
-      if (bend) items.push({ label: "Remove break point", separatorBefore: true, onClick: () => modify(co, removeCalloutBend(co, bend)) });
-      if (co.leaders.length > 1) items.push({ label: "Remove leader", separatorBefore: !bend, onClick: () => modify(co, removeCalloutLeaderNear(co, pt)) });
-    } else if (hit.type === "arrow") {
-      const ar = hit;
-      items.push({
-        label: "Add leader",
-        onClick: () => {
-          const near = nearestArrowBend(ar, pt, snapTol);
-          const origin = near ? arrowBendPoint(ar, near) : null;
-          const target = origin ? { x: origin.x + 40, y: origin.y - 24 } : undefined;
-          modify(ar, appendArrowBranch(ar, target, origin));
-        },
-      });
-      items.push({ label: "Add break point here", onClick: () => modify(ar, insertArrowBend(ar, pt)) });
-      const bend = nearestArrowBend(ar, pt, Infinity);
-      if (bend) items.push({ label: "Remove break point", separatorBefore: true, onClick: () => modify(ar, removeArrowBend(ar, bend)) });
-      if ((ar.branches?.length ?? 0) > 0) items.push({ label: "Remove leader", separatorBefore: !bend, onClick: () => modify(ar, removeArrowBranchNear(ar, pt)) });
-    } else if (hit.type === "polyline" || hit.type === "polygon" || hit.type === "polylength" || hit.type === "area") {
-      items.push({ label: "Add point here", onClick: () => modify(hit, insertPolyVertex(hit, pt)) });
-      const vi = nearestPolyVertex(hit, pt, Infinity);
-      if (vi !== null) items.push({ label: "Remove point", separatorBefore: true, onClick: () => modify(hit, removePolyVertex(hit, vi)) });
-      /**
-       * §722 Convert Control Point — toggle the nearest vertex between a corner
-       * and an arc.
-       *
-       * ⚠ Offered only when `canArcVertex` agrees, which is the SAME predicate
-       * the toggle itself uses. An open chain's endpoints have no third point
-       * to fit a circle through, so the item is absent there rather than
-       * present-and-inert — a control that refuses silently is
-       * indistinguishable from a broken one (`runFlagAction`, B8).
-       *
-       * ⚠ The label says what it WILL do, not what the vertex currently is.
-       * A menu reading "Convert to arc" that produces a corner passes every
-       * check made afterwards — the F5 bookmark-structure lesson.
-       */
-      if (vi !== null && canArcVertex(hit, vi)) {
-        const isArc = !!(hit.points[vi] as { arc?: boolean }).arc;
-        items.push({
-          label: isArc ? "Convert point to corner" : "Convert point to arc",
-          onClick: () => modify(hit, togglePolyVertexArc(hit, vi)),
-        });
-      }
-    } else if (hit.type === "note") {
-      items.push({
-        label: hit.content ? "Edit note text" : "Add note text",
-        onClick: () => openTextEditor({ x: hit.x, y: hit.y + hit.height, markupId: hit.id }),
-      });
-    } else if (hit.type === "lengthdim") {
-      // ⚠ Both editors already existed and neither was reachable from here: a
-      // manual dimension's text opens on placement and on double-click, and the
-      // note editor only on double-click. Every other type that carries text
-      // offers "Edit …" on right-click (text, callout, note), so a Dimension was
-      // the one place where the verb existed and the menu did not say so.
-      const dim = hit;
-      if (dim.manual) {
-        items.push({
-          label: dim.manualText ? "Edit label text" : "Add label text",
-          onClick: () => openDimTextEditor(dim.id),
-        });
-      }
-      items.push({
-        // A measured dimension's value is computed, so the only text it owns is
-        // the note beside it — which is why this is not "Edit label" for both.
-        label: dim.labelComment ? "Edit note" : "Add note",
-        onClick: () => openDimNoteEditor(dim.id),
-      });
-    } else if (hit.type === "flag") {
-      items.push({
-        label: hit.label ? "Rename flag" : "Label flag",
-        onClick: () => {
-          const next = window.prompt("Flag label", hit.label ?? "");
-          if (next !== null) modify(hit, { ...hit, label: next.trim() || undefined });
-        },
-      });
-    } else if (hit.type === "legend") {
-      // §141 — what it totals, its title and how many rows: the legend's own settings.
-      items.push({ label: "Legend Settings…", onClick: () => bus.emit("legend:edit", { docId: id, id: hit.id }) });
-    } else if (hit.type === "image") {
-      // Capture-to-clipboard: a snapshot is only half-useful if it can't leave
-      // the app. Copies the bitmap itself, not the markup (that's Copy below).
-      items.push({
-        label: "Copy image to clipboard",
-        onClick: () => void conductor.dispatch("markup.copyImage", { docId: id, id: hit.id }),
-      });
-    }
-
-    // Flip (mirror across the selection center) — dispatched without ids so it
-    // flips the whole selection when multi-selected, or just this markup.
-    const flip = (axis: string) => () => void conductor.dispatch("markup.flip", { docId: id, axis });
-    items.push({ label: "Flip Horizontal", separatorBefore: items.length > 0, onClick: flip("horizontal") });
-    items.push({ label: "Flip Vertical", onClick: flip("vertical") });
-
-    // Clipboard (acts on the right-clicked markup — it was just selected).
-    items.push({ label: "Copy", separatorBefore: true, onClick: () => copySelection() });
-    items.push({ label: "Cut", onClick: () => cutSelection() });
-    items.push({ label: "Duplicate", onClick: () => void conductor.dispatch("markup.duplicate", { docId: id, ids: [hit.id] }) });
-    items.push({ label: "Delete", onClick: () => history.execute(new DeleteMarkupsCommand(id, [hit.id])) });
-    items.push({ label: "Hide", onClick: () => void conductor.dispatch("markup.hide", { docId: id, ids: [hit.id] }) });
-    if (hit.groupId) {
-      items.push({ label: "Ungroup", separatorBefore: true, onClick: () => void conductor.dispatch("markup.ungroup", { docId: id, ids: [hit.id] }) });
-    }
-
-    // Format Painter: copy this markup's appearance, or paint the copied one onto it.
-    items.push({ label: "Copy Format", separatorBefore: true, onClick: () => void conductor.dispatch("markup.copyFormat", { docId: id, id: hit.id }) });
-    if (useSceneStore.getState().formatBrush) {
-      items.push({ label: "Paste Format", onClick: () => void conductor.dispatch("markup.applyFormat", { docId: id, ids: [hit.id] }) });
-    }
-
-    // Z-order (all markups): later in the array draws on top.
-    const reorder = (op: ZOrderOp) => {
-      const sc = scene();
-      history.execute(new ReorderMarkupsCommand(id, sc.markups, reorderForZ(sc.markups, hit.id, op)));
-    };
-    items.push({ label: "Bring to Front", separatorBefore: true, onClick: () => reorder("front") });
-    items.push({ label: "Bring Forward", onClick: () => reorder("forward") });
-    items.push({ label: "Send Backward", onClick: () => reorder("backward") });
-    items.push({ label: "Send to Back", onClick: () => reorder("back") });
-    // ⚠ The last two of the documented baseline (ROADMAP "Standard markup
-    // context menu": …Hide · Lock · — · <type verbs> · — · Properties), and both
-    // were missing from every markup type. Lock in particular existed only in
-    // the Markups List, so the canvas could not protect what it had just drawn.
-    items.push({
-      label: "Lock",
-      separatorBefore: true,
-      onClick: () => void conductor.dispatch("markup.lock", { docId: id, ids: selectedIdsFor(hit) }),
-    });
-    items.push({
-      label: "Properties",
-      separatorBefore: true,
-      onClick: () => bus.emit("panel:open", { id: "properties" }),
-    });
-    return items;
-  }
-
-  /**
-   * The ids a markup verb should act on: the whole selection when the markup
-   * right-clicked is part of it, else just that markup.
-   *
-   * ⚠ Convention rule 4 (selection-count aware). The Markups List's row menu
-   * already works this way; the canvas menu mostly acts on `hit.id` alone
-   * because a fresh right-click collapses the selection to the hit — but a
-   * right-click INSIDE an existing multi-selection keeps the group, and acting
-   * on one of five there is the worse surprise.
-   */
-  function selectedIdsFor(hit: Markup): string[] {
-    const sel = scene().selection;
-    return sel.length > 1 && sel.includes(hit.id) ? sel : [hit.id];
   }
 
   // Text Highlight: read the current PDF-text selection, MERGE its per-line

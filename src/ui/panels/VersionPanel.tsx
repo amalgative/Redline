@@ -25,6 +25,9 @@ import type { VersionBump } from "../../engine/version/scheme";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
 import { PanelMenu, uiItem, usePanelMenu } from "./panelMenu";
 import { confirmAction } from "../../state/confirmStore";
+import { currentAuthor } from "../../state/authorStore";
+import { hasTauri } from "../../ipc/commands";
+import { useShell } from "../shell/ShellContext";
 
 /**
  * Version Control panel — local `.amed` commit history (`spec_hard.md` §H2).
@@ -45,6 +48,7 @@ import { confirmAction } from "../../state/confirmStore";
 export function VersionPanel({ api }: { api: DockviewPanelApi }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const orientation = useDockOrientation(api, wrapRef);
+  const shell = useShell();
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
   const doc = useDocumentsStore((s) => s.documents.find((d) => d.id === s.activeDocId) ?? null);
   const scene = useSceneStore((s) => (activeDocId ? s.scenes[activeDocId] : undefined) ?? EMPTY_SCENE);
@@ -56,8 +60,12 @@ export function VersionPanel({ api }: { api: DockviewPanelApi }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [mismatchHash, setMismatchHash] = useState<string | null>(null);
+  const [commitDraft, setCommitDraft] = useState<{ bump: VersionBump; message: string } | null>(null);
+  const [tagDraft, setTagDraft] = useState<{ commit: Commit; name: string } | null>(null);
 
   const amedPath = doc?.amedPath ?? null;
+  const desktop = hasTauri();
 
   const refresh = useCallback(async () => {
     if (!amedPath) {
@@ -73,6 +81,13 @@ export function VersionPanel({ api }: { api: DockviewPanelApi }) {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    setMismatchHash(null);
+    setCommitDraft(null);
+    setTagDraft(null);
+    setSel(null);
+  }, [activeDocId]);
 
   /**
    * ⚠⚠ Re-read when ANYTHING writes this document's history, not only when this
@@ -97,6 +112,7 @@ export function VersionPanel({ api }: { api: DockviewPanelApi }) {
     setBusy(true);
     setError(null);
     setNote(null);
+    setMismatchHash(null);
     try {
       const msg = await fn();
       if (msg) setNote(msg);
@@ -111,39 +127,54 @@ export function VersionPanel({ api }: { api: DockviewPanelApi }) {
     }
   };
 
-  const commitNow = (bump: VersionBump) =>
+  const commitNow = (bump: VersionBump) => {
+    if (!activeDocId || !amedPath) return;
+    setTagDraft(null);
+    setCommitDraft({ bump, message: "" });
+  };
+
+  const submitCommit = () => {
+    if (!commitDraft) return;
+    const message = commitDraft.message.trim();
+    const bump = commitDraft.bump;
+    if (!message) return;
+    setCommitDraft(null);
     void run(async () => {
       if (!activeDocId || !amedPath) return null;
       const rt = docRegistry.get(activeDocId);
       if (!rt) throw new Error("This document has no runtime — it is not open.");
-      const message = window.prompt("Commit message", "")?.trim();
-      if (!message) return null;
       const res = await commitMarkups(versionStoreFor(amedPath), {
         markups: scene.markups,
         pdfHash: await sheetHash(new Uint8Array(rt.pdfBytes), usePageModelStore.getState().modelOf(activeDocId)),
         message,
-        author: "you",
+        author: currentAuthor(activeDocId),
         timestamp: Date.now(),
         bump,
       });
-      // ⚠ Report `blobsWritten`, not the markup count. It is the number that
-      // shows the store is content-addressed — 1 on an ordinary commit, not 76.
-      return `${res.commit.version} — ${res.entryCount} markup(s), ${res.blobsWritten} new object(s).`;
+      return `Saved ${res.commit.version} (${res.entryCount} markup${res.entryCount === 1 ? "" : "s"}).`;
     });
+  };
 
   const restore = (c: Commit, force = false) =>
     void run(async () => {
       if (!activeDocId || !amedPath) return null;
       const rt = docRegistry.get(activeDocId);
       if (!rt) throw new Error("This document has no runtime — it is not open.");
-      const restored = await checkout(versionStoreFor(amedPath), c.hash, {
-        currentPdfHash: await sheetHash(new Uint8Array(rt.pdfBytes), usePageModelStore.getState().modelOf(activeDocId)),
-        force,
-      });
+      let restored;
+      try {
+        restored = await checkout(versionStoreFor(amedPath), c.hash, {
+          currentPdfHash: await sheetHash(new Uint8Array(rt.pdfBytes), usePageModelStore.getState().modelOf(activeDocId)),
+          force,
+        });
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        if (msg.includes("different base PDF")) setMismatchHash(c.hash);
+        throw e;
+      }
       const before = useSceneStore.getState().scenes[activeDocId]?.markups ?? [];
       // Routes the command bus, so one ⌘Z reverses it (§H2.6).
       history.execute(new RestoreCommitCommand(activeDocId, before, restored, c.version));
-      return `Restored ${c.version} — ${restored.length} markup(s). Undo to come back.`;
+      return `Restored ${c.version} (${restored.length} markup${restored.length === 1 ? "" : "s"}). Press Undo to revert.`;
     });
 
   /** A mismatch refuses by default; the override is a second, explicit click. */
@@ -161,14 +192,24 @@ export function VersionPanel({ api }: { api: DockviewPanelApi }) {
       return null;
     });
 
-  const tag = (c: Commit) =>
+  const tag = (c: Commit) => {
+    if (!amedPath) return;
+    setCommitDraft(null);
+    setSel(c.hash);
+    setTagDraft({ commit: c, name: tags.find((t) => t.commitHash === c.hash)?.name ?? "" });
+  };
+
+  const submitTag = () => {
+    if (!tagDraft || !amedPath) return;
+    const name = tagDraft.name.trim();
+    const target = tagDraft.commit;
+    if (!name) return;
+    setTagDraft(null);
     void run(async () => {
-      if (!amedPath) return null;
-      const name = window.prompt("Tag name", tags.find((t) => t.commitHash === c.hash)?.name ?? "")?.trim();
-      if (!name) return null;
-      await tagCommit(versionStoreFor(amedPath), name, c.hash);
-      return `Tagged ${c.version} as “${name}”.`;
+      await tagCommit(versionStoreFor(amedPath), name, target.hash);
+      return `Tagged ${target.version} as “${name}”.`;
     });
+  };
 
   /**
    * Compare a commit with the one after it — the question people actually ask —
@@ -205,7 +246,7 @@ export function VersionPanel({ api }: { api: DockviewPanelApi }) {
         widthPts: size.width,
         heightPts: size.height,
         layerId: sceneOfActiveLayer(),
-        author: "you",
+        author: currentAuthor(activeDocId),
         createdAt: Date.now(),
       });
       if (clouds.length) {
@@ -350,6 +391,36 @@ export function VersionPanel({ api }: { api: DockviewPanelApi }) {
       </div>
 
       <div className="pnl-body pnl-scroll" onContextMenu={bgMenu.open}>
+        {commitDraft && (
+          <div className="pnl-section">
+            <input
+              className="pnl-inp"
+              type="text"
+              autoFocus
+              value={commitDraft.message}
+              placeholder={`Commit message (${commitDraft.bump})…`}
+              aria-label="Commit message"
+              onChange={(e) => setCommitDraft({ ...commitDraft, message: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") submitCommit();
+                if (e.key === "Escape") setCommitDraft(null);
+              }}
+            />
+            <div className="pnl-btnrow" style={{ flexWrap: "wrap", marginTop: 4 }}>
+              <button
+                type="button"
+                className="pnl-btn"
+                disabled={busy || !commitDraft.message.trim()}
+                onClick={submitCommit}
+              >
+                Save commit
+              </button>
+              <button type="button" className="pnl-btn2" onClick={() => setCommitDraft(null)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
         {error && <p className="pnl-note err">{error}</p>}
         {note && !error && <p className="pnl-note">{note}</p>}
 
@@ -358,12 +429,24 @@ export function VersionPanel({ api }: { api: DockviewPanelApi }) {
         ) : !amedPath ? (
           // ⚠ An ANSWER, not an error — the same distinction `version.list`
           // draws. A plain PDF simply has no history yet.
-          <p className="pnl-note">
-            {doc.name} has no <code>.amed</code> project file, so it has no version history yet. Use{" "}
-            <strong>File ▸ Save As…</strong> to save the PDF to disk and start version history.
-          </p>
+          <div className="pnl-section">
+            <p className="pnl-note">
+              {desktop
+                ? <>Save as an <code>.amed</code> project to track local versions.</>
+                : <>Local <code>.amed</code> project version tracking requires the desktop app.</>}
+            </p>
+            <button
+              type="button"
+              className="pnl-btn"
+              disabled={!desktop}
+              title={desktop ? "Save this document as an .amed project" : "Local .amed version tracking requires the desktop app"}
+              onClick={() => shell.saveDocumentAs()}
+            >
+              Save Project…
+            </button>
+          </div>
         ) : commits.length === 0 ? (
-          <p className="pnl-note">No versions yet — commit to create a restore point you can come back to.</p>
+          <p className="pnl-note">No versions yet. Click Commit to save a restore point.</p>
         ) : (
           <ul className="pnl-hist" role="list">
             {commits
@@ -382,17 +465,10 @@ export function VersionPanel({ api }: { api: DockviewPanelApi }) {
                     title={`${c.version} — ${new Date(c.timestamp).toLocaleString()}`}
                   >
                     <span className="pnl-hist-main">
-                      {/* ⚠ No "current" badge and no chips here, and both are
-                          deliberate after opening the page.
-                          `.pnl-hist-row.current` ALREADY marks the head row —
-                          accent colour plus a "▸" prefix — so a badge would be
-                          a second, competing affordance for the same fact. And
-                          `.pnl-flag-chip` is not a text badge at all: it is a
-                          13×9px flag-shaped colour swatch with a `clip-path`,
-                          which sliced the word "current" into "curre:".
-                          `.pnl-hist-label` is `nowrap/ellipsis`, so anything
-                          added to it truncates rather than wraps. */}
-                      <span className="pnl-hist-label">{c.version}</span>
+                      <span className="pnl-hist-label">
+                        {sel === c.hash ? "▾ " : "▸ "}
+                        {c.version}
+                      </span>
                       <span className="pnl-hist-detail">
                         {c.message}
                         {tagsFor(c.hash).map((t) => ` · ${t}`).join("")}
@@ -402,23 +478,7 @@ export function VersionPanel({ api }: { api: DockviewPanelApi }) {
                   </button>
 
                   {sel === c.hash && (
-                    /* ⚠⚠ `flexWrap` is load-bearing, not tidiness. `.pnl-btnrow`
-                       is `display:flex` with no wrap and its children are
-                       `flex: 1 1 0` — but a flex item's default `min-width:auto`
-                       stops it shrinking below its own text, so a FOURTH button
-                       overflows the panel instead of squeezing. ✅ Measured:
-                       "Restore anyway" was reachable at a 560px panel and
-                       CLIPPED ENTIRELY OUT OF VIEW at ~313px, with the identical
-                       error state — the override for the most destructive verb
-                       here was width-dependent.
-
-                       ⚠ Inline rather than a rule: `.pnl-btnrow` is one of the
-                       341 selectors still identical to `amalgative_draft`'s, and
-                       this repo's precedent for that case is the `<pre>` in
-                       `ApprovalDialog` — inline styles are type-checked, scoped,
-                       and cost no second commit in a second repo. ⚠ Draft's copy
-                       has the same latent problem the day it grows a fourth
-                       button; that is offered in HANDOFF, not fixed from here. */
+                    /* ⚠⚠ `flexWrap` is load-bearing, not tidiness — see `panelControls.test.ts`. */
                     <div className="pnl-btnrow" style={{ flexWrap: "wrap" }}>
                       <button className="pnl-btn2" disabled={busy} onClick={() => restore(c)}>
                         Restore
@@ -434,17 +494,41 @@ export function VersionPanel({ api }: { api: DockviewPanelApi }) {
                       >
                         Compare ▸
                       </button>
-                      {/* ⚠ The override is styled like its neighbours on
-                          purpose: the design system has no danger variant, and
-                          giving this the ACCENT style would make the risky
-                          action look like the recommended one. The guard is the
-                          confirmation dialog, which names what will happen —
-                          not the colour. */}
-                      {error && error.includes("different base PDF") && (
+                      {mismatchHash === c.hash && (
                         <button className="pnl-btn2" disabled={busy} onClick={() => restoreAnyway(c)}>
                           Restore anyway
                         </button>
                       )}
+                    </div>
+                  )}
+                  {tagDraft?.commit.hash === c.hash && (
+                    <div className="pnl-section" style={{ marginTop: 4 }}>
+                      <input
+                        className="pnl-inp"
+                        type="text"
+                        autoFocus
+                        value={tagDraft.name}
+                        placeholder="Tag name…"
+                        aria-label="Tag name"
+                        onChange={(e) => setTagDraft({ ...tagDraft, name: e.target.value })}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") submitTag();
+                          if (e.key === "Escape") setTagDraft(null);
+                        }}
+                      />
+                      <div className="pnl-btnrow" style={{ flexWrap: "wrap", marginTop: 4 }}>
+                        <button
+                          type="button"
+                          className="pnl-btn"
+                          disabled={busy || !tagDraft.name.trim()}
+                          onClick={submitTag}
+                        >
+                          Save tag
+                        </button>
+                        <button type="button" className="pnl-btn2" onClick={() => setTagDraft(null)}>
+                          Cancel
+                        </button>
+                      </div>
                     </div>
                   )}
                 </li>

@@ -91,6 +91,7 @@ export function PalettesPanel({ api }: { api: DockviewPanelApi }) {
    * nothing on screen explaining why their next click filled a shape.
    */
   const [channel, setChannel] = useState<"stroke" | "fill">("stroke");
+  const [tab, setTab] = useState<"colors" | "lines" | "hatches">("colors");
   const [renaming, setRenaming] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
@@ -164,7 +165,7 @@ export function PalettesPanel({ api }: { api: DockviewPanelApi }) {
       history.execute(new ModifyMarkupsCommand(activeDocId, before, after));
       return;
     }
-    settingsEdit(channel === "stroke" ? "Stroke colour" : "Fill colour", () =>
+    settingsEdit(channel === "stroke" ? "Stroke color" : "Fill color", () =>
       useSettingsStore.getState().update((s) => {
         const slot = toolSlot(activeTool);
         const defaults = s.toolDefaults as unknown as Record<string, object>;
@@ -186,7 +187,7 @@ export function PalettesPanel({ api }: { api: DockviewPanelApi }) {
   const firstUserPalette = userPalettes[0];
 
   const removeColour = (p: ColorPalette, hex: string) =>
-    editPalettes("Remove colour", (list) => removePaletteColor(list, p.id, hex), `${hex} from ${p.name}`);
+    editPalettes("Remove color", (list) => removePaletteColor(list, p.id, hex), `${hex} from ${p.name}`);
 
   /**
    * The ROW menu — convention rule 3. A swatch's one verb is *remove*, which
@@ -212,183 +213,220 @@ export function PalettesPanel({ api }: { api: DockviewPanelApi }) {
 
   const deleteSet = async (p: ColorPalette) => {
     const ok = await confirmAction({
-      message: `Delete the palette “${p.name}”? Ctrl+Z undoes it while this panel has the undo scope.`,
+      message: `Delete palette “${p.name}”? (Undo with Ctrl+Z)`,
       confirmLabel: "Delete",
     });
     if (ok) editPalettes("Delete palette", (list) => deletePalette(list, p.id), p.name);
   };
 
+  const tabCount =
+    tab === "colors"
+      ? palettes.length
+      : tab === "lines"
+        ? lineStyleSets.length + 1
+        : hatchSets.length + 1;
+
   return (
     <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`} onPointerDown={claimSettingsUndo}>
       <div className="pnl-head">
         <span className="pnl-title">Palettes</span>
-        <span className="pnl-count">{palettes.length}</span>
+        <span className="pnl-count">{tabCount}</span>
       </div>
 
-      {/* Which channel a swatch paints. ⚠ `aria-pressed`, so a probe reads a
-          VALUE rather than the absence of a class — a check that can only fail
-          one way passes when the element is missing. */}
-      <div className="pnl-toolbar pal-target" role="group" aria-label="Apply colour to">
-        {(["stroke", "fill"] as const).map((c) => (
+      <div className="pnl-toolbar pnl-mode-row" role="tablist" aria-label="Asset type">
+        {(
+          [
+            { id: "colors", label: "Colors" },
+            { id: "lines", label: "Line Styles" },
+            { id: "hatches", label: "Hatches" },
+          ] as const
+        ).map((t) => (
           <button
-            key={c}
+            key={t.id}
             type="button"
-            className="pal-targetbtn"
-            aria-pressed={channel === c}
-            data-testid={`pal-target-${c}`}
-            onClick={() => setChannel(c)}
+            role="tab"
+            aria-selected={tab === t.id}
+            className={`tool${tab === t.id ? " sel" : ""}`}
+            onClick={() => setTab(t.id)}
           >
-            {c === "stroke" ? "Stroke" : "Fill"}
+            {t.label}
           </button>
         ))}
-        <span className="pnl-grow" />
-        <button
-          type="button"
-          className="pnl-btn pnl-btn--sm"
-          data-testid="pal-new"
-          onClick={() => setCreating(true)}
-        >
-          New palette
-        </button>
       </div>
 
-      <p className="pnl-note">
-        {selected.length
-          ? `Applies to ${selected.length} selected markup${selected.length === 1 ? "" : "s"}.`
-          : `Nothing selected — a swatch sets the ${activeTool} tool's default ${channel} colour.`}
-      </p>
+      {tab === "colors" && (
+        <>
+          <div className="pnl-toolbar pal-target" role="group" aria-label="Apply color to">
+            {(["stroke", "fill"] as const).map((c) => (
+              <button
+                key={c}
+                type="button"
+                className="pal-targetbtn"
+                aria-pressed={channel === c}
+                data-testid={`pal-target-${c}`}
+                onClick={() => setChannel(c)}
+              >
+                {c === "stroke" ? "Stroke" : "Fill"}
+              </button>
+            ))}
+            <span className="pnl-grow" />
+            <button
+              type="button"
+              className="pnl-btn pnl-btn--sm"
+              data-testid="pal-new"
+              onClick={() => setCreating(true)}
+            >
+              New palette
+            </button>
+          </div>
+
+          <p className="pnl-note">
+            {selected.length
+              ? `Applies to ${selected.length} selected markup${selected.length === 1 ? "" : "s"}.`
+              : `No selection — sets ${activeTool} default ${channel}.`}
+          </p>
+        </>
+      )}
 
       <div className="pnl-body pnl-scroll" onContextMenu={bgMenu.open}>
-        {creating && (
-          <form
-            className="pnl-inline"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const name = new FormData(e.currentTarget).get("name");
-              editPalettes("New palette", (list) => createPalette(list, String(name ?? "")));
-              setCreating(false);
-            }}
-          >
-            <input
-              className="pnl-inline-input"
-              name="name"
-              defaultValue="My palette"
-              aria-label="New palette name"
-              data-testid="pal-new-name"
-              autoFocus
-            />
-            <button type="submit" className="pnl-btn pnl-btn--sm" data-testid="pal-new-ok">
-              Add
-            </button>
-            <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => setCreating(false)}>
-              Cancel
-            </button>
-          </form>
+        {tab === "colors" && (
+          <>
+            {creating && (
+              <form
+                className="pnl-inline"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const name = new FormData(e.currentTarget).get("name");
+                  editPalettes("New palette", (list) => createPalette(list, String(name ?? "")));
+                  setCreating(false);
+                }}
+              >
+                <input
+                  className="pnl-inline-input"
+                  name="name"
+                  defaultValue="My palette"
+                  aria-label="New palette name"
+                  data-testid="pal-new-name"
+                  autoFocus
+                />
+                <button type="submit" className="pnl-btn pnl-btn--sm" data-testid="pal-new-ok">
+                  Add
+                </button>
+                <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => setCreating(false)}>
+                  Cancel
+                </button>
+              </form>
+            )}
+
+            {palettes.map((p) => {
+              const builtin = isBuiltinPalette(p.id);
+              const cap = capturable();
+              return (
+                <section className="pal-set" key={p.id} data-testid={`pal-set-${p.id}`}>
+                  <div className="pal-sethead">
+                    {renaming === p.id ? (
+                      <form
+                        className="pnl-inline"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const name = new FormData(e.currentTarget).get("name");
+                          editPalettes("Rename palette", (list) => renamePalette(list, p.id, String(name ?? "")));
+                          setRenaming(null);
+                        }}
+                      >
+                        <input className="pnl-inline-input" name="name" defaultValue={p.name} aria-label="Palette name" autoFocus />
+                        <button type="submit" className="pnl-btn pnl-btn--sm">
+                          Rename
+                        </button>
+                      </form>
+                    ) : (
+                      <span className="pal-name">{p.name}</span>
+                    )}
+                    <span className="pnl-count">{p.colors.length}</span>
+                    {builtin ? (
+                      <span className="pnl-sub">built-in</span>
+                    ) : (
+                      <>
+                        {cap && (
+                          <button
+                            type="button"
+                            className="pnl-btn pnl-btn--sm"
+                            title={`Capture ${cap} into “${p.name}”`}
+                            onClick={() => editPalettes("Capture color", (list) => addPaletteColor(list, p.id, cap), cap)}
+                          >
+                            Capture
+                          </button>
+                        )}
+                        <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => setRenaming(p.id)}>
+                          Rename
+                        </button>
+                        <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => void deleteSet(p)}>
+                          Delete
+                        </button>
+                      </>
+                    )}
+                  </div>
+
+                  <div className="pal-grid">
+                    {p.colors.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        className="pal-sw"
+                        style={{ background: c }}
+                        aria-label={`${c} — apply as ${channel} color`}
+                        title={builtin ? c : `${c} (right-click to remove)`}
+                        onClick={() => applyColor(c)}
+                        onContextMenu={(e) => swatchMenu(e, p, c)}
+                      />
+                    ))}
+                    {!builtin && p.colors.length < MAX_PALETTE_COLORS && (
+                      <label className="pal-add" title="Add a color to this palette">
+                        +
+                        <input
+                          type="color"
+                          aria-label={`Add a color to ${p.name}`}
+                          data-testid={`pal-add-${p.id}`}
+                          onChange={(e) => editPalettes("Add color", (list) => addPaletteColor(list, p.id, e.target.value))}
+                        />
+                      </label>
+                    )}
+                  </div>
+                  {!builtin && p.colors.length === 0 && (
+                    <p className="pnl-note">Empty. Click + or capture from a selected markup.</p>
+                  )}
+                </section>
+              );
+            })}
+
+            <div className="pnl-btnrow">
+              <button
+                type="button"
+                className="pnl-btn"
+                data-testid="pal-capture"
+                disabled={!firstUserPalette || capturable() === null}
+                title={
+                  !firstUserPalette
+                    ? "Create a palette first"
+                    : capturable() === null
+                      ? `Select a markup with a ${channel} color to capture`
+                      : `Save ${capturable()} into “${firstUserPalette.name}”`
+                }
+                onClick={() => {
+                  const c = capturable();
+                  if (c && firstUserPalette) {
+                    editPalettes("Capture color", (list) => addPaletteColor(list, firstUserPalette.id, c), c);
+                  }
+                }}
+              >
+                Capture {channel} color
+              </button>
+            </div>
+          </>
         )}
 
-        {palettes.map((p) => {
-          const builtin = isBuiltinPalette(p.id);
-          return (
-            <section className="pal-set" key={p.id} data-testid={`pal-set-${p.id}`}>
-              <div className="pal-sethead">
-                {renaming === p.id ? (
-                  <form
-                    className="pnl-inline"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const name = new FormData(e.currentTarget).get("name");
-                      editPalettes("Rename palette", (list) => renamePalette(list, p.id, String(name ?? "")));
-                      setRenaming(null);
-                    }}
-                  >
-                    <input className="pnl-inline-input" name="name" defaultValue={p.name} aria-label="Palette name" autoFocus />
-                    <button type="submit" className="pnl-btn pnl-btn--sm">
-                      Rename
-                    </button>
-                  </form>
-                ) : (
-                  <span className="pal-name">{p.name}</span>
-                )}
-                <span className="pnl-count">{p.colors.length}</span>
-                {builtin ? (
-                  /* ⚠ Said out loud rather than left to be inferred from the
-                     absent buttons: an empty space is not a reason. */
-                  <span className="pnl-sub">built-in</span>
-                ) : (
-                  <>
-                    <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => setRenaming(p.id)}>
-                      Rename
-                    </button>
-                    <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => void deleteSet(p)}>
-                      Delete
-                    </button>
-                  </>
-                )}
-              </div>
-
-              <div className="pal-grid">
-                {p.colors.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    className="pal-sw"
-                    style={{ background: c }}
-                    aria-label={`${c} — apply as ${channel} colour`}
-                    title={builtin ? c : `${c} (right-click to remove)`}
-                    onClick={() => applyColor(c)}
-                    onContextMenu={(e) => swatchMenu(e, p, c)}
-                  />
-                ))}
-                {!builtin && p.colors.length < MAX_PALETTE_COLORS && (
-                  <label className="pal-add" title="Add a colour to this palette">
-                    +
-                    <input
-                      type="color"
-                      aria-label={`Add a colour to ${p.name}`}
-                      data-testid={`pal-add-${p.id}`}
-                      onChange={(e) => editPalettes("Add colour", (list) => addPaletteColor(list, p.id, e.target.value))}
-                    />
-                  </label>
-                )}
-              </div>
-              {!builtin && p.colors.length === 0 && (
-                <p className="pnl-note">Empty — use + to add a colour, or select a markup and capture its colour.</p>
-              )}
-            </section>
-          );
-        })}
-
-        {/* ⚠ Disabled WITH its reason when there is nothing to capture, per the
-            house rule the Folder panel sets: a greyed control that does not say
-            why is the worst kind. */}
-        <div className="pnl-btnrow">
-          <button
-            type="button"
-            className="pnl-btn"
-            data-testid="pal-capture"
-            disabled={!firstUserPalette || capturable() === null}
-            title={
-              !firstUserPalette
-                ? "Create a palette first — a captured colour needs somewhere to go"
-                : capturable() === null
-                  ? `Select a markup with a ${channel} colour to capture it`
-                  : `Save ${capturable()} into “${firstUserPalette.name}”`
-            }
-            onClick={() => {
-              const c = capturable();
-              if (c && firstUserPalette) {
-                editPalettes("Capture colour", (list) => addPaletteColor(list, firstUserPalette.id, c), c);
-              }
-            }}
-          >
-            Capture {channel} colour
-          </button>
-        </div>
-
-        {/* ── §725 line styles and §796 hatch patterns: EDITORS, since 0.8.0 ── */}
-
-        <LineStyleSection sets={lineStyleSets} edit={editLineStyles} />
-        <HatchSection sets={hatchSets} edit={editHatches} />
+        {tab === "lines" && <LineStyleSection sets={lineStyleSets} edit={editLineStyles} />}
+        {tab === "hatches" && <HatchSection sets={hatchSets} edit={editHatches} />}
       </div>
 
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}

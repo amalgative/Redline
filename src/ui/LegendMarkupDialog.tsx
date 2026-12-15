@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Toggle } from "./common/Toggle";
 import { MAX_LEGEND_ROWS, type LegendMarkupScope } from "../engine/measure/legendMarkup";
 import type { LegendMarkup } from "../engine/scene/markup";
+import { useModalEscape } from "./useModalEscape";
 
 /**
  * §141 — one PLACED legend's settings: what it totals, its title, takeoffs only, how many rows.
@@ -35,12 +36,14 @@ export function LegendMarkupDialog({
     setMaxRows(legend.maxRows || 20);
   }, [legend]);
 
+  useModalEscape(legend !== null, onClose);
+
   if (!legend) return null;
   const isToolSet = legend.scope === "toolset";
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" data-legend-dialog onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Legend Settings" data-legend-dialog onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
           <strong>Legend Settings</strong>
         </header>
@@ -81,8 +84,7 @@ export function LegendMarkupDialog({
             />
           </label>
           <p className="hint">
-            The rows are counted from the drawing every time it is shown or saved — a legend is never typed in.
-            Drag the legend to move it; drag a corner to resize it.
+            Rows update live from drawing markups. Drag the legend to move or a corner handle to resize.
           </p>
         </div>
         <footer className="modal-foot">

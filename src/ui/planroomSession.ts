@@ -460,6 +460,15 @@ export function reportPlanroomPresence(fileId: string, p: Partial<Presence>): vo
 /** The session this module is using. `null` when not in one. */
 export const currentPlanroomSession = (): PlanroomSession | null => session;
 
+/** Update the recorded version of an open Plan Room file after in-place slip-sheet. */
+export function updatePlanroomRoomVersion(fileId: string, version: number): void {
+  usePlanroomStore.setState((st) => {
+    const cur = st.rooms[fileId];
+    if (!cur || cur.version === version) return st;
+    return { rooms: { ...st.rooms, [fileId]: { ...cur, version } } };
+  });
+}
+
 /** Dismiss a file's §63.15 merge report (the Plan Room shows it as the Huddles panel does). */
 export function dismissPlanroomMerge(fileId: string): void {
   usePlanroomStore.setState((st) => {

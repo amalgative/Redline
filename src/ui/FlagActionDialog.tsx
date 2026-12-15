@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useModalEscape } from "./useModalEscape";
 import {
   FLAG_ACTION_DEFERRED,
   FLAG_ACTION_LABELS,
@@ -26,6 +27,8 @@ const KINDS: FlagActionKind[] = ["jumpPage", "jumpPlace", "jumpSpace", "snapshot
 
 interface Props {
   flag: FlagView | null;
+  /** Heading for the dialog ("Flag Action" or "Link Action"). */
+  dialogTitle?: string;
   /** Pages in the document, for the Jump to Page bound. */
   pageCount: number;
   /** A rectangle just dragged with Get Rectangle, awaiting this dialog. */
@@ -37,7 +40,9 @@ interface Props {
   onApply: (a: FlagAction) => void;
 }
 
-export function FlagActionDialog({ flag, pageCount, pickedRect, onGetRectangle, onClose, onApply }: Props) {
+export function FlagActionDialog({ flag, dialogTitle, pageCount, pickedRect, onGetRectangle, onClose, onApply }: Props) {
+  const heading = dialogTitle ?? "Flag Action";
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const [kind, setKind] = useState<FlagActionKind>("jumpPage");
   const [page, setPage] = useState("1");
   const [zoom, setZoom] = useState<NonNullable<FlagAction["zoom"]>>("inherit");
@@ -71,6 +76,14 @@ export function FlagActionDialog({ flag, pageCount, pickedRect, onGetRectangle, 
       setRect(pickedRect);
     }
   }, [pickedRect]);
+
+  useModalEscape(!!flag, onClose, { capture: true });
+
+  useEffect(() => {
+    if (!flag) return;
+    const id = window.setTimeout(() => dialogRef.current?.focus(), 0);
+    return () => window.clearTimeout(id);
+  }, [flag]);
 
   if (!flag) return null;
 
@@ -109,9 +122,17 @@ export function FlagActionDialog({ flag, pageCount, pickedRect, onGetRectangle, 
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.key === "Escape" && onClose()}>
+      <div
+        ref={dialogRef}
+        className="modal"
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label={heading}
+        onClick={(e) => e.stopPropagation()}
+      >
         <header className="modal-head">
-          <strong>Flag Action</strong>
+          <strong>{heading}</strong>
           <span className="hint">{flag.title}</span>
         </header>
         <div className="modal-body">
@@ -150,10 +171,7 @@ export function FlagActionDialog({ flag, pageCount, pickedRect, onGetRectangle, 
                   <option value="fitWidth">Fit Width</option>
                 </select>
               </label>
-              <p className="hint">
-                Jumps within this document. The spec's cross-document “Jump To” list needs multi-document
-                targeting, which isn't wired yet.
-              </p>
+              <p className="hint">Jumps to the target page within this document.</p>
             </>
           )}
 

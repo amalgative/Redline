@@ -1,6 +1,7 @@
 import { ColorField } from "./common/ColorField";
 import { Select } from "./common/Select";
 import { Toggle } from "./common/Toggle";
+import { useModalEscape } from "./useModalEscape";
 import { COLOR_FIELD_TEXT } from "./colorFieldText";
 import { LINE_STYLE_OPTS } from "./lineStyles";
 import { HATCH_IDS, HATCH_LABEL, type HatchId } from "../engine/scene/hatch";
@@ -49,6 +50,7 @@ const fromPct = (raw: string, fallback: number) => {
 };
 
 export function StitchAppearanceDialog({ kind, name, style, onChange, onClose }: Props) {
+  useModalEscape(true, onClose);
   const region = kind === "region";
   const base = region ? DEFAULT_REGION_STYLE : DEFAULT_MATCHLINE_STYLE;
   const set = (patch: Partial<StitchStyle>) => onChange({ ...style, ...patch });
@@ -56,7 +58,7 @@ export function StitchAppearanceDialog({ kind, name, style, onChange, onClose }:
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" data-testid="stitch-appearance" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={`Appearance — ${name}`} data-testid="stitch-appearance" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
           <strong>{`Appearance — ${name}`}</strong>
         </header>
@@ -68,7 +70,7 @@ export function StitchAppearanceDialog({ kind, name, style, onChange, onClose }:
 
           <label className="frow">
             <span>Color</span>
-            <ColorField text={COLOR_FIELD_TEXT} value={style.strokeColor} ariaLabel="Line colour" allowNone={false}
+            <ColorField text={COLOR_FIELD_TEXT} value={style.strokeColor} ariaLabel="Line color" allowNone={false}
               defaultColor={base.strokeColor} onChange={(v) => v && set({ strokeColor: v })} />
           </label>
           <label className="frow">
@@ -98,7 +100,7 @@ export function StitchAppearanceDialog({ kind, name, style, onChange, onClose }:
             <>
               <label className="frow">
                 <span>Fill color</span>
-                <ColorField text={COLOR_FIELD_TEXT} value={style.fillColor} ariaLabel="Fill colour"
+                <ColorField text={COLOR_FIELD_TEXT} value={style.fillColor} ariaLabel="Fill color"
                   defaultColor={base.fillColor ?? style.strokeColor} onChange={(v) => set({ fillColor: v })} />
               </label>
               <label className="frow">
@@ -126,9 +128,9 @@ export function StitchAppearanceDialog({ kind, name, style, onChange, onClose }:
                   }} />
               </label>
               {style.fillColor === null ? (
-                <p className="hint">A hatch and Highlight need a fill colour — they are drawn in and over the fill.</p>
+                <p className="hint">Hatch patterns and Highlight require a fill color.</p>
               ) : (
-                <p className="hint">The hatch is drawn in the line colour.</p>
+                <p className="hint">The hatch is drawn in the line color.</p>
               )}
             </>
           ) : null}

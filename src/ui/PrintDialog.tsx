@@ -5,6 +5,7 @@ import { PdfJsRenderer } from "../engine/render/PdfJsRenderer";
 import { MEDIA, LETTER, defaultPrintJob, type MediaSize, type PrintJob } from "../engine/print/job";
 import { printHost, unsupportedSpoolOptions, type PrinterInfo } from "../engine/print/spool";
 import { composeDocumentForPrint, describeExcluded, type PrintComposeResult } from "../engine/print/printRun";
+import { useModalEscape } from "./useModalEscape";
 
 /**
  * File ▸ Print (`Feature_list.md:62`, §H3).
@@ -146,6 +147,7 @@ export function PrintDialog({
   const [previewing, setPreviewing] = useState(false);
   const [previewPage, setPreviewPage] = useState(0);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
 
   const job: PrintJob = useMemo(() => {
     const base = defaultPrintJob(docId ?? "");
@@ -309,12 +311,13 @@ export function PrintDialog({
     onClose();
   }, [printer, busyReason, job, onPrint, onClose]);
 
+  useModalEscape(open, onClose, { capture: true });
+
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+    const id = window.setTimeout(() => dialogRef.current?.focus(), 0);
+    return () => window.clearTimeout(id);
+  }, [open]);
 
   if (!open) return null;
 
@@ -327,7 +330,15 @@ export function PrintDialog({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
+      <div
+        ref={dialogRef}
+        className="modal modal-wide"
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title ?? "Print"}
+        onClick={(e) => e.stopPropagation()}
+      >
         <header className="modal-head">
           <strong>{title ?? "Print"}</strong>
         </header>
@@ -521,8 +532,8 @@ export function PrintDialog({
             <Toggle label="Print markups" checked={markups} onChange={setMarkups} />
             <Toggle label="Print form fields" checked={formFields} onChange={setFormFields} />
             <Toggle label="Append markup summary" checked={appendix} onChange={setAppendix} />
-            <Toggle label="Centre on sheet" checked={centerOnSheet} onChange={setCenterOnSheet} />
-            <Toggle label="Greyscale" checked={grayscale} onChange={setGrayscale} />
+            <Toggle label="Center on sheet" checked={centerOnSheet} onChange={setCenterOnSheet} />
+            <Toggle label="Grayscale" checked={grayscale} onChange={setGrayscale} />
 
             <label className="frow">
               <span>Banner</span>

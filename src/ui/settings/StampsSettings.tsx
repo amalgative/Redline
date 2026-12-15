@@ -15,23 +15,17 @@ export function StampsSettings() {
     <section>
       <h4>Dynamic stamps</h4>
       <p className="hint">
-        Dynamic stamps live in the Stamp Collection panel under “Dynamic Stamps”. When placed,
-        their tokens resolve to text you can still edit: <code>{"{date}"}</code>,{" "}
+        Dynamic stamps resolve tokens when placed (editable afterward): <code>{"{date}"}</code>,{" "}
         <code>{"{time}"}</code>, <code>{"{datetime}"}</code>, <code>{"{user}"}</code>,{" "}
         <code>{"{title}"}</code>, <code>{"{initials}"}</code>, <code>{"{file}"}</code>,{" "}
         <code>{"{filestem}"}</code>, <code>{"{page}"}</code>, <code>{"{pages}"}</code>,{" "}
         <code>{"{sheet}"}</code>, <code>{"{rev}"}</code>, <code>{"{bates}"}</code>,{" "}
-        <code>{"{count}"}</code>, and <code>{"{alpha}"}</code>. The
-        same tokens work in a composite stamp's text — so a saved detail callout can
-        auto-number itself.
+        <code>{"{count}"}</code>, <code>{"{alpha}"}</code>. Same tokens work in custom composite stamps.
       </p>
 
       <h4>Revision</h4>
       <p className="hint">
-        The value <code>{"{rev}"}</code> resolves to — typed once per issue, then stamped
-        across the set. <code>{"{sheet}"}</code> needs no setting: it reads the sheet's own
-        label (an override from the Pages panel, else the PDF's page label, else the page
-        number).
+        Sets <code>{"{rev}"}</code>. <code>{"{sheet}"}</code> uses the sheet label (Pages override, PDF label, or page number).
       </p>
       <label className="frow"><span>Revision <code>{"{rev}"}</code></span>
         <input type="text" value={settings.stampVars.rev} placeholder="e.g. 3 or B"
@@ -58,12 +52,11 @@ export function StampsSettings() {
         <span className="hint">
           {`${settings.bates.prefix}${String(settings.bates.next).padStart(settings.bates.digits, "0")}${settings.bates.suffix}`}
         </span></label>
-      <button className="btn" onClick={() => setBates({ next: 1 })}>Reset counter to 1</button>
+      <button type="button" className="tool" onClick={() => setBates({ next: 1 })}>Reset counter to 1</button>
 
       <h4>Auto-increment counters</h4>
       <p className="hint">
-        A stamp (or composite-stamp text) whose text embeds <code>{"{count}"}</code> or{" "}
-        <code>{"{alpha}"}</code> advances the matching counter each time it's placed.
+        Stamps containing <code>{"{count}"}</code> or <code>{"{alpha}"}</code> advance that counter when placed.
       </p>
       <label className="frow"><span>Next number <code>{"{count}"}</code></span>
         <input type="number" min={0} value={settings.counters.count}
@@ -71,8 +64,8 @@ export function StampsSettings() {
       <label className="frow"><span>Next letter <code>{"{alpha}"}</code></span>
         <span className="hint">{alphaLabel(settings.counters.alpha)}</span></label>
       <div className="frow">
-        <button className="btn" onClick={() => setCounters({ count: 1 })}>Reset number</button>
-        <button className="btn" onClick={() => setCounters({ alpha: 0 })}>Reset letter to A</button>
+        <button type="button" className="tool" onClick={() => setCounters({ count: 1 })}>Reset number</button>
+        <button type="button" className="tool" onClick={() => setCounters({ alpha: 0 })}>Reset letter to A</button>
       </div>
     </section>
   );

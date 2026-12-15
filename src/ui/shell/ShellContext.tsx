@@ -128,13 +128,15 @@ export interface ShellApi {
   /** §34.6 — Document ▸ Save a Tagged Copy… ⚠ Writes a NEW file; the open document is untouched. */
   saveTaggedCopy: () => void;
   /**
-   * §H4a — measure how skewed the scanned sheets are, and REPORT.
-   *
-   * ⚠ It changes nothing. Applying a correction means replacing a page's
-   * content with a raster, which would silently flatten a vector sheet — see
-   * `engine/ocr/pageSkew.ts` for why that half is not built yet.
+   * §H4a — measure how skewed the scanned sheets are, and REPORT without changing bytes.
    */
   checkScanSkew: () => void;
+  /**
+   * §H4a — straighten (and optionally despeckle) scanned image pages in place.
+   * Refuses signed documents and skips pages containing vector geometry or
+   * visible text so CAD drawings are never flattened to pixels.
+   */
+  straightenScans: () => void;
   /**
    * §H4d Document ▸ Recognise Text (OCR) — append an invisible, searchable text
    * layer to the scanned pages.
@@ -189,7 +191,7 @@ export interface ShellApi {
   exportMarkups: (format: MarkupsExportFormat) => void;
   /** Import markups from a JSON envelope into the active doc (undoable). */
   importMarkups: () => void;
-  openSettings: () => void;
+  openSettings: (section?: { group: string; sub?: string }) => void;
   /** Toggle a dockable panel's visibility. */
   togglePanel: (id: PanelId) => void;
   /** Whether a panel is currently present in the layout. */

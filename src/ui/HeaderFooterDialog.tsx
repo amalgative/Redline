@@ -3,6 +3,7 @@ import {
   DEFAULT_HEADER_FOOTER, isEmptyHeaderFooter, resolveSlot,
   type HeaderCtx, type HeaderFooterConfig, type SlotName,
 } from "../engine/headers/headers";
+import { useModalEscape } from "./useModalEscape";
 
 /**
  * Document ▸ Headers & Footers (§267-271, §736-740).
@@ -28,6 +29,7 @@ const SLOTS: SlotName[] = ["left", "center", "right"];
 
 export function HeaderFooterDialog({ open, initial, sample, onClose, onApply }: Props) {
   const [cfg, setCfg] = useState<HeaderFooterConfig>(initial ?? DEFAULT_HEADER_FOOTER);
+  useModalEscape(open, onClose);
   if (!open) return null;
 
   const setSlot = (band: "header" | "footer", slot: SlotName, value: string) =>
@@ -38,7 +40,7 @@ export function HeaderFooterDialog({ open, initial, sample, onClose, onApply }: 
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Headers and Footers" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head"><strong>Headers &amp; Footers</strong></header>
         <div className="modal-body">
           {(["header", "footer"] as const).map((band) => (
@@ -49,6 +51,7 @@ export function HeaderFooterDialog({ open, initial, sample, onClose, onApply }: 
                   <span>{slot[0].toUpperCase() + slot.slice(1)}</span>
                   <input
                     type="text"
+                    autoFocus={band === "header" && slot === "left"}
                     value={cfg[band][slot]}
                     onChange={(e) => setSlot(band, slot, e.target.value)}
                   />
@@ -69,7 +72,7 @@ export function HeaderFooterDialog({ open, initial, sample, onClose, onApply }: 
               onChange={(e) => setCfg((c) => ({ ...c, margin: Math.max(0, Number(e.target.value) || 0) }))} />
           </label>
           <label className="frow">
-            <span>Colour</span>
+            <span>Color</span>
             <input type="color" value={cfg.color}
               onChange={(e) => setCfg((c) => ({ ...c, color: e.target.value }))} />
           </label>
@@ -87,7 +90,12 @@ export function HeaderFooterDialog({ open, initial, sample, onClose, onApply }: 
         </div>
         <footer className="modal-foot">
           {/* §269-271: Add / Edit are one dialog; Remove is clearing it. */}
-          <button className="tool" onClick={() => { onApply(null); onClose(); }} disabled={isEmptyHeaderFooter(initial)}>
+          <button
+            className="tool"
+            onClick={() => { onApply(null); onClose(); }}
+            disabled={isEmptyHeaderFooter(initial)}
+            title={isEmptyHeaderFooter(initial) ? "No header or footer is currently saved" : undefined}
+          >
             Remove
           </button>
           <span className="spacer" />

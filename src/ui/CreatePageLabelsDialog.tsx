@@ -1,6 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Select } from "./common/Select";
 import { parsePageRange } from "../engine/export/pageOps";
+import { useModalEscape } from "./useModalEscape";
 
 /**
  * Document ▸ Create Page Labels dialog (Feature_list "Create Page Labels": create
@@ -23,6 +24,7 @@ interface Props {
 }
 
 export function CreatePageLabelsDialog({ open, pageCount, hasRegion, onClose, onCreate, onDrawRegion }: Props) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const [source, setSource] = useState<LabelSource>("bookmarks");
   const [range, setRange] = useState("");
 
@@ -33,6 +35,14 @@ export function CreatePageLabelsDialog({ open, pageCount, hasRegion, onClose, on
   }, [range, pageCount]);
 
   const valid = indices.length > 0;
+
+  useModalEscape(open, onClose, { capture: true });
+
+  useEffect(() => {
+    if (!open) return;
+    const id = window.setTimeout(() => dialogRef.current?.focus(), 0);
+    return () => window.clearTimeout(id);
+  }, [open]);
 
   if (!open) return null;
 
@@ -50,12 +60,20 @@ export function CreatePageLabelsDialog({ open, pageCount, hasRegion, onClose, on
 
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "Enter") submit();
-    else if (e.key === "Escape") onClose();
   };
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} onKeyDown={onKey}>
+      <div
+        ref={dialogRef}
+        className="modal"
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Create Page Labels"
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={onKey}
+      >
         <header className="modal-head">
           <strong>Create Page Labels</strong>
         </header>

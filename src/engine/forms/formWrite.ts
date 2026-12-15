@@ -3,6 +3,12 @@ import { canonicalToUser, type PdfBox, type Quarter } from "../export/pageTransf
 import { assertNotSigned } from "./formValues";
 import { sweepOrphans, transitiveClosure } from "../documents/objectGraph";
 import type { FormFieldType } from "./forms";
+import {
+  serializeCalcAction,
+  serializeFormatAction,
+  type FormFieldCalc,
+  type FormFieldFormat,
+} from "./formCalc";
 import { pdfText } from "../pdfText";
 
 /**
@@ -408,14 +414,10 @@ const ANNOT_HIDDEN = 1 << 1;
 /**
  * The per-type field properties this editor can write (§1688).
  *
- * ⚠⚠ **Formatting, validation and calculation scripts are NOT here.** Those are
- * `/AA` JavaScript, which needs the 🔴 JS interpreter (`TODO.md` tier E, and the
- * same overlap `F8` records). A properties editor that wrote a validation script
- * nothing in this app can run would produce a field that behaves one way here
- * and another in Acrobat — worse than not offering it.
- *
- * ⚠ Appearance (border/background `/MK`) is also absent: what the editor should
- * offer there is a spec question, and `Feature_list.md` is not in the repo.
+ * Includes declarative display formatting (`/AA /F`) and standard
+ * calculations (`/AA /C`: SUM, AVG, PRD, MIN, MAX), plus `/AcroForm /CO`
+ * calculation ordering. Arbitrary custom PDF JavaScript validation scripts
+ * and border/background `/MK` appearance properties are not offered here.
  *
  * Every key is OPTIONAL and absent means "leave alone" — never "clear". A
  * properties dialog that sent its whole state would otherwise wipe a field's
@@ -437,6 +439,10 @@ export interface FieldProperties {
   defaultValue?: string | null;
   /** Widget `/F` bit 2. ⚠ Applied to every widget the field owns. */
   hidden?: boolean;
+  /** Declarative `/AA /F` display format. ⚠ `null` or `{ kind: "none" }` removes it. */
+  format?: FormFieldFormat | null;
+  /** Declarative `/AA /C` standard calculation. ⚠ `null` or empty sources removes it. */
+  calc?: FormFieldCalc | null;
 }
 
 /** Every widget annotation belonging to a field: the dict itself, or its /Kids. */
@@ -526,7 +532,60 @@ export async function setFieldProperties(
     }
   }
 
+  if (props.format !== undefined || props.calc !== undefined) {
+    let aa = field.lookup(PDFName.of("AA"));
+    if (!(aa instanceof PDFDict)) {
+      aa = doc.context.obj({});
+    }
+    const aaDict = aa as PDFDict;
+    if (props.format !== undefined) {
+      const js = props.format ? serializeFormatAction(props.format) : null;
+      if (js) {
+        aaDict.set(PDFName.of("F"), doc.context.obj({ S: "JavaScript", JS: pdfText(js) }));
+      } else {
+        aaDict.delete(PDFName.of("F"));
+      }
+    }
+    if (props.calc !== undefined) {
+      const js = props.calc ? serializeCalcAction(props.calc) : null;
+      if (js) {
+        aaDict.set(PDFName.of("C"), doc.context.obj({ S: "JavaScript", JS: pdfText(js) }));
+        updateCalculationOrder(doc, field, true);
+      } else {
+        aaDict.delete(PDFName.of("C"));
+        updateCalculationOrder(doc, field, false);
+      }
+    }
+    if (aaDict.entries().length === 0) field.delete(PDFName.of("AA"));
+    else field.set(PDFName.of("AA"), aaDict);
+  }
+
   return doc.save();
+}
+
+function findDictRef(doc: PDFDocument, target: PDFDict): PDFRef | undefined {
+  for (const [ref, obj] of doc.context.enumerateIndirectObjects()) {
+    if (obj === target) return ref;
+  }
+  return undefined;
+}
+
+function updateCalculationOrder(doc: PDFDocument, field: PDFDict, include: boolean): void {
+  const ref = findDictRef(doc, field);
+  if (!ref) return;
+  const acro = doc.context.lookup(doc.catalog.get(PDFName.of("AcroForm")));
+  if (!(acro instanceof PDFDict)) return;
+  const existing = doc.context.lookup(acro.get(PDFName.of("CO")));
+  const refs = existing instanceof PDFArray ? existing.asArray().filter((r): r is PDFRef => r instanceof PDFRef) : [];
+  const filtered = refs.filter((r) => String(r) !== String(ref));
+  if (include) {
+    filtered.push(ref);
+    acro.set(PDFName.of("CO"), doc.context.obj(filtered as never));
+  } else if (filtered.length > 0) {
+    acro.set(PDFName.of("CO"), doc.context.obj(filtered as never));
+  } else {
+    acro.delete(PDFName.of("CO"));
+  }
 }
 
 /**

@@ -44,7 +44,8 @@ import { ShortcutsSettings } from "./settings/ShortcutsSettings";
 import { SYMBOL_GROUPS } from "../engine/symbols/symbols";
 import { TAKEOFF_GROUPS } from "../engine/toolbox/takeoffCatalog";
 import { orderByKeys, setMaxRecents, toolBelongsToPanel } from "../engine/toolbox/toolbox";
-import { confirmAction } from "../state/confirmStore";
+import { confirmAction, useConfirmStore } from "../state/confirmStore";
+import { usePromptStore } from "../state/promptStore";
 import { TOOL_DEFAULT_LINE_STYLE_OPTS } from "./lineStyles";
 import { FontPicker } from "./FontPicker";
 
@@ -62,7 +63,15 @@ const SETTINGS_GROUPS: { group: string; subs: readonly string[] }[] = [
   { group: "Advanced", subs: ["Developer"] },
 ];
 
-export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function SettingsPanel({
+  open,
+  onClose,
+  initialSection,
+}: {
+  open: boolean;
+  onClose: () => void;
+  initialSection?: { group: string; sub?: string } | null;
+}) {
   const settings = useSettingsStore((s) => s.settings);
   const update = useSettingsStore((s) => s.update);
   const setSettings = useSettingsStore((s) => s.setSettings);
@@ -106,12 +115,24 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
   });
   // The box has the keyboard when Settings opens: "type what you are looking for".
   useEffect(() => {
-    if (open) setTimeout(() => searchRef.current?.focus(), 0);
-    else {
+    if (open) {
+      if (initialSection && typeof initialSection.group === "string") {
+        const grp = SETTINGS_GROUPS.find((x) => x.group === initialSection.group);
+        if (grp) {
+          setGroup(grp.group);
+          setSub(
+            initialSection.sub && grp.subs.includes(initialSection.sub)
+              ? initialSection.sub
+              : grp.subs[0],
+          );
+        }
+      }
+      setTimeout(() => searchRef.current?.focus(), 0);
+    } else {
       setQuery("");
       setImportError(null);
     }
-  }, [open]);
+  }, [open, initialSection]);
 
   const selectGroup = (name: string) => {
     const grp = SETTINGS_GROUPS.find((x) => x.group === name);
@@ -143,6 +164,23 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
       snapshotRef.current = { settings: useSettingsStore.getState().settings };
     }
   }, [open]);
+
+  // Esc reverts and closes Settings unless the search box (cleared first) or a nested dialog handles it.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (useConfirmStore.getState().queue.length > 0 || usePromptStore.getState().queue.length > 0) return;
+      e.preventDefault();
+      const snap = snapshotRef.current;
+      if (snap) {
+        useSettingsStore.getState().setSettings(snap.settings);
+      }
+      onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -306,25 +344,54 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
+      <div
+        className="modal modal-wide"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Settings"
+        onClick={(e) => e.stopPropagation()}
+      >
         <header className="modal-head">
-          <strong>Settings template</strong>
-          <input
-            ref={searchRef}
-            type="search"
-            className="settings-search"
-            placeholder="Search settings"
-            aria-label="Search settings"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              // The first Escape clears the search; only an empty box lets it reach the dialog.
-              if (e.key === "Escape" && query) {
-                e.stopPropagation();
-                setQuery("");
-              }
-            }}
-          />
+          <strong>Settings</strong>
+          <span className="spacer" />
+          {searching && hits !== null && hits > 0 && (
+            <span className="hint">
+              {hits} {hits === 1 ? "section" : "sections"}
+            </span>
+          )}
+          <span className="act-reorder">
+            <input
+              ref={searchRef}
+              type="text"
+              className="settings-search"
+              placeholder="Search settings"
+              aria-label="Search settings"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                // The first Escape clears the search; only an empty box lets it reach the dialog.
+                if (e.key === "Escape" && query) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setQuery("");
+                }
+              }}
+            />
+            {query && (
+              <button
+                type="button"
+                className="tool"
+                aria-label="Clear search"
+                title="Clear search"
+                onClick={() => {
+                  setQuery("");
+                  searchRef.current?.focus();
+                }}
+              >
+                ✕
+              </button>
+            )}
+          </span>
         </header>
 
         <div className="modal-main">
@@ -396,8 +463,7 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
                   />
                 </label>
                 <p className="hint">
-                  Mark markups carrying a comment thread on the sheet, with a reply count you can
-                  hover to preview. View-only — never saved into the file.
+                  Shows a hoverable comment badge on markups with replies (view-only, not saved in the PDF).
                 </p>
                 <label className="frow">
                   <span>Mouse-wheel zoom speed ({settings.behavior.wheelZoomSpeed.toFixed(2)}×)</span>
@@ -419,8 +485,7 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
                   />
                 </label>
                 <p className="hint">
-                  Higher zoom speed magnifies faster per wheel notch. With “zoom on plain wheel”
-                  off, the wheel pans and Ctrl/Cmd+wheel zooms.
+                  With plain-wheel zoom off, plain wheel pans and Ctrl/Cmd+wheel zooms.
                 </p>
                 <label className="frow">
                   <span>Document auto-save (seconds, 0 = off)</span>
@@ -434,8 +499,7 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
                   />
                 </label>
                 <p className="hint">
-                  Auto-saves the open document (.amed) on this interval; 0 disables it
-                  (manual save only). Your settings always save instantly regardless.
+                  Auto-saves open `.amed` documents on this interval (0 = manual save only). Settings save immediately.
                 </p>
 
                 <h4>Template</h4>
@@ -506,8 +570,7 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
                 <label className="frow"><span>Show unit symbols</span>
                   <input type="checkbox" checked={u.showUnits} onChange={(e) => setUnits({ showUnits: e.target.checked })} /></label>
                 <p className="hint">
-                  Defaults for the measurement/takeoff engine (Phase 2). Fraction precision applies
-                  to Feet + inches; decimal places to decimal &amp; metric styles.
+                  Defaults for measurements and takeoffs. Fraction precision applies to Feet + inches; decimal places apply to decimal and metric formats.
                 </p>
               </section>
             )}
@@ -540,8 +603,7 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
               <section>
                 <h4>Measurement tools</h4>
                 <p className="hint">
-                  Defaults for takeoff markups (length, area, count, …) so they read distinctly
-                  from annotations. Unset fields inherit the drawing defaults.
+                  Defaults for measurement markups (unset fields inherit Drawing defaults).
                 </p>
                 <label className="frow"><span>Stroke color</span>
                   <input type="color" value={em.strokeColor} onChange={(e) => setMeasure({ strokeColor: e.target.value })} /></label>
@@ -570,14 +632,12 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
               <section>
                 <h4>Marquee (rubber-band) select</h4>
                 <p className="hint">
-                  Drag on empty space with the Select tool to rubber-band select. By default
-                  left→right selects only fully-enclosed markups (window); right→left selects
-                  anything the box touches (crossing). Flip to swap those.
+                  Drag on empty space with Select: left→right selects fully enclosed markups (window); right→left selects touched markups (crossing).
                 </p>
-                <label className="frow"><span>Window box colour (fully enclosed)</span>
+                <label className="frow"><span>Window box color (fully enclosed)</span>
                   <input type="color" value={settings.behavior.marqueeWindowColor}
                     onChange={(e) => setBehavior({ marqueeWindowColor: e.target.value })} /></label>
-                <label className="frow"><span>Crossing box colour (anything touched)</span>
+                <label className="frow"><span>Crossing box color (anything touched)</span>
                   <input type="color" value={settings.behavior.marqueeCrossingColor}
                     onChange={(e) => setBehavior({ marqueeCrossingColor: e.target.value })} /></label>
                 <label className="frow"><span>Flip drag direction (right→left = window)</span>
@@ -591,10 +651,7 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
               <section>
                 <h4>Grid</h4>
                 <p className="hint">
-                  The grid is a view aid drawn on the sheet — it never exports or prints.
-                  Showing it and snapping to it are independent, so you can snap to an
-                  invisible grid or show one purely as a visual reference. Spacing is paper
-                  size, not drawing scale.
+                  View-only grid measured in paper units; snapping works even when the grid is hidden.
                 </p>
                 <label className="frow"><span>Show grid</span>
                   <input type="checkbox" checked={settings.behavior.showGrid}
@@ -612,31 +669,26 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
 
                 <h4>Snapping</h4>
                 <p className="hint">
-                  Snapping nudges new and moved geometry onto meaningful positions. Hold
-                  <strong> Alt</strong> during a drag to ignore it for that one gesture.
-                  Markup points win over the grid when both are in range.
+                  Hold <strong>Alt</strong> while dragging to bypass snapping temporarily; markup points take priority over the grid.
                 </p>
                 <label className="frow"><span>Snap to grid</span>
                   <input type="checkbox" checked={settings.behavior.snapToGrid}
                     onChange={() => setBehavior(toggleSnapKind(settings.behavior, "grid"))} /></label>
-                <label className="frow"><span>Snap to markups (ends · midpoints · centres · corners)</span>
+                <label className="frow"><span>Snap to markups (ends · midpoints · centers · corners)</span>
                   <input type="checkbox" checked={settings.behavior.snapToMarkup}
                     onChange={() => setBehavior(toggleSnapKind(settings.behavior, "markup"))} /></label>
                 <label className="frow"><span>Snap to PDF content (the drawing's own line ends and corners)</span>
                   <input type="checkbox" checked={settings.behavior.snapToContent}
                     onChange={() => setBehavior(toggleSnapKind(settings.behavior, "content"))} /></label>
                 <p className="hint">
-                  Content points are extracted from the sheet the first time you need them,
-                  then cached per page — the first snap after opening a dense sheet may lag a
-                  moment. A scanned (image-only) sheet has no vector geometry to offer.
+                  Vector PDF points are extracted and cached on first snap (scanned images have none).
                 </p>
                 <label className="frow"><span>Snap distance (screen pixels)</span>
                   <input type="number" min={2} max={40} step={1}
                     value={settings.behavior.snapTolerance}
                     onChange={(e) => setBehavior({ snapTolerance: Math.max(2, Number(e.target.value) || 10) })} /></label>
                 <p className="hint">
-                  Measured on screen, not on the sheet, so snapping behaves the same at every
-                  zoom level instead of getting grabbier as you zoom out.
+                  Measured in screen pixels so snap tolerance feels consistent at any zoom level.
                 </p>
 
               </section>
@@ -646,21 +698,11 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
             {is("Sketch to Scale") && (
               <section>
                 <p className="hint">
-                  Draw to exact dimensions by typing them. With a drawing tool mid-gesture, type a
-                  length — <strong>12'-6"</strong>, <strong>10.5'</strong>, <strong>400mm</strong> — an
-                  angle like <strong>@45</strong>, an offset like <strong>@10,5</strong>, or both
-                  (<strong>12'-6" @30</strong>). A field opens beside the point you are drawing from;
-                  Enter commits the exact next point and Escape closes it. The field shows the unit a
-                  bare number means, and echoes what it understood before you commit.
+                  Type exact dimensions mid-draw (e.g. <strong>12'-6"</strong>, <strong>400mm</strong>, angle <strong>@45</strong>, offset <strong>@10,5</strong>, or <strong>12'-6" @30</strong>); press Enter to commit or Esc to cancel.
                 </p>
                 <h4>Ortho</h4>
                 <p className="hint">
-                  Ortho constrains a typed segment to the nearest quarter turn, so a run of walls
-                  stays square without aiming. Hold <strong>Shift</strong> to invert it for one
-                  segment — with ortho off Shift constrains, and with ortho on Shift frees the angle,
-                  so the mode is never something you have to come back here to escape. The field
-                  shows which way it is set while you type, and can toggle it without losing what you
-                  have typed.
+                  Locks typed segments to 90° steps; hold <strong>Shift</strong> to toggle ortho temporarily for a single segment.
                 </p>
                 <label className="frow"><span>Ortho (constrain typed segments to 90°)</span>
                   <input type="checkbox" checked={settings.sketchToScale.ortho}
@@ -691,9 +733,7 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
                 <label className="frow"><span>Fit boxes to text</span>
                   <input type="checkbox" checked={t.fitToText} onChange={(e) => setText({ fitToText: e.target.checked })} /></label>
                 <p className="hint">
-                  A single click makes a box that grows to fit what you type. Click-drag draws a
-                  fixed-size box that keeps its dimensions (text wraps to its width). Turn on
-                  "Fit boxes to text" to make every box — including dragged ones — auto-size instead.
+                  Single-click text boxes grow automatically; dragged boxes wrap unless “Fit boxes to text” is enabled.
                 </p>
               </section>
             )}
@@ -767,11 +807,7 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
                   />
                 </label>
                 <p className="hint" style={{ paddingTop: 4 }}>
-                  Signatures are checked against the certificates you have trusted. With this on,
-                  the operating system’s root certificates count too — that is how a drawing signed
-                  with a commercial certificate is recognised. ⚠ Those roots are a web-server trust
-                  list, not a document-signing one, so the Signatures panel always says which source
-                  vouched for a signature.
+                  Verify signatures against your trusted list plus OS root certificates when enabled. Since OS roots target web servers rather than document-signing CAs, the Signatures panel always reports which store vouched.
                 </p>
                 <DocusignSettings />
               </section>
@@ -823,8 +859,7 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
                 */}
                 <h4>{redlineHost.build.product}</h4>
                 <p className="hint">
-                  A desktop-first AEC PDF markup editor. ⚠ The build identity, expiry and accepted agreement are under
-                  License, and under Help ▸ About — they live in one component so the two surfaces cannot disagree.
+                  A desktop-first AEC PDF markup editor. Build and license details are under License and Help ▸ About.
                 </p>
               </section>
             )}
@@ -841,8 +876,7 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
             {is("Collaboration") && huddlesHere && (
               <section>
                 <p className="hint">
-                  Live review is a Huddle — several PDFs marked up together on a server your firm
-                  runs. Start or join one from the Huddles panel; the Server tab has its one setting.
+                  Live multi-user PDF markups on your firm’s server. Join or start a Huddle from the Huddles panel.
                 </p>
                 <HuddleCacheSettings />
               </section>
@@ -873,8 +907,7 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
               <section>
                 <h4>Diagnostics</h4>
                 <p className="hint">
-                  Advanced / developer options — conductor + MCP diagnostics and data-folder tools
-                  land here.
+                  Advanced reset and diagnostic controls.
                 </p>
                 <div className="frow">
                   <span>Restore defaults</span>

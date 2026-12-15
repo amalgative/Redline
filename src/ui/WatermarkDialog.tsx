@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   DEFAULT_WATERMARK, isEmptyWatermark, type WatermarkConfig,
 } from "../engine/watermark/watermark";
+import { useModalEscape } from "./useModalEscape";
 
 /**
  * Document ▸ Watermark.
@@ -58,6 +59,7 @@ const ANGLES = [0, 45, 90] as const;
 
 export function WatermarkDialog({ open, initial, onClose, onApply }: Props) {
   const [cfg, setCfg] = useState<WatermarkConfig>(initial ?? DEFAULT_WATERMARK);
+  useModalEscape(open, onClose);
   if (!open) return null;
 
   const set = <K extends keyof WatermarkConfig>(k: K, v: WatermarkConfig[K]) =>
@@ -77,13 +79,14 @@ export function WatermarkDialog({ open, initial, onClose, onApply }: Props) {
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Watermark" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head"><strong>Watermark</strong></header>
         <div className="modal-body">
           <label className="frow">
             <span>Text</span>
             <input
               type="text"
+              autoFocus
               value={cfg.text}
               placeholder="DRAFT"
               aria-label="Watermark text"
@@ -130,11 +133,11 @@ export function WatermarkDialog({ open, initial, onClose, onApply }: Props) {
           </label>
 
           <label className="frow">
-            <span>Colour</span>
+            <span>Color</span>
             <input
               type="color"
               value={cfg.color}
-              aria-label="Watermark colour"
+              aria-label="Watermark color"
               onChange={(e) => set("color", e.target.value)}
             />
           </label>
@@ -161,9 +164,7 @@ export function WatermarkDialog({ open, initial, onClose, onApply }: Props) {
             burned into the page, so Remove stays a single cheap operation.
           */}
           <p className="hint">
-            Drawn on every page when the document is exported or printed — over the
-            page, or behind it. Stored with the document, so it can be edited or
-            removed later.
+            Drawn across pages on export or print; stored with the document so it remains editable or removable.
           </p>
           {/*
             ⚠ `pages` EXISTS on the config and has no control here. That is
@@ -179,6 +180,7 @@ export function WatermarkDialog({ open, initial, onClose, onApply }: Props) {
             className="tool"
             onClick={() => { onApply(null); onClose(); }}
             disabled={isEmptyWatermark(initial)}
+            title={isEmptyWatermark(initial) ? "No watermark is currently saved" : undefined}
           >
             Remove
           </button>

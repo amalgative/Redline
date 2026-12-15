@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { Select } from "./common/Select";
 import { parsePageRange } from "../engine/export/pageOps";
 import { LABEL_STYLES, buildLabel, type LabelStyle } from "../engine/pages/labelScheme";
+import { useModalEscape } from "./useModalEscape";
 
 /**
  * Document ▸ Number Pages dialog (Feature_list "Number Pages"). Applies a
@@ -42,6 +43,8 @@ export function NumberPagesDialog({ open, pageCount, onClose, onApply }: Props) 
       .join(", ") + (indices.length > 4 ? ", …" : "");
   }, [valid, indices, prefix, style, startNum]);
 
+  useModalEscape(open, onClose, { capture: true });
+
   if (!open) return null;
 
   const submit = () => {
@@ -52,12 +55,18 @@ export function NumberPagesDialog({ open, pageCount, onClose, onApply }: Props) 
 
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "Enter") submit();
-    else if (e.key === "Escape") onClose();
   };
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} onKeyDown={onKey}>
+      <div
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Number Pages"
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={onKey}
+      >
         <header className="modal-head">
           <strong>Number Pages</strong>
         </header>

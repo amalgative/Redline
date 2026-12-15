@@ -10,7 +10,7 @@ import {
   ReorderLayersCommand,
   UpdateLayerCommand,
 } from "../../engine/commands/layerCommands";
-import { history } from "../../engine/commands/history";
+import { CompositeCommand, history } from "../../engine/commands/history";
 import { EMPTY_SCENE, useSceneStore } from "../../state/sceneStore";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { bus } from "../../ipc/bus";
@@ -83,9 +83,10 @@ export function LayersPanel({ api }: { api: DockviewPanelApi }) {
     return m;
   }, [markups]);
 
-  // Inline-rename state.
+  // Inline-rename state & filter.
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  const [filter, setFilter] = useState("");
   /** Row context menu: viewport position + the layer it was opened on. */
   const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null);
 
@@ -148,6 +149,12 @@ export function LayersPanel({ api }: { api: DockviewPanelApi }) {
     void conductor.dispatch("layer.create", { docId, name: `Layer ${layers.length + 1}` });
   const toggleVisible = (l: Layer) =>
     history.execute(new UpdateLayerCommand(docId, l.id, { visible: !l.visible }));
+  const setAllVisible = (visible: boolean) => {
+    const cmds = layers
+      .filter((l) => l.visible !== visible)
+      .map((l) => new UpdateLayerCommand(docId, l.id, { visible }));
+    if (cmds.length) history.execute(new CompositeCommand(visible ? "Show all layers" : "Hide all layers", cmds));
+  };
   const toggleLocked = (l: Layer) =>
     history.execute(new UpdateLayerCommand(docId, l.id, { locked: !l.locked }));
   const togglePrintable = (l: Layer) =>
@@ -236,18 +243,66 @@ export function LayersPanel({ api }: { api: DockviewPanelApi }) {
     }),
   ];
 
+  const q = filter.trim().toLowerCase();
+  const shownLayers = q ? layers.filter((l) => l.name.toLowerCase().includes(q)) : layers;
+  const shownOcgs = ocgs ? (q ? ocgs.filter((g) => g.name.toLowerCase().includes(q)) : ocgs) : ocgs;
+  const anyVisible = layers.some((l) => l.visible);
+  const anyHidden = layers.some((l) => !l.visible);
+
   return (
     <div ref={wrapRef} className={`lyr-wrap lyr-wrap--${orientation}`}>
       <div className="lyr-head">
         <span className="lyr-title">Layers</span>
+        {layers.length > 0 && (
+          <>
+            <button
+              className="lyr-act"
+              onClick={() => setAllVisible(true)}
+              disabled={!anyHidden}
+              title="Show all layers"
+              aria-label="Show all layers"
+            >
+              Show
+            </button>
+            <button
+              className="lyr-act"
+              onClick={() => setAllVisible(false)}
+              disabled={!anyVisible}
+              title="Hide all layers"
+              aria-label="Hide all layers"
+            >
+              Hide
+            </button>
+          </>
+        )}
         <button className="lyr-add" onClick={addLayer} title="Add layer" aria-label="Add layer">
           +
         </button>
       </div>
+      {(layers.length + (ocgs?.length ?? 0)) >= 4 && (
+        <div className="pnl-toolbar">
+          <input
+            type="text"
+            className="pnl-input"
+            placeholder="Filter layers…"
+            aria-label="Filter layers"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          {filter && (
+            <button className="lyr-act" onClick={() => setFilter("")} title="Clear filter" aria-label="Clear filter">
+              ×
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="lyr-scroll" onContextMenu={bgMenu.open}>
-        {layers.length === 0 && <div className="lyr-hint">No layers — click + to add one.</div>}
-        {layers.map((l, i) => {
+        {layers.length === 0 && <div className="lyr-hint">No markup layers. Click + to add.</div>}
+        {layers.length > 0 && shownLayers.length === 0 && !shownOcgs?.length && (
+          <div className="lyr-hint">No layers match “{filter.trim()}”.</div>
+        )}
+        {shownLayers.map((l) => {
           const active = l.id === activeLayerId;
           return (
             <div
@@ -267,7 +322,7 @@ export function LayersPanel({ api }: { api: DockviewPanelApi }) {
                 onClick={() => toggleVisible(l)}
                 aria-pressed={!l.visible}
                 aria-label={l.visible ? "Hide layer" : "Show layer"}
-                title={l.visible ? "Visible — click to hide" : "Hidden — click to show"}
+                title={l.visible ? "Hide layer" : "Show layer"}
               >
                 <EyeIcon off={!l.visible} />
               </button>
@@ -276,34 +331,16 @@ export function LayersPanel({ api }: { api: DockviewPanelApi }) {
                 onClick={() => toggleLocked(l)}
                 aria-pressed={l.locked}
                 aria-label={l.locked ? "Unlock layer" : "Lock layer"}
-                title={l.locked ? "Locked — click to unlock" : "Unlocked — click to lock"}
+                title={l.locked ? "Unlock layer" : "Lock layer"}
               >
                 <LockIcon locked={l.locked} />
               </button>
-              <button
-                className={`lyr-icn${l.printable ? "" : " off"}`}
-                onClick={() => togglePrintable(l)}
-                aria-pressed={!l.printable}
-                aria-label={l.printable ? "Set layer to not print" : "Set layer to print"}
-                title={l.printable ? "Prints — click for no-print" : "No-print — click to print"}
-              >
-                <PrintIcon off={!l.printable} />
-              </button>
-              <input
-                type="radio"
-                className="lyr-radio"
-                name={`active-layer-${docId}`}
-                checked={active}
-                onChange={() => setActive(l)}
-                title="Make active (new markups land here)"
-                aria-label={`Make ${l.name} the active layer`}
-              />
               <input
                 type="color"
                 className="lyr-swatch"
                 value={l.colorHint ?? "#8a8f98"}
                 onChange={(e) => setColor(l, e.target.value)}
-                title="Layer color (grouping hint)"
+                title="Layer color"
                 aria-label={`${l.name} color`}
               />
               {editingId === l.id ? (
@@ -321,66 +358,52 @@ export function LayersPanel({ api }: { api: DockviewPanelApi }) {
               ) : (
                 <span
                   className="lyr-name"
+                  onClick={() => setActive(l)}
                   onDoubleClick={() => startRename(l)}
-                  title={`${l.name} (double-click to rename)`}
+                  title={`${l.name}${active ? " (active)" : " — click to set active, double-click to rename"}`}
                 >
                   {l.name}
                 </span>
               )}
+              {!l.printable && (
+                <button
+                  className="lyr-icn off"
+                  onClick={() => togglePrintable(l)}
+                  title="Does not print — click to enable printing"
+                  aria-label="Enable layer printing"
+                >
+                  <PrintIcon off />
+                </button>
+              )}
               <span className="lyr-count" title="Markups on this layer">
                 {counts.get(l.id) ?? 0}
               </span>
-              {selection.length > 0 && !active && (
-                <button
-                  className="lyr-act"
-                  onClick={() => assignSelection(l)}
-                  title={`Move ${selection.length} selected markup(s) here`}
-                  aria-label="Assign selection to this layer"
-                >
-                  ⇐
-                </button>
-              )}
               <button
                 className="lyr-act"
-                onClick={() => move(i, -1)}
-                disabled={i === 0}
-                title="Move up"
-                aria-label="Move layer up"
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setMenu({ x: r.left, y: r.bottom, id: l.id });
+                }}
+                title="Layer actions"
+                aria-label={`Actions for ${l.name}`}
               >
-                ↑
-              </button>
-              <button
-                className="lyr-act"
-                onClick={() => move(i, 1)}
-                disabled={i === layers.length - 1}
-                title="Move down"
-                aria-label="Move layer down"
-              >
-                ↓
-              </button>
-              <button
-                className="lyr-act lyr-del"
-                onClick={() => removeLayer(l)}
-                title="Delete layer (markups move to another layer)"
-                aria-label="Delete layer"
-              >
-                ✕
+                ⋯
               </button>
             </div>
           );
         })}
 
-        {ocgs && ocgs.length > 0 && (
+        {shownOcgs && shownOcgs.length > 0 && (
           <>
             <div className="lyr-section">PDF Layers</div>
-            {ocgs.map((g) => (
+            {shownOcgs.map((g) => (
               <div key={g.id} className="lyr-row">
                 <button
                   className={`lyr-icn${g.visible ? "" : " off"}`}
                   onClick={() => toggleOcg(g)}
                   aria-pressed={!g.visible}
                   aria-label={g.visible ? "Hide PDF layer" : "Show PDF layer"}
-                  title={g.visible ? "Visible — click to hide" : "Hidden — click to show"}
+                  title={g.visible ? "Hide layer" : "Show layer"}
                 >
                   <EyeIcon off={!g.visible} />
                 </button>

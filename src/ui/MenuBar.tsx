@@ -43,6 +43,9 @@ import {
 } from "./shell/multiView";
 import { SYNC_MODES, toggleSyncMode } from "../engine/viewport/viewSync";
 import { TOOL_GROUPS, isEnabled, orderToolGroups, toolIdOf } from "./toolList";
+import { displayShortcutForTool, toolChords } from "../engine/input/keymap";
+import { selectionBoundsOnPage } from "../engine/scene/nudge";
+import { revealOnPage } from "../engine/viewport/revealOnPage";
 import { ToolIcon, ViewIcon, PanelIcon } from "./icons";
 import { orderActivityPanels } from "./panels/activityPanels";
 import { LAYOUT_PRESETS } from "./shell/layouts";
@@ -169,7 +172,13 @@ function MenuRow({ item, run }: { item: MenuItem; run: (i: MenuItem) => void }) 
 
   if (!item.children) {
     return (
-      <button className={`menu-item${item.disabled ? " disabled" : ""}`} title={item.title} onClick={() => run(item)}>
+      <button
+        role="menuitem"
+        className={`menu-item${item.disabled ? " disabled" : ""}`}
+        aria-disabled={item.disabled || undefined}
+        title={item.title}
+        onClick={() => run(item)}
+      >
         <span className="menu-check">{item.checked ? "✓" : ""}</span>
         {glyph}
         <span className="menu-label">{item.label}</span>
@@ -186,6 +195,9 @@ function MenuRow({ item, run }: { item: MenuItem; run: (i: MenuItem) => void }) 
     >
       <button
         ref={rowRef}
+        role="menuitem"
+        aria-haspopup="menu"
+        aria-expanded={openSub}
         className={`menu-item menu-parent${openSub ? " open" : ""}`}
         onClick={() => setOpenSub((s) => !s)}
       >
@@ -196,6 +208,7 @@ function MenuRow({ item, run }: { item: MenuItem; run: (i: MenuItem) => void }) 
       </button>
       {openSub && (
         <div
+          role="menu"
           className="menu-submenu"
           ref={subRef}
           /* ⚠ Hidden until measured, so it never paints at the wrong place for a
@@ -271,6 +284,9 @@ export function MenuBar() {
   const viewSync = useSettingsStore((s) => s.settings.behavior.viewSync);
   const showCoverPage = useSettingsStore((s) => s.settings.behavior.pageShowCoverPage);
   const activityPanelOrder = useSettingsStore((s) => s.settings.layout.activityPanelOrder);
+  const shortcuts = useSettingsStore((s) => s.settings.shortcuts);
+  const extraShortcuts = useSettingsStore((s) => s.settings.extraShortcuts);
+  const baseToolChords = toolChords();
   /**
    * Toolbar composition — the same three values `SettingsPanel`'s Toolbar
    * section edits and `panels/ToolsPanel.tsx` renders from. **One state, three
@@ -688,7 +704,7 @@ export function MenuBar() {
             { label: "Markups Summary (PDF)…", separatorBefore: true, action: shell.markupSummary },
           ],
         },
-        { label: "Settings…", action: shell.openSettings, separatorBefore: true },
+        { label: "Settings…", shortcut: `${MOD}+,`, action: shell.openSettings, separatorBefore: true },
       ],
     },
     {
@@ -884,7 +900,7 @@ export function MenuBar() {
           disabled: !hasDoc || pageCount <= scopeCount,
           title: hasDoc && pageCount <= scopeCount ? "A document must keep at least one page" : undefined,
         },
-        // ── Roadmap stubs (see ROADMAP.md — 🟢/🟡 page + document ops) ────────
+        // ── Page & document operations ────────────────────────────────────────
         {
           label: "Crop Pages…",
           separatorBefore: true,
@@ -1036,6 +1052,14 @@ export function MenuBar() {
           disabled: !hasDoc,
           title: hasDoc
             ? "Add a searchable, invisible text layer to scanned pages"
+            : "Open a document first",
+        },
+        {
+          label: "Straighten Scanned Pages…",
+          action: () => shell.straightenScans(),
+          disabled: !hasDoc,
+          title: hasDoc
+            ? "Deskew and optionally despeckle scanned image pages (skips vector/text sheets)"
             : "Open a document first",
         },
         {
@@ -1195,7 +1219,13 @@ export function MenuBar() {
       label: "View",
       items: [
         {
+          label: "Command Palette…",
+          shortcut: `${MOD}+K`,
+          action: () => bus.emit("commandPalette:open", undefined),
+        },
+        {
           label: "Layout",
+          separatorBefore: true,
           children: [
             ...LAYOUT_PRESETS.map((p): MenuItem => ({
               label: p.label,
@@ -1263,6 +1293,21 @@ export function MenuBar() {
         { label: "Fit Page", iconNode: <ViewIcon id="fit" />, shortcut: `${MOD}+0`, action: () => bus.emit("view:command", "fit"), disabled: !hasDoc, separatorBefore: true },
         { label: "Fit Width", iconNode: <ViewIcon id="fitWidth" />, action: () => bus.emit("view:command", "fitWidth"), disabled: !hasDoc },
         { label: "Actual Size", action: () => bus.emit("view:command", "actualSize"), disabled: !hasDoc },
+        {
+          label: "Zoom to Selection",
+          disabled: !hasDoc || selection.length === 0,
+          title: !hasDoc
+            ? "Open a document first"
+            : selection.length === 0
+              ? "Select one or more markups first"
+              : "Frame the selected markups",
+          action: () => {
+            if (!activeDocId) return;
+            const sc = useSceneStore.getState().scenes[activeDocId];
+            const target = sc ? selectionBoundsOnPage(sc.markups, sc.selection) : null;
+            if (target) revealOnPage({ docId: activeDocId, page: target.page, rect: target.rect, mode: "fit" });
+          },
+        },
         { label: "Zoom In", shortcut: `${MOD}+=`, action: () => bus.emit("view:command", "zoomIn"), disabled: !hasDoc, separatorBefore: true },
         { label: "Zoom Out", shortcut: `${MOD}+-`, action: () => bus.emit("view:command", "zoomOut"), disabled: !hasDoc },
         {
@@ -1289,7 +1334,7 @@ export function MenuBar() {
             action: () => setSheetDisplay(m),
           })),
         },
-        // ── Roadmap stubs (see ROADMAP.md — 🟢/🟡 view features) ─────────────
+        // ── View helpers ──────────────────────────────────────────────────────
         // NOTE: Rotate VIEW is view-only (does not change the PDF); distinct from
         // Document ▸ Rotate, which permanently rotates the page.
         {
@@ -1371,7 +1416,7 @@ export function MenuBar() {
           const enabled = isEnabled(t) && !frozen;
           return {
             label: t.label,
-            shortcut: t.key,
+            shortcut: displayShortcutForTool(t.id, baseToolChords, shortcuts, extraShortcuts),
             icon: t.id,
             checked: enabled && activeTool === toolIdOf(t),
             disabled: !enabled,
@@ -1391,8 +1436,7 @@ export function MenuBar() {
       }),
     },
     {
-      // Batch / multi-document pipeline (see ROADMAP.md — 🟡/🔴). All stubbed until
-      // their single-document op exists; each then becomes a thin batch wrapper.
+      // Batch / multi-document operations (each opens the batch runner or action wizard).
       label: "Automate",
       items: [
         // §364-390 — these operate on a GROUP OF FILES, not the open document,
@@ -1690,7 +1734,7 @@ export function MenuBar() {
               {menu.label}
             </button>
             {open === menu.label && (
-              <div className="menu-dropdown">
+              <div className="menu-dropdown" role="menu">
                 {menu.items.map((item, i) => (
                   <Fragment key={`${i}:${item.header ? "h:" : ""}${item.label}`}>
                     {item.separatorBefore && i > 0 && <div className="menu-sep" />}
@@ -1718,6 +1762,13 @@ export function MenuBar() {
             title={`${redoLabel(undoScope)} (${MOD}+Shift+Z)`}
           >
             ↷ Redo
+          </button>
+          <button
+            className="mb-btn"
+            onClick={() => bus.emit("commandPalette:open", undefined)}
+            title={`Command Palette (${MOD}+K or ${MOD}+Shift+P)`}
+          >
+            Commands
           </button>
         </div>
 

@@ -25,6 +25,7 @@ import {
   PLANROOM_NAME_NOT_PROOF,
   rememberPlanroom,
 } from "./planroomModel";
+import { useModalEscape } from "../useModalEscape";
 
 const network = (base: string) => (e: unknown) => ({
   ok: false as const, status: 0, reason: "network", message: `Could not reach ${base}: ${e instanceof Error ? e.message : String(e)}`,
@@ -43,6 +44,7 @@ export function CreatePlanroomDialog({ onClose, servers }: { onClose: () => void
   const [keepAll, setKeepAll] = useState(true);
   const [days, setDays] = useState("365");
   const [busy, setBusy] = useState(false);
+  useModalEscape(!busy, onClose);
   const [error, setError] = useState<string | null>(null);
   const [made, setMade] = useState<{ code: string; hostKey: string; inviteOnly: boolean } | null>(null);
 
@@ -77,7 +79,7 @@ export function CreatePlanroomDialog({ onClose, servers }: { onClose: () => void
 
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal" data-testid="planroom-create" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Create a Plan Room" data-testid="planroom-create" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head"><strong>Create a Plan Room</strong></header>
         {made === null ? (
           <div className="modal-body">
@@ -93,7 +95,7 @@ export function CreatePlanroomDialog({ onClose, servers }: { onClose: () => void
             </label>
             <label className="frow">
               <span>Title</span>
-              <input className="pnl-input" data-testid="planroom-create-title" value={title} placeholder="Tower B — drawings" onChange={(e) => setTitle(e.target.value)} />
+              <input className="pnl-input" data-testid="planroom-create-title" autoFocus value={title} placeholder="Tower B — drawings" onChange={(e) => setTitle(e.target.value)} />
             </label>
             <label className="frow">
               <span>Your name</span>
@@ -169,7 +171,15 @@ export function CreatePlanroomDialog({ onClose, servers }: { onClose: () => void
           {made === null ? (
             <>
               <button className="tool" onClick={onClose} disabled={busy}>Cancel</button>
-              <button className="btn" data-testid="planroom-create-go" onClick={() => void create()} disabled={busy || problem !== null}>{busy ? "Creating…" : "Create"}</button>
+              <button
+                className="btn"
+                data-testid="planroom-create-go"
+                onClick={() => void create()}
+                disabled={busy || problem !== null}
+                title={busy ? "Creating…" : problem ?? undefined}
+              >
+                {busy ? "Creating…" : "Create"}
+              </button>
             </>
           ) : (
             <button className="btn" data-testid="planroom-create-done" onClick={onClose}>Done</button>
@@ -191,6 +201,7 @@ export function JoinPlanroomDialog({ onClose, servers, prefill = {} }: { onClose
   const [hostKey, setHostKey] = useState(prefill.hostKey ?? "");
   const [asHost, setAsHost] = useState(false);
   const [busy, setBusy] = useState(false);
+  useModalEscape(!busy, onClose);
   const [message, setMessage] = useState<string | null>(null);
   const ready = server.trim() !== "" && code.trim() !== "" && identity.trim() !== "";
 
@@ -225,7 +236,7 @@ export function JoinPlanroomDialog({ onClose, servers, prefill = {} }: { onClose
 
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal" data-testid="planroom-join" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Join a Plan Room" data-testid="planroom-join" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head"><strong>Join a Plan Room</strong></header>
         <div className="modal-body">
           <p className="hint" data-testid="planroom-cloud-note">{PLANROOM_CLOUD_NOT_AVAILABLE}</p>
@@ -236,7 +247,7 @@ export function JoinPlanroomDialog({ onClose, servers, prefill = {} }: { onClose
           </label>
           <label className="frow">
             <span>Code</span>
-            <input className="pnl-input" data-testid="planroom-join-code" value={code} placeholder="ABCD-EFGH-JKMN" onChange={(e) => setCode(e.target.value)} />
+            <input className="pnl-input" data-testid="planroom-join-code" autoFocus value={code} placeholder="ABCD-EFGH-JKMN" onChange={(e) => setCode(e.target.value)} />
           </label>
           <p className="hint">{PLANROOM_CODE_WARNING}</p>
           <label className="frow">
@@ -260,7 +271,15 @@ export function JoinPlanroomDialog({ onClose, servers, prefill = {} }: { onClose
         <footer className="modal-foot">
           <span className="spacer" />
           <button className="tool" onClick={onClose} disabled={busy}>Cancel</button>
-          <button className="btn" data-testid="planroom-join-go" disabled={busy || !ready} onClick={() => void join()}>{busy ? "Joining…" : "Join"}</button>
+          <button
+            className="btn"
+            data-testid="planroom-join-go"
+            disabled={busy || !ready}
+            title={busy ? "Joining…" : !ready ? "Enter server, code, and your name" : undefined}
+            onClick={() => void join()}
+          >
+            {busy ? "Joining…" : "Join"}
+          </button>
         </footer>
       </div>
     </div>

@@ -25,9 +25,9 @@ import { previewStampLabel } from "../../engine/symbols/stampVars";
  * problem is text that disagrees with the code behind it. Both panels read this
  * one constant so they cannot drift apart again.
  */
-export const UNDO_HINT = `${
+export const UNDO_HINT = `Undo with ${
   typeof navigator !== "undefined" && navigator.platform.toLowerCase().includes("mac") ? "⌘" : "Ctrl"
-}+Z here undoes it.`;
+}+Z`;
 
 /** A small SVG preview of a tool's shape + appearance. */
 export function ToolSwatch({ tool, size }: { tool: CustomTool; size: number }) {
@@ -91,8 +91,15 @@ export function ToolSwatch({ tool, size }: { tool: CustomTool; size: number }) {
       case "ellipse":
         return <ellipse cx={s / 2} cy={s / 2} rx={s / 2 - p} ry={s / 2 - p * 1.3} {...common} />;
       case "line":
-      case "length":
         return <line x1={p} y1={s - p} x2={s - p} y2={p} {...common} fill="none" />;
+      case "length":
+        return (
+          <g>
+            <line x1={p} y1={s - p} x2={s - p} y2={p} {...common} fill="none" />
+            <line x1={p - 1.5} y1={s - p - 1.5} x2={p + 1.5} y2={s - p + 1.5} stroke={stroke} strokeWidth={1.2} strokeOpacity={so} />
+            <line x1={s - p - 1.5} y1={p - 1.5} x2={s - p + 1.5} y2={p + 1.5} stroke={stroke} strokeWidth={1.2} strokeOpacity={so} />
+          </g>
+        );
       case "count":
         // A count marker: a ring with a centre dot (one placed per click).
         return (
@@ -109,12 +116,25 @@ export function ToolSwatch({ tool, size }: { tool: CustomTool; size: number }) {
           </g>
         );
       case "polyline":
+        return <polyline points={`${p},${s - p} ${s * 0.4},${p * 1.6} ${s * 0.62},${s - p * 1.6} ${s - p},${p}`} {...common} fill="none" />;
       case "multilength":
       case "perimeter":
-        return <polyline points={`${p},${s - p} ${s * 0.4},${p * 1.6} ${s * 0.62},${s - p * 1.6} ${s - p},${p}`} {...common} fill="none" />;
+        return (
+          <g>
+            <polyline points={`${p},${s - p} ${s * 0.4},${p * 1.6} ${s * 0.62},${s - p * 1.6} ${s - p},${p}`} {...common} fill="none" />
+            <circle cx={s * 0.4} cy={p * 1.6} r={Math.max(1.2, s * 0.06)} fill={stroke} stroke="none" fillOpacity={so} />
+            <circle cx={s * 0.62} cy={s - p * 1.6} r={Math.max(1.2, s * 0.06)} fill={stroke} stroke="none" fillOpacity={so} />
+          </g>
+        );
       case "polygon":
-      case "area":
         return <polygon points={`${s / 2},${p} ${s - p},${s * 0.62} ${s * 0.72},${s - p} ${s * 0.28},${s - p} ${p},${s * 0.62}`} {...common} />;
+      case "area":
+        return (
+          <g>
+            <polygon points={`${s / 2},${p} ${s - p},${s * 0.62} ${s * 0.72},${s - p} ${s * 0.28},${s - p} ${p},${s * 0.62}`} {...common} />
+            <line x1={s * 0.34} y1={s * 0.65} x2={s * 0.66} y2={s * 0.38} stroke={stroke} strokeWidth={1} strokeOpacity={so} />
+          </g>
+        );
       case "text":
         return (
           <text x={s / 2} y={s * 0.7} textAnchor="middle" fontSize={s * 0.62} fontWeight={700} fill={st.strokeColor ?? "#888"} fillOpacity={so}>

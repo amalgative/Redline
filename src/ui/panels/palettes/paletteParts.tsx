@@ -62,12 +62,14 @@ export type SetEditor<T> = (label: string, fn: (list: T) => T, detail?: string) 
 export function Field({
   value,
   label,
+  caption,
   testid,
   onCommit,
   width = 68,
 }: {
   value: string;
   label: string;
+  caption?: string;
   testid?: string;
   onCommit: (text: string) => boolean;
   width?: number;
@@ -76,7 +78,7 @@ export function Field({
   // ⚠ Re-seeded when the stored value changes under us — an undo is exactly
   // that, and a field that ignored it would show the undone value forever.
   useEffect(() => setDraft(value), [value]);
-  return (
+  const input = (
     <input
       className="pal-num"
       style={{ width }}
@@ -93,6 +95,13 @@ export function Field({
         if (e.key === "Escape") setDraft(value);
       }}
     />
+  );
+  if (!caption) return input;
+  return (
+    <label style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
+      <span className="pnl-sub">{caption}</span>
+      {input}
+    </label>
   );
 }
 

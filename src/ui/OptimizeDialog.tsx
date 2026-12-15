@@ -11,6 +11,7 @@ import {
   type OptimizeOptions,
 } from "../engine/documents/optimize";
 import { describeWriteFailure } from "../engine/documents/encryption";
+import { useModalEscape } from "./useModalEscape";
 
 /**
  * Document ▸ Reduce File Size (§289) and ▸ Repair PDF (§291).
@@ -72,6 +73,8 @@ export function OptimizeDialog({ open, mode, documentName, bytes, onClose, onSav
     }
   }, [open, mode, bytes]);
 
+  useModalEscape(open && !busy, onClose);
+
   if (!open) return null;
 
   const run = async () => {
@@ -107,7 +110,7 @@ export function OptimizeDialog({ open, mode, documentName, bytes, onClose, onSav
 
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
           <strong>{title}</strong>
         </header>
@@ -115,8 +118,7 @@ export function OptimizeDialog({ open, mode, documentName, bytes, onClose, onSav
           {mode === "reduce" ? (
             <>
               <p className="hint">
-                Removes elements <strong>{documentName}</strong> does not need and rewrites the
-                file. The result is saved as a new PDF — the original is left alone.
+                Removes unused elements from <strong>{documentName}</strong> into a new PDF copy (original untouched).
               </p>
               {!candidates && !error && <p className="hint">Analysing…</p>}
               {candidates && (
@@ -148,10 +150,7 @@ export function OptimizeDialog({ open, mode, documentName, bytes, onClose, onSav
             </>
           ) : (
             <p className="hint">
-              Rebuilds <strong>{documentName}</strong>'s internal structure — the
-              cross-reference table, the page tree and malformed entries — which is what
-              usually causes a PDF to display wrongly. Content that is genuinely missing
-              cannot be recovered. The result is saved as a new PDF.
+              Rebuilds <strong>{documentName}</strong>&rsquo;s cross-reference table and page tree into a new PDF (genuinely missing content cannot be recovered).
             </p>
           )}
 
@@ -215,7 +214,12 @@ export function OptimizeDialog({ open, mode, documentName, bytes, onClose, onSav
               Save As…
             </button>
           ) : (
-            <button className="btn" onClick={() => void run()} disabled={busy || !bytes}>
+            <button
+              className="btn"
+              onClick={() => void run()}
+              disabled={busy || !bytes}
+              title={!bytes ? "Open a document first" : busy ? "Working…" : undefined}
+            >
               {mode === "reduce" ? "Reduce" : "Repair"}
             </button>
           )}

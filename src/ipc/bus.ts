@@ -72,6 +72,10 @@ export type AppEvents = {
   "layout:changed": void;
   /** Open the update panel (status-bar indicator, Help ▸ Check for Updates…). */
   "updater:open": void;
+  /** Open the searchable Command Palette (Ctrl/Cmd+K or Ctrl/Cmd+Shift+P). */
+  "commandPalette:open": void;
+  /** Activate an open document viewport tab by id. */
+  "document:focus": { docId: string };
   /** A doc's page rasters are stale (e.g. a PDF layer/OCG was toggled) —
    *  viewports of that doc drop their cache and re-render the current page. */
   "raster:invalidated": { docId: string };

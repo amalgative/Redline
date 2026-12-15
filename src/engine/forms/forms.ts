@@ -1,5 +1,6 @@
 import { applyMatrix, isIdentity, userToCanonical, type PdfBox, type Quarter } from "../export/pageTransform";
 import type { RawAnnot } from "../import/pdfAnnotImport";
+import type { FormFieldCalc, FormFieldFormat } from "./formCalc";
 
 /**
  * The PDF's interactive form fields, for the Forms panel (§1673-1706).
@@ -57,6 +58,10 @@ export interface FormField {
   buttonValue?: string;
   /** 0-based widget index among widgets sharing `name` on this page. */
   widgetIndex?: number;
+  /** Declarative `/AA /F` display format (number, currency, percent, date). */
+  format?: FormFieldFormat;
+  /** Declarative `/AA /C` standard calculation (SUM, AVG, PRD, MIN, MAX). */
+  calc?: FormFieldCalc;
 }
 
 /**

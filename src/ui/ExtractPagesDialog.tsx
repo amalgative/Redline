@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { parsePageRange } from "../engine/export/pageOps";
+import { useModalEscape } from "./useModalEscape";
 
 /**
  * Document ▸ Extract Pages dialog (Feature_list "Extract Pages": removes or copies
@@ -32,6 +33,8 @@ export function ExtractPagesDialog({ open, pageCount, currentPage, onClose, onEx
   const wouldEmpty = deleteAfter && indices.length >= pageCount;
   const valid = indices.length > 0 && !wouldEmpty;
 
+  useModalEscape(open, onClose, { capture: true });
+
   if (!open) return null;
 
   const submit = () => {
@@ -42,12 +45,18 @@ export function ExtractPagesDialog({ open, pageCount, currentPage, onClose, onEx
 
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "Enter") submit();
-    else if (e.key === "Escape") onClose();
   };
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} onKeyDown={onKey}>
+      <div
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Extract Pages"
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={onKey}
+      >
         <header className="modal-head">
           <strong>Extract Pages</strong>
         </header>

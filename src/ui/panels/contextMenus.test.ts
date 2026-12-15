@@ -76,6 +76,8 @@ const EXEMPT: Record<string, string> = {
   /** ⚠ Same shape: a SECTION of the Signatures panel. Its rows are saved
    *  signatures with their own two buttons, not document objects. */
   "MySignatures.tsx": "a section of SignaturesPanel — saved pictures, not document objects",
+  /** ⚠ Same shape: a SECTION of FormsPanel. */
+  "FormFieldProperties.tsx": "a section of FormsPanel — property editor for the selected field; FormsPanel owns the row and background menus",
   /**
    * ⚠ Same shape again, and the THIRD section of a panel to land here — a
    * pattern worth naming rather than exempting one more time by hand. Its rows
@@ -161,7 +163,7 @@ test("⚠ every row menu is opened from a preventDefault'd onContextMenu", () =>
 });
 
 test("⚠ rule 2 — empty sheet offers insert-at-cursor, and each item drives a REAL tool", () => {
-  const src = readFileSync(fileURLToPath(new URL("../Viewport.tsx", import.meta.url)), "utf8");
+  const src = readFileSync(fileURLToPath(new URL("../viewport/viewportContextMenu.ts", import.meta.url)), "utf8");
   const fn = src.slice(src.indexOf("function insertHereItems"));
   assert.ok(fn.length > 300, "insertHereItems not found — the scan is vacuous");
   for (const id of ["note", "count", "flag", "stamp", "image"]) {
@@ -190,9 +192,9 @@ test("⚠⚠ the canvas menu keeps the two verbs the documented baseline ends wi
   // — · Properties. Lock and Properties were BOTH missing from every markup type
   // for as long as the baseline has been written down, which is why they are
   // pinned by name rather than left to review.
-  const src = readFileSync(fileURLToPath(new URL("../Viewport.tsx", import.meta.url)), "utf8");
-  const menu = src.slice(src.indexOf("function contextItemsFor"));
-  assert.ok(menu.length > 500, "contextItemsFor not found — the scan is vacuous");
+  const src = readFileSync(fileURLToPath(new URL("../viewport/viewportContextMenu.ts", import.meta.url)), "utf8");
+  const menu = src.slice(src.indexOf("function buildMarkupContextItems"));
+  assert.ok(menu.length > 500, "buildMarkupContextItems not found — the scan is vacuous");
   assert.match(menu, /label: "Lock"/, "the canvas menu lost Lock");
   assert.match(menu, /label: "Properties"/, "the canvas menu lost Properties");
   // ⚠ And the locked-markup branch must still offer a way BACK. Returning no

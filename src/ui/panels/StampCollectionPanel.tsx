@@ -66,6 +66,7 @@ export function StampCollectionPanel({ api }: { api: DockviewPanelApi }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [editingSection, setEditingSection] = useState<string | null>(null);
   const [newSectionOpen, setNewSectionOpen] = useState(false);
+  const [filter, setFilter] = useState("");
   const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
 
   const setView = (v: "symbol" | "detail") =>
@@ -116,7 +117,7 @@ export function StampCollectionPanel({ api }: { api: DockviewPanelApi }) {
    */
   const deleteStamp = async (tool: CustomTool) => {
     const ok = await confirmAction({
-      message: `Delete the stamp “${tool.name}”? ${UNDO_HINT}`,
+      message: `Delete “${tool.name}”? (${UNDO_HINT})`,
       confirmLabel: "Delete",
     });
     if (ok) deleteMyTool(tool.id);
@@ -191,7 +192,7 @@ export function StampCollectionPanel({ api }: { api: DockviewPanelApi }) {
     );
   };
 
-  const openSectionMenu = (e: React.MouseEvent, name: string) => {
+  const openSectionMenu = (e: React.MouseEvent, name: string, count: number) => {
     e.preventDefault();
     e.stopPropagation();
     setMenu({
@@ -199,10 +200,25 @@ export function StampCollectionPanel({ api }: { api: DockviewPanelApi }) {
       y: e.clientY,
       items: [
         { label: "Rename", onClick: () => setEditingSection(name) },
-        { label: "Delete section", separatorBefore: true, onClick: () => deleteMyToolsSection(name, "stampCollection") },
+        {
+          label: "Delete section",
+          separatorBefore: true,
+          onClick: () => {
+            if (count > 0) {
+              void confirmAction({
+                message: `Delete section “${name}”? (${UNDO_HINT})`,
+                confirmLabel: "Delete",
+              }).then((ok) => ok && deleteMyToolsSection(name, "stampCollection"));
+            } else {
+              deleteMyToolsSection(name, "stampCollection");
+            }
+          },
+        },
       ],
     });
   };
+
+  const q = filter.trim().toLowerCase();
 
   const section = (
     key: string,
@@ -213,14 +229,16 @@ export function StampCollectionPanel({ api }: { api: DockviewPanelApi }) {
     sectionName?: string,
   ) => {
     if (hiddenSections.includes(key)) return null;
-    const isCollapsed = collapsed[key];
+    const shownTools = q ? tools.filter((t) => t.name.toLowerCase().includes(q)) : tools;
+    if (q && shownTools.length === 0) return null;
+    const isCollapsed = q ? false : collapsed[key];
     const isEditing = sectionName != null && editingSection === sectionName;
     return (
       <section className="tbx-set" key={key}>
         <button
           className="tbx-set-head"
           onClick={() => setCollapsed((c) => ({ ...c, [key]: !c[key] }))}
-          onContextMenu={sectionName != null ? (e) => openSectionMenu(e, sectionName) : undefined}
+          onContextMenu={sectionName != null ? (e) => openSectionMenu(e, sectionName, tools.length) : undefined}
         >
           <span className={`tbx-caret${isCollapsed ? " collapsed" : ""}`}>▾</span>
           {isEditing ? (
@@ -241,13 +259,13 @@ export function StampCollectionPanel({ api }: { api: DockviewPanelApi }) {
           ) : (
             <span className="tbx-set-title">{title}</span>
           )}
-          <span className="pnl-count">{tools.length}</span>
+          <span className="pnl-count">{shownTools.length}</span>
         </button>
         {!isCollapsed &&
-          (tools.length === 0 ? (
+          (shownTools.length === 0 ? (
             <p className="pnl-note tbx-empty">{empty}</p>
           ) : (
-            <div className={`tbx-grid tbx-grid--${view}`}>{tools.map((t, i) => renderStamp(t, set, i, tools))}</div>
+            <div className={`tbx-grid tbx-grid--${view}`}>{shownTools.map((t, i) => renderStamp(t, set, i, shownTools))}</div>
           ))}
       </section>
     );
@@ -264,6 +282,53 @@ export function StampCollectionPanel({ api }: { api: DockviewPanelApi }) {
     categoryOrder,
   );
 
+  const allSectionMeta = [
+    { key: "my", title: "My Stamps" },
+    ...mySections.map((name) => ({ key: `mysec-${name}`, title: name })),
+    ...catalog.map((c) => ({ key: c.key, title: c.title })),
+  ];
+
+  const setHidden = (key: string, hidden: boolean) =>
+    useSettingsStore.getState().update((st) => ({
+      ...st,
+      stampCollection: {
+        ...st.stampCollection,
+        hiddenSections: hidden
+          ? [...new Set([...st.stampCollection.hiddenSections, key])]
+          : st.stampCollection.hiddenSections.filter((k) => k !== key),
+      },
+    }));
+
+  const openSectionsMenu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const anyHidden = allSectionMeta.some((s) => hiddenSections.includes(s.key));
+    setMenu({
+      x: r.left,
+      y: r.bottom,
+      items: [
+        ...allSectionMeta.map((s): ContextMenuItem => {
+          const hidden = hiddenSections.includes(s.key);
+          return {
+            label: `${hidden ? "\u00a0\u00a0" : "✓ "}${s.title}`,
+            title: hidden ? `Show “${s.title}”` : `Hide “${s.title}”`,
+            onClick: () => setHidden(s.key, !hidden),
+          };
+        }),
+        {
+          label: "Show all sections",
+          separatorBefore: true,
+          disabled: !anyHidden,
+          onClick: () =>
+            useSettingsStore.getState().update((st) => ({
+              ...st,
+              stampCollection: { ...st.stampCollection, hiddenSections: [] },
+            })),
+        },
+      ],
+    });
+  };
+
   return (
     // ⚠ Touching this panel aims `Ctrl+Z` at the SETTINGS stack. Capture phase,
     // because the rename input stops propagation. `state/undoScopeStore.ts` has
@@ -272,15 +337,33 @@ export function StampCollectionPanel({ api }: { api: DockviewPanelApi }) {
     <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`} onPointerDownCapture={claimSettingsUndo}>
       <div className="pnl-head">
         <span className="pnl-title">Stamp Collection</span>
+        <button className="pnl-head-btn" onClick={openSectionsMenu} aria-label="Stamp sections" aria-haspopup="menu" title="Sections — show or hide">
+          ☰
+        </button>
         <button className="pnl-head-btn" onClick={openPanelMenu} aria-label="Stamp Collection menu" aria-haspopup="menu" title="Stamp Collection menu">
           ⋮
         </button>
       </div>
 
       <div className="pnl-body pnl-scroll">
+        <div className="pnl-toolbar">
+          <input
+            type="text"
+            className="pnl-search-input"
+            placeholder="Filter stamps…"
+            aria-label="Filter stamps"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          {filter && (
+            <button type="button" className="tool" onClick={() => setFilter("")} aria-label="Clear filter" title="Clear">
+              ×
+            </button>
+          )}
+        </div>
         <div className="tbx-actions">
-          <button className="tbx-add-btn" onClick={addSelectionAsStamp} disabled={!capturable} title={capturable ? "Save the selection to My Stamps (multi-select → a composite group stamp)" : "Select one or more markups to save them as a stamp"}>
-            + Add selected as stamp
+          <button className="tbx-add-btn" onClick={addSelectionAsStamp} disabled={!capturable} title={capturable ? "Save selected markup(s) to My Stamps" : "Select one or more markups to save as a stamp"}>
+            + Save as Stamp
           </button>
           {newSectionOpen ? (
             <input
@@ -302,9 +385,9 @@ export function StampCollectionPanel({ api }: { api: DockviewPanelApi }) {
             </button>
           )}
         </div>
-        {section("my", "My Stamps", myStamps.filter((t) => !t.section || !mySections.includes(t.section)), "my", "No saved stamps yet. Select a placed stamp and “Add selected as stamp”.")}
+        {section("my", "My Stamps", myStamps.filter((t) => !t.section || !mySections.includes(t.section)), "my", "No custom stamps. Select markup(s) on the page to save as a stamp.")}
         {mySections.map((name) =>
-          section(`mysec-${name}`, name, myStamps.filter((t) => t.section === name), "my", "Empty — right-click a stamp ▸ Move to “" + name + "”.", name),
+          section(`mysec-${name}`, name, myStamps.filter((t) => t.section === name), "my", `Empty. Right-click a stamp to move it here.`, name),
         )}
         {catalog.map((c) => section(c.key, c.title, c.tools, "library", ""))}
       </div>

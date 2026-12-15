@@ -496,7 +496,7 @@ export const BUILTIN_COLUMNS: ColumnDef[] = [
     tdClass: "mk-color",
     render: (m, c) => (
       <span onClick={(e) => e.stopPropagation()}>
-        <ColorField text={COLOR_FIELD_TEXT} value={m.fillColor} ariaLabel="Fill colour" onChange={(v) => c.patch(m, { fillColor: v })} />
+        <ColorField text={COLOR_FIELD_TEXT} value={m.fillColor} ariaLabel="Fill color" onChange={(v) => c.patch(m, { fillColor: v })} />
       </span>
     ),
   },

@@ -210,12 +210,20 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
   // A page-model change (reorder/insert/delete/rotate) remapped logical indices:
   // the per-index size cache is stale, so drop in-flight tracking and re-measure.
   useEffect(() => {
-    return bus.on("pages:changed", ({ docId }) => {
+    const unsubPages = bus.on("pages:changed", ({ docId }) => {
       if (docId !== activeDocId) return;
       inflight.current.clear();
       bumpSize();
       bump();
     });
+    const unsubBytes = bus.on("document:bytesChanged", ({ docId }) => {
+      if (docId !== activeDocId) return;
+      void ensurePageLabels(activeDocId).then(() => bump());
+    });
+    return () => {
+      unsubPages();
+      unsubBytes();
+    };
   }, [activeDocId]);
 
   const rowVirtualizer = useVirtualizer({
@@ -262,7 +270,7 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
         }
       }
     }
-  }, [cache, rt, sizes, rows, cols, pageCount, renderTargetW]);
+  }, [cache, rt, sizes, rows, cols, pageCount, renderTargetW, sizeVersion]);
 
   // Keep the active page's row in view (status-bar nav, keyboard, etc.).
   useEffect(() => {
@@ -283,6 +291,33 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
   // Arrow/Home/End navigation across the grid (←/→ by one, ↑/↓ by a row).
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (pageCount === 0 || !activeDocId) return;
+    // Keyboard shortcuts: grid arrows + Home/End + Ctrl/Cmd+A / Delete / F2 / Esc.
+    if (editingLabel !== null) return;
+    if (document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement) return;
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") {
+      e.preventDefault();
+      e.stopPropagation();
+      setSelection(selectAll(model));
+      return;
+    }
+    if (e.key === "Delete" || e.key === "Backspace") {
+      e.preventDefault();
+      e.stopPropagation();
+      deletePage();
+      return;
+    }
+    if (e.key === "F2") {
+      e.preventDefault();
+      e.stopPropagation();
+      startEditLabel(currentPage);
+      return;
+    }
+    if (e.key === "Escape" && selIdx.length > 0 && activeDocId) {
+      e.preventDefault();
+      e.stopPropagation();
+      usePageSelectionStore.getState().clear(activeDocId);
+      return;
+    }
     let next: number;
     switch (e.key) {
       case "ArrowLeft": next = currentPage - 1; break;
@@ -301,7 +336,8 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
   // Page-management actions dispatch through the conductor (the one seam every
   // driver — GUI, AI, MCP — routes through; commands stay undoable). They act on
   // the CURRENT page of the active doc.
-  const canDelete = pageCount > 1;
+  const canDeleteSel = pageCount > 1;
+  void canDeleteSel;
   // ⚠ Subscribed, not read once: both menus are rebuilt on open, and a Paste
   // item that read a stale clipboard would stay greyed out after a Copy.
   const clip = usePageClipboardStore((s) => s.clip);
@@ -341,13 +377,14 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
   /** The pages a PANEL-level command acts on: the selection, else the current page. */
   const panelScope = selIdx.length ? selIdx : [currentPage];
   const scopeLabel = describeScope(selIdx.length);
+  const canDelete = pageCount > panelScope.length;
   const insertBlank = () => void conductor.dispatch("page.insertBlank", { at: currentPage + 1 });
-  const rotatePage = () => void conductor.dispatch("page.rotate", { deltaDeg: 90 });
+  const rotatePage = () => void conductor.dispatch("page.rotate", { pages: panelScope, deltaDeg: 90 });
   const insertExternal = () => {
     if (activeDocId) bus.emit("pages:insertExternalRequest", { docId: activeDocId, at: currentPage + 1 });
   };
   const deletePage = () => {
-    if (canDelete) void conductor.dispatch("page.delete", {});
+    if (canDelete) void conductor.dispatch("page.delete", { pages: panelScope });
   };
   // Insert a blank sheet at a boundary (logical index `at`) — used by the
   // right-click menu and the hover "+" that appears between thumbnails.
@@ -355,6 +392,8 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
 
   // Right-click context menu on a specific page thumbnail.
   const [menu, setMenu] = useState<{ x: number; y: number; page: number } | null>(null);
+  const [dragPage, setDragPage] = useState<number | null>(null);
+  const [dropPage, setDropPage] = useState<number | null>(null);
 
   // Inline page-label editing (right-click ▸ Edit page label). The label under the
   // thumbnail becomes an input; commit routes through the undoable page.setLabels
@@ -413,7 +452,7 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
       // addresses that sheet, and "paste here" reads as "put them at this
       // position" — the same sense as Insert blank before.
       { label: pasteLabel(clip), disabled: !clip?.pages.length,
-        title: clip?.pages.length ? undefined : "Nothing on the page clipboard — use Copy page or Cut page first",
+        title: clip?.pages.length ? undefined : "Clipboard is empty",
         onClick: () => clip?.pages.length && void conductor.dispatch("page.paste", { at: page }) },
       { label: "Copy page to Snapshot", onClick: () => void conductor.dispatch("page.copyToSnapshot", { page }) },
       {
@@ -424,7 +463,7 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
         // refuses that anyway, so without this the item would appear to work
         // and do nothing.
         disabled: pageCount <= n,
-        title: pageCount <= n ? "A document must keep at least one page" : undefined,
+        title: pageCount <= n ? "Can't delete the last page" : undefined,
         onClick: () => pageCount > n && void conductor.dispatch("page.delete", { pages: scope }),
       },
     ];
@@ -453,11 +492,11 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
     {
       label: "Rotate Clockwise",
       separatorBefore: true,
-      onClick: () => void conductor.dispatch("page.rotate", { pages: [currentPage], deltaDeg: 90 }),
+      onClick: () => void conductor.dispatch("page.rotate", { pages: panelScope, deltaDeg: 90 }),
     },
     {
       label: "Rotate Counter-clockwise",
-      onClick: () => void conductor.dispatch("page.rotate", { pages: [currentPage], deltaDeg: -90 }),
+      onClick: () => void conductor.dispatch("page.rotate", { pages: panelScope, deltaDeg: -90 }),
     },
     /**
      * §1875-1881. ⚠⚠ These act on the SELECTION when there is one, and on the
@@ -467,11 +506,11 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
      * depending on invisible state is the thing that makes a menu untrustworthy.
      */
     { label: `Cut ${scopeLabel}`, separatorBefore: true, disabled: pageCount <= panelScope.length,
-      title: pageCount <= panelScope.length ? "A document must keep at least one page" : undefined,
+      title: pageCount <= panelScope.length ? "Can't delete the last page" : undefined,
       onClick: () => pageCount > panelScope.length && void conductor.dispatch("page.cut", { pages: panelScope }) },
     { label: `Copy ${scopeLabel}`, onClick: () => void conductor.dispatch("page.copy", { pages: panelScope }) },
     { label: pasteLabel(clip), disabled: !clip?.pages.length,
-      title: clip?.pages.length ? undefined : "Nothing on the page clipboard — use Copy Pages or Cut Pages first",
+      title: clip?.pages.length ? undefined : "Clipboard is empty",
       onClick: () => clip?.pages.length && void conductor.dispatch("page.paste", {}) },
     // ⚠ Deliberately singular: a Snapshot is ONE image on the clipboard, and the
     // clipboard holds one. Scoping it to a selection would put the last sheet
@@ -479,7 +518,7 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
     { label: "Copy Page to Snapshot", onClick: () => void conductor.dispatch("page.copyToSnapshot", {}) },
     { label: selIdx.length > 1 ? `Delete ${selIdx.length} pages` : "Delete Page", separatorBefore: true,
       disabled: pageCount <= panelScope.length,
-      title: pageCount <= panelScope.length ? "A document must keep at least one page" : undefined,
+      title: pageCount <= panelScope.length ? "Can't delete the last page" : undefined,
       onClick: () => pageCount > panelScope.length && void conductor.dispatch("page.delete", { pages: panelScope }) },
     { label: "Select all pages", disabled: pageCount === 0 || selIdx.length === pageCount,
       onClick: () => setSelection(selectAll(model)) },
@@ -568,8 +607,8 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
   return (
     <div ref={wrapRef} className={`pages-panel-wrap pages-panel-wrap--${orientation}`}>
       <div className="pages-toolbar" role="toolbar" aria-label="Page actions">
-        <Tooltip content="Insert a blank sheet after this page" placement="bottom">
-          <button className="pages-tool-btn" onClick={insertBlank} aria-label="Add blank sheet">
+        <Tooltip content="Insert blank page" placement="bottom">
+          <button className="pages-tool-btn" onClick={insertBlank} aria-label="Insert blank page">
             <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
               <rect x="3" y="1.5" width="8" height="11" fill="none" stroke="currentColor" strokeWidth="1.2" />
               <line x1="10.5" y1="10.5" x2="14.5" y2="14.5" stroke="currentColor" strokeWidth="1.2" />
@@ -578,8 +617,8 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
             </svg>
           </button>
         </Tooltip>
-        <Tooltip content="Rotate this page 90° clockwise" placement="bottom">
-          <button className="pages-tool-btn" onClick={rotatePage} aria-label="Rotate sheet 90°">
+        <Tooltip content={selIdx.length > 1 ? `Rotate ${selIdx.length} pages 90° CW` : "Rotate 90° CW"} placement="bottom">
+          <button className="pages-tool-btn" onClick={rotatePage} aria-label="Rotate page 90°">
             <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
               <path
                 d="M12.5 5.5a5 5 0 1 0 1 3"
@@ -592,8 +631,8 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
             </svg>
           </button>
         </Tooltip>
-        <Tooltip content="Insert pages from another PDF" placement="bottom">
-          <button className="pages-tool-btn" onClick={insertExternal} aria-label="Insert sheet from PDF">
+        <Tooltip content="Insert from PDF…" placement="bottom">
+          <button className="pages-tool-btn" onClick={insertExternal} aria-label="Insert from PDF">
             <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
               <rect x="2.5" y="1.5" width="7" height="10" fill="none" stroke="currentColor" strokeWidth="1.2" />
               <line x1="12" y1="6" x2="12" y2="13.5" stroke="currentColor" strokeWidth="1.2" />
@@ -602,11 +641,11 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
           </button>
         </Tooltip>
         <div className="pages-tool-sep" />
-        <Tooltip content="Delete this page" placement="bottom">
+        <Tooltip content={selIdx.length > 1 ? `Delete ${selIdx.length} pages` : "Delete page"} placement="bottom">
           <button
             className="pages-tool-btn pages-tool-danger"
             onClick={deletePage}
-            aria-label="Delete sheet"
+            aria-label="Delete page"
             aria-disabled={!canDelete}
             disabled={!canDelete}
           >
@@ -632,6 +671,18 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
           </button>
         </Tooltip>
       </div>
+      {selIdx.length > 1 && (
+        <div className="pnl-toolbar">
+          <span className="pnl-count">{selIdx.length} selected</span>
+          <span className="pnl-grow" />
+          <button
+            className="pnl-linkbtn"
+            onClick={() => activeDocId && usePageSelectionStore.getState().clear(activeDocId)}
+          >
+            Clear
+          </button>
+        </div>
+      )}
       <div className="pages-panel" ref={scrollRef} onKeyDown={onKeyDown} onContextMenu={bgMenu.open}>
         <div className="pages-inner" style={{ height: rowVirtualizer.getTotalSize() }}>
           {rows.map((row) => (
@@ -652,7 +703,38 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
                   <button
                     ref={active ? activeBtnRef : undefined}
                     tabIndex={active ? 0 : -1}
+                    draggable={editingLabel === null && pageCount > 1}
                     className={`page-thumb-row${active ? " active" : ""}${isSelected(selection, model, index) ? " selected" : ""}`}
+                    style={{
+                      ...(dropPage === index ? { outline: "2px solid var(--accent)", outlineOffset: -2 } : {}),
+                      ...(dragPage === index ? { opacity: 0.45 } : {}),
+                    }}
+                    onDragStart={(e) => {
+                      setDragPage(index);
+                      e.dataTransfer.effectAllowed = "move";
+                      e.dataTransfer.setData("text/plain", String(index));
+                    }}
+                    onDragOver={(e) => {
+                      if (dragPage === null || dragPage === index) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = "move";
+                      if (dropPage !== index) setDropPage(index);
+                    }}
+                    onDragLeave={() => {
+                      if (dropPage === index) setDropPage(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      if (dragPage !== null && dragPage !== index && activeDocId) {
+                        void conductor.dispatch("page.reorder", { docId: activeDocId, from: dragPage, to: index });
+                      }
+                      setDragPage(null);
+                      setDropPage(null);
+                    }}
+                    onDragEnd={() => {
+                      setDragPage(null);
+                      setDropPage(null);
+                    }}
                     onClick={(e) => {
                       if (!activeDocId) return;
                       setSelection(selectionAfterClick(selection, model, index, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey }));
@@ -703,7 +785,19 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
                         ) : null;
                       })()}
                     </span>
-                    <span className="page-thumb-label" style={{ width: effThumbW }}>
+                    <span
+                      className="page-thumb-label"
+                      style={{ width: effThumbW }}
+                      onDoubleClick={
+                        editingLabel === index
+                          ? undefined
+                          : (e) => {
+                              e.stopPropagation();
+                              startEditLabel(index);
+                            }
+                      }
+                      title={editingLabel === index ? undefined : "Double-click to edit label"}
+                    >
                       {editingLabel === index ? (
                         <input
                           className="page-label-input"
@@ -735,7 +829,7 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
                     className="page-insert-after"
                     onClick={() => insertBlankAt(index + 1)}
                     aria-label={`Insert blank page after page ${label}`}
-                    title="Insert blank page here"
+                    title="Insert blank page"
                   >
                     <span className="page-insert-plus">+</span>
                   </button>

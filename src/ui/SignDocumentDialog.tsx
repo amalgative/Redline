@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useModalEscape } from "./useModalEscape";
 import { bus, type AppEvents } from "../ipc/bus";
 import { hasTauri, idList, type DigitalId } from "../ipc/commands";
 import { docRegistry } from "../engine/documents/registry";
@@ -110,14 +111,14 @@ export function SignDocumentDialog({
     }
   };
 
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useModalEscape(open && !busy, onClose, { capture: true });
+
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy) onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, busy, onClose]);
+    const id = window.setTimeout(() => dialogRef.current?.focus(), 0);
+    return () => window.clearTimeout(id);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -372,7 +373,15 @@ export function SignDocumentDialog({
 
   return (
     <div className="modal-backdrop" onClick={() => !busy && onClose()}>
-      <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
+      <div
+        ref={dialogRef}
+        className="modal modal-wide"
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label={certify ? "Certify Document" : "Sign Document"}
+        onClick={(e) => e.stopPropagation()}
+      >
         <header className="modal-head">
           <strong>{certify ? "Certify Document" : "Sign Document"}</strong>
           <button

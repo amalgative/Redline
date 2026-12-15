@@ -95,7 +95,7 @@ export function AiSettingsTab({ open }: { open: boolean }) {
       </div>
       <p className="hint">
         {hasTauri()
-          ? "Keys are written straight to local storage on this machine and are never held by the app, never shown back, and never included in the exported settings template. Saving takes effect immediately — Cancel does not undo it."
+          ? "Keys save immediately to local storage and are excluded from exported settings."
           : SECRETS_UNAVAILABLE_IN_BROWSER}
       </p>
     </section>
@@ -125,8 +125,7 @@ export function McpSettingsTab() {
           placeholder="ws://127.0.0.1:8787"
         /></label>
       <p className="hint">
-        Lets an external AI client drive the app through the conductor's tools. Run the
-        server in <code>mcp-server/</code> and point your MCP client at it. Local only.
+        Lets a local MCP client in <code>mcp-server/</code> invoke conductor tools. Local only.
       </p>
     </section>
   );

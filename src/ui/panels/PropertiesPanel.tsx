@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FileAttachments } from "./FileAttachments";
 import { FileProperties } from "./FileProperties";
 import type { DockviewPanelApi } from "dockview-react";
@@ -6,6 +6,10 @@ import { useDockOrientation } from "./useDockOrientation";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { sceneOf, useSceneStore } from "../../state/sceneStore";
 import { useSettingsStore } from "../../state/settingsStore";
+import { useFontStore } from "../../state/fontStore";
+import { styleToggles } from "../../engine/fonts/fontCatalog";
+import { clearBoxOwnedOverrides } from "../../engine/scene/textSpan";
+import { FontPicker } from "../FontPicker";
 import { history } from "../../engine/commands/history";
 import { ModifyMarkupsCommand } from "../../engine/commands/markupCommands";
 import { recordRecentFromMarkup } from "../../engine/toolbox/toolbox";
@@ -21,6 +25,22 @@ import type { CustomLineStyle } from "../../engine/palettes/lineStyleSets";
 import { hatchChoices, hatchChoiceValue } from "../hatchChoices";
 import { lineStyleChoices, lineStyleChoiceValue } from "../lineStyleChoices";
 import { labelPatch, markupLabel } from "../../engine/scene/markupLabel";
+import { TOOLS } from "../toolList";
+
+const FONT_SIZES = [6, 8, 9, 10, 11, 12, 14, 16, 18, 24, 36, 48, 72];
+
+const TYPE_LABELS: Record<string, string> = {
+  text: "Text Box",
+  note: "Sticky Note",
+  cloud: "Revision Cloud",
+  model3d: "3D Model",
+  symbol: "Symbol",
+  redaction: "Redaction",
+};
+
+function readableLabel(id: string): string {
+  return TYPE_LABELS[id] ?? TOOLS.find((t) => t.id === id)?.label ?? `${id[0]?.toUpperCase() ?? ""}${id.slice(1)}`;
+}
 
 /**
  * Properties panel (Feature_list "panels ▸ Properties"): a vertical editor for
@@ -61,6 +81,8 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
   const statuses = settings.markupStatuses;
   const hatchSets = settings.hatchPatternSets;
   const lineStyleSets = settings.lineStyleSets;
+  const fontFamilies = useFontStore((s) => s.families);
+  const [defaultSaved, setDefaultSaved] = useState(false);
 
   // Undo coalescing: capture `before` on the first change of an interaction,
   // live-replace (repaints via the scene subscription), commit once on release.
@@ -70,6 +92,9 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
   const selected = scene ? scene.markups.filter((m) => selectedIds.includes(m.id)) : [];
   const first = selected[0] as (Markup & Record<string, unknown>) | undefined;
   const multi = selected.length > 1;
+  useEffect(() => {
+    setDefaultSaved(false);
+  }, [first?.id]);
 
   const currentSelected = () => {
     if (!activeDocId) return [];
@@ -82,7 +107,15 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
   const applyLive = (patch: Partial<Markup>) => {
     if (!activeDocId) return;
     const store = useSceneStore.getState();
-    for (const m of currentSelected()) store.replaceMarkup(activeDocId, { ...m, ...patch } as Markup);
+    for (const m of currentSelected()) {
+      const next = { ...m, ...patch } as Markup;
+      if (next.type === "text" || next.type === "callout") {
+        const spans = clearBoxOwnedOverrides(next, patch as Record<string, unknown>);
+        if (spans && spans.length) next.spans = spans;
+        else delete next.spans;
+      }
+      store.replaceMarkup(activeDocId, next);
+    }
   };
   const commit = () => {
     if (!activeDocId || !beforeRef.current) return;
@@ -112,6 +145,139 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
     });
   const setPending = (text: string) =>
     useSceneStore.getState().setPendingSubject(text.trim() ? { tool: activeTool, text: text.trim() } : null);
+  const setTextDefault = (p: Record<string, unknown>) =>
+    useSettingsStore.getState().update((s) => ({ ...s, text: { ...s.text, ...p } }));
+
+  const saveAsDefault = (m: Markup & Record<string, unknown>) => {
+    const slot = toolSlot(m.type);
+    const shapePatch: Record<string, unknown> = {
+      strokeColor: (m.strokeColor as string) ?? "#000000",
+      strokeWidth: (m.strokeWidth as number) ?? 1,
+      strokeOpacity: (m.strokeOpacity as number) ?? 1,
+      noStroke: !!m.noStroke,
+      lineStyle: (m.lineStyle as LineStyle) ?? "solid",
+      customLine: m.customLine,
+      fillColor: (m.fillColor as string | null) ?? null,
+      fillOpacity: (m.fillOpacity as number) ?? 1,
+      hatch: m.hatch,
+      hatchScale: m.hatchScale,
+      customHatch: m.customHatch,
+    };
+    useSettingsStore.getState().update((s) => ({
+      ...s,
+      toolDefaults: {
+        ...s.toolDefaults,
+        [slot]: { ...(s.toolDefaults as Record<string, object>)[slot], ...shapePatch },
+      },
+      ...(m.type === "text" || m.type === "callout"
+        ? {
+            text: {
+              ...s.text,
+              fontFamily: (m.fontFamily as string) ?? s.text.fontFamily,
+              fontSize: (m.fontSize as number) ?? s.text.fontSize,
+              color: (m.textColor as string) ?? s.text.color,
+              bold: Boolean(m.bold),
+              italic: Boolean(m.italic),
+              underline: Boolean(m.underline),
+              align: ((m.align as "left" | "center" | "right") ?? s.text.align),
+            },
+          }
+        : {}),
+    }));
+    setDefaultSaved(true);
+    setTimeout(() => setDefaultSaved(false), 1500);
+  };
+
+  const renderTextControls = (
+    tv: {
+      fontFamily: string;
+      fontSize: number;
+      color: string;
+      bold: boolean;
+      italic: boolean;
+      underline: boolean;
+      align: "left" | "center" | "right";
+    },
+    onPatch: (p: Record<string, unknown>, isTextDefault: boolean) => void,
+    onLiveColor: (c: string) => void,
+    onCommitColor: () => void,
+  ) => {
+    const avail = styleToggles(fontFamilies, tv.fontFamily, tv.bold, tv.italic);
+    return (
+      <section className="pnl-section">
+        <div className="pnl-subhead">Text</div>
+        <div className="pnl-field">
+          <span>Font</span>
+          <FontPicker value={tv.fontFamily} onChange={(v) => onPatch({ fontFamily: v }, true)} />
+        </div>
+        <label className="pnl-field">
+          <span>Size</span>
+          <SizeSelect
+            value={tv.fontSize}
+            presets={FONT_SIZES}
+            min={4}
+            suffix="pt"
+            ariaLabel="Font size"
+            onChange={(fontSize) => onPatch({ fontSize }, false)}
+            onCommit={onCommitColor}
+          />
+        </label>
+        <label className="pnl-field">
+          <span>Text color</span>
+          <ColorField
+            text={COLOR_FIELD_TEXT}
+            value={tv.color}
+            ariaLabel="Text color"
+            onChange={(v) => { if (v) onLiveColor(v); }}
+            onCommit={onCommitColor}
+          />
+        </label>
+        <div className="pnl-btnrow" style={{ flexWrap: "wrap" }}>
+          <button
+            type="button"
+            className={`tool${tv.bold ? " active" : ""}`}
+            aria-pressed={tv.bold}
+            disabled={!avail.bold}
+            title={avail.bold ? "Bold" : `Bold unavailable for ${tv.fontFamily}`}
+            onClick={() => onPatch({ bold: !tv.bold }, true)}
+          >
+            <b>B</b>
+          </button>
+          <button
+            type="button"
+            className={`tool${tv.italic ? " active" : ""}`}
+            aria-pressed={tv.italic}
+            disabled={!avail.italic}
+            title={avail.italic ? "Italic" : `Italic unavailable for ${tv.fontFamily}`}
+            onClick={() => onPatch({ italic: !tv.italic }, true)}
+          >
+            <i>I</i>
+          </button>
+          <button
+            type="button"
+            className={`tool${tv.underline ? " active" : ""}`}
+            aria-pressed={tv.underline}
+            title="Underline"
+            onClick={() => onPatch({ underline: !tv.underline }, true)}
+          >
+            <u>U</u>
+          </button>
+          {(["left", "center", "right"] as const).map((a) => (
+            <button
+              key={a}
+              type="button"
+              className={`tool${tv.align === a ? " active" : ""}`}
+              aria-pressed={tv.align === a}
+              title={`Align ${a}`}
+              onClick={() => onPatch({ align: a }, true)}
+            >
+              {a[0].toUpperCase()}
+            </button>
+          ))}
+        </div>
+      </section>
+    );
+  };
 
   if (!activeDocId) {
     return (
@@ -143,7 +309,7 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
     const ts = resolveToolStyle(settings, activeTool) as Record<string, unknown>;
     const hasFill = FILL_TYPES.has(activeTool);
     const isText = activeTool === "text";
-    const toolLabel = `${activeTool[0].toUpperCase()}${activeTool.slice(1)}`;
+    const toolLabel = readableLabel(activeTool);
     return (
       <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`}>
         <div className="pnl-head">
@@ -152,7 +318,7 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
         <div className="pnl-body">
           <section className="pnl-section">
             <div className="pnl-subhead">Defaults</div>
-            <p className="pnl-note">Set up this tool before drawing. Applies to the next markup you draw.</p>
+            <p className="pnl-note">Applies to the next markup you draw.</p>
             <label className="pnl-field">
               <span>Name</span>
               <input
@@ -165,6 +331,13 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
               />
             </label>
           </section>
+          {(activeTool === "text" || activeTool === "callout") &&
+            renderTextControls(
+              settings.text,
+              (p) => setTextDefault(p),
+              (c) => setTextDefault({ color: c }),
+              () => {},
+            )}
           {!isText && (
             <section className="pnl-section">
               <div className="pnl-subhead">Appearance</div>
@@ -173,7 +346,7 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
                 <ColorField
                   text={COLOR_FIELD_TEXT}
                   value={ts.noStroke ? null : ((ts.strokeColor as string) ?? "#000000")}
-                  ariaLabel="Stroke colour"
+                  ariaLabel="Stroke color"
                   allowNone={hasFill}
                   onChange={(v) => setToolShape(v == null ? { noStroke: true } : { noStroke: false, strokeColor: v })}
                   onCommit={() => {}}
@@ -233,7 +406,7 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
                   <ColorField
                     text={COLOR_FIELD_TEXT}
                     value={(ts.fillColor as string | null) ?? null}
-                    ariaLabel="Fill colour"
+                    ariaLabel="Fill color"
                     allowNone
                     onChange={(v) => setToolShape({ fillColor: v })}
                     onCommit={() => {}}
@@ -305,13 +478,24 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
   }
 
   const b = markupBounds(first);
-  const typeLabel = `${first.type[0].toUpperCase()}${first.type.slice(1)}`;
+  const typeLabel = readableLabel(first.type);
   const layerOpts = (scene?.layers ?? []).map((l) => ({ value: l.id, label: l.name }));
+  const allTextual = selected.every((m) => m.type === "text" || m.type === "callout");
 
   return (
     <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`}>
       <div className="pnl-head">
         <span className="pnl-title">{multi ? `${selected.length} selected` : typeLabel}</span>
+        {!multi && (
+          <button
+            type="button"
+            className="pnl-head-btn"
+            title="Save this markup's appearance as tool default"
+            onClick={() => saveAsDefault(first)}
+          >
+            {defaultSaved ? "Saved" : "Set as Default"}
+          </button>
+        )}
       </div>
       <div className="pnl-body">
         <section className="pnl-section">
@@ -371,12 +555,20 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
           <label className="pnl-field">
             <span>Comments</span>
             <textarea
-              key={`${first.id}-cmt`}
+              key={`${first.id}-cmt-${first.type === "note" ? String(first.content ?? "") : ""}`}
               className="pnl-inp pnl-textarea"
               rows={2}
-              defaultValue={multi ? "" : ((first.comments as string) ?? "")}
+              defaultValue={
+                multi ? "" : (((first.type === "note" ? first.content : first.comments) as string) ?? "")
+              }
               placeholder={multi ? "(multiple)" : ""}
-              onBlur={(e) => set({ comments: e.target.value } as Partial<Markup>)}
+              onBlur={(e) =>
+                set(
+                  (first.type === "note"
+                    ? { content: e.target.value }
+                    : { comments: e.target.value }) as Partial<Markup>,
+                )
+              }
             />
           </label>
           <div className="pnl-kv">
@@ -393,6 +585,31 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
           </div>
         </section>
 
+        {allTextual &&
+          renderTextControls(
+            {
+              fontFamily: (first.fontFamily as string) ?? settings.text.fontFamily,
+              fontSize: (first.fontSize as number) ?? settings.text.fontSize,
+              color: (first.textColor as string) ?? settings.text.color,
+              bold: Boolean(first.bold),
+              italic: Boolean(first.italic),
+              underline: Boolean(first.underline),
+              align: ((first.align as "left" | "center" | "right") ?? settings.text.align),
+            },
+            (p, commitNow) => {
+              if (commitNow) set(p as Partial<Markup>);
+              else {
+                begin();
+                applyLive(p as Partial<Markup>);
+              }
+            },
+            (c) => {
+              begin();
+              applyLive({ textColor: c } as Partial<Markup>);
+            },
+            commit,
+          )}
+
         <section className="pnl-section">
           <div className="pnl-subhead">Appearance</div>
           <label className="pnl-field">
@@ -400,7 +617,7 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
             <ColorField
               text={COLOR_FIELD_TEXT}
               value={first.noStroke ? null : ((first.strokeColor as string) ?? "#000000")}
-              ariaLabel="Stroke colour"
+              ariaLabel="Stroke color"
               onChange={(v) => {
                 begin();
                 applyLive((v == null ? { noStroke: true } : { noStroke: false, strokeColor: v }) as Partial<Markup>);
@@ -466,7 +683,7 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
             <ColorField
               text={COLOR_FIELD_TEXT}
               value={(first.fillColor as string | null) ?? null}
-              ariaLabel="Fill colour"
+              ariaLabel="Fill color"
               allowNone
               onChange={(v) => {
                 begin();
@@ -552,7 +769,7 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
         <section className="pnl-section">
           <div className="pnl-subhead">Geometry <span className="pnl-unit">(pt)</span></div>
           {multi ? (
-            <p className="pnl-note">Select a single markup to see its position and size.</p>
+            <p className="pnl-note">Select one markup to view geometry.</p>
           ) : (
             <>
               <div className="pnl-kv"><span>X</span><span>{fmt(b.minX)}</span></div>

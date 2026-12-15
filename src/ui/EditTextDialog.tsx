@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { PageTextRun } from "../engine/edit/pageText";
 import { FontPicker } from "./FontPicker";
+import { useModalEscape } from "./useModalEscape";
 
 /**
  * Edit ▸ PDF Content ▸ Edit Text — `spec.md` §45.1, the dialog a click opens.
@@ -37,6 +38,7 @@ export function EditTextDialog({
     if (missing && !family) setFamily(suggestions[0] ?? "Helvetica");
   }, [missing, suggestions, family]);
   const input = useRef<HTMLInputElement>(null);
+  useModalEscape(!!run && !busy, onClose, { capture: true });
   useEffect(() => {
     if (!run) return;
     setText(run.text ?? "");
@@ -45,7 +47,14 @@ export function EditTextDialog({
   if (!run) return null;
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal edit-text-dialog" data-edit-text-dialog onClick={(e) => e.stopPropagation()}>
+      <div
+        className="modal edit-text-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Edit Text"
+        data-edit-text-dialog
+        onClick={(e) => e.stopPropagation()}
+      >
         <header className="modal-head">
           <strong>Edit Text</strong>
         </header>
@@ -64,7 +73,6 @@ export function EditTextDialog({
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") onApply(text);
-                if (e.key === "Escape") onClose();
               }}
             />
           </label>

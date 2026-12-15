@@ -19,9 +19,7 @@ export function StatusesSettings() {
     <section>
       <h4>Status options</h4>
       <p className="hint">
-        The review statuses available in the Markups List Status dropdown.
-        A “none” option (—) is always available. Changes apply live and
-        travel with this settings template.
+        Review statuses in the Markups List Status dropdown (“none” is always included). Applies live.
       </p>
       {markupStatuses.length === 0 && (
         <p className="hint">No custom statuses — only “none” (—) is available.</p>
@@ -77,9 +75,7 @@ export function ColumnsSettings() {
     <section>
       <h4>Custom columns</h4>
       <p className="hint">
-        Add your own columns to the Markups List. Each markup stores its
-        value for the column; double-click a cell in the list to edit it.
-        Toggle a column's visibility from the list's column chooser.
+        Custom editable columns for the Markups List. Double-click a cell in the list to edit; toggle visibility from the column chooser.
       </p>
       {markupCustomColumns.length === 0 && (
         <p className="hint">No custom columns yet.</p>

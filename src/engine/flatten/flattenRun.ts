@@ -1,4 +1,4 @@
-import { docRegistry, exportSourcesFor, replaceDocumentBytes } from "../documents/registry";
+import { docRegistry, ensurePageLabels, exportSourcesFor, replaceDocumentBytes } from "../documents/registry";
 import { usePageModelStore, identityModel } from "../../state/pageModelStore";
 import { useSceneStore, sceneOf } from "../../state/sceneStore";
 import { useCalibrationStore } from "../../state/calibrationStore";
@@ -84,9 +84,11 @@ export async function flattenDocument(
   });
   const bytes = baked.buffer.slice(baked.byteOffset, baked.byteOffset + baked.byteLength) as ArrayBuffer;
 
-  await replaceDocumentBytes(docId, bytes);
-  usePageModelStore.getState().setModel(docId, identityModel(rt.renderer.pageCount()));
+  await replaceDocumentBytes(docId, bytes, {
+    onLoaded: () => usePageModelStore.getState().setModel(docId, identityModel(rt.renderer.pageCount())),
+  });
   useSceneStore.getState().setMarkups(docId, remaining);
+  void ensurePageLabels(docId);
 
   if (allowRecovery) {
     useFlattenStore.getState().setDoc(docId, {
@@ -122,13 +124,15 @@ export async function unflattenDocument(docId: string): Promise<number | null> {
   const rec = useFlattenStore.getState().ofDoc(docId);
   if (!rec) return null;
 
-  await replaceDocumentBytes(docId, rec.bytes);
-  usePageModelStore.getState().setModel(docId, rec.pageModel);
+  await replaceDocumentBytes(docId, rec.bytes, {
+    onLoaded: () => usePageModelStore.getState().setModel(docId, rec.pageModel),
+  });
   const scene = sceneOf(useSceneStore.getState(), docId);
   // ⚠ Restored markups go FIRST, then whatever was drawn after the flatten —
   // they were underneath at the time, and reversing that would reorder the
   // sheet as a side effect of an undo.
   useSceneStore.getState().setMarkups(docId, [...rec.markups, ...scene.markups]);
   useFlattenStore.getState().clearDoc(docId);
+  void ensurePageLabels(docId);
   return rec.markups.length;
 }

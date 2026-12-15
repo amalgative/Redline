@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { bus, type AppEvents } from "../ipc/bus";
 import { useCalibrationStore } from "../state/calibrationStore";
 import { useSceneStore } from "../state/sceneStore";
@@ -12,6 +12,7 @@ import {
 import type { RealUnit } from "../engine/measure/units";
 import { newId } from "../engine/scene/markup";
 import { Select } from "./common/Select";
+import { useModalEscape } from "./useModalEscape";
 
 type Req = AppEvents["calibrate:request"];
 
@@ -54,6 +55,7 @@ function defaultUnit(): EntryUnit {
 type Scope = "page" | "set";
 
 export function CalibrationDialog() {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const [req, setReq] = useState<Req | null>(null);
   const [length, setLength] = useState("");
   const [feet, setFeet] = useState("");
@@ -81,9 +83,16 @@ export function CalibrationDialog() {
     return Math.hypot(b.x - a.x, b.y - a.y);
   }, [req]);
 
-  if (!req) return null;
-
   const close = () => setReq(null);
+  useModalEscape(!!req, close, { capture: true });
+
+  useEffect(() => {
+    if (!req) return;
+    const id = window.setTimeout(() => dialogRef.current?.focus(), 0);
+    return () => window.clearTimeout(id);
+  }, [req]);
+
+  if (!req) return null;
 
   // Resolve the entered length to a value + a real unit for calibrationFromReference.
   const ftin = unit === "ftin";
@@ -151,7 +160,15 @@ export function CalibrationDialog() {
 
   return (
     <div className="modal-backdrop" onClick={close}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div
+        ref={dialogRef}
+        className="modal"
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label={isRegion ? "Set region scale" : `Set scale — page ${req.page + 1}`}
+        onClick={(e) => e.stopPropagation()}
+      >
         <header className="modal-head">
           <strong>{isRegion ? "Set region scale" : `Set scale — page ${req.page + 1}`}</strong>
         </header>

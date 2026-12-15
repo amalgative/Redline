@@ -14,7 +14,6 @@ import { armFieldPlacement } from "../../engine/forms/fieldPlacement";
 import { armSignPlacement, disarmSignPlacement } from "../../engine/sign/signPlacement";
 import { deleteFormField, renameFormField, setFieldRequired } from "../../engine/forms/formWrite";
 import { usePermissions } from "./usePermissions";
-import { Toggle } from "../common/Toggle";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
 import { MySignatures } from "./MySignatures";
 import { PanelMenu, uiItem, usePanelMenu } from "./panelMenu";
@@ -123,7 +122,7 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
   const desktop = hasTauri();
   const desktopReason = desktop
     ? undefined
-    : "Cryptographic signing, verification, Digital IDs, and DocuSign require the Amalgative Redline desktop app.";
+    : "Digital signing and verification require the desktop app.";
 
   /**
    * ⚠⚠ **Built by the engine (`signedRefusal`), never duplicated in prose.**
@@ -215,7 +214,10 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
     },
     {
       label: "Delete field",
-      onClick: () => void removeField(field),
+      onClick: () => {
+        setMenu(null);
+        void removeField(field);
+      },
       disabled: busy || !!refusalFor("Deleting a field"),
     },
     {
@@ -257,14 +259,21 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
 
   return (
     <div className="pnl-wrap" ref={wrapRef}>
+      <div className="pnl-head">
+        <span className="pnl-title">Signatures</span>
+        <span className="pnl-count">
+          {signed.length} signed{unsigned.length ? ` · ${unsigned.length} awaiting` : ""}
+        </span>
+      </div>
+
       <div className="pnl-toolbar">
         <button
-          className="tool active"
+          className={!desktop || !activeDocId || busy ? "tool" : "tool active"}
           disabled={!desktop || !activeDocId || busy}
           title={
             desktopReason ??
             (activeDocId
-              ? "Sign or certify this document into a new PDF (supports visible boxes, seals, and existing fields)"
+              ? "Sign or certify this document into a new PDF"
               : "Open a document to sign it")
           }
           onClick={() => bus.emit("sign:open", {})}
@@ -277,20 +286,12 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
           title={addDenied ?? "Drag a rectangle on the sheet to place a signature field"}
           onClick={placeField}
         >
-          Add Signature Field
-        </button>
-        <button
-          className="pnl-btn pnl-btn--sm"
-          disabled={!desktop}
-          title={desktopReason ?? "Manage your digital IDs, trusted certificates, appearance templates, and timestamp authority"}
-          onClick={() => bus.emit("digitalIds:manage", {})}
-        >
-          Manage IDs…
+          Add Field
         </button>
         <button
           className="pnl-btn pnl-btn--sm"
           disabled={!desktop || busy || !activeDocId || !signed.length}
-          title={desktopReason ?? "Ask each signer's certificate authority whether the certificate has been revoked. This contacts them over the network."}
+          title={desktopReason ?? "Check online (OCSP/CRL) whether certificates were revoked"}
           onClick={() => {
             const rt = activeDocId ? docRegistry.get(activeDocId) : null;
             if (!rt) return;
@@ -306,25 +307,30 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
         </button>
         <button
           className="pnl-btn pnl-btn--sm"
+          disabled={!desktop}
+          title={desktopReason ?? "Manage Digital IDs, trusted certs, appearances, and TSA"}
+          onClick={() => bus.emit("digitalIds:manage", {})}
+        >
+          Manage IDs…
+        </button>
+        <button
+          className="pnl-btn pnl-btn--sm"
           disabled={!desktop || busy || !activeDocId}
-          title={desktopReason ?? "Send this drawing to DocuSign for signature. You will see what is being sent, and to whom, before anything goes."}
+          title={desktopReason ?? "Send document via DocuSign…"}
           onClick={() => bus.emit("docusign:open", {})}
         >
-          Send…
+          DocuSign…
         </button>
+        <span className="pnl-grow" />
         <button className="pnl-btn pnl-btn--sm" onClick={() => void refresh()} disabled={busy || !activeDocId}>
           {busy ? "Reading…" : "Refresh"}
         </button>
-        <span className="pnl-grow" />
-        <span className="pnl-count">
-          {signed.length} signed{unsigned.length ? ` · ${unsigned.length} awaiting` : ""}
-        </span>
       </div>
 
       <div className="pnl-body pnl-scroll" onContextMenu={bgMenu.open}>
         {!desktop && (
           <div className="pnl-note">
-            {desktopReason} Visual Fill &amp; Sign stamps below work in the browser.
+            {desktopReason} Visual stamps below still work in the browser.
           </div>
         )}
         {error && <div className="pnl-note err">{error}</div>}
@@ -335,18 +341,17 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
           </div>
         )}
 
-        {!activeDocId && <div className="pnl-empty-msg">Open a document to sign it or inspect its signatures.</div>}
+        {!activeDocId && <div className="pnl-empty-msg">Open a document to sign or inspect signatures.</div>}
 
         {activeDocId && !busy && !sigs.length && !error && (
           <div className="pnl-section">
             <div className="pnl-subhead">No signatures yet</div>
             <p className="pnl-note">
-              Click <strong>Sign…</strong> to sign or certify this document, draw a signature box on the sheet, or use{" "}
-              <strong>Add Signature Field</strong> to place fields for others.
+              Sign this document or add signature fields for others.
             </p>
             <div className="pnl-toolbar">
               <button
-                className="tool active"
+                className={!desktop ? "tool" : "tool active"}
                 disabled={!desktop}
                 title={desktopReason ?? "Draw a signature box on the sheet and sign it"}
                 onClick={placeAndSign}
@@ -367,12 +372,9 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
 
         {signed.length > 0 && (
           <div className="pnl-note">
-            Signatures are checked against the bytes they cover, the certificate that made them, and
-            the chain up to any certificate you have chosen to trust. Whether a certificate was
-            later <strong>revoked</strong> is checked only when you press{" "}
-            <strong>Check revocation</strong> — it contacts the certificate authority, so it is
-            never done for you. Until you do, a signature can be cryptographically sound and still
-            have been made with a key its owner reported stolen.
+            Verifies signature bytes and trusted certificate chains. Click{" "}
+            <strong>Check revocation</strong> to check online if a certificate was revoked —
+            otherwise a key reported stolen still verifies.
           </div>
         )}
 
@@ -396,33 +398,11 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
             <div className="pnl-section" key={s.fieldName}>
               <div className="pnl-subhead">
                 <span>{s.signer || s.fieldName}</span>
-                <span>{d.label}</span>
+                <span className={`pnl-sig-badge pnl-sig-badge--${d.tone}`}>{d.label}</span>
               </div>
               <div className="pnl-lead">{d.detail}</div>
               {unasked && (
-                <div className="pnl-lead">
-                  Revocation could not be established — {unasked}. That is not the same as “not revoked”.
-                </div>
-              )}
-              {answer && answer.source !== "" && answer.status !== "unknown" && (
-                <div className="pnl-kv">
-                  <span>Checked via</span>
-                  <span>
-                    {answer.source === "ocsp"
-                      ? "the certificate authority’s responder (OCSP)"
-                      : "the authority’s published revocation list (CRL)"}
-                  </span>
-                </div>
-              )}
-              {s.crypto && s.crypto.trustedVia !== "" && (
-                <div className="pnl-kv">
-                  <span>Trusted via</span>
-                  <span>
-                    {s.crypto.trustedVia === "explicit"
-                      ? "a certificate you chose to trust"
-                      : "this computer\u2019s root store (a web-server trust list, not a document one)"}
-                  </span>
-                </div>
+                <div className="pnl-lead">Revocation unknown: {unasked}.</div>
               )}
               <div className="pnl-kv">
                 <span>Field</span>
@@ -466,11 +446,36 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
                   </span>
                 </div>
               )}
-              {s.subFilter && (
-                <div className="pnl-kv">
-                  <span>Format</span>
-                  <span>{s.subFilter}</span>
-                </div>
+              {(answer?.source || (s.crypto && s.crypto.trustedVia) || s.subFilter) && (
+                <details className="pnl-details">
+                  <summary>Certificate details</summary>
+                  {answer && answer.source !== "" && answer.status !== "unknown" && (
+                    <div className="pnl-kv">
+                      <span>Checked via</span>
+                      <span>{answer.source === "ocsp" ? "OCSP" : "CRL"}</span>
+                    </div>
+                  )}
+                  {s.crypto && s.crypto.trustedVia !== "" && (
+                    <div className="pnl-kv">
+                      <span>Trusted via</span>
+                      <span
+                        title={
+                          s.crypto.trustedVia === "explicit"
+                            ? "Certificate explicitly trusted in Manage IDs"
+                            : "OS system root certificate store"
+                        }
+                      >
+                        {s.crypto.trustedVia === "explicit" ? "Trusted cert list" : "OS root store"}
+                      </span>
+                    </div>
+                  )}
+                  {s.subFilter && (
+                    <div className="pnl-kv">
+                      <span>Format</span>
+                      <span>{s.subFilter}</span>
+                    </div>
+                  )}
+                </details>
               )}
             </div>
           );
@@ -480,7 +485,6 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
           <div className="pnl-section">
             <div className="pnl-subhead">
               <span>Awaiting signature ({unsigned.length})</span>
-              <span>Click Sign… or click box on sheet</span>
             </div>
             <ul className="pnl-flags" role="list">
               {unsigned.map((s) => (
@@ -525,44 +529,28 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
                   )}
                   <button
                     className="tool"
-                    disabled={busy || !activeDocId}
-                    title={`Sign into “${s.fieldName}” with a digital ID`}
+                    disabled={!desktop || busy || !activeDocId}
+                    title={desktopReason ?? `Sign into “${s.fieldName}”`}
                     onClick={() => bus.emit("sign:open", { targetField: s.fieldName })}
                   >
                     Sign…
                   </button>
-                  <Toggle
-                    inline
-                    label=""
-                    ariaLabel={`${s.fieldName} required`}
-                    checked={s.required}
-                    disabled={busy || !!refusalFor("Changing a field's flags")}
-                    title={
-                      refusalFor("Changing a field's flags") ??
-                      "Required — this field must be signed before the form is complete"
-                    }
-                    onChange={(next) =>
-                      void write(
-                        (pdf) => setFieldRequired(pdf, s.fieldName, next),
-                        `${s.fieldName} is ${next ? "now required" : "no longer required"}.`,
-                      )
-                    }
-                  />
                   <button
                     className="tool"
-                    disabled={busy || !!refusalFor("Renaming a field")}
-                    title={refusalFor("Renaming a field") ?? "Rename this field"}
-                    onClick={() => setRenaming({ field: s.fieldName, draft: s.fieldName })}
+                    aria-label={`Actions for ${s.fieldName}`}
+                    title="Field actions (Required, Rename, Delete)"
+                    onClick={(e) => {
+                      const r = e.currentTarget.getBoundingClientRect();
+                      setMenu({
+                        x: r.left,
+                        y: r.bottom,
+                        field: s.fieldName,
+                        required: s.required,
+                        page: s.page,
+                      });
+                    }}
                   >
-                    Rename
-                  </button>
-                  <button
-                    className="tool"
-                    disabled={busy || !!refusalFor("Deleting a field")}
-                    title={refusalFor("Deleting a field") ?? "Delete this field"}
-                    onClick={() => void removeField(s.fieldName)}
-                  >
-                    ✕
+                    ⋯
                   </button>
                 </li>
               ))}

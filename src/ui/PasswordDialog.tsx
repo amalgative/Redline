@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { usePasswordStore } from "../state/passwordStore";
+import { useModalEscape } from "./useModalEscape";
 
 /**
  * §H7 Phase 1's prompt — "this PDF needs a password".
@@ -38,6 +39,10 @@ export function PasswordDialog() {
   const [value, setValue] = useState("");
   const input = useRef<HTMLInputElement>(null);
 
+  useModalEscape(!!pending, () => {
+    if (pending) answer(pending.id, null);
+  }, { ignoreOverlayCheck: true, capture: true });
+
   // ⚠ Clear the box between requests. Carrying the previous answer over would
   // re-submit one document's password into another's prompt, and on a retry it
   // would silently resubmit the password that was just rejected.
@@ -52,7 +57,7 @@ export function PasswordDialog() {
 
   return (
     <div className="modal-backdrop">
-      <div className="modal">
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Password required">
         <header className="modal-head">
           <strong>Password required</strong>
         </header>
@@ -83,7 +88,6 @@ export function PasswordDialog() {
                  here, and a prompt that ignores Return reads as broken. */
               onKeyDown={(e) => {
                 if (e.key === "Enter") give(value);
-                if (e.key === "Escape") give(null);
               }}
             />
           </label>

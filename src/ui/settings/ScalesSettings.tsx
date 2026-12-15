@@ -35,6 +35,13 @@ export function ScalesSettings() {
 
   // Scale presets (Defaults ▸ Scales): hide/show built-ins, add/remove custom.
   const sp = settings.scalePresets;
+  const canAddScale =
+    scaleFromDefinition(
+      Number(scaleForm.paperVal),
+      scaleForm.paperUnit,
+      Number(scaleForm.realVal),
+      scaleForm.realUnit,
+    ) !== null;
   const toggleHiddenPreset = (id: string) =>
     update((s) => {
       const hidden = s.scalePresets.hidden.includes(id)
@@ -73,8 +80,7 @@ export function ScalesSettings() {
     <section>
       <h4>Scale presets</h4>
       <p className="hint">
-        The scales offered in the Measurements panel's Preset dropdown. Hide the ones you
-        don't use, and add your own common scales. Saved with your settings/profile.
+        Scales shown in the Measurements panel Preset dropdown. Hide unused presets or add your own.
       </p>
       <h4>Add a scale</h4>
       <label className="frow">
@@ -84,6 +90,9 @@ export function ScalesSettings() {
           placeholder='e.g. 1" = 30 mi'
           value={scaleForm.name}
           onChange={(e) => setScaleForm((f) => ({ ...f, name: e.target.value }))}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && canAddScale) addCustomScale();
+          }}
         />
       </label>
       <label className="frow">
@@ -96,6 +105,9 @@ export function ScalesSettings() {
             value={scaleForm.paperVal}
             aria-label="Paper amount"
             onChange={(e) => setScaleForm((f) => ({ ...f, paperVal: e.target.value }))}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && canAddScale) addCustomScale();
+            }}
           />
           <Select<string>
             value={scaleForm.paperUnit}
@@ -111,6 +123,9 @@ export function ScalesSettings() {
             value={scaleForm.realVal}
             aria-label="Real amount"
             onChange={(e) => setScaleForm((f) => ({ ...f, realVal: e.target.value }))}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && canAddScale) addCustomScale();
+            }}
           />
           <Select<RealUnit>
             value={scaleForm.realUnit}
@@ -120,7 +135,15 @@ export function ScalesSettings() {
           />
         </span>
       </label>
-      <button className="tool" onClick={addCustomScale}>＋ Add scale</button>
+      <button
+        type="button"
+        className="tool"
+        disabled={!canAddScale}
+        title={!canAddScale ? "Enter positive paper and real values" : undefined}
+        onClick={addCustomScale}
+      >
+        ＋ Add scale
+      </button>
 
       {sp.custom.length > 0 && (
         <>

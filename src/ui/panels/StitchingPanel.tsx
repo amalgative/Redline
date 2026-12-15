@@ -22,7 +22,7 @@ import { resolvePageLabel } from "../../state/pageModelStore";
 import { Toggle } from "../common/Toggle";
 import { StitchAppearanceDialog } from "../StitchAppearanceDialog";
 import { matchlineStyle, regionStyle } from "../../engine/pages/stitchStyle";
-
+import { confirmAction } from "../../state/confirmStore";
 /**
  * Stitching panel (Feature_list.md §1742-1760).
  *
@@ -262,7 +262,7 @@ export function StitchingPanel({ api }: { api: DockviewPanelApi }) {
       label: "Add Matchline",
       disabled: !activeDocId,
       title: activeDocId
-        ? "Drag the edge this sheet continues across. ⚠ Draw it in the same direction on both sheets — matchlines join start to start."
+        ? "Drag along shared edge (same direction on both sheets)"
         : "Open a document first",
     }),
     uiItem(
@@ -271,29 +271,37 @@ export function StitchingPanel({ api }: { api: DockviewPanelApi }) {
         "the Include-markups setting (§1757). There is no stitching action on the " +
         "conductor at all — the whole subsystem is panel-and-canvas — so this is not a " +
         "case of bypassing one that exists.",
-      () => activeDocId && store.eraseAll(activeDocId),
+      () => {
+        if (!activeDocId) return;
+        void confirmAction({
+          message: "Erase all stitching regions and matchlines in this document?",
+          confirmLabel: "Erase All",
+        }).then((ok) => ok && store.eraseAll(activeDocId));
+      },
       {
         separatorBefore: true,
         disabled: empty || !activeDocId,
-        title: "Remove all matchlines and regions. The Include markups setting is kept.",
+        title: "Remove all matchlines and regions",
       },
     ),
   ];
 
   return (
     <div ref={wrapRef} className={`pnl pnl-stitching pnl--${orientation}`} onContextMenu={bgMenu.open}>
-      <div className="pnl-toolbar">
-        <span className="pnl-count">{doc.matchlines.length}</span>
-        <span className="pnl-toolbar-label">
-          {doc.matchlines.length === 1 ? "matchline" : "matchlines"}
+      <div className="pnl-head">
+        <span className="pnl-title">Stitching</span>
+        <span className="pnl-count">
+          {doc.matchlines.length} {doc.matchlines.length === 1 ? "matchline" : "matchlines"}
         </span>
+      </div>
+      <div className="pnl-toolbar">
         {/* Armed from here rather than the Tools menu, the way Spaces are: this
             panel is where they are managed, and a tool you cannot reach is the
             same as one that does not exist. */}
         <button
           className="tool"
           disabled={!activeDocId}
-          title="Drag the part of this sheet that should appear in the composed view"
+          title="Drag the part of this sheet to include"
           onClick={() => useSceneStore.getState().setActiveTool("stitchregion")}
         >
           Add Region
@@ -301,7 +309,7 @@ export function StitchingPanel({ api }: { api: DockviewPanelApi }) {
         <button
           className="tool"
           disabled={!activeDocId}
-          title="Drag the edge this sheet continues across. ⚠ Draw it in the same direction on both sheets — matchlines join start to start."
+          title="Drag along shared edge (same direction on both sheets)"
           onClick={() => useSceneStore.getState().setActiveTool("matchline")}
         >
           Add Matchline
@@ -309,8 +317,14 @@ export function StitchingPanel({ api }: { api: DockviewPanelApi }) {
         <button
           className="tool"
           disabled={empty || !activeDocId}
-          title="Remove all matchlines and regions. The Include markups setting is kept."
-          onClick={() => activeDocId && store.eraseAll(activeDocId)}
+          title="Remove all matchlines and regions"
+          onClick={() => {
+            if (!activeDocId) return;
+            void confirmAction({
+              message: "Erase all stitching regions and matchlines in this document?",
+              confirmLabel: "Erase All",
+            }).then((ok) => ok && store.eraseAll(activeDocId));
+          }}
         >
           Erase All
         </button>
@@ -319,19 +333,18 @@ export function StitchingPanel({ api }: { api: DockviewPanelApi }) {
       {/* §1757 — "By default, Include markups in stitching result is enabled." */}
       <div className="pnl-search-opts">
         <Toggle
-          label="Include markups in stitching result"
+          label="Include markups"
           checked={doc.includeMarkups}
           onChange={(on) => activeDocId && store.setIncludeMarkups(activeDocId, on)}
           disabled={!activeDocId}
-          title="Markups inside a stitching region are flattened into the result"
-          note={doc.includeMarkups ? "flattened into the result" : undefined}
+          title="Flattens markups inside regions into the stitched sheet"
         />
         {/* ⚠ A VIEW preference, not part of the document — see `stitchStore.showOnSheet`. */}
         <Toggle
           label="Show on sheet"
           checked={showOnSheet}
           onChange={setShowOnSheet}
-          title="Draw the regions and matchlines on the drawing. Changes nothing about the stitched result."
+          title="Show regions and matchlines on the page"
         />
       </div>
 
@@ -342,23 +355,19 @@ export function StitchingPanel({ api }: { api: DockviewPanelApi }) {
             label="Show sheets"
             checked={showSheets}
             onChange={setShowSheets}
-            title="Render the drawings themselves into the layout. Slower: every sheet is rasterized."
+            title="Render pages in preview (slower)"
             note={renderNote ?? undefined}
           />
           <p className="pnl-note">
-            Layout preview — where each sheet lands and which seams are joined.
-            {/* Saying this beats letting a schematic pass for the real output. */}
-            {!showSheets && " ⚠ Schematic only — turn on Show sheets to render the drawings."}
+            {!showSheets ? "Schematic preview — enable Show sheets to render pages." : "Stitched layout preview."}
             {plan.droppedPages.length > 0 && (
               <>
                 {" "}
                 <strong>
-                  Page{plan.droppedPages.length === 1 ? "" : "s"}{" "}
-                  {plan.droppedPages.map((p) => p + 1).join(", ")} could not be placed
+                  Unplaced: Page{plan.droppedPages.length === 1 ? "" : "s"}{" "}
+                  {plan.droppedPages.map((p) => p + 1).join(", ")}
                 </strong>{" "}
-                and {plan.droppedPages.length === 1 ? "is" : "are"} not in the view — pair
-                {plan.droppedPages.length === 1 ? " its" : " their"} matchlines to bring
-                {plan.droppedPages.length === 1 ? " it" : " them"} in.
+                (pair matchlines to include).
               </>
             )}
           </p>
@@ -371,8 +380,8 @@ export function StitchingPanel({ api }: { api: DockviewPanelApi }) {
               disabled={!activeDocId || making}
               title={
                 doc.includeMarkups
-                  ? "Open the stitched sheets as one new drawing. Markups in the regions are flattened into it."
-                  : "Open the stitched sheets as one new drawing, without markups."
+                  ? "Open stitched sheets as one new drawing (with flattened markups)"
+                  : "Open stitched sheets as one new drawing (without markups)"
               }
               onClick={async () => {
                 if (!activeDocId) return;
@@ -406,18 +415,11 @@ export function StitchingPanel({ api }: { api: DockviewPanelApi }) {
         </p>
       )}
 
-      {empty ? (
+      {!activeDocId ? (
+        <p className="pnl-note">Open a document to stitch sheets.</p>
+      ) : empty ? (
         <p className="pnl-note">
-          <strong>No regions or matchlines yet.</strong> Stitching combines several
-          drawing sheets into one continuous view by pairing the matchlines that say
-          &ldquo;this edge continues on sheet 4&rdquo;.
-          <br />
-          Use <strong>Add Region</strong> and <strong>Add Matchline</strong> above,
-          then pair each matchline with the one it meets on the adjoining sheet.
-          <br />
-          Pairing lays the sheets out, reports any conflicts, and draws the
-          composed view — an unpaired sheet is named as dropped rather than
-          silently omitted.
+          No regions or matchlines. Add a <strong>Region</strong> and <strong>Matchline</strong> on each sheet, then pair matching edges to stitch.
         </p>
       ) : (
         <ul className="pnl-list">

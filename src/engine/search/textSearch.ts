@@ -37,6 +37,8 @@ export interface SearchOptions {
   caseSensitive: boolean;
   /** Only whole words (§1358). */
   wholeWords: boolean;
+  /** Treat query as a regular expression rather than a literal string. */
+  regex?: boolean;
 }
 
 export const DEFAULT_SEARCH_OPTIONS: SearchOptions = {
@@ -44,6 +46,7 @@ export const DEFAULT_SEARCH_OPTIONS: SearchOptions = {
   searchMarkups: true,
   caseSensitive: false,
   wholeWords: false,
+  regex: false,
 };
 
 export interface SearchHit {
@@ -149,8 +152,8 @@ const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 export function searchRegex(query: string, opts: SearchOptions): RegExp | null {
   const q = query.trim();
   if (!q) return null;
-  const body = escapeRe(q);
-  const pattern = opts.wholeWords ? `(?<![\\p{L}\\p{N}_])${body}(?![\\p{L}\\p{N}_])` : body;
+  const body = opts.regex ? q : escapeRe(q);
+  const pattern = opts.wholeWords ? `(?<![\\p{L}\\p{N}_])(?:${body})(?![\\p{L}\\p{N}_])` : body;
   try {
     return new RegExp(pattern, opts.caseSensitive ? "gu" : "giu");
   } catch {

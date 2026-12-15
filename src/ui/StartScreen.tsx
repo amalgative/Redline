@@ -1,5 +1,6 @@
 import { useShell } from "./shell/ShellContext";
 import { useRecentFilesStore } from "../state/recentFilesStore";
+import { useSessionStore } from "../state/sessionStore";
 import { CHROMIUM_HINT, chromiumHintWanted } from "../ipc/browserFiles";
 import { bus } from "../ipc/bus";
 import { useUpdaterStore } from "../state/updaterStore";
@@ -75,6 +76,7 @@ import { startScreenUpdateLabel } from "./startScreenUpdateOffer";
 export function StartScreen() {
   const shell = useShell();
   const recent = useRecentFilesStore((s) => s.recent);
+  const sessionCount = useSessionStore((s) => s.session.previous.length);
   const clear = useRecentFilesStore((s) => s.clear);
   const remove = useRecentFilesStore((s) => s.remove);
   // ⚠ A primitive out of the selector — the label, not the store. A download's progress ticks
@@ -96,6 +98,22 @@ export function StartScreen() {
           </button>
           <button className="btn" onClick={() => shell.openDocument()}>
             Open…
+          </button>
+          <button type="button" className="tool" onClick={() => shell.combineDocuments()}>
+            Combine PDFs…
+          </button>
+          {sessionCount > 0 && (
+            <button type="button" className="tool" onClick={() => shell.reopenLastSession()}>
+              Reopen Last Session ({sessionCount})
+            </button>
+          )}
+          <button
+            type="button"
+            className="tool"
+            title="Command Palette (Ctrl+K / ⌘K)"
+            onClick={() => bus.emit("commandPalette:open", undefined)}
+          >
+            Commands
           </button>
           {/*
             ⚠ ABSENT, not disabled, when there is no offer — the same rule as Clear below.

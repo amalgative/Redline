@@ -102,7 +102,7 @@ export function FileAttachments({ docId }: { docId: string | null }) {
       const raw = new Uint8Array(await readFileBytes(path));
       const name = path.split(/[\\/]/).pop() || "attachment";
       await applyBytes(await addAttachment(rt.pdfBytes.slice(0), { name, bytes: raw }));
-      setNote(`Attached ${name}. Save the document to keep it.`);
+      setNote(`Attached ${name} — save to keep.`);
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
     } finally {
@@ -125,7 +125,7 @@ export function FileAttachments({ docId }: { docId: string | null }) {
     setBusy(true);
     try {
       await applyBytes(await deleteAttachment(rt.pdfBytes.slice(0), a.name));
-      setNote(`Removed ${a.name}. Save the document to keep the change.`);
+      setNote(`Removed ${a.name} — save to keep.`);
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
     } finally {
@@ -211,7 +211,7 @@ export function FileAttachments({ docId }: { docId: string | null }) {
   const bgMenu = usePanelMenu();
   const bgItems: ContextMenuItem[] = [
     uiItem(
-      "Add New…",
+      "Attach…",
       "`addNew` opens the file picker (the desktop dialog, or the browser's) and reports into the section's own note. " +
         "`attachment.add` takes bytes that have already been read — it is the action " +
         "for a caller that HAS the file, not for a drafter who has to choose one.",
@@ -223,13 +223,15 @@ export function FileAttachments({ docId }: { docId: string | null }) {
     ),
   ];
 
+  const selAtt = items?.find((a, i) => `${a.name}-${i}` === sel) ?? null;
+
   return (
     <section className="pnl-section" onContextMenu={bgMenu.open}>
       <div className="pnl-subhead">File Attachments</div>
       {items === null ? (
         <p className="pnl-note">Reading…</p>
       ) : items.length === 0 ? (
-        <p className="pnl-note">This document has no attachments.</p>
+        <p className="pnl-note">No attachments.</p>
       ) : (
         <ul className="pnl-flags" role="list">
           {items.map((a, i) => {
@@ -281,14 +283,44 @@ export function FileAttachments({ docId }: { docId: string | null }) {
           })}
         </ul>
       )}
-      <div className="pnl-btnrow">
+      <div className="pnl-btnrow" style={{ flexWrap: "wrap" }}>
         <button
           className="tool"
           disabled={busy}
           title="Embed a file from disk"
           onClick={() => void addNew()}
         >
-          Add New…
+          Attach…
+        </button>
+        <button
+          className="tool"
+          disabled={!selAtt || !hasTauri() || !isSaveable(selAtt) || busy}
+          title={
+            !selAtt
+              ? "Select an attachment first"
+              : !hasTauri()
+                ? "Opening attachments requires the desktop app"
+                : (unsaveableReason(selAtt) ?? "Open selected attachment")
+          }
+          onClick={() => { if (selAtt) void openAttachment(selAtt); }}
+        >
+          Open
+        </button>
+        <button
+          className="tool"
+          disabled={!selAtt || !isSaveable(selAtt)}
+          title={!selAtt ? "Select an attachment first" : (unsaveableReason(selAtt) ?? "Save a copy outside the PDF")}
+          onClick={() => { if (selAtt) void save(selAtt); }}
+        >
+          Save…
+        </button>
+        <button
+          className="tool"
+          disabled={!selAtt || busy}
+          title={!selAtt ? "Select an attachment first" : "Remove selected attachment"}
+          onClick={() => { if (selAtt) void remove(selAtt); }}
+        >
+          Delete
         </button>
       </div>
       {note && <p className="pnl-note" onClick={() => setNote(null)}>{note}</p>}

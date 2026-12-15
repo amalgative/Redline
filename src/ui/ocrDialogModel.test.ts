@@ -8,6 +8,7 @@ import {
   ocrBlockedReason,
   ocrConfirmation,
   ocrPages,
+  pickPreviewPage,
   scaleForDpi,
   worstEffectiveDpi,
 } from "./ocrDialogModel";
@@ -343,4 +344,15 @@ test("⚠⚠ an unmeasured page is absent from the totals rather than counted as
   assert.equal(e.pages.length, 2, "three pages selected, two measured");
   const s = ocrConfirmation([0, 1, 2], 9, e);
   assert.match(s, /^1 of the 3 selected pages/, `the SELECTED count stays 3 — got: ${s}`);
+});
+
+test("pickPreviewPage prefers first runnable scanned page and falls back cleanly", () => {
+  const est = estimateOcr([
+    { page: 0, chars: 400 },
+    { page: 1, chars: 5 },
+    { page: 2, chars: 0 },
+  ]);
+  assert.equal(pickPreviewPage([0, 1, 2], est), 1);
+  assert.equal(pickPreviewPage([0], est), 0);
+  assert.equal(pickPreviewPage([], est), null);
 });

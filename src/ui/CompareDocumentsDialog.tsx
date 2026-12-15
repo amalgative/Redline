@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Select } from "./common/Select";
+import { useModalEscape } from "./useModalEscape";
 import { Toggle } from "./common/Toggle";
 import { ColorField } from "./common/ColorField";
 import { COLOR_FIELD_TEXT } from "./colorFieldText";
@@ -185,6 +186,15 @@ export function CompareDocumentsDialog({
     }
   }, [open]);
 
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useModalEscape(open && !running, onClose, { capture: true });
+
+  useEffect(() => {
+    if (!open) return;
+    const id = window.setTimeout(() => dialogRef.current?.focus(), 0);
+    return () => window.clearTimeout(id);
+  }, [open]);
+
   if (!open) return null;
 
   const start = () => {
@@ -232,11 +242,13 @@ export function CompareDocumentsDialog({
   return (
     <div className="modal-backdrop" onClick={running ? undefined : onClose}>
       <div
+        ref={dialogRef}
         className="modal"
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Compare Documents"
         onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => {
-          if (e.key === "Escape" && !running) onClose();
-        }}
       >
         <header className="modal-head">
           <strong>Compare Documents</strong>
@@ -322,27 +334,27 @@ export function CompareDocumentsDialog({
           />
 
           <div className="frow">
-            <span>Cloud colours</span>
+            <span>Cloud colors</span>
             <span className="compare-swatches">
               <ColorField
                 text={COLOR_FIELD_TEXT}
                 value={style.added}
                 allowNone={false}
-                ariaLabel="Colour for added content"
+                ariaLabel="Color for added content"
                 onChange={(v) => setStyle((s) => ({ ...s, added: v ?? s.added }))}
               />
               <ColorField
                 text={COLOR_FIELD_TEXT}
                 value={style.removed}
                 allowNone={false}
-                ariaLabel="Colour for deleted content"
+                ariaLabel="Color for deleted content"
                 onChange={(v) => setStyle((s) => ({ ...s, removed: v ?? s.removed }))}
               />
               <ColorField
                 text={COLOR_FIELD_TEXT}
                 value={style.changed}
                 allowNone={false}
-                ariaLabel="Colour for modified content"
+                ariaLabel="Color for modified content"
                 onChange={(v) => setStyle((s) => ({ ...s, changed: v ?? s.changed }))}
               />
             </span>
@@ -473,7 +485,20 @@ export function CompareDocumentsDialog({
               {summary ? "Close" : "Cancel"}
             </button>
           )}
-          <button className="btn" onClick={start} disabled={!canRun}>
+          <button
+            className="btn"
+            onClick={start}
+            disabled={!canRun}
+            title={
+              running
+                ? "Comparison in progress…"
+                : sameSheet
+                  ? "Pick two different documents or pages"
+                  : !original || !revised
+                    ? "Select both documents first"
+                    : undefined
+            }
+          >
             {summary ? "Compare again" : "Compare"}
           </button>
         </footer>

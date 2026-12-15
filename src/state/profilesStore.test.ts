@@ -226,3 +226,15 @@ test("setRegistry carries the warnings through — a refused file is reportable,
   assert.deepEqual(P().registryWarnings, ["bad.amedprofile: not valid JSON"]);
   useProfilesStore.setState({ registry: ROLE_PRESETS, registryWarnings: [], activeViewId: null });
 });
+
+test("deleteView removes custom views, clears activeViewId, and refuses built-in presets", () => {
+  P().upsertView({ id: "mine", name: "Mine", description: "d", source: "file", layout: {} });
+  useProfilesStore.setState({ activeViewId: "mine" });
+  P().deleteView("mine");
+  assert.equal(P().registry.some((v) => v.id === "mine"), false);
+  assert.equal(P().activeViewId, null);
+
+  P().deleteView("role-general-review");
+  assert.equal(P().registry.some((v) => v.id === "role-general-review"), true);
+  useProfilesStore.setState({ registry: ROLE_PRESETS, registryWarnings: [], activeViewId: null });
+});

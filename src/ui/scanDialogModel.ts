@@ -77,6 +77,8 @@ export interface ScanDialogState {
   quad: Quad | null;
   post: ScanPostProcess;
   target: ScanTarget;
+  compression: "png" | "jpeg";
+  jpegQuality: number;
   shots: Shot[];
 }
 
@@ -88,8 +90,22 @@ export const initialScanState = (): ScanDialogState => ({
      capture are opt-in, and the one that is the whole feature is not. */
   post: { perspective: true, deskew: false, despeckle: false },
   target: { kind: "new-document" },
+  compression: "png",
+  jpegQuality: 0.85,
   shots: [],
 });
+
+export function clampJpegQuality(q: number): number {
+  if (!Number.isFinite(q)) return 0.85;
+  return Math.max(0.5, Math.min(0.95, Math.round(q * 100) / 100));
+}
+
+export function describeCompression(compression: "png" | "jpeg", quality: number): string {
+  if (compression === "png") {
+    return "Lossless PNG keeps crisp drawing lines for measurement and text recognition (larger file size).";
+  }
+  return `JPEG at ${Math.round(clampJpegQuality(quality) * 100)}% quality uses much less space on multi-page photos, with mild lossy ringing around thin lines.`;
+}
 
 export const sheetInches = (sheetId: string): number =>
   SHEET_CHOICES.find((s) => s.id === sheetId)?.inches ?? 11.7;

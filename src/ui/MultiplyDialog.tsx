@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useModalEscape } from "./useModalEscape";
 
 /**
  * Edit ▸ Multiply dialog (Bluebeam-style). Lays out a `columns` × `rows` grid of
@@ -21,10 +22,13 @@ const clampInt = (v: string, min: number) => Math.max(min, Math.floor(Number(v) 
 const round = (n: number) => Math.round(n);
 
 export function MultiplyDialog({ open, selWidth, selHeight, onClose, onApply }: Props) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const [columns, setColumns] = useState("3");
   const [rows, setRows] = useState("1");
   const [spacingX, setSpacingX] = useState("100");
   const [spacingY, setSpacingY] = useState("100");
+
+  useModalEscape(open, onClose, { capture: true });
 
   // Each time the dialog opens, seed the spacing from the current selection's size
   // (falling back to 72pt) so copies default to tiling without overlap.
@@ -32,6 +36,8 @@ export function MultiplyDialog({ open, selWidth, selHeight, onClose, onApply }: 
     if (!open) return;
     setSpacingX(String(round(selWidth > 1 ? selWidth : 72)));
     setSpacingY(String(round(selHeight > 1 ? selHeight : 72)));
+    const id = window.setTimeout(() => dialogRef.current?.focus(), 0);
+    return () => window.clearTimeout(id);
   }, [open, selWidth, selHeight]);
 
   if (!open) return null;
@@ -53,12 +59,20 @@ export function MultiplyDialog({ open, selWidth, selHeight, onClose, onApply }: 
 
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "Enter") submit();
-    else if (e.key === "Escape") onClose();
   };
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} onKeyDown={onKey}>
+      <div
+        ref={dialogRef}
+        className="modal"
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Multiply"
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={onKey}
+      >
         <header className="modal-head">
           <strong>Multiply</strong>
         </header>

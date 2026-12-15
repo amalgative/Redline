@@ -14,7 +14,9 @@ import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
 import { Tooltip } from "../common/Tooltip";
 import { rowMenuExtras, type RowMenuDeps } from "./markupRowMenu";
 import type { ScaleCalibration } from "../../engine/measure/calibration";
-import { measureAnchor } from "../../engine/measure/measurement";
+import { computeMeasurement, measureAnchor } from "../../engine/measure/measurement";
+import { displayLengthUnit, formatArea, formatLength, volumeUnitLabel } from "../../engine/measure/format";
+import { convertArea, convertLength } from "../../engine/measure/units";
 import { EMPTY_SCENE, useSceneStore } from "../../state/sceneStore";
 import { useCalibrationStore } from "../../state/calibrationStore";
 import { useDocumentsStore } from "../../state/documentsStore";
@@ -63,6 +65,7 @@ export function MarkupsListPanel() {
   const displacedCount = useCollabStore((s) => s.displaced.length);
   const scene = useSceneStore((s) => (activeDocId ? s.scenes[activeDocId] : undefined) ?? EMPTY_SCENE);
   const setSelection = useSceneStore((s) => s.setSelection);
+  const lastClickedIdRef = useRef<string | null>(null);
   /** Row context menu: viewport position + the markup id it opened on. */
   const [rowMenu, setRowMenu] = useState<{ x: number; y: number; id: string } | null>(null);
   /**
@@ -588,7 +591,7 @@ export function MarkupsListPanel() {
     if (
       filled > 0 &&
       !(await confirmAction({
-        message: `Delete the column “${c.label}”? ${filled} markup${filled === 1 ? "" : "s"} in this document ${filled === 1 ? "has" : "have"} a value in it. The column will no longer be shown, and this cannot be undone.`,
+        message: `Delete column “${c.label}”? ${filled} markup${filled === 1 ? "" : "s"} have values in it. This can't be undone.`,
         confirmLabel: "Delete Column",
       }))
     )
@@ -600,7 +603,7 @@ export function MarkupsListPanel() {
   const headMenuItems = (c: ColumnDef): ContextMenuItem[] => {
     const canGroup = !c.alwaysOn && !!(c.sort || c.group);
     const grouped = groupBy === c.id;
-    const noSort = c.sort ? {} : { disabled: true, title: "This column has nothing to sort by" };
+    const noSort = c.sort ? {} : { disabled: true, title: "Not sortable" };
     return [
       { label: "Sort Ascending", checked: sortCol === c.id && sortDir === 1, onClick: () => setSort(c.id, 1), ...noSort },
       { label: "Sort Descending", checked: sortCol === c.id && sortDir === -1, onClick: () => setSort(c.id, -1), ...noSort },
@@ -615,7 +618,7 @@ export function MarkupsListPanel() {
         label: "Hide This Column",
         separatorBefore: true,
         onClick: () => setColVis(c.id, false),
-        ...(c.alwaysOn ? { disabled: true, title: "This column is always shown" } : {}),
+        ...(c.alwaysOn ? { disabled: true, title: "Required column" } : {}),
       },
       ...(customIdOf(c)
         ? [
@@ -700,6 +703,89 @@ export function MarkupsListPanel() {
       return next;
     });
 
+  const subtotals = useMemo(() => {
+    const scope = selected.size > 0 ? sortedMarkups.filter((m) => selected.has(m.id)) : sortedMarkups;
+    if (scope.length === 0) return null;
+    let totalLen = 0;
+    let lenCount = 0;
+    let lenCal: ScaleCalibration | null = null;
+    let uncalLenPt = 0;
+    let uncalLenCount = 0;
+    let totalArea = 0;
+    let areaCount = 0;
+    let areaCal: ScaleCalibration | null = null;
+    let uncalAreaPt = 0;
+    let uncalAreaCount = 0;
+    let totalVolDisplay = 0;
+    let volCount = 0;
+    let countTotal = 0;
+    const volUnit = displayLengthUnit(units);
+    for (const m of scope) {
+      if (m.type === "count") {
+        countTotal++;
+        continue;
+      }
+      const cal = calOf(m);
+      const meas = computeMeasurement(m, cal);
+      if (!meas) continue;
+      if (!meas.calibrated || !cal) {
+        if (meas.kind === "length") {
+          uncalLenPt += meas.value;
+          uncalLenCount++;
+        } else if (meas.kind === "area") {
+          uncalAreaPt += meas.value;
+          uncalAreaCount++;
+        }
+        continue;
+      }
+      if (meas.kind === "length") {
+        if (!lenCal) lenCal = cal;
+        totalLen += convertLength(meas.value, cal.unit, lenCal.unit);
+        lenCount++;
+      } else if (meas.kind === "area") {
+        if (!areaCal) areaCal = cal;
+        totalArea += convertArea(meas.value, cal.unit, areaCal.unit);
+        areaCount++;
+        if (m.type === "area" && m.depth != null && Number.isFinite(m.depth) && m.depth > 0) {
+          totalVolDisplay += convertArea(meas.value, cal.unit, volUnit) * m.depth;
+          volCount++;
+        }
+      }
+    }
+    if (
+      lenCount === 0 &&
+      uncalLenCount === 0 &&
+      areaCount === 0 &&
+      uncalAreaCount === 0 &&
+      volCount === 0 &&
+      countTotal === 0
+    ) {
+      return null;
+    }
+    return {
+      isSelection: selected.size > 0,
+      lengthText:
+        lenCal && lenCount > 0
+          ? formatLength(totalLen, lenCal, units)
+          : uncalLenCount > 0
+            ? `${uncalLenPt.toFixed(1)} pt`
+            : null,
+      areaText:
+        areaCal && areaCount > 0
+          ? formatArea(totalArea, areaCal, units)
+          : uncalAreaCount > 0
+            ? `${uncalAreaPt.toFixed(1)} pt²`
+            : null,
+      volumeText:
+        volCount > 0
+          ? units.showUnits
+            ? `${totalVolDisplay.toFixed(units.decimalPlaces)} ${volumeUnitLabel(units)}`
+            : totalVolDisplay.toFixed(units.decimalPlaces)
+          : null,
+      countTotal,
+    };
+  }, [sortedMarkups, selected, calOf, units]);
+
   /**
    * **The panel's BACKGROUND menu — what a right-click on empty space offers.**
    *
@@ -728,7 +814,7 @@ export function MarkupsListPanel() {
       label: "Select All",
       disabled: sortedMarkups.length === 0,
       title: sortedMarkups.length === 0
-        ? (q ? "No markups match the current search." : "There are no markups to select.")
+        ? (q ? "No matching markups" : "No markups")
         : undefined,
     }),
     uiItem(
@@ -738,7 +824,7 @@ export function MarkupsListPanel() {
       {
         disabled: !q,
         separatorBefore: true,
-        ...(q ? {} : { title: "No search is active." }),
+        ...(q ? {} : { title: "No active search" }),
       },
     ),
     uiItem(
@@ -792,7 +878,10 @@ export function MarkupsListPanel() {
           it disappears when there are none. */}
       {displacedCount > 0 ? (
         <p className="pnl-note pnl-note--warn" data-testid="mk-displaced-note">
-          {`${displacedCount} markup${displacedCount === 1 ? "" : "s"} here ${displacedCount === 1 ? "is" : "are"} not in the room. Turn on the Room column to send ${displacedCount === 1 ? "it" : "them"}.`}
+          {`${displacedCount} local markup${displacedCount === 1 ? "" : "s"} not in Room. `}
+          <button type="button" className="pnl-linkbtn" onClick={() => setColVis("room", true)}>
+            Show Room column
+          </button>
         </p>
       ) : null}
       <div className="mk-scroll" onContextMenu={bgMenu.open}>
@@ -908,7 +997,7 @@ export function MarkupsListPanel() {
               <td colSpan={visibleColumns.length + 1}>
                 {q && markups.length > 0
                   ? `No markups match “${search.trim()}”.`
-                  : "No markups yet — draw on the canvas to populate this list."}
+                  : "No markups yet."}
               </td>
             </tr>
           )}
@@ -933,11 +1022,37 @@ export function MarkupsListPanel() {
               );
             }
             const { row: m, index: i } = shown;
+            const handleRowClick = (ev: React.MouseEvent<HTMLTableRowElement>) => {
+              if (!activeDocId) return;
+              if (ev.target instanceof HTMLElement && ev.target.closest("input, select, button, textarea")) {
+                return;
+              }
+              if (ev.shiftKey && lastClickedIdRef.current) {
+                const a = sortedMarkups.findIndex((x) => x.id === lastClickedIdRef.current);
+                const b = sortedMarkups.findIndex((x) => x.id === m.id);
+                if (a >= 0 && b >= 0) {
+                  const [lo, hi] = a <= b ? [a, b] : [b, a];
+                  setSelection(activeDocId, sortedMarkups.slice(lo, hi + 1).map((x) => x.id));
+                  return;
+                }
+              }
+              if (ev.metaKey || ev.ctrlKey) {
+                const next = selected.has(m.id)
+                  ? selection.filter((id) => id !== m.id)
+                  : [...selection, m.id];
+                setSelection(activeDocId, next);
+                lastClickedIdRef.current = m.id;
+                return;
+              }
+              lastClickedIdRef.current = m.id;
+              setSelection(activeDocId, [m.id]);
+              revealOnPage({ docId: activeDocId, page: m.page, rect: markupBounds(m), mode: "center" });
+            };
             return (
             <Fragment key={m.id}>
             <tr
               className={`mk-row${selected.has(m.id) ? " mk-selected" : ""}${m.hidden ? " mk-hidden" : ""}`}
-              onClick={() => activeDocId && setSelection(activeDocId, [m.id])}
+              onClick={handleRowClick}
               // ⚠ SELECT FIRST unless this row is already part of a multi-row
               // selection — right-clicking one of five selected rows must not
               // silently collapse the selection to that one and then act on it.
@@ -1111,6 +1226,27 @@ export function MarkupsListPanel() {
         </tbody>
       </table>
       </div>
+      {subtotals && (
+        <div
+          data-testid="mk-subtotals"
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            gap: 12,
+            padding: "4px 10px",
+            borderTop: "1px solid var(--border)",
+            fontSize: "11px",
+            color: "var(--text-dim)",
+            flexShrink: 0,
+          }}
+        >
+          <span>{subtotals.isSelection ? "Selected:" : "Totals:"}</span>
+          {subtotals.lengthText && <span>Length {subtotals.lengthText}</span>}
+          {subtotals.areaText && <span>Area {subtotals.areaText}</span>}
+          {subtotals.volumeText && <span>Volume {subtotals.volumeText}</span>}
+          {subtotals.countTotal > 0 && <span>Count {subtotals.countTotal}</span>}
+        </div>
+      )}
       {rowMenu && (() => {
         // ⚠ Resolve FROM the id at render time — a delete or a re-sort would
         // otherwise leave the menu holding a markup that has moved or gone.

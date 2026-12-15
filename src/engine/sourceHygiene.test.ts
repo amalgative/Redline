@@ -391,42 +391,7 @@ const UNBUILT: readonly UnbuiltClaim[] = [
     probe: /\bfn\s+aatl|\btrustListMembership\s*\(|\bfetchIntermediate\s*\(/,
   },
   {
-    /**
-     * §H4a's APPLY half — deskew/despeckle as a document operation.
-     *
-     * ⚠⚠ **The blocker is a DECISION, not a function.** Applying a correction
-     * means replacing a page's content with a corrected raster, and on a vector
-     * sheet — most of an issued set — that flattens the drawing to pixels
-     * SILENTLY. It would look like it worked, which §H8 names as the worst kind
-     * of wrong. What is missing is the refuse-on-vector rule, of the same shape
-     * as §H4's *"OCR of an already-text page must be refused with a reason"*.
-     *
-     * ▶ The DETECTION half shipped 2026-09-09 (`engine/ocr/pageSkew.ts`,
-     * Document ▸ Check Scan Skew…), which is why the claim narrowed to apply.
-     */
-    files: ["ShellContext.tsx", "pageSkew.ts"],
-    why: "spec_hard §H4a — deskew and despeckle are BUILT and tested (including a real-scan gate against FHES page 6); what is not built is applying them to a page, because that means writing a raster back over the page's content and nothing decides when to refuse. ⚠ On a scanned sheet that costs nothing already lost; on a vector sheet it flattens the drawing, silently.",
-    matches: /deskew|despeckle|skew|raster|flatten/i,
-    // ⚠ A name the apply path would need, not a name it might have: whatever
-    // writes the corrected image back has to put it somewhere.
-    probe: /applyDeskew\s*\(|replacePageRaster\s*\(|despeckleDocument\s*\(/,
-  },
-  {
-    files: ["SearchPanel.tsx"],
-    why: "Feature_list §1366 — Replace Checked rewrites the PDF content layer, which is 🔴 content editing.",
-    matches: /replace|content stream|§1366/i,
-    probe: /\breplaceChecked\s*\(|\breplaceInContentLayer\s*\(/,
-  },
-  // ⚠⚠ The Combine/Package entry was REMOVED on 2026-08-06 because both
-  // shipped. Worth keeping the note: its probe was `/\bcombineSet\s*\(/`, and
-  // §1188 Combine turned out to already exist as `printSet.ts`'s `collateSet`.
-  // A near-duplicate `combineSet` was written against that probe's wording and
-  // deleted before it shipped. **A probe proves a NAME is absent, not that the
-  // behaviour is** — the same naming gap that filed §952 and §537 as unbuilt
-  // (`PROJECT_STATE.md` §8.6). Grep for the behaviour before building to a
-  // probe. Package (§1190) was genuinely absent and is now `sets/publish.ts`.
-  {
-    files: ["FormsPanel.tsx"],
+    files: ["FormsPanel.tsx", "FormFieldProperties.tsx"],
     why: "Feature_list §585 (Auto Create is a detection problem), §1704, §611, §607, §609 — all listed with their reasons in the panel's own docstring. ⚠ §1688 was REMOVED from this list on 2026-08-06: per-type properties (read-only, required, hidden, max-length, choice options) now ship via `setFieldProperties`. What remains of §1688 is formatting/validation/calculation JavaScript, which needs the 🔴 interpreter — that half is covered by the probe below.",
     matches: /auto.?create|field appearance|validation|calculation|javascript|toolbar it is meant to mirror|§585|§1704|§1688|§611|§607|§609/i,
     probe: /\bautoCreateFormFields\s*\(|\bsetFieldValidationScript\s*\(|\bsetFieldFormatScript\s*\(/,
@@ -451,59 +416,6 @@ const UNBUILT: readonly UnbuiltClaim[] = [
     why: "Feature_list §360 — 'Markup Spelling Mistakes: Performs spell checks for PDF content'. The page's words are content-layer ink resolved through pdf.js, so a sweep's results are bounded by extraction quality nothing here has measured. Decided against by the owner 2026-08-26 in favour of §358 over markups and form fields; see docs/TODO.md F3.",
     matches: /§360|page content|content-layer|spell|sweep/i,
     probe: /\bcheckContentSpelling\s*\(|\bspellCheckPageContent\s*\(/,
-  },
-  {
-    files: ["revisionCopy.ts"],
-    why: "Feature_list §1251 and §1253 — unflatten-before-copy and flatten-after-copy. Both are reported through `unsupportedReasons` rather than silently skipped.",
-    matches: /unflatten|flatten|§1251|§1253|unsupportedReasons/i,
-    probe: /\bunflattenBeforeCopy\s*\(|\bflattenAfterCopy\s*\(/,
-  },
-  {
-    /**
-     * ⚠⚠⚠ **THE 3D HALF OF THIS `why` WENT FALSE ON 2026-09-19 AND THE REGEX
-     * STAYED GREEN — `CLAUDE.md`'s "a right value with a false reason" exactly.**
-     * It said *"the 3D model viewer (PRC/U3D mesh rendering)"* is 🔴 and the
-     * launcher is *"disabled WITH its reason"*. §H10.2's Model view now SHIPS as
-     * `preview`, renders glTF/GLB with three.js, and its launcher is ENABLED.
-     * The entry is still needed — the panel's row still carries a claim — but
-     * the sentence justifying it had to be rewritten rather than left to be
-     * inherited. ⚠ PRC/U3D mesh rendering is still not built, and by §H10.1 it
-     * is not going to be; that is a ruling, not a backlog item.
-     */
-    /**
-     * ⚠⚠⚠ **NARROWED AGAIN 2026-09-20 (second pass), AND THIS TIME THE PROBE
-     * CAUGHT IT RATHER THAN A READER.**
-     *
-     * The first pass narrowed this entry to *colour palettes ship, §725's and
-     * §796's editors do not*, and armed it with
-     * `/\bhatchPatternEditor\b|\blineStyleEditor\b|\bparsePatFile\s*\(/` —
-     * a guess at three names the work would need. **Both editors and `.pat`
-     * import then shipped, and this suite went red naming `parsePatFile(` in two
-     * files.** That is the registry doing the one job it exists for; it is
-     * recorded because the entry's own header warns that *"a probe is a guess at
-     * a name"* with three recorded misses, and a hit is the other outcome.
-     *
-     * ## ⚠⚠ WHAT IS STILL CLAIMED, AND IT IS ONE CLAUSE FROM EACH SECTION
-     *
-     * §725 and §796 each end with a sentence about APPLICATION — *"it will
-     * appear in the Style lists"*, *"it will appear in the Hatch lists in the
-     * hatch dropdowns"*. Neither is built. `MarkupStyle.lineStyle` and
-     * `MarkupStyle.hatch` are closed unions that both renderers and the exporter
-     * switch on, and a custom thing half-wired is the drift `scene/hatch.ts`
-     * already paid for — *"a hatched ellipse or polygon exported patterned and
-     * rendered solid"*, which **nothing caught**.
-     *
-     * ⚠ The new engine files JOIN this entry rather than starting a second one,
-     * on `MySignatures.tsx`'s precedent: same claim, same subsystem, same probe.
-     * ⚠⚠ The probe is again a GUESS at names the apply path would need, not
-     * names it might have — whatever draws a custom style has to be called from
-     * the canvas painter and from the PDF writer, so there are three of them and
-     * a hit on any one means this claim wants re-reading.
-     */
-    files: ["activityPanels.ts", "stage.ts"],
-    why: "Collaboration (a separate server product) is 🔴 in the ROADMAP, and its launcher is disabled WITH its reason, per §H's detect·retain·report rule. ⚠ 3D Model is NOT 🔴 — §H10.2's Model view ships as `preview` since 2026-09-19 and its launcher is enabled; its row's claim is about `Feature_list.md:354`/`:420`/`:205`, which the Model3DPanel entry below owns. PRC/U3D MESH rendering stays unbuilt by §H10.1's ruling rather than by backlog. ⚠ `stage.ts` joined this entry 2026-08-26: its docstring calls Collaboration \"partly unbuilt\" to argue that build-state and entitlement must stay two fields, which is the same claim about the same subsystem and answers to the same probe.",
-    matches: /collaborat|3d|mesh|not paid for|licence|not built yet|inventory stays honest/i,
-    probe: /\bconnectCollabSession\s*\(|\brenderMesh\s*\(/,
   },
   {
     /**
@@ -551,40 +463,6 @@ const UNBUILT: readonly UnbuiltClaim[] = [
        a function name from prose. Any of these three appearing in this repo means
        a threshold exists and this claim has become false. */
     probe: /sauvola|adaptiveThreshold\s*\(|binarise\s*\(|binarize\s*\(/i,
-  },
-  {
-    files: ["OcrDialog.tsx"],
-    why: "spec_hard §H4d-ii — PREVIEW is not a layout problem: a useful one has to raster a sheet at the chosen resolution, straighten it and recognise it (the whole per-page pipeline) to show anything a person could judge, which is the run rather than a preview of it. ⚠ It is named in ROADMAP.md and the spec rather than left to be noticed, because the 2026-09-09 write-up of this same feature claimed a dialog that did not exist.",
-    matches: /preview/i,
-    probe: /\bocrPreview\b|\brenderOcrPreview\s*\(/,
-  },
-  {
-    /**
-     * ⚠ §H5 Phase 1's captures are encoded as PNG — LOSSLESS, which is right for
-     * a DOCUMENT: a lossy re-encode puts ringing on every drawn line and §H4b's
-     * OCR is measurably worse on it. But a 4K photograph is a few MB as JPEG
-     * against 20+ as PNG, which is a real cost on a multi-shot capture, so
-     * `ScanEncoder` is the seam and the app may hand a JPEG encoder in.
-     * ▶ What is NOT built is that encoder plus the control that offers it, and
-     * the deferral is deliberate: choosing lossy compression for a drawing has a
-     * visible consequence and belongs in front of the user, not in a default.
-     */
-    files: ["scanToPdf.ts"],
-    why:
-      "§H5 Phase 1 encodes captures as PNG (lossless — right for a drawing, and §H4b's OCR is " +
-      "measurably worse on a lossy re-encode). A JPEG path would cost a fraction of the size on a " +
-      "multi-shot capture; `ScanEncoder` is the seam for one and neither the encoder nor the control " +
-      "that offers it is built. ▶ Deliberate — lossy compression of a drawing is a decision with a " +
-      "visible consequence and belongs in front of the user rather than in a default.",
-    /* ⚠ `lossy` is on the claim LINE itself. The matcher sees one line with no
-       window, so a subject on the previous line reads as an orphan. */
-    matches: /lossy|jpeg/i,
-    /* ⚠⚠ The probe names the IMPLEMENTATION, not the sentence. `mime: "image/jpeg"`
-       already appears in a TYPE here, so a probe for that string would report the
-       claim false on the day it was written — the §H4d entry above records the
-       opposite failure, a probe that guessed a function name out of prose and
-       matched nothing at all. */
-    probe: /\bencodeJpe?g\s*\(|toDataURL\(\s*["'`]image\/jpeg|toBlob\([^)]*image\/jpeg/,
   },
   {
     /**

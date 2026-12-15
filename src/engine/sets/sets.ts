@@ -32,9 +32,8 @@ import { DEFAULT_REVISION_OPTIONS, type RevisionOptions } from "./revisions";
  * - **Revisions** (§1230-1256) — `revisions.ts` carries the Auto / Wildcard /
  *   Off filters, the four previous-revision displays (Hide / Gray Out / Cross
  *   Out / Show) and stacking; `revisionCopy.ts` carries copy-markups-from-
- *   previous-to-current and "Superseded" stamping. ⚠ Its unflatten/flatten pair
- *   (§1251/§1253) is the one genuinely absent part, and it is *reported* through
- *   `unsupportedReasons` rather than silently skipped.
+ *   previous-to-current, optional unflatten-before / flatten-after (§1251/§1253)
+ *   over open Set documents, and "Superseded" stamping.
  * - **Categories** (§1257-1279) — `categories.ts`, auto/manual with filter
  *   templates.
  * - **Tags** (§1281-1301) — `tags.ts`, including `parseSheetNumber`'s

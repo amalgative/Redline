@@ -17,6 +17,8 @@ export class ThumbnailCache {
   /** Pages queued or in-flight, mapped to their requested target width. */
   private readonly pending = new Map<number, number>();
   private current: number | null = null; // page currently rendering
+  private gen = 0; // incremented on clear() so stale in-flight renders drop cleanly
+  private currentGen = 0;
   private readonly listeners = new Set<() => void>();
   private disposed = false;
 
@@ -36,7 +38,13 @@ export class ThumbnailCache {
    */
   request(index: number, targetWidthPx: number): void {
     if (this.disposed) return;
-    if (this.urls.has(index) || this.pending.has(index) || this.current === index) return;
+    if (
+      this.urls.has(index) ||
+      this.pending.has(index) ||
+      (this.current === index && this.currentGen === this.gen)
+    ) {
+      return;
+    }
     this.pending.set(index, targetWidthPx);
     void this.pump();
   }
@@ -59,6 +67,7 @@ export class ThumbnailCache {
    *  Keeps the cache alive; the panel re-requests visible pages. */
   clear(): void {
     if (this.disposed) return;
+    this.gen++;
     this.pending.clear();
     for (const url of this.urls.values()) URL.revokeObjectURL(url);
     this.urls.clear();
@@ -76,10 +85,12 @@ export class ThumbnailCache {
     const next = this.takeLatest();
     if (next === undefined) return;
     const [index, width] = next;
+    const renderGen = this.gen;
     this.current = index;
+    this.currentGen = renderGen;
     try {
       const blob = await this.render(index, width);
-      if (this.disposed) {
+      if (this.disposed || renderGen !== this.gen) {
         return;
       }
       this.urls.set(index, URL.createObjectURL(blob));

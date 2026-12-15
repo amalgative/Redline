@@ -30,7 +30,7 @@ const byId = (id: string) => {
    in 0.7.3 — and it was the only deferred panel. The rule is not dropped with it: like the
    planned rule below, it now runs over a SYNTHETIC deferred panel, so it can never be
    about nothing. */
-const syntheticDeferred = { ...byId("collaboration"), deferred: "9.9" };
+const syntheticDeferred = { ...byId("collaboration"), stage: "preview" as const, deferred: "9.9", reason: "deferred" };
 
 test("⚠⚠⚠ a deferred panel is usable in DEV and hidden on beta, rc and release", () => {
   assert.equal(isPanelVisible(syntheticDeferred, "dev"), true, "hidden in the dev server — the deferred work and its probes lose it");
@@ -53,7 +53,7 @@ test("⚠⚠ the Huddles panel (id `collaboration`) is NOT deferred any more —
 test("⚠⚠ the rule is DEFERRED-only — a preview panel without it still shows in beta", () => {
   /* The control. A "fix" that hid every preview panel from beta would pass the
      test above and silently change what testers get for every other preview. */
-  const synthetic = { ...byId("collaboration"), deferred: undefined, desktopOnly: undefined };
+  const synthetic = { ...byId("collaboration"), stage: "preview" as const, deferred: undefined, desktopOnly: undefined, reason: "preview" };
   assert.equal(effectiveStage(synthetic, "beta"), "preview");
   assert.equal(isPanelVisible(synthetic, "beta"), true, "a plain preview panel is hidden on beta — the deferred rule is too broad");
   assert.equal(isPanelVisible(synthetic, "release"), false, "a preview panel shows in release — the vendored rule changed");
@@ -72,10 +72,15 @@ test("⚠ planned panels: visible-but-disabled in dev, hidden everywhere else �
   }
 });
 
-test("⚠ shipped panels are visible and enabled on every channel", () => {
-  for (const p of ACTIVITY_PANELS.filter((x) => x.stage === "shipped")) {
+test("⚠ shipped panels are visible and enabled on every channel (respecting desktopOnly)", () => {
+  for (const p of ACTIVITY_PANELS.filter((x) => x.stage === "shipped" && !x.desktopOnly)) {
     for (const ch of CHANNELS) {
-      assert.equal(isPanelEnabled(p, ch), true, `${p.id} (shipped) not enabled on ${ch}`);
+      assert.equal(isPanelEnabled(p, ch, false), true, `${p.id} (shipped) not enabled in browser on ${ch}`);
+    }
+  }
+  for (const p of ACTIVITY_PANELS.filter((x) => x.stage === "shipped" && x.desktopOnly)) {
+    for (const ch of CHANNELS) {
+      assert.equal(isPanelEnabled(p, ch, true), true, `${p.id} (shipped, desktopOnly) not enabled on desktop on ${ch}`);
     }
   }
 });

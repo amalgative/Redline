@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { parsePageRange } from "../engine/export/pageOps";
 import { conductor } from "../engine/conductor/conductor";
 import { SHEET_SIZES } from "../engine/pages/sheetSizes";
 import { Select } from "./common/Select";
+import { useModalEscape } from "./useModalEscape";
 
 /**
  * Document ▸ Page Setup (Feature_list.md §1873, §239) — set the size and/or
@@ -47,6 +48,7 @@ const KEEP = "__keep__";
 const CUSTOM = "__custom__";
 
 export function PageSetupDialog({ open, docId, pageCount, currentPage, onClose }: Props) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const [range, setRange] = useState("");
   const [sizeId, setSizeId] = useState<string>(KEEP);
   const [orientation, setOrientation] = useState<"portrait" | "landscape">("portrait");
@@ -118,6 +120,14 @@ export function PageSetupDialog({ open, docId, pageCount, currentPage, onClose }
     };
   }, [open, docId, args, indices.length, asksForSomething]);
 
+  useModalEscape(open, onClose, { capture: true });
+
+  useEffect(() => {
+    if (!open) return;
+    const id = window.setTimeout(() => dialogRef.current?.focus(), 0);
+    return () => window.clearTimeout(id);
+  }, [open]);
+
   if (!open) return null;
 
   const willChange = !!preview && preview.resized + preview.rotated > 0;
@@ -139,12 +149,20 @@ export function PageSetupDialog({ open, docId, pageCount, currentPage, onClose }
 
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "Enter") void submit();
-    else if (e.key === "Escape") onClose();
   };
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} onKeyDown={onKey}>
+      <div
+        ref={dialogRef}
+        className="modal"
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Page Setup"
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={onKey}
+      >
         <header className="modal-head">
           <strong>Page Setup</strong>
         </header>

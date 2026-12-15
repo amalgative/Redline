@@ -332,10 +332,12 @@ test("⚠⚠ the run's report is what was DONE, in the notice colour — not the
 });
 
 test("⚠ describeCopiedMarkups says nothing when nothing was copied", () => {
-  assert.equal(describeCopiedMarkups({ steps: [], supersede: [], skipped: [] }), null);
+  assert.equal(describeCopiedMarkups({ steps: [], unflattenSources: [], flattenTargets: [], supersede: [], skipped: [] }), null);
   assert.equal(
     describeCopiedMarkups({
       steps: [{ from: entry(), to: entry(), markups: [{}, {}] as never[] }],
+      unflattenSources: [],
+      flattenTargets: [],
       supersede: [],
       skipped: [],
     }),
@@ -345,6 +347,8 @@ test("⚠ describeCopiedMarkups says nothing when nothing was copied", () => {
   assert.doesNotMatch(
     describeCopiedMarkups({
       steps: [{ from: entry(), to: entry(), markups: [{}] as never[] }],
+      unflattenSources: [],
+      flattenTargets: [],
       supersede: [entry(), entry()],
       skipped: [],
     })!,

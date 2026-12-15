@@ -7,7 +7,9 @@ import {
   ocrBlockedReason,
   ocrConfirmation,
   ocrPages,
+  pickPreviewPage,
   worstEffectiveDpi,
+  type OcrPreviewResult,
   type SheetSize,
 } from "./ocrDialogModel";
 
@@ -23,8 +25,8 @@ import {
  * specifies five controls; none existed, and `ROADMAP.md` said OCR shipped.
  *
  * ▶ The owner's ordering, taken at that close: **page range and a confirmation
- * naming the page count first**, then language, then DPI and deskew-first.
- * Preview is the one deliberately not built — see the note at the foot.
+ * naming the page count first**, then language, DPI, deskew-first, and single-page
+ * non-destructive preview.
  *
  * ## ⚠⚠⚠ THE DIALOG OPENS EVEN WHEN OCR CANNOT RUN, AND THAT IS THE DESIGN
  *
@@ -66,6 +68,7 @@ export interface OcrDialogProps {
   textChars: ReadonlyMap<number, number>;
   onClose: () => void;
   onRun: (o: { pages: number[]; lang: string; dpi: number; deskew: boolean }) => void;
+  onPreview?: (o: { page: number; lang: string; dpi: number; deskew: boolean }) => Promise<OcrPreviewResult>;
 }
 
 export function OcrDialog({
@@ -79,11 +82,15 @@ export function OcrDialog({
   textChars,
   onClose,
   onRun,
+  onPreview,
 }: OcrDialogProps) {
   const [range, setRange] = useState("");
   const [lang, setLang] = useState("");
   const [dpi, setDpi] = useState<number>(DEFAULT_OCR_DPI);
   const [deskew, setDeskew] = useState(true);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [previewResult, setPreviewResult] = useState<OcrPreviewResult | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
 
   /**
    * ⚠⚠ **RESET ON OPEN, and the reason is `SecurityDialog`'s.** That dialog
@@ -124,6 +131,13 @@ export function OcrDialog({
     return estimateOcr(counts);
   }, [pages, textChars]);
   const blocked = ocrBlockedReason({ pageCount, pages, engineAvailable, engineReason, languages, estimate });
+  const previewPage = useMemo(() => pickPreviewPage(pages, estimate), [pages, estimate]);
+
+  useEffect(() => {
+    setPreviewResult(null);
+    setPreviewError(null);
+    setPreviewBusy(false);
+  }, [open, range, lang, dpi, deskew]);
 
   if (!open) return null;
 
@@ -133,6 +147,21 @@ export function OcrDialog({
     onClose();
   };
 
+  const runPreview = async () => {
+    if (!onPreview || previewPage === null || previewBusy || !engineAvailable || languages.length === 0) return;
+    setPreviewBusy(true);
+    setPreviewError(null);
+    setPreviewResult(null);
+    try {
+      const res = await onPreview({ page: previewPage, lang, dpi, deskew });
+      setPreviewResult(res);
+    } catch (e) {
+      setPreviewError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPreviewBusy(false);
+    }
+  };
+
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "Enter") submit();
     else if (e.key === "Escape") onClose();
@@ -140,9 +169,9 @@ export function OcrDialog({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} onKeyDown={onKey}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Recognize Text (OCR)" onClick={(e) => e.stopPropagation()} onKeyDown={onKey}>
         <header className="modal-head">
-          <strong>Recognise Text (OCR)</strong>
+          <strong>Recognize Text (OCR)</strong>
         </header>
         <div className="modal-body">
           {/* ⚠⚠ SCOPE FIRST. The owner's ordering — the count is what decides
@@ -199,9 +228,9 @@ export function OcrDialog({
             {worst === null
               ? "The pages' sizes are not known yet, so the resolution cannot be predicted."
               : worst.clamped
-                ? `The largest selected sheet (page ${worst.page + 1}) will be recognised at about ` +
+                ? `The largest selected sheet (page ${worst.page + 1}) will be recognized at about ` +
                   `${worst.dpi} DPI — a page raster is capped in pixels, so a big sheet cannot reach ${dpi}.`
-                : `Every selected page will be recognised at ${worst.dpi} DPI.`}
+                : `Every selected page will be recognized at ${worst.dpi} DPI.`}
           </p>
 
           <label className="frow">
@@ -232,14 +261,71 @@ export function OcrDialog({
               Engine: {engineVersion}
             </p>
           )}
+          {previewError && (
+            <p className="hint warn" data-testid="ocr-preview-result">
+              Preview failed: {previewError}
+            </p>
+          )}
+          {previewResult && (
+            <div className="hint" data-testid="ocr-preview-result">
+              {previewResult.skippedReason ? (
+                <p className="warn" style={{ margin: 0 }}>
+                  {previewResult.skippedReason}
+                </p>
+              ) : (
+                <>
+                  <strong>
+                    Preview — Page {previewResult.page + 1} ({previewResult.effectiveDpi} DPI, {previewResult.words}{" "}
+                    word{previewResult.words === 1 ? "" : "s"} recognized, document unchanged):
+                  </strong>
+                  <pre
+                    style={{
+                      margin: "6px 0 0",
+                      padding: "6px 8px",
+                      maxHeight: 120,
+                      overflowY: "auto",
+                      whiteSpace: "pre-wrap",
+                      background: "var(--surface-2)",
+                      borderRadius: 4,
+                      fontSize: "12px",
+                    }}
+                  >
+                    {previewResult.sampleText || "(No legible words were recognized at this resolution.)"}
+                  </pre>
+                </>
+              )}
+            </div>
+          )}
         </div>
         <footer className="modal-foot">
+          {onPreview && (
+            <button
+              type="button"
+              className="tool"
+              data-testid="ocr-preview-btn"
+              disabled={!engineAvailable || languages.length === 0 || previewPage === null || previewBusy}
+              title={
+                !engineAvailable
+                  ? (engineReason ?? "OCR is not available in this build.")
+                  : previewPage === null
+                    ? "Select a page range first"
+                    : "Run non-destructive OCR on one representative page"
+              }
+              onClick={() => void runPreview()}
+            >
+              {previewBusy
+                ? "Previewing…"
+                : previewPage !== null
+                  ? `Preview page ${previewPage + 1}`
+                  : "Preview"}
+            </button>
+          )}
           <span className="spacer" />
           <button className="tool" onClick={onClose}>
             Cancel
           </button>
-          <button className="btn" data-testid="ocr-run" onClick={submit} disabled={!!blocked}>
-            Recognise
+          <button className="btn" data-testid="ocr-run" onClick={submit} disabled={!!blocked} title={blocked ?? undefined}>
+            Recognize
           </button>
         </footer>
       </div>
@@ -248,22 +334,7 @@ export function OcrDialog({
 }
 
 /**
- * ## ⚠ §H4d's fifth control is NOT here, and that is stated rather than hidden
- *
- * **Preview.** §H4d lists `language, DPI, page range, deskew-first, preview`.
- * The first four ship; a preview does not. It is not a layout problem: a useful
- * one would have to raster a sheet at the chosen resolution, straighten it and
- * recognise it — the whole per-page pipeline — to show anything a person could
- * judge, and doing that for one page inside a modal is the run, not a preview
- * of it.
- *
- * ✅ **`ocr.estimate` SHIPPED 2026-09-10** — §H4d's read action, *"pages lacking
- * text"* — and the confirmation now leads with the number of pages anything
- * actually happens to. It was the cheaper of the two gaps and the one that
- * informed the decision: 50 sheets of which 40 are refused used to read
- * "50 pages will be recognised", which was true of nothing.
- *
- * ⚠ The remaining gap is recorded in `ROADMAP.md` and `spec_hard.md` §H4d-ii
- * rather than left for a reader to notice, because the last time this feature
- * was written up as complete the missing half was the whole dialog.
+ * §H4d controls shipped: page range with live candidate estimate, language,
+ * effective-DPI disclosure, raster-only deskew-first, and non-destructive
+ * single-page preview (`onPreview`).
  */

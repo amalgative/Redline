@@ -145,7 +145,7 @@ test("⚠⚠ the batch dialog can say every setting its op carries — including
   for (const [label, binding] of [
     ["Font size", "hf.fontSize"],
     ["Margin (pt)", "hf.margin"],
-    ["Colour", "hf.color"],
+    ["Color", "hf.color"],
     ["{user}", "hfUser"],
     ["{title}", "hfTitle"],
   ]) {

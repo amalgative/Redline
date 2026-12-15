@@ -10,10 +10,12 @@ import {
 import { describeScan, runCameraScan, type ScanTarget } from "../engine/scan/pipeline";
 import type { Point, Quad } from "../engine/scan/perspective";
 import type { Bitmap } from "../engine/ocr/deskew";
-import type { ScanPage } from "../engine/scan/scanToPdf";
+import type { ScanEncoder, ScanPage } from "../engine/scan/scanToPdf";
 import {
   DEFAULT_SHEET,
   SHEET_CHOICES,
+  clampJpegQuality,
+  describeCompression,
   deskewCaveat,
   initialScanState,
   insertAction,
@@ -28,6 +30,7 @@ import {
   type ScanDialogState,
   type Shot,
 } from "./scanDialogModel";
+import { useModalEscape } from "./useModalEscape";
 
 /**
  * §H5 Phase 1 — Document ▸ Insert ▸ From Scanner/Camera…
@@ -67,9 +70,23 @@ export interface ScanDialogProps {
   currentPage: number;
   onClose: () => void;
   /** Hands over the finished captures. The caller owns the document and undo. */
-  onInsert: (pages: ScanPage[], target: ScanTarget) => void;
+  onInsert: (pages: ScanPage[], target: ScanTarget, encode?: ScanEncoder) => void;
 }
 
+function makeJpegEncoder(quality: number): ScanEncoder {
+  const q = clampJpegQuality(quality);
+  return async (img: Bitmap) => {
+    const c = document.createElement("canvas");
+    c.width = img.width;
+    c.height = img.height;
+    const ctx = c.getContext("2d");
+    if (!ctx) throw new Error("Canvas context unavailable for JPEG encoding.");
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(img.data), img.width, img.height), 0, 0);
+    const blob = await new Promise<Blob | null>((resolve) => c.toBlob(resolve, "image/jpeg", q));
+    if (!blob) throw new Error("JPEG compression failed.");
+    return { bytes: new Uint8Array(await blob.arrayBuffer()), mime: "image/jpeg" };
+  };
+}
 /** How wide the preview is drawn, in CSS pixels. The frame is scaled to it. */
 const PREVIEW_W = 520;
 
@@ -228,9 +245,12 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
       pages.push({ image, dpi: resolution.dpi });
     }
     if (pages.length === 0) return;
-    onInsert(pages, state.target);
+    const encode = state.compression === "jpeg" ? makeJpegEncoder(state.jpegQuality) : undefined;
+    onInsert(pages, state.target, encode);
     onClose();
   };
+
+  useModalEscape(open, onClose);
 
   if (!open) return null;
 
@@ -240,7 +260,7 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal modal-wide" onClick={(e) => e.stopPropagation()} onKeyDown={onKey}>
+      <div className="modal modal-wide" role="dialog" aria-modal="true" aria-label="From Scanner or Camera" onClick={(e) => e.stopPropagation()} onKeyDown={onKey}>
         <header className="modal-head">
           <strong>From Scanner or Camera</strong>
         </header>
@@ -406,6 +426,44 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
               </option>
             </select>
           </label>
+          <label className="frow">
+            <span>Compression</span>
+            <select
+              data-testid="scan-compression"
+              value={state.compression}
+              onChange={(e) =>
+                setState((p) => ({
+                  ...p,
+                  compression: e.target.value === "jpeg" ? "jpeg" : "png",
+                }))
+              }
+            >
+              <option value="png">Lossless PNG (best for drawings &amp; OCR)</option>
+              <option value="jpeg">JPEG (smaller file size)</option>
+            </select>
+          </label>
+          {state.compression === "jpeg" && (
+            <label className="frow">
+              <span>JPEG quality ({Math.round(clampJpegQuality(state.jpegQuality) * 100)}%)</span>
+              <input
+                type="range"
+                data-testid="scan-jpeg-quality"
+                min={50}
+                max={95}
+                step={5}
+                value={Math.round(clampJpegQuality(state.jpegQuality) * 100)}
+                onChange={(e) =>
+                  setState((p) => ({
+                    ...p,
+                    jpegQuality: clampJpegQuality(Number(e.target.value) / 100),
+                  }))
+                }
+              />
+            </label>
+          )}
+          <p className="hint" data-testid="scan-compression-hint">
+            {describeCompression(state.compression, state.jpegQuality)}
+          </p>
 
           <div data-testid="scan-tray" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
             {state.shots.map((s) => (
@@ -435,7 +493,7 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
             Take photograph
           </button>
           <span className="spacer" />
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="tool" onClick={onClose}>
             Cancel
           </button>
           <button

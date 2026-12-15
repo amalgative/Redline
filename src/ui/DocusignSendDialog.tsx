@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useModalEscape } from "./useModalEscape";
 import {
   docusignDownload,
   docusignSend,
@@ -69,15 +70,15 @@ export function DocusignSendDialog({
   /** ⚠ The confirmation is a SECOND step, never the first click. */
   const [confirming, setConfirming] = useState(false);
   const desktop = hasTauri();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useModalEscape(open && !busy, onClose, { capture: true });
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy) onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, busy, onClose]);
+    const id = window.setTimeout(() => dialogRef.current?.focus(), 0);
+    return () => window.clearTimeout(id);
+  }, [open]);
 
   useEffect(() => {
     if (!open || !pdf) return;
@@ -168,7 +169,15 @@ export function DocusignSendDialog({
 
   return (
     <div className="modal-backdrop" onClick={() => !busy && onClose()}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div
+        ref={dialogRef}
+        className="modal"
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Send for signature"
+        onClick={(e) => e.stopPropagation()}
+      >
         <header className="modal-head">
           <strong>Send for signature</strong>
         </header>

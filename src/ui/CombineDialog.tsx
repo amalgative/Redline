@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { moveInList, type CombineOptions } from "../engine/documents/combine";
+import { useModalEscape } from "./useModalEscape";
 
 /**
  * File ▸ Combine — the stapler (`Feature_list.md:438`, `:758`).
@@ -45,6 +46,8 @@ export function CombineDialog({ open, files, busy, error, onPickFiles, onClose, 
     if (open) setList([...files]);
   }, [open, files]);
 
+  useModalEscape(open && !busy, onClose);
+
   if (!open) return null;
 
   /* ⚠ The rule lives in the engine (`moveInList`) because rearranging IS the
@@ -65,7 +68,7 @@ export function CombineDialog({ open, files, busy, error, onPickFiles, onClose, 
 
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Combine PDFs" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
           <strong>Combine PDFs</strong>
         </header>
@@ -127,6 +130,7 @@ export function CombineDialog({ open, files, busy, error, onPickFiles, onClose, 
           <button
             className="btn"
             disabled={busy || list.length === 0}
+            title={busy ? "Combining PDFs…" : list.length === 0 ? "Add at least one PDF first" : undefined}
             onClick={() => onCombine(list, { bookmarks, attachments, layers })}
           >
             {busy ? "Combining…" : `Combine ${list.length || ""}`.trim()}

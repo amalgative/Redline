@@ -22,7 +22,9 @@ import { history } from "../../engine/commands/history";
 import { LinksCommand } from "../../engine/commands/linkCommands";
 import { hyperlinksForCheckedHits } from "../../engine/search/hyperlinkChecked";
 import { textMarkupsForCheckedHits } from "../../engine/search/textMarkupChecked";
-import type { TextMarkupStyle } from "../../engine/scene/markup";
+import { newId, type Markup, type TextMarkupStyle } from "../../engine/scene/markup";
+import { boxFromHitRect, redactionFields } from "../../engine/redaction/redactionMark";
+import { currentAuthor } from "../../state/authorStore";
 import { useLinksStore } from "../../state/linksStore";
 import { matchRunsForPage, runSearch, searchRegex, type SearchHit, type SearchTarget } from "../../engine/search/textSearch";
 import { searchTargetsForScope } from "../../engine/search/scope";
@@ -81,38 +83,11 @@ async function collectFolderPdfs(rootDir: string, recursive: boolean, limit = 50
  * rather than including something in the run. Pages / Markups / Case / Whole
  * Words stay checkboxes because they are exactly that: things to include.
  *
- * Deliberate gaps, listed with a reason rather than hidden: Replace Checked
- * (§1366 — see {@link REPLACE_WHY}). Recents and Folder text scopes (with
- * optional subfolder recursion) scan PDFs on disk in the desktop app.
+ * Note: Replace Checked is not offered here because replacing PDF content
+ * text reliably requires re-parsing content streams and subsetted embedded
+ * fonts often lack glyphs for replacement characters (`replaceBlocked.test.ts`).
  */
 
-/**
- * **Why Replace Checked is disabled — the measured reason, not the vague one.**
- *
- * ⚠⚠ This said *"needs content-layer text editing; see HANDOFF"* for months.
- * True, and useless: it names a missing subsystem without saying what makes it
- * hard, so nobody could argue with it or estimate it. `engine/search/
- * replaceBlocked.test.ts` measures the two properties that actually block it,
- * on a real bid set:
- *
- *  1. **A hit knows where text IS, not what drew it.** `SearchHit` carries page
- *     and canonical rects from pdf.js's text layer — no content-stream offset,
- *     no operator index, no font. Replacing would have to re-parse the page and
- *     re-find the run first.
- *  2. **Every embedded font is a SUBSET, and they are tiny.** 9 of 9 on
- *     `FHES_Bid_Set_Drawings.pdf` pages 1–4, the narrowest carrying **13 glyphs
- *     under a re-mapped encoding — 14% of printable ASCII**. Replacement text is
- *     limited to characters already on the page and cannot even be encoded
- *     without inverting the font's own `/Differences`.
- *
- * ⚠ And PDF text runs are positioned absolutely, so a replacement of a different
- * width overlaps its neighbour rather than reflowing.
- */
-const REPLACE_WHY =
-  "Not built. Replacing page text needs the content stream re-parsed (a search hit " +
-  "carries geometry, not the operator that drew it) and every embedded font in a real " +
-  "drawing set is a subset — the narrowest measured carries 13 glyphs, so most " +
-  "replacement text has no glyph to draw with. See engine/search/replaceBlocked.test.ts.";
 /** §1426-1432 in the spec's own order, with the labels it uses. */
 const TEXT_MARKUP_ORDER: TextMarkupStyle[] = ["highlight", "underline", "squiggly", "strikeout"];
 const TEXT_MARKUP_LABEL: Record<TextMarkupStyle, string> = {
@@ -128,6 +103,8 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const orientation = useDockOrientation(api, wrapRef);
   const inputRef = useRef<HTMLInputElement>(null);
+  const lastQueryRef = useRef("");
+  const checkMenuRef = useRef<HTMLDivElement>(null);
 
   const documents = useDocumentsStore((s) => s.documents);
   // The open Set's pages, for the Current Set scope.
@@ -177,6 +154,24 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [report, setReport] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (checkMenuRef.current && !checkMenuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [menuOpen]);
+
   // ── Visual search (§1376-1400) ────────────────────────────────────────────
   const mode = useSearchStore((s) => s.mode);
   const setMode = useSearchStore((s) => s.setMode);
@@ -196,7 +191,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
    *  silently did nothing looks exactly like one that worked. */
   const [limitNote, setLimitNote] = useState<string | null>(null);
   /** Options collapsed away — they're set once and then in the way. */
-  const [showOptions, setShowOptions] = useState(true);
+  const [showOptions, setShowOptions] = useState(false);
 
   /** The region picker delivered a symbol — remember it and switch to Visual. */
   useEffect(
@@ -307,7 +302,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
     const on = [`${Math.round(visual.sensitivity * 100)}%`];
     if (visual.searchMarkups) on.push("markups");
     if (visual.rotations) on.push("rotations");
-    if (visual.color) on.push("colour");
+    if (visual.color) on.push("color");
     if (visual.limitBySelection) on.push("limited");
     return on.join(" · ");
   }, [visual]);
@@ -359,7 +354,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
     if (!markups.length) {
       setReport(
         skippedMarkupHits
-          ? "Those results are inside other markups' text, which cannot carry one."
+          ? "Skipped: can't mark text inside markups."
           : "Those results carry no page geometry to mark.",
       );
       return;
@@ -406,7 +401,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
       );
     }
     const parts = [`${made.length} hyperlink${made.length === 1 ? "" : "s"} created`];
-    if (duplicates) parts.push(`${duplicates} skipped as already linked or self-referential`);
+    if (duplicates) parts.push(`${duplicates} skipped (already linked)`);
     if (unresolved.length) {
       parts.push(
         `${unresolved.length} term${unresolved.length === 1 ? "" : "s"} matched no sheet ` +
@@ -414,6 +409,42 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
       );
     }
     setReport(parts.join(" · "));
+  };
+
+  const redactChecked = () => {
+    setMenuOpen(false);
+    if (!activeDocId) return;
+    const hits = results.filter((h) => checked.has(h.id) && h.docId === activeDocId);
+    if (!hits.length) {
+      setReport("No checked results on this document.");
+      return;
+    }
+    const author = currentAuthor();
+    const activeLayerId = useSceneStore.getState().scenes[activeDocId]?.activeLayerId ?? null;
+    const now = Date.now();
+    const marks: Markup[] = [];
+    for (const h of hits) {
+      if (h.source !== "page") continue;
+      for (const r of h.rects) {
+        const box = boxFromHitRect(h.page, r);
+        if (!box) continue;
+        marks.push({
+          id: newId(),
+          layerId: activeLayerId,
+          author,
+          createdAt: now,
+          ...redactionFields(box),
+        } as Markup);
+      }
+    }
+    if (!marks.length) {
+      setReport("No page text geometry in checked results.");
+      return;
+    }
+    history.execute(new AddMarkupsCommand(activeDocId, marks, "Mark search results for redaction"));
+    setReport(
+      `Marked ${marks.length} box${marks.length === 1 ? "" : "es"} from ${hits.length} match${hits.length === 1 ? "" : "es"} for redaction. Apply in Redaction panel.`,
+    );
   };
 
   // Ctrl/Cmd+F (and the activity-bar launcher) focus the field — the panel is
@@ -442,6 +473,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
 
   const start = () => {
     if (!query.trim()) return;
+    lastQueryRef.current = query;
     if (scope === "recents" || scope === "folder") {
       if (!desktop) return;
       const re = searchRegex(query, options);
@@ -627,11 +659,10 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
         });
       }
       items.push({
-        label: "Replace Checked — not built",
-        onClick: () => {},
-        // ⚠ The SAME reason string the dropdown shows — one sentence, one place.
-        title: REPLACE_WHY,
-        disabled: true,
+        label: "Mark Checked for Redaction",
+        separatorBefore: true,
+        onClick: redactChecked,
+        disabled: !checked.size,
       });
     }
     return items;
@@ -711,7 +742,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                       onChange={(e) =>
                         setVisual({ color: { ...visual.color!, tolerance: Number(e.target.value) } })
                       }
-                      title="Colour tolerance — how far a pixel may be from the picked colour"
+                      title="Color tolerance"
                     />
                   </span>
                 )}
@@ -729,7 +760,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
               disabled={!visual.color}
               title={
                 visual.color
-                  ? "Refine the matched colour and how far a pixel may stray from it"
+                  ? "Adjust color tolerance"
                   : "Turn on Filter by Color first"
               }
             >
@@ -779,7 +810,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
               while the options themselves never collapsed. Owner-reported. */}
           {showOptions && (
           <div className="pnl-search-opts pnl-visual-opts">
-            <label title="Lower finds near-misses and more false positives; higher demands a closer match">
+            <label title="Higher = stricter match">
               <span>Accuracy</span>
               <input
                 type="range"
@@ -798,7 +829,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
               label="Search Markups"
               checked={visual.searchMarkups}
               onChange={(on) => setVisual({ searchMarkups: on })}
-              title="Include this document's own markups in the searched image, so a symbol you drew is findable too"
+              title="Include markups in search"
             />
             <Toggle
               label="Search multiple rotations"
@@ -813,7 +844,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
               disabled={!template}
               title={
                 template
-                  ? "Match on colour instead of lightness, seeded from the selected area's own ink"
+                  ? "Match by color"
                   : "Select an area first"
               }
             />
@@ -824,7 +855,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
               disabled={!template}
               title={
                 template
-                  ? "On a vector PDF, ignore objects that extend out of the selection (a wall or leader caught behind the symbol)"
+                  ? "Ignore vector lines extending outside selection"
                   : "Select an area first"
               }
               note={limitNote ?? undefined}
@@ -833,9 +864,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
 
           {!template && (
             <p className="pnl-note">
-              <strong>Select an Area</strong>, then drag a box around one instance of the symbol on the sheet.
-              Matching is on shape by default; <strong>Filter by Color</strong> makes it colour-aware, and{" "}
-              <strong>Search Markups</strong> includes symbols you drew yourself.
+              Click <strong>Select an Area</strong> and drag around a symbol to search.
             </p>
           )}
         </div>
@@ -853,9 +882,12 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               e.preventDefault();
-              // Enter re-runs; Shift+Enter / Enter on an existing result set steps.
-              if (status === "done" && results.length) step(e.shiftKey ? -1 : 1);
-              else start();
+              // Re-run when the query changed; step through hits when unchanged.
+              if (status === "done" && results.length && query === lastQueryRef.current) {
+                step(e.shiftKey ? -1 : 1);
+              } else {
+                start();
+              }
             } else if (e.key === "Escape") {
               reset();
             }
@@ -984,7 +1016,18 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
           <button className="tool" onClick={() => step(1)} disabled={!results.length} title="Next hit (Enter)">
             ›
           </button>
-          <button className="tool" onClick={reset} disabled={status === "idle" && !results.length}>
+          <button
+            className="tool"
+            onClick={() => {
+              if (status === "running") {
+                reset();
+              } else {
+                reset();
+                setQuery("");
+              }
+            }}
+            disabled={status === "idle" && !results.length && !query}
+          >
             {status === "running" ? "Stop" : "Clear"}
           </button>
         </div>
@@ -1016,12 +1059,12 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
             <span>All</span>
           </label>
           <span className="pnl-count">{checked.size} checked</span>
-          <div className="pnl-menu-wrap">
+          <div className="pnl-menu-wrap" ref={checkMenuRef}>
             <button
               className="tool"
               disabled={!checked.size}
               onClick={() => setMenuOpen((v) => !v)}
-              title="Commands that act on every checked result"
+              title="Commands that act on checked results"
             >
               Check Options ▾
             </button>
@@ -1046,13 +1089,8 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                         {TEXT_MARKUP_LABEL[style]} Checked
                       </button>
                     ))}
-                    <button
-                      className="menu-item"
-                      role="menuitem"
-                      disabled
-                      title={REPLACE_WHY}
-                    >
-                      Replace Checked — not built
+                    <button className="menu-item" role="menuitem" onClick={redactChecked}>
+                      Mark Checked for Redaction
                     </button>
                   </>
                 )}
@@ -1074,10 +1112,10 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
             <p className="pnl-note">Open a document to search it.</p>
           ) : visualResults.length === 0 && status !== "running" ? (
             <p className="pnl-note">
-              {template
+                {template
                 ? status === "done"
-                  ? "No matches. Try lowering Accuracy, or enabling rotations if the symbol appears turned."
-                  : "Area selected — choose Search."
+                  ? "No matches. Try lower Accuracy or enable rotations."
+                  : "Ready — click Search."
                 : "No area selected yet."}
             </p>
           ) : (
@@ -1125,10 +1163,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
         ) : !activeDoc ? (
           <p className="pnl-note">Open a document to search it.</p>
         ) : status === "idle" ? (
-          <p className="pnl-note">
-            Type a term and press Enter. Text search reads the PDF's text layer — a scanned sheet has none until
-            it's OCR'd.
-          </p>
+          <p className="pnl-note">Enter text to search. (Scanned pages need OCR.)</p>
         ) : results.length === 0 && status !== "running" ? (
           <p className="pnl-note">No results for “{query}”.</p>
         ) : (
@@ -1153,7 +1188,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                     ) : (
                       <span
                         className="pnl-search-check pnl-search-check--none"
-                        title="Markup text isn't in the content layer, so bulk operations can't touch it"
+                        title="Bulk actions apply to page text only"
                         aria-hidden="true"
                       />
                     )}
@@ -1188,13 +1223,6 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
               </ul>
             </div>
           ))
-        )}
-        {status === "done" && results.length > 0 && (
-          <p className="pnl-note">
-            {results.length} result{results.length === 1 ? "" : "s"}. Tick sheet references and use{" "}
-            <strong>Check Options ▸ Hyperlink Checked</strong> to turn them into navigation. Visual search is
-            the <strong>Visual</strong> tab above; Search &amp; Replace is a separate, unbuilt effort.
-          </p>
         )}
       </div>
       {rowMenu && (

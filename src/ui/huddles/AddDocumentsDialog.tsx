@@ -17,6 +17,7 @@ import { useHuddleStore } from "../huddleSession";
 import { Toggle } from "../common/Toggle";
 import { uploadSummary, type UploadRow } from "./huddlesModel";
 import { diskSource, openDocumentSource, uploadToHuddle, type UploadSource } from "./uploadToHuddle";
+import { useModalEscape } from "../useModalEscape";
 
 export function AddDocumentsDialog({ session, huddle, onClose }: { session: HuddleSession; huddle: HuddleStateFrame; onClose: () => void }) {
   const documents = useDocumentsStore((s) => s.documents);
@@ -25,6 +26,7 @@ export function AddDocumentsDialog({ session, huddle, onClose }: { session: Hudd
   const [disk, setDisk] = useState<UploadSource[]>([]);
   const [rows, setRows] = useState<UploadRow[]>([]);
   const [busy, setBusy] = useState(false);
+  useModalEscape(!busy, onClose);
   const sourceOf = useRef(new Map<string, UploadSource>());
 
   const huddleCopies = useMemo(() => new Set(Object.values(rooms).map((r) => r.localDocId)), [rooms]);
@@ -56,7 +58,7 @@ export function AddDocumentsDialog({ session, huddle, onClose }: { session: Hudd
 
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal" data-testid="huddle-add" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={`Add documents to ${huddle.title}`} data-testid="huddle-add" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head"><strong>{`Add documents to ${huddle.title}`}</strong></header>
         <div className="modal-body">
           {rows.length === 0 ? (
@@ -87,7 +89,15 @@ export function AddDocumentsDialog({ session, huddle, onClose }: { session: Hudd
           {rows.length === 0 ? (
             <>
               <button className="tool" onClick={onClose}>Cancel</button>
-              <button className="btn" data-testid="huddle-add-go" disabled={sources.length === 0} onClick={() => void add()}>{`Add ${sources.length || ""}`.trim()}</button>
+              <button
+                className="btn"
+                data-testid="huddle-add-go"
+                disabled={sources.length === 0}
+                title={sources.length === 0 ? "Select or choose at least one PDF first" : undefined}
+                onClick={() => void add()}
+              >
+                {`Add ${sources.length || ""}`.trim()}
+              </button>
             </>
           ) : (
             <button className="btn" data-testid="huddle-add-done" disabled={busy} onClick={onClose}>Done</button>

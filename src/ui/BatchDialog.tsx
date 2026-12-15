@@ -13,6 +13,7 @@ import { DEFAULT_SUMMARY_OPTIONS, type SummaryGroupBy } from "../engine/export/s
 import { idList, ocrEngine, type DigitalId, type OcrEngineReport } from "../ipc/commands";
 import { useSettingsStore } from "../state/settingsStore";
 import type { BatchOcrOptions, BatchSignOptions } from "./shell/useBatchOperations";
+import { useModalEscape } from "./useModalEscape";
 
 /**
  * The Automate menu's batch dialog (§364-390) — one dialog for every batch
@@ -600,6 +601,8 @@ export function BatchDialog({
     return () => { live = false; };
   }, [open, available, kind]);
 
+  useModalEscape(open && !running, onClose);
+
   if (!open) return null;
 
   /**
@@ -662,7 +665,7 @@ export function BatchDialog({
 
   return (
     <div className="modal-backdrop" onClick={running ? undefined : onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={TITLE[kind]} onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
           <strong>{TITLE[kind]}</strong>
         </header>
@@ -722,7 +725,7 @@ export function BatchDialog({
                     <input type="number" value={wmRotation} onChange={(e) => setWmRotation(e.target.value)} />
                   </label>
                   <label className="frow">
-                    <span>Colour</span>
+                    <span>Color</span>
                     <input type="color" value={wmColor} onChange={(e) => setWmColor(e.target.value)} />
                   </label>
                   <label className="frow">
@@ -869,9 +872,9 @@ export function BatchDialog({
                     <span>Position</span>
                     <select value={anchor} onChange={(e) => setAnchor(e.target.value as StampAnchor)}>
                       {([
-                        ["topLeft", "Top left"], ["topCenter", "Top centre"], ["topRight", "Top right"],
-                        ["midLeft", "Middle left"], ["center", "Centre"], ["midRight", "Middle right"],
-                        ["bottomLeft", "Bottom left"], ["bottomCenter", "Bottom centre"], ["bottomRight", "Bottom right"],
+                        ["topLeft", "Top left"], ["topCenter", "Top center"], ["topRight", "Top right"],
+                        ["midLeft", "Middle left"], ["center", "Center"], ["midRight", "Middle right"],
+                        ["bottomLeft", "Bottom left"], ["bottomCenter", "Bottom center"], ["bottomRight", "Bottom right"],
                       ] as [StampAnchor, string][]).map(([v, l]) => (
                         <option key={v} value={v}>{l}</option>
                       ))}
@@ -936,8 +939,8 @@ export function BatchDialog({
                       onChange={(e) => setHf({ ...hf, margin: Math.max(0, Number(e.target.value) || 0) })} />
                   </label>
                   <label className="frow">
-                    <span>Colour</span>
-                    <input type="color" aria-label="Colour" value={hf.color}
+                    <span>Color</span>
+                    <input type="color" aria-label="Color" value={hf.color}
                       onChange={(e) => setHf({ ...hf, color: e.target.value })} />
                   </label>
                   {/* ⚠ Asked for once, here, because there is nowhere else to
@@ -1468,6 +1471,17 @@ export function BatchDialog({
                           : onRun(op)
             }
             disabled={!canRun}
+            title={
+              running
+                ? "Batch run in progress…"
+                : !available
+                  ? "Batch operations require the desktop app"
+                  : files.length === 0
+                    ? "Choose PDFs first"
+                    : twoGroup && replacements.length === 0
+                      ? "Choose matching files first"
+                      : rangeProblem ?? configProblem ?? undefined
+            }
           >
             {running ? "Running…" : "Run"}
           </button>

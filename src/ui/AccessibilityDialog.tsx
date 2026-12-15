@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useModalEscape } from "./useModalEscape";
 import {
   authorA11yMetadata,
   describeA11yWrite,
@@ -67,6 +68,8 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
     })();
   }, [open, bytes]);
 
+  useModalEscape(open && !busy, onClose);
+
   if (!open) return null;
 
   const apply = async () => {
@@ -90,7 +93,7 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
 
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal" data-a11y-dialog onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Accessibility" data-a11y-dialog onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
           <strong>Accessibility</strong>
           <span className="hint">{documentName}</span>
@@ -100,6 +103,7 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
             <span>Document language</span>
             <input
               value={lang}
+              autoFocus
               disabled={busy}
               placeholder="en-US"
               aria-label="Document language"
@@ -173,7 +177,13 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
           <button type="button" className="tool" onClick={onClose} disabled={busy}>
             Cancel
           </button>
-          <button type="button" className="btn" onClick={() => void apply()} disabled={busy || !bytes}>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => void apply()}
+            disabled={busy || !bytes}
+            title={!bytes ? "Open a document first" : busy ? "Writing accessibility metadata…" : undefined}
+          >
             Apply
           </button>
         </footer>

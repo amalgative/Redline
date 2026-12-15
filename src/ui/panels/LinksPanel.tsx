@@ -4,6 +4,7 @@ import { bus } from "../../ipc/bus";
 import type { DockviewPanelApi } from "dockview-react";
 import { useDockOrientation } from "./useDockOrientation";
 import { useDocumentsStore } from "../../state/documentsStore";
+import { docRegistry } from "../../engine/documents/registry";
 import { useLinksStore } from "../../state/linksStore";
 import { history } from "../../engine/commands/history";
 import { LinksCommand } from "../../engine/commands/linkCommands";
@@ -22,10 +23,15 @@ import {
   type Place,
 } from "../../engine/links/links";
 import { describeFlagAction, type FlagAction, type FlagRect, type FlagView } from "../../engine/flags/flags";
+import { runAction } from "../../engine/flags/runFlagAction";
 import { hyperlinksFromUrlHits, urlPattern } from "../../engine/links/urlLinks";
 import { DEFAULT_SEARCH_OPTIONS, runSearch, type SearchHit } from "../../engine/search/textSearch";
+import { redlineHost } from "../../licensing/redlineHost";
+import { useAppStore } from "../../state/store";
+import { launchExternal } from "../launchExternal";
 import { FlagActionDialog } from "../FlagActionDialog";
 import { confirmAction } from "../../state/confirmStore";
+import { promptAction } from "../../state/promptStore";
 
 /**
  * Links panel (Feature_list.md §1709-1740) — **two sections, by spec** (§1710).
@@ -61,8 +67,8 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
   const links = useLinksStore((s) => s.ofDoc(activeDocId));
   const store = useLinksStore;
 
-  const [placeFilter, setPlaceFilter] = useState("");
-  const [linkFilter, setLinkFilter] = useState("");
+  const [tab, setTab] = useState<"links" | "places">("links");
+  const [filter, setFilter] = useState("");
   /**
    * Two row TYPES in one panel, so the menu carries which one it was opened on.
    * A single `{x,y,id}` would have to guess, and a Place and a Hyperlink share
@@ -136,31 +142,56 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
   const [error, setError] = useState<string | null>(null);
 
   const groups = useMemo(
-    () => placesByPage(links.places.filter((p) => matchesFilter(p.name, placeFilter))),
-    [links.places, placeFilter],
+    () => placesByPage(links.places.filter((p) => matchesFilter(p.name, filter))),
+    [links.places, filter],
   );
   const visibleLinks = useMemo(
     () =>
       links.hyperlinks.filter((h) =>
-        matchesFilter(`${h.title ?? ""} ${describeFlagAction(h.action)}`, linkFilter),
+        matchesFilter(`${h.title ?? ""} ${describeFlagAction(h.action)}`, filter),
       ),
-    [links.hyperlinks, linkFilter],
+    [links.hyperlinks, filter],
   );
 
-  /** §1723 Add Place — anchors at the centre of the page being viewed. */
+  /** §1723 Add Place — anchors at the center of the current page. */
   const addPlace = () => {
     if (!activeDocId || !doc) return;
+    const rt = docRegistry.get(activeDocId);
+    const ps = rt?.pageSizes.get(doc.currentPage) ?? rt?.pages.get(doc.currentPage);
     const place: Place = {
       id: newId(),
       name: nextPlaceName(links.places),
       page: doc.currentPage,
-      // Centre of a US-Letter sheet is a reasonable default; the user retargets
-      // by editing, and §1725 says moving is safe.
-      x: 306,
-      y: 396,
+      x: (ps?.width ?? 612) / 2,
+      y: (ps?.height ?? 792) / 2,
     };
-    store.getState().addPlace(activeDocId, place);
+    history.execute(
+      new LinksCommand(activeDocId, "Add Place", () => {
+        store.getState().addPlace(activeDocId, place);
+      }),
+    );
     setSelPlace(place.id);
+    setTab("places");
+  };
+
+  const removePlaceById = (placeId: string) => {
+    if (!activeDocId) return;
+    history.execute(
+      new LinksCommand(activeDocId, "Delete Place", () => {
+        store.getState().removePlace(activeDocId, placeId);
+      }),
+    );
+    if (selPlace === placeId) setSelPlace(null);
+  };
+
+  const removeLinkById = (linkId: string) => {
+    if (!activeDocId) return;
+    history.execute(
+      new LinksCommand(activeDocId, "Delete hyperlink", () => {
+        store.getState().removeHyperlink(activeDocId, linkId);
+      }),
+    );
+    if (selLink === linkId) setSelLink(null);
   };
 
   /** §1725 Edit Place — renaming is the breaking edit, so it says what breaks. */
@@ -170,12 +201,17 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
       setError(`“${p.name}” is a Named Destination from the PDF — it can't be renamed here.`);
       return;
     }
-    const next = window.prompt("Place name", p.name);
+    const next = await promptAction({
+      title: "Rename Place",
+      label: "Place name",
+      initial: p.name,
+      confirmLabel: "Save",
+    });
     if (next === null) return;
     const name = next.trim();
     if (!name) return;
     if (!placeNameAvailable(links.places, name, p.id)) {
-      setError(`A Place called “${name}” already exists — names are how links find it.`);
+      setError(`A Place named “${name}” already exists.`);
       return;
     }
     const broken = linksBrokenByRename(links.hyperlinks, p, name);
@@ -186,7 +222,11 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
       });
       if (!ok) return;
     }
-    store.getState().replacePlace(activeDocId, { ...p, name });
+    history.execute(
+      new LinksCommand(activeDocId, "Rename Place", () => {
+        store.getState().replacePlace(activeDocId, { ...p, name });
+      }),
+    );
   };
 
   const goToPlace = (p: Place) => {
@@ -210,6 +250,21 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
       rect: { minX: h.x, minY: h.y, maxX: h.x + h.width, maxY: h.y + h.height },
       mode: "center",
     });
+  };
+
+  /** Executes a hyperlink's target action (page/place/space/snapshot/URL jump). */
+  const followLink = (h: Hyperlink) => {
+    if (!activeDocId) return;
+    setSelLink(h.id);
+    const err = runAction(activeDocId, h.action, {
+      openFile: () => {},
+      openExternal: (url) =>
+        launchExternal(url, () => redlineHost.openExternal(url), (m) =>
+          useAppStore.getState().setError?.(m),
+        ),
+      fallbackPage: h.page,
+    });
+    if (err) setError(err);
   };
 
   /** §1736 Hyperlink — drag a rectangle on the sheet to define the clickable area. */
@@ -282,11 +337,7 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
     { label: "Edit Place…", separatorBefore: true, onClick: () => void editPlace(pl) },
     {
       label: "Delete",
-      onClick: () => activeDocId && store.getState().removePlace(activeDocId, pl.id),
-      // ⚠ A Place read out of the PDF's own Named Destinations is deletable like
-      // any other — it lives in our model once imported. The row marks it "pdf"
-      // so the user knows what they are removing; the menu does not pretend it
-      // is protected when it is not.
+      onClick: () => removePlaceById(pl.id),
       disabled: !activeDocId,
     },
     { label: "Add Place", separatorBefore: true, onClick: addPlace, disabled: !activeDocId },
@@ -295,14 +346,15 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
   /** Hyperlinks: same shape, different verbs — Edit Action is what a link has
    *  instead of a rename, because §1729's link IS its action. */
   const linkMenuItems = (h: Hyperlink): ContextMenuItem[] => [
+    { label: "Follow link", onClick: () => followLink(h) },
     { label: "Go to link", onClick: () => goToLink(h) },
     { label: "Edit Action…", separatorBefore: true, onClick: () => openActionFor(h) },
     {
       label: "Delete",
-      onClick: () => activeDocId && store.getState().removeHyperlink(activeDocId, h.id),
+      onClick: () => removeLinkById(h.id),
       disabled: !activeDocId,
     },
-    { label: "New hyperlink", separatorBefore: true, onClick: drawLink, disabled: !activeDocId },
+    { label: "Add Link", separatorBefore: true, onClick: drawLink, disabled: !activeDocId },
     {
       label: scanning ? "Scanning…" : "From URLs",
       onClick: createFromUrls,
@@ -356,13 +408,51 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
 
       {error && <p className="pnl-note err" onClick={() => setError(null)}>{error}</p>}
 
+      {activeDocId && (
+        <>
+          <div className="pnl-toolbar pnl-mode-row" role="tablist" aria-label="Links view">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "links"}
+              className={`tool${tab === "links" ? " sel" : ""}`}
+              onClick={() => setTab("links")}
+            >
+              Hyperlinks ({links.hyperlinks.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "places"}
+              className={`tool${tab === "places" ? " sel" : ""}`}
+              onClick={() => setTab("places")}
+            >
+              Places ({links.places.length})
+            </button>
+          </div>
+          <div className="pnl-toolbar">
+            <input
+              type="text"
+              className="pnl-search-input"
+              placeholder={tab === "links" ? "Filter hyperlinks…" : "Filter Places…"}
+              aria-label={tab === "links" ? "Filter hyperlinks" : "Filter Places"}
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            />
+            {filter && (
+              <button type="button" className="tool" onClick={() => setFilter("")} aria-label="Clear filter" title="Clear">
+                ×
+              </button>
+            )}
+          </div>
+        </>
+      )}
+
       <div className="pnl-body pnl-scroll" onContextMenu={bgMenu.open}>
         {!activeDocId ? (
-          <p className="pnl-note">Open a document to add Places and hyperlinks.</p>
-        ) : (
+          <p className="pnl-note">Open a document to add hyperlinks or Places.</p>
+        ) : tab === "places" ? (
           <>
-            {/* ── Places (§1714-1727) ─────────────────────────────────────── */}
-            <div className="pnl-subhead">Places</div>
             <div className="pnl-toolbar">
               <button className="tool" onClick={addPlace} title="Define a Place on this page">Add Place</button>
               <button
@@ -372,30 +462,24 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
                   const p = links.places.find((x) => x.id === selPlace);
                   if (p) void editPlace(p);
                 }}
-                title="Rename or retarget the selected Place"
+                title="Rename selected Place"
               >
                 Edit Place
               </button>
               <button
                 className="tool"
                 disabled={!selPlace}
-                onClick={() => selPlace && activeDocId && store.getState().removePlace(activeDocId, selPlace)}
+                onClick={() => selPlace && removePlaceById(selPlace)}
               >
                 Delete
               </button>
             </div>
-            <input
-              type="text"
-              className="pnl-search-input"
-              placeholder="Filter Places…"
-              value={placeFilter}
-              onChange={(e) => setPlaceFilter(e.target.value)}
-            />
 
             {groups.length === 0 ? (
               <p className="pnl-note">
-                No Places. A Place is a named anchor you can link to over and over — add one, then point a
-                hyperlink or a flag at it by name.
+                {filter.trim()
+                  ? "No Places match that filter."
+                  : "No Places. Add a named location to link to from hyperlinks or flags."}
               </p>
             ) : (
               groups.map((g) => (
@@ -431,11 +515,11 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
                 </div>
               ))
             )}
-
-            {/* ── Hyperlinks (§1729-1740) ─────────────────────────────────── */}
-            <div className="pnl-subhead" style={{ marginTop: 12 }}>Hyperlinks</div>
+          </>
+        ) : (
+          <>
             <div className="pnl-toolbar">
-              <button className="tool" onClick={drawLink} title="Drag a rectangle on the sheet">Hyperlink</button>
+              <button className="tool" onClick={drawLink} title="Drag a rectangle on the page">Add Link</button>
               <button
                 className="tool"
                 disabled={!selLink}
@@ -443,14 +527,14 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
                   const h = links.hyperlinks.find((x) => x.id === selLink);
                   if (h) openActionFor(h);
                 }}
-                title="Define what happens when this link is clicked"
+                title="Edit click action"
               >
                 Edit Action
               </button>
               <button
                 className="tool"
                 disabled={!selLink}
-                onClick={() => selLink && activeDocId && store.getState().removeHyperlink(activeDocId, selLink)}
+                onClick={() => selLink && removeLinkById(selLink)}
               >
                 Delete
               </button>
@@ -458,24 +542,18 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
                 className="tool"
                 disabled={scanning || !activeDocId}
                 onClick={createFromUrls}
-                title="Scan every page for web addresses and turn them into links"
+                title="Auto-link http(s):// and www. URLs on all pages"
               >
                 {scanning ? "Scanning…" : "From URLs"}
               </button>
             </div>
-            {urlReport && <div className="pnl-note">{urlReport}</div>}
-            <input
-              type="text"
-              className="pnl-search-input"
-              placeholder="Filter hyperlinks…"
-              value={linkFilter}
-              onChange={(e) => setLinkFilter(e.target.value)}
-            />
+            {urlReport && <div className="pnl-note" onClick={() => setUrlReport(null)}>{urlReport}</div>}
 
             {visibleLinks.length === 0 ? (
               <p className="pnl-note">
-                No hyperlinks. <strong>Hyperlink</strong>, then drag a rectangle over the area that should be
-                clickable.
+                {filter.trim()
+                  ? "No hyperlinks match that filter."
+                  : <>No hyperlinks. Click <strong>Add Link</strong> and drag on the page.</>}
               </p>
             ) : (
               <ul className="pnl-flags" role="list">
@@ -484,7 +562,7 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
                     <button
                       className={`pnl-flag-row${h.id === selLink ? " sel" : ""}`}
                       onClick={() => goToLink(h)}
-                      onDoubleClick={() => openActionFor(h)}
+                      onDoubleClick={() => followLink(h)}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         setSelLink(h.id);
@@ -499,15 +577,6 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
                 ))}
               </ul>
             )}
-
-            <p className="pnl-note">
-              Click a link on the sheet to follow it; hovering shows where it is. They export as PDF{" "}
-              <code>/Link</code> annotations, so they work in other PDF viewers too.{" "}
-              <strong>From URLs</strong> scans every page for web addresses — it only matches an explicit{" "}
-              <code>http(s)://</code> or <code>www.</code>, so sheet text like <code>DETAIL.A</code> doesn&rsquo;t
-              become a dead link, and running it twice adds nothing. Hyperlink-Checked lives in the Search panel;
-              Batch Link runs the same scan over a group of files — <strong>Automate ▸ Link…</strong>.
-            </p>
           </>
         )}
       </div>
@@ -524,6 +593,7 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
 
       <FlagActionDialog
         flag={actionFor ? asFlagView(actionFor) : null}
+        dialogTitle="Link Action"
         pageCount={doc?.pageCount ?? 1}
         pickedRect={pickedRect}
         onGetRectangle={() => actionFor && getRectangle(actionFor)}

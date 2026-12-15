@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { DockviewPanelApi } from "dockview-react";
 import { useDockOrientation } from "./useDockOrientation";
+import { useShell } from "../shell/ShellContext";
 import { Select } from "../common/Select";
 import { allProfiles } from "../../engine/ai/profiles";
 import { blockingReasons, currentAiEnv } from "../../engine/ai/runtime";
@@ -71,7 +72,7 @@ const MODES = [
   {
     value: ASK_MODE,
     label: "Ask",
-    summary: "One question, no tools and no access to the open drawing.",
+    summary: "Single question — no tools or document access.",
   },
   ...allProfiles().map((p) => ({ value: p.id, label: p.name, summary: p.summary })),
 ];
@@ -79,6 +80,7 @@ const MODES = [
 export function AiPanel({ api }: { api: DockviewPanelApi }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   useDockOrientation(api, wrapRef);
+  const shell = useShell();
 
   const entries = useAiPanelStore((s) => s.entries);
   const mode = useAiPanelStore((s) => s.mode);
@@ -116,7 +118,7 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
     // Newest at the bottom, like every other transcript.
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [entries.length, running]);
+  }, [entries.length, running, streaming]);
 
   return (
     <div ref={wrapRef} className="pnl-wrap">
@@ -157,13 +159,19 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
               the user cannot account for is a bug this app has shipped once. */}
           {blocked && (
             <div className="pnl-section">
-              <span className="pnl-subhead">The assistant cannot run yet</span>
+              <span className="pnl-subhead">AI not configured</span>
               <ul className="pnl-list">
                 {reasons.map((r) => (
                   <li key={r}>{r}</li>
                 ))}
               </ul>
-              <p className="pnl-note">Settings ▸ Connections ▸ AI.</p>
+              <button
+                type="button"
+                className="pnl-btn"
+                onClick={() => shell.openSettings({ group: "Connections", sub: "AI" })}
+              >
+                Open AI Settings…
+              </button>
             </div>
           )}
           {/* ⚠ Suppressed while blocked: "Ask a question…" under a list of
@@ -172,9 +180,7 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
           {entries.length === 0 ? (
             !blocked && (
               <p className="pnl-empty-msg">
-                Nothing yet. Ask a question, or pick a profile to let the assistant read the open
-                drawing and work on it. Every change it makes goes through this app&rsquo;s own
-                actions, so one Undo reverses a whole turn.
+                Ask a question or pick a profile to work on the open drawing. Each turn undoes in one step.
               </p>
             )
           ) : (
@@ -186,21 +192,12 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
               ))}
             </ul>
           )}
-          {/* ⚠ The live text REPLACES the "Working…" line rather than sitting
+          {/* ⚠ The live text REPLACES the "Thinking…" line rather than sitting
               under it: two progress affordances for one turn read as two things
               happening. The note stays for the gap before the first token,
               which on a reasoning model can be most of the turn. */}
-          {/* ⚠ Enabled only once a run has been ADOPTED. Before the first
-              `start` event the panel has no id to cancel, and a Stop that did
-              nothing for the first second of every turn would be worse than one
-              that arrives a moment late. */}
-          {running && (
-            <button className="pnl-btn" onClick={() => void cancel()} disabled={!runId}>
-              Stop
-            </button>
-          )}
           {running && !streaming && (
-            <p className="pnl-note">Working… a turn with reasoning can take minutes.</p>
+            <p className="pnl-note">Thinking…</p>
           )}
           {running && streaming && (
             /* ⚠ The SAME classes a committed transcript row uses. This panel's
@@ -227,7 +224,7 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
         <div className="pnl-composer" style={{ flex: "0 0 auto" }}>
           <textarea
             className="pnl-input"
-            placeholder={blocked ? "Connect a model in Settings ▸ Connections ▸ AI" : "Ask the assistant…"}
+            placeholder={blocked ? "Configure AI in Settings…" : "Ask the assistant…"}
             rows={3}
             value={draft}
             disabled={blocked || running}
@@ -242,14 +239,25 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
               }
             }}
           />
-          <button
-            className="pnl-btn"
-            disabled={!canSend}
-            aria-disabled={!canSend}
-            onClick={() => void send()}
-          >
-            {running ? "Working…" : "Send"}
-          </button>
+          {running ? (
+            <button
+              className="pnl-btn"
+              disabled={!runId}
+              title="Stop current response"
+              onClick={() => void cancel()}
+            >
+              Stop
+            </button>
+          ) : (
+            <button
+              className="pnl-btn"
+              disabled={!canSend}
+              aria-disabled={!canSend}
+              onClick={() => void send()}
+            >
+              Send
+            </button>
+          )}
         </div>
       </div>
     </div>
@@ -266,6 +274,7 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
  * would leave no way to find out afterwards what actually ran.
  */
 function Entry({ entry }: { entry: TranscriptEntry }) {
+  const [copied, setCopied] = useState(false);
   switch (entry.kind) {
     case "prompt":
       return (
@@ -282,6 +291,18 @@ function Entry({ entry }: { entry: TranscriptEntry }) {
           <span className="pnl-hist-main">
             <span className="pnl-hist-detail pnl-hist-detail--wrap">{entry.text}</span>
           </span>
+          <button
+            type="button"
+            className="pnl-head-btn"
+            title="Copy response"
+            onClick={() => {
+              void navigator.clipboard?.writeText(entry.text);
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1500);
+            }}
+          >
+            {copied ? "Copied" : "Copy"}
+          </button>
         </div>
       );
     case "tool":
@@ -342,18 +363,23 @@ function Entry({ entry }: { entry: TranscriptEntry }) {
 function Params({ value }: { value: Record<string, unknown> }) {
   if (!value || Object.keys(value).length === 0) return null;
   return (
-    <pre
-      style={{
-        maxHeight: "12em",
-        overflow: "auto",
-        margin: "2px 0 0",
-        fontSize: "0.85em",
-        whiteSpace: "pre-wrap",
-        wordBreak: "break-word",
-        opacity: 0.85,
-      }}
-    >
-      {JSON.stringify(value, null, 2)}
-    </pre>
+    <details style={{ marginTop: 2 }}>
+      <summary style={{ cursor: "pointer", fontSize: "0.85em", opacity: 0.78 }}>
+        Parameters ({Object.keys(value).length})
+      </summary>
+      <pre
+        style={{
+          maxHeight: "12em",
+          overflow: "auto",
+          margin: "2px 0 0",
+          fontSize: "0.85em",
+          whiteSpace: "pre-wrap",
+          wordBreak: "break-word",
+          opacity: 0.85,
+        }}
+      >
+        {JSON.stringify(value, null, 2)}
+      </pre>
+    </details>
   );
 }

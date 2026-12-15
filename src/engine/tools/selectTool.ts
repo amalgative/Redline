@@ -161,16 +161,27 @@ export class SelectTool implements Tool {
 
     const hit = ctx.hitTest(p);
     if (hit) {
-      // Clicking any member of a group selects the WHOLE group — it moves as a
-      // unit — EXCEPT a composite (a Cloud+ : parts joined by a leader), whose
-      // parts Revu lets you select, move and resize on their own. Without this
-      // the cloud can never be resized, because a grouped markup shows no
-      // resize grips.
-      if (!selected.some((m) => m.id === hit.id)) {
-        const page = ctx.pageMarkups();
-        ctx.setSelection(
-          isCompositeGroup(page, hit.groupId) ? [hit.id] : groupSiblingIds(page, hit.id),
-        );
+      const page = ctx.pageMarkups();
+      const hitIds = isCompositeGroup(page, hit.groupId) ? [hit.id] : groupSiblingIds(page, hit.id);
+      // Shift+click or Ctrl/Cmd+click toggles/extends multi-selection cleanly.
+      if (ctx.modifiers?.shift || ctx.modifiers?.ctrl) {
+        const currentIds = selected.map((m) => m.id);
+        const allSelected = hitIds.every((id) => currentIds.includes(id));
+        const nextIds = allSelected
+          ? currentIds.filter((id) => !hitIds.includes(id))
+          : [...currentIds, ...hitIds.filter((id) => !currentIds.includes(id))];
+        ctx.setSelection(nextIds);
+        if (!nextIds.length) {
+          this.mode = "idle";
+          return;
+        }
+      } else if (!selected.some((m) => m.id === hit.id)) {
+        // Clicking any member of a group selects the WHOLE group — it moves as a
+        // unit — EXCEPT a composite (a Cloud+ : parts joined by a leader), whose
+        // parts Revu lets you select, move and resize on their own. Without this
+        // the cloud can never be resized, because a grouped markup shows no
+        // resize grips.
+        ctx.setSelection(hitIds);
       }
       this.mode = "move";
       this.last = p;

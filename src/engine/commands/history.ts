@@ -263,6 +263,20 @@ export class History {
     while (this.undoStack.length > index) this.undo();
   }
 
+  /** Redo-stack entries (nearest redo at index 0 → furthest at end). */
+  redoEntries(): HistoryEntry[] {
+    return [...this.redoStack].reverse().map((e) => ({
+      label: e.command.label,
+      detail: e.command.detail,
+      time: e.time,
+    }));
+  }
+
+  /** Redo `steps` commands from the top of the redo stack. */
+  redoTo(steps: number): void {
+    for (let i = 0; i < steps && this.canRedo(); i++) this.redo();
+  }
+
   canRedo(): boolean {
     return this.redoStack.length > 0;
   }

@@ -6,11 +6,22 @@
  * ⚠ Uploads report progress per file and hash what they send (the client does both).
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useModalEscape } from "../useModalEscape";
 import { useDocumentsStore } from "../../state/documentsStore";
+import { sceneOf, useSceneStore } from "../../state/sceneStore";
+import { replaceDocumentBytes } from "../../engine/documents/registry";
+import type { Markup } from "../../engine/scene/markup";
 import { pickDocuments } from "../../ipc/commands";
 import { lockModeAllowed, type LockMode, type PlanroomFileSummary } from "../../ipc/planroomProtocol";
-import { currentPlanroomSession, flushFileRoom, refreshPlanroom } from "../planroomSession";
+import {
+  currentPlanroomSession,
+  fetchVersionBytes,
+  flushFileRoom,
+  refreshPlanroom,
+  updatePlanroomRoomVersion,
+  usePlanroomStore,
+} from "../planroomSession";
 import { diskSource, openDocumentSource, type UploadSource } from "../huddles/uploadToHuddle";
 import { Select } from "../common/Select";
 import { Toggle } from "../common/Toggle";
@@ -35,11 +46,18 @@ function useSources() {
 /* ── Add files (Manage) ───────────────────────────────────────────────────── */
 
 export function AddFilesDialog({ folder, onClose }: { folder: string; onClose: () => void }) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const src = useSources();
   const [note, setNote] = useState("");
   const [rows, setRows] = useState<Row[]>([]);
   const [busy, setBusy] = useState(false);
   const sourceOf = useMemo(() => new Map<string, UploadSource>(), []);
+
+  useModalEscape(!busy, onClose, { capture: true });
+  useEffect(() => {
+    const id = window.setTimeout(() => dialogRef.current?.focus(), 0);
+    return () => window.clearTimeout(id);
+  }, []);
 
   const uploadOne = async (row: Row, s: UploadSource) => {
     const session = currentPlanroomSession();
@@ -69,7 +87,16 @@ export function AddFilesDialog({ folder, onClose }: { folder: string; onClose: (
   const failed = rows.filter((r) => r.phase === "failed").length;
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal" data-testid="planroom-add" onClick={(e) => e.stopPropagation()}>
+      <div
+        ref={dialogRef}
+        className="modal"
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Add files to ${folder}`}
+        data-testid="planroom-add"
+        onClick={(e) => e.stopPropagation()}
+      >
         <header className="modal-head"><strong>{`Add files to ${folder}`}</strong></header>
         <div className="modal-body">
           {rows.length === 0 ? (
@@ -124,10 +151,16 @@ export function AddFilesDialog({ folder, onClose }: { folder: string; onClose: (
 /* ── Check out (Markup) ───────────────────────────────────────────────────── */
 
 export function CheckOutDialog({ file, setting, onClose }: { file: PlanroomFileSummary; setting: LockMode; onClose: () => void }) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const [mode, setMode] = useState<LockMode>(setting);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  useModalEscape(!busy, onClose, { capture: true });
+  useEffect(() => {
+    const id = window.setTimeout(() => dialogRef.current?.focus(), 0);
+    return () => window.clearTimeout(id);
+  }, []);
   const go = async () => {
     setBusy(true);
     setMessage(null);
@@ -140,7 +173,16 @@ export function CheckOutDialog({ file, setting, onClose }: { file: PlanroomFileS
   };
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal" data-testid="planroom-checkout" onClick={(e) => e.stopPropagation()}>
+      <div
+        ref={dialogRef}
+        className="modal"
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Check out ${file.name}`}
+        data-testid="planroom-checkout"
+        onClick={(e) => e.stopPropagation()}
+      >
         <header className="modal-head"><strong>{`Check out ${file.name}`}</strong></header>
         <div className="modal-body">
           <label className="frow">
@@ -175,9 +217,18 @@ export function CheckOutDialog({ file, setting, onClose }: { file: PlanroomFileS
 /* ── Check in (the holder) ────────────────────────────────────────────────── */
 
 export function CheckInDialog({ file, onClose }: { file: PlanroomFileSummary; onClose: () => void }) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const src = useSources();
+  const roomOpen = usePlanroomStore((s) => !!s.rooms[file.fileId]);
   const [note, setNote] = useState("");
+  const [compare, setCompare] = useState(() => roomOpen && file.currentVersion >= 1);
+  const [addClouds, setAddClouds] = useState(false);
   const [busy, setBusy] = useState(false);
+  useModalEscape(!busy, onClose, { capture: true });
+  useEffect(() => {
+    const id = window.setTimeout(() => dialogRef.current?.focus(), 0);
+    return () => window.clearTimeout(id);
+  }, []);
   const [progress, setProgress] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [result, setResult] = useState<string | null>(null);
@@ -198,11 +249,106 @@ export function CheckInDialog({ file, onClose }: { file: PlanroomFileSummary; on
       const bytes = await one.bytes();
       setProgress("Uploading 0%");
       const r = await session.checkin(file.fileId, bytes, { ...(note.trim() ? { note: note.trim() } : {}), onProgress: (f) => setProgress(`Uploading ${Math.round(f * 100)}%`) });
-      setProgress(null);
-      if (!r.ok) { setMessage(r.message); return; }
-      setResult(r.value.unchanged
-        ? "Those are the same bytes as the current version, so no version was made. The check-out is released."
-        : `Checked in as v${r.value.version}. The check-out is released.`);
+      if (!r.ok) {
+        setProgress(null);
+        setMessage(r.message);
+        return;
+      }
+      if (r.value.unchanged) {
+        setProgress(null);
+        setResult("Those are the same bytes as the current version, so no version was made. The check-out is released.");
+        return;
+      }
+
+      const nextVersion = r.value.version ?? file.currentVersion + 1;
+      const room = usePlanroomStore.getState().rooms[file.fileId];
+      if (!room) {
+        setProgress(null);
+        setResult(`Checked in as v${nextVersion}. The check-out is released.`);
+        return;
+      }
+
+      setProgress(`Slip-sheeting open copy to v${nextVersion}…`);
+      await replaceDocumentBytes(room.localDocId, bytes.slice().buffer as ArrayBuffer);
+      updatePlanroomRoomVersion(file.fileId, nextVersion);
+
+      if (!compare || file.currentVersion < 1) {
+        setProgress(null);
+        setResult(`Checked in as v${nextVersion} and slip-sheeted open copy. The check-out is released.`);
+        return;
+      }
+
+      try {
+        setProgress(`Comparing v${file.currentVersion} and v${nextVersion}…`);
+        const prev = await fetchVersionBytes(file.fileId, file.currentVersion, file.pdfHash);
+        if (!prev.ok) {
+          setProgress(null);
+          setResult(
+            `Checked in as v${nextVersion} and slip-sheeted open copy (compare skipped: ${prev.message}). The check-out is released.`,
+          );
+          return;
+        }
+        const [{ bytesSource }, { runCompare }, { analyzeCheckinImpact, buildAffectedMarkupPatches, describeCheckinImpact }] =
+          await Promise.all([
+            import("../../engine/compare/rasterSource"),
+            import("../../engine/compare/compareRun"),
+            import("../../engine/planroom/checkinCompare"),
+          ]);
+        const orig = await bytesSource(prev.bytes);
+        const rev = await bytesSource(bytes);
+        let summary;
+        try {
+          const count = Math.min(orig.pageCount, rev.pageCount);
+          const pages = Array.from({ length: count }, (_, i) => ({ original: i, revised: i }));
+          summary = await new Promise<import("../../engine/compare/compareRun").CompareSummary>((resolve) => {
+            runCompare(
+              {
+                original: orig,
+                revised: rev,
+                pages,
+                author: session.identity || "Plan Room",
+              },
+              {
+                onProgress: (done, total) => setProgress(`Comparing page ${Math.min(done + 1, total)} of ${total}…`),
+                onDone: resolve,
+              },
+            );
+          });
+        } finally {
+          orig.dispose();
+          rev.dispose();
+        }
+        const sceneState = useSceneStore.getState();
+        const existingMarkups = sceneOf(sceneState, room.localDocId).markups;
+        const vLabel = `v${nextVersion}`;
+        const impact = analyzeCheckinImpact(summary, existingMarkups, { versionLabel: vLabel });
+        const patches = buildAffectedMarkupPatches(existingMarkups, impact.affected, vLabel);
+        const byId = new Map(existingMarkups.map((m) => [m.id, m]));
+        for (const p of patches) {
+          const cur = byId.get(p.id);
+          if (cur) sceneState.replaceMarkup(room.localDocId, { ...cur, ...p.patch } as Markup);
+        }
+        let cloudsAdded = 0;
+        if (addClouds && impact.clouds.length > 0) {
+          sceneState.insertMarkups(room.localDocId, impact.clouds);
+          cloudsAdded = impact.clouds.length;
+        }
+        setProgress(null);
+        setResult(
+          describeCheckinImpact(impact, {
+            version: nextVersion,
+            slipSheeted: true,
+            flaggedCount: patches.length,
+            cloudsAdded,
+          }),
+        );
+      } catch (cmpErr) {
+        setProgress(null);
+        const reason = cmpErr instanceof Error ? cmpErr.message : String(cmpErr);
+        setResult(
+          `Checked in as v${nextVersion} and slip-sheeted open copy (compare unavailable: ${reason}). The check-out is released.`,
+        );
+      }
     } catch (e) {
       setProgress(null);
       setMessage(`${one.name}: ${e instanceof Error ? e.message : String(e)}`);
@@ -214,7 +360,16 @@ export function CheckInDialog({ file, onClose }: { file: PlanroomFileSummary; on
 
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal" data-testid="planroom-checkin" onClick={(e) => e.stopPropagation()}>
+      <div
+        ref={dialogRef}
+        className="modal"
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Check in ${file.name}`}
+        data-testid="planroom-checkin"
+        onClick={(e) => e.stopPropagation()}
+      >
         <header className="modal-head"><strong>{`Check in ${file.name}`}</strong></header>
         {result === null ? (
           <div className="modal-body">
@@ -229,6 +384,32 @@ export function CheckInDialog({ file, onClose }: { file: PlanroomFileSummary; on
               <span>Note</span>
               <input className="pnl-input" data-testid="planroom-checkin-note" value={note} placeholder="what changed" onChange={(e) => setNote(e.target.value)} />
             </label>
+            {roomOpen && file.currentVersion >= 1 ? (
+              <>
+                <label className="pnl-check">
+                  <input
+                    type="checkbox"
+                    data-testid="planroom-checkin-compare"
+                    checked={compare}
+                    disabled={busy}
+                    onChange={(e) => setCompare(e.target.checked)}
+                  />
+                  {`Compare with v${file.currentVersion} & flag markups over changed areas`}
+                </label>
+                {compare ? (
+                  <label className="pnl-check">
+                    <input
+                      type="checkbox"
+                      data-testid="planroom-checkin-clouds"
+                      checked={addClouds}
+                      disabled={busy}
+                      onChange={(e) => setAddClouds(e.target.checked)}
+                    />
+                    Add revision clouds for changed regions
+                  </label>
+                ) : null}
+              </>
+            ) : null}
             {whole ? <p className="hint" data-testid="planroom-checkin-flush-note">{FLUSH_BEFORE_CHECKIN}</p> : null}
             {progress ? <p className="hint" data-testid="planroom-checkin-progress">{progress}</p> : null}
             {message ? <p className="pnl-note pnl-note--warn" data-testid="planroom-checkin-message">{message}</p> : null}
@@ -260,9 +441,15 @@ export function CheckInDialog({ file, onClose }: { file: PlanroomFileSummary; on
  * refused rather than broken blind (PLANROOM.md §9.1).
  */
 export function BreakLockDialog({ file, onClose }: { file: PlanroomFileSummary; onClose: () => void }) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const [preview, setPreview] = useState<{ holder: string; line: string; warning: string } | null>(null);
   const [busy, setBusy] = useState(true);
   const [message, setMessage] = useState<string | null>(null);
+  useModalEscape(!(busy && preview !== null), onClose, { capture: true });
+  useEffect(() => {
+    const id = window.setTimeout(() => dialogRef.current?.focus(), 0);
+    return () => window.clearTimeout(id);
+  }, []);
   useEffect(() => {
     let live = true;
     void currentPlanroomSession()?.breakPreview(file.fileId).then((r) => {
@@ -284,7 +471,16 @@ export function BreakLockDialog({ file, onClose }: { file: PlanroomFileSummary; 
   };
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal" data-testid="planroom-break" onClick={(e) => e.stopPropagation()}>
+      <div
+        ref={dialogRef}
+        className="modal"
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Break the check-out of ${file.name}`}
+        data-testid="planroom-break"
+        onClick={(e) => e.stopPropagation()}
+      >
         <header className="modal-head"><strong>{`Break the check-out of ${file.name}`}</strong></header>
         <div className="modal-body">
           {preview ? (
@@ -315,6 +511,7 @@ export function PlanroomPromptDialog(a: {
   const [value, setValue] = useState(a.initial);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  useModalEscape(!busy, a.onClose, { capture: true });
   const submit = async () => {
     setBusy(true);
     setMessage(null);
@@ -326,14 +523,21 @@ export function PlanroomPromptDialog(a: {
   };
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : a.onClose}>
-      <div className="modal" data-testid={a.testid} onClick={(e) => e.stopPropagation()}>
+      <div
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={a.title}
+        data-testid={a.testid}
+        onClick={(e) => e.stopPropagation()}
+      >
         <header className="modal-head"><strong>{a.title}</strong></header>
         <div className="modal-body">
           <label className="frow">
             <span>{a.label}</span>
             <input className="pnl-input" data-testid={`${a.testid}-input`} autoFocus value={value}
               onChange={(e) => setValue(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter" && value.trim()) void submit(); if (e.key === "Escape") a.onClose(); }} />
+              onKeyDown={(e) => { if (e.key === "Enter" && value.trim()) void submit(); }} />
           </label>
           {a.hint ? <p className="hint">{a.hint}</p> : null}
           {message ? <p className="pnl-note pnl-note--warn" data-testid={`${a.testid}-message`}>{message}</p> : null}
@@ -342,6 +546,151 @@ export function PlanroomPromptDialog(a: {
           <span className="spacer" />
           <button className="tool" onClick={a.onClose} disabled={busy}>Cancel</button>
           <button className="btn" data-testid={`${a.testid}-go`} disabled={busy || !value.trim()} onClick={() => void submit()}>{a.go}</button>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+export function MoveFileDialog({
+  file,
+  folders,
+  onSubmit,
+  onClose,
+}: {
+  file: PlanroomFileSummary;
+  folders: readonly string[];
+  onSubmit: (folder: string) => Promise<string | null>;
+  onClose: () => void;
+}) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const [folder, setFolder] = useState(file.folder);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  useModalEscape(!busy, onClose, { capture: true });
+  useEffect(() => {
+    const id = window.setTimeout(() => dialogRef.current?.focus(), 0);
+    return () => window.clearTimeout(id);
+  }, []);
+  const options = [...new Set(["/", ...folders])].sort((a, b) => a.localeCompare(b));
+  const submit = async () => {
+    setBusy(true);
+    setMessage(null);
+    const err = await onSubmit(folder);
+    setBusy(false);
+    if (err) { setMessage(err); return; }
+    void refreshPlanroom();
+    onClose();
+  };
+  return (
+    <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
+      <div
+        ref={dialogRef}
+        className="modal"
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Move ${file.name}`}
+        data-testid="planroom-move"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <header className="modal-head"><strong>{`Move ${file.name}`}</strong></header>
+        <div className="modal-body">
+          <label className="frow">
+            <span>To folder</span>
+            <Select<string>
+              value={folder}
+              ariaLabel="Destination folder"
+              onChange={setFolder}
+              options={options.map((p) => ({ value: p, label: p === "/" ? "Root (/)" : p }))}
+            />
+          </label>
+          {message ? <p className="pnl-note pnl-note--warn" data-testid="planroom-move-message">{message}</p> : null}
+        </div>
+        <footer className="modal-foot">
+          <span className="spacer" />
+          <button className="tool" onClick={onClose} disabled={busy}>Cancel</button>
+          <button className="btn" data-testid="planroom-move-go" disabled={busy || folder === file.folder} onClick={() => void submit()}>Move</button>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+export function MoveFolderDialog({
+  path,
+  folders,
+  onSubmit,
+  onClose,
+}: {
+  path: string;
+  folders: readonly string[];
+  onSubmit: (to: string) => Promise<string | null>;
+  onClose: () => void;
+}) {
+  const slash = path.lastIndexOf("/");
+  const initialParent = slash <= 0 ? "/" : path.slice(0, slash);
+  const initialName = slash >= 0 ? path.slice(slash + 1) : path;
+  const [parent, setParent] = useState(initialParent);
+  const [name, setName] = useState(initialName);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  useModalEscape(!busy, onClose, { capture: true });
+  const parentOptions = [...new Set(["/", ...folders])]
+    .filter((p) => p !== path && !p.startsWith(`${path}/`))
+    .sort((a, b) => a.localeCompare(b));
+  const cleanName = name.trim().replace(/^\/+|\/+$/g, "");
+  const dest = `${parent === "/" ? "" : parent}/${cleanName}`;
+  const submit = async () => {
+    if (!cleanName) return;
+    setBusy(true);
+    setMessage(null);
+    const err = await onSubmit(dest);
+    setBusy(false);
+    if (err) { setMessage(err); return; }
+    void refreshPlanroom();
+    onClose();
+  };
+  return (
+    <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
+      <div
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Rename or move ${path}`}
+        data-testid="planroom-movefolder"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <header className="modal-head"><strong>{`Rename or move ${path}`}</strong></header>
+        <div className="modal-body">
+          <label className="frow">
+            <span>Parent folder</span>
+            <Select<string>
+              value={parent}
+              ariaLabel="Parent folder"
+              onChange={setParent}
+              options={parentOptions.map((p) => ({ value: p, label: p === "/" ? "Root (/)" : p }))}
+            />
+          </label>
+          <label className="frow">
+            <span>Folder name</span>
+            <input
+              className="pnl-input"
+              data-testid="planroom-movefolder-input"
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && cleanName && dest !== path) void submit();
+              }}
+            />
+          </label>
+          {message ? <p className="pnl-note pnl-note--warn" data-testid="planroom-movefolder-message">{message}</p> : null}
+        </div>
+        <footer className="modal-foot">
+          <span className="spacer" />
+          <button className="tool" onClick={onClose} disabled={busy}>Cancel</button>
+          <button className="btn" data-testid="planroom-movefolder-go" disabled={busy || !cleanName || dest === path} onClick={() => void submit()}>Move</button>
         </footer>
       </div>
     </div>

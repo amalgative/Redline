@@ -5,6 +5,8 @@ import {
   DEFAULT_SHEET,
   MIN_CORNER_DEG,
   SHEET_CHOICES,
+  clampJpegQuality,
+  describeCompression,
   deskewCaveat,
   initialScanState,
   insertAction,
@@ -342,4 +344,13 @@ test("⚠⚠⚠ every platform is told there is no scanner, and given a path tha
   /* ⚠ The control: the sentence MOVES with the platform. Without this a
      hardcoded string would satisfy every assertion above. */
   assert.equal(seen.size, 3, "macOS, Windows and the fallback must not read identically");
+});
+
+test("compression defaults to lossless png and describeCompression reflects quality", () => {
+  assert.equal(initialScanState().compression, "png");
+  assert.equal(initialScanState().jpegQuality, 0.85);
+  assert.equal(clampJpegQuality(0.1), 0.5);
+  assert.equal(clampJpegQuality(1.5), 0.95);
+  assert.match(describeCompression("png", 0.85), /Lossless PNG/i);
+  assert.match(describeCompression("jpeg", 0.8), /80%/);
 });

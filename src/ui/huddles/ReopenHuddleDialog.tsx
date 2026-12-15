@@ -14,12 +14,14 @@ import type { HuddleSession } from "../../ipc/huddleClient";
 import type { HuddleStateFrame } from "../../ipc/huddleProtocol";
 import { Toggle } from "../common/Toggle";
 import { reopenText } from "./huddlesModel";
+import { useModalEscape } from "../useModalEscape";
 
 type Mail = { to: string; sent: boolean; reason?: string; text?: string };
 
 export function ReopenHuddleDialog({ session, huddle, onClose }: { session: HuddleSession; huddle: HuddleStateFrame; onClose: () => void }) {
   const [tell, setTell] = useState(false);
   const [busy, setBusy] = useState(false);
+  useModalEscape(!busy, onClose);
   const [problem, setProblem] = useState<string | null>(null);
   const [unsent, setUnsent] = useState<Mail[] | null>(null);
 
@@ -39,7 +41,7 @@ export function ReopenHuddleDialog({ session, huddle, onClose }: { session: Hudd
 
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal" data-testid="huddle-reopen-dialog" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={`Reopen for round ${huddle.round + 1}`} data-testid="huddle-reopen-dialog" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head"><strong>{`Reopen for round ${huddle.round + 1}`}</strong></header>
         <div className="modal-body">
           <p className="hint" data-testid="huddle-reopen-explain">

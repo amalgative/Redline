@@ -29,6 +29,7 @@ import type { Markup } from "../../engine/scene/markup";
 import { useHuddleStore } from "../huddleSession";
 import { readHuddleLink, writeHuddleLink } from "./huddleLinkIo";
 import { bringInAndRecord } from "./carryBackRun";
+import { useModalEscape } from "../useModalEscape";
 
 type Candidate = { id: string; name: string; match: "checking" | "same" | "different" };
 
@@ -40,6 +41,7 @@ export function CarryBackDialog({ session, huddle, doc, onClose, preferTarget }:
   /** The copy the offer arose on (`CarryOfferBar`) — already matched, so chosen up front. */
   preferTarget?: string;
 }) {
+  useModalEscape(true, onClose);
   const documents = useDocumentsStore((s) => s.documents);
   const rooms = useHuddleStore((s) => s.rooms);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
@@ -136,14 +138,14 @@ export function CarryBackDialog({ session, huddle, doc, onClose, preferTarget }:
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" data-testid="huddle-carry" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={`Bring the final markups into my copy — ${doc.name}`} data-testid="huddle-carry" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head"><strong>{`Bring the final markups into my copy — ${doc.name}`}</strong></header>
         <div className="modal-body">
           {!target ? (
             pending ? <p className="hint" data-testid="huddle-carry-checking">Looking for your copy among the open documents…</p>
             : same.length === 0 ? (
               <p className="pnl-note" data-testid="huddle-carry-nocopy">
-                {`Open your own copy of ${doc.name} first. It is recognised by its content — the same PDF — not by its name.`}
+                {`Open your own copy of ${doc.name} first. It is recognized by its content — the same PDF — not by its name.`}
               </p>
             ) : (
               <ul className="pnl-list" data-testid="huddle-carry-choose">
@@ -206,7 +208,15 @@ export function CarryBackDialog({ session, huddle, doc, onClose, preferTarget }:
         <footer className="modal-foot">
           <span className="spacer" />
           <button className="tool" data-testid="huddle-carry-close" onClick={onClose}>Close</button>
-          <button className="btn" data-testid="huddle-carry-go" disabled={!plan} onClick={bringIn}>Bring in</button>
+          <button
+            className="btn"
+            data-testid="huddle-carry-go"
+            disabled={!plan}
+            title={!plan ? "Choose a matching copy first" : undefined}
+            onClick={bringIn}
+          >
+            Bring in
+          </button>
         </footer>
       </div>
     </div>

@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Select } from "./common/Select";
+import { useModalEscape } from "./useModalEscape";
 
 /**
  * Document ▸ Split Document dialog (Feature_list "Split Document": split into
@@ -18,6 +19,7 @@ interface Props {
 }
 
 export function SplitDocumentDialog({ open, pageCount, onClose, onSplit }: Props) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const [mode, setMode] = useState<SplitMode>("count");
   const [pagesPer, setPagesPer] = useState("1");
   const [maxMb, setMaxMb] = useState("5");
@@ -32,6 +34,14 @@ export function SplitDocumentDialog({ open, pageCount, onClose, onSplit }: Props
     [mode, pageCount, per],
   );
 
+  useModalEscape(open, onClose, { capture: true });
+
+  useEffect(() => {
+    if (!open) return;
+    const id = window.setTimeout(() => dialogRef.current?.focus(), 0);
+    return () => window.clearTimeout(id);
+  }, [open]);
+
   if (!open) return null;
 
   const submit = () => {
@@ -42,12 +52,20 @@ export function SplitDocumentDialog({ open, pageCount, onClose, onSplit }: Props
 
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "Enter") submit();
-    else if (e.key === "Escape") onClose();
   };
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} onKeyDown={onKey}>
+      <div
+        ref={dialogRef}
+        className="modal"
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Split Document"
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={onKey}
+      >
         <header className="modal-head">
           <strong>Split Document</strong>
         </header>

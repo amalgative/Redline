@@ -59,6 +59,8 @@ interface ProfilesStore {
   applyView: (id: string) => void;
   /** Add or replace one view in the in-memory registry (the Creator's Save). */
   upsertView: (view: WorkspaceView) => void;
+  /** Remove a custom (non-preset) view from the in-memory registry. */
+  deleteView: (id: string) => void;
 }
 
 const snapshot = (): UserSettings =>
@@ -141,6 +143,15 @@ export const useProfilesStore = create<ProfilesStore>((set, get) => ({
         registry: existing
           ? s.registry.map((v) => (v.id === view.id ? view : v))
           : [...s.registry, view],
+      };
+    }),
+  deleteView: (id) =>
+    set((s) => {
+      const existing = s.registry.find((v) => v.id === id);
+      if (!existing || existing.source === "preset") return s;
+      return {
+        registry: s.registry.filter((v) => v.id !== id),
+        activeViewId: s.activeViewId === id ? null : s.activeViewId,
       };
     }),
 }));

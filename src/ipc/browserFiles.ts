@@ -270,10 +270,19 @@ export async function pickBrowserFiles(kind: FileKind | null, multiple: boolean)
     const input = document.createElement("input");
     input.type = "file";
     input.multiple = multiple;
+    input.style.display = "none";
     if (kind) input.accept = kind.inputAccept;
-    input.onchange = () => resolve([...(input.files ?? [])].map(rememberUpload));
+    let settled = false;
+    const done = (paths: string[]) => {
+      if (settled) return;
+      settled = true;
+      input.remove();
+      resolve(paths);
+    };
+    input.onchange = () => done([...(input.files ?? [])].map(rememberUpload));
     // ⚠ Without this a cancelled picker leaves the promise pending for ever.
-    input.addEventListener("cancel", () => resolve([]));
+    input.addEventListener("cancel", () => done([]));
+    document.body.appendChild(input);
     input.click();
   });
 }

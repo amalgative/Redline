@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ParagraphSelection } from "../state/editParagraphStore";
+import { useModalEscape } from "./useModalEscape";
 
 /**
  * Edit ▸ PDF Content ▸ Edit Paragraph — `spec.md` §45.2, the dialog the picked paragraph opens.
@@ -36,6 +37,7 @@ export function EditParagraphDialog({
   const [count, setCount] = useState<{ before: number; after: number } | null>(null);
   const [cannot, setCannot] = useState<string | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
+  useModalEscape(!!selection && !busy, onClose, { capture: true });
   useEffect(() => {
     if (!selection) return;
     setText(shown);
@@ -69,7 +71,14 @@ export function EditParagraphDialog({
   const lines = (n: number) => `${n} line${n === 1 ? "" : "s"}`;
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal edit-text-dialog" data-edit-paragraph-dialog onClick={(e) => e.stopPropagation()}>
+      <div
+        className="modal edit-text-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Edit Paragraph"
+        data-edit-paragraph-dialog
+        onClick={(e) => e.stopPropagation()}
+      >
         <header className="modal-head">
           <strong>Edit Paragraph</strong>
         </header>
@@ -86,9 +95,6 @@ export function EditParagraphDialog({
             value={text}
             disabled={busy}
             onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") onClose();
-            }}
           />
           <p className="hint" data-edit-paragraph-count>
             {count

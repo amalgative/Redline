@@ -19,9 +19,9 @@ import type { RevisionInfo } from "./revisions";
 export interface RevisionCopyOptions {
   /** §1249 — the feature itself. */
   copyMarkups: boolean;
-  /** §1251 — not built; see `unsupportedReasons`. */
+  /** §1251 — unflatten previous revisions with session recovery data before copying. */
   unflattenBefore: boolean;
-  /** §1253 — not built; see `unsupportedReasons`. */
+  /** §1253 — flatten the copied markups onto the current revision afterwards. */
   flattenAfter: boolean;
   /** §1255 — mark the superseded sheet so a reader outside the Set can tell. */
   stampSuperseded: boolean;
@@ -46,6 +46,10 @@ export interface CopyStep {
 
 export interface CopyPlan {
   steps: CopyStep[];
+  /** Previous-revision sheets eligible to unflatten before copying (§1251). */
+  unflattenSources: SetEntry[];
+  /** Current-revision sheets to flatten after copying (§1253). */
+  flattenTargets: SetEntry[];
   /** Sheets that would be stamped "Superseded" (§1255). */
   supersede: SetEntry[];
   /**
@@ -89,9 +93,12 @@ export function planRevisionCopy(
   opts: RevisionCopyOptions,
   markupsOf: (e: SetEntry) => readonly Markup[],
   newId: () => string,
+  canUnflatten: (e: SetEntry) => boolean = () => false,
 ): CopyPlan {
-  const plan: CopyPlan = { steps: [], supersede: [], skipped: [] };
+  const plan: CopyPlan = { steps: [], unflattenSources: [], flattenTargets: [], supersede: [], skipped: [] };
   if (!opts.copyMarkups && !opts.stampSuperseded) return plan;
+  const unflattenDocs = new Set<string>();
+  const flattenDocs = new Set<string>();
 
   /**
    * Group by `info.sheet`, in the Set's order, so "the one before newest" is
@@ -142,6 +149,12 @@ export function planRevisionCopy(
       continue;
     }
 
+    const sourceWillUnflatten = opts.unflattenBefore && canUnflatten(source);
+    if (sourceWillUnflatten && !unflattenDocs.has(source.docId)) {
+      unflattenDocs.add(source.docId);
+      plan.unflattenSources.push(source);
+    }
+
     const already = new Set(
       markupsOf(current).map((m) => copiedFrom(m)).filter((x): x is string => !!x),
     );
@@ -158,10 +171,16 @@ export function planRevisionCopy(
       })) as Markup[];
 
     if (!carried.length) {
-      plan.skipped.push({ sheet: sheetName, reason: "nothing new to carry forward" });
+      if (!sourceWillUnflatten) {
+        plan.skipped.push({ sheet: sheetName, reason: "nothing new to carry forward" });
+      }
       continue;
     }
     plan.steps.push({ from: source, to: current, markups: carried });
+    if (opts.flattenAfter && !flattenDocs.has(current.docId)) {
+      flattenDocs.add(current.docId);
+      plan.flattenTargets.push(current);
+    }
   }
   return plan;
 }
@@ -190,29 +209,28 @@ export function describePlan(plan: CopyPlan): string {
   const sheets = plan.steps.length;
   const marks = plan.steps.reduce((n, s) => n + s.markups.length, 0);
   const parts: string[] = [];
+  if (plan.unflattenSources.length) {
+    const u = plan.unflattenSources.length;
+    parts.push(`unflatten ${u} previous document${u === 1 ? "" : "s"}`);
+  }
   if (sheets) parts.push(`${marks} markup${marks === 1 ? "" : "s"} onto ${sheets} sheet${sheets === 1 ? "" : "s"}`);
+  if (plan.flattenTargets.length) {
+    const f = plan.flattenTargets.length;
+    parts.push(`flatten ${f} current document${f === 1 ? "" : "s"}`);
+  }
   if (plan.supersede.length) parts.push(`${plan.supersede.length} sheet(s) stamped Superseded`);
   if (!parts.length) return "Nothing to carry forward.";
   return parts.join("; ") + (plan.skipped.length ? `; ${plan.skipped.length} skipped` : "");
 }
 
 /**
- * §1251 and §1253, and why they are not built.
- *
- * Both are real operations we now have the machinery for, and neither is
- * reachable in the shape the spec assumes:
- *
- * - **Unflatten prior to copy** needs the previous revision's flatten RECOVERY
- *   data, which is session-scoped (it holds the pre-flatten bytes). A revision
- *   file that was just added to the Set has none, so there is nothing to
- *   recover — the option would be a no-op that looks like it ran.
- * - **Flatten after copy** is the existing Flatten applied to a DIFFERENT
- *   document, which has to be open for its renderer to reload. Firing it on a
- *   file the user hasn't opened would rewrite bytes they can't see.
+ * §1251 and §1253 runtime prerequisites for `SetsPanel`: unflatten uses session
+ * flatten recovery data on open previous documents, and flatten rewrites open
+ * current documents after copied markups are inserted.
  */
-export const unsupportedReasons: Record<"unflattenBefore" | "flattenAfter", string> = {
+export const revisionCopyNotes = {
   unflattenBefore:
-    "Unflattening needs the previous revision's recovery data, which only exists for a flatten done in this session — a file just added to the Set has none.",
+    "Unflattens open previous revisions that were flattened in this session before copying their markups.",
   flattenAfter:
-    "Flattening the new revision needs that document open, so its renderer can reload the rewritten bytes.",
-};
+    "Flattens copied markups onto open current revisions after copying.",
+} as const;

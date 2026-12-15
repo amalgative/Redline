@@ -84,6 +84,7 @@ export function TakeoffHangerPanel({ api }: { api: DockviewPanelApi }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [editingSection, setEditingSection] = useState<string | null>(null);
   const [newSectionOpen, setNewSectionOpen] = useState(false);
+  const [filter, setFilter] = useState("");
   const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
 
   const setView = (v: "symbol" | "detail") =>
@@ -122,7 +123,7 @@ export function TakeoffHangerPanel({ api }: { api: DockviewPanelApi }) {
    *  undo, and the Ctrl+Z that followed edited the DOCUMENT instead. */
   const deleteTool = async (tool: CustomTool) => {
     const ok = await confirmAction({
-      message: `Delete the tool “${tool.name}”? ${UNDO_HINT}`,
+      message: `Delete “${tool.name}”? (${UNDO_HINT})`,
       confirmLabel: "Delete",
     });
     if (ok) deleteMyTool(tool.id);
@@ -235,8 +236,8 @@ export function TakeoffHangerPanel({ api }: { api: DockviewPanelApi }) {
       disabled: subjects.length === 0,
       title:
         subjects.length === 0
-          ? "None of this set's tools tags its markups with a subject, so a legend of this set would list nothing. Measurement tools with a subject do."
-          : `Place a legend of ${subjects.length} subject${subjects.length === 1 ? "" : "s"} from “${title}” on this sheet`,
+          ? "No tools in this set have a Subject to list in a legend."
+          : `Place legend for “${title}” (${subjects.length} subjects)`,
       onClick: () => bus.emit("legend:place", { scope: "toolset", toolSubjects: subjects, toolSetName: title }),
     });
     if (name != null) {
@@ -248,11 +249,13 @@ export function TakeoffHangerPanel({ api }: { api: DockviewPanelApi }) {
     items.push({
       label: "Hide this tool set",
       separatorBefore: items.length > 0,
-      title: `Hide “${title}” — bring it back from the Tool sets menu at the top of this panel`,
+      title: `Hide “${title}” (restore from Tool sets menu)`,
       onClick: () => setHidden(key, true),
     });
     setMenu({ x: e.clientX, y: e.clientY, items });
   };
+
+  const q = filter.trim().toLowerCase();
 
   const section = (
     key: string,
@@ -263,41 +266,57 @@ export function TakeoffHangerPanel({ api }: { api: DockviewPanelApi }) {
     sectionName?: string,
   ) => {
     if (hiddenSections.includes(key)) return null;
-    const isCollapsed = collapsed[key];
+    const shownTools = q
+      ? tools.filter((t) => t.name.toLowerCase().includes(q) || (t.subject ?? "").toLowerCase().includes(q))
+      : tools;
+    if (q && shownTools.length === 0) return null;
+    const isCollapsed = q ? false : collapsed[key];
     const isEditing = sectionName != null && editingSection === sectionName;
     return (
       <section className="tbx-set" key={key}>
-        <button
-          className="tbx-set-head"
-          onClick={() => setCollapsed((c) => ({ ...c, [key]: !c[key] }))}
-          onContextMenu={(e) => openSectionMenu(e, key, title, sectionName, tools)}
-        >
-          <span className={`tbx-caret${isCollapsed ? " collapsed" : ""}`}>▾</span>
-          {isEditing ? (
-            <input
-              className="tbx-rename tbx-set-title"
-              autoFocus
-              defaultValue={sectionName}
-              onClick={(e) => e.stopPropagation()}
-              onBlur={(e) => {
-                renameMyToolsSection(sectionName!, e.target.value, "toolbox");
-                setEditingSection(null);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") e.currentTarget.blur();
-                if (e.key === "Escape") setEditingSection(null);
-              }}
-            />
-          ) : (
-            <span className="tbx-set-title">{title}</span>
-          )}
-          <span className="pnl-count">{tools.length}</span>
-        </button>
+        <div className="frow" style={{ alignItems: "center", gap: 4 }}>
+          <button
+            className="tbx-set-head"
+            style={{ flex: 1 }}
+            onClick={() => setCollapsed((c) => ({ ...c, [key]: !c[key] }))}
+            onContextMenu={(e) => openSectionMenu(e, key, title, sectionName, tools)}
+          >
+            <span className={`tbx-caret${isCollapsed ? " collapsed" : ""}`}>▾</span>
+            {isEditing ? (
+              <input
+                className="tbx-rename tbx-set-title"
+                autoFocus
+                defaultValue={sectionName}
+                onClick={(e) => e.stopPropagation()}
+                onBlur={(e) => {
+                  renameMyToolsSection(sectionName!, e.target.value, "toolbox");
+                  setEditingSection(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") e.currentTarget.blur();
+                  if (e.key === "Escape") setEditingSection(null);
+                }}
+              />
+            ) : (
+              <span className="tbx-set-title">{title}</span>
+            )}
+            <span className="pnl-count">{shownTools.length}</span>
+          </button>
+          <button
+            type="button"
+            className="tool"
+            aria-label={`Actions for ${title}`}
+            title="Set actions (Legend, Hide, Rename)"
+            onClick={(e) => openSectionMenu(e, key, title, sectionName, tools)}
+          >
+            ⋯
+          </button>
+        </div>
         {!isCollapsed &&
-          (tools.length === 0 ? (
+          (shownTools.length === 0 ? (
             <p className="pnl-note tbx-empty">{empty}</p>
           ) : (
-            <div className={`tbx-grid tbx-grid--${view}`}>{tools.map((t, i) => renderTool(t, set, i, tools))}</div>
+            <div className={`tbx-grid tbx-grid--${view}`}>{shownTools.map((t, i) => renderTool(t, set, i, shownTools))}</div>
           ))}
       </section>
     );
@@ -326,14 +345,14 @@ export function TakeoffHangerPanel({ api }: { api: DockviewPanelApi }) {
    * missing from the menu can be HIDDEN with no way to bring it back.
    */
   const toolSets = [
-    { key: "recent", title: "Recent Tools", tools: recents, set: "recent" as ToolSet, empty: "Tools you apply appear here (cleared when the app closes).", sectionName: undefined as string | undefined },
-    { key: "my", title: "My Tools", tools: myTools.filter((t) => !t.section || !mySections.includes(t.section)), set: "my" as ToolSet, empty: "No saved tools yet. Select a markup and “Add selected to My Tools”.", sectionName: undefined as string | undefined },
+    { key: "recent", title: "Recent Tools", tools: recents, set: "recent" as ToolSet, empty: "Recently used tools appear here.", sectionName: undefined as string | undefined },
+    { key: "my", title: "My Tools", tools: myTools.filter((t) => !t.section || !mySections.includes(t.section)), set: "my" as ToolSet, empty: "No saved tools. Select a markup to save it.", sectionName: undefined as string | undefined },
     ...mySections.map((name) => ({
       key: `mysec-${name}`,
       title: name,
       tools: myTools.filter((t) => t.section === name),
       set: "my" as ToolSet,
-      empty: `Empty — right-click a tool ▸ Move to “${name}”.`,
+      empty: `Empty. Right-click a tool to move it here.`,
       sectionName: name as string | undefined,
     })),
     ...catalog.map((c) => ({ key: c.key, title: c.title, tools: c.tools, set: "default" as ToolSet, empty: "", sectionName: undefined as string | undefined })),
@@ -401,9 +420,24 @@ export function TakeoffHangerPanel({ api }: { api: DockviewPanelApi }) {
       </div>
 
       <div className="pnl-body pnl-scroll">
+        <div className="pnl-toolbar">
+          <input
+            type="text"
+            className="pnl-search-input"
+            placeholder="Filter tools…"
+            aria-label="Filter tools"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          {filter && (
+            <button type="button" className="tool" onClick={() => setFilter("")} aria-label="Clear filter" title="Clear">
+              ×
+            </button>
+          )}
+        </div>
         <div className="tbx-actions">
-          <button className="tbx-add-btn" onClick={addSelectionToMyTools} disabled={!capturable} title={capturable ? "Save the selected markup's style as a tool" : "Select a single line/shape/text markup to save it"}>
-            + Add selected to My Tools
+          <button className="tbx-add-btn" onClick={addSelectionToMyTools} disabled={!capturable} title={capturable ? "Save selected markup as a tool" : "Select a markup to save as a tool"}>
+            + Save Selected
           </button>
           {newSectionOpen ? (
             <input
@@ -426,14 +460,21 @@ export function TakeoffHangerPanel({ api }: { api: DockviewPanelApi }) {
           )}
         </div>
         {toolSets.map((t) => section(t.key, t.title, t.tools, t.set, t.empty, t.sectionName))}
-        {/* ⚠ Every set hidden is a reachable state, and an empty panel with no
-            explanation is how a user concludes the panel is broken. The way out
-            is named, because it is not in this panel's body. */}
         {toolSets.every((t) => hiddenSections.includes(t.key)) && (
-          <p className="pnl-note">
-            Every tool set is hidden. Use the <strong>Tool sets</strong> menu at the top of this panel to
-            show one again.
-          </p>
+          <div className="pnl-section">
+            <p className="pnl-note">All tool sets are hidden.</p>
+            <div className="pnl-btnrow">
+              <button
+                type="button"
+                className="tool"
+                onClick={() =>
+                  useSettingsStore.getState().update((st) => ({ ...st, toolbox: { ...st.toolbox, hiddenSections: [] } }))
+                }
+              >
+                Show all
+              </button>
+            </div>
+          </div>
         )}
       </div>
 

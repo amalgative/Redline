@@ -21,6 +21,7 @@ import { rememberHuddle, HUDDLE_CODE_WARNING, HOST_KEY_NOTE } from "../huddles/h
 import { Select } from "../common/Select";
 import { Toggle } from "../common/Toggle";
 import { HUDDLE_NEEDS_HOST_CODE } from "./planroomModel";
+import { useModalEscape } from "../useModalEscape";
 
 export function PlanroomHuddleDialog({ files, pinned, onClose }: { files: PlanroomFileSummary[]; pinned?: { fileId: string; version: number }; onClose: () => void }) {
   const update = useSettingsStore((s) => s.update);
@@ -32,6 +33,7 @@ export function PlanroomHuddleDialog({ files, pinned, onClose }: { files: Planro
   const [keep, setKeep] = useState(false);
   const [days, setDays] = useState("30");
   const [busy, setBusy] = useState(false);
+  useModalEscape(!busy, onClose);
   const [message, setMessage] = useState<string | null>(null);
   const [made, setMade] = useState<{ code: string; hostKey: string; documents: string[]; failed: string[] } | null>(null);
 
@@ -71,13 +73,13 @@ export function PlanroomHuddleDialog({ files, pinned, onClose }: { files: Planro
 
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal" data-testid="planroom-huddle" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Start a Huddle from these drawings" data-testid="planroom-huddle" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head"><strong>Start a Huddle from these drawings</strong></header>
         {made === null ? (
           <div className="modal-body">
             <label className="frow">
               <span>Title</span>
-              <input className="pnl-input" data-testid="planroom-huddle-title" value={title} placeholder="Level 2 coordination" onChange={(e) => setTitle(e.target.value)} />
+              <input className="pnl-input" data-testid="planroom-huddle-title" autoFocus value={title} placeholder="Level 2 coordination" onChange={(e) => setTitle(e.target.value)} />
             </label>
             <label className="frow">
               <span>Host code</span>
@@ -136,7 +138,15 @@ export function PlanroomHuddleDialog({ files, pinned, onClose }: { files: Planro
           {made === null ? (
             <>
               <button className="tool" onClick={onClose} disabled={busy}>Cancel</button>
-              <button className="btn" data-testid="planroom-huddle-go" disabled={busy || problem !== null} onClick={() => void start()}>{busy ? "Starting…" : "Start the Huddle"}</button>
+              <button
+                className="btn"
+                data-testid="planroom-huddle-go"
+                disabled={busy || problem !== null}
+                title={busy ? "Starting…" : problem ?? undefined}
+                onClick={() => void start()}
+              >
+                {busy ? "Starting…" : "Start the Huddle"}
+              </button>
             </>
           ) : (
             <button className="btn" data-testid="planroom-huddle-done" onClick={onClose}>Done</button>

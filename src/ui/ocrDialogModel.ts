@@ -264,3 +264,29 @@ export function defaultOcrLanguage(languages: readonly string[]): string {
 
 /** The DPI the dialog opens on — what §H4c asks for. */
 export const DEFAULT_OCR_DPI: number = OCR_TARGET_DPI;
+
+export interface OcrPreviewResult {
+  page: number;
+  effectiveDpi: number;
+  words: number;
+  sampleText: string;
+  skippedReason?: string;
+}
+
+/**
+ * Pick the representative page to preview: the first selected page not refused
+ * as already carrying selectable text, falling back to the first selected page
+ * so the preview can show the refusal honestly.
+ */
+export function pickPreviewPage(pages: readonly number[], estimate?: OcrEstimate | null): number | null {
+  if (pages.length === 0) return null;
+  if (estimate && estimate.pages.length > 0) {
+    const byPage = new Map(estimate.pages.map((p) => [p.page, p]));
+    const firstRunnable = pages.find((p) => {
+      const entry = byPage.get(p);
+      return !entry || entry.refused === null;
+    });
+    if (firstRunnable !== undefined) return firstRunnable;
+  }
+  return pages[0] ?? null;
+}

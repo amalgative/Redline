@@ -34,6 +34,14 @@ import { setAiHost, type AiHost, type ChatSend } from "./runtime";
 /** Providers this transport can serve — exactly the ones needing no credential. */
 export const BROWSER_PROVIDERS: ReadonlySet<ProviderId> = KEYLESS_PROVIDERS;
 
+const PROVIDER_DISPLAY: Partial<Record<ProviderId, string>> = {
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+  gemini: "Gemini",
+  ollama: "Ollama",
+  lmstudio: "LM Studio",
+};
+
 /**
  * Why this provider cannot be served from a page, or `null` if it can.
  *
@@ -43,13 +51,12 @@ export const BROWSER_PROVIDERS: ReadonlySet<ProviderId> = KEYLESS_PROVIDERS;
  */
 export function browserUnsupportedReason(provider: ProviderId): string | null {
   if (BROWSER_PROVIDERS.has(provider)) return null;
-  const local = [...BROWSER_PROVIDERS].join(" or ");
+  const name = PROVIDER_DISPLAY[provider] ?? provider;
+  const local = [...BROWSER_PROVIDERS].map((p) => PROVIDER_DISPLAY[p] ?? p).join(" or ");
   return (
-    `${provider} cannot be reached from a browser build. Its requests need an API key, and in the ` +
-    `desktop app that key is read in Rust from secrets.json and never handed to the page — a browser ` +
-    `has no such vault, so serving it here would mean putting the key back into the webview. Run the ` +
-    `desktop app for ${provider}, or switch the provider to ${local}, which need no key and are ` +
-    `reachable from here. Adding a key in Settings will not change this.`
+    `${name} is unavailable in the browser build because API keys are only stored securely in the ` +
+    `desktop app. Run the desktop app for ${name}, or switch the provider to ${local}, which run ` +
+    `locally without an API key. Adding a key in Settings will not change this.`
   );
 }
 

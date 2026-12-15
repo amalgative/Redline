@@ -245,11 +245,17 @@ export function invalidatePageCaches(docId: string): void {
  * ⚠ `renderer.load` copies the buffer internally (pdf.js may detach what it is
  * given), so callers keep theirs and no `.slice(0)` is needed here.
  */
-export async function replaceDocumentBytes(docId: string, bytes: ArrayBuffer): Promise<void> {
+export async function replaceDocumentBytes(
+  docId: string,
+  bytes: ArrayBuffer,
+  opts?: { onLoaded?: () => void },
+): Promise<void> {
   const rt = runtimes.get(docId);
   if (!rt) throw new Error(`Document ${docId} has no runtime — it is not open.`);
   await rt.renderer.load(bytes);
   rt.pdfBytes = bytes;
+  rt.pageLabels = undefined;
+  opts?.onLoaded?.();
   invalidatePageCaches(docId);
   notePdfBytesMutated(docId);
   bus.emit("document:bytesChanged", { docId });

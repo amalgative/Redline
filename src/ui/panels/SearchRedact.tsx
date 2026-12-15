@@ -8,11 +8,22 @@ import { newId, type Markup } from "../../engine/scene/markup";
 import {
   DEFAULT_SEARCH_OPTIONS,
   runSearch,
+  searchRegex,
   type SearchHit,
   type SearchRun,
 } from "../../engine/search/textSearch";
 import { boxFromHitRect, redactionFields } from "../../engine/redaction/redactionMark";
 import { currentAuthor } from "../../state/authorStore";
+import { Select } from "../common/Select";
+
+const PII_PRESETS: { value: string; label: string }[] = [
+  { value: "", label: "Pattern preset…" },
+  { value: "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", label: "Email" },
+  { value: "(?:\\+?1[-.\\s]?)?(?:\\(\\d{3}\\)|\\d{3})[-.\\s]?\\d{3}[-.\\s]?\\d{4}", label: "Phone (US)" },
+  { value: "\\b\\d{3}-\\d{2}-\\d{4}\\b", label: "SSN" },
+  { value: "\\b(?:\\d[ -]*?){13,16}\\b", label: "Credit Card" },
+  { value: "\\b\\d{1,2}[/-]\\d{1,2}[/-]\\d{2,4}\\b", label: "Date (MM/DD/YYYY)" },
+];
 
 /**
  * Search and Redact — find a term, STEP THROUGH the hits, mark the ones you
@@ -41,12 +52,18 @@ import { currentAuthor } from "../../state/authorStore";
  */
 export function SearchRedact({ activeDocId }: { activeDocId: string | null }) {
   const [query, setQuery] = useState("");
+  const [caseSensitive, setCaseSensitive] = useState(false);
+  const [wholeWords, setWholeWords] = useState(false);
+  const [regex, setRegex] = useState(false);
+  const [regexError, setRegexError] = useState<string | null>(null);
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [idx, setIdx] = useState(0);
   const [searching, setSearching] = useState(false);
   const [ran, setRan] = useState(false);
-  /** Hit ids already marked, so stepping shows progress and Redact All skips them. */
+  /** Hit ids already marked, so stepping shows progress and bulk mark skips them. */
   const [marked, setMarked] = useState<ReadonlySet<string>>(new Set());
+  /** Hit ids checked for batch marking (every incoming hit defaults to checked). */
+  const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
   const runRef = useRef<SearchRun | null>(null);
 
   const scene = useSceneStore((s) => (activeDocId ? s.scenes[activeDocId] : undefined) ?? EMPTY_SCENE);
@@ -65,6 +82,8 @@ export function SearchRedact({ activeDocId }: { activeDocId: string | null }) {
     setHits([]);
     setIdx(0);
     setMarked(new Set());
+    setChecked(new Set());
+    setRegexError(null);
     setRan(false);
   }, [activeDocId]);
 
@@ -73,23 +92,41 @@ export function SearchRedact({ activeDocId }: { activeDocId: string | null }) {
     revealOnPage({ docId: h.docId, page: h.page, rect: h.bounds, mode: "center" });
   };
 
-  const find = () => {
-    if (!activeDocId || !query.trim() || pageCount <= 0) return;
+  const findWith = (q = query, useRegex = regex) => {
+    if (!activeDocId || !q.trim() || pageCount <= 0) return;
+    const opts = {
+      ...DEFAULT_SEARCH_OPTIONS,
+      searchPages: true,
+      searchMarkups: false,
+      caseSensitive,
+      wholeWords,
+      regex: useRegex,
+    };
+    if (useRegex && !searchRegex(q, opts)) {
+      setRegexError("Invalid regular expression.");
+      return;
+    }
+    setRegexError(null);
     runRef.current?.cancel();
     setHits([]);
     setIdx(0);
     setMarked(new Set());
+    setChecked(new Set());
     setSearching(true);
     setRan(false);
     const targets = [{ docId: activeDocId, pages: Array.from({ length: pageCount }, (_, i) => i) }];
-    const opts = { ...DEFAULT_SEARCH_OPTIONS, searchPages: true, searchMarkups: false };
     let first = true;
-    runRef.current = runSearch(query, opts, targets, {
+    runRef.current = runSearch(q, opts, targets, {
       onHits: (hs) => {
         // ⚠ `source === "page"` only, belt and braces with `searchMarkups: false`.
         const page = hs.filter((h) => h.source === "page" && h.rects.length > 0);
         if (!page.length) return;
         setHits((prev) => [...prev, ...page]);
+        setChecked((prev) => {
+          const next = new Set(prev);
+          for (const h of page) next.add(h.id);
+          return next;
+        });
         // Reveal the first hit as soon as one exists, so the panel is useful
         // before the whole document has been scanned.
         if (first) {
@@ -105,6 +142,8 @@ export function SearchRedact({ activeDocId }: { activeDocId: string | null }) {
     });
   };
 
+  const find = () => findWith();
+
   const go = (next: number) => {
     if (!hits.length) return;
     const i = ((next % hits.length) + hits.length) % hits.length;
@@ -112,10 +151,19 @@ export function SearchRedact({ activeDocId }: { activeDocId: string | null }) {
     reveal(hits[i]);
   };
 
+  const toggleChecked = (id: string) => {
+    setChecked((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
   /**
    * Mark `list` and remember them.
    *
-   * ⚠ ONE undoable step for the whole call, so "Redact all" is one Undo rather
+   * ⚠ ONE undoable step for the whole call, so "Mark checked" is one Undo rather
    * than forty — and a single Add is still its own step.
    * ⚠⚠ A hit straddling two text runs reports SEVERAL rects; each becomes its own
    * box. Merging them into a bounding rect would cover the gap between columns,
@@ -149,6 +197,7 @@ export function SearchRedact({ activeDocId }: { activeDocId: string | null }) {
 
   const current = hits[idx];
   const unmarked = hits.filter((h) => !marked.has(h.id));
+  const checkedUnmarked = unmarked.filter((h) => checked.has(h.id));
 
   const addCurrent = () => {
     if (!current) return;
@@ -165,28 +214,85 @@ export function SearchRedact({ activeDocId }: { activeDocId: string | null }) {
         <input
           type="text"
           aria-label="Text to search for and redact"
-          placeholder="Find text to redact…"
+          placeholder={regex ? "Find pattern (regex)…" : "Find text to redact…"}
           value={query}
           disabled={!activeDocId}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            if (regexError) setRegexError(null);
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter") find();
           }}
         />
+        {query && (
+          <button
+            className="tool"
+            onClick={() => {
+              runRef.current?.cancel();
+              setQuery("");
+              setHits([]);
+              setIdx(0);
+              setMarked(new Set());
+              setChecked(new Set());
+              setRegexError(null);
+              setRan(false);
+            }}
+            aria-label="Clear search"
+            title="Clear"
+          >
+            ×
+          </button>
+        )}
         <button
           className="tool"
           onClick={find}
           disabled={!activeDocId || !query.trim() || searching}
-          title="Find every occurrence in this document — nothing is marked yet"
+          title="Find occurrences in this document"
         >
           {searching ? "Searching…" : "Find"}
         </button>
       </div>
 
+      <div className="pnl-btnrow" style={{ flexWrap: "wrap", alignItems: "center", marginTop: 4 }}>
+        <label className="pnl-check">
+          <input type="checkbox" checked={caseSensitive} onChange={(e) => setCaseSensitive(e.target.checked)} />
+          Case
+        </label>
+        <label className="pnl-check">
+          <input type="checkbox" checked={wholeWords} onChange={(e) => setWholeWords(e.target.checked)} />
+          Word
+        </label>
+        <label className="pnl-check">
+          <input
+            type="checkbox"
+            checked={regex}
+            onChange={(e) => {
+              setRegex(e.target.checked);
+              setRegexError(null);
+            }}
+          />
+          Regex
+        </label>
+        <Select<string>
+          value=""
+          ariaLabel="PII pattern presets"
+          options={PII_PRESETS}
+          onChange={(v) => {
+            if (!v) return;
+            setQuery(v);
+            setRegex(true);
+            setRegexError(null);
+            if (activeDocId && pageCount > 0) findWith(v, true);
+          }}
+        />
+      </div>
+
+      {regexError && <p className="pnl-note err">{regexError}</p>}
+
       {ran && hits.length === 0 && (
         <p className="pnl-note">
-          No matches for “{query}”. ⚠ A scanned page has no text layer until it is OCR’d, so
-          a term can be visible on the sheet and still not be findable here.
+          No matches found. Scanned pages require OCR first.
         </p>
       )}
 
@@ -203,31 +309,79 @@ export function SearchRedact({ activeDocId }: { activeDocId: string | null }) {
             <button className="tool" onClick={() => go(idx + 1)} aria-label="Next match">
               ›
             </button>
+            {unmarked.length > 1 && (
+              <>
+                <span style={{ flex: 1 }} />
+                <button
+                  type="button"
+                  className="tool"
+                  onClick={() => setChecked(new Set(hits.map((h) => h.id)))}
+                  title="Check all hits"
+                >
+                  All
+                </button>
+                <button
+                  type="button"
+                  className="tool"
+                  onClick={() => setChecked(new Set())}
+                  title="Uncheck all hits"
+                >
+                  None
+                </button>
+              </>
+            )}
           </div>
-          {current && (
-            <p className="pnl-note">
-              Page {current.page + 1}: …{current.snippet}…
-              {marked.has(current.id) ? " — marked" : ""}
-            </p>
-          )}
+          <ul className="pnl-list" role="list" style={{ maxHeight: 200, overflowY: "auto" }}>
+            {hits.map((h, i) => {
+              const isMarked = marked.has(h.id);
+              const isCur = i === idx;
+              return (
+                <li
+                  key={h.id}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                    fontWeight: isCur ? 600 : undefined,
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    aria-label={`Select match on page ${h.page + 1}: ${h.match}`}
+                    checked={isMarked ? false : checked.has(h.id)}
+                    disabled={isMarked}
+                    onChange={() => toggleChecked(h.id)}
+                  />
+                  <button
+                    type="button"
+                    className="pnl-linkbtn"
+                    style={{ textAlign: "left", flex: 1, overflow: "hidden", textOverflow: "ellipsis" }}
+                    onClick={() => go(i)}
+                    title={`Page ${h.page + 1}: ${h.snippet}`}
+                  >
+                    p. {h.page + 1}: {h.snippet}
+                  </button>
+                  {isMarked && <span className="hint" title="Marked for redaction">✓</span>}
+                </li>
+              );
+            })}
+          </ul>
           <div className="pnl-toolbar">
             <button
               className="tool"
               onClick={addCurrent}
               disabled={!current || marked.has(current.id)}
-              title="Mark THIS match for redaction — Apply Redactions is what removes it"
+              title="Mark this match for redaction (Apply removes it)"
             >
-              Add Redaction
+              Mark
             </button>
-            {/* ⚠ Says how many, and says "remaining": with some already marked,
-                "Redact all" would otherwise read as if it were about to double up. */}
             <button
               className="tool"
-              onClick={() => mark(unmarked, "Search and redact (all)")}
-              disabled={unmarked.length === 0}
-              title="Mark every remaining match — still only marks; Apply is what removes them"
+              onClick={() => mark(checkedUnmarked, "Search and redact (checked)")}
+              disabled={checkedUnmarked.length === 0}
+              title="Mark checked matches for redaction (Apply removes them)"
             >
-              Redact all {unmarked.length} remaining
+              Mark checked ({checkedUnmarked.length})
             </button>
           </div>
         </>

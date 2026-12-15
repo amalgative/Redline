@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSettingsStore } from "../state/settingsStore";
 import { Toggle } from "./common/Toggle";
+import { useModalEscape } from "./useModalEscape";
 import type { BookmarkStructure, StructureNode } from "../engine/bookmarks/structures";
 import {
   addChild,
@@ -51,10 +52,19 @@ interface Props {
 }
 
 export function ManageStructuresDialog({ open, onClose }: Props) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const structures = useSettingsStore((s) => s.settings.bookmarkStructures);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedNode, setSelectedNode] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+
+  useModalEscape(open && editing === null, onClose, { capture: true });
+
+  useEffect(() => {
+    if (!open) return;
+    const id = window.setTimeout(() => dialogRef.current?.focus(), 0);
+    return () => window.clearTimeout(id);
+  }, [open]);
 
   /**
    * ⚠ Rule 47 — a mounted-once dialog takes its caller's intent in an EFFECT.
@@ -93,7 +103,16 @@ export function ManageStructuresDialog({ open, onClose }: Props) {
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ minWidth: "34rem" }}>
+      <div
+        ref={dialogRef}
+        className="modal"
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Manage Bookmark Structures"
+        onClick={(e) => e.stopPropagation()}
+        style={{ minWidth: "34rem" }}
+      >
         <header className="modal-head"><strong>Manage Bookmark Structures</strong></header>
         <div className="modal-body">
           <label className="frow">
@@ -142,13 +161,13 @@ export function ManageStructuresDialog({ open, onClose }: Props) {
                 * invisible against the panel.
                 */}
               <label className="frow">
-                <span>Leaf colour</span>
+                <span>Leaf color</span>
                 <span className="act-reorder">
                   <Toggle
-                    label="Colour bookmark names"
+                    label="Color bookmark names"
                     checked={!!selected.leafColor}
-                    ariaLabel="Colour bookmark names"
-                    title="Off: bookmarks use the panel's own text colour"
+                    ariaLabel="Color bookmark names"
+                    title="Off: bookmarks use the panel's own text color"
                     inline
                     onChange={(v) =>
                       write(updateStructure(structures, selected.id, (s) => ({
@@ -161,7 +180,7 @@ export function ManageStructuresDialog({ open, onClose }: Props) {
                   />
                   <input
                     type="color"
-                    aria-label="Leaf colour"
+                    aria-label="Leaf color"
                     disabled={!selected.leafColor}
                     value={selected.leafColor || "#e6e8ec"}
                     onChange={(e) => write(updateStructure(structures, selected.id, (s) => ({ ...s, leafColor: e.target.value })))}

@@ -14,8 +14,8 @@ export interface ToolContext {
   pageHeight: number;
   /** Modifier keys held during the current pointer event (e.g. Alt = insert a
    *  bend on a selected arrow/callout leader; Shift = move a callout box AND its
-   *  leaders together instead of stretching the leaders). */
-  modifiers?: { alt: boolean; shift: boolean };
+   *  leaders together instead of stretching the leaders; Shift/Ctrl = multi-select). */
+  modifiers?: { alt: boolean; shift: boolean; ctrl?: boolean };
   /** 0-based index of the page this viewport is showing (markups bind to it). */
   page: number;
   /** The document being drawn in (for scale resolution during a measure ghost). */

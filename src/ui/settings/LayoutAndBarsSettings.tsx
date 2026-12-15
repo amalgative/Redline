@@ -63,12 +63,7 @@ export function LayoutSettingsTab() {
         <input type="checkbox" checked={settings.layout.quickSettingsReserveSpace}
           onChange={(e) => setLayout({ quickSettingsReserveSpace: e.target.checked })} /></label>
       <p className="hint">
-        Where the interface rails and drawers dock. Drawers open just inside their
-        edge — between the rail and the document. The quick settings bar shows
-        context-sensitive style controls; "Always show" keeps it visible even with no
-        tool or selection active (it then edits the default style). "Reserve its space"
-        keeps its slot when it auto-hides so the activity bar, tool bar, and document
-        don't jump. Changes apply live.
+        Controls where interface rails, panels, and the context-sensitive quick settings bar dock. Changes apply live.
       </p>
     </section>
   );
@@ -106,8 +101,7 @@ export function StatusBarSettingsTab() {
         </label>
       ))}
       <p className="hint">
-        Show or hide each element of the footer status bar. The page navigation stays
-        centred; hidden elements simply drop out. Changes apply live.
+        Show or hide status bar widgets. Page navigation stays centered; changes apply live.
       </p>
     </section>
   );
@@ -210,8 +204,7 @@ export function ActivityBarSettingsTab() {
         </div>
       ))}
       <p className="hint">
-        Show, hide, and reorder the panels on the activity-bar rail. Hidden
-        panels stay reachable from Window ▸ Panels.
+        Show, hide, and reorder activity bar panels. Hidden panels remain under Window ▸ Panels.
       </p>
     </section>
   );

@@ -3,6 +3,7 @@ import { Toggle } from "../common/Toggle";
 import { PanelMenu, usePanelMenu } from "./panelMenu";
 import type { ContextMenuItem } from "../common/ContextMenu";
 import { HuddlesPanel, openHuddlesDialog } from "../huddles/HuddlesPanel";
+import { useHuddleStore } from "../huddleSession";
 import { BACKGROUND_CHECK_HINT } from "../huddles/huddlesModel";
 
 /**
@@ -30,6 +31,7 @@ import { BACKGROUND_CHECK_HINT } from "../huddles/huddlesModel";
 export function CollabPanel() {
   const enabled = useSettingsStore((s) => s.settings.collab.backgroundCheck);
   const update = useSettingsStore((s) => s.update);
+  const phase = useHuddleStore((s) => s.phase);
   /* The background is a menu surface too (`panelMenu.test.ts`): Start and Join are what a
      person wants from an empty panel. */
   const bgMenu = usePanelMenu();
@@ -41,16 +43,18 @@ export function CollabPanel() {
   return (
     <div className="pnl-body pnl-body--pad" data-testid="collab-panel" onContextMenu={bgMenu.open}>
       <HuddlesPanel />
-      <div className="pnl-section" data-testid="collab-enabled">
-        {/* ⚠ The explanation is a HINT LINE, not the toggle's `note`: a note never shrinks,
-            so a sentence ran out of the panel (found by the support site's screenshots). */}
-        <Toggle
-          label="Check my Huddles in the background"
-          checked={enabled}
-          onChange={(v) => update((s) => ({ ...s, collab: { ...s.collab, backgroundCheck: v } }))}
-        />
-        <p className="hint">{BACKGROUND_CHECK_HINT}</p>
-      </div>
+      {phase !== "in" ? (
+        <div className="pnl-section" data-testid="collab-enabled">
+          {/* ⚠ The explanation is a HINT LINE, not the toggle's `note`: a note never shrinks,
+              so a sentence ran out of the panel (found by the support site's screenshots). */}
+          <Toggle
+            label="Check my Huddles in the background"
+            checked={enabled}
+            onChange={(v) => update((s) => ({ ...s, collab: { ...s.collab, backgroundCheck: v } }))}
+          />
+          <p className="hint">{BACKGROUND_CHECK_HINT}</p>
+        </div>
+      ) : null}
       <PanelMenu anchor={bgMenu.anchor} items={bgItems} onClose={bgMenu.close} />
     </div>
   );

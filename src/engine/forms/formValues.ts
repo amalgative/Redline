@@ -12,6 +12,7 @@ import {
   PDFString,
   PDFTextField,
 } from "pdf-lib";
+import { evaluateCalculations, formatFieldValue, readDocFieldActions } from "./formCalc";
 
 /**
  * Writing values into an AcroForm (Feature_list.md §1050-1070).
@@ -281,5 +282,55 @@ export async function setFieldValues(
     }
   }
 
+  applyFormattingAndCalculations(doc, new Set(applied));
+
   return { bytes: await doc.save(), applied, skipped };
+}
+
+function applyFormattingAndCalculations(doc: PDFDocument, editedNames: ReadonlySet<string>): void {
+  const specs = readDocFieldActions(doc);
+  if (specs.size === 0) return;
+  const form = doc.getForm();
+  const current: Record<string, string> = {};
+
+  for (const field of form.getFields()) {
+    if (!(field instanceof PDFTextField)) continue;
+    const name = field.getName();
+    let val = field.getText() ?? "";
+    const spec = specs.get(name);
+    if (spec?.format && (editedNames.has(name) || editedNames.size === 0)) {
+      const formatted = formatFieldValue(val, spec.format);
+      if (formatted !== val) {
+        field.setText(formatted);
+        val = formatted;
+      }
+    }
+    current[name] = val;
+  }
+
+  const next = evaluateCalculations(current, specs);
+  for (const [name, spec] of specs) {
+    if (!spec.calc || spec.calc.sources.length === 0) continue;
+    const computed = next[name] ?? "";
+    if (computed === (current[name] ?? "")) continue;
+    try {
+      const field = form.getField(name);
+      if (field instanceof PDFTextField) {
+        field.setText(computed);
+      }
+    } catch {
+      /* target field missing or not a text field */
+    }
+  }
+}
+
+/**
+ * Re-apply declarative formats and recompute calculated text fields across
+ * the document, returning updated PDF bytes.
+ */
+export async function recalculateFormFields(pdf: ArrayBuffer): Promise<Uint8Array> {
+  await assertNotSigned(pdf, "Recalculating form fields");
+  const doc = await PDFDocument.load(pdf, { updateMetadata: false, throwOnInvalidObject: false });
+  applyFormattingAndCalculations(doc, new Set());
+  return doc.save();
 }

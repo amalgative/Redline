@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DockviewPanelApi } from "dockview-react";
+import { revealOnPage } from "../../engine/viewport/revealOnPage";
 import { useDockOrientation } from "./useDockOrientation";
 import { history } from "../../engine/commands/history";
 import { DeleteMarkupsCommand } from "../../engine/commands/markupCommands";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { EMPTY_SCENE, useSceneStore } from "../../state/sceneStore";
 import { resolvePageLabel } from "../../state/pageModelStore";
-import { markupRotation, type Markup, type RedactionMarkup } from "../../engine/scene/markup";
+import { markupBounds, markupRotation, type Markup, type RedactionMarkup } from "../../engine/scene/markup";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
 import { PanelMenu, actionItem, usePanelMenu } from "./panelMenu";
 import { docRegistry, replaceDocumentBytes } from "../../engine/documents/registry";
@@ -48,6 +49,7 @@ export function RedactionPanel({ api }: { api: DockviewPanelApi }) {
   const orientation = useDockOrientation(api, wrapRef);
   const [menu, setMenu] = useState<{ x: number; y: number; mark: RedactionMarkup } | null>(null);
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
+  const activeTool = useSceneStore((s) => s.activeTool);
   const scene = useSceneStore((s) => (activeDocId ? s.scenes[activeDocId] : undefined) ?? EMPTY_SCENE);
 
   const marks = useMemo(
@@ -99,6 +101,10 @@ export function RedactionPanel({ api }: { api: DockviewPanelApi }) {
   const [busy, setBusy] = useState(false);
   const [report, setReport] = useState<ApplyRedactionsResult | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (marks.length === 0) setConfirming(false);
+  }, [marks.length]);
 
   /*
    * ⚠ The Menu Bar's Apply Redactions asks through the bus rather than doing the
@@ -208,11 +214,18 @@ export function RedactionPanel({ api }: { api: DockviewPanelApi }) {
     if (!activeDocId) return;
     useDocumentsStore.getState().setCurrentPage(activeDocId, m.page);
     useSceneStore.getState().setSelection(activeDocId, [m.id]);
+    revealOnPage({ docId: activeDocId, page: m.page, rect: markupBounds(m), mode: "center" });
   };
 
   const remove = (m: RedactionMark) => {
     if (!activeDocId) return;
     history.execute(new DeleteMarkupsCommand(activeDocId, [m.id]));
+  };
+
+  const clearAll = () => {
+    setConfirming(false);
+    if (!activeDocId || !marks.length) return;
+    history.execute(new DeleteMarkupsCommand(activeDocId, marks.map((m) => m.id)));
   };
 
   /**
@@ -249,33 +262,43 @@ export function RedactionPanel({ api }: { api: DockviewPanelApi }) {
           easiest to assume and worst to get wrong.
         */}
         <button
-          className="tool"
+          className={`tool${activeTool === "redaction" ? " active" : ""}`}
           onClick={rectTool}
           disabled={!activeDocId}
-          title="Drag a box over content to MARK it — Apply Redactions is what removes it"
+          title="Drag to mark an area for redaction"
         >
-          Rectangle Redact
+          Rectangle
         </button>
         <button
-          className="tool"
+          className={`tool${activeTool === "redactselect" ? " active" : ""}`}
           onClick={selectTool}
           disabled={!activeDocId}
-          title="Select text to MARK each run — Apply Redactions is what removes it"
+          title="Select text to mark for redaction"
         >
-          Select Redact
+          Select Text
         </button>
         <button
-          className="tool"
+          className={marks.length > 0 ? "btn" : "tool"}
           onClick={() => setConfirming(true)}
           disabled={!activeDocId || marks.length === 0 || busy}
           title={
             marks.length === 0
               ? "Nothing is marked"
-              : "Purge the marked content from the file. This cannot be undone."
+              : "Purge marked content from the file. This cannot be undone."
           }
         >
-          {busy ? "Applying…" : "Apply Redactions…"}
+          {busy ? "Applying…" : marks.length > 0 ? `Apply (${marks.length})…` : "Apply…"}
         </button>
+        {marks.length > 0 && (
+          <button
+            className="tool"
+            onClick={clearAll}
+            disabled={busy}
+            title="Remove all queued redaction marks (undoable)"
+          >
+            Clear all
+          </button>
+        )}
       </div>
 
       {/*
@@ -285,27 +308,27 @@ export function RedactionPanel({ api }: { api: DockviewPanelApi }) {
       */}
       <SearchRedact activeDocId={activeDocId} />
 
-      {/* ⚠⚠ Stated plainly and permanently, not as a dismissible toast. This
-          sentence used to end by saying the purge had not shipped; it has, and
-          what is permanently true is the other half — a MARK is only a cover
-          until Apply is pressed. Someone will otherwise assume a black box
-          means the data is gone. */}
-      <p className="pnl-note err">
-        A mark <strong>covers</strong> content — it does not remove it. Until you
-        <strong> Apply</strong>, the text under a mark is still in the file and still extractable.
+      {/* ⚠⚠ Stated plainly and permanently, not as a dismissible toast. */}
+      <p className={marks.length > 0 ? "pnl-note err" : "pnl-note"}>
+        Marks only preview redactions — content stays in the file until you click{" "}
+        <strong>Apply</strong>.
       </p>
 
       {confirming && (
-        <p className="pnl-note--warn">
-          Purge the marked content from {marks.length} mark{marks.length === 1 ? "" : "s"}?
-          <strong> This cannot be undone</strong> — it rewrites the document, and Undo will not bring it back.
-          <button className="tool" onClick={runApply} disabled={busy}>
-            {busy ? "Applying…" : "Purge now"}
-          </button>
-          <button className="tool" onClick={() => setConfirming(false)} disabled={busy}>
-            Cancel
-          </button>
-        </p>
+        <div className="pnl-note--warn">
+          <p className="pnl-note err">
+            Permanently redact {marks.length} mark{marks.length === 1 ? "" : "s"}?{" "}
+            <strong>This cannot be undone.</strong>
+          </p>
+          <div className="pnl-btnrow">
+            <button className="btn" onClick={runApply} disabled={busy}>
+              {busy ? "Applying…" : "Purge now"}
+            </button>
+            <button className="tool" onClick={() => setConfirming(false)} disabled={busy}>
+              Cancel
+            </button>
+          </div>
+        </div>
       )}
 
       {failure && <p className="pnl-note err">Nothing was changed: {failure}</p>}
@@ -320,7 +343,7 @@ export function RedactionPanel({ api }: { api: DockviewPanelApi }) {
                 `/Alt` survived a redaction until 2026-09-18 and was extractable from the
                 saved file with the picture gone (`docs/SPIKE_A11Y.md` §2). */}
             {report.altTextsStripped > 0
-              ? `, and took the screen-reader description off ${report.altTextsStripped} emptied figure${report.altTextsStripped === 1 ? "" : "s"}`
+              ? `, stripped ${report.altTextsStripped} alt-text description${report.altTextsStripped === 1 ? "" : "s"}`
               : ""}
             .{" "}Save the document to keep the change.
           </p>
@@ -343,28 +366,16 @@ export function RedactionPanel({ api }: { api: DockviewPanelApi }) {
               {report.stranded.length === 1 ? " its" : " their"} page was refused.
             </p>
           )}
-          {/* ⚠⚠ **THE STRIP IS REPORTED BECAUSE IT CHANGES SOMETHING THE USER
-              CAN SEE AND CANNOT EXPLAIN.** `applyRedactions` removes a page's
-              `/Thumb` — a raster of the whole page, so a picture of whatever was
-              covered (the owner's ruling, 2026-09-11: strip, and report). Their
-              viewer then shows that page with no sidebar preview, and nothing
-              else would say why.
-              ⚠ It says the CONSEQUENCE and then the reassurance, in that order:
-              the sentence has to survive being read halfway.
-              ⚠ 0 of 160 pages in `fixtures/` carry one, so `fixtures/thumb.pdf`
-              exists only to let `probe-redactthumb.mjs` render this. */}
           {report.thumbsStripped > 0 && (
             <p className="pnl-note--warn">
-              {report.thumbsStripped === 1 ? "A page thumbnail was" : `${report.thumbsStripped} page thumbnails were`} removed:
-              a thumbnail is a picture of the whole page, so it still showed the content you redacted.
-              Viewers regenerate {report.thumbsStripped === 1 ? "it" : "them"} from the redacted page.
+              Removed {report.thumbsStripped} cached page thumbnail{report.thumbsStripped === 1 ? "" : "s"} to prevent
+              leaks (viewers regenerate them).
             </p>
           )}
           {report.inferredExtents > 0 && (
             <p className="pnl-note--warn">
-              {report.inferredExtents} inline image{report.inferredExtents === 1 ? "" : "s"} had
-              {report.inferredExtents === 1 ? " its" : " their"} extent inferred rather than computed. The removal is
-              still correct, but this page could not be read with certainty.
+              Note: {report.inferredExtents} inline image bound
+              {report.inferredExtents === 1 ? " was" : "s were"} estimated; review redacted pages before sharing.
             </p>
           )}
         </>
@@ -375,7 +386,8 @@ export function RedactionPanel({ api }: { api: DockviewPanelApi }) {
           <p className="pnl-note">Open a document to mark content for redaction.</p>
         ) : marks.length === 0 ? (
           <p className="pnl-note">
-            Nothing marked. <strong>Mark</strong>, then drag a box over the content you want redacted.
+            No marks queued. Use <strong>Rectangle</strong>, <strong>Select Text</strong>, or <strong>Find</strong>{" "}
+            above to mark content.
           </p>
         ) : (
           <ul className="pnl-flags" role="list">

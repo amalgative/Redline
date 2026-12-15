@@ -16,6 +16,7 @@ import {
 } from "../../ipc/commands";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { useSettingsStore } from "../../state/settingsStore";
+import { confirmAction } from "../../state/confirmStore";
 import {
   DEFAULT_APPEARANCE,
   drawAppearancePreview,
@@ -206,8 +207,7 @@ export function DigitalIds() {
           <section>
             <h4>Your signing identities</h4>
             <p className="hint">
-              Signing writes a cryptographically signed copy of the PDF without altering the original file. Keys stay
-              encrypted in your local store.
+              Signing saves a signed copy; originals stay untouched. Private keys remain encrypted locally.
             </p>
 
             {ids.length === 0 && <p className="pnl-note">No digital IDs. Import a .p12/.pfx, or generate a new ID.</p>}
@@ -253,7 +253,12 @@ export function DigitalIds() {
                     className="act-move"
                     aria-label={`Delete ${d.subject}`}
                     disabled={busy}
-                    onClick={() => run(() => idDelete(d.id))}
+                    onClick={() =>
+                      void confirmAction({
+                        message: `Delete digital ID “${d.subject}”? The private key will be permanently removed from this device.`,
+                        confirmLabel: "Delete ID",
+                      }).then((ok) => ok && run(() => idDelete(d.id)))
+                    }
                   >
                     ✕
                   </button>
@@ -702,8 +707,8 @@ export function DigitalIds() {
               </div>
               <p className="hint">
                 {timestampUrl.trim()
-                  ? "Signing contacts this authority and sends a hash of the signature (never the document). If unreachable, signing refuses."
-                  : "Optional. Without a TSA, signing time uses this computer's clock."}
+                  ? "Sends a signature hash (not the PDF) to this TSA. Signing fails if unreachable."
+                  : "Optional. Without a TSA, signing time uses this device's clock."}
               </p>
             </section>
           </>

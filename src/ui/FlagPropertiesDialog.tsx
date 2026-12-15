@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { FLAG_DEFAULT_COLOR, FLAG_GREEN, type FlagView } from "../engine/flags/flags";
+import { useModalEscape } from "./useModalEscape";
 
 /**
  * Flag Properties (Feature_list.md §1600-1613). DISTINCT from a linked flag's
@@ -48,6 +49,8 @@ export function FlagPropertiesDialog({ flag, onClose, onApply }: Props) {
     setAsDefault(false);
   }, [flag]);
 
+  useModalEscape(!!flag, onClose, { capture: true });
+
   if (!flag) return null;
 
   const submit = () => {
@@ -57,12 +60,18 @@ export function FlagPropertiesDialog({ flag, onClose, onApply }: Props) {
 
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "Enter") submit();
-    else if (e.key === "Escape") onClose();
   };
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} onKeyDown={onKey}>
+      <div
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Flag Properties"
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={onKey}
+      >
         <header className="modal-head">
           <strong>Flag Properties</strong>
           <span className="hint">{flag.linked ? "Linked flag" : "Unlinked flag"}</span>
@@ -90,7 +99,7 @@ export function FlagPropertiesDialog({ flag, onClose, onApply }: Props) {
                 className="flag-color-input"
                 value={color}
                 onChange={(e) => setColor(e.target.value)}
-                title="Custom colour"
+                title="Custom color"
               />
             </div>
           </div>
@@ -119,7 +128,7 @@ export function FlagPropertiesDialog({ flag, onClose, onApply }: Props) {
           </div>
           <p className="hint">
             {flag.linked
-              ? "Title and colour also change this flag's markup on the sheet — they cannot differ. Bold/italic styles the Flags panel row only; the markup's font lives in Markup Properties."
+              ? "Title and color also change this flag's markup on the sheet — they cannot differ. Bold/italic styles the Flags panel row only; the markup's font lives in Markup Properties."
               : "This flag exists only in the Flags panel — it draws nothing on the sheet."}
           </p>
           {!flag.linked && (

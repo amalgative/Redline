@@ -149,14 +149,24 @@ export async function pickDocumentSource(): Promise<PickedDoc | null> {
     const input = document.createElement("input");
     input.type = "file";
     input.accept = ".pdf,application/pdf";
+    input.style.display = "none";
+    let settled = false;
+    const done = (val: { kind: "bytes"; name: string; bytes: ArrayBuffer } | null) => {
+      if (settled) return;
+      settled = true;
+      input.remove();
+      resolve(val);
+    };
     input.onchange = () => {
       const f = input.files?.[0];
-      if (!f) return resolve(null);
+      if (!f) return done(null);
       const reader = new FileReader();
-      reader.onload = () => resolve({ kind: "bytes", name: f.name, bytes: reader.result as ArrayBuffer });
-      reader.onerror = () => resolve(null);
+      reader.onload = () => done({ kind: "bytes", name: f.name, bytes: reader.result as ArrayBuffer });
+      reader.onerror = () => done(null);
       reader.readAsArrayBuffer(f);
     };
+    input.addEventListener("cancel", () => done(null));
+    document.body.appendChild(input);
     input.click();
   });
 }
@@ -492,7 +502,7 @@ export async function settingsSave(json: string): Promise<void> {
  */
 export const SECRETS_UNAVAILABLE_IN_BROWSER =
   "API keys can only be set in the desktop app. A browser has no secure place to keep one, and " +
-  "the desktop build reads it in Rust so it is never handed to the page. Providers that need no " +
+  "the desktop app stores it locally outside the page. Providers that need no " +
   "key are unaffected and still work here.";
 
 /** Store one provider's API key. A blank key clears it. */

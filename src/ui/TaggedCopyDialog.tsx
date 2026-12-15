@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { defaultSheetDescription, describeTagRefusal, readTagFacts, saveTaggedCopy, type TagFacts, type TaggedCopy } from "../engine/a11y/tagDocument";
 import { DESCRIPTION_IS_YOURS, FIGURE_COST, describeTaggedCopy, someOf } from "../engine/a11y/tagText";
+import { useModalEscape } from "./useModalEscape";
 
 /**
  * Document ▸ Save a Tagged Copy… — `spec.md` §34.6, Phase 1.
@@ -81,8 +82,10 @@ export function TaggedCopyDialog({ open, documentName, bake, pageLabels, appLang
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  if (!open) return null;
   const busy = phase.kind === "reading" || phase.kind === "tagging";
+  useModalEscape(open && !busy, onClose);
+
+  if (!open) return null;
 
   const tag = async () => {
     if (phase.kind !== "form") return;
@@ -107,7 +110,7 @@ export function TaggedCopyDialog({ open, documentName, bake, pageLabels, appLang
 
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal pdfa-dialog" data-tagcopy-dialog onClick={(e) => e.stopPropagation()}>
+      <div className="modal pdfa-dialog" role="dialog" aria-modal="true" aria-label="Save a Tagged Copy" data-tagcopy-dialog onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
           <strong>Save a Tagged Copy</strong>
           <span className="hint">{documentName}</span>

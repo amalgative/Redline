@@ -20,6 +20,7 @@ import {
   type StructureNode,
 } from "../../engine/bookmarks/structures";
 import { confirmAction } from "../../state/confirmStore";
+import { promptAction } from "../../state/promptStore";
 import { conductor } from "../../engine/conductor/conductor";
 import { PanelMenu, actionItem, uiItem, usePanelMenu } from "./panelMenu";
 
@@ -91,6 +92,13 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
   const [readError, setReadError] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
+  const [filter, setFilter] = useState("");
+  const [editing, setEditing] = useState<{ key: string; value: string } | null>(null);
+  const [dragKey, setDragKey] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ key: string; pos: "before" | "inside" | "after" } | null>(null);
+  const skipBlurRef = useRef(false);
+  const isDescendantKey = (ancestor: string, candidate: string) =>
+    candidate === ancestor || candidate.startsWith(`${ancestor}.`);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const focusedBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -103,6 +111,8 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
     // and a Revu file's own collapse state is invisible.
     setCollapsed(collapsedKeysOf(rt?.outline ?? []));
     setFocusedKey(null);
+    setEditing(null);
+    setFilter("");
     setReadError(null);
     if (!rt || rt.outline !== undefined) return;
     let cancelled = false;
@@ -135,10 +145,36 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
   }, [rt]);
 
   const outline = rt?.outline;
-  const rows = useMemo(
-    () => (outline ? flatten(outline, collapsed) : []),
-    [outline, collapsed],
-  );
+  const q = filter.trim().toLowerCase();
+  const rows = useMemo(() => {
+    if (!outline) return [];
+    const flat = flatten(outline, q ? new Set() : collapsed);
+    return q ? flat.filter((r) => r.node.title.toLowerCase().includes(q)) : flat;
+  }, [outline, collapsed, q]);
+  const hasAnyChildren = useMemo(() => {
+    const walk = (ns: readonly OutlineNode[]): boolean =>
+      ns.some((n) => n.children.length > 0 || walk(n.children));
+    return outline ? walk(outline) : false;
+  }, [outline]);
+  const toggleAllCollapsed = () => {
+    if (!outline) return;
+    if (collapsed.size > 0) {
+      setCollapsed(new Set());
+      return;
+    }
+    const keys = new Set<string>();
+    const collect = (ns: readonly OutlineNode[], prefix = "") => {
+      ns.forEach((n, i) => {
+        const k = prefix ? `${prefix}.${i}` : String(i);
+        if (n.children.length > 0) {
+          keys.add(k);
+          collect(n.children, k);
+        }
+      });
+    };
+    collect(outline);
+    setCollapsed(keys);
+  };
   const indexOfKey = useMemo(() => {
     const m = new Map<string, number>();
     rows.forEach((r, i) => m.set(r.key, i));
@@ -208,9 +244,14 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
    * copies of; a menu that appended while the button inserted would be a
    * difference nobody could see until they used both.
    */
-  const newBookmarkParams = (): Record<string, unknown> | null => {
+  const newBookmarkParams = async (): Promise<Record<string, unknown> | null> => {
     if (!activeDocId) return null;
-    const title = window.prompt("Bookmark name", `Page ${(currentPage ?? 0) + 1}`);
+    const title = await promptAction({
+      title: "Add Bookmark",
+      label: "Name",
+      initial: `Page ${(currentPage ?? 0) + 1}`,
+      confirmLabel: "Add",
+    });
     if (title === null || !title.trim()) return null;
     const p = focusedKey ? pathOfKey(focusedKey) : null;
     return {
@@ -231,8 +272,16 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
    * an AI-added bookmark and not a drafter-added one.
    */
   const addBookmark = () => {
-    const params = newBookmarkParams();
-    if (params) void conductor.dispatch("bookmark.create", params);
+    void newBookmarkParams().then(async (params) => {
+      if (!params) return;
+      const res = await conductor.dispatch("bookmark.create", params);
+      if (res.ok) {
+        const createdPath = (res.result as { path?: number[] } | null)?.path;
+        if (Array.isArray(createdPath) && createdPath.length > 0) {
+          setFocusedKey(createdPath.join("."));
+        }
+      }
+    });
   };
 
   const renameBookmark = () => {
@@ -240,9 +289,17 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
     const p = pathOfKey(focusedKey);
     const cur = nodeAt(rt.outline ?? [], p);
     if (!cur) return;
-    const title = window.prompt("Bookmark name", cur.title);
-    if (title === null || !title.trim()) return;
-    edit((t) => updateAt(t, p, (n) => ({ ...n, title: title.trim() })));
+    setEditing({ key: focusedKey, value: cur.title });
+  };
+
+  const commitRename = () => {
+    if (!editing) return;
+    const title = editing.value.trim();
+    const key = editing.key;
+    setEditing(null);
+    if (!title) return;
+    const p = pathOfKey(key);
+    edit((t) => updateAt(t, p, (n) => ({ ...n, title })));
   };
 
   const deleteBookmark = async () => {
@@ -364,6 +421,11 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
         e.preventDefault();
         navigate(rows[cur]);
         break;
+      case "F2":
+        if (cur < 0) return;
+        e.preventDefault();
+        renameBookmark();
+        break;
       default:
         break;
     }
@@ -448,7 +510,7 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
         <button className="tool" onClick={() => setOpenStructureId(null)} aria-label="Close structure">Close</button>
       </div>
       {openStructure.nodes.length === 0 ? (
-        <p className="pnl-note">This structure has no objects. <strong>Manage…</strong> adds them.</p>
+        <p className="pnl-note">No items. Use <strong>Manage…</strong> to add some.</p>
       ) : (
         structureRows.map(({ node, depth, willBe }) => (
           <div
@@ -484,33 +546,48 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
   const toolbar = (
     <>
       <div className="pnl-toolbar">
-        <button className="tool" onClick={addBookmark} disabled={!activeDocId} title="Add a bookmark to the current page">Add</button>
-        <button className="tool" onClick={renameBookmark} disabled={!hasSel} title="Rename the selected bookmark">Rename</button>
-        <button className="tool" onClick={() => void deleteBookmark()} disabled={!hasSel} title="Delete the selected bookmark and its children">Delete</button>
-        <button className="tool" onClick={setDestination} disabled={!hasSel} title="Point the selected bookmark at the page on screen">Set Target</button>
-        {/* §1453 — acts on the WHOLE tree, so it needs no selection. ⚠ Deliberately
-            NOT in the row menu: that menu acts on the focused row, and the
-            panel-row baseline test is what caught the mistake. */}
-        <button className="tool" onClick={saveCollapseState} disabled={!outline?.length} title="Save the current expand/collapse state into the document">Save Collapse</button>
+        <button className="tool" onClick={addBookmark} disabled={!activeDocId} title="Add bookmark on current page">Add</button>
+        <button className="tool" onClick={renameBookmark} disabled={!hasSel} title="Rename selected (F2)">Rename</button>
+        <button className="tool" onClick={() => void deleteBookmark()} disabled={!hasSel} title="Delete selected">Delete</button>
+        <button className="tool" onClick={setDestination} disabled={!hasSel} title="Point at current page">Target</button>
+        <button className="tool" onClick={saveCollapseState} disabled={!outline?.length} title="Save expand/collapse state into document">Save State</button>
       </div>
       <div className="pnl-toolbar">
         <button className="tool" onClick={() => nudge(-1)} disabled={!hasSel} title="Move up">↑</button>
         <button className="tool" onClick={() => nudge(1)} disabled={!hasSel} title="Move down">↓</button>
         <button className="tool" onClick={outdent} disabled={!hasSel} title="Outdent">←</button>
-        <button className="tool" onClick={indent} disabled={!hasSel} title="Indent under the bookmark above">→</button>
+        <button className="tool" onClick={indent} disabled={!hasSel} title="Indent">→</button>
+        <button
+          className="tool"
+          onClick={toggleAllCollapsed}
+          disabled={!hasAnyChildren}
+          title={collapsed.size > 0 ? "Expand all" : "Collapse all"}
+        >
+          {collapsed.size > 0 ? "Expand All" : "Collapse All"}
+        </button>
         <span className="spacer" style={{ flex: 1 }} />
-        {/* §1539 — "go to Bookmarks > Structures and select the desired
-            Structure. That structure tree appears." */}
         <button
           className="tool"
           aria-label="Structures"
-          title="Show a bookmark structure's tree"
+          title="Bookmark structures"
           onClick={() => setOpenStructureId((cur) => (cur ? null : structures[0]?.id ?? null))}
           disabled={!structures.length}
         >
           Structures
         </button>
       </div>
+      {outline && outline.length >= 4 && (
+        <div style={{ padding: "4px 6px" }}>
+          <input
+            className="pnl-inp"
+            type="text"
+            value={filter}
+            placeholder="Filter bookmarks…"
+            aria-label="Filter bookmarks"
+            onChange={(e) => setFilter(e.target.value)}
+          />
+        </div>
+      )}
     </>
   );
 
@@ -600,7 +677,7 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
           label: `Structure: ${st.title}`,
           separatorBefore: i === 0,
           disabled: true,
-          title: "§1463 — add a bookmark from this predefined structure",
+          title: "Add a bookmark from this predefined structure",
           onClick: () => {},
         },
         ...leaves.map((l) => ({ ...l, disabled: !activeDocId })),
@@ -647,24 +724,12 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
         >
           {readError ? (
             <>
-              {/*
-                ⚠⚠ A document whose outline we could not READ must not be
-                described as one with NO bookmarks. The sentence below is a
-                statement about the user's file, and it was being made on the
-                strength of a swallowed error.
-                ⚠ `pnl-note err` — both classes already exist and are used by
-                FlagsPanel, SpacesPanel and RedactionPanel. No new class is
-                introduced here, which is the one thing `ui/classNames.test.ts`
-                could not have caught for me.
-              */}
-              This document&apos;s bookmarks could not be read ({readError}). They are not shown,
-              and this panel is not saying the document has none.
+              Could not read bookmarks ({readError}).
             </>
+          ) : q ? (
+            <>No matching bookmarks.</>
           ) : (
-            <>
-              No bookmarks in this document. <strong>Add</strong> creates one pointing at the page
-              you are on, and a right-click offers the bookmark Structures.
-            </>
+            <>No bookmarks in this document. Click <strong>Add</strong> to add one.</>
           )}
         </p>
         <PanelMenu anchor={bgMenu.anchor} items={bgItems} onClose={bgMenu.close} />
@@ -715,65 +780,155 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
                 className="bmk-row-outer"
                 style={{ transform: `translateY(${v.start}px)`, height: v.size }}
               >
-                <button
-                  ref={focused ? focusedBtnRef : undefined}
-                  tabIndex={focused ? 0 : -1}
-                  className={`bmk-row${active ? " active" : ""}${node.pageIndex == null ? " header" : ""}`}
-                  style={{ paddingLeft: 4 + depth * INDENT }}
-                  onClick={() => {
-                    setFocusedKey(key);
-                    navigate(row);
-                  }}
-                  // ⚠ SELECT FIRST, then open. Every item acts on the focused
-                  // row, so a menu opened on a row the user had not selected
-                  // would silently act on a different bookmark — the Pages
-                  // panel sets the current page here for exactly this reason.
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    setFocusedKey(key);
-                    setMenu({ x: e.clientX, y: e.clientY });
-                  }}
-                  onFocus={() => setFocusedKey(key)}
-                  title={node.title}
-                >
-                  <span
-                    className="bmk-twisty"
-                    role="presentation"
-                    onClick={(e) => {
-                      if (!hasChildren) return;
-                      e.stopPropagation();
-                      toggle(key);
-                    }}
+                {editing?.key === key ? (
+                  <div
+                    className={`bmk-row${active ? " active" : ""}`}
+                    style={{ paddingLeft: 4 + (q ? 0 : depth) * INDENT }}
                   >
-                    {hasChildren && (
-                      <svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true">
-                        <path
-                          d={expanded ? "M3 5.5 8 10.5 13 5.5" : "M5.5 3 10.5 8 5.5 13"}
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                      </svg>
-                    )}
-                  </span>
-                  {/* §1516 — the bookmark's own colour. ⚠ `undefined` rather
-                      than a fallback, so a bookmark with no colour inherits the
-                      panel's theme and stays readable in dark mode; hard-coding
-                      black here would make every uncoloured row invisible on a
-                      dark background. */}
-                  <span
-                    className="bmk-label"
+                    <input
+                      className="pnl-inp"
+                      autoFocus
+                      value={editing.value}
+                      aria-label={`Rename ${node.title}`}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => setEditing({ key, value: e.target.value })}
+                      onBlur={() => {
+                        if (skipBlurRef.current) {
+                          skipBlurRef.current = false;
+                          return;
+                        }
+                        commitRename();
+                      }}
+                      onKeyDown={(e) => {
+                        e.stopPropagation();
+                        if (e.key === "Enter") {
+                          skipBlurRef.current = true;
+                          commitRename();
+                        }
+                        if (e.key === "Escape") {
+                          skipBlurRef.current = true;
+                          setEditing(null);
+                        }
+                      }}
+                    />
+                  </div>
+                ) : (
+                  <button
+                    ref={focused ? focusedBtnRef : undefined}
+                    tabIndex={focused ? 0 : -1}
+                    draggable={!q && editing === null}
+                    className={`bmk-row${active ? " active" : ""}${node.pageIndex == null ? " header" : ""}`}
                     style={{
-                      fontWeight: node.bold ? 600 : undefined,
-                      fontStyle: node.italic ? "italic" : undefined,
-                      color: node.color || undefined,
+                      paddingLeft: 4 + (q ? 0 : depth) * INDENT,
+                      ...(dragKey === key ? { opacity: 0.45 } : {}),
+                      ...(dropTarget?.key === key && dropTarget.pos === "before"
+                        ? { boxShadow: "inset 0 2px 0 var(--accent)" }
+                        : dropTarget?.key === key && dropTarget.pos === "after"
+                          ? { boxShadow: "inset 0 -2px 0 var(--accent)" }
+                          : dropTarget?.key === key && dropTarget.pos === "inside"
+                            ? { outline: "1px solid var(--accent)" }
+                            : {}),
                     }}
+                    onDragStart={(e) => {
+                      setDragKey(key);
+                      e.dataTransfer.effectAllowed = "move";
+                      e.dataTransfer.setData("text/plain", key);
+                    }}
+                    onDragOver={(e) => {
+                      if (!dragKey || isDescendantKey(dragKey, key)) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = "move";
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const ratio = rect.height > 0 ? (e.clientY - rect.top) / rect.height : 0.5;
+                      const pos: "before" | "inside" | "after" =
+                        ratio < 0.25 ? "before" : ratio > 0.75 ? "after" : "inside";
+                      if (dropTarget?.key !== key || dropTarget.pos !== pos) {
+                        setDropTarget({ key, pos });
+                      }
+                    }}
+                    onDragLeave={() => {
+                      if (dropTarget?.key === key) setDropTarget(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      if (dragKey && dropTarget && !isDescendantKey(dragKey, dropTarget.key)) {
+                        const from = pathOfKey(dragKey);
+                        const targetPath = pathOfKey(dropTarget.key);
+                        const to =
+                          dropTarget.pos === "before"
+                            ? targetPath
+                            : dropTarget.pos === "after"
+                              ? [...targetPath.slice(0, -1), targetPath[targetPath.length - 1] + 1]
+                              : [...targetPath, node.children.length];
+                        edit((t) => moveTo(t, from, to));
+                        if (dropTarget.pos === "inside") {
+                          setCollapsed((prev) => {
+                            const next = new Set(prev);
+                            next.delete(dropTarget.key);
+                            return next;
+                          });
+                        }
+                      }
+                      setDragKey(null);
+                      setDropTarget(null);
+                    }}
+                    onDragEnd={() => {
+                      setDragKey(null);
+                      setDropTarget(null);
+                    }}
+                    onClick={() => {
+                      setFocusedKey(key);
+                      navigate(row);
+                    }}
+                    // ⚠ SELECT FIRST, then open. Every item acts on the focused
+                    // row, so a menu opened on a row the user had not selected
+                    // would silently act on a different bookmark — the Pages
+                    // panel sets the current page here for exactly this reason.
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setFocusedKey(key);
+                      setMenu({ x: e.clientX, y: e.clientY });
+                    }}
+                    onFocus={() => setFocusedKey(key)}
+                    title={node.title}
                   >
-                    {node.title || "(untitled)"}
-                  </span>
-                </button>
+                    {!q && (
+                      <span
+                        className="bmk-twisty"
+                        role="presentation"
+                        onClick={(e) => {
+                          if (!hasChildren) return;
+                          e.stopPropagation();
+                          toggle(key);
+                        }}
+                      >
+                        {hasChildren && (
+                          <svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true">
+                            <path
+                              d={expanded ? "M3 5.5 8 10.5 13 5.5" : "M5.5 3 10.5 8 5.5 13"}
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          </svg>
+                        )}
+                      </span>
+                    )}
+                    {/* §1516 — the bookmark's own colour. */}
+                    <span
+                      className="bmk-label"
+                      style={{
+                        fontWeight: node.bold ? 600 : undefined,
+                        fontStyle: node.italic ? "italic" : undefined,
+                        color: node.color || undefined,
+                      }}
+                    >
+                      {node.title || "(untitled)"}
+                    </span>
+                  </button>
+                )}
               </div>
             );
           })}

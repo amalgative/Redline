@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { confirmAction } from "../../state/confirmStore";
 import { useProfilesStore } from "../../state/profilesStore";
 import { ProfileCreator } from "../ProfileCreator";
 
@@ -11,10 +12,7 @@ export function ProfilesSettings() {
   return (
     <section>
       <p className="hint">
-        A profile is a saved snapshot of every setting (theme, layout,
-        toolbar / activity-bar arrangement, units, defaults…). Apply one to
-        switch your whole setup on the fly. Saving captures the current
-        settings; applying replaces them.
+        Profiles store a complete snapshot of your settings (theme, layout, units, and defaults) for instant switching.
       </p>
 
       <h4>Saved profiles</h4>
@@ -35,7 +33,22 @@ export function ProfilesSettings() {
             <button className="tool" onClick={() => useProfilesStore.getState().apply(p.id)}>Apply</button>
             <button className="tool" title="Overwrite with the current settings"
               onClick={() => useProfilesStore.getState().overwrite(p.id)}>Update</button>
-            <button className="tool danger" onClick={() => useProfilesStore.getState().remove(p.id)}>Delete</button>
+            <button
+              type="button"
+              className="tool danger"
+              onClick={async () => {
+                if (
+                  await confirmAction({
+                    message: `Delete profile “${p.name || "Untitled"}”?`,
+                    confirmLabel: "Delete",
+                  })
+                ) {
+                  useProfilesStore.getState().remove(p.id);
+                }
+              }}
+            >
+              Delete
+            </button>
           </span>
         </div>
       ))}

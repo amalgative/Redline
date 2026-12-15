@@ -22,11 +22,11 @@ const RULER_UNITS: { value: UserSettings["behavior"]["rulerUnit"]; label: string
   { value: "auto", label: "Auto (follow drawing scale)" },
   { value: "pt", label: "Points" },
   { value: "in", label: "Inches" },
-  { value: "mm", label: "Millimetres" },
-  { value: "cm", label: "Centimetres" },
+  { value: "mm", label: "Millimeters" },
+  { value: "cm", label: "Centimeters" },
 ];
 
-/** Theme presets, sheet display, viewport aids, interface scale, and custom colour tokens. */
+/** Theme presets, sheet display, viewport aids, interface scale, and custom color tokens. */
 export function ThemeSettings() {
   const settings = useSettingsStore((s) => s.settings);
   const update = useSettingsStore((s) => s.update);
@@ -67,14 +67,12 @@ export function ThemeSettings() {
         />
       </label>
       <p className="hint">
-        Dim veils the whole viewport to cut glare; Invert renders the sheet dark to reduce eye
-        strain — markups keep their colours either way. View-only, never saved into the file.
-        Also on the menu bar and under View ▸ Sheet Display.
+        Dim reduces glare; Invert uses a dark sheet while preserving markup colors (view-only, also in View ▸ Sheet Display).
       </p>
 
       <h4>Viewport aids</h4>
       <label className="frow">
-        <span>Crosshair colour</span>
+        <span>Crosshair color</span>
         <input type="color" value={settings.behavior.crosshairColor}
           onChange={(e) => setBehavior({ crosshairColor: e.target.value })} /></label>
       <label className="frow">
@@ -87,9 +85,7 @@ export function ThemeSettings() {
         />
       </label>
       <p className="hint">
-        Auto follows the drawing: a calibrated sheet reads in real units, an uncalibrated one in
-        points. Picking a unit measures the paper instead (72 pt = 1 in), ignoring scale.
-        Toggle the rulers and crosshair under View.
+        Auto follows drawing scale (real units when calibrated, points otherwise). Toggle rulers and crosshair under View.
       </p>
 
       <h4>Interface size</h4>
@@ -123,8 +119,7 @@ export function ThemeSettings() {
         </label>
       ))}
       <p className="hint">
-        Colors apply live across the app. Editing any color switches the preset to
-        “Custom”; pick a preset to reset. The theme travels with this settings template.
+        Colors apply live and travel with your settings; editing any color switches the preset to Custom.
       </p>
     </section>
   );

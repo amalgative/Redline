@@ -16,6 +16,7 @@ import { HuddleSession, joinHuddle, serverBase } from "../../ipc/huddleClient";
 import type { JoinHuddleRequest } from "../../ipc/huddleProtocol";
 import { enterHuddle, useHuddleStore } from "../huddleSession";
 import { CLOUD_NOT_AVAILABLE, HUDDLE_CODE_WARNING, rememberHuddle } from "./huddlesModel";
+import { useModalEscape } from "../useModalEscape";
 
 export interface JoinPrefill {
   server?: string;
@@ -39,6 +40,7 @@ export function JoinHuddleDialog({ onClose, servers, prefill = {} }: { onClose: 
   const [needsCode, setNeedsCode] = useState(false);
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
+  useModalEscape(!busy, onClose);
   const [message, setMessage] = useState<string | null>(null);
 
   const ready = server.trim() !== "" && code.trim() !== "" && identity.trim() !== "";
@@ -99,7 +101,7 @@ export function JoinHuddleDialog({ onClose, servers, prefill = {} }: { onClose: 
 
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal" data-testid="huddle-join" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Join a Huddle" data-testid="huddle-join" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head"><strong>Join a Huddle</strong></header>
         <div className="modal-body">
           <p className="hint" data-testid="huddle-cloud-note">{CLOUD_NOT_AVAILABLE}</p>
@@ -110,7 +112,7 @@ export function JoinHuddleDialog({ onClose, servers, prefill = {} }: { onClose: 
           </label>
           <label className="frow">
             <span>Code</span>
-            <input className="pnl-input" data-testid="huddle-join-code" value={code} placeholder="ABCD-EFGH-JKMN" onChange={(e) => setCode(e.target.value)} />
+            <input className="pnl-input" data-testid="huddle-join-code" autoFocus value={code} placeholder="ABCD-EFGH-JKMN" onChange={(e) => setCode(e.target.value)} />
           </label>
           <p className="hint">{HUDDLE_CODE_WARNING}</p>
           <label className="frow">
@@ -151,6 +153,15 @@ export function JoinHuddleDialog({ onClose, servers, prefill = {} }: { onClose: 
             className="btn"
             data-testid="huddle-join-go"
             disabled={busy || !ready || (needsCode && sent && verifyCode.replace(/\D/g, "").length !== 6)}
+            title={
+              busy
+                ? "Joining…"
+                : !ready
+                  ? "Enter server, code, and your name"
+                  : needsCode && sent && verifyCode.replace(/\D/g, "").length !== 6
+                    ? "Enter the 6-digit emailed verification code"
+                    : undefined
+            }
             onClick={() => void attempt(needsCode && verifyCode.replace(/\D/g, "").length === 6 ? { verificationCode: verifyCode.replace(/\D/g, "") } : {})}
           >
             {busy ? "Joining…" : "Join"}

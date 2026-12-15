@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { PDFDocument, PDFName, PDFString } from "pdf-lib";
-import { setFieldValues, signedFields } from "./formValues.ts";
+import { recalculateFormFields, setFieldValues, signedFields } from "./formValues.ts";
+import { setFieldProperties } from "./formWrite.ts";
 import { fixtureAbsent, FHES, wrongFixture } from "../testing/fixtures.ts";
 
 /** ⚠ SKIPPED, never passed, when the gitignored fixture is absent — `engine/testing/fixtures.ts`. */
@@ -261,4 +262,39 @@ test("dropdown and radio fields can be cleared with empty string, and multi-sele
   const d1 = await PDFDocument.load(res1.bytes);
   assert.deepEqual(d1.getForm().getDropdown("Role").getSelected(), []);
   assert.deepEqual(d1.getForm().getOptionList("Tags").getSelected(), ["A", "C"]);
+});
+
+test("setFieldValues formats values and recalculates computed fields automatically", async () => {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([400, 400]);
+  const form = doc.getForm();
+  form.createTextField("Qty").addToPage(page, { x: 10, y: 300, width: 80, height: 20 });
+  form.createTextField("Rate").addToPage(page, { x: 100, y: 300, width: 80, height: 20 });
+  form.createTextField("Total").addToPage(page, { x: 190, y: 300, width: 100, height: 20 });
+  let ab = (await doc.save()).buffer as ArrayBuffer;
+
+  const p1 = await setFieldProperties(ab, "Rate", {
+    format: { kind: "number", decimals: 2, thousands: true, currencySymbol: "$" },
+  });
+  ab = p1.buffer.slice(p1.byteOffset, p1.byteOffset + p1.byteLength) as ArrayBuffer;
+  const p2 = await setFieldProperties(ab, "Total", {
+    format: { kind: "number", decimals: 2, thousands: true, currencySymbol: "$" },
+    calc: { op: "PRD", sources: ["Qty", "Rate"] },
+  });
+  ab = p2.buffer.slice(p2.byteOffset, p2.byteOffset + p2.byteLength) as ArrayBuffer;
+
+  const res = await setFieldValues(ab, { Qty: "5", Rate: "250" });
+  assert.deepEqual(res.applied, ["Qty", "Rate"]);
+  const out = await PDFDocument.load(res.bytes);
+  assert.equal(out.getForm().getTextField("Rate").getText(), "$250.00");
+  assert.equal(out.getForm().getTextField("Total").getText(), "$1,250.00");
+
+  // recalculateFormFields recomputes when a calc rule is added after values exist.
+  const ab2 = res.bytes.buffer.slice(res.bytes.byteOffset, res.bytes.byteOffset + res.bytes.byteLength) as ArrayBuffer;
+  const p3 = await setFieldProperties(ab2, "Total", {
+    calc: { op: "SUM", sources: ["Qty", "Rate"] },
+  });
+  const recalc = await recalculateFormFields(p3.buffer.slice(p3.byteOffset, p3.byteOffset + p3.byteLength) as ArrayBuffer);
+  const out2 = await PDFDocument.load(recalc);
+  assert.equal(out2.getForm().getTextField("Total").getText(), "$255.00");
 });

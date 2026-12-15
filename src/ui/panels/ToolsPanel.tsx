@@ -9,7 +9,7 @@ import { useRail } from "./useRail";
 import { activateHangerTool } from "../../engine/toolbox/toolbox";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { LOOKING_TOOLS, useReadOnlyStore } from "../../state/readOnlyStore";
-
+import { displayShortcutForTool, toolChords } from "../../engine/input/keymap";
 /**
  * The tool chest — a dockable side panel of tools, grouped by purpose
  * (Navigation / Annotate / Draw / Measure) with a divider between groups.
@@ -26,6 +26,9 @@ export function ToolsPanel({ api }: { api: DockviewPanelApi }) {
   const toolGroups = useSettingsStore((s) => s.settings.layout.toolGroups);
   const toolGroupOrder = useSettingsStore((s) => s.settings.layout.toolGroupOrder);
   const columns = useSettingsStore((s) => s.settings.layout.toolbarColumns);
+  const shortcuts = useSettingsStore((s) => s.settings.shortcuts);
+  const extraShortcuts = useSettingsStore((s) => s.settings.extraShortcuts);
+  const baseChords = useMemo(() => toolChords(), []);
   const ref = useRef<HTMLDivElement>(null);
   const orientation = useRail(api, ref, columns);
   // Order groups per Settings, then show a group unless the user hid it there
@@ -54,20 +57,21 @@ export function ToolsPanel({ api }: { api: DockviewPanelApi }) {
             const frozen = readOnly !== null && !LOOKING_TOOLS.has(toolIdOf(t));
             const enabled = isEnabled(t) && !frozen;
             const active = enabled && activeTool === toolIdOf(t);
+            const key = displayShortcutForTool(t.id, baseChords, shortcuts, extraShortcuts);
             const tip = frozen ? (
               `${t.label} — ${readOnly.message}`
             ) : !enabled ? (
-              `${t.label} (coming soon)`
+              `${t.label} (unavailable)`
             ) : t.hint ? (
               // Definite width so the tooltip doesn't collapse to one word per line
               // when the tool rail sits against the window's right edge.
               <span style={{ display: "block", width: 210, whiteSpace: "normal", lineHeight: 1.35 }}>
                 <strong>{t.label}</strong>
-                {t.key ? ` (${t.key})` : ""}
+                {key ? ` (${key})` : ""}
                 <span style={{ display: "block", marginTop: 3, opacity: 0.78 }}>{t.hint}</span>
               </span>
             ) : (
-              `${t.label}${t.key ? ` (${t.key})` : ""}`
+              `${t.label}${key ? ` (${key})` : ""}`
             );
             return (
               <Tooltip key={t.id} content={tip}>

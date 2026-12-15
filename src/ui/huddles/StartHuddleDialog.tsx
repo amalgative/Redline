@@ -20,6 +20,7 @@ import { diskSource, openDocumentSource, uploadToHuddle, type UploadSource } fro
 import { Toggle } from "../common/Toggle";
 import { Select } from "../common/Select";
 import { CLOUD_NOT_AVAILABLE, HOST_KEY_NOTE, HUDDLE_CODE_WARNING, rememberHuddle, uploadSummary, type UploadRow } from "./huddlesModel";
+import { useModalEscape } from "../useModalEscape";
 
 type Source = UploadSource;
 
@@ -40,6 +41,7 @@ export function StartHuddleDialog({ onClose, servers }: { onClose: () => void; s
   const [disk, setDisk] = useState<Source[]>([]);
 
   const [busy, setBusy] = useState(false);
+  useModalEscape(!busy, onClose);
   const [error, setError] = useState<string | null>(null);
   const [rows, setRows] = useState<UploadRow[]>([]);
   const [made, setMade] = useState<{ code: string; hostKey: string; session: HuddleSession } | null>(null);
@@ -113,7 +115,7 @@ export function StartHuddleDialog({ onClose, servers }: { onClose: () => void; s
 
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal" data-testid="huddle-start" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Start a Huddle" data-testid="huddle-start" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head"><strong>Start a Huddle</strong></header>
         {made === null ? (
           <div className="modal-body">
@@ -130,7 +132,7 @@ export function StartHuddleDialog({ onClose, servers }: { onClose: () => void; s
             </label>
             <label className="frow">
               <span>Title</span>
-              <input className="pnl-input" data-testid="huddle-start-title" value={title} placeholder="Level 2 coordination, Rev C" onChange={(e) => setTitle(e.target.value)} />
+              <input className="pnl-input" data-testid="huddle-start-title" autoFocus value={title} placeholder="Level 2 coordination, Rev C" onChange={(e) => setTitle(e.target.value)} />
             </label>
             <label className="frow">
               <span>Your name</span>
@@ -219,7 +221,13 @@ export function StartHuddleDialog({ onClose, servers }: { onClose: () => void; s
           {made === null ? (
             <>
               <button className="tool" onClick={onClose} disabled={busy}>Cancel</button>
-              <button className="btn" data-testid="huddle-start-go" onClick={() => void start()} disabled={busy || problem !== null}>
+              <button
+                className="btn"
+                data-testid="huddle-start-go"
+                onClick={() => void start()}
+                disabled={busy || problem !== null}
+                title={busy ? "Starting…" : problem ?? undefined}
+              >
                 {busy ? "Starting…" : "Start"}
               </button>
             </>

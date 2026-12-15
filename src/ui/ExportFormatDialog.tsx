@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { parsePageRange } from "../engine/export/pageOps";
 import { Select } from "./common/Select";
 import { Toggle } from "./common/Toggle";
@@ -7,6 +7,7 @@ import { describeRasterExport, exportPagesAsImages } from "../engine/export/expo
 import { describeTextExport, exportPagesAsText } from "../engine/export/exportText";
 import { pickSaveAnyFile, pickSaveDirectory, writeFileBytes, writeTextFile } from "../ipc/commands";
 import { joinPath } from "./common/fileDialogModel";
+import { useModalEscape } from "./useModalEscape";
 
 /**
  * File ▸ Export ▸ Image / Text (Feature_list.md F13).
@@ -53,12 +54,21 @@ const isImage = (f: ExportFormat) => f === "png" || f === "jpg";
 export function ExportFormatDialog({
   open, docId, docName, pageCount, initialFormat, initialRange, onClose, onDone, onError,
 }: Props) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const [format, setFormat] = useState<ExportFormat>(initialFormat ?? "png");
   const [range, setRange] = useState("");
   const [includeMarkups, setIncludeMarkups] = useState(true);
   const [scale, setScale] = useState(2);
   const [quality, setQuality] = useState(0.9);
   const [busy, setBusy] = useState(false);
+
+  useModalEscape(open && !busy, onClose, { capture: true });
+
+  useEffect(() => {
+    if (!open) return;
+    const id = window.setTimeout(() => dialogRef.current?.focus(), 0);
+    return () => window.clearTimeout(id);
+  }, [open]);
 
   /**
    * Adopt the caller's format each time the dialog OPENS.
@@ -157,12 +167,20 @@ export function ExportFormatDialog({
 
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "Enter") void run();
-    else if (e.key === "Escape") onClose();
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} onKeyDown={onKey}>
+    <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
+      <div
+        ref={dialogRef}
+        className="modal"
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Export"
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={onKey}
+      >
         <header className="modal-head"><strong>Export</strong></header>
         <div className="modal-body">
           <label className="frow">

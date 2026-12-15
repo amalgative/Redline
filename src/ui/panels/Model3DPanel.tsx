@@ -133,12 +133,6 @@ import {
  * rather than leaving the previous row lit — a row that stays selected after you
  * deliberately clicked empty space is indistinguishable from a pick that never
  * ran.
- *
- * ⚠ **Still owed, stated so nothing reads as finished: drag-to-place is not
- * built.** An added window lands at a default rect and is then moved with the
- * ordinary grips, where Bluebeam lets you draw the frame out at placement time.
- * ⚠ And the PRC/U3D MESH, which §H10.1 rules out rather than schedules — that
- * one belongs to `panelWiring`'s registry entry, not to this clause.
  */
 export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -169,7 +163,9 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
     warnings: string[];
   } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const [treeFilter, setTreeFilter] = useState("");
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewRef = useRef<ModelView | null>(null);
@@ -252,7 +248,9 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
 
   const load = useCallback(async (label: string, bytes: Uint8Array) => {
     setProblem(null);
+    setStatus(null);
     setSelected(null);
+    setTreeFilter("");
     setActive(null);
 
     /* ⚠⚠ SNIFFED FROM THE BYTES, never from the extension. An IFC opens
@@ -309,6 +307,11 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
   }, [scanned, models, load]);
 
   const nodes = useMemo(() => (active ? flattenNodes(active.roots) : []), [active]);
+  const q = treeFilter.trim().toLowerCase();
+  const visibleNodes = useMemo(
+    () => (q ? nodes.filter((n) => n.node.label.toLowerCase().includes(q)) : nodes),
+    [nodes, q],
+  );
   const selectedNode = useMemo(() => nodes.find((n) => n.node.id === selected)?.node ?? null, [nodes, selected]);
 
   /* ── file input, for a loose .glb that never went into a PDF ────────────── */
@@ -369,12 +372,13 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
         if (added.length) useSceneStore.getState().insertMarkups(docId, added);
 
         // ⚠ A warning is not a failure — it is shown and the model is still there.
-        setProblem(
+        setStatus(
           pending.warnings.length
             ? `Added ${pending.fileName} to page ${place.page + 1}. ${pending.warnings.join(" ")}`
-            : `Added ${pending.fileName} to page ${place.page + 1} — drag its frame to move or resize it.`,
+            : `Added ${pending.fileName} to page ${place.page + 1} — drag frame to move or resize.`,
         );
       } catch (err) {
+        setStatus(null);
         setProblem(err instanceof Error ? err.message : String(err));
       } finally {
         setBusy(false);
@@ -424,6 +428,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
   const cancelPlacement = () => {
     pendingEmbedRef.current = null;
     setPlacingName(null);
+    setStatus(null);
     setProblem(null);
     useSceneStore.getState().setActiveTool("select");
   };
@@ -435,6 +440,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
     if (!file) return;
     const rt = docId ? docRegistry.get(docId) : undefined;
     setBusy(true);
+    setStatus(null);
     setProblem(null);
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
@@ -463,8 +469,8 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
         // ⚠ `document:openBytes` is the app's existing channel for a document it
         // produced itself (Overlay Pages uses it). A panel cannot open one.
         bus.emit("document:openBytes", { name: `${file.name.replace(/\.[^.]+$/, "")} (3D).pdf`, bytes: out });
-        setProblem(
-          `Created a new 3D PDF from ${file.name}.` +
+        setStatus(
+          `Created 3D PDF from ${file.name}.` +
             (kind.warnings.length ? ` ${kind.warnings.join(" ")}` : ""),
         );
         return;
@@ -473,8 +479,9 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
       pendingEmbedRef.current = { fileName: file.name, bytes, warnings: kind.warnings };
       setPlacingName(file.name);
       useSceneStore.getState().setActiveTool("snapshotregion");
-      setProblem(`Drag a rectangle on the sheet to place ${file.name}, or click Place at default size.`);
+      setStatus(`Drag on the page to place ${file.name}, or Place at default size.`);
     } catch (err) {
+      setStatus(null);
       setProblem(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
@@ -615,6 +622,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
   ];
 
   const degrade = describe3DContent(refused);
+  const hideStage = active?.kind === "ifc" || (!active && refused.length > 0);
 
   return (
     <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`} data-testid="model3d-panel">
@@ -658,16 +666,37 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
           already `preventDefault`ed, so a right-click on a tree row opens the
           row menu and this one stays shut — see `panelMenu.tsx`. */}
       <div className="pnl-body pnl-scroll" onContextMenu={bgMenu.open}>
-      <div className="m3d-stage">
+      <div
+        className="m3d-stage"
+        style={hideStage ? { height: 0, minHeight: 0, overflow: "hidden", border: "none", padding: 0 } : undefined}
+      >
         <canvas ref={canvasRef} className="m3d-canvas" data-testid="model3d-canvas" aria-label="3D model view" />
         {!active && !problem ? (
           <div className="m3d-placeholder" data-testid="model3d-empty">
-            {scanned && !models.length
-              ? "No 3D model in this document. Open a glTF, GLB or IFC file to view it."
-              : "Loading…"}
+            {!activeDocId
+              ? "Open a glTF, GLB, or IFC file to view it."
+              : scanned && !models.length
+                ? "No 3D model in this document. Open a glTF, GLB, or IFC file."
+                : "Loading…"}
           </div>
         ) : null}
       </div>
+
+      {active?.kind === "gltf" ? (
+        <div className="pnl-btnrow" style={{ flexWrap: "wrap" }}>
+          <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => viewRef.current?.frame()} title="Fit model in view">Fit</button>
+          <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => viewRef.current?.setView("iso")} title="Isometric view">Iso</button>
+          <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => viewRef.current?.setView("top")} title="Top view">Top</button>
+          <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => viewRef.current?.setView("front")} title="Front view">Front</button>
+          <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => viewRef.current?.setView("side")} title="Side view">Side</button>
+        </div>
+      ) : null}
+
+      {status ? (
+        <div className="pnl-note" data-testid="model3d-status">
+          {status}
+        </div>
+      ) : null}
 
       {problem ? (
         <div className="pnl-note pnl-note--warn" data-testid="model3d-problem">
@@ -707,8 +736,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
           example that makes it actionable. */}
       {active?.warnings.length ? (
         <div className="pnl-sub" data-testid="model3d-warnings">
-          {active.warnings.length} problem{active.warnings.length === 1 ? "" : "s"} in the file, read past:{" "}
-          {active.warnings[0]}
+          {active.warnings.length} warning{active.warnings.length === 1 ? "" : "s"}: {active.warnings[0]}
         </div>
       ) : null}
 
@@ -735,9 +763,22 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
         </div>
       ) : null}
 
+      {nodes.length >= 6 ? (
+        <div style={{ marginBottom: 4 }}>
+          <input
+            className="pnl-inp"
+            type="text"
+            value={treeFilter}
+            placeholder="Filter tree…"
+            aria-label="Filter model tree"
+            onChange={(e) => setTreeFilter(e.target.value)}
+          />
+        </div>
+      ) : null}
+
       {nodes.length ? (
         <ul className="m3d-tree" ref={treeRef} data-testid="model3d-tree" aria-label="Model tree">
-          {nodes.map(({ node, depth }) => (
+          {visibleNodes.map(({ node, depth }) => (
             <li key={node.id}>
               <button
                 className={`m3d-node${selected === node.id ? " active" : ""}`}
@@ -745,7 +786,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                    is keyed on. A probe also reads it, so the row a canvas click
                    selected can be named rather than counted. */
                 data-node-id={node.id}
-                style={{ paddingLeft: `${6 + depth * 14}px` }}
+                style={{ paddingLeft: `${6 + (q ? 0 : depth) * 14}px` }}
                 onClick={() => frameNode(node)}
                 /* ⚠ `preventDefault` is what distinguishes a row from empty
                    space — `opensBackgroundMenu` reads exactly this, and without
@@ -766,6 +807,19 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
 
       {selectedNode ? (
         <div className="m3d-props" data-testid="model3d-props">
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, marginBottom: 4 }}>
+            <strong>{selectedNode.label}</strong>
+            <button
+              type="button"
+              className="pnl-btn pnl-btn--sm"
+              onClick={() => {
+                setSelected(null);
+                viewRef.current?.select(null);
+              }}
+            >
+              Clear
+            </button>
+          </div>
           {Object.entries(selectedNode.properties).map(([k, v]) => (
             /* ⚠ No class on the key — `.pnl-kv > span:first-child` dims it.
                `pnl-label` looked like the obvious name and is defined nowhere;
@@ -781,8 +835,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                the file carries, and a panel that silently truncates is worse
                than one that admits it. */
             <div className="pnl-sub">
-              {selectedNode.extraKeysDropped} further {selectedNode.extraKeysDropped === 1 ? "property is" : "properties are"}{" "}
-              not a single value and are not shown
+              {selectedNode.extraKeysDropped} complex {selectedNode.extraKeysDropped === 1 ? "property" : "properties"} hidden
             </div>
           ) : null}
         </div>
@@ -979,6 +1032,21 @@ class ModelView {
     const subject = nodeId ? (this.byId.get(nodeId) ?? this.root) : this.root;
     this.fit(subject);
     this.setHighlight(nodeId ? subject : null);
+    this.render();
+  }
+
+  setView(preset: "iso" | "top" | "front" | "side"): void {
+    if (!this.root) return;
+    const angles =
+      preset === "top"
+        ? { theta: 0, phi: 0.08 }
+        : preset === "front"
+          ? { theta: 0, phi: Math.PI / 2 }
+          : preset === "side"
+            ? { theta: Math.PI / 2, phi: Math.PI / 2 }
+            : { theta: Math.PI / 4, phi: Math.PI / 3 };
+    this.orbit = { ...angles, distance: this.fitted };
+    this.apply();
     this.render();
   }
 

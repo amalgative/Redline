@@ -162,7 +162,7 @@ export function LineStyleSection({ sets, edit }: { sets: LineStyleSet[]; edit: S
                           type="button"
                           className="pnl-btn pnl-btn--sm"
                           data-testid={`pal-ls-add-${k}`}
-                          title={`Add a ${k} element — §725's "multiple lines, text and vector content"`}
+                          title={`Add ${k} element`}
                           onClick={() => edit(`Add ${k} element`, (list) => addElement(list, set.id, st.id, k), st.name)}
                         >
                           + {k}
@@ -191,10 +191,7 @@ export function LineStyleSection({ sets, edit }: { sets: LineStyleSet[]; edit: S
 
       {/* §725's last clause, built 2026-10-02 — where the styles go, and that a markup keeps its own copy. */}
       <p className="pnl-note" data-testid="pal-ls-use">
-        The eight built-in styles are read-only. Your styles appear in the <strong>Style</strong> list of
-        lines, polylines, polygons, rectangles and ellipses. Choosing one copies it into that markup, so
-        editing or deleting a style here does not change markups already drawn. Its sizes are as designed
-        at a line width of 1 pt and grow with the markup's width.
+        Custom styles appear in the <strong>Style</strong> picker and copy into each markup.
       </p>
     </section>
   );
@@ -228,35 +225,38 @@ function ElementRow({
         <>
           <Field
             value={el.dash.join(" ")}
+            caption="dash"
             label="Dash pattern, in points — empty is solid"
             testid={`pal-el-dash-${el.id}`}
-            width={82}
+            width={72}
             onCommit={(t) => {
               const d = parseNumberList(t, 0, 1000, 16);
               return d === null ? false : onPatch({ dash: d }, "Dash pattern");
             }}
           />
-          <Field value={String(el.width)} label="Line width, in points" width={44} onCommit={(t) => num(t, "width", "Line width")} />
+          <Field value={String(el.width)} caption="w" label="Line width (pt)" width={40} onCommit={(t) => num(t, "width", "Line width")} />
         </>
       )}
       {el.kind === "text" && (
         <>
           <Field
             value={el.text}
+            caption="txt"
             label="Text"
-            width={58}
+            width={54}
             onCommit={(t) => onPatch({ text: t }, "Element text")}
           />
-          <Field value={String(el.size)} label="Text size, in points" width={44} onCommit={(t) => num(t, "size", "Text size")} />
-          <Field value={String(el.interval)} label="Repeat every, in points" width={44} onCommit={(t) => num(t, "interval", "Repeat interval")} />
+          <Field value={String(el.size)} caption="sz" label="Text size (pt)" width={40} onCommit={(t) => num(t, "size", "Text size")} />
+          <Field value={String(el.interval)} caption="step" label="Repeat interval (pt)" width={40} onCommit={(t) => num(t, "interval", "Repeat interval")} />
         </>
       )}
       {el.kind === "vector" && (
         <>
           <Field
             value={el.points.map(([x, y]) => `${x},${y}`).join(" ")}
-            label="Points as x,y pairs in the run's own frame"
-            width={110}
+            caption="pts"
+            label="Points (x,y pairs, e.g. 0,0 4,4)"
+            width={100}
             onCommit={(t) => {
               const flat = parseNumberList(t, -1000, 1000, 64);
               if (flat === null || flat.length < 4 || flat.length % 2 !== 0) return false;
@@ -265,10 +265,10 @@ function ElementRow({
               return onPatch({ points: pts }, "Vector points");
             }}
           />
-          <Field value={String(el.interval)} label="Repeat every, in points" width={44} onCommit={(t) => num(t, "interval", "Repeat interval")} />
+          <Field value={String(el.interval)} caption="step" label="Repeat interval (pt)" width={40} onCommit={(t) => num(t, "interval", "Repeat interval")} />
         </>
       )}
-      <Field value={String(el.offset)} label="Offset across the line, in points" width={44} onCommit={(t) => num(t, "offset", "Element offset")} />
+      <Field value={String(el.offset)} caption="off" label="Offset across line (pt)" width={40} onCommit={(t) => num(t, "offset", "Element offset")} />
       <button type="button" className="pnl-btn pnl-btn--sm" aria-label={`Remove the ${el.kind} element`} onClick={onRemove}>
         ✕
       </button>

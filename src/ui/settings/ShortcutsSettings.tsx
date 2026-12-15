@@ -9,6 +9,7 @@ import {
   type Chord,
 } from "../../engine/input/keymap";
 import { useSettingsStore } from "../../state/settingsStore";
+import { confirmAction } from "../../state/confirmStore";
 
 export function ShortcutsSettings() {
   const settings = useSettingsStore((s) => s.settings);
@@ -74,6 +75,21 @@ export function ShortcutsSettings() {
       ...st,
       extraShortcuts: st.extraShortcuts.filter((_, i) => i !== index),
     }));
+  const resetAllShortcuts = async () => {
+    if (
+      await confirmAction({
+        message: "Reset all custom and added shortcuts to defaults?",
+        confirmLabel: "Reset",
+      })
+    ) {
+      useSettingsStore.getState().update((st) => ({
+        ...st,
+        shortcuts: {},
+        extraShortcuts: [],
+      }));
+    }
+  };
+  const hasCustomShortcuts = Object.keys(settings.shortcuts).length > 0 || extraShortcuts.length > 0;
   const shortcutGroups = useMemo(() => {
     const by = new Map<string, typeof shortcutBindings>();
     for (const b of shortcutBindings) {
@@ -140,10 +156,18 @@ export function ShortcutsSettings() {
         overrides on top of it.
       */}
       <p className="hint">
-        Click a shortcut and press the keys you want. <strong>Esc</strong> cancels;{" "}
-        <strong>Reset</strong> puts a tool back to its built-in key. Only your changes are
-        stored, so tools added in future arrive with their own defaults.
+        Click a shortcut and press the keys you want (<strong>Esc</strong> cancels; <strong>↺</strong> restores default). Only your overrides are stored.
       </p>
+      {hasCustomShortcuts && (
+        <div className="frow">
+          <span className="hint">
+            {Object.keys(settings.shortcuts).length + extraShortcuts.length} custom shortcut override(s)
+          </span>
+          <button type="button" className="tool danger" onClick={() => void resetAllShortcuts()}>
+            Reset all shortcuts…
+          </button>
+        </div>
+      )}
       {shortcutConflicts.length > 0 && (
         /*
           ⚠⚠ Conflicts are REPORTED, never auto-resolved. Silently

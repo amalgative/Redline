@@ -1,7 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { useLayoutStore } from "../state/layoutStore";
 import { EMPTY_SCENE, useSceneStore } from "../state/sceneStore";
 import { useDocumentsStore } from "../state/documentsStore";
+import { docRegistry } from "../engine/documents/registry";
+import { resolvePageLabel, usePageModelStore } from "../state/pageModelStore";
 import { useAppStore } from "../state/store";
 import { useSettingsStore } from "../state/settingsStore";
 import { useCalibrationStore } from "../state/calibrationStore";
@@ -70,6 +72,22 @@ export function StatusBar() {
   const pageCount = doc?.pageCount ?? 0;
   const page = doc?.currentPage ?? 0;
   const hasDoc = !!activeDocId;
+  usePageModelStore((s) => s.modelOf(activeDocId));
+  const [, bumpLabels] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    const u1 = bus.on("pages:changed", ({ docId }) => {
+      if (docId === activeDocId) bumpLabels();
+    });
+    const u2 = bus.on("document:bytesChanged", ({ docId }) => {
+      if (docId === activeDocId) bumpLabels();
+    });
+    return () => {
+      u1();
+      u2();
+    };
+  }, [activeDocId]);
+  const rtLabels = activeDocId ? docRegistry.get(activeDocId)?.pageLabels ?? null : null;
+  const sheetLabel = activeDocId ? resolvePageLabel(activeDocId, page, rtLabels) : "";
 
   // Per-element visibility (Settings ▸ Interface ▸ Status Bar).
   const sb = useSettingsStore((s) => s.settings.layout.statusBar);
@@ -89,8 +107,23 @@ export function StatusBar() {
     setEdit(null);
   };
   const commitPage = () => {
-    const n = parseInt(draft, 10);
-    if (activeDocId && Number.isFinite(n)) setCurrentPage(activeDocId, n - 1); // clamps
+    if (activeDocId) {
+      const trimmed = draft.trim();
+      const lower = trimmed.toLowerCase();
+      let matched = -1;
+      for (let i = 0; i < pageCount; i++) {
+        if (resolvePageLabel(activeDocId, i, rtLabels).toLowerCase() === lower) {
+          matched = i;
+          break;
+        }
+      }
+      if (matched >= 0) {
+        setCurrentPage(activeDocId, matched);
+      } else {
+        const n = parseInt(trimmed, 10);
+        if (Number.isFinite(n)) setCurrentPage(activeDocId, n - 1); // clamps
+      }
+    }
     setEdit(null);
   };
 
@@ -222,11 +255,11 @@ export function StatusBar() {
                claim "one page" while two are on screen. */
             pageViewMode === "single"
               ? sideBySide
-                ? "Side-by-side — showing one spread; wheel pans. Click to scroll through pages."
-                : "Single page — showing one page; wheel pans. Click to scroll through pages."
+                ? "Single spread (wheel pans) — click to scroll"
+                : "Single page (wheel pans) — click to scroll"
               : sideBySide
-                ? "Continuous side-by-side — the wheel steps a spread at a time. Click for one spread."
-                : "Scroll through pages — the wheel steps a page at a time. Click for single page."
+                ? "Continuous spreads — click for single spread"
+                : "Scroll pages — click for single page"
           }
         >
           <button
@@ -281,10 +314,10 @@ export function StatusBar() {
               Page{" "}
               <input
                 className="sb-numinput"
-                type="number"
+                type="text"
                 autoFocus
                 onFocus={(e) => e.currentTarget.select()}
-                aria-label="Page number"
+                aria-label="Page number or sheet label"
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
                 onKeyDown={(e) => {
@@ -296,13 +329,15 @@ export function StatusBar() {
               /{pageCount}
             </span>
           ) : (
-            <Tooltip content="Page — click to type a number" placement="top">
+            <Tooltip content="Page — click to type a number or sheet label" placement="top">
               <button
                 className="sb-item sb-pagelabel sb-editable"
                 aria-label="Page number (click to edit)"
-                onClick={() => beginEdit("page", String(page + 1))}
+                onClick={() => beginEdit("page", sheetLabel || String(page + 1))}
               >
-                Page {page + 1}/{pageCount}
+                {sheetLabel && sheetLabel !== String(page + 1)
+                  ? `Page ${sheetLabel} (${page + 1}/${pageCount})`
+                  : `Page ${page + 1}/${pageCount}`}
               </button>
             </Tooltip>
           )}
@@ -422,10 +457,13 @@ export function StatusBar() {
 
       {/* scale */}
       {hasDoc && sb.scale && (
-        <span
-          className={`sb-item sb-scale${calibration ? "" : " sb-scale-off"}`}
-          title="Page scale — Set Scale (S) to calibrate"
+        <button
+          type="button"
+          className={`sb-item sb-scale sb-editable${calibration ? "" : " sb-scale-off"}`}
+          title="Page scale — click to calibrate (S)"
+          aria-label="Page scale — click to calibrate"
           data-sbcollapse="1"
+          onClick={() => useSceneStore.getState().setActiveTool("setscale")}
         >
           {calibration
             ? (calibration.name && !calibration.isAnisotropic
@@ -435,7 +473,7 @@ export function StatusBar() {
                   : `1" = ${formatLength(72 * calibration.scaleX, calibration, units)}`) +
               (inheritedFromSet ? " (set)" : "")
             : "Uncalibrated"}
-        </span>
+        </button>
       )}
       {/* location (cursor) */}
       {sb.cursorLocation && (

@@ -343,6 +343,17 @@ export function ProfileCreator() {
               <button className="tool" title="Copy into the editor below" onClick={() => startFrom(v.id)}>
                 Edit a copy
               </button>
+              {v.source !== "preset" && (
+                <button
+                  className="tool"
+                  onClick={() => {
+                    useProfilesStore.getState().deleteView(v.id);
+                    setStatus(`Deleted ${v.name}.`);
+                  }}
+                >
+                  Delete
+                </button>
+              )}
             </span>
           </div>
         ))}

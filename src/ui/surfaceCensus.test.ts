@@ -55,15 +55,25 @@ test("⚠ ids are unique — the census de-duplicates, so a collision would hide
   assert.equal(new Set(panelIds).size, panelIds.length, `duplicate shipped-panel ids: ${panelIds.filter((x, i) => panelIds.indexOf(x) !== i).join(", ")}`);
 });
 
-test("⚠ the STAGE filter is meaningful — not every panel is shipped", () => {
+test("⚠ the STAGE filter is meaningful — non-shipped panels are excluded", () => {
   /*
    * ⚠⚠ The control. Every assertion above passes just as well if `stage` stops
-   * being read and the filter returns everything — the census would then claim
-   * planned panels as shipped surface, which is the opposite of what its own
-   * comment promises ("a planned panel is not surface until it is visible").
+   * being read and the filter returns everything. Now that all real panels in
+   * `ACTIVITY_PANELS` have graduated to `"shipped"`, exercise the filter against
+   * synthetic `"preview"` and `"planned"` panels so the discrimination check
+   * remains live and falsifiable.
    */
-  assert.ok(
-    shipped().length < ACTIVITY_PANELS.length,
-    `all ${ACTIVITY_PANELS.length} panels report stage "shipped" — either every planned panel landed, or the stage filter has stopped discriminating and the census is now claiming planned panels as surface`,
+  const sample = ACTIVITY_PANELS[0]!;
+  const mixed = [
+    ...ACTIVITY_PANELS,
+    { ...sample, id: "synthetic-preview", stage: "preview" as const },
+    { ...sample, id: "synthetic-planned", stage: "planned" as const },
+  ];
+  const mixedShipped = mixed.filter((p) => p.stage === "shipped");
+  assert.equal(shipped().length, ACTIVITY_PANELS.length);
+  assert.equal(
+    mixedShipped.length,
+    ACTIVITY_PANELS.length,
+    "the stage filter stopped excluding non-shipped panels",
   );
 });

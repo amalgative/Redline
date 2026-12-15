@@ -15,10 +15,12 @@ import type { HuddleSession } from "../../ipc/huddleClient";
 import type { HuddleStateFrame } from "../../ipc/huddleProtocol";
 import { produceDownload, type DownloadWhat } from "./downloadRun";
 import { formatDay } from "./huddlesModel";
+import { useModalEscape } from "../useModalEscape";
 
 const keyOf = (w: DownloadWhat) => (w.kind === "document" ? `${w.docId}:${w.form}` : `report:${w.format}`);
 
 export function HuddleDownloadsDialog({ session, huddle, onClose }: { session: HuddleSession; huddle: HuddleStateFrame; onClose: () => void }) {
+  useModalEscape(true, onClose);
   const units = useSettingsStore((s) => s.settings.units);
   const [status, setStatus] = useState<Record<string, string>>({});
   const docs = huddle.documents.filter((d) => d.status !== "removed").sort((a, b) => a.position - b.position);
@@ -47,7 +49,7 @@ export function HuddleDownloadsDialog({ session, huddle, onClose }: { session: H
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" data-testid="huddle-downloads" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={`Downloads — ${huddle.title}`} data-testid="huddle-downloads" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head"><strong>{`Downloads — ${huddle.title}, round ${huddle.round}`}</strong></header>
         <div className="modal-body">
           <p className="hint" data-testid="huddle-dl-date">

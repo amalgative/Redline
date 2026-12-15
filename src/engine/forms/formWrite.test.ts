@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { PDFDocument, PDFArray, PDFDict, PDFHexString, PDFName, PDFNumber, PDFString } from "pdf-lib";
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import { addFormField, addRadioOption, deleteFormField, moveResizeFormField, renameFormField, setFieldProperties, setFieldRequired } from "./formWrite.ts";
+import { readFieldActions } from "./formCalc.ts";
 import { readFormFields } from "./forms.ts";
 import type { RawAnnot } from "../import/pdfAnnotImport.ts";
 
@@ -538,4 +539,30 @@ test("hierarchical field names (Parent.Child) resolve in rename, properties, and
 
   const deleted = await deleteFormField(ab(renamed), "Address.CityName");
   assert.equal((await fieldsOf(deleted)).length, 0);
+});
+
+test("setFieldProperties writes and clears /AA /F and /AA /C and maintains /AcroForm /CO", async () => {
+  let pdf = await blank();
+  pdf = ab((await addFormField(pdf, { type: "text", page: 0, x: 50, y: 700, width: 100, height: 20, name: "ItemA" })).bytes);
+  pdf = ab((await addFormField(pdf, { type: "text", page: 0, x: 50, y: 660, width: 100, height: 20, name: "ItemB" })).bytes);
+  pdf = ab((await addFormField(pdf, { type: "text", page: 0, x: 50, y: 620, width: 100, height: 20, name: "Total" })).bytes);
+
+  const formatted = await setFieldProperties(pdf, "Total", {
+    format: { kind: "number", decimals: 2, thousands: true, currencySymbol: "$" },
+    calc: { op: "SUM", sources: ["ItemA", "ItemB"] },
+  });
+  const actions = await readFieldActions(ab(formatted));
+  assert.deepEqual(actions.get("Total")?.format, { kind: "number", decimals: 2, thousands: true, currencySymbol: "$" });
+  assert.deepEqual(actions.get("Total")?.calc, { op: "SUM", sources: ["ItemA", "ItemB"] });
+
+  const d1 = await PDFDocument.load(formatted);
+  const acro1 = d1.catalog.lookup(PDFName.of("AcroForm")) as PDFDict;
+  const co1 = acro1.lookup(PDFName.of("CO")) as PDFArray;
+  assert.equal(co1.size(), 1);
+
+  const cleared = await setFieldProperties(ab(formatted), "Total", { calc: null, format: null });
+  assert.equal((await readFieldActions(ab(cleared))).get("Total"), undefined);
+  const d2 = await PDFDocument.load(cleared);
+  const acro2 = d2.catalog.lookup(PDFName.of("AcroForm")) as PDFDict;
+  assert.equal(acro2.has(PDFName.of("CO")), false);
 });

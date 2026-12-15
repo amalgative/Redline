@@ -54,7 +54,16 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
   const [pickedRect, setPickedRect] = useState<{ page: number; rect: FlagRect } | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; flag: FlagView } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState("");
+  const [thisPageOnly, setThisPageOnly] = useState(false);
   const dragKey = useRef<string | null>(null);
+
+  useEffect(() => {
+    setSelected(null);
+    setMenu(null);
+    setPropsFor(null);
+    setActionFor(null);
+  }, [activeDocId]);
 
   const flagMarkups = useMemo(
     () => scene.markups.filter((m): m is FlagMarkup => m.type === "flag"),
@@ -224,18 +233,24 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
   const bgMenu = usePanelMenu();
   const bgItems: ContextMenuItem[] = [
     actionItem("tool.setActive", { tool: "flag" }, {
-      label: "Add linked flag",
+      label: "Place Flag",
       disabled: !activeDocId,
-      title: activeDocId ? "Arms the Flag tool — then click the sheet (Shift+F)" : "Open a document first",
+      title: activeDocId ? "Place flag on page (Shift+F)" : "Open a document first",
     }),
     actionItem("flag.create", () => ({ docId: activeDocId, page: doc?.currentPage ?? 0 }), {
-      label: "Add unlinked flag",
+      label: "Page Flag",
       disabled: !activeDocId,
-      title: activeDocId ? "Panel-only, on this page — invisible on the drawing" : "Open a document first",
+      title: activeDocId ? "Add panel-only flag for this page" : "Open a document first",
     }),
   ];
 
   const currentPage = doc?.currentPage ?? -1;
+  const fq = filter.trim().toLowerCase();
+  const shownViews = views.filter((v) => {
+    if (thisPageOnly && v.page !== currentPage) return false;
+    if (fq && !v.title.toLowerCase().includes(fq) && !describeFlagAction(v.action).toLowerCase().includes(fq)) return false;
+    return true;
+  });
 
   return (
     <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`}>
@@ -245,20 +260,20 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
       </div>
       {/* Flags toolbar — §1560-1570. */}
       <div className="pnl-toolbar">
-        <button className="tool" onClick={addLinked} disabled={!activeDocId} title="Add a linked flag — then click the sheet (Shift+F)">
-          Flag
+        <button className="tool" onClick={addLinked} disabled={!activeDocId} title="Place flag on page (Shift+F)">
+          Place Flag
         </button>
-        <button className="tool" onClick={addUnlinked} disabled={!activeDocId} title="Add an unlinked flag on this page (panel only)">
-          Add
+        <button className="tool" onClick={addUnlinked} disabled={!activeDocId} title="Add panel-only flag for this page">
+          Page Flag
         </button>
-        <button className="tool" onClick={() => sel && remove(sel)} disabled={!sel} title="Delete the selected flag">
+        <button className="tool" onClick={() => sel && remove(sel)} disabled={!sel} title="Delete selected flag">
           Delete
         </button>
         <button
           className="tool"
           onClick={() => { setPickedRect(null); if (sel) setActionFor(sel); }}
           disabled={!sel || sel.linked}
-          title={sel?.linked ? "A linked flag's action is fixed: jump to its location" : "Set the selected flag's action"}
+          title={sel?.linked ? "Linked flags always jump to their marker" : "Set selected flag's action"}
         >
           Action
         </button>
@@ -266,18 +281,35 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
           Properties
         </button>
       </div>
+      {views.length >= 4 && (
+        <div className="pnl-toolbar">
+          <input
+            type="text"
+            className="pnl-search-input"
+            placeholder="Filter flags…"
+            aria-label="Filter flags"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          <label className="pnl-check" title="Show only flags on this page">
+            <input type="checkbox" checked={thisPageOnly} onChange={(e) => setThisPageOnly(e.target.checked)} />
+            This page
+          </label>
+        </div>
+      )}
       {error && <p className="pnl-note err" onClick={() => setError(null)}>{error}</p>}
       <div className="pnl-body pnl-scroll" onContextMenu={bgMenu.open}>
         {!activeDocId ? (
           <p className="pnl-note">Open a document to see its flags.</p>
         ) : views.length === 0 ? (
           <p className="pnl-note">
-            No flags yet. <strong>Flag</strong> (or Shift+F) drops one on the sheet; <strong>Add</strong> makes a
-            panel-only flag for this page.
+            No flags. Place a flag on the page (Shift+F) or add a page flag.
           </p>
+        ) : shownViews.length === 0 ? (
+          <p className="pnl-note">No flags match that filter.</p>
         ) : (
           <ul className="pnl-flags" role="list">
-            {views.map((v) => (
+            {shownViews.map((v) => (
               <li
                 key={v.key}
                 draggable
@@ -312,7 +344,7 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
                   </span>
                   <span className="pnl-flag-page">p. {resolvePageLabel(activeDocId, v.page, null)}</span>
                   {/* §1576: linked flags carry a symbol, unlinked ones don't. */}
-                  {v.linked && <span className="pnl-flag-link" title="Linked — has a markup on the sheet">⛓</span>}
+                  {v.linked && <span className="pnl-flag-link" title="Linked to page marker">⛓</span>}
                 </button>
               </li>
             ))}

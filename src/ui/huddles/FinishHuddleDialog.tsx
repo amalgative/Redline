@@ -16,6 +16,7 @@ import type { HuddleStateFrame } from "../../ipc/huddleProtocol";
 import { Toggle } from "../common/Toggle";
 import { runFinish, type FinishEvent, type FinishOutcome } from "./finishRun";
 import { LINKS_REACH, formatDay } from "./huddlesModel";
+import { useModalEscape } from "../useModalEscape";
 
 const STEP_WORDS: Record<FinishEvent["step"], string> = {
   retention: "Setting how long it is kept",
@@ -35,6 +36,7 @@ export function FinishHuddleDialog({ session, huddle, onClose }: { session: Hudd
   const [days, setDays] = useState("30");
   const [email, setEmail] = useState(false);
   const [busy, setBusy] = useState(false);
+  useModalEscape(!busy, onClose);
   const [log, setLog] = useState<FinishEvent[]>([]);
   const [outcome, setOutcome] = useState<FinishOutcome | null>(null);
 
@@ -71,7 +73,7 @@ export function FinishHuddleDialog({ session, huddle, onClose }: { session: Hudd
 
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal" data-testid="huddle-finish" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={resuming ? "Resume finishing" : "Finish the Huddle"} data-testid="huddle-finish" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head"><strong>{resuming ? "Resume finishing" : "Finish the Huddle"}</strong></header>
         <div className="modal-body">
           <p className="hint" data-testid="huddle-finish-explain">

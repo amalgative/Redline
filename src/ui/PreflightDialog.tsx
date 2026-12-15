@@ -6,6 +6,8 @@ import {
   type PreflightReport,
   type PreflightStandard,
 } from "../engine/preflight/rules";
+import { Select } from "./common/Select";
+import { useModalEscape } from "./useModalEscape";
 
 /**
  * Document ▸ Preflight… — `spec_hard.md` §H9.3 item 1.
@@ -74,6 +76,8 @@ export function PreflightDialog({ open, documentName, bytes, onClose }: Props) {
     setError(null);
   }, [open]);
 
+  useModalEscape(open && !busy, onClose);
+
   if (!open) return null;
 
   const run = async () => {
@@ -95,7 +99,7 @@ export function PreflightDialog({ open, documentName, bytes, onClose }: Props) {
 
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Preflight" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
           <strong>Preflight</strong>
           <span className="hint">{documentName}</span>
@@ -103,27 +107,22 @@ export function PreflightDialog({ open, documentName, bytes, onClose }: Props) {
         <div className="modal-body">
           <label className="frow">
             <span>Standard</span>
-            <select
+            <Select<PreflightStandard>
               value={standard}
+              ariaLabel="Standard"
               disabled={busy}
-              onChange={(e) => {
-                setStandard(e.target.value as PreflightStandard);
+              onChange={(next) => {
+                setStandard(next);
                 // ⚠ The old report is for the old standard. Leaving it on screen
                 // beside a changed dropdown is a findings list that says it is
                 // about something it is not.
                 setReport(null);
               }}
-            >
-              {STANDARDS.map((s) => (
-                <option key={s} value={s}>
-                  {STANDARD_LABEL[s]}
-                </option>
-              ))}
-            </select>
+              options={STANDARDS.map((s) => ({ value: s, label: STANDARD_LABEL[s] }))}
+            />
           </label>
           <p className="hint">
-            Checks this document against the standard and reports what it finds. Nothing is
-            written — Preflight never converts a file, because converting one can damage it.
+            Reports standard compliance issues without modifying or converting the file.
           </p>
 
           {error && <p className="hint warn">{error}</p>}
@@ -199,7 +198,12 @@ export function PreflightDialog({ open, documentName, bytes, onClose }: Props) {
           <button className="tool" onClick={onClose}>
             {report ? "Close" : "Cancel"}
           </button>
-          <button className="btn" onClick={() => void run()} disabled={busy || !bytes}>
+          <button
+            className="btn"
+            onClick={() => void run()}
+            disabled={busy || !bytes}
+            title={!bytes ? "Open a document first" : busy ? "Checking…" : undefined}
+          >
             {report ? "Check again" : "Check"}
           </button>
         </footer>

@@ -7,6 +7,7 @@ import { TOOL_GROUPS, isEnabled } from "../../ui/toolList.ts";
 import {
   chordFromEvent,
   conflicts,
+  displayShortcutForTool,
   effectiveChords,
   idForChord,
   normalizeChord,
@@ -183,4 +184,15 @@ test("⚠⚠⚠ NOTHING hard-codes a tool keymap beside this module any more", (
       "tool keys, which is how Stamp came to advertise a shortcut that did nothing",
   );
   assert.match(vp, /idForChord\(|chordFromEvent\(/, "Viewport.tsx does not resolve through the keymap");
+});
+
+test("displayShortcutForTool respects overrides and user-added extraShortcuts", () => {
+  const bindings = toolChords();
+  assert.equal(displayShortcutForTool("select", bindings), "V");
+  assert.equal(displayShortcutForTool("select", bindings, { select: "Q" }), "Q");
+  assert.equal(displayShortcutForTool("highlight", bindings, {}, []), undefined);
+  assert.equal(
+    displayShortcutForTool("highlight", bindings, {}, [{ toolId: "highlight", chord: "Mod+Shift+H" }]),
+    "Mod+Shift+H",
+  );
 });

@@ -1,5 +1,7 @@
 import { useMemo, useRef, useState } from "react";
-import { describeCopiedMarkups, describePlan, planRevisionCopy, unsupportedReasons } from "../../engine/sets/revisionCopy";
+import { describeCopiedMarkups, describePlan, planRevisionCopy, revisionCopyNotes } from "../../engine/sets/revisionCopy";
+import { unflattenable } from "../../engine/flatten/flatten";
+import { useFlattenStore } from "../../state/flattenStore";
 import { newId } from "../../engine/scene/markup";
 import { sceneOf, useSceneStore } from "../../state/sceneStore";
 import {
@@ -105,7 +107,9 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
   const shell = useShell();
   const documents = useDocumentsStore((s) => s.documents);
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
-  const { set, cursor, thumbnails, dirty } = useSetsStore();
+  const { set, cursor, dirty } = useSetsStore();
+  const [showOptions, setShowOptions] = useState(false);
+  const [filter, setFilter] = useState("");
   // §1208's precondition and §1235's available fields, both taken from the
   // engine's own rules rather than restated here — a second copy of either
   // would let the control and the behaviour drift apart.
@@ -447,22 +451,58 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
    */
   const carryForward = async () => {
     if (!set) return;
+    const flattenState = useFlattenStore.getState();
+    const canUnflatten = (e: SetEntry) => !!e.docId && unflattenable(flattenState.ofDoc(e.docId)) !== null;
     const scenes = useSceneStore.getState();
-    const plan = planRevisionCopy(
+    let plan = planRevisionCopy(
       sorted,
       revInfo,
       set.options.revisionCopy,
       (e) => (e.docId ? sceneOf(scenes, e.docId).markups : []),
       newId,
+      canUnflatten,
     );
-    if (!plan.steps.length && !plan.supersede.length) {
+    if (!plan.steps.length && !plan.supersede.length && !plan.unflattenSources.length) {
       setError(plan.skipped[0]?.reason ?? "Nothing to carry forward.");
       return;
     }
     if (!(await confirmAction({ message: `${describePlan(plan)}. Apply?`, confirmLabel: "Apply" }))) return;
-    for (const step of plan.steps) {
-      if (step.to.docId) scenes.insertMarkups(step.to.docId, step.markups);
+
+    let unflattenedDocs = 0;
+    if (plan.unflattenSources.length > 0) {
+      const { unflattenDocument } = await import("../../engine/flatten/flattenRun");
+      for (const src of plan.unflattenSources) {
+        if (!src.docId) continue;
+        const restored = await unflattenDocument(src.docId);
+        if (restored !== null) unflattenedDocs++;
+      }
     }
+
+    const freshScenes = useSceneStore.getState();
+    if (unflattenedDocs > 0) {
+      plan = planRevisionCopy(
+        sorted,
+        revInfo,
+        { ...set.options.revisionCopy, unflattenBefore: false },
+        (e) => (e.docId ? sceneOf(freshScenes, e.docId).markups : []),
+        newId,
+      );
+    }
+
+    for (const step of plan.steps) {
+      if (step.to.docId) freshScenes.insertMarkups(step.to.docId, step.markups);
+    }
+
+    let flattenedDocs = 0;
+    if (plan.flattenTargets.length > 0) {
+      const { flattenDocument } = await import("../../engine/flatten/flattenRun");
+      for (const tgt of plan.flattenTargets) {
+        if (!tgt.docId) continue;
+        const r = await flattenDocument(tgt.docId, { kind: "all" }, true);
+        if (r && r.flattened > 0) flattenedDocs++;
+      }
+    }
+
     const stamped = await runSupersedeStamps(plan.supersede);
     /**
      * ⚠⚠ **`setNotice`, not `setError`.** ✅ Measured on `:97`: the first real
@@ -477,7 +517,13 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
      * the confirmation, and printing it afterwards beside the outcome read as
      * "3 sheet(s) stamped Superseded 3 superseded sheets stamped into copies."
      */
-    const done = [describeCopiedMarkups(plan), stamped].filter(Boolean).join(" ");
+    const parts: (string | null)[] = [
+      unflattenedDocs > 0 ? `Unflattened ${unflattenedDocs} previous document${unflattenedDocs === 1 ? "" : "s"}.` : null,
+      describeCopiedMarkups(plan),
+      flattenedDocs > 0 ? `Flattened ${flattenedDocs} current document${flattenedDocs === 1 ? "" : "s"}.` : null,
+      stamped,
+    ];
+    const done = parts.filter(Boolean).join(" ");
     const skips = plan.skipped.length
       ? ` ${plan.skipped.length} skipped: ${plan.skipped[0].sheet} — ${plan.skipped[0].reason}`
       : "";
@@ -547,10 +593,30 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
     sheetNumbers: true,
   };
 
+  const q = filter.trim().toLowerCase();
+  const filteredGroups = useMemo(() => {
+    if (!q) return groups;
+    return groups
+      .map((g) => ({
+        ...g,
+        entries: g.entries.filter((e) => {
+          const label = entryLabel(e, show).toLowerCase();
+          const tag = (tagText.get(e) ?? "").toLowerCase();
+          return label.includes(q) || e.fileName.toLowerCase().includes(q) || tag.includes(q);
+        }),
+      }))
+      .filter((g) => g.entries.length > 0);
+  }, [groups, q, show, tagText]);
+
   return (
     <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`}>
       <div className="pnl-head">
-        <span className="pnl-title">Sets</span>
+        <span
+          className="pnl-title"
+          title={set ? `${set.name}${dirty ? " (unsaved)" : ""}` : "Sets"}
+        >
+          {set ? `${set.name}${dirty ? " •" : ""}` : "Sets"}
+        </span>
         <span className="pnl-count">{entries.length}</span>
       </div>
 
@@ -578,16 +644,51 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
         >
           Search
         </button>
-        <button
-          className="tool"
-          onClick={() => store.getState().toggleThumbnails()}
-          title="Show/Hide Thumbnails"
-        >
-          {thumbnails ? "List" : "Thumbs"}
-        </button>
       </div>
 
+      {set && entries.length >= 4 && (
+        <div className="pnl-toolbar">
+          <input
+            type="text"
+            className="pnl-search-input"
+            placeholder="Filter sheets…"
+            aria-label="Filter sheets"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          {filter && (
+            <button
+              className="tool"
+              onClick={() => setFilter("")}
+              aria-label="Clear filter"
+              title="Clear"
+            >
+              ×
+            </button>
+          )}
+        </div>
+      )}
+
       {set && (
+        <button
+          type="button"
+          className="pnl-disclosure"
+          aria-expanded={showOptions}
+          onClick={() => setShowOptions((v) => !v)}
+        >
+          <span className="pnl-disclosure-caret" aria-hidden="true">
+            {showOptions ? "▾" : "▸"}
+          </span>
+          <span>Options</span>
+          {!showOptions && (
+            <span className="pnl-disclosure-summary">
+              {SORT_BY.find((o) => o.id === set.options.sortBy)?.label ?? set.options.sortBy}
+            </span>
+          )}
+        </button>
+      )}
+
+      {set && showOptions && (
         <div className="pnl-search-form">
           <label className="frow">
             <span>Sort By</span>
@@ -606,7 +707,7 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
               disabled={set.options.sortBy === "manual"}
               title={
                 set.options.sortBy === "manual"
-                  ? "Manual order is the order you arranged, so there is nothing to sort"
+                  ? "Not used in manual order"
                   : undefined
               }
               onChange={(sortOrder) => store.getState().setOptions({ sortOrder })}
@@ -627,7 +728,7 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
               disabled={stackByChoices.length === 0}
               title={
                 stackByChoices.length === 0
-                  ? "This Set is sorted by a single field, so there is nothing to choose"
+                  ? "Requires sorting by two fields"
                   : "Which field carries the revision token"
               }
               onChange={(stackBy) =>
@@ -730,7 +831,7 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
           )}
           <div className="pnl-subhead">Revisions</div>
           <Toggle
-            label="Copy markups from previous to current"
+            label="Copy markups to new revisions"
             checked={set.options.revisionCopy.copyMarkups}
             onChange={(copyMarkups) =>
               store.getState().setOptions({
@@ -739,7 +840,7 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
             }
           />
           <Toggle
-            label="Mark previous revisions Superseded"
+            label="Stamp superseded revisions"
             checked={set.options.revisionCopy.stampSuperseded}
             onChange={(stampSuperseded) =>
               store.getState().setOptions({
@@ -747,35 +848,37 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
               })
             }
           />
-          {/* §1251 / §1253 — listed DISABLED with the reason, per this repo's
-              convention, so the gap is visible rather than absent. */}
           <Toggle
             label="Unflatten before copy"
-            note="not available"
-            checked={false}
-            disabled
-            title={unsupportedReasons.unflattenBefore}
-            onChange={() => {}}
+            checked={set.options.revisionCopy.unflattenBefore}
+            title={revisionCopyNotes.unflattenBefore}
+            onChange={(unflattenBefore) =>
+              store.getState().setOptions({
+                revisionCopy: { ...set.options.revisionCopy, unflattenBefore },
+              })
+            }
           />
           <Toggle
             label="Flatten after copy"
-            note="not available"
-            checked={false}
-            disabled
-            title={unsupportedReasons.flattenAfter}
-            onChange={() => {}}
+            checked={set.options.revisionCopy.flattenAfter}
+            title={revisionCopyNotes.flattenAfter}
+            onChange={(flattenAfter) =>
+              store.getState().setOptions({
+                revisionCopy: { ...set.options.revisionCopy, flattenAfter },
+              })
+            }
           />
           <div className="pnl-subhead">Tags</div>
           {(["revision", "discipline", "sheetType"] as const).map((which) => (
             <Toggle
               key={which}
-              label={`${
+              label={
                 which === "sheetType"
                   ? "Auto Sheet Type"
                   : which === "revision"
                     ? "Auto Revision"
                     : "Auto Discipline"
-              } from sheet number`}
+              }
               checked={
                 which === "revision"
                   ? set.options.tags.autoRevision
@@ -912,6 +1015,7 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
             </select>
             <button
               className="pnl-linkbtn"
+              style={{ whiteSpace: "nowrap", flexShrink: 0 }}
               disabled={!newTagName.trim()}
               onClick={() => {
                 const opts = set.options.tags;
@@ -957,8 +1061,8 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
             disabled={!hasSheetNumberTag}
             title={
               hasSheetNumberTag
-                ? "Sheets carrying a Sheet Number tag sort by it; the rest keep the Sort By order"
-                : "Add the Sheet Number tag to this Set to sort by it"
+                ? "Sort tagged sheets by Sheet Number"
+                : "Requires Sheet Number tag"
             }
             onChange={(sortTaggedBySheetNumber) =>
               store.getState().setOptions({ sortTaggedBySheetNumber })
@@ -981,19 +1085,35 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
 
       <div className="pnl-body pnl-scroll" onContextMenu={bgMenu.open}>
         {!set ? (
-          <p className="pnl-note">
-            No Set open. <strong>Sets ▾ ▸ New Set</strong>, then{" "}
-            <strong>Add</strong> to pull in the open document — a Set reads many
-            files as one without merging them.
-          </p>
+          <div className="pnl-section">
+            <p className="pnl-note">No Set open. Create or open a Set to view multiple PDFs together.</p>
+            <div className="pnl-btnrow">
+              <button className="btn" onClick={() => store.getState().newSet()}>
+                New Set
+              </button>
+              <button className="tool" onClick={() => void openSetFile()}>
+                Open Set…
+              </button>
+            </div>
+          </div>
         ) : entries.length === 0 ? (
-          <p className="pnl-note">
-            <strong>{set.name}</strong> is empty. Use <strong>Add</strong> to
-            put the active document's pages in it.
-          </p>
+          <div className="pnl-section">
+            <p className="pnl-note">
+              <strong>{set.name}</strong> is empty. Click Add to include the current PDF.
+            </p>
+            {activeDocId && (
+              <div className="pnl-btnrow">
+                <button className="btn" onClick={addActiveDoc}>
+                  Add Open Document
+                </button>
+              </div>
+            )}
+          </div>
+        ) : filteredGroups.length === 0 ? (
+          <p className="pnl-note">No sheets match “{filter.trim()}”.</p>
         ) : (
           <ul className="pnl-flags" role="list">
-            {groups.flatMap((g) =>
+            {filteredGroups.flatMap((g) =>
               g.entries.map((e, gi) => {
                 // ⚠ The index passed on is the one in the FLAT list, not the
                 // group — the cursor, goTo and removeEntry all key off that, and
@@ -1067,13 +1187,6 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
               }),
             )}
           </ul>
-        )}
-        {set && (
-          <p className="pnl-note">
-            {dirty ? "Unsaved changes. " : ""}
-            Revisions, Categories and Tags are live, as are Export Drawing Log,
-            Print Set and Publish ▸ Combine / Package.
-          </p>
         )}
       </div>
 

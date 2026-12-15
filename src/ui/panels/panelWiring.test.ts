@@ -463,6 +463,8 @@ test("⚠⚠ right-click SELECTS the row before opening — or the menu acts on 
  *  a notification to refresh. ⚠ Each entry states why, and a panel that starts
  *  rendering from the registry must come off this list. */
 const HANDLERS_ONLY: Record<string, string> = {
+  "LinksPanel.tsx":
+    "reads docRegistry.get() only inside the addPlace() click handler to center a new Place on the active page; never renders from it",
   // ⚠ Empty ON PURPOSE, and it must stay a real list rather than being deleted.
   // VersionPanel was here — it renders from the `.amed` store rather than
   // `docRegistry`, so this sweep never covered it, and `version.commit` from the
@@ -724,13 +726,9 @@ test("⚠⚠ ALL THREE surfaces show it — rail tooltip, Window menu row, Setti
 test("⚠ the two-surface scan is not vacuous — it reads real files and can fail", () => {
   assert.ok(read("./ActivityBar.tsx").length > 1000, "ActivityBar.tsx read as suspiciously short");
   assert.ok(read("../MenuBar.tsx").length > 1000, "MenuBar.tsx read as suspiciously short");
-  // ⚠ Was 4 until 2026-07-31, when **Signatures** was built (§H6 Phase 1) and
-  // left the stub list. Three remain: Collaboration, 3D Model, Palettes. This
-  // number is meant to be edited deliberately when a stub becomes a panel —
-  // that is the point of the message, not a reason to relax it to `>= 0`.
   assert.ok(
-    ACTIVITY_PANELS.filter((p) => p.stage !== "shipped").length >= 3,
-    "the stub list shrank — update this test deliberately",
+    ACTIVITY_PANELS.length >= 20 && ACTIVITY_PANELS.filter((p) => p.stage === "shipped").length === ACTIVITY_PANELS.length,
+    "expected all activity panels to be shipped",
   );
   // The matcher must not pass on a file that lacks the wiring.
   assert.doesNotMatch(read("./activityPanels.ts"), /title=\{item\.title\}/, "the probe matches any file at all");

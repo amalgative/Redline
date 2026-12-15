@@ -100,7 +100,7 @@ export interface RowMenuExtras {
   select: ContextMenuItem;
 }
 
-const LOCKED = "Locked — unlock it to change it";
+const LOCKED = "Locked — unlock first";
 const flyout = (label: string, submenu: ContextMenuItem[], rest: Partial<ContextMenuItem> = {}): ContextMenuItem => ({
   label,
   submenu,
@@ -125,7 +125,7 @@ export function rowMenuExtras(m: Markup, targets: Markup[], d: RowMenuDeps): Row
   const order = (label: string, op: ZOrderOp, one: boolean): ContextMenuItem => ({
     label,
     onClick: () => d.reorder(reorderMany(d.markups, ids, op)),
-    ...(one && n > 1 ? { disabled: true, title: "One step forward or back is for a single markup" } : {}),
+    ...(one && n > 1 ? { disabled: true, title: "Select one markup to step order" } : {}),
   });
 
   return {
@@ -153,12 +153,12 @@ export function rowMenuExtras(m: Markup, targets: Markup[], d: RowMenuDeps): Row
       flyout(
         `Move to Layer${suffix}`,
         d.layers.map((l) => ({ label: l.name || "(unnamed)", checked: layer === l.id, onClick: () => d.moveToLayer(ids, l.id) })),
-        anyLocked ? locked : d.layers.length === 0 ? { disabled: true, title: "This document has no layers" } : {},
+        anyLocked ? locked : d.layers.length === 0 ? { disabled: true, title: "No layers" } : {},
       ),
       {
         label: `Group${suffix}`,
         onClick: () => d.group(ids),
-        ...(anyLocked ? locked : n < 2 ? { disabled: true, title: "Select two or more markups to group them" } : {}),
+        ...(anyLocked ? locked : n < 2 ? { disabled: true, title: "Select two or more markups" } : {}),
       },
       {
         label: "Ungroup",

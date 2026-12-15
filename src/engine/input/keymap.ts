@@ -322,3 +322,24 @@ export function conflictsWithExtras(
     .map(([chord, ids]) => ({ chord, ids: [...ids].sort() }))
     .sort((a, b) => a.chord.localeCompare(b.chord));
 }
+
+/**
+ * Returns the primary user-visible shortcut string for a tool, combining
+ * built-in defaults, user overrides (`settings.shortcuts`), and user-added
+ * `extraShortcuts` for tools with no built-in key.
+ */
+export function displayShortcutForTool(
+  toolId: string,
+  bindings: readonly Binding[],
+  overrides: Readonly<Record<string, string>> = {},
+  extras: readonly ExtraShortcut[] = [],
+): string | undefined {
+  const effective = effectiveChords(bindings, overrides).get(toolId);
+  if (effective) return effective;
+  for (const x of extras) {
+    if (x.toolId !== toolId) continue;
+    const norm = normalizeChord(x.chord);
+    if (norm) return norm;
+  }
+  return undefined;
+}

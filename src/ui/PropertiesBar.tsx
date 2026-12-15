@@ -43,8 +43,23 @@ const GAP_CLOSE_PRESETS = [0, 0.5, 1, 1.5, 2, 3, 4];
 const TOOL_LABELS: Record<string, string> = {
   dynamicfill: "Dynamic Fill",
   multilength: "Multi-Length",
+  polylength: "Poly-Length",
   lengthdim: "Length Dimension",
   textselect: "Text Select",
+  polygoncutout: "Polygon Cutout",
+  ellipsecutout: "Ellipse Cutout",
+  setscale: "Set Scale",
+  setorigin: "Set Origin",
+  regionscale: "Region Scale",
+  redactselect: "Text Redact",
+  formfield: "Form Field",
+  spacepoly: "Polygon Space",
+  stitchregion: "Stitch Region",
+  labelregion: "Label Region",
+  snapshotregion: "Snapshot Region",
+  croppage: "Crop Page",
+  eraseregion: "Erase Content",
+  visualregion: "Visual Region",
   // §45.1 / §45.2 — "Edittext tool" had been on screen since Edit Text shipped.
   edittext: "Edit Text",
   editparagraph: "Edit Paragraph",
@@ -177,6 +192,7 @@ function controlsFor(type: string): Controls {
 
 export function PropertiesBar() {
   const activeTool = useSceneStore((s) => s.activeTool);
+  const formatArmed = useSceneStore((s) => s.formatBrush != null);
   // ⚠ A primitive-free object selector is fine here: the store replaces the
   // session object on every pick, so identity changes exactly when it should.
   const regSession = useRegistrationStore((s) => s.session);
@@ -210,7 +226,7 @@ export function PropertiesBar() {
   // ⚠ The bar itself stays painted (owner, 2026-09-14: its colour must not change
   // between selected and not). It used to be `visibility: hidden` on the whole bar,
   // which left a strip of the app background — a different colour — in its place.
-  const autoHidden = !settings.layout.quickSettingsAlways && !hasSel && NAV_TOOLS.has(activeTool);
+  const autoHidden = !settings.layout.quickSettingsAlways && !hasSel && !formatArmed && NAV_TOOLS.has(activeTool);
   if (autoHidden && !settings.layout.quickSettingsReserveSpace) return null;
   // Left/right dock the bar vertically (controls stack); top/bottom horizontal.
   const orient = edge === "left" || edge === "right" ? "vertical" : "horizontal";
@@ -344,17 +360,33 @@ export function PropertiesBar() {
     >
       <span className="props-label" title="Editing target">{label}</span>
 
+      {formatArmed && (
+        <span className="props-group">
+          <span className="props-ctl" style={{ gap: 6 }}>
+            <strong>Format Painter:</strong>
+            <span>click a markup to apply</span>
+          </span>
+          <button
+            type="button"
+            className="tool"
+            onClick={() => useSceneStore.getState().setFormatBrush(null)}
+          >
+            Cancel
+          </button>
+        </span>
+      )}
+
       {/* Callout: the leader (arrow) colour comes first, then the box ("Callout"
           below); it's separate from the box outline and box fill. */}
       {type === "callout" && (
         <span className="props-group">
-          <Tooltip placement={tip} content="Leader (arrow) colour">
+          <Tooltip placement={tip} content="Leader (arrow) color">
             <label className="props-ctl">
               <span className="props-ico">Leader</span>
               <ColorField
                 text={COLOR_FIELD_TEXT}
                 value={shape.leaderColor ?? shape.strokeColor}
-                ariaLabel="Leader colour"
+                ariaLabel="Leader color"
                 defaultColor={shape.strokeColor}
                 onChange={(v) => {
                   const leaderColor = v ?? shape.strokeColor;
@@ -373,10 +405,10 @@ export function PropertiesBar() {
             placement={tip}
             content={
               type === "callout"
-                ? "Callout box outline colour (None = no outline; the fill stays)"
+                ? "Callout box outline color (None = no outline; fill stays)"
                 : ctrls.fill
-                  ? "Stroke / outline colour (None = no outline)"
-                  : "Stroke colour"
+                  ? "Stroke / outline color (None = no outline)"
+                  : "Stroke color"
             }
           >
             <label className="props-ctl">
@@ -384,7 +416,7 @@ export function PropertiesBar() {
               <ColorField
                 text={COLOR_FIELD_TEXT}
                 value={shape.noStroke ? null : shape.strokeColor}
-                ariaLabel={type === "callout" ? "Callout box colour" : "Stroke colour"}
+                ariaLabel={type === "callout" ? "Callout box color" : "Stroke color"}
                 defaultColor={shape.strokeColor}
                 // Only shapes with a fill can sensibly have no outline.
                 allowNone={ctrls.fill}
@@ -614,13 +646,13 @@ export function PropertiesBar() {
 
       {ctrls.fill && (
         <span className="props-group">
-          <Tooltip placement={tip} content="Fill colour (None = no fill)">
+          <Tooltip placement={tip} content="Fill color (None = no fill)">
             <label className="props-ctl">
               <span className="props-ico">Fill</span>
               <ColorField
                 text={COLOR_FIELD_TEXT}
                 value={shape.fillColor}
-                ariaLabel="Fill colour"
+                ariaLabel="Fill color"
                 defaultColor={shape.strokeColor ?? "#ffff00"}
                 onChange={(fillColor) => edit({ fillColor }, () => setToolShape({ fillColor }), false)}
                 onCommit={() => hasSel && commit()}
@@ -659,7 +691,7 @@ export function PropertiesBar() {
                  adding "fill pattern" to the matcher: tuning the instrument to
                  fit the answer is how a register starts lying. */
               ariaLabel="Hatch / fill pattern"
-              tooltip="Hatch / fill pattern — tells takeoff regions apart by pattern, not only colour"
+              tooltip="Hatch / fill pattern — differentiates regions by pattern, not only color"
               tooltipPlacement={tip}
               onChange={(v) => {
                 /* ⚠ `undefined`, not "none", so an unhatched markup carries no
@@ -842,7 +874,7 @@ export function PropertiesBar() {
             )}
           </span>
           <span className="props-group">
-            <Tooltip placement={tip} content="Label text colour">
+            <Tooltip placement={tip} content="Label text color">
               <label className="props-ctl">
                 <span className="props-ico">A</span>
                 <ColorField
@@ -850,7 +882,7 @@ export function PropertiesBar() {
                   value={shape.labelColor ?? "#111111"}
                   allowNone={false}
                   defaultColor="#111111"
-                  ariaLabel="Label text colour"
+                  ariaLabel="Label text color"
                   onChange={(v) => edit({ labelColor: v ?? undefined } as Partial<Markup>, () => setToolShape({ labelColor: v ?? undefined }), false)}
                   onCommit={() => hasSel && commit()}
                 />
@@ -863,7 +895,7 @@ export function PropertiesBar() {
                   text={COLOR_FIELD_TEXT}
                   value={shape.labelBg === undefined ? shape.strokeColor : shape.labelBg}
                   defaultColor={shape.strokeColor}
-                  ariaLabel="Label highlight colour"
+                  ariaLabel="Label highlight color"
                   onChange={(v) => edit({ labelBg: v } as Partial<Markup>, () => setToolShape({ labelBg: v }), false)}
                   onCommit={() => hasSel && commit()}
                 />
@@ -927,7 +959,7 @@ export function PropertiesBar() {
               and a path with no enclosed area has no geometric centre. */}
           {gateType === "area" && (
             <span className="props-group">
-              <Tooltip placement={tip} content="Show the measurement's geometric centre">
+              <Tooltip placement={tip} content="Show the measurement's geometric center">
                 <button
                   className={`props-toggle${shape.showCentroid === true ? " on" : ""}`}
                   aria-pressed={shape.showCentroid === true}
@@ -1006,7 +1038,7 @@ export function PropertiesBar() {
                 />
               </label>
             </Tooltip>
-            <Tooltip placement={tip} content="Text colour">
+            <Tooltip placement={tip} content="Text color">
               <label className="props-ctl">
                 <span className="props-swatch" style={{ background: textView.color }} />
                 <input
@@ -1072,13 +1104,13 @@ export function PropertiesBar() {
               Callouts use the separate box Fill control instead. */}
           {type === "text" && (
             <span className="props-group">
-              <Tooltip placement={tip} content="Text highlight colour (None = no highlight)">
+              <Tooltip placement={tip} content="Text highlight color (None = no highlight)">
                 <label className="props-ctl">
                   <span className="props-ico">Highlight</span>
                   <ColorField
                     text={COLOR_FIELD_TEXT}
                     value={textView.highlight}
-                    ariaLabel="Highlight colour"
+                    ariaLabel="Highlight color"
                     onChange={(fillColor) => edit({ fillColor } as Partial<Markup>, () => setTextDefault({ highlight: fillColor }), false)}
                     onCommit={() => hasSel && commit()}
                   />

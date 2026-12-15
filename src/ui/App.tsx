@@ -37,12 +37,15 @@ import {
 import { balancedFraction, toggledDirection, type SplitDirection } from "./shell/multiView";
 import { gridPositions, type LayoutPreset } from "./shell/layouts";
 const SettingsPanel = lazy(() => import("./SettingsPanel").then((m) => ({ default: m.SettingsPanel })));
+const CommandPaletteDialog = lazy(() =>
+  import("./CommandPaletteDialog").then((m) => ({ default: m.CommandPaletteDialog })),
+);
 import { CalibrationDialog } from "./CalibrationDialog";
 const NewPdfDialog = lazy(() => import("./NewPdfDialog").then((m) => ({ default: m.NewPdfDialog })));
 const ExtractPagesDialog = lazy(() => import("./ExtractPagesDialog").then((m) => ({ default: m.ExtractPagesDialog })));
 const OcrDialog = lazy(() => import("./OcrDialog").then((m) => ({ default: m.OcrDialog })));
 const ScanDialog = lazy(() => import("./ScanDialog").then((m) => ({ default: m.ScanDialog })));
-import type { ScanPage } from "../engine/scan/scanToPdf";
+import type { ScanEncoder, ScanPage } from "../engine/scan/scanToPdf";
 import type { ScanTarget } from "../engine/scan/pipeline";
 const PageSetupDialog = lazy(() => import("./PageSetupDialog").then((m) => ({ default: m.PageSetupDialog })));
 import type { ExportFormat } from "./ExportFormatDialog";
@@ -217,6 +220,7 @@ import { useCollabStore } from "./useCollabSession";
 import { useAiPanelStore } from "../state/aiPanelStore";
 import { ApprovalDialog } from "./ai/ApprovalDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { PromptDialog } from "./PromptDialog";
 import { PasswordDialog } from "./PasswordDialog";
 const DocusignSendDialog = lazy(() => import("./DocusignSendDialog").then((m) => ({ default: m.DocusignSendDialog })));
 const SignDocumentDialog = lazy(() => import("./SignDocumentDialog").then((m) => ({ default: m.SignDocumentDialog })));
@@ -229,6 +233,7 @@ import { useAppStore } from "../state/store";
 import { useLayoutStore } from "../state/layoutStore";
 import { bus, type AppEvents } from "../ipc/bus";
 import { confirmAction, useConfirmStore } from "../state/confirmStore";
+import { promptAction } from "../state/promptStore";
 import { useUpdaterStore } from "../state/updaterStore";
 const UpdatePanel = lazy(() => import("../updater/ui/UpdatePanel").then((m) => ({ default: m.UpdatePanel })));
 import { currentAuthor } from "../state/authorStore";
@@ -755,7 +760,7 @@ export default function App() {
     setError,
     setLoading,
   });
-  const { ocrReq, setOcrReq, recogniseText, runOcrJob, checkScanSkew } = useOcrActions({
+  const { ocrReq, setOcrReq, recogniseText, runOcrJob, previewOcrPage, checkScanSkew, straightenScans } = useOcrActions({
     setError,
     setNotice,
   });
@@ -763,6 +768,18 @@ export default function App() {
     useTextEditAndMarkupsIo({ setError, setNotice });
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<{ group: string; sub?: string } | null>(null);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  useEffect(() => bus.on("commandPalette:open", () => setCommandPaletteOpen(true)), []);
+  useEffect(
+    () =>
+      bus.on("document:focus", ({ docId }) => {
+        useDocumentsStore.getState().setActiveDoc(docId);
+        const api = dockApiRef.current;
+        api?.panels.find((p) => docIdOfPanel(p) === docId)?.api.setActive();
+      }),
+    [],
+  );
   /**
    * The update panel — opened only by the user (status-bar indicator, Help ▸ Check
    * for Updates…, Settings ▸ Updates), never by the silent check.
@@ -1883,7 +1900,12 @@ export default function App() {
       const raw = src.kind === "path" ? await readPdfBytes(src.path) : src.bytes;
       const srcName = src.kind === "path" ? (src.path.split(/[\\/]/).pop() ?? src.path) : src.name;
       const defaultLayer = srcName.replace(/\.pdf$/i, "") || "Inserted Layer";
-      const entered = window.prompt("Layer name for inserted pages:", defaultLayer);
+      const entered = await promptAction({
+        title: "Insert Pages as Layer",
+        label: "Layer name",
+        initial: defaultLayer,
+        confirmLabel: "Insert",
+      });
       if (entered === null) return;
       const layerName = entered.trim() || defaultLayer;
       const startPage = Math.max(0, useDocumentsStore.getState().getActive()?.currentPage ?? 0);
@@ -1918,7 +1940,7 @@ export default function App() {
    * "this did not work", which is false.
    */
   const insertScans = useCallback(
-    async (pages: ScanPage[], target: ScanTarget) => {
+    async (pages: ScanPage[], target: ScanTarget, encode?: ScanEncoder) => {
       if (pages.length === 0) return;
       try {
         setError(null);
@@ -1931,7 +1953,7 @@ export default function App() {
              takes the index they are inserted AT. `insertScanPages`' own tests
              pin the same off-by-one from the other side. */
           const { describeSizing, scanToPdf } = await import("../engine/scan/scanToPdf");
-          const { bytes, pages: sizings } = await scanToPdf(pages);
+          const { bytes, pages: sizings } = await scanToPdf(pages, encode);
           const reg = await registerAuxSource(active.id, bytes);
           if (!reg) return;
           await conductor.dispatch("page.insertExternal", {
@@ -1945,7 +1967,7 @@ export default function App() {
         }
 
         const { describeSizing, scanToPdf } = await import("../engine/scan/scanToPdf");
-        const { bytes, pages: sizings } = await scanToPdf(pages);
+        const { bytes, pages: sizings } = await scanToPdf(pages, encode);
         await openBytes(
           uniqueDocumentName("Scan.pdf", openDocumentNames()),
           bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
@@ -2293,6 +2315,7 @@ export default function App() {
     () =>
       bus.on("pages:cropPicked", ({ docId, page, rect }) => {
         useSceneStore.getState().setActiveTool("select");
+        setNotice(null);
         // The rect arrives in the CURRENT canonical space — which, on an
         // already-cropped page, is the cropped sheet. Re-base it onto the source
         // page's own space, since that is where a crop is stored (and where a
@@ -2365,7 +2388,15 @@ export default function App() {
   }, [insertExternalPages]);
 
   // Ctrl/Cmd+S saves the PDF; Ctrl/Cmd+Shift+S is Save As; Ctrl/Cmd+N is New PDF;
-  // Ctrl/Cmd+P opens Print (Feature_list.md:62).
+  // Clear the Crop Pages armed notice if the user cancels or switches tools.
+  const activeToolNow = useSceneStore((s) => s.activeTool);
+  useEffect(() => {
+    if (activeToolNow !== "croppage" && useAppStore.getState().notice?.startsWith("Crop Pages:")) {
+      setNotice(null);
+    }
+  }, [activeToolNow, setNotice]);
+
+  // Ctrl/Cmd+P opens Print (Feature_list.md:62), Ctrl/Cmd+, opens Settings.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       /**
@@ -2377,7 +2408,18 @@ export default function App() {
        * open the New PDF dialog underneath the chooser.
        */
       if (fileDialogShowing()) return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key === ",") {
+        e.preventDefault();
+        setSettingsSection(null);
+        setSettingsOpen(true);
+      } else if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        (e.key.toLowerCase() === "k" || (e.shiftKey && e.key.toLowerCase() === "p"))
+      ) {
+        e.preventDefault();
+        setCommandPaletteOpen((o) => !o);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
         if (e.shiftKey) void saveDocumentAs();
         else void saveDocument();
@@ -3633,8 +3675,16 @@ export default function App() {
     const ctx = viewPanes();
     if (!ctx) return;
     const home = ctx.other.api.group;
+    const homeDocs = new Set(home.panels.map(docIdOfPanel).filter((id): id is string => !!id));
     for (const v of ctx.views) {
-      if (v.api.group !== home) v.api.moveTo({ group: home, position: "center" });
+      if (v.api.group === home) continue;
+      const id = docIdOfPanel(v);
+      if (id && homeDocs.has(id)) {
+        ctx.api.removePanel(v);
+      } else {
+        v.api.moveTo({ group: home, position: "center" });
+        if (id) homeDocs.add(id);
+      }
     }
   }, [viewPanes]);
 
@@ -3668,7 +3718,10 @@ export default function App() {
   const shell: ShellApi = useMemo(
     () => ({
       newPdf: () => setNewPdfOpen(true),
-      cropPage: () => useSceneStore.getState().setActiveTool("croppage"),
+      cropPage: () => {
+        useSceneStore.getState().setActiveTool("croppage");
+        setNotice("Crop Pages: drag a rectangle on the sheet to crop (Esc to cancel).");
+      },
       eraseContent: () => useSceneStore.getState().setActiveTool("eraseregion"),
       undoEraseContent: () => {
         const id = useDocumentsStore.getState().activeDocId;
@@ -3780,6 +3833,7 @@ export default function App() {
       accessibilityDocument: () => setA11yOpen(true),
       saveTaggedCopy: () => setTagCopyOpen(true),
       checkScanSkew: () => void checkScanSkew(),
+      straightenScans: () => void straightenScans(),
       recogniseText: () => void recogniseText(),
       fromScannerCamera: () => setScanOpen(true),
       // §237 — the Properties panel's File Properties section is the dialog's
@@ -3833,7 +3887,10 @@ export default function App() {
       saveCopyPdfA: () => setPdfaOpen(true),
       exportMarkups: (f) => void exportMarkups(f),
       importMarkups: () => void importMarkups(),
-      openSettings: () => setSettingsOpen(true),
+      openSettings: (section) => {
+        setSettingsSection(section && typeof section.group === "string" ? section : null);
+        setSettingsOpen(true);
+      },
       togglePanel,
       isPanelOpen: (id) => dockApiRef.current?.getPanel(id) != null,
       toggleTools,
@@ -3971,7 +4028,21 @@ export default function App() {
         <StatusBar />
 
         <Suspense fallback={null}>
-          {settingsOpen && <SettingsPanel open onClose={() => setSettingsOpen(false)} />}
+          {settingsOpen && (
+            <SettingsPanel
+              open
+              initialSection={settingsSection}
+              onClose={() => {
+                setSettingsOpen(false);
+                setSettingsSection(null);
+              }}
+            />
+          )}
+        </Suspense>
+        <Suspense fallback={null}>
+          {commandPaletteOpen && (
+            <CommandPaletteDialog open onClose={() => setCommandPaletteOpen(false)} />
+          )}
         </Suspense>
         <Suspense fallback={null}>
           {updatePanelOpen && (
@@ -3984,6 +4055,7 @@ export default function App() {
             NOTHING and returns truthy in this build — nine destructive actions
             shipped with no guard at all. See `state/confirmStore.ts`. */}
         <ConfirmDialog />
+        <PromptDialog />
         <PasswordDialog />
         {/* §H6b. ⚠ Lazy-loaded; opened via `docusignOpen` request. */}
         <Suspense fallback={null}>
@@ -4169,7 +4241,7 @@ export default function App() {
               pageCount={activePageCount}
               currentPage={activeCurrentPage}
               onClose={() => setScanOpen(false)}
-              onInsert={(pages, target) => void insertScans(pages, target)}
+              onInsert={(pages, target, encode) => void insertScans(pages, target, encode)}
             />
           )}
           {ocrReq !== null && (
@@ -4184,6 +4256,7 @@ export default function App() {
               textChars={ocrReq.textChars}
               onClose={() => setOcrReq(null)}
               onRun={(o) => void runOcrJob(o)}
+              onPreview={previewOcrPage}
             />
           )}
         </Suspense>

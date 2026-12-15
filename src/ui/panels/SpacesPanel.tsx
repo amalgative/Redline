@@ -13,10 +13,10 @@ import { resolvePageLabel } from "../../state/pageModelStore";
 import {
   applySpaceDelete,
   markupsInSpace,
-  spaceBounds,
-  type Space,
+  spaceBounds, type Space,
 } from "../../engine/spaces/spaces";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
+import { promptAction } from "../../state/promptStore";
 import { conductor } from "../../engine/conductor/conductor";
 import { PanelMenu, actionItem, usePanelMenu } from "./panelMenu";
 
@@ -48,6 +48,8 @@ export function SpacesPanel({ api }: { api: DockviewPanelApi }) {
   const scene = useSceneStore((s) => (activeDocId ? s.scenes[activeDocId] : undefined) ?? EMPTY_SCENE);
   const [sel, setSel] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [filter, setFilter] = useState("");
   // ⚠ Carries the Space, not just its id: the row it was opened on is the thing
   // the items act on, and re-deriving it from `sel` would break the moment the
   // list re-sorts under an open menu.
@@ -94,9 +96,14 @@ export function SpacesPanel({ api }: { api: DockviewPanelApi }) {
     revealOnPage({ docId: activeDocId, page: s.page, rect: spaceBounds(s), mode: "fit" });
   };
 
-  const rename = (s: Space) => {
+  const rename = async (s: Space) => {
     if (!activeDocId) return;
-    const next = window.prompt("Space name", s.name);
+    const next = await promptAction({
+      title: "Rename Space",
+      label: "Space name",
+      initial: s.name,
+      confirmLabel: "Save",
+    });
     if (next === null) return;
     const name = next.trim();
     if (!name) return;
@@ -133,9 +140,8 @@ export function SpacesPanel({ api }: { api: DockviewPanelApi }) {
     );
     if (sel === s.id) setSel(null);
     if (converted) {
-      setError(
-        `Deleted “${s.name}”. ${converted} action${converted === 1 ? "" : "s"} that jumped to it ` +
-          `became a Snapshot View of its area, rather than breaking.`,
+      setNotice(
+        `Deleted “${s.name}”. ${converted} linked action${converted === 1 ? "" : "s"} converted to Snapshot View.`,
       );
     }
   };
@@ -148,7 +154,7 @@ export function SpacesPanel({ api }: { api: DockviewPanelApi }) {
    */
   const rowMenuItems = (s: Space): ContextMenuItem[] => [
     { label: "Go to space", onClick: () => goTo(s) },
-    { label: "Rename…", separatorBefore: true, onClick: () => rename(s) },
+    { label: "Rename…", separatorBefore: true, onClick: () => void rename(s) },
     { label: "Delete", onClick: () => remove(s) },
     // Panel-specific verbs last. Drawing is not row-scoped, but a menu that can
     // only act on what already exists leaves the empty panel with no menu at
@@ -192,23 +198,23 @@ export function SpacesPanel({ api }: { api: DockviewPanelApi }) {
       </div>
 
       <div className="pnl-toolbar">
-        <button className="tool" onClick={draw} disabled={!activeDocId} title="Drag a rectangle to define a room or zone">
-          Draw Space
+        <button className="tool" onClick={draw} disabled={!activeDocId} title="Drag rectangle to define a Space">
+          Rectangle
         </button>
         <button
           className="tool"
           onClick={drawPoly}
           disabled={!activeDocId}
-          title="Click each corner of a room, then double-click to close — for L-shaped rooms a rectangle can't express"
+          title="Draw a polygonal Space (click corners, double-click to close)"
         >
-          Draw Polygon
+          Polygon
         </button>
         <button
           className="tool"
           disabled={!sel}
           onClick={() => {
             const s = spaces.find((x) => x.id === sel);
-            if (s) rename(s);
+            if (s) void rename(s);
           }}
         >
           Rename
@@ -225,51 +231,66 @@ export function SpacesPanel({ api }: { api: DockviewPanelApi }) {
         </button>
       </div>
 
+      {spaces.length >= 4 && (
+        <div className="pnl-toolbar">
+          <input
+            type="text"
+            className="pnl-search-input"
+            placeholder="Filter spaces…"
+            aria-label="Filter spaces"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          {filter && (
+            <button type="button" className="tool" onClick={() => setFilter("")} aria-label="Clear filter" title="Clear">
+              ×
+            </button>
+          )}
+        </div>
+      )}
+
       {error && <p className="pnl-note err" onClick={() => setError(null)}>{error}</p>}
+      {notice && <p className="pnl-note" onClick={() => setNotice(null)}>{notice}</p>}
 
       <div className="pnl-body pnl-scroll" onContextMenu={bgMenu.open}>
         {!activeDocId ? (
           <p className="pnl-note">Open a document to define Spaces.</p>
         ) : spaces.length === 0 ? (
           <p className="pnl-note">
-            No Spaces. <strong>Draw Space</strong> (or <strong>Draw Polygon</strong>) over a room or zone — markups inside it are tagged with it
-            automatically, so takeoffs can be totalled by room.
+            No Spaces. Draw a rectangle or polygon to tag markups by room.
           </p>
-        ) : (
-          <ul className="pnl-flags" role="list">
-            {spaces.map((s) => (
-              <li key={s.id}>
-                <button
-                  className={`pnl-flag-row${s.id === sel ? " sel" : ""}`}
-                  onClick={() => goTo(s)}
-                  onDoubleClick={() => rename(s)}
-                  // ⚠ Select the row FIRST. The toolbar's Rename/Delete read
-                  // `sel`, and the menu's items act on the row argument — but a
-                  // menu that leaves the selection pointing elsewhere shows one
-                  // row highlighted while its items act on another.
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    setSel(s.id);
-                    setMenu({ x: e.clientX, y: e.clientY, space: s });
-                  }}
-                  title={`${counts.get(s.id) ?? 0} markup(s) inside`}
-                >
-                  <span className="pnl-flag-chip" style={{ background: s.color }} aria-hidden="true" />
-                  <span className="pnl-flag-label">{s.name}</span>
-                  <span className="pnl-flag-page">
-                    {counts.get(s.id) ?? 0} · p. {resolvePageLabel(activeDocId, s.page, null)}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        {spaces.length > 0 && (
-          <p className="pnl-note">
-            Counts are computed live from geometry — move a markup or a Space and the tagging follows, because
-            it's never stored on the markup.
-          </p>
-        )}
+        ) : (() => {
+          const fq = filter.trim().toLowerCase();
+          const shownSpaces = fq ? spaces.filter((s) => s.name.toLowerCase().includes(fq)) : spaces;
+          if (!shownSpaces.length) {
+            return <p className="pnl-note">No Spaces match “{filter.trim()}”.</p>;
+          }
+          return (
+            <ul className="pnl-flags" role="list">
+              {shownSpaces.map((s) => (
+                <li key={s.id}>
+                  <button
+                    className={`pnl-flag-row${s.id === sel ? " sel" : ""}`}
+                    onClick={() => goTo(s)}
+                    onDoubleClick={() => rename(s)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setSel(s.id);
+                      setMenu({ x: e.clientX, y: e.clientY, space: s });
+                    }}
+                    title={`${counts.get(s.id) ?? 0} markup(s) inside`}
+                  >
+                    <span className="pnl-flag-chip" style={{ background: s.color }} aria-hidden="true" />
+                    <span className="pnl-flag-label">{s.name}</span>
+                    <span className="pnl-flag-page">
+                      {counts.get(s.id) ?? 0} · p. {resolvePageLabel(activeDocId, s.page, null)}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          );
+        })()}
       </div>
       {menu && (
         <ContextMenu x={menu.x} y={menu.y} items={rowMenuItems(menu.space)} onClose={() => setMenu(null)} />

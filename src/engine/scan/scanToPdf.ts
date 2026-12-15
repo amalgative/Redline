@@ -38,13 +38,12 @@ import type { Bitmap } from "../ocr/deskew";
  * **zlib-wrapped** deflate, which is exactly what a PNG `IDAT` requires.
  * `import/pdfImage.ts` already depends on it for the same reason.
  *
- * ⚠⚠ **LOSSLESS, AND THAT COSTS SIZE.** A 4K photograph is a few megabytes as
- * JPEG and can be 20+ as PNG. That is the right default for a *document* — a
- * lossy re-encode of a drawing puts ringing on every line, and §H4b's OCR is
- * measurably worse on it — but it is a real cost on a multi-shot capture, and
- * {@link ScanEncoder} exists so the app can hand in a JPEG encoder when the user
- * asks for one. ▶ Not built here: choosing lossy compression for a drawing is a
- * decision with a visible consequence, and it belongs in front of the user.
+ * ⚠⚠ **LOSSLESS PNG BY DEFAULT, WITH OPTIONAL JPEG.** A 4K photograph is a few
+ * megabytes as JPEG and can be 20+ as PNG. PNG is the right default for a
+ * *document* — a lossy re-encode of a drawing puts ringing on every line, and
+ * §H4b's OCR is measurably worse on it — while {@link ScanEncoder} allows
+ * `ScanDialog` to pass a JPEG encoder when the user explicitly selects smaller
+ * JPEG captures.
  */
 
 /* ── PNG, from scratch ────────────────────────────────────────────────────── */

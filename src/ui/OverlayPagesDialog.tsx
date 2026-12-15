@@ -3,6 +3,7 @@ import { Select } from "./common/Select";
 import { Toggle } from "./common/Toggle";
 import { useRegistrationStore, TOTAL_POINTS } from "../state/registrationStore";
 import { isNearIdentity, type Affine } from "../engine/compare/registration";
+import { useModalEscape } from "./useModalEscape";
 
 /**
  * Document ▸ Overlay Pages (Feature_list.md §277).
@@ -59,6 +60,8 @@ export function OverlayPagesDialog({ open, documents, activeDocId, onClose, onRu
     setOverId(documents.find((d) => d.id !== active)?.id ?? "");
   }, [open, activeDocId, documents]);
 
+  useModalEscape(open && !running, onClose);
+
   if (!open) return null;
 
   const base = documents.find((d) => d.id === baseId) ?? null;
@@ -104,7 +107,7 @@ export function OverlayPagesDialog({ open, documents, activeDocId, onClose, onRu
 
   return (
     <div className="modal-backdrop" onClick={running ? undefined : onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Overlay Pages" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
           <strong>Overlay Pages</strong>
         </header>
@@ -193,20 +196,10 @@ export function OverlayPagesDialog({ open, documents, activeDocId, onClose, onRu
               )}
 
               <p className="hint">
-                ⚠ Sheets are placed at their <strong>natural size</strong> and never
-                scaled onto each other — stretching one plot to fit another would
-                silently rescale the drawing and falsify every measurement taken across
-                it. Two different sheet sizes give a page big enough for both.
+                ⚠ Sheets keep their <strong>natural size</strong> (never rescaled). White-filled sheets can obscure lower layers — swap order if needed.
               </p>
               <p className="hint">
-                ⚠ The top layer paints over the bottom one wherever it is opaque. Most
-                drawings paint no background so they genuinely superimpose, but a sheet
-                that fills its own page with white will hide what is under it — swap the
-                order if that happens.
-              </p>
-              <p className="hint">
-                The result opens as a new, untitled document; neither original is
-                modified.
+                Opens as a new, untitled document; originals stay untouched.
               </p>
               {error && (
                 <p className="hint">
@@ -221,7 +214,22 @@ export function OverlayPagesDialog({ open, documents, activeDocId, onClose, onRu
           <button className="tool" onClick={onClose} disabled={running}>
             Cancel
           </button>
-          <button className="btn" onClick={() => void run()} disabled={!canRun}>
+          <button
+            className="btn"
+            onClick={() => void run()}
+            disabled={!canRun}
+            title={
+              running
+                ? "Building overlay…"
+                : documents.length < 2
+                  ? "Open at least two documents to overlay"
+                  : same
+                    ? "Pick two different documents"
+                    : !base || !over
+                      ? "Select both layers first"
+                      : undefined
+            }
+          >
             {running ? "Building…" : "Overlay"}
           </button>
         </footer>

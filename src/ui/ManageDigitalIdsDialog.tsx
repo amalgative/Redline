@@ -1,21 +1,30 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { DigitalIds } from "./panels/DigitalIds";
+import { useModalEscape } from "./useModalEscape";
 
 export function ManageDigitalIdsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useModalEscape(open, onClose, { capture: true });
+
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+    const id = window.setTimeout(() => dialogRef.current?.focus(), 0);
+    return () => window.clearTimeout(id);
+  }, [open]);
 
   if (!open) return null;
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
+      <div
+        ref={dialogRef}
+        className="modal modal-wide"
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Manage Digital IDs & Trust"
+        onClick={(e) => e.stopPropagation()}
+      >
         <header className="modal-head">
           <strong>Manage Digital IDs &amp; Trust</strong>
         </header>

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useModalEscape } from "./useModalEscape";
 import { checkSpelling, shiftAfterEdit, type Misspelling, type SpellTarget } from "../engine/spell/check";
 import { loadDictionary, setUserWords } from "../engine/spell/dictionary";
 import { suggest } from "../engine/spell/suggest";
@@ -51,6 +52,7 @@ interface Props {
 }
 
 export function SpellCheckDialog({ open, collect, onClose, onNavigate, onChange, onAddWord, onApplyFields, userWords }: Props) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const [hits, setHits] = useState<Misspelling[]>([]);
   const [index, setIndex] = useState(0);
   const [ignored, setIgnored] = useState<Set<string>>(new Set());
@@ -230,6 +232,14 @@ export function SpellCheckDialog({ open, collect, onClose, onNavigate, onChange,
       });
   };
 
+  useModalEscape(open && !busy, closeAndFlush, { capture: true });
+
+  useEffect(() => {
+    if (!open) return;
+    const id = window.setTimeout(() => dialogRef.current?.focus(), 0);
+    return () => window.clearTimeout(id);
+  }, [open]);
+
   if (!open) return null;
 
   const done = !busy && !current;
@@ -246,14 +256,15 @@ export function SpellCheckDialog({ open, collect, onClose, onNavigate, onChange,
    * a class name is not something to guess.
    */
   const onKey = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape") closeAndFlush();
-    else if (e.key === "Enter" && current && replacement.trim()) applyChange();
+    if (e.key === "Enter" && current && replacement.trim()) applyChange();
   };
 
   return (
     <div className="modal-backdrop" onClick={closeAndFlush}>
       <div
+        ref={dialogRef}
         className="modal"
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label="Check Spelling"

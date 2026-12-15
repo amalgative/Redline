@@ -6,6 +6,7 @@ import {
 import { docRegistry, replaceDocumentBytes } from "../../engine/documents/registry";
 import { describe3DContent, find3DAnnotations } from "../../engine/documents/model3d";
 import { bus } from "../../ipc/bus";
+import { useDocumentsStore } from "../../state/documentsStore";
 import { usePermissions } from "./usePermissions";
 
 /**
@@ -44,6 +45,9 @@ const CAPABILITY_LABEL: Record<string, string> = {
 };
 
 export function FileProperties({ docId }: { docId: string | null }) {
+  const livePageCount = useDocumentsStore((s) =>
+    docId ? s.documents.find((d) => d.id === docId)?.pageCount : undefined,
+  );
   const [props, setProps] = useState<DocumentProperties | null>(null);
   const [security, setSecurity] = useState<DocumentSecurity | null>(null);
   const [draft, setDraft] = useState<Record<EditableField, string>>({
@@ -121,7 +125,7 @@ export function FileProperties({ docId }: { docId: string | null }) {
       // panel's own path working if the subscription ever broke, which is
       // exactly how this defect stayed invisible.
       await replaceDocumentBytes(docId, bytes);
-      setNote("Properties updated. Save the document to keep them.");
+      setNote("Properties updated — save document to keep.");
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
     } finally {
@@ -166,44 +170,25 @@ export function FileProperties({ docId }: { docId: string | null }) {
       </div>
 
       {/* Read-only: how the file was made, and §237's security block. */}
-      <p className="pnl-note">
-        <strong>Creator</strong> {props.creator || "—"} · <strong>Producer</strong> {props.producer || "—"}
-        <br />
-        <strong>Created</strong> {formatDate(props.created)} · <strong>Modified</strong> {formatDate(props.modified)}
-        {security && (
-          <>
-            <br />
-            <strong>Pages</strong> {security.pageCount} · <strong>Size</strong> {formatBytes(security.size)} ·{" "}
-            <strong>Encrypted</strong> {security.encrypted ? "yes" : "no"}
-            {/* §H11.3 — "one line each, neither claiming more than it knows".
-                ⚠⚠ A password and a rights-management system are wildly
-                different situations: one is a password away from opening, the
-                other cannot be opened by this application at all. `Encrypted:
-                yes` alone says neither, so the handler gets its own line —
-                named verbatim, because the name is what tells someone which
-                application to open it in. */}
-            {security.encrypted && !security.standardHandler && (
-              <>
-                <br />
-                <strong>Rights management</strong>{" "}
-                {security.handler ?? "an unnamed third-party handler"} — this application cannot
-                open it
-              </>
-            )}
-          </>
-        )}
-      </p>
+      <div className="pnl-kv"><span>Creator</span><span>{props.creator || "—"}</span></div>
+      <div className="pnl-kv"><span>Producer</span><span>{props.producer || "—"}</span></div>
+      <div className="pnl-kv"><span>Created</span><span>{formatDate(props.created)}</span></div>
+      <div className="pnl-kv"><span>Modified</span><span>{formatDate(props.modified)}</span></div>
+      {security && (
+        <>
+          <div className="pnl-kv"><span>Pages</span><span>{livePageCount ?? security.pageCount}</span></div>
+          <div className="pnl-kv"><span>Size</span><span>{formatBytes(security.size)}</span></div>
+          <div className="pnl-kv"><span>Encrypted</span><span>{security.encrypted ? "Yes" : "No"}</span></div>
+          {security.encrypted && !security.standardHandler && (
+            <div className="pnl-kv">
+              <span>Rights management</span>
+              <span>{security.handler ?? "Third-party handler"} (unsupported)</span>
+            </div>
+          )}
+        </>
+      )}
 
-      {/* §H7 Phase 2 — what the AUTHOR allowed.
-          ⚠ Encrypted and restricted are DIFFERENT questions: an encrypted file
-          can allow everything (/P = -1) and an unencrypted one can carry no
-          restrictions at all, so this is reported separately from the line
-          above rather than folded into it. */}
-      {/* §H10 — 3D content. ⚠⚠ It says the model is KEPT, not merely
-          unsupported: "3D not supported" implies the content is at risk, where
-          §H10.1's actual promise is that it survives a round trip untouched
-          (proved by `model3d.test.ts`'s stream hash). Saying only half of that
-          makes people work around a problem they do not have. */}
+      {/* §H7 Phase 2 — what the AUTHOR allowed. */}
       {models && <p className="hint">{models}</p>}
 
       {perms.loaded && perms.denied.length > 0 && (
@@ -215,10 +200,6 @@ export function FileProperties({ docId }: { docId: string | null }) {
       {perms.loaded && perms.denied.length === 0 && (
         <p className="pnl-note">The author placed no restrictions on this document.</p>
       )}
-      <p className="pnl-note">
-        Creator, Producer and the dates record how this file was made — they are shown, not edited.
-        Encryption is reported only.
-      </p>
       {note && <p className="pnl-note" onClick={() => setNote(null)}>{note}</p>}
     </section>
   );
