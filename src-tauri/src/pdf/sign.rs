@@ -104,6 +104,7 @@ const RANGE_FIELD: usize = RANGE_WIDTH * 4 + 3 + 2;
 #[derive(Debug, Clone, Default)]
 pub struct SignOptions {
     pub name: String,
+    pub distinguished_name: String,
     pub reason: String,
     pub location: String,
     pub contact_info: String,

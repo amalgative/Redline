@@ -154,6 +154,14 @@ export function derUtf8(text: string): Uint8Array {
   return derTag(0x0c, new TextEncoder().encode(text));
 }
 
+export function derPrintable(text: string): Uint8Array {
+  return derTag(0x13, new TextEncoder().encode(text));
+}
+
+export function derIa5(text: string): Uint8Array {
+  return derTag(0x16, new TextEncoder().encode(text));
+}
+
 function pad2(n: number): string {
   return String(n).padStart(2, "0");
 }
@@ -316,6 +324,8 @@ export interface ParsedX509 {
   issuerRaw: Uint8Array;
   subjectRaw: Uint8Array;
   subjectCn: string;
+  subjectDn: string;
+  subjectEmail?: string;
   issuerCn: string;
   selfSigned: boolean;
   notBefore: number;
@@ -324,6 +334,33 @@ export interface ParsedX509 {
   spkiAlgOid: string;
   spkiCurveOid?: string;
   ski?: Uint8Array;
+}
+
+const DN_OID_LABELS: Record<string, string> = {
+  "2.5.4.6": "C",
+  "2.5.4.8": "ST",
+  "2.5.4.7": "L",
+  "1.2.840.113549.1.9.1": "E",
+  "2.5.4.10": "O",
+  "2.5.4.11": "OU",
+  "2.5.4.3": "CN",
+};
+
+function formatDistinguishedName(nameNode: DerNode): { dn: string; email?: string } {
+  const parts: string[] = [];
+  let email: string | undefined;
+  for (const rdn of nameNode.children) {
+    for (const atv of rdn.children) {
+      if (atv.children.length < 2) continue;
+      const oid = decodeOid(atv.children[0].content);
+      const val = decodeDerString(atv.children[1]).trim();
+      if (!val) continue;
+      if (oid === "1.2.840.113549.1.9.1" && !email) email = val;
+      const label = DN_OID_LABELS[oid];
+      if (label) parts.push(`${label}=${val}`);
+    }
+  }
+  return { dn: parts.join(", "), email };
 }
 
 function nameDisplay(nameNode: DerNode): string {
@@ -397,6 +434,7 @@ export function parseX509Cert(der: Uint8Array): ParsedX509 {
 
   const sigAlgOid = sigAlg.children[0] ? decodeOid(sigAlg.children[0].content) : "";
   const signatureBytes = sigBits.content.length > 0 ? sigBits.content.subarray(1) : new Uint8Array(0);
+  const subjectInfo = formatDistinguishedName(subjectNode);
 
   return {
     der,
@@ -407,6 +445,8 @@ export function parseX509Cert(der: Uint8Array): ParsedX509 {
     issuerRaw: issuerNode.raw,
     subjectRaw: subjectNode.raw,
     subjectCn: nameDisplay(subjectNode),
+    subjectDn: subjectInfo.dn || nameDisplay(subjectNode),
+    subjectEmail: subjectInfo.email,
     issuerCn: nameDisplay(issuerNode),
     selfSigned: bytesEqual(issuerNode.raw, subjectNode.raw),
     notBefore,

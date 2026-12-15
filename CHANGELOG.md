@@ -19,6 +19,19 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.7.19 R — 2026-12-15
+### Added
+
+- **Full Digital ID X.509 certificate fields & DN display**: generating a Digital ID now supports optional **Email (`E`)**, **Organization (`O`)**, **Organizational Unit (`OU`)**, and **Country (`C`)** fields alongside **Common Name (`CN`)**; visible signature blocks and previews display the wrapped `DN:` line with a **Distinguished Name** toggle and `YYYY.MM.DD HH:MM:SS±HH'MM'` timestamps.
+
+### Changed
+
+### Fixed
+
+### Removed
+
+---
+
 ## 0.7.18 R — 2026-12-15
 ### Added
 

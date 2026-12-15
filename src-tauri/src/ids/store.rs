@@ -123,13 +123,68 @@ fn generate_rsa_key() -> Result<rcgen::KeyPair> {
         .map_err(|e| IdError::Unreadable(format!("rcgen refused the generated key: {e}")))
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct GenerateDetails<'a> {
+    pub email: Option<&'a str>,
+    pub organization: Option<&'a str>,
+    pub organizational_unit: Option<&'a str>,
+    pub country: Option<&'a str>,
+}
+
+#[cfg(test)]
 pub fn generate(root: &Path, common_name: &str, passphrase: &str) -> Result<IdInfo> {
+    generate_with_details(root, common_name, passphrase, &GenerateDetails::default())
+}
+
+pub fn generate_with_details(
+    root: &Path,
+    common_name: &str,
+    passphrase: &str,
+    details: &GenerateDetails<'_>,
+) -> Result<IdInfo> {
     use p12_keystore::{Certificate, KeyStore, PrivateKey, PrivateKeyChain};
+
+    let cn = common_name.trim();
+    if cn.is_empty() {
+        return Err(IdError::Unreadable(
+            "Enter a common name for the digital ID.".into(),
+        ));
+    }
+    if passphrase.is_empty() {
+        return Err(IdError::Unreadable(
+            "Enter a passphrase to protect the private key.".into(),
+        ));
+    }
 
     let mut params = rcgen::CertificateParams::new(vec![])
         .map_err(|e| IdError::Unreadable(format!("certificate parameters: {e}")))?;
     let mut dn = rcgen::DistinguishedName::new();
-    dn.push(rcgen::DnType::CommonName, common_name);
+    if let Some(c) = details.country.map(str::trim).filter(|s| !s.is_empty()) {
+        let code = c.to_ascii_uppercase();
+        if code.len() != 2 || !code.chars().all(|ch| ch.is_ascii_alphabetic()) {
+            return Err(IdError::Unreadable(
+                "Country must be a 2-letter ISO code (e.g. US).".into(),
+            ));
+        }
+        let val = rcgen::string::PrintableString::try_from(code)
+            .map_err(|e| IdError::Unreadable(format!("country code: {e}")))?;
+        dn.push(rcgen::DnType::CountryName, rcgen::DnValue::PrintableString(val));
+    }
+    if let Some(e) = details.email.map(str::trim).filter(|s| !s.is_empty()) {
+        let val = rcgen::string::Ia5String::try_from(e)
+            .map_err(|err| IdError::Unreadable(format!("email address must be ASCII: {err}")))?;
+        dn.push(
+            rcgen::DnType::CustomDnType(vec![1, 2, 840, 113549, 1, 9, 1]),
+            rcgen::DnValue::Ia5String(val),
+        );
+    }
+    if let Some(o) = details.organization.map(str::trim).filter(|s| !s.is_empty()) {
+        dn.push(rcgen::DnType::OrganizationName, o);
+    }
+    if let Some(ou) = details.organizational_unit.map(str::trim).filter(|s| !s.is_empty()) {
+        dn.push(rcgen::DnType::OrganizationalUnitName, ou);
+    }
+    dn.push(rcgen::DnType::CommonName, cn);
     params.distinguished_name = dn;
     /*
      * ⚠⚠ **SET THE VALIDITY, because rcgen's default is 1975→4096.** Measured by
@@ -171,7 +226,7 @@ pub fn generate(root: &Path, common_name: &str, passphrase: &str) -> Result<IdIn
         vec![p12_cert],
     );
     let mut ks = KeyStore::new();
-    ks.add_entry(common_name, p12_keystore::KeyStoreEntry::PrivateKeyChain(chain));
+    ks.add_entry(cn, p12_keystore::KeyStoreEntry::PrivateKeyChain(chain));
     let p12 = ks
         .writer(passphrase)
         .write()
@@ -573,5 +628,46 @@ mod tests {
         fs::write(broken.join("cert.pem"), "not a certificate").unwrap();
         let listed = list(&root).unwrap();
         assert_eq!(listed.len(), 1, "a single bad folder must not hide every other identity");
+    }
+
+    #[test]
+    fn generate_with_dn_details_encodes_all_fields_into_cert_and_info() {
+        let root = tmp();
+        assert!(
+            generate_with_details(
+                &root,
+                "Jane Doe, PE",
+                "pw",
+                &GenerateDetails {
+                    country: Some("USA"),
+                    ..Default::default()
+                },
+            )
+            .is_err(),
+            "invalid 3-letter country code must be rejected"
+        );
+
+        let info = generate_with_details(
+            &root,
+            "Jane Doe, PE",
+            "pw",
+            &GenerateDetails {
+                email: Some("jane@example.org"),
+                organization: Some("Acme Engineering"),
+                organizational_unit: Some("Structural"),
+                country: Some("us"),
+            },
+        )
+        .unwrap();
+        assert_eq!(info.common_name, "Jane Doe, PE");
+        assert_eq!(
+            info.dn,
+            "C=US, E=jane@example.org, O=Acme Engineering, OU=Structural, CN=Jane Doe, PE"
+        );
+        let der = read_cert(&root.join(&info.id)).unwrap();
+        let (cn, dn, email) = super::super::cert_dn_parts(&der);
+        assert_eq!(cn, "Jane Doe, PE");
+        assert_eq!(dn, info.dn);
+        assert_eq!(email.as_deref(), Some("jane@example.org"));
     }
 }

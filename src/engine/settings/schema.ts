@@ -445,6 +445,7 @@ const UserSettingsObject = z.object({
       graphicId: z.string(),
       graphicLayout: z.enum(["left", "top", "background", "only"]),
       showName: z.boolean(),
+      showDn: z.boolean().catch(true).default(true),
       showDate: z.boolean(),
       showReason: z.boolean(),
       showLocation: z.boolean(),

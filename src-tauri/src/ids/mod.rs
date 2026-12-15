@@ -107,6 +107,8 @@ pub struct IdInfo {
     /// Folder name in the store — the handle TypeScript passes back.
     pub id: String,
     pub subject: String,
+    pub common_name: String,
+    pub dn: String,
     pub issuer: String,
     /// ⚠ Lowercase hex SHA-256 of the DER, which is what every other tool shows.
     pub fingerprint: String,
@@ -168,12 +170,103 @@ pub fn subject_issuer(der: &[u8]) -> Result<(String, String)> {
     Ok((c.subject().to_string(), c.issuer().to_string()))
 }
 
+fn decode_atv_string(atv: &x509_cert::attr::AttributeTypeAndValue) -> String {
+    use der::asn1::{Ia5StringRef, PrintableStringRef, TeletexStringRef, Utf8StringRef};
+    use der::Tagged;
+    let val = &atv.value;
+    if let Ok(s) = Utf8StringRef::try_from(val) {
+        return s.as_str().trim().to_string();
+    }
+    if let Ok(s) = PrintableStringRef::try_from(val) {
+        return s.as_str().trim().to_string();
+    }
+    if let Ok(s) = Ia5StringRef::try_from(val) {
+        return s.as_str().trim().to_string();
+    }
+    if let Ok(s) = TeletexStringRef::try_from(val) {
+        return s.as_str().trim().to_string();
+    }
+    if val.tag() == der::Tag::BmpString {
+        let bytes = val.value();
+        let u16s: Vec<u16> = bytes
+            .chunks_exact(2)
+            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .collect();
+        return String::from_utf16_lossy(&u16s).trim().to_string();
+    }
+    String::from_utf8_lossy(val.value()).trim().to_string()
+}
+
+/// Extract `(common_name_or_org, "C=..., E=..., O=..., OU=..., CN=...", email)` from X.509 DER.
+pub fn cert_dn_parts(der: &[u8]) -> (String, String, Option<String>) {
+    use der::Decode;
+    let Ok(cert) = x509_cert::Certificate::from_der(der) else {
+        return (String::new(), String::new(), None);
+    };
+    let mut parts = Vec::new();
+    let mut cn = String::new();
+    let mut org = String::new();
+    let mut first = String::new();
+    let mut email: Option<String> = None;
+
+    for atv in cert.tbs_certificate().subject().iter() {
+        let oid = atv.oid.to_string();
+        let val = decode_atv_string(atv);
+        if val.is_empty() {
+            continue;
+        }
+        if first.is_empty() {
+            first = val.clone();
+        }
+        let label = match oid.as_str() {
+            "2.5.4.6" => Some("C"),
+            "2.5.4.8" => Some("ST"),
+            "2.5.4.7" => Some("L"),
+            "1.2.840.113549.1.9.1" => {
+                if email.is_none() {
+                    email = Some(val.clone());
+                }
+                Some("E")
+            }
+            "2.5.4.10" => {
+                if org.is_empty() {
+                    org = val.clone();
+                }
+                Some("O")
+            }
+            "2.5.4.11" => Some("OU"),
+            "2.5.4.3" => {
+                if cn.is_empty() {
+                    cn = val.clone();
+                }
+                Some("CN")
+            }
+            _ => None,
+        };
+        if let Some(k) = label {
+            parts.push(format!("{k}={val}"));
+        }
+    }
+
+    let display = if !cn.is_empty() {
+        cn
+    } else if !org.is_empty() {
+        org
+    } else {
+        first
+    };
+    (display, parts.join(", "), email)
+}
+
 /// Build the public record for a certificate.
 pub fn info_from_cert(id: &str, der: &[u8]) -> Result<IdInfo> {
     let (subject, issuer) = subject_issuer(der)?;
+    let (cn, dn, _email) = cert_dn_parts(der);
     Ok(IdInfo {
         id: id.to_string(),
         self_signed: subject == issuer,
+        common_name: if cn.is_empty() { subject.clone() } else { cn },
+        dn: if dn.is_empty() { subject.clone() } else { dn },
         subject,
         issuer,
         fingerprint: fingerprint(der),

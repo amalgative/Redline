@@ -409,6 +409,7 @@ mod visible_and_field_tests {
                 page: 0,
                 rect: [50.0, 50.0, 260.0, 120.0],
                 show_name: true,
+                show_dn: true,
                 show_date: true,
                 show_reason: true,
                 show_location: true,
@@ -452,6 +453,7 @@ mod visible_and_field_tests {
                 page: 0,
                 rect: [40.0, 40.0, 260.0, 120.0],
                 show_name: true,
+                show_dn: true,
                 show_date: true,
                 show_reason: true,
                 show_location: false,
@@ -510,6 +512,7 @@ mod visible_and_field_tests {
                 page: 0,
                 rect: [100.0, 200.0, 170.0, 400.0],
                 show_name: true,
+                show_dn: true,
                 show_date: true,
                 show_reason: true,
                 show_location: false,
@@ -548,9 +551,11 @@ mod visible_and_field_tests {
         assert!(body270.contains("/BBox [0 0 200.000 70.000]"));
         assert!(body270.contains("/Matrix [0 -1 1 0 0 200.000]"));
 
-        // Verify full text lines fit without spurious truncation in a standard 240x80 box with graphic.
+        // Verify full text lines fit without spurious truncation in a standard 240x80 box with graphic,
+        // and long Distinguished Names wrap cleanly across multiple lines.
         let fit_opts = SignOptions {
             name: "Ada Lovelace, PE".into(),
+            distinguished_name: "C=US, E=ada@example.org, O=Acme Engineering, OU=Structural, CN=Ada Lovelace, PE".into(),
             reason: "Issued for Construction".into(),
             location: "Portland, OR".into(),
             signed_at: "D:20261213162500+00'00'".into(),
@@ -560,6 +565,7 @@ mod visible_and_field_tests {
             page: 0,
             rect: [50.0, 50.0, 290.0, 130.0],
             show_name: true,
+            show_dn: true,
             show_date: true,
             show_reason: true,
             show_location: true,
@@ -571,7 +577,9 @@ mod visible_and_field_tests {
         let (fit_id, fit_objs) = build_appearance_objects(240.0, 80.0, 0, &fit_opts, &fit_app, &mut alloc).unwrap();
         let fit_body = String::from_utf8_lossy(&fit_objs.iter().find(|o| o.id == fit_id).unwrap().body);
         assert!(fit_body.contains("(Reason: Issued for Construction)"), "line should not be truncated: {fit_body}");
-        assert!(fit_body.contains("(Date: 2026-12-13 16:25:00 UTC)"), "date should not be truncated: {fit_body}");
+        assert!(fit_body.contains("(Date: 2026.12.13 16:25:00+00'00')"), "date should use Bluebeam format: {fit_body}");
+        assert!(fit_body.contains("DN: C=US,"), "DN line should appear in appearance stream: {fit_body}");
+        assert!(fit_body.contains("Acme Engineering"), "wrapped DN should preserve organization: {fit_body}");
     }
 }
 

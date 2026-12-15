@@ -45,6 +45,10 @@ export function DigitalIds() {
   const [signWith, setSignWith] = useState("");
   const [certify, setCertify] = useState("");
   const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [org, setOrg] = useState("");
+  const [orgUnit, setOrgUnit] = useState("");
+  const [country, setCountry] = useState("");
   const [pass, setPass] = useState("");
   const [path, setPath] = useState("");
   const [pem, setPem] = useState("");
@@ -88,6 +92,10 @@ export function DigitalIds() {
   /** ⚠ Cleared together so passphrases never linger in React state. */
   const clear = () => {
     setName("");
+    setEmail("");
+    setOrg("");
+    setOrgUnit("");
+    setCountry("");
     setPass("");
     setPath("");
     setPem("");
@@ -156,7 +164,8 @@ export function DigitalIds() {
     if (!ctx) return;
     drawAppearancePreview(ctx, canvas.width, canvas.height, {
       draft: tplDraft,
-      signerName: ids[0]?.subject ?? "Your Name",
+      signerName: ids[0]?.commonName || ids[0]?.subject || "Your Name",
+      dn: ids[0]?.dn || "C=US, E=signer@example.org, O=Example Organization, OU=Engineering, CN=Your Name",
       dateText: formatDisplayDate(),
       reason: "Issued for Construction",
       location: "Office",
@@ -233,59 +242,68 @@ export function DigitalIds() {
               </p>
             )}
 
-            {ids.map((d) => (
-              <div className="frow" key={d.id}>
-                <span>
-                  {d.subject}
-                  {d.selfSigned ? " — self-signed" : ""}
-                  <br />
-                  <span className="hint">{d.fingerprint.slice(0, 16)}…</span>
-                </span>
-                <span className="act-reorder">
-                  <button
-                    type="button"
-                    className="tool"
-                    disabled={!desktop || busy}
-                    title={!desktop ? desktopReason : "Sign a set of PDFs at once, into a folder you choose"}
-                    onClick={() => {
-                      clear();
-                      setSignWith(d.id);
-                      setMode("batch");
-                    }}
-                  >
-                    Sign a set…
-                  </button>
-                  <button
-                    type="button"
-                    className="tool"
-                    disabled={busy}
-                    title="Copy the PUBLIC certificate. The private key never leaves the store."
-                    onClick={() =>
-                      run(async () => {
-                        await navigator.clipboard.writeText(await idExport(d.id));
-                        setNote(`Copied ${d.subject} public certificate.`);
-                      })
-                    }
-                  >
-                    Copy cert
-                  </button>
-                  <button
-                    type="button"
-                    className="act-move"
-                    aria-label={`Delete ${d.subject}`}
-                    disabled={busy}
-                    onClick={() =>
-                      void confirmAction({
-                        message: `Delete digital ID “${d.subject}”? The private key will be permanently removed from this device.`,
-                        confirmLabel: "Delete ID",
-                      }).then((ok) => ok && run(() => idDelete(d.id)))
-                    }
-                  >
-                    ✕
-                  </button>
-                </span>
-              </div>
-            ))}
+            {ids.map((d) => {
+              const label = d.commonName || d.subject;
+              return (
+                <div className="frow" key={d.id}>
+                  <span>
+                    {label}
+                    {d.selfSigned ? " — self-signed" : ""}
+                    {d.dn && d.dn !== label && (
+                      <>
+                        <br />
+                        <span className="hint">{d.dn}</span>
+                      </>
+                    )}
+                    <br />
+                    <span className="hint">{d.fingerprint.slice(0, 16)}…</span>
+                  </span>
+                  <span className="act-reorder">
+                    <button
+                      type="button"
+                      className="tool"
+                      disabled={!desktop || busy}
+                      title={!desktop ? desktopReason : "Sign a set of PDFs at once, into a folder you choose"}
+                      onClick={() => {
+                        clear();
+                        setSignWith(d.id);
+                        setMode("batch");
+                      }}
+                    >
+                      Sign a set…
+                    </button>
+                    <button
+                      type="button"
+                      className="tool"
+                      disabled={busy}
+                      title="Copy the PUBLIC certificate. The private key never leaves the store."
+                      onClick={() =>
+                        run(async () => {
+                          await navigator.clipboard.writeText(await idExport(d.id));
+                          setNote(`Copied ${label} public certificate.`);
+                        })
+                      }
+                    >
+                      Copy cert
+                    </button>
+                    <button
+                      type="button"
+                      className="act-move"
+                      aria-label={`Delete ${label}`}
+                      disabled={busy}
+                      onClick={() =>
+                        void confirmAction({
+                          message: `Delete digital ID “${label}”? The private key will be permanently removed from this device.`,
+                          confirmLabel: "Delete ID",
+                        }).then((ok) => ok && run(() => idDelete(d.id)))
+                      }
+                    >
+                      ✕
+                    </button>
+                  </span>
+                </div>
+              );
+            })}
 
             <div className="pnl-toolbar">
               <button
@@ -341,33 +359,88 @@ export function DigitalIds() {
             )}
 
             {mode === "generate" && (
-              <div className="pnl-toolbar">
-                <input
-                  type="text"
-                  aria-label="Name for the new digital ID"
-                  placeholder="Common Name (e.g. Jane Doe, PE)"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                />
-                <input
-                  type="password"
-                  aria-label="Passphrase for the new digital ID"
-                  placeholder="Passphrase"
-                  value={pass}
-                  onChange={(e) => setPass(e.target.value)}
-                />
-                <button
-                  type="button"
-                  className="tool"
-                  disabled={busy || !name.trim() || !pass}
-                  onClick={() => {
-                    const [cn, pw] = [name.trim(), pass];
-                    clear();
-                    run(() => idGenerate(cn, pw));
-                  }}
-                >
-                  Generate
-                </button>
+              <div>
+                <label className="frow">
+                  <span>Common Name (CN)</span>
+                  <input
+                    type="text"
+                    aria-label="Name for the new digital ID"
+                    placeholder="Jane Doe, PE"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                </label>
+                <label className="frow">
+                  <span>Email (E)</span>
+                  <input
+                    type="email"
+                    aria-label="Email for the new digital ID"
+                    placeholder="Optional (e.g. name@example.org)"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                  />
+                </label>
+                <label className="frow">
+                  <span>Organization (O)</span>
+                  <input
+                    type="text"
+                    aria-label="Organization for the new digital ID"
+                    placeholder="Optional (e.g. Acme Engineering)"
+                    value={org}
+                    onChange={(e) => setOrg(e.target.value)}
+                  />
+                </label>
+                <label className="frow">
+                  <span>Org. Unit (OU)</span>
+                  <input
+                    type="text"
+                    aria-label="Organizational unit for the new digital ID"
+                    placeholder="Optional (e.g. Structural)"
+                    value={orgUnit}
+                    onChange={(e) => setOrgUnit(e.target.value)}
+                  />
+                </label>
+                <label className="frow">
+                  <span>Country (C)</span>
+                  <input
+                    type="text"
+                    maxLength={2}
+                    aria-label="Country code for the new digital ID"
+                    placeholder="Optional (e.g. US)"
+                    value={country}
+                    onChange={(e) => setCountry(e.target.value.toUpperCase())}
+                  />
+                </label>
+                <label className="frow">
+                  <span>Passphrase</span>
+                  <input
+                    type="password"
+                    aria-label="Passphrase for the new digital ID"
+                    placeholder="Passphrase"
+                    value={pass}
+                    onChange={(e) => setPass(e.target.value)}
+                  />
+                </label>
+                <div className="pnl-toolbar">
+                  <button
+                    type="button"
+                    className="tool active"
+                    disabled={busy || !name.trim() || !pass}
+                    onClick={() => {
+                      const [cn, pw] = [name.trim(), pass];
+                      const details = {
+                        email: email.trim(),
+                        organization: org.trim(),
+                        organizationalUnit: orgUnit.trim(),
+                        country: country.trim(),
+                      };
+                      clear();
+                      run(() => idGenerate(cn, pw, details));
+                    }}
+                  >
+                    Generate ID
+                  </button>
+                </div>
               </div>
             )}
 
@@ -392,7 +465,8 @@ export function DigitalIds() {
                   disabled={busy || !pass || !signWith}
                   onClick={() => {
                     const [id, pw, mdp] = [signWith, pass, certify];
-                    const subject = ids.find((x) => x.id === id)?.subject ?? "";
+                    const selected = ids.find((x) => x.id === id);
+                    const subject = selected?.commonName || selected?.subject || "";
                     const tsa = timestampUrl;
                     clear();
                     void requestFilePaths({
@@ -633,6 +707,14 @@ export function DigitalIds() {
                         onChange={(e) => setTplDraft((d) => ({ ...d, showName: e.target.checked }))}
                       />
                       <span>Name</span>
+                    </label>
+                    <label className="frow check">
+                      <input
+                        type="checkbox"
+                        checked={tplDraft.showDn}
+                        onChange={(e) => setTplDraft((d) => ({ ...d, showDn: e.target.checked }))}
+                      />
+                      <span>Distinguished Name (DN)</span>
                     </label>
                     <label className="frow check">
                       <input

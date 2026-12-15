@@ -56,8 +56,23 @@ pub fn id_import(app: AppHandle, path: String, passphrase: String) -> Result<IdI
 
 /// Generate a self-signed ID — what §H6.5's gate signs with.
 #[tauri::command]
-pub fn id_generate(app: AppHandle, common_name: String, passphrase: String) -> Result<IdInfo, String> {
-    store::generate(&root(&app)?, &common_name, &passphrase).map_err(|e| e.to_string())
+pub fn id_generate(
+    app: AppHandle,
+    common_name: String,
+    passphrase: String,
+    email: Option<String>,
+    organization: Option<String>,
+    organizational_unit: Option<String>,
+    country: Option<String>,
+) -> Result<IdInfo, String> {
+    let details = store::GenerateDetails {
+        email: email.as_deref(),
+        organization: organization.as_deref(),
+        organizational_unit: organizational_unit.as_deref(),
+        country: country.as_deref(),
+    };
+    store::generate_with_details(&root(&app)?, &common_name, &passphrase, &details)
+        .map_err(|e| e.to_string())
 }
 
 /// The PUBLIC certificate as PEM — what you send a counterparty.
@@ -141,6 +156,7 @@ pub struct SignAppearanceInput {
     pub page: usize,
     pub rect: [f32; 4],
     pub show_name: bool,
+    pub show_dn: bool,
     pub show_date: bool,
     pub show_reason: bool,
     pub show_location: bool,
@@ -183,6 +199,13 @@ pub async fn pdf_sign(
     let p12 = std::fs::read(dir.join("key.p12"))
         .map_err(|e| format!("that digital ID has no key on this machine: {e}"))?;
     let signer = super::signer::load(&p12, &passphrase).map_err(|e| e.to_string())?;
+    let (dn, email) = super::read_cert(&dir)
+        .ok()
+        .map(|der| {
+            let (_, dn, email) = super::cert_dn_parts(&der);
+            (dn, email)
+        })
+        .unwrap_or_default();
 
     let parsed_appearance = if let Some(a) = appearance {
         let graphic = if let (Some(w), Some(h), Some(rgb_b64)) =
@@ -207,6 +230,7 @@ pub async fn pdf_sign(
             page: a.page,
             rect: a.rect,
             show_name: a.show_name,
+            show_dn: a.show_dn,
             show_date: a.show_date,
             show_reason: a.show_reason,
             show_location: a.show_location,
@@ -221,9 +245,10 @@ pub async fn pdf_sign(
 
     let opts = SignOptions {
         name,
+        distinguished_name: dn,
         reason,
         location,
-        contact_info: String::new(),
+        contact_info: email.unwrap_or_default(),
         signed_at: pdf_date_now(),
         kind: crate::pdf::sign::SigKind::Signature,
         // ⚠ An unrecognised level is an ERROR, not "sign instead". Silently

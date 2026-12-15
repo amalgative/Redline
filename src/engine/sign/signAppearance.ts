@@ -8,6 +8,7 @@ export interface AppearanceDraft {
   graphicId: string;
   graphicLayout: GraphicLayout;
   showName: boolean;
+  showDn: boolean;
   showDate: boolean;
   showReason: boolean;
   showLocation: boolean;
@@ -20,6 +21,7 @@ export const DEFAULT_APPEARANCE: AppearanceDraft = {
   graphicId: "",
   graphicLayout: "left",
   showName: true,
+  showDn: true,
   showDate: true,
   showReason: true,
   showLocation: true,
@@ -34,6 +36,7 @@ export function templateToDraft(t: SignatureAppearanceTemplate | null | undefine
     graphicId: t.graphicId,
     graphicLayout: t.graphicLayout,
     showName: t.showName,
+    showDn: t.showDn ?? true,
     showDate: t.showDate,
     showReason: t.showReason,
     showLocation: t.showLocation,
@@ -46,33 +49,40 @@ export function formatDisplayDate(d: Date = new Date(), opts?: { utc?: boolean }
   const pad = (n: number) => String(n).padStart(2, "0");
   if (opts?.utc) {
     return (
-      `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ` +
-      `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())} UTC`
+      `${d.getUTCFullYear()}.${pad(d.getUTCMonth() + 1)}.${pad(d.getUTCDate())} ` +
+      `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}+00'00'`
     );
   }
   const offsetMin = -d.getTimezoneOffset();
   const absMin = Math.abs(offsetMin);
   const tz =
     offsetMin === 0
-      ? "UTC"
-      : `${offsetMin >= 0 ? "+" : "-"}${pad(Math.floor(absMin / 60))}:${pad(absMin % 60)}`;
+      ? "+00'00'"
+      : `${offsetMin >= 0 ? "+" : "-"}${pad(Math.floor(absMin / 60))}'${pad(absMin % 60)}'`;
   return (
-    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ` +
-    `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())} ${tz}`
+    `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())} ` +
+    `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}${tz}`
   );
 }
 
 export function appearanceLines(opts: {
   draft: AppearanceDraft;
   signerName: string;
+  dn?: string;
   dateText: string;
   reason: string;
   location: string;
 }): Array<{ bold: boolean; text: string }> {
-  const { draft, signerName, dateText, reason, location } = opts;
+  const { draft, signerName, dn, dateText, reason, location } = opts;
   const out: Array<{ bold: boolean; text: string }> = [];
   if (draft.showName && signerName.trim()) {
     out.push({ bold: true, text: signerName.trim() });
+  }
+  if (draft.showDn && dn?.trim()) {
+    out.push({
+      bold: false,
+      text: draft.showLabels ? `DN: ${dn.trim()}` : dn.trim(),
+    });
   }
   if (draft.showDate && dateText.trim()) {
     out.push({
@@ -162,6 +172,7 @@ export function buildDigitalSignatureLayout(opts: {
   height: number;
   draft: AppearanceDraft;
   signerName: string;
+  dn?: string;
   dateText: string;
   reason: string;
   location: string;
@@ -171,6 +182,7 @@ export function buildDigitalSignatureLayout(opts: {
   const detailLines = appearanceLines({
     draft: { ...opts.draft, showName: false },
     signerName: name,
+    dn: opts.dn,
     dateText: opts.dateText,
     reason: opts.reason,
     location: opts.location,
@@ -200,6 +212,7 @@ export function buildDigitalSignatureLayout(opts: {
   const lines = appearanceLines({
     draft: opts.draft,
     signerName: name,
+    dn: opts.dn,
     dateText: opts.dateText,
     reason: opts.reason,
     location: opts.location,
@@ -304,6 +317,7 @@ export async function buildSignAppearancePayload(opts: {
     page,
     rect,
     showName: draft.showName,
+    showDn: draft.showDn,
     showDate: draft.showDate,
     showReason: draft.showReason,
     showLocation: draft.showLocation,
@@ -319,6 +333,158 @@ export async function buildSignAppearancePayload(opts: {
         }
       : {}),
   };
+}
+
+function estimateLineWidthEm(text: string, bold: boolean): number {
+  let w = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (" !',.:;Iijl|".includes(ch)) w += 0.28;
+    else if ("()[]frt-/".includes(ch)) w += 0.34;
+    else if ("1Jcksvxyz".includes(ch)) w += 0.5;
+    else if ("MWmw".includes(ch)) w += 0.83;
+    else if ("@%".includes(ch)) w += 0.92;
+    else if (ch >= "A" && ch <= "Z") w += 0.69;
+    else w += 0.56;
+  }
+  return Math.max(0.5, bold ? w * 1.07 : w);
+}
+
+function wrapTextToWidth(text: string, maxWidth: number, fontSize: number, bold: boolean): string[] {
+  const trimmed = text.trim();
+  if (!trimmed) return [];
+  if (estimateLineWidthEm(trimmed, bold) * fontSize <= maxWidth) return [trimmed];
+
+  const words = trimmed.split(/\s+/);
+  const out: string[] = [];
+  let cur = "";
+  for (const word of words) {
+    if (!cur) {
+      if (estimateLineWidthEm(word, bold) * fontSize <= maxWidth) {
+        cur = word;
+      } else {
+        // Hard-break an overlong unbroken token across lines
+        let chunk = "";
+        for (const ch of word) {
+          if (chunk && estimateLineWidthEm(chunk + ch, bold) * fontSize > maxWidth) {
+            out.push(chunk);
+            chunk = ch;
+          } else {
+            chunk += ch;
+          }
+        }
+        cur = chunk;
+      }
+      continue;
+    }
+    const candidate = `${cur} ${word}`;
+    if (estimateLineWidthEm(candidate, bold) * fontSize <= maxWidth) {
+      cur = candidate;
+    } else {
+      out.push(cur);
+      if (estimateLineWidthEm(word, bold) * fontSize <= maxWidth) {
+        cur = word;
+      } else {
+        let chunk = "";
+        for (const ch of word) {
+          if (chunk && estimateLineWidthEm(chunk + ch, bold) * fontSize > maxWidth) {
+            out.push(chunk);
+            chunk = ch;
+          } else {
+            chunk += ch;
+          }
+        }
+        cur = chunk;
+      }
+    }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+function truncateToWidth(text: string, maxWidth: number, fontSize: number, bold: boolean): string {
+  if (estimateLineWidthEm(text, bold) * fontSize <= maxWidth) return text;
+  const ellW = estimateLineWidthEm("...", bold) * fontSize;
+  if (maxWidth <= ellW) return text.slice(0, 1);
+  let out = text;
+  while (out.length > 1 && estimateLineWidthEm(out + "...", bold) * fontSize > maxWidth) {
+    out = out.slice(0, -1);
+  }
+  return out + "...";
+}
+
+/**
+ * Word-wrap appearance lines to fit inside `boxW x boxH`, stepping font size
+ * down in 0.5pt increments. Prefer keeping single metadata lines (`Digitally
+ * signed by`, `Date:`, `Reason:`, `Location:`) unbroken down to 5.5pt so long
+ * `DN:` strings wrap cleanly beside them without orphan words on short lines.
+ */
+export function fitWrappedAppearanceLines(
+  lines: ReadonlyArray<{ bold: boolean; text: string }>,
+  boxW: number,
+  boxH: number,
+  opts?: { maxFs?: number; minFs?: number },
+): { fontSize: number; lineHeight: number; lines: Array<{ bold: boolean; text: string }> } {
+  const maxFs = opts?.maxFs ?? 11.5;
+  const minFs = opts?.minFs ?? 4.5;
+  if (lines.length === 0 || boxW <= 2 || boxH <= 2) {
+    return { fontSize: minFs, lineHeight: minFs * 1.24, lines: [] };
+  }
+
+  const singleLineFloor = Math.max(minFs, 5.5);
+  for (let fs = maxFs; fs >= singleLineFloor - 0.001; fs -= 0.5) {
+    const actualFs = Math.max(singleLineFloor, fs);
+    const wrapped: Array<{ bold: boolean; text: string }> = [];
+    let brokeShortLine = false;
+    for (const line of lines) {
+      const lineFs = line.bold ? Math.min(maxFs + 1.5, actualFs * 1.08) : actualFs;
+      const parts = wrapTextToWidth(line.text, boxW, lineFs, line.bold);
+      if (parts.length > 1 && !line.text.startsWith("DN: ")) {
+        brokeShortLine = true;
+        break;
+      }
+      for (const p of parts) wrapped.push({ bold: line.bold, text: p });
+    }
+    const lineH = actualFs * 1.24;
+    if (!brokeShortLine && wrapped.length * lineH <= boxH + 0.5) {
+      return { fontSize: actualFs, lineHeight: lineH, lines: wrapped };
+    }
+  }
+
+  for (let fs = maxFs; fs >= minFs - 0.001; fs -= 0.5) {
+    const actualFs = Math.max(minFs, fs);
+    const wrapped: Array<{ bold: boolean; text: string }> = [];
+    for (const line of lines) {
+      const lineFs = line.bold ? Math.min(maxFs + 1.5, actualFs * 1.08) : actualFs;
+      const parts = wrapTextToWidth(line.text, boxW, lineFs, line.bold);
+      for (const p of parts) wrapped.push({ bold: line.bold, text: p });
+    }
+    const lineH = actualFs * 1.24;
+    if (wrapped.length * lineH <= boxH + 0.5) {
+      return { fontSize: actualFs, lineHeight: lineH, lines: wrapped };
+    }
+  }
+
+  const lineH = minFs * 1.24;
+  const wrapped: Array<{ bold: boolean; text: string }> = [];
+  for (const line of lines) {
+    const lineFs = line.bold ? Math.min(maxFs + 1.5, minFs * 1.08) : minFs;
+    for (const p of wrapTextToWidth(line.text, boxW, lineFs, line.bold)) {
+      wrapped.push({ bold: line.bold, text: p });
+    }
+  }
+  const maxRows = Math.max(1, Math.floor(boxH / lineH));
+  if (wrapped.length <= maxRows) {
+    return { fontSize: minFs, lineHeight: lineH, lines: wrapped };
+  }
+  const clipped = wrapped.slice(0, maxRows);
+  const last = clipped[clipped.length - 1];
+  const lastFs = last.bold ? Math.min(maxFs + 1.5, minFs * 1.08) : minFs;
+  clipped[clipped.length - 1] = {
+    bold: last.bold,
+    text: truncateToWidth(last.text.replace(/\.\.\.$/, "") + "...", boxW, lastFs, last.bold),
+  };
+  return { fontSize: minFs, lineHeight: lineH, lines: clipped };
 }
 
 /**
@@ -365,6 +531,7 @@ export function drawAppearancePreview(
   opts: {
     draft: AppearanceDraft;
     signerName: string;
+    dn?: string;
     dateText: string;
     reason: string;
     location: string;
@@ -381,6 +548,7 @@ export function drawAppearancePreview(
     height,
     draft: opts.draft,
     signerName: opts.signerName || "Signer Name",
+    dn: opts.dn,
     dateText: opts.dateText,
     reason: opts.reason,
     location: opts.location,
@@ -494,22 +662,18 @@ export function drawAppearancePreview(
 
   if (layout.textBox && layout.lines.length > 0) {
     const t = layout.textBox;
-    const maxChars = Math.max(1, ...layout.lines.map((l) => l.text.length));
-    const baseFs = Math.max(5.5, Math.min(13, t.h / (layout.lines.length * 1.28), t.w / (maxChars * 0.53)));
-    const lineH = baseFs * 1.26;
-    const totalH = lineH * layout.lines.length;
+    const fitted = fitWrappedAppearanceLines(layout.lines, t.w, t.h, { maxFs: 12.5, minFs: 5.5 });
+    const baseFs = fitted.fontSize;
+    const lineH = fitted.lineHeight;
+    const totalH = lineH * fitted.lines.length;
     let y = t.y + Math.max(0, (t.h - totalH) * 0.5) + baseFs * 0.85;
 
     ctx.fillStyle = "#192333";
     ctx.textBaseline = "alphabetic";
-    for (const line of layout.lines) {
+    for (const line of fitted.lines) {
       const fs = line.bold ? Math.min(14, baseFs * 1.1) : baseFs;
       ctx.font = `${line.bold ? "700" : "400"} ${fs.toFixed(1)}px system-ui, sans-serif`;
-      let shown = line.text;
-      while (shown.length > 4 && ctx.measureText(shown).width > t.w) {
-        shown = shown.slice(0, -2) + "…";
-      }
-      ctx.fillText(shown, t.x, y, t.w);
+      ctx.fillText(line.text, t.x, y, t.w);
       y += lineH;
     }
   }

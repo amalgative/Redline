@@ -22,6 +22,7 @@ pub struct SignAppearance {
     /// Rectangle in PDF user-space points `[x0, y0, x1, y1]` (Y-up).
     pub rect: [f32; 4],
     pub show_name: bool,
+    pub show_dn: bool,
     pub show_date: bool,
     pub show_reason: bool,
     pub show_location: bool,
@@ -40,6 +41,7 @@ impl SignAppearance {
             page,
             rect,
             show_name: true,
+            show_dn: true,
             show_date: true,
             show_reason: true,
             show_location: true,
@@ -62,16 +64,16 @@ fn format_display_date(pdf_date: &str) -> String {
         let sec = &s[12..14];
         let tz_raw = &s[14..];
         let tz = if tz_raw.is_empty() || tz_raw.starts_with('Z') || tz_raw.starts_with("+00'00") || tz_raw.starts_with("-00'00") {
-            "UTC".to_string()
+            "+00'00'".to_string()
         } else {
             let cleaned: String = tz_raw.chars().filter(|c| *c != '\'').collect();
             if cleaned.len() >= 5 && (cleaned.starts_with('+') || cleaned.starts_with('-')) {
-                format!("{}:{}", &cleaned[0..3], &cleaned[3..5])
+                format!("{}'{}'", &cleaned[0..3], &cleaned[3..5])
             } else {
-                "UTC".to_string()
+                "+00'00'".to_string()
             }
         };
-        return format!("{yyyy}-{mm}-{dd} {hh}:{min}:{sec} {tz}");
+        return format!("{yyyy}.{mm}.{dd} {hh}:{min}:{sec}{tz}");
     }
     pdf_date.to_string()
 }
@@ -165,6 +167,135 @@ fn truncate_to_width(text: &str, max_width: f32, font_size: f32, bold: bool) -> 
     out
 }
 
+fn wrap_text_to_width(text: &str, max_width: f32, font_size: f32, bold: bool) -> Vec<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    if text_width_em(trimmed, bold) * font_size <= max_width {
+        return vec![trimmed.to_string()];
+    }
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for word in trimmed.split_whitespace() {
+        if cur.is_empty() {
+            if text_width_em(word, bold) * font_size <= max_width {
+                cur.push_str(word);
+            } else {
+                let mut chunk = String::new();
+                for ch in word.chars() {
+                    let test = format!("{chunk}{ch}");
+                    if !chunk.is_empty() && text_width_em(&test, bold) * font_size > max_width {
+                        out.push(chunk);
+                        chunk = ch.to_string();
+                    } else {
+                        chunk.push(ch);
+                    }
+                }
+                cur = chunk;
+            }
+            continue;
+        }
+        let candidate = format!("{cur} {word}");
+        if text_width_em(&candidate, bold) * font_size <= max_width {
+            cur = candidate;
+        } else {
+            out.push(cur);
+            if text_width_em(word, bold) * font_size <= max_width {
+                cur = word.to_string();
+            } else {
+                let mut chunk = String::new();
+                for ch in word.chars() {
+                    let test = format!("{chunk}{ch}");
+                    if !chunk.is_empty() && text_width_em(&test, bold) * font_size > max_width {
+                        out.push(chunk);
+                        chunk = ch.to_string();
+                    } else {
+                        chunk.push(ch);
+                    }
+                }
+                cur = chunk;
+            }
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+fn fit_wrapped_lines(
+    lines: &[(bool, String)],
+    box_w: f32,
+    box_h: f32,
+) -> (f32, f32, Vec<(bool, String)>) {
+    let max_fs = 11.5f32;
+    let min_fs = 4.5f32;
+    if lines.is_empty() || box_w <= 2.0 || box_h <= 2.0 {
+        return (min_fs, min_fs * 1.24, Vec::new());
+    }
+    let single_line_floor = min_fs.max(5.5);
+    let mut fs = max_fs;
+    while fs >= single_line_floor - 0.001 {
+        let actual_fs = fs.max(single_line_floor);
+        let mut wrapped = Vec::new();
+        let mut broke_short_line = false;
+        for (is_bold, line) in lines {
+            let line_fs = if *is_bold { (actual_fs * 1.08).min(13.0) } else { actual_fs };
+            let parts = wrap_text_to_width(line, box_w, line_fs, *is_bold);
+            if parts.len() > 1 && !line.starts_with("DN: ") {
+                broke_short_line = true;
+                break;
+            }
+            for part in parts {
+                wrapped.push((*is_bold, part));
+            }
+        }
+        let line_h = actual_fs * 1.24;
+        if !broke_short_line && (wrapped.len() as f32) * line_h <= box_h + 0.5 {
+            return (actual_fs, line_h, wrapped);
+        }
+        fs -= 0.5;
+    }
+
+    let mut fs = max_fs;
+    while fs >= min_fs - 0.001 {
+        let actual_fs = fs.max(min_fs);
+        let mut wrapped = Vec::new();
+        for (is_bold, line) in lines {
+            let line_fs = if *is_bold { (actual_fs * 1.08).min(13.0) } else { actual_fs };
+            for part in wrap_text_to_width(line, box_w, line_fs, *is_bold) {
+                wrapped.push((*is_bold, part));
+            }
+        }
+        let line_h = actual_fs * 1.24;
+        if (wrapped.len() as f32) * line_h <= box_h + 0.5 {
+            return (actual_fs, line_h, wrapped);
+        }
+        fs -= 0.5;
+    }
+
+    let line_h = min_fs * 1.24;
+    let mut wrapped = Vec::new();
+    for (is_bold, line) in lines {
+        let line_fs = if *is_bold { (min_fs * 1.08).min(13.0) } else { min_fs };
+        for part in wrap_text_to_width(line, box_w, line_fs, *is_bold) {
+            wrapped.push((*is_bold, part));
+        }
+    }
+    let max_rows = ((box_h / line_h).floor() as usize).max(1);
+    if wrapped.len() <= max_rows {
+        return (min_fs, line_h, wrapped);
+    }
+    wrapped.truncate(max_rows);
+    if let Some((is_bold, last)) = wrapped.last_mut() {
+        let last_fs = if *is_bold { (min_fs * 1.08).min(13.0) } else { min_fs };
+        let with_dots = format!("{}...", last.trim_end_matches('.'));
+        *last = truncate_to_width(&with_dots, box_w, last_fs, *is_bold);
+    }
+    (min_fs, line_h, wrapped)
+}
+
 pub(super) fn build_appearance_objects<F: FnMut() -> u32>(
     w: f32,
     h: f32,
@@ -245,6 +376,10 @@ pub(super) fn build_appearance_objects<F: FnMut() -> u32>(
     }
 
     let mut detail_lines: Vec<(bool, String)> = Vec::new();
+    if app.show_dn && !opts.distinguished_name.trim().is_empty() {
+        let dn = opts.distinguished_name.trim();
+        detail_lines.push((false, if app.show_labels { format!("DN: {dn}") } else { dn.to_string() }));
+    }
     if app.show_date && !opts.signed_at.trim().is_empty() {
         let d = format_display_date(opts.signed_at.trim());
         detail_lines.push((false, if app.show_labels { format!("Date: {d}") } else { d }));
@@ -385,29 +520,18 @@ pub(super) fn build_appearance_objects<F: FnMut() -> u32>(
     }
 
     if let Some((tx, ty, tw, th)) = text_box {
-        let n_lines = lines.len() as f32;
-        let max_em = lines
-            .iter()
-            .map(|(is_bold, s)| {
-                let scale = if *is_bold { 1.12 } else { 1.0 };
-                text_width_em(s, *is_bold) * scale
-            })
-            .fold(1.0f32, f32::max);
-        let by_h = th / (n_lines * 1.28);
-        let by_w = (tw * 0.96) / max_em;
-        let base_fs = by_h.min(by_w).clamp(4.5, 11.5);
-        let line_h = base_fs * 1.24;
+        let (base_fs, line_h, fitted_lines) = fit_wrapped_lines(&lines, tw * 0.96, th);
+        let n_lines = fitted_lines.len().max(1) as f32;
         let total_h = line_h * n_lines;
         let start_y = ty + ((th - total_h).max(0.0) * 0.5) + total_h - base_fs;
 
         content.extend_from_slice(b"BT\n0.10 0.14 0.20 rg\n");
-        for (idx, (is_bold, line)) in lines.iter().enumerate() {
-            let fs = if *is_bold { (base_fs * 1.12).min(13.0) } else { base_fs };
+        for (idx, (is_bold, line)) in fitted_lines.iter().enumerate() {
+            let fs = if *is_bold { (base_fs * 1.08).min(13.0) } else { base_fs };
             let font = if *is_bold { "F2" } else { "F1" };
             let y = (start_y - (idx as f32) * line_h).max(ty + 1.0);
-            let shown = truncate_to_width(line, tw, fs, *is_bold);
             content.extend_from_slice(format!("/{font} {fs:.2} Tf 1 0 0 1 {tx:.2} {y:.2} Tm ").as_bytes());
-            write_winansi_literal(&shown, &mut content);
+            write_winansi_literal(line, &mut content);
             content.extend_from_slice(b" Tj\n");
         }
         content.extend_from_slice(b"ET\n");

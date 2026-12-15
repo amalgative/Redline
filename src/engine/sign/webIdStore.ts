@@ -1,4 +1,4 @@
-import type { DigitalId } from "../../ipc/commands";
+import type { DigitalId, DigitalIdDetails } from "../../ipc/commands";
 import {
   asArrayBuffer,
   base64ToBytes,
@@ -6,10 +6,12 @@ import {
   decodeOid,
   derBitString,
   derExplicit,
+  derIa5,
   derInt,
   derNull,
   derOctetString,
   derOid,
+  derPrintable,
   derSeq,
   derSet,
   derTag,
@@ -30,6 +32,7 @@ const PBKDF2_ITERS = 210_000;
 interface StoredIdentity {
   id: string;
   subject: string;
+  dn?: string;
   issuer: string;
   fingerprint: string;
   selfSigned: boolean;
@@ -42,6 +45,7 @@ interface StoredIdentity {
 interface StoredTrusted {
   id: string;
   subject: string;
+  dn?: string;
   issuer: string;
   fingerprint: string;
   selfSigned: boolean;
@@ -73,10 +77,28 @@ function writeJson(key: string, value: unknown): void {
   memoryStorage.set(key, s);
 }
 
-function toDigitalId(r: { id: string; subject: string; issuer: string; fingerprint: string; selfSigned: boolean }): DigitalId {
+function toDigitalId(r: {
+  id: string;
+  subject: string;
+  dn?: string;
+  issuer: string;
+  fingerprint: string;
+  selfSigned: boolean;
+  certBase64?: string;
+}): DigitalId {
+  let dn = r.dn;
+  if (!dn && r.certBase64) {
+    try {
+      dn = parseX509Cert(base64ToBytes(r.certBase64)).subjectDn;
+    } catch {
+      // Leave dn undefined for unparseable legacy entries
+    }
+  }
   return {
     id: r.id,
     subject: r.subject,
+    commonName: r.subject,
+    ...(dn ? { dn } : {}),
     issuer: r.issuer,
     fingerprint: r.fingerprint,
     selfSigned: r.selfSigned,
@@ -239,10 +261,25 @@ export async function webIdListTrusted(): Promise<DigitalId[]> {
     .sort((a, b) => a.subject.localeCompare(b.subject));
 }
 
-export async function webIdGenerate(commonName: string, passphrase: string): Promise<DigitalId> {
+export async function webIdGenerate(
+  commonName: string,
+  passphrase: string,
+  details?: DigitalIdDetails,
+): Promise<DigitalId> {
   const cn = commonName.trim();
   if (!cn) throw new Error("Enter a common name for the digital ID.");
   if (!passphrase) throw new Error("Enter a passphrase to protect the private key.");
+
+  const country = details?.country?.trim().toUpperCase() ?? "";
+  if (country && !/^[A-Z]{2}$/.test(country)) {
+    throw new Error("Country must be a 2-letter ISO code (e.g. US).");
+  }
+  const email = details?.email?.trim() ?? "";
+  if (email && /[^\x20-\x7e]/.test(email)) {
+    throw new Error("Email must use standard ASCII characters.");
+  }
+  const org = details?.organization?.trim() ?? "";
+  const orgUnit = details?.organizationalUnit?.trim() ?? "";
 
   const pair = await globalThis.crypto.subtle.generateKey(
     {
@@ -262,7 +299,13 @@ export async function webIdGenerate(commonName: string, passphrase: string): Pro
   serialBytes[0] = (serialBytes[0] & 0x7f) | 0x01;
 
   const sigAlg = derSeq(derOid("1.2.840.113549.1.1.11"), derNull()); // sha256WithRSAEncryption
-  const nameDer = derSeq(derSet(derSeq(derOid("2.5.4.3"), derUtf8(cn))));
+  const rdns: Uint8Array[] = [];
+  if (country) rdns.push(derSet(derSeq(derOid("2.5.4.6"), derPrintable(country))));
+  if (email) rdns.push(derSet(derSeq(derOid("1.2.840.113549.1.9.1"), derIa5(email))));
+  if (org) rdns.push(derSet(derSeq(derOid("2.5.4.10"), derUtf8(org))));
+  if (orgUnit) rdns.push(derSet(derSeq(derOid("2.5.4.11"), derUtf8(orgUnit))));
+  rdns.push(derSet(derSeq(derOid("2.5.4.3"), derUtf8(cn))));
+  const nameDer = derSeq(...rdns);
   const now = Date.now();
   const notBefore = new Date(now - 5 * 60_000);
   const notAfter = new Date(now + 5 * 365 * 86_400_000);
@@ -297,6 +340,7 @@ export async function webIdGenerate(commonName: string, passphrase: string): Pro
   const record: StoredIdentity = {
     id,
     subject: parsed.subjectCn,
+    dn: parsed.subjectDn,
     issuer: parsed.issuerCn,
     fingerprint,
     selfSigned: true,
@@ -346,6 +390,7 @@ export async function webIdImportBytes(bytes: Uint8Array, passphrase: string): P
   const record: StoredIdentity = {
     id,
     subject: parsed.subjectCn,
+    dn: parsed.subjectDn,
     issuer: parsed.issuerCn,
     fingerprint,
     selfSigned: parsed.selfSigned,
@@ -361,12 +406,22 @@ export async function webIdImportBytes(bytes: Uint8Array, passphrase: string): P
 export async function webIdUnlock(
   id: string,
   passphrase: string,
-): Promise<{ privateKey: CryptoKey; certDer: Uint8Array; subject: string }> {
+): Promise<{ privateKey: CryptoKey; certDer: Uint8Array; subject: string; dn: string; email?: string }> {
   const rec = readJson<StoredIdentity[]>(LS_IDS, []).find((x) => x.id === id);
   if (!rec) throw new Error(`Digital ID “${id}” was not found.`);
   const pkcs8 = await decryptPkcs8(rec, passphrase);
   const privateKey = await importRsaSignKey(pkcs8);
-  return { privateKey, certDer: base64ToBytes(rec.certBase64), subject: rec.subject };
+  const certDer = base64ToBytes(rec.certBase64);
+  let dn = rec.dn ?? rec.subject;
+  let email: string | undefined;
+  try {
+    const parsed = parseX509Cert(certDer);
+    dn = parsed.subjectDn || dn;
+    email = parsed.subjectEmail;
+  } catch {
+    // Fall back to stored subject/dn
+  }
+  return { privateKey, certDer, subject: rec.subject, dn, email };
 }
 
 export async function webIdExport(id: string): Promise<string> {
@@ -389,6 +444,7 @@ export async function webIdTrust(pem: string): Promise<DigitalId> {
   const rec: StoredTrusted = {
     id,
     subject: parsed.subjectCn,
+    dn: parsed.subjectDn,
     issuer: parsed.issuerCn,
     fingerprint,
     selfSigned: parsed.selfSigned,

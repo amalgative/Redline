@@ -246,13 +246,26 @@ export function SignDocumentDialog({
     if (!ctx) return;
     drawAppearancePreview(ctx, canvas.width, canvas.height, {
       draft,
-      signerName: selectedIdentity?.subject ?? "Your Name",
+      signerName: selectedIdentity?.commonName || selectedIdentity?.subject || "Your Name",
+      dn: selectedIdentity?.dn ?? "",
       dateText: formatDisplayDate(),
       reason: reason.trim(),
       location: location.trim(),
       graphicImg: graphicImgRef.current,
     });
-  }, [open, isVisible, draft, selectedIdentity?.subject, reason, location, imgTick, previewSize.width, previewSize.height]);
+  }, [
+    open,
+    isVisible,
+    draft,
+    selectedIdentity?.commonName,
+    selectedIdentity?.subject,
+    selectedIdentity?.dn,
+    reason,
+    location,
+    imgTick,
+    previewSize.width,
+    previewSize.height,
+  ]);
 
   if (!open) return null;
 
@@ -322,7 +335,7 @@ export function SignDocumentDialog({
       const [pw, id, subject, why, loc, tsa, mdp, fld] = [
         pass,
         selectedIdentity.id,
-        selectedIdentity.subject,
+        selectedIdentity.commonName || selectedIdentity.subject,
         reason.trim(),
         location.trim(),
         useTsa ? configuredTsa.trim() : "",
@@ -496,12 +509,18 @@ export function SignDocumentDialog({
                 <select value={selectedId} onChange={(e) => setSelectedId(e.target.value)}>
                   {ids.map((d) => (
                     <option key={d.id} value={d.id}>
-                      {d.subject}
+                      {d.commonName || d.subject}
                       {d.selfSigned ? " (self-signed)" : ""}
                     </option>
                   ))}
                 </select>
               </label>
+            )}
+            {selectedIdentity?.dn && (
+              <div className="frow">
+                <span>DN</span>
+                <span className="hint">{selectedIdentity.dn}</span>
+              </div>
             )}
             {selectedIdentity && (
               <div className="frow">
@@ -663,6 +682,14 @@ export function SignDocumentDialog({
                     onChange={(e) => setDraft((d) => ({ ...d, showName: e.target.checked }))}
                   />
                   <span>Name</span>
+                </label>
+                <label className="frow check">
+                  <input
+                    type="checkbox"
+                    checked={draft.showDn}
+                    onChange={(e) => setDraft((d) => ({ ...d, showDn: e.target.checked }))}
+                  />
+                  <span>Distinguished Name</span>
                 </label>
                 <label className="frow check">
                   <input

@@ -5,6 +5,7 @@ import {
   appearanceLines,
   buildDigitalSignatureLayout,
   computeAppearanceRegions,
+  fitWrappedAppearanceLines,
   formatDisplayDate,
   previewCanvasSize,
   splitDisplayNameLines,
@@ -14,27 +15,30 @@ test("appearanceLines respects field and label toggles", () => {
   const lines = appearanceLines({
     draft: DEFAULT_APPEARANCE,
     signerName: "Ada Lovelace",
-    dateText: "2026-12-13 12:00:00 UTC",
+    dn: "C=US, O=Example Org, CN=Ada Lovelace",
+    dateText: "2026.12.13 12:00:00+00'00'",
     reason: "Issued for Construction",
     location: "Portland, OR",
   });
   assert.deepEqual(lines, [
     { bold: true, text: "Ada Lovelace" },
-    { bold: false, text: "Date: 2026-12-13 12:00:00 UTC" },
+    { bold: false, text: "DN: C=US, O=Example Org, CN=Ada Lovelace" },
+    { bold: false, text: "Date: 2026.12.13 12:00:00+00'00'" },
     { bold: false, text: "Reason: Issued for Construction" },
     { bold: false, text: "Location: Portland, OR" },
   ]);
 
-  const noLabels = appearanceLines({
-    draft: { ...DEFAULT_APPEARANCE, showLabels: false, showReason: false },
+  const noLabelsOrDn = appearanceLines({
+    draft: { ...DEFAULT_APPEARANCE, showDn: false, showLabels: false, showReason: false },
     signerName: "Ada Lovelace",
-    dateText: "2026-12-13 12:00:00 UTC",
+    dn: "C=US, O=Example Org, CN=Ada Lovelace",
+    dateText: "2026.12.13 12:00:00+00'00'",
     reason: "Issued for Construction",
     location: "Portland, OR",
   });
-  assert.deepEqual(noLabels, [
+  assert.deepEqual(noLabelsOrDn, [
     { bold: true, text: "Ada Lovelace" },
-    { bold: false, text: "2026-12-13 12:00:00 UTC" },
+    { bold: false, text: "2026.12.13 12:00:00+00'00'" },
     { bold: false, text: "Portland, OR" },
   ]);
 });
@@ -89,19 +93,20 @@ test("previewCanvasSize preserves aspect ratio within bounded preview box", () =
   assert.equal(tall.width, 140); // clamped to minimum width 140
 });
 
-test("formatDisplayDate formats deterministic UTC strings when utc:true and local date+time by default", () => {
+test("formatDisplayDate formats deterministic Bluebeam/Adobe date+time with local or UTC offset", () => {
   const sample = new Date("2026-12-13T05:06:07Z");
-  assert.equal(formatDisplayDate(sample, { utc: true }), "2026-12-13 05:06:07 UTC");
-  assert.match(formatDisplayDate(sample), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} (UTC|[+-]\d{2}:\d{2})$/);
+  assert.equal(formatDisplayDate(sample, { utc: true }), "2026.12.13 05:06:07+00'00'");
+  assert.match(formatDisplayDate(sample), /^\d{4}\.\d{2}\.\d{2} \d{2}:\d{2}:\d{2}[+-]\d{2}'\d{2}'$/);
 });
 
-test("buildDigitalSignatureLayout places Digital ID on left and Date/Time details beside it on right", () => {
+test("buildDigitalSignatureLayout places Digital ID on left and DN + Date/Time details beside it on right", () => {
   const layout = buildDigitalSignatureLayout({
     width: 240,
     height: 80,
     draft: DEFAULT_APPEARANCE,
     signerName: "Ada Lovelace, PE",
-    dateText: "2026-12-15 13:44:09 -08:00",
+    dn: "C=US, E=ada@example.org, O=Example Corp, OU=Engineering, CN=Ada Lovelace, PE",
+    dateText: "2026.12.15 13:44:09-08'00'",
     reason: "Issued for Construction",
     location: "Portland, OR",
     hasGraphic: false,
@@ -111,7 +116,26 @@ test("buildDigitalSignatureLayout places Digital ID on left and Date/Time detail
   assert.ok(layout.textBox, "right details column should exist");
   assert.ok(layout.leftNameBox.x + layout.leftNameBox.w < layout.textBox.x);
   assert.equal(layout.lines[0].text, "Digitally signed by Ada Lovelace, PE");
-  assert.equal(layout.lines[1].text, "Date: 2026-12-15 13:44:09 -08:00");
+  assert.equal(layout.lines[1].text, "DN: C=US, E=ada@example.org, O=Example Corp, OU=Engineering, CN=Ada Lovelace, PE");
+  assert.equal(layout.lines[2].text, "Date: 2026.12.15 13:44:09-08'00'");
   assert.deepEqual(splitDisplayNameLines("Ada Lovelace, PE"), ["Ada Lovelace, PE"]);
   assert.deepEqual(splitDisplayNameLines("Dr. Alexandria Lovelace, PE"), ["Dr. Alexandria", "Lovelace, PE"]);
+});
+
+test("fitWrappedAppearanceLines wraps long DN strings cleanly across lines without truncating", () => {
+  const fitted = fitWrappedAppearanceLines(
+    [
+      { bold: false, text: "Digitally signed by Jane Doe, PE" },
+      { bold: false, text: "DN: C=US, E=jane@example.org, O=Acme Engineering, OU=Structural, CN=Jane Doe, PE" },
+      { bold: false, text: "Date: 2026.12.15 09:07:28-08'00'" },
+    ],
+    120,
+    70,
+  );
+  assert.ok(fitted.lines.length >= 4, `expected DN to wrap across lines, got ${fitted.lines.length}`);
+  const joined = fitted.lines.map((l) => l.text).join(" ");
+  assert.ok(joined.includes("C=US,"), joined);
+  assert.ok(joined.includes("O=Acme Engineering,"), joined);
+  assert.ok(joined.includes("OU=Structural,"), joined);
+  assert.ok(!joined.includes("..."), `expected wrapped text without truncation: ${joined}`);
 });

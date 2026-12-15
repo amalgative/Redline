@@ -81,6 +81,7 @@ test("webPdfSign signs classic xref-table and PDF 1.5 xref-stream PDFs, verifies
         page: 0,
         rect: [72, 620, 290, 690],
         showName: true,
+        showDn: true,
         showDate: true,
         showReason: true,
         showLocation: true,
@@ -180,6 +181,7 @@ test("webPdfSign signs into an existing unsigned field and countersigns preservi
       page: 0,
       rect: [300, 660, 480, 720],
       showName: true,
+      showDn: true,
       showDate: true,
       showReason: true,
       showLocation: true,
@@ -254,6 +256,7 @@ test("⚠⚠⚠ signed PDFs NEVER collide with /ObjStm or /XRef object numbers a
         page: 0,
         rect: [80, 620, 320, 700],
         showName: true,
+        showDn: true,
         showDate: true,
         showReason: true,
         showLocation: true,
@@ -290,7 +293,7 @@ test("⚠⚠⚠ signed PDFs NEVER collide with /ObjStm or /XRef object numbers a
     assert.match(appendedText, /\(Strict\) Tj/);
     assert.match(appendedText, /\(Reader Signer\) Tj/);
     assert.match(appendedText, /\(Digitally signed by Strict Reader Signer\) Tj/);
-    assert.match(appendedText, /\(Date: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} (UTC|[+-]\d{2}:\d{2})\) Tj/);
+    assert.match(appendedText, /\(Date: \d{4}\.\d{2}\.\d{2} \d{2}:\d{2}:\d{2}[+-]\d{2}'\d{2}'\) Tj/);
 
     // Reloading through pdf-lib must see pages, catalog /AcroForm /SigFlags >= 3, /Perms /DocMDP, and /ID
     const reloaded = await PDFDocument.load(signed, { updateMetadata: false });
@@ -332,4 +335,66 @@ test("⚠⚠⚠ signed PDFs NEVER collide with /ObjStm or /XRef object numbers a
   const fieldSigFlags = fieldAcro?.lookupMaybe(PDFName.of("SigFlags"), PDFNumber);
   assert.ok(fieldSigFlags && (fieldSigFlags.asNumber() & 3) === 3);
   assert.ok((await PDFDocument.load(signedField)).context.trailerInfo.Root instanceof PDFRef);
+});
+
+test("webIdGenerate encodes C, E, O, OU, CN into X.509 DN, renders wrapped DN + Bluebeam date, and rejects invalid country", async () => {
+  await assert.rejects(
+    () => webIdGenerate("Jane Doe, PE", "pw", { country: "USA" }),
+    /2-letter ISO code/,
+  );
+
+  const id = await webIdGenerate("Jane Doe, PE", "dn-pass", {
+    email: "jane@example.org",
+    organization: "Acme Engineering",
+    organizationalUnit: "Structural",
+    country: "us",
+  });
+  createdIds.push(id.id);
+  assert.equal(id.commonName, "Jane Doe, PE");
+  assert.equal(
+    id.dn,
+    "C=US, E=jane@example.org, O=Acme Engineering, OU=Structural, CN=Jane Doe, PE",
+  );
+
+  const trusted = await webIdTrust(await webIdExport(id.id));
+  createdTrusts.push(trusted.id);
+  assert.equal(
+    trusted.dn,
+    "C=US, E=jane@example.org, O=Acme Engineering, OU=Structural, CN=Jane Doe, PE",
+  );
+
+  const base = await makeBlankPdf(true);
+  const signed = await signPdfWeb({
+    pdf: base,
+    id: id.id,
+    passphrase: "dn-pass",
+    name: id.commonName!,
+    reason: "",
+    location: "",
+    certify: "",
+    appearance: {
+      page: 0,
+      rect: [72, 620, 320, 700],
+      showName: true,
+      showDn: true,
+      showDate: true,
+      showReason: true,
+      showLocation: true,
+      showLabels: true,
+      showBorder: true,
+      graphicLayout: "left",
+    },
+  });
+
+  const text = new TextDecoder("latin1").decode(signed);
+  assert.match(text, /\/ContactInfo \(jane@example\.org\)/);
+  assert.match(text, /\(Digitally signed by Jane Doe, PE\) Tj/);
+  assert.ok(text.includes("DN: C=US,"), "appearance stream must include DN:");
+  assert.ok(text.includes("Acme Engineering"), "appearance stream must include O=");
+  assert.ok(text.includes("Structural"), "appearance stream must include OU=");
+  assert.ok(text.includes("Date: "), "appearance stream must include Date:");
+
+  const sigs = await readSignatures(asArrayBuffer(signed));
+  assert.equal(sigs.length, 1);
+  assert.equal(sigs[0].status.state, "valid");
 });

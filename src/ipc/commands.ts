@@ -1027,9 +1027,18 @@ export function pickTextFile(accept: string): Promise<string | null> {
 export interface DigitalId {
   id: string;
   subject: string;
+  commonName?: string;
+  dn?: string;
   issuer: string;
   fingerprint: string;
   selfSigned: boolean;
+}
+
+export interface DigitalIdDetails {
+  email?: string;
+  organization?: string;
+  organizationalUnit?: string;
+  country?: string;
 }
 
 /** ⚠ Desktop only: the store is a directory, and a browser has none. */
@@ -1066,12 +1075,23 @@ export async function idImport(path: string, passphrase: string): Promise<Digita
 }
 
 /** Generate a self-signed ID. */
-export async function idGenerate(commonName: string, passphrase: string): Promise<DigitalId> {
+export async function idGenerate(
+  commonName: string,
+  passphrase: string,
+  details?: DigitalIdDetails,
+): Promise<DigitalId> {
   if (!hasTauri()) {
     const { webIdGenerate } = await import("../engine/sign/webIdStore");
-    return await webIdGenerate(commonName, passphrase);
+    return await webIdGenerate(commonName, passphrase, details);
   }
-  return await invoke<DigitalId>("id_generate", { commonName, passphrase });
+  return await invoke<DigitalId>("id_generate", {
+    commonName,
+    passphrase,
+    email: details?.email?.trim() || null,
+    organization: details?.organization?.trim() || null,
+    organizationalUnit: details?.organizationalUnit?.trim() || null,
+    country: details?.country?.trim() || null,
+  });
 }
 
 /** The PUBLIC certificate as PEM — what you send a counterparty. */
@@ -1407,6 +1427,7 @@ export interface SignAppearancePayload {
   page: number;
   rect: [number, number, number, number];
   showName: boolean;
+  showDn: boolean;
   showDate: boolean;
   showReason: boolean;
   showLocation: boolean;

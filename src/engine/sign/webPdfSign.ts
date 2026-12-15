@@ -12,6 +12,7 @@ import {
 import type { CryptoFindings, SignAppearancePayload } from "../../ipc/commands";
 import {
   buildDigitalSignatureLayout,
+  fitWrappedAppearanceLines,
   formatDisplayDate,
   splitDisplayNameLines,
 } from "./signAppearance";
@@ -261,6 +262,7 @@ function buildAppearanceObjects(opts: {
   appearance: SignAppearancePayload;
   pageRotation?: number;
   signerName: string;
+  dn?: string;
   dateText: string;
   reason: string;
   location: string;
@@ -323,6 +325,7 @@ function buildAppearanceObjects(opts: {
       graphicId: imObjId ? "custom" : "",
       graphicLayout: appearance.graphicLayout,
       showName: appearance.showName,
+      showDn: appearance.showDn,
       showDate: appearance.showDate,
       showReason: appearance.showReason,
       showLocation: appearance.showLocation,
@@ -330,6 +333,7 @@ function buildAppearanceObjects(opts: {
       showBorder: appearance.showBorder,
     },
     signerName: opts.signerName || "Signer",
+    dn: opts.dn,
     dateText: opts.dateText,
     reason: opts.reason,
     location: opts.location,
@@ -409,19 +413,18 @@ function buildAppearanceObjects(opts: {
 
   if (layout.textBox && layout.lines.length > 0) {
     const t = layout.textBox;
-    const maxChars = Math.max(1, ...layout.lines.map((l) => l.text.length));
-    const baseFs = Math.max(4.5, Math.min(11.5, t.h / (layout.lines.length * 1.28), t.w / (maxChars * 0.53)));
-    const lineH = baseFs * 1.25;
-    const totalH = lineH * layout.lines.length;
+    const fitted = fitWrappedAppearanceLines(layout.lines, t.w * 0.96, t.h, { maxFs: 11.5, minFs: 4.5 });
+    const baseFs = fitted.fontSize;
+    const lineH = fitted.lineHeight;
+    const totalH = lineH * fitted.lines.length;
     const topPad = Math.max(0, (t.h - totalH) * 0.5);
     let y = visH - t.y - topPad - baseFs * 0.86;
 
     ops.push("q BT 0.10 0.14 0.20 rg");
-    for (const line of layout.lines) {
+    for (const line of fitted.lines) {
       const fs = line.bold ? Math.min(12.5, baseFs * 1.08) : baseFs;
       const fontName = line.bold ? "/F2" : "/F1";
-      const shown = truncateLine(line.text, t.w, fs, line.bold);
-      ops.push(`${fontName} ${fs.toFixed(2)} Tf 1 0 0 1 ${t.x.toFixed(2)} ${y.toFixed(2)} Tm ${pdfLiteral(shown)} Tj`);
+      ops.push(`${fontName} ${fs.toFixed(2)} Tf 1 0 0 1 ${t.x.toFixed(2)} ${y.toFixed(2)} Tm ${pdfLiteral(line.text)} Tj`);
       y -= lineH;
     }
     ops.push("ET Q");
@@ -510,6 +513,7 @@ function defaultVisibleAppearance(page: number, rect: [number, number, number, n
     page,
     rect,
     showName: true,
+    showDn: true,
     showDate: true,
     showReason: true,
     showLocation: true,
@@ -534,7 +538,7 @@ export async function signPdfWeb(req: {
   targetField?: string;
   appearance?: SignAppearancePayload;
 }): Promise<Uint8Array> {
-  const { privateKey, certDer, subject } = await webIdUnlock(req.id, req.passphrase);
+  const { privateKey, certDer, subject, dn, email } = await webIdUnlock(req.id, req.passphrase);
   const signerName = req.name.trim() || subject;
   const now = new Date();
 
@@ -565,6 +569,7 @@ export async function signPdfWeb(req: {
   let sigBodyText = `<<\n/Type /Sig\n/Filter /Adobe.PPKLite\n/SubFilter /adbe.pkcs7.detached\n/ByteRange ${placeholderRange}\n/Contents <${placeholderHex}>\n/Name ${pdfLiteral(signerName)}\n/M ${pdfLiteral(formatPdfDateLocal(now))}`;
   if (req.reason.trim()) sigBodyText += `\n/Reason ${pdfLiteral(req.reason.trim())}`;
   if (req.location.trim()) sigBodyText += `\n/Location ${pdfLiteral(req.location.trim())}`;
+  if (email?.trim()) sigBodyText += `\n/ContactInfo ${pdfLiteral(email.trim())}`;
   sigBodyText += `${docMdpPart}\n>>`;
   newObjects.push({ id: sigObjId, gen: 0, body: enc.encode(sigBodyText) });
 
@@ -625,6 +630,7 @@ export async function signPdfWeb(req: {
         appearance: req.appearance ?? defaultVisibleAppearance(foundPageIdx, widgetRect),
         pageRotation,
         signerName,
+        dn,
         dateText: formatDisplayDate(now),
         reason: req.reason.trim(),
         location: req.location.trim(),
@@ -673,6 +679,7 @@ export async function signPdfWeb(req: {
           appearance: req.appearance,
           pageRotation: page.getRotation().angle,
           signerName,
+          dn,
           dateText: formatDisplayDate(now),
           reason: req.reason.trim(),
           location: req.location.trim(),
