@@ -256,7 +256,6 @@ export function CommandPaletteDialog({ open, onClose }: { open: boolean; onClose
     );
 
     // 7. Document
-    const desktopReason = !desktop ? "Requires desktop app" : noDocReason;
     out.push(
       { id: "doc:setup", label: "Page Setup…", category: "Document", disabled: !hasDoc, disabledReason: noDocReason, run: shell.pageSetup },
       { id: "doc:extract", label: "Extract Pages…", category: "Document", disabled: !hasDoc, disabledReason: noDocReason, run: shell.extractPages },
@@ -279,8 +278,9 @@ export function CommandPaletteDialog({ open, onClose }: { open: boolean; onClose
       { id: "doc:tagged", label: "Save a Tagged Copy…", category: "Document", keywords: ["accessibility", "pdf/ua"], disabled: !hasDoc, disabledReason: noDocReason, run: shell.saveTaggedCopy },
       { id: "doc:security", label: "Security…", category: "Document", keywords: ["password", "encrypt", "permissions"], disabled: !hasDoc, disabledReason: noDocReason, run: shell.security },
       { id: "doc:summary", label: "Markups Summary…", category: "Document", keywords: ["report", "pdf"], disabled: !hasDoc, disabledReason: noDocReason, run: shell.markupSummary },
-      { id: "doc:sign", label: "Sign Document…", category: "Document", keywords: ["digital id", "signature"], disabled: !hasDoc || !desktop, disabledReason: desktopReason, run: () => bus.emit("sign:open", {}) },
-      { id: "doc:ids", label: "Manage Digital IDs…", category: "Document", keywords: ["certificates", "signature"], disabled: !desktop, disabledReason: "Requires desktop app", run: () => bus.emit("digitalIds:manage", {}) },
+      { id: "doc:fillSign", label: "Fill & Sign (E-Signature)…", category: "Document", keywords: ["signature", "e-sign", "stamp"], run: () => bus.emit("panel:open", { id: "signatures" }) },
+      { id: "doc:sign", label: "Sign Document…", category: "Document", keywords: ["digital id", "signature"], disabled: !hasDoc, disabledReason: noDocReason, run: () => bus.emit("sign:open", {}) },
+      { id: "doc:ids", label: "Manage Digital IDs…", category: "Document", keywords: ["certificates", "signature"], run: () => bus.emit("digitalIds:manage", {}) },
     );
 
     // 8. Recent files

@@ -57,9 +57,17 @@ interface PickerType {
   accept: Record<string, string[]>;
 }
 
+interface PermissionedDirHandle extends FileSystemDirectoryHandle {
+  values?(): AsyncIterable<FileSystemHandle>;
+  getDirectoryHandle(name: string): Promise<PermissionedDirHandle>;
+  queryPermission?(o: { mode: Mode }): Promise<PermissionState>;
+  requestPermission?(o: { mode: Mode }): Promise<PermissionState>;
+}
+
 interface NativePickers {
   showOpenFilePicker?(o?: { types?: PickerType[]; multiple?: boolean; excludeAcceptAllOption?: boolean }): Promise<FileSystemFileHandle[]>;
   showSaveFilePicker?(o?: { types?: PickerType[]; suggestedName?: string }): Promise<FileSystemFileHandle>;
+  showDirectoryPicker?(o?: { mode?: Mode }): Promise<PermissionedDirHandle>;
 }
 
 const pickers = (): NativePickers => (typeof window === "undefined" ? {} : (window as unknown as NativePickers));
@@ -294,4 +302,196 @@ export async function readBrowserFileBytes(path: string): Promise<ArrayBuffer> {
   const file = m ? uploaded.get(m[1]) : undefined;
   if (!file) throw new Error(`"${path.split("/").pop()}" is no longer available — choose it again.`);
   return await file.arrayBuffer();
+}
+
+/* ── Browsing folders in the browser ───────────────────────────────────── */
+
+export interface BrowserDirEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  size: number;
+}
+
+const DIR_PREFIX = "dir:";
+const liveDirs = new Map<string, PermissionedDirHandle>();
+const virtualDirs = new Map<string, Map<string, { subdirs: Set<string>; files: File[] }>>();
+const dirFilePaths = new Map<string, string>();
+
+function isOpenableDocName(name: string): boolean {
+  return /\.(pdf|amed)$/i.test(name);
+}
+
+function sortDirEntries(entries: BrowserDirEntry[]): BrowserDirEntry[] {
+  return [...entries].sort((a, b) => {
+    if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+    return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+  });
+}
+
+function parseBrowserDirPath(path: string): { id: string; root: string; segments: string[] } | null {
+  if (!path.startsWith(DIR_PREFIX)) return null;
+  const rest = path.slice(DIR_PREFIX.length);
+  const parts = rest.split("/").filter(Boolean);
+  if (parts.length < 2) return null;
+  return { id: parts[0]!, root: parts[1]!, segments: parts.slice(2) };
+}
+
+/** Human-readable display path for a browser folder (`Root/Sub`), or the path unchanged. */
+export function browserDirDisplayPath(path: string): string {
+  const parsed = parseBrowserDirPath(path);
+  if (!parsed) return path;
+  return [parsed.root, ...parsed.segments].join("/");
+}
+
+/** Return the parent of a browser folder path, or `null` at the picked folder root. */
+export function parentBrowserDirectory(path: string): string | null {
+  const parsed = parseBrowserDirPath(path);
+  if (!parsed || parsed.segments.length === 0) return null;
+  const parentSegs = parsed.segments.slice(0, -1);
+  return `${DIR_PREFIX}${parsed.id}/${[parsed.root, ...parentSegs].join("/")}`;
+}
+
+async function ensureDirPermission(handle: PermissionedDirHandle): Promise<void> {
+  if (!handle.queryPermission || !handle.requestPermission) return;
+  if ((await handle.queryPermission({ mode: "read" })) === "granted") return;
+  if ((await handle.requestPermission({ mode: "read" })) === "granted") return;
+  throw new Error(`Permission to read folder "${handle.name}" was not given.`);
+}
+
+/** Pick a local folder in Chromium (`showDirectoryPicker`) or via directory input elsewhere. */
+export async function pickBrowserFolder(): Promise<string | null> {
+  const picker = pickers().showDirectoryPicker;
+  if (typeof picker === "function") {
+    let handle: PermissionedDirHandle;
+    try {
+      handle = await picker({ mode: "readwrite" });
+    } catch (e) {
+      if (isAbort(e)) return null;
+      // Some folders/origins reject readwrite up front; fall back to read-only browse.
+      try {
+        handle = await picker({ mode: "read" });
+      } catch (e2) {
+        if (isAbort(e2)) return null;
+        throw e2;
+      }
+    }
+    const id = newId();
+    liveDirs.set(id, handle);
+    return `${DIR_PREFIX}${id}/${handle.name.replace(/[\\/]/g, "_")}`;
+  }
+
+  return await new Promise<string | null>((resolve) => {
+    const input = document.createElement("input") as HTMLInputElement & { webkitdirectory?: boolean };
+    input.type = "file";
+    input.multiple = true;
+    input.webkitdirectory = true;
+    input.style.display = "none";
+    let settled = false;
+    const done = (res: string | null) => {
+      if (settled) return;
+      settled = true;
+      input.remove();
+      resolve(res);
+    };
+    input.onchange = () => {
+      const files = [...(input.files ?? [])];
+      if (!files.length) return done(null);
+      const id = newId();
+      const firstRel = (files[0] as File & { webkitRelativePath?: string }).webkitRelativePath || files[0]!.name;
+      const rootName = firstRel.split("/").filter(Boolean)[0] || "Folder";
+      const tree = new Map<string, { subdirs: Set<string>; files: File[] }>();
+      const ensureNode = (relDir: string) => {
+        let node = tree.get(relDir);
+        if (!node) {
+          node = { subdirs: new Set(), files: [] };
+          tree.set(relDir, node);
+        }
+        return node;
+      };
+      ensureNode("");
+      for (const f of files) {
+        const rel = ((f as File & { webkitRelativePath?: string }).webkitRelativePath || `${rootName}/${f.name}`)
+          .split("/")
+          .filter(Boolean);
+        const parts = rel.length > 1 ? rel.slice(1) : [f.name];
+        const fileName = parts[parts.length - 1]!;
+        if (fileName.startsWith(".")) continue;
+        let cur = "";
+        for (let i = 0; i < parts.length - 1; i++) {
+          const seg = parts[i]!;
+          if (seg.startsWith(".")) { cur = "__skip__"; break; }
+          const next = cur ? `${cur}/${seg}` : seg;
+          ensureNode(cur).subdirs.add(seg);
+          ensureNode(next);
+          cur = next;
+        }
+        if (cur !== "__skip__" && isOpenableDocName(fileName)) {
+          ensureNode(cur).files.push(f);
+        }
+      }
+      virtualDirs.set(id, tree);
+      done(`${DIR_PREFIX}${id}/${rootName.replace(/[\\/]/g, "_")}`);
+    };
+    input.addEventListener("cancel", () => done(null));
+    document.body.appendChild(input);
+    input.click();
+  });
+}
+
+/** List sub-folders and openable documents inside a picked browser folder. */
+export async function listBrowserDirectory(path: string): Promise<BrowserDirEntry[]> {
+  const parsed = parseBrowserDirPath(path);
+  if (!parsed) throw new Error("Invalid browser folder path.");
+
+  const rootHandle = liveDirs.get(parsed.id);
+  if (rootHandle) {
+    await ensureDirPermission(rootHandle);
+    let dirHandle = rootHandle;
+    for (const seg of parsed.segments) {
+      dirHandle = await dirHandle.getDirectoryHandle(seg);
+    }
+    const entries: BrowserDirEntry[] = [];
+    const iter = dirHandle.values?.();
+    if (!iter) throw new Error("This browser cannot enumerate folder contents.");
+    for await (const child of iter) {
+      if (child.name.startsWith(".")) continue;
+      if (child.kind === "directory") {
+        entries.push({ name: child.name, path: `${path}/${child.name}`, isDir: true, size: 0 });
+      } else if (child.kind === "file" && isOpenableDocName(child.name)) {
+        const fh = child as FileSystemFileHandle;
+        const cacheKey = `${path}/${child.name}`;
+        let fsa = dirFilePaths.get(cacheKey);
+        if (!fsa) {
+          fsa = await remember(fh);
+          dirFilePaths.set(cacheKey, fsa);
+        }
+        const file = await fh.getFile();
+        entries.push({ name: child.name, path: fsa, isDir: false, size: file.size });
+      }
+    }
+    return sortDirEntries(entries);
+  }
+
+  const tree = virtualDirs.get(parsed.id);
+  if (!tree) {
+    throw new Error("Folder access expires on page reload — click Open Folder… to browse again.");
+  }
+  const relDir = parsed.segments.join("/");
+  const node = tree.get(relDir);
+  if (!node) return [];
+  const entries: BrowserDirEntry[] = [];
+  for (const sub of node.subdirs) {
+    entries.push({ name: sub, path: `${path}/${sub}`, isDir: true, size: 0 });
+  }
+  for (const f of node.files) {
+    const cacheKey = `${path}/${f.name}`;
+    let mem = dirFilePaths.get(cacheKey);
+    if (!mem) {
+      mem = rememberUpload(f);
+      dirFilePaths.set(cacheKey, mem);
+    }
+    entries.push({ name: f.name, path: mem, isDir: false, size: f.size });
+  }
+  return sortDirEntries(entries);
 }

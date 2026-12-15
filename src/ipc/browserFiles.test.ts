@@ -1,6 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { handlePath, isHandlePath, nativeFilesAvailable, parseHandlePath } from "./browserFiles.ts";
+import {
+  browserDirDisplayPath,
+  handlePath,
+  isHandlePath,
+  nativeFilesAvailable,
+  parentBrowserDirectory,
+  parseHandlePath,
+} from "./browserFiles.ts";
 
 /** The path form of a native file handle — see browserFiles.ts. The API half is driven in Chromium by probe-nativefiles.mjs. */
 
@@ -64,4 +71,15 @@ test("⚠⚠⚠ after a download save: never over a notice the save must say, th
     assert.ok(first && first.endsWith(CHROMIUM_HINT), `the first download save was not told (${first})`);
     assert.equal(saveHintOnce(null), null, "the hint repeated on the next save");
   });
+});
+
+test("browserDirDisplayPath and parentBrowserDirectory navigate picked browser trees", () => {
+  const root = "dir:d1/Drawings";
+  const sub = "dir:d1/Drawings/Structural/RevA";
+  assert.equal(browserDirDisplayPath(root), "Drawings");
+  assert.equal(browserDirDisplayPath(sub), "Drawings/Structural/RevA");
+  assert.equal(browserDirDisplayPath("/tmp/docs"), "/tmp/docs");
+  assert.equal(parentBrowserDirectory(sub), "dir:d1/Drawings/Structural");
+  assert.equal(parentBrowserDirectory("dir:d1/Drawings/Structural"), root);
+  assert.equal(parentBrowserDirectory(root), null);
 });

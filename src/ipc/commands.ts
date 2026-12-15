@@ -5,7 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { requestFilePath, requestFilePaths } from "../ui/common/fileDialogRequest";
 import { browserSidecar } from "./browserSidecar";
-import { isBrowserFilePath, isHandlePath, JSON_FILES, nativeFilesAvailable, PDF_FILES, pickBrowserFiles, pickOpenNative, pickSaveNative, readBrowserFileBytes, writeHandleBytes } from "./browserFiles";
+import { isBrowserFilePath, isHandlePath, JSON_FILES, listBrowserDirectory, nativeFilesAvailable, parentBrowserDirectory, PDF_FILES, pickBrowserFiles, pickBrowserFolder, pickOpenNative, pickSaveNative, readBrowserFileBytes, writeHandleBytes } from "./browserFiles";
 
 /**
  * Typed wrappers over the Rust command surface. All filesystem/DB access crosses
@@ -87,11 +87,10 @@ export interface DirEntry {
 }
 
 /**
- * Pick a folder to browse. Desktop only — the web build has no real paths, and
- * a browser directory input yields file handles rather than a navigable tree.
+ * Pick a folder to browse (native folder picker on desktop or in the browser).
  */
 export async function pickFolder(): Promise<string | null> {
-  if (!hasTauri()) return null;
+  if (!hasTauri()) return await pickBrowserFolder();
   return await requestFilePath({ mode: "folder", title: "Choose Folder", formats: [] });
 }
 
@@ -103,7 +102,7 @@ export async function pickFolder(): Promise<string | null> {
  * large tree costs one cheap read rather than a walk nobody asked for.
  */
 export async function listDirectory(path: string): Promise<DirEntry[]> {
-  if (!hasTauri()) return [];
+  if (!hasTauri()) return await listBrowserDirectory(path);
   const rows = await invoke<{ name: string; path: string; is_dir: boolean; size: number }[]>(
     "list_directory",
     { path },
@@ -111,10 +110,9 @@ export async function listDirectory(path: string): Promise<DirEntry[]> {
   return rows.map((r) => ({ name: r.name, path: r.path, isDir: r.is_dir, size: r.size }));
 }
 
-/** The parent of a folder, or null at the filesystem root. Resolved in Rust so
- *  the panel does no per-platform path arithmetic. */
+/** The parent of a folder, or null at the filesystem/picked-folder root. */
 export async function parentDirectory(path: string): Promise<string | null> {
-  if (!hasTauri()) return null;
+  if (!hasTauri()) return parentBrowserDirectory(path);
   return (await invoke<string | null>("parent_directory", { path })) ?? null;
 }
 
@@ -1041,25 +1039,38 @@ export const IDS_UNAVAILABLE_IN_BROWSER =
 
 /** Every digital ID this user has. ⚠ Needs no passphrase. */
 export async function idList(): Promise<DigitalId[]> {
-  if (!hasTauri()) return [];
+  if (!hasTauri()) {
+    const { webIdList } = await import("../engine/sign/webIdStore");
+    return await webIdList();
+  }
   return await invoke<DigitalId[]>("id_list");
 }
 
 /** Certificates this user trusts. ⚠ NOT identities they can sign with. */
 export async function idListTrusted(): Promise<DigitalId[]> {
-  if (!hasTauri()) return [];
+  if (!hasTauri()) {
+    const { webIdListTrusted } = await import("../engine/sign/webIdStore");
+    return await webIdListTrusted();
+  }
   return await invoke<DigitalId[]>("id_list_trusted");
 }
 
-/** Import a PKCS#12 (`.p12`/`.pfx`). ⚠ The passphrase is used in Rust and dropped. */
+/** Import a PKCS#12 (`.p12`/`.pfx`) on desktop, or PEM key + cert on web. ⚠ The passphrase is used to decrypt/re-encrypt and dropped. */
 export async function idImport(path: string, passphrase: string): Promise<DigitalId> {
-  if (!hasTauri()) throw new Error(IDS_UNAVAILABLE_IN_BROWSER);
+  if (!hasTauri()) {
+    const buf = await readBrowserFileBytes(path);
+    const { webIdImportBytes } = await import("../engine/sign/webIdStore");
+    return await webIdImportBytes(new Uint8Array(buf), passphrase);
+  }
   return await invoke<DigitalId>("id_import", { path, passphrase });
 }
 
 /** Generate a self-signed ID. */
 export async function idGenerate(commonName: string, passphrase: string): Promise<DigitalId> {
-  if (!hasTauri()) throw new Error(IDS_UNAVAILABLE_IN_BROWSER);
+  if (!hasTauri()) {
+    const { webIdGenerate } = await import("../engine/sign/webIdStore");
+    return await webIdGenerate(commonName, passphrase);
+  }
   return await invoke<DigitalId>("id_generate", { commonName, passphrase });
 }
 
@@ -1315,23 +1326,36 @@ export async function docusignDownload(req: {
 }
 
 export async function idExportTrusted(id: string): Promise<string> {
-  if (!hasTauri()) throw new Error(IDS_UNAVAILABLE_IN_BROWSER);
+  if (!hasTauri()) {
+    const { webIdExportTrusted } = await import("../engine/sign/webIdStore");
+    return await webIdExportTrusted(id);
+  }
   return await invoke<string>("id_export_trusted", { id });
 }
 
 export async function idExport(id: string): Promise<string> {
-  if (!hasTauri()) throw new Error(IDS_UNAVAILABLE_IN_BROWSER);
+  if (!hasTauri()) {
+    const { webIdExport } = await import("../engine/sign/webIdStore");
+    return await webIdExport(id);
+  }
   return await invoke<string>("id_export", { id });
 }
 
 export async function idDelete(id: string): Promise<void> {
-  if (!hasTauri()) throw new Error(IDS_UNAVAILABLE_IN_BROWSER);
+  if (!hasTauri()) {
+    const { webIdDelete } = await import("../engine/sign/webIdStore");
+    await webIdDelete(id);
+    return;
+  }
   await invoke("id_delete", { id });
 }
 
 /** Add someone else's certificate to the local trust store. */
 export async function idTrust(pem: string): Promise<DigitalId> {
-  if (!hasTauri()) throw new Error(IDS_UNAVAILABLE_IN_BROWSER);
+  if (!hasTauri()) {
+    const { webIdTrust } = await import("../engine/sign/webIdStore");
+    return await webIdTrust(pem);
+  }
   return await invoke<DigitalId>("id_trust", { pem });
 }
 
@@ -1347,7 +1371,11 @@ export async function idTrust(pem: string): Promise<DigitalId> {
  * different directory and are untouched.
  */
 export async function idUntrust(id: string): Promise<void> {
-  if (!hasTauri()) throw new Error(IDS_UNAVAILABLE_IN_BROWSER);
+  if (!hasTauri()) {
+    const { webIdUntrust } = await import("../engine/sign/webIdStore");
+    await webIdUntrust(id);
+    return;
+  }
   await invoke("id_untrust", { id });
 }
 
@@ -1420,8 +1448,23 @@ export async function signDocument(req: {
   targetField?: string;
   /** Visual appearance settings & optional raster graphic for visible signatures. */
   appearance?: SignAppearancePayload;
-}): Promise<void> {
-  if (!hasTauri()) throw new Error(IDS_UNAVAILABLE_IN_BROWSER);
+}): Promise<Uint8Array | void> {
+  if (!hasTauri()) {
+    const { signPdfWeb } = await import("../engine/sign/webPdfSign");
+    const signed = await signPdfWeb({
+      pdf: req.pdf,
+      id: req.id,
+      passphrase: req.passphrase,
+      name: req.name,
+      reason: req.reason,
+      location: req.location,
+      certify: req.certify,
+      targetField: req.targetField,
+      appearance: req.appearance,
+    });
+    await writeFileBytes(req.outputPath, signed, "application/pdf");
+    return signed;
+  }
   await invoke("pdf_sign", {
     // ⚠ Chunked by `arrayBufferToBase64` — a naive `String.fromCharCode(...bytes)`
     // blows the call stack on any real drawing.
@@ -1501,7 +1544,10 @@ export async function verifySignatures(
    *  setting to hand passes it. */
   trustSystemRoots = true,
 ): Promise<CryptoFindings[]> {
-  if (!hasTauri()) return [];
+  if (!hasTauri()) {
+    const { verifyPdfSignaturesWeb } = await import("../engine/sign/webPdfSign");
+    return await verifyPdfSignaturesWeb(pdf);
+  }
   return await invoke<CryptoFindings[]>("pdf_verify", {
     pdfBase64: arrayBufferToBase64(pdf),
     trustSystemRoots,

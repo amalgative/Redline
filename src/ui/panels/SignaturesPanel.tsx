@@ -120,9 +120,9 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
   const signed = sigs.filter((s) => s.signed);
   const unsigned = sigs.filter((s) => !s.signed);
   const desktop = hasTauri();
-  const desktopReason = desktop
+  const desktopOnlyReason = desktop
     ? undefined
-    : "Digital signing and verification require the desktop app.";
+    : "Online revocation checks (OCSP/CRL), OS root certificates, TSA timestamps, and DocuSign require the desktop app.";
 
   /**
    * ⚠⚠ **Built by the engine (`signedRefusal`), never duplicated in prose.**
@@ -198,8 +198,7 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
     {
       label: "Sign this field…",
       onClick: () => bus.emit("sign:open", { targetField: field }),
-      disabled: !desktop || busy || !activeDocId,
-      title: desktopReason,
+      disabled: busy || !activeDocId,
     },
     {
       label: "Go to field",
@@ -236,9 +235,9 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
   const bgItems: ContextMenuItem[] = [
     uiItem(
       "Sign Document…",
-      "Opens SignDocumentDialog for interactive signing — requires a user-typed passphrase and native save dialog, so signing is deliberately not a conductor action.",
+      "Opens SignDocumentDialog for interactive signing — requires a user-typed passphrase and save target, so signing is deliberately not a conductor action.",
       () => bus.emit("sign:open", {}),
-      { disabled: !desktop || !activeDocId || busy, title: desktopReason },
+      { disabled: !activeDocId || busy },
     ),
     uiItem(
       "Add Signature Field",
@@ -253,7 +252,7 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
       "Manage Digital IDs…",
       "Open the Digital IDs, Trusted Certificates, Appearances, and Timestamp dialog.",
       () => bus.emit("digitalIds:manage", {}),
-      { disabled: !desktop, title: desktopReason },
+      {},
     ),
   ];
 
@@ -283,20 +282,18 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
       </div>
 
       <div className="pnl-toolbar">
-        {desktop && (
-          <button
-            className={!activeDocId || busy ? "tool" : "tool active"}
-            disabled={!activeDocId || busy}
-            title={
-              activeDocId
-                ? "Sign or certify this document into a new PDF"
-                : "Open a document to sign it"
-            }
-            onClick={() => bus.emit("sign:open", {})}
-          >
-            Sign…
-          </button>
-        )}
+        <button
+          className={!activeDocId || busy ? "tool" : "tool active"}
+          disabled={!activeDocId || busy}
+          title={
+            activeDocId
+              ? "Sign or certify this document into a signed PDF"
+              : "Open a document to sign it"
+          }
+          onClick={() => bus.emit("sign:open", {})}
+        >
+          Sign…
+        </button>
         <button
           className="tool"
           disabled={!activeDocId || busy || !!addDenied}
@@ -304,6 +301,13 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
           onClick={placeField}
         >
           Add Field
+        </button>
+        <button
+          className="pnl-btn pnl-btn--sm"
+          onClick={() => bus.emit("digitalIds:manage", {})}
+          title="Manage Digital IDs, trusted certs, appearances, and TSA"
+        >
+          Manage IDs…
         </button>
         {desktop && (
           <>
@@ -323,13 +327,6 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
               }}
             >
               Check revocation
-            </button>
-            <button
-              className="pnl-btn pnl-btn--sm"
-              title="Manage Digital IDs, trusted certs, appearances, and TSA"
-              onClick={() => bus.emit("digitalIds:manage", {})}
-            >
-              Manage IDs…
             </button>
             <button
               className="pnl-btn pnl-btn--sm"
@@ -360,11 +357,11 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
 
         {!activeDocId && <div className="pnl-empty-msg">Open a document to sign or inspect signatures.</div>}
 
-        {desktop && activeDocId && !busy && !sigs.length && !error && (
+        {activeDocId && !busy && !sigs.length && !error && (
           <div className="pnl-section">
-            <div className="pnl-subhead">No signatures yet</div>
+            <div className="pnl-subhead">Digital certificate signing</div>
             <p className="pnl-note">
-              Sign this document or add signature fields for others.
+              Sign or certify this PDF with a Digital ID, or add signature fields for others.
             </p>
             <div className="pnl-toolbar">
               <button
@@ -544,8 +541,8 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
                   )}
                   <button
                     className="tool"
-                    disabled={!desktop || busy || !activeDocId}
-                    title={desktopReason ?? `Sign into “${s.fieldName}”`}
+                    disabled={busy || !activeDocId}
+                    title={`Sign into “${s.fieldName}”`}
                     onClick={() => bus.emit("sign:open", { targetField: s.fieldName })}
                   >
                     Sign…
@@ -575,8 +572,8 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
 
         {desktop ? fillSignSection : (
           <div className="pnl-section">
-            <div className="pnl-subhead">Digital Certificate Signing</div>
-            <p className="pnl-note">{desktopReason}</p>
+            <div className="pnl-subhead">Desktop-only certificate features</div>
+            <p className="pnl-note">{desktopOnlyReason}</p>
           </div>
         )}
       </div>

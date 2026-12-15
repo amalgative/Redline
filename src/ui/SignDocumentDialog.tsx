@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useModalEscape } from "./useModalEscape";
 import { bus, type AppEvents } from "../ipc/bus";
-import { hasTauri, idList, type DigitalId } from "../ipc/commands";
+import { hasTauri, idList, pickSavePdf, type DigitalId } from "../ipc/commands";
 import { docRegistry } from "../engine/documents/registry";
 import { readSignatures, type SignatureInfo } from "../engine/sign/signatures";
 import {
@@ -95,11 +95,6 @@ export function SignDocumentDialog({
   }, []);
 
   const reloadIds = async (isCancelled?: () => boolean) => {
-    if (!hasTauri()) {
-      setIds([]);
-      setSelectedId("");
-      return;
-    }
     try {
       const list = await idList();
       if (isCancelled?.()) return;
@@ -294,12 +289,14 @@ export function SignDocumentDialog({
     setBusy(true);
     setError(null);
     try {
-      const outputPath = await requestFilePath({
-        mode: "save",
-        title: certify ? "Save certified PDF" : "Save signed PDF",
-        formats: [{ label: "PDF", extensions: ["pdf"] }, ALL_FILES],
-        defaultName: `${stemOf(activeDocName)}-signed.pdf`,
-      });
+      const outputPath = desktop
+        ? await requestFilePath({
+            mode: "save",
+            title: certify ? "Save certified PDF" : "Save signed PDF",
+            formats: [{ label: "PDF", extensions: ["pdf"] }, ALL_FILES],
+            defaultName: `${stemOf(activeDocName)}-signed.pdf`,
+          })
+        : await pickSavePdf(`${stemOf(activeDocName)}-signed.pdf`);
       if (!outputPath) {
         setBusy(false);
         return;
@@ -364,9 +361,9 @@ export function SignDocumentDialog({
   };
 
   const canSign = Boolean(
-    desktop &&
-      activeDocId &&
+    activeDocId &&
       selectedIdentity &&
+      pass.length > 0 &&
       (mode !== "field" || targetField) &&
       (mode !== "placed" || Boolean(placed)),
   );
@@ -384,15 +381,29 @@ export function SignDocumentDialog({
       >
         <header className="modal-head">
           <strong>{certify ? "Certify Document" : "Sign Document"}</strong>
-          <button
-            type="button"
-            className="tool"
-            onClick={() => bus.emit("digitalIds:manage", {})}
-            disabled={busy || !desktop}
-            title={desktop ? "Manage digital IDs and trusted certificates" : "Requires the desktop app"}
-          >
-            Manage IDs…
-          </button>
+          <div className="btn-row">
+            <button
+              type="button"
+              className="tool"
+              disabled={busy}
+              title="Place a quick visual Fill & Sign e-signature instead"
+              onClick={() => {
+                onClose();
+                bus.emit("panel:open", { id: "signatures" });
+              }}
+            >
+              Fill &amp; Sign…
+            </button>
+            <button
+              type="button"
+              className="tool"
+              onClick={() => bus.emit("digitalIds:manage", {})}
+              disabled={busy}
+              title="Manage digital IDs and trusted certificates"
+            >
+              Manage IDs…
+            </button>
+          </div>
         </header>
 
         <div className="modal-body">
@@ -472,13 +483,9 @@ export function SignDocumentDialog({
 
           <section>
             <h4>2. Signing Identity &amp; Details</h4>
-            {!desktop ? (
-              <p className="pnl-note">
-                Cryptographic signing requires the Amalgative Redline desktop app.
-              </p>
-            ) : ids.length === 0 ? (
+            {ids.length === 0 ? (
               <div className="frow">
-                <span className="hint">No digital ID found on this machine yet.</span>
+                <span className="hint">No digital ID found {desktop ? "on this machine" : "in this browser"} yet.</span>
                 <button type="button" className="tool" onClick={() => bus.emit("digitalIds:manage", {})}>
                   Create or Import ID…
                 </button>
@@ -559,7 +566,11 @@ export function SignDocumentDialog({
               />
             </label>
 
-            {configuredTsa.trim() ? (
+            {!desktop ? (
+              <p className="hint">
+                Timestamp authorities (RFC 3161) require the desktop app (signing time uses your browser’s clock).
+              </p>
+            ) : configuredTsa.trim() ? (
               <label className="frow check">
                 <input type="checkbox" checked={useTsa} onChange={(e) => setUseTsa(e.target.checked)} />
                 <span>Include trusted timestamp ({configuredTsa.trim()})</span>

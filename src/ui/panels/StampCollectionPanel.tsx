@@ -22,7 +22,8 @@ import {
   toolBelongsToPanel,
 } from "../../engine/toolbox/toolbox";
 import { getSymbol, SYMBOL_GROUPS } from "../../engine/symbols/symbols";
-import { AnyToolSwatch, UNDO_HINT } from "./toolboxParts";
+import { hasStampTokens, previewStampLabel } from "../../engine/symbols/stampVars";
+import { AnyToolSwatch, SymbolSwatch, UNDO_HINT } from "./toolboxParts";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
 import { confirmAction } from "../../state/confirmStore";
 import { claimUndoScope } from "../../state/undoScopeStore";
@@ -57,10 +58,17 @@ export function StampCollectionPanel({ api }: { api: DockviewPanelApi }) {
 
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
   const scene = useSceneStore((s) => (activeDocId ? s.scenes[activeDocId] : undefined));
+  const activeTool = useSceneStore((s) => s.activeTool);
+  const activeSymbolId = useSceneStore((s) => s.activeSymbolId);
+  const activeStampGroup = useSceneStore((s) => s.activeStampGroup);
+  const activeSymbolLabel = useSceneStore((s) => s.activeSymbolLabel);
+  const activeSymbolAutoIncrement = useSceneStore((s) => s.activeSymbolAutoIncrement);
   const selectedMarkups = scene ? scene.markups.filter((m) => scene.selection.includes(m.id)) : [];
   // Any non-empty selection can be saved: a lone symbol stays a symbol stamp;
   // anything else (multi-select, or a single non-symbol) becomes a composite group.
   const capturable = selectedMarkups.length >= 1;
+  const activeDef = activeTool === "stamp" && activeSymbolId && !activeStampGroup ? getSymbol(activeSymbolId) : undefined;
+  const activeToolObj = activeDef ? SYMBOL_TOOLS.find((t) => t.symbolId === activeDef.id) : undefined;
 
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [editing, setEditing] = useState<string | null>(null);
@@ -164,8 +172,12 @@ export function StampCollectionPanel({ api }: { api: DockviewPanelApi }) {
 
   const renderStamp = (tool: CustomTool, set: StampSet, index: number, siblings: readonly CustomTool[]) => {
     const isEditing = editing === tool.id;
+    const isArmed =
+      activeTool === "stamp" &&
+      ((tool.baseTool === "group" && activeStampGroup?.id === tool.id) ||
+        (tool.baseTool === "symbol" && !activeStampGroup && activeSymbolId === tool.symbolId));
     return (
-      <div key={tool.id} className={`tbx-tool tbx-tool--${view}`} onContextMenu={(e) => openStampMenu(e, tool, set, index, siblings)}>
+      <div key={tool.id} className={`tbx-tool tbx-tool--${view}${isArmed ? " sel" : ""}`} onContextMenu={(e) => openStampMenu(e, tool, set, index, siblings)}>
         <button className="tbx-tool-btn" onClick={() => placeStamp(tool)} title={`Place ${tool.name}`}>
           <AnyToolSwatch tool={tool} size={iconSize} />
           {view === "detail" &&
@@ -346,6 +358,67 @@ export function StampCollectionPanel({ api }: { api: DockviewPanelApi }) {
       </div>
 
       <div className="pnl-body pnl-scroll">
+        {activeDef && activeToolObj && (
+          <div className="stp-active-bar">
+            <div className="stp-active-top">
+              <SymbolSwatch
+                tool={activeToolObj}
+                size={32}
+                labelOverride={activeSymbolLabel ?? activeDef.defaultLabel}
+              />
+              <div className="stp-active-meta">
+                <span className="stp-active-title">{activeDef.name}</span>
+                <span className="pnl-note">
+                  {activeDef.hasLabel ? "Edit before placing on sheet" : "Click sheet to place stamp"}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="tool"
+                onClick={() => useSceneStore.getState().setActiveTool("select")}
+                title="Exit stamp placement mode"
+              >
+                Done
+              </button>
+            </div>
+            {activeDef.hasLabel && (
+              <div className="stp-active-edit">
+                <input
+                  type="text"
+                  className="pnl-inp"
+                  value={activeSymbolLabel ?? activeDef.defaultLabel ?? ""}
+                  placeholder={activeDef.labelHint ?? "Stamp text…"}
+                  aria-label={`${activeDef.name} label`}
+                  onChange={(e) => useSceneStore.getState().setActiveSymbolLabel(e.target.value)}
+                />
+                <div className="stp-active-row">
+                  {hasStampTokens(activeSymbolLabel ?? activeDef.defaultLabel) ? (
+                    <span className="pnl-note">
+                      Next: {previewStampLabel(activeSymbolLabel ?? activeDef.defaultLabel)}
+                    </span>
+                  ) : (
+                    <label className="pnl-check" title="Automatically advance numbers or letters after each placement">
+                      <input
+                        type="checkbox"
+                        checked={activeSymbolAutoIncrement}
+                        onChange={(e) => useSceneStore.getState().setActiveSymbolAutoIncrement(e.target.checked)}
+                      />
+                      Auto-increment
+                    </label>
+                  )}
+                  <button
+                    type="button"
+                    className="tool"
+                    onClick={() => useSceneStore.getState().setActiveSymbolLabel(activeDef.defaultLabel ?? "")}
+                    title={`Reset to default (${activeDef.defaultLabel ?? ""})`}
+                  >
+                    Reset
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
         <div className="pnl-toolbar">
           <input
             type="text"

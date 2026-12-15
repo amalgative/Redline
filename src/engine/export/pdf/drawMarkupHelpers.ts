@@ -41,7 +41,7 @@ import { dimDotRadius, dimSlashHalfLength, dimTickHalfLength, dimWitnessOvershoo
 import { DEFAULT_LABEL_SIZE, labelChipWidth, labelLines, layoutMeasureLabel, resolveLabelBg, type MeasureLabelStyle } from "../../render/measureLabel";
 import { type MeasureLabelText } from "../../measure/labelText";
 import { contrastText } from "../../render/smartInvert";
-import { getSymbol } from "../../symbols/symbols";
+import { getSymbol, labelPart } from "../../symbols/symbols";
 import { type Legend } from "../../measure/legend";
 import { winAnsiSafe } from "../winAnsi";
 import { layoutLegendInBox } from "../../measure/legendMarkup";
@@ -502,14 +502,29 @@ export function drawSymbolMarkup(c: PdfDrawContext): void {
         borderOpacity: op.noStroke ? undefined : c.so,
       });
     } else {
-      const s = op.k === "label" ? (m.label ?? "") : op.s;
-      const safe = winAnsiSafe(s);
-      if (!safe) continue;
+      const raw = op.k === "label" ? (m.label ?? "") : op.s;
+      const s = op.k === "label" && op.part !== undefined ? labelPart(raw, op.part) : raw;
+      if (!s) continue;
       const f = op.bold ? c.fonts.bold : c.fonts.regular;
       const size = op.size * h;
-      const tw = f.widthOfTextAtSize(safe, size);
-      const t = c.P({ x: cx(op.x) - tw / 2, y: cy(op.y) - size * 0.35 });
-      c.page.drawText(safe, { x: t.x, y: t.y, ...c.spin, size, font: f, color: c.stroke, opacity: c.so });
+      if (op.k === "label" && op.stack) {
+        const lines = s.split(/\s*\/\s*|\n/).filter((l) => l.length);
+        const lh = size * 1.15;
+        const y0 = cy(op.y) + (lh * (lines.length - 1)) / 2;
+        lines.forEach((ln, i) => {
+          const safeLn = winAnsiSafe(ln);
+          if (!safeLn) return;
+          const tw = f.widthOfTextAtSize(safeLn, size);
+          const t = c.P({ x: cx(op.x) - tw / 2, y: y0 - i * lh - size * 0.35 });
+          c.page.drawText(safeLn, { x: t.x, y: t.y, ...c.spin, size, font: f, color: c.stroke, opacity: c.so });
+        });
+      } else {
+        const safe = winAnsiSafe(s);
+        if (!safe) continue;
+        const tw = f.widthOfTextAtSize(safe, size);
+        const t = c.P({ x: cx(op.x) - tw / 2, y: cy(op.y) - size * 0.35 });
+        c.page.drawText(safe, { x: t.x, y: t.y, ...c.spin, size, font: f, color: c.stroke, opacity: c.so });
+      }
     }
   }
 }

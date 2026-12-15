@@ -1,12 +1,13 @@
 import { useLinksStore } from "../../state/linksStore";
 import { useSceneStore } from "../../state/sceneStore";
 import { useDocumentsStore } from "../../state/documentsStore";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DockviewPanelApi } from "dockview-react";
 import { useDockOrientation } from "./useDockOrientation";
 import { useShell } from "../shell/ShellContext";
 import { useSessionStore } from "../../state/sessionStore";
 import { useRecentFilesStore } from "../../state/recentFilesStore";
+import { browserDirDisplayPath } from "../../ipc/browserFiles";
 import { hasTauri, listDirectory, parentDirectory, pickFolder, type DirEntry } from "../../ipc/commands";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
 
@@ -65,6 +66,7 @@ export function FolderPanel({ api }: { api: DockviewPanelApi }) {
    * would travel to another machine and point at nothing.
    */
   const [dir, setDir] = useState<string | null>(() => useSessionStore.getState().session.folderDir);
+  const [parentDir, setParentDir] = useState<string | null>(null);
   const [entries, setEntries] = useState<DirEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
@@ -74,20 +76,29 @@ export function FolderPanel({ api }: { api: DockviewPanelApi }) {
   >(null);
   const [loading, setLoading] = useState(false);
 
-  const browse = useCallback(async (path: string) => {
+  const browse = useCallback(async (path: string, quietIfExpired = false) => {
     setLoading(true);
     setError(null);
     try {
-      setEntries(await listDirectory(path));
+      const [rows, parent] = await Promise.all([listDirectory(path), parentDirectory(path)]);
+      setEntries(rows);
+      setParentDir(parent);
       setDir(path);
       // ⚠ Recorded only AFTER a successful listing. Remembering a folder that
       // failed to read would reinstate the same error on every launch, and the
       // panel would open broken with no way to tell why.
       useSessionStore.getState().setFolderDir(path);
     } catch (e) {
-      // A folder that can't be read (permissions, an unmounted volume) reports
-      // itself; the previous listing stays on screen rather than blanking.
-      setError(e instanceof Error ? e.message : String(e));
+      if (quietIfExpired && path.startsWith("dir:")) {
+        setDir(null);
+        setParentDir(null);
+        setEntries([]);
+        useSessionStore.getState().setFolderDir(null);
+      } else {
+        // A folder that can't be read (permissions, an unmounted volume) reports
+        // itself; the previous listing stays on screen rather than blanking.
+        setError(e instanceof Error ? e.message : String(e));
+      }
     } finally {
       setLoading(false);
     }
@@ -104,27 +115,15 @@ export function FolderPanel({ api }: { api: DockviewPanelApi }) {
   useEffect(() => {
     if (mode !== "explorer") return;
     const target = dir ?? useSessionStore.getState().session.folderDir;
-    if (target) void browse(target);
+    if (target) void browse(target, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode]);
 
   const up = async () => {
     if (!dir) return;
-    const parent = await parentDirectory(dir);
+    const parent = parentDir ?? (await parentDirectory(dir));
     if (parent) void browse(parent);
   };
-
-  /**
-   * Why Explorer cannot browse, or `null` when it can.
-   *
-   * ⚠ ONE source, shared by every disabled control and the body text, so a
-   * tooltip and the panel cannot end up explaining the same state two ways.
-   */
-  const explorerBlocked: string | null = hasTauri()
-    ? null
-    : import.meta.env.DEV
-      ? "Browsing folders needs the desktop app — run `npm run tauri dev`. This web preview has no filesystem paths."
-      : "Browsing local folders requires the Amalgative Redline desktop app — browsers do not expose filesystem paths.";
 
   const size = (bytes: number) =>
     bytes >= 1024 * 1024
@@ -133,6 +132,25 @@ export function FolderPanel({ api }: { api: DockviewPanelApi }) {
 
   // §1664 — a hyperlink is drawn ON a document, so the affordance needs one.
   const activeDocId = useDocumentsStore((st) => st.activeDocId);
+  const documents = useDocumentsStore((st) => st.documents);
+  const activeDoc = documents.find((d) => d.id === activeDocId);
+  const openPaths = useMemo(
+    () =>
+      new Set(
+        documents
+          .flatMap((d) => [d.path, d.amedPath])
+          .filter((p): p is string => !!p),
+      ),
+    [documents],
+  );
+
+  const activeFilePath = activeDoc?.amedPath ?? activeDoc?.path ?? null;
+
+  const openCurrentFolder = async () => {
+    if (!activeFilePath) return;
+    const parent = await parentDirectory(activeFilePath);
+    if (parent) void browse(parent);
+  };
 
   /**
    * §1664 — arm a hyperlink that will point at this file.
@@ -282,126 +300,131 @@ export function FolderPanel({ api }: { api: DockviewPanelApi }) {
           <div className="pnl-toolbar">
             <button
               className="tool"
-              disabled={!hasTauri()}
-              title={explorerBlocked ?? "Choose a folder"}
+              title="Choose a folder to browse"
               onClick={() => void pickFolder().then((p) => { if (p) void browse(p); })}
             >
               Open Folder…
             </button>
             <button
               className="tool"
-              disabled={!dir}
-              title={explorerBlocked ?? (dir ? "Parent folder" : "Open a folder first")}
+              disabled={!dir || !parentDir || loading}
+              title={!dir ? "Open a folder first" : !parentDir ? "Already at top folder" : "Parent folder"}
               onClick={() => void up()}
             >
               Up
             </button>
             <button
               className="tool"
-              disabled={!hasTauri() || !dir || loading}
-              title={explorerBlocked ?? (dir ? "Refresh folder" : "Open a folder first")}
+              disabled={!dir || loading}
+              title={dir ? "Refresh folder" : "Open a folder first"}
               onClick={() => { if (dir) void browse(dir); }}
             >
               Refresh
             </button>
+            {hasTauri() && (
+              <button
+                className="tool"
+                disabled={!activeFilePath || loading}
+                title={activeFilePath ? "Open the current document's folder" : "Open a saved file first"}
+                onClick={() => void openCurrentFolder()}
+              >
+                Current
+              </button>
+            )}
           </div>
 
-          {!hasTauri() ? (
-            <div className="pnl-body pnl-body--pad">
-              <p className="pnl-lead">Folder browsing requires the desktop app.</p>
-              <p className="pnl-note">
-                {import.meta.env.DEV
-                  ? <>Run <code>npm run tauri dev</code> to browse local folders.</>
-                  : <>Use <strong>File ▸ Open…</strong> in the web preview.</>}
+          <>
+            {dir && (
+              <div className="pnl-subhead" title={browserDirDisplayPath(dir)}>
+                <span className="pnl-path-text">{browserDirDisplayPath(dir)}</span>
+                <span className="pnl-count">{entries.length}</span>
+              </div>
+            )}
+            {entries.length > 0 && (
+              <div className="pnl-toolbar">
+                <input
+                  className="pnl-search-input"
+                  type="text"
+                  value={filter}
+                  placeholder="Filter folder…"
+                  aria-label="Filter folder entries"
+                  onChange={(e) => setFilter(e.target.value)}
+                />
+                {filter && (
+                  <button type="button" className="tool" onClick={() => setFilter("")} aria-label="Clear filter" title="Clear filter">
+                    ×
+                  </button>
+                )}
+              </div>
+            )}
+            {error && (
+              <p className="pnl-note err" onClick={() => setError(null)}>
+                {error}
               </p>
-            </div>
-          ) : (
-            <>
-              {dir && (
-                <div className="pnl-subhead">
-                  <span title={dir}>{dir.split(/[\\/]/).pop() || dir}</span>
-                </div>
-              )}
-              {entries.length >= 4 && (
-                <div style={{ padding: "4px 8px 0" }}>
-                  <input
-                    className="pnl-inp"
-                    type="text"
-                    value={filter}
-                    placeholder="Filter…"
-                    aria-label="Filter folder entries"
-                    onChange={(e) => setFilter(e.target.value)}
-                  />
-                </div>
-              )}
-              {error && (
-                <p className="pnl-note err" onClick={() => setError(null)}>
-                  {error}
+            )}
+            {!dir ? (
+              <div className="pnl-body pnl-body--pad">
+                <p className="pnl-lead">
+                  Choose <strong>Open Folder…</strong> to browse PDFs, <code>.amed</code> projects, and subfolders.
                 </p>
-              )}
-              {!dir ? (
-                <div className="pnl-body pnl-body--pad">
-                  <p className="pnl-lead">
-                    Choose <strong>Open Folder…</strong> to browse PDFs, <code>.amed</code> projects, and subfolders.
-                  </p>
-                </div>
-              ) : loading ? (
-                <div className="pnl-body pnl-body--center">
-                  <p className="pnl-empty-msg">Reading…</p>
-                </div>
-              ) : entries.length === 0 ? (
-                <div className="pnl-body pnl-body--center">
-                  <p className="pnl-empty-msg">No documents or subfolders.</p>
-                </div>
-              ) : shownEntries.length === 0 ? (
-                <div className="pnl-body pnl-body--center">
-                  <p className="pnl-empty-msg">No matching entries.</p>
-                </div>
-              ) : (
-                <ul className="pnl-recent">
-                  {shownEntries.map((e) => (
-                    <li key={e.path} className="pnl-recent-row">
+              </div>
+            ) : loading ? (
+              <div className="pnl-body pnl-body--center">
+                <p className="pnl-empty-msg">Reading…</p>
+              </div>
+            ) : entries.length === 0 ? (
+              <div className="pnl-body pnl-body--center">
+                <p className="pnl-empty-msg">No documents or subfolders.</p>
+              </div>
+            ) : shownEntries.length === 0 ? (
+              <div className="pnl-body pnl-body--center">
+                <p className="pnl-empty-msg">No matching entries.</p>
+              </div>
+            ) : (
+              <ul className="pnl-recent">
+                {shownEntries.map((e) => (
+                  <li key={e.path} className="pnl-recent-row">
+                    <button
+                      className="pnl-recent-open"
+                      title={e.path}
+                      onClick={() => (e.isDir ? void browse(e.path) : shell.openRecent(e.path))}
+                      onContextMenu={(ev) => {
+                        ev.preventDefault();
+                        setMenu({
+                          x: ev.clientX,
+                          y: ev.clientY,
+                          path: e.path,
+                          name: e.name,
+                          isDir: e.isDir,
+                          recent: false,
+                        });
+                      }}
+                    >
+                      {e.isDir && <FolderSvg />}
+                      {e.name}
+                    </button>
+                    {!e.isDir && openPaths.has(e.path) && <span className="pnl-badge">Open</span>}
+                    {!e.isDir && <span className="pnl-flag-page">{size(e.size)}</span>}
+                    {!e.isDir && (
                       <button
-                        className="pnl-recent-open"
-                        title={e.path}
-                        onClick={() => (e.isDir ? void browse(e.path) : shell.openRecent(e.path))}
-                        onContextMenu={(ev) => {
-                          ev.preventDefault();
-                          setMenu({
-                            x: ev.clientX,
-                            y: ev.clientY,
-                            path: e.path,
-                            name: e.name,
-                            isDir: e.isDir,
-                            recent: false,
-                          });
-                        }}
+                        className="pnl-recent-x"
+                        aria-label={`Link to ${e.name}`}
+                        title={
+                          activeDocId
+                            ? `Link to ${e.name}`
+                            : "Open a PDF to draw a link"
+                        }
+                        disabled={!activeDocId}
+                        onClick={() => linkTo(e.path, e.name)}
                       >
-                        {e.isDir && <FolderSvg />}
-                        {e.name}
+                        <LinkSvg />
                       </button>
-                      {!e.isDir && <span className="pnl-flag-page">{size(e.size)}</span>}
-                      {!e.isDir && (
-                        <button
-                          className="pnl-recent-x"
-                          aria-label={`Link to ${e.name}`}
-                          title={
-                            activeDocId
-                              ? `Link to ${e.name}`
-                              : "Open a PDF to draw a link"
-                          }
-                          disabled={!activeDocId}
-                          onClick={() => linkTo(e.path, e.name)}
-                        >
-                          <LinkSvg />
-                        </button>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </>
-          )}
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
         </>
       )}
       {menu && (

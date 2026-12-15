@@ -354,21 +354,15 @@ test("⚠⚠ every DISABLED control in the Folder panel says why, on itself", ()
   assert.deepEqual(missing, [], `disabled controls with no reason:\n  ${missing.join("\n  ")}`);
 });
 
-test("⚠ the Folder panel's blocked reason NAMES the command that fixes it", () => {
-  // ⚠ The least obvious part of the cause, and the actionable half: `tauri dev`
-  // serves the app at the SAME URL as the plain vite server (devUrl is
-  // http://localhost:1420), so "I am looking at localhost:1420" does not tell
-  // you which runtime you have — and in a browser every filesystem control is
-  // inert with nothing said.
+test("⚠ the Folder panel wires Explorer across both desktop and browser builds", () => {
+  // Superseded the old `explorerBlocked` web-disable guard now that `commands.ts`
+  // delegates `pickFolder` / `listDirectory` / `parentDirectory` to `browserFiles.ts`
+  // (`showDirectoryPicker()` / `webkitdirectory`). Explorer must stay enabled in browser builds.
   const src = read("./FolderPanel.tsx");
-  assert.equal((src.match(/const explorerBlocked/g) ?? []).length, 1, "one source for the reason");
-  // ⚠ Scoped to the REASON ITSELF, not the file. A mutant that removed the
-  // command from `explorerBlocked` survived the file-wide version, because the
-  // same words also appear in the body JSX — so the assertion passed while the
-  // tooltip, the thing actually complained about, said nothing useful.
-  const at = src.indexOf("const explorerBlocked");
-  const decl = src.slice(at, src.indexOf(";", src.indexOf('"', at)) + 1);
-  assert.match(decl, /npm run tauri dev/, "the reason ON THE CONTROL must name the fix");
+  assert.ok(!src.includes("disabled={!hasTauri()}"), "Open Folder must stay enabled in web builds");
+  for (const fn of ["pickFolder(", "listDirectory(", "parentDirectory("]) {
+    assert.ok(src.includes(fn), `FolderPanel missing ${fn}`);
+  }
 });
 
 /* ─────────────────────────────────────────────────────────────────────────

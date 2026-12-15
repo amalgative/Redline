@@ -68,6 +68,9 @@ export interface SymLabel {
   /** Render the editable label as stacked lines, split on "/" (or newline) — e.g.
    *  a room tag "OFFICE / 101" draws "OFFICE" over "101". Lines centre on (x, y). */
   stack?: boolean;
+  /** Read only one slash-separated part of the label (`0` = before `/`, `1` = after `/`),
+   *  e.g. detail callouts `"1 / A-101"` drawing detail # above sheet reference. */
+  part?: 0 | 1;
 }
 export type SymOp = SymLine | SymEllipse | SymPoly | SymCircle | SymText | SymLabel;
 
@@ -81,9 +84,21 @@ export interface SymbolDef {
   hasLabel?: boolean;
   /** Seed value for that label when the symbol is first placed. */
   defaultLabel?: string;
+  /** Automatically advance the label after each placement (keynotes, tags, grids). */
+  autoIncrement?: boolean;
+  /** For slash-separated labels (`"1 / A-101"`, `"OFFICE / 101"`), which half advances. */
+  incrementPart?: "first" | "last";
+  /** Short placeholder/hint shown in the Stamp Collection pre-placement label input. */
+  labelHint?: string;
   /** Default stroke colour for the Toolbox tool that places this symbol. */
   color?: string;
   ops: SymOp[];
+}
+
+/** Extract a slash-separated segment (`0` or `1`) from a compound stamp label. */
+export function labelPart(s: string, part: 0 | 1): string {
+  const parts = s.split(/\s*\/\s*/);
+  return (parts[part] ?? "").trim();
 }
 
 /** Sample a circular arc into a polyline (degrees, box-normalised, y-down). */
@@ -127,6 +142,7 @@ const INK = SYMBOL_INK;
 const CALLOUTS: SymbolDef[] = [
   {
     id: "keynote", name: "Keynote", group: "callout", color: RED, hasLabel: true, defaultLabel: "1",
+    autoIncrement: true, labelHint: "Keynote #",
     // A numbered circle (sheet keynote). Hexagons are reserved for fenestration /
     // assembly tags in AEC sets.
     ops: [
@@ -135,18 +151,21 @@ const CALLOUTS: SymbolDef[] = [
     ],
   },
   {
-    id: "detail-bubble", name: "Detail Callout", group: "callout", color: RED, hasLabel: true, defaultLabel: "1", size: { w: 44, h: 52 },
+    id: "detail-bubble", name: "Detail Callout", group: "callout", color: RED, hasLabel: true,
+    defaultLabel: "1 / A-101", autoIncrement: true, incrementPart: "first", labelHint: "Detail / Sheet",
+    size: { w: 44, h: 52 },
     // FHES/Mahlum detail callout: the detail number in a circle stacked over an
-    // oval "callout view" tag that carries the sheet reference.
+    // oval "callout view" tag that carries the editable sheet reference.
     ops: [
       { k: "circle", cx: 0.5, cy: 0.32, r: 0.28 },
-      { k: "label", x: 0.5, y: 0.34, size: 0.3, bold: true },
+      { k: "label", x: 0.5, y: 0.34, size: 0.3, bold: true, part: 0 },
       { k: "ellipse", cx: 0.5, cy: 0.8, rx: 0.46, ry: 0.16 },
-      { k: "text", x: 0.5, y: 0.81, s: "SHT", size: 0.18, bold: true },
+      { k: "label", x: 0.5, y: 0.81, size: 0.17, bold: true, part: 1 },
     ],
   },
   {
     id: "elevation", name: "Elevation Mark", group: "callout", color: RED, hasLabel: true, defaultLabel: "100'-0\"",
+    labelHint: "Elevation",
     ops: [
       { k: "line", x1: 0.0, y1: 0.4, x2: 1.0, y2: 0.4 },
       { k: "poly", pts: [[0.36, 0.4], [0.64, 0.4], [0.5, 0.62]], close: true, fill: true },
@@ -154,7 +173,8 @@ const CALLOUTS: SymbolDef[] = [
     ],
   },
   {
-    id: "section-mark", name: "Section Mark", group: "callout", color: RED, hasLabel: true, defaultLabel: "A", size: { w: 40, h: 52 },
+    id: "section-mark", name: "Section Mark", group: "callout", color: RED, hasLabel: true, defaultLabel: "A",
+    autoIncrement: true, labelHint: "Section", size: { w: 40, h: 52 },
     // FHES/Mahlum section mark: a circle (section number) with a solid triangular
     // tail showing the cut/view direction.
     ops: [
@@ -165,6 +185,7 @@ const CALLOUTS: SymbolDef[] = [
   },
   {
     id: "interior-elevation", name: "Interior Elevation", group: "callout", color: RED, hasLabel: true, defaultLabel: "1",
+    autoIncrement: true, labelHint: "Elevation #",
     // 4-way interior elevation reference: a diamond with an arrowhead toward each
     // wall and the sheet/detail number centred.
     ops: [
@@ -186,10 +207,12 @@ const CALLOUTS: SymbolDef[] = [
   },
   {
     id: "revision-tag", name: "Revision Tag", group: "callout", color: RED, hasLabel: true, defaultLabel: "1",
+    labelHint: "Rev #",
     ops: [{ k: "poly", pts: [[0.5, 0.08], [0.92, 0.9], [0.08, 0.9]], close: true }, { k: "label", x: 0.5, y: 0.66, size: 0.32, bold: true }],
   },
   {
     id: "keyed-note", name: "Keyed Note", group: "callout", color: RED, hasLabel: true, defaultLabel: "1",
+    autoIncrement: true, labelHint: "Note #",
     // Hexagon keyed note — distinct from the round sheet keynote.
     ops: [
       { k: "poly", pts: [[0.5, 0.06], [0.9, 0.3], [0.9, 0.7], [0.5, 0.94], [0.1, 0.7], [0.1, 0.3]], close: true },
@@ -205,7 +228,8 @@ const CALLOUTS: SymbolDef[] = [
     ],
   },
   {
-    id: "revision-cloud", name: "Revision Cloud", group: "callout", color: RED, hasLabel: true, defaultLabel: "1", size: { w: 60, h: 48 },
+    id: "revision-cloud", name: "Revision Cloud", group: "callout", color: RED, hasLabel: true, defaultLabel: "1",
+    labelHint: "Rev #", size: { w: 60, h: 48 },
     // A scalloped revision cloud carrying the revision number, with a delta tag.
     ops: [
       { k: "poly", pts: cloudPts(0.1, 0.12, 0.9, 0.72), close: true },
@@ -219,6 +243,7 @@ const CALLOUTS: SymbolDef[] = [
 const STRUCTURAL: SymbolDef[] = [
   {
     id: "grid-bubble", name: "Grid Bubble", group: "structural", hasLabel: true, defaultLabel: "A",
+    autoIncrement: true, labelHint: "Grid",
     ops: [{ k: "circle", cx: 0.5, cy: 0.5, r: 0.44 }, { k: "label", x: 0.5, y: 0.52, size: 0.44, bold: true }],
   },
   {
@@ -234,14 +259,15 @@ const STRUCTURAL: SymbolDef[] = [
     ],
   },
   {
-    id: "wall-tag", name: "Wall Tag", group: "structural", hasLabel: true, defaultLabel: "W1", size: { w: 48, h: 32 },
+    id: "wall-tag", name: "Wall Tag", group: "structural", hasLabel: true, defaultLabel: "W1",
+    autoIncrement: true, labelHint: "Wall type", size: { w: 48, h: 32 },
     ops: [
       { k: "ellipse", cx: 0.5, cy: 0.5, rx: 0.46, ry: 0.42 },
       { k: "label", x: 0.5, y: 0.56, size: 0.42, bold: true },
     ],
   },
   {
-    id: "rebar", name: "Rebar Callout", group: "structural", hasLabel: true, defaultLabel: "#5",
+    id: "rebar", name: "Rebar Callout", group: "structural", hasLabel: true, defaultLabel: "#5", labelHint: "Bar size",
     ops: [
       { k: "circle", cx: 0.3, cy: 0.5, r: 0.14, fill: true },
       { k: "label", x: 0.66, y: 0.56, size: 0.32, bold: true },
@@ -295,7 +321,8 @@ const ARCHITECTURAL: SymbolDef[] = [
     ],
   },
   {
-    id: "room-tag", name: "Room Tag", group: "architectural", color: RED, hasLabel: true, defaultLabel: "OFFICE / 101", size: { w: 60, h: 40 },
+    id: "room-tag", name: "Room Tag", group: "architectural", color: RED, hasLabel: true, defaultLabel: "OFFICE / 101",
+    autoIncrement: true, incrementPart: "last", labelHint: "Name / Number", size: { w: 60, h: 40 },
     // Stacked room tag: room name over number (edit as "NAME / 000"), split by a
     // rule — the FHES/Mahlum room-tag style.
     ops: [
@@ -305,6 +332,7 @@ const ARCHITECTURAL: SymbolDef[] = [
   },
   {
     id: "door-tag", name: "Door Tag", group: "architectural", hasLabel: true, defaultLabel: "101",
+    autoIncrement: true, labelHint: "Door #",
     // A diamond door number tag.
     ops: [
       { k: "poly", pts: [[0.5, 0.06], [0.94, 0.5], [0.5, 0.94], [0.06, 0.5]], close: true },
@@ -313,6 +341,7 @@ const ARCHITECTURAL: SymbolDef[] = [
   },
   {
     id: "window-tag", name: "Window Tag", group: "architectural", hasLabel: true, defaultLabel: "A",
+    autoIncrement: true, labelHint: "Window type",
     // A hexagon window-type tag.
     ops: [
       { k: "poly", pts: [[0.5, 0.06], [0.9, 0.3], [0.9, 0.7], [0.5, 0.94], [0.1, 0.7], [0.1, 0.3]], close: true },
@@ -612,6 +641,7 @@ const CIVIL: SymbolDef[] = [
   },
   {
     id: "benchmark", name: "Benchmark", group: "civil", color: INK, hasLabel: true, defaultLabel: "BM-1",
+    autoIncrement: true, labelHint: "Benchmark",
     ops: [
       { k: "poly", pts: [[0.5, 0.16], [0.68, 0.5], [0.32, 0.5]], close: true, fill: true },
       { k: "line", x1: 0.2, y1: 0.5, x2: 0.8, y2: 0.5 },
@@ -716,7 +746,8 @@ const MECHANICAL: SymbolDef[] = [
     ops: [{ k: "circle", cx: 0.5, cy: 0.5, r: 0.42 }, { k: "text", x: 0.5, y: 0.55, s: "EF", size: 0.34, bold: true }],
   },
   {
-    id: "equipment-tag", name: "Equipment Tag", group: "mechanical", color: INK, hasLabel: true, defaultLabel: "RTU-1", size: { w: 56, h: 44 },
+    id: "equipment-tag", name: "Equipment Tag", group: "mechanical", color: INK, hasLabel: true, defaultLabel: "RTU-1",
+    autoIncrement: true, labelHint: "Equipment ID", size: { w: 56, h: 44 },
     ops: [
       { k: "poly", pts: [[0.18, 0.1], [0.82, 0.1], [0.98, 0.5], [0.82, 0.9], [0.18, 0.9], [0.02, 0.5]], close: true },
       { k: "label", x: 0.5, y: 0.56, size: 0.28, bold: true },
@@ -814,10 +845,13 @@ const DYNAMIC: SymbolDef[] = [
   dynStamp("page", "Page", "Page {page}", 96),
   dynStamp("file", "Filename", "{file}", 180),
   dynStamp("pageof", "Page X of Y", "Page {page} of {pages}", 132),
+  dynStamp("approved", "Approved (By & Date)", "{user} · {date}", 168, "APPROVED"),
   dynStamp("reviewed", "Reviewed", "{user} · {date}", 168, "REVIEWED"),
   dynStamp("received", "Received", "{date}", 132, "RECEIVED"),
   dynStamp("checked", "Checked By", "{user}, {title}", 184, "CHECKED BY"),
   dynStamp("initials", "Initials & Date", "{initials} · {date}", 120),
+  dynStamp("count", "Numbered Counter", "{count}", 64),
+  dynStamp("alpha", "Letter Counter", "{alpha}", 64),
   dynStamp("bates", "Bates Number", "{bates}", 132),
   dynStamp("rev", "Revision", "Rev {rev} · {date}", 156),
   dynStamp("sheet", "Sheet Number", "{sheet}", 108),
@@ -934,7 +968,8 @@ export function drawSymbolCanvas(
       }
     } else {
       // text | label
-      const s = op.k === "label" ? (opts.label ?? "") : op.s;
+      const raw = op.k === "label" ? (opts.label ?? "") : op.s;
+      const s = op.k === "label" && op.part !== undefined ? labelPart(raw, op.part) : raw;
       if (!s) continue;
       ctx.globalAlpha = so;
       ctx.fillStyle = stroke;

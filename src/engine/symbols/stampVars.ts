@@ -178,3 +178,44 @@ export function previewStampLabel(text: string | undefined): string | undefined 
     .replace(/\{count\}/g, peekCount())
     .replace(/\{alpha\}/g, peekAlpha());
 }
+
+function incrementSegment(seg: string): string {
+  const t = seg.trim();
+  if (!t) return seg;
+  // Do not increment decimal elevations ("100.00"), feet-inches ("100'-0\""),
+  // or rebar designations ("#5").
+  if (/\.\d+$/.test(t) || /['"]/.test(t) || /^#\d+$/.test(t)) return seg;
+
+  const numMatch = /^(.*?)(\d+)$/.exec(t);
+  if (numMatch) {
+    const [, prefix, digits] = numMatch;
+    const next = String(Number(digits) + 1).padStart(digits.length, "0");
+    return `${prefix}${next}`;
+  }
+
+  if (/^[A-Z]{1,3}$/.test(t)) {
+    let idx = 0;
+    for (let i = 0; i < t.length; i++) idx = idx * 26 + (t.charCodeAt(i) - 64);
+    return alphaLabel(idx);
+  }
+
+  return seg;
+}
+
+/**
+ * Advance a placed stamp label to its next sequential value:
+ * - `"1"` → `"2"`, `"01"` → `"02"`, `"W1"` → `"W2"`, `"RTU-9"` → `"RTU-10"`
+ * - `"A"` → `"B"`, `"Z"` → `"AA"`
+ * - For slash-separated stacked tags: `part = "first"` advances `"1 / A-101"` → `"2 / A-101"`;
+ *   `part = "last"` advances `"OFFICE / 101"` → `"OFFICE / 102"`.
+ */
+export function incrementLabel(label: string, part: "first" | "last" = "last"): string {
+  const slash = /^([^/]+?)(\s*\/\s*)(.+)$/.exec(label);
+  if (slash) {
+    const [, first, sep, rest] = slash;
+    return part === "first"
+      ? `${incrementSegment(first!)}${sep}${rest}`
+      : `${first}${sep}${incrementSegment(rest!)}`;
+  }
+  return incrementSegment(label);
+}

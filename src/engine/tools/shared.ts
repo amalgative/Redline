@@ -184,9 +184,14 @@ export function symbolMarkup(a: Point, b: Point, ctx: ToolContext): Markup | nul
     x = a.x - width / 2;
     y = a.y - height / 2;
   }
-  // Dynamic stamps resolve their token label ({date}/{user}/{bates}/…) at
-  // placement; Bates is peeked here (ghost + build) and advanced on commit.
-  let label = def.hasLabel ? def.defaultLabel : undefined;
+  // Editable / dynamic stamps use any pending panel label (with token expansion
+  // on {date}/{user}/{bates}/…); Bates/counters are peeked here and advanced on commit.
+  const state = useSceneStore.getState();
+  let label = def.hasLabel
+    ? (state.activeSymbolLabel !== null && state.activeSymbolId === def.id
+        ? state.activeSymbolLabel
+        : def.defaultLabel)
+    : undefined;
   if (label && hasStampTokens(label)) {
     label = substituteStampTokens(label, { docId: ctx.docId, page: ctx.page });
   }

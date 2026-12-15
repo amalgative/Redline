@@ -26,12 +26,21 @@ import { describeFlagAction, type FlagAction, type FlagRect, type FlagView } fro
 import { runAction } from "../../engine/flags/runFlagAction";
 import { hyperlinksFromUrlHits, urlPattern } from "../../engine/links/urlLinks";
 import { DEFAULT_SEARCH_OPTIONS, runSearch, type SearchHit } from "../../engine/search/textSearch";
+import { useShell } from "../shell/ShellContext";
 import { redlineHost } from "../../licensing/redlineHost";
 import { useAppStore } from "../../state/store";
 import { launchExternal } from "../launchExternal";
 import { FlagActionDialog } from "../FlagActionDialog";
 import { confirmAction } from "../../state/confirmStore";
 import { promptAction } from "../../state/promptStore";
+import { cachedPageLabels, ensurePageLabels } from "../../engine/documents/registry";
+import { usePageModelStore } from "../../state/pageModelStore";
+import {
+  buildAutoLinkRegex,
+  collectAutoLinkTargets,
+  hyperlinksFromAutoHits,
+  type AutoLinkOptions,
+} from "../../engine/links/autoLink";
 
 /**
  * Links panel (Feature_list.md §1709-1740) — **two sections, by spec** (§1710).
@@ -62,6 +71,7 @@ import { promptAction } from "../../state/promptStore";
 export function LinksPanel({ api }: { api: DockviewPanelApi }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const orientation = useDockOrientation(api, wrapRef);
+  const shell = useShell();
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
   const doc = useDocumentsStore((s) => s.documents.find((d) => d.id === s.activeDocId));
   const links = useLinksStore((s) => s.ofDoc(activeDocId));
@@ -78,34 +88,148 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
     { x: number; y: number; kind: "place"; place: Place } | { x: number; y: number; kind: "link"; link: Hyperlink } | null
   >(null);
   const [scanning, setScanning] = useState(false);
+  const [scanProgress, setScanProgress] = useState<{ done: number; total: number }>({ done: 0, total: 0 });
+  const scanRunRef = useRef<{ cancel: () => void } | null>(null);
+  const [autoOpen, setAutoOpen] = useState(false);
+  const [autoOpts, setAutoOpts] = useState<AutoLinkOptions>({
+    sheets: true,
+    pageRefs: true,
+    places: true,
+    urls: true,
+  });
+  const [sheetTargetCount, setSheetTargetCount] = useState(0);
   const [urlReport, setUrlReport] = useState<string | null>(null);
+
+  useEffect(() => {
+    scanRunRef.current?.cancel();
+    scanRunRef.current = null;
+    setScanning(false);
+    setUrlReport(null);
+  }, [activeDocId]);
+
+  const snapshotTargets = async (docId: string, pageCount: number, ensurePdfLabels: boolean) => {
+    const pdfLabels = ensurePdfLabels ? (await ensurePageLabels(docId)) ?? [] : cachedPageLabels(docId) ?? [];
+    const entries = usePageModelStore.getState().modelOf(docId);
+    const pageLabels = Array.from({ length: pageCount }, (_, i) => entries[i]?.label || pdfLabels[i]);
+    const rt = docRegistry.get(docId);
+    return collectAutoLinkTargets({
+      pageCount,
+      pageLabels,
+      outline: rt?.outline,
+      places: useLinksStore.getState().ofDoc(docId).places,
+    });
+  };
+
+  const toggleAutoLink = () => {
+    if (!autoOpen && activeDocId && doc) {
+      const rt = docRegistry.get(activeDocId);
+      const pdfLabels = cachedPageLabels(activeDocId) ?? [];
+      const entries = usePageModelStore.getState().modelOf(activeDocId);
+      const pageLabels = Array.from({ length: doc.pageCount }, (_, i) => entries[i]?.label || pdfLabels[i]);
+      const targets = collectAutoLinkTargets({
+        pageCount: doc.pageCount,
+        pageLabels,
+        outline: rt?.outline,
+        places: links.places,
+      });
+      setSheetTargetCount(targets.sheets.length);
+    }
+    setAutoOpen((v) => !v);
+  };
+
+  /**
+   * Auto-Link PDF — scan every page's text for sheet references, page/sheet
+   * pointers, Named Places, and web URLs in one undoable pass.
+   */
+  const runAutoLink = async (optsOverride?: AutoLinkOptions) => {
+    if (!activeDocId || !doc || scanning) return;
+    const opts = optsOverride ?? autoOpts;
+    setUrlReport(null);
+    setScanning(true);
+    setScanProgress({ done: 0, total: doc.pageCount });
+    const docId = activeDocId;
+    const targets = await snapshotTargets(docId, doc.pageCount, true);
+    setSheetTargetCount(targets.sheets.length);
+    const regex = buildAutoLinkRegex(targets, opts);
+    if (!regex) {
+      setScanning(false);
+      setUrlReport("No matching sources available — add page labels, bookmarks, Places, or enable Page refs / Web URLs.");
+      return;
+    }
+
+    const hits: SearchHit[] = [];
+    const pages = Array.from({ length: doc.pageCount }, (_, i) => i);
+    scanRunRef.current = runSearch(
+      regex,
+      { ...DEFAULT_SEARCH_OPTIONS, searchMarkups: false },
+      [{ docId, pages }],
+      {
+        onHits: (h) => hits.push(...h),
+        onProgress: (done, total) => setScanProgress({ done, total }),
+        onDone: (cancelled) => {
+          scanRunRef.current = null;
+          setScanning(false);
+          if (cancelled) {
+            setUrlReport("Auto-link scan cancelled.");
+            return;
+          }
+          const cur = useLinksStore.getState().ofDoc(docId);
+          const stamp = Date.now();
+          let i = 0;
+          const res = hyperlinksFromAutoHits(
+            hits,
+            targets,
+            doc.pageCount,
+            cur.hyperlinks,
+            () => `auto-${stamp}-${i++}`,
+            opts,
+          );
+          if (res.links.length) {
+            history.execute(
+              new LinksCommand(docId, "Auto-Link PDF", () => {
+                useLinksStore.getState().setDoc(docId, {
+                  ...cur,
+                  hyperlinks: [...cur.hyperlinks, ...res.links],
+                });
+              }),
+            );
+          }
+          const parts = [`${res.links.length} hyperlink${res.links.length === 1 ? "" : "s"} created`];
+          const breakdown: string[] = [];
+          if (res.counts.sheets) breakdown.push(`${res.counts.sheets} sheet${res.counts.sheets === 1 ? "" : "s"}`);
+          if (res.counts.pageRefs) breakdown.push(`${res.counts.pageRefs} page ref${res.counts.pageRefs === 1 ? "" : "s"}`);
+          if (res.counts.places) breakdown.push(`${res.counts.places} Place${res.counts.places === 1 ? "" : "s"}`);
+          if (res.counts.urls) breakdown.push(`${res.counts.urls} URL${res.counts.urls === 1 ? "" : "s"}`);
+          if (breakdown.length) parts.push(`(${breakdown.join(", ")})`);
+          if (res.duplicates) parts.push(`${res.duplicates} already linked`);
+          if (!res.links.length && !res.duplicates) parts.push("no matching references found");
+          setUrlReport(parts.join(" · "));
+        },
+      },
+    );
+  };
 
   /**
    * Create Hyperlinks from URLs (§569) — scan every page's text for web
    * addresses and turn each into a real link.
-   *
-   * Runs through the SEARCH runner rather than a second text scan, so the rects
-   * come from the same positioned-run machinery a search hit uses (correct on a
-   * rotated page) and the scan yields between pages instead of freezing a
-   * hundred-sheet set. Markup text is excluded: a URL typed into a callout
-   * belongs to that callout, and a page-anchored rectangle would be left behind
-   * the first time it moved.
    */
   const createFromUrls = () => {
     if (!activeDocId || !doc || scanning) return;
     setUrlReport(null);
     setScanning(true);
+    setScanProgress({ done: 0, total: doc.pageCount });
     const docId = activeDocId;
     const hits: SearchHit[] = [];
     const pages = Array.from({ length: doc.pageCount }, (_, i) => i);
-    runSearch(
+    scanRunRef.current = runSearch(
       urlPattern(),
       { ...DEFAULT_SEARCH_OPTIONS, searchMarkups: false },
       [{ docId, pages }],
       {
         onHits: (h) => hits.push(...h),
-        onProgress: () => {},
+        onProgress: (done, total) => setScanProgress({ done, total }),
         onDone: (cancelled) => {
+          scanRunRef.current = null;
           setScanning(false);
           if (cancelled) return;
           const cur = useLinksStore.getState().ofDoc(docId);
@@ -126,8 +250,6 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
               }),
             );
           }
-          // Always report — "nothing happened" and "nothing to do" look identical
-          // on a button that changes a list you might not be looking at.
           const parts = [`${made.length} hyperlink${made.length === 1 ? "" : "s"} created`];
           if (duplicates) parts.push(`${duplicates} already linked`);
           if (!made.length && !duplicates) parts.push("no web addresses found in this document");
@@ -257,7 +379,7 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
     if (!activeDocId) return;
     setSelLink(h.id);
     const err = runAction(activeDocId, h.action, {
-      openFile: () => {},
+      openFile: shell.openRecent,
       openExternal: (url) =>
         launchExternal(url, () => redlineHost.openExternal(url), (m) =>
           useAppStore.getState().setError?.(m),
@@ -312,7 +434,7 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
     linked: false,
     id: h.id,
     title: h.title || "Hyperlink",
-    color: "#00a2ff",
+    color: "#ef4a4a",
     bold: false,
     italic: false,
     page: h.page,
@@ -320,7 +442,28 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
   });
   const applyAction = (h: Hyperlink, action: FlagAction) => {
     if (!activeDocId) return;
-    store.getState().replaceHyperlink(activeDocId, { ...h, action });
+    history.execute(
+      new LinksCommand(activeDocId, "Edit hyperlink action", () => {
+        store.getState().replaceHyperlink(activeDocId, { ...h, action });
+      }),
+    );
+  };
+
+  const clearAllLinks = async () => {
+    if (!activeDocId || !links.hyperlinks.length) return;
+    const count = links.hyperlinks.length;
+    const ok = await confirmAction({
+      message: `Delete all ${count} hyperlink${count === 1 ? "" : "s"} in this document?`,
+      confirmLabel: "Delete All",
+    });
+    if (!ok) return;
+    history.execute(
+      new LinksCommand(activeDocId, "Delete all hyperlinks", () => {
+        const cur = useLinksStore.getState().ofDoc(activeDocId);
+        useLinksStore.getState().setDoc(activeDocId, { ...cur, hyperlinks: [] });
+      }),
+    );
+    setSelLink(null);
   };
 
   const toggle = (page: number) =>
@@ -356,10 +499,18 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
     },
     { label: "Add Link", separatorBefore: true, onClick: drawLink, disabled: !activeDocId },
     {
-      label: scanning ? "Scanning…" : "From URLs",
+      label: scanning ? "Scanning…" : "Auto-Link PDF…",
+      onClick: () => void runAutoLink(),
+      disabled: scanning || !activeDocId,
+    },
+    {
+      label: "From URLs",
       onClick: createFromUrls,
       disabled: scanning || !activeDocId,
     },
+    ...(links.hyperlinks.length > 0
+      ? [{ label: "Delete All Links…", separatorBefore: true, onClick: () => void clearAllLinks() }]
+      : []),
   ];
 
   /**
@@ -535,18 +686,91 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
                 className="tool"
                 disabled={!selLink}
                 onClick={() => selLink && removeLinkById(selLink)}
+                title="Delete selected hyperlink"
               >
                 Delete
               </button>
               <button
-                className="tool"
-                disabled={scanning || !activeDocId}
-                onClick={createFromUrls}
-                title="Auto-link http(s):// and www. URLs on all pages"
+                className={`tool${autoOpen ? " sel" : ""}`}
+                disabled={!activeDocId}
+                onClick={toggleAutoLink}
+                title="Auto-create hyperlinks across the entire PDF"
               >
-                {scanning ? "Scanning…" : "From URLs"}
+                {scanning ? `Scanning (${scanProgress.done}/${scanProgress.total})…` : "Auto-Link…"}
               </button>
             </div>
+            {autoOpen && (
+              <div className="pnl-autolink">
+                <label className="pnl-check">
+                  <input
+                    type="checkbox"
+                    checked={autoOpts.sheets}
+                    onChange={(e) => setAutoOpts((o) => ({ ...o, sheets: e.target.checked }))}
+                  />
+                  Sheet numbers ({sheetTargetCount})
+                </label>
+                <label className="pnl-check">
+                  <input
+                    type="checkbox"
+                    checked={autoOpts.pageRefs}
+                    onChange={(e) => setAutoOpts((o) => ({ ...o, pageRefs: e.target.checked }))}
+                  />
+                  Page / Sheet refs (“Page 5”, “Sheet 12”)
+                </label>
+                <label className="pnl-check">
+                  <input
+                    type="checkbox"
+                    checked={autoOpts.places}
+                    onChange={(e) => setAutoOpts((o) => ({ ...o, places: e.target.checked }))}
+                  />
+                  Places ({links.places.length})
+                </label>
+                <label className="pnl-check">
+                  <input
+                    type="checkbox"
+                    checked={autoOpts.urls}
+                    onChange={(e) => setAutoOpts((o) => ({ ...o, urls: e.target.checked }))}
+                  />
+                  Web URLs (http / www)
+                </label>
+                <div className="pnl-autolink-actions">
+                  <button
+                    type="button"
+                    className="pnl-btn pnl-btn--sm"
+                    disabled={
+                      scanning || (!autoOpts.sheets && !autoOpts.pageRefs && !autoOpts.places && !autoOpts.urls)
+                    }
+                    title={
+                      !autoOpts.sheets && !autoOpts.pageRefs && !autoOpts.places && !autoOpts.urls
+                        ? "Select at least one link source above"
+                        : "Scan every page and create matching hyperlinks"
+                    }
+                    onClick={() => void runAutoLink()}
+                  >
+                    {scanning ? `Scanning ${scanProgress.done}/${scanProgress.total}…` : "Run Auto-Link"}
+                  </button>
+                  {scanning ? (
+                    <button
+                      type="button"
+                      className="tool"
+                      onClick={() => scanRunRef.current?.cancel()}
+                      title="Cancel auto-link scan"
+                    >
+                      Cancel
+                    </button>
+                  ) : links.hyperlinks.length > 0 ? (
+                    <button
+                      type="button"
+                      className="tool"
+                      onClick={() => void clearAllLinks()}
+                      title="Delete all hyperlinks in this document"
+                    >
+                      Delete All
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            )}
             {urlReport && <div className="pnl-note" onClick={() => setUrlReport(null)}>{urlReport}</div>}
 
             {visibleLinks.length === 0 ? (

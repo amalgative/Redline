@@ -19,6 +19,27 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.7.15 R — 2026-12-15
+### Added
+
+- **Browser-side cryptographic PDF signing & verification**: users on `redline.amalgative.com` can now generate self-signed RSA Digital IDs, import PEM certificates/keys, manage browser-local trusted certificates, cryptographically sign, certify (`/DocMDP`), and countersign PDFs with visible `/AP` appearance streams (including the Amalgative Redline emblem watermark), and verify local PDF signatures directly in the browser via WebCrypto.
+- **Fill & Sign menu & Command Palette entry**: added **Fill & Sign (E-Signature)…** under **Tools ▸ Signatures** and in the Command Palette (`Ctrl/Cmd+K`), and unlocked **Sign Document…**, **Certify Document…**, and **Manage Digital IDs…** in browser builds.
+- **Auto-Hyperlink PDF (Links panel)**: added one-click **Auto-Link…** scanning across the open document to automatically create undoable hyperlinks from sheet numbers (page labels and bookmarks), `Page N` / `Sheet N` references, Named Places, and web URLs while skipping self-links and duplicates; added **Delete All Links…** with confirmation.
+- **Browser Folder Explorer**: unlocked the **Folder** panel's Explorer mode in web browsers via Chromium's native `showDirectoryPicker()` (with read/write `fsa:` file handles) and a directory-input fallback on Firefox/Safari, plus a **Current** folder shortcut on desktop and an `Open` badge on already-open tabs.
+- **Pre-placement stamp editing & sequential auto-increment**: armed labeled stamps in **Stamp Collection** now show a live preview bar with an editable label field before placing on the canvas, hover ghost previews, automatic sequential incrementing (`1 → 2`, `A → B`, `W1 → W2`, `RTU-1 → RTU-2`, `OFFICE / 101 → OFFICE / 102`, `1 / A-101 → 2 / A-101`), editable sheet reference on **Detail Callout**, and new **Approved (By & Date)**, **Numbered Counter** (`{count}`), and **Letter Counter** (`{alpha}`) Dynamic Stamps.
+
+### Changed
+
+- **Improved Flags panel & placement**: added live hover ghost previews and a pre-placement label/color bar when **Place Flag** is active, `‹`/`›` circular navigation across flags, an always-available **This page** filter, and `F2` / `Delete` row keyboard shortcuts.
+
+### Fixed
+
+- **Flag & Hyperlink actions**: fixed hyperlink-action flags failing in `FlagsPanel` due to missing `openExternal`, fixed `LinksPanel` `Open File` actions passing a no-op opener, made `Edit Action` in `LinksPanel` undoable via `LinksCommand`, and updated default link preview highlight color to Redline red.
+
+### Removed
+
+---
+
 ## 0.7.14 R — 2026-12-15
 ### Added
 

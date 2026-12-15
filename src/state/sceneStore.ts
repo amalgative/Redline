@@ -3,6 +3,7 @@ import type { Markup, MarkupId, MarkupType } from "../engine/scene/markup";
 import type { MarkupFormat } from "../engine/scene/format";
 import type { CustomTool } from "../engine/settings/schema";
 import { defaultLayers, type Layer, type LayerId } from "../engine/scene/layer";
+import { getSymbol } from "../engine/symbols/symbols";
 
 /**
  * The active tool. Beyond Select + the markup-drawing tools, this includes the
@@ -155,6 +156,11 @@ interface SceneStore {
   /** When the active tool is "symbol", which library glyph the SymbolTool places
    *  (set by the Toolbox when you pick a symbol tool). */
   activeSymbolId: string | null;
+  /** Live pre-placement label for the active symbol (editable before stamping;
+   *  advances automatically after placement when `activeSymbolAutoIncrement` is on). */
+  activeSymbolLabel: string | null;
+  /** Whether placing the active symbol advances `activeSymbolLabel` for the next click. */
+  activeSymbolAutoIncrement: boolean;
   /** When the Stamp tool should place a COMPOSITE stamp (a saved group) instead of
    *  a single library symbol — the group CustomTool to drop. Set by picking a
    *  group stamp; cleared by picking a plain symbol. */
@@ -170,6 +176,8 @@ interface SceneStore {
    *  scopes it to one tool; persists across revert-to-select, cleared when a
    *  different drawing tool is chosen. `activeTakeoff` takes precedence. */
   pendingSubject: { tool: ToolId; text: string } | null;
+  /** Pre-placement defaults for the Flag tool (typed in the Flags panel before clicking). */
+  activeFlagDefaults: { label: string; color: string | null };
   /** Format Painter brush: the appearance copied from a markup (markup.copyFormat),
    *  awaiting a paint. Non-null = the brush is "armed" — a canvas click paints it
    *  onto the hit markup. Cleared by Escape / a tool change / re-invoking the menu. */
@@ -178,14 +186,20 @@ interface SceneStore {
   createScene: (docId: string) => void;
   destroyScene: (docId: string) => void;
   setActiveTool: (t: ToolId) => void;
-  /** Pick the symbol the SymbolTool will place next (also switches to "symbol"). */
+  /** Pick the symbol the SymbolTool will place next (also switches to "stamp"). */
   setActiveSymbol: (id: string) => void;
+  /** Update the live pre-placement label of the currently armed stamp. */
+  setActiveSymbolLabel: (label: string | null) => void;
+  /** Toggle sequential auto-incrementing on commit for the currently armed stamp. */
+  setActiveSymbolAutoIncrement: (on: boolean) => void;
   /** Arm the Stamp tool to place a composite group stamp (also switches to stamp). */
   setActiveStampGroup: (tool: CustomTool) => void;
   /** Set (or clear) the pending takeoff preset subject/label/depth. */
   setActiveTakeoff: (t: { tool: ToolId; subject: string; label?: string; depth?: number } | null) => void;
   /** Set (or clear) the pending Subject/Name for the next drawn markup. */
   setPendingSubject: (t: { tool: ToolId; text: string } | null) => void;
+  /** Update pre-placement defaults for the Flag tool. */
+  setActiveFlagDefaults: (patch: Partial<{ label: string; color: string | null }>) => void;
   /** Arm (or clear, with null) the Format Painter brush. */
   setFormatBrush: (f: MarkupFormat | null) => void;
 
@@ -228,16 +242,31 @@ export const useSceneStore = create<SceneStore>((set) => ({
   scenes: {},
   activeTool: "select",
   activeSymbolId: null,
+  activeSymbolLabel: null,
+  activeSymbolAutoIncrement: false,
   activeStampGroup: null,
   activeTakeoff: null,
   pendingSubject: null,
+  activeFlagDefaults: { label: "", color: null },
   formatBrush: null,
 
   // Picking a plain symbol clears any armed group stamp, and vice-versa.
-  setActiveSymbol: (id) => set({ activeSymbolId: id, activeStampGroup: null, activeTool: "stamp" }),
+  setActiveSymbol: (id) => {
+    const def = getSymbol(id);
+    set({
+      activeSymbolId: id,
+      activeSymbolLabel: def?.hasLabel ? (def.defaultLabel ?? "") : null,
+      activeSymbolAutoIncrement: !!def?.autoIncrement,
+      activeStampGroup: null,
+      activeTool: "stamp",
+    });
+  },
+  setActiveSymbolLabel: (activeSymbolLabel) => set({ activeSymbolLabel }),
+  setActiveSymbolAutoIncrement: (activeSymbolAutoIncrement) => set({ activeSymbolAutoIncrement }),
   setActiveStampGroup: (tool) => set({ activeStampGroup: tool, activeTool: "stamp" }),
   setActiveTakeoff: (activeTakeoff) => set({ activeTakeoff }),
   setPendingSubject: (pendingSubject) => set({ pendingSubject }),
+  setActiveFlagDefaults: (patch) => set((s) => ({ activeFlagDefaults: { ...s.activeFlagDefaults, ...patch } })),
   setFormatBrush: (formatBrush) => set({ formatBrush }),
 
   createScene: (docId) =>

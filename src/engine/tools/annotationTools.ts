@@ -7,7 +7,7 @@ import { pdfToScreen } from "../viewport/ViewportTransform";
 import { useSettingsStore } from "../../state/settingsStore";
 import { useSceneStore } from "../../state/sceneStore";
 import { getSymbol } from "../symbols/symbols";
-import { consumeTokensIn } from "../symbols/stampVars";
+import { consumeTokensIn, hasStampTokens, incrementLabel } from "../symbols/stampVars";
 import type { Point, Tool, ToolContext } from "./Tool";
 
 /**
@@ -106,6 +106,22 @@ export class NoteTool implements Tool {
   cancel(): void {}
 }
 
+/** Build a Flag markup at `p`, applying any pending label/colour from FlagsPanel. */
+function buildFlag(p: Point, ctx: ToolContext): Extract<Markup, { type: "flag" }> {
+  const { label, color } = useSceneStore.getState().activeFlagDefaults;
+  const trimmed = label.trim();
+  return {
+    ...common(ctx, "Flag", "flag"),
+    type: "flag",
+    x: p.x,
+    y: p.y - FLAG_HEIGHT,
+    width: FLAG_WIDTH,
+    height: FLAG_HEIGHT,
+    ...(trimmed ? { label: trimmed } : {}),
+    ...(color ? { strokeColor: color, fillColor: color } : {}),
+  };
+}
+
 /**
  * Flag: a one-click page pin for follow-up. Same placement model as Note, but
  * it carries a short label instead of a body and is what the Flags panel lists.
@@ -113,25 +129,32 @@ export class NoteTool implements Tool {
 export class FlagTool implements Tool {
   readonly id = "flag";
   readonly repeatable = true;
+  private hover: Point | null = null;
 
   onPointerDown(): void {}
-  onPointerMove(): void {}
+
+  onPointerMove(p: Point, ctx: ToolContext): void {
+    this.hover = p;
+    ctx.requestRedrawGhost();
+  }
 
   onPointerUp(p: Point, ctx: ToolContext): void {
-    const m: Markup = {
-      ...common(ctx, "Flag", "flag"),
-      type: "flag",
-      x: p.x,
-      y: p.y - FLAG_HEIGHT,
-      width: FLAG_WIDTH,
-      height: FLAG_HEIGHT,
-    };
+    const m = buildFlag(p, ctx);
     ctx.commitMarkup(m);
     ctx.setSelection([m.id]);
   }
 
-  drawGhost(): void {}
-  cancel(): void {}
+  drawGhost(ctx2d: CanvasRenderingContext2D, ctx: ToolContext): void {
+    if (!this.hover) return;
+    ctx2d.save();
+    ctx2d.globalAlpha = 0.65;
+    drawMarkup(ctx2d, buildFlag(this.hover, ctx), ctx.vp, ctx.pageHeight);
+    ctx2d.restore();
+  }
+
+  cancel(): void {
+    this.hover = null;
+  }
 }
 
 /** Snap `p` to the nearest arrow vertex (head / tail / bend / branch point) on the
@@ -398,23 +421,26 @@ export class SymbolTool implements Tool {
   readonly repeatable = true;
   private a: Point | null = null;
   private b: Point | null = null;
+  private hover: Point | null = null;
   private down = false;
 
   onPointerDown(p: Point): void {
     this.a = p;
     this.b = p;
+    this.hover = p;
     this.down = true;
   }
   onPointerMove(p: Point, ctx: ToolContext): void {
-    if (!this.down) return;
-    this.b = p;
+    this.hover = p;
+    if (this.down) this.b = p;
     ctx.requestRedrawGhost();
   }
   onPointerUp(p: Point, ctx: ToolContext): void {
     if (!this.down || !this.a) return;
     this.down = false;
     // Composite (group) stamp: drop the whole group centred on the click.
-    const group = useSceneStore.getState().activeStampGroup;
+    const state = useSceneStore.getState();
+    const group = state.activeStampGroup;
     if (group) {
       const ms = groupStampMarkups(ctx, p, group);
       this.a = this.b = null;
@@ -430,25 +456,45 @@ export class SymbolTool implements Tool {
     this.a = this.b = null;
     if (m) {
       ctx.commitMarkup(m);
-      // A committed dynamic stamp advances its counters ({bates}/{count}/{alpha})
-      // for the next placement (the peeked value baked into m.label stays put).
-      const def = getSymbol(useSceneStore.getState().activeSymbolId ?? "");
-      consumeTokensIn([def?.defaultLabel]);
+      // Advance token counters ({bates}/{count}/{alpha}) or sequential numeric/alpha
+      // labels (keynotes, room tags, detail callouts) for the next placement.
+      const latest = useSceneStore.getState();
+      const def = getSymbol(latest.activeSymbolId ?? "");
+      const template =
+        latest.activeSymbolLabel !== null && latest.activeSymbolId === def?.id
+          ? latest.activeSymbolLabel
+          : def?.defaultLabel;
+      consumeTokensIn([template]);
+      if (latest.activeSymbolAutoIncrement && def?.hasLabel && template && !hasStampTokens(template)) {
+        const next = incrementLabel(template, def.incrementPart ?? "last");
+        if (next !== template) latest.setActiveSymbolLabel(next);
+      }
     }
     ctx.requestRedrawGhost();
   }
   drawGhost(ctx2d: CanvasRenderingContext2D, ctx: ToolContext): void {
-    if (!this.a || !this.b) return;
     const group = useSceneStore.getState().activeStampGroup;
     if (group) {
-      for (const mk of groupStampMarkups(ctx, this.b, group)) drawMarkup(ctx2d, mk, ctx.vp, ctx.pageHeight);
+      const at = this.down ? this.b : this.hover;
+      if (!at) return;
+      ctx2d.save();
+      if (!this.down) ctx2d.globalAlpha = 0.6;
+      for (const mk of groupStampMarkups(ctx, at, group)) drawMarkup(ctx2d, mk, ctx.vp, ctx.pageHeight);
+      ctx2d.restore();
       return;
     }
-    const m = symbolMarkup(this.a, this.b, ctx);
-    if (m) drawMarkup(ctx2d, m, ctx.vp, ctx.pageHeight);
+    const a = this.down ? this.a : this.hover;
+    const b = this.down ? this.b : this.hover;
+    if (!a || !b) return;
+    const m = symbolMarkup(a, b, ctx);
+    if (!m) return;
+    ctx2d.save();
+    if (!this.down) ctx2d.globalAlpha = 0.6;
+    drawMarkup(ctx2d, m, ctx.vp, ctx.pageHeight);
+    ctx2d.restore();
   }
   cancel(): void {
-    this.a = this.b = null;
+    this.a = this.b = this.hover = null;
     this.down = false;
   }
 }

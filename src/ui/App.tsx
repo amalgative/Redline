@@ -3464,7 +3464,7 @@ export default function App() {
               const baked = await exportOptionsFor(docId, rt, () => {});
               out = await exportAnnotatedPdf(rt.pdfBytes.slice(0), baked.markups, baked.options);
             }
-            await signDocument({
+            const signedBytes = await signDocument({
               pdf: out,
               outputPath: e.outputPath,
               id: e.id,
@@ -3478,11 +3478,20 @@ export default function App() {
               appearance: e.appearance,
             });
             setNotice(
-              `${e.certify ? "Certified" : "Signed"} — written to ${e.outputPath.split("/").pop() ?? e.outputPath}`,
+              `${e.certify ? "Certified" : "Signed"} — written to ${e.outputPath.split(/[\\/]/).pop() ?? e.outputPath}`,
             );
             e.onDone?.(null);
-            if (e.openAfter !== false && hasTauri()) {
-              await openPath(e.outputPath);
+            if (e.openAfter !== false) {
+              if (hasTauri()) {
+                await openPath(e.outputPath);
+              } else if (signedBytes) {
+                const name = e.outputPath.split(/[\\/]/).pop() || "signed.pdf";
+                const ab = signedBytes.buffer.slice(
+                  signedBytes.byteOffset,
+                  signedBytes.byteOffset + signedBytes.byteLength,
+                ) as ArrayBuffer;
+                await openBytes(name, ab);
+              }
             }
             bus.emit("signatures:changed", { docId });
           } catch (err) {
@@ -3495,7 +3504,7 @@ export default function App() {
           }
         })();
       }),
-    [openPath, setError, setNotice],
+    [openBytes, openPath, setError, setNotice],
   );
 
   /**

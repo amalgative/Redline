@@ -154,7 +154,7 @@ export function ToolSwatch({ tool, size }: { tool: CustomTool; size: number }) {
 }
 
 /** Canvas preview of a symbol tool's glyph (shares the viewport draw path). */
-export function SymbolSwatch({ tool, size }: { tool: CustomTool; size: number }) {
+export function SymbolSwatch({ tool, size, labelOverride }: { tool: CustomTool; size: number; labelOverride?: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const def = tool.symbolId ? getSymbol(tool.symbolId) : undefined;
   useEffect(() => {
@@ -177,9 +177,9 @@ export function SymbolSwatch({ tool, size }: { tool: CustomTool; size: number })
       ctx,
       def,
       { x: pad, y: pad, w: size - pad * 2, h: size - pad * 2 },
-      { strokeColor: swatchColor, lineWidth: 1.25, label: previewStampLabel(def.defaultLabel) },
+      { strokeColor: swatchColor, lineWidth: 1.25, label: previewStampLabel(labelOverride ?? def.defaultLabel) },
     );
-  }, [def, size]);
+  }, [def, size, labelOverride]);
   return <canvas ref={ref} width={size} height={size} style={{ width: size, height: size }} className="tbx-swatch" aria-hidden="true" />;
 }
 

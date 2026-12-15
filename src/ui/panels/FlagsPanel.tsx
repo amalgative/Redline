@@ -22,9 +22,14 @@ import { FlagPropertiesDialog, type FlagProps } from "../FlagPropertiesDialog";
 import { FlagActionDialog } from "../FlagActionDialog";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
 import { useShell } from "../shell/ShellContext";
+import { redlineHost } from "../../licensing/redlineHost";
+import { useAppStore } from "../../state/store";
+import { launchExternal } from "../launchExternal";
 import { bus } from "../../ipc/bus";
 import { conductor } from "../../engine/conductor/conductor";
 import { PanelMenu, actionItem, usePanelMenu } from "./panelMenu";
+
+const FLAG_COLORS = ["#ef4a4a", "#f59e0b", "#22c55e", "#3b82f6", "#a855f7"] as const;
 
 /**
  * Flags panel (Feature_list.md §1554-1651).
@@ -46,6 +51,8 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
   const doc = useDocumentsStore((s) => s.documents.find((d) => d.id === s.activeDocId));
   const scene = useSceneStore((s) => (activeDocId ? s.scenes[activeDocId] : undefined) ?? EMPTY_SCENE);
+  const activeTool = useSceneStore((s) => s.activeTool);
+  const activeFlagDefaults = useSceneStore((s) => s.activeFlagDefaults);
   const docFlags = useFlagsStore((s) => s.ofDoc(activeDocId));
 
   const [selected, setSelected] = useState<string | null>(null);
@@ -97,8 +104,9 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
     return () => clearTimeout(t);
   }, [error]);
 
-  /** Add a LINKED flag: arm the Flag tool; the next click on the sheet drops it. */
-  const addLinked = () => void conductor.dispatch("tool.setActive", { tool: "flag" });
+  /** Place a LINKED flag: toggle Flag placement mode on/off. */
+  const togglePlaceMode = () =>
+    void conductor.dispatch("tool.setActive", { tool: activeTool === "flag" ? "select" : "flag" });
 
   /**
    * Add an UNLINKED flag on the current page (§1597-1599) — panel-only.
@@ -139,7 +147,13 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
     if (!activeDocId) return;
     setSelected(v.key);
     if (v.linked) useSceneStore.getState().setSelection(activeDocId, [v.id]);
-    const err = runFlagAction(activeDocId, v, markupById.get(v.id), { openFile: shell.openRecent });
+    const err = runFlagAction(activeDocId, v, markupById.get(v.id), {
+      openFile: shell.openRecent,
+      openExternal: (url) =>
+        launchExternal(url, () => redlineHost.openExternal(url), (m) =>
+          useAppStore.getState().setError?.(m),
+        ),
+    });
     if (err) setError(err);
   };
 
@@ -252,6 +266,13 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
     return true;
   });
 
+  const stepFlag = (dir: -1 | 1) => {
+    if (!shownViews.length) return;
+    const idx = sel ? shownViews.findIndex((v) => v.key === sel.key) : -1;
+    const nextIdx = idx < 0 ? (dir > 0 ? 0 : shownViews.length - 1) : (idx + dir + shownViews.length) % shownViews.length;
+    activate(shownViews[nextIdx]!);
+  };
+
   return (
     <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`}>
       <div className="pnl-head">
@@ -260,7 +281,12 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
       </div>
       {/* Flags toolbar — §1560-1570. */}
       <div className="pnl-toolbar">
-        <button className="tool" onClick={addLinked} disabled={!activeDocId} title="Place flag on page (Shift+F)">
+        <button
+          className={`tool${activeTool === "flag" ? " sel" : ""}`}
+          onClick={togglePlaceMode}
+          disabled={!activeDocId}
+          title={activeTool === "flag" ? "Exit flag placement mode" : "Place flag on page (Shift+F)"}
+        >
           Place Flag
         </button>
         <button className="tool" onClick={addUnlinked} disabled={!activeDocId} title="Add panel-only flag for this page">
@@ -280,8 +306,55 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
         <button className="tool" onClick={() => sel && setPropsFor(sel)} disabled={!sel} title="Flag properties">
           Properties
         </button>
+        {shownViews.length > 1 && (
+          <>
+            <button className="tool" onClick={() => stepFlag(-1)} title="Previous flag">
+              ‹
+            </button>
+            <button className="tool" onClick={() => stepFlag(1)} title="Next flag">
+              ›
+            </button>
+          </>
+        )}
       </div>
-      {views.length >= 4 && (
+      {activeTool === "flag" && activeDocId && (
+        <div className="pnl-place-bar">
+          <input
+            type="text"
+            className="pnl-inp"
+            placeholder="Flag label (optional) — click sheet to place…"
+            aria-label="Next flag label"
+            value={activeFlagDefaults.label}
+            onChange={(e) => useSceneStore.getState().setActiveFlagDefaults({ label: e.target.value })}
+          />
+          <div className="pnl-place-colors" role="group" aria-label="Next flag colour">
+            {FLAG_COLORS.map((c) => (
+              <button
+                key={c}
+                type="button"
+                className={`pnl-color-dot${activeFlagDefaults.color === c ? " sel" : ""}`}
+                style={{ backgroundColor: c }}
+                onClick={() =>
+                  useSceneStore.getState().setActiveFlagDefaults({
+                    color: activeFlagDefaults.color === c ? null : c,
+                  })
+                }
+                title={activeFlagDefaults.color === c ? "Use default flag colour" : `Set next flag colour ${c}`}
+                aria-label={`Flag colour ${c}`}
+              />
+            ))}
+            <button
+              type="button"
+              className="tool"
+              onClick={() => void conductor.dispatch("tool.setActive", { tool: "select" })}
+              title="Finish placing flags"
+            >
+              Done
+            </button>
+          </div>
+        </div>
+      )}
+      {views.length > 0 && (
         <div className="pnl-toolbar">
           <input
             type="text"
@@ -291,6 +364,11 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
           />
+          {filter && (
+            <button type="button" className="tool" onClick={() => setFilter("")} aria-label="Clear filter" title="Clear filter">
+              ×
+            </button>
+          )}
           <label className="pnl-check" title="Show only flags on this page">
             <input type="checkbox" checked={thisPageOnly} onChange={(e) => setThisPageOnly(e.target.checked)} />
             This page
@@ -328,6 +406,15 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
                   }
                   onClick={() => activate(v)}
                   onDoubleClick={() => setPropsFor(v)}
+                  onKeyDown={(e) => {
+                    if (e.key === "F2") {
+                      e.preventDefault();
+                      setPropsFor(v);
+                    } else if (e.key === "Delete" || e.key === "Backspace") {
+                      e.preventDefault();
+                      remove(v);
+                    }
+                  }}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     setSelected(v.key);

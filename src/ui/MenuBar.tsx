@@ -1162,24 +1162,22 @@ export function MenuBar() {
           separatorBefore: true,
           children: [
             {
+              label: "Fill & Sign (E-Signature)…",
+              action: () => bus.emit("panel:open", { id: "signatures" }),
+              title: "Type, draw, or import a visual e-signature stamp",
+            },
+            {
               label: "Sign Document…",
+              separatorBefore: true,
               action: () => bus.emit("sign:open", {}),
-              disabled: !hasDoc || !desktop,
-              title: !desktop
-                ? "Signing is available in the desktop app"
-                : !hasDoc
-                  ? "Open a document first"
-                  : "Sign this document with a Digital ID",
+              disabled: !hasDoc,
+              title: hasDoc ? "Sign this document with a Digital ID" : "Open a document first",
             },
             {
               label: "Certify Document…",
               action: () => bus.emit("sign:open", { certify: true }),
-              disabled: !hasDoc || !desktop,
-              title: !desktop
-                ? "Certification is available in the desktop app"
-                : !hasDoc
-                  ? "Open a document first"
-                  : "Certify this document and lock future changes",
+              disabled: !hasDoc,
+              title: hasDoc ? "Certify this document and lock future changes" : "Open a document first",
             },
             {
               label: "Add Signature Field",
@@ -1206,10 +1204,7 @@ export function MenuBar() {
               label: "Manage Digital IDs…",
               separatorBefore: true,
               action: () => bus.emit("digitalIds:manage", {}),
-              disabled: !desktop,
-              title: !desktop
-                ? "Digital IDs are managed in the desktop app"
-                : "Manage Digital IDs, trusted certificates, and signature appearances",
+              title: "Manage Digital IDs, trusted certificates, and signature appearances",
             },
           ],
         },

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { bus } from "../../ipc/bus";
+import { pickBrowserFiles } from "../../ipc/browserFiles";
 import {
   batchSign,
   hasTauri,
@@ -65,11 +66,6 @@ export function DigitalIds() {
     : "Digital IDs, trust store, and TSA operations require the Amalgative Redline desktop app.";
 
   const refresh = useCallback(async () => {
-    if (!hasTauri()) {
-      setIds([]);
-      setTrusted([]);
-      return;
-    }
     const [nextIds, nextTrusted] = await Promise.all([idList(), idListTrusted()]);
     setIds(nextIds);
     setTrusted(nextTrusted);
@@ -111,12 +107,26 @@ export function DigitalIds() {
     }
   };
 
-  const chooseP12 = () =>
+  const chooseP12 = () => {
+    if (!desktop) {
+      void pickBrowserFiles(
+        {
+          type: {
+            description: "PEM Digital ID (cert + PKCS#8 key)",
+            accept: { "application/x-pem-file": [".pem"], "application/x-pkcs12": [".p12", ".pfx"] },
+          },
+          inputAccept: ".pem,.p12,.pfx",
+        },
+        false,
+      ).then((paths) => paths[0] && setPath(paths[0]));
+      return;
+    }
     void requestFilePath({
       mode: "open",
       title: "Import a digital ID",
       formats: [{ label: "Digital ID (PKCS#12)", extensions: ["p12", "pfx"] }, ALL_FILES],
     }).then((p) => p && setPath(p));
+  };
 
   const chosenGraphic = savedGraphics.find((g) => g.id === tplDraft.graphicId) ?? null;
 
@@ -202,7 +212,11 @@ export function DigitalIds() {
       </nav>
 
       <div className="modal-body">
-        {!desktop && <p className="pnl-note">{desktopReason}</p>}
+        {!desktop && (
+          <p className="pnl-note">
+            Browser Digital IDs and trusted certificates are stored locally in this browser (keys remain passphrase-encrypted). Batch signing, OS root store, and TSA timestamps require the desktop app.
+          </p>
+        )}
         {error && <p className="pnl-note err">{error}</p>}
         {note && <p className="pnl-note">{note}</p>}
 
@@ -213,7 +227,11 @@ export function DigitalIds() {
               Signing saves a signed copy; originals stay untouched. Private keys remain encrypted locally.
             </p>
 
-            {ids.length === 0 && <p className="pnl-note">No digital IDs. Import a .p12/.pfx, or generate a new ID.</p>}
+            {ids.length === 0 && (
+              <p className="pnl-note">
+                No digital IDs. {desktop ? "Import a .p12/.pfx, or generate a new ID." : "Generate a new ID or import a PEM certificate + key."}
+              </p>
+            )}
 
             {ids.map((d) => (
               <div className="frow" key={d.id}>
@@ -227,8 +245,8 @@ export function DigitalIds() {
                   <button
                     type="button"
                     className="tool"
-                    disabled={busy}
-                    title="Sign a set of PDFs at once, into a folder you choose"
+                    disabled={!desktop || busy}
+                    title={!desktop ? desktopReason : "Sign a set of PDFs at once, into a folder you choose"}
                     onClick={() => {
                       clear();
                       setSignWith(d.id);
@@ -273,8 +291,8 @@ export function DigitalIds() {
               <button
                 type="button"
                 className="tool"
-                disabled={!desktop || busy}
-                title={desktopReason ?? "Generate a new self-signed digital ID"}
+                disabled={busy}
+                title="Generate a new self-signed digital ID"
                 onClick={() => toggle("generate")}
               >
                 Generate ID…
@@ -282,18 +300,22 @@ export function DigitalIds() {
               <button
                 type="button"
                 className="tool"
-                disabled={!desktop || busy}
-                title={desktopReason ?? "Import an existing .p12 or .pfx digital ID"}
+                disabled={busy}
+                title={
+                  desktop
+                    ? "Import an existing .p12 or .pfx digital ID"
+                    : "Import a PEM file containing your certificate and PKCS#8 private key"
+                }
                 onClick={() => toggle("import")}
               >
-                Import .p12…
+                {desktop ? "Import .p12…" : "Import PEM…"}
               </button>
             </div>
 
             {mode === "import" && (
               <div className="pnl-toolbar">
                 <button type="button" className="tool" onClick={chooseP12}>
-                  {path ? (path.split(/[\\/]/).pop() ?? path) : "Choose .p12…"}
+                  {path ? (path.split(/[\\/]/).pop() ?? path) : desktop ? "Choose .p12…" : "Choose .pem…"}
                 </button>
                 <input
                   type="password"
@@ -305,8 +327,8 @@ export function DigitalIds() {
                 <button
                   type="button"
                   className="tool"
-                  disabled={!desktop || busy || !path}
-                  title={desktopReason ?? "Import selected digital ID file"}
+                  disabled={busy || !path}
+                  title="Import selected digital ID file"
                   onClick={() => {
                     const [p, pw] = [path, pass];
                     clear();
@@ -429,15 +451,16 @@ export function DigitalIds() {
             <h4>Trusted certificates</h4>
             <p className="hint">Certificates you added yourself. No public trust list is consulted.</p>
 
-            <label className="frow check">
+            <label className="frow check" title={desktop ? undefined : desktopReason}>
               <input
                 type="checkbox"
-                checked={trustSystemRoots}
+                checked={desktop && trustSystemRoots}
+                disabled={!desktop}
                 onChange={(e) =>
                   useSettingsStore.getState().update((st) => ({ ...st, trustSystemRoots: e.target.checked }))
                 }
               />
-              <span>Also trust operating system root certificates</span>
+              <span>Also trust operating system root certificates{desktop ? "" : " (desktop app only)"}</span>
             </label>
 
             {trusted.map((t) => (
@@ -481,8 +504,8 @@ export function DigitalIds() {
               <button
                 type="button"
                 className="tool"
-                disabled={!desktop || busy}
-                title={desktopReason ?? "Paste a PEM certificate to trust"}
+                disabled={busy}
+                title="Paste a PEM certificate to trust"
                 onClick={() => toggle("trust")}
               >
                 Import trusted PEM…
