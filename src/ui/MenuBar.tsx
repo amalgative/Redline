@@ -1003,6 +1003,11 @@ export function MenuBar() {
           disabled: !hasDoc,
         },
         {
+          label: "Sanitize Document…",
+          action: () => shell.sanitizeDocument(),
+          disabled: !hasDoc,
+        },
+        {
           /**
            * §H9.3 — check this document against PDF/X, PDF/A or PDF/E.
            *

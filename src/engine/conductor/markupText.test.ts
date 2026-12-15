@@ -68,6 +68,7 @@ const DELIBERATE = new Map([
   ["custom", "a Record — needs a merge-vs-replace decision before it has one meaning"],
   ["measureAs", "changes the QUANTITY reported; no UI writes it either, so there is no gap"],
   ["endAttach", "relational (which markup an end is bound to), not style"],
+  ["photos", "attached site photo binaries captured via upload or camera; edited in PropertiesPanel, not via scalar MCP patch"],
 ]);
 
 const DOC = "doc-markup-text";

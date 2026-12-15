@@ -14,7 +14,14 @@ import { history } from "../../engine/commands/history";
 import { ModifyMarkupsCommand } from "../../engine/commands/markupCommands";
 import { recordRecentFromMarkup } from "../../engine/toolbox/toolbox";
 import { MEASURE_TOOL_IDS, resolveToolStyle } from "../../engine/settings/schema";
-import { markupBounds, type LineStyle, type Markup } from "../../engine/scene/markup";
+import { markupBounds, type LineStyle, type Markup, type MarkupPhoto } from "../../engine/scene/markup";
+import {
+  addPhotoToMarkup,
+  compressPhotoBlob,
+  removePhotoFromMarkup,
+  updatePhotoCaption,
+} from "../../engine/scene/markupPhotos";
+import { useModalEscape } from "../useModalEscape";
 import { ColorField } from "../common/ColorField";
 import { COLOR_FIELD_TEXT } from "../colorFieldText";
 import { SizeSelect } from "../common/SizeSelect";
@@ -83,6 +90,23 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
   const lineStyleSets = settings.lineStyleSets;
   const fontFamilies = useFontStore((s) => s.families);
   const [defaultSaved, setDefaultSaved] = useState(false);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [lightboxPhoto, setLightboxPhoto] = useState<MarkupPhoto | null>(null);
+  const [camActive, setCamActive] = useState(false);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+
+  useModalEscape(!!lightboxPhoto, () => setLightboxPhoto(null));
+
+  const stopCamera = () => {
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    setCamActive(false);
+  };
+
+  useEffect(() => () => stopCamera(), []);
 
   // Undo coalescing: capture `before` on the first change of an interaction,
   // live-replace (repaints via the scene subscription), commit once on release.
@@ -94,6 +118,9 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
   const multi = selected.length > 1;
   useEffect(() => {
     setDefaultSaved(false);
+    stopCamera();
+    setPhotoError(null);
+    setLightboxPhoto(null);
   }, [first?.id]);
 
   const currentSelected = () => {
@@ -477,6 +504,70 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
     );
   }
 
+  const commitMarkupReplace = (next: Markup) => {
+    if (!activeDocId || !first) return;
+    history.execute(new ModifyMarkupsCommand(activeDocId, [first], [next]));
+  };
+
+  const attachPhotoFiles = async (files: FileList | null) => {
+    if (!files?.length || !first) return;
+    setPhotoBusy(true);
+    setPhotoError(null);
+    try {
+      let cur: Markup = first;
+      for (const f of [...files]) {
+        const ph = await compressPhotoBlob(f);
+        cur = addPhotoToMarkup(cur, ph);
+      }
+      commitMarkupReplace(cur);
+    } catch (e) {
+      setPhotoError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+
+  const startCamera = async () => {
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) return;
+    setPhotoError(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      streamRef.current = stream;
+      setCamActive(true);
+      requestAnimationFrame(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          void videoRef.current.play();
+        }
+      });
+    } catch (e) {
+      setPhotoError(e instanceof Error ? e.message : "Camera access was not granted.");
+      stopCamera();
+    }
+  };
+
+  const snapCamera = async () => {
+    const vid = videoRef.current;
+    if (!vid || !first) return;
+    const w = vid.videoWidth || 1280;
+    const h = vid.videoHeight || 720;
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(vid, 0, 0, w, h);
+    stopCamera();
+    const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, "image/jpeg", 0.85));
+    if (!blob) return;
+    try {
+      const ph = await compressPhotoBlob(blob);
+      commitMarkupReplace(addPhotoToMarkup(first, ph));
+    } catch (e) {
+      setPhotoError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   const b = markupBounds(first);
   const typeLabel = readableLabel(first.type);
   const layerOpts = (scene?.layers ?? []).map((l) => ({ value: l.id, label: l.name }));
@@ -766,6 +857,100 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
           )}
         </section>
 
+        {!multi && first && (
+          <section className="pnl-section">
+            <div className="pnl-subhead">
+              <span>Site Photos</span>
+              {(first.photos?.length ?? 0) > 0 && <span className="pnl-count">{first.photos!.length}</span>}
+            </div>
+            <input
+              ref={photoInputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              style={{ display: "none" }}
+              onChange={(e) => {
+                void attachPhotoFiles(e.target.files);
+                e.target.value = "";
+              }}
+            />
+            <div className="pnl-actions">
+              <button
+                type="button"
+                className="tool"
+                disabled={photoBusy}
+                onClick={() => photoInputRef.current?.click()}
+                title="Attach one or more site photos to this markup"
+              >
+                {photoBusy ? "Attaching…" : "+ Add Photo…"}
+              </button>
+              {typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia && (
+                <button
+                  type="button"
+                  className="tool"
+                  disabled={camActive}
+                  onClick={() => void startCamera()}
+                  title="Capture a site photo from camera"
+                >
+                  Camera
+                </button>
+              )}
+            </div>
+            {camActive && (
+              <div className="pnl-cam-box">
+                <video ref={videoRef} className="pnl-cam-preview" playsInline muted />
+                <div className="pnl-actions">
+                  <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => void snapCamera()}>
+                    Snap Photo
+                  </button>
+                  <button type="button" className="tool" onClick={stopCamera}>
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+            {photoError && <p className="pnl-note err">{photoError}</p>}
+            {(first.photos?.length ?? 0) > 0 && (
+              <div className="pnl-photo-grid">
+                {first.photos!.map((ph) => (
+                  <div key={ph.id} className="pnl-photo-card">
+                    <button
+                      type="button"
+                      className="pnl-photo-thumb-btn"
+                      onClick={() => setLightboxPhoto(ph)}
+                      title="View full photo"
+                    >
+                      <img src={ph.src} alt={ph.caption || "Site photo"} className="pnl-photo-thumb" />
+                    </button>
+                    <input
+                      type="text"
+                      className="pnl-photo-cap"
+                      defaultValue={ph.caption ?? ""}
+                      placeholder="Caption…"
+                      aria-label="Photo caption"
+                      onBlur={(e) => {
+                        if (e.target.value.trim() !== (ph.caption ?? "")) {
+                          commitMarkupReplace(updatePhotoCaption(first, ph.id, e.target.value));
+                        }
+                      }}
+                      onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+                    />
+                    <button
+                      type="button"
+                      className="pnl-photo-del"
+                      aria-label="Remove photo"
+                      title="Remove photo"
+                      onClick={() => commitMarkupReplace(removePhotoFromMarkup(first, ph.id))}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
         <section className="pnl-section">
           <div className="pnl-subhead">Geometry <span className="pnl-unit">(pt)</span></div>
           {multi ? (
@@ -780,6 +965,33 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
           )}
         </section>
       </div>
+      {lightboxPhoto && (
+        <div className="modal-backdrop" onClick={() => setLightboxPhoto(null)}>
+          <div
+            className="modal modal--wide"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Site Photo"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <header className="modal-head">
+              <strong>{lightboxPhoto.caption || "Site Photo"}</strong>
+            </header>
+            <div className="modal-body">
+              <img src={lightboxPhoto.src} alt={lightboxPhoto.caption || "Site photo"} className="pnl-photo-lightbox" />
+              <p className="hint">
+                Captured {new Date(lightboxPhoto.takenAt).toLocaleString()} · {lightboxPhoto.width} × {lightboxPhoto.height} px
+              </p>
+            </div>
+            <footer className="modal-foot">
+              <span className="spacer" />
+              <button type="button" className="btn" onClick={() => setLightboxPhoto(null)}>
+                Close
+              </button>
+            </footer>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

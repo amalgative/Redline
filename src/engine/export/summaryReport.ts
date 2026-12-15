@@ -1,6 +1,6 @@
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { winAnsiSafe } from "./winAnsi";
-import type { Markup } from "../scene/markup";
+import type { Markup, MarkupPhoto } from "../scene/markup";
 
 /**
  * Markups Summary report (Feature_list.md §402, §1911, §210).
@@ -26,12 +26,15 @@ export interface SummaryOptions {
   onlyWithComments: boolean;
   /** Report title; falls back to the document name. */
   title: string;
+  /** Append attached markup site photos to the PDF summary (default: true). */
+  includePhotos?: boolean;
 }
 
 export const DEFAULT_SUMMARY_OPTIONS: SummaryOptions = {
   groupBy: "page",
   onlyWithComments: false,
   title: "",
+  includePhotos: true,
 };
 
 export interface SummaryRow {
@@ -63,6 +66,7 @@ export interface SummaryRow {
   layer?: string;
   replies?: number;
   lastActivity?: string;
+  photos?: MarkupPhoto[];
 }
 
 export interface SummaryGroup {
@@ -118,6 +122,7 @@ export function buildSummary(
     page: m.page,
     comment: commentOf(m),
     measurement: measurementOf(m),
+    ...(m.photos?.length ? { photos: m.photos } : {}),
   }));
 
   const key = (r: SummaryRow): string => {
@@ -211,20 +216,30 @@ function detailOf(r: SummaryRow): string {
   return parts.join("  ·  ");
 }
 
+function decodeDataImage(src: string): { kind: "jpg" | "png"; bytes: Uint8Array } | null {
+  const m = /^data:image\/(jpe?g|png);base64,(.+)$/i.exec(src);
+  if (!m) return null;
+  try {
+    const bin = atob(m[2]!);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return { kind: m[1]!.toLowerCase() === "png" ? "png" : "jpg", bytes };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Render the summary as a PDF someone can send.
  *
  * ⚠ Paginates by MEASURED height, not by a row count. A markup with a paragraph
  * of comment is several lines tall, and a fixed rows-per-page would either waste
  * half of every page or run text off the bottom — the second silently.
- *
- * ⚠ **Thumbnail clippings (§210) are not included.** Each one needs that
- * markup's page region rasterized, which only the renderer can do; this module
- * is pure so it can be tested. It is a stated gap, not an oversight.
  */
 export async function renderSummaryPdf(
   summary: Summary,
   meta: { documentName: string; title: string; generated: string },
+  opts?: { includePhotos?: boolean },
 ): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   const font = await doc.embedFont(StandardFonts.Helvetica);
@@ -277,6 +292,80 @@ export async function renderSummaryPdf(
       y -= 3;
     }
     y -= 4;
+  }
+
+  if (opts?.includePhotos !== false) {
+    const photoCards: { label: string; photo: MarkupPhoto }[] = [];
+    for (const group of summary.groups) {
+      for (const row of group.rows) {
+        if (!row.photos?.length) continue;
+        for (const photo of row.photos) {
+          photoCards.push({
+            label: `#${row.index} · ${row.subject || row.type}`,
+            photo,
+          });
+        }
+      }
+    }
+    if (photoCards.length) {
+      const cardGap = 14;
+      const cardW = (width - cardGap) / 2;
+      const maxImgH = 150;
+      const cardH = maxImgH + 34;
+      need(LINE * 3 + cardH);
+      y -= 4;
+      text("Attached Site Photos", 12, bold);
+      for (let i = 0; i < photoCards.length; i += 2) {
+        need(cardH);
+        const rowTop = y;
+        for (let col = 0; col < 2 && i + col < photoCards.length; col++) {
+          const item = photoCards[i + col]!;
+          const cardX = MARGIN + col * (cardW + cardGap);
+          const decoded = decodeDataImage(item.photo.src);
+          if (decoded) {
+            try {
+              const embedded = decoded.kind === "png" ? await doc.embedPng(decoded.bytes) : await doc.embedJpg(decoded.bytes);
+              const scale = Math.min((cardW - 8) / embedded.width, maxImgH / embedded.height);
+              const dw = embedded.width * scale;
+              const dh = embedded.height * scale;
+              page.drawRectangle({
+                x: cardX,
+                y: rowTop - maxImgH,
+                width: cardW,
+                height: maxImgH,
+                borderWidth: 0.5,
+                borderColor: rgb(0.75, 0.75, 0.75),
+              });
+              page.drawImage(embedded, {
+                x: cardX + (cardW - dw) / 2,
+                y: rowTop - maxImgH + (maxImgH - dh) / 2,
+                width: dw,
+                height: dh,
+              });
+            } catch {
+              /* skip malformed image */
+            }
+          }
+          page.drawText(winAnsiSafe(item.label).slice(0, 48), {
+            x: cardX,
+            y: rowTop - maxImgH - 12,
+            size: 8.5,
+            font: bold,
+            color: rgb(0, 0, 0),
+          });
+          if (item.photo.caption) {
+            page.drawText(winAnsiSafe(item.photo.caption).slice(0, 52), {
+              x: cardX,
+              y: rowTop - maxImgH - 23,
+              size: 8,
+              font,
+              color: rgb(0.3, 0.3, 0.3),
+            });
+          }
+        }
+        y = rowTop - cardH - 8;
+      }
+    }
   }
 
   return doc.save();

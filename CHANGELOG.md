@@ -19,6 +19,23 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.7.16 R — 2026-12-15
+### Added
+
+- **Custom Stamp Builder & Image/PDF Stamp Import**: added **+ Create Stamp…** in **Stamp Collection** to build custom text/dynamic stamps (headers, colors, single/double/none borders, light fill, and clickable `{date}`, `{user}`, `{initials}`, `{sheet}`, `{count}`, `{alpha}`, `{bates}`, `{rev}` tokens) or import PNG, SVG, JPEG, or single-page PDF seals as reusable stamps.
+- **Site Photo Pins (Markups & Summary Appendix)**: added **Site Photos** in **Properties** (file upload or live camera snapshot, inline captions, lightbox viewer, full undo/redo), photo count badges in the **Markups List**, and an **Include attached site photos** appendix in **Markups Summary** PDFs.
+- **Sanitize Document**: added **Document ▸ Sanitize Document…** (and Command Palette entry) to scan and purge metadata/XMP, `/PieceInfo`, page thumbnails, embedded attachments, JavaScript, hidden OCG layers, and optional comments/links/form values into a new clean PDF copy.
+- **Auto-Detect Form Fields**: added **Auto-Detect** in the **Forms** panel to scan vector boxes, fill-in lines, underscore lines, and checkboxes on the current page, infer adjacent labels and signature lines, and batch-create selected fields cleanly.
+- **Full Workspace Profiles**: saved profiles now capture and restore your complete workspace — open side panels, drawer width, **Markups List** collapse/height/columns/sort/grouping, and **Pages** thumbnail size alongside all settings — and **Save current workspace…** in the menu bar Profile switcher now prompts for a profile name.
+
+### Changed
+
+### Fixed
+
+### Removed
+
+---
+
 ## 0.7.15 R — 2026-12-15
 ### Added
 

@@ -273,6 +273,7 @@ export function CommandPaletteDialog({ open, onClose }: { open: boolean; onClose
       { id: "doc:straighten", label: "Straighten Scanned Pages…", category: "Document", keywords: ["deskew", "despeckle"], disabled: !hasDoc, disabledReason: noDocReason, run: shell.straightenScans },
       { id: "doc:reduce", label: "Reduce File Size…", category: "Document", keywords: ["optimize", "compress"], disabled: !hasDoc, disabledReason: noDocReason, run: () => shell.optimizeDocument("reduce") },
       { id: "doc:repair", label: "Repair PDF…", category: "Document", keywords: ["optimize", "rebuild"], disabled: !hasDoc, disabledReason: noDocReason, run: () => shell.optimizeDocument("repair") },
+      { id: "doc:sanitize", label: "Sanitize Document…", category: "Document", keywords: ["metadata", "hidden", "strip", "privacy", "clean"], disabled: !hasDoc, disabledReason: noDocReason, run: shell.sanitizeDocument },
       { id: "doc:preflight", label: "Preflight…", category: "Document", keywords: ["pdf/a", "pdf/x", "pdf/ua"], disabled: !hasDoc, disabledReason: noDocReason, run: shell.preflightDocument },
       { id: "doc:a11y", label: "Accessibility…", category: "Document", keywords: ["language", "title", "tags"], disabled: !hasDoc, disabledReason: noDocReason, run: shell.accessibilityDocument },
       { id: "doc:tagged", label: "Save a Tagged Copy…", category: "Document", keywords: ["accessibility", "pdf/ua"], disabled: !hasDoc, disabledReason: noDocReason, run: shell.saveTaggedCopy },

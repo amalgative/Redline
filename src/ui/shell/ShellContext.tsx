@@ -120,6 +120,8 @@ export interface ShellApi {
   /** Document ▸ Reduce File Size (§289) / Repair PDF (§291) — open the dialog.
    *  Both produce a NEW file; neither touches the open document. */
   optimizeDocument: (mode: "reduce" | "repair") => void;
+  /** Document ▸ Sanitize Document… — remove metadata and hidden information into a new copy. */
+  sanitizeDocument: () => void;
   /** Document ▸ Preflight (§H9.3) — open the conformance REPORT dialog.
    *  ⚠ It never writes bytes: §H9.3 asks for a report, not a conversion. */
   preflightDocument: () => void;

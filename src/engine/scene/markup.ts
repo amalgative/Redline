@@ -292,10 +292,22 @@ export interface Reply {
   status?: string;
 }
 
+export interface MarkupPhoto {
+  id: string;
+  /** JPEG/PNG data URL (compressed on attach so .amed files stay compact). */
+  src: string;
+  caption?: string;
+  takenAt: number;
+  width: number;
+  height: number;
+}
+
 export interface MarkupMeta {
   author: string;
   createdAt: number; // epoch ms
   subject: string;
+  /** Attached site photos / field snapshots on this markup (absent when none). */
+  photos?: MarkupPhoto[];
   /**
    * The markup's comment thread, oldest first.
    *

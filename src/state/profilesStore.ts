@@ -1,22 +1,51 @@
 import { create } from "zustand";
 import { parseSettings, type UserSettings } from "../engine/settings/schema";
 import { ROLE_PRESETS, applyViewLayout, type WorkspaceView } from "../engine/settings/rolePresets";
+import { useLayoutStore } from "./layoutStore";
 import { useSettingsStore } from "./settingsStore";
+
+/** Dockview drawer state captured by the shell bridge. */
+interface ProfileDockSnapshot {
+  openPanels: string[];
+  drawerWidth?: number;
+}
+
+/** Bridge registered by `App.tsx` so `profilesStore` stays testable without React/Dockview. */
+interface ProfileDockBridge {
+  capture: () => ProfileDockSnapshot;
+  apply: (dock: ProfileDockSnapshot) => void;
+}
+
+/**
+ * Serializable snapshot of layoutStore + open dockview drawer state captured
+ * alongside {@link UserSettings} inside a full workspace profile.
+ */
+interface ProfileWorkspace {
+  markupsCollapsed: boolean;
+  markupsHeight: number;
+  pagesThumbSize: number;
+  markupColVis: Record<string, boolean>;
+  markupColOrder: string[];
+  markupsSortCol: string | null;
+  markupsSortDir: 1 | -1;
+  markupsGroupBy: string | null;
+  openPanels: string[];
+  drawerWidth?: number;
+}
 
 /**
  * A workspace profile: a named snapshot of the whole {@link UserSettings}
  * template (theme, layout edges, toolbar/activity-bar config, units, defaults,
- * …). Applying one swaps the live settings; users save the current state as a
- * profile to switch setups on the fly (spec §23 role workspaces build on this).
- *
- * NOTE (v1 scope): a profile captures UserSettings only — not the transient dock
- * layout (open drawers / pane arrangement) or the session-only `layoutStore`
- * (markup column visibility). Capturing those is a documented follow-up.
+ * …) PLUS the workspace layout state (Markups List height/collapse/columns/
+ * sort/grouping, Pages thumbnail size, open dockview side drawers, and drawer
+ * width). Applying one restores the full workspace setup so users can switch
+ * complete setups on the fly (spec §23 role workspaces build on this).
  */
 export interface Profile {
   id: string;
   name: string;
   settings: UserSettings;
+  workspace?: ProfileWorkspace;
 }
 
 /** Serialized shape persisted to disk (profiles.json). */
@@ -63,28 +92,112 @@ interface ProfilesStore {
   deleteView: (id: string) => void;
 }
 
+let dockBridge: ProfileDockBridge | null = null;
+
+/**
+ * Register the live Dockview drawer capture/apply bridge (called by `App.tsx`).
+ * Returns a cleanup callback that clears the bridge only if still current.
+ */
+export function registerProfileDockBridge(bridge: ProfileDockBridge | null): () => void {
+  dockBridge = bridge;
+  return () => {
+    if (dockBridge === bridge) dockBridge = null;
+  };
+}
+
 const snapshot = (): UserSettings =>
   // Deep-clone through the schema so a profile is decoupled from live edits.
   parseSettings(JSON.parse(JSON.stringify(useSettingsStore.getState().settings)));
+
+const snapshotWorkspace = (): ProfileWorkspace => {
+  const l = useLayoutStore.getState();
+  const dock = dockBridge?.capture();
+  const openPanels = Array.isArray(dock?.openPanels)
+    ? dock.openPanels.filter((id): id is string => typeof id === "string")
+    : [];
+  const drawerWidth =
+    typeof dock?.drawerWidth === "number" && Number.isFinite(dock.drawerWidth) && dock.drawerWidth > 0
+      ? Math.round(dock.drawerWidth)
+      : undefined;
+  return {
+    markupsCollapsed: l.markupsCollapsed,
+    markupsHeight: l.markupsHeight,
+    pagesThumbSize: l.pagesThumbSize,
+    markupColVis: { ...l.markupColVis },
+    markupColOrder: [...l.markupColOrder],
+    markupsSortCol: l.markupsSortCol,
+    markupsSortDir: l.markupsSortDir,
+    markupsGroupBy: l.markupsGroupBy,
+    openPanels: [...openPanels],
+    ...(drawerWidth !== undefined ? { drawerWidth } : {}),
+  };
+};
+
+const applyWorkspace = (workspace: ProfileWorkspace | undefined): void => {
+  if (!workspace || typeof workspace !== "object") return;
+  const layout = useLayoutStore.getState();
+  if (typeof workspace.markupsCollapsed === "boolean") {
+    layout.setMarkupsCollapsed(workspace.markupsCollapsed);
+  }
+  if (typeof workspace.markupsHeight === "number" && Number.isFinite(workspace.markupsHeight)) {
+    layout.setMarkupsHeight(workspace.markupsHeight);
+  }
+  if (typeof workspace.pagesThumbSize === "number" && Number.isFinite(workspace.pagesThumbSize)) {
+    layout.setPagesThumbSize(workspace.pagesThumbSize);
+  }
+
+  const colVis: Record<string, boolean> = {};
+  if (workspace.markupColVis && typeof workspace.markupColVis === "object" && !Array.isArray(workspace.markupColVis)) {
+    for (const [k, v] of Object.entries(workspace.markupColVis)) {
+      if (typeof v === "boolean") colVis[k] = v;
+    }
+  }
+  const colOrder = Array.isArray(workspace.markupColOrder)
+    ? workspace.markupColOrder.filter((id): id is string => typeof id === "string")
+    : [];
+  const sortCol = typeof workspace.markupsSortCol === "string" ? workspace.markupsSortCol : null;
+  const sortDir: 1 | -1 = workspace.markupsSortDir === -1 ? -1 : 1;
+  const groupBy = typeof workspace.markupsGroupBy === "string" ? workspace.markupsGroupBy : null;
+  layout.applyMarkupArrangement({ colVis, colOrder, sortCol, sortDir, groupBy });
+
+  const openPanels = Array.isArray(workspace.openPanels)
+    ? workspace.openPanels.filter((id): id is string => typeof id === "string")
+    : [];
+  const drawerWidth =
+    typeof workspace.drawerWidth === "number" && Number.isFinite(workspace.drawerWidth) && workspace.drawerWidth > 0
+      ? Math.round(workspace.drawerWidth)
+      : undefined;
+  dockBridge?.apply(drawerWidth !== undefined ? { openPanels, drawerWidth } : { openPanels });
+};
 
 export const useProfilesStore = create<ProfilesStore>((set, get) => ({
   profiles: [],
   activeProfileId: null,
   saveCurrent: (name) => {
-    const profile: Profile = { id: crypto.randomUUID(), name: name.trim() || "Untitled", settings: snapshot() };
+    const profile: Profile = {
+      id: crypto.randomUUID(),
+      name: name.trim() || "Untitled",
+      settings: snapshot(),
+      workspace: snapshotWorkspace(),
+    };
     set((s) => ({ profiles: [...s.profiles, profile], activeProfileId: profile.id }));
     return profile;
   },
   overwrite: (id) =>
     set((s) => ({
-      profiles: s.profiles.map((p) => (p.id === id ? { ...p, settings: snapshot() } : p)),
+      profiles: s.profiles.map((p) =>
+        p.id === id ? { ...p, settings: snapshot(), workspace: snapshotWorkspace() } : p,
+      ),
       activeProfileId: id,
     })),
   apply: (id) => {
     const profile = get().profiles.find((p) => p.id === id);
     if (!profile) return;
     // Re-parse so an older snapshot fills in any settings added since it was saved.
+    // Applied before `applyWorkspace` so `App.tsx`'s settings layout subscription
+    // updates rail/drawer edges before drawer panels open.
     useSettingsStore.getState().setSettings(parseSettings(profile.settings));
+    applyWorkspace(profile.workspace);
     set({ activeProfileId: id });
   },
   rename: (id, name) =>

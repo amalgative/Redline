@@ -148,3 +148,22 @@ test("an empty summary still renders a readable page", async () => {
   assert.equal(pages, 1);
   assert.match(text, /0 markups/);
 });
+
+test("attached markup site photos embed into the PDF summary unless disabled", async () => {
+  seq = 0;
+  // Valid 1x1 red PNG pixel
+  const png1x1 =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
+  const m = mk({
+    subject: "Beam Splice",
+    photos: [{ id: "ph1", src: png1x1, caption: "Bolt torque", takenAt: 1000, width: 1, height: 1 }],
+  } as Partial<Markup>);
+  const s = buildSummary([m], opts(), label);
+
+  const withPhotos = await textOf(await renderSummaryPdf(s, meta, { includePhotos: true }));
+  assert.match(withPhotos.text, /Attached Site Photos/);
+  assert.match(withPhotos.text, /Bolt torque/);
+
+  const withoutPhotos = await textOf(await renderSummaryPdf(s, meta, { includePhotos: false }));
+  assert.doesNotMatch(withoutPhotos.text, /Attached Site Photos/);
+});

@@ -17,12 +17,14 @@ import { bus } from "../../ipc/bus";
 import { useFormsUiStore } from "../../state/formsUiStore";
 import { useSceneStore } from "../../state/sceneStore";
 import {
+  addFormFields,
   deleteFormField,
   moveResizeFormField,
   renameFormField,
   setFieldProperties,
   type FieldProperties,
 } from "../../engine/forms/formWrite";
+import { detectFormFields, type DetectedField } from "../../engine/forms/formDetect";
 import { armFieldPlacement, armRadioOptionPlacement } from "../../engine/forms/fieldPlacement";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
 import { PanelMenu, uiItem, usePanelMenu } from "./panelMenu";
@@ -113,6 +115,9 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
   const [busy, setBusy] = useState(false);
   const [addType, setAddType] = useState<FormField["type"]>("text");
   const [note, setNote] = useState<string | null>(null);
+  const [detecting, setDetecting] = useState(false);
+  const [detected, setDetected] = useState<DetectedField[]>([]);
+  const [selectedDetected, setSelectedDetected] = useState<Set<string>>(new Set());
   const [menu, setMenu] = useState<{ x: number; y: number; field: FormField } | null>(null);
   const [dataMenu, setDataMenu] = useState<{ x: number; y: number } | null>(null);
   const setActiveTool = useSceneStore((st) => st.setActiveTool);
@@ -149,6 +154,88 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
     })();
     return () => { cancelled = true; };
   }, [activeDocId, pagesKey, reloadKey]);
+
+  useEffect(() => {
+    setDetected([]);
+    setSelectedDetected(new Set());
+  }, [activeDocId, currentPage]);
+
+  /**
+   * Scan the current page's vector subpaths and text runs to propose fillable
+   * form fields (checkboxes, framed boxes, fill-in lines, signature lines).
+   */
+  const runAutoDetect = async () => {
+    if (!activeDocId || busy || detecting || formsDenied) return;
+    const rt = docRegistry.get(activeDocId);
+    if (!rt) return;
+    const entry = model.length > 0 ? resolvePageEntry(activeDocId, currentPage) : undefined;
+    if (model.length > 0 && (!entry || entry.blank || entry.source !== SELF_SOURCE)) {
+      setNote("Auto-detect works on original PDF pages — save first.");
+      return;
+    }
+    const srcPage = entry?.sourceIndex ?? currentPage;
+    setDetecting(true);
+    setNote(null);
+    try {
+      const cachedSize = rt.pageSizes.get(currentPage);
+      const [runs, subRes, size] = await Promise.all([
+        rt.renderer.getPageTextRuns(srcPage),
+        rt.renderer.getPageSubpaths ? rt.renderer.getPageSubpaths(srcPage) : Promise.resolve({ subpaths: [], truncated: false }),
+        cachedSize ? Promise.resolve(cachedSize) : rt.renderer.pageSize(srcPage),
+      ]);
+      const found = detectFormFields({
+        page: currentPage,
+        pageWidth: size.width,
+        pageHeight: size.height,
+        textRuns: runs,
+        subpaths: subRes.subpaths,
+        existingFields: fields ?? [],
+      });
+      setDetected(found);
+      setSelectedDetected(new Set(found.map((f) => f.id)));
+      if (!found.length) {
+        setNote("No empty checkboxes, fill-in lines, or form boxes detected on this page.");
+      }
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : String(e));
+    } finally {
+      setDetecting(false);
+    }
+  };
+
+  const commitDetected = async () => {
+    if (!activeDocId || !detected.length) return;
+    const picked = detected.filter((f) => selectedDetected.has(f.id));
+    if (!picked.length) return;
+    const rt = docRegistry.get(activeDocId);
+    if (!rt) return;
+    const entry = model.length > 0 ? resolvePageEntry(activeDocId, currentPage) : undefined;
+    const srcPage = entry?.sourceIndex ?? currentPage;
+    setBusy(true);
+    setNote(null);
+    try {
+      const res = await addFormFields(
+        rt.pdfBytes.slice(0),
+        picked.map((f) => ({
+          type: f.type,
+          name: f.name,
+          page: srcPage,
+          x: f.x,
+          y: f.y,
+          width: f.width,
+          height: f.height,
+        })),
+      );
+      await applyBytes(res.bytes);
+      setDetected([]);
+      setSelectedDetected(new Set());
+      setNote(`Added ${res.names.length} detected field${res.names.length === 1 ? "" : "s"}.`);
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   /**
    * Rewrite the document's bytes and re-read, the way attachments and Flatten
@@ -820,13 +907,18 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
         <button
           className="tool"
           disabled={!activeDocId || busy || !!formsDenied}
-          /* ⚠ §H7.2: greyed WITH A STATED REASON, never a silent no-op. The
-             title is the same sentence the engine's refusal carries, so the
-             tooltip and the error can never tell the user different stories. */
           title={formsDenied ?? "Pick a type, then drag a rectangle on the sheet"}
           onClick={placeField}
         >
           Add Field
+        </button>
+        <button
+          className="tool"
+          disabled={!activeDocId || busy || detecting || !!formsDenied}
+          title={formsDenied ?? "Detect checkboxes, fill-in lines, and form boxes on this page"}
+          onClick={() => void runAutoDetect()}
+        >
+          {detecting ? "Detecting…" : "Auto-Detect"}
         </button>
         <button
           className="tool"
@@ -875,6 +967,89 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
       </div>
 
       <div className="pnl-body pnl-scroll" onContextMenu={bgMenu.open}>
+        {detected.length > 0 && (
+          <div className="pnl-detect-box">
+            <div className="pnl-detect-head">
+              <strong>Detected {detected.length} field{detected.length === 1 ? "" : "s"}</strong>
+              <button
+                type="button"
+                className="tool"
+                onClick={() =>
+                  setSelectedDetected(
+                    selectedDetected.size === detected.length ? new Set() : new Set(detected.map((d) => d.id)),
+                  )
+                }
+              >
+                {selectedDetected.size === detected.length ? "None" : "All"}
+              </button>
+            </div>
+            <div className="pnl-detect-list">
+              {detected.map((d) => (
+                <div key={d.id} className="pnl-detect-row">
+                  <input
+                    type="checkbox"
+                    checked={selectedDetected.has(d.id)}
+                    aria-label={`Include ${d.name}`}
+                    onChange={(e) => {
+                      const next = new Set(selectedDetected);
+                      if (e.target.checked) next.add(d.id);
+                      else next.delete(d.id);
+                      setSelectedDetected(next);
+                    }}
+                  />
+                  <input
+                    type="text"
+                    className="pnl-inp"
+                    value={d.name}
+                    aria-label="Detected field name"
+                    onChange={(e) =>
+                      setDetected((prev) =>
+                        prev.map((x) => (x.id === d.id ? { ...x, name: e.target.value } : x)),
+                      )
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="pnl-detect-type"
+                    title={`${d.hint} — jump to location`}
+                    onClick={() =>
+                      activeDocId &&
+                      revealOnPage({
+                        docId: activeDocId,
+                        page: d.page,
+                        rect: { minX: d.x, minY: d.y, maxX: d.x + d.width, maxY: d.y + d.height },
+                        mode: "center",
+                      })
+                    }
+                  >
+                    {d.type === "checkbox" ? "Check" : d.type === "signature" ? "Sig" : "Text"}
+                  </button>
+                </div>
+              ))}
+            </div>
+            <div className="pnl-actions">
+              <button
+                type="button"
+                className="pnl-btn pnl-btn--sm"
+                disabled={busy || selectedDetected.size === 0}
+                onClick={() => void commitDetected()}
+              >
+                Add Selected ({selectedDetected.size})
+              </button>
+              <button
+                type="button"
+                className="tool"
+                onClick={() => {
+                  setDetected([]);
+                  setSelectedDetected(new Set());
+                }}
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+        {note && <p className="pnl-note" onClick={() => setNote(null)}>{note}</p>}
         {!activeDocId ? (
           <p className="pnl-note">Open a PDF to see its form fields.</p>
         ) : busy && fields === null ? (

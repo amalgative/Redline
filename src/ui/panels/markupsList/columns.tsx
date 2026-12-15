@@ -410,12 +410,22 @@ export const BUILTIN_COLUMNS: ColumnDef[] = [
     tdClass: "mk-subject",
     // Typed in place, like Label: double-click, or Rename in the row's menu.
     render: (m, c) => (
-      <EditableCell
-        value={m.subject ?? ""}
-        onCommit={(v) => c.setSubject(m, v)}
-        requested={c.editing?.id === m.id && c.editing.col === "subject"}
-        onDone={c.endEdit}
-      />
+      <span className="mk-subj-wrap">
+        <EditableCell
+          value={m.subject ?? ""}
+          onCommit={(v) => c.setSubject(m, v)}
+          requested={c.editing?.id === m.id && c.editing.col === "subject"}
+          onDone={c.endEdit}
+        />
+        {(m.photos?.length ?? 0) > 0 && (
+          <span
+            className="pnl-photo-badge"
+            title={`${m.photos!.length} attached site photo${m.photos!.length === 1 ? "" : "s"}`}
+          >
+            📷 {m.photos!.length}
+          </span>
+        )}
+      </span>
     ),
     sort: (m) => m.subject ?? "",
   },

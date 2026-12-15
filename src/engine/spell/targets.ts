@@ -59,6 +59,10 @@ export function markupTargets(markups: readonly Markup[]): SpellTarget[] {
       if (!r.text || !r.text.trim()) continue;
       out.push({ id: `${m.id}:reply:${r.id}`, label: `${labelFor(m, "content")} — reply`, text: r.text });
     }
+    for (const ph of m.photos ?? []) {
+      if (!ph.caption || !ph.caption.trim()) continue;
+      out.push({ id: `${m.id}:photo:${ph.id}`, label: `${labelFor(m, "content")} — photo caption`, text: ph.caption });
+    }
   }
   return out;
 }

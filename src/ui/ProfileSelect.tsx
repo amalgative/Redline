@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useProfilesStore } from "../state/profilesStore";
+import { promptAction } from "../state/promptStore";
 import { discoverProfiles } from "../engine/settings/profileDiscovery";
 import { Select } from "./common/Select";
 import { ViewIcon } from "./icons";
@@ -17,16 +18,16 @@ const VIEW_PREFIX = "view:";
  *   which panels and tool groups are on screen. The five built-in roles are
  *   always here; the `.amedprofile` registry adds whatever the user dropped into
  *   the config directory.
- * - A **saved profile** is a snapshot of the WHOLE settings template, and
- *   applying one replaces everything — theme, signature, custom tools included.
+ * - A **saved profile** is a snapshot of the WHOLE workspace (settings, open
+ *   side panel, drawer width, and Markups List layout), and applying one
+ *   restores everything — theme, signature, custom tools, and panel layout.
  *
  * ⚠ They are listed apart, with the roles first, because one is reversible by
  * picking another role and the other is not. `engine/settings/rolePresets.ts`
  * holds the full argument for why they were not merged into one list.
  *
- * The sentinel option saves the current settings as a new profile (auto-named —
- * the native prompt is unreliable in the Tauri webview; rename in
- * Settings ▸ Profiles).
+ * The sentinel option prompts for a profile name via `promptAction` and saves
+ * the current workspace as a new profile.
  */
 export function ProfileSelect() {
   const profiles = useProfilesStore((s) => s.profiles);
@@ -57,7 +58,15 @@ export function ProfileSelect() {
 
   const onPick = (id: string) => {
     if (id === SAVE_PROFILE) {
-      useProfilesStore.getState().saveCurrent(`Profile ${profiles.length + 1}`);
+      void promptAction({
+        title: "Save Workspace Profile",
+        message: "Saves your current settings, open side panel, and Markups List layout.",
+        label: "Profile name",
+        initial: `Profile ${profiles.length + 1}`,
+        confirmLabel: "Save",
+      }).then((name) => {
+        if (name && name.trim()) useProfilesStore.getState().saveCurrent(name);
+      });
       return;
     }
     if (id.startsWith(VIEW_PREFIX)) {
@@ -89,7 +98,7 @@ export function ProfileSelect() {
       options={[
         ...registry.map((v) => ({ value: `${VIEW_PREFIX}${v.id}`, label: v.name })),
         ...profiles.map((p) => ({ value: p.id, label: p.name })),
-        { value: SAVE_PROFILE, label: "＋ Save current settings…" },
+        { value: SAVE_PROFILE, label: "＋ Save current workspace…" },
       ]}
       onChange={onPick}
     />

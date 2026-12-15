@@ -1,9 +1,24 @@
 import { useState } from "react";
 import { confirmAction } from "../../state/confirmStore";
-import { useProfilesStore } from "../../state/profilesStore";
+import { useProfilesStore, type Profile } from "../../state/profilesStore";
+import type { PanelId } from "../shell/ShellContext";
+import { TOGGLEABLE } from "../shell/dockLayout";
 import { ProfileCreator } from "../ProfileCreator";
 
-/** Saved settings-template profiles & `.amedprofile` role workspace creator. */
+function describeProfileApply(p: Profile): string {
+  const ws = p.workspace;
+  if (!ws) return "Apply saved settings";
+  const panels = ws.openPanels
+    .map((id) => (id in TOGGLEABLE ? TOGGLEABLE[id as PanelId].title : id))
+    .join(", ");
+  const parts = [
+    panels ? `Panels: ${panels}` : "No side panels open",
+    ws.markupsCollapsed ? "Markups List collapsed" : `Markups List ${ws.markupsHeight}px`,
+  ];
+  return `Apply saved workspace (${parts.join(" · ")})`;
+}
+
+/** Saved full-workspace profiles & `.amedprofile` role workspace creator. */
 export function ProfilesSettings() {
   const profiles = useProfilesStore((s) => s.profiles);
   const activeProfileId = useProfilesStore((s) => s.activeProfileId);
@@ -12,12 +27,12 @@ export function ProfilesSettings() {
   return (
     <section>
       <p className="hint">
-        Profiles store a complete snapshot of your settings (theme, layout, units, and defaults) for instant switching.
+        Profiles store a complete workspace snapshot (settings, open side panels, drawer width, and Markups List columns/layout) for instant switching.
       </p>
 
       <h4>Saved profiles</h4>
       {profiles.length === 0 && (
-        <p className="hint">No profiles yet — save the current settings below.</p>
+        <p className="hint">No profiles yet — save the current workspace below.</p>
       )}
       {profiles.map((p) => (
         <div className="frow profile-row" key={p.id}>
@@ -30,8 +45,9 @@ export function ProfilesSettings() {
           />
           {activeProfileId === p.id && <span className="profile-active">active</span>}
           <span className="profile-actions">
-            <button className="tool" onClick={() => useProfilesStore.getState().apply(p.id)}>Apply</button>
-            <button className="tool" title="Overwrite with the current settings"
+            <button className="tool" title={describeProfileApply(p)}
+              onClick={() => useProfilesStore.getState().apply(p.id)}>Apply</button>
+            <button className="tool" title="Overwrite with the current workspace"
               onClick={() => useProfilesStore.getState().overwrite(p.id)}>Update</button>
             <button
               type="button"
@@ -53,7 +69,7 @@ export function ProfilesSettings() {
         </div>
       ))}
 
-      <h4>Save current settings</h4>
+      <h4>Save current workspace</h4>
       <div className="frow">
         <input
           className="profile-name"

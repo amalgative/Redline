@@ -66,9 +66,16 @@ export function SummaryReportDialog({ open, documentName, markupCount, onClose, 
             />
             <span>Only markups with a comment</span>
           </label>
+          <label className="frow check">
+            <input
+              type="checkbox"
+              checked={opts.includePhotos !== false}
+              onChange={(e) => setOpts({ ...opts, includePhotos: e.target.checked })}
+            />
+            <span>Include attached site photos</span>
+          </label>
           <p className="hint">
             {markupCount} markup{markupCount === 1 ? "" : "s"} in this document.
-            {" "}⚠ Thumbnail clippings are not included yet.
           </p>
         </div>
         <footer className="modal-foot">

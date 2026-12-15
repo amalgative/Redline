@@ -25,6 +25,7 @@ import { getSymbol, SYMBOL_GROUPS } from "../../engine/symbols/symbols";
 import { hasStampTokens, previewStampLabel } from "../../engine/symbols/stampVars";
 import { AnyToolSwatch, SymbolSwatch, UNDO_HINT } from "./toolboxParts";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
+import { CustomStampDialog } from "../CustomStampDialog";
 import { confirmAction } from "../../state/confirmStore";
 import { claimUndoScope } from "../../state/undoScopeStore";
 
@@ -74,6 +75,7 @@ export function StampCollectionPanel({ api }: { api: DockviewPanelApi }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [editingSection, setEditingSection] = useState<string | null>(null);
   const [newSectionOpen, setNewSectionOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
 
@@ -435,8 +437,11 @@ export function StampCollectionPanel({ api }: { api: DockviewPanelApi }) {
           )}
         </div>
         <div className="tbx-actions">
+          <button className="tbx-add-btn" onClick={() => setCreateOpen(true)} title="Build a custom text, dynamic, image, or PDF stamp">
+            + Create Stamp…
+          </button>
           <button className="tbx-add-btn" onClick={addSelectionAsStamp} disabled={!capturable} title={capturable ? "Save selected markup(s) to My Stamps" : "Select one or more markups to save as a stamp"}>
-            + Save as Stamp
+            + Save Selection
           </button>
           {newSectionOpen ? (
             <input
@@ -471,6 +476,7 @@ export function StampCollectionPanel({ api }: { api: DockviewPanelApi }) {
       </div>
 
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
+      <CustomStampDialog open={createOpen} onClose={() => setCreateOpen(false)} />
     </div>
   );
 }

@@ -87,12 +87,13 @@ test("⚠⚠ no string field on the markup model is missing from FIELDS by accid
     // decision.
     "coveredText",
   ]);
-  // ⚠⚠ `text` is DELIBERATELY absent from the list above. It is `Reply.text` —
-  // authored prose — and the guard catching it is what added reply threads to
-  // `markupTargets`. It is accounted for there, not here.
+  // ⚠⚠ `text` (`Reply.text`) and `caption` (`MarkupPhoto.caption`) are BOTH
+  // authored prose collected by `markupTargets` inside nested arrays (`replies` /
+  // `photos`) — accounted for there, not in top-level FIELDS.
   assert.ok(declared.has("text"), "the model no longer declares Reply.text — re-check markupTargets");
+  assert.ok(declared.has("caption"), "the model no longer declares MarkupPhoto.caption — re-check markupTargets");
   const unaccounted = [...declared]
-    .filter((d) => d !== "text") // collected via `replies`, not as a markup field
+    .filter((d) => d !== "text" && d !== "caption") // collected via `replies` and `photos`
     .filter((d) => !NOT_PROSE.has(d) && !(FIELDS as readonly string[]).includes(d));
   assert.deepEqual(unaccounted, [],
     "these string fields are neither checked nor listed as non-prose — decide which, " +
@@ -133,4 +134,17 @@ test("⚠ a review-status reply carries no words and is not queued", () => {
 test("⚠ a markup with no thread contributes nothing extra", () => {
   const t = markupTargets([m({ id: "r3", type: "note", content: "body" })]);
   assert.deepEqual(t.map((x) => x.id), ["r3:content"]);
+});
+
+test("photo captions are collected for spell checking", () => {
+  const withPhoto = m({
+    id: "phm",
+    type: "rectangle",
+    photos: [{ id: "p1", src: "data:image/jpeg;base64,AA", takenAt: 1, width: 10, height: 10, caption: "Crackd beam" }],
+  });
+  const t = markupTargets([withPhoto]);
+  assert.deepEqual(
+    t.map((x) => [x.id, x.text]),
+    [["phm:photo:p1", "Crackd beam"]],
+  );
 });

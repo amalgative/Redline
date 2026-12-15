@@ -96,43 +96,14 @@ function uniqueOptionName(taken: ReadonlySet<string>): string {
   }
 }
 
-/**
- * Add one field and return the new document bytes.
- *
- * ⚠ The rect arrives in CANONICAL space and must go through `pageTransform`,
- * like every other geometry write. A page with a non-origin CropBox or its own
- * `/Rotate` otherwise places the field offset from where the user dragged —
- * the defect that already hit markup export, snap-to-content, Named
- * Destinations and the Forms panel's own reader.
- */
-export async function addFormField(
-  pdf: ArrayBuffer,
+function createFieldOnPage(
+  doc: PDFDocument,
+  form: ReturnType<PDFDocument["getForm"]>,
+  page: ReturnType<PDFDocument["getPages"]>[number],
   place: FieldPlacement,
-): Promise<{ bytes: Uint8Array; name: string }> {
-  // ⚠⚠ §H6, and it lives HERE rather than only in the conductor action.
-  // `form.addField` checked this; the Forms panel called straight into this
-  // function and did not, so the rule was enforced for the assistant and
-  // bypassed by the human. The guard belongs at the write, where every caller
-  // reaches it.
-  await assertNotSigned(pdf, "Adding a field");
-  const doc = await PDFDocument.load(pdf, { updateMetadata: false, throwOnInvalidObject: false });
-  const pages = doc.getPages();
-  const page = pages[place.page];
-  if (!page) throw new Error(`No page ${place.page + 1} in this document`);
-
+  name: string,
+): void {
   const rect = canonicalRectToUser(page, place);
-
-  const explicit = place.name?.trim();
-  const taken = await existingNames(doc);
-  if (explicit) {
-    for (const existing of allFieldNames(doc)) taken.add(existing);
-    if (taken.has(explicit)) {
-      throw new Error(`This document already has a field called “${explicit}”.`);
-    }
-  }
-  const name = explicit || uniqueName(taken, BASE_NAME[place.type]);
-  const form = doc.getForm();
-
   switch (place.type) {
     case "text":
       form.createTextField(name).addToPage(page, rect);
@@ -188,8 +159,69 @@ export async function addFormField(
       break;
     }
   }
+}
+
+/**
+ * Add one field and return the new document bytes.
+ *
+ * ⚠ The rect arrives in CANONICAL space and must go through `pageTransform`,
+ * like every other geometry write. A page with a non-origin CropBox or its own
+ * `/Rotate` otherwise places the field offset from where the user dragged —
+ * the defect that already hit markup export, snap-to-content, Named
+ * Destinations and the Forms panel's own reader.
+ */
+export async function addFormField(
+  pdf: ArrayBuffer,
+  place: FieldPlacement,
+): Promise<{ bytes: Uint8Array; name: string }> {
+  // ⚠⚠ §H6, and it lives HERE rather than only in the conductor action.
+  await assertNotSigned(pdf, "Adding a field");
+  const doc = await PDFDocument.load(pdf, { updateMetadata: false, throwOnInvalidObject: false });
+  const pages = doc.getPages();
+  const page = pages[place.page];
+  if (!page) throw new Error(`No page ${place.page + 1} in this document`);
+
+  const explicit = place.name?.trim();
+  const taken = await existingNames(doc);
+  if (explicit) {
+    for (const existing of allFieldNames(doc)) taken.add(existing);
+    if (taken.has(explicit)) {
+      throw new Error(`This document already has a field called “${explicit}”.`);
+    }
+  }
+  const name = explicit || uniqueName(taken, BASE_NAME[place.type]);
+  const form = doc.getForm();
+  createFieldOnPage(doc, form, page, place, name);
 
   return { bytes: await doc.save(), name };
+}
+
+/** Batch-create multiple fields in one atomic PDF write (used by Auto-Detect). */
+export async function addFormFields(
+  pdf: ArrayBuffer,
+  places: readonly FieldPlacement[],
+): Promise<{ bytes: Uint8Array; names: string[] }> {
+  await assertNotSigned(pdf, "Adding fields");
+  const doc = await PDFDocument.load(pdf, { updateMetadata: false, throwOnInvalidObject: false });
+  const pages = doc.getPages();
+  const form = doc.getForm();
+  const taken = await existingNames(doc);
+  for (const existing of allFieldNames(doc)) taken.add(existing);
+
+  const names: string[] = [];
+  for (const place of places) {
+    const page = pages[place.page];
+    if (!page) throw new Error(`No page ${place.page + 1} in this document`);
+    const base = place.name?.trim() || BASE_NAME[place.type];
+    let name = base;
+    let n = 2;
+    while (taken.has(name)) name = `${base} ${n++}`;
+    taken.add(name);
+    createFieldOnPage(doc, form, page, place, name);
+    names.push(name);
+  }
+
+  return { bytes: await doc.save(), names };
 }
 
 /** Add an option widget to an existing radio button group. */

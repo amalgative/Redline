@@ -88,11 +88,15 @@ export function useDocumentActions({
           opts,
           (p) => resolvePageLabel(active.id, p, labels),
         );
-        const bytes = await renderSummaryPdf(summary, {
-          documentName: active.name || "Document",
-          title: opts.title,
-          generated: new Date().toLocaleString(),
-        });
+        const bytes = await renderSummaryPdf(
+          summary,
+          {
+            documentName: active.name || "Document",
+            title: opts.title,
+            generated: new Date().toLocaleString(),
+          },
+          { includePhotos: opts.includePhotos },
+        );
         const stem = (active.name || "document").replace(/\.pdf$/i, "");
         const target = await pickSavePdf(`${stem} — markups summary.pdf`);
         if (!target) return;
