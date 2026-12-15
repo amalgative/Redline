@@ -474,9 +474,9 @@ export function SignDocumentDialog({
             )}
 
             {mode === "invisible" && (
-              <p className="hint">
-                Invisible signatures protect the document without drawing a visible block on the page. Click
-                “Place on sheet…” to draw a visible signature box instead.
+              <p className="pnl-note--warn">
+                No visible signature box is placed — this will create an invisible signature. Click
+                “Place on sheet…” above to draw a visible signature on the page.
               </p>
             )}
           </section>
@@ -502,6 +502,12 @@ export function SignDocumentDialog({
                   ))}
                 </select>
               </label>
+            )}
+            {selectedIdentity && (
+              <div className="frow">
+                <span>Date &amp; time</span>
+                <span className="hint">{formatDisplayDate()}</span>
+              </div>
             )}
 
             <label className="frow">
@@ -664,7 +670,7 @@ export function SignDocumentDialog({
                     checked={draft.showDate}
                     onChange={(e) => setDraft((d) => ({ ...d, showDate: e.target.checked }))}
                   />
-                  <span>Date</span>
+                  <span>Date &amp; time</span>
                 </label>
                 <label className="frow check">
                   <input

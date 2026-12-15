@@ -183,7 +183,7 @@ import { useSettingsStore } from "../state/settingsStore";
 import { registerProfileDockBridge, useProfilesStore, type ProfilesFile } from "../state/profilesStore";
 import { useRecentFilesStore, type RecentFile } from "../state/recentFilesStore";
 import { resolveBrowserOpen } from "../ipc/browserOpen";
-import { saveHintOnce } from "../ipc/browserFiles";
+import { isHandlePath, saveHintOnce } from "../ipc/browserFiles";
 import { FileChooser } from "./common/FileChooser";
 import { fileDialogShowing } from "./common/fileDialogRequest";
 import { chooserFs } from "../ipc/chooserFs";
@@ -2781,7 +2781,7 @@ export default function App() {
   // Open a document from a known filesystem path (File ▸ Open on desktop, Open
   // Recent, and the Folder panel's Recent list). Reads bytes + sidecar, then
   // delegates to finishOpen.
-  const openPath = useCallback(async (path: string) => {
+  const openPath = useCallback(async (path: string): Promise<string | null> => {
     try {
       setError(null);
       setLoading(true);
@@ -2843,9 +2843,10 @@ export default function App() {
         }
       }
 
-      await finishOpen(pdfBytes, { path, amedPath, name: fileNameOf(path), markupsRaw });
+      return (await finishOpen(pdfBytes, { path, amedPath, name: fileNameOf(path), markupsRaw })) ?? null;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      return null;
     } finally {
       setLoading(false);
     }
@@ -3483,19 +3484,34 @@ export default function App() {
               `${e.certify ? "Certified" : "Signed"} — written to ${e.outputPath.split(/[\\/]/).pop() ?? e.outputPath}`,
             );
             e.onDone?.(null);
+            let openedId: string | null = null;
             if (e.openAfter !== false) {
               if (hasTauri()) {
-                await openPath(e.outputPath);
+                openedId = await openPath(e.outputPath);
               } else if (signedBytes) {
-                const name = e.outputPath.split(/[\\/]/).pop() || "signed.pdf";
+                const name = fileNameOf(e.outputPath) || "signed.pdf";
                 const ab = signedBytes.buffer.slice(
                   signedBytes.byteOffset,
                   signedBytes.byteOffset + signedBytes.byteLength,
                 ) as ArrayBuffer;
-                await openBytes(name, ab);
+                if (isHandlePath(e.outputPath)) {
+                  try {
+                    openedId =
+                      (await finishOpen(ab, {
+                        path: e.outputPath,
+                        amedPath: null,
+                        name,
+                        markupsRaw: null,
+                      })) ?? null;
+                  } catch (openErr) {
+                    setError(openErr instanceof Error ? openErr.message : String(openErr));
+                  }
+                } else {
+                  openedId = await openBytes(name, ab);
+                }
               }
             }
-            bus.emit("signatures:changed", { docId });
+            bus.emit("signatures:changed", { docId: openedId ?? docId });
           } catch (err) {
             // ⚠ SHOWN. "Wrong passphrase" is the one message the whole store
             // goes to trouble to distinguish, and swallowing it here throws
@@ -3506,7 +3522,7 @@ export default function App() {
           }
         })();
       }),
-    [openBytes, openPath, setError, setNotice],
+    [finishOpen, openBytes, openPath, setError, setNotice],
   );
 
   /**
@@ -4134,14 +4150,6 @@ export default function App() {
             <UpdatePanel onClose={() => setUpdatePanelOpen(false)} prepareToRestart={prepareToRestartForUpdate} />
           )}
         </Suspense>
-        {/* §H1.3 — always mounted, so an MCP or macro dispatch is still gated. */}
-        <ApprovalDialog />
-        {/* ⚠⚠ Always mounted, and it replaces `window.confirm`, which PRESENTS
-            NOTHING and returns truthy in this build — nine destructive actions
-            shipped with no guard at all. See `state/confirmStore.ts`. */}
-        <ConfirmDialog />
-        <PromptDialog />
-        <PasswordDialog />
         {/* §H6b. ⚠ Lazy-loaded; opened via `docusignOpen` request. */}
         <Suspense fallback={null}>
           {docusignOpen && (
@@ -4194,31 +4202,6 @@ export default function App() {
           )}
         </Suspense>
         <Suspense fallback={null}>
-          {sanitizeOpen && (
-            <SanitizeDialog
-              open
-              documentName={useDocumentsStore.getState().getActive()?.name ?? "document"}
-              bytes={(() => {
-                const a = useDocumentsStore.getState().getActive();
-                return a ? (docRegistry.get(a.id)?.pdfBytes ?? null) : null;
-              })()}
-              onClose={() => setSanitizeOpen(false)}
-              onSave={(out, name) => {
-                void (async () => {
-                  try {
-                    const target = await pickSavePdf(name);
-                    if (!target) return;
-                    await writeFileBytes(target, out);
-                    setNotice("Saved sanitized PDF copy.");
-                  } catch (e) {
-                    setError(e instanceof Error ? e.message : String(e));
-                  }
-                })();
-              }}
-            />
-          )}
-        </Suspense>
-        <Suspense fallback={null}>
           {newPdfOpen && (
             <NewPdfDialog
               open
@@ -4237,31 +4220,6 @@ export default function App() {
               onClose={() => setExportReq(null)}
               onDone={(m) => { setError(null); setNotice(m); }}
               onError={(m) => setError(m)}
-            />
-          )}
-        </Suspense>
-        <Suspense fallback={null}>
-          {sanitizeOpen && (
-            <SanitizeDialog
-              open
-              documentName={useDocumentsStore.getState().getActive()?.name ?? "document"}
-              bytes={(() => {
-                const a = useDocumentsStore.getState().getActive();
-                return a ? (docRegistry.get(a.id)?.pdfBytes ?? null) : null;
-              })()}
-              onClose={() => setSanitizeOpen(false)}
-              onSave={(out, name) => {
-                void (async () => {
-                  try {
-                    const target = await pickSavePdf(name);
-                    if (!target) return;
-                    await writeFileBytes(target, out);
-                    setNotice("Saved sanitized PDF copy.");
-                  } catch (e) {
-                    setError(e instanceof Error ? e.message : String(e));
-                  }
-                })();
-              }}
             />
           )}
         </Suspense>
@@ -5420,6 +5378,15 @@ export default function App() {
             />
           )}
         />
+        {/* §H1.3 & modal overlays — mounted LAST so Confirm/Prompt/Password/Approval
+            never render underneath another `.modal-backdrop` dialog (e.g. Delete Digital ID). */}
+        <ApprovalDialog />
+        {/* ⚠⚠ Always mounted, and it replaces `window.confirm`, which PRESENTS
+            NOTHING and returns truthy in this build — nine destructive actions
+            shipped with no guard at all. See `state/confirmStore.ts`. */}
+        <ConfirmDialog />
+        <PromptDialog />
+        <PasswordDialog />
       </div>
     </ShellContext.Provider>
   );

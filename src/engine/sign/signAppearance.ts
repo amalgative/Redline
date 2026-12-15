@@ -42,11 +42,23 @@ export function templateToDraft(t: SignatureAppearanceTemplate | null | undefine
   };
 }
 
-export function formatDisplayDate(d: Date = new Date()): string {
+export function formatDisplayDate(d: Date = new Date(), opts?: { utc?: boolean }): string {
   const pad = (n: number) => String(n).padStart(2, "0");
+  if (opts?.utc) {
+    return (
+      `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ` +
+      `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())} UTC`
+    );
+  }
+  const offsetMin = -d.getTimezoneOffset();
+  const absMin = Math.abs(offsetMin);
+  const tz =
+    offsetMin === 0
+      ? "UTC"
+      : `${offsetMin >= 0 ? "+" : "-"}${pad(Math.floor(absMin / 60))}:${pad(absMin % 60)}`;
   return (
-    `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ` +
-    `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())} UTC`
+    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ` +
+    `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())} ${tz}`
   );
 }
 
@@ -129,6 +141,83 @@ export function computeAppearanceRegions(opts: {
     return { imgBox: null, textBox: full };
   }
   return { imgBox: null, textBox: null };
+}
+
+export interface DigitalSignatureLayout {
+  leftNameBox: { x: number; y: number; w: number; h: number } | null;
+  dividerX: number | null;
+  imgBox: { x: number; y: number; w: number; h: number } | null;
+  textBox: { x: number; y: number; w: number; h: number } | null;
+  lines: Array<{ bold: boolean; text: string }>;
+}
+
+/**
+ * Compute Adobe/Bluebeam-style two-column Digital ID layout when no custom
+ * image graphic is active and both the signer name and at least one metadata
+ * line (date/time, reason, location) are shown: large bold Digital ID on the
+ * left, `Digitally signed by` + Date/Time + metadata right beside it on the right.
+ */
+export function buildDigitalSignatureLayout(opts: {
+  width: number;
+  height: number;
+  draft: AppearanceDraft;
+  signerName: string;
+  dateText: string;
+  reason: string;
+  location: string;
+  hasGraphic: boolean;
+}): DigitalSignatureLayout {
+  const name = opts.signerName.trim();
+  const detailLines = appearanceLines({
+    draft: { ...opts.draft, showName: false },
+    signerName: name,
+    dateText: opts.dateText,
+    reason: opts.reason,
+    location: opts.location,
+  });
+
+  if (!opts.hasGraphic && opts.draft.showName && name && detailLines.length > 0 && opts.width >= 90) {
+    const pad = Math.min(8, Math.max(2.5, Math.min(opts.width, opts.height) * 0.06));
+    const ix = pad;
+    const iy = pad;
+    const iw = Math.max(20, opts.width - pad * 2);
+    const ih = Math.max(10, opts.height - pad * 2);
+    const gap = Math.max(4, iw * 0.045);
+    const leftW = Math.max(16, iw * 0.41);
+    const rightW = Math.max(20, iw - leftW - gap);
+    const rightLines = opts.draft.showLabels
+      ? [{ bold: false, text: `Digitally signed by ${name}` }, ...detailLines]
+      : detailLines;
+    return {
+      leftNameBox: { x: ix, y: iy, w: leftW, h: ih },
+      dividerX: ix + leftW + gap * 0.5,
+      imgBox: null,
+      textBox: { x: ix + leftW + gap, y: iy, w: rightW, h: ih },
+      lines: rightLines,
+    };
+  }
+
+  const lines = appearanceLines({
+    draft: opts.draft,
+    signerName: name,
+    dateText: opts.dateText,
+    reason: opts.reason,
+    location: opts.location,
+  });
+  const regions = computeAppearanceRegions({
+    width: opts.width,
+    height: opts.height,
+    hasGraphic: opts.hasGraphic,
+    hasText: lines.length > 0,
+    layout: opts.draft.graphicLayout,
+  });
+  return {
+    leftNameBox: null,
+    dividerX: null,
+    imgBox: regions.imgBox,
+    textBox: regions.textBox,
+    lines,
+  };
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -247,6 +336,25 @@ export function previewCanvasSize(boxW: number, boxH: number): { width: number; 
   };
 }
 
+/** Split a Digital ID display name into at most two balanced lines when wider than `boxW`. */
+export function splitDisplayNameLines(name: string, maxLines = 2): string[] {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  if (words.length <= 1 || maxLines <= 1) return [name.trim()];
+  if (name.trim().length <= 16) return [name.trim()];
+  let bestIdx = 1;
+  let bestDiff = Infinity;
+  for (let i = 1; i < words.length; i++) {
+    const a = words.slice(0, i).join(" ");
+    const b = words.slice(i).join(" ");
+    const diff = Math.abs(a.length - b.length);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestIdx = i;
+    }
+  }
+  return [words.slice(0, bestIdx).join(" "), words.slice(bestIdx).join(" ")];
+}
+
 /**
  * Render a live preview on a 2D canvas matching `pdf/sign.rs`'s `/AP /N` layout.
  */
@@ -267,31 +375,80 @@ export function drawAppearancePreview(
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, width, height);
 
+  const img = opts.graphicImg && opts.graphicImg.complete && opts.graphicImg.naturalWidth > 0 ? opts.graphicImg : null;
+  const layout = buildDigitalSignatureLayout({
+    width,
+    height,
+    draft: opts.draft,
+    signerName: opts.signerName || "Signer Name",
+    dateText: opts.dateText,
+    reason: opts.reason,
+    location: opts.location,
+    hasGraphic: !!img,
+  });
+
+  // Subtle Amalgative Redline vector AR emblem behind text (unless custom background graphic)
+  if (!(img && opts.draft.graphicLayout === "background")) {
+    const wmSize = Math.min(width * 0.85, height * 0.85);
+    const s = wmSize / 100;
+    const ox = (width - wmSize) * 0.5;
+    const oy = (height - wmSize) * 0.5;
+    ctx.save();
+    ctx.globalAlpha = 0.14;
+    // Mirror Y into Y-down canvas coordinates from Y-up 0..100 emblem box
+    ctx.save();
+    ctx.translate(ox - 6 * s, oy + wmSize);
+    ctx.scale(s, -s);
+    ctx.fillStyle = "#ef4444";
+    ctx.beginPath();
+    ctx.rect(54, 23.5, 12, 53);
+    ctx.moveTo(66, 76.5);
+    ctx.lineTo(78, 76.5);
+    ctx.bezierCurveTo(87, 76.5, 94.25, 69.2, 94.25, 60.25);
+    ctx.bezierCurveTo(94.25, 51.3, 87, 44, 78, 44);
+    ctx.lineTo(66, 44);
+    ctx.closePath();
+    ctx.moveTo(66, 64.5);
+    ctx.lineTo(78, 64.5);
+    ctx.bezierCurveTo(80.3, 64.5, 82.25, 62.6, 82.25, 60.25);
+    ctx.bezierCurveTo(82.25, 57.9, 80.3, 56, 78, 56);
+    ctx.lineTo(66, 56);
+    ctx.closePath();
+    ctx.fill("evenodd");
+    ctx.beginPath();
+    ctx.moveTo(65.32, 48);
+    ctx.lineTo(77.32, 48);
+    ctx.lineTo(94, 23.5);
+    ctx.lineTo(82, 23.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    ctx.save();
+    ctx.translate(ox + 6 * s, oy + wmSize);
+    ctx.scale(s, -s);
+    ctx.fillStyle = "#475569";
+    ctx.beginPath();
+    ctx.moveTo(6, 23.5);
+    ctx.lineTo(54, 76.5);
+    ctx.lineTo(54, 23.5);
+    ctx.lineTo(42, 23.5);
+    ctx.lineTo(42, 45.4);
+    ctx.lineTo(22.2, 23.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    ctx.restore();
+  }
+
   if (opts.draft.showBorder) {
     ctx.strokeStyle = "#385780";
     ctx.lineWidth = 1;
     ctx.strokeRect(1.5, 1.5, Math.max(1, width - 3), Math.max(1, height - 3));
   }
 
-  const lines = appearanceLines({
-    draft: opts.draft,
-    signerName: opts.signerName || "Signer Name",
-    dateText: opts.dateText,
-    reason: opts.reason,
-    location: opts.location,
-  });
-
-  const img = opts.graphicImg && opts.graphicImg.complete && opts.graphicImg.naturalWidth > 0 ? opts.graphicImg : null;
-  const regions = computeAppearanceRegions({
-    width,
-    height,
-    hasGraphic: !!img,
-    hasText: lines.length > 0,
-    layout: opts.draft.graphicLayout,
-  });
-
-  if (regions.imgBox && img) {
-    const b = regions.imgBox;
+  if (layout.imgBox && img) {
+    const b = layout.imgBox;
     const scale = Math.min(b.w / img.naturalWidth, b.h / img.naturalHeight);
     const dw = img.naturalWidth * scale;
     const dh = img.naturalHeight * scale;
@@ -303,18 +460,50 @@ export function drawAppearancePreview(
     ctx.restore();
   }
 
-  if (regions.textBox && lines.length > 0) {
-    const t = regions.textBox;
-    const maxChars = Math.max(1, ...lines.map((l) => l.text.length));
-    const baseFs = Math.max(7, Math.min(14, t.h / (lines.length * 1.28), t.w / (maxChars * 0.52)));
+  if (layout.leftNameBox) {
+    const lb = layout.leftNameBox;
+    const displayLines = splitDisplayNameLines(opts.signerName || "Signer Name");
+    const maxChars = Math.max(1, ...displayLines.map((l) => l.length));
+    const fs = Math.max(8, Math.min(18, lb.h / (displayLines.length * 1.35), lb.w / (maxChars * 0.58)));
+    const lh = fs * 1.22;
+    const totalH = lh * displayLines.length;
+    let ly = lb.y + Math.max(0, (lb.h - totalH) * 0.5) + fs * 0.85;
+    ctx.fillStyle = "#111827";
+    ctx.textBaseline = "alphabetic";
+    ctx.font = `700 ${fs.toFixed(1)}px system-ui, sans-serif`;
+    for (const line of displayLines) {
+      let shown = line;
+      while (shown.length > 3 && ctx.measureText(shown).width > lb.w) {
+        shown = shown.slice(0, -2) + "…";
+      }
+      ctx.fillText(shown, lb.x, ly, lb.w);
+      ly += lh;
+    }
+  }
+
+  if (layout.dividerX !== null && layout.textBox) {
+    ctx.save();
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.lineWidth = 0.75;
+    ctx.beginPath();
+    ctx.moveTo(layout.dividerX, layout.textBox.y + 2);
+    ctx.lineTo(layout.dividerX, layout.textBox.y + layout.textBox.h - 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  if (layout.textBox && layout.lines.length > 0) {
+    const t = layout.textBox;
+    const maxChars = Math.max(1, ...layout.lines.map((l) => l.text.length));
+    const baseFs = Math.max(5.5, Math.min(13, t.h / (layout.lines.length * 1.28), t.w / (maxChars * 0.53)));
     const lineH = baseFs * 1.26;
-    const totalH = lineH * lines.length;
+    const totalH = lineH * layout.lines.length;
     let y = t.y + Math.max(0, (t.h - totalH) * 0.5) + baseFs * 0.85;
 
     ctx.fillStyle = "#192333";
     ctx.textBaseline = "alphabetic";
-    for (const line of lines) {
-      const fs = line.bold ? Math.min(15, baseFs * 1.1) : baseFs;
+    for (const line of layout.lines) {
+      const fs = line.bold ? Math.min(14, baseFs * 1.1) : baseFs;
       ctx.font = `${line.bold ? "700" : "400"} ${fs.toFixed(1)}px system-ui, sans-serif`;
       let shown = line.text;
       while (shown.length > 4 && ctx.measureText(shown).width > t.w) {

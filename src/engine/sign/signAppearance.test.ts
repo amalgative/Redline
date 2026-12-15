@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import {
   DEFAULT_APPEARANCE,
   appearanceLines,
+  buildDigitalSignatureLayout,
   computeAppearanceRegions,
   formatDisplayDate,
   previewCanvasSize,
+  splitDisplayNameLines,
 } from "./signAppearance.ts";
 
 test("appearanceLines respects field and label toggles", () => {
@@ -87,9 +89,29 @@ test("previewCanvasSize preserves aspect ratio within bounded preview box", () =
   assert.equal(tall.width, 140); // clamped to minimum width 140
 });
 
-test("formatDisplayDate formats deterministic UTC strings", () => {
-  assert.equal(
-    formatDisplayDate(new Date("2026-12-13T05:06:07Z")),
-    "2026-12-13 05:06:07 UTC",
-  );
+test("formatDisplayDate formats deterministic UTC strings when utc:true and local date+time by default", () => {
+  const sample = new Date("2026-12-13T05:06:07Z");
+  assert.equal(formatDisplayDate(sample, { utc: true }), "2026-12-13 05:06:07 UTC");
+  assert.match(formatDisplayDate(sample), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} (UTC|[+-]\d{2}:\d{2})$/);
+});
+
+test("buildDigitalSignatureLayout places Digital ID on left and Date/Time details beside it on right", () => {
+  const layout = buildDigitalSignatureLayout({
+    width: 240,
+    height: 80,
+    draft: DEFAULT_APPEARANCE,
+    signerName: "Ada Lovelace, PE",
+    dateText: "2026-12-15 13:44:09 -08:00",
+    reason: "Issued for Construction",
+    location: "Portland, OR",
+    hasGraphic: false,
+  });
+  assert.ok(layout.leftNameBox, "left Digital ID column should exist");
+  assert.ok(layout.dividerX !== null, "divider should separate Digital ID and details");
+  assert.ok(layout.textBox, "right details column should exist");
+  assert.ok(layout.leftNameBox.x + layout.leftNameBox.w < layout.textBox.x);
+  assert.equal(layout.lines[0].text, "Digitally signed by Ada Lovelace, PE");
+  assert.equal(layout.lines[1].text, "Date: 2026-12-15 13:44:09 -08:00");
+  assert.deepEqual(splitDisplayNameLines("Ada Lovelace, PE"), ["Ada Lovelace, PE"]);
+  assert.deepEqual(splitDisplayNameLines("Dr. Alexandria Lovelace, PE"), ["Dr. Alexandria", "Lovelace, PE"]);
 });

@@ -10,7 +10,11 @@ import {
   PDFString,
 } from "pdf-lib";
 import type { CryptoFindings, SignAppearancePayload } from "../../ipc/commands";
-import { appearanceLines, computeAppearanceRegions } from "./signAppearance";
+import {
+  buildDigitalSignatureLayout,
+  formatDisplayDate,
+  splitDisplayNameLines,
+} from "./signAppearance";
 import { base64ToBytes, bytesToHex, concatBytes, sha256 } from "./webAsn1";
 import { buildCmsSignedData, verifyCmsSignature } from "./webCms";
 import { webIdUnlock, webTrustedCertDers } from "./webIdStore";
@@ -47,20 +51,44 @@ function pdfLiteral(s: string): string {
   return out + ")";
 }
 
-function formatPdfDateUtc(d: Date): string {
+function formatPdfDateLocal(d: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
+  const offsetMin = -d.getTimezoneOffset();
+  const absMin = Math.abs(offsetMin);
+  const tz =
+    offsetMin === 0
+      ? "+00'00'"
+      : `${offsetMin >= 0 ? "+" : "-"}${pad(Math.floor(absMin / 60))}'${pad(absMin % 60)}'`;
   return (
-    `D:${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}` +
-    `${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}+00'00'`
+    `D:${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}` +
+    `${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}${tz}`
   );
 }
 
-function formatDisplayDate(d: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return (
-    `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ` +
-    `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())} UTC`
-  );
+/**
+ * Compute the lowest unused object number above every object AND /Size in the
+ * base PDF. `pdf-lib`'s `largestObjectNumber` excludes /ObjStm and /XRef stream
+ * object ids (e.g. reporting 4 on a file whose /XRef is object 6 and /Size is 7),
+ * so allocating `largestObjectNumber + 1` collided with live /ObjStm / /XRef ids.
+ */
+function baseObjectCeiling(base: Uint8Array, doc: PDFDocument): number {
+  let ceiling = doc.context.largestObjectNumber + 1;
+  const text = dec.decode(base);
+  for (const m of text.matchAll(/\/Size\s+(\d+)/g)) {
+    const n = Number(m[1]);
+    if (Number.isInteger(n) && n > ceiling) ceiling = n;
+  }
+  for (const m of text.matchAll(/(?:^|[\r\n])\s*(\d+)\s+\d+\s+obj\b/g)) {
+    const n = Number(m[1]);
+    if (Number.isInteger(n) && n + 1 > ceiling) ceiling = n + 1;
+  }
+  return ceiling;
+}
+
+function syntheticIdString(): string {
+  const b = globalThis.crypto.getRandomValues(new Uint8Array(32));
+  const h = bytesToHex(b).toUpperCase();
+  return `[<${h.slice(0, 32)}> <${h.slice(32)}>]`;
 }
 
 function findLastStartxref(base: Uint8Array): number {
@@ -175,19 +203,19 @@ function incrementalAppend(opts: {
     chunks.push(enc.encode(xrefText));
   } else {
     const maxObj = Math.max(...offsets.map((o) => o.id), 0);
-    const xrefObjId = maxObj + 1;
+    const xrefObjId = Math.max(opts.prevSize, maxObj + 1);
     const allEntries = [...offsets, { id: xrefObjId, gen: 0, off: xrefAt }].sort((a, b) => a.id - b.id);
-    const size = Math.max(opts.prevSize, xrefObjId + 1);
+    const size = xrefObjId + 1;
 
     // W = [1 4 2] (7 bytes/entry; supports up to 4 GiB PDF offsets cleanly)
     const streamData = new Uint8Array(allEntries.length * 7);
     const view = new DataView(streamData.buffer);
     for (let i = 0; i < allEntries.length; i++) {
-      const off = allEntries[i].off;
+      const entry = allEntries[i];
       const basePos = i * 7;
       streamData[basePos] = 1;
-      view.setUint32(basePos + 1, off >>> 0, false);
-      view.setUint16(basePos + 5, 0, false);
+      view.setUint32(basePos + 1, entry.off >>> 0, false);
+      view.setUint16(basePos + 5, entry.gen & 0xffff, false);
     }
 
     let head = `${xrefObjId} 0 obj\n<<\n/Type /XRef\n/Size ${size}\n/Prev ${startxref}\n`;
@@ -231,6 +259,7 @@ function truncateLine(text: string, maxWidth: number, fontSize: number, bold: bo
 function buildAppearanceObjects(opts: {
   nextId: () => number;
   appearance: SignAppearancePayload;
+  pageRotation?: number;
   signerName: string;
   dateText: string;
   reason: string;
@@ -240,6 +269,17 @@ function buildAppearanceObjects(opts: {
   const { appearance } = opts;
   const bw = Math.max(1, Math.abs(appearance.rect[2] - appearance.rect[0]));
   const bh = Math.max(1, Math.abs(appearance.rect[3] - appearance.rect[1]));
+  const rot = (((opts.pageRotation ?? 0) % 360) + 360) % 360;
+  const visW = rot === 90 || rot === 270 ? bh : bw;
+  const visH = rot === 90 || rot === 270 ? bw : bh;
+  const matrixEntry =
+    rot === 90
+      ? ` /Matrix [0 1 -1 0 ${bw.toFixed(3)} 0]`
+      : rot === 180
+        ? ` /Matrix [-1 0 0 -1 ${bw.toFixed(3)} ${bh.toFixed(3)}]`
+        : rot === 270
+          ? ` /Matrix [0 -1 1 0 0 ${bh.toFixed(3)}]`
+          : "";
 
   let imObjId: number | null = null;
   if (
@@ -275,7 +315,9 @@ function buildAppearanceObjects(opts: {
     });
   }
 
-  const lines = appearanceLines({
+  const layout = buildDigitalSignatureLayout({
+    width: visW,
+    height: visH,
     draft: {
       name: "Signature",
       graphicId: imObjId ? "custom" : "",
@@ -291,25 +333,17 @@ function buildAppearanceObjects(opts: {
     dateText: opts.dateText,
     reason: opts.reason,
     location: opts.location,
-  });
-
-  const regions = computeAppearanceRegions({
-    width: bw,
-    height: bh,
     hasGraphic: imObjId !== null,
-    hasText: lines.length > 0,
-    layout: appearance.graphicLayout,
   });
 
   const ops: string[] = [];
   // Subtle Amalgative Redline vector AR emblem behind text (unless user chose a custom background graphic)
   const useRedlineWatermark = !(imObjId !== null && appearance.graphicLayout === "background");
   if (useRedlineWatermark) {
-    const wmSize = Math.min(bw * 0.85, bh * 0.85);
+    const wmSize = Math.min(visW * 0.85, visH * 0.85);
     const s = wmSize / 100;
-    const tx = (bw - wmSize) * 0.5;
-    // Flip Y for PDF Y-up coordinates from SVG viewBox (y_pdf = 100 - y_svg)
-    const ty = (bh - wmSize) * 0.5;
+    const tx = (visW - wmSize) * 0.5;
+    const ty = (visH - wmSize) * 0.5;
     ops.push("q");
     ops.push("/GS1 gs");
     // R (offset x -6 in viewBox)
@@ -332,36 +366,59 @@ function buildAppearanceObjects(opts: {
 
   if (appearance.showBorder) {
     ops.push("q 0.22 0.34 0.50 RG 0.8 w");
-    ops.push(`0.8 0.8 ${Math.max(1, bw - 1.6).toFixed(2)} ${Math.max(1, bh - 1.6).toFixed(2)} re S Q`);
+    ops.push(`0.8 0.8 ${Math.max(1, visW - 1.6).toFixed(2)} ${Math.max(1, visH - 1.6).toFixed(2)} re S Q`);
   }
 
-  if (imObjId !== null && regions.imgBox && appearance.graphicWidth && appearance.graphicHeight) {
-    const b = regions.imgBox;
+  if (imObjId !== null && layout.imgBox && appearance.graphicWidth && appearance.graphicHeight) {
+    const b = layout.imgBox;
     const scale = Math.min(b.w / appearance.graphicWidth, b.h / appearance.graphicHeight);
     const dw = appearance.graphicWidth * scale;
     const dh = appearance.graphicHeight * scale;
     const dx = b.x + (b.w - dw) * 0.5;
     const dy = b.y + (b.h - dh) * 0.5;
-    // Note: canvas computeAppearanceRegions assumes Y-down; mirror Y inside Y-up PDF box:
-    const pdfY = bh - (dy + dh);
+    const pdfY = visH - (dy + dh);
     ops.push("q");
     if (appearance.graphicLayout === "background") ops.push("/GSBg gs");
     ops.push(`${dw.toFixed(2)} 0 0 ${dh.toFixed(2)} ${dx.toFixed(2)} ${pdfY.toFixed(2)} cm /Im1 Do Q`);
   }
 
-  if (regions.textBox && lines.length > 0) {
-    const t = regions.textBox;
-    const maxChars = Math.max(1, ...lines.map((l) => l.text.length));
-    const baseFs = Math.max(5.5, Math.min(12, t.h / (lines.length * 1.28), t.w / (maxChars * 0.52)));
-    const lineH = baseFs * 1.26;
-    const totalH = lineH * lines.length;
-    // Top of textBlock in Y-up coordinates
+  if (layout.leftNameBox) {
+    const lb = layout.leftNameBox;
+    const displayLines = splitDisplayNameLines(opts.signerName || "Signer");
+    const maxChars = Math.max(1, ...displayLines.map((l) => l.length));
+    const fs = Math.max(7.5, Math.min(16, lb.h / (displayLines.length * 1.35), lb.w / (maxChars * 0.58)));
+    const lh = fs * 1.22;
+    const totalH = lh * displayLines.length;
+    const topPad = Math.max(0, (lb.h - totalH) * 0.5);
+    let ly = visH - lb.y - topPad - fs * 0.86;
+    ops.push("q BT 0.07 0.09 0.15 rg");
+    for (const line of displayLines) {
+      const shown = truncateLine(line, lb.w, fs, true);
+      ops.push(`/F2 ${fs.toFixed(2)} Tf 1 0 0 1 ${lb.x.toFixed(2)} ${ly.toFixed(2)} Tm ${pdfLiteral(shown)} Tj`);
+      ly -= lh;
+    }
+    ops.push("ET Q");
+  }
+
+  if (layout.dividerX !== null && layout.textBox) {
+    const y0 = visH - (layout.textBox.y + layout.textBox.h - 2);
+    const y1 = visH - (layout.textBox.y + 2);
+    ops.push("q 0.80 0.84 0.88 RG 0.6 w");
+    ops.push(`${layout.dividerX.toFixed(2)} ${y0.toFixed(2)} m ${layout.dividerX.toFixed(2)} ${y1.toFixed(2)} l S Q`);
+  }
+
+  if (layout.textBox && layout.lines.length > 0) {
+    const t = layout.textBox;
+    const maxChars = Math.max(1, ...layout.lines.map((l) => l.text.length));
+    const baseFs = Math.max(4.5, Math.min(11.5, t.h / (layout.lines.length * 1.28), t.w / (maxChars * 0.53)));
+    const lineH = baseFs * 1.25;
+    const totalH = lineH * layout.lines.length;
     const topPad = Math.max(0, (t.h - totalH) * 0.5);
-    let y = bh - t.y - topPad - baseFs * 0.88;
+    let y = visH - t.y - topPad - baseFs * 0.86;
 
     ops.push("q BT 0.10 0.14 0.20 rg");
-    for (const line of lines) {
-      const fs = line.bold ? Math.min(13, baseFs * 1.08) : baseFs;
+    for (const line of layout.lines) {
+      const fs = line.bold ? Math.min(12.5, baseFs * 1.08) : baseFs;
       const fontName = line.bold ? "/F2" : "/F1";
       const shown = truncateLine(line.text, t.w, fs, line.bold);
       ops.push(`${fontName} ${fs.toFixed(2)} Tf 1 0 0 1 ${t.x.toFixed(2)} ${y.toFixed(2)} Tm ${pdfLiteral(shown)} Tj`);
@@ -376,7 +433,7 @@ function buildAppearanceObjects(opts: {
   const gsRes = " /ExtGState << /GS1 << /Type /ExtGState /ca 0.14 /CA 0.14 >> /GSBg << /Type /ExtGState /ca 0.25 /CA 0.25 >> >>";
   const apObjId = opts.nextId();
   const apHead = enc.encode(
-    `<< /Type /XObject /Subtype /Form /FormType 1 /BBox [0 0 ${bw.toFixed(2)} ${bh.toFixed(2)}] /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> /F2 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >> >>${xobjRes}${gsRes} >> /Length ${streamBytes.length} >>\nstream\n`,
+    `<< /Type /XObject /Subtype /Form /FormType 1 /BBox [0 0 ${visW.toFixed(3)} ${visH.toFixed(3)}]${matrixEntry} /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> /F2 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >> >>${xobjRes}${gsRes} >> /Length ${streamBytes.length} >>\nstream\n`,
   );
   objects.push({
     id: apObjId,
@@ -485,9 +542,10 @@ export async function signPdfWeb(req: {
   const rootRef = trailerRefString(doc.context.trailerInfo.Root);
   if (!rootRef) throw new Error("PDF trailer has no /Root catalog reference.");
   const infoRef = trailerRefString(doc.context.trailerInfo.Info);
-  const idStr = trailerIdString(doc.context.trailerInfo.ID);
+  const idStr = trailerIdString(doc.context.trailerInfo.ID) ?? syntheticIdString();
 
-  let allocId = doc.context.largestObjectNumber + 1;
+  const baseCeiling = baseObjectCeiling(req.pdf, doc);
+  let allocId = baseCeiling;
   const nextId = () => allocId++;
 
   const sigObjId = nextId();
@@ -497,20 +555,21 @@ export async function signPdfWeb(req: {
   const certP = docMdpNumber(req.certify);
   let docMdpPart = "";
   if (certP !== null) {
-    docMdpPart = `\n/Reference [<< /Type /SigRef /TransformMethod /DocMDP /TransformParams << /Type /TransformParams /P ${certP} /V /1.2 >> >>]`;
+    docMdpPart = `\n/Reference [<< /Type /SigRef /TransformMethod /DocMDP /TransformParams << /Type /TransformParams /P ${certP} /V /1.2 >> /Data ${rootRef} >>]`;
   }
   const placeholderRange = `[0 ${"0".repeat(RANGE_WIDTH)} ${"0".repeat(RANGE_WIDTH)} ${"0".repeat(RANGE_WIDTH)}]`.padEnd(
     RANGE_FIELD,
     " ",
   );
   const placeholderHex = "0".repeat(RESERVED_BYTES * 2);
-  let sigBodyText = `<<\n/Type /Sig\n/Filter /Adobe.PPKLite\n/SubFilter /adbe.pkcs7.detached\n/ByteRange ${placeholderRange}\n/Contents <${placeholderHex}>\n/Name ${pdfLiteral(signerName)}\n/M ${pdfLiteral(formatPdfDateUtc(now))}`;
+  let sigBodyText = `<<\n/Type /Sig\n/Filter /Adobe.PPKLite\n/SubFilter /adbe.pkcs7.detached\n/ByteRange ${placeholderRange}\n/Contents <${placeholderHex}>\n/Name ${pdfLiteral(signerName)}\n/M ${pdfLiteral(formatPdfDateLocal(now))}`;
   if (req.reason.trim()) sigBodyText += `\n/Reason ${pdfLiteral(req.reason.trim())}`;
   if (req.location.trim()) sigBodyText += `\n/Location ${pdfLiteral(req.location.trim())}`;
   sigBodyText += `${docMdpPart}\n>>`;
   newObjects.push({ id: sigObjId, gen: 0, body: enc.encode(sigBodyText) });
 
   let catalogModified = certP !== null;
+  let fieldRefToRegister: PDFRef | null = null;
 
   if (req.targetField) {
     let foundWidget: PDFDict | null = null;
@@ -546,6 +605,7 @@ export async function signPdfWeb(req: {
     if (holder.has(PDFName.of("V"))) {
       throw new Error(`Signature field “${req.targetField}” is already signed.`);
     }
+    fieldRefToRegister = holder === parentDict && parentRef instanceof PDFRef ? parentRef : foundRef;
 
     const rectArr = foundWidget.lookupMaybe(PDFName.of("Rect"), PDFArray);
     let widgetRect: [number, number, number, number] = [0, 0, 0, 0];
@@ -559,9 +619,11 @@ export async function signPdfWeb(req: {
     let apObjId: number | null = null;
     const hasBox = Math.abs(widgetRect[2] - widgetRect[0]) > 1 && Math.abs(widgetRect[3] - widgetRect[1]) > 1;
     if (hasBox) {
+      const pageRotation = pages[foundPageIdx]?.getRotation().angle ?? 0;
       const ap = buildAppearanceObjects({
         nextId,
         appearance: req.appearance ?? defaultVisibleAppearance(foundPageIdx, widgetRect),
+        pageRotation,
         signerName,
         dateText: formatDisplayDate(now),
         reason: req.reason.trim(),
@@ -577,16 +639,15 @@ export async function signPdfWeb(req: {
       newObjects.push({ id: parentRef.objectNumber, gen: parentRef.generationNumber, body: serializePdfObject(nextParent) });
       if (apObjId !== null) {
         const nextWidget = foundWidget.clone(doc.context);
-        nextWidget.set(PDFName.of("F"), PDFNumber.of(4));
-        const apDict = doc.context.obj({ N: PDFRef.of(apObjId) });
-        nextWidget.set(PDFName.of("AP"), apDict);
+        nextWidget.set(PDFName.of("F"), PDFNumber.of(132));
+        nextWidget.set(PDFName.of("AP"), doc.context.obj({ N: PDFRef.of(apObjId) }));
         newObjects.push({ id: foundRef.objectNumber, gen: foundRef.generationNumber, body: serializePdfObject(nextWidget) });
       }
     } else {
       const nextWidget = foundWidget.clone(doc.context);
       nextWidget.set(PDFName.of("V"), sigRef);
+      nextWidget.set(PDFName.of("F"), PDFNumber.of(132));
       if (apObjId !== null) {
-        nextWidget.set(PDFName.of("F"), PDFNumber.of(4));
         nextWidget.set(PDFName.of("AP"), doc.context.obj({ N: PDFRef.of(apObjId) }));
       }
       newObjects.push({ id: foundRef.objectNumber, gen: foundRef.generationNumber, body: serializePdfObject(nextWidget) });
@@ -610,6 +671,7 @@ export async function signPdfWeb(req: {
         const ap = buildAppearanceObjects({
           nextId,
           appearance: req.appearance,
+          pageRotation: page.getRotation().angle,
           signerName,
           dateText: formatDisplayDate(now),
           reason: req.reason.trim(),
@@ -622,7 +684,8 @@ export async function signPdfWeb(req: {
 
     const widgetId = nextId();
     const widgetRef = PDFRef.of(widgetId);
-    let widgetBody = `<<\n/Type /Annot\n/Subtype /Widget\n/FT /Sig\n/T ${pdfLiteral(fieldName)}\n/F 4\n/P ${pageRef.objectNumber} ${pageRef.generationNumber} R\n/Rect [${rect.map((n) => n.toFixed(2)).join(" ")}]\n/V ${sigObjId} 0 R`;
+    fieldRefToRegister = widgetRef;
+    let widgetBody = `<<\n/Type /Annot\n/Subtype /Widget\n/FT /Sig\n/T ${pdfLiteral(fieldName)}\n/F 132\n/P ${pageRef.objectNumber} ${pageRef.generationNumber} R\n/Rect [${rect.map((n) => n.toFixed(2)).join(" ")}]\n/V ${sigObjId} 0 R`;
     if (apObjId !== null) widgetBody += `\n/AP << /N ${apObjId} 0 R >>`;
     widgetBody += "\n>>";
     newObjects.push({ id: widgetId, gen: 0, body: enc.encode(widgetBody) });
@@ -641,32 +704,55 @@ export async function signPdfWeb(req: {
       nextPage.set(PDFName.of("Annots"), nextArr);
       newObjects.push({ id: pageRef.objectNumber, gen: pageRef.generationNumber, body: serializePdfObject(nextPage) });
     }
+  }
 
-    // Update or create /AcroForm
+  // Ensure /AcroForm registers the field ref (if not already present) and sets /SigFlags (|= 3)
+  if (fieldRefToRegister) {
     const acroVal = doc.catalog.get(PDFName.of("AcroForm"));
     const acroDict = doc.catalog.lookupMaybe(PDFName.of("AcroForm"), PDFDict);
+    const hasRef = (arr: PDFArray, target: PDFRef) => {
+      for (let i = 0; i < arr.size(); i++) {
+        const item = arr.get(i);
+        if (item instanceof PDFRef && item.objectNumber === target.objectNumber) return true;
+      }
+      return false;
+    };
+    const nextSigFlags = (dict?: PDFDict) => {
+      const prev = dict?.lookupMaybe(PDFName.of("SigFlags"), PDFNumber)?.asNumber() ?? 0;
+      return PDFNumber.of((Number.isFinite(prev) ? prev : 0) | 3);
+    };
+
     if (acroDict && acroVal instanceof PDFRef) {
       const nextAcro = acroDict.clone(doc.context);
       const fieldsVal = acroDict.get(PDFName.of("Fields"));
+      let fieldsChangedInline = false;
       if (fieldsVal instanceof PDFRef) {
         const fArr = doc.context.lookupMaybe(fieldsVal, PDFArray);
-        const nextFields = fArr ? fArr.clone(doc.context) : doc.context.obj([]);
-        nextFields.push(widgetRef);
-        newObjects.push({ id: fieldsVal.objectNumber, gen: fieldsVal.generationNumber, body: serializePdfObject(nextFields) });
+        if (!fArr || !hasRef(fArr, fieldRefToRegister)) {
+          const nextFields = fArr ? fArr.clone(doc.context) : doc.context.obj([]);
+          nextFields.push(fieldRefToRegister);
+          newObjects.push({ id: fieldsVal.objectNumber, gen: fieldsVal.generationNumber, body: serializePdfObject(nextFields) });
+        }
       } else {
         const nextFields = fieldsVal instanceof PDFArray ? fieldsVal.clone(doc.context) : doc.context.obj([]);
-        nextFields.push(widgetRef);
-        nextAcro.set(PDFName.of("Fields"), nextFields);
+        if (!hasRef(nextFields, fieldRefToRegister)) {
+          nextFields.push(fieldRefToRegister);
+          nextAcro.set(PDFName.of("Fields"), nextFields);
+          fieldsChangedInline = true;
+        }
       }
-      nextAcro.set(PDFName.of("SigFlags"), PDFNumber.of(3));
-      newObjects.push({ id: acroVal.objectNumber, gen: acroVal.generationNumber, body: serializePdfObject(nextAcro) });
+      const prevFlags = acroDict.lookupMaybe(PDFName.of("SigFlags"), PDFNumber)?.asNumber() ?? 0;
+      if (fieldsChangedInline || (prevFlags & 3) !== 3) {
+        nextAcro.set(PDFName.of("SigFlags"), nextSigFlags(acroDict));
+        newObjects.push({ id: acroVal.objectNumber, gen: acroVal.generationNumber, body: serializePdfObject(nextAcro) });
+      }
     } else {
       const nextAcro = acroDict ? acroDict.clone(doc.context) : doc.context.obj({});
       const existingFields = acroDict?.lookupMaybe(PDFName.of("Fields"), PDFArray);
       const nextFields = existingFields ? existingFields.clone(doc.context) : doc.context.obj([]);
-      nextFields.push(widgetRef);
+      if (!hasRef(nextFields, fieldRefToRegister)) nextFields.push(fieldRefToRegister);
       nextAcro.set(PDFName.of("Fields"), nextFields);
-      nextAcro.set(PDFName.of("SigFlags"), PDFNumber.of(3));
+      nextAcro.set(PDFName.of("SigFlags"), nextSigFlags(acroDict));
       const acroId = nextId();
       newObjects.push({ id: acroId, gen: 0, body: serializePdfObject(nextAcro) });
       doc.catalog.set(PDFName.of("AcroForm"), PDFRef.of(acroId));
@@ -683,7 +769,7 @@ export async function signPdfWeb(req: {
     newObjects.push({ id: catRef.objectNumber, gen: catRef.generationNumber, body: serializePdfObject(nextCat) });
   }
 
-  const prevSize = allocId;
+  const prevSize = Math.max(baseCeiling, allocId);
   const { out, bodyOffsets } = incrementalAppend({
     base: req.pdf,
     objects: newObjects,

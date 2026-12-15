@@ -230,3 +230,15 @@ test("⚠ a two-button confirm is UNCHANGED — deny and cancel both read false"
   useConfirmStore.getState().answer(id, "deny");
   assert.equal(await p, false, "`deny` must read as false to a two-button caller");
 });
+
+test("⚠⚠ ConfirmDialog/PromptDialog mount AFTER modal dialogs in App.tsx so Delete Digital ID is never hidden behind a backdrop", () => {
+  const app = src("../ui/App.tsx");
+  const idxConfirm = app.indexOf("<ConfirmDialog />");
+  const idxPrompt = app.indexOf("<PromptDialog />");
+  const idxManageIds = app.indexOf("<ManageDigitalIdsDialog");
+  const idxSignDoc = app.indexOf("<SignDocumentDialog");
+  assert.ok(idxConfirm > 0 && idxPrompt > 0 && idxManageIds > 0 && idxSignDoc > 0);
+  assert.ok(idxConfirm > idxManageIds, "ConfirmDialog must render after ManageDigitalIdsDialog");
+  assert.ok(idxConfirm > idxSignDoc, "ConfirmDialog must render after SignDocumentDialog");
+  assert.ok(idxPrompt > idxManageIds, "PromptDialog must render after ManageDigitalIdsDialog");
+});

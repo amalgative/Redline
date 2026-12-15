@@ -494,7 +494,7 @@ pub fn prepare(base: &[u8], opts: &SignOptions) -> Result<Prepared> {
         });
     }
 
-    let size = doc.max_id + 1;
+    let size = max_id(&doc) + 1;
     let root = format!("{} {} R", catalog_id.0, catalog_id.1);
     let mut extra = vec![("Root", root)];
     /*
@@ -827,7 +827,11 @@ fn page_rotation(doc: &Document, page_id: (u32, u16)) -> i64 {
 }
 
 fn max_id(doc: &Document) -> u32 {
-    doc.max_id
+    let from_size = match doc.trailer.get(b"Size") {
+        Ok(Object::Integer(n)) if *n > 0 => (*n as u32).saturating_sub(1),
+        _ => 0,
+    };
+    doc.max_id.max(from_size)
 }
 
 pub(crate) fn decode_pdf_text(bytes: &[u8]) -> String {

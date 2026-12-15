@@ -60,9 +60,40 @@ fn format_display_date(pdf_date: &str) -> String {
         let hh = &s[8..10];
         let min = &s[10..12];
         let sec = &s[12..14];
-        return format!("{yyyy}-{mm}-{dd} {hh}:{min}:{sec} UTC");
+        let tz_raw = &s[14..];
+        let tz = if tz_raw.is_empty() || tz_raw.starts_with('Z') || tz_raw.starts_with("+00'00") || tz_raw.starts_with("-00'00") {
+            "UTC".to_string()
+        } else {
+            let cleaned: String = tz_raw.chars().filter(|c| *c != '\'').collect();
+            if cleaned.len() >= 5 && (cleaned.starts_with('+') || cleaned.starts_with('-')) {
+                format!("{}:{}", &cleaned[0..3], &cleaned[3..5])
+            } else {
+                "UTC".to_string()
+            }
+        };
+        return format!("{yyyy}-{mm}-{dd} {hh}:{min}:{sec} {tz}");
     }
     pdf_date.to_string()
+}
+
+fn split_display_name_lines(name: &str) -> Vec<String> {
+    let trimmed = name.trim();
+    let words: Vec<&str> = trimmed.split_whitespace().collect();
+    if words.len() <= 1 || trimmed.len() <= 16 {
+        return vec![trimmed.to_string()];
+    }
+    let mut best_idx = 1;
+    let mut best_diff = usize::MAX;
+    for i in 1..words.len() {
+        let a_len: usize = words[..i].iter().map(|w| w.len()).sum::<usize>() + i.saturating_sub(1);
+        let b_len: usize = words[i..].iter().map(|w| w.len()).sum::<usize>() + (words.len() - i).saturating_sub(1);
+        let diff = a_len.abs_diff(b_len);
+        if diff < best_diff {
+            best_diff = diff;
+            best_idx = i;
+        }
+    }
+    vec![words[..best_idx].join(" "), words[best_idx..].join(" ")]
 }
 
 fn fit_rect(src_w: f32, src_h: f32, bx: f32, by: f32, bw: f32, bh: f32) -> (f32, f32, f32, f32) {
@@ -213,23 +244,21 @@ pub(super) fn build_appearance_objects<F: FnMut() -> u32>(
         }
     }
 
-    let mut lines: Vec<(bool, String)> = Vec::new();
-    if app.show_name && !opts.name.trim().is_empty() {
-        lines.push((true, opts.name.trim().to_string()));
-    }
+    let mut detail_lines: Vec<(bool, String)> = Vec::new();
     if app.show_date && !opts.signed_at.trim().is_empty() {
         let d = format_display_date(opts.signed_at.trim());
-        lines.push((false, if app.show_labels { format!("Date: {d}") } else { d }));
+        detail_lines.push((false, if app.show_labels { format!("Date: {d}") } else { d }));
     }
     if app.show_reason && !opts.reason.trim().is_empty() {
         let r = opts.reason.trim();
-        lines.push((false, if app.show_labels { format!("Reason: {r}") } else { r.to_string() }));
+        detail_lines.push((false, if app.show_labels { format!("Reason: {r}") } else { r.to_string() }));
     }
     if app.show_location && !opts.location.trim().is_empty() {
         let l = opts.location.trim();
-        lines.push((false, if app.show_labels { format!("Location: {l}") } else { l.to_string() }));
+        detail_lines.push((false, if app.show_labels { format!("Location: {l}") } else { l.to_string() }));
     }
 
+    let signer_name = opts.name.trim();
     let pad = (vis_w.min(vis_h) * 0.06).clamp(2.5, 8.0);
     let ix = pad;
     let iy = pad;
@@ -238,29 +267,75 @@ pub(super) fn build_appearance_objects<F: FnMut() -> u32>(
 
     let has_img = img_id.is_some();
     let is_watermark = has_img && app.graphic_layout == "background";
-    let show_text = !(app.graphic_layout == "only" && has_img) && !lines.is_empty();
-    let (img_box, text_box) = match (has_img, show_text, app.graphic_layout.as_str()) {
-        (true, false, _) => (Some((ix, iy, iw, ih)), None),
-        (true, true, "only") => (Some((ix, iy, iw, ih)), None),
-        (true, true, "background") => (Some((ix, iy, iw, ih)), Some((ix, iy, iw, ih))),
-        (true, true, "top") => {
-            let gh = ih * 0.50;
-            let gap = (ih * 0.06).max(2.0);
-            let th = (ih - gh - gap).max(4.0);
-            (Some((ix, iy + th + gap, iw, gh)), Some((ix, iy, iw, th)))
+    let two_col = !has_img && app.show_name && !signer_name.is_empty() && !detail_lines.is_empty() && vis_w >= 90.0;
+
+    let mut lines: Vec<(bool, String)> = Vec::new();
+    let (left_name_box, divider_x, img_box, text_box) = if two_col {
+        let gap = (iw * 0.045).max(4.0);
+        let left_w = (iw * 0.41).max(16.0);
+        let right_w = (iw - left_w - gap).max(20.0);
+        if app.show_labels {
+            lines.push((false, format!("Digitally signed by {signer_name}")));
         }
-        (true, true, _) => {
-            let gw = iw * 0.42;
-            let gap = (iw * 0.04).max(3.0);
-            let tw = (iw - gw - gap).max(10.0);
-            (Some((ix, iy, gw, ih)), Some((ix + gw + gap, iy, tw, ih)))
+        lines.extend(detail_lines);
+        (
+            Some((ix, iy, left_w, ih)),
+            Some(ix + left_w + gap * 0.5),
+            None,
+            Some((ix + left_w + gap, iy, right_w, ih)),
+        )
+    } else {
+        if app.show_name && !signer_name.is_empty() {
+            lines.push((true, signer_name.to_string()));
         }
-        (false, true, _) => (None, Some((ix, iy, iw, ih))),
-        (false, false, _) => (None, None),
+        lines.extend(detail_lines);
+        let show_text = !(app.graphic_layout == "only" && has_img) && !lines.is_empty();
+        let (ib, tb) = match (has_img, show_text, app.graphic_layout.as_str()) {
+            (true, false, _) => (Some((ix, iy, iw, ih)), None),
+            (true, true, "only") => (Some((ix, iy, iw, ih)), None),
+            (true, true, "background") => (Some((ix, iy, iw, ih)), Some((ix, iy, iw, ih))),
+            (true, true, "top") => {
+                let gh = ih * 0.50;
+                let gap = (ih * 0.06).max(2.0);
+                let th = (ih - gh - gap).max(4.0);
+                (Some((ix, iy + th + gap, iw, gh)), Some((ix, iy, iw, th)))
+            }
+            (true, true, _) => {
+                let gw = iw * 0.42;
+                let gap = (iw * 0.04).max(3.0);
+                let tw = (iw - gw - gap).max(10.0);
+                (Some((ix, iy, gw, ih)), Some((ix + gw + gap, iy, tw, ih)))
+            }
+            (false, true, _) => (None, Some((ix, iy, iw, ih))),
+            (false, false, _) => (None, None),
+        };
+        (None, None, ib, tb)
     };
 
-    let mut content: Vec<u8> = Vec::with_capacity(512);
+    let mut content: Vec<u8> = Vec::with_capacity(768);
     content.extend_from_slice(b"q\n");
+
+    // Subtle Amalgative Redline vector AR emblem watermark unless user chose a background graphic
+    if !is_watermark {
+        let wm_size = (vis_w * 0.85).min(vis_h * 0.85);
+        let s = wm_size / 100.0;
+        let tx = (vis_w - wm_size) * 0.5;
+        let ty = (vis_h - wm_size) * 0.5;
+        content.extend_from_slice(
+            format!(
+                "q /GSWm gs {s:.4} 0 0 {s:.4} {:.3} {ty:.3} cm 0.937 0.267 0.267 rg 54 23.5 m 66 23.5 l 66 76.5 l 54 76.5 l h 66 76.5 m 78 76.5 l 87 76.5 94.25 69.2 94.25 60.25 c 94.25 51.3 87 44 78 44 c 66 44 l h 66 64.5 m 78 64.5 l 80.3 64.5 82.25 62.6 82.25 60.25 c 82.25 57.9 80.3 56 78 56 c 66 56 l h f* 65.32 48 m 77.32 48 l 94 23.5 l 82 23.5 l h f Q\n",
+                tx - 6.0 * s
+            )
+            .as_bytes(),
+        );
+        content.extend_from_slice(
+            format!(
+                "q /GSWm gs {s:.4} 0 0 {s:.4} {:.3} {ty:.3} cm 0.278 0.333 0.412 rg 6 23.5 m 54 76.5 l 54 23.5 l 42 23.5 l 42 45.4 l 22.2 23.5 l h f Q\n",
+                tx + 6.0 * s
+            )
+            .as_bytes(),
+        );
+    }
 
     if app.show_border {
         let bw = (vis_w - 0.75).max(1.0);
@@ -280,6 +355,35 @@ pub(super) fn build_appearance_objects<F: FnMut() -> u32>(
         }
     }
 
+    if let Some((lx, ly, lw, lh)) = left_name_box {
+        let name_lines = split_display_name_lines(signer_name);
+        let n_lines = name_lines.len() as f32;
+        let max_em = name_lines
+            .iter()
+            .map(|s| text_width_em(s, true))
+            .fold(1.0f32, f32::max);
+        let fs = (lh / (n_lines * 1.35)).min((lw * 0.96) / max_em).clamp(7.0, 16.0);
+        let line_h = fs * 1.22;
+        let total_h = line_h * n_lines;
+        let start_y = ly + ((lh - total_h).max(0.0) * 0.5) + total_h - fs;
+        content.extend_from_slice(b"BT\n0.07 0.09 0.15 rg\n");
+        for (idx, line) in name_lines.iter().enumerate() {
+            let y = (start_y - (idx as f32) * line_h).max(ly + 1.0);
+            let shown = truncate_to_width(line, lw, fs, true);
+            content.extend_from_slice(format!("/F2 {fs:.2} Tf 1 0 0 1 {lx:.2} {y:.2} Tm ").as_bytes());
+            write_winansi_literal(&shown, &mut content);
+            content.extend_from_slice(b" Tj\n");
+        }
+        content.extend_from_slice(b"ET\n");
+    }
+
+    if let (Some(dx), Some((_, ty, _, th))) = (divider_x, text_box) {
+        content.extend_from_slice(
+            format!("q 0.80 0.84 0.88 RG 0.6 w {dx:.2} {:.2} m {dx:.2} {:.2} l S Q\n", ty + 2.0, ty + th - 2.0)
+                .as_bytes(),
+        );
+    }
+
     if let Some((tx, ty, tw, th)) = text_box {
         let n_lines = lines.len() as f32;
         let max_em = lines
@@ -291,7 +395,7 @@ pub(super) fn build_appearance_objects<F: FnMut() -> u32>(
             .fold(1.0f32, f32::max);
         let by_h = th / (n_lines * 1.28);
         let by_w = (tw * 0.96) / max_em;
-        let base_fs = by_h.min(by_w).clamp(5.0, 11.5);
+        let base_fs = by_h.min(by_w).clamp(4.5, 11.5);
         let line_h = base_fs * 1.24;
         let total_h = line_h * n_lines;
         let start_y = ty + ((th - total_h).max(0.0) * 0.5) + total_h - base_fs;
@@ -318,7 +422,7 @@ pub(super) fn build_appearance_objects<F: FnMut() -> u32>(
     let gs_res = if is_watermark {
         " /ExtGState << /GS1 << /Type /ExtGState /ca 0.25 /CA 0.25 >> >>"
     } else {
-        ""
+        " /ExtGState << /GSWm << /Type /ExtGState /ca 0.14 /CA 0.14 >> >>"
     };
     let ap_id = alloc();
     let mut ap_body = Vec::with_capacity(content.len() + 420);

@@ -97,7 +97,11 @@ pub fn add_dss(base: &[u8], material: &[Material]) -> Result<Vec<u8>> {
         .map_err(|e| PdfError::Malformed(format!("/Root is not a dictionary: {e}")))?
         .clone();
 
-    let mut next = doc.max_id + 1;
+    let base_max = match doc.trailer.get(b"Size") {
+        Ok(Object::Integer(n)) if *n > 0 => doc.max_id.max((*n as u32).saturating_sub(1)),
+        _ => doc.max_id,
+    };
+    let mut next = base_max + 1;
     let mut alloc = || {
         let id = next;
         next += 1;
@@ -177,7 +181,7 @@ pub fn add_dss(base: &[u8], material: &[Material]) -> Result<Vec<u8>> {
     });
 
     let root = format!("{} {} R", catalog_id.0, catalog_id.1);
-    incremental_append(base, &new_objects, (doc.max_id + 1).max(next), &[("Root", root)])
+    incremental_append(base, &new_objects, (base_max + 1).max(next), &[("Root", root)])
 }
 
 /// The body of a stream object holding `data` verbatim.

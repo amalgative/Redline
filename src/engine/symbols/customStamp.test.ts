@@ -1,8 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CustomToolSchema } from "../settings/schema.ts";
-import { buildImageStampTool, buildTextStampTool, resolveStampPreviewTool } from "./customStamp.ts";
-import type { ImageMarkup, RectangleMarkup, TextMarkup } from "../scene/markup.ts";
+import {
+  STAMP_SHAPES,
+  buildImageStampTool,
+  buildTextStampTool,
+  resolveStampPreviewTool,
+} from "./customStamp.ts";
+import type { ImageMarkup, PolygonMarkup, RectangleMarkup, TextMarkup } from "../scene/markup.ts";
 
 test("buildTextStampTool produces schema-valid group stamp with preserved tokens", () => {
   const tool = buildTextStampTool({
@@ -75,4 +80,63 @@ test("buildImageStampTool clamps width, preserves aspect ratio, and validates", 
     placedWidthPt: 999,
   });
   assert.equal((clamped.markups![0] as ImageMarkup).width, 400);
+});
+
+test("buildTextStampTool supports all 9 geometric shapes and explicit background fill color/opacity", () => {
+  const expectedType: Record<string, string> = {
+    rectangle: "rectangle",
+    square: "rectangle",
+    circle: "ellipse",
+    oval: "ellipse",
+    triangle: "polygon",
+    diamond: "polygon",
+    hexagon: "polygon",
+    octagon: "polygon",
+    pill: "polygon",
+  };
+
+  for (const { value: shape } of STAMP_SHAPES) {
+    const tool = buildTextStampTool({
+      name: `Stamp ${shape}`,
+      caption: "HOLD",
+      body: "{date}",
+      color: "#1e293b",
+      border: "double",
+      tintedFill: true,
+      size: "md",
+      shape,
+      fillColor: "#fef08a",
+      fillOpacity: 0.85,
+    });
+    const parsed = CustomToolSchema.parse(tool);
+    assert.equal(parsed.baseTool, "group");
+    assert.equal(tool.markups?.length, 4, `${shape} with double border + 2 lines has 4 markups`);
+    const outer = tool.markups![0] as RectangleMarkup | PolygonMarkup;
+    const inner = tool.markups![1] as RectangleMarkup | PolygonMarkup;
+    assert.equal(outer.type, expectedType[shape]);
+    assert.equal(inner.type, expectedType[shape]);
+    assert.equal(outer.fillColor, "#fef08a");
+    assert.equal(outer.fillOpacity, 0.85);
+    assert.equal(inner.fillColor, null, `${shape} double-border inner ring stays transparent`);
+
+    if (shape === "triangle") assert.equal((outer as PolygonMarkup).points.length, 3);
+    if (shape === "diamond") assert.equal((outer as PolygonMarkup).points.length, 4);
+    if (shape === "hexagon") assert.equal((outer as PolygonMarkup).points.length, 6);
+    if (shape === "octagon") assert.equal((outer as PolygonMarkup).points.length, 8);
+    if (shape === "pill") assert.ok((outer as PolygonMarkup).points.length >= 20);
+  }
+
+  const transparentCircle = buildTextStampTool({
+    name: "Seal Circle",
+    caption: "APPROVED",
+    body: "",
+    color: "#2563eb",
+    border: "single",
+    tintedFill: false,
+    size: "lg",
+    shape: "circle",
+    fillColor: null,
+  });
+  assert.equal(transparentCircle.markups![0].fillColor, null);
+  assert.equal(transparentCircle.markups![0].fillOpacity, 0);
 });

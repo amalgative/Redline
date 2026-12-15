@@ -19,6 +19,24 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.7.17 R — 2026-12-15
+### Added
+
+- **Side-by-side Digital ID & Date/Time signature layout**: visible digital signature blocks and live previews now display the Digital ID prominently on the left beside `Digitally signed by`, local date/time (with timezone), reason, and location on the right, and **Sign Document** shows the current date and time alongside the selected Digital ID; Fill & Sign default dates now include local time (`HH:MM`).
+- **Custom Stamp shapes & background colors**: expanded **Create Custom Stamp** (**Stamp Collection**) with 9 outline shapes (**Rectangle**, **Square**, **Circle**, **Oval**, **Triangle**, **Diamond**, **Hexagon**, **Octagon**, and **Pill / Capsule**) plus selectable background fill color (**None**, **Tint**, presets, or custom color picker) and opacity (**12%**–**100%**).
+
+### Changed
+
+### Fixed
+
+- **Signed PDF compatibility with Bluebeam Revu & Acrobat**: fixed an incremental XRef/object-ID collision in browser PDF signing (`webPdfSign`) where appended signature objects could overwrite compressed `/ObjStm` or `/XRef` object numbers (which caused Bluebeam and strict readers to fail opening signed PDFs); hardened object-ID allocation against `/Size` in both browser and desktop signers, added `/Data` on `/DocMDP`, synthetic trailer `/ID`, locked widget flags (`/F 132`), `/AcroForm` `/SigFlags` when signing existing fields, and page rotation `/Matrix` transforms.
+- **Delete Digital ID confirmation modal**: fixed confirmation prompts (`Delete ID`) rendering behind the **Manage Digital IDs & Trust** dialog backdrop so deleting Digital IDs and trusted certificates works cleanly.
+- **Keep signed PDF open after signing**: preserved native browser File System Access handles when reopening newly signed PDFs and emitted signature refresh notifications against the newly opened document tab.
+
+### Removed
+
+---
+
 ## 0.7.16 R — 2026-12-15
 ### Added
 

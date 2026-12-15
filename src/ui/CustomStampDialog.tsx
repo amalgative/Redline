@@ -5,10 +5,12 @@ import { GroupSwatch } from "./panels/toolboxParts";
 import { addToMyTools } from "../engine/toolbox/toolbox";
 import { useSceneStore } from "../state/sceneStore";
 import {
+  STAMP_SHAPES,
   buildImageStampTool,
   buildTextStampTool,
   resolveStampPreviewTool,
   type StampBorder,
+  type StampShape,
   type StampSize,
 } from "../engine/symbols/customStamp";
 
@@ -17,7 +19,8 @@ interface Props {
   onClose: () => void;
 }
 
-const STAMP_COLORS = ["#ef4a4a", "#2563eb", "#16a34a", "#d97706", "#7c3aed", "#1e293b"] as const;
+const STAMP_COLORS = ["#ef4a4a", "#2563eb", "#16a34a", "#d97706", "#7c3aed", "#1e293b", "#ffffff"] as const;
+const BG_COLORS = ["#ffffff", "#fef08a", "#fee2e2", "#dbeafe", "#dcfce7", "#e2e8f0", "#1e293b"] as const;
 const TOKENS = ["{date}", "{user}", "{initials}", "{sheet}", "{count}", "{alpha}", "{bates}", "{rev}"] as const;
 const MAX_IMPORT_DIM = 960;
 
@@ -74,8 +77,11 @@ export function CustomStampDialog({ open, onClose }: Props) {
   const [caption, setCaption] = useState("APPROVED");
   const [body, setBody] = useState("{user} · {date}");
   const [color, setColor] = useState<string>(STAMP_COLORS[0]);
+  const [shape, setShape] = useState<StampShape>("rectangle");
+  const [bgMode, setBgMode] = useState<"none" | "tint" | "custom">("tint");
+  const [bgColor, setBgColor] = useState<string>("#ffffff");
+  const [bgOpacity, setBgOpacity] = useState<string>("0.12");
   const [border, setBorder] = useState<StampBorder>("double");
-  const [tintedFill, setTintedFill] = useState(true);
   const [size, setSize] = useState<StampSize>("md");
 
   const [imgName, setImgName] = useState("");
@@ -87,9 +93,24 @@ export function CustomStampDialog({ open, onClose }: Props) {
 
   useModalEscape(open && !busy, onClose);
 
+  const effectiveFillColor = bgMode === "none" ? null : bgMode === "tint" ? color : bgColor;
+  const effectiveFillOpacity = bgMode === "none" ? 0 : Math.max(0.05, Math.min(1, Number(bgOpacity) || 0.12));
+
   const builtTextTool = useMemo(
-    () => buildTextStampTool({ name, caption, body, color, border, tintedFill, size }),
-    [name, caption, body, color, border, tintedFill, size],
+    () =>
+      buildTextStampTool({
+        name,
+        caption,
+        body,
+        color,
+        border,
+        tintedFill: bgMode !== "none",
+        size,
+        shape,
+        fillColor: effectiveFillColor,
+        fillOpacity: effectiveFillOpacity,
+      }),
+    [name, caption, body, color, border, bgMode, size, shape, effectiveFillColor, effectiveFillOpacity],
   );
   const previewTextTool = useMemo(() => resolveStampPreviewTool(builtTextTool), [builtTextTool]);
 
@@ -173,7 +194,7 @@ export function CustomStampDialog({ open, onClose }: Props) {
           {tab === "text" ? (
             <>
               <div className="stp-preview-box">
-                <GroupSwatch tool={previewTextTool} size={112} />
+                <GroupSwatch tool={previewTextTool} size={128} />
               </div>
 
               <label className="frow">
@@ -184,6 +205,16 @@ export function CustomStampDialog({ open, onClose }: Props) {
                   value={name}
                   placeholder="My Stamp"
                   onChange={(e) => setName(e.target.value)}
+                />
+              </label>
+
+              <label className="frow">
+                <span>Shape</span>
+                <Select<StampShape>
+                  value={shape}
+                  ariaLabel="Stamp shape"
+                  onChange={setShape}
+                  options={[...STAMP_SHAPES]}
                 />
               </label>
 
@@ -223,8 +254,8 @@ export function CustomStampDialog({ open, onClose }: Props) {
               </div>
 
               <div className="frow">
-                <span>Color</span>
-                <div className="pnl-place-colors">
+                <span>Text &amp; border</span>
+                <div className="pnl-actions">
                   {STAMP_COLORS.map((c) => (
                     <button
                       key={c}
@@ -235,8 +266,79 @@ export function CustomStampDialog({ open, onClose }: Props) {
                       aria-label={`Color ${c}`}
                     />
                   ))}
+                  <input
+                    type="color"
+                    aria-label="Custom text and border color"
+                    value={color}
+                    onChange={(e) => setColor(e.target.value)}
+                  />
                 </div>
               </div>
+
+              <div className="frow">
+                <span>Background</span>
+                <div className="pnl-actions">
+                  <button
+                    type="button"
+                    className={`tool${bgMode === "none" ? " sel" : ""}`}
+                    onClick={() => setBgMode("none")}
+                  >
+                    None
+                  </button>
+                  <button
+                    type="button"
+                    className={`tool${bgMode === "tint" ? " sel" : ""}`}
+                    onClick={() => {
+                      setBgMode("tint");
+                      if (bgOpacity === "1") setBgOpacity("0.12");
+                    }}
+                  >
+                    Tint
+                  </button>
+                  {BG_COLORS.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      className={`pnl-color-dot${bgMode === "custom" && bgColor === c ? " sel" : ""}`}
+                      style={{ backgroundColor: c }}
+                      onClick={() => {
+                        setBgMode("custom");
+                        setBgColor(c);
+                        if (bgOpacity === "0.12") setBgOpacity("1");
+                      }}
+                      aria-label={`Background color ${c}`}
+                    />
+                  ))}
+                  <input
+                    type="color"
+                    aria-label="Custom background color"
+                    value={bgMode === "custom" ? bgColor : color}
+                    onChange={(e) => {
+                      setBgMode("custom");
+                      setBgColor(e.target.value);
+                      if (bgOpacity === "0.12") setBgOpacity("1");
+                    }}
+                  />
+                </div>
+              </div>
+
+              {bgMode !== "none" && (
+                <label className="frow">
+                  <span>Background opacity</span>
+                  <Select<string>
+                    value={bgOpacity}
+                    ariaLabel="Background opacity"
+                    onChange={setBgOpacity}
+                    options={[
+                      { value: "0.12", label: "Subtle (12%)" },
+                      { value: "0.25", label: "Light (25%)" },
+                      { value: "0.5", label: "Medium (50%)" },
+                      { value: "0.85", label: "Strong (85%)" },
+                      { value: "1", label: "Solid (100%)" },
+                    ]}
+                  />
+                </label>
+              )}
 
               <label className="frow">
                 <span>Border</span>
@@ -264,15 +366,6 @@ export function CustomStampDialog({ open, onClose }: Props) {
                     { value: "lg", label: "Large" },
                   ]}
                 />
-              </label>
-
-              <label className="frow check">
-                <input
-                  type="checkbox"
-                  checked={tintedFill}
-                  onChange={(e) => setTintedFill(e.target.checked)}
-                />
-                <span>Light tinted background</span>
               </label>
             </>
           ) : (

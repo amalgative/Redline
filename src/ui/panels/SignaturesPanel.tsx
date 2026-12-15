@@ -286,11 +286,13 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
           className={!activeDocId || busy ? "tool" : "tool active"}
           disabled={!activeDocId || busy}
           title={
-            activeDocId
-              ? "Sign or certify this document into a signed PDF"
-              : "Open a document to sign it"
+            !activeDocId
+              ? "Open a document to sign it"
+              : unsigned.length > 0
+                ? "Sign an unsigned signature field"
+                : "Drag a visible signature box on the sheet to sign"
           }
-          onClick={() => bus.emit("sign:open", {})}
+          onClick={() => (unsigned.length > 0 ? bus.emit("sign:open", {}) : placeAndSign())}
         >
           Sign…
         </button>

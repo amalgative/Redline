@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { PDFDocument } from "pdf-lib";
+import { PDFDocument, PDFName, PDFDict, PDFNumber, PDFArray, PDFRef } from "pdf-lib";
+import { readFileSync } from "node:fs";
+import { SAMPLE } from "../testing/fixtures.ts";
 import { addFormField } from "../forms/formWrite.ts";
 import { readSignatures } from "./signatures.ts";
 import { signPdfWeb } from "./webPdfSign.ts";
@@ -218,4 +220,116 @@ test("webIdImportBytes imports unencrypted PEM identity and refuses binary PKCS#
   // Cleanly reject malformed dummy DER ASN.1 sequence
   const bogusKey = derSeq(derInt(0), derSeq(derOid("1.2.840.113549.1.1.1"), derNull()), derOctetString(derBitString(Uint8Array.of(1))));
   await assert.rejects(() => webIdImportBytes(new TextEncoder().encode(certPem + pemEncode("PRIVATE KEY", bogusKey)), "pw"));
+});
+
+test("⚠⚠⚠ signed PDFs NEVER collide with /ObjStm or /XRef object numbers and emit valid AcroForm + two-column appearance", async () => {
+  const id = await webIdGenerate("Strict Reader Signer", "strict-pw");
+  createdIds.push(id.id);
+  const t = await webIdTrust(await webIdExport(id.id));
+  createdTrusts.push(t.id);
+
+  // Fresh pdf-lib document saved with useObjectStreams: true has largestObjectNumber=4
+  // even though /ObjStm is object 5 and /XRef is object 6 (/Size 7).
+  const doc = await PDFDocument.create();
+  doc.addPage([612, 792]);
+  const freshCompressed = await doc.save({ useObjectStreams: true });
+  const fixtures = [
+    freshCompressed,
+    new Uint8Array(readFileSync(SAMPLE)),
+  ];
+
+  for (const base of fixtures) {
+    const baseText = new TextDecoder("latin1").decode(base);
+    const maxBaseSize = Math.max(...[...baseText.matchAll(/\/Size\s+(\d+)/g)].map((m) => Number(m[1])));
+
+    const signed = await signPdfWeb({
+      pdf: base,
+      id: id.id,
+      passphrase: "strict-pw",
+      name: "Strict Reader Signer",
+      reason: "Issued for Construction",
+      location: "Portland, OR",
+      certify: "form-fill-and-annotate",
+      appearance: {
+        page: 0,
+        rect: [80, 620, 320, 700],
+        showName: true,
+        showDate: true,
+        showReason: true,
+        showLocation: true,
+        showLabels: true,
+        showBorder: true,
+        graphicLayout: "left",
+      },
+    });
+
+    // Appended newly-created objects (Sig, AP, Widget, XRef) must never collide with base /ObjStm, /XRef, or < /Size
+    const forbiddenStructuralIds = new Set(
+      [...baseText.matchAll(/(?:^|[\r\n])(\d+)\s+\d+\s+obj\b(?:(?!endobj)[\s\S])*?\/Type\s*\/(?:ObjStm|XRef)\b/g)].map(
+        (m) => Number(m[1]),
+      ),
+    );
+    const appendedText = new TextDecoder("latin1").decode(signed.subarray(base.length));
+    const appendedIds = [...appendedText.matchAll(/(?:^|[\r\n])(\d+)\s+\d+\s+obj\b/g)].map((m) => Number(m[1]));
+    assert.ok(appendedIds.length >= 4, "expected appended signature/appearance/widget/xref objects");
+    for (const objId of appendedIds) {
+      assert.ok(
+        !forbiddenStructuralIds.has(objId),
+        `appended object ${objId} collided with base /ObjStm or /XRef stream object`,
+      );
+    }
+    const xrefObjMatch = /(?:^|[\r\n])(\d+)\s+0\s+obj\b(?:(?!endobj)[\s\S])*?\/Type\s*\/XRef\b/.exec(appendedText);
+    if (xrefObjMatch) {
+      assert.ok(
+        Number(xrefObjMatch[1]) >= maxBaseSize,
+        `appended /XRef object ${xrefObjMatch[1]} must be >= base /Size ${maxBaseSize}`,
+      );
+    }
+
+    // Two-column Digital ID appearance renders signer name + Digitally signed by + Date:
+    assert.match(appendedText, /\(Strict\) Tj/);
+    assert.match(appendedText, /\(Reader Signer\) Tj/);
+    assert.match(appendedText, /\(Digitally signed by Strict Reader Signer\) Tj/);
+    assert.match(appendedText, /\(Date: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} (UTC|[+-]\d{2}:\d{2})\) Tj/);
+
+    // Reloading through pdf-lib must see pages, catalog /AcroForm /SigFlags >= 3, /Perms /DocMDP, and /ID
+    const reloaded = await PDFDocument.load(signed, { updateMetadata: false });
+    assert.ok(reloaded.getPageCount() >= 1);
+    const acro = reloaded.catalog.lookupMaybe(PDFName.of("AcroForm"), PDFDict);
+    assert.ok(acro, "signed catalog must expose /AcroForm");
+    const sigFlags = acro.lookupMaybe(PDFName.of("SigFlags"), PDFNumber);
+    assert.ok(sigFlags && (sigFlags.asNumber() & 3) === 3, "signed /AcroForm must set /SigFlags 3");
+    assert.ok(reloaded.catalog.lookupMaybe(PDFName.of("Perms"), PDFDict), "certified PDF must carry /Perms");
+    assert.ok(reloaded.context.trailerInfo.ID instanceof PDFArray, "signed PDF must carry /ID");
+
+    const sigs = await readSignatures(asArrayBuffer(signed));
+    assert.equal(sigs.length, 1);
+    assert.equal(sigs[0].status.state, "valid");
+  }
+
+  // Signing an existing field must also ensure /AcroForm /SigFlags >= 3
+  const withField = await addFormField(asArrayBuffer(await makeBlankPdf(true)), {
+    type: "signature",
+    page: 0,
+    x: 60,
+    y: 660,
+    width: 240,
+    height: 70,
+    name: "FieldSig1",
+  });
+  const signedField = await signPdfWeb({
+    pdf: withField.bytes,
+    id: id.id,
+    passphrase: "strict-pw",
+    name: "Field Signer",
+    reason: "Reviewed",
+    location: "",
+    certify: "",
+    targetField: "FieldSig1",
+  });
+  const reloadedField = await PDFDocument.load(signedField, { updateMetadata: false });
+  const fieldAcro = reloadedField.catalog.lookupMaybe(PDFName.of("AcroForm"), PDFDict);
+  const fieldSigFlags = fieldAcro?.lookupMaybe(PDFName.of("SigFlags"), PDFNumber);
+  assert.ok(fieldSigFlags && (fieldSigFlags.asNumber() & 3) === 3);
+  assert.ok((await PDFDocument.load(signedField)).context.trailerInfo.Root instanceof PDFRef);
 });

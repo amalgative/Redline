@@ -778,4 +778,39 @@ mod doctimestamp_tests {
         // not the CMS-over-signed-attributes shape `verify.rs` reads.
         assert!(v[0].unsupported.is_some(), "{v:?}");
     }
+
+    #[test]
+    fn prepare_never_allocates_below_base_trailer_size() {
+        let base = fixture("pdflib-saved.pdf");
+        let doc = Document::load_mem(&base).unwrap();
+        let trailer_size = doc
+            .trailer
+            .get(b"Size")
+            .and_then(|o| o.as_i64())
+            .unwrap_or(0) as u32;
+        let first_page_num = doc.get_pages().values().next().map(|id| id.0).unwrap_or(0);
+        let cat_num = match doc.trailer.get(b"Root") {
+            Ok(Object::Reference(id)) => id.0,
+            _ => 0,
+        };
+        let p = prepare(&base, &SignOptions::default()).unwrap();
+        let appended = String::from_utf8_lossy(&p.bytes()[base.len()..]);
+        let mut new_ids = Vec::new();
+        for line in appended.lines() {
+            if let Some(rest) = line.strip_suffix(" obj") {
+                if let Some((num_str, _)) = rest.split_once(' ') {
+                    if let Ok(num) = num_str.parse::<u32>() {
+                        if num != first_page_num && num != cat_num {
+                            assert!(
+                                num >= trailer_size,
+                                "new appended object id {num} must be >= base /Size {trailer_size}"
+                            );
+                            new_ids.push(num);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(new_ids.len() >= 3, "expected newly allocated sig/field/xref objects");
+    }
 }
