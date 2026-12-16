@@ -7,7 +7,7 @@ import { browserSidecar } from "./ipc/browserSidecar";
 import { primeInstallSource } from "./updater/redlineUpdaterHost";
 import { startWebUpdateWatch, UPDATE_NOTICE } from "./ipc/webUpdate";
 import { useAppStore } from "./state/store";
-import { initPwaListeners } from "./state/pwaStore";
+import { initPwaListeners, watchServiceWorkerRegistration } from "./state/pwaStore";
 import { installNativeContextMenuSuppressor } from "./ui/nativeContextMenu";
 import { LicenseGate } from "./licensing/ui/LicenseGate";
 import { redlineHost, primeLicenseHost } from "./licensing/redlineHost";
@@ -39,7 +39,16 @@ if (!hasTauri()) {
   );
   initPwaListeners();
   if (import.meta.env.PROD && typeof navigator !== "undefined" && "serviceWorker" in navigator) {
-    void navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+    void navigator.serviceWorker
+      .register("/sw.js")
+      .then((reg) => {
+        watchServiceWorkerRegistration(reg, () => {
+          if (useAppStore.getState().notice !== UPDATE_NOTICE) {
+            useAppStore.getState().setNotice(UPDATE_NOTICE, "reload");
+          }
+        });
+      })
+      .catch(() => undefined);
   }
 }
 

@@ -30,8 +30,10 @@ import { clearCollabQueue, loadCollabQueue, saveCollabQueue } from "../ipc/colla
 import { animationFrames, createCollabSync, sceneStoreBridge, type CollabSync, type FrameScheduler, type LostEdit, type SceneBridge } from "../ipc/collabSync";
 import { createPresenceSender, rosterFrom, type Peer, type PresenceSender } from "../ipc/collabPresence";
 import type { Presence } from "../ipc/collabProtocol";
+import type { ChatMessage } from "../ipc/huddleProtocol";
 import type { PlanroomHistory, PlanroomSession } from "../ipc/planroomClient";
-import { planroomFileRoom, type PlanroomRole, type PlanroomSummary } from "../ipc/planroomProtocol";
+import { planroomControlRoom, planroomFileRoom, type PlanroomRole, type PlanroomSummary } from "../ipc/planroomProtocol";
+import { useDocumentsStore } from "../state/documentsStore";
 import { colorForClient } from "./useCollabSession";
 import { setReadOnly } from "../state/readOnlyStore";
 import { setDocumentAuthor } from "../state/authorStore";
@@ -83,9 +85,39 @@ export interface PlanroomStoreState {
   histories: Record<string, PlanroomHistory>;
   /** The last Plan-Room-level problem — a refused refresh, a renewal refused. */
   problem: string | null;
+  chat: ChatMessage[];
+  chatSupported: boolean;
+  chatLoading: boolean;
+  chatHasMore: boolean;
+  chatLoadingMore: boolean;
+  chatError: string | null;
+  chatUnread: number;
 }
 
-const EMPTY: PlanroomStoreState = { phase: "none", planroomId: null, summary: null, rooms: {}, copies: {}, opening: {}, histories: {}, problem: null };
+const EMPTY: PlanroomStoreState = {
+  phase: "none",
+  planroomId: null,
+  summary: null,
+  rooms: {},
+  copies: {},
+  opening: {},
+  histories: {},
+  problem: null,
+  chat: [],
+  chatSupported: true,
+  chatLoading: false,
+  chatHasMore: false,
+  chatLoadingMore: false,
+  chatError: null,
+  chatUnread: 0,
+};
+
+function mergeChatMessages(existing: readonly ChatMessage[], incoming: readonly ChatMessage[]): ChatMessage[] {
+  const byId = new Map<string, ChatMessage>();
+  for (const m of existing) byId.set(m.id, m);
+  for (const m of incoming) byId.set(m.id, m);
+  return [...byId.values()].sort((a, b) => (a.at !== b.at ? a.at - b.at : a.id.localeCompare(b.id)));
+}
 
 export const usePlanroomStore = create<PlanroomStoreState>(() => ({ ...EMPTY }));
 
@@ -134,8 +166,10 @@ interface Binding {
 
 let rt: PlanroomRuntime | null = null;
 let session: PlanroomSession | null = null;
+let control: CollabClient | null = null;
 let renew: unknown = null;
 let poll: unknown = null;
+let planroomChatVisible = false;
 const bindings = new Map<string, Binding>();
 /** Downloaded bytes by content hash — what `If-None-Match` lets a second open skip. */
 const cache = new Map<string, Uint8Array>();
@@ -148,7 +182,56 @@ export async function enterPlanroom(joined: PlanroomSession, runtime: PlanroomRu
   leavePlanroom();
   rt = runtime;
   session = joined;
-  usePlanroomStore.setState({ ...EMPTY, phase: "in", planroomId: joined.planroomId });
+  planroomChatVisible = false;
+  usePlanroomStore.setState({ ...EMPTY, phase: "in", planroomId: joined.planroomId, chatLoading: true });
+  void joined.listChat({ limit: 50 }).then((r) => {
+    if (session !== joined || !rt) return;
+    if (r.ok) {
+      usePlanroomStore.setState((st) => ({
+        chat: mergeChatMessages(st.chat, r.value.messages),
+        chatSupported: true,
+        chatLoading: false,
+        chatHasMore: r.value.hasMore,
+        chatError: null,
+      }));
+      const cid = rt.newClientId();
+      control = createCollabClient(
+        {
+          url: socketUrl(joined.base),
+          room: planroomControlRoom(joined.planroomId),
+          clientId: cid,
+          token: joined.ticket,
+          tokenFor: () => session?.ticket ?? "",
+          presence: presenceFor(cid),
+          ...(identity() ? { identity: identity() } : {}),
+          pingMs: 20_000,
+        },
+        rt.transport,
+        {
+          onFrame: (frame) => {
+            if (frame.t !== "chatMessage") return;
+            usePlanroomStore.setState((st) => {
+              const already = st.chat.some((m) => m.id === frame.message.id);
+              const me = identity();
+              const fromSelf = !!me && (frame.message.sender === me || frame.message.senderName === me);
+              const bump = !already && !planroomChatVisible && !fromSelf ? 1 : 0;
+              return {
+                chat: mergeChatMessages(st.chat, [frame.message]),
+                chatSupported: true,
+                chatError: null,
+                ...(bump ? { chatUnread: st.chatUnread + bump } : {}),
+              };
+            });
+          },
+        },
+      );
+      control.connect();
+    } else if (r.status === 404) {
+      usePlanroomStore.setState({ chatSupported: false, chatLoading: false, chatHasMore: false, chatError: null });
+    } else {
+      usePlanroomStore.setState({ chatLoading: false, chatError: r.message });
+    }
+  });
   renew = rt.setInterval(() => {
     void session?.rejoin().then((r) => {
       if (!r.ok) usePlanroomStore.setState({ problem: r.message });
@@ -463,11 +546,14 @@ export function closePlanroomFile(fileId: string): void {
 export function leavePlanroom(): void {
   const was = usePlanroomStore.getState().phase === "in";
   for (const fileId of [...bindings.keys()]) closePlanroomFile(fileId);
+  control?.disconnect();
+  control = null;
   if (renew !== null) rt?.clearInterval(renew);
   if (poll !== null) rt?.clearInterval(poll);
   renew = null;
   poll = null;
   session = null;
+  planroomChatVisible = false;
   cache.clear();
   usePlanroomStore.setState({ ...EMPTY, phase: was ? "left" : "none" });
 }
@@ -526,4 +612,93 @@ export function dismissPlanroomMerge(fileId: string): void {
     const { merge: _gone, ...rest } = cur;
     return { rooms: { ...st.rooms, [fileId]: rest } };
   });
+}
+
+function newPlanroomChatId(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return `chat-${crypto.randomUUID().slice(0, 12)}`;
+  return `chat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function setPlanroomChatVisible(visible: boolean): void {
+  planroomChatVisible = visible;
+  if (visible && usePlanroomStore.getState().chatUnread > 0) {
+    usePlanroomStore.setState({ chatUnread: 0 });
+  }
+}
+
+export function markPlanroomChatRead(): void {
+  if (usePlanroomStore.getState().chatUnread > 0) {
+    usePlanroomStore.setState({ chatUnread: 0 });
+  }
+}
+
+export async function sendPlanroomChat(
+  body: string,
+  opts?: { tagCurrentPage?: boolean; replyTo?: string },
+): Promise<string | null> {
+  const s = session;
+  if (!s) return "Not in a Plan Room.";
+  const trimmed = body.trim();
+  if (!trimmed) return "Message cannot be empty.";
+  let docRef: { docId: string; page?: number } | undefined;
+  if (opts?.tagCurrentPage) {
+    const ds = useDocumentsStore.getState();
+    for (const [fileId, r] of Object.entries(usePlanroomStore.getState().rooms)) {
+      if (r.localDocId === ds.activeDocId) {
+        const page = ds.documents.find((d) => d.id === ds.activeDocId)?.currentPage;
+        docRef = page !== undefined && Number.isInteger(page) && page >= 0 ? { docId: fileId, page } : { docId: fileId };
+        break;
+      }
+    }
+  }
+  const r = await s.postChat({
+    id: newPlanroomChatId(),
+    body: trimmed,
+    ...(opts?.replyTo ? { replyTo: opts.replyTo } : {}),
+    ...(docRef ?? {}),
+  });
+  if (!r.ok) {
+    usePlanroomStore.setState({ chatError: r.message });
+    return r.message;
+  }
+  usePlanroomStore.setState((st) => ({
+    chat: mergeChatMessages(st.chat, [r.value]),
+    chatSupported: true,
+    chatError: null,
+  }));
+  return null;
+}
+
+export async function loadOlderPlanroomChat(): Promise<void> {
+  const s = session;
+  const st = usePlanroomStore.getState();
+  if (!s || st.chatLoadingMore || !st.chatHasMore || st.chat.length === 0) return;
+  const oldestAt = st.chat[0]!.at;
+  usePlanroomStore.setState({ chatLoadingMore: true, chatError: null });
+  const r = await s.listChat({ before: oldestAt, limit: 50 });
+  if (session !== s) return;
+  if (!r.ok) {
+    usePlanroomStore.setState({ chatLoadingMore: false, chatError: r.message });
+    return;
+  }
+  usePlanroomStore.setState((cur) => ({
+    chat: mergeChatMessages(r.value.messages, cur.chat),
+    chatLoadingMore: false,
+    chatHasMore: r.value.hasMore,
+  }));
+}
+
+export async function jumpToPlanroomChatRef(fileId: string, page?: number): Promise<void> {
+  const st = usePlanroomStore.getState();
+  let room = st.rooms[fileId];
+  if (!room) {
+    if (!(await openPlanroomFile(fileId))) return;
+    room = usePlanroomStore.getState().rooms[fileId];
+    if (!room) return;
+  }
+  const ds = useDocumentsStore.getState();
+  if (ds.activeDocId !== room.localDocId) ds.setActiveDoc(room.localDocId);
+  if (page !== undefined && Number.isInteger(page) && page >= 0) {
+    useDocumentsStore.getState().setCurrentPage(room.localDocId, page);
+  }
 }

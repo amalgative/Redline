@@ -71,7 +71,6 @@ import { VERSION } from "../version";
 const AccessibilityDialog = lazy(() => import("./AccessibilityDialog").then((m) => ({ default: m.AccessibilityDialog })));
 const TaggedCopyDialog = lazy(() => import("./TaggedCopyDialog").then((m) => ({ default: m.TaggedCopyDialog })));
 const LegendMarkupDialog = lazy(() => import("./LegendMarkupDialog").then((m) => ({ default: m.LegendMarkupDialog })));
-import { extractPages, splitByPageCount, splitByFileSize } from "../engine/export/pageOps";
 import { describeSubsetLosses, remapToPageSubset } from "../engine/pages/pageSubset";
 import { setMacroBatchHost } from "../engine/batch/batchMacro";
 import type { BatchOp } from "../engine/batch/batch";
@@ -148,7 +147,6 @@ const SpellCheckDialog = lazy(() => import("./SpellCheckDialog").then((m) => ({ 
 import { allTargets } from "../engine/spell/targets";
 import { scanFormFields } from "../engine/forms/formScan";
 import { setFieldValues } from "../engine/forms/formValues";
-import { areaFromFill, gapClosePixels, runDynamicFill, spaceFromFill } from "../engine/measure/dynamicFillRun";
 import { FILL_FAILURE_TEXT } from "../engine/measure/dynamicFill";
 import { CUTOUT_PROBLEM_TEXT, cutoutProblem, ellipseRing } from "../engine/measure/cutouts";
 import { cutoutDisabledBy } from "../engine/measure/cutoutDisabled";
@@ -2238,6 +2236,9 @@ export default function App() {
           // advice a dead end — the message named a control that did nothing.
           // `gapClosePixels` converts the setting's POINTS to the engine's raster
           // pixels and carries `outset` with it (see dynamicFill.ts).
+          const { areaFromFill, gapClosePixels, runDynamicFill, spaceFromFill } = await import(
+            "../engine/measure/dynamicFillRun"
+          );
           const gapClose = gapClosePixels(
             useSettingsStore.getState().settings.behavior.dynamicFillGapClose,
           );
@@ -3113,6 +3114,7 @@ export default function App() {
             pageLabels: await resolveExportLabels(active.id),
           },
         );
+        const { extractPages } = await import("../engine/export/pageOps");
         const out = await extractPages(baked, indices);
         /**
          * ⚠⚠ **Defect 31.** Building the subset is what drops the page-indexed
@@ -3299,6 +3301,7 @@ export default function App() {
             pageLabels: await resolveExportLabels(active.id),
           },
         );
+        const { splitByPageCount, splitByFileSize } = await import("../engine/export/pageOps");
         const parts =
           mode === "count"
             ? await splitByPageCount(baked, value)
@@ -5585,7 +5588,7 @@ export default function App() {
               onPickFiles={() => void pickDocuments().then((picked) => { if (picked.length) setBatchFiles(picked); })}
               replacements={slipFiles}
               onPickReplacements={() => void pickDocuments().then((picked) => { if (picked.length) setSlipFiles(picked); })}
-              onRunSlip={() => void runSlipSheetOp()}
+              onRunSlip={(opts) => void runSlipSheetOp(opts)}
               onRunLink={() => void runBatchLinkOp()}
               onRunCompare={() => void runBatchCompareOp()}
               onRunOverlay={() => void runBatchOverlayOp()}

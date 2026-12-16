@@ -101,7 +101,7 @@ export function JoinHuddleDialog({ onClose, servers, prefill = {} }: { onClose: 
 
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label="Join a Huddle" data-testid="huddle-join" onClick={(e) => e.stopPropagation()}>
+      <div className="modal modal--huddle" role="dialog" aria-modal="true" aria-label="Join a Huddle" data-testid="huddle-join" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head"><strong>Join a Huddle</strong></header>
         <div className="modal-body">
           <p className="hint" data-testid="huddle-cloud-note">{CLOUD_NOT_AVAILABLE}</p>

@@ -7,25 +7,19 @@ import { sceneOf, useSceneStore } from "../../../state/sceneStore";
 import { docRegistry } from "../../documents/registry";
 import { history } from "../../commands/history";
 import { usePageModelStore } from "../../../state/pageModelStore";
-import { assertAllowed, isAllowed, ALL_ALLOWED, isUnrestricted, refusalReason, restrictions, type Permissions, type Capability } from "../../security/permissions";
+import type { Permissions, Capability } from "../../security/permissions";
+import { ALL_ALLOWED, assertAllowed, isAllowed, isUnrestricted, refusalReason, restrictions } from "../../security/permissions";
 import { RestoreCommitCommand } from "../../commands/markupCommands";
 import { versionStoreFor } from "../../version/amedStore";
 import { checkout as checkoutCommit, commitMarkups, diffCommits, headCommit, listCommits as listVersionCommits, sheetHash, tagCommit } from "../../version/repo";
-import { isEncryptedPdf } from "../../documents/encryption";
-import { writeFileBytes } from "../../../ipc/commands";
-import { readSignatures } from "../../sign/signatures";
+import { writeFileBytes, arrayBufferToBase64, hasTauri, readFileBytes } from "../../../ipc/commands";
 import { replaceDocumentBytes } from "../../documents/registry";
-import { arrayBufferToBase64 } from "../../../ipc/commands";
 import { useHeaderFooterStore } from "../../../state/headerFooterStore";
-import { readAttachments, formatSize, isSaveable, unsaveableReason } from "../../attachments/attachments";
 import { scanFormFields } from "../../forms/formScan";
 import { setFieldValues, signedFields, signedRefusal } from "../../forms/formValues";
 import { DEFAULT_HEADER_FOOTER, isEmptyHeaderFooter } from "../../headers/headers";
-import { hasTauri } from "../../../ipc/commands";
 import { aiAsk, aiRunProfile, cancelTurn, runningTurns, MAX_HISTORY_TURNS } from "../../ai/runtime";
 import { PROFILE_IDS } from "../../ai/profiles";
-import { addAttachment } from "../../attachments/attachments";
-import { readFileBytes } from "../../../ipc/commands";
 
 export function registerDocumentAndExportActions(): void {
   // ── §H1.8 attachment / form / header ───────────────────────────────────────
@@ -49,6 +43,7 @@ export function registerDocumentAndExportActions(): void {
       const id = resolveDocId(docId);
       const rt = docRegistry.get(id);
       if (!rt) throw new Error(`Document ${id} has no runtime — it is not open.`);
+      const { formatSize, isSaveable, readAttachments, unsaveableReason } = await import("../../attachments/attachments");
       const list = await readAttachments(rt.pdfBytes.slice(0));
       return {
         attachments: list.map((a) => ({
@@ -198,6 +193,7 @@ export function registerDocumentAndExportActions(): void {
       if (!hasTauri()) throw new Error("Reading a file from disk needs the desktop app.");
       const raw = new Uint8Array(await readFileBytes(path));
       const fileName = name ?? path.split(/[\\/]/).pop() ?? "attachment";
+      const { addAttachment } = await import("../../attachments/attachments");
       const out = await addAttachment(rt.pdfBytes.slice(0), {
         name: fileName,
         bytes: raw,
@@ -292,6 +288,7 @@ export function registerDocumentAndExportActions(): void {
       const id = resolveDocId(docId);
       const rt = docRegistry.get(id);
       if (!rt) throw new Error(`Document ${id} has no runtime — it is not open.`);
+      const { readSignatures } = await import("../../sign/signatures");
       const sigs = await readSignatures(rt.pdfBytes.slice(0));
       return {
         count: sigs.length,
@@ -715,6 +712,7 @@ export function registerDocumentAndExportActions(): void {
        * `ignoreEncryption` — advice that produces a plausible file of noise. A
        * stated refusal is the behaviour `documents/encryption.ts` exists for.
        */
+      const { isEncryptedPdf } = await import("../../documents/encryption");
       if (await isEncryptedPdf(rt.pdfBytes.slice(0))) {
         throw new Error(
           "This document is already protected. Remove its protection first — re-encrypting an encrypted file is not something this app can do.",

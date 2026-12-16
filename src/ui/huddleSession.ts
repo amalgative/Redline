@@ -49,6 +49,7 @@ import {
   HUDDLE_ROLES,
   huddleControlRoom,
   huddleDocumentRoom,
+  type ChatMessage,
   type HuddleRole,
   type HuddleStateFrame,
   type RoomReadOnlyReason,
@@ -108,9 +109,41 @@ export interface HuddleStoreState {
   /** §63.14 — am I following the presenter; and why I stopped, when it was not my choice to say. */
   following: boolean;
   followNote: string | null;
+  /** Live chat messages in the Huddle control room, sorted chronologically. */
+  chat: ChatMessage[];
+  chatSupported: boolean;
+  chatLoading: boolean;
+  chatHasMore: boolean;
+  chatLoadingMore: boolean;
+  chatError: string | null;
+  chatUnread: number;
 }
 
-const EMPTY: HuddleStoreState = { phase: "none", huddleId: null, huddle: null, control: { phase: "idle" }, rooms: {}, opening: {}, problem: null, following: false, followNote: null };
+const EMPTY: HuddleStoreState = {
+  phase: "none",
+  huddleId: null,
+  huddle: null,
+  control: { phase: "idle" },
+  rooms: {},
+  opening: {},
+  problem: null,
+  following: false,
+  followNote: null,
+  chat: [],
+  chatSupported: true,
+  chatLoading: false,
+  chatHasMore: false,
+  chatLoadingMore: false,
+  chatError: null,
+  chatUnread: 0,
+};
+
+function mergeChatMessages(existing: readonly ChatMessage[], incoming: readonly ChatMessage[]): ChatMessage[] {
+  const byId = new Map<string, ChatMessage>();
+  for (const m of existing) byId.set(m.id, m);
+  for (const m of incoming) byId.set(m.id, m);
+  return [...byId.values()].sort((a, b) => (a.at !== b.at ? a.at - b.at : a.id.localeCompare(b.id)));
+}
 
 export const useHuddleStore = create<HuddleStoreState>(() => ({ ...EMPTY }));
 
@@ -182,6 +215,7 @@ let renew: unknown = null;
 let identity = "";
 let lastRole: HuddleRole | null = null;
 let controlRetries = 0;
+let chatVisible = false;
 /** The "others here" count last noted for My Huddles — so a frame notes only a change. */
 let lastHere: number | null = null;
 const bindings = new Map<string, Binding>();
@@ -240,9 +274,26 @@ export function enterHuddle(joined: HuddleSession, who: string, runtime: HuddleR
   lastRole = joined.lastJoin.role;
   controlRetries = 0;
   lastHere = null;
+  chatVisible = false;
   const clientId = rt.newClientId();
   const huddleId = joined.huddleId;
-  useHuddleStore.setState({ ...EMPTY, phase: "in", huddleId });
+  useHuddleStore.setState({ ...EMPTY, phase: "in", huddleId, chatLoading: true });
+  void joined.listChat({ limit: 50 }).then((r) => {
+    if (session !== joined) return;
+    if (r.ok) {
+      useHuddleStore.setState((st) => ({
+        chat: mergeChatMessages(st.chat, r.value.messages),
+        chatSupported: true,
+        chatLoading: false,
+        chatHasMore: r.value.hasMore,
+        chatError: null,
+      }));
+    } else if (r.status === 404) {
+      useHuddleStore.setState({ chatSupported: false, chatLoading: false, chatHasMore: false, chatError: null });
+    } else {
+      useHuddleStore.setState({ chatLoading: false, chatError: r.message });
+    }
+  });
 
   control = createCollabClient(
     {
@@ -285,6 +336,20 @@ export function enterHuddle(joined: HuddleSession, who: string, runtime: HuddleR
         }
       },
       onFrame: (frame) => {
+        if (frame.t === "chatMessage") {
+          useHuddleStore.setState((st) => {
+            const already = st.chat.some((m) => m.id === frame.message.id);
+            const fromSelf = !!identity && (frame.message.sender === identity || frame.message.senderName === identity);
+            const bumpUnread = !already && !chatVisible && !fromSelf ? 1 : 0;
+            return {
+              chat: mergeChatMessages(st.chat, [frame.message]),
+              chatSupported: true,
+              chatError: null,
+              ...(bumpUnread ? { chatUnread: st.chatUnread + bumpUnread } : {}),
+            };
+          });
+          return;
+        }
         if (frame.t !== "huddleState") return;
         const was = useHuddleStore.getState().huddle?.presenter;
         useHuddleStore.setState({ huddle: frame });
@@ -542,6 +607,7 @@ export function leaveHuddle(): void {
   renew = null;
   session = null;
   lastRole = null;
+  chatVisible = false;
   useHuddleStore.setState({ ...EMPTY, phase: was ? "left" : "none" });
 }
 
@@ -728,6 +794,96 @@ export async function setFollowing(on: boolean): Promise<string | null> {
   useHuddleStore.setState({ following: on, followNote: null });
   if (on) await goToPresenter();
   return null;
+}
+
+function newChatId(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return `chat-${crypto.randomUUID().slice(0, 12)}`;
+  return `chat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/** Post a chat message to the active Huddle, optionally tagging the currently viewed Huddle page. */
+export async function sendHuddleChat(
+  body: string,
+  opts?: { tagCurrentPage?: boolean; replyTo?: string },
+): Promise<string | null> {
+  const s = session;
+  if (!s) return "You are not in a Huddle.";
+  const trimmed = body.trim();
+  if (!trimmed) return "Message cannot be empty.";
+  let docRef: { docId: string; page?: number } | undefined;
+  if (opts?.tagCurrentPage) {
+    const ds = useDocumentsStore.getState();
+    const hDocId = roomOfLocal(ds.activeDocId);
+    if (hDocId) {
+      const page = ds.documents.find((d) => d.id === ds.activeDocId)?.currentPage;
+      docRef = page !== undefined && Number.isInteger(page) && page >= 0 ? { docId: hDocId, page } : { docId: hDocId };
+    }
+  }
+  const r = await s.postChat({
+    id: newChatId(),
+    body: trimmed,
+    ...(opts?.replyTo ? { replyTo: opts.replyTo } : {}),
+    ...(docRef ?? {}),
+  });
+  if (!r.ok) {
+    useHuddleStore.setState({ chatError: r.message });
+    return r.message;
+  }
+  useHuddleStore.setState((st) => ({
+    chat: mergeChatMessages(st.chat, [r.value]),
+    chatSupported: true,
+    chatError: null,
+  }));
+  return null;
+}
+
+/** Open and focus the Huddle document/page referenced by a chat message. */
+export async function jumpToHuddleChatRef(docId: string, page?: number): Promise<void> {
+  const st = useHuddleStore.getState();
+  let room = st.rooms[docId];
+  if (!room) {
+    const doc = st.huddle?.documents.find((d) => d.docId === docId);
+    if (!doc || !(await openHuddleDocument(docId, doc.name))) return;
+    room = useHuddleStore.getState().rooms[docId];
+    if (!room) return;
+  }
+  const ds = useDocumentsStore.getState();
+  if (ds.activeDocId !== room.localDocId) ds.setActiveDoc(room.localDocId);
+  if (page !== undefined && Number.isInteger(page) && page >= 0) {
+    useDocumentsStore.getState().setCurrentPage(room.localDocId, page);
+  }
+}
+
+export function setHuddleChatVisible(visible: boolean): void {
+  chatVisible = visible;
+  if (visible && useHuddleStore.getState().chatUnread > 0) {
+    useHuddleStore.setState({ chatUnread: 0 });
+  }
+}
+
+export function markHuddleChatRead(): void {
+  if (useHuddleStore.getState().chatUnread > 0) {
+    useHuddleStore.setState({ chatUnread: 0 });
+  }
+}
+
+export async function loadOlderHuddleChat(): Promise<void> {
+  const s = session;
+  const st = useHuddleStore.getState();
+  if (!s || st.chatLoadingMore || !st.chatHasMore || st.chat.length === 0) return;
+  const oldestAt = st.chat[0]!.at;
+  useHuddleStore.setState({ chatLoadingMore: true, chatError: null });
+  const r = await s.listChat({ before: oldestAt, limit: 50 });
+  if (session !== s) return;
+  if (!r.ok) {
+    useHuddleStore.setState({ chatLoadingMore: false, chatError: r.message });
+    return;
+  }
+  useHuddleStore.setState((cur) => ({
+    chat: mergeChatMessages(r.value.messages, cur.chat),
+    chatLoadingMore: false,
+    chatHasMore: r.value.hasMore,
+  }));
 }
 
 /** ⚠ A follow move in flight — opening the presenter's document makes it active at page 1

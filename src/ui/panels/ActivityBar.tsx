@@ -8,6 +8,8 @@ import { useRail } from "./useRail";
 import { orderActivityPanels, isActivityPanelVisible } from "./activityPanels";
 import { useSettingsStore } from "../../state/settingsStore";
 import { bus } from "../../ipc/bus";
+import { useHuddleStore } from "../huddleSession";
+import { usePlanroomStore } from "../planroomSession";
 
 /**
  * The activity bar — a vertical rail of panel launchers, a chrome dockview panel
@@ -31,6 +33,8 @@ export function ActivityBar({ api }: { api: DockviewPanelApi }) {
   // Custom order + per-panel visibility from Settings ▸ Layout ▸ Activity Bar.
   const order = useSettingsStore((s) => s.settings.layout.activityPanelOrder);
   const vis = useSettingsStore((s) => s.settings.layout.activityPanels);
+  const huddleUnread = useHuddleStore((s) => s.chatUnread);
+  const planroomUnread = usePlanroomStore((s) => s.chatUnread);
   const items = useMemo(
     () => orderActivityPanels(order).filter((p) => isActivityPanelVisible(vis, p.id)),
     [order, vis],
@@ -46,6 +50,9 @@ export function ActivityBar({ api }: { api: DockviewPanelApi }) {
       {items.map((it) => {
         // Only enabled items have a working drawer, so their id is a PanelId.
         const open = isPanelEnabled(it) && shell.isPanelOpen(it.id as PanelId);
+        const unread = it.id === "collaboration" ? huddleUnread : it.id === "planroom" ? planroomUnread : 0;
+        const showBadge = !open && unread > 0;
+        const ariaLabel = showBadge ? `${it.label} (${unread} unread)` : it.label;
         return (
           <Tooltip key={it.id} content={isPanelEnabled(it) ? it.label : `${it.label} — ${it.reason}`}>
             <button
@@ -53,9 +60,14 @@ export function ActivityBar({ api }: { api: DockviewPanelApi }) {
               onClick={() => isPanelEnabled(it) && shell.togglePanel(it.id as PanelId)}
               aria-disabled={!isPanelEnabled(it)}
               aria-pressed={open}
-              aria-label={it.label}
+              aria-label={ariaLabel}
             >
               <PanelIcon id={it.id} />
+              {showBadge ? (
+                <span className="tool-btn-badge" data-testid={`${it.id}-unread-badge`}>
+                  {unread > 99 ? "99+" : unread}
+                </span>
+              ) : null}
             </button>
           </Tooltip>
         );

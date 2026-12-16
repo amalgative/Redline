@@ -2,11 +2,23 @@ import { arcCircleEscape } from "./geometry";
 import { drawMarkup } from "../pdf/drawMarkup";
 import { dropControls, embedTextFonts, type TextFonts } from "../pdf/fonts";
 import { PDFDocument, PDFName, PDFRef, type PDFImage, type PDFPage } from "pdf-lib";
-import { markupBounds, type Markup } from "../../scene/markup";
+import {
+  lengthDimLabelAnchor,
+  lengthDimPoints,
+  markupBounds,
+  markupCenter,
+  markupRotation,
+  measureLabelAnchor,
+  rotatePoint,
+  type Markup,
+} from "../../scene/markup";
 import { translateMarkup } from "../../scene/transform";
 import { MeasureDicts } from "../measureDict";
 import { inkOverflowPast, layoutTextBlock, NO_OVERFLOW, type TextInkOverflow, type TextLayoutBox } from "../textLayout";
 import { type DocCalibration } from "../../measure/calibration";
+import { type MeasureLabelText } from "../../measure/labelText";
+import { layoutMeasureLabel, resolveLabelBg, type MeasureLabelStyle } from "../../render/measureLabel";
+import { winAnsiSafe } from "../winAnsi";
 import type { ExportFonts } from "../../fonts/prepareFace";
 import { type Matrix } from "../pageTransform";
 import { customHatchOf, shiftPatternOrigin } from "../../palettes/hatchSets";
@@ -58,11 +70,105 @@ function textInkEscape(
   return inkOverflowPast(bounds, lines, box.fontSize);
 }
 
+function measureLabelEscape(
+  m: Markup,
+  bounds: { minX: number; minY: number; maxX: number; maxY: number },
+  labels: MeasureLabelText | undefined,
+  fonts: TextFonts,
+): TextInkOverflow {
+  if (!labels) return NO_OVERFLOW;
+  const measureWidth = (t: string, s: number): number => fonts.bold.widthOfTextAtSize(winAnsiSafe(t), s);
+  const rot = markupRotation(m);
+  const ctr = rot ? markupCenter(m) : null;
+  const P = (p: { x: number; y: number }) => (ctr ? rotatePoint(p, ctr, rot) : p);
+  let minX = bounds.minX;
+  let minY = bounds.minY;
+  let maxX = bounds.maxX;
+  let maxY = bounds.maxY;
+
+  const includeChip = (anchor: { x: number; y: number }, value: string, extra?: Partial<MeasureLabelStyle>) => {
+    const mm = m as Extract<Markup, { type: "length" }>;
+    const style: MeasureLabelStyle = {
+      bg: resolveLabelBg(mm.labelBg),
+      size: mm.labelSize,
+      textColor: mm.labelColor,
+      bgOpacity: mm.labelBgOpacity,
+      comment: mm.labelComment,
+      commentPos: mm.labelCommentPos,
+      ...extra,
+    };
+    const box = layoutMeasureLabel(anchor, value, style, measureWidth, false);
+    const c = P({ x: box.cx, y: box.cy });
+    const angle = box.angle + rot;
+    const hw = box.w / 2;
+    const hh = box.h / 2;
+    for (const dx of [-hw, hw]) {
+      for (const dy of [-hh, hh]) {
+        const pt = rotatePoint({ x: c.x + dx, y: c.y + dy }, c, angle);
+        if (pt.x < minX) minX = pt.x;
+        if (pt.y < minY) minY = pt.y;
+        if (pt.x > maxX) maxX = pt.x;
+        if (pt.y > maxY) maxY = pt.y;
+      }
+    }
+  };
+
+  if (m.type === "length" && labels.value && !m.measureAs) {
+    const ang = Math.atan2(m.y2 - m.y1, m.x2 - m.x1);
+    const anchor = measureLabelAnchor(m);
+    if (anchor) {
+      includeChip(anchor, labels.value, {
+        pos: m.labelDx || m.labelDy ? "on" : m.labelPos,
+        perp: { x: Math.cos(ang + Math.PI / 2), y: Math.sin(ang + Math.PI / 2) },
+        rotate: m.labelRotate ? ang : undefined,
+      });
+    }
+  } else if (m.type === "lengthdim" && labels.value && !m.measureAs) {
+    const g = lengthDimPoints(m);
+    const la = Math.atan2(g.bp.y - g.ap.y, g.bp.x - g.ap.x);
+    includeChip(lengthDimLabelAnchor(m), labels.value, {
+      pos: m.labelDx || m.labelDy ? "on" : m.labelPos,
+      perp: { x: Math.cos(la + Math.PI / 2), y: Math.sin(la + Math.PI / 2) },
+      rotate: m.labelRotate ? la : undefined,
+    });
+  } else if (m.type === "polylength") {
+    const closed = !!m.closed && m.points.length > 2;
+    const raw = closed ? [...m.points, m.points[0]] : m.points;
+    for (let i = 0; labels.segments && i + 1 < raw.length; i++) {
+      const lbl = labels.segments[i];
+      if (!lbl) continue;
+      const pa = raw[i];
+      const pb = raw[i + 1];
+      const ang = Math.atan2(pb.y - pa.y, pb.x - pa.x);
+      includeChip({ x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2 }, lbl, {
+        pos: m.labelPos ?? "above",
+        perp: { x: Math.cos(ang + Math.PI / 2), y: Math.sin(ang + Math.PI / 2) },
+        rotate: m.labelRotate ? ang : undefined,
+      });
+    }
+    if (labels.value && !m.measureAs) {
+      const anchor = measureLabelAnchor(m);
+      if (anchor) includeChip(anchor, labels.value);
+    }
+  } else if (m.type === "area" && labels.value && !m.measureAs && m.points.length >= 3) {
+    const anchor = measureLabelAnchor(m);
+    if (anchor) includeChip(anchor, labels.value);
+  }
+
+  return {
+    left: Math.max(0, bounds.minX - minX),
+    right: Math.max(0, maxX - bounds.maxX),
+    bottom: Math.max(0, bounds.minY - minY),
+    top: Math.max(0, maxY - bounds.maxY),
+  };
+}
+
 export async function buildAppearance(
   out: PDFDocument,
   m: Markup,
   pad: number,
   exportFonts?: ExportFonts,
+  measureLabel?: MeasureLabelText,
 ): Promise<{ ref: PDFRef; rect: [number, number, number, number]; escape: TextInkOverflow } | null> {
   const b = markupBounds(m);
   // ⚠⚠ A markup type this build does not know returns NO bounds, and reading
@@ -87,7 +193,14 @@ export async function buildAppearance(
   // the caller can size `/Rect` to match and record it in `/RD`; a BBox and a
   // Rect that disagree scale the appearance onto the wrong rectangle, which is
   // the failure the `padFor` note above already warns about.
-  const escape = m.type === "arc" ? arcCircleEscape(m, b) : textInkEscape(m, b, fonts);
+  const textEsc = m.type === "arc" ? arcCircleEscape(m, b) : textInkEscape(m, b, fonts);
+  const labelEsc = measureLabelEscape(m, b, measureLabel, fonts);
+  const escape: TextInkOverflow = {
+    left: Math.max(textEsc.left, labelEsc.left),
+    right: Math.max(textEsc.right, labelEsc.right),
+    bottom: Math.max(textEsc.bottom, labelEsc.bottom),
+    top: Math.max(textEsc.top, labelEsc.top),
+  };
   const w = Math.max(1, b.maxX - b.minX + pad * 2 + escape.left + escape.right);
   const h = Math.max(1, b.maxY - b.minY + pad * 2 + escape.bottom + escape.top);
   const page = scratch.addPage([w, h]);
@@ -108,7 +221,7 @@ export async function buildAppearance(
       if (ch) shifted = { ...shifted, customHatch: shiftPatternOrigin(ch, dx, dy, shifted.hatchScale ?? 1) } as Markup;
     }
     try {
-      await drawIntoScratch(scratch, page, shifted, fonts, { x: dx, y: dy });
+      await drawIntoScratch(scratch, page, shifted, fonts, { x: dx, y: dy }, measureLabel);
   } catch {
     // A markup the draw path can't handle must not sink the whole save — the
     // annotation is simply written without an appearance and the viewer
@@ -141,6 +254,7 @@ async function drawIntoScratch(
   m: Markup,
   fonts: TextFonts,
   hatchOrigin: { x: number; y: number },
+  measureLabel?: MeasureLabelText,
 ): Promise<void> {
   let images: Map<string, PDFImage> | undefined;
   if (m.type === "image" && typeof m.src === "string") {
@@ -154,7 +268,7 @@ async function drawIntoScratch(
     const embedded = mime.includes("png") ? await scratch.embedPng(bytes) : await scratch.embedJpg(bytes);
     images = new Map([[m.src, embedded]]);
   }
-  drawMarkup(page, m, fonts, images, undefined, undefined, hatchOrigin);
+  drawMarkup(page, m, fonts, images, undefined, measureLabel, hatchOrigin);
 }
 
 /**
@@ -228,4 +342,6 @@ export interface AnnotOptions {
    * asserting a scale nobody set would be worse than none.
    */
   measure?: { dicts: MeasureDicts; calibration: DocCalibration };
+  /** Resolved measurement captions for `/AP` appearance streams when `units` were passed. */
+  measureLabels?: ReadonlyMap<string, MeasureLabelText>;
 }

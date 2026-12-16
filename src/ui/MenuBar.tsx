@@ -26,6 +26,7 @@ import { bus } from "../ipc/bus";
 import { hasTauri } from "../ipc/commands";
 import { armFieldPlacement } from "../engine/forms/fieldPlacement";
 import { dismissWebUpdate } from "../ipc/webUpdate";
+import { usePwaStore } from "../state/pwaStore";
 import { conductor } from "../engine/conductor/conductor";
 import { pasteLabel, usePageClipboardStore } from "../engine/pages/pageClipboard";
 import { usePageSelectionStore } from "../state/pageSelectionStore";
@@ -335,10 +336,13 @@ export function MenuBar() {
   // View-only viewport aids: rulers + crosshair.
   const showRulers = useSettingsStore((s) => s.settings.behavior.showRulers);
   const showCrosshair = useSettingsStore((s) => s.settings.behavior.showCrosshair);
+  const fieldMode = useSettingsStore((s) => s.settings.behavior.fieldMode);
   const toggleRulers = () =>
     useSettingsStore.getState().update((s) => ({ ...s, behavior: { ...s.behavior, showRulers: !s.behavior.showRulers } }));
   const toggleCrosshair = () =>
     useSettingsStore.getState().update((s) => ({ ...s, behavior: { ...s.behavior, showCrosshair: !s.behavior.showCrosshair } }));
+  const toggleFieldMode = () =>
+    useSettingsStore.getState().update((s) => ({ ...s, behavior: { ...s.behavior, fieldMode: !s.behavior.fieldMode } }));
   // §141 — the live takeoff summary over the sheet.
   const toolboxPropertiesMode = useSettingsStore((s) => s.settings.behavior.toolboxPropertiesMode);
   const toggleToolboxPropertiesMode = () =>
@@ -1379,6 +1383,7 @@ export function MenuBar() {
           disabled: !hasDoc,
         },
         { label: "Full-Screen Crosshair", checked: showCrosshair, action: toggleCrosshair },
+        { label: "Field Quick Bar", checked: fieldMode, action: toggleFieldMode },
         { label: "Disable Line Weights", checked: noLineWeights, action: toggleLineWeights },
         {
           label: "Grid & Snap",
@@ -1726,7 +1731,13 @@ export function MenuBar() {
         {notice}
       </button>
       {noticeAction === "reload" && (
-        <button className="menubar-error-action menubar-notice-action" onClick={() => window.location.reload()}>
+        <button
+          className="menubar-error-action menubar-notice-action"
+          onClick={() => {
+            if (usePwaStore.getState().updateAvailable) usePwaStore.getState().applyUpdate();
+            else window.location.reload();
+          }}
+        >
           Reload
         </button>
       )}

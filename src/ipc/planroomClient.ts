@@ -61,6 +61,13 @@ import {
   type PlanroomVersionSummary,
   type StartHuddleRequest,
 } from "./planroomProtocol";
+import {
+  ChatMessageSchema,
+  HuddleChatListResponseSchema,
+  type ChatMessage,
+  type HuddleChatListResponse,
+  type HuddleChatPostRequest,
+} from "./huddleProtocol";
 import { defaultTransport, reasonOf, sha256Hex, type HttpReply, type HttpTransport, type Result } from "./huddleClient";
 
 /* ── words ─────────────────────────────────────────────────────────────────── */
@@ -380,6 +387,29 @@ export class PlanroomSession {
   settings(req: PlanroomSettingsRequest) { return this.sendChecked<{ title: string; lockMode: string; retentionDays: number | null; staleDays: number; hasPassword: boolean }>(PlanroomSettingsRequestSchema, this.p("/settings"), req); }
   events() { return this.jsonCall<{ events: { at: number; who: string; what: string; detail: string }[] }>("GET", this.p("/events")); }
   remove() { return this.jsonCall<{ deleted: true; released: number }>("POST", this.p("/delete")); }
+
+  async listChat(opts?: { before?: number; limit?: number }): Promise<Result<HuddleChatListResponse>> {
+    const params = new URLSearchParams();
+    if (opts?.before !== undefined) params.set("before", String(opts.before));
+    if (opts?.limit !== undefined) params.set("limit", String(opts.limit));
+    const q = params.toString();
+    const res = await this.jsonCall<unknown>("GET", this.p(`/chat${q ? `?${q}` : ""}`));
+    if (!res.ok) return res;
+    const parsed = HuddleChatListResponseSchema.safeParse(res.value);
+    if (!parsed.success) return { ok: false, status: 500, reason: "bad-chat-response", message: "The server returned an unexpected chat list." };
+    return { ok: true, value: parsed.data };
+  }
+
+  async postChat(req: HuddleChatPostRequest): Promise<Result<ChatMessage>> {
+    const res = await this.jsonCall<unknown>("POST", this.p("/chat"), req);
+    if (!res.ok) return res;
+    const raw = res.value && typeof res.value === "object" && "message" in res.value
+      ? (res.value as { message: unknown }).message
+      : res.value;
+    const parsed = ChatMessageSchema.safeParse(raw);
+    if (!parsed.success) return { ok: false, status: 500, reason: "bad-chat-response", message: "The server returned an unexpected chat message." };
+    return { ok: true, value: parsed.data };
+  }
 }
 
 /** The address a share link opens at: the server's public URL when it has one, else the address used here. */

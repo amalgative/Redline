@@ -28,6 +28,7 @@ import { StartHuddleDialog } from "./StartHuddleDialog";
 import { JoinHuddleDialog, type JoinPrefill } from "./JoinHuddleDialog";
 import { FinishHuddleDialog } from "./FinishHuddleDialog";
 import { InvitesSection } from "./InvitesSection";
+import { HuddleChatSection } from "./HuddleChatSection";
 import { CarryBackDialog } from "./CarryBackDialog";
 import { HuddleDownloadsDialog } from "./HuddleDownloadsDialog";
 import { ReopenHuddleDialog } from "./ReopenHuddleDialog";
@@ -387,6 +388,8 @@ function OpenHuddle() {
         /* H1.7 — Manage and the host. ⚠ Hidden from View/Markup; the server refuses them anyway. */
         <InvitesSection session={currentHuddleSession()!} role={role} title={huddle.title} liveMode={huddle.mode} attendeeCount={huddle.attendees.length} notProofShown={notProofShown} />
       ) : null}
+
+      <HuddleChatSection />
 
       {huddle.state === "finished" ? (
         /* §63.8 — every attendee, either form, produced here. */

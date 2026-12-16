@@ -1,4 +1,4 @@
-import { PDFArray, PDFDocument, PDFName } from "pdf-lib";
+import { PDFDocument } from "pdf-lib";
 import { splitByFileSize, splitByPageCount } from "../export/pageOps";
 import { finishPageSubset, readMarkupsPayload } from "../export/exportPdf";
 import { describeSubsetLosses, remapToPageSubset, subsetLostAnything } from "../pages/pageSubset";
@@ -15,6 +15,13 @@ import { reduceFileSize, repairPdf, formatSize, type OptimizeOptions } from "../
 import { buildSummary, renderSummaryPdf, type SummaryOptions } from "../export/summaryReport";
 import type { Units } from "../settings/schema";
 import { stem } from "./stem";
+import {
+  readPdfPageLabels,
+  runSlipSheetByPageLabel,
+  slipSheetDocument,
+  type BatchSlipOptions,
+  type SlipDiffPageArgs,
+} from "./batchSlipSheet";
 import {
   cropNote,
   cropPagesInPlace,
@@ -38,12 +45,15 @@ export {
   describePageScope,
   headerNote,
   pageScopeProblem,
+  readPdfPageLabels,
   rotatePagesInPlace,
   scopedPages,
   scopeNote,
   stem,
+  type BatchSlipOptions,
   type CropInset,
   type Quarter90,
+  type SlipDiffPageArgs,
   type StampAnchor,
 };
 
@@ -722,43 +732,17 @@ export function matchSlipSheets(
 export async function slipSheetFile(
   targetBytes: Uint8Array,
   replacementBytes: Uint8Array,
-): Promise<{ bytes: Uint8Array; replaced: number; kept: number }> {
+  opts: BatchSlipOptions = {},
+): Promise<{ bytes: Uint8Array; replaced: number; kept: number; supersededAdded: number; cloudsAdded: number }> {
   const doc = await PDFDocument.load(targetBytes, { updateMetadata: false });
-  const pages = doc.getPages();
-  const indices = Array.from({ length: pages.length }, (_, i) => i);
   const src = await PDFDocument.load(replacementBytes, { updateMetadata: false });
-  const available = Math.min(pages.length, src.getPageCount());
-  if (!available) return { bytes: await doc.save(), replaced: 0, kept: pages.length };
-
-  // ⚠ A page with NO `/Contents` is legal PDF — an annotation-only sheet, which
-  // is exactly what `BB_test.pdf` (real Bluebeam output) is on all four
-  // pages. pdf-lib's page embedder throws `MissingPageContentsEmbeddingError`
-  // on one, which failed the WHOLE file rather than the page: a set of
-  // annotation-only sheets could not be slip-sheeted at all.
-  //
-  // Giving those pages an empty content array is the faithful fix — an empty
-  // page embeds as an empty form XObject, and the target's own content is
-  // cleared below either way, so the result is the blank sheet the replacement
-  // actually is. Only re-serialize when something needed it; a slip sheet runs
-  // over whole sets and re-saving every replacement would not be free.
-  const srcPages = src.getPages();
-  let contentless = 0;
-  for (let i = 0; i < available; i++) {
-    if (!srcPages[i].node.get(PDFName.of("Contents"))) {
-      srcPages[i].node.set(PDFName.of("Contents"), PDFArray.withContext(src.context));
-      contentless++;
-    }
-  }
-  const embedBytes = contentless ? await src.save() : replacementBytes;
-  const embedded = await doc.embedPdf(embedBytes, indices.slice(0, available));
-  for (let i = 0; i < available; i++) {
-    const page = pages[i];
-    // Clear, then draw — see the note above on why appending is wrong.
-    page.node.set(PDFName.of("Contents"), PDFArray.withContext(doc.context));
-    const box = page.getCropBox();
-    page.drawPage(embedded[i], { x: box.x, y: box.y, width: box.width, height: box.height });
-  }
-  return { bytes: await doc.save(), replaced: available, kept: pages.length - available };
+  const available = Math.min(doc.getPageCount(), src.getPageCount());
+  const plan = Array.from({ length: available }, (_, i) => ({
+    targetPage: i,
+    replacement: { name: "replacement.pdf", bytes: replacementBytes },
+    replacementPage: i,
+  }));
+  return slipSheetDocument(targetBytes, plan, opts);
 }
 
 /**
@@ -772,7 +756,12 @@ export async function runSlipSheet(
   targets: readonly BatchInput[],
   replacements: readonly BatchInput[],
   onProgress?: (index: number, name: string) => void,
+  opts: BatchSlipOptions = {},
 ): Promise<BatchResult> {
+  if (opts.matchBy === "pageLabel") {
+    const baseOf = baseNamerFor([...targets.map((f) => f.name), ...replacements.map((f) => f.name)]);
+    return runSlipSheetByPageLabel(targets, replacements, baseOf, opts, onProgress);
+  }
   const { pairs, unmatchedTargets, unusedReplacements } = matchSlipSheets(targets, replacements);
   const files: BatchOutput[] = [];
   const results: BatchFileResult[] = [];
@@ -781,12 +770,16 @@ export async function runSlipSheet(
     const { target, replacement } = pairs[i];
     onProgress?.(i, target.name);
     try {
-      const r = await slipSheetFile(target.bytes, replacement.bytes);
+      const r = await slipSheetFile(target.bytes, replacement.bytes, opts);
       files.push({ name: `${stem(target.name)}.pdf`, bytes: r.bytes });
+      const notes: string[] = [];
+      if (r.kept) notes.push(`${r.replaced} page(s) replaced, ${r.kept} left as they were`);
+      if (r.supersededAdded) notes.push(`${r.supersededAdded} superseded kept`);
+      if (r.cloudsAdded) notes.push(`${r.cloudsAdded} diff cloud(s) added`);
       results.push({
         input: target.name,
         outputs: [`${stem(target.name)}.pdf`],
-        ...(r.kept ? { error: `${r.replaced} page(s) replaced, ${r.kept} left as they were` } : {}),
+        ...(r.kept ? { error: notes.join("; ") } : notes.length ? { note: notes.join("; ") } : {}),
       });
     } catch (e) {
       results.push({ input: target.name, outputs: [], error: describeWriteFailure(e) });

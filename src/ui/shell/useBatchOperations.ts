@@ -1,12 +1,11 @@
 import { useCallback, useRef, useState } from "react";
-import type { BatchFileResult, BatchOp, BatchSecurityOptions } from "../../engine/batch/batch";
+import type { BatchFileResult, BatchOp, BatchSecurityOptions, BatchSlipOptions } from "../../engine/batch/batch";
 import type { LinkHit, SheetRef, TextPiece } from "../../engine/batch/batchLink";
 import { macroBatchHost, macroBatchProblem, runMacroBatch, summarizeMacroBatch, type MacroBatchFileResult } from "../../engine/batch/batchMacro";
 import { parseMacro } from "../../engine/macro/macro";
 import { conductor } from "../../engine/conductor/conductor";
 import { docRegistry } from "../../engine/documents/registry";
 import { PdfJsRenderer } from "../../engine/render/PdfJsRenderer";
-import { summarize } from "../../engine/batch/batch";
 import { ocrPage, pickSaveDirectory, readPdfBytes, signDocument, writeFileBytes } from "../../ipc/commands";
 import { currentAuthor } from "../../state/authorStore";
 import { useDocumentsStore } from "../../state/documentsStore";
@@ -185,7 +184,7 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
   }, [macroFiles, macroText, macroContinue, setError]);
 
   /** §390 — pair each sheet with its new revision and swap the content. */
-  const runSlipSheetOp = useCallback(async () => {
+  const runSlipSheetOp = useCallback(async (opts: BatchSlipOptions = {}) => {
     if (!batchFiles.length || !slipFiles.length) return;
     try {
       setError(null);
@@ -195,8 +194,47 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
       const { runSlipSheet, summarize } = await import("../../engine/batch/batch");
       const targets = await readBatchFiles(batchFiles);
       const replacements = await readBatchFiles(slipFiles);
-      const result = await runSlipSheet(targets, replacements, (index, name) =>
-        setBatchRunning({ index, total: targets.length, name }),
+      const author = currentAuthor();
+      const diffPage = opts.autoCloudDiffs
+        ? async (args: {
+            oldBytes: Uint8Array;
+            oldPage: number;
+            newBytes: Uint8Array;
+            newPage: number;
+            outPage: number;
+          }) => {
+            const [{ allMarkups, runCompare }, { bytesSource }] = await Promise.all([
+              import("../../engine/compare/compareRun"),
+              import("../../engine/compare/rasterSource"),
+            ]);
+            const [origSrc, revSrc] = await Promise.all([
+              bytesSource(args.oldBytes),
+              bytesSource(args.newBytes),
+            ]);
+            try {
+              const summary = await new Promise<import("../../engine/compare/compareRun").CompareSummary>((resolve) => {
+                runCompare(
+                  {
+                    original: origSrc,
+                    revised: revSrc,
+                    pages: [{ original: args.oldPage, revised: args.newPage }],
+                    author,
+                  },
+                  { onProgress: () => {}, onDone: resolve },
+                );
+              });
+              return allMarkups(summary).map((m) => ({ ...m, page: args.outPage }));
+            } finally {
+              origSrc.dispose?.();
+              revSrc.dispose?.();
+            }
+          }
+        : undefined;
+      const result = await runSlipSheet(
+        targets,
+        replacements,
+        (index, name) => setBatchRunning({ index, total: targets.length, name }),
+        { ...opts, ...(diffPage ? { diffPage } : {}) },
       );
       for (const f of result.files) await writeFileBytes(dir ? `${dir}/${f.name}` : f.name, f.bytes);
       setBatchResults(result.results);
@@ -489,8 +527,9 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
         setBatchResults(null);
         const dir = await pickSaveDirectory();
         if (dir === null) return;
-        const [{ loadPdfJsOcrDoc, runBatchOcr }, inputs] = await Promise.all([
+        const [{ loadPdfJsOcrDoc, runBatchOcr }, { summarize }, inputs] = await Promise.all([
           import("../../engine/batch/batchOcr"),
+          import("../../engine/batch/batch"),
           readBatchFiles(batchFiles),
         ]);
         const res = await runBatchOcr(

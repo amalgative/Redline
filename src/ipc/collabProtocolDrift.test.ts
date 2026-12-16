@@ -143,16 +143,20 @@ test("⚠⚠⚠ every shape this client mirrors still exists in the servers' env
     "PROTOCOL_VERSION",
     "HelloSchema",
     "OpMsgSchema",
+    "ChatSendSchema",
+    "ChatHistoryReqSchema",
     "PresenceMsgSchema",
     "PingSchema",
     "WelcomeSchema",
     "OpBroadcastSchema",
     "PresenceBroadcastSchema",
+    "ChatMessageBroadcastSchema",
+    "ChatHistorySchema",
     "PongSchema",
     "ErrorSchema",
     "parseRoomId",
     "schemaCompatible",
-  ].filter((name) => !new RegExp(`export (const|function) ${name}\\b`).test(SOURCE!.text));
+  ].filter((name) => !new RegExp(`(?:export (?:const|function) ${name}\\b|export\\s*\\{[^}]*\\b${name}\\b[^}]*\\})`).test(SOURCE!.text));
   assert.deepEqual(
     missing,
     [],
@@ -289,12 +293,12 @@ test("⚠ parseRoomId agrees with the host on where the boundary is", () => {
  * four frames the editor emits. A client able to construct another product's
  * frame is a client that might.
  */
-test("⚠ this client can send exactly the four frames it should", () => {
+test("⚠ this client can send exactly the frames it should", () => {
   const options = ClientFrameSchema.options.map((o) => o.shape.t.value);
-  assert.deepEqual(options.sort(), ["hello", "op", "ping", "presence"]);
+  assert.deepEqual(options.sort(), ["chatHistoryReq", "chatSend", "hello", "op", "ping", "presence"]);
   const server = ServerFrameSchema.options.map((o) => o.shape.t.value);
   /* ⚠ `huddleState` and `roomState` joined 2026-09-23 with coupling (11) — `huddleProtocol.ts`. */
-  assert.deepEqual(server.sort(), ["error", "huddleState", "op", "pong", "presence", "roomState", "welcome"]);
+  assert.deepEqual(server.sort(), ["chatHistory", "chatMessage", "error", "huddleState", "op", "pong", "presence", "roomState", "welcome"]);
 });
 
 

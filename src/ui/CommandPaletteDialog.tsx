@@ -236,6 +236,13 @@ export function CommandPaletteDialog({ open, onClose }: { open: boolean; onClose
         run: () => useSettingsStore.getState().update((s) => ({ ...s, behavior: { ...s.behavior, showCrosshair: !s.behavior.showCrosshair } })),
       },
       {
+        id: "view:field-bar",
+        label: "Toggle Field Quick Bar",
+        category: "View",
+        keywords: ["tablet", "touch", "stylus", "field"],
+        run: () => useSettingsStore.getState().update((s) => ({ ...s, behavior: { ...s.behavior, fieldMode: !s.behavior.fieldMode } })),
+      },
+      {
         id: "view:snap",
         label: "Toggle Snapping",
         category: "View",

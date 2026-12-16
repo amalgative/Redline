@@ -9,7 +9,7 @@
  * Read by the bake and not the canvas is reported separately — that direction
  * has never been looked for and is just as much a drift.
  */
-import { PDFDocument } from "pdf-lib";
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, decodePDFRawStream } from "pdf-lib";
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import { exportAnnotatedPdf } from "../../src/engine/export/exportPdf.ts";
 import type { Markup } from "../../src/engine/scene/markup.ts";
@@ -42,6 +42,21 @@ const fmt = (v: unknown): string =>
  */
 const MODE = (process.argv[2] as "content" | "annotations") ?? "content";
 
+const PROBE_UNITS = {
+  system: "imperial" as const,
+  imperialUnit: "feet-inches" as const,
+  metricUnit: "millimeter" as const,
+  fractionalPrecision: 16 as const,
+  decimalPlaces: 2,
+  showUnits: true,
+};
+
+const PROBE_CALIBRATION = {
+  regions: [],
+  default: { scaleX: 1 / 72, scaleY: 1 / 72, isAnisotropic: false, unit: "foot" as const },
+  pages: {},
+};
+
 async function bake(m: Markup): Promise<string> {
   /**
    * ⚠⚠ THE OPTIONS OBJECT, NOT NINETEEN POSITIONAL ARGUMENTS.
@@ -59,7 +74,11 @@ async function bake(m: Markup): Promise<string> {
    * tool that prints confident output is worse than no tool") arriving in the
    * one probe that survived it.
    */
-  const out = await exportAnnotatedPdf(BLANK.slice(0), [m], { markupOutput: MODE });
+  const measureOpts =
+    MEASURED.has(m.type)
+      ? { units: PROBE_UNITS, calibration: PROBE_CALIBRATION }
+      : {};
+  const out = await exportAnnotatedPdf(BLANK.slice(0), [m], { markupOutput: MODE, ...measureOpts });
   const doc = await pdfjs.getDocument({ data: out.slice() }).promise;
   const page = await doc.getPage(1);
   const ops = await page.getOperatorList();
@@ -70,6 +89,23 @@ async function bake(m: Markup): Promise<string> {
       const { id, ...rest } = a as Record<string, unknown>;
       void id;
       parts.push(`ANNOT ${fmt(rest)}`);
+    }
+    // Include each annotation's /AP /N Form XObject stream so appearance-only
+    // differences (e.g. labelColor, labelBg, labelSize, labelDx, dash arrays)
+    // are measured in annotations mode rather than ignored by page.getOperatorList().
+    const loaded = await PDFDocument.load(out);
+    const loadedPage = loaded.getPages()[0];
+    const annotsRef = loadedPage?.node.get(PDFName.of("Annots"));
+    const annots = loaded.context.lookupMaybe(annotsRef, PDFArray);
+    if (annots) {
+      for (let i = 0; i < annots.size(); i++) {
+        const annot = loaded.context.lookupMaybe(annots.get(i), PDFDict);
+        const ap = annot ? loaded.context.lookupMaybe(annot.get(PDFName.of("AP")), PDFDict) : undefined;
+        const n = ap ? loaded.context.lookup(ap.get(PDFName.of("N"))) : undefined;
+        if (n instanceof PDFRawStream) {
+          parts.push(`AP ${Buffer.from(decodePDFRawStream(n).decode()).toString("latin1")}`);
+        }
+      }
     }
   }
   // ⚠⚠ **Resolve the font, do not erase it.** Normalising `g_d<N>_f<n>` away was
@@ -115,7 +151,7 @@ const SHAPES: Record<string, Record<string, unknown>> = {
   note: { type: "note", x: 80, y: 80, width: 24, height: 24, content: "note body" },
   length: { type: "length", x1: 50, y1: 50, x2: 200, y2: 160 },
   lengthdim: { type: "lengthdim", x1: 50, y1: 50, x2: 200, y2: 160, offset: 24 },
-  polylength: { type: "polylength", points: [{ x: 50, y: 50 }, { x: 120, y: 130 }, { x: 200, y: 60 }], closed: false },
+  polylength: { type: "polylength", points: [{ x: 50, y: 50 }, { x: 120, y: 130 }, { x: 200, y: 60 }], closed: false, showSegmentLabels: true },
   area: { type: "area", points: [{ x: 50, y: 50 }, { x: 190, y: 60 }, { x: 150, y: 190 }] },
   count: { type: "count", x: 120, y: 120 },
   // ⚠ The four types the sweep did NOT cover until 2026-07-30. Their absence was
@@ -136,10 +172,15 @@ const SHAPES: Record<string, Record<string, unknown>> = {
 /** Measurement types must be given their label, or the canvas draws none and
  *  every label* property reads as "unused" on BOTH sides — a false clean. */
 const MEASURED = new Set(["length", "lengthdim", "polylength", "area", "count"]);
-const optsFor = (type: string): Record<string, unknown> =>
-  MEASURED.has(type)
-    ? { measureLabel: "12'-6\"", segmentLabels: ["6'-0\"", "6'-6\""], countIndex: 3 }
-    : {};
+const optsFor = (m: Record<string, unknown>): Record<string, unknown> => {
+  const type = String(m.type);
+  if (!MEASURED.has(type)) return {};
+  return {
+    ...(m.showTotalLabel === false ? {} : { measureLabel: "12'-6\"" }),
+    ...(type === "polylength" && m.showSegmentLabels ? { segmentLabels: ["6'-0\"", "6'-6\""] } : {}),
+    countIndex: 3,
+  };
+};
 
 /**
  * ⚠⚠ **Properties that exist on SOME types only.** Sweeping one on a type whose
@@ -209,7 +250,7 @@ const VARY: [string, unknown, unknown][] = [
 const bad: string[] = [];
 for (const [type, geo] of Object.entries(SHAPES)) {
   const m = { id: "m", page: 0, layerId: null, ...STYLE, ...geo } as unknown as Markup;
-  const o = optsFor(type);
+  const o = optsFor(m as unknown as Record<string, unknown>);
   const c1 = draw(m, o);
   if (c1.startsWith("THREW")) bad.push(`canvas-threw:${type} — ${c1}`);
   else if (c1 !== draw(m, o)) bad.push(`canvas-nondet:${type}`);
@@ -227,13 +268,12 @@ console.log(`determinism (${MODE}): OK on both sides; the canvas throws for no t
 const canvasOnly: Record<string, string[]> = {};
 const bakeOnly: Record<string, string[]> = {};
 for (const [type, geo] of Object.entries(SHAPES)) {
-  const o = optsFor(type);
   for (const [prop, lo, hi] of VARY) {
     if (TYPE_ONLY[prop] && !TYPE_ONLY[prop].includes(type)) continue;
     const base = { id: "m", page: 0, layerId: null, ...STYLE, ...geo } as Record<string, unknown>;
     const A = { ...base, [prop]: lo } as unknown as Markup;
     const B = { ...base, [prop]: hi } as unknown as Markup;
-    const cRead = draw(A, o) !== draw(B, o);
+    const cRead = draw(A, optsFor(A as unknown as Record<string, unknown>)) !== draw(B, optsFor(B as unknown as Record<string, unknown>));
     const bRead = (await bake(A)) !== (await bake(B));
     if (cRead && !bRead) (canvasOnly[type] ??= []).push(prop);
     if (!cRead && bRead) (bakeOnly[type] ??= []).push(prop);

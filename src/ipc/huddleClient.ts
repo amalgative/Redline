@@ -20,13 +20,18 @@
 import {
   CreateHuddleRequestSchema,
   CreateHuddleResponseSchema,
+  HuddleChatListResponseSchema,
   JoinHuddleRequestSchema,
   JoinHuddleResponseSchema,
   JoinRefusalSchema,
+  ChatMessageSchema,
+  type ChatMessage,
   type CreateHuddleRequest,
   type CreateHuddleResponse,
   type DocumentStatus,
   type HuddleArtifactManifest,
+  type HuddleChatListResponse,
+  type HuddleChatPostRequest,
   type HuddleInviteRequest,
   type HuddleModeRequest,
   type JoinHuddleRequest,
@@ -387,4 +392,29 @@ export class HuddleSession {
   mintLinks(req: MintHuddleLinksRequest) { return this.jsonCall<{ round: number; links: { id: string; recipient: string; artifact: string; path: string; url?: string }[]; mail?: unknown[] }>("POST", this.h("/links"), req); }
   listLinks() { return this.jsonCall<{ links: { id: string; recipient: string | null; round: number | null; artifact: string | null; accessCount: number; revokedAt: number | null }[] }>("GET", this.h("/links")); }
   revokeLink(id: string) { return this.jsonCall<{ ok: true }>("POST", this.h("/links/revoke"), { id }); }
+
+  /* ── live room/huddle chat ── */
+
+  async listChat(opts?: { before?: number; limit?: number }): Promise<Result<HuddleChatListResponse>> {
+    const params = new URLSearchParams();
+    if (opts?.before !== undefined) params.set("before", String(opts.before));
+    if (opts?.limit !== undefined) params.set("limit", String(opts.limit));
+    const q = params.toString();
+    const res = await this.jsonCall<unknown>("GET", this.h(`/chat${q ? `?${q}` : ""}`));
+    if (!res.ok) return res;
+    const parsed = HuddleChatListResponseSchema.safeParse(res.value);
+    if (!parsed.success) return { ok: false, status: 500, reason: "bad-chat-response", message: "The server returned an unexpected chat list." };
+    return { ok: true, value: parsed.data };
+  }
+
+  async postChat(req: HuddleChatPostRequest): Promise<Result<ChatMessage>> {
+    const res = await this.jsonCall<unknown>("POST", this.h("/chat"), req);
+    if (!res.ok) return res;
+    const raw = res.value && typeof res.value === "object" && "message" in res.value
+      ? (res.value as { message: unknown }).message
+      : res.value;
+    const parsed = ChatMessageSchema.safeParse(raw);
+    if (!parsed.success) return { ok: false, status: 500, reason: "bad-chat-response", message: "The server returned an unexpected chat message." };
+    return { ok: true, value: parsed.data };
+  }
 }

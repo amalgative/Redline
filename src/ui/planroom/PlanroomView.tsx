@@ -37,6 +37,7 @@ import { AddFilesDialog, BreakLockDialog, CheckInDialog, CheckOutDialog, MoveFil
 import { PlanroomShareDialog } from "./PlanroomShareDialog";
 import { PlanroomHuddleDialog } from "./PlanroomHuddleDialog";
 import { PlanroomPeopleSection, PlanroomSettingsSection } from "./PlanroomPeople";
+import { PlanroomChatSection } from "./PlanroomChatSection";
 import {
   PLANROOM_NAME_NOT_PROOF,
   checkoutLine,
@@ -373,6 +374,7 @@ function OpenPlanroom() {
           Plan Room can be joined by nobody but its host. */}
       {may("invite") ? <PlanroomPeopleSection session={session} summary={summary} /> : null}
       {may("settings") ? <PlanroomSettingsSection key={summary.planroomId} session={session} summary={summary} /> : null}
+      <PlanroomChatSection />
       <div className="pnl-btnrow">
         <button type="button" className="pnl-btn" data-testid="planroom-leave" onClick={() => leavePlanroom()}>Leave</button>
       </div>

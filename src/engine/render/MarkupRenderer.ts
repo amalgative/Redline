@@ -207,11 +207,13 @@ function drawShape(
         ctx.globalAlpha = 1;
       } else {
         // Still decoding: a faint placeholder box so the region is visible.
-        ctx.globalAlpha = 1;
+        ctx.globalAlpha = m.strokeOpacity ?? 1;
+        ctx.lineWidth = 1;
         ctx.setLineDash([4, 3]);
         ctx.strokeStyle = "#888";
         ctx.strokeRect(x, y, w, h);
         ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
       }
       break;
     }

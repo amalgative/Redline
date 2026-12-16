@@ -7,7 +7,9 @@ import { listen } from "@tauri-apps/api/event";
 import { requestFilePath, requestFilePaths } from "../ui/common/fileDialogRequest";
 import { browserSidecar } from "./browserSidecar";
 import { isBrowserDirPath, isBrowserFilePath, isHandlePath, JSON_FILES, listBrowserDirectory, nativeFilesAvailable, parentBrowserDirectory, PDF_FILES, pickBrowserFiles, pickBrowserFolder, pickBrowserSaveDirectory, pickOpenNative, pickSaveNative, readBrowserFileBytes, writeBrowserDirFile, writeHandleBytes } from "./browserFiles";
-import { isCloudPath, listCloudDirectory, parentCloudDirectory, readCloudBytes, writeCloudBytes } from "../engine/cloud/registry";
+import { useSettingsStore } from "../state/settingsStore";
+
+const isCloudPath = (p: string): boolean => p.startsWith("cloud:");
 
 /**
  * Typed wrappers over the Rust command surface. All filesystem/DB access crosses
@@ -104,7 +106,10 @@ export async function pickFolder(): Promise<string | null> {
  * large tree costs one cheap read rather than a walk nobody asked for.
  */
 export async function listDirectory(path: string): Promise<DirEntry[]> {
-  if (isCloudPath(path)) return await listCloudDirectory(path);
+  if (isCloudPath(path)) {
+    const { listCloudDirectory } = await import("../engine/cloud/registry");
+    return await listCloudDirectory(path);
+  }
   if (!hasTauri()) return await listBrowserDirectory(path);
   const rows = await invoke<{ name: string; path: string; is_dir: boolean; size: number }[]>(
     "list_directory",
@@ -115,7 +120,10 @@ export async function listDirectory(path: string): Promise<DirEntry[]> {
 
 /** The parent of a folder, or null at the filesystem/picked-folder root. */
 export async function parentDirectory(path: string): Promise<string | null> {
-  if (isCloudPath(path)) return parentCloudDirectory(path);
+  if (isCloudPath(path)) {
+    const { parentCloudDirectory } = await import("../engine/cloud/registry");
+    return parentCloudDirectory(path);
+  }
   if (!hasTauri()) return parentBrowserDirectory(path);
   return (await invoke<string | null>("parent_directory", { path })) ?? null;
 }
@@ -281,6 +289,7 @@ export async function writeClipboardImage(dataUrl: string): Promise<boolean> {
 /** Read a file's bytes via Rust; returns an ArrayBuffer for pdf.js. */
 export async function readPdfBytes(path: string): Promise<ArrayBuffer> {
   if (isCloudPath(path)) {
+    const { readCloudBytes } = await import("../engine/cloud/registry");
     const buf = await readCloudBytes(path);
     if (!looksLikePdf(buf)) throw new Error(`Cloud file is not a valid PDF`);
     return buf;
@@ -835,6 +844,7 @@ export async function writeFileBytes(
   mime = "application/pdf",
 ): Promise<void> {
   if (isCloudPath(path)) {
+    const { writeCloudBytes } = await import("../engine/cloud/registry");
     await writeCloudBytes(path, bytes, mime);
     return;
   }
@@ -906,7 +916,10 @@ export async function pickAnyFile(): Promise<string | null> {
 
 /** Read any file's bytes. See {@link pickAnyFile} on the command's name. */
 export async function readFileBytes(path: string): Promise<ArrayBuffer> {
-  if (isCloudPath(path)) return await readCloudBytes(path);
+  if (isCloudPath(path)) {
+    const { readCloudBytes } = await import("../engine/cloud/registry");
+    return await readCloudBytes(path);
+  }
   // ⚠ Throws, never returns empty bytes: `document.combine` would otherwise merge
   // nothing and call it a success, and Sets would read "absent" as a fact.
   // ⚠ A file the browser picked (a handle or an upload) is readable; any other
@@ -1523,10 +1536,7 @@ export async function signDocument(req: {
   appearance?: SignAppearancePayload;
 }): Promise<Uint8Array | void> {
   if (!hasTauri()) {
-    const [{ signPdfWeb }, { useSettingsStore }] = await Promise.all([
-      import("../engine/sign/webPdfSign"),
-      import("../state/settingsStore"),
-    ]);
+    const { signPdfWeb } = await import("../engine/sign/webPdfSign");
     const signed = await signPdfWeb({
       pdf: req.pdf,
       id: req.id,
@@ -1657,10 +1667,7 @@ export async function timestampDocument(req: {
   timestampUrl: string;
 }): Promise<Uint8Array | void> {
   if (!hasTauri()) {
-    const [{ timestampPdfWeb }, { useSettingsStore }] = await Promise.all([
-      import("../engine/sign/webPdfSign"),
-      import("../state/settingsStore"),
-    ]);
+    const { timestampPdfWeb } = await import("../engine/sign/webPdfSign");
     const stamped = await timestampPdfWeb({
       pdf: req.pdf,
       timestampUrl: req.timestampUrl,
@@ -1716,10 +1723,7 @@ export async function checkRevocation(
   trustSystemRoots = true,
 ): Promise<RevocationReport[]> {
   if (!hasTauri()) {
-    const [{ checkWebRevocation }, { useSettingsStore }] = await Promise.all([
-      import("../engine/sign/webRevocation"),
-      import("../state/settingsStore"),
-    ]);
+    const { checkWebRevocation } = await import("../engine/sign/webRevocation");
     const { reports } = await checkWebRevocation(pdf, {
       relayUrl: useSettingsStore.getState().settings.pkiRelayUrl,
     });
@@ -1757,10 +1761,7 @@ export async function addLtv(req: {
   trustSystemRoots?: boolean;
 }): Promise<string[]> {
   if (!hasTauri()) {
-    const [{ addWebLtv }, { useSettingsStore }] = await Promise.all([
-      import("../engine/sign/webDss"),
-      import("../state/settingsStore"),
-    ]);
+    const { addWebLtv } = await import("../engine/sign/webDss");
     const { bytes, gaps } = await addWebLtv({
       pdf: req.pdf,
       timestampUrl: req.timestampUrl,

@@ -242,7 +242,7 @@ export async function exportAnnotatedPdf(
   markups = withLiveLegends(markups, calibration, legendCtx?.units ?? null);
 
   const measureLabels = new Map<string, MeasureLabelText>();
-  if (units && markupOutput !== "annotations") {
+  if (units) {
     for (const m of markups) {
       const t = measureLabelText(m, calibration, units);
       if (t) measureLabels.set(m.id, t);
@@ -325,7 +325,8 @@ export async function exportAnnotatedPdf(
       if (markupOutput !== "content")
         await addMarkupAnnotations(selfDoc, page, pageMarkups,
           { matrix: matrixForPage(page, rot), onDegrade: onAnnotationDegrade, fonts: exportFonts,
-            measure: { dicts: selfMeasure, calibration } });
+            measure: { dicts: selfMeasure, calibration },
+            measureLabels: measureLabels.size ? measureLabels : undefined });
       // ⚠⚠ FLATTEN. `addMarkupAnnotations` is what prunes a source annotation
       // the markup replaced, and it does not run here — so a markup imported
       // from this file's own annotation was baked into the content while the
@@ -423,6 +424,7 @@ export async function exportAnnotatedPdf(
           onDegrade: onAnnotationDegrade,
           fonts: exportFonts,
           measure: { dicts: outMeasure, calibration },
+          measureLabels: measureLabels.size ? measureLabels : undefined,
         });
       // ⚠⚠ FLATTEN — see the in-place path above. Both branches need it, and
       // only one of them having it would make the bug depend on whether the

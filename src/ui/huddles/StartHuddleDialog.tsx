@@ -115,7 +115,7 @@ export function StartHuddleDialog({ onClose, servers }: { onClose: () => void; s
 
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label="Start a Huddle" data-testid="huddle-start" onClick={(e) => e.stopPropagation()}>
+      <div className="modal modal--huddle" role="dialog" aria-modal="true" aria-label="Start a Huddle" data-testid="huddle-start" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head"><strong>Start a Huddle</strong></header>
         {made === null ? (
           <div className="modal-body">

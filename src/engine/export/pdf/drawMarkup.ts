@@ -1,6 +1,6 @@
 import { bakeTextBlock, hexToRgb, type TextFonts } from "./fonts";
 import { customLineOf, DIRECT_LINE_STYLABLE, shortenTip, STYLABLE_CLOSED, styledLine, styledOutline } from "../../palettes/lineStylePath";
-import { BlendMode, radians, type PDFImage, type PDFPage } from "pdf-lib";
+import { BlendMode, concatTransformationMatrix, popGraphicsState, pushGraphicsState, radians, type PDFImage, type PDFPage } from "pdf-lib";
 import { arcPoints, arrowBranchChain, markupCenter, markupRotation, measureLabelAnchor, polyChain, rotatePoint, type Markup, type Point, COUNT_MARKER_RADIUS } from "../../scene/markup";
 import { arrowHeadLength, dimDotRadius, dimTickHalfLength } from "../../scene/arrowHead";
 import { cloudPolyline, cloudRadius } from "../../render/cloud";
@@ -353,6 +353,21 @@ export function drawMarkup(
       break;
     }
     case "count": {
+      if (rot) {
+        const cos = Math.cos(rot);
+        const sin = Math.sin(rot);
+        page.pushOperators(
+          pushGraphicsState(),
+          concatTransformationMatrix(
+            cos,
+            sin,
+            -sin,
+            cos,
+            m.x - m.x * cos + m.y * sin,
+            m.y - m.x * sin - m.y * cos,
+          ),
+        );
+      }
       if (m.countStyle && m.countStyle !== "dot") {
         page.drawSvgPath(countGlyphSvgPath(m.countStyle, COUNT_MARKER_RADIUS), {
           x: m.x, y: m.y,
@@ -361,9 +376,10 @@ export function drawMarkup(
           borderOpacity: so,
           color: undefined,
         });
-        break;
+      } else {
+        page.drawCircle({ x: m.x, y: m.y, size: COUNT_MARKER_RADIUS, color: stroke, opacity: so });
       }
-      page.drawCircle({ x: m.x, y: m.y, size: COUNT_MARKER_RADIUS, color: stroke, opacity: so });
+      if (rot) page.pushOperators(popGraphicsState());
       break;
     }
     case "lengthdim": {

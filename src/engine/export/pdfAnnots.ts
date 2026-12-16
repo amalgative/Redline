@@ -556,7 +556,7 @@ export async function addMarkupAnnotations(
       opts.onDegrade?.(m, "unmeasurable");
       continue;
     }
-    const ap = await buildAppearance(out, m, pad, opts.fonts);
+    const ap = await buildAppearance(out, m, pad, opts.fonts, opts.measureLabels?.get(m.id));
     // ⚠ Reported HERE rather than inside `buildAppearance`, which returns null
     // from three separate places (no bounds, the draw threw, the draw emitted
     // nothing). One check at the single place that consumes the result cannot

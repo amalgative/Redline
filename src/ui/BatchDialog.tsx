@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Select } from "./common/Select";
-import { describeOp, pageScopeProblem, RUN_SUMMARY, scopedPages, type BatchFileResult, type BatchOp, type BatchSecurityOptions, type Quarter90 } from "../engine/batch/batch";
+import { Toggle } from "./common/Toggle";
+import { describeOp, pageScopeProblem, RUN_SUMMARY, scopedPages, type BatchFileResult, type BatchOp, type BatchSecurityOptions, type BatchSlipOptions, type Quarter90 } from "../engine/batch/batch";
 import { ALL_ALLOWED, type Permissions } from "../engine/security/permissions";
 import { SECURITY_PERMISSION_ROWS } from "./SecurityDialog";
 import { DEFAULT_WATERMARK } from "../engine/watermark/watermark";
@@ -64,7 +65,7 @@ interface Props {
   /** §390 only — the new revisions to slip in. */
   replacements?: string[];
   onPickReplacements?: () => void;
-  onRunSlip?: () => void;
+  onRunSlip?: (opts: BatchSlipOptions) => void;
   onRunLink?: () => void;
   /** §380 only — compare `files` (the originals) against `replacements`. */
   onRunCompare?: () => void;
@@ -220,6 +221,10 @@ export function BatchDialog({
   const [secOwnerPassword, setSecOwnerPassword] = useState("");
   const [secUserPassword, setSecUserPassword] = useState("");
   const [secPerms, setSecPerms] = useState<Permissions>(() => ({ ...ALL_ALLOWED }));
+  const [slipMatchBy, setSlipMatchBy] = useState<"filename" | "pageLabel">("filename");
+  const [slipKeepSuperseded, setSlipKeepSuperseded] = useState(false);
+  const [slipPreserveMarkups, setSlipPreserveMarkups] = useState(true);
+  const [slipAutoCloud, setSlipAutoCloud] = useState(false);
 
   /**
    * ⚠⚠ **The page range does NOT follow you from one operation to the next.**
@@ -816,12 +821,36 @@ export function BatchDialog({
                       ? "No replacement files chosen yet."
                       : `${replacements.length} replacement${replacements.length === 1 ? "" : "s"} selected.`}
                   </p>
+                  <label className="frow">
+                    <span>Match sheets by</span>
+                    <Select<"filename" | "pageLabel">
+                      value={slipMatchBy}
+                      ariaLabel="Match sheets by"
+                      onChange={setSlipMatchBy}
+                      options={[
+                        { value: "filename", label: "File name" },
+                        { value: "pageLabel", label: "Page label / Sheet #" },
+                      ]}
+                    />
+                  </label>
+                  <Toggle
+                    label="Keep superseded sheets (stamped SUPERSEDED)"
+                    checked={slipKeepSuperseded}
+                    onChange={setSlipKeepSuperseded}
+                  />
+                  <Toggle
+                    label="Preserve existing markups, links & calibrations"
+                    checked={slipPreserveMarkups}
+                    onChange={setSlipPreserveMarkups}
+                  />
+                  <Toggle
+                    label="Auto-cloud visual differences on replaced pages"
+                    checked={slipAutoCloud}
+                    onChange={setSlipAutoCloud}
+                  />
                   <p className="hint">
-                    Each sheet is paired with the replacement whose name matches once the revision
-                    suffix is stripped — <code>A-101_Rev A</code> takes <code>A-101_Rev B</code>.
-                    ⚠ The page CONTENT is swapped and the file&rsquo;s existing annotations are kept:
-                    that is what makes it a slip sheet rather than a rename. A sheet with no
-                    replacement, and a replacement matching no sheet, are both reported.
+                    Pairs current sheets with revised PDFs and swaps the sheet content cleanly.
+                    Unmatched sheets and unused revisions are reported in the results below.
                   </p>
                 </>
               )}
@@ -1533,7 +1562,12 @@ export function BatchDialog({
             className="btn"
             onClick={() =>
               kind === "slip"
-                ? onRunSlip?.()
+                ? onRunSlip?.({
+                    matchBy: slipMatchBy,
+                    keepSuperseded: slipKeepSuperseded,
+                    preserveMarkups: slipPreserveMarkups,
+                    autoCloudDiffs: slipAutoCloud,
+                  })
                 : kind === "link"
                   ? onRunLink?.()
                   : kind === "compare"

@@ -9,9 +9,7 @@ import { usePageModelStore, resolvePageLabel } from "../../../state/pageModelSto
 import { useCalibrationStore } from "../../../state/calibrationStore";
 import { useLegendStore } from "../../../state/legendStore";
 import { arrayBufferToBase64, hasTauri, readFileBytes, writeFileBytes, writeTextFile } from "../../../ipc/commands";
-import { exportXfdf } from "../../export/xfdf";
 import type { MarkupsExportFormat } from "../../export/markupsExport";
-import { buildPageSpace } from "../../export/pageSpace";
 import { countDegrades, summarizeDegrades } from "../../export/degradeSummary";
 import { summarizeFontFallbacks } from "../../fonts/fontFallbackSummary";
 import type { FontFallback } from "../../fonts/prepareFace";
@@ -100,9 +98,15 @@ export function registerExportActions(): void {
       const scene = sceneOf(useSceneStore.getState(), id);
       // ⚠ Without pageSpace the file is well-formed and in the WRONG PLACE on
       // any page with a non-origin CropBox or a /Rotate (trap 3).
-      const pageSpace = await buildPageSpace(id, scene.markups);
+      const [{ exportXfdf }, { buildPageSpace }, pageSpace] = await Promise.all([
+        import("../../export/xfdf"),
+        import("../../export/pageSpace"),
+        Promise.resolve(undefined),
+      ]);
+      void pageSpace;
+      const space = await buildPageSpace(id, scene.markups);
       const res = exportXfdf(scene.markups, {
-        pageSpace,
+        pageSpace: space,
         href: doc?.name || undefined,
         // R5 — hand back what was imported but could not be modelled, so an
         // import→export cycle does not delete another reviewer's comments.

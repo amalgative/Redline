@@ -19,6 +19,27 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.1 R — 2026-12-15
+### Added
+
+- **Live Huddle & Plan Room chat**: collaborators can exchange real-time messages inside Huddles and Plan Rooms with scrollable chronological history, **Load older messages** pagination, inline **Reply** quoting (`replyTo`), optional **Tag page** links that jump straight to a document/page, sidebar unread count badges when the panel is closed, and graceful fallback on older servers.
+- **Batch Slip-Sheeting enhancements**: **Automate ▸ Slip Sheet…** now supports matching sheets by **Page label / Sheet #** as well as file name, keeping replaced revisions as `SUPERSEDED`-stamped archival sheets (with markups, links, payloads, and calibrations remapped), optionally preserving or clearing existing markups, and auto-clouding visual differences on replaced pages.
+- **PWA update notification & Reload**: web builds now detect waiting service worker updates automatically and let you reload cleanly into the new version from the menu bar.
+- **View ▸ Field Quick Bar**: added a **Field Quick Bar** toggle to the **View** menu and Command Palette (`Toggle Field Quick Bar`).
+
+### Changed
+
+- **Web startup bundle splitting**: separated `vendor-zod` and deferred heavy cloud, batch, XFDF, signature, and measurement modules to shrink the main web bundle and remove mixed static/dynamic chunking warnings.
+
+### Fixed
+
+- **Canvas-to-PDF bake & `/AP` appearance parity**: fixed dashed outlines and multiply blend mode on flattened notes and flags, rotated count glyphs around marker centers, `/AP` appearance rendering and bounding-box expansion for styled measurement labels (when units are supplied), and `/Rect` padding on open paths with `noStroke`.
+- **Dark-theme dialog inputs & modal widths**: styled password, email, url, and search inputs inside dialog form rows to match the active theme (Cloud Connections, Batch Security, Sign/Encrypt, Digital IDs), and widened Start/Join Huddle dialogs and Batch Slip Sheet dropdown labels to prevent placeholder and option truncation.
+
+### Removed
+
+---
+
 ## 0.9.0 R — 2026-12-15
 ### Added
 

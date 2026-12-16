@@ -452,6 +452,8 @@ export function drawNoteOrFlagMarkup(c: PdfDrawContext): void {
       borderColor: m.noStroke ? undefined : c.stroke,
       borderWidth: m.noStroke ? undefined : c.sw,
       borderOpacity: m.noStroke ? undefined : c.so,
+      ...(m.noStroke || !c.lineDash.dashArray ? {} : { borderDashArray: c.lineDash.dashArray }),
+      ...c.blend,
     });
     return;
   }
@@ -470,6 +472,8 @@ export function drawNoteOrFlagMarkup(c: PdfDrawContext): void {
     borderColor: m.noStroke ? undefined : c.stroke,
     borderWidth: m.noStroke ? undefined : c.sw,
     borderOpacity: m.noStroke ? undefined : c.so,
+    ...(m.noStroke || !c.lineDash.dashArray ? {} : { borderDashArray: c.lineDash.dashArray }),
+    ...c.blend,
   });
   if (m.label) {
     const safe = winAnsiSafe(m.label);

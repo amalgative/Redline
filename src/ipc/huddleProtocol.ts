@@ -27,8 +27,9 @@ import { z } from "zod";
  * Mirrors `HUDDLE_SCHEMA_VERSION`. 1.1.0: §63.5's counts (servers `next/huddle-counts`).
  * 1.2.0: §63.5's "the host" — optional `host` on the join reply and `huddleState`
  * (servers `next/huddle-host-name`, `e76f6cf`).
+ * 1.3.0: live Room/Huddle chat (servers repo packages/protocol/src/chat.ts, `3dd34d1`).
  */
-export const HUDDLE_SCHEMA_VERSION = "1.2.0";
+export const HUDDLE_SCHEMA_VERSION = "1.3.0";
 
 /** `h-` + 16 base32 — the Huddle's id, and the `projectId` of its control room. */
 export const HUDDLE_ID_RE = /^h-[a-z2-7]{16}$/;
@@ -60,6 +61,42 @@ export type JoinRefusal = (typeof JOIN_REFUSALS)[number];
 
 export const HUDDLE_ARTIFACT_KINDS = ["annotated", "flattened", "report"] as const;
 export type HuddleArtifactKind = (typeof HUDDLE_ARTIFACT_KINDS)[number];
+
+export const CHAT_BODY_MAX = 4000;
+
+export const ChatMessageSchema = z
+  .object({
+    id: z.string().min(1).max(128),
+    room: z.string().min(1),
+    sender: z.string().min(1).max(320),
+    senderName: z.string().min(1).max(200),
+    body: z.string().min(1).max(CHAT_BODY_MAX),
+    at: z.number().int().nonnegative(),
+    replyTo: z.string().min(1).max(128).optional(),
+    docId: z.string().min(1).max(64).optional(),
+    page: z.number().int().nonnegative().optional(),
+  })
+  .passthrough();
+export type ChatMessage = z.infer<typeof ChatMessageSchema>;
+
+export const HuddleChatPostRequestSchema = z
+  .object({
+    id: z.string().min(1).max(128).optional(),
+    body: z.string().trim().min(1).max(CHAT_BODY_MAX),
+    replyTo: z.string().min(1).max(128).optional(),
+    docId: z.string().min(1).max(64).optional(),
+    page: z.number().int().nonnegative().optional(),
+  })
+  .strict();
+export type HuddleChatPostRequest = z.infer<typeof HuddleChatPostRequestSchema>;
+
+export const HuddleChatListResponseSchema = z
+  .object({
+    messages: z.array(ChatMessageSchema),
+    hasMore: z.boolean(),
+  })
+  .passthrough();
+export type HuddleChatListResponse = z.infer<typeof HuddleChatListResponseSchema>;
 
 /**
  * Mirrors the servers' `HuddleArtifactNameSchema`: no path separator, no leading dot,

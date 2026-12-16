@@ -388,7 +388,7 @@ function dashArrayFor(m: Markup): number[] | undefined {
  * generous here is safe; being tight is what clipped the head off.
  */
 function decorationReach(m: Markup): number {
-  const sw = m.noStroke ? 0 : m.strokeWidth;
+  const sw = drawnBorderWidth(m);
   const head = arrowHeadLength(sw || 1);
   /**
    * ⚠⚠ **A revision cloud is the worst case of this, and it applies to any
@@ -463,7 +463,7 @@ const helveticaBold = (): StandardFontEmbedder =>
 export const padFor = (m: Markup): number =>
   // ⚠ `styleReach` — a custom line style draws OUTSIDE the outline (rails, text, symbols), and
   // an appearance box that ignores it clips them in the default save (`lineStylePath.ts`).
-  m.type === "note" ? 0 : Math.max((m.noStroke ? 0 : m.strokeWidth) / 2, 0.5, decorationReach(m), styleReach(m));
+  m.type === "note" ? 0 : Math.max(drawnBorderWidth(m) / 2, 0.5, decorationReach(m), styleReach(m));
 
 export const P = (mat: Matrix | null, x: number, y: number) =>
   mat ? applyMatrix(mat, x, y) : { x, y };

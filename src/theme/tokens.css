@@ -2559,6 +2559,7 @@ body {
 }
 
 .tool-btn {
+  position: relative;
   flex: 0 0 auto;
   width: calc(24px * var(--ui-scale));
   height: calc(24px * var(--ui-scale));
@@ -2582,6 +2583,22 @@ body {
 .tool-btn:hover {
   border-color: var(--accent);
   color: var(--accent);
+}
+.tool-btn-badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: calc(13px * var(--ui-scale));
+  height: calc(13px * var(--ui-scale));
+  padding: 0 calc(3px * var(--ui-scale));
+  border-radius: 999px;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: calc(9px * var(--ui-scale));
+  font-weight: 700;
+  line-height: calc(13px * var(--ui-scale));
+  text-align: center;
+  pointer-events: none;
 }
 
 .tool-btn.active {
@@ -4203,6 +4220,11 @@ body {
   max-height: 760px;
 }
 
+.modal--huddle {
+  width: 480px;
+}
+}
+
 .modal-head,
 .modal-foot {
   display: flex;
@@ -4319,6 +4341,10 @@ body {
    type, so without this they would render unthemed the moment a host renders
    them — and no gate would say so. */
 .frow input[type="text"],
+.frow input[type="password"],
+.frow input[type="email"],
+.frow input[type="url"],
+.frow input[type="search"],
 .frow input[type="number"],
 .frow input:not([type]),
 .frow select {
@@ -4329,6 +4355,12 @@ body {
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 0;
+}
+
+.modal--huddle .frow input:not([type="checkbox"]),
+.modal--huddle .frow select,
+.modal--huddle .frow .uisel {
+  width: 220px;
 }
 
 /* ⚠ WCAG 1.4.11: the fill here is ARBITRARY (a colour the user picked or the app
@@ -5803,6 +5835,131 @@ body {
   flex: 1 1 100%;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.huddle-chat {
+  margin-top: calc(8px * var(--ui-scale));
+}
+.huddle-chat-head {
+  padding: 0;
+}
+.huddle-chat-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6px * var(--ui-scale));
+  background: transparent;
+  border: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  padding: calc(2px * var(--ui-scale)) 0;
+}
+.huddle-chat-badge {
+  display: inline-block;
+  min-width: calc(18px * var(--ui-scale));
+  padding: 0 calc(5px * var(--ui-scale));
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text-dim);
+  font-size: 0.85em;
+  text-align: center;
+}
+.huddle-chat-body {
+  display: flex;
+  flex-direction: column;
+  gap: calc(6px * var(--ui-scale));
+  margin-top: calc(4px * var(--ui-scale));
+}
+.huddle-chat-list {
+  display: flex;
+  flex-direction: column;
+  gap: calc(6px * var(--ui-scale));
+  max-height: calc(220px * var(--ui-scale));
+  overflow-y: auto;
+  padding: calc(6px * var(--ui-scale));
+  border: 1px solid var(--border);
+  border-radius: calc(4px * var(--ui-scale));
+  background: var(--bg-elev);
+}
+.huddle-chat-msg {
+  display: flex;
+  flex-direction: column;
+  gap: calc(2px * var(--ui-scale));
+}
+.huddle-chat-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: calc(6px * var(--ui-scale));
+}
+.huddle-chat-sender {
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.huddle-chat-time {
+  flex: 0 0 auto;
+}
+.huddle-chat-ref {
+  align-self: flex-start;
+  font-size: 0.9em;
+}
+.huddle-chat-text {
+  margin: 0;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.huddle-chat-form {
+  display: flex;
+  flex-direction: column;
+  gap: calc(4px * var(--ui-scale));
+}
+.huddle-chat-compose {
+  display: flex;
+  gap: calc(6px * var(--ui-scale));
+  align-items: center;
+}
+.huddle-chat-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.huddle-chat-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6px * var(--ui-scale));
+  cursor: pointer;
+}
+.huddle-chat-load-more {
+  align-self: center;
+  font-size: 0.9em;
+}
+.huddle-chat-meta-actions {
+  display: inline-flex;
+  align-items: baseline;
+  gap: calc(6px * var(--ui-scale));
+  flex: 0 0 auto;
+}
+.huddle-chat-reply-btn {
+  font-size: 0.85em;
+}
+.huddle-chat-quote {
+  border-left: 2px solid var(--accent);
+  padding-left: calc(6px * var(--ui-scale));
+  color: var(--text-dim);
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+.huddle-chat-replying {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(6px * var(--ui-scale));
+  padding: calc(3px * var(--ui-scale)) calc(6px * var(--ui-scale));
+  border-left: 2px solid var(--accent);
+  background: var(--bg-elev);
 }
 
 /* The Plan Room panel (§64) — a folder tree flattened into rows, indented by DEPTH class

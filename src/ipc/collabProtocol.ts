@@ -4,7 +4,13 @@ import { SCHEMA_VERSION, type Markup } from "../engine/scene/markup";
    (`CLAUDE.md` coupling 1 names `markup.ts` "+ `layer.ts`"). */
 import type { Layer } from "../engine/scene/layer";
 /* ⚠ One-way: `huddleProtocol.ts` imports nothing from here, so there is no cycle. */
-import { HuddleStateFrameSchema, RoomStateFrameSchema } from "./huddleProtocol";
+import {
+  CHAT_BODY_MAX,
+  ChatMessageSchema,
+  HuddleStateFrameSchema,
+  RoomStateFrameSchema,
+  type ChatMessage,
+} from "./huddleProtocol";
 
 /**
  * §H12 step 2 — the collaboration wire ENVELOPE, **mirrored**.
@@ -285,20 +291,38 @@ export const OpMsgSchema = z.object({
 export const PresenceMsgSchema = z.object({ t: z.literal("presence"), presence: PresenceSchema });
 export const PingSchema = z.object({ t: z.literal("ping") });
 
+export const ChatSendSchema = z.object({
+  t: z.literal("chatSend"),
+  id: z.string().min(1).max(128),
+  body: z.string().trim().min(1).max(CHAT_BODY_MAX),
+  replyTo: z.string().min(1).max(128).optional(),
+  docId: z.string().min(1).max(64).optional(),
+  page: z.number().int().nonnegative().optional(),
+});
+
+export const ChatHistoryReqSchema = z.object({
+  t: z.literal("chatHistoryReq"),
+  before: z.number().int().nonnegative().optional(),
+  limit: z.number().int().positive().optional(),
+});
+
 /**
  * What this client may send.
  *
- * ⚠ Only the four frames the editor actually emits. The servers' union also
- * carries sheet, comment and draft frames — those are other products', and a
- * client that could construct one is a client that might.
+ * ⚠ Only the frames the editor actually emits. The servers' union also carries
+ * sheet, comment and draft frames — those are other products', and a client
+ * that could construct one is a client that might.
  */
 export const ClientFrameSchema = z.discriminatedUnion("t", [
   HelloSchema,
   OpMsgSchema,
+  ChatSendSchema,
+  ChatHistoryReqSchema,
   PresenceMsgSchema,
   PingSchema,
 ]);
 export type ClientFrame = z.infer<typeof ClientFrameSchema>;
+export type { ChatMessage };
 
 /* ── Server → Client ──────────────────────────────────────────────────────── */
 
@@ -383,6 +407,21 @@ export type PresenceBroadcast = z.infer<typeof PresenceBroadcastSchema>;
 
 export const PongSchema = z.object({ t: z.literal("pong") });
 
+export const ChatMessageBroadcastSchema = z
+  .object({
+    t: z.literal("chatMessage"),
+    message: ChatMessageSchema,
+  })
+  .passthrough();
+
+export const ChatHistorySchema = z
+  .object({
+    t: z.literal("chatHistory"),
+    messages: z.array(ChatMessageSchema),
+    hasMore: z.boolean(),
+  })
+  .passthrough();
+
 /**
  * A refusal or an outage, from the server.
  *
@@ -465,6 +504,8 @@ export const ServerFrameSchema = z.discriminatedUnion("t", [
   WelcomeSchema,
   OpBroadcastSchema,
   PresenceBroadcastSchema,
+  ChatMessageBroadcastSchema,
+  ChatHistorySchema,
   PongSchema,
   ErrorSchema,
   /* A Huddle's two frames (coupling 11, `huddleProtocol.ts`): the control room's view of
@@ -488,6 +529,7 @@ export const OTHER_PRODUCT_FRAMES = [
   "draftBranches",
   "draftIds",
   "draftRefused",
+  "planroomState",
 ] as const;
 
 export type FrameReading =

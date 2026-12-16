@@ -5,7 +5,6 @@ import type { PageTextRun } from "../../engine/edit/pageText";
 import type { MarkupsExportFormat } from "../../engine/export/markupsExport";
 import { buildPageSpace } from "../../engine/export/pageSpace";
 import { parseMarkupsPayload } from "../../engine/export/pdf/payloadData";
-import { exportXfdf, parseXfdf } from "../../engine/export/xfdf";
 import { newId, type Markup } from "../../engine/scene/markup";
 import { bus } from "../../ipc/bus";
 import { pickTextFile, saveTextViaPicker } from "../../ipc/commands";
@@ -138,7 +137,10 @@ export function useTextEditAndMarkupsIo({ setError, setNotice }: TextEditAndMark
         const base = (active.name || "markups").replace(/\.pdf$/i, "");
         let text: string;
         if (format === "xfdf") {
-          const pageSpace = await buildPageSpace(active.id, scene.markups);
+          const [{ exportXfdf }, pageSpace] = await Promise.all([
+            import("../../engine/export/xfdf"),
+            buildPageSpace(active.id, scene.markups),
+          ]);
           const res = exportXfdf(scene.markups, {
             pageSpace,
             href: active.name || undefined,
@@ -183,6 +185,7 @@ export function useTextEditAndMarkupsIo({ setError, setNotice }: TextEditAndMark
       if (!raw) return;
       let markups: Markup[];
       if (/^\s*<\?xml|<xfdf[\s>]/.test(raw)) {
+        const { parseXfdf } = await import("../../engine/export/xfdf");
         const probe = parseXfdf(raw, { newId });
         const space = await buildPageSpace(active.id, probe.markups);
         const res = parseXfdf(raw, { pageSpace: space, newId });
