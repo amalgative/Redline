@@ -13,6 +13,8 @@ import type { Bitmap } from "../engine/ocr/deskew";
 import type { ScanEncoder, ScanPage } from "../engine/scan/scanToPdf";
 import {
   DEFAULT_SHEET,
+  SCANNER_COLOR_MODES,
+  SCANNER_DPI_CHOICES,
   SHEET_CHOICES,
   clampJpegQuality,
   describeCompression,
@@ -28,8 +30,17 @@ import {
   sheetInches,
   traySummary,
   type ScanDialogState,
+  type ScanSourceMode,
   type Shot,
 } from "./scanDialogModel";
+import {
+  acquireFromScanner,
+  base64ToArrayBuffer,
+  hasTauri,
+  listScanners,
+  openScanApp,
+  type ScannerListResult,
+} from "../ipc/commands";
 import { useModalEscape } from "./useModalEscape";
 
 /**
@@ -91,6 +102,13 @@ function makeJpegEncoder(quality: number): ScanEncoder {
 const PREVIEW_W = 520;
 
 export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: ScanDialogProps) {
+  const [sourceMode, setSourceMode] = useState<ScanSourceMode>("camera");
+  const [scannerList, setScannerList] = useState<ScannerListResult | null>(null);
+  const [selectedScannerId, setSelectedScannerId] = useState<string>("");
+  const [scannerDpi, setScannerDpi] = useState<number>(300);
+  const [scannerColor, setScannerColor] = useState<string>("Color");
+  const [scanningHw, setScanningHw] = useState(false);
+
   const [state, setState] = useState<ScanDialogState>(initialScanState);
   const [devices, setDevices] = useState<CameraDevice[]>([]);
   const [activeDeviceId, setActiveDeviceId] = useState<string | null>(null);
@@ -128,15 +146,21 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
   useEffect(() => {
     if (!open) return;
     setError(null);
+    setSourceMode("camera");
+    setScanningHw(false);
     setState(initialScanState());
     pixelsRef.current.clear();
     setLastScan(null);
     setFrame(null);
     setActiveDeviceId(null);
+    void listScanners().then((res) => {
+      setScannerList(res);
+      if (res.devices[0]) setSelectedScannerId(res.devices[0].id);
+    });
   }, [open]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || sourceMode !== "camera") return;
     let cancelled = false;
     setError(null);
 
@@ -174,7 +198,7 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
       streamRef.current?.stop();
       streamRef.current = null;
     };
-  }, [open, state.deviceId]);
+  }, [open, sourceMode, state.deviceId]);
 
   const resolution = useMemo(
     () => resolutionFor(frame?.width ?? 0, state.sheetId),
@@ -228,6 +252,74 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
     setState((prev) => ({ ...prev, shots: [...prev.shots, shot] }));
   };
 
+  const refreshScanners = async () => {
+    setError(null);
+    const res = await listScanners();
+    setScannerList(res);
+    if (res.devices[0] && !res.devices.some((d) => d.id === selectedScannerId)) {
+      setSelectedScannerId(res.devices[0].id);
+    }
+  };
+
+  const captureFromScanner = async () => {
+    if (!selectedScannerId || scanningHw) return;
+    setError(null);
+    setScanningHw(true);
+    try {
+      const acquired = await acquireFromScanner(selectedScannerId, scannerDpi, scannerColor);
+      const ab = base64ToArrayBuffer(acquired.pngBase64);
+      const blob = new Blob([ab], { type: "image/png" });
+      const bmp = await createImageBitmap(blob);
+      const c = document.createElement("canvas");
+      c.width = bmp.width;
+      c.height = bmp.height;
+      const ctx = c.getContext("2d");
+      if (!ctx) {
+        bmp.close();
+        throw new Error("Canvas context unavailable for scanned PNG decode.");
+      }
+      ctx.drawImage(bmp, 0, 0);
+      bmp.close();
+      const imgData = ctx.getImageData(0, 0, c.width, c.height);
+      const image: Bitmap = { width: c.width, height: c.height, data: imgData.data };
+      const id = `scan-${Date.now()}-${state.shots.length}`;
+      pixelsRef.current.set(id, image);
+
+      let thumb = "";
+      const tw = 96;
+      const th = Math.max(1, Math.round((c.height / c.width) * tw));
+      const tCanvas = canvasRef.current;
+      if (tCanvas) {
+        tCanvas.width = tw;
+        tCanvas.height = th;
+        const tCtx = tCanvas.getContext("2d");
+        if (tCtx) {
+          tCtx.drawImage(c, 0, 0, tw, th);
+          thumb = tCanvas.toDataURL("image/png");
+        }
+      }
+      setLastScan(`Acquired ${c.width}×${c.height} px @ ${acquired.dpi} DPI from ${acquired.deviceId}.`);
+      setState((prev) => ({
+        ...prev,
+        shots: [...prev.shots, { id, width: c.width, height: c.height, dpi: acquired.dpi, thumb }],
+      }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setScanningHw(false);
+    }
+  };
+
+  const launchOsScanApp = async () => {
+    setError(null);
+    try {
+      const msg = await openScanApp();
+      setLastScan(msg);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   const removeShot = (id: string) => {
     pixelsRef.current.delete(id);
     setState((prev) => ({ ...prev, shots: prev.shots.filter((s) => s.id !== id) }));
@@ -242,7 +334,7 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
       /* ⚠ The DPI travels WITH the page, because it is what decides the page's
          real size — and a wrongly-sized page makes every measurement taken on it
          wrong, silently. `scanToPdf.ts`'s header carries the argument. */
-      pages.push({ image, dpi: resolution.dpi });
+      pages.push({ image, dpi: s.dpi ?? resolution.dpi });
     }
     if (pages.length === 0) return;
     const encode = state.compression === "jpeg" ? makeJpegEncoder(state.jpegQuality) : undefined;
@@ -263,6 +355,25 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
       <div className="modal modal-wide" role="dialog" aria-modal="true" aria-label="From Scanner or Camera" onClick={(e) => e.stopPropagation()} onKeyDown={onKey}>
         <header className="modal-head">
           <strong>From Scanner or Camera</strong>
+          <span className="spacer" />
+          <div className="ai-chip-row" role="group" aria-label="Capture source">
+            <button
+              type="button"
+              className={`ai-chip${sourceMode === "camera" ? " ai-chip--active" : ""}`}
+              data-testid="scan-source-camera"
+              onClick={() => setSourceMode("camera")}
+            >
+              Camera
+            </button>
+            <button
+              type="button"
+              className={`ai-chip${sourceMode === "scanner" ? " ai-chip--active" : ""}`}
+              data-testid="scan-source-scanner"
+              onClick={() => setSourceMode("scanner")}
+            >
+              Hardware Scanner
+            </button>
+          </div>
         </header>
         <div className="modal-body">
           {error ? (
@@ -271,139 +382,202 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
             </p>
           ) : null}
 
-          {/* The preview, with the four handles over it. */}
-          <div
-            data-testid="scan-preview"
-            style={{ position: "relative", width: PREVIEW_W, maxWidth: "100%", userSelect: "none" }}
-            onPointerMove={(e) => {
-              if (dragging === null || state.quad === null || !frame) return;
-              const box = e.currentTarget.getBoundingClientRect();
-              setState((prev) => ({
-                ...prev,
-                quad: prev.quad === null ? null : moveCorner(prev.quad, dragging, toFrame(e, box), frame),
-              }));
-            }}
-            onPointerUp={() => setDragging(null)}
-            onPointerLeave={() => setDragging(null)}
-          >
-            <video
-              ref={videoRef}
-              data-testid="scan-video"
-              playsInline
-              muted
-              style={{ width: "100%", display: "block", background: "var(--surface-2)" }}
-            />
-            {state.quad?.map((p, i) => (
+          {sourceMode === "scanner" ? (
+            <section>
+              <p className="hint" data-testid="scan-scanner-status">
+                {scannerStatus(typeof navigator === "undefined" ? "" : navigator.platform, hasTauri())}
+              </p>
+              <p className="hint">
+                {scannerList ? `${scannerList.backend.toUpperCase()}: ${scannerList.message}` : "Probing hardware scanners…"}
+              </p>
+              <label className="frow">
+                <span>Scanner device</span>
+                <select
+                  value={selectedScannerId}
+                  disabled={!scannerList || scannerList.devices.length === 0}
+                  onChange={(e) => setSelectedScannerId(e.target.value)}
+                >
+                  {!scannerList || scannerList.devices.length === 0 ? (
+                    <option value="">No scanner devices detected</option>
+                  ) : (
+                    scannerList.devices.map((dev) => (
+                      <option key={dev.id} value={dev.id}>
+                        {dev.name}
+                      </option>
+                    ))
+                  )}
+                </select>
+              </label>
+              <label className="frow">
+                <span>Resolution (DPI)</span>
+                <select value={String(scannerDpi)} onChange={(e) => setScannerDpi(Number(e.target.value) || 300)}>
+                  {SCANNER_DPI_CHOICES.map((d) => (
+                    <option key={d} value={String(d)}>
+                      {d} DPI
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="frow">
+                <span>Color mode</span>
+                <select value={scannerColor} onChange={(e) => setScannerColor(e.target.value)}>
+                  {SCANNER_COLOR_MODES.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="pnl-btnrow">
+                <button type="button" className="tool" onClick={() => void refreshScanners()}>
+                  Refresh Scanners
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={!hasTauri() || !selectedScannerId || scanningHw}
+                  onClick={() => void captureFromScanner()}
+                >
+                  {scanningHw ? "Scanning…" : "Scan Page"}
+                </button>
+                {hasTauri() && (
+                  <button type="button" className="tool" onClick={() => void launchOsScanApp()}>
+                    Open OS Scan App…
+                  </button>
+                )}
+              </div>
+            </section>
+          ) : (
+            <>
+              {/* The preview, with the four handles over it. */}
               <div
-                key={i}
-                data-testid={`scan-handle-${i}`}
-                role="slider"
-                tabIndex={0}
-                aria-label={["Top left", "Top right", "Bottom right", "Bottom left"][i]}
-                aria-valuenow={Math.round(p.x)}
-                onPointerDown={() => setDragging(i)}
-                style={{
-                  position: "absolute",
-                  left: p.x * scale - 7,
-                  top: p.y * scale - 7,
-                  width: 14,
-                  height: 14,
-                  borderRadius: 7,
-                  border: "2px solid var(--accent)",
-                  background: "var(--surface-1)",
-                  cursor: "grab",
+                data-testid="scan-preview"
+                style={{ position: "relative", width: PREVIEW_W, maxWidth: "100%", userSelect: "none" }}
+                onPointerMove={(e) => {
+                  if (dragging === null || state.quad === null || !frame) return;
+                  const box = e.currentTarget.getBoundingClientRect();
+                  setState((prev) => ({
+                    ...prev,
+                    quad: prev.quad === null ? null : moveCorner(prev.quad, dragging, toFrame(e, box), frame),
+                  }));
                 }}
-              />
-            ))}
-          </div>
+                onPointerUp={() => setDragging(null)}
+                onPointerLeave={() => setDragging(null)}
+              >
+                <video
+                  ref={videoRef}
+                  data-testid="scan-video"
+                  playsInline
+                  muted
+                  style={{ width: "100%", display: "block", background: "var(--surface-2)" }}
+                />
+                {state.quad?.map((p, i) => (
+                  <div
+                    key={i}
+                    data-testid={`scan-handle-${i}`}
+                    role="slider"
+                    tabIndex={0}
+                    aria-label={["Top left", "Top right", "Bottom right", "Bottom left"][i]}
+                    aria-valuenow={Math.round(p.x)}
+                    onPointerDown={() => setDragging(i)}
+                    style={{
+                      position: "absolute",
+                      left: p.x * scale - 7,
+                      top: p.y * scale - 7,
+                      width: 14,
+                      height: 14,
+                      borderRadius: 7,
+                      border: "2px solid var(--accent)",
+                      background: "var(--surface-1)",
+                      cursor: "grab",
+                    }}
+                  />
+                ))}
+              </div>
 
-          {problem ? (
-            <p className="hint warn" data-testid="scan-quad-problem">
-              {problem}
-            </p>
-          ) : null}
+              {problem ? (
+                <p className="hint warn" data-testid="scan-quad-problem">
+                  {problem}
+                </p>
+              ) : null}
 
-          {/* ⚠⚠ §H5.2: "every branch here ends somewhere useful". The row is
-              called From Scanner/Camera and this build has no scanner, so the
-              person who came here for one is told, and given a path that
-              already works. */}
-          <p className="hint" data-testid="scan-scanner-status">
-            {scannerStatus(typeof navigator === "undefined" ? "" : navigator.platform)}
-          </p>
+              <p className="hint" data-testid="scan-scanner-status">
+                {scannerStatus(typeof navigator === "undefined" ? "" : navigator.platform, hasTauri())}
+              </p>
 
-          <label className="frow">
-            <span>Camera</span>
-            <select
-              data-testid="scan-device"
-              value={state.deviceId ?? activeDeviceId ?? ""}
-              disabled={devices.length === 0}
-              onChange={(e) => setState((p) => ({ ...p, deviceId: e.target.value }))}
-            >
-              {devices.map((d, i) => (
-                <option key={d.id} value={d.id}>
-                  {d.label === "" ? `Camera ${i + 1}` : d.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          {!labelsKnown && devices.length > 0 ? (
-            <p className="hint" data-testid="scan-labels-hint">
-              Allow camera access to see the device names.
-            </p>
-          ) : null}
+              <label className="frow">
+                <span>Camera</span>
+                <select
+                  data-testid="scan-device"
+                  value={state.deviceId ?? activeDeviceId ?? ""}
+                  disabled={devices.length === 0}
+                  onChange={(e) => setState((p) => ({ ...p, deviceId: e.target.value }))}
+                >
+                  {devices.map((d, i) => (
+                    <option key={d.id} value={d.id}>
+                      {d.label === "" ? `Camera ${i + 1}` : d.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {!labelsKnown && devices.length > 0 ? (
+                <p className="hint" data-testid="scan-labels-hint">
+                  Allow camera access to see the device names.
+                </p>
+              ) : null}
 
-          {/* ⚠⚠ The sheet size is what makes the resolution figure below mean
-              anything, so it sits immediately above it. */}
-          <label className="frow">
-            <span>Sheet size</span>
-            <select
-              data-testid="scan-sheet"
-              value={state.sheetId}
-              onChange={(e) => setState((p) => ({ ...p, sheetId: e.target.value }))}
-            >
-              {SHEET_CHOICES.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <p className={resolution.verdict === "ocr" ? "hint" : "hint warn"} data-testid="scan-resolution">
-            {resolution.sentence}
-          </p>
+              <label className="frow">
+                <span>Sheet size</span>
+                <select
+                  data-testid="scan-sheet"
+                  value={state.sheetId}
+                  onChange={(e) => setState((p) => ({ ...p, sheetId: e.target.value }))}
+                >
+                  {SHEET_CHOICES.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className={resolution.verdict === "ocr" ? "hint" : "hint warn"} data-testid="scan-resolution">
+                {resolution.sentence}
+              </p>
 
-          <label className="frow">
-            <span>Correct perspective</span>
-            <input
-              type="checkbox"
-              data-testid="scan-perspective"
-              checked={state.post.perspective !== false}
-              onChange={(e) => setState((p) => ({ ...p, post: { ...p.post, perspective: e.target.checked } }))}
-            />
-          </label>
-          <label className="frow">
-            <span>Straighten</span>
-            <input
-              type="checkbox"
-              data-testid="scan-deskew"
-              checked={state.post.deskew === true}
-              onChange={(e) => setState((p) => ({ ...p, post: { ...p.post, deskew: e.target.checked } }))}
-            />
-          </label>
-          {caveat ? (
-            <p className="hint warn" data-testid="scan-deskew-caveat">
-              {caveat}
-            </p>
-          ) : null}
-          <label className="frow">
-            <span>Remove specks</span>
-            <input
-              type="checkbox"
-              data-testid="scan-despeckle"
-              checked={state.post.despeckle === true}
-              onChange={(e) => setState((p) => ({ ...p, post: { ...p.post, despeckle: e.target.checked } }))}
-            />
-          </label>
+              <label className="frow">
+                <span>Correct perspective</span>
+                <input
+                  type="checkbox"
+                  data-testid="scan-perspective"
+                  checked={state.post.perspective !== false}
+                  onChange={(e) => setState((p) => ({ ...p, post: { ...p.post, perspective: e.target.checked } }))}
+                />
+              </label>
+              <label className="frow">
+                <span>Straighten</span>
+                <input
+                  type="checkbox"
+                  data-testid="scan-deskew"
+                  checked={state.post.deskew === true}
+                  onChange={(e) => setState((p) => ({ ...p, post: { ...p.post, deskew: e.target.checked } }))}
+                />
+              </label>
+              {caveat ? (
+                <p className="hint warn" data-testid="scan-deskew-caveat">
+                  {caveat}
+                </p>
+              ) : null}
+              <label className="frow">
+                <span>Remove specks</span>
+                <input
+                  type="checkbox"
+                  data-testid="scan-despeckle"
+                  checked={state.post.despeckle === true}
+                  onChange={(e) => setState((p) => ({ ...p, post: { ...p.post, despeckle: e.target.checked } }))}
+                />
+              </label>
+            </>
+          )}
 
           <label className="frow">
             <span>Add</span>
@@ -489,9 +663,11 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
           ) : null}
         </div>
         <footer className="modal-foot">
-          <button type="button" className="btn" data-testid="scan-capture" disabled={!frame} onClick={() => void capture()}>
-            Take photograph
-          </button>
+          {sourceMode === "camera" && (
+            <button type="button" className="btn" data-testid="scan-capture" disabled={!frame} onClick={() => void capture()}>
+              Take photograph
+            </button>
+          )}
           <span className="spacer" />
           <button type="button" className="tool" onClick={onClose}>
             Cancel

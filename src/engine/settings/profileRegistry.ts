@@ -140,6 +140,8 @@ export const ViewLayoutSchema = z
       .object({
         markupList: z.boolean(),
         viewport: z.boolean(),
+        // ⚠ Defaulted, not required: every profile written before Cursor mode existed omits it.
+        cursorMode: z.boolean().default(true),
         layout: z.boolean(),
         pages: z.boolean(),
         zoom: z.boolean(),

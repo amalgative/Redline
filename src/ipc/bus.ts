@@ -112,6 +112,13 @@ export type AppEvents = {
   /** The Pages panel asked to insert pages from another PDF (combine). App owns
    *  the file dialog + aux-source load, then dispatches page.insertExternal. */
   "pages:insertExternalRequest": { docId: string; at: number };
+  /** External PDFs / images / convertible files dropped directly onto the Pages
+   *  panel — App normalises them into PDF chunks and inserts at `at`. */
+  "pages:insertDroppedFiles": {
+    docId: string;
+    at: number;
+    entries: { name: string; bytes: Uint8Array }[];
+  };
   /** Set Scale tool measured a known distance — open the calibration dialog.
    *  `points` are canonical PDF points; their distance is the page-point length.
    *  `regionRect` (canonical) present → calibrating a per-region Viewport. */
@@ -445,6 +452,8 @@ export type AppEvents = {
     y?: number;
     fit?: "page" | "width" | "custom";
   };
+  /** Open the Keyboard Shortcuts Reference modal dialog. */
+  "ui:openShortcuts": void;
 };
 
 export const bus = new EventBus<AppEvents>();

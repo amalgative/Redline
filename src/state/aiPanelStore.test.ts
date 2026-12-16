@@ -10,6 +10,7 @@ import {
   ASK_MODE,
   entriesFromAsk,
   entriesFromTurn,
+  formatTranscriptMarkdown,
   resetTranscriptIds,
   turnSummary,
   useAiPanelStore,
@@ -521,4 +522,47 @@ test("⚠ a first question sends NO history key at all", async () => {
   const sent = calls.find((c) => c.name === "ai.runProfile");
   assert.ok(sent);
   assert.equal("history" in sent.params, false);
+});
+
+test("contextScope attaches page text and effort overrides pass cleanly, then resets cleanly", async () => {
+  const calls: { name: string; params: Record<string, unknown> }[] = [];
+  const dispatch = async (name: string, params: Record<string, unknown>) => {
+    calls.push({ name, params });
+    if (name === "view.get") return { ok: true as const, result: { currentPage: 1 } };
+    if (name === "page.getText") return { ok: true as const, result: { text: "SHEET A-101 NOTES" } };
+    return { ok: true as const, result: { events: [], stopReason: "end_turn" } };
+  };
+  const st = useAiPanelStore;
+  try {
+    st.setState({
+      entries: [],
+      mode: "docExplainer",
+      contextScope: "page",
+      effort: "low",
+      draft: "What sheet is this?",
+      running: false,
+    });
+    await st.getState().send(dispatch as never);
+    const sent = calls.find((c) => c.name === "ai.runProfile");
+    assert.ok(sent);
+    assert.match(String(sent.params.prompt), /\[Active Page 2 Text\]/);
+    assert.match(String(sent.params.prompt), /SHEET A-101 NOTES/);
+    assert.equal(sent.params.effort, "low");
+
+    await st.getState().placeAsNote("Check footing depth.", dispatch as never);
+    const drawCall = calls.find((c) => c.name === "markup.draw");
+    assert.ok(drawCall);
+    assert.equal(drawCall.params.type, "callout");
+    assert.equal(drawCall.params.content, "Check footing depth.");
+
+    const md = formatTranscriptMarkdown([
+      { id: 1, kind: "prompt", text: "Hi", mode: "ask" },
+      { id: 2, kind: "text", text: "Hello!" },
+    ]);
+    assert.match(md, /# AI Assistant Transcript/);
+    assert.match(md, /## You \(ask\)/);
+    assert.match(md, /Hello!/);
+  } finally {
+    st.setState({ contextScope: "none", effort: "high", entries: [], draft: "", running: false });
+  }
 });

@@ -123,6 +123,7 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
 
   useEffect(() => bus.on("document:bytesChanged", () => void refresh()), [refresh]);
   useEffect(() => bus.on("signatures:changed", () => void refresh()), [refresh]);
+  useEffect(() => bus.on("digitalIds:changed", () => void refresh()), [refresh]);
 
   useEffect(() => {
     const off = bus.on("forms:fieldPlaced", (e) => {

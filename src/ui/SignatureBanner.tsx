@@ -103,6 +103,7 @@ export function SignatureBanner() {
 
   useEffect(() => bus.on("document:bytesChanged", () => void refresh()), [refresh]);
   useEffect(() => bus.on("signatures:changed", () => void refresh()), [refresh]);
+  useEffect(() => bus.on("digitalIds:changed", () => void refresh()), [refresh]);
   useEffect(
     () =>
       bus.on("forms:fieldPlaced", (e) => {

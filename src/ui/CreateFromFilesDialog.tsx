@@ -1,7 +1,18 @@
 import { useEffect, useState } from "react";
-import { createPdfFromInputs, type ConvertibleFileInput } from "../engine/export/createFromFiles";
+import { PDFDocument } from "pdf-lib";
+import {
+  classifyExternalBridgeFile,
+  createPdfFromInputs,
+} from "../engine/export/createFromFiles";
 import { PAGE_TEMPLATES } from "../engine/export/newPdf";
-import { pickConvertibleFiles, readFileBytes } from "../ipc/commands";
+import {
+  convertFileToPdf,
+  converterProbe,
+  hasTauri,
+  pickConvertibleFiles,
+  readFileBytes,
+  type ConverterAvailability,
+} from "../ipc/commands";
 import { Select } from "./common/Select";
 import { fileNameOf } from "./shell/appDocumentHelpers";
 import { useModalEscape } from "./useModalEscape";
@@ -51,6 +62,7 @@ export function CreateFromFilesDialog({ open, onClose, onCreated, onError }: Pro
   const [pageSize, setPageSize] = useState<string>("fit-image");
   const [orientation, setOrientation] = useState<"auto" | "portrait" | "landscape">("auto");
   const [busy, setBusy] = useState(false);
+  const [bridge, setBridge] = useState<ConverterAvailability | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -58,6 +70,11 @@ export function CreateFromFilesDialog({ open, onClose, onCreated, onError }: Pro
     setPageSize("fit-image");
     setOrientation("auto");
     setBusy(false);
+    let cancelled = false;
+    void converterProbe().then((res) => {
+      if (!cancelled) setBridge(res);
+    });
+    return () => { cancelled = true; };
   }, [open]);
 
   useModalEscape(open && !busy, onClose);
@@ -100,18 +117,30 @@ export function CreateFromFilesDialog({ open, onClose, onCreated, onError }: Pro
     if (!files.length || busy) return;
     setBusy(true);
     try {
-      const inputs: ConvertibleFileInput[] = [];
+      const merged = await PDFDocument.create();
       for (const f of files) {
-        const ab = await readFileBytes(f.path);
-        inputs.push({ name: f.name, bytes: new Uint8Array(ab) });
+        const extKind = classifyExternalBridgeFile(f.name);
+        if (extKind !== null) {
+          const pdfAb = await convertFileToPdf(f.path);
+          const src = await PDFDocument.load(pdfAb);
+          const pages = await merged.copyPages(src, src.getPageIndices());
+          for (const p of pages) merged.addPage(p);
+        } else {
+          const ab = await readFileBytes(f.path);
+          const chunk = await createPdfFromInputs([{ name: f.name, bytes: new Uint8Array(ab) }], {
+            pageSize,
+            orientation,
+            transcodeImageToPng: typeof createImageBitmap === "function" ? decodeWebpToPng : undefined,
+          });
+          const src = await PDFDocument.load(chunk.bytes);
+          const pages = await merged.copyPages(src, src.getPageIndices());
+          for (const p of pages) merged.addPage(p);
+        }
       }
-      const res = await createPdfFromInputs(inputs, {
-        pageSize,
-        orientation,
-        transcodeImageToPng: typeof createImageBitmap === "function" ? decodeWebpToPng : undefined,
-      });
-      const outBuf = res.bytes.buffer.slice(res.bytes.byteOffset, res.bytes.byteOffset + res.bytes.byteLength) as ArrayBuffer;
-      await onCreated(res.suggestedName, outBuf);
+      const saved = await merged.save();
+      const baseName = files.length === 1 ? `${files[0]!.name.replace(/\.[^.]+$/, "")}.pdf` : "Combined-Files.pdf";
+      const outBuf = saved.buffer.slice(saved.byteOffset, saved.byteOffset + saved.byteLength) as ArrayBuffer;
+      await onCreated(baseName, outBuf);
       onClose();
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
@@ -131,9 +160,16 @@ export function CreateFromFilesDialog({ open, onClose, onCreated, onError }: Pro
       >
         <header className="modal-head">
           <strong>Create PDF from Files</strong>
-          <span className="hint">PNG, JPEG, WebP, Markdown, Text, HTML, CSV</span>
+          <span className="hint">PNG, JPEG, WebP, Markdown, Text, HTML, CSV, Office, CAD</span>
         </header>
         <div className="modal-body">
+          <p className="hint" data-testid="cff-bridge-status">
+            {!hasTauri()
+              ? "Built-in conversion supports PNG, JPEG, WebP, Markdown, Text, HTML, and CSV in browser mode. Office & DXF/DWG bridges require the desktop app."
+              : bridge === null
+                ? "Checking local Office & CAD CLI bridges…"
+                : `Desktop bridges — Office: ${bridge.officeAvailable ? (bridge.officeTool ?? "ready") : "install LibreOffice"}, CAD: ${bridge.cadAvailable ? (bridge.cadTool ?? "ready") : "install dwg2pdf"}`}
+          </p>
           <div className="frow">
             <button type="button" className="tool" disabled={busy} onClick={() => void addFiles()}>
               + Add Files…

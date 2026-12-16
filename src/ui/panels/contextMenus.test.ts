@@ -84,6 +84,8 @@ const EXEMPT: Record<string, string> = {
    * document, so there is nothing a document-object menu could act on.
    */
   "DigitalIds.tsx": "a section of SignaturesPanel — stored credentials, not document objects",
+  "AttachmentsPanel.tsx": "dockable panel wrapper — delegates all attachment rows and context menus to FileAttachments.tsx",
+  "PrintProductionPanel.tsx": "prepress inspection, output preview toggles, and ink coverage readout, not a document-object list",
 };
 
 const panels = files.filter((f) => !(f in EXEMPT));

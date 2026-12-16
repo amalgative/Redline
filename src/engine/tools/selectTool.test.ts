@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { setGrip } from "../render/renderStyle.ts";
 import { SelectTool } from "./selectTool.ts";
 import type { ToolContext } from "./Tool.ts";
 import type { Markup } from "../scene/markup.ts";
@@ -83,4 +84,30 @@ test("SelectTool Shift+click and Ctrl+click add and toggle markups in selection"
   tool.onPointerDown({ x: 20, y: 65 }, h.ctx);
   tool.onPointerUp({ x: 20, y: 65 }, h.ctx);
   assert.deepEqual(h.getSel(), ["a"]);
+});
+
+test("SelectTool resize hit tolerance scales up with configured gripSize", () => {
+  const m = rect("r1", 20);
+  // Bottom-right corner grip sits at (x=60, y=90). With standard 4px grip,
+  // 10px away is outside hit tolerance (6px); with 10px grip (tol=12px), it hits.
+  let modified = 0;
+  const h = makeHarness([m], ["r1"]);
+  h.ctx.pushModify = () => { modified += 1; };
+
+  setGrip("#10b981", 4);
+  const tSmall = new SelectTool();
+  tSmall.onPointerDown({ x: 70, y: 90 }, h.ctx);
+  tSmall.onPointerMove({ x: 80, y: 90 }, h.ctx);
+  tSmall.onPointerUp({ x: 80, y: 90 }, h.ctx);
+  assert.equal(modified, 0, "default 4px grip should not grab at 10px distance");
+
+  setGrip("#10b981", 10);
+  h.ctx.setSelection(["r1"]);
+  const tLarge = new SelectTool();
+  tLarge.onPointerDown({ x: 70, y: 90 }, h.ctx);
+  tLarge.onPointerMove({ x: 80, y: 90 }, h.ctx);
+  tLarge.onPointerUp({ x: 80, y: 90 }, h.ctx);
+  assert.equal(modified, 1, "10px grip should resize cleanly when grabbed at 10px offset");
+
+  setGrip("#10b981", 4);
 });

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { PDFDocument } from "pdf-lib";
 import {
   classifyDropOrInputFile,
+  classifyExternalBridgeFile,
   createPdfFromInputs,
   htmlToBlocks,
   markdownToBlocks,
@@ -62,4 +63,13 @@ test("createPdfFromInputs converts PNG + Markdown + CSV + HTML + TXT into a mult
   assert.ok(res.pageCount >= 5);
   const parsed = await PDFDocument.load(res.bytes);
   assert.equal(parsed.getPageCount(), res.pageCount);
+});
+
+test("classifyExternalBridgeFile detects Office and CAD formats cleanly", () => {
+  assert.equal(classifyExternalBridgeFile("Specs.docx"), "office");
+  assert.equal(classifyExternalBridgeFile("Estimate.XLSX"), "office");
+  assert.equal(classifyExternalBridgeFile("Deck.pptx"), "office");
+  assert.equal(classifyExternalBridgeFile("FloorPlan.dxf"), "cad");
+  assert.equal(classifyExternalBridgeFile("Detail.DWG"), "cad");
+  assert.equal(classifyExternalBridgeFile("photo.png"), null);
 });

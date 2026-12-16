@@ -1,7 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PDFDocument, PDFName, PDFString } from "pdf-lib";
-import { addAttachment, deleteAttachment, formatSize, isSaveable, readAttachments, unsaveableReason } from "./attachments.ts";
+import {
+  addAttachment,
+  deleteAttachment,
+  filterAttachments,
+  formatSize,
+  isInternalAttachment,
+  isSaveable,
+  readAttachments,
+  unsaveableReason,
+  type PdfAttachment,
+} from "./attachments.ts";
 
 /**
  * Reading a PDF's embedded files (§1109-1121).
@@ -441,4 +451,19 @@ test("⛔ a CYCLIC /Kids name tree does not crash the reader — every PDF here 
   // reader that swallowed the cycle by returning nothing would pass a
   // "did not throw" check while silently hiding the file.
   assert.deepEqual(list.map((a) => a.name), ["a.txt"], "the cycle changed what was read");
+});
+
+test("filterAttachments hides internal payloads unless includeInternal and matches search", () => {
+  const list: PdfAttachment[] = [
+    { name: "amalgative-markups.json", description: "markups", bytes: enc("{}"), mime: "application/json", external: false },
+    { name: "amalgative-flatten-recovery.json", description: "flatten", bytes: enc("{}"), mime: "application/json", external: false },
+    { name: "A101-Schedule.csv", description: "Door hardware schedule", bytes: enc("id,size"), mime: "text/csv", external: false },
+    { name: "Detail.png", description: "Flashing section", bytes: enc("png"), mime: "image/png", page: 2, external: false },
+  ];
+  assert.equal(isInternalAttachment("amalgative-markups.json"), true);
+  assert.equal(isInternalAttachment("A101-Schedule.csv"), false);
+  assert.deepEqual(filterAttachments(list).map((a) => a.name), ["A101-Schedule.csv", "Detail.png"]);
+  assert.equal(filterAttachments(list, { includeInternal: true }).length, 4);
+  assert.deepEqual(filterAttachments(list, { query: "hardware" }).map((a) => a.name), ["A101-Schedule.csv"]);
+  assert.deepEqual(filterAttachments(list, { query: "image/png" }).map((a) => a.name), ["Detail.png"]);
 });

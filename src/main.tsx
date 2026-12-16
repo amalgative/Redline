@@ -49,6 +49,13 @@ if (!hasTauri()) {
             useAppStore.getState().setNotice(UPDATE_NOTICE, "reload");
           }
         });
+        return navigator.serviceWorker.ready.then((readyReg) => {
+          const entry =
+            document.querySelector('script[type="module"][src^="/assets/"]')?.getAttribute("src") ?? null;
+          if (entry && readyReg.active) {
+            readyReg.active.postMessage({ type: "PRECACHE", entry });
+          }
+        });
       })
       .catch(() => undefined);
   }

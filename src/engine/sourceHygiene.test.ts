@@ -464,39 +464,6 @@ const UNBUILT: readonly UnbuiltClaim[] = [
        a threshold exists and this claim has become false. */
     probe: /sauvola|adaptiveThreshold\s*\(|binarise\s*\(|binarize\s*\(/i,
   },
-  {
-    /**
-     * ⚠ §H5's SCANNER — Phases 2 and 3. Phase 1 (camera) ships; the row is
-     * called *From Scanner/Camera* and delivers a camera, so `scannerStatus()`
-     * says so and names a path that already works.
-     * ⚠⚠ **The two things §H5.2 offers are deliberately NOT built**, and each for
-     * a measured reason: the "open the OS scan app" button needs a Tauri command
-     * that launches an APPLICATION (`openExternal` takes a URL), which nothing in
-     * this environment can test — shipping an untested launcher for three
-     * platforms is how two of them turn out broken; and folder-watching is Hot
-     * Folders, a feature in its own right. Phase 2 is SANE over `scanimage` and
-     * needs Linux AND a scanner.
-     */
-    files: ["scanDialogModel.ts"],
-    why:
-      "spec_hard §H5 Phases 2 (SANE on Linux) and 3 (hand off to the OS scan app / watch a folder) are " +
-      "unbuilt; Phase 1's camera ships. `scannerStatus()` states that on screen and names the path that " +
-      "DOES work — scan to a PDF, then Document ▸ Insert ▸ Pages from PDF… — which is §H5.2's rule that " +
-      "every branch ends somewhere useful. ⚠ The button is deliberately absent rather than deferred " +
-      "quietly: launching an application is not `openExternal`'s job and no test here can exercise it.",
-    matches: /scanner|SANE|folder|button/i,
-    /**
-     * ⚠⚠⚠ The probe names only what an IMPLEMENTATION would contain — and the
-     * first version did not, which this guard caught within the minute. It
-     * carried `\bscanimage\b`, and the word appears in the very comment that
-     * makes the claim, so the guard reported *"this subsystem now HAS an
-     * implementation"* about a sentence. **The §H4d entry above records the
-     * opposite failure — a probe that guessed a function name from prose and
-     * matched nothing — and this is its mirror: a probe that matched the prose
-     * itself.** A probe term must be a thing only code says.
-     */
-    probe: /\bscan\.listSources\b|\bscan\.acquire\b|\bopenScanApp\s*\(|\blistScanners\s*\(/,
-  },
 ];
 
 /**

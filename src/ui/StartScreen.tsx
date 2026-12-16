@@ -5,6 +5,7 @@ import { CHROMIUM_HINT, chromiumHintWanted } from "../ipc/browserFiles";
 import { bus } from "../ipc/bus";
 import { useUpdaterStore } from "../state/updaterStore";
 import { startScreenUpdateLabel } from "./startScreenUpdateOffer";
+import { useT } from "./useT";
 
 /**
  * What the window shows with no document open — New, Open, and the recent list.
@@ -75,6 +76,7 @@ import { startScreenUpdateLabel } from "./startScreenUpdateOffer";
  */
 export function StartScreen() {
   const shell = useShell();
+  const t = useT();
   const recent = useRecentFilesStore((s) => s.recent);
   const sessionCount = useSessionStore((s) => s.session.previous.length);
   const clear = useRecentFilesStore((s) => s.clear);
@@ -89,25 +91,25 @@ export function StartScreen() {
       <div className="start-screen">
         <div className="start-head">
           <strong>Amalgative Redline</strong>
-          <span className="hint">No document open.</span>
+          <span className="hint">{t("start.noDoc")}</span>
         </div>
 
         <div className="start-actions">
           <button className="btn" onClick={() => shell.newPdf()}>
-            New PDF…
+            {t("start.newPdf")}
           </button>
           <button className="btn" onClick={() => shell.openDocument()}>
-            Open…
+            {t("start.open")}
           </button>
           <button type="button" className="tool" onClick={() => shell.createFromFiles()}>
-            From Files…
+            {t("start.fromFiles")}
           </button>
           <button type="button" className="tool" onClick={() => shell.combineDocuments()}>
-            Combine PDFs…
+            {t("start.combine")}
           </button>
           {sessionCount > 0 && (
             <button type="button" className="tool" onClick={() => shell.reopenLastSession()}>
-              Reopen Last Session ({sessionCount})
+              {t("start.reopenSession", { count: sessionCount })}
             </button>
           )}
           <button
@@ -116,7 +118,7 @@ export function StartScreen() {
             title="Command Palette (Ctrl+K / ⌘K)"
             onClick={() => bus.emit("commandPalette:open", undefined)}
           >
-            Commands
+            {t("start.commands")}
           </button>
           {/*
             ⚠ ABSENT, not disabled, when there is no offer — the same rule as Clear below.
@@ -136,9 +138,11 @@ export function StartScreen() {
             pointed to Chromium — see browserFiles.ts. */}
         {chromiumHintWanted() && <span className="hint start-browser-hint">{CHROMIUM_HINT}</span>}
 
+        <p className="hint" data-testid="start-drop-hint">{t("start.dropHint")}</p>
+
         <div className="start-recent">
           <div className="start-recent-head">
-            <span className="hint">Recent</span>
+            <span className="hint">{t("start.recent")}</span>
             {/*
               ⚠ Offered only when there is something to clear. A Clear that is
               always there, greyed, is one more control to read in the emptiest
@@ -146,7 +150,7 @@ export function StartScreen() {
             */}
             {recent.length > 0 && (
               <button className="tool" onClick={() => clear()}>
-                Clear
+                {t("start.clear")}
               </button>
             )}
           </div>
@@ -156,7 +160,7 @@ export function StartScreen() {
              * no recents and that is not a fault; leaving the area blank reads
              * as something that failed to load.
              */
-            <p className="hint">Nothing opened yet — the files you open will be listed here.</p>
+            <p className="hint">{t("start.nothingRecent")}</p>
           ) : (
             <ul className="start-recent-list">
               {recent.map((r) => (

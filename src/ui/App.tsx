@@ -147,6 +147,7 @@ import { summarizeDegrades } from "../engine/export/degradeSummary";
 import { summarizeFontFallbacks } from "../engine/fonts/fontFallbackSummary";
 import type { FontFallback } from "../engine/fonts/prepareFace";
 import { exportFontsNow, pdfaFontSourceNow, useFontStore } from "../state/fontStore";
+import { consumePwaShortcutAction, initPwaLaunchQueue } from "../state/pwaStore";
 import type { AnnotDegrade } from "../engine/export/pdfAnnots";
 import { AddMarkupsCommand } from "../engine/commands/markupCommands";
 import { AddMarkupCommand, ModifyMarkupsCommand } from "../engine/commands/markupCommands";
@@ -183,6 +184,7 @@ import { history } from "../engine/commands/history";
 import { parseSettingsChecked } from "../engine/settings/schema";
 import { bootLoad, bootMessage, bootWarnings, mayOverwrite } from "../engine/settings/bootLoad";
 import { applyTheme, resolveTheme } from "../theme/themes";
+import { applyDocumentLocale } from "../engine/i18n/i18n";
 import { setGrip, setSelectionColor } from "../engine/render/renderStyle";
 import { sceneOf, useSceneStore } from "../state/sceneStore";
 import { useDocumentsStore } from "../state/documentsStore";
@@ -1100,6 +1102,7 @@ export default function App() {
       const theme = useSettingsStore.getState().settings.theme;
       const colors = resolveTheme(theme);
       applyTheme(colors);
+      applyDocumentLocale(useSettingsStore.getState().settings.behavior.language);
       document.documentElement.style.setProperty("--ui-scale", String(theme.scale ?? 1));
       setSelectionColor(colors.selection);
       setGrip(colors.grip, theme.gripSize ?? 4);
@@ -1994,6 +1997,74 @@ export default function App() {
     }
   }, [setError]);
 
+  const transcodeImageForDrop = useMemo(
+    () =>
+      typeof createImageBitmap === "function"
+        ? async (bytes: Uint8Array, mime?: string) => {
+            const blob = new Blob(
+              [bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer],
+              { type: mime || "image/webp" },
+            );
+            const bitmap = await createImageBitmap(blob);
+            const canvas = document.createElement("canvas");
+            canvas.width = bitmap.width;
+            canvas.height = bitmap.height;
+            const ctx = canvas.getContext("2d");
+            if (!ctx) {
+              bitmap.close();
+              throw new Error("Could not initialize image canvas.");
+            }
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(bitmap, 0, 0);
+            bitmap.close();
+            const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+            if (!png) throw new Error("Failed to decode image.");
+            return new Uint8Array(await png.arrayBuffer());
+          }
+        : undefined,
+    [],
+  );
+
+  const insertDroppedIntoPages = useCallback(
+    async (docId: string, at: number, entries: { name: string; bytes: Uint8Array }[]) => {
+      try {
+        setError(null);
+        const { prepareDroppedPages } = await import("../engine/pages/insertDropped");
+        const prepared = await prepareDroppedPages(entries, {
+          transcodeImageToPng: transcodeImageForDrop,
+        });
+        let cursor = Math.max(0, at);
+        for (const chunk of prepared.chunks) {
+          const ab = chunk.bytes.buffer.slice(
+            chunk.bytes.byteOffset,
+            chunk.bytes.byteOffset + chunk.bytes.byteLength,
+          ) as ArrayBuffer;
+          const reg = await registerAuxSource(docId, ab);
+          if (!reg) continue;
+          await conductor.dispatch("page.insertExternal", {
+            docId,
+            at: cursor,
+            source: reg.sourceId,
+            sourcePageCount: reg.pageCount,
+          });
+          cursor += reg.pageCount;
+        }
+        if (prepared.totalPages > 0) {
+          setNotice(
+            `Inserted ${prepared.totalPages} page${prepared.totalPages === 1 ? "" : "s"} from ${prepared.acceptedFiles} dropped file${prepared.acceptedFiles === 1 ? "" : "s"}.`,
+          );
+        }
+        if (prepared.skipped.length > 0) {
+          setError(`Unsupported files skipped: ${prepared.skipped.join(", ")}`);
+        }
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
+    },
+    [setError, setNotice, transcodeImageForDrop],
+  );
+
   const insertLayeredPagesIntoActive = useCallback(async () => {
     const docId = useDocumentsStore.getState().activeDocId;
     const rt = docId ? docRegistry.get(docId) : null;
@@ -2497,6 +2568,12 @@ export default function App() {
       void insertExternalPages(docId, at);
     });
   }, [insertExternalPages]);
+
+  useEffect(() => {
+    return bus.on("pages:insertDroppedFiles", ({ docId, at, entries }) => {
+      void insertDroppedIntoPages(docId, at, entries);
+    });
+  }, [insertDroppedIntoPages]);
 
   // Ctrl/Cmd+S saves the PDF; Ctrl/Cmd+Shift+S is Save As; Ctrl/Cmd+N is New PDF;
   // Clear the Crop Pages armed notice if the user cancels or switches tools.
@@ -3099,9 +3176,9 @@ export default function App() {
     return () => window.removeEventListener("keydown", onCombineKey);
   }, [setCombineError, setCombineOpen]);
 
-  // File drag-and-drop (PDFs/.amed open directly; images/Markdown/text/HTML/CSV convert to PDF)
-  useEffect(() => {
-    const handleDroppedInputs = async (entries: { name: string; bytes: Uint8Array; path?: string }[]) => {
+  // Shared importer for workspace drag-and-drop and PWA file-handler launches.
+  const handleOpenedFileEntries = useCallback(
+    async (entries: { name: string; bytes: Uint8Array; path?: string }[]) => {
       if (!entries.length) return;
       const { classifyDropOrInputFile, createPdfFromInputs } = await import("../engine/export/createFromFiles");
       const convertible: { name: string; bytes: Uint8Array }[] = [];
@@ -3111,12 +3188,11 @@ export default function App() {
           if (entry.path) {
             await openPath(entry.path);
           } else {
-            const buf = entry.bytes.buffer.slice(entry.bytes.byteOffset, entry.bytes.byteOffset + entry.bytes.byteLength) as ArrayBuffer;
-            if (kind === "amed") {
-              await openBytes(uniqueDocumentName(entry.name, openDocumentNames()), buf);
-            } else {
-              await openBytes(uniqueDocumentName(entry.name, openDocumentNames()), buf);
-            }
+            const buf = entry.bytes.buffer.slice(
+              entry.bytes.byteOffset,
+              entry.bytes.byteOffset + entry.bytes.byteLength,
+            ) as ArrayBuffer;
+            await openBytes(uniqueDocumentName(entry.name, openDocumentNames()), buf);
           }
         } else if (kind !== null) {
           convertible.push({ name: entry.name, bytes: entry.bytes });
@@ -3124,35 +3200,63 @@ export default function App() {
       }
       if (convertible.length > 0) {
         const res = await createPdfFromInputs(convertible, {
-          transcodeImageToPng:
-            typeof createImageBitmap === "function"
-              ? async (bytes, mime) => {
-                  const blob = new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer], {
-                    type: mime || "image/webp",
-                  });
-                  const bitmap = await createImageBitmap(blob);
-                  const canvas = document.createElement("canvas");
-                  canvas.width = bitmap.width;
-                  canvas.height = bitmap.height;
-                  const ctx = canvas.getContext("2d");
-                  if (!ctx) {
-                    bitmap.close();
-                    throw new Error("Could not initialize image canvas.");
-                  }
-                  ctx.fillStyle = "#ffffff";
-                  ctx.fillRect(0, 0, canvas.width, canvas.height);
-                  ctx.drawImage(bitmap, 0, 0);
-                  bitmap.close();
-                  const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-                  if (!png) throw new Error("Failed to decode image.");
-                  return new Uint8Array(await png.arrayBuffer());
-                }
-              : undefined,
+          transcodeImageToPng: transcodeImageForDrop,
         });
         const outBuf = res.bytes.buffer.slice(res.bytes.byteOffset, res.bytes.byteOffset + res.bytes.byteLength) as ArrayBuffer;
         await openBytes(uniqueDocumentName(res.suggestedName, openDocumentNames()), outBuf);
         setNotice(`Created ${res.pageCount}-page PDF from ${res.convertedCount} file${res.convertedCount === 1 ? "" : "s"}.`);
       }
+    },
+    [openPath, openBytes, openDocumentNames, setNotice, transcodeImageForDrop],
+  );
+
+  // PWA file-handler launches (window.launchQueue) & manifest ?action= shortcuts.
+  useEffect(() => {
+    if (hasTauri()) return;
+    const shortcut = consumePwaShortcutAction();
+    if (shortcut === "new-pdf") setNewPdfOpen(true);
+    else if (shortcut === "combine") {
+      setCombineError(null);
+      setCombineOpen(true);
+    } else if (shortcut === "create-from-files") {
+      setCreateFromFilesOpen(true);
+    }
+    initPwaLaunchQueue(async (files) => {
+      try {
+        const entries: { name: string; bytes: Uint8Array }[] = [];
+        for (const f of files) {
+          entries.push({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
+        }
+        await handleOpenedFileEntries(entries);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    });
+  }, [handleOpenedFileEntries, setCombineError, setCombineOpen, setError]);
+
+  // File drag-and-drop (PDFs/.amed open directly; images/Markdown/text/HTML/CSV convert to PDF)
+  useEffect(() => {
+    const handleDroppedInputs = handleOpenedFileEntries;
+
+    const pagesDropTargetAt = (pos: { x: number; y: number }): { docId: string; at: number } | null => {
+      const docId = useDocumentsStore.getState().activeDocId;
+      if (!docId || typeof document.elementFromPoint !== "function") return null;
+      const dpr = window.devicePixelRatio || 1;
+      const el = document.elementFromPoint(pos.x / dpr, pos.y / dpr)
+        ?? document.elementFromPoint(pos.x, pos.y);
+      const panel = el?.closest("[data-pages-drop]");
+      if (!panel) return null;
+      const cell = el?.closest("[data-page-index]");
+      if (cell) {
+        const idx = Number(cell.getAttribute("data-page-index"));
+        if (Number.isFinite(idx)) {
+          const r = cell.getBoundingClientRect();
+          const cy = pos.y / dpr;
+          const at = cy < r.top + r.height * 0.4 ? idx : idx + 1;
+          return { docId, at };
+        }
+      }
+      return { docId, at: usePageModelStore.getState().countOf(docId) };
     };
 
     if (hasTauri()) {
@@ -3162,13 +3266,27 @@ export default function App() {
         .onDragDropEvent((event) => {
           const p = event.payload;
           if (p.type === "over" || p.type === "enter") {
-            setFileDropActive(true);
+            const overPages = "position" in p && p.position ? pagesDropTargetAt(p.position) !== null : false;
+            setFileDropActive(!overPages);
           } else if (p.type === "leave") {
             setFileDropActive(false);
           } else if (p.type === "drop") {
             setFileDropActive(false);
             void (async () => {
               try {
+                const pagesTarget = "position" in p && p.position ? pagesDropTargetAt(p.position) : null;
+                if (pagesTarget) {
+                  const entries: { name: string; bytes: Uint8Array }[] = [];
+                  for (const path of p.paths) {
+                    const name = path.split(/[/\\]/).pop() ?? path;
+                    const ab = await readFileBytes(path);
+                    entries.push({ name, bytes: new Uint8Array(ab) });
+                  }
+                  if (entries.length > 0) {
+                    await insertDroppedIntoPages(pagesTarget.docId, pagesTarget.at, entries);
+                  }
+                  return;
+                }
                 const { classifyDropOrInputFile } = await import("../engine/export/createFromFiles");
                 const items: { name: string; bytes: Uint8Array; path?: string }[] = [];
                 for (const path of p.paths) {
@@ -3200,14 +3318,24 @@ export default function App() {
 
     let depth = 0;
     const hasFiles = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types).includes("Files");
+    const isInsidePagesDrop = (e: DragEvent) =>
+      e.target instanceof Element && e.target.closest("[data-pages-drop]") !== null;
     const onDragEnter = (e: DragEvent) => {
       if (!hasFiles(e)) return;
+      if (isInsidePagesDrop(e)) {
+        setFileDropActive(false);
+        return;
+      }
       e.preventDefault();
       depth++;
       setFileDropActive(true);
     };
     const onDragOver = (e: DragEvent) => {
       if (!hasFiles(e)) return;
+      if (isInsidePagesDrop(e)) {
+        setFileDropActive(false);
+        return;
+      }
       e.preventDefault();
       if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
     };
@@ -3218,6 +3346,11 @@ export default function App() {
     };
     const onDrop = (e: DragEvent) => {
       if (!hasFiles(e)) return;
+      if (isInsidePagesDrop(e)) {
+        depth = 0;
+        setFileDropActive(false);
+        return;
+      }
       e.preventDefault();
       depth = 0;
       setFileDropActive(false);
@@ -3245,7 +3378,7 @@ export default function App() {
       window.removeEventListener("dragleave", onDragLeave);
       window.removeEventListener("drop", onDrop);
     };
-  }, [openPath, openBytes, openDocumentNames, setError, setNotice]);
+  }, [handleOpenedFileEntries, openPath, openBytes, openDocumentNames, setError, setNotice, transcodeImageForDrop, insertDroppedIntoPages]);
 
   // Document ▸ Extract Pages: bake the active doc (markups + page order/rotation
   // flattened), copy the chosen LOGICAL pages into a new PDF, and save/download

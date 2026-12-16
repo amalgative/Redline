@@ -242,7 +242,7 @@ export interface AskParams {
 
 export interface AskResult {
   text: string;
-  stopReason: ChatResponse["stopReason"];
+  stopReason: ChatResponse["stopReason"] | "cancelled";
   /** Present on a refusal or an error — show it, do not throw it (rule 5). */
   message?: string;
   usage?: ChatResponse["usage"];
@@ -273,28 +273,52 @@ export async function aiAsk(
     { type: "text", text: params.system?.trim() || ASK_SYSTEM },
   ];
 
-  const res = await host.send(
-    {
-      model,
-      system,
-      messages: [
-        { role: "user", content: [{ type: "text", text: params.prompt }] },
-      ],
-      tools: [],
-      maxTokens: params.maxTokens ?? DEFAULT_MAX_TOKENS,
-      effort: params.effort ?? DEFAULT_EFFORT,
-    },
-    ctx,
-  );
+  const runId = newRunId();
+  const handle = { aborted: false };
+  running.set(runId, handle);
+  emitAiStream({ kind: "start", runId });
 
-  return {
-    text: res.text,
-    stopReason: res.stopReason,
-    ...(res.message ? { message: res.message } : {}),
-    ...(res.usage ? { usage: res.usage } : {}),
-    model,
-    provider: env.cfg.provider,
-  };
+  try {
+    const res = await host.send(
+      {
+        model,
+        system,
+        messages: [
+          { role: "user", content: [{ type: "text", text: params.prompt }] },
+        ],
+        tools: [],
+        maxTokens: params.maxTokens ?? DEFAULT_MAX_TOKENS,
+        effort: params.effort ?? DEFAULT_EFFORT,
+      },
+      {
+        ...ctx,
+        onText: (text) => emitAiStream({ kind: "text", runId, text }),
+      },
+    );
+
+    if (handle.aborted) {
+      return {
+        text: res.text,
+        stopReason: "cancelled",
+        message: "Cancelled by user.",
+        ...(res.usage ? { usage: res.usage } : {}),
+        model,
+        provider: env.cfg.provider,
+      };
+    }
+
+    return {
+      text: res.text,
+      stopReason: res.stopReason,
+      ...(res.message ? { message: res.message } : {}),
+      ...(res.usage ? { usage: res.usage } : {}),
+      model,
+      provider: env.cfg.provider,
+    };
+  } finally {
+    running.delete(runId);
+    emitAiStream({ kind: "end", runId });
+  }
 }
 
 /* ── §H1.5: cancelling a turn in flight ───────────────────────────────────── */

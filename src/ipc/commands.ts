@@ -89,7 +89,29 @@ export async function pickConvertibleFiles(): Promise<string[]> {
     formats: [
       {
         label: "Supported Files",
-        extensions: ["png", "jpg", "jpeg", "webp", "txt", "md", "html", "htm", "csv"],
+        extensions: [
+          "png",
+          "jpg",
+          "jpeg",
+          "webp",
+          "txt",
+          "md",
+          "html",
+          "htm",
+          "csv",
+          "docx",
+          "doc",
+          "xlsx",
+          "xls",
+          "pptx",
+          "ppt",
+          "odt",
+          "ods",
+          "odp",
+          "rtf",
+          "dxf",
+          "dwg",
+        ],
       },
     ],
   });
@@ -2020,4 +2042,79 @@ export async function onPopoutReattach(cb: (token: string) => void): Promise<() 
   return await listen<string>("popout:reattach", (e) => {
     if (typeof e.payload === "string") cb(e.payload);
   });
+}
+
+/* ── Track 7B: Office & CAD external CLI conversion bridge ───────────────── */
+
+export interface ConverterAvailability {
+  officeAvailable: boolean;
+  officeTool: string | null;
+  cadAvailable: boolean;
+  cadTool: string | null;
+}
+
+export async function converterProbe(): Promise<ConverterAvailability> {
+  if (!hasTauri()) {
+    return { officeAvailable: false, officeTool: null, cadAvailable: false, cadTool: null };
+  }
+  return await invoke<ConverterAvailability>("converter_probe");
+}
+
+export async function convertFileToPdf(path: string): Promise<ArrayBuffer> {
+  if (!hasTauri()) {
+    throw desktopOnly("Converting Office or CAD files to PDF");
+  }
+  const b64 = await invoke<string>("convert_file_to_pdf", { path });
+  return base64ToArrayBuffer(b64);
+}
+
+/* ── Track 7C: Native hardware scanner (SANE / ICA / WIA) ────────────────── */
+
+export interface ScannerDevice {
+  id: string;
+  name: string;
+  backend: string;
+}
+
+export interface ScannerListResult {
+  backend: string;
+  available: boolean;
+  devices: ScannerDevice[];
+  message: string;
+}
+
+export interface ScannerAcquireResult {
+  pngBase64: string;
+  dpi: number;
+  deviceId: string;
+}
+
+export async function listScanners(): Promise<ScannerListResult> {
+  if (!hasTauri()) {
+    return {
+      backend: "browser",
+      available: false,
+      devices: [],
+      message: "Hardware scanners require the desktop app. Use Camera mode here or import a scanned PDF.",
+    };
+  }
+  return await invoke<ScannerListResult>("scanner_list");
+}
+
+export async function acquireFromScanner(
+  deviceId: string,
+  dpi: number,
+  colorMode: string,
+): Promise<ScannerAcquireResult> {
+  if (!hasTauri()) {
+    throw desktopOnly("Direct hardware scanning");
+  }
+  return await invoke<ScannerAcquireResult>("scanner_acquire", { deviceId, dpi, colorMode });
+}
+
+export async function openScanApp(): Promise<string> {
+  if (!hasTauri()) {
+    throw desktopOnly("Launching the OS scanning application");
+  }
+  return await invoke<string>("scanner_open_app");
 }

@@ -126,6 +126,7 @@ const NO_BACKGROUND_MENU: Record<string, string> = {
   "DigitalIds.tsx": "a section of SignaturesPanel — that panel owns the background menu",
   /** ⚠ Same shape: a SECTION of the Forms panel, which owns the background menu. */
   "FormFieldProperties.tsx": "a section of FormsPanel — that panel owns the background menu",
+  "AttachmentsPanel.tsx": "dockable panel shell that delegates its rows and background PanelMenu to FileAttachments.tsx",
 };
 
 const wired = files.filter((f) => !(f in NO_BACKGROUND_MENU));

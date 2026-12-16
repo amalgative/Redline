@@ -30,6 +30,60 @@ import type { TurnEvent } from "../engine/ai/agent";
 /** The composer's mode when the question goes to the model with no tools. */
 export const ASK_MODE = "ask";
 
+export type ContextScope = "none" | "page" | "selection" | "markups";
+export type AiEffort = "low" | "medium" | "high";
+
+export const CONTEXT_SCOPES: readonly { value: ContextScope; label: string; title: string }[] = [
+  { value: "none", label: "None", title: "Send prompt only (let profile tools fetch context if needed)" },
+  { value: "page", label: "Page", title: "Attach extracted text from the active page" },
+  { value: "selection", label: "Selection", title: "Attach the currently selected markups" },
+  { value: "markups", label: "Markups", title: "Attach a summary of all markups in the document" },
+];
+
+export const AI_QUICK_PROMPTS: readonly {
+  id: string;
+  label: string;
+  mode: string;
+  scope: ContextScope;
+  prompt: string;
+}[] = [
+  {
+    id: "summarize-page",
+    label: "Summarize Page",
+    mode: "docExplainer",
+    scope: "page",
+    prompt: "Summarize the key notes, callouts, and technical requirements on the current sheet.",
+  },
+  {
+    id: "audit-markups",
+    label: "Audit Markups",
+    mode: "markupAuditor",
+    scope: "markups",
+    prompt: "Audit the markups on this drawing for unresolved issues, missing subjects, or open items.",
+  },
+  {
+    id: "draft-rfi",
+    label: "Draft RFI",
+    mode: "docExplainer",
+    scope: "selection",
+    prompt: "Draft a concise RFI based on the selected markups and active sheet context, including question and suggested resolution.",
+  },
+  {
+    id: "action-items",
+    label: "Extract Action Items",
+    mode: "docExplainer",
+    scope: "page",
+    prompt: "Extract a checklist of concrete action items and deliverables from this sheet.",
+  },
+  {
+    id: "check-scales",
+    label: "Check Scale & Specs",
+    mode: "docExplainer",
+    scope: "page",
+    prompt: "Identify drawing scale notes, units, codes, or spec references on the current page.",
+  },
+];
+
 /**
  * One line of the transcript.
  *
@@ -93,11 +147,21 @@ interface AiPanelStore {
    * request.
    */
   running: boolean;
+  contextScope: ContextScope;
+  effort: AiEffort;
   setMode: (mode: string) => void;
   setDraft: (draft: string) => void;
+  setContextScope: (scope: ContextScope) => void;
+  setEffort: (effort: AiEffort) => void;
   clear: () => void;
   /** ⚠ `dispatch` is injectable so a turn can be tested without a key. */
   send: (dispatch?: Dispatch) => Promise<void>;
+  sendQuickPrompt: (
+    prompt: string,
+    opts?: { mode?: string; scope?: ContextScope },
+    dispatch?: Dispatch,
+  ) => Promise<void>;
+  placeAsNote: (text: string, dispatch?: Dispatch) => Promise<DispatchResult>;
 }
 
 export type Dispatch = (name: string, params: unknown) => Promise<DispatchResult>;
@@ -226,9 +290,13 @@ export const useAiPanelStore = create<AiPanelStore>((set, get) => ({
   mode: ASK_MODE,
   draft: "",
   running: false,
+  contextScope: "none",
+  effort: "high",
 
   setMode: (mode) => set({ mode }),
   setDraft: (draft) => set({ draft }),
+  setContextScope: (contextScope) => set({ contextScope }),
+  setEffort: (effort) => set({ effort }),
   clear: () => set({ entries: [] }),
 
   /**
@@ -254,7 +322,7 @@ export const useAiPanelStore = create<AiPanelStore>((set, get) => ({
   },
 
   send: async (dispatch = defaultDispatch) => {
-    const { draft, mode, running } = get();
+    const { draft, mode, running, contextScope, effort } = get();
     const prompt = draft.trim();
     // ⚠ Both guards, and neither is cosmetic: an empty prompt fails `ai.ask`'s
     // `min(1)` at the schema and would render as an error the user caused by
@@ -279,17 +347,22 @@ export const useAiPanelStore = create<AiPanelStore>((set, get) => ({
     adopted = null;
 
     try {
+      const ctxBlock =
+        contextScope === "none" ? "" : await buildAttachedContext(contextScope, dispatch);
+      const wirePrompt = ctxBlock ? `${ctxBlock}\n\n${prompt}` : prompt;
+      const effortPart = effort !== "high" ? { effort } : {};
       const res =
         mode === ASK_MODE
-          ? await dispatch("ai.ask", { prompt })
+          ? await dispatch("ai.ask", { prompt: wirePrompt, ...effortPart })
           : // ⚠ The mode goes through UNCHANGED. Substituting a default profile
             // for an unrecognised one would run the Auto-Drafter for someone who
             // asked for the auditor — `runtime.ts`'s `profileById` refuses by
             // name for exactly this reason, and that refusal must reach here.
             await dispatch("ai.runProfile", {
               profile: mode,
-              prompt,
+              prompt: wirePrompt,
               ...(history.length ? { history } : {}),
+              ...effortPart,
             });
 
       if (!res.ok) {
@@ -314,7 +387,117 @@ export const useAiPanelStore = create<AiPanelStore>((set, get) => ({
       set({ running: false, streaming: "", runId: null });
     }
   },
+
+  sendQuickPrompt: async (prompt, opts, dispatch = defaultDispatch) => {
+    if (get().running) return;
+    set({
+      draft: prompt,
+      ...(opts?.mode ? { mode: opts.mode } : {}),
+      ...(opts?.scope ? { contextScope: opts.scope } : {}),
+    });
+    await get().send(dispatch);
+  },
+
+  placeAsNote: async (text, dispatch = defaultDispatch) => {
+    const clean = text.trim().slice(0, 2000);
+    if (!clean) return { ok: false, error: "Nothing to place on the sheet." };
+    return await dispatch("markup.draw", {
+      type: "callout",
+      x: 72,
+      y: 72,
+      width: 240,
+      height: 110,
+      tipX: 54,
+      tipY: 54,
+      content: clean,
+    });
+  },
 }));
+
+/** Gather optional document context cleanly through the conductor read seam. */
+export async function buildAttachedContext(
+  scope: ContextScope,
+  dispatch: Dispatch,
+): Promise<string | null> {
+  if (scope === "none") return null;
+  try {
+    if (scope === "page") {
+      const [viewRes, textRes] = await Promise.all([
+        dispatch("view.get", {}),
+        dispatch("page.getText", {}),
+      ]);
+      const pageNum =
+        viewRes.ok && typeof (viewRes.result as { currentPage?: number })?.currentPage === "number"
+          ? ((viewRes.result as { currentPage: number }).currentPage + 1)
+          : 1;
+      const text =
+        textRes.ok && typeof (textRes.result as { text?: string })?.text === "string"
+          ? (textRes.result as { text: string }).text.trim()
+          : "";
+      if (!text) return `[Active Page ${pageNum}: no selectable text found]`;
+      return `[Active Page ${pageNum} Text]\n${text.slice(0, 6000)}`;
+    }
+    if (scope === "selection") {
+      const scRes = await dispatch("scene.get", {});
+      if (!scRes.ok) return null;
+      const sc = scRes.result as { selection?: string[]; markups?: Record<string, unknown>[] };
+      const selSet = new Set(sc.selection ?? []);
+      const picked = (sc.markups ?? []).filter((m) => selSet.has(String(m.id ?? "")));
+      if (picked.length === 0) return "[Selection: no markups currently selected]";
+      return `[Selected Markups (${picked.length})]\n${JSON.stringify(picked, null, 2).slice(0, 6000)}`;
+    }
+    if (scope === "markups") {
+      const mkRes = await dispatch("markup.list", {});
+      if (!mkRes.ok) return null;
+      const list = Array.isArray(mkRes.result) ? mkRes.result : [];
+      if (list.length === 0) return "[Markups List: 0 markups on document]";
+      const compact = list.slice(0, 60).map((m: Record<string, unknown>) => ({
+        id: m.id,
+        type: m.type,
+        page: typeof m.page === "number" ? m.page + 1 : undefined,
+        subject: m.subject,
+        content: m.content,
+        status: m.status,
+        author: m.author,
+      }));
+      return `[Markups List (${list.length} total)]\n${JSON.stringify(compact, null, 2).slice(0, 6000)}`;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/** Export the AI transcript to readable Markdown. */
+export function formatTranscriptMarkdown(entries: readonly TranscriptEntry[]): string {
+  const lines: string[] = ["# AI Assistant Transcript", ""];
+  for (const e of entries) {
+    switch (e.kind) {
+      case "prompt":
+        lines.push(`## You (${e.mode})`, "", e.text, "");
+        break;
+      case "text":
+        lines.push("## Assistant", "", e.text, "");
+        break;
+      case "tool":
+        lines.push(`- **${e.ok ? "Ran" : "Failed"}** \`${e.name}\`: \`${JSON.stringify(e.input)}\``);
+        break;
+      case "blocked":
+        lines.push(`- **Refused** \`${e.name}\` (${e.reason}): \`${JSON.stringify(e.input)}\``);
+        break;
+      case "stopped":
+        lines.push(`> *Stopped:* ${e.reason}`, "");
+        break;
+      case "error":
+        lines.push(`> **Error:** ${e.text}`, "");
+        break;
+      case "summary":
+        lines.push(`*${e.text}*`, "");
+        break;
+    }
+  }
+  return lines.join("\n").trimEnd() + "\n";
+}
 
 /**
  * An `ai.ask` answer as transcript lines.

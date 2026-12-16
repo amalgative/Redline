@@ -32,6 +32,7 @@ export interface PageBoxReport {
   cropBox?: [number, number, number, number];
   trimBox?: [number, number, number, number];
   bleedBox?: [number, number, number, number];
+  artBox?: [number, number, number, number];
   colorSpaces: string[];
   hasOutputIntent: boolean;
 }
@@ -323,7 +324,42 @@ export async function inspectPageBoxes(bytes: ArrayBuffer, pageIndex = 0): Promi
     cropBox: readBox(doc, page.node, "CropBox"),
     trimBox: readBox(doc, page.node, "TrimBox"),
     bleedBox: readBox(doc, page.node, "BleedBox"),
+    artBox: readBox(doc, page.node, "ArtBox"),
     colorSpaces: [...colorSpaces].sort(),
     hasOutputIntent,
   };
+}
+
+/** Write TrimBox, BleedBox, and/or ArtBox coordinates `[x0, y0, x1, y1]` (points) on a page. */
+export async function setPageBoxes(
+  bytes: ArrayBuffer,
+  pageIndex: number,
+  boxes: {
+    trimBox?: [number, number, number, number];
+    bleedBox?: [number, number, number, number];
+    artBox?: [number, number, number, number];
+  },
+): Promise<Uint8Array> {
+  if (await isEncryptedPdf(bytes)) {
+    throw new Error("Encrypted document — remove security before editing page geometry boxes.");
+  }
+  const doc = await PDFDocument.load(bytes);
+  const pages = doc.getPages();
+  const clamped = Math.max(0, Math.min(pageIndex, Math.max(0, pages.length - 1)));
+  const page = pages[clamped];
+  if (!page) return new Uint8Array(bytes);
+
+  if (boxes.bleedBox) {
+    const [x0, y0, x1, y1] = boxes.bleedBox;
+    page.setBleedBox(x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0));
+  }
+  if (boxes.trimBox) {
+    const [x0, y0, x1, y1] = boxes.trimBox;
+    page.setTrimBox(x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0));
+  }
+  if (boxes.artBox) {
+    const [x0, y0, x1, y1] = boxes.artBox;
+    page.setArtBox(x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0));
+  }
+  return doc.save();
 }

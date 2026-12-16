@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  executeAcroScript,
   runAcroCalculate,
   runAcroFormat,
   runAcroKeystroke,
@@ -72,4 +73,43 @@ test("sandbox blocks unsafe APIs and bounds infinite loops", () => {
   const loop = runAcroCalculate("var i = 0; while (true) { i++; }", { value: "", targetName: "X" }, {});
   assert.equal(loop.ok, false);
   assert.match(loop.error ?? "", /step limit/i);
+
+  const tryCatchBlocked = runAcroCalculate("try { eval('1'); } catch (e) { event.value = 'bypassed'; }", { value: "", targetName: "X" }, {});
+  assert.equal(tryCatchBlocked.ok, false);
+  assert.equal(tryCatchBlocked.blocked, true);
+});
+
+test("extended AcroJS supports new Array, docScripts functions, util.printf/printd, AFSpecial_KeystrokeEx, switch, and this.resetForm", () => {
+  const fields: Record<string, string> = { A: "10", B: "20", Note: "hi" };
+  const calc = runAcroCalculate('AFSimple_Calculate("SUM", new Array("A", "B"));', { value: "", targetName: "Total" }, fields);
+  assert.equal(calc.ok, true);
+  assert.equal(calc.event.value, 30);
+
+  const fnRes = executeAcroScript(
+    'event.value = util.printf("Total: %,.2f", scaleTax(this.getField("A").value));',
+    { targetName: "Total", value: "" },
+    fields,
+    { docScripts: ["function scaleTax(n) { return n * 1.1; }"] },
+  );
+  assert.equal(fnRes.ok, true);
+  assert.equal(fnRes.event.value, "Total: 11.00");
+
+  const maskBad = runAcroKeystroke('AFSpecial_KeystrokeEx("999-AA");', {
+    value: "123-",
+    change: "9",
+    willCommit: false,
+    targetName: "Code",
+  }, {});
+  assert.equal(maskBad.event.rc, false);
+
+  const sw = executeAcroScript(
+    'var x = 2; switch (x) { case 1: event.value = "one"; break; case 2: event.value = "two"; break; default: event.value = "other"; }',
+    { targetName: "S" },
+    fields,
+  );
+  assert.equal(sw.event.value, "two");
+
+  executeAcroScript('this.resetForm(["Note"]);', { targetName: "Btn" }, fields);
+  assert.equal(fields.Note, "");
+  assert.equal(fields.A, "10");
 });

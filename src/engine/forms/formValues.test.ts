@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { PDFDocument, PDFName, PDFString } from "pdf-lib";
 import { recalculateFormFields, setFieldValues, signedFields } from "./formValues.ts";
 import { setFieldProperties } from "./formWrite.ts";
+import { writeDocumentScripts } from "./docScripts.ts";
 import { fixtureAbsent, FHES, wrongFixture } from "../testing/fixtures.ts";
 
 /** ⚠ SKIPPED, never passed, when the gitignored fixture is absent — `engine/testing/fixtures.ts`. */
@@ -297,4 +298,28 @@ test("setFieldValues formats values and recalculates computed fields automatical
   const recalc = await recalculateFormFields(p3.buffer.slice(p3.byteOffset, p3.byteOffset + p3.byteLength) as ArrayBuffer);
   const out2 = await PDFDocument.load(recalc);
   assert.equal(out2.getForm().getTextField("Total").getText(), "$255.00");
+});
+
+test("setFieldValues evaluates document-level script helpers and persists getField side-effect writes", async () => {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([612, 792]);
+  const form = doc.getForm();
+  form.createTextField("Subtotal").addToPage(page, { x: 10, y: 200, width: 80, height: 20 });
+  form.createTextField("Tax").addToPage(page, { x: 100, y: 200, width: 80, height: 20 });
+  form.createTextField("Note").addToPage(page, { x: 190, y: 200, width: 120, height: 20 });
+  let ab = (await doc.save()).buffer as ArrayBuffer;
+
+  const p1 = await writeDocumentScripts(ab, [
+    { name: "TaxHelper", script: "function computeTax(sub) { return Math.round(sub * 10) / 100; }" },
+  ]);
+  ab = p1.buffer.slice(p1.byteOffset, p1.byteOffset + p1.byteLength) as ArrayBuffer;
+  const p2 = await setFieldProperties(ab, "Tax", {
+    calculateJs: 'var sub = this.getField("Subtotal").value; event.value = computeTax(sub); this.getField("Note").value = "Taxed";',
+  });
+  ab = p2.buffer.slice(p2.byteOffset, p2.byteOffset + p2.byteLength) as ArrayBuffer;
+
+  const filled = await setFieldValues(ab, { Subtotal: "200" });
+  const out = await PDFDocument.load(filled.bytes);
+  assert.equal(out.getForm().getTextField("Tax").getText(), "20");
+  assert.equal(out.getForm().getTextField("Note").getText(), "Taxed");
 });

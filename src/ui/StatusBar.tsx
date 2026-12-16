@@ -18,10 +18,11 @@ import { Select } from "./common/Select";
 import { Tooltip } from "./common/Tooltip";
 import { ContextMenu } from "./common/ContextMenu";
 import { anySnap, snapSummary, toggleSnap, toggleSnapKind, type SnapBehavior, type SnapKinds } from "../engine/settings/snapToggle";
-import { ViewIcon } from "./icons";
+import { ToolIcon, ViewIcon } from "./icons";
 import { useUpdaterStore } from "../state/updaterStore";
 import { indicatorLabel, prominence } from "../updater/core/policy";
 import { DEFAULT_UPDATER_TEXT } from "../updater/defaultText";
+import { useT } from "./useT";
 
 // Log-mapped zoom slider: even feel across the whole 0.1×–64× range.
 const SLIDER_MAX = 1000;
@@ -49,6 +50,7 @@ export function StatusBar() {
   const count = useSceneStore(
     (s) => (activeDocId ? s.scenes[activeDocId] : undefined) ?? EMPTY_SCENE,
   ).markups.length;
+  const activeTool = useSceneStore((s) => s.activeTool);
   const scale = useAppStore((s) => s.viewport.scale);
 
   // Live cursor readout. Coalesce high-frequency pointer events with rAF so the
@@ -160,6 +162,8 @@ export function StatusBar() {
   const writeSnap = (f: (b: SnapBehavior) => SnapBehavior) =>
     useSettingsStore.getState().update((s) => ({ ...s, behavior: { ...s.behavior, ...f(s.behavior) } }));
   const [snapMenu, setSnapMenu] = useState<{ x: number; y: number } | null>(null);
+  const [zoomMenu, setZoomMenu] = useState<{ x: number; y: number } | null>(null);
+  const t = useT();
   const snapItem = (kind: keyof SnapKinds, label: string) => ({
     label: (
       <>
@@ -224,7 +228,7 @@ export function StatusBar() {
       <Tooltip content={`${collapsed ? "Show" : "Collapse"} markups list (${count})`} placement="top">
         <button
           className={`sb-toggle${collapsed ? "" : " active"}`}
-          aria-label="Markups list"
+          aria-label={t("status.markupsList")}
           aria-pressed={!collapsed}
           onClick={toggleMarkups}
         >
@@ -337,6 +341,33 @@ export function StatusBar() {
             <ViewIcon id="fitWidth" />
           </button>
         </Tooltip>
+      </div>
+      )}
+
+      {/* Cursor / pointer mode selector */}
+      {sb.cursorMode && (
+      <div className="sb-group" data-sbcollapse="4.5" role="group" aria-label="Cursor mode" data-testid="sb-cursor-mode">
+        {(
+          [
+            ["select", "Select (V)"],
+            ["pan", "Pan / Hand (H)"],
+            ["textselect", "Text Select (K)"],
+            ["lasso", "Lasso Select"],
+            ["zoom", "Zoom (Z)"],
+          ] as const
+        ).map(([id, tip]) => (
+          <Tooltip key={id} content={tip} placement="top">
+            <button
+              type="button"
+              className={`sb-btn sb-icon${activeTool === id ? " active" : ""}`}
+              aria-label={tip}
+              aria-pressed={activeTool === id}
+              onClick={() => useSceneStore.getState().setActiveTool(id)}
+            >
+              <ToolIcon tool={id} />
+            </button>
+          </Tooltip>
+        ))}
       </div>
       )}
       </div>
@@ -460,6 +491,49 @@ export function StatusBar() {
             </button>
           </Tooltip>
         )}
+        <Tooltip content={t("status.zoomPresets")} placement="top">
+          <button
+            className="sb-btn sb-caret"
+            disabled={!hasDoc}
+            aria-label="Zoom presets"
+            aria-haspopup="menu"
+            aria-expanded={!!zoomMenu}
+            data-testid="sb-zoom-presets"
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              setZoomMenu({ x: r.left, y: r.top });
+            }}
+          >
+            ▾
+          </button>
+        </Tooltip>
+        {zoomMenu && (
+          <ContextMenu
+            x={zoomMenu.x}
+            y={zoomMenu.y}
+            items={[
+              ...[25, 50, 75, 100, 125, 150, 200, 400].map((pct) => ({
+                label: (
+                  <>
+                    <span className="sb-snap-check">{Math.round(scale * 100) === pct ? "✓" : ""}</span>
+                    {pct}%
+                  </>
+                ),
+                onClick: () => bus.emit("view:setZoom", pct / 100),
+              })),
+              {
+                label: "Fit Page",
+                separatorBefore: true,
+                onClick: () => bus.emit("view:command", "fit"),
+              },
+              {
+                label: "Fit Width",
+                onClick: () => bus.emit("view:command", "fitWidth"),
+              },
+            ]}
+            onClose={() => setZoomMenu(null)}
+          />
+        )}
       </div>
       )}
 
@@ -520,7 +594,7 @@ export function StatusBar() {
                   ? `H 1" = ${formatLength(72 * calibration.scaleX, calibration, units)} · V 1" = ${formatLength(72 * calibration.scaleY, calibration, units)}`
                   : `1" = ${formatLength(72 * calibration.scaleX, calibration, units)}`) +
               (inheritedFromSet ? " (set)" : "")
-            : "Uncalibrated"}
+            : t("status.uncalibrated")}
         </button>
       )}
       {/* location (cursor) */}

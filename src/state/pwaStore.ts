@@ -5,6 +5,16 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
+export type PwaShortcutAction = "new-pdf" | "combine" | "create-from-files";
+
+interface LaunchQueueHandleLike {
+  getFile: () => Promise<File>;
+}
+
+interface LaunchQueueLike {
+  setConsumer: (consumer: (params: { files?: LaunchQueueHandleLike[] }) => void) => void;
+}
+
 interface PwaState {
   canInstall: boolean;
   installed: boolean;
@@ -44,9 +54,75 @@ let applyUpdateDeps: {
   reload: () => window.location.reload(),
 };
 
+/** Whether the web app is currently running inside an installed standalone PWA window. */
+export function detectStandalone(
+  win: Pick<Window, "matchMedia"> | undefined = typeof window !== "undefined" ? window : undefined,
+  nav: { standalone?: boolean } | undefined = typeof navigator !== "undefined"
+    ? (navigator as { standalone?: boolean })
+    : undefined,
+): boolean {
+  if (!win && !nav) return false;
+  try {
+    if (win?.matchMedia?.("(display-mode: standalone)").matches) return true;
+    if (win?.matchMedia?.("(display-mode: window-controls-overlay)").matches) return true;
+  } catch {
+    /* ignore matchMedia unavailability */
+  }
+  return Boolean(nav?.standalone);
+}
+
+/**
+ * Consume a manifest shortcut `?action=...` parameter on initial boot and strip
+ * it from `window.location` so a page reload does not re-open the dialog.
+ */
+export function consumePwaShortcutAction(search?: string): PwaShortcutAction | null {
+  const fromWindow = search === undefined && typeof window !== "undefined";
+  const raw = search ?? (typeof window !== "undefined" ? window.location.search : "");
+  if (!raw) return null;
+  const params = new URLSearchParams(raw);
+  const action = params.get("action");
+  if (action !== "new-pdf" && action !== "combine" && action !== "create-from-files") {
+    return null;
+  }
+  if (fromWindow && typeof window.history?.replaceState === "function") {
+    params.delete("action");
+    const nextSearch = params.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+    window.history.replaceState(null, "", nextUrl);
+  }
+  return action;
+}
+
+/**
+ * Register a PWA File Handling API `window.launchQueue` consumer to open PDFs
+ * and images launched from the OS file manager into the installed web app.
+ */
+export function initPwaLaunchQueue(
+  onFiles: (files: File[]) => void | Promise<void>,
+  win: { launchQueue?: LaunchQueueLike } | undefined = typeof window !== "undefined"
+    ? (window as unknown as { launchQueue?: LaunchQueueLike })
+    : undefined,
+): boolean {
+  const lq = win?.launchQueue;
+  if (!lq || typeof lq.setConsumer !== "function") return false;
+  lq.setConsumer((params) => {
+    const handles = Array.isArray(params?.files) ? params.files : [];
+    if (!handles.length) return;
+    void Promise.all(
+      handles.map((h) => (typeof h?.getFile === "function" ? h.getFile() : Promise.resolve(null))),
+    )
+      .then((resolved) => {
+        const files = resolved.filter((f): f is File => Boolean(f));
+        if (files.length > 0) return onFiles(files);
+      })
+      .catch(() => undefined);
+  });
+  return true;
+}
+
 export const usePwaStore = create<PwaState>(() => ({
   canInstall: false,
-  installed: false,
+  installed: detectStandalone(),
   isOffline: typeof navigator !== "undefined" ? !navigator.onLine : false,
   updateAvailable: false,
   async promptInstall() {
@@ -144,6 +220,7 @@ export function watchServiceWorkerRegistration(
 }
 
 export function resetPwaForTest(): void {
+  deferredPrompt = null;
   waitingWorker = null;
   usePwaStore.setState({ canInstall: false, installed: false, isOffline: false, updateAvailable: false });
 }
@@ -151,6 +228,17 @@ export function resetPwaForTest(): void {
 export function initPwaListeners(): void {
   if (listenersBound || typeof window === "undefined") return;
   listenersBound = true;
+  if (detectStandalone()) {
+    usePwaStore.setState({ installed: true });
+  }
+  try {
+    const mq = window.matchMedia?.("(display-mode: standalone)");
+    mq?.addEventListener?.("change", () => {
+      usePwaStore.setState({ installed: detectStandalone() });
+    });
+  } catch {
+    /* ignore matchMedia listener unavailability */
+  }
   window.addEventListener("beforeinstallprompt", (e) => {
     e.preventDefault();
     deferredPrompt = e as BeforeInstallPromptEvent;

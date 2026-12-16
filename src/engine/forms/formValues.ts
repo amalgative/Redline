@@ -14,6 +14,7 @@ import {
 } from "pdf-lib";
 import { evaluateCalculations, formatFieldValue, readCalcOrder, readDocFieldActions } from "./formCalc";
 import { runAcroCalculate, runAcroFormat, runAcroKeystroke, runAcroValidate } from "./acroJs";
+import { readDocumentScriptsFromDoc } from "./docScripts";
 
 /**
  * Writing values into an AcroForm (Feature_list.md §1050-1070).
@@ -210,6 +211,8 @@ export async function setFieldValues(
   const doc = await PDFDocument.load(pdf, { updateMetadata: false, throwOnInvalidObject: false });
   const form = doc.getForm();
   const specs = readDocFieldActions(doc);
+  const docScripts = readDocumentScriptsFromDoc(doc).map((d) => d.script);
+  const acroOpts = { docScripts, numPages: doc.getPageCount() };
   const currentFieldsMap: Record<string, string> = {};
   for (const f of form.getFields()) {
     if (f instanceof PDFTextField) currentFieldsMap[f.getName()] = f.getText() ?? "";
@@ -239,6 +242,7 @@ export async function setFieldValues(
           spec.keystrokeJs,
           { value: valueToSet, change: valueToSet, willCommit: true, targetName: name },
           currentFieldsMap,
+          acroOpts,
         );
         if (!k.ok || !k.event.rc) {
           skipped.push({ name, reason: k.error ?? k.warnings[0] ?? "rejected by keystroke script" });
@@ -251,6 +255,7 @@ export async function setFieldValues(
           spec.validateJs,
           { value: valueToSet, targetName: name },
           currentFieldsMap,
+          acroOpts,
         );
         if (!v.ok || !v.event.rc) {
           skipped.push({ name, reason: v.error ?? v.warnings[0] ?? "rejected by validation script" });
@@ -331,6 +336,8 @@ export async function setFieldValues(
 function applyFormattingAndCalculations(doc: PDFDocument, editedNames: ReadonlySet<string>): void {
   const specs = readDocFieldActions(doc);
   if (specs.size === 0) return;
+  const docScripts = readDocumentScriptsFromDoc(doc).map((d) => d.script);
+  const acroOpts = { docScripts, numPages: doc.getPageCount() };
   const form = doc.getForm();
   const current: Record<string, string> = {};
 
@@ -355,12 +362,16 @@ function applyFormattingAndCalculations(doc: PDFDocument, editedNames: ReadonlyS
     for (const name of customCalcNames) {
       const js = specs.get(name)?.calculateJs;
       if (!js) continue;
-      const res = runAcroCalculate(js, { value: next[name] ?? "", targetName: name }, next);
+      const beforeSideEffects = { ...next };
+      const res = runAcroCalculate(js, { value: next[name] ?? "", targetName: name }, next, acroOpts);
       if (res.ok) {
         const val = String(res.event.value ?? "");
         if (val !== (next[name] ?? "")) {
           next[name] = val;
           anyChanged = true;
+        }
+        for (const k of Object.keys(next)) {
+          if (next[k] !== beforeSideEffects[k]) anyChanged = true;
         }
       }
     }
@@ -368,8 +379,27 @@ function applyFormattingAndCalculations(doc: PDFDocument, editedNames: ReadonlyS
   }
 
   for (const field of form.getFields()) {
-    if (!(field instanceof PDFTextField)) continue;
     const name = field.getName();
+    if (field instanceof PDFCheckBox) {
+      const desired = next[name];
+      if (desired !== undefined) {
+        const on = /^(true|yes|on|1|checked)$/i.test(desired.trim());
+        if (on !== field.isChecked()) {
+          if (on) field.check();
+          else field.uncheck();
+        }
+      }
+      continue;
+    }
+    if (field instanceof PDFDropdown) {
+      const desired = next[name];
+      if (desired !== undefined && desired !== "") {
+        const match = field.getOptions().find((o) => o.toLowerCase() === desired.trim().toLowerCase());
+        if (match) field.select(match);
+      }
+      continue;
+    }
+    if (!(field instanceof PDFTextField)) continue;
     const spec = specs.get(name);
     let val = next[name] ?? field.getText() ?? "";
     const calculatedChanged = val !== (field.getText() ?? "");
@@ -377,7 +407,7 @@ function applyFormattingAndCalculations(doc: PDFDocument, editedNames: ReadonlyS
       if (spec.format) {
         val = formatFieldValue(val, spec.format);
       } else if (spec.formatJs) {
-        const fr = runAcroFormat(spec.formatJs, { value: val, targetName: name }, next);
+        const fr = runAcroFormat(spec.formatJs, { value: val, targetName: name }, next, acroOpts);
         if (fr.ok) val = String(fr.event.value ?? val);
       }
     }

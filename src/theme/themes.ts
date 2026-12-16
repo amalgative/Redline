@@ -27,8 +27,8 @@ export const THEME_PRESETS: Record<ThemePreset, ThemeColors> = {
     text: "#e6e8ec",
     textDim: "#9aa0ab",
     accent: "#ef4a4a",
-    selection: "#ef4a4a",
-    grip: "#ef4a4a",
+    selection: "#10b981",
+    grip: "#10b981",
     danger: "#ff5c5c",
   },
   /**
@@ -48,8 +48,8 @@ export const THEME_PRESETS: Record<ThemePreset, ThemeColors> = {
     text: "#1b1f27",
     textDim: "#5b636f",
     accent: "#c23737",
-    selection: "#c23737",
-    grip: "#c23737",
+    selection: "#059669",
+    grip: "#059669",
     danger: "#c92a1e",
   },
   oled: {
@@ -60,8 +60,8 @@ export const THEME_PRESETS: Record<ThemePreset, ThemeColors> = {
     text: "#e6e8ec",
     textDim: "#8b909a",
     accent: "#ef4444",
-    selection: "#ef4444",
-    grip: "#ef4444",
+    selection: "#34d399",
+    grip: "#34d399",
     danger: "#ff5c5c",
   },
 };

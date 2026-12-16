@@ -8,9 +8,12 @@ import { pdfToScreen } from "../viewport/ViewportTransform";
 import { groupBounds } from "../scene/align";
 import { useSettingsStore } from "../../state/settingsStore";
 import { isMeasurement } from "../measure/measurement";
+import { getGripSize } from "../render/renderStyle";
 import type { Point, Tool, ToolContext } from "./Tool";
 
 const GRIP_PX = 6;
+
+const currentGripTol = (scale: number) => Math.max(GRIP_PX, getGripSize() + 2) / scale;
 
 /** Is this selection an ENTIRE group? A partial one isn't a group any more, and
  *  scaling it would tear the stamp apart. */
@@ -124,7 +127,7 @@ export class SelectTool implements Tool {
     // are not drawn, so they must not be grabbable either.
     if (selected.length > 1 && isWholeGroup(selected, ctx) && !selected.some((m) => ctx.isLocked(m))) {
       const gb = groupBounds(selected);
-      const kind = groupGripAt(gb, p, GRIP_PX / ctx.vp.scale);
+      const kind = groupGripAt(gb, p, currentGripTol(ctx.vp.scale));
       if (kind) {
         this.mode = "groupResize";
         this.gripKind = kind;
@@ -140,7 +143,7 @@ export class SelectTool implements Tool {
     // `isLocked` composes the markup's own flag with its layer's lock. A grouped
     // markup resizes through its GROUP's box (above), never on its own.
     if (selected.length === 1 && !ctx.isLocked(selected[0]) && !selected[0].groupId) {
-      const kind = gripAt(selected[0], p, GRIP_PX / ctx.vp.scale);
+      const kind = gripAt(selected[0], p, currentGripTol(ctx.vp.scale));
       if (kind === "rotate") {
         this.mode = "rotate";
         this.before = [{ ...selected[0] }];

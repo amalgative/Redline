@@ -10,12 +10,15 @@ import {
   aiAsk,
   aiRunProfile,
   blockingReasons,
+  cancelTurn,
   profileById,
   profileIds,
+  runningTurns,
   toolsForProfile,
   type AiEnv,
   type AiHost,
 } from "./runtime.ts";
+import { subscribeAiStream } from "./stream.ts";
 
 /**
  * §H1.5's two actions, at the engine level.
@@ -354,4 +357,54 @@ test("⚠ maxSteps is honoured — a runaway turn stops and SAYS it stopped", as
   assert.equal(turn.stopReason, "max_steps");
   assert.equal(turn.steps, 3);
   assert.ok(turn.events.some((e) => e.kind === "stopped"));
+});
+
+test("aiAsk streams start/text/end events and supports cancelTurn", async () => {
+  ensure();
+  const seenKinds: string[] = [];
+  let capturedRunId = "";
+  const off = subscribeAiStream((ev) => {
+    seenKinds.push(ev.kind);
+    if (ev.kind === "start") {
+      capturedRunId = ev.runId;
+    }
+  });
+  try {
+    const okHost: AiHost = {
+      send: async (_req, ctx) => {
+        ctx.onText?.("hello ");
+        ctx.onText?.("hello streamed world");
+        return { stopReason: "end_turn", text: "hello streamed world", toolCalls: [] };
+      },
+    };
+    const res = await aiAsk({ prompt: "say hi" }, env(okHost));
+    assert.equal(res.text, "hello streamed world");
+    assert.ok(seenKinds.includes("start"));
+    assert.ok(seenKinds.includes("text"));
+    assert.ok(seenKinds.includes("end"));
+    assert.ok(capturedRunId.length > 0);
+    assert.equal(runningTurns().includes(capturedRunId), false);
+
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const slowHost: AiHost = {
+      send: async () => {
+        await gate;
+        return { stopReason: "end_turn", text: "partial", toolCalls: [] };
+      },
+    };
+    const pending = aiAsk({ prompt: "slow" }, env(slowHost));
+    const active = runningTurns();
+    assert.equal(active.length, 1);
+    const activeId = active[0]!;
+    assert.equal(cancelTurn(activeId), true);
+    release();
+    const cancelledRes = await pending;
+    assert.equal(cancelledRes.stopReason, "cancelled");
+    assert.equal(runningTurns().includes(activeId), false);
+  } finally {
+    off();
+  }
 });

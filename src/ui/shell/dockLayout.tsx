@@ -30,6 +30,10 @@ const VersionPanel = lazy(() => import("../panels/VersionPanel").then((m) => ({ 
 const StitchingPanel = lazy(() => import("../panels/StitchingPanel").then((m) => ({ default: m.StitchingPanel })));
 const CollabPanel = lazy(() => import("../panels/CollabPanel").then((m) => ({ default: m.CollabPanel })));
 const Model3DPanel = lazy(() => import("../panels/Model3DPanel").then((m) => ({ default: m.Model3DPanel })));
+const AttachmentsPanel = lazy(() => import("../panels/AttachmentsPanel").then((m) => ({ default: m.AttachmentsPanel })));
+const PrintProductionPanel = lazy(() => import("../panels/PrintProductionPanel").then((m) => ({ default: m.PrintProductionPanel })));
+const FieldMediaPanel = lazy(() => import("../panels/FieldMediaPanel").then((m) => ({ default: m.FieldMediaPanel })));
+const ComparePanel = lazy(() => import("../panels/ComparePanel").then((m) => ({ default: m.ComparePanel })));
 
 const lazyPanel = (node: ReactNode, label = "Loading…") => (
   <Suspense fallback={<div style={{ padding: 12, opacity: 0.7 }}>{label}</div>}>{node}</Suspense>
@@ -69,6 +73,10 @@ export const TOGGLEABLE: Record<PanelId, { title: string; component: string }> =
   "3d-model": { title: "Model", component: "3d-model" },
   signatures: { title: "Signatures", component: "signatures" },
   "color-palettes": { title: "Palettes", component: "color-palettes" },
+  attachments: { title: "Attachments", component: "attachments" },
+  "print-production": { title: "Print Production", component: "print-production" },
+  "field-media": { title: "Field Media", component: "field-media" },
+  compare: { title: "Compare & Overlay", component: "compare" },
 };
 
 // dockview panel component registry. Panels read the Zustand stores directly.
@@ -102,6 +110,10 @@ export const DOCK_COMPONENTS: Record<string, React.FunctionComponent<IDockviewPa
   "3d-model": (props) => lazyPanel(<Model3DPanel api={props.api} />, "Loading 3D viewer…"),
   signatures: (props) => lazyPanel(<SignaturesPanel api={props.api} />),
   "color-palettes": (props) => lazyPanel(<PalettesPanel api={props.api} />),
+  attachments: (props) => lazyPanel(<AttachmentsPanel api={props.api} />),
+  "print-production": (props) => lazyPanel(<PrintProductionPanel api={props.api} />),
+  "field-media": (props) => lazyPanel(<FieldMediaPanel api={props.api} />),
+  compare: (props) => lazyPanel(<ComparePanel api={props.api} />),
   empty: () => <StartScreen />,
 };
 
@@ -263,6 +275,10 @@ const DRAWER_WIDTH: Record<PanelId, number> = {
   // A palette row is a name + two buttons above a wrapping swatch grid; the
   // line-style and hatch inventories below it carry a 64 px preview + a label.
   "color-palettes": 250,
+  attachments: 280,
+  "print-production": 310,
+  "field-media": 300,
+  compare: 310,
 };
 
 /** Add a drawer panel (Pages/Bookmarks/Layers) at its configured edge. */

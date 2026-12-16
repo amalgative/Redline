@@ -40,6 +40,31 @@ export const CONVERTIBLE_EXTENSIONS = [
   "csv",
 ] as const;
 
+export const OFFICE_EXTENSIONS = [
+  "docx",
+  "doc",
+  "xlsx",
+  "xls",
+  "pptx",
+  "ppt",
+  "odt",
+  "ods",
+  "odp",
+  "rtf",
+] as const;
+
+export const CAD_EXTENSIONS = ["dxf", "dwg"] as const;
+
+export type ExternalBridgeKind = "office" | "cad";
+
+/** Classify desktop-bridged Office or CAD documents (converted via local CLI tools). */
+export function classifyExternalBridgeFile(name: string): ExternalBridgeKind | null {
+  const ext = name.split(".").pop()?.trim().toLowerCase() ?? "";
+  if ((OFFICE_EXTENSIONS as readonly string[]).includes(ext)) return "office";
+  if ((CAD_EXTENSIONS as readonly string[]).includes(ext)) return "cad";
+  return null;
+}
+
 export function classifyDropOrInputFile(name: string): "pdf" | "amed" | ConvertibleInputKind | null {
   const ext = name.split(".").pop()?.trim().toLowerCase() ?? "";
   if (ext === "pdf") return "pdf";

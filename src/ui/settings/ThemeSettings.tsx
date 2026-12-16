@@ -99,13 +99,31 @@ export function ThemeSettings() {
         />
       </label>
       <p className="hint">Scales the interface chrome (menus, panels, text). The PDF has its own zoom.</p>
-      <label className="frow">
-        <span>Grab point size (px)</span>
+      <div className="frow">
+        <span>Grab box size (px)</span>
         {/* outline color is in the Colors list below ("Grab point outline") */}
-        <input type="number" min={2} max={12} step={1}
-          value={settings.theme.gripSize ?? 4}
-          onChange={(e) => update((s) => ({ ...s, theme: { ...s.theme, gripSize: Number(e.target.value) } }))} />
-      </label>
+        <div className="pnl-actions">
+          {[3, 4, 6, 8, 10].map((px) => (
+            <button
+              key={px}
+              type="button"
+              className={`tool${(settings.theme.gripSize ?? 4) === px ? " active" : ""}`}
+              onClick={() => update((s) => ({ ...s, theme: { ...s.theme, gripSize: px } }))}
+            >
+              {px}px
+            </button>
+          ))}
+          <input
+            type="number"
+            min={2}
+            max={14}
+            step={1}
+            aria-label="Grab box size (px)"
+            value={settings.theme.gripSize ?? 4}
+            onChange={(e) => update((s) => ({ ...s, theme: { ...s.theme, gripSize: Number(e.target.value) } }))}
+          />
+        </div>
+      </div>
 
       <h4>Colors</h4>
       {THEME_TOKENS.map(({ key, label }) => (

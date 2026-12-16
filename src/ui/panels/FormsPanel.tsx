@@ -48,6 +48,13 @@ import {
 import { conductor } from "../../engine/conductor/conductor";
 import { setFieldValues, recalculateFormFields } from "../../engine/forms/formValues";
 import { readFieldActions } from "../../engine/forms/formCalc";
+import {
+  readButtonActionJs,
+  readDocumentScripts,
+  writeButtonActionJs,
+  writeDocumentScripts,
+  type DocumentScript,
+} from "../../engine/forms/docScripts";
 import { FormFieldProperties } from "./FormFieldProperties";
 import { useShell } from "../shell/ShellContext";
 import { confirmAction } from "../../state/confirmStore";
@@ -124,6 +131,11 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
   const [selectedDetected, setSelectedDetected] = useState<Set<string>>(new Set());
   const [menu, setMenu] = useState<{ x: number; y: number; field: FormField } | null>(null);
   const [dataMenu, setDataMenu] = useState<{ x: number; y: number } | null>(null);
+  const [docScripts, setDocScripts] = useState<DocumentScript[]>([]);
+  const [buttonJsMap, setButtonJsMap] = useState<Record<string, string>>({});
+  const [docScriptsOpen, setDocScriptsOpen] = useState(false);
+  const [newScriptName, setNewScriptName] = useState("");
+  const [newScriptBody, setNewScriptBody] = useState("");
   const setActiveTool = useSceneStore((st) => st.setActiveTool);
   // The source PDF's own labels, so a row names the sheet the way the Pages
   // panel does rather than showing a raw index.
@@ -144,9 +156,11 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
     (async () => {
       // ⚠ The scan lives in `engine/forms/formScan` so the conductor's
       // `form.listFields` cannot read different fields from this panel.
-      const [out, actions] = await Promise.all([
+      const [out, actions, dScripts, bJs] = await Promise.all([
         scanFormFields(activeDocId, pages),
         readFieldActions(rt.pdfBytes.slice(0)),
+        readDocumentScripts(rt.pdfBytes.slice(0)).catch(() => [] as DocumentScript[]),
+        readButtonActionJs(rt.pdfBytes.slice(0)).catch(() => ({} as Record<string, string>)),
       ]);
       const enriched = out.map((field) => {
         const spec = actions.get(field.name);
@@ -162,7 +176,12 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
             }
           : field;
       });
-      if (!cancelled) { setFields(enriched); setBusy(false); }
+      if (!cancelled) {
+        setDocScripts(dScripts);
+        setButtonJsMap(bJs);
+        setFields(enriched);
+        setBusy(false);
+      }
     })();
     return () => { cancelled = true; };
   }, [activeDocId, pagesKey, reloadKey]);
@@ -1157,6 +1176,106 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
             dead buttons. The reason is stated in the panel as well. */}
         {formsDenied && <p className="pnl-note err">{formsDenied}</p>}
         {note && <p className="pnl-note" onClick={() => setNote(null)}>{note}</p>}
+
+        {activeDocId && (
+          <div className="pnl-section" data-testid="forms-doc-scripts">
+            <button
+              type="button"
+              className="pnl-linkbtn"
+              onClick={() => setDocScriptsOpen((v) => !v)}
+            >
+              {docScriptsOpen ? `▾ Document Scripts (§613) (${docScripts.length})` : `▸ Document Scripts (§613) (${docScripts.length})`}
+            </button>
+            {docScriptsOpen && (
+              <>
+                {docScripts.map((ds) => (
+                  <div className="pnl-detect-row" key={ds.name}>
+                    <span className="pnl-flag-label" title={ds.script}>{ds.name}</span>
+                    <button
+                      type="button"
+                      className="tool"
+                      disabled={busy || !!formsDenied}
+                      onClick={() => {
+                        setNewScriptName(ds.name);
+                        setNewScriptBody(ds.script);
+                      }}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      className="tool"
+                      disabled={busy || !!formsDenied}
+                      onClick={async () => {
+                        const rt = docRegistry.get(activeDocId);
+                        if (!rt) return;
+                        setBusy(true);
+                        try {
+                          const next = await writeDocumentScripts(
+                            rt.pdfBytes.slice(0),
+                            docScripts.filter((x) => x.name !== ds.name),
+                          );
+                          await replaceDocumentBytes(activeDocId, next.buffer.slice(next.byteOffset, next.byteOffset + next.byteLength) as ArrayBuffer);
+                          setNote(`Removed document script “${ds.name}”.`);
+                        } catch (e) {
+                          setNote(e instanceof Error ? e.message : String(e));
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
+                <input
+                  type="text"
+                  className="pnl-inp"
+                  placeholder="Script name (e.g. Helpers)"
+                  value={newScriptName}
+                  disabled={busy || !!formsDenied}
+                  onChange={(e) => setNewScriptName(e.target.value)}
+                />
+                <textarea
+                  rows={2}
+                  className="pnl-inp"
+                  placeholder="function addTax(v) { return v * 1.1; }"
+                  value={newScriptBody}
+                  disabled={busy || !!formsDenied}
+                  onChange={(e) => setNewScriptBody(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="pnl-btn pnl-btn--sm"
+                  disabled={busy || !!formsDenied || !newScriptName.trim() || !newScriptBody.trim()}
+                  onClick={async () => {
+                    const rt = docRegistry.get(activeDocId);
+                    if (!rt) return;
+                    setBusy(true);
+                    try {
+                      const cleanName = newScriptName.trim();
+                      const updated = [
+                        ...docScripts.filter((x) => x.name !== cleanName),
+                        { name: cleanName, script: newScriptBody.trim() },
+                      ];
+                      const next = await writeDocumentScripts(rt.pdfBytes.slice(0), updated);
+                      await replaceDocumentBytes(activeDocId, next.buffer.slice(next.byteOffset, next.byteOffset + next.byteLength) as ArrayBuffer);
+                      setNewScriptName("");
+                      setNewScriptBody("");
+                      setNote(`Saved document script “${cleanName}” — save PDF to keep.`);
+                    } catch (e) {
+                      setNote(e instanceof Error ? e.message : String(e));
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  Save Document Script
+                </button>
+              </>
+            )}
+          </div>
+        )}
       </div>
       {selectedField && (
         <div style={{ maxHeight: "48%", overflowY: "auto", borderTop: "1px solid var(--border)" }}>
@@ -1166,9 +1285,26 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
             showAllPages={showAllPages}
             busy={busy}
             formsDenied={formsDenied}
+            buttonJs={buttonJsMap[selectedField.name] ?? ""}
+            docScripts={docScripts.map((d) => d.script)}
             onApplyValue={applyValue}
             onRename={renameField}
             onApplyProps={applyProps}
+            onApplyButtonScript={async (bf, script) => {
+              if (!activeDocId || !bf.name) return;
+              const rt = docRegistry.get(activeDocId);
+              if (!rt) return;
+              setBusy(true);
+              try {
+                const next = await writeButtonActionJs(rt.pdfBytes.slice(0), bf.name, script);
+                await replaceDocumentBytes(activeDocId, next.buffer.slice(next.byteOffset, next.byteOffset + next.byteLength) as ArrayBuffer);
+                setNote(script ? `Updated Mouse Up script for ${bf.name}.` : `Cleared Mouse Up script for ${bf.name}.`);
+              } catch (e) {
+                setNote(e instanceof Error ? e.message : String(e));
+              } finally {
+                setBusy(false);
+              }
+            }}
             onMoveResize={moveResizeSelected}
             onAddRadioOption={(rf) => {
               if (!activeDocId || !rf.name) return;

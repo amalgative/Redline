@@ -19,6 +19,30 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.5 R — 2026-12-16
+### Added
+
+- **Installable Web App (Chrome PWA)**: install the web edition as a standalone app via the **Install App** button in the menu bar, **Settings**, **Help ▸ Install Web App…**, or the Command Palette; ships an opaque maskable app icon, full build-manifest offline precaching, system file-handler registration for PDF and image files, and launch shortcuts (**New PDF**, **Combine PDFs**, **Create PDF from Files**).
+- **Pages Drag-and-Drop Insertion**: drop external PDFs, images, or text files directly onto the **Pages** panel to insert pages into the open document at the chosen drop position.
+- **Four New Side Panels**: dockable **Attachments**, **Print Production / Output Preview** (live CMYK separations, Total Area Coverage inspection, and page box overlays), **Field Media Gallery**, and **Compare & Overlay** panels.
+- **Office & CAD Conversion Bridges**: **File ▸ Create PDF from Files…** now detects local LibreOffice, QCAD/`dwg2pdf`, and ODA File Converter tools on desktop builds to convert Office and CAD documents to PDF alongside built-in raster and text formats.
+- **Native Hardware Scanner Bridge**: **Document ▸ Insert ▸ From Scanner/Camera…** adds a **Hardware Scanner** mode backed by SANE (`scanimage`) on Linux, Image Capture on macOS, and WIA on Windows with DPI and colour mode controls.
+- **Extended Form Scripting**: expanded form JavaScript support (`Array`/`Date` constructors, closures, `util.printf`/`util.printd`, `AFSpecial_KeystrokeEx`, `this.resetForm`), `/Names /JavaScript` **Document Scripts** in **Forms**, mouse-up button actions, cross-field `getField` writes, and a multi-line script editor with **Test Script**.
+- **Multi-Language Interface & Shortcuts Cheatsheet**: translated UI strings across 6 locales (English, Spanish, French, German, Japanese, Portuguese, plus auto-detect), status bar cursor mode and zoom presets, `.cer`/`.crt`/`.der`/`.p7b` certificate import support, configurable selection grab-box size, and **Help ▸ Keyboard Shortcuts…**.
+
+### Changed
+
+- **AI Assistant Panel Upgrade**: added streaming output with cancel, context scope chips, effort selector, AEC quick prompts, and Markdown response rendering.
+- **Selection Contrast & Command Palette**: switched default selection and grip handles to emerald green (`#10b981`) for clearer contrast against redline markups, and added open-tab switching in the Command Palette.
+
+### Fixed
+
+### Removed
+
+- **Standalone Plan Room Rail Panel**: removed the separate standalone Plan Room panel; all Plan Room project browsing, check-in/out, and review tools live in the unified **Collaboration** panel.
+
+---
+
 ## 0.9.4 R — 2026-12-16
 ### Added
 

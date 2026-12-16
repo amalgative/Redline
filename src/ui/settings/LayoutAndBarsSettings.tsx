@@ -79,6 +79,7 @@ export function StatusBarSettingsTab() {
         [
           ["markupList", "Markups list toggle"],
           ["viewport", "Viewport controls (page view · 1:1 · fit)"],
+          ["cursorMode", "Cursor mode (Select · Pan · Text · Lasso · Zoom)"],
           ["layout", "Layout & new view"],
           ["pages", "Page navigation"],
           ["zoom", "Zoom"],

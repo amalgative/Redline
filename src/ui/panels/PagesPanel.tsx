@@ -394,6 +394,22 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
   const [menu, setMenu] = useState<{ x: number; y: number; page: number } | null>(null);
   const [dragPage, setDragPage] = useState<number | null>(null);
   const [dropPage, setDropPage] = useState<number | null>(null);
+  const [extDropOver, setExtDropOver] = useState(false);
+  const [extDropAt, setExtDropAt] = useState<number | null>(null);
+
+  const isExternalFiles = (e: React.DragEvent) =>
+    dragPage === null && Array.from(e.dataTransfer.types).includes("Files");
+
+  const emitExternalFilesDrop = async (files: FileList | File[], at: number) => {
+    if (!activeDocId) return;
+    const dropped = Array.from(files);
+    if (!dropped.length) return;
+    const entries: { name: string; bytes: Uint8Array }[] = [];
+    for (const f of dropped) {
+      entries.push({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
+    }
+    bus.emit("pages:insertDroppedFiles", { docId: activeDocId, at, entries });
+  };
 
   // Inline page-label editing (right-click ▸ Edit page label). The label under the
   // thumbnail becomes an input; commit routes through the undoable page.setLabels
@@ -736,7 +752,42 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
           </button>
         </div>
       )}
-      <div className="pages-panel" ref={scrollRef} onKeyDown={onKeyDown} onContextMenu={bgMenu.open}>
+      <div
+        className={`pages-panel${extDropOver ? " pages-panel--ext-drop" : ""}`}
+        ref={scrollRef}
+        data-pages-drop="true"
+        onKeyDown={onKeyDown}
+        onContextMenu={bgMenu.open}
+        onDragEnter={(e) => {
+          if (!isExternalFiles(e) || !activeDocId) return;
+          e.preventDefault();
+          e.stopPropagation();
+          setExtDropOver(true);
+        }}
+        onDragOver={(e) => {
+          if (!isExternalFiles(e) || !activeDocId) return;
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect = "copy";
+          if (!extDropOver) setExtDropOver(true);
+          if (extDropAt !== pageCount) setExtDropAt(pageCount);
+        }}
+        onDragLeave={(e) => {
+          if (!isExternalFiles(e)) return;
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setExtDropOver(false);
+            setExtDropAt(null);
+          }
+        }}
+        onDrop={(e) => {
+          if (!isExternalFiles(e) || !activeDocId) return;
+          e.preventDefault();
+          e.stopPropagation();
+          setExtDropOver(false);
+          setExtDropAt(null);
+          void emitExternalFilesDrop(e.dataTransfer.files, pageCount);
+        }}
+      >
         <div className="pages-inner" style={{ height: rowVirtualizer.getTotalSize() }}>
           {rows.map((row) => (
             <div
@@ -751,8 +802,14 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
                 const active = index === currentPage;
                 const h = effThumbW / aspectOf(index);
                 const label = labelOf(index);
+                const extCellHighlight =
+                  extDropOver && (extDropAt === index || (extDropAt === index + 1 && index === pageCount - 1));
                 return (
-                  <div key={index} className="page-cell">
+                  <div
+                    key={index}
+                    className={`page-cell${extCellHighlight ? " page-cell--ext-drop" : ""}`}
+                    data-page-index={index}
+                  >
                   <button
                     ref={active ? activeBtnRef : undefined}
                     tabIndex={active ? 0 : -1}
@@ -768,6 +825,16 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
                       e.dataTransfer.setData("text/plain", String(index));
                     }}
                     onDragOver={(e) => {
+                      if (isExternalFiles(e) && activeDocId) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        e.dataTransfer.dropEffect = "copy";
+                        const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                        const at = e.clientY < r.top + r.height * 0.4 ? index : index + 1;
+                        if (!extDropOver) setExtDropOver(true);
+                        if (extDropAt !== at) setExtDropAt(at);
+                        return;
+                      }
                       if (dragPage === null || dragPage === index) return;
                       e.preventDefault();
                       e.dataTransfer.dropEffect = "move";
@@ -777,6 +844,16 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
                       if (dropPage === index) setDropPage(null);
                     }}
                     onDrop={(e) => {
+                      if (isExternalFiles(e) && activeDocId) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                        const at = e.clientY < r.top + r.height * 0.4 ? index : index + 1;
+                        setExtDropOver(false);
+                        setExtDropAt(null);
+                        void emitExternalFilesDrop(e.dataTransfer.files, at);
+                        return;
+                      }
                       e.preventDefault();
                       if (dragPage !== null && dragPage !== index && activeDocId) {
                         void conductor.dispatch("page.reorder", { docId: activeDocId, from: dragPage, to: index });

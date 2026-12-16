@@ -1,6 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { resetPwaForTest, usePwaStore, watchServiceWorkerRegistration } from "./pwaStore.ts";
+import {
+  consumePwaShortcutAction,
+  detectStandalone,
+  initPwaLaunchQueue,
+  resetPwaForTest,
+  usePwaStore,
+  watchServiceWorkerRegistration,
+} from "./pwaStore.ts";
 
 class FakeTarget {
   private listeners = new Map<string, Set<() => void>>();
@@ -97,4 +104,65 @@ test("watchServiceWorkerRegistration detects updatefound -> installed when a con
   assert.equal(notified, 1);
   assert.equal(usePwaStore.getState().updateAvailable, true);
   stop();
+});
+
+test("detectStandalone, consumePwaShortcutAction, and initPwaLaunchQueue handle browser PWA launch signals", async () => {
+  assert.equal(
+    detectStandalone(
+      {
+        matchMedia: (q: string) => ({ matches: q.includes("standalone") }) as MediaQueryList,
+      },
+      { standalone: false },
+    ),
+    true,
+  );
+  assert.equal(
+    detectStandalone(
+      {
+        matchMedia: () => ({ matches: false }) as MediaQueryList,
+      },
+      { standalone: true },
+    ),
+    true,
+  );
+  assert.equal(
+    detectStandalone(
+      {
+        matchMedia: () => ({ matches: false }) as MediaQueryList,
+      },
+      { standalone: false },
+    ),
+    false,
+  );
+
+  assert.equal(consumePwaShortcutAction("?action=new-pdf"), "new-pdf");
+  assert.equal(consumePwaShortcutAction("?action=combine"), "combine");
+  assert.equal(consumePwaShortcutAction("?action=create-from-files"), "create-from-files");
+  assert.equal(consumePwaShortcutAction("?action=unknown"), null);
+
+  type Consumer = (params: { files?: Array<{ getFile: () => Promise<File> }> }) => void;
+  let registeredConsumer: Consumer | null = null;
+  const opened: string[] = [];
+  const ok = initPwaLaunchQueue(
+    (files) => {
+      for (const f of files) opened.push(f.name);
+    },
+    {
+      launchQueue: {
+        setConsumer(cb: Consumer) {
+          registeredConsumer = cb;
+        },
+      },
+    },
+  );
+  assert.equal(ok, true);
+  if (!registeredConsumer) assert.fail("expected launchQueue consumer to be registered");
+  (registeredConsumer as Consumer)({
+    files: [
+      { getFile: async () => new File(["%PDF-1.7"], "plan.pdf", { type: "application/pdf" }) },
+      { getFile: async () => new File(["png"], "markup.png", { type: "image/png" }) },
+    ],
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepStrictEqual(opened, ["plan.pdf", "markup.png"]);
 });

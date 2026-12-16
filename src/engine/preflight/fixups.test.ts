@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, rgb } from "pdf-lib";
 import { pdfText } from "../pdfText.ts";
 import { preflight } from "./rules.ts";
-import { applyPreflightFixup, fixupForRule, inspectPageBoxes } from "./fixups.ts";
+import { applyPreflightFixup, fixupForRule, inspectPageBoxes, setPageBoxes } from "./fixups.ts";
 
 function toBuf(u8: Uint8Array): ArrayBuffer {
   const c = new Uint8Array(u8.byteLength);
@@ -95,4 +95,20 @@ test("fixupForRule maps font rules to Save as PDF/A dialog handoff", () => {
   const widgetFix = fixupForRule("ua.widgetTU");
   assert.equal(widgetFix?.kind, "open-a11y");
   assert.equal(fixupForRule("doc.encryption"), null);
+});
+
+test("setPageBoxes and inspectPageBoxes round-trip TrimBox, BleedBox, and ArtBox", async () => {
+  const doc = await PDFDocument.create();
+  doc.addPage([612, 792]);
+  const raw = toBuf(await doc.save());
+
+  const updated = await setPageBoxes(raw, 0, {
+    bleedBox: [9, 9, 603, 783],
+    trimBox: [18, 18, 594, 774],
+    artBox: [36, 36, 576, 756],
+  });
+  const report = await inspectPageBoxes(toBuf(updated), 0);
+  assert.deepEqual(report.bleedBox, [9, 9, 603, 783]);
+  assert.deepEqual(report.trimBox, [18, 18, 594, 774]);
+  assert.deepEqual(report.artBox, [36, 36, 576, 756]);
 });

@@ -1,13 +1,19 @@
 {
+  "id": "/",
   "name": "Amalgative Redline",
   "short_name": "Redline",
   "description": "Precision PDF markup, takeoff measurements, redaction, and collaboration for architectural and engineering drawings.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
   "orientation": "any",
   "theme_color": "#c62828",
   "background_color": "#1e1e1e",
+  "categories": ["productivity", "business", "utilities"],
+  "launch_handler": {
+    "client_mode": ["focus-existing", "auto"]
+  },
   "icons": [
     {
       "src": "/icons/icon-192.png",
@@ -26,6 +32,63 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
+    }
+  ],
+  "file_handlers": [
+    {
+      "action": "/",
+      "accept": {
+        "application/pdf": [".pdf"]
+      }
+    },
+    {
+      "action": "/",
+      "accept": {
+        "image/png": [".png"],
+        "image/jpeg": [".jpg", ".jpeg"],
+        "image/webp": [".webp"]
+      }
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "New PDF",
+      "short_name": "New PDF",
+      "description": "Create a new blank PDF sheet",
+      "url": "/?action=new-pdf",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Combine PDFs",
+      "short_name": "Combine",
+      "description": "Merge multiple PDFs into one document",
+      "url": "/?action=combine",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Create PDF from Files",
+      "short_name": "From Files",
+      "description": "Convert images, Markdown, or text files to PDF",
+      "url": "/?action=create-from-files",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
     }
   ]
 }

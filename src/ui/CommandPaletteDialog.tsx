@@ -8,6 +8,8 @@ import { canRedoActive, canUndoActive, redoActive, undoActive } from "../engine/
 import { revealOnPage } from "../engine/viewport/revealOnPage";
 import { SYNC_MODES, toggleSyncMode } from "../engine/viewport/viewSync";
 import { hasTauri } from "../ipc/commands";
+import { usePwaStore } from "../state/pwaStore";
+import { useAppStore } from "../state/store";
 import { bus } from "../ipc/bus";
 import { useDocumentsStore } from "../state/documentsStore";
 import { useLayoutStore } from "../state/layoutStore";
@@ -144,9 +146,9 @@ export function CommandPaletteDialog({ open, onClose }: { open: boolean; onClose
       if (d.id === activeDocId) continue;
       out.push({
         id: `nav:doc:${d.id}`,
-        label: `Switch to ${d.name}`,
+        label: `Switch to ${d.name} (p.${d.currentPage + 1}/${d.pageCount})`,
         category: "Navigate",
-        keywords: ["tab", "document", "window", d.name],
+        keywords: ["tab", "switch", "document", "window", d.name],
         run: () => bus.emit("document:focus", { docId: d.id }),
       });
     }
@@ -167,6 +169,8 @@ export function CommandPaletteDialog({ open, onClose }: { open: boolean; onClose
     const noDocReason = "Open a document first";
     out.push(
       { id: "file:new", label: "New PDF…", category: "File", shortcut: `${MOD}+N`, run: shell.newPdf },
+      { id: "help:shortcuts", label: "Keyboard Shortcuts Reference…", category: "View", keywords: ["cheatsheet", "keys", "hotkeys"], run: () => bus.emit("ui:openShortcuts", undefined) },
+      { id: "settings:language", label: "Change Interface Language…", category: "File", keywords: ["i18n", "locale", "translation", "spanish", "french", "german"], run: () => shell.openSettings({ group: "General", sub: "General" }) },
       { id: "file:template", label: "New from Template…", category: "File", run: shell.newFromTemplate },
       {
         id: "file:create-from-file",
@@ -462,6 +466,23 @@ export function CommandPaletteDialog({ open, onClose }: { open: boolean; onClose
       { id: "doc:fillSign", label: "Fill & Sign (E-Signature)…", category: "Document", keywords: ["signature", "e-sign", "stamp"], run: () => bus.emit("panel:open", { id: "signatures" }) },
       { id: "doc:sign", label: "Sign Document…", category: "Document", keywords: ["digital id", "signature"], disabled: !hasDoc, disabledReason: noDocReason, run: () => bus.emit("sign:open", {}) },
       { id: "doc:ids", label: "Manage Digital IDs…", category: "Document", keywords: ["certificates", "signature"], run: () => bus.emit("digitalIds:manage", {}) },
+      ...(!desktop && !usePwaStore.getState().installed
+        ? [
+            {
+              id: "app:install-pwa",
+              label: "Install Web App (PWA)…",
+              category: "File" as const,
+              keywords: ["pwa", "install", "desktop app", "offline", "standalone"],
+              run: () => {
+                if (usePwaStore.getState().canInstall) void usePwaStore.getState().promptInstall();
+                else
+                  useAppStore
+                    .getState()
+                    .setNotice("Use the install icon in your browser's address bar or browser menu to install Amalgative Redline.");
+              },
+            },
+          ]
+        : []),
     );
 
     // 8. Recent files

@@ -2,8 +2,8 @@
  * Theme-driven colors/sizes used by the Canvas 2D markup renderer (which can't
  * read CSS variables in its hot path). The app sets these when the theme changes.
  */
-let selectionColor = "#ef4a4a";
-let gripColor = "#ffffff";
+let selectionColor = "#10b981";
+let gripColor = "#10b981";
 let gripSize = 4;
 
 export function setSelectionColor(color: string): void {

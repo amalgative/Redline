@@ -23,6 +23,20 @@ import { useLayoutStore } from "../state/layoutStore";
 import { useAppStore } from "../state/store";
 import { launchExternal } from "./launchExternal";
 import { bus } from "../ipc/bus";
+import type { MessageKey } from "../engine/i18n/i18n";
+import { ShortcutsCheatsheetDialog } from "./ShortcutsCheatsheetDialog";
+import { useT } from "./useT";
+
+const TOP_MENU_KEYS: Record<string, MessageKey> = {
+  File: "menu.file",
+  Edit: "menu.edit",
+  Document: "menu.document",
+  View: "menu.view",
+  Tools: "menu.tools",
+  Automate: "menu.automate",
+  Window: "menu.window",
+  Help: "menu.help",
+};
 import { hasTauri } from "../ipc/commands";
 import { armFieldPlacement } from "../engine/forms/fieldPlacement";
 import { dismissWebUpdate } from "../ipc/webUpdate";
@@ -262,9 +276,14 @@ export function MenuBar() {
    * threading a callback through a component that needs nothing else.
    */
   const [helpDialog, setHelpDialog] = useState<HelpDialogKind | null>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const pwaCanInstall = usePwaStore((s) => s.canInstall);
+  const pwaInstalled = usePwaStore((s) => s.installed);
+  const t = useT();
   const shell = useShell();
   const [open, setOpen] = useState<string | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
+  useEffect(() => bus.on("ui:openShortcuts", () => setShortcutsOpen(true)), []);
 
   // Re-render on history / scene changes so enabled + checked states stay live.
   const [, bump] = useState(0);
@@ -1657,6 +1676,24 @@ export function MenuBar() {
       label: "Help",
       items: [
         { label: "Documentation…", action: () => launchOne("the documentation", () => redlineHost.openExternal(redlineHost.docsUrl)) },
+        { label: "Keyboard Shortcuts…", action: () => setShortcutsOpen(true) },
+        ...(!hasTauri()
+          ? [
+              {
+                label: pwaInstalled ? "Installed as Web App" : "Install Web App…",
+                disabled: pwaInstalled,
+                action: () => {
+                  if (usePwaStore.getState().canInstall) void usePwaStore.getState().promptInstall();
+                  else
+                    useAppStore
+                      .getState()
+                      .setNotice(
+                        "Use the install icon in your browser's address bar or browser menu to install Amalgative Redline.",
+                      );
+                },
+              },
+            ]
+          : []),
         /**
          * ⚠ §5.1: an EXPLICIT check answers either way ("You're up to date" is an
          * answer; silence is not). An offer opens the panel; anything else is a
@@ -1834,6 +1871,7 @@ export function MenuBar() {
     <Fragment>
       <div className="menubar" ref={barRef}>
         {helpDialog && <HelpDialog kind={helpDialog} host={redlineHost} onClose={() => setHelpDialog(null)} />}
+        <ShortcutsCheatsheetDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
         {/*
           ⚠⚠ On macOS these titles are NOT rendered — the same tree is in the
           system menu bar (`nativeMenu.ts`), and showing both would be the two
@@ -1850,7 +1888,7 @@ export function MenuBar() {
               onClick={() => setOpen((o) => (o === menu.label ? null : menu.label))}
               onMouseEnter={() => open && setOpen(menu.label)}
             >
-              {menu.label}
+              {TOP_MENU_KEYS[menu.label] ? t(TOP_MENU_KEYS[menu.label]!) : menu.label}
             </button>
             {open === menu.label && (
               <div className="menu-dropdown" role="menu">
@@ -1872,7 +1910,7 @@ export function MenuBar() {
             disabled={!canUndoActive()}
             title={`${undoLabel(undoScope)} (${MOD}+Z)`}
           >
-            ↶ Undo
+            ↶ {t("menu.undo")}
           </button>
           <button
             className="mb-btn"
@@ -1880,18 +1918,31 @@ export function MenuBar() {
             disabled={!canRedoActive()}
             title={`${redoLabel(undoScope)} (${MOD}+Shift+Z)`}
           >
-            ↷ Redo
+            ↷ {t("menu.redo")}
           </button>
           <button
             className="mb-btn"
             onClick={() => bus.emit("commandPalette:open", undefined)}
             title={`Command Palette (${MOD}+K or ${MOD}+Shift+P)`}
           >
-            Commands
+            {t("menu.commands")}
           </button>
         </div>
 
         <span className="menubar-spacer" />
+        {!hasTauri() && pwaCanInstall && !pwaInstalled && (
+          <div className="menubar-theme">
+            <button
+              type="button"
+              className="mb-btn"
+              data-testid="menubar-install-pwa"
+              title="Install Amalgative Redline as a standalone app"
+              onClick={() => void usePwaStore.getState().promptInstall()}
+            >
+              Install App
+            </button>
+          </div>
+        )}
         <div className="menubar-theme">
           <SheetDisplaySelect />
         </div>

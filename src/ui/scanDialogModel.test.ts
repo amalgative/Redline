@@ -353,4 +353,7 @@ test("compression defaults to lossless png and describeCompression reflects qual
   assert.equal(clampJpegQuality(1.5), 0.95);
   assert.match(describeCompression("png", 0.85), /Lossless PNG/i);
   assert.match(describeCompression("jpeg", 0.8), /80%/);
+  assert.match(scannerStatus("Linux x86_64", true), /SANE/i);
+  assert.match(scannerStatus("Win32", true), /WIA/i);
+  assert.match(scannerStatus("MacIntel", true), /Image Capture/i);
 });

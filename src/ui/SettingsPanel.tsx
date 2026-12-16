@@ -6,6 +6,8 @@ import { HuddleCacheSettings } from "./huddles/HuddleCacheSettings";
 import { ServerAccountSection } from "./settings/ServerAccountSection";
 import { ACTIVITY_PANELS, isPanelVisible } from "./panels/activityPanels";
 import { LicensePanel } from "../licensing/ui/LicensePanel";
+import { LANGUAGE_OPTIONS, type LanguageSetting, type MessageKey } from "../engine/i18n/i18n";
+import { useT } from "./useT";
 import { redlineHost } from "../licensing/redlineHost";
 import { UpdatesSettings } from "../updater/ui/UpdatesSettings";
 import {
@@ -22,12 +24,14 @@ import {
 import { useSettingsStore } from "../state/settingsStore";
 import { discoveredPkiRelayUrl, useServerAuthStore } from "../state/serverAuthStore";
 import { usePwaStore } from "../state/pwaStore";
+import { bus } from "../ipc/bus";
 import { hasTauri } from "../ipc/commands";
 import { toggleSnapKind } from "../engine/settings/snapToggle";
 import { DocusignSettings } from "./settings/DocusignSettings";
 import { ProfilesSettings } from "./settings/ProfilesSettings";
 import { StatusesSettings, ColumnsSettings } from "./settings/StatusesAndColumnsSettings";
 import { ThemeSettings } from "./settings/ThemeSettings";
+import { resolveTheme, THEME_PRESETS } from "../theme/themes";
 import { StampsSettings } from "./settings/StampsSettings";
 import {
   ActivityBarSettingsTab,
@@ -80,9 +84,13 @@ export function SettingsPanel({
 }) {
   const settings = useSettingsStore((s) => s.settings);
   const update = useSettingsStore((s) => s.update);
+  const tr = useT();
   const setSettings = useSettingsStore((s) => s.setSettings);
   const serverInfos = useServerAuthStore((s) => s.infos);
   const serverSessions = useServerAuthStore((s) => s.sessions);
+  const pwaCanInstall = usePwaStore((s) => s.canInstall);
+  const pwaInstalled = usePwaStore((s) => s.installed);
+  const pwaOffline = usePwaStore((s) => s.isOffline);
   const autoPkiRelay = useMemo(
     () => (Object.keys(serverInfos).length || Object.keys(serverSessions).length ? discoveredPkiRelayUrl() : null),
     [serverInfos, serverSessions],
@@ -364,7 +372,7 @@ export function SettingsPanel({
         onClick={(e) => e.stopPropagation()}
       >
         <header className="modal-head">
-          <strong>Settings</strong>
+          <strong>{tr("settings.title")}</strong>
           <span className="spacer" />
           {searching && hits !== null && hits > 0 && (
             <span className="hint">
@@ -376,8 +384,8 @@ export function SettingsPanel({
               ref={searchRef}
               type="text"
               className="settings-search"
-              placeholder="Search settings"
-              aria-label="Search settings"
+              placeholder={tr("settings.search")}
+              aria-label={tr("settings.search")}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
@@ -417,7 +425,7 @@ export function SettingsPanel({
                   selectGroup(grp.group);
                 }}
               >
-                {grp.group}
+                {tr(`settings.group.${grp.group}` as MessageKey)}
               </button>
             ))}
           </nav>
@@ -455,6 +463,18 @@ export function SettingsPanel({
             {tabHeading("General")}
             {is("General") && (
               <section>
+                <label className="frow">
+                  <span>{tr("settings.language")}</span>
+                  <div data-testid="settings-language-select">
+                    <Select<LanguageSetting>
+                      value={settings.behavior.language ?? "auto"}
+                      ariaLabel={tr("settings.language")}
+                      options={[...LANGUAGE_OPTIONS]}
+                      onChange={(v) => setBehavior({ language: v })}
+                    />
+                  </div>
+                </label>
+                <p className="hint">{tr("settings.languageHint")}</p>
                 <label className="frow">
                   <span>Return to Select after drawing</span>
                   <input
@@ -521,18 +541,32 @@ export function SettingsPanel({
                 <p className="hint">
                   When on, single-finger touch drags pan the sheet while Apple Pencil / stylus draws with the active tool.
                 </p>
-                {(() => {
-                  const canInstall = usePwaStore.getState().canInstall;
-                  if (hasTauri() || !canInstall) return null;
-                  return (
+                {!hasTauri() && (
+                  <>
                     <div className="frow">
                       <span>Web App (PWA)</span>
-                      <button type="button" className="btn" onClick={() => void usePwaStore.getState().promptInstall()}>
-                        Install as App
-                      </button>
+                      {pwaInstalled ? (
+                        <span className="hint" data-testid="settings-pwa-installed">
+                          Installed (standalone window){pwaOffline ? " · Offline" : ""}
+                        </span>
+                      ) : pwaCanInstall ? (
+                        <button
+                          type="button"
+                          className="btn"
+                          data-testid="settings-install-pwa"
+                          onClick={() => void usePwaStore.getState().promptInstall()}
+                        >
+                          Install as App
+                        </button>
+                      ) : (
+                        <span className="hint">Installable from browser address bar or menu</span>
+                      )}
                     </div>
-                  );
-                })()}
+                    <p className="hint">
+                      Works offline after first load and registers as a system handler for PDF and image files.
+                    </p>
+                  </>
+                )}
                 <label className="frow">
                   <span>Document auto-save (seconds, 0 = off)</span>
                   <input
@@ -723,6 +757,58 @@ export function SettingsPanel({
             {tabHeading("Selection")}
             {is("Selection") && (
               <section>
+                <h4>Selection &amp; grab handles</h4>
+                <p className="hint">
+                  Adjust the half-size (radius) and color of selection outlines and corner/vertex grab squares.
+                </p>
+                <div className="frow">
+                  <span>Grab box size (px)</span>
+                  <div className="pnl-actions">
+                    {[3, 4, 6, 8, 10].map((px) => (
+                      <button
+                        key={px}
+                        type="button"
+                        className={`tool${(settings.theme.gripSize ?? 4) === px ? " active" : ""}`}
+                        onClick={() => update((s) => ({ ...s, theme: { ...s.theme, gripSize: px } }))}
+                      >
+                        {px}px
+                      </button>
+                    ))}
+                    <input
+                      type="number"
+                      min={2}
+                      max={14}
+                      step={1}
+                      aria-label="Grab box size"
+                      value={settings.theme.gripSize ?? 4}
+                      onChange={(e) =>
+                        update((s) => ({ ...s, theme: { ...s.theme, gripSize: Number(e.target.value) } }))
+                      }
+                    />
+                  </div>
+                </div>
+                <label className="frow">
+                  <span>Selection highlight &amp; grab box color</span>
+                  <input
+                    type="color"
+                    value={resolveTheme(settings.theme).grip}
+                    onChange={(e) =>
+                      update((s) => {
+                        const base = s.theme.preset === "custom" ? s.theme.colors : THEME_PRESETS[s.theme.preset];
+                        const hex = e.target.value;
+                        return {
+                          ...s,
+                          theme: {
+                            ...s.theme,
+                            preset: "custom" as const,
+                            colors: { ...base, selection: hex, grip: hex },
+                          },
+                        };
+                      })
+                    }
+                  />
+                </label>
+
                 <h4>Marquee (rubber-band) select</h4>
                 <p className="hint">
                   Drag on empty space with Select: left→right selects fully enclosed markups (window); right→left selects touched markups (crossing).
@@ -926,6 +1012,17 @@ export function SettingsPanel({
                     </button>
                   </p>
                 ) : null}
+                <div className="frow">
+                  <span>Digital IDs &amp; trusted certificates</span>
+                  <button
+                    type="button"
+                    className="tool"
+                    data-testid="settings-manage-ids-btn"
+                    onClick={() => bus.emit("digitalIds:manage", {})}
+                  >
+                    Manage Digital IDs &amp; Trusted Certs (.cer)…
+                  </button>
+                </div>
                 <DocusignSettings />
               </section>
             )}
@@ -1038,8 +1135,8 @@ export function SettingsPanel({
 
         <footer className="modal-foot">
           <span className="spacer" />
-          <button className="tool" onClick={cancel}>Cancel</button>
-          <button className="btn" onClick={onClose}>Done</button>
+          <button className="tool" onClick={cancel}>{tr("settings.cancel")}</button>
+          <button className="btn" onClick={onClose}>{tr("settings.done")}</button>
         </footer>
       </div>
     </div>

@@ -154,6 +154,10 @@ export const ALL_PANEL_IDS = [
   "3d-model",
   "audit-log",
   "color-palettes",
+  "attachments",
+  "print-production",
+  "field-media",
+  "compare",
 ] as const;
 
 /** Every tool-group id on the tool chest. Asserted equal to `TOOL_GROUPS`. */
@@ -229,6 +233,7 @@ function preset(
 export const DEFAULT_STATUS_BAR: LayoutSettings["statusBar"] = {
   markupList: true,
   viewport: true,
+  cursorMode: true,
   layout: true,
   pages: true,
   zoom: true,
@@ -254,6 +259,7 @@ export const ROLE_PRESETS: WorkspaceView[] = [
     {
       markupList: true,
       viewport: true,
+      cursorMode: true,
       layout: true,
       pages: true,
       zoom: true,
@@ -274,7 +280,7 @@ export const ROLE_PRESETS: WorkspaceView[] = [
     "role-aec-coordination",
     "AEC Coordination",
     "Sheets, layers and takeoff — pages, bookmarks, layers, measurements and links, with the measure and draw tools forward.",
-    ["pages", "bookmarks", "layers", "measurements", "links", "sets", "spaces", "toolbox", "files"],
+    ["pages", "bookmarks", "layers", "measurements", "links", "sets", "spaces", "toolbox", "files", "attachments", "field-media", "compare"],
     ["navigate", "measure", "draw", "annotate"],
     "pages",
     { markupList: true, scale: true, cursorLocation: true },
@@ -288,7 +294,7 @@ export const ROLE_PRESETS: WorkspaceView[] = [
     "role-design-creative",
     "Design & Creative",
     "Drawing and styling — pages, layers, properties and palettes, with the pen, shape and stamp tools forward.",
-    ["pages", "layers", "properties", "color-palettes", "stamp-collection", "files"],
+    ["pages", "layers", "properties", "color-palettes", "stamp-collection", "files", "attachments", "print-production"],
     ["navigate", "annotate", "draw", "attach"],
     "layers",
   ),
@@ -301,7 +307,7 @@ export const ROLE_PRESETS: WorkspaceView[] = [
     "role-legal-compliance",
     "Legal & Compliance",
     "Review and redact — bookmarks, search, redaction, signatures, flags and history, with the markup and stamp tools only.",
-    ["bookmarks", "search", "redaction", "signatures", "flags", "audit-log", "files"],
+    ["bookmarks", "search", "redaction", "signatures", "flags", "audit-log", "files", "attachments", "compare"],
     ["navigate", "annotate", "attach"],
     "bookmarks",
     { markupList: true, fileName: true },
@@ -346,7 +352,7 @@ export const ROLE_PRESETS: WorkspaceView[] = [
     "role-field-tablet",
     "Field / Tablet",
     "On-site markup & punchlist review — large viewport, pages, flags, measurements, collaboration and properties.",
-    ["pages", "flags", "measurements", "collaboration", "properties", "files"],
+    ["pages", "flags", "measurements", "collaboration", "properties", "files", "field-media", "attachments"],
     ["navigate", "annotate", "draw", "measure"],
     "none",
     { markupList: true, zoom: true, snap: true, scale: true },

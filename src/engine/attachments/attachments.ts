@@ -381,3 +381,32 @@ export async function deleteAttachment(pdf: ArrayBuffer, name: string): Promise<
 
   return doc.save();
 }
+
+/** Internal Redline payload files stored alongside user attachments inside `/EmbeddedFiles`. */
+export const INTERNAL_ATTACHMENT_NAMES = new Set([
+  "amalgative-markups.json",
+  "amalgative-flatten-recovery.json",
+]);
+
+/** Whether an embedded file is an internal Redline sidecar payload rather than a user attachment. */
+export function isInternalAttachment(name: string): boolean {
+  return INTERNAL_ATTACHMENT_NAMES.has(name.trim().toLowerCase());
+}
+
+/** Filter embedded PDF attachments by query and internal-payload visibility. */
+export function filterAttachments(
+  items: readonly PdfAttachment[],
+  opts: { query?: string; includeInternal?: boolean } = {},
+): PdfAttachment[] {
+  const includeInternal = opts.includeInternal ?? false;
+  const q = opts.query?.trim().toLowerCase() ?? "";
+  return items.filter((item) => {
+    if (!includeInternal && isInternalAttachment(item.name)) return false;
+    if (!q) return true;
+    return (
+      item.name.toLowerCase().includes(q) ||
+      item.description.toLowerCase().includes(q) ||
+      item.mime.toLowerCase().includes(q)
+    );
+  });
+}

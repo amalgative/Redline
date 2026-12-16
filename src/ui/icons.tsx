@@ -318,7 +318,11 @@ export type PanelIconId =
   | "3d-model"
   | "audit-log"
   | "color-palettes"
-  | "ai";
+  | "ai"
+  | "attachments"
+  | "print-production"
+  | "field-media"
+  | "compare";
 
 const PANEL_PATHS: Record<PanelIconId, React.ReactNode> = {
   // A manila folder with a top tab and crease line.
@@ -492,6 +496,43 @@ const PANEL_PATHS: Record<PanelIconId, React.ReactNode> = {
     <>
       <path d="M13 3l1.8 4.7L19.5 9.5 14.8 11.3 13 16l-1.8-4.7L6.5 9.5l4.7-1.8z" {...STROKE} />
       <path d="M18.5 15l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" {...STROKE} />
+    </>
+  ),
+  // A paperclip with a small badge dot (PDF embedded files & file-attachment pins).
+  attachments: (
+    <>
+      <path
+        d="M17.5 10.5l-6.8 6.8a4 4 0 0 1-5.6-5.6l7.5-7.5a2.6 2.6 0 0 1 3.7 3.7l-7.2 7.2a1.2 1.2 0 0 1-1.7-1.7l6.4-6.4"
+        {...STROKE}
+      />
+      <circle cx="18.5" cy="18" r="1.5" {...STROKE} />
+    </>
+  ),
+  // Prepress print sheet with crop marks & CMYK registration reticle.
+  "print-production": (
+    <>
+      <rect x="6" y="6" width="12" height="12" rx="1" {...STROKE} />
+      <circle cx="12" cy="12" r="2.8" {...STROKE} />
+      <path d="M12 3v3M12 18v3M3 12h3M18 12h3" {...STROKE} />
+      <polyline points="8,9 8,8 9,8" {...STROKE} />
+    </>
+  ),
+  // Camera lens + viewfinder bump + record indicator dot (field photos, audio, video).
+  "field-media": (
+    <>
+      <rect x="3" y="7" width="18" height="13" rx="2" {...STROKE} />
+      <polyline points="8,7 9.5,4 14.5,4 16,7" {...STROKE} />
+      <circle cx="12" cy="13.5" r="3.2" {...STROKE} />
+      <polygon points="17.5,10 19.2,11 17.5,12" {...STROKE} />
+    </>
+  ),
+  // Split sheet overlay comparison with center divider and difference callout.
+  compare: (
+    <>
+      <rect x="3" y="4" width="10" height="13" rx="1" {...STROKE} />
+      <rect x="11" y="7" width="10" height="13" rx="1" {...STROKE} />
+      <line x1="12" y1="3" x2="12" y2="21" {...STROKE} />
+      <circle cx="16.5" cy="13.5" r="1.8" {...STROKE} />
     </>
   ),
 };

@@ -151,6 +151,10 @@ export const ACTIVITY_PANELS: ActivityPanelDef[] = [
    * renderers, and PDF/XFDF export.
    */
   { id: "color-palettes", label: "Palettes", stage: "shipped" },
+  { id: "attachments", label: "Attachments", stage: "shipped" },
+  { id: "print-production", label: "Print Production", stage: "shipped" },
+  { id: "field-media", label: "Field Media", stage: "shipped" },
+  { id: "compare", label: "Compare & Overlay", stage: "shipped" },
 ];
 
 /**

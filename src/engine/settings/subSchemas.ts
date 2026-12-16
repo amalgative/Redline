@@ -349,8 +349,8 @@ const ThemeColorsObject = z.object({
   text: z.string().catch("#e6e8ec"),
   textDim: z.string().catch("#9aa0ab"),
   accent: z.string().catch("#ef4a4a"),
-  selection: z.string().catch("#ef4a4a"),
-  grip: z.string().catch("#ffffff"),
+  selection: z.string().catch("#10b981"),
+  grip: z.string().catch("#10b981"),
   danger: z.string().catch("#ff5c5c"),
 });
 const ThemeObject = z.object({
@@ -359,7 +359,7 @@ const ThemeObject = z.object({
   /** Interface size multiplier for the chrome (not the PDF canvas). */
   scale: z.number().min(0.75).max(1.75).catch(1),
   /** Selection grab-point (grip) size, in screen px. */
-  gripSize: z.number().min(2).max(12).catch(4),
+  gripSize: z.number().min(2).max(14).catch(4),
 });
 export const ThemeSchema = ThemeObject.default({});
 export type ThemeSettings = z.infer<typeof ThemeObject>;
@@ -540,6 +540,8 @@ const BehaviorObject = z.object({
   fieldMode: z.boolean().catch(false).default(false),
   /** Stylus-only drawing: single-finger touch pans the drawing while Apple Pencil / stylus inks. */
   stylusOnlyDraw: z.boolean().catch(false).default(false),
+  /** UI language preference ("auto" follows OS/browser locale; fallback "en"). */
+  language: z.enum(["auto", "en", "es", "fr", "de", "ja", "pt"]).catch("auto").default("auto"),
 });
 export const BehaviorSchema = BehaviorObject.default({});
 
@@ -620,6 +622,7 @@ const LayoutObject = z.object({
     .object({
       markupList: z.boolean().catch(true),
       viewport: z.boolean().catch(true),
+      cursorMode: z.boolean().catch(true),
       layout: z.boolean().catch(true),
       pages: z.boolean().catch(true),
       zoom: z.boolean().catch(true),

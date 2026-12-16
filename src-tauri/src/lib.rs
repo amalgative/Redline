@@ -13,6 +13,8 @@ mod pdf;
 // §H4b's packaging spike. ⚠ A version probe over a bundled sidecar and nothing
 // more — recognition waits on the answer, per §H4b's own ordering.
 mod ocr;
+mod convert;
+mod scanner;
 mod licensing;
 /// ⚠ VENDORED — see the banner in the file. Fix it in amalgative-support/updater.
 mod updater;
@@ -238,6 +240,11 @@ pub fn run() {
             popout::window_take_reattach,
             popout::window_list_popouts,
             popout::window_focus,
+            convert::converter_probe,
+            convert::convert_file_to_pdf,
+            scanner::scanner_list,
+            scanner::scanner_acquire,
+            scanner::scanner_open_app,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

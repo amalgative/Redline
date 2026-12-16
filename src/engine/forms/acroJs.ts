@@ -1,11 +1,13 @@
 /**
- * Bounded, sandboxed AcroJS subset interpreter for PDF `/AA` field actions (`/K`, `/V`, `/C`, `/F`).
+ * Bounded, sandboxed AcroJS subset interpreter for PDF `/AA` field actions (`/K`, `/V`, `/C`, `/F`),
+ * button mouse-up triggers (`/AA /U`), and document-level `/Names /JavaScript` (§613 + §176).
  *
  * Security invariants:
  * - Zero `eval()`, `new Function()`, DOM, network, or prototype-chain access (`__proto__`, `constructor`, `prototype`).
  * - Refuses host-escape Acrobat calls (`submitForm`, `launchURL`, `exportDataObject`, `saveAs`, `mailDoc`).
  * - Captures `app.alert()` into non-blocking `warnings`.
  * - Enforces hard step (`MAX_STEPS`) and recursion (`MAX_DEPTH`) budgets so loops cannot hang the UI.
+ * - Security and budget errors (`BlockedApiError`, `ScriptLimitError`) cannot be caught by user `try/catch`.
  */
 
 const MAX_STEPS = 2000;
@@ -42,6 +44,14 @@ export interface AcroEvent {
   change: string;
   willCommit: boolean;
   targetName: string;
+  target?: unknown;
+}
+
+export interface AcroRunOptions {
+  /** Document-level scripts pre-evaluated into the execution scope before running the script. */
+  docScripts?: readonly string[];
+  numPages?: number;
+  pageNum?: number;
 }
 
 export interface AcroRunResult {
@@ -146,6 +156,9 @@ type Expr =
   | { t: "lit"; v: string | number | boolean | null | undefined }
   | { t: "id"; name: string }
   | { t: "arr"; items: Expr[] }
+  | { t: "obj"; entries: { key: string; val: Expr }[] }
+  | { t: "fn"; name: string | null; params: string[]; body: Stmt[] }
+  | { t: "new"; callee: Expr; args: Expr[] }
   | { t: "member"; obj: Expr; prop: string }
   | { t: "index"; obj: Expr; key: Expr }
   | { t: "call"; callee: Expr; args: Expr[] }
@@ -155,16 +168,26 @@ type Expr =
   | { t: "cond"; test: Expr; cons: Expr; alt: Expr }
   | { t: "assign"; op: string; target: Expr; val: Expr };
 
+interface SwitchCase {
+  test: Expr | null; // null = default
+  body: Stmt[];
+}
+
 type Stmt =
   | { t: "block"; body: Stmt[] }
   | { t: "empty" }
-  | { t: "var"; name: string; init: Expr | null }
+  | { t: "var"; decls: { name: string; init: Expr | null }[] }
+  | { t: "fndecl"; name: string; params: string[]; body: Stmt[] }
   | { t: "expr"; expr: Expr }
   | { t: "if"; test: Expr; cons: Stmt; alt: Stmt | null }
   | { t: "while"; test: Expr; body: Stmt }
   | { t: "for"; init: Stmt | null; test: Expr | null; update: Expr | null; body: Stmt }
+  | { t: "switch"; disc: Expr; cases: SwitchCase[] }
+  | { t: "try"; block: Stmt[]; catchParam: string | null; handler: Stmt[] | null; finalizer: Stmt[] | null }
+  | { t: "throw"; arg: Expr }
   | { t: "return"; arg: Expr | null }
-  | { t: "break" };
+  | { t: "break" }
+  | { t: "continue" };
 
 class Parser {
   private pos = 0;
@@ -223,24 +246,64 @@ class Parser {
     return body;
   }
 
+  private parseBlockStmts(): Stmt[] {
+    this.expect("punc", "{");
+    const body: Stmt[] = [];
+    while (this.peek().kind !== "eof" && !(this.peek().kind === "punc" && this.peek().val === "}")) {
+      body.push(this.parseStmt());
+    }
+    this.expect("punc", "}");
+    return body;
+  }
+
+  private parseParamList(): string[] {
+    this.expect("punc", "(");
+    const params: string[] = [];
+    if (!(this.peek().kind === "punc" && this.peek().val === ")")) {
+      do {
+        params.push(this.expect("id").val);
+      } while (this.match("punc", ","));
+    }
+    this.expect("punc", ")");
+    return params;
+  }
+
+  private parseArgList(): Expr[] {
+    this.expect("punc", "(");
+    const args: Expr[] = [];
+    if (!(this.peek().kind === "punc" && this.peek().val === ")")) {
+      do {
+        args.push(this.parseExpr());
+      } while (this.match("punc", ","));
+    }
+    this.expect("punc", ")");
+    return args;
+  }
+
   private parseStmt(): Stmt {
     return this.guard(() => {
       const t = this.peek();
-      if (this.match("punc", "{")) {
-        const body: Stmt[] = [];
-        while (this.peek().kind !== "eof" && !(this.peek().kind === "punc" && this.peek().val === "}")) {
-          body.push(this.parseStmt());
-        }
-        this.expect("punc", "}");
-        return { t: "block", body };
+      if (t.kind === "punc" && t.val === "{") {
+        return { t: "block", body: this.parseBlockStmts() };
       }
       if (this.match("punc", ";")) return { t: "empty" };
       if (t.kind === "id" && (t.val === "var" || t.val === "let" || t.val === "const")) {
         this.next();
-        const id = this.expect("id").val;
-        const init = this.match("op", "=") ? this.parseExpr() : null;
+        const decls: { name: string; init: Expr | null }[] = [];
+        do {
+          const id = this.expect("id").val;
+          const init = this.match("op", "=") ? this.parseExpr() : null;
+          decls.push({ name: id, init });
+        } while (this.match("punc", ","));
         this.match("punc", ";");
-        return { t: "var", name: id, init };
+        return { t: "var", decls };
+      }
+      if (t.kind === "id" && t.val === "function") {
+        this.next();
+        const name = this.expect("id").val;
+        const params = this.parseParamList();
+        const body = this.parseBlockStmts();
+        return { t: "fndecl", name, params, body };
       }
       if (t.kind === "id" && t.val === "if") {
         this.next();
@@ -269,7 +332,7 @@ class Parser {
             const id = this.expect("id").val;
             const e = this.match("op", "=") ? this.parseExpr() : null;
             this.expect("punc", ";");
-            init = { t: "var", name: id, init: e };
+            init = { t: "var", decls: [{ name: id, init: e }] };
           } else {
             const e = this.parseExpr();
             this.expect("punc", ";");
@@ -283,6 +346,72 @@ class Parser {
         const body = this.parseStmt();
         return { t: "for", init, test, update, body };
       }
+      if (t.kind === "id" && t.val === "switch") {
+        this.next();
+        this.expect("punc", "(");
+        const disc = this.parseExpr();
+        this.expect("punc", ")");
+        this.expect("punc", "{");
+        const cases: SwitchCase[] = [];
+        while (this.peek().kind !== "eof" && !(this.peek().kind === "punc" && this.peek().val === "}")) {
+          if (this.peek().kind === "id" && this.peek().val === "case") {
+            this.next();
+            const test = this.parseExpr();
+            this.expect("punc", ":");
+            const body: Stmt[] = [];
+            while (
+              this.peek().kind !== "eof" &&
+              !(this.peek().kind === "punc" && this.peek().val === "}") &&
+              !(this.peek().kind === "id" && (this.peek().val === "case" || this.peek().val === "default"))
+            ) {
+              body.push(this.parseStmt());
+            }
+            cases.push({ test, body });
+          } else if (this.peek().kind === "id" && this.peek().val === "default") {
+            this.next();
+            this.expect("punc", ":");
+            const body: Stmt[] = [];
+            while (
+              this.peek().kind !== "eof" &&
+              !(this.peek().kind === "punc" && this.peek().val === "}") &&
+              !(this.peek().kind === "id" && (this.peek().val === "case" || this.peek().val === "default"))
+            ) {
+              body.push(this.parseStmt());
+            }
+            cases.push({ test: null, body });
+          } else {
+            throw new Error("Expected 'case' or 'default' inside switch");
+          }
+        }
+        this.expect("punc", "}");
+        return { t: "switch", disc, cases };
+      }
+      if (t.kind === "id" && t.val === "try") {
+        this.next();
+        const block = this.parseBlockStmts();
+        let catchParam: string | null = null;
+        let handler: Stmt[] | null = null;
+        let finalizer: Stmt[] | null = null;
+        if (this.peek().kind === "id" && this.peek().val === "catch") {
+          this.next();
+          if (this.match("punc", "(")) {
+            catchParam = this.expect("id").val;
+            this.expect("punc", ")");
+          }
+          handler = this.parseBlockStmts();
+        }
+        if (this.peek().kind === "id" && this.peek().val === "finally") {
+          this.next();
+          finalizer = this.parseBlockStmts();
+        }
+        return { t: "try", block, catchParam, handler, finalizer };
+      }
+      if (t.kind === "id" && t.val === "throw") {
+        this.next();
+        const arg = this.parseExpr();
+        this.match("punc", ";");
+        return { t: "throw", arg };
+      }
       if (t.kind === "id" && t.val === "return") {
         this.next();
         const arg = this.peek().val === ";" || this.peek().val === "}" || this.peek().kind === "eof" ? null : this.parseExpr();
@@ -293,6 +422,11 @@ class Parser {
         this.next();
         this.match("punc", ";");
         return { t: "break" };
+      }
+      if (t.kind === "id" && t.val === "continue") {
+        this.next();
+        this.match("punc", ";");
+        return { t: "continue" };
       }
       const expr = this.parseExpr();
       this.match("punc", ";");
@@ -379,6 +513,10 @@ class Parser {
       this.next();
       return { t: "unary", op: t.val, arg: this.parseUnary() };
     }
+    if (t.kind === "id" && t.val === "typeof") {
+      this.next();
+      return { t: "unary", op: "typeof", arg: this.parseUnary() };
+    }
     if (t.kind === "op" && (t.val === "++" || t.val === "--")) {
       this.next();
       return { t: "update", op: t.val, target: this.parsePostfix(), prefix: true };
@@ -427,6 +565,22 @@ class Parser {
         return { t: "lit", v: t.val };
       }
       if (t.kind === "id") {
+        if (t.val === "new") {
+          this.next();
+          let callee = this.parsePrimary();
+          while (this.match("punc", ".")) {
+            callee = { t: "member", obj: callee, prop: this.expect("id").val };
+          }
+          const args = this.peek().kind === "punc" && this.peek().val === "(" ? this.parseArgList() : [];
+          return { t: "new", callee, args };
+        }
+        if (t.val === "function") {
+          this.next();
+          const name = this.peek().kind === "id" ? this.next().val : null;
+          const params = this.parseParamList();
+          const body = this.parseBlockStmts();
+          return { t: "fn", name, params, body };
+        }
         this.next();
         if (t.val === "true") return { t: "lit", v: true };
         if (t.val === "false") return { t: "lit", v: false };
@@ -448,6 +602,24 @@ class Parser {
         }
         this.expect("punc", "]");
         return { t: "arr", items };
+      }
+      if (this.match("punc", "{")) {
+        const entries: { key: string; val: Expr }[] = [];
+        if (!(this.peek().kind === "punc" && this.peek().val === "}")) {
+          do {
+            const k = this.peek();
+            let key: string;
+            if (k.kind === "id" || k.kind === "str" || k.kind === "num") {
+              key = this.next().val;
+            } else {
+              throw new Error(`Invalid object key token '${k.val}'`);
+            }
+            this.expect("punc", ":");
+            entries.push({ key, val: this.parseExpr() });
+          } while (this.match("punc", ",") && !(this.peek().kind === "punc" && this.peek().val === "}"));
+        }
+        this.expect("punc", "}");
+        return { t: "obj", entries };
       }
       throw new Error(`Unexpected token '${t.val || t.kind}' in script`);
     });
@@ -481,11 +653,19 @@ function formatDateByPattern(raw: string, pattern: string): string {
   if (!trimmed) return "";
   const d = new Date(trimmed);
   if (Number.isNaN(d.getTime())) return raw;
+  return formatJsDate(d, pattern);
+}
+
+function formatJsDate(d: Date, pattern: string): string {
   const yyyy = String(d.getFullYear());
   const mm = String(d.getMonth() + 1).padStart(2, "0");
   const m = String(d.getMonth() + 1);
   const dd = String(d.getDate()).padStart(2, "0");
   const day = String(d.getDate());
+  const hh = String(d.getHours()).padStart(2, "0");
+  const min = String(d.getMinutes()).padStart(2, "0");
+  const sec = String(d.getSeconds()).padStart(2, "0");
+  if (pattern === "yyyy-mm-dd HH:MM:ss") return `${yyyy}-${mm}-${dd} ${hh}:${min}:${sec}`;
   if (pattern === "yyyy-mm-dd") return `${yyyy}-${mm}-${dd}`;
   if (pattern === "dd/mm/yyyy") return `${dd}/${mm}/${yyyy}`;
   if (pattern === "m/d/yyyy") return `${m}/${day}/${yyyy}`;
@@ -502,11 +682,76 @@ function formatSpecial(raw: string, kind: number): string {
   return raw;
 }
 
+function formatTime(raw: string, ptf: number): string {
+  const s = raw.trim();
+  if (!s) return "";
+  const m = /^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(s);
+  if (!m) return raw;
+  let hh = Number(m[1]);
+  const mm = Number(m[2]);
+  const ss = Number(m[3] ?? 0);
+  const mer = m[4]?.toLowerCase();
+  if (mer === "pm" && hh < 12) hh += 12;
+  if (mer === "am" && hh === 12) hh = 0;
+  if (ptf === 2 || ptf === 3) {
+    return ptf === 2
+      ? `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`
+      : `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`;
+  }
+  const h12 = hh % 12 || 12;
+  const ap = hh >= 12 ? "PM" : "AM";
+  return ptf === 1
+    ? `${h12}:${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")} ${ap}`
+    : `${h12}:${String(mm).padStart(2, "0")} ${ap}`;
+}
+
+function utilPrintf(fmt: string, args: unknown[]): string {
+  let idx = 0;
+  return fmt.replace(/%(,)?(?:\.(\d+))?([dfis])/g, (_, grp, dec, spec) => {
+    const val = args[idx++];
+    if (spec === "s") return String(val ?? "");
+    const num = toNum(val);
+    if (!Number.isFinite(num)) return "0";
+    if (spec === "d" || spec === "i") return String(Math.trunc(num));
+    const d = dec !== undefined ? Number(dec) : 2;
+    return formatWithSep(num, d, grp ? 0 : 1);
+  });
+}
+
+function matchesSpecialMask(val: string, mask: string): boolean {
+  if (!val) return true;
+  if (val.length > mask.length) return false;
+  for (let i = 0; i < val.length; i++) {
+    const ch = val[i]!;
+    const mk = mask[i]!;
+    if (mk === "9") {
+      if (!/[0-9]/.test(ch)) return false;
+    } else if (mk === "A") {
+      if (!/[A-Za-z]/.test(ch)) return false;
+    } else if (mk === "O") {
+      if (!/[A-Za-z0-9]/.test(ch)) return false;
+    } else if (mk !== "X") {
+      if (ch !== mk) return false;
+    }
+  }
+  return true;
+}
+
 class BlockedApiError extends Error {}
+class ScriptLimitError extends Error {}
 class ReturnSignal {
   constructor(public readonly value: unknown) {}
 }
 class BreakSignal {}
+class ContinueSignal {}
+class UserThrowSignal {
+  constructor(public readonly value: unknown) {}
+}
+
+interface ScopeFrame {
+  vars: Record<string, unknown>;
+  parent: ScopeFrame | null;
+}
 
 /* ── Interpreter ───────────────────────────────────────────────────────── */
 
@@ -514,32 +759,12 @@ export function executeAcroScript(
   script: string,
   initialEvent: Partial<AcroEvent>,
   fieldsMap: Record<string, string>,
+  options?: AcroRunOptions,
 ): AcroRunResult {
-  const event: AcroEvent = {
-    value: initialEvent.value ?? "",
-    rc: initialEvent.rc ?? true,
-    change: initialEvent.change ?? "",
-    willCommit: initialEvent.willCommit ?? true,
-    targetName: initialEvent.targetName ?? "",
-  };
   const warnings: string[] = [];
-
-  if (!script.trim()) return { ok: true, event, warnings };
-
-  let stmts: Stmt[];
-  try {
-    stmts = new Parser(tokenize(script)).parseProgram();
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e), event, warnings };
-  }
-
-  let steps = 0;
-  const tick = () => {
-    steps++;
-    if (steps > MAX_STEPS) throw new Error("Script exceeded maximum execution step limit");
-  };
-
-  const env: Record<string, unknown> = Object.create(null);
+  const docScripts = options?.docScripts ?? [];
+  const numPages = options?.numPages ?? 1;
+  const pageNum = options?.pageNum ?? 0;
 
   const getFieldProxy = (nameArg: unknown) => {
     const key = String(nameArg ?? "");
@@ -551,6 +776,51 @@ export function executeAcroScript(
       value: raw === "" ? "" : Number.isFinite(num) && /^[\s$+-]*[\d,.]+%?$/.test(raw) ? num : raw,
       valueAsString: raw,
     };
+  };
+
+  const event: AcroEvent = {
+    value: initialEvent.value ?? "",
+    rc: initialEvent.rc ?? true,
+    change: initialEvent.change ?? "",
+    willCommit: initialEvent.willCommit ?? true,
+    targetName: initialEvent.targetName ?? "",
+    get target() {
+      return getFieldProxy(this.targetName);
+    },
+  };
+
+  const parsedDocPrograms: Stmt[][] = [];
+  let stmts: Stmt[] = [];
+  try {
+    for (const ds of docScripts) {
+      if (ds.trim()) parsedDocPrograms.push(new Parser(tokenize(ds)).parseProgram());
+    }
+    if (script.trim()) {
+      stmts = new Parser(tokenize(script)).parseProgram();
+    }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e), event, warnings };
+  }
+
+  if (parsedDocPrograms.length === 0 && stmts.length === 0) {
+    return { ok: true, event, warnings };
+  }
+
+  let steps = 0;
+  const tick = () => {
+    steps++;
+    if (steps > MAX_STEPS) throw new ScriptLimitError("Script exceeded maximum execution step limit");
+  };
+
+  const rootScope: ScopeFrame = { vars: Object.create(null), parent: null };
+
+  const resolveScope = (scope: ScopeFrame, name: string): ScopeFrame | null => {
+    let cur: ScopeFrame | null = scope;
+    while (cur) {
+      if (Object.prototype.hasOwnProperty.call(cur.vars, name)) return cur;
+      cur = cur.parent;
+    }
+    return null;
   };
 
   const mathNs = {
@@ -565,7 +835,20 @@ export function executeAcroScript(
     trunc: Math.trunc,
   };
 
+  const utilObj = {
+    printf: (fmt: unknown, ...args: unknown[]) => utilPrintf(String(fmt ?? ""), args),
+    printd: (fmt: unknown, d?: unknown) => {
+      const dt = d instanceof Date ? d : d ? new Date(String(d)) : new Date();
+      return Number.isNaN(dt.getTime()) ? "" : formatJsDate(dt, String(fmt ?? "mm/dd/yyyy"));
+    },
+  };
+
   const afBuiltins: Record<string, (...args: unknown[]) => unknown> = {
+    AFMergeChange: (evArg: unknown) => {
+      const ev = (evArg && typeof evArg === "object" ? evArg : event) as Partial<AcroEvent>;
+      return ev.willCommit ? String(ev.value ?? "") : `${String(ev.value ?? "")}${String(ev.change ?? "")}`;
+    },
+    AFMakeNumber: (v: unknown) => toNum(v),
     AFNumber_Format: (nDec = 2, sepStyle = 0, _neg = 0, _curr = 0, sym = "", prepend = true) => {
       const s = String(event.value ?? "").trim();
       if (!s) return;
@@ -601,6 +884,15 @@ export function executeAcroScript(
     AFDate_KeystrokeEx: () => {
       const cand = event.willCommit ? String(event.value ?? "") : event.change;
       if (cand && !/^[0-9/\-.\s]*$/.test(cand)) {
+        event.rc = false;
+      }
+    },
+    AFTime_Format: (ptf = 0) => {
+      event.value = formatTime(String(event.value ?? ""), Number(ptf) || 0);
+    },
+    AFTime_Keystroke: () => {
+      const cand = event.willCommit ? String(event.value ?? "") : event.change;
+      if (cand && !/^[0-9:\sapmAPM]*$/.test(cand)) {
         event.rc = false;
       }
     },
@@ -645,17 +937,37 @@ export function executeAcroScript(
         event.rc = false;
       }
     },
+    AFSpecial_KeystrokeEx: (mask = "") => {
+      const cand = event.willCommit ? String(event.value ?? "") : `${String(event.value ?? "")}${event.change}`;
+      if (!matchesSpecialMask(cand, String(mask ?? ""))) {
+        event.rc = false;
+      }
+    },
   };
 
-  const globals: Record<string, unknown> = {
-    Math: mathNs,
-    Number: (v: unknown) => toNum(v),
-    String: (v: unknown) => String(v ?? ""),
-    Boolean: (v: unknown) => Boolean(v),
-    parseFloat: (v: unknown) => Number.parseFloat(String(v ?? "")),
-    parseInt: (v: unknown, r?: unknown) => Number.parseInt(String(v ?? ""), r !== undefined ? Number(r) : 10),
-    isNaN: (v: unknown) => Number.isNaN(Number(v)),
-    ...afBuiltins,
+  const resetForm = (fields?: unknown) => {
+    if (Array.isArray(fields)) {
+      for (const name of fields) {
+        const k = String(name ?? "");
+        if (k in fieldsMap) fieldsMap[k] = "";
+      }
+      return;
+    }
+    for (const k of Object.keys(fieldsMap)) {
+      fieldsMap[k] = "";
+    }
+  };
+
+  const thisObj = {
+    __isThisProxy: true,
+    getField: getFieldProxy,
+    resetForm,
+    numPages,
+    pageNum,
+    get numFields() {
+      return Object.keys(fieldsMap).length;
+    },
+    getNthFieldName: (n: unknown) => Object.keys(fieldsMap)[Number(n) || 0] ?? "",
   };
 
   const appObj = {
@@ -664,18 +976,61 @@ export function executeAcroScript(
     },
   };
 
+  const globals: Record<string, unknown> = {
+    Math: mathNs,
+    util: utilObj,
+    Number: (v: unknown) => toNum(v),
+    String: (v: unknown) => String(v ?? ""),
+    Boolean: (v: unknown) => Boolean(v),
+    Array: (...items: unknown[]) => items,
+    Date: (...args: unknown[]) =>
+      args.length === 0 ? new Date() : args.length === 1 ? new Date(args[0] as string | number) : new Date(Number(args[0]), Number(args[1]), Number(args[2] ?? 1)),
+    parseFloat: (v: unknown) => Number.parseFloat(String(v ?? "")),
+    parseInt: (v: unknown, r?: unknown) => Number.parseInt(String(v ?? ""), r !== undefined ? Number(r) : 10),
+    isNaN: (v: unknown) => Number.isNaN(Number(v)),
+    ...afBuiltins,
+  };
+
+  const makeFn = (params: string[], body: Stmt[], closure: ScopeFrame, fnDepth: number) => {
+    return (...args: unknown[]): unknown => {
+      if (fnDepth + 1 > MAX_DEPTH) throw new ScriptLimitError("Function recursion limit exceeded");
+      const frame: ScopeFrame = { vars: Object.create(null), parent: closure };
+      for (let i = 0; i < params.length; i++) {
+        frame.vars[params[i]!] = args[i];
+      }
+      try {
+        for (const st of body) execStmt(st, frame, fnDepth + 1);
+        return undefined;
+      } catch (sig) {
+        if (sig instanceof ReturnSignal) return sig.value;
+        throw sig;
+      }
+    };
+  };
+
   const evalMember = (obj: unknown, prop: string): unknown => {
     if (BLOCKED_IDENTS.has(prop)) throw new BlockedApiError(`Blocked property access: ${prop}`);
     if (BLOCKED_METHODS.has(prop)) throw new BlockedApiError(`Blocked form host API: ${prop}`);
     if (obj === null || obj === undefined) throw new Error(`Cannot read '${prop}' of ${String(obj)}`);
-    if (obj === event) return (event as unknown as Record<string, unknown>)[prop];
+    if (obj === event) {
+      if (prop === "target") return getFieldProxy(event.targetName);
+      return (event as unknown as Record<string, unknown>)[prop];
+    }
     if (obj === appObj) return (appObj as Record<string, unknown>)[prop];
     if (obj === mathNs) return (mathNs as Record<string, unknown>)[prop];
+    if (obj === utilObj) return (utilObj as Record<string, unknown>)[prop];
+    if (typeof obj === "number") {
+      if (prop === "toFixed") return (d?: unknown) => obj.toFixed(Math.max(0, Math.min(20, Number(d ?? 0) || 0)));
+      throw new BlockedApiError(`Unsupported number property '${prop}'`);
+    }
     if (typeof obj === "string") {
       if (prop === "length") return obj.length;
       if (prop === "trim") return () => obj.trim();
       if (prop === "toUpperCase") return () => obj.toUpperCase();
       if (prop === "toLowerCase") return () => obj.toLowerCase();
+      if (prop === "charAt") return (idx?: unknown) => obj.charAt(Number(idx ?? 0));
+      if (prop === "includes") return (s: unknown) => obj.includes(String(s ?? ""));
+      if (prop === "split") return (sep: unknown) => obj.split(String(sep ?? ""));
       if (prop === "slice") return (a?: unknown, b?: unknown) => obj.slice(Number(a ?? 0), b === undefined ? undefined : Number(b));
       if (prop === "substring") return (a?: unknown, b?: unknown) => obj.substring(Number(a ?? 0), b === undefined ? undefined : Number(b));
       if (prop === "indexOf") return (s: unknown) => obj.indexOf(String(s ?? ""));
@@ -687,45 +1042,95 @@ export function executeAcroScript(
     if (Array.isArray(obj)) {
       if (prop === "length") return obj.length;
       if (prop === "join") return (sep?: unknown) => obj.join(sep === undefined ? "," : String(sep));
+      if (prop === "push") return (...vals: unknown[]) => obj.push(...vals);
+      if (prop === "pop") return () => obj.pop();
+      if (prop === "includes") return (v: unknown) => obj.includes(v);
+      if (prop === "indexOf") return (v: unknown) => obj.indexOf(v);
+      if (prop === "slice") return (a?: unknown, b?: unknown) => obj.slice(Number(a ?? 0), b === undefined ? undefined : Number(b));
       throw new BlockedApiError(`Unsupported array property '${prop}'`);
+    }
+    if (obj instanceof Date) {
+      if (prop === "getFullYear") return () => obj.getFullYear();
+      if (prop === "getMonth") return () => obj.getMonth();
+      if (prop === "getDate") return () => obj.getDate();
+      if (prop === "getHours") return () => obj.getHours();
+      if (prop === "getMinutes") return () => obj.getMinutes();
+      if (prop === "getSeconds") return () => obj.getSeconds();
+      if (prop === "getTime") return () => obj.getTime();
+      if (prop === "toISOString") return () => obj.toISOString();
+      throw new BlockedApiError(`Unsupported Date property '${prop}'`);
     }
     if (typeof obj === "object") {
       const rec = obj as Record<string, unknown>;
-      if (rec.__isThisProxy && prop === "getField") return getFieldProxy;
+      if (rec.__isThisProxy) {
+        if (prop === "getField") return getFieldProxy;
+        if (prop === "resetForm") return resetForm;
+        if (prop === "numPages") return numPages;
+        if (prop === "pageNum") return pageNum;
+        if (prop === "numFields") return Object.keys(fieldsMap).length;
+        if (prop === "getNthFieldName") return thisObj.getNthFieldName;
+      }
       if (Object.prototype.hasOwnProperty.call(rec, prop)) return rec[prop];
     }
     return undefined;
   };
 
-  const thisObj = { __isThisProxy: true, getField: getFieldProxy };
-
-  const evalExpr = (e: Expr, depth: number): unknown => {
+  const evalExpr = (e: Expr, scope: ScopeFrame, depth: number): unknown => {
     tick();
-    if (depth > MAX_DEPTH) throw new Error("Expression recursion limit exceeded");
+    if (depth > MAX_DEPTH) throw new ScriptLimitError("Expression recursion limit exceeded");
     switch (e.t) {
       case "lit":
         return e.v;
-      case "id":
+      case "id": {
         if (BLOCKED_IDENTS.has(e.name) || BLOCKED_METHODS.has(e.name)) {
           throw new BlockedApiError(`Blocked identifier '${e.name}'`);
         }
         if (e.name === "event") return event;
         if (e.name === "this") return thisObj;
         if (e.name === "app") return appObj;
-        if (Object.prototype.hasOwnProperty.call(env, e.name)) return env[e.name];
+        const found = resolveScope(scope, e.name);
+        if (found) return found.vars[e.name];
         if (Object.prototype.hasOwnProperty.call(globals, e.name)) return globals[e.name];
         return undefined;
+      }
       case "arr":
-        return e.items.map((it) => evalExpr(it, depth + 1));
+        return e.items.map((it) => evalExpr(it, scope, depth + 1));
+      case "obj": {
+        const out: Record<string, unknown> = Object.create(null);
+        for (const en of e.entries) {
+          if (BLOCKED_IDENTS.has(en.key)) throw new BlockedApiError(`Blocked object key '${en.key}'`);
+          out[en.key] = evalExpr(en.val, scope, depth + 1);
+        }
+        return out;
+      }
+      case "fn": {
+        const fn = makeFn(e.params, e.body, scope, depth);
+        if (e.name) scope.vars[e.name] = fn;
+        return fn;
+      }
+      case "new": {
+        if (e.callee.t !== "id" || (e.callee.name !== "Array" && e.callee.name !== "Date")) {
+          const nm = e.callee.t === "id" ? e.callee.name : "expression";
+          throw new BlockedApiError(`Unsupported constructor 'new ${nm}'`);
+        }
+        const args = e.args.map((a) => evalExpr(a, scope, depth + 1));
+        if (e.callee.name === "Array") return args;
+        return (globals.Date as (...xs: unknown[]) => unknown)(...args);
+      }
       case "member": {
-        const obj = evalExpr(e.obj, depth + 1);
+        const obj = evalExpr(e.obj, scope, depth + 1);
         return evalMember(obj, e.prop);
       }
       case "index": {
-        const obj = evalExpr(e.obj, depth + 1);
-        const key = evalExpr(e.key, depth + 1);
+        const obj = evalExpr(e.obj, scope, depth + 1);
+        const key = evalExpr(e.key, scope, depth + 1);
         if (Array.isArray(obj) && typeof key === "number") return obj[key];
         if (typeof obj === "string" && typeof key === "number") return obj[key];
+        if (obj && typeof obj === "object" && typeof key === "string") {
+          if (BLOCKED_IDENTS.has(key)) throw new BlockedApiError(`Blocked key '${key}'`);
+          const rec = obj as Record<string, unknown>;
+          return Object.prototype.hasOwnProperty.call(rec, key) ? rec[key] : undefined;
+        }
         throw new BlockedApiError("Unsupported indexed lookup");
       }
       case "call": {
@@ -736,35 +1141,41 @@ export function executeAcroScript(
         } else if (e.callee.t === "member" && (BLOCKED_METHODS.has(e.callee.prop) || BLOCKED_IDENTS.has(e.callee.prop))) {
           throw new BlockedApiError(`Blocked method '${e.callee.prop}'`);
         }
-        const fn = evalExpr(e.callee, depth + 1);
+        const fn = evalExpr(e.callee, scope, depth + 1);
         if (typeof fn !== "function") throw new Error("Attempted to call a non-function value");
-        const args = e.args.map((a) => evalExpr(a, depth + 1));
+        const args = e.args.map((a) => evalExpr(a, scope, depth + 1));
         return (fn as (...xs: unknown[]) => unknown)(...args);
       }
       case "unary": {
-        const v = evalExpr(e.arg, depth + 1);
+        if (e.op === "typeof") {
+          const v = e.arg.t === "id" && !resolveScope(scope, e.arg.name) && !(e.arg.name in globals) && !["event", "this", "app"].includes(e.arg.name)
+            ? undefined
+            : evalExpr(e.arg, scope, depth + 1);
+          return typeof v;
+        }
+        const v = evalExpr(e.arg, scope, depth + 1);
         if (e.op === "!") return !v;
         if (e.op === "-") return -Number(v);
         if (e.op === "+") return Number(v);
         return v;
       }
       case "update": {
-        const cur = Number(evalExpr(e.target, depth + 1)) || 0;
+        const cur = Number(evalExpr(e.target, scope, depth + 1)) || 0;
         const nextVal = e.op === "++" ? cur + 1 : cur - 1;
-        assignTarget(e.target, nextVal, depth + 1);
+        assignTarget(e.target, nextVal, scope, depth + 1);
         return e.prefix ? nextVal : cur;
       }
       case "bin": {
         if (e.op === "&&") {
-          const l = evalExpr(e.left, depth + 1);
-          return l ? evalExpr(e.right, depth + 1) : l;
+          const l = evalExpr(e.left, scope, depth + 1);
+          return l ? evalExpr(e.right, scope, depth + 1) : l;
         }
         if (e.op === "||") {
-          const l = evalExpr(e.left, depth + 1);
-          return l ? l : evalExpr(e.right, depth + 1);
+          const l = evalExpr(e.left, scope, depth + 1);
+          return l ? l : evalExpr(e.right, scope, depth + 1);
         }
-        const l = evalExpr(e.left, depth + 1);
-        const r = evalExpr(e.right, depth + 1);
+        const l = evalExpr(e.left, scope, depth + 1);
+        const r = evalExpr(e.right, scope, depth + 1);
         switch (e.op) {
           case "+":
             return typeof l === "string" || typeof r === "string" ? `${String(l ?? "")}${String(r ?? "")}` : Number(l) + Number(r);
@@ -799,13 +1210,13 @@ export function executeAcroScript(
         }
       }
       case "cond":
-        return evalExpr(e.test, depth + 1) ? evalExpr(e.cons, depth + 1) : evalExpr(e.alt, depth + 1);
+        return evalExpr(e.test, scope, depth + 1) ? evalExpr(e.cons, scope, depth + 1) : evalExpr(e.alt, scope, depth + 1);
       case "assign": {
-        const rhs = evalExpr(e.val, depth + 1);
+        const rhs = evalExpr(e.val, scope, depth + 1);
         if (e.op === "=") {
-          return assignTarget(e.target, rhs, depth + 1);
+          return assignTarget(e.target, rhs, scope, depth + 1);
         }
-        const cur = evalExpr(e.target, depth + 1);
+        const cur = evalExpr(e.target, scope, depth + 1);
         const computed =
           e.op === "+="
             ? typeof cur === "string" || typeof rhs === "string"
@@ -816,20 +1227,21 @@ export function executeAcroScript(
               : e.op === "*="
                 ? Number(cur) * Number(rhs)
                 : Number(cur) / Number(rhs);
-        return assignTarget(e.target, computed, depth + 1);
+        return assignTarget(e.target, computed, scope, depth + 1);
       }
     }
   };
 
-  const assignTarget = (target: Expr, value: unknown, depth: number): unknown => {
+  const assignTarget = (target: Expr, value: unknown, scope: ScopeFrame, depth: number): unknown => {
     if (target.t === "id") {
       if (BLOCKED_IDENTS.has(target.name)) throw new BlockedApiError(`Blocked identifier '${target.name}'`);
-      env[target.name] = value;
+      const owner = resolveScope(scope, target.name) ?? rootScope;
+      owner.vars[target.name] = value;
       return value;
     }
     if (target.t === "member") {
       if (BLOCKED_IDENTS.has(target.prop)) throw new BlockedApiError(`Blocked property '${target.prop}'`);
-      const obj = evalExpr(target.obj, depth + 1);
+      const obj = evalExpr(target.obj, scope, depth + 1);
       if (obj === event) {
         if (target.prop === "value") event.value = value as string | number | boolean;
         else if (target.prop === "rc") event.rc = Boolean(value);
@@ -844,61 +1256,149 @@ export function executeAcroScript(
         fieldsMap[rec.name] = str;
         return value;
       }
+      if (obj && typeof obj === "object" && !(obj as Record<string, unknown>).__isThisProxy) {
+        (obj as Record<string, unknown>)[target.prop] = value;
+        return value;
+      }
       throw new BlockedApiError(`Cannot assign property '${target.prop}'`);
+    }
+    if (target.t === "index") {
+      const obj = evalExpr(target.obj, scope, depth + 1);
+      const key = evalExpr(target.key, scope, depth + 1);
+      if (Array.isArray(obj) && typeof key === "number") {
+        obj[key] = value;
+        return value;
+      }
+      if (obj && typeof obj === "object" && typeof key === "string" && !BLOCKED_IDENTS.has(key)) {
+        (obj as Record<string, unknown>)[key] = value;
+        return value;
+      }
+      throw new BlockedApiError("Unsupported indexed assignment");
     }
     throw new Error("Invalid assignment target");
   };
 
-  const execStmt = (s: Stmt, depth: number): void => {
+  const execStmt = (s: Stmt, scope: ScopeFrame, depth: number): void => {
     tick();
-    if (depth > MAX_DEPTH) throw new Error("Statement depth limit exceeded");
+    if (depth > MAX_DEPTH) throw new ScriptLimitError("Statement depth limit exceeded");
     switch (s.t) {
       case "empty":
         return;
       case "block":
-        for (const sub of s.body) execStmt(sub, depth + 1);
+        for (const sub of s.body) execStmt(sub, scope, depth + 1);
         return;
       case "var":
-        env[s.name] = s.init ? evalExpr(s.init, depth + 1) : undefined;
+        for (const d of s.decls) {
+          scope.vars[d.name] = d.init ? evalExpr(d.init, scope, depth + 1) : undefined;
+        }
+        return;
+      case "fndecl":
+        scope.vars[s.name] = makeFn(s.params, s.body, scope, depth);
         return;
       case "expr":
-        evalExpr(s.expr, depth + 1);
+        evalExpr(s.expr, scope, depth + 1);
         return;
       case "if":
-        if (evalExpr(s.test, depth + 1)) execStmt(s.cons, depth + 1);
-        else if (s.alt) execStmt(s.alt, depth + 1);
+        if (evalExpr(s.test, scope, depth + 1)) execStmt(s.cons, scope, depth + 1);
+        else if (s.alt) execStmt(s.alt, scope, depth + 1);
         return;
       case "while":
-        while (evalExpr(s.test, depth + 1)) {
+        while (evalExpr(s.test, scope, depth + 1)) {
           try {
-            execStmt(s.body, depth + 1);
+            execStmt(s.body, scope, depth + 1);
           } catch (sig) {
+            if (sig instanceof ContinueSignal) continue;
             if (sig instanceof BreakSignal) break;
             throw sig;
           }
         }
         return;
       case "for":
-        if (s.init) execStmt(s.init, depth + 1);
-        while (!s.test || evalExpr(s.test, depth + 1)) {
+        if (s.init) execStmt(s.init, scope, depth + 1);
+        while (!s.test || evalExpr(s.test, scope, depth + 1)) {
           try {
-            execStmt(s.body, depth + 1);
+            execStmt(s.body, scope, depth + 1);
           } catch (sig) {
+            if (sig instanceof ContinueSignal) {
+              if (s.update) evalExpr(s.update, scope, depth + 1);
+              continue;
+            }
             if (sig instanceof BreakSignal) break;
             throw sig;
           }
-          if (s.update) evalExpr(s.update, depth + 1);
+          if (s.update) evalExpr(s.update, scope, depth + 1);
         }
         return;
+      case "switch": {
+        const val = evalExpr(s.disc, scope, depth + 1);
+        let matched = false;
+        const defaultIdx = s.cases.findIndex((c) => c.test === null);
+        try {
+          for (let i = 0; i < s.cases.length; i++) {
+            const c = s.cases[i]!;
+            if (!matched && c.test !== null) {
+              if (evalExpr(c.test, scope, depth + 1) === val) matched = true;
+            }
+            if (matched) {
+              for (const sub of c.body) execStmt(sub, scope, depth + 1);
+            }
+          }
+          if (!matched && defaultIdx >= 0) {
+            for (let i = defaultIdx; i < s.cases.length; i++) {
+              for (const sub of s.cases[i]!.body) execStmt(sub, scope, depth + 1);
+            }
+          }
+        } catch (sig) {
+          if (!(sig instanceof BreakSignal)) throw sig;
+        }
+        return;
+      }
+      case "try": {
+        try {
+          for (const sub of s.block) execStmt(sub, scope, depth + 1);
+        } catch (sig) {
+          if (
+            sig instanceof BlockedApiError ||
+            sig instanceof ScriptLimitError ||
+            sig instanceof ReturnSignal ||
+            sig instanceof BreakSignal ||
+            sig instanceof ContinueSignal
+          ) {
+            throw sig;
+          }
+          if (s.handler) {
+            const errVal = sig instanceof UserThrowSignal ? sig.value : (sig instanceof Error ? sig.message : String(sig));
+            const catchScope: ScopeFrame = {
+              vars: Object.assign(Object.create(null), s.catchParam ? { [s.catchParam]: errVal } : {}),
+              parent: scope,
+            };
+            for (const sub of s.handler) execStmt(sub, catchScope, depth + 1);
+          } else if (!s.finalizer) {
+            throw sig;
+          }
+        } finally {
+          if (s.finalizer) {
+            for (const sub of s.finalizer) execStmt(sub, scope, depth + 1);
+          }
+        }
+        return;
+      }
+      case "throw":
+        throw new UserThrowSignal(evalExpr(s.arg, scope, depth + 1));
       case "return":
-        throw new ReturnSignal(s.arg ? evalExpr(s.arg, depth + 1) : undefined);
+        throw new ReturnSignal(s.arg ? evalExpr(s.arg, scope, depth + 1) : undefined);
       case "break":
         throw new BreakSignal();
+      case "continue":
+        throw new ContinueSignal();
     }
   };
 
   try {
-    for (const st of stmts) execStmt(st, 0);
+    for (const ds of parsedDocPrograms) {
+      for (const st of ds) execStmt(st, rootScope, 0);
+    }
+    for (const st of stmts) execStmt(st, rootScope, 0);
     return { ok: true, event, warnings };
   } catch (e) {
     if (e instanceof ReturnSignal) {
@@ -907,7 +1407,7 @@ export function executeAcroScript(
     return {
       ok: false,
       blocked: e instanceof BlockedApiError,
-      error: e instanceof Error ? e.message : String(e),
+      error: e instanceof UserThrowSignal ? String(e.value) : (e instanceof Error ? e.message : String(e)),
       event,
       warnings,
     };
@@ -918,30 +1418,34 @@ export function runAcroKeystroke(
   script: string,
   opts: { value: string; change: string; willCommit: boolean; targetName: string },
   fieldsMap: Record<string, string>,
+  runOpts?: AcroRunOptions,
 ): AcroRunResult {
-  return executeAcroScript(script, { ...opts, rc: true }, fieldsMap);
+  return executeAcroScript(script, { ...opts, rc: true }, fieldsMap, runOpts);
 }
 
 export function runAcroValidate(
   script: string,
   opts: { value: string; targetName: string },
   fieldsMap: Record<string, string>,
+  runOpts?: AcroRunOptions,
 ): AcroRunResult {
-  return executeAcroScript(script, { value: opts.value, rc: true, change: "", willCommit: true, targetName: opts.targetName }, fieldsMap);
+  return executeAcroScript(script, { value: opts.value, rc: true, change: "", willCommit: true, targetName: opts.targetName }, fieldsMap, runOpts);
 }
 
 export function runAcroCalculate(
   script: string,
   opts: { value: string; targetName: string },
   fieldsMap: Record<string, string>,
+  runOpts?: AcroRunOptions,
 ): AcroRunResult {
-  return executeAcroScript(script, { value: opts.value, rc: true, change: "", willCommit: true, targetName: opts.targetName }, fieldsMap);
+  return executeAcroScript(script, { value: opts.value, rc: true, change: "", willCommit: true, targetName: opts.targetName }, fieldsMap, runOpts);
 }
 
 export function runAcroFormat(
   script: string,
   opts: { value: string; targetName: string },
   fieldsMap: Record<string, string>,
+  runOpts?: AcroRunOptions,
 ): AcroRunResult {
-  return executeAcroScript(script, { value: opts.value, rc: true, change: "", willCommit: true, targetName: opts.targetName }, fieldsMap);
+  return executeAcroScript(script, { value: opts.value, rc: true, change: "", willCommit: true, targetName: opts.targetName }, fieldsMap, runOpts);
 }

@@ -61,11 +61,17 @@ export const SHEET_CHOICES: readonly SheetChoice[] = [
 
 export const DEFAULT_SHEET = "a4";
 
+export type ScanSourceMode = "camera" | "scanner";
+export const SCANNER_DPI_CHOICES = [150, 300, 600] as const;
+export const SCANNER_COLOR_MODES = ["Color", "Gray", "Lineart"] as const;
+
 /** One captured page, awaiting insertion. */
 export interface Shot {
   id: string;
   width: number;
   height: number;
+  /** Optional explicit DPI from a hardware scanner capture. */
+  dpi?: number | null;
   /** A data URL for the tray thumbnail. */
   thumb: string;
 }
@@ -260,7 +266,9 @@ export const quadIsMoved = (quad: Quad | null, frame: { width: number; height: n
  * no explanation — which is the dead end that rule is about, and it exists right
  * now on every platform including Linux.
  *
- * ## ⛔ WHAT IS DELIBERATELY NOT BUILT, AND WHY IT IS A SENTENCE AND NOT A BUTTON
+ * §H5 Phases 1–3: Hardware scanning uses SANE (`scanimage`) on Linux, WIA on Windows,
+ * and Image Capture handoff on macOS inside the desktop app; browser sessions fall back
+ * to Camera capture or importing a scanned PDF.
  *
  * §H5.2's Phase 3 offers two working paths: **open the OS scan app** and **watch
  * a folder**. Neither is here:
@@ -278,16 +286,22 @@ export const quadIsMoved = (quad: Quad | null, frame: { width: number; height: n
  * That is a real path a user can complete today, which a button that has never
  * been run is not.
  *
- * ⚠ Phase 2 (SANE on Linux, via `scanimage`) is unbuilt on every platform, so
- * this says the same thing everywhere rather than singling out macOS — a message
- * claiming Linux support this build does not have would be the same lie in the
- * other direction.
+ * ▶ Note: Phase 2 (SANE on Linux) and Phase 3 (WIA / Image Capture handoff) ship in Track 7C.
  */
-export function scannerStatus(platform: string): string {
+export function scannerStatus(platform: string, desktop = false): string {
   const app =
     /mac/i.test(platform) ? "Image Capture"
     : /win/i.test(platform) ? "Windows Fax and Scan"
     : "your scanning application";
+  if (desktop) {
+    if (/mac/i.test(platform)) {
+      return "macOS hardware scanning launches Image Capture or accepts scanned PDFs via Document ▸ Insert ▸ Pages from PDF…";
+    }
+    if (/win/i.test(platform)) {
+      return "Windows hardware scanning uses WIA directly or launches Windows Fax and Scan.";
+    }
+    return "Linux hardware scanning uses SANE (`scanimage`) directly or opens your desktop scan utility.";
+  }
   return (
     `This build cannot drive a scanner — the camera above is what it can acquire from. ` +
     `To bring in a scanned sheet: scan it to a PDF with ${app}, then use ` +

@@ -31,7 +31,11 @@ export type PanelId =
   | "signatures"
   | "collaboration"
   | "3d-model"
-  | "color-palettes";
+  | "color-palettes"
+  | "attachments"
+  | "print-production"
+  | "field-media"
+  | "compare";
 
 /**
  * Imperative app actions shared with dockview panel components. Panels read

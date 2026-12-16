@@ -192,6 +192,7 @@ import {
   type FormRect,
 } from "./viewport/formFieldInteraction";
 import { scanFormFields } from "../engine/forms/formScan";
+import { readFieldActions } from "../engine/forms/formCalc";
 import type { FormField } from "../engine/forms/forms";
 import { disarmFieldPlacement } from "../engine/forms/fieldPlacement";
 import { disarmSignPlacement } from "../engine/sign/signPlacement";
@@ -3554,7 +3555,24 @@ export function Viewport({
         const prev = formFieldsRef.current;
         const count = usePageModelStore.getState().countOf(docId) || rt.renderer.pageCount();
         const pages = Array.from({ length: count }, (_, i) => i);
-        const scanned = await scanFormFields(docId, pages);
+        const [scannedRaw, actions] = await Promise.all([
+          scanFormFields(docId, pages),
+          readFieldActions(rt.pdfBytes.slice(0)),
+        ]);
+        const scanned = scannedRaw.map((field) => {
+          const spec = actions.get(field.name);
+          return spec
+            ? {
+                ...field,
+                ...(spec.format ? { format: spec.format } : {}),
+                ...(spec.calc ? { calc: spec.calc } : {}),
+                ...(spec.keystrokeJs ? { keystrokeJs: spec.keystrokeJs } : {}),
+                ...(spec.formatJs ? { formatJs: spec.formatJs } : {}),
+                ...(spec.validateJs ? { validateJs: spec.validateJs } : {}),
+                ...(spec.calculateJs ? { calculateJs: spec.calculateJs } : {}),
+              }
+            : field;
+        });
         if (cancelled) return;
         const curSel = useFormsUiStore.getState().selected;
         if (curSel?.docId === docId && !scanned.some((f) => f.id === curSel.id)) {

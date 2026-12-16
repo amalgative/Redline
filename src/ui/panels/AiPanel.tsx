@@ -4,10 +4,22 @@ import { useDockOrientation } from "./useDockOrientation";
 import { useShell } from "../shell/ShellContext";
 import { Select } from "../common/Select";
 import { allProfiles } from "../../engine/ai/profiles";
+import { modelFor } from "../../engine/ai/gateway";
 import { blockingReasons, currentAiEnv } from "../../engine/ai/runtime";
+import { saveTextViaPicker } from "../../ipc/commands";
+import { useDocumentsStore } from "../../state/documentsStore";
 import { useSettingsStore } from "../../state/settingsStore";
 import { useSecretsStore } from "../../state/secretsStore";
-import { ASK_MODE, useAiPanelStore, type TranscriptEntry } from "../../state/aiPanelStore";
+import { AiMarkdown } from "../ai/AiMarkdown";
+import {
+  AI_QUICK_PROMPTS,
+  ASK_MODE,
+  CONTEXT_SCOPES,
+  formatTranscriptMarkdown,
+  useAiPanelStore,
+  type AiEffort,
+  type TranscriptEntry,
+} from "../../state/aiPanelStore";
 
 /**
  * AI panel — the assistant's surface (`spec_hard.md` §H1.5: *"replace the stub:
@@ -77,6 +89,12 @@ const MODES = [
   ...allProfiles().map((p) => ({ value: p.id, label: p.name, summary: p.summary })),
 ];
 
+const EFFORT_OPTS: { value: AiEffort; label: string }[] = [
+  { value: "low", label: "Low effort" },
+  { value: "medium", label: "Medium effort" },
+  { value: "high", label: "High effort" },
+];
+
 export function AiPanel({ api }: { api: DockviewPanelApi }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   useDockOrientation(api, wrapRef);
@@ -88,11 +106,18 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
   const running = useAiPanelStore((s) => s.running);
   const streaming = useAiPanelStore((s) => s.streaming);
   const runId = useAiPanelStore((s) => s.runId);
+  const contextScope = useAiPanelStore((s) => s.contextScope);
+  const effort = useAiPanelStore((s) => s.effort);
   const cancel = useAiPanelStore((s) => s.cancel);
   const setMode = useAiPanelStore((s) => s.setMode);
   const setDraft = useAiPanelStore((s) => s.setDraft);
+  const setContextScope = useAiPanelStore((s) => s.setContextScope);
+  const setEffort = useAiPanelStore((s) => s.setEffort);
   const clear = useAiPanelStore((s) => s.clear);
   const send = useAiPanelStore((s) => s.send);
+  const sendQuickPrompt = useAiPanelStore((s) => s.sendQuickPrompt);
+  const placeAsNote = useAiPanelStore((s) => s.placeAsNote);
+  const hasDoc = useDocumentsStore((s) => s.activeDocId !== null);
 
   // ⚠ Subscribed so the reasons re-read when the user fixes one in Settings.
   // `currentAiEnv` reads three stores; two of them are these, and the third
@@ -110,6 +135,7 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
   const reasons = useMemo(() => blockingReasons(currentAiEnv()), [ai, present, loaded]);
 
   const active = MODES.find((m) => m.value === mode);
+  const activeModel = modelFor(ai) || "Unset model";
   const blocked = reasons.length > 0;
   const canSend = !blocked && !running && draft.trim().length > 0;
 
@@ -124,14 +150,48 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
     <div ref={wrapRef} className="pnl-wrap">
       <div className="pnl-head">
         <span className="pnl-title">AI Assistant</span>
-        {entries.length > 0 && (
-          <button className="pnl-head-btn" onClick={clear} title="Clear the transcript">
-            Clear
+        <div className="pnl-actions">
+          {entries.length > 0 && (
+            <>
+              <button
+                type="button"
+                className="pnl-head-btn"
+                data-testid="ai-export-btn"
+                title="Export transcript as Markdown"
+                onClick={() => void saveTextViaPicker("ai-transcript.md", "md", formatTranscriptMarkdown(entries), "text/markdown")}
+              >
+                Export
+              </button>
+              <button type="button" className="pnl-head-btn" onClick={clear} title="Clear the transcript">
+                Clear
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            className="pnl-head-btn"
+            data-testid="ai-settings-btn"
+            title="AI Settings"
+            onClick={() => shell.openSettings({ group: "Connections", sub: "AI" })}
+          >
+            Settings
           </button>
-        )}
+        </div>
       </div>
 
       <div className="pnl-body">
+        <div className="ai-meta-bar" data-testid="ai-meta-bar">
+          <span className="ai-model-chip" title={`${ai.provider} · ${activeModel}`}>
+            {ai.provider} · {activeModel}
+          </span>
+          <Select<AiEffort>
+            value={effort}
+            ariaLabel="Reasoning effort"
+            options={EFFORT_OPTS}
+            onChange={setEffort}
+          />
+        </div>
+
         <div className="pnl-field">
           <Select
             value={mode}
@@ -141,6 +201,22 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
           />
         </div>
         {active && <p className="pnl-note">{active.summary}</p>}
+
+        <div className="ai-chip-row" role="group" aria-label="Attached context scope" data-testid="ai-context-scope">
+          {CONTEXT_SCOPES.map((sc) => (
+            <button
+              key={sc.value}
+              type="button"
+              className={`ai-chip${contextScope === sc.value ? " ai-chip--active" : ""}`}
+              aria-pressed={contextScope === sc.value}
+              title={sc.title}
+              data-testid={`ai-scope-${sc.value}`}
+              onClick={() => setContextScope(sc.value)}
+            >
+              Context: {sc.label}
+            </button>
+          ))}
+        </div>
 
         {/* ⚠ The ONLY scrolling region, and the reasons live inside it with the
             transcript. `.pnl-body` is itself `overflow-y: auto`, so leaving a
@@ -179,15 +255,31 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
               the paragraph above it. */}
           {entries.length === 0 ? (
             !blocked && (
-              <p className="pnl-empty-msg">
-                Ask a question or pick a profile to work on the open drawing. Each turn undoes in one step.
-              </p>
+              <>
+                <p className="pnl-empty-msg">
+                  Ask a question, pick a quick action, or select an AEC profile. Each turn undoes in one step.
+                </p>
+                <div className="ai-prompt-chips" data-testid="ai-quick-prompts">
+                  {AI_QUICK_PROMPTS.map((qp) => (
+                    <button
+                      key={qp.id}
+                      type="button"
+                      className="ai-prompt-chip"
+                      disabled={running}
+                      title={qp.prompt}
+                      onClick={() => void sendQuickPrompt(qp.prompt, { mode: qp.mode, scope: qp.scope })}
+                    >
+                      {qp.label}
+                    </button>
+                  ))}
+                </div>
+              </>
             )
           ) : (
             <ul className="pnl-hist" role="list">
               {entries.map((e) => (
                 <li key={e.id}>
-                  <Entry entry={e} />
+                  <Entry entry={e} hasDoc={hasDoc} onPlaceNote={(text) => void placeAsNote(text)} />
                 </li>
               ))}
             </ul>
@@ -212,7 +304,7 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
                     that replaces this looks the same, and a reader has to be
                     able to tell a partial answer from a finished one. */}
                 <span className="pnl-hist-label">Writing…</span>
-                <span className="pnl-hist-detail pnl-hist-detail--wrap">{streaming}</span>
+                <AiMarkdown text={streaming} />
               </span>
             </div>
           )}
@@ -239,25 +331,28 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
               }
             }}
           />
-          {running ? (
-            <button
-              className="pnl-btn"
-              disabled={!runId}
-              title="Stop current response"
-              onClick={() => void cancel()}
-            >
-              Stop
-            </button>
-          ) : (
-            <button
-              className="pnl-btn"
-              disabled={!canSend}
-              aria-disabled={!canSend}
-              onClick={() => void send()}
-            >
-              Send
-            </button>
-          )}
+          <div className="ai-composer-foot">
+            <span>{draft.length} chars · Ctrl+Enter to send</span>
+            {running ? (
+              <button
+                className="pnl-btn"
+                disabled={!runId}
+                title="Stop current response"
+                onClick={() => void cancel()}
+              >
+                Stop
+              </button>
+            ) : (
+              <button
+                className="pnl-btn"
+                disabled={!canSend}
+                aria-disabled={!canSend}
+                onClick={() => void send()}
+              >
+                Send
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>
@@ -273,8 +368,17 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
  * failure to design against, and a transcript that recorded the prose instead
  * would leave no way to find out afterwards what actually ran.
  */
-function Entry({ entry }: { entry: TranscriptEntry }) {
+function Entry({
+  entry,
+  hasDoc,
+  onPlaceNote,
+}: {
+  entry: TranscriptEntry;
+  hasDoc: boolean;
+  onPlaceNote: (text: string) => void;
+}) {
   const [copied, setCopied] = useState(false);
+  const [placed, setPlaced] = useState(false);
   switch (entry.kind) {
     case "prompt":
       return (
@@ -289,20 +393,36 @@ function Entry({ entry }: { entry: TranscriptEntry }) {
       return (
         <div className="pnl-hist-row">
           <span className="pnl-hist-main">
-            <span className="pnl-hist-detail pnl-hist-detail--wrap">{entry.text}</span>
+            <AiMarkdown text={entry.text} />
           </span>
-          <button
-            type="button"
-            className="pnl-head-btn"
-            title="Copy response"
-            onClick={() => {
-              void navigator.clipboard?.writeText(entry.text);
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1500);
-            }}
-          >
-            {copied ? "Copied" : "Copy"}
-          </button>
+          <div className="ai-entry-actions">
+            {hasDoc && (
+              <button
+                type="button"
+                className="pnl-head-btn"
+                title="Place this answer on the current sheet as a callout note"
+                onClick={() => {
+                  onPlaceNote(entry.text);
+                  setPlaced(true);
+                  setTimeout(() => setPlaced(false), 1500);
+                }}
+              >
+                {placed ? "Placed" : "Note"}
+              </button>
+            )}
+            <button
+              type="button"
+              className="pnl-head-btn"
+              title="Copy response"
+              onClick={() => {
+                void navigator.clipboard?.writeText(entry.text);
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1500);
+              }}
+            >
+              {copied ? "Copied" : "Copy"}
+            </button>
+          </div>
         </div>
       );
     case "tool":

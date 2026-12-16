@@ -32,6 +32,12 @@ import {
   type GraphicLayout,
 } from "../../engine/sign/signAppearance";
 import { newId } from "../../engine/scene/markup";
+import {
+  classifySignatureImportBytes,
+  extractCertificatesFromBytes,
+  normalizePrivateKeyPem,
+} from "../../engine/sign/certImport";
+import { webIdImportBytes } from "../../engine/sign/webIdStore";
 import { ALL_FILES, requestFilePath, requestFilePaths } from "../common/fileDialogRequest";
 
 /**
@@ -59,6 +65,13 @@ export function DigitalIds() {
   const [pass, setPass] = useState("");
   const [path, setPath] = useState("");
   const [pem, setPem] = useState("");
+  const [pendingPublicCert, setPendingPublicCert] = useState<{
+    fileName: string;
+    subject: string;
+    issuer: string;
+    count: number;
+    pemBundle: string;
+  } | null>(null);
 
   const [tplDraft, setTplDraft] = useState<AppearanceDraft>({ ...DEFAULT_APPEARANCE });
   const tplCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -111,6 +124,7 @@ export function DigitalIds() {
     setPass("");
     setPath("");
     setPem("");
+    setPendingPublicCert(null);
     setBackupId("");
     setNote(null);
     setCertify("");
@@ -128,25 +142,54 @@ export function DigitalIds() {
     }
   };
 
+  const inspectSelectedImport = async (picked: string) => {
+    setPath(picked);
+    setPendingPublicCert(null);
+    setError(null);
+    try {
+      const bytes = new Uint8Array(await readFileBytes(picked));
+      const classified = classifySignatureImportBytes(bytes);
+      if (classified.kind === "public-cert-only") {
+        const first = classified.certs[0];
+        setPendingPublicCert({
+          fileName: picked.split(/[\\/]/).pop() ?? picked,
+          subject: first?.subjectCn || first?.subjectDn || "Certificate",
+          issuer: first?.issuerCn || "Unknown issuer",
+          count: classified.certs.length,
+          pemBundle: classified.pemBundle,
+        });
+      }
+    } catch {
+      // Allow regular idImport path to report read/parse errors on Import click.
+    }
+  };
+
   const chooseP12 = () => {
     if (!desktop) {
       void pickBrowserFiles(
         {
           type: {
-            description: "Digital ID (.p12, .pfx, or PEM)",
-            accept: { "application/x-pem-file": [".pem"], "application/x-pkcs12": [".p12", ".pfx"] },
+            description: "Digital ID (.p12, .pfx, .pem) or Certificate (.cer, .crt)",
+            accept: {
+              "application/x-pkcs12": [".p12", ".pfx"],
+              "application/x-pem-file": [".pem", ".cer", ".crt"],
+              "application/pkix-cert": [".cer", ".crt", ".der"],
+            },
           },
-          inputAccept: ".pem,.p12,.pfx",
+          inputAccept: ".p12,.pfx,.pem,.cer,.crt,.der",
         },
         false,
-      ).then((paths) => paths[0] && setPath(paths[0]));
+      ).then((paths) => paths[0] && void inspectSelectedImport(paths[0]));
       return;
     }
     void requestFilePath({
       mode: "open",
-      title: "Import a digital ID",
-      formats: [{ label: "Digital ID (PKCS#12)", extensions: ["p12", "pfx"] }, ALL_FILES],
-    }).then((p) => p && setPath(p));
+      title: "Import digital ID or certificate",
+      formats: [
+        { label: "Digital ID & Certificates", extensions: ["p12", "pfx", "cer", "crt", "der"] },
+        ALL_FILES,
+      ],
+    }).then((p) => p && void inspectSelectedImport(p));
   };
 
   const chosenGraphic = savedGraphics.find((g) => g.id === tplDraft.graphicId) ?? null;
@@ -393,30 +436,101 @@ export function DigitalIds() {
             )}
 
             {mode === "import" && (
-              <div className="pnl-toolbar">
-                <button type="button" className="tool" onClick={chooseP12}>
-                  {path ? (path.split(/[\\/]/).pop() ?? path) : desktop ? "Choose .p12…" : "Choose .p12 or .pem…"}
-                </button>
-                <input
-                  type="password"
-                  aria-label="Passphrase for the digital ID file"
-                  placeholder="Passphrase (optional)"
-                  value={pass}
-                  onChange={(e) => setPass(e.target.value)}
-                />
-                <button
-                  type="button"
-                  className="tool"
-                  disabled={busy || !path}
-                  title="Import selected digital ID file"
-                  onClick={() => {
-                    const [p, pw] = [path, pass];
-                    clear();
-                    run(() => idImport(p, pw));
-                  }}
-                >
-                  Import
-                </button>
+              <div className="pnl-section">
+                <div className="pnl-toolbar">
+                  <button type="button" className="tool" onClick={chooseP12}>
+                    {path
+                      ? (path.split(/[\\/]/).pop() ?? path)
+                      : desktop
+                        ? "Choose .p12 or .cer…"
+                        : "Choose .p12, .pem, or .cer…"}
+                  </button>
+                  <input
+                    type="password"
+                    aria-label="Passphrase for the digital ID file"
+                    placeholder="Passphrase (optional)"
+                    value={pass}
+                    onChange={(e) => setPass(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="tool"
+                    disabled={busy || !path || !!pendingPublicCert}
+                    title={
+                      pendingPublicCert
+                        ? "This .cer file only has a public certificate; add it to Trusted Certs or pair with a private key below"
+                        : "Import selected digital ID file"
+                    }
+                    onClick={() => {
+                      const [p, pw] = [path, pass];
+                      clear();
+                      run(() => idImport(p, pw));
+                    }}
+                  >
+                    Import
+                  </button>
+                </div>
+                {pendingPublicCert && (
+                  <div className="pnl-section" data-testid="cer-import-notice">
+                    <p className="hint">
+                      <strong>{pendingPublicCert.fileName}</strong> is a public certificate ({pendingPublicCert.subject} · issued by{" "}
+                      {pendingPublicCert.issuer}) with no private key, so it cannot sign on its own.
+                    </p>
+                    <div className="pnl-btnrow">
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={busy}
+                        onClick={() => {
+                          const bundle = pendingPublicCert.pemBundle;
+                          const cnt = pendingPublicCert.count;
+                          clear();
+                          setTab("trusted");
+                          run(async () => {
+                            await idTrustBundle(bundle);
+                            setNote(`Trusted ${cnt} certificate${cnt === 1 ? "" : "s"} from .cer file.`);
+                          });
+                        }}
+                      >
+                        Add to Trusted Certificates
+                      </button>
+                      {!desktop && (
+                        <button
+                          type="button"
+                          className="tool"
+                          disabled={busy}
+                          onClick={() => {
+                            void pickBrowserFiles(
+                              {
+                                type: {
+                                  description: "Private Key (.key, .pem)",
+                                  accept: { "application/x-pem-file": [".key", ".pem"] },
+                                },
+                                inputAccept: ".key,.pem,.der",
+                              },
+                              false,
+                            ).then((paths) => {
+                              const keyPath = paths[0];
+                              if (!keyPath) return;
+                              const certPem = pendingPublicCert.pemBundle;
+                              const pw = pass;
+                              clear();
+                              run(async () => {
+                                const keyBytes = new Uint8Array(await readFileBytes(keyPath));
+                                const keyPem = normalizePrivateKeyPem(keyBytes);
+                                const combined = new TextEncoder().encode(`${certPem}\n${keyPem}`);
+                                const id = await webIdImportBytes(combined, pw);
+                                setNote(`Imported signing ID “${id.subject}” from .cer + private key.`);
+                              });
+                            });
+                          }}
+                        >
+                          Pair with Private Key (.key / .pem)…
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -650,39 +764,45 @@ export function DigitalIds() {
                 type="button"
                 className="tool"
                 disabled={busy}
-                title="Import a PEM certificate or CA bundle file (.pem, .crt, .cer)"
+                data-testid="import-trusted-cert-btn"
+                title="Import a certificate or CA bundle (.cer, .crt, .pem, .der, .p7b, .p7c)"
                 onClick={() => {
                   const pick = !desktop
                     ? pickBrowserFiles(
                         {
                           type: {
-                            description: "Trusted certificates (PEM / CRT / CER)",
+                            description: "Trusted certificates (.cer, .crt, .pem, .der, .p7b)",
                             accept: {
+                              "application/pkix-cert": [".cer", ".crt", ".der"],
                               "application/x-pem-file": [".pem", ".crt", ".cer"],
-                              "application/pkix-cert": [".cer", ".crt"],
+                              "application/pkcs7-mime": [".p7b", ".p7c"],
                             },
                           },
-                          inputAccept: ".pem,.crt,.cer",
+                          inputAccept: ".cer,.crt,.pem,.der,.p7b,.p7c",
                         },
                         false,
                       ).then((paths) => paths[0] ?? null)
                     : requestFilePath({
                         mode: "open",
-                        title: "Import trusted PEM certificate bundle",
-                        formats: [{ label: "PEM certificates", extensions: ["pem", "crt", "cer"] }, ALL_FILES],
+                        title: "Import trusted certificate (.cer, .crt, .pem, .der)",
+                        formats: [
+                          { label: "Certificates (.cer, .crt, .pem, .der, .p7b)", extensions: ["cer", "crt", "pem", "der", "p7b", "p7c"] },
+                          ALL_FILES,
+                        ],
                       });
                   void pick.then((picked) => {
                     if (!picked) return;
                     clear();
                     run(async () => {
-                      const text = new TextDecoder().decode(await readFileBytes(picked));
-                      const added = await idTrustBundle(text);
+                      const raw = new Uint8Array(await readFileBytes(picked));
+                      const { pemBundle } = extractCertificatesFromBytes(raw);
+                      const added = await idTrustBundle(pemBundle);
                       setNote(`Trusted ${added.length} certificate${added.length === 1 ? "" : "s"}.`);
                     });
                   });
                 }}
               >
-                Import PEM bundle…
+                Import certificate (.cer, .crt, .pem, .der)…
               </button>
             </div>
 

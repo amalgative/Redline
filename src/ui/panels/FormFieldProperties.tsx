@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { executeAcroScript } from "../../engine/forms/acroJs";
 import type { FormField } from "../../engine/forms/forms";
 import type { FieldProperties } from "../../engine/forms/formWrite";
 import type {
@@ -13,9 +14,12 @@ export interface FormFieldPropertiesProps {
   showAllPages: boolean;
   busy: boolean;
   formsDenied: string | undefined;
+  buttonJs?: string;
+  docScripts?: readonly string[];
   onApplyValue: (f: FormField, value: string) => void | Promise<void>;
   onRename: (f: FormField, nextName: string) => void | Promise<void>;
   onApplyProps: (f: FormField, patch: FieldProperties, label: string) => void | Promise<void>;
+  onApplyButtonScript?: (f: FormField, script: string) => void | Promise<void>;
   onMoveResize: (f: FormField, patch: Partial<{ x: number; y: number; width: number; height: number }>) => void | Promise<void>;
   onAddRadioOption: (f: FormField) => void;
   onNote: (msg: string) => void;
@@ -33,9 +37,12 @@ export function FormFieldProperties({
   showAllPages,
   busy,
   formsDenied,
+  buttonJs = "",
+  docScripts = [],
   onApplyValue,
   onRename,
   onApplyProps,
+  onApplyButtonScript,
   onMoveResize,
   onAddRadioOption,
   onNote,
@@ -393,12 +400,12 @@ export function FormFieldProperties({
             </button>
             {scriptsOpen && (
               <>
-                <label className="pnl-field">
-                  <span>Keystroke (/K)</span>
-                  <input
+                <label className="pnl-ctl">
+                  Keystroke (/K)
+                  <textarea
                     key={`${f.id}-k-${f.keystrokeJs ?? ""}`}
+                    rows={2}
                     className="pnl-inp"
-                    type="text"
                     placeholder='e.g. AFNumber_Keystroke(2,0,0,0,"",true);'
                     defaultValue={f.keystrokeJs ?? ""}
                     disabled={dis || !f.name}
@@ -410,12 +417,29 @@ export function FormFieldProperties({
                     }}
                   />
                 </label>
-                <label className="pnl-field">
-                  <span>Validate (/V)</span>
-                  <input
-                    key={`${f.id}-v-${f.validateJs ?? ""}`}
+                <label className="pnl-ctl">
+                  Custom Format (/F)
+                  <textarea
+                    key={`${f.id}-f-${f.formatJs ?? ""}`}
+                    rows={2}
                     className="pnl-inp"
-                    type="text"
+                    placeholder='e.g. event.value = util.printf("$%,.2f", event.value);'
+                    defaultValue={f.formatJs ?? ""}
+                    disabled={dis || !f.name}
+                    onBlur={(e) => {
+                      const next = e.target.value.trim();
+                      if (next !== (f.formatJs ?? "")) {
+                        void onApplyProps(f, { formatJs: next || null }, next ? "Format script set" : "Format script cleared");
+                      }
+                    }}
+                  />
+                </label>
+                <label className="pnl-ctl">
+                  Validate (/V)
+                  <textarea
+                    key={`${f.id}-v-${f.validateJs ?? ""}`}
+                    rows={2}
+                    className="pnl-inp"
                     placeholder="e.g. AFRange_Validate(true, 0, true, 100);"
                     defaultValue={f.validateJs ?? ""}
                     disabled={dis || !f.name}
@@ -427,12 +451,12 @@ export function FormFieldProperties({
                     }}
                   />
                 </label>
-                <label className="pnl-field">
-                  <span>Custom Calculate (/C)</span>
-                  <input
+                <label className="pnl-ctl">
+                  Custom Calculate (/C)
+                  <textarea
                     key={`${f.id}-c-${f.calculateJs ?? ""}`}
+                    rows={2}
                     className="pnl-inp"
-                    type="text"
                     placeholder="e.g. event.value = this.getField('Qty').value * 10;"
                     defaultValue={f.calculateJs ?? ""}
                     disabled={dis || !f.name}
@@ -444,10 +468,65 @@ export function FormFieldProperties({
                     }}
                   />
                 </label>
+                {(f.calculateJs || f.validateJs || f.formatJs || f.keystrokeJs) && (
+                  <button
+                    type="button"
+                    className="tool"
+                    onClick={() => {
+                      const scriptToTest = f.calculateJs || f.formatJs || f.validateJs || f.keystrokeJs || "";
+                      const fieldsMap = Object.fromEntries(allFields.map((it) => [it.name, it.value ?? ""]));
+                      const res = executeAcroScript(scriptToTest, { value: f.value ?? "", targetName: f.name }, fieldsMap, { docScripts });
+                      if (!res.ok) {
+                        onNote(`Script error: ${res.error}`);
+                      } else {
+                        const warn = res.warnings.length ? ` · alert: ${res.warnings.join("; ")}` : "";
+                        onNote(`Script ok → value="${String(res.event.value)}", rc=${String(res.event.rc)}${warn}`);
+                      }
+                    }}
+                  >
+                    Test Script
+                  </button>
+                )}
               </>
             )}
           </div>
         </>
+      )}
+      {isButton && onApplyButtonScript && (
+        <div className="pnl-section">
+          <div className="pnl-subhead">Button Mouse Up (/AA /U)</div>
+          <textarea
+            key={`${f.id}-btnjs-${buttonJs}`}
+            rows={2}
+            className="pnl-inp"
+            placeholder="e.g. this.resetForm();"
+            defaultValue={buttonJs}
+            disabled={dis || !f.name}
+            onBlur={(e) => {
+              const next = e.target.value.trim();
+              if (next !== buttonJs) {
+                void onApplyButtonScript(f, next);
+              }
+            }}
+          />
+          {buttonJs && (
+            <button
+              type="button"
+              className="tool"
+              onClick={() => {
+                const fieldsMap = Object.fromEntries(allFields.map((it) => [it.name, it.value ?? ""]));
+                const res = executeAcroScript(buttonJs, { value: "", targetName: f.name }, fieldsMap, { docScripts });
+                onNote(
+                  res.ok
+                    ? `Button script ran${res.warnings.length ? `: ${res.warnings.join("; ")}` : " cleanly."}`
+                    : `Button script error: ${res.error}`,
+                );
+              }}
+            >
+              Test Button Script
+            </button>
+          )}
+        </div>
       )}
       {f.type === "listbox" && (
         <label className="pnl-check">
