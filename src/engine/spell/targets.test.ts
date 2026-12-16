@@ -79,7 +79,8 @@ test("⚠⚠ no string field on the markup model is missing from FIELDS by accid
     // rather than swept in:
     "inReplyTo", // a reply's parent ID — an identifier
     "frameShape", // a callout frame name, an enum kept open for round-tripping
-    "mimeType", // audio clip MIME type on MarkupAudio — machine identifier
+    "mimeType", // audio/video clip MIME type — machine identifier
+    "posterSrc", // base64 JPEG poster thumbnail on MarkupVideo — machine data URL
     // ⚠⚠ `coveredText` is PROSE, and is still excluded: it is the page text a
     // redaction covers, captured from the content layer (§350). It is not
     // authored here and cannot be corrected here — flagging a typo in the

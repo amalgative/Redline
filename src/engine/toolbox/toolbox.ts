@@ -242,6 +242,23 @@ export function renameMyTool(id: string, name: string): void {
   });
 }
 
+/** Update an existing tool or stamp in My Tools in place (persisted via settings undo). */
+export function updateMyTool(id: string, patch: Partial<Omit<CustomTool, "id">>): CustomTool | null {
+  let updated: CustomTool | null = null;
+  const label = patch.name ?? useSettingsStore.getState().settings.customTools.find((t) => t.id === id)?.name ?? "tool";
+  settingsEdit(`Update “${label}”`, () => {
+    useSettingsStore.getState().update((s) => {
+      const next = s.customTools.map((t) => {
+        if (t.id !== id) return t;
+        updated = { ...t, ...patch, id: t.id };
+        return updated;
+      });
+      return { ...s, customTools: next };
+    });
+  });
+  return updated;
+}
+
 /**
  * Delete a saved tool or stamp.
  *

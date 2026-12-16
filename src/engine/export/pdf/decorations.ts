@@ -466,8 +466,18 @@ export function reattachAcroForm(doc: PDFDocument): void {
   // with no /Fields onto a document that never had one is the shape that made
   // `signedFields` blind on the FHES set. Leave the catalog alone.
   if (!fields.length) return;
+  const coRefs: PDFRef[] = [];
+  for (const ref of fields) {
+    const d = doc.context.lookup(ref);
+    if (!(d instanceof PDFDict)) continue;
+    const aa = d.lookup(PDFName.of("AA"));
+    if (aa instanceof PDFDict && aa.has(PDFName.of("C"))) {
+      coRefs.push(ref);
+    }
+  }
   const acro = doc.context.obj({});
   acro.set(PDFName.of("Fields"), doc.context.obj(fields));
+  if (coRefs.length > 0) acro.set(PDFName.of("CO"), doc.context.obj(coRefs));
   doc.catalog.set(PDFName.of("AcroForm"), doc.context.register(acro));
 }
 

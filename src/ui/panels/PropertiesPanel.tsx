@@ -26,7 +26,12 @@ import {
   removeAudioFromMarkup,
   updateAudioLabel,
 } from "../../engine/scene/markupAudio";
-import { CameraCaptureButton, VoiceNotesSection } from "../MediaCaptureControls";
+import {
+  addVideoToMarkup,
+  removeVideoFromMarkup,
+  updateVideoLabel,
+} from "../../engine/scene/markupVideo";
+import { CameraCaptureButton, VideoClipsSection, VoiceNotesSection } from "../MediaCaptureControls";
 import { useModalEscape } from "../useModalEscape";
 import { ColorField } from "../common/ColorField";
 import { COLOR_FIELD_TEXT } from "../colorFieldText";
@@ -969,6 +974,15 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
             onAdd={(clip) => commitMarkupReplace(addAudioToMarkup(first, clip))}
             onRemove={(audioId) => commitMarkupReplace(removeAudioFromMarkup(first, audioId))}
             onRename={(audioId, lbl) => commitMarkupReplace(updateAudioLabel(first, audioId, lbl))}
+          />
+        )}
+
+        {!multi && first && (
+          <VideoClipsSection
+            videos={first.videos}
+            onAdd={(clip) => commitMarkupReplace(addVideoToMarkup(first, clip))}
+            onRemove={(videoId) => commitMarkupReplace(removeVideoFromMarkup(first, videoId))}
+            onRename={(videoId, lbl) => commitMarkupReplace(updateVideoLabel(first, videoId, lbl))}
           />
         )}
 

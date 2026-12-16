@@ -17,6 +17,7 @@ import {
   renameMyToolsSection,
   revealToolNames,
   toolBelongsToPanel,
+  updateMyTool,
   useRecentToolsStore,
   setMaxRecents,
 } from "./toolbox.ts";
@@ -622,4 +623,33 @@ test("captureTool and applyTool preserve customLine, dashArray, hatch, hatchScal
 
   const rawDashTool = captureTool({ ...rect, customLine: undefined, dashArray: [4, 2] } as never);
   assert.deepEqual(rawDashTool?.style.dashArray, [4, 2]);
+});
+
+test("updateMyTool updates a saved tool in place and returns null for unknown ids", () => {
+  const saved = addToMyTools(
+    mk("Slab Takeoff", "area", {
+      subject: "Concrete",
+      label: "SOG",
+      depth: 4,
+      section: "Structural",
+      style: { strokeColor: "#2563eb", fillColor: "#2563eb", fillOpacity: 0.25, hatch: "diagonal" },
+    }),
+  );
+  const updated = updateMyTool(saved.id, {
+    name: "Thick Slab Takeoff",
+    depth: 6,
+    style: { strokeColor: "#dc2626", fillColor: "#dc2626", fillOpacity: 0.35, hatch: "cross" },
+  });
+  assert.ok(updated);
+  assert.equal(updated.id, saved.id);
+  assert.equal(updated.name, "Thick Slab Takeoff");
+  assert.equal(updated.section, "Structural");
+  assert.equal(updated.depth, 6);
+  assert.equal(updated.style.hatch, "cross");
+
+  const stored = tools().find((t) => t.id === saved.id);
+  assert.equal(stored?.name, "Thick Slab Takeoff");
+  assert.equal(stored?.subject, "Concrete");
+
+  assert.equal(updateMyTool("missing-id", { name: "Nope" }), null);
 });

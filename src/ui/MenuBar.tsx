@@ -310,7 +310,7 @@ export function MenuBar() {
       ...s,
       layout: { ...s.layout, toolGroups: { ...s.layout.toolGroups, [id]: visible } },
     }));
-  const setToolbarColumns = (columns: 1 | 2) =>
+  const setToolbarColumns = (columns: 1 | 2 | 3) =>
     useSettingsStore.getState().update((s) => ({ ...s, layout: { ...s.layout, toolbarColumns: columns } }));
   const recent = useRecentFilesStore((s) => s.recent);
   // Reactive so the entry enables itself the moment the session is hydrated.
@@ -336,6 +336,12 @@ export function MenuBar() {
   // dropdown; both go through setSheetDisplay, so dim and invert can never both
   // be on.
   const sheetDisplay = useSettingsStore((s) => sheetDisplayMode(s.settings.behavior));
+  const outputPreview = useSettingsStore((s) => s.settings.behavior.outputPreview ?? "none");
+  const setOutputPreview = (mode: "none" | "grayscale" | "cmyk-soft" | "high-contrast") =>
+    useSettingsStore.getState().update((s) => ({
+      ...s,
+      behavior: { ...s.behavior, outputPreview: mode },
+    }));
   // View-only viewport aids: rulers + crosshair.
   const showRulers = useSettingsStore((s) => s.settings.behavior.showRulers);
   const showCrosshair = useSettingsStore((s) => s.settings.behavior.showCrosshair);
@@ -641,6 +647,7 @@ export function MenuBar() {
       action: () => setToolbarColumns(1),
     },
     { label: "2 Columns", checked: toolbarColumns === 2, action: () => setToolbarColumns(2) },
+    { label: "3 Columns", checked: toolbarColumns === 3, action: () => setToolbarColumns(3) },
   ];
 
   // File ▸ Open Recent — the recent list (most-recent first) + Clear. Disabled
@@ -658,6 +665,7 @@ export function MenuBar() {
       items: [
         { label: "New PDF…", shortcut: `${MOD}+N`, action: shell.newPdf },
         { label: "New from Template…", action: shell.newFromTemplate },
+        { label: "Create PDF from Files…", action: shell.createFromFiles },
         { label: "Open…", shortcut: `${MOD}+O`, action: shell.openDocument, separatorBefore: true },
         { label: "Open Recent", children: recentChildren },
         {
@@ -1365,6 +1373,16 @@ export function MenuBar() {
             action: () => setSheetDisplay(m),
           })),
         },
+        {
+          label: "Output Preview",
+          checked: outputPreview !== "none",
+          children: [
+            { label: "None (Document Colour)", checked: outputPreview === "none", action: () => setOutputPreview("none") },
+            { label: "Grayscale Proof", checked: outputPreview === "grayscale", action: () => setOutputPreview("grayscale") },
+            { label: "CMYK Soft Proof", checked: outputPreview === "cmyk-soft", action: () => setOutputPreview("cmyk-soft") },
+            { label: "High-Contrast Black", checked: outputPreview === "high-contrast", action: () => setOutputPreview("high-contrast") },
+          ],
+        },
         // ── View helpers ──────────────────────────────────────────────────────
         // NOTE: Rotate VIEW is view-only (does not change the PDF); distinct from
         // Document ▸ Rotate, which permanently rotates the page.
@@ -1534,6 +1552,7 @@ export function MenuBar() {
         { label: "Repair PDF…", action: () => shell.batch("repair") },
         { label: "Flatten Markups…", action: () => shell.batch("flatten") },
         { label: "Summary Report…", action: () => shell.batch("summary"), separatorBefore: true },
+        { label: "Collect Form Data…", action: shell.collectFormData },
         { label: "Print…", action: () => shell.batch("print") },
       ],
     },

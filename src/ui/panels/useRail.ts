@@ -23,8 +23,10 @@ export type RailOrientation = DockOrientation;
 export function useRail(
   api: DockviewPanelApi,
   ref: RefObject<HTMLElement | null>,
-  /** Lane count across the fixed axis (tool chest can be 1 or 2 icons wide). */
+  /** Lane count across the fixed axis (tool chest can be 1, 2, or 3 lanes wide/tall). */
   columns = 1,
+  /** Per-lane thickness in px before `--ui-scale` (24 compact, 28 standard, 34 large). */
+  buttonPx = RAIL_PX,
 ): RailOrientation {
   const [orientation, setOrientation] = useState<RailOrientation>("vertical");
 
@@ -41,7 +43,7 @@ export function useRail(
       // re-docked rail's new group is locked too.
       group.locked = true;
       const scale = useSettingsStore.getState().settings.theme.scale ?? 1;
-      const thickness = Math.round(RAIL_PX * scale) * Math.max(1, columns);
+      const thickness = Math.round(buttonPx * scale) * Math.max(1, columns);
       const next = detectOrientation(ref.current);
       // Idempotent: setSize/setConstraints re-fire onDidDimensionsChange
       // synchronously; only act when orientation or thickness truly changed.
@@ -91,7 +93,7 @@ export function useRail(
     // `ref` is a stable ref object (not a reactive dep); re-run on `api` and on
     // a `columns` change (re-fits the fixed-axis thickness for 1↔2 lanes).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, columns]);
+  }, [api, columns, buttonPx]);
 
   return orientation;
 }

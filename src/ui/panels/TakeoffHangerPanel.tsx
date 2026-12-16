@@ -34,6 +34,7 @@ import { saveTextViaPicker } from "../../ipc/commands";
 import { bus } from "../../ipc/bus";
 import { TAKEOFF_GROUPS } from "../../engine/toolbox/takeoffCatalog";
 import { AnyToolSwatch, UNDO_HINT } from "./toolboxParts";
+import { CustomTakeoffToolDialog } from "../CustomTakeoffToolDialog";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
 import { confirmAction } from "../../state/confirmStore";
 import { claimUndoScope } from "../../state/undoScopeStore";
@@ -89,6 +90,8 @@ export function TakeoffHangerPanel({ api }: { api: DockviewPanelApi }) {
   const [newSectionOpen, setNewSectionOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [editingTool, setEditingTool] = useState<CustomTool | null>(null);
   const [importNotice, setImportNotice] = useState<{ kind: "ok" | "warn"; text: string } | null>(null);
   const importFileRef = useRef<HTMLInputElement>(null);
 
@@ -139,7 +142,15 @@ export function TakeoffHangerPanel({ api }: { api: DockviewPanelApi }) {
     const items: ContextMenuItem[] = [
       { label: view === "symbol" ? "✓ Symbol view" : "Symbol view", onClick: () => setView("symbol") },
       { label: view === "detail" ? "✓ Detail view" : "Detail view", onClick: () => setView("detail") },
-      { label: "Add selected markup to My Tools", separatorBefore: true, disabled: !capturable, onClick: addSelectionToMyTools },
+      {
+        label: "New custom tool…",
+        separatorBefore: true,
+        onClick: () => {
+          setEditingTool(null);
+          setCreateOpen(true);
+        },
+      },
+      { label: "Add selected markup to My Tools", disabled: !capturable, onClick: addSelectionToMyTools },
       { label: "Import tool set (.json, .btx)…", onClick: () => importFileRef.current?.click() },
       { label: "Clear Recent Tools", disabled: recents.length === 0, onClick: clearRecents },
       // §1826 Maximum Recents, where the spec puts it — the Recent Tools
@@ -195,6 +206,13 @@ export function TakeoffHangerPanel({ api }: { api: DockviewPanelApi }) {
       set === "my"
         ? [
             { label: "Apply", onClick: () => applyTool(tool) },
+            {
+              label: "Edit…",
+              onClick: () => {
+                setEditingTool(tool);
+                setCreateOpen(true);
+              },
+            },
             { ...favItem, separatorBefore: true },
             // ⚠ Defect 32: the name row only exists in Detail view, so renaming
             // shows it. `toolbox.view` defaults to "detail", which is the only
@@ -480,6 +498,18 @@ export function TakeoffHangerPanel({ api }: { api: DockviewPanelApi }) {
           )}
         </div>
         <div className="tbx-actions">
+          <button
+            type="button"
+            className="tbx-add-btn"
+            data-testid="tbx-new-tool"
+            onClick={() => {
+              setEditingTool(null);
+              setCreateOpen(true);
+            }}
+            title="Create a custom takeoff or drawing tool"
+          >
+            + New Tool…
+          </button>
           <button className="tbx-add-btn" onClick={addSelectionToMyTools} disabled={!capturable} title={capturable ? "Save selected markup as a tool" : "Select a markup to save as a tool"}>
             + Save Selected
           </button>
@@ -549,6 +579,14 @@ export function TakeoffHangerPanel({ api }: { api: DockviewPanelApi }) {
       </div>
 
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
+      <CustomTakeoffToolDialog
+        open={createOpen}
+        editing={editingTool}
+        onClose={() => {
+          setCreateOpen(false);
+          setEditingTool(null);
+        }}
+      />
     </div>
   );
 }

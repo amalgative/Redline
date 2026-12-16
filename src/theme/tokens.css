@@ -2719,30 +2719,48 @@ body {
   margin: 0 2px;
 }
 
-/* Two-column tool chest (Settings ▸ Layout ▸ Toolbar). useRail doubles the
-   rail's fixed cross-axis; buttons wrap into two lanes, and a group separator
-   spans the full lane so each group starts a fresh pair. The wrap axis mirrors
-   the rail orientation: a vertical rail flows in rows (separator = full width),
-   a horizontal strip flows in columns (separator = full height). */
-.tools-panel--cols2.tools-panel--vertical {
+/* Multi-column / multi-row tool chest (1, 2, or 3 lanes). useRail scales the
+   rail's fixed cross-axis; buttons wrap into lanes, and a group separator
+   spans the full lane so each group starts a fresh line. */
+.tools-panel--compact .tool-btn {
+  width: calc(20px * var(--ui-scale));
+  height: calc(20px * var(--ui-scale));
+}
+.tools-panel--compact .tool-btn svg {
+  width: calc(13px * var(--ui-scale));
+  height: calc(13px * var(--ui-scale));
+}
+.tools-panel--large .tool-btn {
+  width: calc(30px * var(--ui-scale));
+  height: calc(30px * var(--ui-scale));
+}
+.tools-panel--large .tool-btn svg {
+  width: calc(20px * var(--ui-scale));
+  height: calc(20px * var(--ui-scale));
+}
+.tools-panel--cols2.tools-panel--vertical,
+.tools-panel--multi.tools-panel--vertical {
   flex-direction: row;
   flex-wrap: wrap;
   align-content: flex-start;
   justify-content: center;
 }
-.tools-panel--cols2.tools-panel--vertical .tool-sep {
+.tools-panel--cols2.tools-panel--vertical .tool-sep,
+.tools-panel--multi.tools-panel--vertical .tool-sep {
   flex: 0 0 100%;
   width: calc(40px * var(--ui-scale));
   height: 1px;
   margin: 2px auto;
 }
-.tools-panel--cols2.tools-panel--horizontal {
+.tools-panel--cols2.tools-panel--horizontal,
+.tools-panel--multi.tools-panel--horizontal {
   flex-direction: column;
   flex-wrap: wrap;
   align-content: flex-start;
   justify-content: center;
 }
-.tools-panel--cols2.tools-panel--horizontal .tool-sep {
+.tools-panel--cols2.tools-panel--horizontal .tool-sep,
+.tools-panel--multi.tools-panel--horizontal .tool-sep {
   flex: 0 0 100%;
   width: 1px;
   height: calc(40px * var(--ui-scale));
@@ -6034,6 +6052,71 @@ body {
   gap: calc(6px * var(--ui-scale));
   align-items: center;
 }
+.huddle-chat-compose-wrap {
+  position: relative;
+}
+.huddle-chat-mentions {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  margin-bottom: calc(4px * var(--ui-scale));
+  max-height: calc(168px * var(--ui-scale));
+  overflow-y: auto;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: calc(4px * var(--ui-scale));
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+}
+.huddle-chat-mention-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: calc(8px * var(--ui-scale));
+  padding: calc(5px * var(--ui-scale)) calc(8px * var(--ui-scale));
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.huddle-chat-mention-item:hover,
+.huddle-chat-mention-item.sel {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.huddle-chat-mention-name {
+  font-weight: 600;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.huddle-chat-msg-mentioned {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-left: 2px solid var(--accent);
+  padding-left: calc(6px * var(--ui-scale));
+  border-radius: calc(3px * var(--ui-scale));
+}
+.huddle-chat-mention {
+  display: inline;
+  padding: 0 calc(3px * var(--ui-scale));
+  margin: 0 calc(1px * var(--ui-scale));
+  border-radius: calc(3px * var(--ui-scale));
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+  border: none;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.huddle-chat-mention:hover {
+  text-decoration: underline;
+}
+.huddle-chat-mention-me {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+}
 .huddle-chat-input {
   flex: 1 1 auto;
   min-width: 0;
@@ -7190,6 +7273,130 @@ body {
   color: #f59e0b;
   white-space: nowrap;
 }
+.drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--bg-app) 80%, transparent);
+  backdrop-filter: blur(4px);
+  pointer-events: none;
+}
+.drop-overlay-card {
+  padding: calc(18px * var(--ui-scale)) calc(28px * var(--ui-scale));
+  border-radius: calc(10px * var(--ui-scale));
+  border: 2px dashed var(--accent);
+  background: var(--bg-panel);
+  color: var(--text);
+  font-size: calc(15px * var(--ui-scale));
+  font-weight: 600;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+}
+.pnl-media-stack {
+  display: flex;
+  flex-direction: column;
+  gap: calc(6px * var(--ui-scale));
+  margin-top: calc(6px * var(--ui-scale));
+}
+.pnl-media-card {
+  display: flex;
+  flex-direction: column;
+  gap: calc(4px * var(--ui-scale));
+  padding: calc(6px * var(--ui-scale));
+  border: 1px solid var(--border);
+  border-radius: calc(4px * var(--ui-scale));
+  background: var(--bg-elev);
+}
+.pnl-media-head {
+  display: flex;
+  align-items: center;
+  gap: calc(4px * var(--ui-scale));
+}
+.pnl-media-head .pnl-photo-cap {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.pnl-video-player {
+  width: 100%;
+  max-height: calc(180px * var(--ui-scale));
+  border-radius: calc(4px * var(--ui-scale));
+  background: #000;
+}
+
+/* New PDF dialog — scaled preview with calibrated rulers */
+.newpdf-modal {
+  width: min(640px, 95vw);
+}
+.newpdf-layout {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) 256px;
+  gap: calc(14px * var(--ui-scale));
+  align-items: start;
+}
+@media (max-width: 560px) {
+  .newpdf-layout {
+    grid-template-columns: 1fr;
+  }
+}
+.newpdf-form {
+  display: flex;
+  flex-direction: column;
+  gap: calc(8px * var(--ui-scale));
+}
+.newpdf-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(6px * var(--ui-scale));
+  padding: calc(8px * var(--ui-scale));
+  border: 1px solid var(--border);
+  border-radius: calc(4px * var(--ui-scale));
+  background: var(--bg-sunken);
+}
+.newpdf-preview-svg {
+  display: block;
+  width: 240px;
+  height: 240px;
+}
+.newpdf-ruler-bg {
+  fill: var(--bg-elev);
+}
+.newpdf-ruler-tick {
+  stroke: var(--text-dim);
+  stroke-width: 1;
+}
+.newpdf-ruler-unit {
+  fill: var(--text-dim);
+  font-size: 8px;
+  font-weight: 600;
+}
+.newpdf-ruler-label {
+  fill: var(--text-dim);
+  font-size: 7px;
+}
+.newpdf-sheet-stack {
+  fill: #e2e8f0;
+  stroke: #94a3b8;
+  stroke-width: 1;
+}
+.newpdf-sheet {
+  fill: #ffffff;
+  stroke: #64748b;
+  stroke-width: 1.25;
+}
+.newpdf-sheet-text {
+  fill: #334155;
+  font-size: 9px;
+  font-weight: 600;
+}
+.newpdf-meta {
+  font-size: 0.78em;
+  color: var(--text-dim);
+  text-align: center;
+}
+
 
 
 

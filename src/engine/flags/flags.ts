@@ -1,4 +1,4 @@
-import type { FlagMarkup, MarkupAudio, MarkupId, MarkupPhoto } from "../scene/markup";
+import type { FlagMarkup, MarkupAudio, MarkupId, MarkupPhoto, MarkupVideo } from "../scene/markup";
 
 /**
  * Flags (Feature_list.md §1554-1651). A flag is a navigation bookmark listed in
@@ -74,6 +74,7 @@ export interface FlagRecord extends FlagStyle {
   action: FlagAction;
   photos?: MarkupPhoto[];
   audioNotes?: MarkupAudio[];
+  videos?: MarkupVideo[];
 }
 
 /** A document's panel-only flag state (persisted in the markups payload). */
@@ -117,6 +118,7 @@ export interface FlagView {
   action: FlagAction;
   photos?: MarkupPhoto[];
   audioNotes?: MarkupAudio[];
+  videos?: MarkupVideo[];
 }
 
 /** The title shown for a linked flag with no label set (§1599 gives unlinked
@@ -139,6 +141,7 @@ function viewOfMarkup(m: FlagMarkup, style: FlagStyle | undefined): FlagView {
     action: { kind: "location" },
     ...(m.photos?.length ? { photos: m.photos } : {}),
     ...(m.audioNotes?.length ? { audioNotes: m.audioNotes } : {}),
+    ...(m.videos?.length ? { videos: m.videos } : {}),
   };
 }
 
@@ -156,6 +159,7 @@ function viewOfRecord(r: FlagRecord): FlagView {
     action: r.action,
     ...(r.photos?.length ? { photos: r.photos } : {}),
     ...(r.audioNotes?.length ? { audioNotes: r.audioNotes } : {}),
+    ...(r.videos?.length ? { videos: r.videos } : {}),
   };
 }
 

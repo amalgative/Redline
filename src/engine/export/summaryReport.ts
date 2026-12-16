@@ -2,8 +2,9 @@ import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { winAnsiSafe } from "./winAnsi";
 import type { DocCalibration } from "../measure/calibration";
 import { evaluateCustomColumn, formatCustomNumber } from "../scene/customColumns";
-import type { Markup, MarkupAudio, MarkupPhoto } from "../scene/markup";
+import type { Markup, MarkupAudio, MarkupPhoto, MarkupVideo } from "../scene/markup";
 import { formatAudioDuration } from "../scene/markupAudio";
+import { formatVideoDuration } from "../scene/markupVideo";
 import type { MarkupCustomColumn } from "../settings/schema";
 
 /**
@@ -76,6 +77,7 @@ export interface SummaryRow {
   customValues?: { name: string; value: string }[];
   photos?: MarkupPhoto[];
   audioNotes?: MarkupAudio[];
+  videos?: MarkupVideo[];
 }
 
 export interface SummaryGroup {
@@ -145,6 +147,7 @@ export function buildSummary(
       ...(customValues.length ? { customValues } : {}),
       ...(m.photos?.length ? { photos: m.photos } : {}),
       ...(m.audioNotes?.length ? { audioNotes: m.audioNotes } : {}),
+      ...(m.videos?.length ? { videos: m.videos } : {}),
     };
   });
 
@@ -262,6 +265,10 @@ function detailOf(r: SummaryRow): string {
   if (r.audioNotes?.length) {
     const durs = r.audioNotes.map((a) => formatAudioDuration(a.durationSec)).join(", ");
     parts.push(`Voice notes: ${r.audioNotes.length} (${durs})`);
+  }
+  if (r.videos?.length) {
+    const durs = r.videos.map((v) => formatVideoDuration(v.durationSec)).join(", ");
+    parts.push(`Videos: ${r.videos.length} (${durs})`);
   }
   return parts.join("  ·  ");
 }

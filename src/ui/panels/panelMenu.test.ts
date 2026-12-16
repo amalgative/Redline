@@ -93,7 +93,6 @@ const NO_BACKGROUND_MENU: Record<string, string> = {
   "FileProperties.tsx": "maps over FIELDS of one document, not over its contents",
   "MeasurementsPanel.tsx": "scale controls and property editors for the selection, not rows",
   "PropertiesPanel.tsx": "the property editor for the current selection",
-  "ToolsPanel.tsx": "DISPUTED — see `contextMenus.test.ts`; armed by clicking, ROADMAP §845 disagrees",
   "ViewportPanel.tsx": "hosts the canvas, whose menu lives in Viewport.tsx",
   "toolboxParts.tsx": "shared row-rendering helpers, not a panel",
 

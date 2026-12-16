@@ -312,7 +312,6 @@ export type PanelIconId =
   | "spaces"
   | "stitching"
   | "collaboration"
-  | "planroom"
   | "toolbox"
   | "stamp-collection"
   | "version-control"
@@ -322,11 +321,14 @@ export type PanelIconId =
   | "ai";
 
 const PANEL_PATHS: Record<PanelIconId, React.ReactNode> = {
-  // A page with another page behind it.
+  // A manila folder with a top tab and crease line.
   files: (
     <>
-      <rect x="7" y="3" width="12" height="16" rx="1" {...STROKE} />
-      <path d="M4 6v15h11" {...STROKE} />
+      <path
+        d="M3 6.5a1.5 1.5 0 0 1 1.5-1.5h4.7l1.8 2H19.5A1.5 1.5 0 0 1 21 8.5v9A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z"
+        {...STROKE}
+      />
+      <path d="M3 9.5h18" {...STROKE} />
     </>
   ),
   // A page (thumbnail) with text lines.
@@ -471,15 +473,6 @@ const PANEL_PATHS: Record<PanelIconId, React.ReactNode> = {
     <>
       <rect x="4" y="3" width="16" height="18" rx="1" {...STROKE} />
       <path d="M8 8h8M8 16h8M8 12l2 2 3-3" {...STROKE} />
-    </>
-  ),
-  // A plan-chest drawer: a sheet with a folded corner over a drawer front (Plan Room).
-  planroom: (
-    <>
-      <path d="M6 3h8l4 4v6H6z" {...STROKE} />
-      <path d="M14 3v4h4" {...STROKE} />
-      <rect x="3" y="13" width="18" height="7" rx="1" {...STROKE} />
-      <path d="M10 16.5h4" {...STROKE} />
     </>
   ),
   // A painter's palette.

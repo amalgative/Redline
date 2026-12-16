@@ -475,6 +475,14 @@ export interface FieldProperties {
   format?: FormFieldFormat | null;
   /** Declarative `/AA /C` standard calculation. ⚠ `null` or empty sources removes it. */
   calc?: FormFieldCalc | null;
+  /** Raw sandboxed `/AA /K` keystroke script. ⚠ `null` or `""` removes it. */
+  keystrokeJs?: string | null;
+  /** Raw sandboxed `/AA /F` format script (used when `format` is not provided). ⚠ `null` or `""` removes it. */
+  formatJs?: string | null;
+  /** Raw sandboxed `/AA /V` validation script. ⚠ `null` or `""` removes it. */
+  validateJs?: string | null;
+  /** Raw sandboxed `/AA /C` calculation script (used when `calc` is not provided). ⚠ `null` or `""` removes it. */
+  calculateJs?: string | null;
 }
 
 /** Every widget annotation belonging to a field: the dict itself, or its /Kids. */
@@ -564,12 +572,24 @@ export async function setFieldProperties(
     }
   }
 
-  if (props.format !== undefined || props.calc !== undefined) {
+  if (
+    props.format !== undefined ||
+    props.calc !== undefined ||
+    props.keystrokeJs !== undefined ||
+    props.formatJs !== undefined ||
+    props.validateJs !== undefined ||
+    props.calculateJs !== undefined
+  ) {
     let aa = field.lookup(PDFName.of("AA"));
     if (!(aa instanceof PDFDict)) {
       aa = doc.context.obj({});
     }
     const aaDict = aa as PDFDict;
+    if (props.keystrokeJs !== undefined) {
+      const js = props.keystrokeJs?.trim() || "";
+      if (js) aaDict.set(PDFName.of("K"), doc.context.obj({ S: "JavaScript", JS: pdfText(js) }));
+      else aaDict.delete(PDFName.of("K"));
+    }
     if (props.format !== undefined) {
       const js = props.format ? serializeFormatAction(props.format) : null;
       if (js) {
@@ -577,9 +597,27 @@ export async function setFieldProperties(
       } else {
         aaDict.delete(PDFName.of("F"));
       }
+    } else if (props.formatJs !== undefined) {
+      const js = props.formatJs?.trim() || "";
+      if (js) aaDict.set(PDFName.of("F"), doc.context.obj({ S: "JavaScript", JS: pdfText(js) }));
+      else aaDict.delete(PDFName.of("F"));
+    }
+    if (props.validateJs !== undefined) {
+      const js = props.validateJs?.trim() || "";
+      if (js) aaDict.set(PDFName.of("V"), doc.context.obj({ S: "JavaScript", JS: pdfText(js) }));
+      else aaDict.delete(PDFName.of("V"));
     }
     if (props.calc !== undefined) {
       const js = props.calc ? serializeCalcAction(props.calc) : null;
+      if (js) {
+        aaDict.set(PDFName.of("C"), doc.context.obj({ S: "JavaScript", JS: pdfText(js) }));
+        updateCalculationOrder(doc, field, true);
+      } else {
+        aaDict.delete(PDFName.of("C"));
+        updateCalculationOrder(doc, field, false);
+      }
+    } else if (props.calculateJs !== undefined) {
+      const js = props.calculateJs?.trim() || "";
       if (js) {
         aaDict.set(PDFName.of("C"), doc.context.obj({ S: "JavaScript", JS: pdfText(js) }));
         updateCalculationOrder(doc, field, true);
@@ -700,7 +738,17 @@ export async function deleteFormField(pdf: ArrayBuffer, name: string): Promise<U
     }
     if (changed) container.set(PDFName.of(key), doc.context.obj(keep as never));
   };
-  if (acro instanceof PDFDict) pruneArray(acro, "Fields");
+  if (acro instanceof PDFDict) {
+    pruneArray(acro, "Fields");
+    const co = doc.context.lookup(acro.get(PDFName.of("CO")));
+    if (co instanceof PDFArray) {
+      const keepCo = co
+        .asArray()
+        .filter((ref): ref is PDFRef => ref instanceof PDFRef && !doomed.has(String(ref)) && qualifiedNameOf(doc.context.lookup(ref)) !== name);
+      if (keepCo.length > 0) acro.set(PDFName.of("CO"), doc.context.obj(keepCo as never));
+      else acro.delete(PDFName.of("CO"));
+    }
+  }
 
   /**
    * ⚠⚠ **A field need not be in `/AcroForm /Fields` at all**, and the pass

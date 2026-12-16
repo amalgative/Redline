@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { useDocumentsStore } from "../../state/documentsStore";
 import {
   jumpToHuddleChatRef,
@@ -7,6 +8,7 @@ import {
   useHuddleStore,
 } from "../huddleSession";
 import { RoomChatSection } from "../common/RoomChatSection";
+import { type ChatParticipant } from "../common/chatMentions";
 
 /**
  * Live Huddle chat section rendered inside OpenHuddle.
@@ -20,7 +22,24 @@ export function HuddleChatSection() {
   const chatHasMore = useHuddleStore((s) => s.chatHasMore);
   const chatLoadingMore = useHuddleStore((s) => s.chatLoadingMore);
   const chatError = useHuddleStore((s) => s.chatError);
+  const selfIdentity = useHuddleStore((s) => s.selfIdentity);
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
+
+  const currentUser = selfIdentity || null;
+
+  const participants = useMemo<ChatParticipant[]>(() => {
+    if (!huddle) return [];
+    const out: ChatParticipant[] = [];
+    for (const a of huddle.attendees) out.push({ id: a.name, name: a.name, role: a.role });
+    if (huddle.host) out.push({ id: huddle.host, name: huddle.host, role: "Host" });
+    for (const r of Object.values(rooms)) {
+      for (const p of r.peers) out.push({ id: p.name, name: p.name });
+    }
+    for (const m of chat) {
+      out.push({ id: m.sender || m.senderName, name: m.senderName });
+    }
+    return out;
+  }, [huddle, rooms, chat]);
 
   if (!huddle) return null;
 
@@ -64,6 +83,8 @@ export function HuddleChatSection() {
       onJumpRef={jumpToHuddleChatRef}
       onVisibleChange={setHuddleChatVisible}
       testIdPrefix="huddle-chat"
+      participants={participants}
+      currentUser={currentUser}
     />
   );
 }

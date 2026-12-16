@@ -130,7 +130,9 @@ export const ViewLayoutSchema = z
     quickSettingsReserveSpace: z.boolean().optional(),
     toolGroups: idRecord(knownGroup, "tool group").optional(),
     toolGroupOrder: idList(knownGroup, "tool group").optional(),
-    toolbarColumns: z.union([z.literal(1), z.literal(2)]).optional(),
+    toolbarColumns: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
+    toolbarButtonSize: z.enum(["compact", "normal", "large"]).optional(),
+    hiddenTools: z.array(z.string()).optional(),
     activityPanels: idRecord(knownPanel, "panel").optional(),
     activityPanelOrder: idList(knownPanel, "panel").optional(),
     startupPanel: z.enum(["none", "pages", "bookmarks", "layers"]).optional(),
@@ -182,6 +184,37 @@ export type ProfileParse =
   | { kind: "ok"; view: WorkspaceView }
   | { kind: "rejected"; reason: string };
 
+/** Map legacy standalone `"planroom"` panel references to unified `"collaboration"`. */
+function normalizeLegacyProfileJson(rawJson: unknown): unknown {
+  if (!rawJson || typeof rawJson !== "object" || Array.isArray(rawJson)) return rawJson;
+  const obj = rawJson as Record<string, unknown>;
+  const layout = obj.layout;
+  if (!layout || typeof layout !== "object" || Array.isArray(layout)) return rawJson;
+  const l = { ...(layout as Record<string, unknown>) };
+  let changed = false;
+
+  if (l.activityPanels && typeof l.activityPanels === "object" && !Array.isArray(l.activityPanels)) {
+    const ap = { ...(l.activityPanels as Record<string, unknown>) };
+    if ("planroom" in ap) {
+      if (!("collaboration" in ap)) ap.collaboration = ap.planroom;
+      delete ap.planroom;
+      l.activityPanels = ap;
+      changed = true;
+    }
+  }
+  if (Array.isArray(l.activityPanelOrder) && l.activityPanelOrder.includes("planroom")) {
+    const nextOrder: unknown[] = [];
+    for (const id of l.activityPanelOrder) {
+      const mapped = id === "planroom" ? "collaboration" : id;
+      if (!nextOrder.includes(mapped)) nextOrder.push(mapped);
+    }
+    l.activityPanelOrder = nextOrder;
+    changed = true;
+  }
+
+  return changed ? { ...obj, layout: l } : rawJson;
+}
+
 /**
  * Parse one `.amedprofile`'s bytes.
  *
@@ -209,7 +242,7 @@ export function parseProfileFile(raw: string, source: string, path?: string): Pr
       reason: `${source}: made by a newer version of the app (file version ${version}, this build reads ${PROFILE_FILE_VERSION})`,
     };
   }
-  const parsed = ProfileFileSchema.safeParse(json);
+  const parsed = ProfileFileSchema.safeParse(normalizeLegacyProfileJson(json));
   if (!parsed.success) {
     const issues = parsed.error.issues
       .slice(0, 3)

@@ -79,6 +79,9 @@ const HotFoldersDialog = lazy(() => import("./HotFoldersDialog").then((m) => ({ 
 import { useLegendStore } from "../state/legendStore";
 const LegendDialog = lazy(() => import("./LegendDialog").then((m) => ({ default: m.LegendDialog })));
 const QuantityLinkDialog = lazy(() => import("./QuantityLinkDialog").then((m) => ({ default: m.QuantityLinkDialog })));
+const FormResponseExportDialog = lazy(() =>
+  import("./FormResponseExportDialog").then((m) => ({ default: m.FormResponseExportDialog })),
+);
 import { useRegistrationStore } from "../state/registrationStore";
 const SummaryReportDialog = lazy(() => import("./SummaryReportDialog").then((m) => ({ default: m.SummaryReportDialog })));
 import { useHeaderFooterStore } from "../state/headerFooterStore";
@@ -90,6 +93,9 @@ import { forgetStripWarning } from "../state/stripWarnStore";
 import { headerCtxFor, legendCtxFor, resolveExportLabels, resolveSubsetLabels } from "../engine/export/exportContext";
 const FlattenDialog = lazy(() => import("./FlattenDialog").then((m) => ({ default: m.FlattenDialog })));
 const CombineDialog = lazy(() => import("./CombineDialog").then((m) => ({ default: m.CombineDialog })));
+const CreateFromFilesDialog = lazy(() =>
+  import("./CreateFromFilesDialog").then((m) => ({ default: m.CreateFromFilesDialog })),
+);
 import { forgetDocumentState } from "../engine/documents/forgetDocument";
 const PrintDialog = lazy(() => import("./PrintDialog").then((m) => ({ default: m.PrintDialog })));
 import { isRightsManaged, rightsManagedReason, securityHandlerOf } from "../engine/documents/encryption";
@@ -107,6 +113,7 @@ import {
   pickSavePdf,
   pickSaveDirectory,
   pickTextFile,
+  readFileBytes,
   readPdfBytes,
   sidecarPath,
   takePendingOpens,
@@ -865,6 +872,8 @@ export default function App() {
   const [signReq, setSignReq] = useState<AppEvents["sign:open"] | null>(null);
   const [manageIdsOpen, setManageIdsOpen] = useState(false);
   const [newPdfOpen, setNewPdfOpen] = useState(false);
+  const [createFromFilesOpen, setCreateFromFilesOpen] = useState(false);
+  const [fileDropActive, setFileDropActive] = useState(false);
   const [extractOpen, setExtractOpen] = useState(false);
   /**
    * §H4d — what the OCR dialog needs to open with.
@@ -895,6 +904,7 @@ export default function App() {
   const [optimize, setOptimize] = useState<{ mode: OptimizeMode } | null>(null);
   const [sanitizeOpen, setSanitizeOpen] = useState(false);
   const [quantityLinkOpen, setQuantityLinkOpen] = useState(false);
+  const [collectFormDataOpen, setCollectFormDataOpen] = useState(false);
   const [pdfaOpen, setPdfaOpen] = useState(false);
   const [preflightOpen, setPreflightOpen] = useState(false);
   const [a11yOpen, setA11yOpen] = useState(false);
@@ -3089,6 +3099,154 @@ export default function App() {
     return () => window.removeEventListener("keydown", onCombineKey);
   }, [setCombineError, setCombineOpen]);
 
+  // File drag-and-drop (PDFs/.amed open directly; images/Markdown/text/HTML/CSV convert to PDF)
+  useEffect(() => {
+    const handleDroppedInputs = async (entries: { name: string; bytes: Uint8Array; path?: string }[]) => {
+      if (!entries.length) return;
+      const { classifyDropOrInputFile, createPdfFromInputs } = await import("../engine/export/createFromFiles");
+      const convertible: { name: string; bytes: Uint8Array }[] = [];
+      for (const entry of entries) {
+        const kind = classifyDropOrInputFile(entry.name);
+        if (kind === "pdf" || kind === "amed") {
+          if (entry.path) {
+            await openPath(entry.path);
+          } else {
+            const buf = entry.bytes.buffer.slice(entry.bytes.byteOffset, entry.bytes.byteOffset + entry.bytes.byteLength) as ArrayBuffer;
+            if (kind === "amed") {
+              await openBytes(uniqueDocumentName(entry.name, openDocumentNames()), buf);
+            } else {
+              await openBytes(uniqueDocumentName(entry.name, openDocumentNames()), buf);
+            }
+          }
+        } else if (kind !== null) {
+          convertible.push({ name: entry.name, bytes: entry.bytes });
+        }
+      }
+      if (convertible.length > 0) {
+        const res = await createPdfFromInputs(convertible, {
+          transcodeImageToPng:
+            typeof createImageBitmap === "function"
+              ? async (bytes, mime) => {
+                  const blob = new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer], {
+                    type: mime || "image/webp",
+                  });
+                  const bitmap = await createImageBitmap(blob);
+                  const canvas = document.createElement("canvas");
+                  canvas.width = bitmap.width;
+                  canvas.height = bitmap.height;
+                  const ctx = canvas.getContext("2d");
+                  if (!ctx) {
+                    bitmap.close();
+                    throw new Error("Could not initialize image canvas.");
+                  }
+                  ctx.fillStyle = "#ffffff";
+                  ctx.fillRect(0, 0, canvas.width, canvas.height);
+                  ctx.drawImage(bitmap, 0, 0);
+                  bitmap.close();
+                  const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+                  if (!png) throw new Error("Failed to decode image.");
+                  return new Uint8Array(await png.arrayBuffer());
+                }
+              : undefined,
+        });
+        const outBuf = res.bytes.buffer.slice(res.bytes.byteOffset, res.bytes.byteOffset + res.bytes.byteLength) as ArrayBuffer;
+        await openBytes(uniqueDocumentName(res.suggestedName, openDocumentNames()), outBuf);
+        setNotice(`Created ${res.pageCount}-page PDF from ${res.convertedCount} file${res.convertedCount === 1 ? "" : "s"}.`);
+      }
+    };
+
+    if (hasTauri()) {
+      let unlisten: (() => void) | null = null;
+      let cancelled = false;
+      void getCurrentWindow()
+        .onDragDropEvent((event) => {
+          const p = event.payload;
+          if (p.type === "over" || p.type === "enter") {
+            setFileDropActive(true);
+          } else if (p.type === "leave") {
+            setFileDropActive(false);
+          } else if (p.type === "drop") {
+            setFileDropActive(false);
+            void (async () => {
+              try {
+                const { classifyDropOrInputFile } = await import("../engine/export/createFromFiles");
+                const items: { name: string; bytes: Uint8Array; path?: string }[] = [];
+                for (const path of p.paths) {
+                  const name = path.split(/[/\\]/).pop() ?? path;
+                  const kind = classifyDropOrInputFile(name);
+                  if (kind === "pdf" || kind === "amed") {
+                    await openPath(path);
+                  } else if (kind !== null) {
+                    const ab = await readFileBytes(path);
+                    items.push({ name, bytes: new Uint8Array(ab) });
+                  }
+                }
+                if (items.length) await handleDroppedInputs(items);
+              } catch (e) {
+                setError(e instanceof Error ? e.message : String(e));
+              }
+            })();
+          }
+        })
+        .then((fn) => {
+          if (cancelled) fn();
+          else unlisten = fn;
+        });
+      return () => {
+        cancelled = true;
+        unlisten?.();
+      };
+    }
+
+    let depth = 0;
+    const hasFiles = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types).includes("Files");
+    const onDragEnter = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth++;
+      setFileDropActive(true);
+    };
+    const onDragOver = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    };
+    const onDragLeave = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) setFileDropActive(false);
+    };
+    const onDrop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth = 0;
+      setFileDropActive(false);
+      const dropped = e.dataTransfer?.files ? Array.from(e.dataTransfer.files) : [];
+      if (!dropped.length) return;
+      void (async () => {
+        try {
+          const items: { name: string; bytes: Uint8Array }[] = [];
+          for (const f of dropped) {
+            items.push({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
+          }
+          await handleDroppedInputs(items);
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err));
+        }
+      })();
+    };
+    window.addEventListener("dragenter", onDragEnter);
+    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("dragleave", onDragLeave);
+    window.addEventListener("drop", onDrop);
+    return () => {
+      window.removeEventListener("dragenter", onDragEnter);
+      window.removeEventListener("dragover", onDragOver);
+      window.removeEventListener("dragleave", onDragLeave);
+      window.removeEventListener("drop", onDrop);
+    };
+  }, [openPath, openBytes, openDocumentNames, setError, setNotice]);
+
   // Document ▸ Extract Pages: bake the active doc (markups + page order/rotation
   // flattened), copy the chosen LOGICAL pages into a new PDF, and save/download
   // it. "Delete after" then removes those pages from the source (undoable).
@@ -4085,6 +4243,7 @@ export default function App() {
   const shell: ShellApi = useMemo(
     () => ({
       newPdf: () => setNewPdfOpen(true),
+      createFromFiles: () => setCreateFromFilesOpen(true),
       cropPage: () => {
         useSceneStore.getState().setActiveTool("croppage");
         setNotice("Crop Pages: drag a rectangle on the sheet to crop (Esc to cancel).");
@@ -4271,6 +4430,7 @@ export default function App() {
       saveCopyPdfA: () => setPdfaOpen(true),
       exportMarkups: (f) => void exportMarkups(f),
       openQuantityLink: () => setQuantityLinkOpen(true),
+      collectFormData: () => setCollectFormDataOpen(true),
       importMarkups: () => void importMarkups(),
       openSettings: (section) => {
         setSettingsSection(section && typeof section.group === "string" ? section : null);
@@ -4420,6 +4580,11 @@ export default function App() {
         {fieldMode && <FieldQuickBar onNotice={setNotice} onError={setError} />}
         <ReadAloudBar />
         <StatusBar />
+        {fileDropActive && (
+          <div className="drop-overlay" aria-hidden="true">
+            <div className="drop-overlay-card">Drop PDF or images / text / CSV to open as PDF</div>
+          </div>
+        )}
 
         <Suspense fallback={null}>
           {settingsOpen && (
@@ -4527,6 +4692,16 @@ export default function App() {
               onCreate={(opts) => void createNewPdf(opts)}
             />
           )}
+          {createFromFilesOpen && (
+            <CreateFromFilesDialog
+              open
+              onClose={() => setCreateFromFilesOpen(false)}
+              onCreated={async (name, buf) => {
+                await openBytes(uniqueDocumentName(name, openDocumentNames()), buf);
+              }}
+              onError={(m) => setError(m)}
+            />
+          )}
           {exportReq !== null && (
             <ExportFormatDialog
               open
@@ -4544,6 +4719,14 @@ export default function App() {
             <QuantityLinkDialog
               open
               onClose={() => setQuantityLinkOpen(false)}
+              onDone={(m) => { setError(null); setNotice(m); }}
+              onError={(m) => setError(m)}
+            />
+          )}
+          {collectFormDataOpen && (
+            <FormResponseExportDialog
+              open
+              onClose={() => setCollectFormDataOpen(false)}
               onDone={(m) => { setError(null); setNotice(m); }}
               onError={(m) => setError(m)}
             />
@@ -4825,6 +5008,22 @@ export default function App() {
                 const a = useDocumentsStore.getState().getActive();
                 return a ? (docRegistry.get(a.id)?.pdfBytes ?? null) : null;
               })()}
+              onApplyFixup={(nextBytes, message) => {
+                const id = useDocumentsStore.getState().activeDocId;
+                if (!id) return;
+                const buf = nextBytes.buffer.slice(nextBytes.byteOffset, nextBytes.byteOffset + nextBytes.byteLength) as ArrayBuffer;
+                void replaceDocumentBytes(id, buf)
+                  .then(() => setNotice(message))
+                  .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+              }}
+              onOpenPdfA={() => {
+                setPreflightOpen(false);
+                setPdfaOpen(true);
+              }}
+              onOpenA11y={() => {
+                setPreflightOpen(false);
+                setA11yOpen(true);
+              }}
               onClose={() => setPreflightOpen(false)}
             />
           )}

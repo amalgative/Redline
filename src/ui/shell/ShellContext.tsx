@@ -30,7 +30,6 @@ export type PanelId =
   | "version-control"
   | "signatures"
   | "collaboration"
-  | "planroom"
   | "3d-model"
   | "color-palettes";
 
@@ -46,6 +45,8 @@ export type PanelId =
 export interface ShellApi {
   /** File ▸ New PDF: open the blank-PDF dialog (template/size/orientation/count). */
   newPdf: () => void;
+  /** File ▸ Create PDF from Files: convert images, Markdown, text, HTML, or CSV into a PDF. */
+  createFromFiles: () => void;
   /** Document ▸ Extract Pages: open the extract dialog (page range + move/copy). */
   /** Crop Pages (§261) — arms the region picker; the drag does the cropping. */
   cropPage: () => void;
@@ -203,6 +204,8 @@ export interface ShellApi {
   exportMarkups: (format: MarkupsExportFormat | "xlsx") => void;
   /** File ▸ Markup List ▸ Quantity Link (.xlsx)… — sync takeoff totals into spreadsheet cells. */
   openQuantityLink: () => void;
+  /** Automate ▸ Collect Form Data… — aggregate form field responses across PDFs. */
+  collectFormData: () => void;
   /** Import markups from a JSON envelope into the active doc (undoable). */
   importMarkups: () => void;
   openSettings: (section?: { group: string; sub?: string }) => void;

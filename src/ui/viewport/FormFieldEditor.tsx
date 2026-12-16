@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { runAcroKeystroke } from "../../engine/forms/acroJs";
 import type { FormField } from "../../engine/forms/forms";
 
 export interface ActiveFormEditor {
@@ -28,7 +29,24 @@ function InnerFormFieldEditor({
 }) {
   const { field, left, top, widthPx, heightPx, fontPx } = active;
   const [draft, setDraft] = useState(field.value);
+  const [keyWarn, setKeyWarn] = useState<string | null>(null);
   const settledRef = useRef(false);
+
+  const handleTextChange = (nextVal: string) => {
+    if (field.keystrokeJs) {
+      const k = runAcroKeystroke(
+        field.keystrokeJs,
+        { value: draft, change: nextVal, willCommit: false, targetName: field.name },
+        {},
+      );
+      if (!k.ok || !k.event.rc) {
+        setKeyWarn(k.error ?? k.warnings[0] ?? "Character blocked by keystroke script");
+        return;
+      }
+    }
+    setKeyWarn(null);
+    setDraft(nextVal);
+  };
 
   const finishCommit = (val: string, tabDelta: -1 | 0 | 1 = 0) => {
     if (settledRef.current) return;
@@ -140,7 +158,8 @@ function InnerFormFieldEditor({
         aria-label={`Edit form field ${field.name}`}
         value={draft}
         maxLength={field.maxLength}
-        onChange={(e) => setDraft(e.target.value)}
+        title={keyWarn ?? undefined}
+        onChange={(e) => handleTextChange(e.target.value)}
         onBlur={() => finishCommit(draft, 0)}
         onKeyDown={(e) => {
           e.stopPropagation();
@@ -167,7 +186,8 @@ function InnerFormFieldEditor({
       type={field.password ? "password" : "text"}
       value={draft}
       maxLength={field.maxLength}
-      onChange={(e) => setDraft(e.target.value)}
+      title={keyWarn ?? undefined}
+      onChange={(e) => handleTextChange(e.target.value)}
       onBlur={() => finishCommit(draft, 0)}
       onKeyDown={(e) => {
         e.stopPropagation();

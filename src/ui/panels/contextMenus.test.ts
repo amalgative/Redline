@@ -59,11 +59,10 @@ const EXEMPT: Record<string, string> = {
   // no longer left looking settled.
   "ToolsPanel.tsx": "DISPUTED — armed by clicking, allegedly no other verb; ROADMAP §845 disagrees",
   "ViewportPanel.tsx": "hosts the canvas, whose menu lives in Viewport.tsx",
-  /** ⚠ H1.9: a HOST — its rows live in `huddles/HuddlesPanel.tsx`, which this scan
-      cannot see by directory. The test below reads that file, so the exemption is backed. */
-  "CollabPanel.tsx": "hosts the Huddles panel — its rows and their menus are in huddles/HuddlesPanel.tsx (checked below)",
-  /** ⚠ Same shape (§64): a HOST — its rows live in `planroom/PlanroomView.tsx`, read below. */
-  "PlanroomPanel.tsx": "hosts the Plan Room panel — its rows and their menus are in planroom/PlanroomView.tsx (checked below)",
+  /** ⚠ Unified Collaboration host — its rows live in `huddles/HuddlesPanel.tsx` and
+      `planroom/PlanroomView.tsx`, which this scan cannot see by directory. The tests below
+      read both files, so the exemption is backed. */
+  "CollabPanel.tsx": "hosts Collaboration (Huddles + Plan Room) — its rows and their menus live in huddles/HuddlesPanel.tsx and planroom/PlanroomView.tsx (checked below)",
   "toolboxParts.tsx": "shared row-rendering helpers for the Takeoff Hanger, which has its own menu",
   /**
    * ⚠ A SECTION of the Redaction panel, not a panel of its own — the same shape
@@ -242,9 +241,9 @@ test("⚠ the Huddles rows CollabPanel.tsx hosts carry right-click menus, native
   assert.ok((src.match(/onContextMenu=\{\(e\) => \{ e\.preventDefault\(\)/g) ?? []).length >= 2, "a Huddles row menu does not suppress the native one");
 });
 
-test("⚠ the Plan Room rows PlanroomPanel.tsx hosts carry right-click menus, native menu suppressed", () => {
-  /* Backs PlanroomPanel.tsx's exemption above, as the Huddles test backs CollabPanel's: My Plan
-     Rooms rows, folder rows and file rows each open a menu, and each suppresses the native one. */
+test("⚠ the Plan Room rows CollabPanel.tsx hosts carry right-click menus, native menu suppressed", () => {
+  /* Backs CollabPanel.tsx's exemption above: My Plan Rooms rows, folder rows and file rows
+     each open a menu, and each suppresses the native one. */
   const src = readFileSync(fileURLToPath(new URL("../planroom/PlanroomView.tsx", import.meta.url)), "utf8");
   assert.ok((src.match(/<ContextMenu/g) ?? []).length >= 2, "PlanroomView.tsx renders no row menus — PlanroomPanel's exemption is false");
   assert.ok((src.match(/onContextMenu=\{\(e\) => \{ e\.preventDefault\(\)/g) ?? []).length >= 2, "a Plan Room row menu does not suppress the native one");

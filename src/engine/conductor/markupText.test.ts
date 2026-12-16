@@ -70,6 +70,7 @@ const DELIBERATE = new Map([
   ["endAttach", "relational (which markup an end is bound to), not style"],
   ["photos", "attached site photo binaries captured via upload or camera; edited in PropertiesPanel, not via scalar MCP patch"],
   ["audioNotes", "attached voice-note audio binaries recorded via microphone; edited in PropertiesPanel/FlagsPanel/FieldQuickBar, not via scalar MCP patch"],
+  ["videos", "attached field video clip binaries recorded/uploaded via MediaCaptureControls; edited in PropertiesPanel/FlagsPanel/FieldQuickBar, not via scalar MCP patch"],
 ]);
 
 const DOC = "doc-markup-text";

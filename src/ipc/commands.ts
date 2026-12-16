@@ -6,7 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { requestFilePath, requestFilePaths } from "../ui/common/fileDialogRequest";
 import { browserSidecar } from "./browserSidecar";
-import { isBrowserDirPath, isBrowserFilePath, isHandlePath, JSON_FILES, listBrowserDirectory, nativeFilesAvailable, parentBrowserDirectory, PDF_FILES, pickBrowserFiles, pickBrowserFolder, pickBrowserSaveDirectory, pickOpenNative, pickSaveNative, readBrowserFileBytes, writeBrowserDirFile, writeHandleBytes } from "./browserFiles";
+import { CONVERTIBLE_FILES, isBrowserDirPath, isBrowserFilePath, isHandlePath, JSON_FILES, listBrowserDirectory, nativeFilesAvailable, parentBrowserDirectory, PDF_FILES, pickBrowserFiles, pickBrowserFolder, pickBrowserSaveDirectory, pickOpenNative, pickSaveNative, readBrowserFileBytes, writeBrowserDirFile, writeHandleBytes } from "./browserFiles";
 import { resolveWebPkiRelayUrl } from "../state/serverAuthStore";
 import { useSettingsStore } from "../state/settingsStore";
 
@@ -75,6 +75,23 @@ export async function pickDocuments(): Promise<string[]> {
     title: "Select PDFs",
     multiple: true,
     formats: [{ label: "PDF", extensions: ["pdf"] }],
+  });
+  return paths ?? [];
+}
+
+/** Pick one or more non-PDF files (images, plain text, Markdown, HTML, CSV) to convert into PDF. */
+export async function pickConvertibleFiles(): Promise<string[]> {
+  if (!hasTauri()) return await pickBrowserFiles(CONVERTIBLE_FILES, true);
+  const paths = await requestFilePaths({
+    mode: "open",
+    title: "Create PDF from Files",
+    multiple: true,
+    formats: [
+      {
+        label: "Supported Files",
+        extensions: ["png", "jpg", "jpeg", "webp", "txt", "md", "html", "htm", "csv"],
+      },
+    ],
   });
   return paths ?? [];
 }
@@ -1200,6 +1217,24 @@ export async function docusignCompleteConnect(): Promise<{
 }> {
   if (!hasTauri()) throw desktopOnly("Sending documents through DocuSign");
   return await invoke("docusign_complete_connect", {});
+}
+
+/** Start an ephemeral `127.0.0.1` loopback listener for Amalgative Server `/login` handoff. */
+export async function serverAuthBeginLoopback(): Promise<{ redirectUri: string }> {
+  if (!hasTauri()) throw desktopOnly("Desktop browser sign-in loopback");
+  return await invoke<{ redirectUri: string }>("server_auth_begin_loopback", {});
+}
+
+/** Wait for the browser to deliver the `ams_...` session token to the local loopback listener. */
+export async function serverAuthWaitLoopback(timeoutSecs = 300): Promise<string> {
+  if (!hasTauri()) throw desktopOnly("Desktop browser sign-in loopback");
+  return await invoke<string>("server_auth_wait_loopback", { timeoutSecs });
+}
+
+/** Cancel any active desktop browser sign-in loopback listener. */
+export async function serverAuthCancelLoopback(): Promise<void> {
+  if (!hasTauri()) throw desktopOnly("Desktop browser sign-in loopback");
+  await invoke("server_auth_cancel_loopback", {});
 }
 
 /**

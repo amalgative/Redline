@@ -1,9 +1,11 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import type { CustomTool } from "../../engine/settings/schema";
 import type { BaseTool } from "../../engine/toolbox/toolbox";
 import type { Markup } from "../../engine/scene/markup";
 import { groupBounds } from "../../engine/scene/align";
 import { cloudPolyline } from "../../engine/render/cloud";
+import { namedDash } from "../../engine/render/dash";
+import { hatchGeometry, HATCHABLE, type HatchId } from "../../engine/scene/hatch";
 import { drawMarkup } from "../../engine/render/MarkupRenderer";
 import { drawSymbolCanvas, getSymbol, SYMBOL_INK } from "../../engine/symbols/symbols";
 import { previewStampLabel } from "../../engine/symbols/stampVars";
@@ -31,16 +33,28 @@ export const UNDO_HINT = `Undo with ${
 
 /** A small SVG preview of a tool's shape + appearance. */
 export function ToolSwatch({ tool, size }: { tool: CustomTool; size: number }) {
+  const patUid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const st = tool.style ?? {};
   const stroke = st.noStroke ? "none" : (st.strokeColor ?? "#888");
   const fill = st.fillColor ?? "none";
   const w = Math.max(1, Math.min(4, st.strokeWidth ?? 1.5));
-  const dash =
-    st.lineStyle === "dotted" ? "1 3" : st.lineStyle === "dashed" || st.lineStyle === "longdash" ? "4 3" : undefined;
+  const rawDash =
+    st.dashArray?.length
+      ? st.dashArray
+      : st.lineStyle
+        ? namedDash(st.lineStyle, Math.max(0.35, Math.min(1, size / 48)))
+        : undefined;
+  const dash = rawDash?.length ? rawDash.map((n) => Math.max(1, Number(n.toFixed(1)))).join(" ") : undefined;
   const so = st.strokeOpacity ?? 1;
   const fo = st.fillOpacity ?? (fill === "none" ? 1 : 0.25);
   const s = size;
   const p = Math.max(3, s * 0.16); // inset
+  const isHatchable = (HATCHABLE as readonly string[]).includes(tool.baseTool);
+  const hatchId = isHatchable ? (st.hatch as HatchId | undefined) : undefined;
+  const hatchGeom = hatchId ? hatchGeometry(hatchId) : null;
+  const hatchColor = st.strokeColor ?? st.fillColor ?? "#888";
+  const hatchCellPx = Math.max(5, Math.min(18, Math.round(s * 0.22 * (st.hatchScale ?? 1))));
+  const patId = `hatch-${patUid}`;
   const common = { stroke, strokeWidth: w, strokeOpacity: so, fill, fillOpacity: fo, strokeDasharray: dash } as const;
 
   // A cloud line style is a scalloped outline, not a dash pattern, so the swatch
@@ -146,9 +160,54 @@ export function ToolSwatch({ tool, size }: { tool: CustomTool; size: number }) {
         return <rect x={p} y={p * 1.2} width={s - p * 2} height={s - p * 2.4} {...common} />;
     }
   };
+  const hatchOverlay = (base: BaseTool) => {
+    if (!hatchGeom) return null;
+    const hf = { stroke: "none", fill: `url(#${patId})`, fillOpacity: Math.max(0.35, fo), strokeDasharray: undefined } as const;
+    switch (base) {
+      case "ellipse":
+        return <ellipse cx={s / 2} cy={s / 2} rx={s / 2 - p} ry={s / 2 - p * 1.3} {...hf} />;
+      case "polygon":
+      case "area":
+        return <polygon points={`${s / 2},${p} ${s - p},${s * 0.62} ${s * 0.72},${s - p} ${s * 0.28},${s - p} ${p},${s * 0.62}`} {...hf} />;
+      case "rectangle":
+        return <rect x={p} y={p * 1.2} width={s - p * 2} height={s - p * 2.4} {...hf} />;
+      default:
+        return null;
+    }
+  };
+
   return (
     <svg width={s} height={s} viewBox={`0 0 ${s} ${s}`} aria-hidden="true" className="tbx-swatch">
+      {hatchGeom ? (
+        <defs>
+          <pattern id={patId} width={hatchCellPx} height={hatchCellPx} patternUnits="userSpaceOnUse">
+            {hatchGeom.lines.map(([x1, y1, x2, y2], idx) => (
+              <line
+                key={idx}
+                x1={x1 * hatchCellPx}
+                y1={(1 - y1) * hatchCellPx}
+                x2={x2 * hatchCellPx}
+                y2={(1 - y2) * hatchCellPx}
+                stroke={hatchColor}
+                strokeWidth={Math.max(0.8, s * 0.02)}
+                strokeOpacity={so}
+              />
+            ))}
+            {(hatchGeom.dots ?? []).map(([cx, cy], idx) => (
+              <circle
+                key={`d-${idx}`}
+                cx={cx * hatchCellPx}
+                cy={(1 - cy) * hatchCellPx}
+                r={Math.max(0.8, hatchCellPx * 0.12)}
+                fill={hatchColor}
+                fillOpacity={so}
+              />
+            ))}
+          </pattern>
+        </defs>
+      ) : null}
       {shape(tool.baseTool)}
+      {hatchOverlay(tool.baseTool)}
     </svg>
   );
 }

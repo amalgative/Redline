@@ -19,6 +19,33 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.4 R — 2026-12-16
+### Added
+
+- **Custom Takeoff Hanger Tool Maker**: create and edit reusable drawing and measurement/takeoff tools (`+ New Tool…` / `Edit…`) in **Takeoff Hanger** with live preview, Subject/Label/Depth tagging, hatch patterns, line styles, and typography.
+- **New PDF Live Preview with Rulers**: live scaled page preview with calibrated `in` / `mm` / `pt` rulers, unit selector, orientation flip, and stacked page indicator in **File ▸ New PDF…**.
+- **Preflight Auto-Fixups & Output Preview**: inspect Print Production page boxes and colour spaces, run safe inline fixups, and preview colour proofs via **View ▸ Output Preview**.
+- **Create PDF from Non-PDF Files & Drag-and-Drop**: convert images, Markdown, plain text, HTML, and CSV files into PDFs from **File ▸ Create PDF from Files…** or by dropping files onto the workspace.
+- **Sandboxed AcroJS Subset & Batch Form Response Export**: execute safe keystroke/format/validate/calculate form scripts with dependency ordering and export single or multi-document form responses to **CSV**, **XML**, **XFDF**, and **JSON** (**Automate ▸ Collect Form Data…**).
+- **Video Clip Attachments on Markups & Flags**: capture or attach field video clips alongside photos and voice notes on markups and flags.
+- **Huddle & Plan Room `@mention` Autocomplete & Desktop Auth Loopback**: mention active participants in Huddle/Plan Room chat and complete browser `/login` handoffs automatically via desktop loopback in native builds.
+- **Drawing Toolbar Right-Click Menu & Expanded Pages Context Menu**: configure toolbar lanes (`1`–`3` Columns/Rows), button size (`Compact` / `Standard` / `Large`), dock edge, tool groups, and individual tools by right-clicking the toolbar; access full page setup, scale, stamps, batch page ops, label reset, export formats, repair, flatten, and markup summary directly from **Pages** thumbnail right-click menus.
+
+### Changed
+
+- **Unified Collaboration Panel (Web & Desktop)**: consolidated **Huddles**, **Plan Room**, and **Server** account management into a single tabbed **Collaboration** panel visible on both desktop and web builds.
+- **Folder Panel Icon & Startup Layout**: updated the **Folder** rail glyph to a folder outline and minimized the **Markups List** bottom drawer by default on startup.
+
+### Fixed
+
+- **Live Byte Replacement Canvas Guard**: guarded evicted zero-sized page/region bitmaps when replacing document bytes in-place.
+
+### Removed
+
+- Standalone **Plan Room** activity-bar panel entry (moved into the **Plan Room** tab of the unified **Collaboration** panel; legacy profiles referencing it migrate automatically).
+
+---
+
 ## 0.9.3 R — 2026-12-16
 ### Added
 

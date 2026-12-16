@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { useDocumentsStore } from "../../state/documentsStore";
 import {
   jumpToPlanroomChatRef,
@@ -7,6 +8,7 @@ import {
   usePlanroomStore,
 } from "../planroomSession";
 import { RoomChatSection } from "../common/RoomChatSection";
+import { type ChatParticipant } from "../common/chatMentions";
 
 /**
  * Live Plan Room chat section rendered inside OpenPlanroom.
@@ -14,13 +16,39 @@ import { RoomChatSection } from "../common/RoomChatSection";
 export function PlanroomChatSection() {
   const summary = usePlanroomStore((s) => s.summary);
   const rooms = usePlanroomStore((s) => s.rooms);
+  const controlPeers = usePlanroomStore((s) => s.controlPeers);
+  const histories = usePlanroomStore((s) => s.histories);
   const chat = usePlanroomStore((s) => s.chat);
   const chatSupported = usePlanroomStore((s) => s.chatSupported);
   const chatLoading = usePlanroomStore((s) => s.chatLoading);
   const chatHasMore = usePlanroomStore((s) => s.chatHasMore);
   const chatLoadingMore = usePlanroomStore((s) => s.chatLoadingMore);
   const chatError = usePlanroomStore((s) => s.chatError);
+  const selfIdentity = usePlanroomStore((s) => s.selfIdentity);
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
+
+  const currentUser = selfIdentity || null;
+
+  const participants = useMemo<ChatParticipant[]>(() => {
+    if (!summary) return [];
+    const out: ChatParticipant[] = [];
+    for (const p of controlPeers) out.push({ id: p.name, name: p.name });
+    for (const r of Object.values(rooms)) {
+      for (const p of r.peers) out.push({ id: p.name, name: p.name });
+    }
+    for (const f of summary.files) {
+      if (f.checkout?.holder) out.push({ id: f.checkout.holder, name: f.checkout.holder });
+    }
+    for (const h of Object.values(histories)) {
+      for (const v of h.versions) {
+        if (v.author) out.push({ id: v.author, name: v.author });
+      }
+    }
+    for (const m of chat) {
+      out.push({ id: m.sender || m.senderName, name: m.senderName });
+    }
+    return out;
+  }, [summary, controlPeers, rooms, histories, chat]);
 
   if (!summary) return null;
 
@@ -64,6 +92,8 @@ export function PlanroomChatSection() {
       onJumpRef={jumpToPlanroomChatRef}
       onVisibleChange={setPlanroomChatVisible}
       testIdPrefix="planroom-chat"
+      participants={participants}
+      currentUser={currentUser}
     />
   );
 }

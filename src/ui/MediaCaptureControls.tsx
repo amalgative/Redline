@@ -1,11 +1,17 @@
 import { useEffect, useRef, useState } from "react";
-import type { MarkupAudio, MarkupPhoto } from "../engine/scene/markup";
+import type { MarkupAudio, MarkupPhoto, MarkupVideo } from "../engine/scene/markup";
 import {
   MAX_VOICE_NOTE_SECONDS,
   blobToDataUrl,
   formatAudioDuration,
   pickSupportedAudioMime,
 } from "../engine/scene/markupAudio";
+import {
+  MAX_VIDEO_CLIP_SECONDS,
+  formatVideoDuration,
+  pickSupportedVideoMime,
+  videoBlobToDataUrl,
+} from "../engine/scene/markupVideo";
 import { compressPhotoBlob } from "../engine/scene/markupPhotos";
 
 /**
@@ -231,28 +237,16 @@ export function VoiceNotesSection({
         </p>
       )}
       {clips.length > 0 && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 6 }}>
+        <div className="pnl-media-stack">
           {clips.map((clip) => (
-            <div
-              key={clip.id}
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                gap: 4,
-                padding: 6,
-                border: "1px solid var(--border)",
-                borderRadius: 4,
-                background: "var(--bg-elev)",
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+            <div key={clip.id} className="pnl-media-card">
+              <div className="pnl-media-head">
                 <input
                   type="text"
                   className="pnl-photo-cap"
                   defaultValue={clip.label ?? ""}
                   placeholder={`Voice note (${formatAudioDuration(clip.durationSec)})`}
                   aria-label="Voice note label"
-                  style={{ flex: 1 }}
                   onBlur={(e) => {
                     if (e.target.value.trim() !== (clip.label ?? "")) {
                       onRename(clip.id, e.target.value);
@@ -274,6 +268,277 @@ export function VoiceNotesSection({
                 </button>
               </div>
               <audio controls preload="metadata" src={clip.src} style={{ width: "100%", height: 28 }} />
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** One-tap camera video capture (`capture="environment"`) or local video file attach. */
+export function VideoCaptureButton({
+  label = "🎥 Capture / Attach Video",
+  className = "tool",
+  disabled,
+  title = "Capture or attach a field video clip (max 10 MB)",
+  onCaptured,
+  onError,
+}: {
+  label?: string;
+  className?: string;
+  disabled?: boolean;
+  title?: string;
+  onCaptured: (clip: MarkupVideo) => void;
+  onError?: (msg: string) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+
+  return (
+    <>
+      <input
+        ref={inputRef}
+        type="file"
+        accept="video/*"
+        capture="environment"
+        className="sr-only"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (!file) return;
+          setBusy(true);
+          void videoBlobToDataUrl(file, 0)
+            .then((clip) => onCaptured(clip))
+            .catch((err) => onError?.(err instanceof Error ? err.message : "Could not attach video clip."))
+            .finally(() => setBusy(false));
+        }}
+      />
+      <button
+        type="button"
+        className={className}
+        disabled={disabled || busy}
+        title={title}
+        onClick={() => inputRef.current?.click()}
+      >
+        {busy ? "Encoding…" : label}
+      </button>
+    </>
+  );
+}
+
+/** Shared hook wrapping `MediaRecorder` video recording lifecycle with auto-stop and cleanup. */
+export function useVideoRecorder(onRecorded: (clip: MarkupVideo) => void) {
+  const [recording, setRecording] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const recRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const chunksRef = useRef<BlobPart[]>([]);
+  const timerRef = useRef<number | null>(null);
+  const startedAtRef = useRef<number>(0);
+
+  const cleanupMedia = () => {
+    if (timerRef.current !== null) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    if (streamRef.current) {
+      for (const tr of streamRef.current.getTracks()) tr.stop();
+      streamRef.current = null;
+    }
+    recRef.current = null;
+  };
+
+  useEffect(() => () => cleanupMedia(), []);
+
+  const stop = () => {
+    if (recRef.current && recRef.current.state === "recording") recRef.current.stop();
+  };
+
+  const start = async () => {
+    if (recording || busy) return;
+    setError(null);
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === "undefined"
+    ) {
+      setError("Camera video recording is unavailable in this browser.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      streamRef.current = stream;
+      const mimeType = pickSupportedVideoMime();
+      const rec = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      recRef.current = rec;
+      chunksRef.current = [];
+      startedAtRef.current = Date.now();
+      setElapsedSec(0);
+      setRecording(true);
+
+      rec.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) chunksRef.current.push(e.data);
+      };
+      rec.onerror = () => {
+        cleanupMedia();
+        setRecording(false);
+        setError("Video recording failed.");
+      };
+      rec.onstop = () => {
+        const dur = Math.max(1, (Date.now() - startedAtRef.current) / 1000);
+        const blob = new Blob(chunksRef.current, { type: rec.mimeType || mimeType || "video/webm" });
+        chunksRef.current = [];
+        cleanupMedia();
+        setRecording(false);
+        setElapsedSec(0);
+        if (blob.size === 0) return;
+        setBusy(true);
+        void videoBlobToDataUrl(blob, dur)
+          .then((clip) => onRecorded(clip))
+          .catch((err) => setError(err instanceof Error ? err.message : "Could not save video clip."))
+          .finally(() => setBusy(false));
+      };
+
+      rec.start();
+      timerRef.current = window.setInterval(() => {
+        const sec = Math.floor((Date.now() - startedAtRef.current) / 1000);
+        setElapsedSec(sec);
+        if (sec >= MAX_VIDEO_CLIP_SECONDS) stop();
+      }, 250);
+    } catch (e) {
+      cleanupMedia();
+      setRecording(false);
+      setError(e instanceof Error ? e.message : "Camera/microphone permission denied.");
+    }
+  };
+
+  const cancel = () => {
+    chunksRef.current = [];
+    if (recRef.current?.state === "recording") recRef.current.stop();
+    else {
+      cleanupMedia();
+      setRecording(false);
+      setElapsedSec(0);
+    }
+  };
+
+  return { recording, busy, elapsedSec, error, clearError: () => setError(null), start, stop, cancel };
+}
+
+/** Field video clip attachments section with camera record/upload, poster preview, and playback. */
+export function VideoClipsSection({
+  videos,
+  onAdd,
+  onRemove,
+  onRename,
+  disabled,
+}: {
+  videos: readonly MarkupVideo[] | undefined;
+  onAdd: (clip: MarkupVideo) => void;
+  onRemove: (videoId: string) => void;
+  onRename: (videoId: string, label: string) => void;
+  disabled?: boolean;
+}) {
+  const { recording, busy, elapsedSec, error, clearError, start, stop, cancel } = useVideoRecorder(onAdd);
+  const [uploadErr, setUploadErr] = useState<string | null>(null);
+  const clips = videos ?? [];
+
+  return (
+    <section className="pnl-section">
+      <div className="pnl-subhead">
+        <span>Video Clips</span>
+        {clips.length > 0 && <span className="pnl-count">{clips.length}</span>}
+      </div>
+      <div className="pnl-actions">
+        <VideoCaptureButton
+          label="🎥 Attach Video"
+          disabled={disabled || recording || busy}
+          onCaptured={(clip) => {
+            setUploadErr(null);
+            onAdd(clip);
+          }}
+          onError={(msg) => setUploadErr(msg)}
+        />
+        {!recording ? (
+          <button
+            type="button"
+            className="tool"
+            disabled={disabled || busy}
+            aria-pressed={false}
+            onClick={() => void start()}
+            title={`Record live video clip (max ${MAX_VIDEO_CLIP_SECONDS}s)`}
+          >
+            {busy ? "Saving…" : "⏺ Record Video"}
+          </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="tool sel"
+              aria-pressed={true}
+              onClick={stop}
+              title="Stop and attach video clip"
+            >
+              ■ Stop ({formatVideoDuration(elapsedSec)} / {formatVideoDuration(MAX_VIDEO_CLIP_SECONDS)})
+            </button>
+            <button type="button" className="tool" onClick={cancel}>
+              Cancel
+            </button>
+          </>
+        )}
+      </div>
+      {(error || uploadErr) && (
+        <p
+          className="pnl-note err"
+          onClick={() => {
+            clearError();
+            setUploadErr(null);
+          }}
+        >
+          {error ?? uploadErr}
+        </p>
+      )}
+      {clips.length > 0 && (
+        <div className="pnl-media-stack">
+          {clips.map((clip) => (
+            <div key={clip.id} className="pnl-media-card">
+              <div className="pnl-media-head">
+                <input
+                  type="text"
+                  className="pnl-photo-cap"
+                  defaultValue={clip.label ?? ""}
+                  placeholder={`Video clip (${formatVideoDuration(clip.durationSec)})`}
+                  aria-label="Video clip label"
+                  onBlur={(e) => {
+                    if (e.target.value.trim() !== (clip.label ?? "")) {
+                      onRename(clip.id, e.target.value);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") e.currentTarget.blur();
+                  }}
+                />
+                <span className="pnl-unit">{formatVideoDuration(clip.durationSec)}</span>
+                <button
+                  type="button"
+                  className="tool danger"
+                  aria-label="Remove video clip"
+                  title="Remove video clip"
+                  onClick={() => onRemove(clip.id)}
+                >
+                  ×
+                </button>
+              </div>
+              <video
+                className="pnl-video-player"
+                controls
+                preload="metadata"
+                poster={clip.posterSrc}
+                src={clip.src}
+              />
             </div>
           ))}
         </div>

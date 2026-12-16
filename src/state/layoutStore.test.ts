@@ -27,6 +27,8 @@ import {
  * sequence here, because that is how it fails.
  */
 
+const INITIAL_MARKUPS_COLLAPSED = useLayoutStore.getState().markupsCollapsed;
+
 const s = () => useLayoutStore.getState();
 
 beforeEach(() => {
@@ -34,6 +36,10 @@ beforeEach(() => {
     markupsCollapsed: false, markupsHeight: 220, pagesThumbSize: 120,
     markupColVis: {}, markupColOrder: [], markupsSortCol: null, markupsSortDir: 1, markupsGroupBy: null,
   });
+});
+
+test("Markups List starts minimized on startup by default", () => {
+  assert.equal(INITIAL_MARKUPS_COLLAPSED, true);
 });
 
 test("⚠⚠ setMarkupsHeight SWEEP: clamped into range for every input, including past both ends", () => {

@@ -29,7 +29,6 @@ const PalettesPanel = lazy(() => import("../panels/PalettesPanel").then((m) => (
 const VersionPanel = lazy(() => import("../panels/VersionPanel").then((m) => ({ default: m.VersionPanel })));
 const StitchingPanel = lazy(() => import("../panels/StitchingPanel").then((m) => ({ default: m.StitchingPanel })));
 const CollabPanel = lazy(() => import("../panels/CollabPanel").then((m) => ({ default: m.CollabPanel })));
-const PlanroomPanel = lazy(() => import("../panels/PlanroomPanel").then((m) => ({ default: m.PlanroomPanel })));
 const Model3DPanel = lazy(() => import("../panels/Model3DPanel").then((m) => ({ default: m.Model3DPanel })));
 
 const lazyPanel = (node: ReactNode, label = "Loading…") => (
@@ -60,8 +59,7 @@ export const TOGGLEABLE: Record<PanelId, { title: string; component: string }> =
   forms: { title: "Forms", component: "forms" },
   spaces: { title: "Spaces", component: "spaces" },
   stitching: { title: "Stitching", component: "stitching" },
-  collaboration: { title: "Huddles", component: "collaboration" },
-  planroom: { title: "Plan Room", component: "planroom" },
+  collaboration: { title: "Collaboration", component: "collaboration" },
   measurements: { title: "Measurements", component: "measurements" },
   properties: { title: "Properties", component: "properties" },
   toolbox: { title: "Takeoff Hanger", component: "toolbox" },
@@ -99,7 +97,6 @@ export const DOCK_COMPONENTS: Record<string, React.FunctionComponent<IDockviewPa
   spaces: (props) => lazyPanel(<SpacesPanel api={props.api} />),
   stitching: (props) => lazyPanel(<StitchingPanel api={props.api} />),
   collaboration: () => lazyPanel(<CollabPanel />),
-  planroom: () => lazyPanel(<PlanroomPanel />),
   "audit-log": (props) => lazyPanel(<HistoryPanel api={props.api} />),
   "version-control": (props) => lazyPanel(<VersionPanel api={props.api} />),
   "3d-model": (props) => lazyPanel(<Model3DPanel api={props.api} />, "Loading 3D viewer…"),
@@ -235,10 +232,8 @@ function drawerPosition(api: DockviewApi, layout: LayoutSettings) {
  *  controls (eye/lock/print/active/color/↑↓✕), so they need more room for the
  *  layer name to be visible; Pages/Bookmarks are comfortable narrower. */
 const DRAWER_WIDTH: Record<PanelId, number> = {
-  // §H12 — the rooms list plus a peer roster; narrower than Layers, wider than Pages.
-  collaboration: 260,
-  // §64 — a folder tree whose file rows carry a version, a check-out line and buttons.
-  planroom: 300,
+  // Unified Collaboration (Huddles + Plan Room + Server): needs room for folder tree rows.
+  collaboration: 300,
   // Forms rows carry name + type + value + flags, so they need Layers-like room.
   forms: 280,
   pages: 180,

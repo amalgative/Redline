@@ -438,6 +438,14 @@ export const BUILTIN_COLUMNS: ColumnDef[] = [
             🎙 {m.audioNotes!.length}
           </span>
         )}
+        {(m.videos?.length ?? 0) > 0 && (
+          <span
+            className="pnl-photo-badge"
+            title={`${m.videos!.length} attached video clip${m.videos!.length === 1 ? "" : "s"}`}
+          >
+            🎥 {m.videos!.length}
+          </span>
+        )}
       </span>
     ),
     sort: (m) => m.subject ?? "",

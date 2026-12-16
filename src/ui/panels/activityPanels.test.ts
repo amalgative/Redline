@@ -41,13 +41,17 @@ test("⚠⚠⚠ a deferred panel is usable in DEV and hidden on beta, rc and rel
   }
 });
 
-test("⚠⚠ the Huddles panel (id `collaboration`) is NOT deferred any more — testers see it on beta (0.7.3)", () => {
-  const huddles = byId("collaboration");
-  assert.equal(huddles.label, "Huddles");
-  assert.equal(huddles.deferred, undefined, "still deferred — 0.7.3's testers would not see Huddles");
-  /* ⚠ `true` = the desktop app: the panel is `desktopOnly`, and under node there is no Tauri. */
-  assert.equal(isPanelVisible(huddles, "beta", true), true);
-  assert.equal(isPanelEnabled(huddles, "beta", true), true);
+test("⚠⚠ the Collaboration panel (id `collaboration`) is visible on both web and desktop", () => {
+  const collab = byId("collaboration");
+  assert.equal(collab.label, "Collaboration");
+  assert.equal(collab.deferred, undefined, "still deferred — testers would not see Collaboration");
+  assert.equal(collab.desktopOnly, undefined, "Collaboration must be visible in the browser build as well as desktop");
+  for (const ch of CHANNELS) {
+    assert.equal(isPanelVisible(collab, ch, false), true, `Collaboration hidden in browser on ${ch}`);
+    assert.equal(isPanelEnabled(collab, ch, false), true, `Collaboration disabled in browser on ${ch}`);
+    assert.equal(isPanelVisible(collab, ch, true), true, `Collaboration hidden on desktop on ${ch}`);
+    assert.equal(isPanelEnabled(collab, ch, true), true, `Collaboration disabled on desktop on ${ch}`);
+  }
 });
 
 test("⚠⚠ the rule is DEFERRED-only — a preview panel without it still shows in beta", () => {
@@ -98,19 +102,20 @@ test("⚠ shipped panels are visible and enabled on every channel (respecting de
  * `tsc -p tsconfig.test.json`, because this file imports the module.
  */
 
-/* ⚠⚠ owner, 2026-09-23: Huddles and the Plan Room are HIDDEN in the browser build. An https
-   page cannot reach the http:// server on a firm's network they live on. */
+/* ⚠ Verify the `desktopOnly` visibility rule over a synthetic panel so the guard stays live
+   now that Collaboration is enabled on both web and desktop builds. */
 test("⚠⚠ desktop-only panels: hidden in the BROWSER build on beta, rc and release — shown in the desktop app and in dev", () => {
-  const desktopOnly = ACTIVITY_PANELS.filter((p) => p.desktopOnly);
-  assert.deepEqual(desktopOnly.map((p) => p.id).sort(), ["collaboration", "planroom"], "the desktop-only set moved — the owner's decision named these two");
-  for (const p of desktopOnly) {
-    assert.equal(isPanelVisible(p, "dev", false), true, `${p.id} hidden in the dev server — its probes lose it`);
-    assert.equal(isPanelEnabled(p, "dev", false), true, `${p.id} unclickable in the dev server`);
-    assert.equal(isPanelVisible(p, "beta", false), false, `⚠⚠ ${p.id} VISIBLE in the browser beta — it can never reach a server there`);
-    assert.equal(isPanelEnabled(p, "beta", false), false, `${p.id} enabled in the browser beta`);
-    assert.equal(isPanelVisible(p, "beta", true), true, `⚠⚠ ${p.id} HIDDEN in the desktop beta — the rule is too broad`);
-    for (const ch of ["rc", "release"] as Channel[]) assert.equal(isPanelVisible(p, ch, false), false, `${p.id} visible in the browser on ${ch}`);
-  }
+  const syntheticDesktop = {
+    ...byId("collaboration"),
+    id: "collaboration" as const,
+    desktopOnly: "synthetic desktop-only control",
+  };
+  assert.equal(isPanelVisible(syntheticDesktop, "dev", false), true, "hidden in the dev server — its probes lose it");
+  assert.equal(isPanelEnabled(syntheticDesktop, "dev", false), true, "unclickable in the dev server");
+  assert.equal(isPanelVisible(syntheticDesktop, "beta", false), false, "⚠⚠ desktopOnly VISIBLE in the browser beta");
+  assert.equal(isPanelEnabled(syntheticDesktop, "beta", false), false, "desktopOnly enabled in the browser beta");
+  assert.equal(isPanelVisible(syntheticDesktop, "beta", true), true, "⚠⚠ desktopOnly HIDDEN in the desktop beta — the rule is too broad");
+  for (const ch of ["rc", "release"] as Channel[]) assert.equal(isPanelVisible(syntheticDesktop, ch, false), false, `desktopOnly visible in the browser on ${ch}`);
   /* The control: a shipped panel without the field is untouched by the host. */
   assert.equal(isPanelVisible(byId("pages"), "beta", false), true, "a plain panel vanished from the browser build — the rule is not scoped to the field");
 });

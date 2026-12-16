@@ -1,0 +1,211 @@
+import { useEffect, useState } from "react";
+import { createPdfFromInputs, type ConvertibleFileInput } from "../engine/export/createFromFiles";
+import { PAGE_TEMPLATES } from "../engine/export/newPdf";
+import { pickConvertibleFiles, readFileBytes } from "../ipc/commands";
+import { Select } from "./common/Select";
+import { fileNameOf } from "./shell/appDocumentHelpers";
+import { useModalEscape } from "./useModalEscape";
+
+interface Props {
+  open: boolean;
+  onClose: () => void;
+  onCreated: (name: string, bytes: ArrayBuffer) => Promise<void>;
+  onError: (msg: string) => void;
+}
+
+interface QueuedFile {
+  id: string;
+  path: string;
+  name: string;
+}
+
+async function decodeWebpToPng(bytes: Uint8Array, mime: string): Promise<Uint8Array> {
+  const blob = new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer], {
+    type: mime || "image/webp",
+  });
+  const bitmap = await createImageBitmap(blob);
+  const canvas = document.createElement("canvas");
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    bitmap.close();
+    throw new Error("Could not initialize image canvas.");
+  }
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  const pngBlob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+  if (!pngBlob) throw new Error("Failed to transcode WebP image to PNG.");
+  return new Uint8Array(await pngBlob.arrayBuffer());
+}
+
+const SIZE_OPTIONS: { value: string; label: string }[] = [
+  { value: "fit-image", label: "Fit to image size (Letter for text)" },
+  ...PAGE_TEMPLATES.map((t) => ({ value: t.id, label: t.label })),
+];
+
+export function CreateFromFilesDialog({ open, onClose, onCreated, onError }: Props) {
+  const [files, setFiles] = useState<QueuedFile[]>([]);
+  const [pageSize, setPageSize] = useState<string>("fit-image");
+  const [orientation, setOrientation] = useState<"auto" | "portrait" | "landscape">("auto");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setFiles([]);
+    setPageSize("fit-image");
+    setOrientation("auto");
+    setBusy(false);
+  }, [open]);
+
+  useModalEscape(open && !busy, onClose);
+
+  if (!open) return null;
+
+  const addFiles = async () => {
+    try {
+      const picked = await pickConvertibleFiles();
+      if (!picked.length) return;
+      setFiles((prev) => [
+        ...prev,
+        ...picked.map((p, i) => ({
+          id: `${Date.now()}-${prev.length + i}-${Math.random().toString(36).slice(2, 6)}`,
+          path: p,
+          name: fileNameOf(p),
+        })),
+      ]);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const move = (idx: number, delta: -1 | 1) => {
+    setFiles((prev) => {
+      const target = idx + delta;
+      if (target < 0 || target >= prev.length) return prev;
+      const copy = [...prev];
+      const [item] = copy.splice(idx, 1);
+      copy.splice(target, 0, item!);
+      return copy;
+    });
+  };
+
+  const remove = (id: string) => {
+    setFiles((prev) => prev.filter((f) => f.id !== id));
+  };
+
+  const run = async () => {
+    if (!files.length || busy) return;
+    setBusy(true);
+    try {
+      const inputs: ConvertibleFileInput[] = [];
+      for (const f of files) {
+        const ab = await readFileBytes(f.path);
+        inputs.push({ name: f.name, bytes: new Uint8Array(ab) });
+      }
+      const res = await createPdfFromInputs(inputs, {
+        pageSize,
+        orientation,
+        transcodeImageToPng: typeof createImageBitmap === "function" ? decodeWebpToPng : undefined,
+      });
+      const outBuf = res.bytes.buffer.slice(res.bytes.byteOffset, res.bytes.byteOffset + res.bytes.byteLength) as ArrayBuffer;
+      await onCreated(res.suggestedName, outBuf);
+      onClose();
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
+      <div
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Create PDF from Files"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <header className="modal-head">
+          <strong>Create PDF from Files</strong>
+          <span className="hint">PNG, JPEG, WebP, Markdown, Text, HTML, CSV</span>
+        </header>
+        <div className="modal-body">
+          <div className="frow">
+            <button type="button" className="tool" disabled={busy} onClick={() => void addFiles()}>
+              + Add Files…
+            </button>
+            <span className="hint">
+              {files.length === 0 ? "Select one or more files (or drag & drop them onto the window)." : `${files.length} file${files.length === 1 ? "" : "s"} queued`}
+            </span>
+          </div>
+
+          {files.length > 0 && (
+            <div className="opt-list">
+              {files.map((f, idx) => (
+                <div className="opt-row" key={f.id}>
+                  <span className="opt-text">
+                    <span className="opt-label">{f.name}</span>
+                  </span>
+                  <button type="button" className="tool" disabled={busy || idx === 0} onClick={() => move(idx, -1)} title="Move up">
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    className="tool"
+                    disabled={busy || idx === files.length - 1}
+                    onClick={() => move(idx, 1)}
+                    title="Move down"
+                  >
+                    ↓
+                  </button>
+                  <button type="button" className="tool danger" disabled={busy} onClick={() => remove(f.id)} title="Remove">
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <label className="frow">
+            <span>Page size</span>
+            <Select<string>
+              value={pageSize}
+              ariaLabel="Page size"
+              disabled={busy}
+              onChange={setPageSize}
+              options={SIZE_OPTIONS}
+            />
+          </label>
+
+          <label className="frow">
+            <span>Orientation</span>
+            <Select<"auto" | "portrait" | "landscape">
+              value={orientation}
+              ariaLabel="Orientation"
+              disabled={busy}
+              onChange={setOrientation}
+              options={[
+                { value: "auto", label: "Automatic (match image / wide table)" },
+                { value: "portrait", label: "Portrait" },
+                { value: "landscape", label: "Landscape" },
+              ]}
+            />
+          </label>
+        </div>
+        <footer className="modal-foot">
+          <span className="spacer" />
+          <button type="button" className="tool" disabled={busy} onClick={onClose}>
+            Cancel
+          </button>
+          <button type="button" className="btn" disabled={busy || files.length === 0} onClick={() => void run()}>
+            {busy ? "Creating…" : "Create PDF"}
+          </button>
+        </footer>
+      </div>
+    </div>
+  );
+}

@@ -392,9 +392,9 @@ const UNBUILT: readonly UnbuiltClaim[] = [
   },
   {
     files: ["FormsPanel.tsx", "FormFieldProperties.tsx"],
-    why: "Feature_list §585 (Auto Create is a detection problem), §1704, §611, §607, §609 — all listed with their reasons in the panel's own docstring. ⚠ §1688 was REMOVED from this list on 2026-08-06: per-type properties (read-only, required, hidden, max-length, choice options) now ship via `setFieldProperties`. What remains of §1688 is formatting/validation/calculation JavaScript, which needs the 🔴 interpreter — that half is covered by the probe below.",
-    matches: /auto.?create|field appearance|validation|calculation|javascript|toolbar it is meant to mirror|§585|§1704|§1688|§611|§607|§609/i,
-    probe: /\bautoCreateFormFields\s*\(|\bsetFieldValidationScript\s*\(|\bsetFieldFormatScript\s*\(/,
+    why: "Feature_list §585 (Auto Create is a detection problem), §1704, §611, §607, §609, and unbuilt arbitrary host/network AcroJS APIs or field appearance colors — all listed with their reasons in the panel's own docstring.",
+    matches: /auto.?create|field appearance|network\/host AcroJS|toolbar it is meant to mirror|§585|§1704|§611|§607|§609/i,
+    probe: /\bautoCreateFormFields\s*\(/,
   },
   /**
    * ⚠ Registered 2026-08-26, found by widening the vocabulary — this claim is
@@ -511,7 +511,7 @@ const UNBUILT: readonly UnbuiltClaim[] = [
 const NOT_A_CLAIM: readonly string[] = [
   "activityPanels.ts", // the docstring explaining why each disabled entry needs a reason
   "toolList.ts:13", // "false = not yet built" — documents a FIELD, asserts nothing
-  "ToolsPanel.tsx:18", // "tools not yet built render disabled" — the convention
+  "ToolsPanel.tsx::not yet built render disabled", // "tools not yet built render disabled" — the convention
   // ⚠⚠⚠ **EIGHTH POSITION. THIS PIN CANNOT SURVIVE A FILE ANYONE EDITS, AND
   // THAT IS A PROPERTY OF `file:line`, NOT OF THE PEOPLE MOVING IT.**
   // 965 → 989 → 990 → 1024 → 1027 → 1043 → 1055 → **1068**, as Check Spelling

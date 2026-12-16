@@ -1,4 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  filterParticipants,
+  findActiveMention,
+  insertMention,
+  mentionTokenFor,
+  messageMentionsUser,
+  parseChatMentions,
+  type ActiveMention,
+  type ChatParticipant,
+} from "./chatMentions";
 
 export interface RoomChatMessage {
   id: string;
@@ -39,6 +49,8 @@ export interface RoomChatSectionProps {
   onVisibleChange?: (visible: boolean) => void;
   testIdPrefix?: string;
   placeholder?: string;
+  participants?: readonly ChatParticipant[];
+  currentUser?: string | null;
 }
 
 /**
@@ -62,13 +74,19 @@ export function RoomChatSection({
   onVisibleChange,
   testIdPrefix = "huddle-chat",
   placeholder = "Message…",
+  participants = [],
+  currentUser = null,
 }: RoomChatSectionProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [draft, setDraft] = useState("");
+  const [caret, setCaret] = useState(0);
+  const [activeIdx, setActiveIdx] = useState(0);
+  const [dismissedAt, setDismissedAt] = useState<number | null>(null);
   const [tagPage, setTagPage] = useState(false);
   const [replyingTo, setReplyingTo] = useState<RoomChatMessage | null>(null);
   const [sending, setSending] = useState(false);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const prevLenRef = useRef(0);
 
   useEffect(() => {
@@ -93,6 +111,48 @@ export function RoomChatSection({
 
   const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
 
+  const activeMention: ActiveMention | null = useMemo(() => {
+    if (!canSend || !participants.length) return null;
+    const found = findActiveMention(draft, caret);
+    if (!found || dismissedAt === found.start) return null;
+    return found;
+  }, [canSend, participants.length, draft, caret, dismissedAt]);
+
+  const suggestions = useMemo(
+    () => (activeMention ? filterParticipants(participants, activeMention.query, currentUser) : []),
+    [activeMention, participants, currentUser],
+  );
+
+  useEffect(() => {
+    setActiveIdx(0);
+  }, [activeMention?.start, activeMention?.query]);
+
+  const applyMention = (p: ChatParticipant) => {
+    if (!activeMention) return;
+    const token = mentionTokenFor(p);
+    const { nextText, nextCaret } = insertMention(draft, activeMention, token);
+    setDraft(nextText);
+    setCaret(nextCaret);
+    setDismissedAt(null);
+    window.setTimeout(() => {
+      inputRef.current?.focus();
+      inputRef.current?.setSelectionRange(nextCaret, nextCaret);
+    }, 0);
+  };
+
+  const quickMention = (token: string) => {
+    if (!canSend) return;
+    const sep = draft && !/\s$/.test(draft) ? " " : "";
+    const nextText = `${draft}${sep}@${token} `;
+    setDraft(nextText);
+    setCaret(nextText.length);
+    setDismissedAt(null);
+    window.setTimeout(() => {
+      inputRef.current?.focus();
+      inputRef.current?.setSelectionRange(nextText.length, nextText.length);
+    }, 0);
+  };
+
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (sending || !draft.trim() || !canSend) return;
@@ -104,6 +164,8 @@ export function RoomChatSection({
       });
       if (!err) {
         setDraft("");
+        setCaret(0);
+        setDismissedAt(null);
         setReplyingTo(null);
       }
     } finally {
@@ -156,8 +218,14 @@ export function RoomChatSection({
                   {messages.map((m) => {
                     const docLabel = m.docId ? (docNames.get(m.docId) ?? m.docId) : null;
                     const parent = m.replyTo ? byId.get(m.replyTo) : undefined;
+                    const mentionsMe = messageMentionsUser(m.body, currentUser);
+                    const segments = parseChatMentions(m.body);
                     return (
-                      <div key={m.id} className="huddle-chat-msg" data-testid={`${testIdPrefix}-msg`}>
+                      <div
+                        key={m.id}
+                        className={`huddle-chat-msg${mentionsMe ? " huddle-chat-msg-mentioned" : ""}`}
+                        data-testid={`${testIdPrefix}-msg`}
+                      >
                         <div className="huddle-chat-meta">
                           <span className="huddle-chat-sender">{m.senderName}</span>
                           <span className="huddle-chat-meta-actions">
@@ -191,7 +259,32 @@ export function RoomChatSection({
                             {m.page !== undefined ? ` p.${m.page + 1}` : ""}
                           </button>
                         ) : null}
-                        <p className="huddle-chat-text">{m.body}</p>
+                        <p className="huddle-chat-text">
+                          {segments.map((seg, i) =>
+                            seg.type === "mention" && seg.token ? (
+                              canSend ? (
+                                <button
+                                  key={`${m.id}-m-${i}`}
+                                  type="button"
+                                  className={`huddle-chat-mention${messageMentionsUser(seg.value, currentUser) ? " huddle-chat-mention-me" : ""}`}
+                                  title={`Mention @${seg.token}`}
+                                  onClick={() => quickMention(seg.token!)}
+                                >
+                                  {seg.value}
+                                </button>
+                              ) : (
+                                <span
+                                  key={`${m.id}-m-${i}`}
+                                  className={`huddle-chat-mention${messageMentionsUser(seg.value, currentUser) ? " huddle-chat-mention-me" : ""}`}
+                                >
+                                  {seg.value}
+                                </span>
+                              )
+                            ) : (
+                              <span key={`${m.id}-t-${i}`}>{seg.value}</span>
+                            ),
+                          )}
+                        </p>
                       </div>
                     );
                   })}
@@ -222,25 +315,89 @@ export function RoomChatSection({
                       </button>
                     </div>
                   ) : null}
-                  <div className="huddle-chat-compose">
-                    <input
-                      type="text"
-                      className="pnl-input huddle-chat-input"
-                      data-testid={`${testIdPrefix}-input`}
-                      placeholder={placeholder}
-                      maxLength={4000}
-                      value={draft}
-                      disabled={sending}
-                      onChange={(e) => setDraft(e.target.value)}
-                    />
-                    <button
-                      type="submit"
-                      className="pnl-btn pnl-btn--sm"
-                      data-testid={`${testIdPrefix}-send`}
-                      disabled={sending || !draft.trim()}
-                    >
-                      Send
-                    </button>
+                  <div className="huddle-chat-compose-wrap">
+                    {activeMention && suggestions.length > 0 ? (
+                      <div
+                        className="huddle-chat-mentions"
+                        role="listbox"
+                        aria-label="Mention participant"
+                        data-testid={`${testIdPrefix}-mentions`}
+                      >
+                        {suggestions.map((p, idx) => {
+                          const token = mentionTokenFor(p);
+                          return (
+                            <button
+                              key={`${p.id}-${token}`}
+                              type="button"
+                              role="option"
+                              aria-selected={idx === activeIdx}
+                              className={`huddle-chat-mention-item${idx === activeIdx ? " sel" : ""}`}
+                              data-testid={`${testIdPrefix}-mention-option`}
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                applyMention(p);
+                              }}
+                            >
+                              <span className="huddle-chat-mention-name">@{token}</span>
+                              {p.name !== token ? <span className="hint">{p.name}</span> : null}
+                              {p.role ? <span className="hint">{p.role}</span> : null}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                    <div className="huddle-chat-compose">
+                      <input
+                        ref={inputRef}
+                        type="text"
+                        className="pnl-input huddle-chat-input"
+                        data-testid={`${testIdPrefix}-input`}
+                        placeholder={placeholder}
+                        maxLength={4000}
+                        value={draft}
+                        disabled={sending}
+                        onChange={(e) => {
+                          setDraft(e.target.value);
+                          setCaret(e.target.selectionStart ?? e.target.value.length);
+                          setDismissedAt(null);
+                        }}
+                        onClick={(e) => setCaret(e.currentTarget.selectionStart ?? draft.length)}
+                        onKeyUp={(e) => setCaret(e.currentTarget.selectionStart ?? draft.length)}
+                        onKeyDown={(e) => {
+                          if (activeMention && suggestions.length > 0) {
+                            if (e.key === "ArrowDown") {
+                              e.preventDefault();
+                              setActiveIdx((i) => (i + 1) % suggestions.length);
+                              return;
+                            }
+                            if (e.key === "ArrowUp") {
+                              e.preventDefault();
+                              setActiveIdx((i) => (i - 1 + suggestions.length) % suggestions.length);
+                              return;
+                            }
+                            if (e.key === "Tab" || e.key === "Enter") {
+                              e.preventDefault();
+                              const pick = suggestions[activeIdx] ?? suggestions[0];
+                              if (pick) applyMention(pick);
+                              return;
+                            }
+                            if (e.key === "Escape") {
+                              e.preventDefault();
+                              setDismissedAt(activeMention.start);
+                              return;
+                            }
+                          }
+                        }}
+                      />
+                      <button
+                        type="submit"
+                        className="pnl-btn pnl-btn--sm"
+                        data-testid={`${testIdPrefix}-send`}
+                        disabled={sending || !draft.trim()}
+                      >
+                        Send
+                      </button>
+                    </div>
                   </div>
                   <label
                     className="huddle-chat-tag"

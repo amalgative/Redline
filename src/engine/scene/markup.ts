@@ -312,6 +312,19 @@ export interface MarkupAudio {
   label?: string;
 }
 
+export interface MarkupVideo {
+  id: string;
+  /** Video clip data URL (webm/mp4 from MediaRecorder or camera capture). */
+  src: string;
+  mimeType: string;
+  durationSec: number;
+  recordedAt: number;
+  width?: number;
+  height?: number;
+  posterSrc?: string;
+  label?: string;
+}
+
 export interface MarkupMeta {
   author: string;
   createdAt: number; // epoch ms
@@ -320,6 +333,8 @@ export interface MarkupMeta {
   photos?: MarkupPhoto[];
   /** Attached voice note audio clips on this markup (absent when none). */
   audioNotes?: MarkupAudio[];
+  /** Attached field video clips on this markup (absent when none). */
+  videos?: MarkupVideo[];
   /**
    * The markup's comment thread, oldest first.
    *

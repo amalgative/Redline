@@ -330,6 +330,7 @@ const NOT_SWEPT: Record<string, string> = {
   groupId: "⚠ a PROBE ARTIFACT, per this file's own header: grouping is formed ACROSS markups sharing an id, and a sweep exporting one markup at a time has nothing to group",
   photos: "site photo payloads (compressed JPEG data URLs) live in the .amed sidecar and Markups Summary PDF appendix rather than inside PDF annotation dictionaries",
   audioNotes: "voice note audio data URLs live in the .amed sidecar and Markups Summary PDF details rather than inside PDF annotation dictionaries",
+  videos: "field video clip data URLs live in the .amed sidecar and Markups Summary PDF details rather than inside PDF annotation dictionaries",
 };
 
 for (const iface of ["MarkupStyle", "MarkupMeta"] as const) {

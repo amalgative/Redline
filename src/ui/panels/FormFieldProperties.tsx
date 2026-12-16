@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { FormField } from "../../engine/forms/forms";
 import type { FieldProperties } from "../../engine/forms/formWrite";
 import type {
@@ -55,6 +56,9 @@ export function FormFieldProperties({
     : f.value;
   const fmtPt = (n: number) => Number(n.toFixed(1));
 
+  const [scriptsOpen, setScriptsOpen] = useState(
+    () => !!(f.keystrokeJs || f.validateJs || (!f.format && f.formatJs) || (!f.calc && f.calculateJs)),
+  );
   const fmt = f.format ?? { kind: "none" as const };
   const fmtMode =
     fmt.kind === "none"
@@ -378,6 +382,71 @@ export function FormFieldProperties({
               )}
             </div>
           )}
+          <div className="pnl-ctl">
+            <button
+              type="button"
+              className="tool"
+              onClick={() => setScriptsOpen((v) => !v)}
+              title="Edit sandboxed PDF /AA scripts (/K Keystroke, /V Validate, /F Format, /C Calculate)"
+            >
+              {scriptsOpen ? "▾ Scripts (/AA)" : "▸ Scripts (/AA)"}
+            </button>
+            {scriptsOpen && (
+              <>
+                <label className="pnl-field">
+                  <span>Keystroke (/K)</span>
+                  <input
+                    key={`${f.id}-k-${f.keystrokeJs ?? ""}`}
+                    className="pnl-inp"
+                    type="text"
+                    placeholder='e.g. AFNumber_Keystroke(2,0,0,0,"",true);'
+                    defaultValue={f.keystrokeJs ?? ""}
+                    disabled={dis || !f.name}
+                    onBlur={(e) => {
+                      const next = e.target.value.trim();
+                      if (next !== (f.keystrokeJs ?? "")) {
+                        void onApplyProps(f, { keystrokeJs: next || null }, next ? "Keystroke script set" : "Keystroke script cleared");
+                      }
+                    }}
+                  />
+                </label>
+                <label className="pnl-field">
+                  <span>Validate (/V)</span>
+                  <input
+                    key={`${f.id}-v-${f.validateJs ?? ""}`}
+                    className="pnl-inp"
+                    type="text"
+                    placeholder="e.g. AFRange_Validate(true, 0, true, 100);"
+                    defaultValue={f.validateJs ?? ""}
+                    disabled={dis || !f.name}
+                    onBlur={(e) => {
+                      const next = e.target.value.trim();
+                      if (next !== (f.validateJs ?? "")) {
+                        void onApplyProps(f, { validateJs: next || null }, next ? "Validation script set" : "Validation script cleared");
+                      }
+                    }}
+                  />
+                </label>
+                <label className="pnl-field">
+                  <span>Custom Calculate (/C)</span>
+                  <input
+                    key={`${f.id}-c-${f.calculateJs ?? ""}`}
+                    className="pnl-inp"
+                    type="text"
+                    placeholder="e.g. event.value = this.getField('Qty').value * 10;"
+                    defaultValue={f.calculateJs ?? ""}
+                    disabled={dis || !f.name}
+                    onBlur={(e) => {
+                      const next = e.target.value.trim();
+                      if (next !== (f.calculateJs ?? "")) {
+                        void onApplyProps(f, { calculateJs: next || null }, next ? "Calculation script set" : "Calculation script cleared");
+                      }
+                    }}
+                  />
+                </label>
+              </>
+            )}
+          </div>
         </>
       )}
       {f.type === "listbox" && (
@@ -517,8 +586,8 @@ export function FormFieldProperties({
 
       {/* ⚠⚠ Stated, not hidden — this panel's own convention. */}
       <p className="pnl-note">
-        Standard formats and calculations export to PDF. Custom JavaScript scripts
-        and field appearance colors are not supported.
+        Safe form scripts (/K, /F, /V, /C) run in a sandboxed subset and export to PDF.
+        Network/host AcroJS APIs and field appearance colors are not supported.
       </p>
     </div>
   );

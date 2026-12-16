@@ -119,6 +119,7 @@ export interface HuddleStoreState {
   chatLoadingMore: boolean;
   chatError: string | null;
   chatUnread: number;
+  selfIdentity: string;
 }
 
 const EMPTY: HuddleStoreState = {
@@ -138,6 +139,7 @@ const EMPTY: HuddleStoreState = {
   chatLoadingMore: false,
   chatError: null,
   chatUnread: 0,
+  selfIdentity: "",
 };
 
 function mergeChatMessages(existing: readonly ChatMessage[], incoming: readonly ChatMessage[]): ChatMessage[] {
@@ -279,7 +281,7 @@ export function enterHuddle(joined: HuddleSession, who: string, runtime: HuddleR
   chatVisible = false;
   const clientId = rt.newClientId();
   const huddleId = joined.huddleId;
-  useHuddleStore.setState({ ...EMPTY, phase: "in", huddleId, chatLoading: true });
+  useHuddleStore.setState({ ...EMPTY, phase: "in", huddleId, selfIdentity: identity, chatLoading: true });
   void joined.listChat({ limit: 50 }).then((r) => {
     if (session !== joined) return;
     if (r.ok) {

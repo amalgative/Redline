@@ -12,7 +12,8 @@ import {
   PDFString,
   PDFTextField,
 } from "pdf-lib";
-import { evaluateCalculations, formatFieldValue, readDocFieldActions } from "./formCalc";
+import { evaluateCalculations, formatFieldValue, readCalcOrder, readDocFieldActions } from "./formCalc";
+import { runAcroCalculate, runAcroFormat, runAcroKeystroke, runAcroValidate } from "./acroJs";
 
 /**
  * Writing values into an AcroForm (Feature_list.md §1050-1070).
@@ -208,6 +209,17 @@ export async function setFieldValues(
 
   const doc = await PDFDocument.load(pdf, { updateMetadata: false, throwOnInvalidObject: false });
   const form = doc.getForm();
+  const specs = readDocFieldActions(doc);
+  const currentFieldsMap: Record<string, string> = {};
+  for (const f of form.getFields()) {
+    if (f instanceof PDFTextField) currentFieldsMap[f.getName()] = f.getText() ?? "";
+    else if (f instanceof PDFCheckBox) currentFieldsMap[f.getName()] = f.isChecked() ? "Yes" : "Off";
+    else if (f instanceof PDFRadioGroup || f instanceof PDFDropdown) {
+      const sel = f.getSelected();
+      currentFieldsMap[f.getName()] = Array.isArray(sel) ? (sel[0] ?? "") : (sel ?? "");
+    }
+  }
+
   const applied: string[] = [];
   const skipped: { name: string; reason: string }[] = [];
 
@@ -219,9 +231,38 @@ export async function setFieldValues(
       skipped.push({ name, reason: "no field with that name" });
       continue;
     }
+    const spec = specs.get(name);
+    let valueToSet = raw;
+    if (field instanceof PDFTextField && spec) {
+      if (spec.keystrokeJs) {
+        const k = runAcroKeystroke(
+          spec.keystrokeJs,
+          { value: valueToSet, change: valueToSet, willCommit: true, targetName: name },
+          currentFieldsMap,
+        );
+        if (!k.ok || !k.event.rc) {
+          skipped.push({ name, reason: k.error ?? k.warnings[0] ?? "rejected by keystroke script" });
+          continue;
+        }
+        valueToSet = String(k.event.value ?? valueToSet);
+      }
+      if (spec.validateJs) {
+        const v = runAcroValidate(
+          spec.validateJs,
+          { value: valueToSet, targetName: name },
+          currentFieldsMap,
+        );
+        if (!v.ok || !v.event.rc) {
+          skipped.push({ name, reason: v.error ?? v.warnings[0] ?? "rejected by validation script" });
+          continue;
+        }
+        valueToSet = String(v.event.value ?? valueToSet);
+      }
+      currentFieldsMap[name] = valueToSet;
+    }
     try {
       if (field instanceof PDFTextField) {
-        field.setText(raw);
+        field.setText(valueToSet);
       } else if (field instanceof PDFCheckBox) {
         const on = /^(true|yes|on|1|checked)$/i.test(raw.trim());
         if (on) field.check();
@@ -294,32 +335,54 @@ function applyFormattingAndCalculations(doc: PDFDocument, editedNames: ReadonlyS
   const current: Record<string, string> = {};
 
   for (const field of form.getFields()) {
-    if (!(field instanceof PDFTextField)) continue;
-    const name = field.getName();
-    let val = field.getText() ?? "";
-    const spec = specs.get(name);
-    if (spec?.format && (editedNames.has(name) || editedNames.size === 0)) {
-      const formatted = formatFieldValue(val, spec.format);
-      if (formatted !== val) {
-        field.setText(formatted);
-        val = formatted;
-      }
+    if (field instanceof PDFTextField) current[field.getName()] = field.getText() ?? "";
+    else if (field instanceof PDFCheckBox) current[field.getName()] = field.isChecked() ? "Yes" : "Off";
+    else if (field instanceof PDFRadioGroup || field instanceof PDFDropdown) {
+      const sel = field.getSelected();
+      current[field.getName()] = Array.isArray(sel) ? (sel[0] ?? "") : (sel ?? "");
     }
-    current[name] = val;
   }
 
-  const next = evaluateCalculations(current, specs);
-  for (const [name, spec] of specs) {
-    if (!spec.calc || spec.calc.sources.length === 0) continue;
-    const computed = next[name] ?? "";
-    if (computed === (current[name] ?? "")) continue;
-    try {
-      const field = form.getField(name);
-      if (field instanceof PDFTextField) {
-        field.setText(computed);
+  let next = evaluateCalculations(current, specs);
+
+  const coOrder = readCalcOrder(doc);
+  const customCalcNames = [
+    ...coOrder.filter((n) => specs.get(n)?.calculateJs && !specs.get(n)?.calc),
+    ...[...specs.keys()].filter((n) => !coOrder.includes(n) && specs.get(n)?.calculateJs && !specs.get(n)?.calc),
+  ];
+  for (let pass = 0; pass < 4 && customCalcNames.length > 0; pass++) {
+    let anyChanged = false;
+    for (const name of customCalcNames) {
+      const js = specs.get(name)?.calculateJs;
+      if (!js) continue;
+      const res = runAcroCalculate(js, { value: next[name] ?? "", targetName: name }, next);
+      if (res.ok) {
+        const val = String(res.event.value ?? "");
+        if (val !== (next[name] ?? "")) {
+          next[name] = val;
+          anyChanged = true;
+        }
       }
-    } catch {
-      /* target field missing or not a text field */
+    }
+    if (!anyChanged) break;
+  }
+
+  for (const field of form.getFields()) {
+    if (!(field instanceof PDFTextField)) continue;
+    const name = field.getName();
+    const spec = specs.get(name);
+    let val = next[name] ?? field.getText() ?? "";
+    const calculatedChanged = val !== (field.getText() ?? "");
+    if (spec && (editedNames.has(name) || editedNames.size === 0 || calculatedChanged)) {
+      if (spec.format) {
+        val = formatFieldValue(val, spec.format);
+      } else if (spec.formatJs) {
+        const fr = runAcroFormat(spec.formatJs, { value: val, targetName: name }, next);
+        if (fr.ok) val = String(fr.event.value ?? val);
+      }
+    }
+    if (val !== (field.getText() ?? "")) {
+      field.setText(val);
     }
   }
 }

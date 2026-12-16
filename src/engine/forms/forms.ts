@@ -62,6 +62,14 @@ export interface FormField {
   format?: FormFieldFormat;
   /** Declarative `/AA /C` standard calculation (SUM, AVG, PRD, MIN, MAX). */
   calc?: FormFieldCalc;
+  /** Raw `/AA /K` keystroke script. */
+  keystrokeJs?: string;
+  /** Raw `/AA /F` format script. */
+  formatJs?: string;
+  /** Raw `/AA /V` validation script. */
+  validateJs?: string;
+  /** Raw `/AA /C` calculation script. */
+  calculateJs?: string;
 }
 
 /**

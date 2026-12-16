@@ -177,7 +177,11 @@ export class CanvasStack {
       // the stack. Every anchored quantity below is this one substitution.
       const ox = vp.offsetX + box.x * vp.scale;
       const oy = vp.offsetY + box.y * vp.scale;
-      if (page) {
+      const pageDrawable =
+        !!page &&
+        ((page.bitmap as { width?: number }).width ?? 1) > 0 &&
+        ((page.bitmap as { height?: number }).height ?? 1) > 0;
+      if (page && pageDrawable) {
         ctx.save();
         ctx.translate(ox, oy);
         ctx.scale(vp.scale, vp.scale);
@@ -199,7 +203,11 @@ export class CanvasStack {
       // px under the current viewport. Anchored to the page, so it stays put as the
       // viewport pans/zooms (softening only until the next re-render).
       const matched = regionForPage(box.page);
-      if (page && matched) {
+      const regionDrawable =
+        !!matched &&
+        ((matched.raster.bitmap as { width?: number }).width ?? 1) > 0 &&
+        ((matched.raster.bitmap as { height?: number }).height ?? 1) > 0;
+      if (page && pageDrawable && matched && regionDrawable) {
         // Snap to the device-pixel grid so the (near-1:1) blit doesn't resample and
         // soften/alias the already-sharp region bitmap.
         const snap = (v: number) => Math.round(v * this.dpr) / this.dpr;
@@ -241,13 +249,21 @@ export class CanvasStack {
   }
 
   /**
-   * Dark-sheets toggle: smart-invert the RASTER canvas only (the PDF page + its
-   * sharp region overlay both live here), so a white sheet reads as dark while
-   * the markup/interaction layers keep their true colours. `hue-rotate(180deg)`
-   * after the invert keeps coloured line-work recognizable rather than negated.
+   * Compose view-only raster filters for dark-sheets invert and Print Production
+   * Output Preview (`grayscale`, `cmyk-soft`, `high-contrast`) without modifying markups or PDFs.
    */
+  setPageFilter(invert: boolean, outputPreview: "none" | "grayscale" | "cmyk-soft" | "high-contrast" = "none"): void {
+    const parts: string[] = [];
+    if (invert) parts.push("invert(1) hue-rotate(180deg)");
+    if (outputPreview === "grayscale") parts.push("grayscale(1)");
+    else if (outputPreview === "cmyk-soft") parts.push("saturate(0.75) contrast(0.94)");
+    else if (outputPreview === "high-contrast") parts.push("grayscale(1) contrast(1.65)");
+    this.raster.style.filter = parts.join(" ");
+  }
+
+  /** Dark-sheets toggle: smart-invert the raster canvas only. */
   setInvert(on: boolean): void {
-    this.raster.style.filter = on ? "invert(1) hue-rotate(180deg)" : "";
+    this.setPageFilter(on, "none");
   }
 
   destroy(): void {

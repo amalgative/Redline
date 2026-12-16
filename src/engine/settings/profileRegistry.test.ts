@@ -58,6 +58,21 @@ test("⚠ a view with no description gets one rather than rendering a blank line
   if (r.kind === "ok") assert.ok(r.view.description.length > 0);
 });
 
+test("legacy profiles referencing standalone planroom map cleanly onto unified collaboration", () => {
+  const legacy = raw({
+    layout: {
+      activityPanels: { pages: true, planroom: true },
+      activityPanelOrder: ["pages", "planroom", "collaboration"],
+    },
+  });
+  const r = parseProfileFile(legacy, "legacy.amedprofile");
+  assert.equal(r.kind, "ok");
+  if (r.kind !== "ok") return;
+  assert.equal(r.view.layout.activityPanels?.collaboration, true);
+  assert.equal("planroom" in (r.view.layout.activityPanels ?? {}), false);
+  assert.deepEqual(r.view.layout.activityPanelOrder, ["pages", "collaboration"]);
+});
+
 /* ── the refusals, each naming what was wrong ─────────────────────────────── */
 
 test("⚠⚠ an UNKNOWN PANEL ID is refused, and the message names it", () => {
@@ -211,6 +226,8 @@ const VIEW_LAYOUT_KEYS = [
   "toolGroups",
   "toolGroupOrder",
   "toolbarColumns",
+  "toolbarButtonSize",
+  "hiddenTools",
   "activityPanels",
   "activityPanelOrder",
   "startupPanel",

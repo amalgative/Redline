@@ -86,6 +86,21 @@ export interface FileKind {
 }
 export const PDF_FILES: FileKind = { type: { description: "PDF", accept: { "application/pdf": [".pdf"] } }, inputAccept: ".pdf,application/pdf" };
 export const JSON_FILES: FileKind = { type: { description: "JSON", accept: { "application/json": [".json"] } }, inputAccept: ".json,application/json" };
+export const CONVERTIBLE_FILES: FileKind = {
+  type: {
+    description: "Images, Text, Markdown, HTML, CSV",
+    accept: {
+      "image/png": [".png"],
+      "image/jpeg": [".jpg", ".jpeg"],
+      "image/webp": [".webp"],
+      "text/plain": [".txt"],
+      "text/markdown": [".md"],
+      "text/html": [".html", ".htm"],
+      "text/csv": [".csv"],
+    },
+  },
+  inputAccept: ".png,.jpg,.jpeg,.webp,.txt,.md,.html,.htm,.csv",
+};
 
 const PDF_TYPE: PickerType = PDF_FILES.type;
 

@@ -67,6 +67,10 @@ export function markupTargets(markups: readonly Markup[]): SpellTarget[] {
       if (!clip.label || !clip.label.trim()) continue;
       out.push({ id: `${m.id}:audio:${clip.id}`, label: `${labelFor(m, "content")} — voice note label`, text: clip.label });
     }
+    for (const vid of m.videos ?? []) {
+      if (!vid.label || !vid.label.trim()) continue;
+      out.push({ id: `${m.id}:video:${vid.id}`, label: `${labelFor(m, "content")} — video clip label`, text: vid.label });
+    }
   }
   return out;
 }

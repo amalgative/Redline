@@ -50,7 +50,7 @@ export function ActivityBar({ api }: { api: DockviewPanelApi }) {
       {items.map((it) => {
         // Only enabled items have a working drawer, so their id is a PanelId.
         const open = isPanelEnabled(it) && shell.isPanelOpen(it.id as PanelId);
-        const unread = it.id === "collaboration" ? huddleUnread : it.id === "planroom" ? planroomUnread : 0;
+        const unread = it.id === "collaboration" ? huddleUnread + planroomUnread : 0;
         const showBadge = !open && unread > 0;
         const ariaLabel = showBadge ? `${it.label} (${unread} unread)` : it.label;
         return (

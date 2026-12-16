@@ -1014,7 +1014,7 @@ export function SettingsPanel({
                   <p className="hint">{BACKGROUND_CHECK_HINT}</p>
                 </div>
                 <p className="hint">
-                  Huddles live on a server your firm runs. Start or join one from the Huddles panel.
+                  Huddles and Plan Rooms live on a server your firm runs. Start or join one from the Collaboration panel.
                 </p>
                 <ServerAccountSection />
               </section>

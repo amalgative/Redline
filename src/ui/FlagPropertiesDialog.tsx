@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { FLAG_DEFAULT_COLOR, FLAG_GREEN, type FlagView } from "../engine/flags/flags";
-import type { MarkupAudio, MarkupPhoto } from "../engine/scene/markup";
-import { CameraCaptureButton, VoiceNotesSection } from "./MediaCaptureControls";
+import type { MarkupAudio, MarkupPhoto, MarkupVideo } from "../engine/scene/markup";
+import { CameraCaptureButton, VideoClipsSection, VoiceNotesSection } from "./MediaCaptureControls";
 import { useModalEscape } from "./useModalEscape";
 
 /**
@@ -34,6 +34,9 @@ interface Props {
   onAddAudio?: (flag: FlagView, clip: MarkupAudio) => void;
   onRemoveAudio?: (flag: FlagView, audioId: string) => void;
   onRenameAudio?: (flag: FlagView, audioId: string, label: string) => void;
+  onAddVideo?: (flag: FlagView, clip: MarkupVideo) => void;
+  onRemoveVideo?: (flag: FlagView, videoId: string) => void;
+  onRenameVideo?: (flag: FlagView, videoId: string, label: string) => void;
 }
 
 /** Red and green are the signature-tab colours; the picker covers anything else. */
@@ -48,6 +51,9 @@ export function FlagPropertiesDialog({
   onAddAudio,
   onRemoveAudio,
   onRenameAudio,
+  onAddVideo,
+  onRemoveVideo,
+  onRenameVideo,
 }: Props) {
   const [title, setTitle] = useState("");
   const [color, setColor] = useState(FLAG_DEFAULT_COLOR);
@@ -153,7 +159,7 @@ export function FlagPropertiesDialog({
               <span>Set as Default for new unlinked flags</span>
             </label>
           )}
-          {(onAddPhoto || onAddAudio) && (
+          {(onAddPhoto || onAddAudio || onAddVideo) && (
             <div style={{ marginTop: 8, paddingTop: 8, borderTop: "1px solid var(--border)" }}>
               {onAddPhoto && (
                 <div style={{ marginBottom: 8 }}>
@@ -192,6 +198,14 @@ export function FlagPropertiesDialog({
                   onAdd={(clip) => onAddAudio(flag, clip)}
                   onRemove={(id) => onRemoveAudio?.(flag, id)}
                   onRename={(id, lbl) => onRenameAudio?.(flag, id, lbl)}
+                />
+              )}
+              {onAddVideo && (
+                <VideoClipsSection
+                  videos={flag.videos}
+                  onAdd={(clip) => onAddVideo(flag, clip)}
+                  onRemove={(id) => onRemoveVideo?.(flag, id)}
+                  onRename={(id, lbl) => onRenameVideo?.(flag, id, lbl)}
                 />
               )}
             </div>

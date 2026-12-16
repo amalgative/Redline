@@ -3,9 +3,14 @@
  * account sign-in for Amalgative Server v0.3.0+.
  */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { redlineHost } from "../../licensing/redlineHost";
-import { hasTauri } from "../../ipc/commands";
+import {
+  hasTauri,
+  serverAuthBeginLoopback,
+  serverAuthCancelLoopback,
+  serverAuthWaitLoopback,
+} from "../../ipc/commands";
 import { serverBase } from "../../ipc/huddleClient";
 import {
   buildServerLoginUrl,
@@ -56,7 +61,21 @@ export function ServerAccountSection() {
   const [manualToken, setManualToken] = useState("");
   const [ownSessions, setOwnSessions] = useState<ServerOwnSession[] | null>(null);
   const [busy, setBusy] = useState(false);
+  const [loopbackWaiting, setLoopbackWaiting] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const waitingRef = useRef(false);
+
+  useEffect(() => {
+    waitingRef.current = loopbackWaiting;
+  }, [loopbackWaiting]);
+
+  useEffect(() => {
+    return () => {
+      if (waitingRef.current && hasTauri()) {
+        void serverAuthCancelLoopback().catch(() => {});
+      }
+    };
+  }, []);
 
   const normalized = server.trim() ? serverBase(server) : "";
   const info = normalized ? infos[normalized] : undefined;
@@ -153,11 +172,38 @@ export function ServerAccountSection() {
     }
   };
 
+  const cancelBrowserLoopback = async () => {
+    if (!hasTauri()) return;
+    await serverAuthCancelLoopback().catch(() => {});
+    setLoopbackWaiting(false);
+    setBusy(false);
+    setStatusMsg("Browser sign-in cancelled. You can retry or paste a token below.");
+  };
+
   const launchBrowserLogin = async () => {
     if (!normalized) return;
     setStatusMsg(null);
+    if (hasTauri()) {
+      setBusy(true);
+      setLoopbackWaiting(true);
+      try {
+        const { redirectUri } = await serverAuthBeginLoopback();
+        const url = buildServerLoginUrl(normalized, redirectUri);
+        await redlineHost.openExternal(url);
+        setStatusMsg("Waiting for browser sign-in… Complete sign-in in your browser, or click Cancel.");
+        const token = await serverAuthWaitLoopback(300);
+        setLoopbackWaiting(false);
+        setBusy(false);
+        await applyToken(token);
+      } catch (e) {
+        setLoopbackWaiting(false);
+        setBusy(false);
+        const msg = e instanceof Error ? e.message : String(e);
+        setStatusMsg(`${msg} You can still paste an ams_ session token below.`);
+      }
+      return;
+    }
     const loopbackRedirect =
-      !hasTauri() &&
       typeof window !== "undefined" &&
       window.location.protocol === "http:" &&
       (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")
@@ -169,9 +215,7 @@ export function ServerAccountSection() {
       window.location.assign(url);
       return;
     }
-    if (hasTauri()) {
-      await redlineHost.openExternal(url);
-    } else if (typeof window !== "undefined") {
+    if (typeof window !== "undefined") {
       window.open(url, "_blank", "noopener,noreferrer");
     }
     setStatusMsg("Complete sign-in in your browser, then paste the ams_ session token below.");
@@ -438,8 +482,18 @@ export function ServerAccountSection() {
                   disabled={busy}
                   onClick={() => void launchBrowserLogin()}
                 >
-                  Sign in in Browser…
+                  {loopbackWaiting ? "Waiting for browser…" : "Sign in in Browser…"}
                 </button>
+                {loopbackWaiting ? (
+                  <button
+                    type="button"
+                    className="tool"
+                    data-testid="server-auth-browser-cancel"
+                    onClick={() => void cancelBrowserLoopback()}
+                  >
+                    Cancel
+                  </button>
+                ) : null}
               </div>
               <div className="frow">
                 <span>Session token</span>

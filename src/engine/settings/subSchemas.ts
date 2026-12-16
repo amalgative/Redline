@@ -463,6 +463,8 @@ const BehaviorObject = z.object({
    *  Invert the PDF page raster to reduce eye strain — a smart-invert filter on
    *  the raster canvas only, so markups keep their true colours. */
   invertPageColors: z.boolean().catch(false),
+  /** View-only Print Production output preview mode applied to the raster canvas. */
+  outputPreview: z.enum(["none", "grayscale", "cmyk-soft", "high-contrast"]).catch("none").default("none"),
   /** Black veil over the WHOLE viewport to cut glare on bright sheets; 0 = off.
    *  Rulers + crosshair are drawn on top of it. */
   screenDim: z.union([z.literal(0), z.literal(0.25), z.literal(0.5), z.literal(0.75)]).catch(0),
@@ -595,8 +597,12 @@ const LayoutObject = z.object({
   /** Custom order of tool-group ids on the toolbar. Unlisted ids keep their
    *  natural order after the listed ones; empty → the default order. */
   toolGroupOrder: z.array(z.string()).catch([]),
-  /** Tool-chest width in icons: a single column (default) or two. */
-  toolbarColumns: z.union([z.literal(1), z.literal(2)]).catch(1),
+  /** Tool-chest width/height in icons: 1 (default), 2, or 3 lanes. */
+  toolbarColumns: z.union([z.literal(1), z.literal(2), z.literal(3)]).catch(1),
+  /** Tool-chest icon button size. */
+  toolbarButtonSize: z.enum(["compact", "normal", "large"]).catch("normal"),
+  /** Individual tool ids hidden on the drawing toolbar (absent/empty = all shown). */
+  hiddenTools: z.array(z.string()).catch([]),
   /** Per activity-bar panel visibility, keyed by panel id (Files/Pages/…).
    *  Absent id → visible (panels show by default; only hidden ones recorded). */
   activityPanels: z.record(z.string(), z.boolean()).catch({}),

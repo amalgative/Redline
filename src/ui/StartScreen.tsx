@@ -99,6 +99,9 @@ export function StartScreen() {
           <button className="btn" onClick={() => shell.openDocument()}>
             Open…
           </button>
+          <button type="button" className="tool" onClick={() => shell.createFromFiles()}>
+            From Files…
+          </button>
           <button type="button" className="tool" onClick={() => shell.combineDocuments()}>
             Combine PDFs…
           </button>

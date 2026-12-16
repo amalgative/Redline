@@ -51,7 +51,7 @@ export const PAGES_THUMB_MIN = 60;
 export const PAGES_THUMB_MAX = 260;
 
 export const useLayoutStore = create<LayoutStore>((set) => ({
-  markupsCollapsed: false,
+  markupsCollapsed: true,
   markupsHeight: 220,
   pagesThumbSize: 120,
   markupColVis: {},

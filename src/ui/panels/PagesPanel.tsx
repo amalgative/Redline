@@ -416,48 +416,48 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
 
   const pageMenuItems = (page: number): ContextMenuItem[] => {
     const hasOverride = !!resolvePageEntry(activeDocId, page)?.label;
+    const overriddenPages: number[] = [];
+    for (let i = 0; i < pageCount; i++) {
+      if (resolvePageEntry(activeDocId, i)?.label) overriddenPages.push(i);
+    }
     const scope = scopeFor(page);
     const n = scope.length;
+    const rangeText = pageRangeText(scope);
     return [
-      { label: "Edit page label…", onClick: () => startEditLabel(page) },
-      ...(hasOverride
-        ? [
-            {
-              label: "Reset page label",
-              onClick: () =>
-                activeDocId &&
-                void conductor.dispatch("page.setLabels", { docId: activeDocId, labels: [{ page, label: null }] }),
-            } as ContextMenuItem,
-          ]
-        : []),
-      {
-        label: n === 1 ? "Rotate clockwise" : `Rotate ${n} pages clockwise`,
-        separatorBefore: true,
-        onClick: () => void conductor.dispatch("page.rotate", { pages: scope, deltaDeg: 90 }),
-      },
-      { label: n === 1 ? "Rotate counter-clockwise" : `Rotate ${n} pages counter-clockwise`, onClick: () => void conductor.dispatch("page.rotate", { pages: scope, deltaDeg: -90 }) },
-      { label: "Insert blank before", separatorBefore: true, onClick: () => insertBlankAt(page) },
-      { label: "Insert blank after", onClick: () => insertBlankAt(page + 1) },
-      {
-        label: "Insert pages from PDF…",
-        onClick: () => activeDocId && bus.emit("pages:insertExternalRequest", { docId: activeDocId, at: page + 1 }),
-      },
+      { label: "Page Setup…", disabled: !doc, onClick: shell.pageSetup },
+      { label: "Set Scale…", disabled: !activeDocId, onClick: () => useSceneStore.getState().setActiveTool("setscale") },
       // §1875-1881. ⚠ Scoped by `commandScope`: the whole selection when the
       // clicked page is part of it, that page alone otherwise — the file-manager
       // rule, and the safe direction to be wrong in.
-      { label: n === 1 ? "Cut page" : `Cut ${n} pages`, separatorBefore: true, disabled: pageCount <= n,
+      { label: n === 1 ? "Cut Page" : `Cut ${n} Pages`, separatorBefore: true, disabled: pageCount <= n,
+        title: pageCount <= n ? "Can't cut the last page" : undefined,
         onClick: () => pageCount > n && void conductor.dispatch("page.cut", { pages: scope }) },
-      { label: n === 1 ? "Copy page" : `Copy ${n} pages`, onClick: () => void conductor.dispatch("page.copy", { pages: scope }) },
+      { label: n === 1 ? "Copy Page" : `Copy ${n} Pages`, onClick: () => void conductor.dispatch("page.copy", { pages: scope }) },
+      { label: "Copy Page to Snapshot", onClick: () => void conductor.dispatch("page.copyToSnapshot", { page }) },
       // ⚠ Pastes BEFORE the clicked page, not after. Right-clicking a thumbnail
       // addresses that sheet, and "paste here" reads as "put them at this
       // position" — the same sense as Insert blank before.
       { label: pasteLabel(clip), disabled: !clip?.pages.length,
         title: clip?.pages.length ? undefined : "Clipboard is empty",
         onClick: () => clip?.pages.length && void conductor.dispatch("page.paste", { at: page }) },
-      { label: "Copy page to Snapshot", onClick: () => void conductor.dispatch("page.copyToSnapshot", { page }) },
+      { label: "Apply Stamp…", separatorBefore: true, disabled: !doc, onClick: () => shell.batch("stamp") },
       {
-        label: n === 1 ? "Delete page" : `Delete ${n} pages`,
+        label: "Insert Blank Page",
         separatorBefore: true,
+        onClick: () => insertBlankAt(page + 1),
+        submenu: [
+          { label: "Before Page", onClick: () => insertBlankAt(page) },
+          { label: "After Page", onClick: () => insertBlankAt(page + 1) },
+        ],
+      },
+      {
+        label: "Insert Pages…",
+        onClick: () => activeDocId && bus.emit("pages:insertExternalRequest", { docId: activeDocId, at: page + 1 }),
+      },
+      { label: "Extract Pages…", disabled: !doc, onClick: () => shell.extractPages() },
+      { label: "Replace Pages…", disabled: !doc, onClick: shell.replacePages },
+      {
+        label: n === 1 ? "Delete Page…" : `Delete ${n} Pages…`,
         // ⚠ `pageCount <= n`, not `<= 1`: deleting the whole selection must not
         // be offered when it would empty the document. `DeletePagesCommand`
         // refuses that anyway, so without this the item would appear to work
@@ -466,6 +466,59 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
         title: pageCount <= n ? "Can't delete the last page" : undefined,
         onClick: () => pageCount > n && void conductor.dispatch("page.delete", { pages: scope }),
       },
+      {
+        label: n === 1 ? "Rotate Pages" : `Rotate ${n} Pages`,
+        onClick: () => {},
+        submenu: [
+          { label: "90° Clockwise", onClick: () => void conductor.dispatch("page.rotate", { pages: scope, deltaDeg: 90 }) },
+          { label: "90° Counter-clockwise", onClick: () => void conductor.dispatch("page.rotate", { pages: scope, deltaDeg: -90 }) },
+          { label: "180°", onClick: () => void conductor.dispatch("page.rotate", { pages: scope, deltaDeg: 180 }) },
+          { label: "Rotate Pages (Batch)…", separatorBefore: true, disabled: !doc, onClick: () => shell.batch("rotate") },
+        ],
+      },
+      { label: "Number Pages…", disabled: !doc, onClick: () => shell.numberPages() },
+      { label: "Rename Page Label", onClick: () => startEditLabel(page) },
+      ...(hasOverride
+        ? [
+            {
+              label: "Reset Page Label",
+              onClick: () =>
+                activeDocId &&
+                void conductor.dispatch("page.setLabels", { docId: activeDocId, labels: [{ page, label: null }] }),
+            } as ContextMenuItem,
+          ]
+        : []),
+      {
+        label: "Reset All Page Labels",
+        disabled: overriddenPages.length === 0 || !activeDocId,
+        title: overriddenPages.length === 0 ? "No custom page labels to reset" : undefined,
+        onClick: () =>
+          activeDocId &&
+          overriddenPages.length > 0 &&
+          void conductor.dispatch("page.setLabels", {
+            docId: activeDocId,
+            labels: overriddenPages.map((p) => ({ page: p, label: null })),
+          }),
+      },
+      {
+        label: "Export Pages",
+        separatorBefore: true,
+        disabled: !doc,
+        onClick: () => {},
+        submenu: [
+          { label: "PNG Images…", onClick: () => shell.exportAs("png", rangeText) },
+          { label: "JPEG Images…", onClick: () => shell.exportAs("jpg", rangeText) },
+          { label: "Document (.docx)…", separatorBefore: true, onClick: () => shell.exportAs("docx", rangeText) },
+          { label: "Presentation (.pptx)…", onClick: () => shell.exportAs("pptx", rangeText) },
+          { label: "Spreadsheet (.xlsx)…", onClick: () => shell.exportAs("xlsx", rangeText) },
+          { label: "Plain Text (.txt)…", separatorBefore: true, onClick: () => shell.exportAs("txt", rangeText) },
+          { label: "HTML (.html)…", onClick: () => shell.exportAs("html", rangeText) },
+        ],
+      },
+      { label: "Print Pages…", disabled: !doc, onClick: shell.printPages },
+      { label: "Repair PDF", separatorBefore: true, disabled: !doc, onClick: () => shell.optimizeDocument("repair") },
+      { label: "Flatten…", disabled: !doc, onClick: shell.flattenMarkups },
+      { label: "Markup Summary…", disabled: !doc, onClick: shell.markupSummary },
     ];
   };
 

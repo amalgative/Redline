@@ -7,6 +7,7 @@ mod ai;
 mod appmenu;
 // §0.1 — the Rust PDF writer seam. See `src/pdf/mod.rs` for why it exists.
 mod docusign;
+mod server_auth;
 mod ids;
 mod pdf;
 // §H4b's packaging spike. ⚠ A version probe over a bundled sidecar and nothing
@@ -139,6 +140,9 @@ pub fn run() {
             ids::commands::id_generate,
             docusign::commands::docusign_begin_connect,
             docusign::commands::docusign_complete_connect,
+            server_auth::server_auth_begin_loopback,
+            server_auth::server_auth_wait_loopback,
+            server_auth::server_auth_cancel_loopback,
             docusign::commands::docusign_session,
             docusign::commands::docusign_disconnect,
             docusign::commands::docusign_restore,

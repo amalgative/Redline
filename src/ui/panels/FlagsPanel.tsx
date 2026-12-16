@@ -9,7 +9,7 @@ import { EMPTY_SCENE, useSceneStore } from "../../state/sceneStore";
 import { useFlagsStore } from "../../state/flagsStore";
 import { useSettingsStore } from "../../state/settingsStore";
 import { resolvePageLabel } from "../../state/pageModelStore";
-import { type FlagMarkup, type MarkupAudio, type MarkupPhoto } from "../../engine/scene/markup";
+import { type FlagMarkup, type MarkupAudio, type MarkupPhoto, type MarkupVideo } from "../../engine/scene/markup";
 import { addPhotoToMarkup, removePhotoFromMarkup } from "../../engine/scene/markupPhotos";
 import {
   addAudioToMarkup,
@@ -18,6 +18,11 @@ import {
   removeAudioFromMarkup,
   updateAudioLabel,
 } from "../../engine/scene/markupAudio";
+import {
+  addVideoToMarkup,
+  removeVideoFromMarkup,
+  updateVideoLabel,
+} from "../../engine/scene/markupVideo";
 import { CameraCaptureButton, useVoiceRecorder } from "../MediaCaptureControls";
 import {
   describeFlagAction,
@@ -92,7 +97,7 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
 
   const patchFlagMedia = (
     v: FlagView,
-    patchFn: <T extends { photos?: MarkupPhoto[]; audioNotes?: MarkupAudio[] }>(item: T) => T,
+    patchFn: <T extends { photos?: MarkupPhoto[]; audioNotes?: MarkupAudio[]; videos?: MarkupVideo[] }>(item: T) => T,
     label: string,
   ) => {
     if (!activeDocId) return;
@@ -515,6 +520,11 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
                       🎙 {v.audioNotes!.length}
                     </span>
                   )}
+                  {(v.videos?.length ?? 0) > 0 && (
+                    <span className="pnl-photo-badge" title={`${v.videos!.length} video clip${v.videos!.length === 1 ? "" : "s"}`}>
+                      🎥 {v.videos!.length}
+                    </span>
+                  )}
                   {/* §1576: linked flags carry a symbol, unlinked ones don't. */}
                   {v.linked && <span className="pnl-flag-link" title="Linked to page marker">⛓</span>}
                 </button>
@@ -542,6 +552,9 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
         onAddAudio={(f, clip) => patchFlagMedia(f, (it) => addAudioToMarkup(it, clip), "Flag voice note")}
         onRemoveAudio={(f, aid) => patchFlagMedia(f, (it) => removeAudioFromMarkup(it, aid), "Remove voice note")}
         onRenameAudio={(f, aid, lbl) => patchFlagMedia(f, (it) => updateAudioLabel(it, aid, lbl), "Rename voice note")}
+        onAddVideo={(f, clip) => patchFlagMedia(f, (it) => addVideoToMarkup(it, clip), "Flag video clip")}
+        onRemoveVideo={(f, vid) => patchFlagMedia(f, (it) => removeVideoFromMarkup(it, vid), "Remove video clip")}
+        onRenameVideo={(f, vid, lbl) => patchFlagMedia(f, (it) => updateVideoLabel(it, vid, lbl), "Rename video clip")}
       />
       <FlagActionDialog
         flag={actionFor}

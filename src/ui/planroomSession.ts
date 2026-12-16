@@ -81,6 +81,8 @@ export interface PlanroomStoreState {
   copies: Record<string, PlanroomCopyView>;
   /** Files being fetched, or whose fetch failed (with the words to show). */
   opening: Record<string, { phase: "downloading" } | { phase: "failed"; message: string }>;
+  /** Connected peers in the Plan Room control room (available to all roles). */
+  controlPeers: Peer[];
   /** Histories loaded on demand, by file id. */
   histories: Record<string, PlanroomHistory>;
   /** The last Plan-Room-level problem — a refused refresh, a renewal refused. */
@@ -92,6 +94,7 @@ export interface PlanroomStoreState {
   chatLoadingMore: boolean;
   chatError: string | null;
   chatUnread: number;
+  selfIdentity: string;
 }
 
 const EMPTY: PlanroomStoreState = {
@@ -101,6 +104,7 @@ const EMPTY: PlanroomStoreState = {
   rooms: {},
   copies: {},
   opening: {},
+  controlPeers: [],
   histories: {},
   problem: null,
   chat: [],
@@ -110,6 +114,7 @@ const EMPTY: PlanroomStoreState = {
   chatLoadingMore: false,
   chatError: null,
   chatUnread: 0,
+  selfIdentity: "",
 };
 
 function mergeChatMessages(existing: readonly ChatMessage[], incoming: readonly ChatMessage[]): ChatMessage[] {
@@ -183,7 +188,7 @@ export async function enterPlanroom(joined: PlanroomSession, runtime: PlanroomRu
   rt = runtime;
   session = joined;
   planroomChatVisible = false;
-  usePlanroomStore.setState({ ...EMPTY, phase: "in", planroomId: joined.planroomId, chatLoading: true });
+  usePlanroomStore.setState({ ...EMPTY, phase: "in", planroomId: joined.planroomId, selfIdentity: joined.identity ?? "", chatLoading: true });
   void joined.listChat({ limit: 50 }).then((r) => {
     if (session !== joined || !rt) return;
     if (r.ok) {
@@ -222,6 +227,10 @@ export async function enterPlanroom(joined: PlanroomSession, runtime: PlanroomRu
                   ...(bump ? { chatUnread: st.chatUnread + bump } : {}),
                 };
               });
+              return;
+            }
+            if (frame.t === "welcome" || frame.t === "presence") {
+              usePlanroomStore.setState({ controlPeers: rosterFrom(frame, cid) });
               return;
             }
             if (frame.t === "planroomState") {

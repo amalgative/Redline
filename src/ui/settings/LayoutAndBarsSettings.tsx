@@ -122,9 +122,13 @@ export function ToolbarSettingsTab() {
   return (
     <section>
       <label className="frow"><span>Columns</span>
-        <Select<"1" | "2"> value={String(settings.layout.toolbarColumns) as "1" | "2"} ariaLabel="Tool bar columns"
-          onChange={(v) => setLayout({ toolbarColumns: v === "2" ? 2 : 1 })}
-          options={[{ value: "1", label: "1 (single)" }, { value: "2", label: "2 (wide)" }]} /></label>
+        <Select<"1" | "2" | "3"> value={String(settings.layout.toolbarColumns) as "1" | "2" | "3"} ariaLabel="Tool bar columns"
+          onChange={(v) => setLayout({ toolbarColumns: v === "3" ? 3 : v === "2" ? 2 : 1 })}
+          options={[
+            { value: "1", label: "1 (single)" },
+            { value: "2", label: "2 (wide)" },
+            { value: "3", label: "3 (compact grid)" },
+          ]} /></label>
       <p className="hint">Number of icons across the tool chest.</p>
 
       <h4>Toolbar groups</h4>

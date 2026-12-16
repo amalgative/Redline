@@ -4,20 +4,21 @@ import { history } from "../engine/commands/history";
 import { redoActive, undoActive } from "../engine/commands/undoRouting";
 import { docRegistry } from "../engine/documents/registry";
 import { FLAG_DEFAULT_COLOR } from "../engine/flags/flags";
-import { newId, type FlagMarkup, type MarkupAudio, type MarkupPhoto } from "../engine/scene/markup";
+import { newId, type FlagMarkup, type MarkupAudio, type MarkupPhoto, type MarkupVideo } from "../engine/scene/markup";
 import {
   MAX_VOICE_NOTE_SECONDS,
   addAudioToMarkup,
   formatAudioDuration,
 } from "../engine/scene/markupAudio";
 import { addPhotoToMarkup } from "../engine/scene/markupPhotos";
+import { addVideoToMarkup } from "../engine/scene/markupVideo";
 import { currentAuthor } from "../state/authorStore";
 import { useDocumentsStore } from "../state/documentsStore";
 import { usePwaStore } from "../state/pwaStore";
 import { sceneOf, useSceneStore } from "../state/sceneStore";
 import { useSettingsStore } from "../state/settingsStore";
 import { hasTauri } from "../ipc/commands";
-import { CameraCaptureButton, useVoiceRecorder } from "./MediaCaptureControls";
+import { CameraCaptureButton, VideoCaptureButton, useVoiceRecorder } from "./MediaCaptureControls";
 
 const FIELD_TOOLS = [
   ["select", "Select"],
@@ -46,20 +47,21 @@ export function FieldQuickBar({
   const [liveStatus, setLiveStatus] = useState("");
 
   const attachMediaToTarget = async (
-    kind: "photo" | "voice",
-    patchFn: <T extends { photos?: MarkupPhoto[]; audioNotes?: MarkupAudio[] }>(item: T) => T,
+    kind: "photo" | "voice" | "video",
+    patchFn: <T extends { photos?: MarkupPhoto[]; audioNotes?: MarkupAudio[]; videos?: MarkupVideo[] }>(item: T) => T,
   ) => {
     const doc = useDocumentsStore.getState().getActive();
     if (!doc) {
       onError("Open a document first.");
       return;
     }
+    const kindWord = kind === "photo" ? "Photo" : kind === "voice" ? "Voice note" : "Video clip";
     const sc = sceneOf(useSceneStore.getState(), doc.id);
     const selId = sc.selection.length === 1 ? sc.selection[0] : null;
     const selected = selId ? sc.markups.find((m) => m.id === selId) : undefined;
     if (selected) {
       history.execute(new ModifyMarkupsCommand(doc.id, [selected], [patchFn(selected)]));
-      const msg = `${kind === "photo" ? "Photo" : "Voice note"} attached to ${selected.subject || selected.type}.`;
+      const msg = `${kindWord} attached to ${selected.subject || selected.type}.`;
       setLiveStatus(msg);
       onNotice(msg);
       return;
@@ -69,6 +71,7 @@ export function FieldQuickBar({
     const x = (sz?.width ?? 612) * 0.5;
     const y = (sz?.height ?? 792) * 0.5;
     const defaults = useSceneStore.getState().activeFlagDefaults;
+    const shortLabel = kind === "photo" ? "Photo" : kind === "voice" ? "Voice" : "Video";
     const baseFlag: FlagMarkup = {
       id: newId(),
       type: "flag",
@@ -87,12 +90,12 @@ export function FieldQuickBar({
       y,
       width: 22,
       height: 14,
-      label: defaults.label || `Field ${kind === "photo" ? "Photo" : "Voice"}`,
+      label: defaults.label || `Field ${shortLabel}`,
     };
     const nextFlag = patchFn(baseFlag);
     history.execute(new AddMarkupCommand(doc.id, nextFlag));
     useSceneStore.getState().setSelection(doc.id, [nextFlag.id]);
-    const msg = `Created field flag with ${kind === "photo" ? "photo" : "voice note"} on p.${doc.currentPage + 1}.`;
+    const msg = `Created field flag with ${kindWord.toLowerCase()} on p.${doc.currentPage + 1}.`;
     setLiveStatus(msg);
     onNotice(msg);
   };
@@ -142,6 +145,12 @@ export function FieldQuickBar({
               ? "Saving…"
               : "🎙 Voice"}
         </button>
+        <VideoCaptureButton
+          label="🎥 Video"
+          title="Capture or attach video clip onto selected markup (or drop a field flag)"
+          onCaptured={(clip) => void attachMediaToTarget("video", (m) => addVideoToMarkup(m, clip))}
+          onError={(msg) => onError(msg)}
+        />
         <button type="button" className="tool" onClick={() => undoActive()}>
           Undo
         </button>

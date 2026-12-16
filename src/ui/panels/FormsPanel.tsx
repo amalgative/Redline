@@ -32,6 +32,8 @@ import {
   FORM_EXPORT_FORMATS,
   FORM_EXPORT_MIME,
   formExportText,
+  formJson,
+  formXfdf,
   type FormExportFormat,
 } from "../../engine/forms/formExport";
 import { pickBinaryFile, pickTextFile, saveTextViaPicker } from "../../ipc/commands";
@@ -47,6 +49,7 @@ import { conductor } from "../../engine/conductor/conductor";
 import { setFieldValues, recalculateFormFields } from "../../engine/forms/formValues";
 import { readFieldActions } from "../../engine/forms/formCalc";
 import { FormFieldProperties } from "./FormFieldProperties";
+import { useShell } from "../shell/ShellContext";
 import { confirmAction } from "../../state/confirmStore";
 
 /**
@@ -63,6 +66,7 @@ import { confirmAction } from "../../state/confirmStore";
  * document stays the single source of truth.
  */
 export function FormsPanel({ api }: { api: DockviewPanelApi }) {
+  const shell = useShell();
   const wrapRef = useRef<HTMLDivElement>(null);
   const orientation = useDockOrientation(api, wrapRef);
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
@@ -147,7 +151,15 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
       const enriched = out.map((field) => {
         const spec = actions.get(field.name);
         return spec
-          ? { ...field, ...(spec.format ? { format: spec.format } : {}), ...(spec.calc ? { calc: spec.calc } : {}) }
+          ? {
+              ...field,
+              ...(spec.format ? { format: spec.format } : {}),
+              ...(spec.calc ? { calc: spec.calc } : {}),
+              ...(spec.keystrokeJs ? { keystrokeJs: spec.keystrokeJs } : {}),
+              ...(spec.formatJs ? { formatJs: spec.formatJs } : {}),
+              ...(spec.validateJs ? { validateJs: spec.validateJs } : {}),
+              ...(spec.calculateJs ? { calculateJs: spec.calculateJs } : {}),
+            }
           : field;
       });
       if (!cancelled) { setFields(enriched); setBusy(false); }
@@ -506,6 +518,14 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
     );
   };
 
+  const exportExtraData = async (fmt: "xfdf" | "json") => {
+    const doc = useDocumentsStore.getState().documents.find((d) => d.id === activeDocId);
+    const stem = (doc?.name ?? "form").replace(/\.pdf$/i, "");
+    const content = fmt === "xfdf" ? formXfdf(shown, doc?.name) : formJson(shown);
+    const mime = fmt === "xfdf" ? "application/vnd.adobe.xfdf" : "application/json";
+    await saveTextViaPicker(`${stem}-form-data.${fmt}`, fmt, content, mime);
+  };
+
   /**
    * §601 **Import Data** — read an FDF and apply its values.
    *
@@ -841,6 +861,24 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
       disabled: !shown.length,
       title: shown.length ? "Export listed fields as FDF" : "No form fields on shown pages",
       onClick: () => void exportFdf(),
+    },
+    {
+      label: "Export Data (XFDF)…",
+      disabled: !shown.length,
+      title: shown.length ? "Export listed fields as XFDF" : "No form fields on shown pages",
+      onClick: () => void exportExtraData("xfdf"),
+    },
+    {
+      label: "Export Data (JSON)…",
+      disabled: !shown.length,
+      title: shown.length ? "Export listed fields as JSON" : "No form fields on shown pages",
+      onClick: () => void exportExtraData("json"),
+    },
+    {
+      label: "Collect Form Responses…",
+      separatorBefore: true,
+      title: "Collect form values across one or more PDFs into CSV, JSON, or XFDF",
+      onClick: () => shell.collectFormData(),
     },
     {
       label: "Import Data (FDF)…",

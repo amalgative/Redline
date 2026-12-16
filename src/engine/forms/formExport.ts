@@ -142,6 +142,35 @@ export function formXml(fields: readonly FormField[]): string {
   return out.join("\n");
 }
 
+/** Export logical form fields as standard Adobe XFDF (`<xfdf><fields>…</fields></xfdf>`). */
+export function formXfdf(fields: readonly FormField[], documentName?: string): string {
+  const rows = formDataRows(fields);
+  const out = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<xfdf xmlns="http://ns.adobe.com/xfdf/" xml:space="preserve">',
+    ...(documentName ? [`  <f href="${xmlEscape(documentName)}"/>`] : []),
+    "  <fields>",
+  ];
+  for (const r of rows) {
+    out.push(`    <field name="${xmlEscape(r.name)}"><value>${xmlEscape(r.value)}</value></field>`);
+  }
+  out.push("  </fields>", "</xfdf>");
+  return out.join("\n");
+}
+
+/** Export logical form fields as structured JSON. */
+export function formJson(fields: readonly FormField[]): string {
+  const rows = formDataRows(fields);
+  return JSON.stringify(
+    {
+      fields: Object.fromEntries(rows.map((r) => [r.name, r.value])),
+      rows,
+    },
+    null,
+    2,
+  );
+}
+
 /** The bytes and filename extension for a format. */
 export function formExportText(fields: readonly FormField[], format: FormExportFormat): string {
   return format === "csv" ? formCsv(fields) : formXml(fields);

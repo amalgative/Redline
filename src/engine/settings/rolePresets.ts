@@ -89,6 +89,8 @@ export type ViewLayout = Partial<
     | "toolGroups"
     | "toolGroupOrder"
     | "toolbarColumns"
+    | "toolbarButtonSize"
+    | "hiddenTools"
     | "activityPanels"
     | "activityPanelOrder"
     | "startupPanel"
@@ -146,7 +148,6 @@ export const ALL_PANEL_IDS = [
   "spaces",
   "stitching",
   "collaboration",
-  "planroom",
   "toolbox",
   "stamp-collection",
   "version-control",
@@ -344,8 +345,8 @@ export const ROLE_PRESETS: WorkspaceView[] = [
   preset(
     "role-field-tablet",
     "Field / Tablet",
-    "On-site markup & punchlist review — large viewport, pages, flags, measurements, collaboration, plan room and properties.",
-    ["pages", "flags", "measurements", "collaboration", "planroom", "properties", "files"],
+    "On-site markup & punchlist review — large viewport, pages, flags, measurements, collaboration and properties.",
+    ["pages", "flags", "measurements", "collaboration", "properties", "files"],
     ["navigate", "annotate", "draw", "measure"],
     "none",
     { markupList: true, zoom: true, snap: true, scale: true },

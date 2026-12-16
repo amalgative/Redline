@@ -326,6 +326,7 @@ export function Viewport({
   // Dark-sheets (invert page colours) — a view-only toggle applied to the raster
   // canvas so markups keep their true colours.
   const invertPages = useSettingsStore((s) => s.settings.behavior.invertPageColors);
+  const outputPreview = useSettingsStore((s) => s.settings.behavior.outputPreview ?? "none");
   const viewRotation = useSettingsStore((s) => s.settings.behavior.viewRotation);
   const noLineWeights = useSettingsStore((s) => s.settings.behavior.disableLineWeights);
   const showSpaces = useSettingsStore((s) => s.settings.behavior.showSpaces);
@@ -2805,7 +2806,10 @@ export function Viewport({
     if (!container) return;
     const stack = new CanvasStack(container);
     stackRef.current = stack;
-    stack.setInvert(useSettingsStore.getState().settings.behavior.invertPageColors);
+    stack.setPageFilter(
+      useSettingsStore.getState().settings.behavior.invertPageColors,
+      useSettingsStore.getState().settings.behavior.outputPreview ?? "none",
+    );
     paintRaster();
     drawMarkupsRef.current();
 
@@ -2892,12 +2896,12 @@ export function Viewport({
     };
   }, []);
 
-  // Dark-sheets: re-apply the raster invert filter whenever the toggle changes,
+  // Dark-sheets + Output Preview: re-apply raster filter whenever toggles change,
   // and repaint the markup layer so its content ink re-inverts to stay legible.
   useEffect(() => {
-    stackRef.current?.setInvert(invertPages);
+    stackRef.current?.setPageFilter(invertPages, outputPreview);
     drawMarkupsRef.current();
-  }, [invertPages]);
+  }, [invertPages, outputPreview]);
 
   // Rotate View: a turn changes the raster, the text layer AND the markup
   // affine, which is exactly what a cached raster can no longer satisfy — so

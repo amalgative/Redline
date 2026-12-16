@@ -119,26 +119,13 @@ export const ACTIVITY_PANELS: ActivityPanelDef[] = [
    * flag covering two deployments should claim, not an engineering one.
    */
   /**
-   * Huddles (`collaboration`) — self-hosted collaboration (`spec.md` §63).
-   * Graduated to `shipped`; remains `desktopOnly` so HTTPS web builds hide it
-   * (`https://` cannot reach a firm's `http://` LAN Huddle server).
+   * Collaboration (`collaboration`) — unified workspace for Huddles, Plan Rooms,
+   * and Amalgative Server Account (visible on both desktop and web builds).
    */
   {
     id: "collaboration",
-    label: "Huddles",
+    label: "Collaboration",
     stage: "shipped",
-    desktopOnly: "an https page cannot reach a Huddle server on your firm's network",
-  },
-  /**
-   * Plan Room (`planroom`) — self-hosted Plan Rooms (`spec.md` §64) including
-   * in-place check-in slip-sheet, compare, and markup impact flagging (§64.8–§64.9).
-   * Graduated to `shipped`; remains `desktopOnly` for the same HTTPS constraint.
-   */
-  {
-    id: "planroom",
-    label: "Plan Room",
-    stage: "shipped",
-    desktopOnly: "an https page cannot reach a Plan Room server on your firm's network",
   },
   { id: "toolbox", label: "Takeoff Hanger", stage: "shipped" },
   { id: "stamp-collection", label: "Stamp Collection", stage: "shipped" },

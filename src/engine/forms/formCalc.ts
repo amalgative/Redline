@@ -27,6 +27,10 @@ export interface FormFieldCalc {
 export interface FieldActionSpec {
   format?: FormFieldFormat;
   calc?: FormFieldCalc;
+  keystrokeJs?: string;
+  formatJs?: string;
+  validateJs?: string;
+  calculateJs?: string;
 }
 
 const VALID_CALC_OPS = new Set<FormCalcOp>(["SUM", "AVG", "PRD", "MIN", "MAX"]);
@@ -320,19 +324,30 @@ function fieldNameForDict(dict: PDFDict): string | undefined {
 function actionSpecOnDict(dict: PDFDict): FieldActionSpec | null {
   const aa = dict.lookup(PDFName.of("AA"));
   if (!(aa instanceof PDFDict)) return null;
+  const kAct = aa.lookup(PDFName.of("K"));
   const fAct = aa.lookup(PDFName.of("F"));
+  const vAct = aa.lookup(PDFName.of("V"));
   const cAct = aa.lookup(PDFName.of("C"));
+  const kJs = kAct instanceof PDFDict ? textOf(kAct.lookup(PDFName.of("JS"))) : undefined;
   const fJs = fAct instanceof PDFDict ? textOf(fAct.lookup(PDFName.of("JS"))) : undefined;
+  const vJs = vAct instanceof PDFDict ? textOf(vAct.lookup(PDFName.of("JS"))) : undefined;
   const cJs = cAct instanceof PDFDict ? textOf(cAct.lookup(PDFName.of("JS"))) : undefined;
   const format = fJs ? parseFormatAction(fJs) ?? undefined : undefined;
   const calc = cJs ? parseCalcAction(cJs) ?? undefined : undefined;
-  if (!format && !calc) return null;
-  return { ...(format ? { format } : {}), ...(calc ? { calc } : {}) };
+  if (!format && !calc && !kJs && !fJs && !vJs && !cJs) return null;
+  return {
+    ...(format ? { format } : {}),
+    ...(calc ? { calc } : {}),
+    ...(kJs ? { keystrokeJs: kJs } : {}),
+    ...(fJs ? { formatJs: fJs } : {}),
+    ...(vJs ? { validateJs: vJs } : {}),
+    ...(cJs ? { calculateJs: cJs } : {}),
+  };
 }
 
 /**
- * Read declarative `/AA /F` and `/AA /C` actions for every named field in a
- * loaded `PDFDocument` (scanning both `/AcroForm /Fields` and page `/Annots`).
+ * Read declarative `/AA /F`, `/AA /C` and raw `/AA` (`/K`, `/F`, `/V`, `/C`)
+ * JavaScript actions for every named field in a loaded `PDFDocument`.
  */
 export function readDocFieldActions(doc: PDFDocument): Map<string, FieldActionSpec> {
   const out = new Map<string, FieldActionSpec>();
@@ -342,6 +357,10 @@ export function readDocFieldActions(doc: PDFDocument): Map<string, FieldActionSp
     out.set(name, {
       ...(prev?.format || spec.format ? { format: spec.format ?? prev?.format } : {}),
       ...(prev?.calc || spec.calc ? { calc: spec.calc ?? prev?.calc } : {}),
+      ...(prev?.keystrokeJs || spec.keystrokeJs ? { keystrokeJs: spec.keystrokeJs ?? prev?.keystrokeJs } : {}),
+      ...(prev?.formatJs || spec.formatJs ? { formatJs: spec.formatJs ?? prev?.formatJs } : {}),
+      ...(prev?.validateJs || spec.validateJs ? { validateJs: spec.validateJs ?? prev?.validateJs } : {}),
+      ...(prev?.calculateJs || spec.calculateJs ? { calculateJs: spec.calculateJs ?? prev?.calculateJs } : {}),
     });
   };
   const walkArr = (arr: PDFArray) => {
@@ -370,6 +389,21 @@ export function readDocFieldActions(doc: PDFDocument): Map<string, FieldActionSp
         merge(fieldNameForDict(parent) ?? name, actionSpecOnDict(parent));
       }
     }
+  }
+  return out;
+}
+
+/** Read field names listed in `/AcroForm /CO` (Calculation Order). */
+export function readCalcOrder(doc: PDFDocument): string[] {
+  const acro = doc.context.lookup(doc.catalog.get(PDFName.of("AcroForm")));
+  if (!(acro instanceof PDFDict)) return [];
+  const co = doc.context.lookup(acro.get(PDFName.of("CO")));
+  if (!(co instanceof PDFArray)) return [];
+  const out: string[] = [];
+  for (const ref of co.asArray()) {
+    const d = doc.context.lookup(ref);
+    const name = d instanceof PDFDict ? fieldNameForDict(d) : undefined;
+    if (name && !out.includes(name)) out.push(name);
   }
   return out;
 }
