@@ -31,6 +31,13 @@ import { evaluateCustomColumn, formatCustomNumber } from "../../engine/scene/cus
 import { labelPatch, markupLabel } from "../../engine/scene/markupLabel";
 import { displayRows, groupRows } from "./markupGroups";
 import { arrangementOf, removeView, saveView, updateView, type ListArrangement, type MarkupListView } from "./markupViews";
+import {
+  PICKUP_STATUS_BACK_CHECKED,
+  PICKUP_STATUS_FOR_PICKUP,
+  buildDraftPickupPackage,
+} from "../../engine/interop/draftPickups";
+import { hasTauri, pickSaveAnyFile, writeFileBytes } from "../../ipc/commands";
+import { useAppStore } from "../../state/store";
 
 import {
   bookmarkTitlesByPage,
@@ -554,6 +561,47 @@ export function MarkupsListPanel() {
     },
   };
 
+  const exportPickupsJson = async (onlyOpen: boolean) => {
+    if (!activeDocId) return;
+    const docName = useDocumentsStore.getState().documents.find((d) => d.id === activeDocId)?.name ?? "document.pdf";
+    const pkg = buildDraftPickupPackage(markups, docName, { onlyOpen });
+    const base = docName.replace(/\.pdf$/i, "");
+    const fileName = `${base}.pickups.json`;
+    const bytes = new TextEncoder().encode(JSON.stringify(pkg, null, 2));
+    try {
+      if (hasTauri()) {
+        const outPath = await pickSaveAnyFile(fileName);
+        if (!outPath) return;
+        await writeFileBytes(outPath, bytes);
+      } else {
+        const blob = new Blob([bytes], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = fileName;
+        a.click();
+        URL.revokeObjectURL(url);
+      }
+      useAppStore.getState().setNotice(`Exported ${pkg.count} Draft pickup${pkg.count === 1 ? "" : "s"} to ${fileName}.`);
+    } catch (e) {
+      useAppStore.getState().setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const sendMarkupToSequence = (m: Markup) => {
+    const textVal =
+      ("text" in m && typeof m.text === "string" && m.text) ||
+      ("contents" in m && typeof m.contents === "string" && m.contents) ||
+      m.comments ||
+      "";
+    bus.emit("sequence:sendOpen", {
+      title: m.subject || typeLabel(m),
+      notes: `${textVal ? `${textVal} · ` : ""}p.${m.page + 1}`,
+      markupId: m.id,
+      page: m.page,
+    });
+  };
+
   /**
    * Row menu — the ROADMAP's right-click convention, Bookmarks is the worked
    * example. This is a LIST panel showing markups, so it takes the standard
@@ -642,6 +690,10 @@ export function MarkupsListPanel() {
         label: (m.locked ? "Unlock" : "Lock") + suffix,
         onClick: () => patchAll({ locked: !m.locked }),
       },
+      { label: `Mark “For Pickup”${suffix}`, separatorBefore: true, onClick: () => rowMenuDeps.setStatus(targets(), PICKUP_STATUS_FOR_PICKUP), disabled: anyLocked },
+      { label: `Mark “Back-Checked”${suffix}`, onClick: () => rowMenuDeps.setStatus(targets(), PICKUP_STATUS_BACK_CHECKED), disabled: anyLocked },
+      { label: "Send to Sequence…", separatorBefore: true, onClick: () => sendMarkupToSequence(m), disabled: !activeDocId },
+      { label: "Export Open Pickups for Draft (.json)…", onClick: () => void exportPickupsJson(true), disabled: !activeDocId || markups.length === 0 },
     ];
   };
 
@@ -968,6 +1020,15 @@ export function MarkupsListPanel() {
       searchOpen ? "Hide search" : "Search markups…",
       "toggles this panel's own search box — a UI affordance, not a scriptable capability",
       () => setSearchOpen((o) => !o),
+    ),
+    uiItem(
+      "Export Open Pickups for Draft (.json)…",
+      "interop export of open pickup markups for Amalgative Draft — panel export, not a conductor action",
+      () => void exportPickupsJson(true),
+      {
+        separatorBefore: true,
+        disabled: !activeDocId || markups.length === 0,
+      },
     ),
   ];
 

@@ -1,0 +1,379 @@
+import type { SequenceScheduleModel, SequenceTask } from "../engine/export/sequenceConvert";
+
+export interface SequenceSheetColumn {
+  readonly id: string;
+  readonly name: string;
+  readonly index: number;
+  readonly system?: string;
+}
+
+export interface SequenceSheetRow {
+  readonly id: string;
+  readonly index: number;
+  readonly parentId?: string | null;
+}
+
+export interface SequenceSheetSnapshot {
+  readonly roomId: string;
+  readonly sheetId: string;
+  readonly title?: string;
+  readonly columns: readonly SequenceSheetColumn[];
+  readonly rows: readonly SequenceSheetRow[];
+  readonly grid: readonly (readonly string[])[];
+}
+
+export interface SequenceCellWrite {
+  readonly rowId: string;
+  readonly columnId: string;
+  readonly value: string | number | boolean | null;
+}
+
+export type SequenceSpaceStatus = "not-started" | "in-progress" | "delayed" | "complete";
+
+export const SPACE_STATUS_COLORS: Record<SequenceSpaceStatus, string> = {
+  "not-started": "#64748b",
+  "in-progress": "#2563eb",
+  delayed: "#dc2626",
+  complete: "#10b981",
+};
+
+export interface SequenceSpaceMatch {
+  readonly spaceId: string;
+  readonly spaceName: string;
+  readonly rowId: string;
+  readonly taskName: string;
+  readonly percentComplete: number;
+  readonly status: SequenceSpaceStatus;
+}
+
+export class SequenceClientError extends Error {
+  readonly status: number;
+  constructor(message: string, status = 0) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function normalizeServer(serverUrl: string): string {
+  return (serverUrl.trim() || "http://localhost:8080")
+    .replace(/^ws:\/\//i, "http://")
+    .replace(/^wss:\/\//i, "https://")
+    .replace(/\/+$/, "");
+}
+
+async function callMcpTool<T>(
+  serverUrl: string,
+  token: string,
+  toolName: string,
+  args: Record<string, unknown>,
+  fetchImpl: typeof fetch = fetch,
+): Promise<T> {
+  const base = normalizeServer(serverUrl);
+  const res = await fetchImpl(`${base}/mcp`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(token.trim() ? { Authorization: `Bearer ${token.trim()}` } : {}),
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: `${toolName}-${Date.now()}`,
+      method: "tools/call",
+      params: { name: toolName, arguments: args },
+    }),
+  });
+  if (!res.ok) {
+    let msg = `Sequence MCP failed (${res.status})`;
+    try {
+      const err = (await res.json()) as { error?: { message?: string } | string };
+      if (typeof err.error === "string") msg = err.error;
+      else if (err.error?.message) msg = err.error.message;
+    } catch {
+      /* ignore non-JSON body */
+    }
+    throw new SequenceClientError(msg, res.status);
+  }
+  const rpc = (await res.json()) as {
+    error?: { message?: string };
+    result?: {
+      structuredContent?: T;
+      content?: { type?: string; text?: string }[];
+      isError?: boolean;
+    };
+  };
+  if (rpc.error?.message) throw new SequenceClientError(rpc.error.message);
+  if (rpc.result?.isError) {
+    const firstText = rpc.result.content?.find((c) => typeof c.text === "string")?.text;
+    throw new SequenceClientError(firstText || `MCP tool ${toolName} returned an error`);
+  }
+  if (rpc.result?.structuredContent !== undefined) return rpc.result.structuredContent;
+  const textPart = rpc.result?.content?.find((c) => typeof c.text === "string")?.text;
+  if (textPart) {
+    try {
+      return JSON.parse(textPart) as T;
+    } catch {
+      return { text: textPart } as unknown as T;
+    }
+  }
+  return (rpc.result ?? {}) as unknown as T;
+}
+
+interface RawSnapshot {
+  readonly roomId?: string;
+  readonly sheetId?: string;
+  readonly title?: string;
+  readonly name?: string;
+  readonly columns?: readonly { id?: string; columnId?: string; name?: string; title?: string; system?: string }[];
+  readonly rows?: readonly { id?: string; rowId?: string; parentId?: string | null; cells?: Record<string, unknown> }[];
+  readonly cells?: readonly { rowId?: string; columnId?: string; value?: unknown; display?: unknown }[];
+}
+
+/** Normalize a raw `sheet.readSnapshot` payload into columns, rows, and display grid. */
+export function normalizeSequenceSnapshot(
+  raw: RawSnapshot,
+  roomId: string,
+  sheetId: string,
+): SequenceSheetSnapshot {
+  const colsRaw = Array.isArray(raw.columns) ? raw.columns : [];
+  const columns: SequenceSheetColumn[] = colsRaw.map((c, index) => ({
+    id: String(c.id ?? c.columnId ?? `col-${index + 1}`),
+    name: String(c.name ?? c.title ?? `Col ${index + 1}`),
+    index,
+    ...(typeof c.system === "string" ? { system: c.system } : {}),
+  }));
+  const rowsRaw = Array.isArray(raw.rows) ? raw.rows : [];
+  const rows: SequenceSheetRow[] = rowsRaw.map((r, index) => ({
+    id: String(r.id ?? r.rowId ?? `row-${index + 1}`),
+    index,
+    ...(r.parentId !== undefined ? { parentId: r.parentId } : {}),
+  }));
+
+  const cellMap = new Map<string, string>();
+  if (Array.isArray(raw.cells)) {
+    for (const c of raw.cells) {
+      if (!c.rowId || !c.columnId) continue;
+      cellMap.set(`${c.rowId}::${c.columnId}`, String(c.display ?? c.value ?? ""));
+    }
+  }
+  rowsRaw.forEach((r, rIdx) => {
+    const rId = rows[rIdx]!.id;
+    if (r.cells && typeof r.cells === "object") {
+      for (const [cId, val] of Object.entries(r.cells)) {
+        cellMap.set(`${rId}::${cId}`, val === null || val === undefined ? "" : String(val));
+      }
+    }
+  });
+
+  const grid: string[][] = [];
+  if (columns.length > 0) grid.push(columns.map((c) => c.name));
+  for (const r of rows) {
+    grid.push(columns.map((c) => cellMap.get(`${r.id}::${c.id}`) ?? ""));
+  }
+  return {
+    roomId: raw.roomId ?? roomId,
+    sheetId: raw.sheetId ?? sheetId,
+    ...(raw.title || raw.name ? { title: String(raw.title ?? raw.name) } : {}),
+    columns,
+    rows,
+    grid,
+  };
+}
+
+/** Read a live Sequence sheet snapshot via `POST /mcp` (`sheet.readSnapshot`). */
+export async function readSequenceSheet(
+  serverUrl: string,
+  token: string,
+  params: { roomId: string; sheetId: string },
+  fetchImpl: typeof fetch = fetch,
+): Promise<SequenceSheetSnapshot> {
+  const raw = await callMcpTool<RawSnapshot>(
+    serverUrl,
+    token,
+    "sheet.readSnapshot",
+    { roomId: params.roomId.trim(), sheetId: params.sheetId.trim() },
+    fetchImpl,
+  );
+  return normalizeSequenceSnapshot(raw, params.roomId.trim(), params.sheetId.trim());
+}
+
+/** Write cells into a live Sequence sheet via `sheet.writeCell`. */
+export async function writeSequenceCells(
+  serverUrl: string,
+  token: string,
+  params: { roomId: string; sheetId: string; writes: readonly SequenceCellWrite[] },
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ written: number }> {
+  let written = 0;
+  for (const w of params.writes) {
+    await callMcpTool(
+      serverUrl,
+      token,
+      "sheet.writeCell",
+      {
+        roomId: params.roomId.trim(),
+        sheetId: params.sheetId.trim(),
+        rowId: w.rowId,
+        columnId: w.columnId,
+        value: w.value,
+      },
+      fetchImpl,
+    );
+    written++;
+  }
+  return { written };
+}
+
+/** Append a new task/punch row into a live Sequence sheet/board via `sheet.addRow`. */
+export async function appendSequenceTaskRow(
+  serverUrl: string,
+  token: string,
+  params: { roomId: string; sheetId: string; cells: Record<string, string | number | boolean | null> },
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ rowId?: string }> {
+  return await callMcpTool<{ rowId?: string }>(
+    serverUrl,
+    token,
+    "sheet.addRow",
+    {
+      roomId: params.roomId.trim(),
+      sheetId: params.sheetId.trim(),
+      cells: params.cells,
+    },
+    fetchImpl,
+  );
+}
+
+function findColIndex(cols: readonly SequenceSheetColumn[], systems: string[], patterns: RegExp[]): number {
+  const bySys = cols.findIndex((c) => c.system && systems.includes(c.system));
+  if (bySys >= 0) return bySys;
+  return cols.findIndex((c) => patterns.some((p) => p.test(c.name)));
+}
+
+function parsePercent(raw: string): number {
+  const cleaned = raw.replace(/%/g, "").trim();
+  const n = Number(cleaned);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(100, n));
+}
+
+function parseDateMsSimple(raw: string): number | undefined {
+  const s = raw.trim();
+  if (!s) return undefined;
+  const ms = Date.parse(s.includes(" ") && !s.includes("T") ? s.replace(" ", "T") : s);
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
+/** Convert a live {@link SequenceSheetSnapshot} into a PDF-renderable {@link SequenceScheduleModel}. */
+export function sequenceSnapshotToScheduleModel(snapshot: SequenceSheetSnapshot): SequenceScheduleModel {
+  const hasHeader = snapshot.columns.length > 0 && snapshot.grid.length > snapshot.rows.length;
+  const dataOffset = hasHeader ? 1 : 0;
+  const nameIdx = Math.max(0, findColIndex(snapshot.columns, ["taskName", "name", "primary"], [/task/i, /name/i, /title/i]));
+  const startIdx = findColIndex(snapshot.columns, ["start", "actualStart"], [/^start$/i]);
+  const finishIdx = findColIndex(snapshot.columns, ["finish", "actualFinish"], [/^finish$/i, /^end$/i]);
+  const durIdx = findColIndex(snapshot.columns, ["duration"], [/duration/i, /^dur$/i]);
+  const pctIdx = findColIndex(snapshot.columns, ["percentCompleteDuration", "percentCompletePhysical"], [/%/i, /percent/i]);
+  const critIdx = findColIndex(snapshot.columns, ["critical"], [/critical/i]);
+
+  const parentSet = new Set(snapshot.rows.map((r) => r.parentId).filter((id): id is string => Boolean(id)));
+  const parentMap = new Map(snapshot.rows.map((r) => [r.id, r.parentId ?? null]));
+  const depthOf = (id: string) => {
+    let d = 0;
+    let cur = parentMap.get(id) ?? null;
+    while (cur && d < 8) {
+      d++;
+      cur = parentMap.get(cur) ?? null;
+    }
+    return d;
+  };
+
+  const tasks: SequenceTask[] = snapshot.rows.map((row, idx) => {
+    const cells = snapshot.grid[dataOffset + idx] ?? [];
+    const name = cells[nameIdx]?.trim() || `Row ${idx + 1}`;
+    const startMs = startIdx >= 0 ? parseDateMsSimple(cells[startIdx] ?? "") : undefined;
+    const finishMs = finishIdx >= 0 ? parseDateMsSimple(cells[finishIdx] ?? "") : undefined;
+    const durationText = durIdx >= 0 ? cells[durIdx]?.trim() || undefined : undefined;
+    const pct = pctIdx >= 0 && cells[pctIdx]?.trim() ? parsePercent(cells[pctIdx]!) : undefined;
+    const critRaw = critIdx >= 0 ? (cells[critIdx] ?? "").trim().toLowerCase() : "";
+    return {
+      id: row.id,
+      name,
+      indent: depthOf(row.id),
+      startMs,
+      finishMs,
+      durationText,
+      percentComplete: pct,
+      isSummary: parentSet.has(row.id),
+      isMilestone: !parentSet.has(row.id) && durationText === "0d",
+      critical: critRaw === "true" || critRaw === "1" || critRaw === "yes",
+    };
+  });
+
+  return {
+    title: snapshot.title || `Sequence Sheet (${snapshot.sheetId})`,
+    sourceFormat: "AMSQ",
+    tasks,
+  };
+}
+
+/**
+ * Match Redline Spaces against Sequence rows by name (exact first, then substring)
+ * and derive 4D visual overlay status from `% Complete`, status labels, and finish dates.
+ */
+export function matchSpacesToSequenceSnapshot(
+  spaces: readonly { id: string; name: string }[],
+  snapshot: SequenceSheetSnapshot,
+  nowMs = Date.now(),
+): SequenceSpaceMatch[] {
+  const hasHeader = snapshot.columns.length > 0 && snapshot.grid.length > snapshot.rows.length;
+  const dataOffset = hasHeader ? 1 : 0;
+  const nameIdx = Math.max(0, findColIndex(snapshot.columns, ["taskName", "name", "primary"], [/task/i, /name/i, /title/i]));
+  const pctIdx = findColIndex(snapshot.columns, ["percentCompleteDuration", "percentCompletePhysical"], [/%/i, /percent/i]);
+  const statusIdx = findColIndex(snapshot.columns, ["status"], [/status/i, /state/i]);
+  const finishIdx = findColIndex(snapshot.columns, ["finish", "actualFinish"], [/^finish$/i, /^end$/i]);
+
+  const rowsInfo = snapshot.rows.map((row, idx) => {
+    const cells = snapshot.grid[dataOffset + idx] ?? [];
+    return {
+      rowId: row.id,
+      taskName: (cells[nameIdx] ?? "").trim(),
+      pct: pctIdx >= 0 ? parsePercent(cells[pctIdx] ?? "") : 0,
+      statusRaw: statusIdx >= 0 ? (cells[statusIdx] ?? "").trim().toLowerCase() : "",
+      finishMs: finishIdx >= 0 ? parseDateMsSimple(cells[finishIdx] ?? "") : undefined,
+    };
+  });
+
+  const out: SequenceSpaceMatch[] = [];
+  for (const sp of spaces) {
+    const spLower = sp.name.trim().toLowerCase();
+    if (!spLower) continue;
+    const hit =
+      rowsInfo.find((r) => r.taskName.toLowerCase() === spLower) ??
+      rowsInfo.find((r) => r.taskName && (r.taskName.toLowerCase().includes(spLower) || spLower.includes(r.taskName.toLowerCase())));
+    if (!hit) continue;
+
+    let status: SequenceSpaceStatus;
+    if (hit.pct >= 100 || hit.statusRaw.includes("complete") || hit.statusRaw.includes("done")) {
+      status = "complete";
+    } else if (
+      hit.statusRaw.includes("delay") ||
+      hit.statusRaw.includes("late") ||
+      (hit.finishMs !== undefined && hit.finishMs < nowMs && hit.pct < 100)
+    ) {
+      status = "delayed";
+    } else if (hit.pct > 0 || hit.statusRaw.includes("progress") || hit.statusRaw.includes("active")) {
+      status = "in-progress";
+    } else {
+      status = "not-started";
+    }
+
+    out.push({
+      spaceId: sp.id,
+      spaceName: sp.name,
+      rowId: hit.rowId,
+      taskName: hit.taskName,
+      percentComplete: hit.pct,
+      status,
+    });
+  }
+  return out;
+}

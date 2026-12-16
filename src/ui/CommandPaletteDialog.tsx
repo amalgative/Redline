@@ -189,7 +189,24 @@ export function CommandPaletteDialog({ open, onClose }: { open: boolean; onClose
       { id: "file:export-docx", label: "Export as Document (.docx)…", category: "File", keywords: ["docx", "document", "text"], disabled: !hasDoc, disabledReason: noDocReason, run: () => shell.exportAs("docx") },
       { id: "file:export-pptx", label: "Export as Presentation (.pptx)…", category: "File", keywords: ["pptx", "slides", "deck"], disabled: !hasDoc, disabledReason: noDocReason, run: () => shell.exportAs("pptx") },
       { id: "file:export-xlsx", label: "Export as Spreadsheet (.xlsx)…", category: "File", keywords: ["xlsx", "spreadsheet", "takeoff", "workbook"], disabled: !hasDoc, disabledReason: noDocReason, run: () => shell.exportAs("xlsx") },
-      { id: "file:quantity-link", label: "Quantity Link (.xlsx)…", category: "File", keywords: ["quantity", "link", "xlsx", "takeoff", "workbook", "cells"], run: shell.openQuantityLink },
+      { id: "file:quantity-link", label: "Quantity Link (.xlsx / Sequence)…", category: "File", keywords: ["quantity", "link", "xlsx", "sequence", "takeoff", "workbook", "cells"], run: shell.openQuantityLink },
+      {
+        id: "sequence:send",
+        label: "Send to Sequence…",
+        category: "File",
+        keywords: ["sequence", "task", "schedule", "punch", "gantt", "mcp"],
+        run: () =>
+          bus.emit("sequence:sendOpen", {
+            title: useDocumentsStore.getState().getActive()?.name ?? "Redline Review Task",
+          }),
+      },
+      {
+        id: "sequence:pull-schedule",
+        label: "Pull Live Sequence Schedule to PDF…",
+        category: "Panel",
+        keywords: ["sequence", "schedule", "gantt", "pdf", "mcp", "collaboration"],
+        run: () => bus.emit("panel:open", { id: "collaboration" }),
+      },
       { id: "file:export-txt", label: "Export as Text…", category: "File", disabled: !hasDoc, disabledReason: noDocReason, run: () => shell.exportAs("txt") },
       { id: "file:print", label: "Print…", category: "File", keywords: ["printer", "pdf", "paper", "grayscale"], shortcut: `${MOD}+P`, disabled: !hasDoc, disabledReason: noDocReason, run: shell.printDocument },
     );

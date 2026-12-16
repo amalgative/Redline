@@ -16,6 +16,12 @@ import { EMPTY_SCENE, useSceneStore } from "../state/sceneStore";
 import { useSpacesStore } from "../state/spacesStore";
 import { Select } from "./common/Select";
 import { useModalEscape } from "./useModalEscape";
+import {
+  readSequenceSheet,
+  writeSequenceCells,
+  type SequenceSheetSnapshot,
+} from "../ipc/sequenceClient";
+import { defaultSequenceServerUrl, saveStoredSequenceTarget, tokenForSequenceServer } from "./SendToSequenceDialog";
 
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
@@ -79,16 +85,111 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
   const [cellRef, setCellRef] = useState("B2");
   const [busy, setBusy] = useState(false);
 
+  const [targetMode, setTargetMode] = useState<"xlsx" | "sequence">("xlsx");
+  const [seqServerUrl, setSeqServerUrl] = useState(() => defaultSequenceServerUrl());
+  const [seqRoomId, setSeqRoomId] = useState("");
+  const [seqSheetId, setSeqSheetId] = useState("");
+  const [seqSnapshot, setSeqSnapshot] = useState<SequenceSheetSnapshot | null>(null);
+  const [seqRowByBinding, setSeqRowByBinding] = useState<Record<string, string>>({});
+  const [seqColByBinding, setSeqColByBinding] = useState<Record<string, string>>({});
+
   useModalEscape(open && !busy, onClose, { capture: true });
 
   useEffect(() => {
     if (!open) return;
     if (!subject && availableSubjects.length > 0) setSubject(availableSubjects[0]!);
+    try {
+      const raw = localStorage.getItem("amalgative-sequence-link");
+      if (raw) {
+        const parsed = JSON.parse(raw) as { serverUrl?: string; roomId?: string; sheetId?: string };
+        if (!seqServerUrl && parsed.serverUrl) setSeqServerUrl(parsed.serverUrl);
+        if (!seqRoomId && parsed.roomId) setSeqRoomId(parsed.roomId);
+        if (!seqSheetId && parsed.sheetId) setSeqSheetId(parsed.sheetId);
+      }
+    } catch {
+      /* ignore storage errors */
+    }
     const id = window.setTimeout(() => dialogRef.current?.focus(), 0);
     return () => window.clearTimeout(id);
   }, [open, subject, availableSubjects]);
 
   if (!open) return null;
+
+  const loadSequenceSheet = async () => {
+    const srv = seqServerUrl.trim() || defaultSequenceServerUrl();
+    const roomId = seqRoomId.trim();
+    const sheetId = seqSheetId.trim();
+    if (!roomId || !sheetId) {
+      onError("Enter both Room ID and Sheet ID from Amalgative Sequence.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const token = tokenForSequenceServer(srv);
+      const snap = await readSequenceSheet(srv, token, { roomId, sheetId });
+      setSeqSnapshot(snap);
+      saveStoredSequenceTarget({ serverUrl: srv, roomId, sheetId });
+      // Seed default row/column picks for bindings that have not yet selected one.
+      if (snap.rows.length > 0 && snap.columns.length > 0) {
+        const defaultColId = snap.columns[Math.min(1, snap.columns.length - 1)]!.id;
+        setSeqRowByBinding((prev) => {
+          const next = { ...prev };
+          for (const b of bindings) {
+            if (!next[b.id]) {
+              const matchedIdx = snap.grid
+                .slice(1)
+                .findIndex((row) => row.some((cell) => cell.toLowerCase().includes(b.subject.toLowerCase())));
+              next[b.id] = matchedIdx >= 0 ? snap.rows[matchedIdx]!.id : snap.rows[0]!.id;
+            }
+          }
+          return next;
+        });
+        setSeqColByBinding((prev) => {
+          const next = { ...prev };
+          for (const b of bindings) {
+            if (!next[b.id]) next[b.id] = defaultColId;
+          }
+          return next;
+        });
+      }
+      onDone(`Loaded Sequence sheet "${snap.title || snap.sheetId}" (${snap.rows.length} rows).`);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const syncSequenceSheet = async () => {
+    if (!seqSnapshot) return;
+    const srv = seqServerUrl.trim() || defaultSequenceServerUrl();
+    const roomId = seqRoomId.trim();
+    const sheetId = seqSheetId.trim();
+    const fallbackRowId = seqSnapshot.rows[0]?.id ?? "";
+    const fallbackColId = seqSnapshot.columns[Math.min(1, seqSnapshot.columns.length - 1)]?.id ?? "";
+    const writes = bindings
+      .map((b) => ({
+        rowId: seqRowByBinding[b.id] || fallbackRowId,
+        columnId: seqColByBinding[b.id] || fallbackColId,
+        value: computeQuantityValue(b, sources),
+      }))
+      .filter((w) => !!w.rowId && !!w.columnId);
+    if (writes.length === 0) {
+      onError("Select at least one Sequence row and column.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const token = tokenForSequenceServer(srv);
+      const res = await writeSequenceCells(srv, token, { roomId, sheetId, writes });
+      saveStoredSequenceTarget({ serverUrl: srv, roomId, sheetId });
+      onDone(`Pushed ${res.written} live quantit${res.written === 1 ? "y" : "ies"} to Amalgative Sequence.`);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const loadWorkbook = async () => {
     setBusy(true);
@@ -186,24 +287,101 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-label="Quantity Link (.xlsx)"
+        aria-label="Quantity Link"
         onClick={(e) => e.stopPropagation()}
       >
         <header className="modal-head">
-          <strong>Quantity Link (.xlsx)</strong>
-          <span className="hint">{workbookName ? workbookName.split(/[/\\]/).pop() : "No target workbook loaded"}</span>
+          <strong>Quantity Link</strong>
+          <span className="hint">
+            {targetMode === "sequence"
+              ? seqSnapshot
+                ? `Sequence: ${seqSnapshot.title || seqSnapshot.sheetId}`
+                : "Amalgative Sequence (Live MCP)"
+              : workbookName
+                ? workbookName.split(/[/\\]/).pop()
+                : "Spreadsheet (.xlsx)"}
+          </span>
         </header>
         <div className="modal-body" style={{ display: "grid", gap: 10 }}>
-          <div className="frow">
-            <button type="button" className="tool" disabled={busy} onClick={() => void loadWorkbook()}>
-              Load Existing .xlsx…
+          <div style={{ display: "flex", gap: 6 }} role="tablist" aria-label="Quantity link target">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={targetMode === "xlsx"}
+              className={targetMode === "xlsx" ? "tool active" : "tool"}
+              data-testid="qlink-mode-xlsx"
+              onClick={() => setTargetMode("xlsx")}
+            >
+              Spreadsheet (.xlsx)
             </button>
-            <span className="hint">
-              {workbookBytes
-                ? `Loaded (${sheets.length} sheet${sheets.length === 1 ? "" : "s"}: ${sheets.join(", ")})`
-                : "Load a bid/estimate workbook to update cells directly while preserving formulas and styling."}
-            </span>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={targetMode === "sequence"}
+              className={targetMode === "sequence" ? "tool active" : "tool"}
+              data-testid="qlink-mode-sequence"
+              onClick={() => setTargetMode("sequence")}
+            >
+              Amalgative Sequence (Live)
+            </button>
           </div>
+
+          {targetMode === "xlsx" ? (
+            <div className="frow">
+              <button type="button" className="tool" disabled={busy} onClick={() => void loadWorkbook()}>
+                Load Existing .xlsx…
+              </button>
+              <span className="hint">
+                {workbookBytes
+                  ? `Loaded (${sheets.length} sheet${sheets.length === 1 ? "" : "s"}: ${sheets.join(", ")})`
+                  : "Load a bid/estimate workbook to update cells directly while preserving formulas and styling."}
+              </span>
+            </div>
+          ) : (
+            <div style={{ display: "grid", gap: 6 }}>
+              <div className="frow">
+                <span>Server URL</span>
+                <input
+                  type="url"
+                  className="pnl-inp"
+                  value={seqServerUrl}
+                  onChange={(e) => setSeqServerUrl(e.target.value)}
+                  placeholder="https://server.example.com"
+                />
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr auto", gap: 6, alignItems: "center" }}>
+                <input
+                  type="text"
+                  className="pnl-inp"
+                  value={seqRoomId}
+                  onChange={(e) => setSeqRoomId(e.target.value)}
+                  placeholder="Room ID"
+                  aria-label="Sequence room ID"
+                />
+                <input
+                  type="text"
+                  className="pnl-inp"
+                  value={seqSheetId}
+                  onChange={(e) => setSeqSheetId(e.target.value)}
+                  placeholder="Sheet ID"
+                  aria-label="Sequence sheet ID"
+                />
+                <button
+                  type="button"
+                  className="tool"
+                  disabled={busy || !seqRoomId.trim() || !seqSheetId.trim()}
+                  onClick={() => void loadSequenceSheet()}
+                >
+                  Load Sheet
+                </button>
+              </div>
+              <span className="hint">
+                {seqSnapshot
+                  ? `Loaded “${seqSnapshot.title || seqSnapshot.sheetId}” (${seqSnapshot.rows.length} rows, ${seqSnapshot.columns.length} columns)`
+                  : "Push live Redline takeoff totals directly into Amalgative Sequence cells via Server MCP."}
+              </span>
+            </div>
+          )}
 
           <fieldset style={{ border: "1px solid var(--border-subtle)", borderRadius: 6, padding: 10 }}>
             <legend className="hint">Add cell binding</legend>
@@ -284,14 +462,22 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
                     <th style={{ padding: "6px 8px" }}>Subject / Filter</th>
                     <th style={{ padding: "6px 8px" }}>Metric</th>
                     <th style={{ padding: "6px 8px" }}>Live Total</th>
-                    <th style={{ padding: "6px 8px" }}>Sheet</th>
-                    <th style={{ padding: "6px 8px" }}>Cell</th>
+                    <th style={{ padding: "6px 8px" }}>{targetMode === "sequence" ? "Sequence Row" : "Sheet"}</th>
+                    <th style={{ padding: "6px 8px" }}>{targetMode === "sequence" ? "Sequence Column" : "Cell"}</th>
                     <th style={{ padding: "6px 8px" }} />
                   </tr>
                 </thead>
                 <tbody>
                   {bindings.map((b) => {
                     const val = computeQuantityValue(b, sources);
+                    const rowOptions = (seqSnapshot?.rows ?? []).map((r, idx) => ({
+                      value: r.id,
+                      label: `${idx + 1}. ${(seqSnapshot?.grid[idx + 1]?.[0] || r.id).slice(0, 28)}`,
+                    }));
+                    const colOptions = (seqSnapshot?.columns ?? []).map((c) => ({
+                      value: c.id,
+                      label: c.name,
+                    }));
                     return (
                       <tr key={b.id} style={{ borderBottom: "1px solid var(--border-subtle)" }}>
                         <td style={{ padding: "5px 8px" }}>
@@ -301,22 +487,53 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
                         </td>
                         <td style={{ padding: "5px 8px" }}>{b.metric}</td>
                         <td style={{ padding: "5px 8px", fontVariantNumeric: "tabular-nums" }}>{val}</td>
-                        <td style={{ padding: "5px 8px" }}>
-                          <input
-                            type="text"
-                            style={{ width: 96 }}
-                            value={b.sheetName}
-                            onChange={(e) => updateBinding(b.id, { sheetName: e.target.value })}
-                          />
-                        </td>
-                        <td style={{ padding: "5px 8px" }}>
-                          <input
-                            type="text"
-                            style={{ width: 64 }}
-                            value={b.cellRef}
-                            onChange={(e) => updateBinding(b.id, { cellRef: e.target.value.toUpperCase() })}
-                          />
-                        </td>
+                        {targetMode === "sequence" ? (
+                          <>
+                            <td style={{ padding: "5px 8px" }}>
+                              {seqSnapshot && rowOptions.length > 0 ? (
+                                <Select<string>
+                                  value={seqRowByBinding[b.id] || rowOptions[0]!.value}
+                                  ariaLabel="Sequence row"
+                                  onChange={(v) => setSeqRowByBinding((p) => ({ ...p, [b.id]: v }))}
+                                  options={rowOptions}
+                                />
+                              ) : (
+                                <span className="hint">Load sheet</span>
+                              )}
+                            </td>
+                            <td style={{ padding: "5px 8px" }}>
+                              {seqSnapshot && colOptions.length > 0 ? (
+                                <Select<string>
+                                  value={seqColByBinding[b.id] || colOptions[0]!.value}
+                                  ariaLabel="Sequence column"
+                                  onChange={(v) => setSeqColByBinding((p) => ({ ...p, [b.id]: v }))}
+                                  options={colOptions}
+                                />
+                              ) : (
+                                <span className="hint">—</span>
+                              )}
+                            </td>
+                          </>
+                        ) : (
+                          <>
+                            <td style={{ padding: "5px 8px" }}>
+                              <input
+                                type="text"
+                                style={{ width: 96 }}
+                                value={b.sheetName}
+                                onChange={(e) => updateBinding(b.id, { sheetName: e.target.value })}
+                              />
+                            </td>
+                            <td style={{ padding: "5px 8px" }}>
+                              <input
+                                type="text"
+                                style={{ width: 64 }}
+                                value={b.cellRef}
+                                onChange={(e) => updateBinding(b.id, { cellRef: e.target.value.toUpperCase() })}
+                              />
+                            </td>
+                          </>
+                        )}
                         <td style={{ padding: "5px 8px", textAlign: "right" }}>
                           <button type="button" className="tool" onClick={() => removeBinding(b.id)}>
                             Remove
@@ -331,24 +548,37 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
           </div>
         </div>
         <footer className="modal-foot">
-          <button
-            type="button"
-            className="tool"
-            disabled={busy || bindings.length === 0}
-            onClick={() => void createLinkedWorkbook()}
-          >
-            Create Linked .xlsx…
-          </button>
+          {targetMode === "xlsx" ? (
+            <button
+              type="button"
+              className="tool"
+              disabled={busy || bindings.length === 0}
+              onClick={() => void createLinkedWorkbook()}
+            >
+              Create Linked .xlsx…
+            </button>
+          ) : null}
           <span className="spacer" />
           <button type="button" className="tool" onClick={onClose}>Cancel</button>
-          <button
-            type="button"
-            className="btn"
-            disabled={busy || !workbookBytes || bindings.length === 0}
-            onClick={() => void syncLoadedWorkbook()}
-          >
-            {busy ? "Syncing…" : "Sync & Save .xlsx…"}
-          </button>
+          {targetMode === "sequence" ? (
+            <button
+              type="button"
+              className="btn"
+              disabled={busy || !seqSnapshot || bindings.length === 0}
+              onClick={() => void syncSequenceSheet()}
+            >
+              {busy ? "Pushing…" : "Push Quantities to Sequence"}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn"
+              disabled={busy || !workbookBytes || bindings.length === 0}
+              onClick={() => void syncLoadedWorkbook()}
+            >
+              {busy ? "Syncing…" : "Sync & Save .xlsx…"}
+            </button>
+          )}
         </footer>
       </div>
     </div>

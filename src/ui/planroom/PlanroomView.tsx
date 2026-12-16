@@ -17,7 +17,12 @@ import { useSettingsStore } from "../../state/settingsStore";
 import { useServerAuthStore } from "../../state/serverAuthStore";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { confirmAction } from "../../state/confirmStore";
-import { pickSavePdf, writeFileBytes } from "../../ipc/commands";
+import { hasTauri, pickSaveAnyFile, pickSavePdf, writeFileBytes } from "../../ipc/commands";
+import { buildDraftPickupPackage, carryOpenPickupsToRevision } from "../../engine/interop/draftPickups";
+import { readMarkupsPayload } from "../../engine/export/exportPdf";
+import { useSceneStore } from "../../state/sceneStore";
+import { AddMarkupsCommand } from "../../engine/commands/markupCommands";
+import { history as cmdHistory } from "../../engine/commands/history";
 import { mayTakePlanroom, type PlanroomFileSummary, type PlanroomRole } from "../../ipc/planroomProtocol";
 import {
   closePlanroomFile,
@@ -252,6 +257,8 @@ function OpenPlanroom() {
     return [
       { label: "Open", onClick: () => void openPlanroomFile(f.fileId) },
       { label: "History", onClick: () => { setHistory(f.fileId); void loadHistory(f.fileId); } },
+      ...(f.currentVersion >= 2 ? [{ label: "Back-Check Pickups vs Previous Version", onClick: () => void backCheckPickups(f) }] : []),
+      ...(rooms[f.fileId] ? [{ label: "Export Pickups for Draft (.json)…", onClick: () => void exportFilePickups(f) }] : []),
       { label: "Download a copy…", onClick: () => void download(f.fileId, f.name).then(setNote) },
       ...(may("share") ? [{ label: "Share a link…", onClick: () => openPlanroomDialog({ kind: "share", fileId: f.fileId }) }] : []),
       ...(may("startHuddle") ? [{ label: "Start a Huddle from this…", onClick: () => openPlanroomDialog({ kind: "huddle", pinned: { fileId: f.fileId, version: f.currentVersion } }) }] : []),
@@ -267,6 +274,58 @@ function OpenPlanroom() {
       ] : []),
       ...(may("deleteFile") ? [{ label: "Delete…", onClick: () => void del(f) }] : []),
     ];
+  };
+
+  const backCheckPickups = async (f: PlanroomFileSummary) => {
+    const prevVersion = f.currentVersion - 1;
+    if (prevVersion < 1) return;
+    setNote(`Fetching v${prevVersion} markups for back-check…`);
+    let docId = usePlanroomStore.getState().rooms[f.fileId]?.localDocId;
+    if (!docId) {
+      const opened = await openPlanroomFile(f.fileId);
+      if (!opened) {
+        setNote("Could not open current revision for back-check.");
+        return;
+      }
+      docId = usePlanroomStore.getState().rooms[f.fileId]?.localDocId;
+    }
+    if (!docId) return;
+    const prev = await fetchVersionBytes(f.fileId, prevVersion);
+    if (!prev.ok) {
+      setNote(prev.message);
+      return;
+    }
+    const payload = await readMarkupsPayload(prev.bytes).catch(() => null);
+    const carried = carryOpenPickupsToRevision(payload?.markups ?? [], `v${prevVersion}`);
+    if (carried.length === 0) {
+      setNote(`No open pickups found in v${prevVersion}.`);
+      return;
+    }
+    cmdHistory.execute(new AddMarkupsCommand(docId, carried));
+    setNote(`Carried ${carried.length} open pickup${carried.length === 1 ? "" : "s"} from v${prevVersion} onto v${f.currentVersion}.`);
+  };
+
+  const exportFilePickups = async (f: PlanroomFileSummary) => {
+    const docId = usePlanroomStore.getState().rooms[f.fileId]?.localDocId;
+    if (!docId) return;
+    const markups = useSceneStore.getState().scenes[docId]?.markups ?? [];
+    const pkg = buildDraftPickupPackage(markups, f.name, { onlyOpen: true });
+    const fileName = `${f.name.replace(/\.pdf$/i, "")}.pickups.json`;
+    const bytes = new TextEncoder().encode(JSON.stringify(pkg, null, 2));
+    if (hasTauri()) {
+      const outPath = await pickSaveAnyFile(fileName);
+      if (!outPath) return;
+      await writeFileBytes(outPath, bytes);
+    } else {
+      const blob = new Blob([bytes], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+    setNote(`Exported ${pkg.count} open pickup${pkg.count === 1 ? "" : "s"} for Amalgative Draft.`);
   };
 
   const undo = async (f: PlanroomFileSummary) => {

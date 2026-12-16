@@ -19,6 +19,25 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.7 R — 2026-12-16
+### Added
+
+- **Amalgative Draft Auto-Calibration & Sheet Labels**: opening a PDF plotted by Amalgative Draft automatically reads embedded per-sheet scales and sheet names (`amalgative:draft-meta=v1`) and calibrates each page unless already calibrated in an `.amed` sidecar.
+- **Collaboration Handoff Links**: launch URLs from Amalgative Draft or the web (`amalgative-redline://planroom|huddle` or `/?collab=planroom|huddle&...`) open the **Collaboration** panel, prefill the Join dialog, strip query parameters cleanly, and open pinned files once joined.
+- **Draft Pickup Round-Trip & Revision Back-Check**: mark items **For Pickup** or **Back-Checked** from the Markups List context menu, export open pickups for Amalgative Draft (`.pickups.json`) from Markups List or Plan Room, and run **Back-Check Pickups vs Previous Version** in Plan Room to carry unresolved pickups onto new revisions.
+- **Amalgative Sequence Live MCP Integrations**: added **Amalgative Sequence (Live)** mode in **Quantity Link** to push live takeoff totals directly into Sequence cells, **Send to Sequence…** from markups, flags, and the Command Palette, **Pull Live Sequence Schedule to PDF** in **Collaboration ▸ Server**, and **4D Sync** in **Spaces** to colour-code zones by schedule task status with one-click colour restore.
+
+### Changed
+
+### Fixed
+
+- **macOS Desktop Build**: removed Windows-only scanner symbols (`temp_scan_png`, `FileCleanupGuard`) from the macOS compilation branch in `scanner.rs` so macOS `.dmg` and updater archives compile cleanly.
+- **Stylesheet Cleanup**: removed a stray extra closing brace in the theme stylesheet.
+
+### Removed
+
+---
+
 ## 0.9.6 R — 2026-12-16
 ### Added
 

@@ -79,6 +79,10 @@ const HotFoldersDialog = lazy(() => import("./HotFoldersDialog").then((m) => ({ 
 import { useLegendStore } from "../state/legendStore";
 const LegendDialog = lazy(() => import("./LegendDialog").then((m) => ({ default: m.LegendDialog })));
 const QuantityLinkDialog = lazy(() => import("./QuantityLinkDialog").then((m) => ({ default: m.QuantityLinkDialog })));
+const SendToSequenceDialog = lazy(() => import("./SendToSequenceDialog").then((m) => ({ default: m.SendToSequenceDialog })));
+import type { SendToSequenceInitial } from "./SendToSequenceDialog";
+import { readDraftPlotPdfMeta, draftSheetToCalibration } from "../engine/interop/draftPdfMeta";
+import { consumeCollabHandoffFromWindow, setPendingCollabHandoff, type CollabHandoffTarget } from "../engine/interop/collabHandoff";
 const FormResponseExportDialog = lazy(() =>
   import("./FormResponseExportDialog").then((m) => ({ default: m.FormResponseExportDialog })),
 );
@@ -906,6 +910,9 @@ export default function App() {
   const [optimize, setOptimize] = useState<{ mode: OptimizeMode } | null>(null);
   const [sanitizeOpen, setSanitizeOpen] = useState(false);
   const [quantityLinkOpen, setQuantityLinkOpen] = useState(false);
+  const [sendSequenceReq, setSendSequenceReq] = useState<SendToSequenceInitial | null>(null);
+  const handoffRef = useRef<CollabHandoffTarget | null>(null);
+  useEffect(() => bus.on("sequence:sendOpen", (req) => setSendSequenceReq(req)), []);
   const [collectFormDataOpen, setCollectFormDataOpen] = useState(false);
   const [pdfaOpen, setPdfaOpen] = useState(false);
   const [preflightOpen, setPreflightOpen] = useState(false);
@@ -2857,6 +2864,40 @@ export default function App() {
       // Page reorder/insert/delete/rotate mutate THIS, not the source PDF, until
       // export flattens it back (engine/state/pageModelStore.ts).
       usePageModelStore.getState().setModel(id, identityModel(pageCount));
+      // Amalgative Draft plot PDFs embed per-sheet scales and sheet names in
+      // Keywords (`amalgative:draft-meta=v1`). Apply them automatically unless
+      // an .amed sidecar or saved payload already calibrated this document.
+      if (!(calibration && hasCalibrationState(calibration))) {
+        void readDraftPlotPdfMeta(pdfBytes).then((meta) => {
+          if (!meta || !meta.sheets.length || !docRegistry.get(id)) return;
+          const calStore = useCalibrationStore.getState();
+          let firstCal: ReturnType<typeof draftSheetToCalibration> | null = null;
+          let applied = 0;
+          const currentModel = usePageModelStore.getState().modelOf(id);
+          let nextModel = currentModel;
+          let modelChanged = false;
+          for (const sheet of meta.sheets) {
+            const pageIdx = sheet.page >= 1 ? sheet.page - 1 : 0;
+            if (pageIdx < 0 || pageIdx >= pageCount) continue;
+            const cal = draftSheetToCalibration(sheet, meta.units);
+            if (!firstCal) firstCal = cal;
+            calStore.setPage(id, pageIdx, cal);
+            applied++;
+            if (sheet.name && nextModel[pageIdx] && !nextModel[pageIdx]!.label) {
+              if (!modelChanged) {
+                nextModel = currentModel.slice();
+                modelChanged = true;
+              }
+              nextModel[pageIdx] = { ...nextModel[pageIdx]!, label: sheet.name };
+            }
+          }
+          if (firstCal) calStore.setDefault(id, firstCal);
+          if (modelChanged) usePageModelStore.getState().setModel(id, nextModel);
+          if (applied > 0) {
+            setNotice(`Applied Draft calibration (${applied} sheet${applied === 1 ? "" : "s"}).`);
+          }
+        });
+      }
       // Pull in the PDF's OWN annotations (a sheet marked up in Revu/Acrobat)
       // as editable markups. In the background: on a large set this walks every
       // page, and the document should open immediately regardless.
@@ -4004,7 +4045,9 @@ export default function App() {
     () =>
       bus.on("panel:open", ({ id }) => {
         if (!(id in TOGGLEABLE)) return;
-        if (!dockApiRef.current?.getPanel(id)) togglePanel(id as PanelId);
+        const existing = dockApiRef.current?.getPanel(id);
+        if (!existing) togglePanel(id as PanelId);
+        else existing.api.setActive();
       }),
     [togglePanel],
   );
@@ -4617,6 +4660,14 @@ export default function App() {
     addEmptyPanel(api, s.layout, uiScale);
     // Open the configured startup drawer (once settings have also loaded).
     tryOpenStartupPanel();
+    const handoff = handoffRef.current ?? consumeCollabHandoffFromWindow();
+    if (handoff) {
+      handoffRef.current = handoff;
+      setPendingCollabHandoff(handoff);
+      if (!api.getPanel("collaboration")) togglePanel("collaboration");
+      else api.getPanel("collaboration")!.api.setActive();
+      bus.emit("collab:handoff", handoff);
+    }
 
     // dockview's active viewport panel is the single source of truth for the
     // active document — but activating a chrome panel (tools) must not clear it.
@@ -4692,7 +4743,7 @@ export default function App() {
       bus.emit("layout:changed", undefined);
     });
     setDockReady(true);
-  }, [tryOpenStartupPanel]);
+  }, [tryOpenStartupPanel, togglePanel]);
 
   return (
     <ShellContext.Provider value={shell}>
@@ -4860,6 +4911,15 @@ export default function App() {
             <QuantityLinkDialog
               open
               onClose={() => setQuantityLinkOpen(false)}
+              onDone={(m) => { setError(null); setNotice(m); }}
+              onError={(m) => setError(m)}
+            />
+          )}
+          {sendSequenceReq && (
+            <SendToSequenceDialog
+              open
+              initial={sendSequenceReq}
+              onClose={() => setSendSequenceReq(null)}
               onDone={(m) => { setError(null); setNotice(m); }}
               onError={(m) => setError(m)}
             />

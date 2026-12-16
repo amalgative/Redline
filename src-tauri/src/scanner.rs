@@ -1,12 +1,17 @@
 //! Track 7C — Native hardware scanner bridge (Linux SANE, macOS Image Capture, Windows WIA).
 
+#[cfg(target_os = "windows")]
 use std::path::PathBuf;
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use std::process::Command;
+#[cfg(target_os = "windows")]
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 use base64::Engine;
 use serde::Serialize;
 
+#[cfg(target_os = "windows")]
 static SCAN_SEQ: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Serialize)]
@@ -53,6 +58,7 @@ fn normalize_color_mode(mode: &str) -> &'static str {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn parse_scanimage_list(stdout: &str) -> Vec<ScannerDevice> {
     let mut devices = Vec::new();
     for line in stdout.lines() {
@@ -246,13 +252,13 @@ pub fn scanner_acquire(device_id: String, dpi: u32, color_mode: String) -> Resul
 
     #[cfg(target_os = "macos")]
     {
-        let _ = (dev, clamped_dpi, mode, temp_scan_png, FileCleanupGuard(PathBuf::new()));
+        let _ = (dev, clamped_dpi, mode);
         Err("macOS direct capture uses Image Capture. Click Open OS Scan App… and import the PDF or image.".to_string())
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
-        let _ = (dev, clamped_dpi, mode, temp_scan_png, FileCleanupGuard(PathBuf::new()));
+        let _ = (dev, clamped_dpi, mode);
         Err("Hardware scanning is unavailable on this platform.".to_string())
     }
 }

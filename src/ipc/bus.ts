@@ -1,4 +1,5 @@
 import type { ViewportState } from "../engine/viewport/ViewportTransform";
+import type { CollabHandoffTarget } from "../engine/interop/collabHandoff";
 
 /**
  * Minimal typed pub/sub — the seed of the "central conductor" (spec §61).
@@ -454,6 +455,15 @@ export type AppEvents = {
   };
   /** Open the Keyboard Shortcuts Reference modal dialog. */
   "ui:openShortcuts": void;
+  /** Route a Draft/web URL handoff directly into Collaboration (Plan Room / Huddle). */
+  "collab:handoff": CollabHandoffTarget;
+  /** Open the Send-to-Sequence task/punch dialog prefilled with item context. */
+  "sequence:sendOpen": {
+    title: string;
+    notes?: string;
+    markupId?: string;
+    page?: number;
+  };
 };
 
 export const bus = new EventBus<AppEvents>();

@@ -276,6 +276,15 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
       ? []
       : [{ label: "Action…", onClick: () => { setPickedRect(null); setActionFor(v); } }]),
     { label: "Properties…", onClick: () => setPropsFor(v) },
+    {
+      label: "Send to Sequence…",
+      onClick: () =>
+        bus.emit("sequence:sendOpen", {
+          title: v.title || "Flag",
+          notes: `Flag on page ${v.page + 1}`,
+          page: v.page,
+        }),
+    },
     { label: "Delete", onClick: () => remove(v), separatorBefore: true },
   ];
 

@@ -10,15 +10,15 @@ import { DeleteSpaceCommand, SpacesCommand } from "../../engine/commands/spaceCo
 import { useFlagsStore } from "../../state/flagsStore";
 import { useLinksStore } from "../../state/linksStore";
 import { resolvePageLabel } from "../../state/pageModelStore";
-import {
-  applySpaceDelete,
-  markupsInSpace,
-  spaceBounds, type Space,
-} from "../../engine/spaces/spaces";
+import { applySpaceDelete, markupsInSpace, spaceBounds, type Space } from "../../engine/spaces/spaces";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
 import { promptAction } from "../../state/promptStore";
 import { conductor } from "../../engine/conductor/conductor";
 import { PanelMenu, actionItem, usePanelMenu } from "./panelMenu";
+import { SPACE_STATUS_COLORS, matchSpacesToSequenceSnapshot, readSequenceSheet } from "../../ipc/sequenceClient";
+import {
+  defaultSequenceServerUrl, saveStoredSequenceTarget, tokenForSequenceServer,
+} from "../SendToSequenceDialog";
 
 /**
  * Spaces panel (Feature_list.md §137, §1630-1634).
@@ -50,6 +50,12 @@ export function SpacesPanel({ api }: { api: DockviewPanelApi }) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
+  const [seqOpen, setSeqOpen] = useState(false);
+  const [seqServer, setSeqServer] = useState(() => defaultSequenceServerUrl());
+  const [seqRoomId, setSeqRoomId] = useState("");
+  const [seqSheetId, setSeqSheetId] = useState("");
+  const [seqBusy, setSeqBusy] = useState(false);
+  const [savedColors, setSavedColors] = useState<Record<string, string> | null>(null);
   // ⚠ Carries the Space, not just its id: the row it was opened on is the thing
   // the items act on, and re-deriving it from `sel` would break the moment the
   // list re-sorts under an open menu.
@@ -229,7 +235,129 @@ export function SpacesPanel({ api }: { api: DockviewPanelApi }) {
         >
           Delete
         </button>
+        <button
+          type="button"
+          className={seqOpen ? "tool active" : "tool"}
+          data-testid="spaces-sequence-sync-toggle"
+          onClick={() => setSeqOpen((o) => !o)}
+          title="Sync Space colours to 4D task status in Amalgative Sequence"
+        >
+          4D Sync
+        </button>
       </div>
+
+      {seqOpen && (
+        <div className="pnl-section" data-testid="spaces-sequence-sync">
+          <div className="pnl-subhead">
+            <span>4D Sequence Sync</span>
+          </div>
+          <div style={{ display: "grid", gap: 4 }}>
+            <input
+              type="url"
+              className="pnl-inp"
+              value={seqServer}
+              onChange={(e) => setSeqServer(e.target.value)}
+              placeholder="Sequence Server URL"
+              aria-label="Sequence server URL"
+            />
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4 }}>
+              <input
+                type="text"
+                className="pnl-inp"
+                value={seqRoomId}
+                onChange={(e) => setSeqRoomId(e.target.value)}
+                placeholder="Room ID"
+                aria-label="Sequence room ID"
+              />
+              <input
+                type="text"
+                className="pnl-inp"
+                value={seqSheetId}
+                onChange={(e) => setSeqSheetId(e.target.value)}
+                placeholder="Sheet ID"
+                aria-label="Sequence sheet ID"
+              />
+            </div>
+            <div className="pnl-btnrow">
+              <button
+                type="button"
+                className="pnl-btn pnl-btn--sm"
+                disabled={seqBusy || !activeDocId || spaces.length === 0 || !seqRoomId.trim() || !seqSheetId.trim()}
+                onClick={() => {
+                  if (!activeDocId) return;
+                  const srv = seqServer.trim() || defaultSequenceServerUrl();
+                  const roomId = seqRoomId.trim();
+                  const sheetId = seqSheetId.trim();
+                  setSeqBusy(true);
+                  setError(null);
+                  setNotice(null);
+                  void (async () => {
+                    try {
+                      const token = tokenForSequenceServer(srv);
+                      const snap = await readSequenceSheet(srv, token, { roomId, sheetId });
+                      saveStoredSequenceTarget({ serverUrl: srv, roomId, sheetId });
+                      const matches = matchSpacesToSequenceSnapshot(spaces, snap);
+                      if (matches.length === 0) {
+                        setNotice("No Space names matched Sequence rows.");
+                        return;
+                      }
+                      const byId = new Map(matches.map((m) => [m.spaceId, m]));
+                      if (!savedColors) {
+                        const snapshotColors: Record<string, string> = {};
+                        for (const s of spaces) snapshotColors[s.id] = s.color;
+                        setSavedColors(snapshotColors);
+                      }
+                      history.execute(
+                        new SpacesCommand(activeDocId, "4D Sequence Sync", () => {
+                          const store = useSpacesStore.getState();
+                          for (const s of spaces) {
+                            const hit = byId.get(s.id);
+                            if (hit) store.replace(activeDocId, { ...s, color: SPACE_STATUS_COLORS[hit.status] });
+                          }
+                        }),
+                      );
+                      setNotice(`Synced ${matches.length} Space${matches.length === 1 ? "" : "s"} from Sequence.`);
+                    } catch (e) {
+                      setError(e instanceof Error ? e.message : String(e));
+                    } finally {
+                      setSeqBusy(false);
+                    }
+                  })();
+                }}
+              >
+                {seqBusy ? "Syncing…" : "Sync Colours"}
+              </button>
+              {savedColors && activeDocId ? (
+                <button
+                  type="button"
+                  className="pnl-btn pnl-btn--sm"
+                  onClick={() => {
+                    const restore = savedColors;
+                    history.execute(
+                      new SpacesCommand(activeDocId, "Restore Space Colours", () => {
+                        const store = useSpacesStore.getState();
+                        for (const s of store.ofDoc(activeDocId).spaces) {
+                          if (restore[s.id]) store.replace(activeDocId, { ...s, color: restore[s.id]! });
+                        }
+                      }),
+                    );
+                    setSavedColors(null);
+                    setNotice("Restored original Space colours.");
+                  }}
+                >
+                  Restore Colours
+                </button>
+              ) : null}
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, fontSize: 10 }}>
+              <span><span className="pnl-flag-chip" style={{ background: SPACE_STATUS_COLORS.complete }} /> Complete</span>
+              <span><span className="pnl-flag-chip" style={{ background: SPACE_STATUS_COLORS["in-progress"] }} /> Active</span>
+              <span><span className="pnl-flag-chip" style={{ background: SPACE_STATUS_COLORS.delayed }} /> Delayed</span>
+              <span><span className="pnl-flag-chip" style={{ background: SPACE_STATUS_COLORS["not-started"] }} /> Upcoming</span>
+            </div>
+          </div>
+        </div>
+      )}
 
       {spaces.length >= 4 && (
         <div className="pnl-toolbar">
