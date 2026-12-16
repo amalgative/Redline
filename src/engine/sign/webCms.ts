@@ -16,11 +16,14 @@ import {
   derUtcTime,
   parseDerNode,
   parseX509Cert,
+  sha256,
   type DerNode,
   type ParsedX509,
 } from "./webAsn1";
+import { parseTstInfoImprint } from "./webTimestamp";
 
 const OID_DATA = "1.2.840.113549.1.7.1";
+const OID_TST_INFO = "1.2.840.113549.1.9.16.1.4";
 const OID_SIGNED_DATA = "1.2.840.113549.1.7.2";
 const OID_SHA1 = "1.3.14.3.2.26";
 const OID_SHA256 = "2.16.840.1.101.3.4.2.1";
@@ -69,8 +72,10 @@ function hashForOid(oid: string): "SHA-1" | "SHA-256" | "SHA-384" | "SHA-512" | 
 export async function buildCmsSignedData(opts: {
   digestSha256: Uint8Array;
   certDer: Uint8Array;
+  chainDers?: Uint8Array[];
   privateKey: CryptoKey;
   signingTime: Date;
+  fetchTimestampToken?: (sigDigestSha256: Uint8Array) => Promise<Uint8Array>;
 }): Promise<Uint8Array> {
   const parsed = parseX509Cert(opts.certDer);
   const sha256Alg = derSeq(derOid(OID_SHA256), derNull());
@@ -88,22 +93,24 @@ export async function buildCmsSignedData(opts: {
     await globalThis.crypto.subtle.sign("RSASSA-PKCS1-v1_5", opts.privateKey, asArrayBuffer(signedAttrsSet)),
   );
 
+  let unsignedAttrsImplicit: Uint8Array | null = null;
+  if (opts.fetchTimestampToken) {
+    const sigDigest = await sha256(signature);
+    const tokenDer = await opts.fetchTimestampToken(sigDigest);
+    unsignedAttrsImplicit = derImplicitSeq(1, derSeq(derOid(OID_TIMESTAMP_TOKEN), derSet(tokenDer)));
+  }
+
   const sid = derSeq(parsed.issuerRaw, parsed.serialRaw);
   const sigAlg = derSeq(derOid(OID_RSA), derNull());
-  const signerInfo = derSeq(
-    derInt(1),
-    sid,
-    sha256Alg,
-    signedAttrsImplicit,
-    sigAlg,
-    derOctetString(signature),
-  );
+  const signerInfo = unsignedAttrsImplicit
+    ? derSeq(derInt(1), sid, sha256Alg, signedAttrsImplicit, sigAlg, derOctetString(signature), unsignedAttrsImplicit)
+    : derSeq(derInt(1), sid, sha256Alg, signedAttrsImplicit, sigAlg, derOctetString(signature));
 
   const signedData = derSeq(
     derInt(1),
     derSet(sha256Alg),
     derSeq(derOid(OID_DATA)),
-    derImplicitSeq(0, opts.certDer),
+    derImplicitSeq(0, opts.certDer, ...(opts.chainDers ?? [])),
     derSet(signerInfo),
   );
 
@@ -205,6 +212,7 @@ async function isCertTrusted(
   leaf: ParsedX509,
   embeddedCerts: ParsedX509[],
   trustedDers: Uint8Array[],
+  extraCertDers: Uint8Array[] = [],
 ): Promise<boolean> {
   if (trustedDers.length === 0) return false;
   const trustedParsed: ParsedX509[] = [];
@@ -217,21 +225,39 @@ async function isCertTrusted(
       // Skip malformed trusted entry
     }
   }
+  const pool: ParsedX509[] = [...embeddedCerts];
+  for (const d of extraCertDers) {
+    try {
+      const p = parseX509Cert(d);
+      if (!pool.some((x) => bytesEqual(x.der, p.der))) pool.push(p);
+    } catch {
+      // Skip malformed pool entry
+    }
+  }
+
   const verifyChild = async (child: ParsedX509, parent: ParsedX509): Promise<boolean> => {
     if (!bytesEqual(child.issuerRaw, parent.subjectRaw)) return false;
     const res = await verifySignatureWithCert(parent, child.sigAlgOid, child.sigAlgOid, child.signatureBytes, child.tbsRaw);
     return res.valid && !res.unsupported;
   };
-  for (const tp of trustedParsed) {
-    if (await verifyChild(leaf, tp)) return true;
-  }
-  // One intermediate CA hop inside embedded SignedData certificates
-  for (const mid of embeddedCerts) {
-    if (bytesEqual(mid.der, leaf.der)) continue;
-    if (!(await verifyChild(leaf, mid))) continue;
-    for (const tp of trustedParsed) {
-      if (bytesEqual(mid.der, tp.der) || (await verifyChild(mid, tp))) return true;
+
+  let frontier: ParsedX509[] = [leaf];
+  const visited: ParsedX509[] = [leaf];
+  for (let hop = 0; hop < 6 && frontier.length > 0; hop++) {
+    const next: ParsedX509[] = [];
+    for (const cur of frontier) {
+      for (const tp of trustedParsed) {
+        if (bytesEqual(cur.der, tp.der) || (await verifyChild(cur, tp))) return true;
+      }
+      for (const cand of pool) {
+        if (visited.some((v) => bytesEqual(v.der, cand.der))) continue;
+        if (await verifyChild(cur, cand)) {
+          visited.push(cand);
+          next.push(cand);
+        }
+      }
     }
+    frontier = next;
   }
   return false;
 }
@@ -254,13 +280,15 @@ function failFindings(overrides: Partial<Omit<CryptoFindings, "field" | "coversW
 }
 
 /**
- * Verify a PDF detached PKCS#7 / CMS signature locally using WebCrypto against
- * user-imported trusted certificates.
+ * Verify a PDF detached PKCS#7 / CMS signature (or RFC 3161 `/DocTimeStamp`)
+ * locally using WebCrypto against user-imported trusted certificates and `/DSS`.
  */
 export async function verifyCmsSignature(opts: {
   cmsDer: Uint8Array;
   coveredBytes: Uint8Array;
   trustedCertDers: Uint8Array[];
+  extraCertDers?: Uint8Array[];
+  isDocTimeStamp?: boolean;
 }): Promise<Omit<CryptoFindings, "field" | "coversWholeDocument" | "bytesAfter">> {
   let contentInfo: DerNode;
   try {
@@ -279,6 +307,17 @@ export async function verifyCmsSignature(opts: {
   const signedData = contentInfo.children[1].children[0];
   if (!signedData || signedData.tag !== 0x30 || signedData.children.length < 4) {
     return failFindings({ unsupported: "Malformed CMS SignedData." });
+  }
+
+  const encapInfo = signedData.children[2];
+  const encapOid = encapInfo?.children[0] ? decodeOid(encapInfo.children[0].content) : "";
+  const isTstToken = opts.isDocTimeStamp || encapOid === OID_TST_INFO;
+  let tstInfoBytes: Uint8Array | null = null;
+  if (isTstToken) {
+    const eContent = encapInfo?.children[1]?.children[0];
+    if (eContent && eContent.tag === 0x04) {
+      tstInfoBytes = eContent.content;
+    }
   }
 
   const certs: ParsedX509[] = [];
@@ -339,34 +378,74 @@ export async function verifyCmsSignature(opts: {
     return failFindings({ unsupported: "Signer certificate is not embedded in the CMS blob." });
   }
 
-  const computedDigest = new Uint8Array(
-    await globalThis.crypto.subtle.digest(webHash, asArrayBuffer(opts.coveredBytes)),
-  );
-
   let digestMatches = false;
   let signedInput = opts.coveredBytes;
-  if (signedAttrsNode) {
-    let embeddedDigest: Uint8Array | null = null;
-    for (const attr of signedAttrsNode.children) {
-      if (attr.children.length < 2) continue;
-      if (decodeOid(attr.children[0].content) === OID_MESSAGE_DIGEST) {
-        const val = attr.children[1].children[0];
-        if (val && val.tag === 0x04) embeddedDigest = val.content;
-      }
-    }
-    if (!embeddedDigest) {
+  if (isTstToken) {
+    if (!tstInfoBytes) {
       return failFindings({
         signer: signerCert.subjectCn,
         issuer: signerCert.issuerCn,
         selfSigned: signerCert.selfSigned,
-        unsupported: "Signed attributes do not contain a messageDigest.",
+        unsupported: "Document timestamp token is missing embedded TSTInfo.",
       });
     }
-    digestMatches = bytesEqual(embeddedDigest, computedDigest);
-    // Re-tag [0] IMPLICIT as universal SET OF (0x31)
-    signedInput = concatBytes(Uint8Array.of(0x31), signedAttrsNode.raw.subarray(1));
+    const imprint = parseTstInfoImprint(tstInfoBytes);
+    const tstHash = imprint ? hashForOid(imprint.digestAlgOid) : null;
+    if (!imprint || !tstHash) {
+      return failFindings({
+        signer: signerCert.subjectCn,
+        issuer: signerCert.issuerCn,
+        selfSigned: signerCert.selfSigned,
+        unsupported: "Document timestamp TSTInfo uses an unsupported digest algorithm.",
+      });
+    }
+    const docDigest = new Uint8Array(await globalThis.crypto.subtle.digest(tstHash, asArrayBuffer(opts.coveredBytes)));
+    const docDigestOk = bytesEqual(imprint.hashedMessage, docDigest);
+
+    let tstAttrOk = docDigestOk;
+    if (signedAttrsNode) {
+      let embeddedDigest: Uint8Array | null = null;
+      for (const attr of signedAttrsNode.children) {
+        if (attr.children.length < 2) continue;
+        if (decodeOid(attr.children[0].content) === OID_MESSAGE_DIGEST) {
+          const val = attr.children[1].children[0];
+          if (val && val.tag === 0x04) embeddedDigest = val.content;
+        }
+      }
+      const tstDigest = new Uint8Array(await globalThis.crypto.subtle.digest(webHash, asArrayBuffer(tstInfoBytes)));
+      tstAttrOk = docDigestOk && !!embeddedDigest && bytesEqual(embeddedDigest, tstDigest);
+      signedInput = concatBytes(Uint8Array.of(0x31), signedAttrsNode.raw.subarray(1));
+    } else {
+      signedInput = tstInfoBytes;
+    }
+    digestMatches = tstAttrOk;
   } else {
-    digestMatches = true;
+    const computedDigest = new Uint8Array(
+      await globalThis.crypto.subtle.digest(webHash, asArrayBuffer(opts.coveredBytes)),
+    );
+    if (signedAttrsNode) {
+      let embeddedDigest: Uint8Array | null = null;
+      for (const attr of signedAttrsNode.children) {
+        if (attr.children.length < 2) continue;
+        if (decodeOid(attr.children[0].content) === OID_MESSAGE_DIGEST) {
+          const val = attr.children[1].children[0];
+          if (val && val.tag === 0x04) embeddedDigest = val.content;
+        }
+      }
+      if (!embeddedDigest) {
+        return failFindings({
+          signer: signerCert.subjectCn,
+          issuer: signerCert.issuerCn,
+          selfSigned: signerCert.selfSigned,
+          unsupported: "Signed attributes do not contain a messageDigest.",
+        });
+      }
+      digestMatches = bytesEqual(embeddedDigest, computedDigest);
+      // Re-tag [0] IMPLICIT as universal SET OF (0x31)
+      signedInput = concatBytes(Uint8Array.of(0x31), signedAttrsNode.raw.subarray(1));
+    } else {
+      digestMatches = true;
+    }
   }
 
   const sigCheck = await verifySignatureWithCert(
@@ -386,8 +465,8 @@ export async function verifyCmsSignature(opts: {
     });
   }
 
-  let timestamped = false;
-  if (unsignedAttrsNode) {
+  let timestamped = isTstToken;
+  if (!timestamped && unsignedAttrsNode) {
     for (const attr of unsignedAttrsNode.children) {
       if (attr.children[0] && decodeOid(attr.children[0].content) === OID_TIMESTAMP_TOKEN) {
         timestamped = true;
@@ -398,7 +477,7 @@ export async function verifyCmsSignature(opts: {
   const now = Date.now();
   const expired = signerCert.notAfter > 0 && now > signerCert.notAfter;
   const notYetValid = signerCert.notBefore > 0 && now < signerCert.notBefore;
-  const trusted = await isCertTrusted(signerCert, certs, opts.trustedCertDers);
+  const trusted = await isCertTrusted(signerCert, certs, opts.trustedCertDers, opts.extraCertDers ?? []);
 
   return {
     digestMatches,

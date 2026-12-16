@@ -8,7 +8,14 @@ import { useSceneStore } from "../../state/sceneStore";
 import { docRegistry, replaceDocumentBytes } from "../../engine/documents/registry";
 import { checkRevocation, hasTauri, type RevocationReport } from "../../ipc/commands";
 import { bus } from "../../ipc/bus";
-import { readSignatures, type SignatureInfo, type SignatureStatus, verdict } from "../../engine/sign/signatures";
+import {
+  readDocumentSecurityStore,
+  readSignatures,
+  type DocumentSecurityStoreSummary,
+  type SignatureInfo,
+  type SignatureStatus,
+  verdict,
+} from "../../engine/sign/signatures";
 import { signedRefusal } from "../../engine/forms/formValues";
 import { armFieldPlacement } from "../../engine/forms/fieldPlacement";
 import { armSignPlacement, disarmSignPlacement } from "../../engine/sign/signPlacement";
@@ -62,6 +69,7 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
   const trustSystemRoots = useSettingsStore((st) => st.settings.trustSystemRoots);
 
   const [sigs, setSigs] = useState<SignatureInfo[]>([]);
+  const [dss, setDss] = useState<DocumentSecurityStoreSummary | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [revocation, setRevocation] = useState<Map<string, RevocationReport>>(new Map());
@@ -77,20 +85,28 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
   const refresh = useCallback(async () => {
     if (!activeDocId) {
       setSigs([]);
+      setDss(null);
       return;
     }
     const rt = docRegistry.get(activeDocId);
     if (!rt) {
       setSigs([]);
+      setDss(null);
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      setSigs(await readSignatures(rt.pdfBytes.slice(0), trustSystemRoots));
+      const [nextSigs, nextDss] = await Promise.all([
+        readSignatures(rt.pdfBytes.slice(0), trustSystemRoots),
+        readDocumentSecurityStore(rt.pdfBytes.slice(0)),
+      ]);
+      setSigs(nextSigs);
+      setDss(nextDss);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setSigs([]);
+      setDss(null);
     } finally {
       setBusy(false);
     }
@@ -122,7 +138,7 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
   const desktop = hasTauri();
   const desktopOnlyReason = desktop
     ? undefined
-    : "Online revocation checks (OCSP/CRL), OS root certificates, TSA timestamps, and DocuSign require the desktop app.";
+    : "Online revocation checks (OCSP/CRL), OS root certificates, LTV gathering, and DocuSign require the desktop app.";
 
   /**
    * ⚠⚠ **Built by the engine (`signedRefusal`), never duplicated in prose.**
@@ -460,13 +476,19 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
                   </span>
                 </div>
               )}
-              {(answer?.source || (s.crypto && s.crypto.trustedVia) || s.subFilter) && (
+              {(answer?.source || (s.crypto && (s.crypto.trustedVia || s.crypto.timestamped)) || s.subFilter) && (
                 <details className="pnl-details">
                   <summary>Certificate details</summary>
                   {answer && answer.source !== "" && answer.status !== "unknown" && (
                     <div className="pnl-kv">
                       <span>Checked via</span>
                       <span>{answer.source === "ocsp" ? "OCSP" : "CRL"}</span>
+                    </div>
+                  )}
+                  {s.crypto?.timestamped && (
+                    <div className="pnl-kv">
+                      <span>Timestamp</span>
+                      <span>RFC 3161</span>
                     </div>
                   )}
                   {s.crypto && s.crypto.trustedVia !== "" && (
@@ -572,6 +594,31 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
           </div>
         )}
 
+        {dss && (
+          <div className="pnl-section">
+            <div className="pnl-subhead">
+              <span>Long-Term Validation (/DSS)</span>
+            </div>
+            <div className="pnl-kv">
+              <span>Embedded certs</span>
+              <span>{dss.certs}</span>
+            </div>
+            <div className="pnl-kv">
+              <span>OCSP responses</span>
+              <span>{dss.ocsps}</span>
+            </div>
+            <div className="pnl-kv">
+              <span>CRLs</span>
+              <span>{dss.crls}</span>
+            </div>
+            {dss.vri > 0 && (
+              <div className="pnl-kv">
+                <span>VRI entries</span>
+                <span>{dss.vri}</span>
+              </div>
+            )}
+          </div>
+        )}
         {desktop ? fillSignSection : (
           <div className="pnl-section">
             <div className="pnl-subhead">Desktop-only certificate features</div>

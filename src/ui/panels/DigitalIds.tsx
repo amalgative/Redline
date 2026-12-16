@@ -6,13 +6,18 @@ import {
   hasTauri,
   idDelete,
   idExport,
+  idExportPkcs12,
   idExportTrusted,
   idGenerate,
   idImport,
   idList,
   idListTrusted,
-  idTrust,
+  idTrustBundle,
   idUntrust,
+  pickSaveAnyFile,
+  pickSavePdf,
+  readFileBytes,
+  writeFileBytes,
   type DigitalId,
 } from "../../ipc/commands";
 import { useDocumentsStore } from "../../state/documentsStore";
@@ -41,7 +46,8 @@ export function DigitalIds() {
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
 
-  const [mode, setMode] = useState<"none" | "generate" | "import" | "trust" | "batch" | "newAppearance">("none");
+  const [mode, setMode] = useState<"none" | "generate" | "import" | "backup" | "trust" | "batch" | "newAppearance">("none");
+  const [backupId, setBackupId] = useState("");
   const [signWith, setSignWith] = useState("");
   const [certify, setCertify] = useState("");
   const [name, setName] = useState("");
@@ -67,7 +73,7 @@ export function DigitalIds() {
   const desktop = hasTauri();
   const desktopReason = desktop
     ? undefined
-    : "Digital IDs, trust store, and TSA operations require the Amalgative Redline desktop app.";
+    : "Batch signing, OS root certificates, online OCSP/CRL checks, and LTV gathering require the desktop app.";
 
   const refresh = useCallback(async () => {
     const [nextIds, nextTrusted] = await Promise.all([idList(), idListTrusted()]);
@@ -99,6 +105,7 @@ export function DigitalIds() {
     setPass("");
     setPath("");
     setPem("");
+    setBackupId("");
     setNote(null);
     setCertify("");
     setMode("none");
@@ -120,7 +127,7 @@ export function DigitalIds() {
       void pickBrowserFiles(
         {
           type: {
-            description: "PEM Digital ID (cert + PKCS#8 key)",
+            description: "Digital ID (.p12, .pfx, or PEM)",
             accept: { "application/x-pem-file": [".pem"], "application/x-pkcs12": [".p12", ".pfx"] },
           },
           inputAccept: ".pem,.p12,.pfx",
@@ -223,7 +230,7 @@ export function DigitalIds() {
       <div className="modal-body">
         {!desktop && (
           <p className="pnl-note">
-            Browser Digital IDs and trusted certificates are stored locally in this browser (keys remain passphrase-encrypted). Batch signing, OS root store, and TSA timestamps require the desktop app.
+            Browser Digital IDs and trusted certificates are stored locally in this browser (keys remain passphrase-encrypted). Use Backup .p12… to export a portable copy. Batch signing, OS root certificates, online OCSP/CRL checks, and LTV gathering require the desktop app.
           </p>
         )}
         {error && <p className="pnl-note err">{error}</p>}
@@ -238,7 +245,7 @@ export function DigitalIds() {
 
             {ids.length === 0 && (
               <p className="pnl-note">
-                No digital IDs. {desktop ? "Import a .p12/.pfx, or generate a new ID." : "Generate a new ID or import a PEM certificate + key."}
+                No digital IDs. Import a .p12/.pfx{desktop ? "" : " or .pem"}, or generate a new ID.
               </p>
             )}
 
@@ -286,6 +293,21 @@ export function DigitalIds() {
                     >
                       Copy cert
                     </button>
+                    {!desktop && (
+                      <button
+                        type="button"
+                        className="tool"
+                        disabled={busy}
+                        title="Export a passphrase-protected .p12 backup of this identity (certificate + private key)"
+                        onClick={() => {
+                          clear();
+                          setBackupId(d.id);
+                          setMode("backup");
+                        }}
+                      >
+                        Backup .p12…
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="act-move"
@@ -322,18 +344,52 @@ export function DigitalIds() {
                 title={
                   desktop
                     ? "Import an existing .p12 or .pfx digital ID"
-                    : "Import a PEM file containing your certificate and PKCS#8 private key"
+                    : "Import a .p12/.pfx digital ID or PEM file (cert + PKCS#8 key)"
                 }
                 onClick={() => toggle("import")}
               >
-                {desktop ? "Import .p12…" : "Import PEM…"}
+                {desktop ? "Import .p12…" : "Import .p12 / .pem…"}
               </button>
             </div>
+
+            {mode === "backup" && backupId && (
+              <div className="pnl-toolbar">
+                <input
+                  type="password"
+                  aria-label="Passphrase for .p12 backup"
+                  placeholder="Identity passphrase (required)"
+                  value={pass}
+                  onChange={(e) => setPass(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="tool"
+                  disabled={busy || !pass}
+                  title="Encrypt and save a portable PKCS#12 (.p12) backup"
+                  onClick={() => {
+                    const [targetId, pw] = [backupId, pass];
+                    run(async () => {
+                      const { filename, bytes } = await idExportPkcs12(targetId, pw);
+                      const outPath = await pickSaveAnyFile(filename);
+                      if (!outPath) return;
+                      await writeFileBytes(outPath, bytes, "application/x-pkcs12");
+                      clear();
+                      setNote(`Exported ${outPath.split(/[\\/]/).pop() ?? filename}.`);
+                    });
+                  }}
+                >
+                  Export .p12…
+                </button>
+                <button type="button" className="tool" disabled={busy} onClick={clear}>
+                  Cancel
+                </button>
+              </div>
+            )}
 
             {mode === "import" && (
               <div className="pnl-toolbar">
                 <button type="button" className="tool" onClick={chooseP12}>
-                  {path ? (path.split(/[\\/]/).pop() ?? path) : desktop ? "Choose .p12…" : "Choose .pem…"}
+                  {path ? (path.split(/[\\/]/).pop() ?? path) : desktop ? "Choose .p12…" : "Choose .p12 or .pem…"}
                 </button>
                 <input
                   type="password"
@@ -579,10 +635,48 @@ export function DigitalIds() {
                 type="button"
                 className="tool"
                 disabled={busy}
-                title="Paste a PEM certificate to trust"
+                title="Paste one or more PEM certificates to trust"
                 onClick={() => toggle("trust")}
               >
                 Import trusted PEM…
+              </button>
+              <button
+                type="button"
+                className="tool"
+                disabled={busy}
+                title="Import a PEM certificate or CA bundle file (.pem, .crt, .cer)"
+                onClick={() => {
+                  const pick = !desktop
+                    ? pickBrowserFiles(
+                        {
+                          type: {
+                            description: "Trusted certificates (PEM / CRT / CER)",
+                            accept: {
+                              "application/x-pem-file": [".pem", ".crt", ".cer"],
+                              "application/pkix-cert": [".cer", ".crt"],
+                            },
+                          },
+                          inputAccept: ".pem,.crt,.cer",
+                        },
+                        false,
+                      ).then((paths) => paths[0] ?? null)
+                    : requestFilePath({
+                        mode: "open",
+                        title: "Import trusted PEM certificate bundle",
+                        formats: [{ label: "PEM certificates", extensions: ["pem", "crt", "cer"] }, ALL_FILES],
+                      });
+                  void pick.then((picked) => {
+                    if (!picked) return;
+                    clear();
+                    run(async () => {
+                      const text = new TextDecoder().decode(await readFileBytes(picked));
+                      const added = await idTrustBundle(text);
+                      setNote(`Trusted ${added.length} certificate${added.length === 1 ? "" : "s"}.`);
+                    });
+                  });
+                }}
+              >
+                Import PEM bundle…
               </button>
             </div>
 
@@ -604,7 +698,10 @@ export function DigitalIds() {
                     onClick={() => {
                       const text = pem;
                       clear();
-                      run(() => idTrust(text));
+                      run(async () => {
+                        const added = await idTrustBundle(text);
+                        setNote(`Trusted ${added.length} certificate${added.length === 1 ? "" : "s"}.`);
+                      });
                     }}
                   >
                     Trust Certificate
@@ -779,15 +876,10 @@ export function DigitalIds() {
                 <button
                   type="button"
                   className="tool"
-                  disabled={!desktop || busy || !activeDocId || !timestampUrl.trim()}
-                  title={desktopReason ?? "Append an RFC 3161 document timestamp"}
+                  disabled={busy || !activeDocId || !timestampUrl.trim()}
+                  title="Append an RFC 3161 document timestamp"
                   onClick={() =>
-                    void requestFilePath({
-                      mode: "save",
-                      title: "Save timestamped PDF",
-                      formats: [{ label: "PDF", extensions: ["pdf"] }, ALL_FILES],
-                      defaultName: "timestamped.pdf",
-                    }).then((outputPath) => {
+                    void pickSavePdf("timestamped.pdf").then((outputPath) => {
                       if (outputPath) bus.emit("timestamp:document", { outputPath, timestampUrl });
                     })
                   }
@@ -815,7 +907,9 @@ export function DigitalIds() {
               </div>
               <p className="hint">
                 {timestampUrl.trim()
-                  ? "Sends a signature hash (not the PDF) to this TSA. Signing fails if unreachable."
+                  ? !desktop
+                    ? "Sends a signature hash (not the PDF) to this TSA. Browser requests require CORS headers on the TSA or a CORS-enabled relay."
+                    : "Sends a signature hash (not the PDF) to this TSA. Signing fails if unreachable."
                   : "Optional. Without a TSA, signing time uses this device's clock."}
               </p>
             </section>

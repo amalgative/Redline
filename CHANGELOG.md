@@ -19,6 +19,23 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.8.0 R — 2026-12-15
+### Added
+
+- **Web PKCS#12 (`.p12` / `.pfx`) import & backup export**: browser Digital IDs now support importing PBES2 AES-encrypted `.p12`/`.pfx` credentials (with intermediate certificate chains) as well as exporting any browser-stored identity via **Backup .p12…** with a passphrase-protected archive.
+- **Bulk trusted CA bundle import & multi-hop chain verification**: **Manage IDs → Trusted Certs → Import PEM bundle…** (and pasting multiple certificates) imports every certificate in a `.pem`/`.crt`/`.cer` bundle; signature verification now walks multi-hop issuer chains up to 6 hops including intermediate certificates embedded in CMS `SignedData` or `/Root /DSS /Certs`.
+- **Web RFC 3161 trusted timestamping & offline `/DSS` inspection**: both signing and **Timestamp document…** now support RFC 3161 Timestamp Authorities in the browser (when the TSA permits CORS or via a CORS-enabled relay), embedding `id-aa-timeStampToken` or `/ETSI.RFC3161` `/DocTimeStamp` revisions; the Signatures panel also displays offline `/DSS` Long-Term Validation certificate, OCSP, CRL, and VRI counts.
+
+### Changed
+
+- Enabled **Include trusted timestamp** in the Sign Document dialog and **Timestamp document…** in Manage IDs in browser builds whenever a TSA URL is configured.
+
+### Fixed
+
+### Removed
+
+---
+
 ## 0.7.19 R — 2026-12-15
 ### Added
 

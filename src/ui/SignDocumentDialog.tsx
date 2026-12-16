@@ -591,18 +591,19 @@ export function SignDocumentDialog({
               />
             </label>
 
-            {!desktop ? (
-              <p className="hint">
-                Timestamp authorities (RFC 3161) require the desktop app (signing time uses your browser’s clock).
-              </p>
-            ) : configuredTsa.trim() ? (
-              <label className="frow check">
-                <input type="checkbox" checked={useTsa} onChange={(e) => setUseTsa(e.target.checked)} />
-                <span>Include trusted timestamp ({configuredTsa.trim()})</span>
-              </label>
+            {configuredTsa.trim() ? (
+              <>
+                <label className="frow check">
+                  <input type="checkbox" checked={useTsa} onChange={(e) => setUseTsa(e.target.checked)} />
+                  <span>Include trusted timestamp ({configuredTsa.trim()})</span>
+                </label>
+                {!desktop && useTsa && (
+                  <p className="hint">Browser TSA requests require CORS headers on the server or a CORS-enabled relay.</p>
+                )}
+              </>
             ) : (
               <p className="hint">
-                No timestamp authority configured (signing time will use this computer’s clock). Set one in Manage IDs.
+                No timestamp authority configured (signing time will use this device’s clock). Set one in Manage IDs.
               </p>
             )}
           </section>

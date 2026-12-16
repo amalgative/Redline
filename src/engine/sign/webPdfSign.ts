@@ -6,8 +6,10 @@ import {
   PDFName,
   PDFNumber,
   PDFObject,
+  PDFRawStream,
   PDFRef,
   PDFString,
+  decodePDFRawStream,
 } from "pdf-lib";
 import type { CryptoFindings, SignAppearancePayload } from "../../ipc/commands";
 import {
@@ -19,6 +21,7 @@ import {
 import { base64ToBytes, bytesToHex, concatBytes, sha256 } from "./webAsn1";
 import { buildCmsSignedData, verifyCmsSignature } from "./webCms";
 import { webIdUnlock, webTrustedCertDers } from "./webIdStore";
+import { fetchWebTimestamp } from "./webTimestamp";
 
 const RESERVED_BYTES = 16384;
 const RANGE_WIDTH = 10;
@@ -523,6 +526,107 @@ function defaultVisibleAppearance(page: number, rect: [number, number, number, n
   };
 }
 
+function appendAcroFormRegistration(
+  doc: PDFDocument,
+  fieldRef: PDFRef,
+  newObjects: NewObject[],
+  nextId: () => number,
+): boolean {
+  const acroVal = doc.catalog.get(PDFName.of("AcroForm"));
+  const acroDict = doc.catalog.lookupMaybe(PDFName.of("AcroForm"), PDFDict);
+  const hasRef = (arr: PDFArray, target: PDFRef) => {
+    for (let i = 0; i < arr.size(); i++) {
+      const item = arr.get(i);
+      if (item instanceof PDFRef && item.objectNumber === target.objectNumber) return true;
+    }
+    return false;
+  };
+  const nextSigFlags = (dict?: PDFDict) => {
+    const prev = dict?.lookupMaybe(PDFName.of("SigFlags"), PDFNumber)?.asNumber() ?? 0;
+    return PDFNumber.of((Number.isFinite(prev) ? prev : 0) | 3);
+  };
+
+  if (acroDict && acroVal instanceof PDFRef) {
+    const nextAcro = acroDict.clone(doc.context);
+    const fieldsVal = acroDict.get(PDFName.of("Fields"));
+    let fieldsChangedInline = false;
+    if (fieldsVal instanceof PDFRef) {
+      const fArr = doc.context.lookupMaybe(fieldsVal, PDFArray);
+      if (!fArr || !hasRef(fArr, fieldRef)) {
+        const nextFields = fArr ? fArr.clone(doc.context) : doc.context.obj([]);
+        nextFields.push(fieldRef);
+        newObjects.push({ id: fieldsVal.objectNumber, gen: fieldsVal.generationNumber, body: serializePdfObject(nextFields) });
+      }
+    } else {
+      const nextFields = fieldsVal instanceof PDFArray ? fieldsVal.clone(doc.context) : doc.context.obj([]);
+      if (!hasRef(nextFields, fieldRef)) {
+        nextFields.push(fieldRef);
+        nextAcro.set(PDFName.of("Fields"), nextFields);
+        fieldsChangedInline = true;
+      }
+    }
+    const prevFlags = acroDict.lookupMaybe(PDFName.of("SigFlags"), PDFNumber)?.asNumber() ?? 0;
+    if (fieldsChangedInline || (prevFlags & 3) !== 3) {
+      nextAcro.set(PDFName.of("SigFlags"), nextSigFlags(acroDict));
+      newObjects.push({ id: acroVal.objectNumber, gen: acroVal.generationNumber, body: serializePdfObject(nextAcro) });
+    }
+    return false;
+  }
+
+  const nextAcro = acroDict ? acroDict.clone(doc.context) : doc.context.obj({});
+  const existingFields = acroDict?.lookupMaybe(PDFName.of("Fields"), PDFArray);
+  const nextFields = existingFields ? existingFields.clone(doc.context) : doc.context.obj([]);
+  if (!hasRef(nextFields, fieldRef)) nextFields.push(fieldRef);
+  nextAcro.set(PDFName.of("Fields"), nextFields);
+  nextAcro.set(PDFName.of("SigFlags"), nextSigFlags(acroDict));
+  const acroId = nextId();
+  newObjects.push({ id: acroId, gen: 0, body: serializePdfObject(nextAcro) });
+  doc.catalog.set(PDFName.of("AcroForm"), PDFRef.of(acroId));
+  return true;
+}
+
+function locateHoleAndPatchByteRange(out: Uint8Array, sigBodyStart: number): { ltPos: number; digestInput: Uint8Array } {
+  const sigSlice = dec.decode(out.subarray(sigBodyStart, Math.min(out.length, sigBodyStart + 512)));
+  const brTag = "/ByteRange ";
+  const brIdx = sigSlice.indexOf(brTag);
+  const ctTag = "/Contents <";
+  const ctIdx = sigSlice.indexOf(ctTag);
+  if (brIdx < 0 || ctIdx < 0) throw new Error("Signature placeholder markers missing.");
+
+  const rangeStart = sigBodyStart + brIdx + brTag.length;
+  const ltPos = sigBodyStart + ctIdx + "/Contents ".length;
+  const gtPos = ltPos + 1 + RESERVED_BYTES * 2;
+  if (out[ltPos] !== 0x3c || out[gtPos] !== 0x3e) {
+    throw new Error("Signature /Contents placeholder delimiters do not align.");
+  }
+
+  const a = ltPos;
+  const b = gtPos + 1;
+  const c = out.length - b;
+  const rangeStr = `[0 ${a} ${b} ${c}]`.padEnd(RANGE_FIELD, " ");
+  if (rangeStr.length !== RANGE_FIELD) throw new Error("PDF /ByteRange exceeds fixed width.");
+  out.set(enc.encode(rangeStr), rangeStart);
+  return { ltPos, digestInput: concatBytes(out.subarray(0, a), out.subarray(b, b + c)) };
+}
+
+function readDssCertDers(doc: PDFDocument): Uint8Array[] {
+  const out: Uint8Array[] = [];
+  const dss = doc.catalog.lookupMaybe(PDFName.of("DSS"), PDFDict);
+  const certsArr = dss?.lookupMaybe(PDFName.of("Certs"), PDFArray);
+  if (!certsArr) return out;
+  for (let i = 0; i < certsArr.size(); i++) {
+    const item = certsArr.lookup(i);
+    if (item instanceof PDFRawStream) {
+      try {
+        out.push(decodePDFRawStream(item).decode());
+      } catch {
+        // Skip malformed /DSS /Certs stream
+      }
+    }
+  }
+  return out;
+}
+
 /**
  * Cryptographically sign or certify `req.pdf` in memory inside the browser using an
  * unlocked local Digital ID and pure incremental PDF appending + WebCrypto RSA PKCS#7.
@@ -534,11 +638,13 @@ export async function signPdfWeb(req: {
   name: string;
   reason: string;
   location: string;
+  timestampUrl?: string;
   certify: string;
   targetField?: string;
   appearance?: SignAppearancePayload;
+  fetchImpl?: typeof fetch;
 }): Promise<Uint8Array> {
-  const { privateKey, certDer, subject, dn, email } = await webIdUnlock(req.id, req.passphrase);
+  const { privateKey, certDer, chainDers, subject, dn, email } = await webIdUnlock(req.id, req.passphrase);
   const signerName = req.name.trim() || subject;
   const now = new Date();
 
@@ -715,54 +821,7 @@ export async function signPdfWeb(req: {
 
   // Ensure /AcroForm registers the field ref (if not already present) and sets /SigFlags (|= 3)
   if (fieldRefToRegister) {
-    const acroVal = doc.catalog.get(PDFName.of("AcroForm"));
-    const acroDict = doc.catalog.lookupMaybe(PDFName.of("AcroForm"), PDFDict);
-    const hasRef = (arr: PDFArray, target: PDFRef) => {
-      for (let i = 0; i < arr.size(); i++) {
-        const item = arr.get(i);
-        if (item instanceof PDFRef && item.objectNumber === target.objectNumber) return true;
-      }
-      return false;
-    };
-    const nextSigFlags = (dict?: PDFDict) => {
-      const prev = dict?.lookupMaybe(PDFName.of("SigFlags"), PDFNumber)?.asNumber() ?? 0;
-      return PDFNumber.of((Number.isFinite(prev) ? prev : 0) | 3);
-    };
-
-    if (acroDict && acroVal instanceof PDFRef) {
-      const nextAcro = acroDict.clone(doc.context);
-      const fieldsVal = acroDict.get(PDFName.of("Fields"));
-      let fieldsChangedInline = false;
-      if (fieldsVal instanceof PDFRef) {
-        const fArr = doc.context.lookupMaybe(fieldsVal, PDFArray);
-        if (!fArr || !hasRef(fArr, fieldRefToRegister)) {
-          const nextFields = fArr ? fArr.clone(doc.context) : doc.context.obj([]);
-          nextFields.push(fieldRefToRegister);
-          newObjects.push({ id: fieldsVal.objectNumber, gen: fieldsVal.generationNumber, body: serializePdfObject(nextFields) });
-        }
-      } else {
-        const nextFields = fieldsVal instanceof PDFArray ? fieldsVal.clone(doc.context) : doc.context.obj([]);
-        if (!hasRef(nextFields, fieldRefToRegister)) {
-          nextFields.push(fieldRefToRegister);
-          nextAcro.set(PDFName.of("Fields"), nextFields);
-          fieldsChangedInline = true;
-        }
-      }
-      const prevFlags = acroDict.lookupMaybe(PDFName.of("SigFlags"), PDFNumber)?.asNumber() ?? 0;
-      if (fieldsChangedInline || (prevFlags & 3) !== 3) {
-        nextAcro.set(PDFName.of("SigFlags"), nextSigFlags(acroDict));
-        newObjects.push({ id: acroVal.objectNumber, gen: acroVal.generationNumber, body: serializePdfObject(nextAcro) });
-      }
-    } else {
-      const nextAcro = acroDict ? acroDict.clone(doc.context) : doc.context.obj({});
-      const existingFields = acroDict?.lookupMaybe(PDFName.of("Fields"), PDFArray);
-      const nextFields = existingFields ? existingFields.clone(doc.context) : doc.context.obj([]);
-      if (!hasRef(nextFields, fieldRefToRegister)) nextFields.push(fieldRefToRegister);
-      nextAcro.set(PDFName.of("Fields"), nextFields);
-      nextAcro.set(PDFName.of("SigFlags"), nextSigFlags(acroDict));
-      const acroId = nextId();
-      newObjects.push({ id: acroId, gen: 0, body: serializePdfObject(nextAcro) });
-      doc.catalog.set(PDFName.of("AcroForm"), PDFRef.of(acroId));
+    if (appendAcroFormRegistration(doc, fieldRefToRegister, newObjects, nextId)) {
       catalogModified = true;
     }
   }
@@ -789,36 +848,113 @@ export async function signPdfWeb(req: {
   const sigBodyStart = bodyOffsets.get(sigObjId);
   if (sigBodyStart === undefined) throw new Error("Signature object offset missing.");
 
-  const sigSlice = dec.decode(out.subarray(sigBodyStart, Math.min(out.length, sigBodyStart + 512)));
-  const brTag = "/ByteRange ";
-  const brIdx = sigSlice.indexOf(brTag);
-  const ctTag = "/Contents <";
-  const ctIdx = sigSlice.indexOf(ctTag);
-  if (brIdx < 0 || ctIdx < 0) throw new Error("Signature placeholder markers missing.");
-
-  const rangeStart = sigBodyStart + brIdx + brTag.length;
-  const ltPos = sigBodyStart + ctIdx + "/Contents ".length;
-  const gtPos = ltPos + 1 + RESERVED_BYTES * 2;
-  if (out[ltPos] !== 0x3c || out[gtPos] !== 0x3e) {
-    throw new Error("Signature /Contents placeholder delimiters do not align.");
-  }
-
-  const a = ltPos;
-  const b = gtPos + 1;
-  const c = out.length - b;
-  const rangeStr = `[0 ${a} ${b} ${c}]`.padEnd(RANGE_FIELD, " ");
-  if (rangeStr.length !== RANGE_FIELD) throw new Error("PDF /ByteRange exceeds fixed width.");
-  out.set(enc.encode(rangeStr), rangeStart);
-
-  const covered = concatBytes(out.subarray(0, a), out.subarray(b, b + c));
-  const digestSha256 = await sha256(covered);
-  const cmsDer = await buildCmsSignedData({ digestSha256, certDer, privateKey, signingTime: now });
+  const { ltPos, digestInput } = locateHoleAndPatchByteRange(out, sigBodyStart);
+  const digestSha256 = await sha256(digestInput);
+  const tsaUrl = req.timestampUrl?.trim() ?? "";
+  const cmsDer = await buildCmsSignedData({
+    digestSha256,
+    certDer,
+    chainDers,
+    privateKey,
+    signingTime: now,
+    fetchTimestampToken: tsaUrl ? (sigDigest) => fetchWebTimestamp(tsaUrl, sigDigest, req.fetchImpl) : undefined,
+  });
   if (cmsDer.length > RESERVED_BYTES) {
     throw new Error(`CMS signature (${cmsDer.length} bytes) exceeds ${RESERVED_BYTES}-byte reservation.`);
   }
 
   const hex = bytesToHex(cmsDer);
   out.set(enc.encode(hex), ltPos + 1);
+  return out;
+}
+
+/**
+ * Append an incremental RFC 3161 `/DocTimeStamp` revision to `req.pdf` inside the
+ * browser using a CORS-enabled TSA or relay URL (only the document hash is sent).
+ */
+export async function timestampPdfWeb(req: {
+  pdf: Uint8Array;
+  timestampUrl: string;
+  fetchImpl?: typeof fetch;
+}): Promise<Uint8Array> {
+  const url = req.timestampUrl.trim();
+  if (!url) throw new Error("Set a timestamp authority URL in Manage IDs first.");
+  const now = new Date();
+
+  const doc = await PDFDocument.load(req.pdf, { updateMetadata: false, throwOnInvalidObject: false });
+  const rootRef = trailerRefString(doc.context.trailerInfo.Root);
+  if (!rootRef) throw new Error("PDF trailer has no /Root catalog reference.");
+  const infoRef = trailerRefString(doc.context.trailerInfo.Info);
+  const idStr = trailerIdString(doc.context.trailerInfo.ID) ?? syntheticIdString();
+
+  const baseCeiling = baseObjectCeiling(req.pdf, doc);
+  let allocId = baseCeiling;
+  const nextId = () => allocId++;
+
+  const pages = doc.getPages();
+  const page = pages[0];
+  const pageRef = page.ref;
+
+  const sigObjId = nextId();
+  const newObjects: NewObject[] = [];
+  const placeholderRange = `[0 ${"0".repeat(RANGE_WIDTH)} ${"0".repeat(RANGE_WIDTH)} ${"0".repeat(RANGE_WIDTH)}]`.padEnd(
+    RANGE_FIELD,
+    " ",
+  );
+  const placeholderHex = "0".repeat(RESERVED_BYTES * 2);
+  const sigBodyText = `<<\n/Type /DocTimeStamp\n/Filter /Adobe.PPKLite\n/SubFilter /ETSI.RFC3161\n/ByteRange ${placeholderRange}\n/Contents <${placeholderHex}>\n/M ${pdfLiteral(formatPdfDateLocal(now))}\n>>`;
+  newObjects.push({ id: sigObjId, gen: 0, body: enc.encode(sigBodyText) });
+
+  const existingNames = collectSignatureFieldNames(doc);
+  let idx = 1;
+  while (existingNames.has(`DocTimeStamp${idx}`)) idx++;
+  const fieldName = `DocTimeStamp${idx}`;
+
+  const widgetId = nextId();
+  const widgetRef = PDFRef.of(widgetId);
+  const widgetBody = `<<\n/Type /Annot\n/Subtype /Widget\n/FT /Sig\n/T ${pdfLiteral(fieldName)}\n/F 132\n/P ${pageRef.objectNumber} ${pageRef.generationNumber} R\n/Rect [0.00 0.00 0.00 0.00]\n/V ${sigObjId} 0 R\n>>`;
+  newObjects.push({ id: widgetId, gen: 0, body: enc.encode(widgetBody) });
+
+  const nextPage = page.node.clone(doc.context);
+  const annotsVal = page.node.get(PDFName.of("Annots"));
+  if (annotsVal instanceof PDFRef) {
+    const arr = doc.context.lookupMaybe(annotsVal, PDFArray);
+    const nextArr = arr ? arr.clone(doc.context) : doc.context.obj([]);
+    nextArr.push(widgetRef);
+    newObjects.push({ id: annotsVal.objectNumber, gen: annotsVal.generationNumber, body: serializePdfObject(nextArr) });
+  } else {
+    const nextArr = annotsVal instanceof PDFArray ? annotsVal.clone(doc.context) : doc.context.obj([]);
+    nextArr.push(widgetRef);
+    nextPage.set(PDFName.of("Annots"), nextArr);
+    newObjects.push({ id: pageRef.objectNumber, gen: pageRef.generationNumber, body: serializePdfObject(nextPage) });
+  }
+
+  const catalogModified = appendAcroFormRegistration(doc, widgetRef, newObjects, nextId);
+  if (catalogModified) {
+    const nextCat = doc.catalog.clone(doc.context);
+    const catRef = doc.context.trailerInfo.Root as PDFRef;
+    newObjects.push({ id: catRef.objectNumber, gen: catRef.generationNumber, body: serializePdfObject(nextCat) });
+  }
+
+  const prevSize = Math.max(baseCeiling, allocId);
+  const { out, bodyOffsets } = incrementalAppend({
+    base: req.pdf,
+    objects: newObjects,
+    prevSize,
+    rootRef,
+    infoRef,
+    idStr,
+  });
+
+  const sigBodyStart = bodyOffsets.get(sigObjId);
+  if (sigBodyStart === undefined) throw new Error("Timestamp object offset missing.");
+  const { ltPos, digestInput } = locateHoleAndPatchByteRange(out, sigBodyStart);
+  const digestSha256 = await sha256(digestInput);
+  const tokenDer = await fetchWebTimestamp(url, digestSha256, req.fetchImpl);
+  if (tokenDer.length > RESERVED_BYTES) {
+    throw new Error(`Timestamp token (${tokenDer.length} bytes) exceeds ${RESERVED_BYTES}-byte reservation.`);
+  }
+  out.set(enc.encode(bytesToHex(tokenDer)), ltPos + 1);
   return out;
 }
 
@@ -829,6 +965,7 @@ export async function verifyPdfSignaturesWeb(pdf: ArrayBuffer): Promise<CryptoFi
   const pages = doc.getPages();
   const seen = new Set<string>();
   const trustedCertDers = webTrustedCertDers();
+  const extraCertDers = readDssCertDers(doc);
   const out: CryptoFindings[] = [];
 
   for (let pi = 0; pi < pages.length; pi++) {
@@ -905,7 +1042,14 @@ export async function verifyPdfSignaturesWeb(pdf: ArrayBuffer): Promise<CryptoFi
       const covered = concatBytes(bytes.subarray(a0, a0 + a1), bytes.subarray(a2, a2 + a3));
       const cmsDer = contentsObj.asBytes();
 
-      const checked = await verifyCmsSignature({ cmsDer, coveredBytes: covered, trustedCertDers });
+      const subFilter = String(v.lookup(PDFName.of("SubFilter")) ?? "").replace(/^\//, "");
+      const checked = await verifyCmsSignature({
+        cmsDer,
+        coveredBytes: covered,
+        trustedCertDers,
+        extraCertDers,
+        isDocTimeStamp: subFilter === "ETSI.RFC3161",
+      });
       out.push({
         field: name,
         coversWholeDocument,

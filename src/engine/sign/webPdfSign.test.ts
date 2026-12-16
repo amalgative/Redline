@@ -196,10 +196,10 @@ test("webPdfSign signs into an existing unsigned field and countersigns preservi
   assert.ok(both.every((s) => s.signed && s.status.state === "valid"), "both countersigned signatures verify valid");
 });
 
-test("webIdImportBytes imports unencrypted PEM identity and refuses binary PKCS#12 clearly", async () => {
+test("webIdImportBytes imports unencrypted PEM identity and refuses invalid binary PKCS#12 clearly", async () => {
   await assert.rejects(
     () => webIdImportBytes(Uint8Array.of(0x30, 0x82, 0x01, 0x00), "pw"),
-    /requires the desktop app|PEM bundle/i,
+    /Truncated ASN\.1|PKCS#12|Malformed/i,
   );
 
   const gen = await webIdGenerate("PEM Importer", "export-pw");

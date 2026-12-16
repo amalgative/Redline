@@ -3298,18 +3298,40 @@ export default function App() {
           }
           try {
             // ⚠ `rt.pdfBytes`, NOT a bake — see above.
-            await timestampDocument({
+            const stampedBytes = await timestampDocument({
               pdf: new Uint8Array(rt.pdfBytes.slice(0)),
               outputPath: e.outputPath,
               timestampUrl: e.timestampUrl,
             });
-            setNotice(`Timestamped — written to ${e.outputPath.split("/").pop() ?? e.outputPath}`);
+            setNotice(`Timestamped — written to ${e.outputPath.split(/[\\/]/).pop() ?? e.outputPath}`);
+            let openedId: string | null = null;
+            if (!hasTauri() && stampedBytes) {
+              const name = fileNameOf(e.outputPath) || "timestamped.pdf";
+              const ab = stampedBytes.buffer.slice(
+                stampedBytes.byteOffset,
+                stampedBytes.byteOffset + stampedBytes.byteLength,
+              ) as ArrayBuffer;
+              if (isHandlePath(e.outputPath)) {
+                openedId =
+                  (await finishOpen(ab, {
+                    path: e.outputPath,
+                    amedPath: null,
+                    name,
+                    markupsRaw: null,
+                  })) ?? null;
+              } else {
+                openedId = await openBytes(name, ab);
+              }
+            } else if (hasTauri()) {
+              openedId = await openPath(e.outputPath);
+            }
+            bus.emit("signatures:changed", { docId: openedId ?? docId });
           } catch (err) {
             setError(err instanceof Error ? err.message : String(err));
           }
         })();
       }),
-    [setError, setNotice],
+    [finishOpen, openBytes, openPath, setError, setNotice],
   );
 
   /**

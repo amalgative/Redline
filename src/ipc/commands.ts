@@ -1370,6 +1370,16 @@ export async function idDelete(id: string): Promise<void> {
   await invoke("id_delete", { id });
 }
 
+/** Export a browser-stored digital ID as a passphrase-protected `.p12` backup. */
+export async function idExportPkcs12(
+  id: string,
+  passphrase: string,
+): Promise<{ filename: string; bytes: Uint8Array }> {
+  if (hasTauri()) throw desktopOnly("PKCS#12 backup export is intended for browser-stored digital IDs.");
+  const { webIdExportPkcs12 } = await import("../engine/sign/webIdStore");
+  return await webIdExportPkcs12(id, passphrase);
+}
+
 /** Add someone else's certificate to the local trust store. */
 export async function idTrust(pem: string): Promise<DigitalId> {
   if (!hasTauri()) {
@@ -1377,6 +1387,23 @@ export async function idTrust(pem: string): Promise<DigitalId> {
     return await webIdTrust(pem);
   }
   return await invoke<DigitalId>("id_trust", { pem });
+}
+
+/** Add every PEM certificate block from a bundle/file to the local trust store. */
+export async function idTrustBundle(pem: string): Promise<DigitalId[]> {
+  if (!hasTauri()) {
+    const { webIdTrustBundle } = await import("../engine/sign/webIdStore");
+    return await webIdTrustBundle(pem);
+  }
+  const matches = pem.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g) ?? [];
+  if (matches.length === 0) {
+    throw new Error("Provide one or more valid PEM certificates (-----BEGIN CERTIFICATE-----).");
+  }
+  const out: DigitalId[] = [];
+  for (const block of matches) {
+    out.push(await invoke<DigitalId>("id_trust", { pem: block }));
+  }
+  return out;
 }
 
 /**
@@ -1479,6 +1506,7 @@ export async function signDocument(req: {
       name: req.name,
       reason: req.reason,
       location: req.location,
+      timestampUrl: req.timestampUrl,
       certify: req.certify,
       targetField: req.targetField,
       appearance: req.appearance,
@@ -1598,8 +1626,16 @@ export async function timestampDocument(req: {
   pdf: Uint8Array;
   outputPath: string;
   timestampUrl: string;
-}): Promise<void> {
-  if (!hasTauri()) throw desktopOnly("Timestamping a document");
+}): Promise<Uint8Array | void> {
+  if (!hasTauri()) {
+    const { timestampPdfWeb } = await import("../engine/sign/webPdfSign");
+    const stamped = await timestampPdfWeb({
+      pdf: req.pdf,
+      timestampUrl: req.timestampUrl,
+    });
+    await writeFileBytes(req.outputPath, stamped, "application/pdf");
+    return stamped;
+  }
   await invoke("pdf_timestamp_document", {
     pdfBase64: arrayBufferToBase64(
       req.pdf.buffer.slice(req.pdf.byteOffset, req.pdf.byteOffset + req.pdf.byteLength) as ArrayBuffer,

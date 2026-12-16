@@ -225,6 +225,28 @@ export async function readSignatureWidgets(pdf: ArrayBuffer): Promise<SignatureW
   return out;
 }
 
+export interface DocumentSecurityStoreSummary {
+  certs: number;
+  ocsps: number;
+  crls: number;
+  vri: number;
+}
+
+/**
+ * Inspect whether the PDF carries an embedded `/Root /DSS` Document Security
+ * Store (long-term validation material) and count its entries offline.
+ */
+export async function readDocumentSecurityStore(pdf: ArrayBuffer): Promise<DocumentSecurityStoreSummary | null> {
+  const doc = await PDFDocument.load(pdf, { updateMetadata: false, throwOnInvalidObject: false });
+  const dss = doc.catalog.lookupMaybe(PDFName.of("DSS"), PDFDict);
+  if (!dss) return null;
+  const certs = dss.lookupMaybe(PDFName.of("Certs"), PDFArray)?.size() ?? 0;
+  const ocsps = dss.lookupMaybe(PDFName.of("OCSPs"), PDFArray)?.size() ?? 0;
+  const crls = dss.lookupMaybe(PDFName.of("CRLs"), PDFArray)?.size() ?? 0;
+  const vri = dss.lookupMaybe(PDFName.of("VRI"), PDFDict)?.entries().length ?? 0;
+  return { certs, ocsps, crls, vri };
+}
+
 /**
  * Every signature field in the document, signed or not.
  *

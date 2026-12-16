@@ -24,6 +24,7 @@ import {
   pemEncode,
   sha256Hex,
 } from "./webAsn1";
+import { buildPkcs12, parsePkcs12 } from "./webPkcs12";
 
 const LS_IDS = "amalgative-web-digital-ids";
 const LS_TRUSTED = "amalgative-web-trusted-certs";
@@ -37,6 +38,7 @@ interface StoredIdentity {
   fingerprint: string;
   selfSigned: boolean;
   certBase64: string;
+  chainBase64?: string[];
   saltBase64: string;
   ivBase64: string;
   encKeyBase64: string;
@@ -356,34 +358,41 @@ export async function webIdGenerate(
 
 export async function webIdImportBytes(bytes: Uint8Array, passphrase: string): Promise<DigitalId> {
   const head = new TextDecoder("utf-8", { fatal: false }).decode(bytes.subarray(0, 64));
-  if (!head.includes("-----BEGIN ")) {
-    throw new Error(
-      "PKCS#12 (.p12/.pfx) archives use legacy encryption that requires the desktop app. Export a PEM bundle (certificate + PKCS#8 private key), or generate a new ID right here in the browser.",
-    );
-  }
-  const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
-  const blocks = pemDecode(text);
-  const certBlock = blocks.find((b) => b.label === "CERTIFICATE");
-  if (!certBlock) throw new Error("PEM file does not contain a CERTIFICATE block.");
-
-  const encKeyBlock = blocks.find((b) => b.label === "ENCRYPTED PRIVATE KEY");
-  const plainKeyBlock = blocks.find((b) => b.label === "PRIVATE KEY");
-  const rsaKeyBlock = blocks.find((b) => b.label === "RSA PRIVATE KEY");
-
   let pkcs8Der: Uint8Array;
-  if (plainKeyBlock) {
-    pkcs8Der = plainKeyBlock.der;
-  } else if (rsaKeyBlock) {
-    pkcs8Der = wrapPkcs1InPkcs8(rsaKeyBlock.der);
-  } else if (encKeyBlock) {
-    pkcs8Der = await decryptEncryptedPkcs8(encKeyBlock.der, passphrase);
+  let leafCertDer: Uint8Array;
+  let chainCertDers: Uint8Array[] = [];
+
+  if (!head.includes("-----BEGIN ")) {
+    const p12 = await parsePkcs12(bytes, passphrase);
+    pkcs8Der = p12.pkcs8Der;
+    leafCertDer = p12.leafCertDer;
+    chainCertDers = p12.chainCertDers;
   } else {
-    throw new Error("PEM file does not contain a PRIVATE KEY or ENCRYPTED PRIVATE KEY block.");
+    const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+    const blocks = pemDecode(text);
+    const certBlocks = blocks.filter((b) => b.label === "CERTIFICATE");
+    if (certBlocks.length === 0) throw new Error("PEM file does not contain a CERTIFICATE block.");
+    leafCertDer = certBlocks[0].der;
+    chainCertDers = certBlocks.slice(1).map((b) => b.der);
+
+    const encKeyBlock = blocks.find((b) => b.label === "ENCRYPTED PRIVATE KEY");
+    const plainKeyBlock = blocks.find((b) => b.label === "PRIVATE KEY");
+    const rsaKeyBlock = blocks.find((b) => b.label === "RSA PRIVATE KEY");
+
+    if (plainKeyBlock) {
+      pkcs8Der = plainKeyBlock.der;
+    } else if (rsaKeyBlock) {
+      pkcs8Der = wrapPkcs1InPkcs8(rsaKeyBlock.der);
+    } else if (encKeyBlock) {
+      pkcs8Der = await decryptEncryptedPkcs8(encKeyBlock.der, passphrase);
+    } else {
+      throw new Error("PEM file does not contain a PRIVATE KEY or ENCRYPTED PRIVATE KEY block.");
+    }
   }
 
   await importRsaSignKey(pkcs8Der);
-  const parsed = parseX509Cert(certBlock.der);
-  const fingerprint = await sha256Hex(certBlock.der);
+  const parsed = parseX509Cert(leafCertDer);
+  const fingerprint = await sha256Hex(leafCertDer);
   const id = makeSlug(parsed.subjectCn, fingerprint);
   const encrypted = await encryptPkcs8(pkcs8Der, passphrase);
 
@@ -394,7 +403,8 @@ export async function webIdImportBytes(bytes: Uint8Array, passphrase: string): P
     issuer: parsed.issuerCn,
     fingerprint,
     selfSigned: parsed.selfSigned,
-    certBase64: bytesToBase64(certBlock.der),
+    certBase64: bytesToBase64(leafCertDer),
+    ...(chainCertDers.length > 0 ? { chainBase64: chainCertDers.map(bytesToBase64) } : {}),
     ...encrypted,
   };
   const list = readJson<StoredIdentity[]>(LS_IDS, []).filter((x) => x.id !== id);
@@ -403,15 +413,42 @@ export async function webIdImportBytes(bytes: Uint8Array, passphrase: string): P
   return toDigitalId(record);
 }
 
+export async function webIdExportPkcs12(
+  id: string,
+  passphrase: string,
+): Promise<{ filename: string; bytes: Uint8Array }> {
+  const rec = readJson<StoredIdentity[]>(LS_IDS, []).find((x) => x.id === id);
+  if (!rec) throw new Error(`Digital ID “${id}” was not found.`);
+  const pkcs8Der = await decryptPkcs8(rec, passphrase);
+  const certDer = base64ToBytes(rec.certBase64);
+  const chainCertDers = (rec.chainBase64 ?? []).map(base64ToBytes);
+  const bytes = await buildPkcs12({
+    pkcs8Der,
+    certDer,
+    chainCertDers,
+    passphrase,
+    friendlyName: rec.subject,
+  });
+  return { filename: `${rec.id}.p12`, bytes };
+}
+
 export async function webIdUnlock(
   id: string,
   passphrase: string,
-): Promise<{ privateKey: CryptoKey; certDer: Uint8Array; subject: string; dn: string; email?: string }> {
+): Promise<{
+  privateKey: CryptoKey;
+  certDer: Uint8Array;
+  chainDers: Uint8Array[];
+  subject: string;
+  dn: string;
+  email?: string;
+}> {
   const rec = readJson<StoredIdentity[]>(LS_IDS, []).find((x) => x.id === id);
   if (!rec) throw new Error(`Digital ID “${id}” was not found.`);
   const pkcs8 = await decryptPkcs8(rec, passphrase);
   const privateKey = await importRsaSignKey(pkcs8);
   const certDer = base64ToBytes(rec.certBase64);
+  const chainDers = (rec.chainBase64 ?? []).map(base64ToBytes);
   let dn = rec.dn ?? rec.subject;
   let email: string | undefined;
   try {
@@ -421,7 +458,7 @@ export async function webIdUnlock(
   } catch {
     // Fall back to stored subject/dn
   }
-  return { privateKey, certDer, subject: rec.subject, dn, email };
+  return { privateKey, certDer, chainDers, subject: rec.subject, dn, email };
 }
 
 export async function webIdExport(id: string): Promise<string> {
@@ -436,24 +473,36 @@ export async function webIdDelete(id: string): Promise<void> {
 }
 
 export async function webIdTrust(pem: string): Promise<DigitalId> {
-  const certBlock = pemDecode(pem).find((b) => b.label === "CERTIFICATE");
-  if (!certBlock) throw new Error("Paste a valid PEM certificate (-----BEGIN CERTIFICATE-----).");
-  const parsed = parseX509Cert(certBlock.der);
-  const fingerprint = await sha256Hex(certBlock.der);
-  const id = makeSlug(parsed.subjectCn, fingerprint);
-  const rec: StoredTrusted = {
-    id,
-    subject: parsed.subjectCn,
-    dn: parsed.subjectDn,
-    issuer: parsed.issuerCn,
-    fingerprint,
-    selfSigned: parsed.selfSigned,
-    certBase64: bytesToBase64(certBlock.der),
-  };
-  const list = readJson<StoredTrusted[]>(LS_TRUSTED, []).filter((x) => x.id !== id);
-  list.push(rec);
+  const all = await webIdTrustBundle(pem);
+  return all[0];
+}
+
+export async function webIdTrustBundle(pem: string): Promise<DigitalId[]> {
+  const certBlocks = pemDecode(pem).filter((b) => b.label === "CERTIFICATE");
+  if (certBlocks.length === 0) {
+    throw new Error("Provide one or more valid PEM certificates (-----BEGIN CERTIFICATE-----).");
+  }
+  let list = readJson<StoredTrusted[]>(LS_TRUSTED, []);
+  const out: DigitalId[] = [];
+  for (const certBlock of certBlocks) {
+    const parsed = parseX509Cert(certBlock.der);
+    const fingerprint = await sha256Hex(certBlock.der);
+    const id = makeSlug(parsed.subjectCn, fingerprint);
+    const rec: StoredTrusted = {
+      id,
+      subject: parsed.subjectCn,
+      dn: parsed.subjectDn,
+      issuer: parsed.issuerCn,
+      fingerprint,
+      selfSigned: parsed.selfSigned,
+      certBase64: bytesToBase64(certBlock.der),
+    };
+    list = list.filter((x) => x.id !== id);
+    list.push(rec);
+    out.push(toDigitalId(rec));
+  }
   writeJson(LS_TRUSTED, list);
-  return toDigitalId(rec);
+  return out;
 }
 
 export async function webIdUntrust(id: string): Promise<void> {
