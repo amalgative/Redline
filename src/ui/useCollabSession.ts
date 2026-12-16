@@ -15,6 +15,7 @@ import {
 import { parseRoomId, type Presence } from "../ipc/collabProtocol";
 import type { Markup } from "../engine/scene/markup";
 import type { CollabRoom } from "../engine/settings/schema";
+import { sessionForServer, tokenForServer } from "../state/serverAuthStore";
 
 /**
  * §H12 — the glue that turns four tested modules into a session.
@@ -171,14 +172,18 @@ export function connectCollab(room: CollabRoom, doc: string): void {
     (ops) => client?.send({ t: "op", ops }) ?? false,
   );
 
+  const httpServer = room.url.trim().replace(/^ws/i, "http");
+  const vouchedIdentity = sessionForServer(httpServer)?.identity ?? "";
+  const effectiveIdentity = room.identity.trim() || vouchedIdentity;
   const c = createCollabClient(
     {
       url: room.url.trim(),
       room: room.room.trim(),
       clientId,
-      token: room.code.trim(),
+      token: room.code.trim() || tokenForServer(httpServer) || "",
+      tokenFor: () => room.code.trim() || tokenForServer(httpServer) || "",
       presence: basePresence,
-      ...(room.identity.trim() === "" ? {} : { identity: room.identity.trim() }),
+      ...(effectiveIdentity === "" ? {} : { identity: effectiveIdentity }),
       pingMs: 20_000,
     },
     webSocketTransport(),
@@ -276,6 +281,9 @@ export function describeState(state: CollabState): string {
       /* ⚠ `attempt` counts the tries ALREADY made in this outage (it resets to 0 on a join),
          so the sentence names the NEXT one — it read "attempt 0" after every established
          connection dropped. The first retry names none, as the first dial does. */
+      if (state.reason === "server_shutdown") {
+        return `Server is restarting. Reconnecting in ${Math.round(state.inMs / 1000)}s${state.attempt + 1 > 1 ? ` (attempt ${state.attempt + 1})` : ""}.`;
+      }
       return `Lost the connection. Trying again in ${Math.round(state.inMs / 1000)}s${state.attempt + 1 > 1 ? ` (attempt ${state.attempt + 1})` : ""}.`;
     case "refused":
       /* ⚠⚠ A refusal is an ANSWER, not an outage — `collabClient` stops, and the

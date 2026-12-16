@@ -381,7 +381,7 @@ export class PlanroomSession {
   /* ── people and settings ── */
 
   listInvites() { return this.jsonCall<{ mode: string; openRole: string; invites: { email: string; role: string; invitedAt: number }[] }>("GET", this.p("/invites")); }
-  invite(req: PlanroomInviteRequest) { return this.sendChecked<{ email: string; role: string; mailed: false }>(PlanroomInviteRequestSchema, this.p("/invites"), req); }
+  invite(req: PlanroomInviteRequest) { return this.sendChecked<{ email: string; role: string; mailed?: false; mail?: { sent?: boolean; text?: string; reason?: string } }>(PlanroomInviteRequestSchema, this.p("/invites"), req); }
   uninvite(email: string) { return this.sendChecked<{ removed: string; disconnected: string[] }>(PlanroomInviteRemoveSchema, this.p("/invites/remove"), { email }); }
   setMode(req: PlanroomModeRequest) { return this.sendChecked<{ mode: string; openRole: string; disconnected: string[] }>(PlanroomModeRequestSchema, this.p("/mode"), req); }
   settings(req: PlanroomSettingsRequest) { return this.sendChecked<{ title: string; lockMode: string; retentionDays: number | null; staleDays: number; hasPassword: boolean }>(PlanroomSettingsRequestSchema, this.p("/settings"), req); }

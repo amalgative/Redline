@@ -11,7 +11,6 @@ import { MenuBar } from "./MenuBar";
 import { PropertiesBar } from "./PropertiesBar";
 import { StatusBar } from "./StatusBar";
 import { ACTIVITY_PANELS, isPanelEnabled } from "./panels/activityPanels";
-import { importDocumentLinks } from "../engine/links/importDocLinks";
 import { adviseCommitBefore } from "../engine/version/cadence";
 import { versionStoreFor } from "../engine/version/amedStore";
 import { BottomSheet } from "./panels/BottomSheet";
@@ -145,8 +144,6 @@ import { AddMarkupsCommand } from "../engine/commands/markupCommands";
 import { AddMarkupCommand, ModifyMarkupsCommand } from "../engine/commands/markupCommands";
 const SpellCheckDialog = lazy(() => import("./SpellCheckDialog").then((m) => ({ default: m.SpellCheckDialog })));
 import { allTargets } from "../engine/spell/targets";
-import { scanFormFields } from "../engine/forms/formScan";
-import { setFieldValues } from "../engine/forms/formValues";
 import { FILL_FAILURE_TEXT } from "../engine/measure/dynamicFill";
 import { CUTOUT_PROBLEM_TEXT, cutoutProblem, ellipseRing } from "../engine/measure/cutouts";
 import { cutoutDisabledBy } from "../engine/measure/cutoutDisabled";
@@ -168,7 +165,6 @@ import { EMPTY_DOC_SPACES, isEmptyDocSpaces, nextSpaceColor, nextSpaceName } fro
 import { EMPTY_DOC_LINKS, isEmptyDocLinks } from "../engine/links/links";
 import { EMPTY_DOC_FLAGS, isEmptyDocFlags } from "../engine/flags/flags";
 import { useXfdfVaultStore } from "../state/xfdfVaultStore";
-import { startMcpBridge, stopMcpBridge } from "../engine/conductor/mcpBridge";
 import { newId, markupBounds, type Markup } from "../engine/scene/markup";
 import { docRegistry, ensurePageLabels, registerAuxSource, exportSourcesFor, sourceRendererFor, replaceDocumentBytes, type DocRuntime } from "../engine/documents/registry";
 import { PageRasterCache } from "../engine/documents/pageCache";
@@ -242,7 +238,6 @@ const DocusignSendDialog = lazy(() => import("./DocusignSendDialog").then((m) =>
 const SignDocumentDialog = lazy(() => import("./SignDocumentDialog").then((m) => ({ default: m.SignDocumentDialog })));
 const ManageDigitalIdsDialog = lazy(() => import("./ManageDigitalIdsDialog").then((m) => ({ default: m.ManageDigitalIdsDialog })));
 import { SignatureBanner } from "./SignatureBanner";
-import { readSignatureWidgets } from "../engine/sign/signatures";
 import { askPassword, usePasswordStore } from "../state/passwordStore";
 import { setAiHost } from "../engine/ai/runtime";
 import { useAppStore } from "../state/store";
@@ -1015,17 +1010,22 @@ export default function App() {
   // MCP bridge: connect to / disconnect from the external MCP server as the
   // opt-in setting changes (settings.ai.mcpBridge). Local-only, off by default.
   useEffect(() => {
-    if (isPopout) return;
+    if (isPopout || !hasTauri()) return;
+    let active = true;
     const apply = () => {
       const b = useSettingsStore.getState().settings.ai.mcpBridge;
-      if (b.enabled && b.url) startMcpBridge(b.url);
-      else stopMcpBridge();
+      void import("../engine/conductor/mcpBridge").then((m) => {
+        if (!active) return;
+        if (b.enabled && b.url) m.startMcpBridge(b.url);
+        else m.stopMcpBridge();
+      });
     };
     apply();
     const unsub = useSettingsStore.subscribe(apply);
     return () => {
+      active = false;
       unsub();
-      stopMcpBridge();
+      void import("../engine/conductor/mcpBridge").then((m) => m.stopMcpBridge());
     };
   }, [isPopout]);
 
@@ -2746,7 +2746,9 @@ export default function App() {
       // `importDocumentLinks`, which is idempotent precisely because this fires
       // on every open. Failure is silent: a document with no links, or a
       // malformed annots array, simply contributes none.
-      void importDocumentLinks(id).catch((e) => {
+      void import("../engine/links/importDocLinks")
+        .then(({ importDocumentLinks }) => importDocumentLinks(id))
+        .catch((e) => {
         // ⚠ Class B. `importDocumentLinks` is idempotent and fires on every open,
         // so a transient failure self-heals on the next one — but silently, and
         // a document whose links never appear looked identical to one with none.
@@ -3621,6 +3623,7 @@ export default function App() {
             // Countersigning must append incrementally to the already-signed PDF
             // bytes — baking through pdf-lib would rewrite every byte and break
             // existing signatures.
+            const { readSignatureWidgets } = await import("../engine/sign/signatures");
             const alreadySigned = (await readSignatureWidgets(rt.pdfBytes.slice(0))).some((w) => w.signed);
             let out: Uint8Array;
             if (alreadySigned) {
@@ -4597,7 +4600,9 @@ export default function App() {
             const pages = Array.from({ length: doc?.pageCount ?? 0 }, (_, i) => i);
             // ⚠ Class B: the Forms panel shows nothing, which is what it shows
             // for a document with no fields. Nothing WRITES from this.
-            const fields = await scanFormFields(id, pages).catch((e) => {
+            const fields = await import("../engine/forms/formScan")
+              .then(({ scanFormFields }) => scanFormFields(id, pages))
+              .catch((e) => {
               console.warn(
                 `forms: this document's form fields could not be scanned (${String(e)}). ` +
                   `The Forms panel will show none; the fields are untouched in the file.`,
@@ -4621,6 +4626,7 @@ export default function App() {
             const rt = id ? docRegistry.get(id) : null;
             if (!id || !rt) return "The document went away before the corrections could be written.";
             try {
+              const { setFieldValues } = await import("../engine/forms/formValues");
               const res = await setFieldValues(rt.pdfBytes.slice(0), values);
               await replaceDocumentBytes(
                 id,
@@ -4876,6 +4882,8 @@ export default function App() {
               shown={editPara.shown}
               ragged={editPara.ragged}
               error={editPara.error}
+              missing={editPara.missing}
+              suggestions={editPara.suggestions}
               busy={editPara.busy}
               measure={measureParagraph}
               onClose={() => setEditPara(null)}
@@ -4884,6 +4892,23 @@ export default function App() {
                 setEditPara({ ...state, busy: true, error: null });
                 void import("../engine/edit/editParagraphRun")
                   .then(({ applyParagraphEdit }) => applyParagraphEdit(state.selection, state.shown, text))
+                  .then(async (r) => {
+                    if (r.ok) {
+                      setEditPara(null);
+                      setNotice(r.message);
+                    } else if (r.missing) {
+                      const { suggestParagraphFamilies } = await import("../engine/edit/editParagraphRun");
+                      const suggestions = await suggestParagraphFamilies(state.selection);
+                      setEditPara({ ...state, busy: false, error: r.message, missing: r.missing, suggestions });
+                    } else setEditPara({ ...state, busy: false, error: r.message });
+                  })
+                  .catch((e) => setEditPara({ ...state, busy: false, error: e instanceof Error ? e.message : String(e) }));
+              }}
+              onApplyInFont={(text, family) => {
+                const state = editPara;
+                setEditPara({ ...state, busy: true });
+                void import("../engine/edit/editParagraphRun")
+                  .then(({ applyParagraphEditInFont }) => applyParagraphEditInFont(state.selection, state.shown, text, family))
                   .then((r) => {
                     if (r.ok) {
                       setEditPara(null);

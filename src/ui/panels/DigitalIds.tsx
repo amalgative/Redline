@@ -21,6 +21,7 @@ import {
   type DigitalId,
 } from "../../ipc/commands";
 import { useDocumentsStore } from "../../state/documentsStore";
+import { discoveredPkiRelayUrl, useServerAuthStore } from "../../state/serverAuthStore";
 import { useSettingsStore } from "../../state/settingsStore";
 import { confirmAction } from "../../state/confirmStore";
 import {
@@ -66,6 +67,10 @@ export function DigitalIds() {
 
   const activeDocId = useDocumentsStore((st) => st.activeDocId);
   const settings = useSettingsStore((st) => st.settings);
+  const serverInfos = useServerAuthStore((st) => st.infos);
+  const serverSessions = useServerAuthStore((st) => st.sessions);
+  const autoPkiRelay =
+    Object.keys(serverInfos).length || Object.keys(serverSessions).length ? discoveredPkiRelayUrl() : null;
   const timestampUrl = settings.timestampUrl;
   const pkiRelayUrl = settings.pkiRelayUrl;
   const trustSystemRoots = settings.trustSystemRoots;
@@ -920,6 +925,20 @@ export function DigitalIds() {
                     : "Sends a signature hash (not the PDF) to this TSA. Signing fails if unreachable."
                   : "Optional. Without a TSA, signing time uses this device's clock."}
               </p>
+              {!pkiRelayUrl.trim() && autoPkiRelay ? (
+                <p className="hint" data-testid="digital-ids-auto-pki-relay">
+                  Auto-detected server relay: {autoPkiRelay}{" "}
+                  <button
+                    type="button"
+                    className="tool"
+                    onClick={() =>
+                      useSettingsStore.getState().update((st) => ({ ...st, pkiRelayUrl: autoPkiRelay }))
+                    }
+                  >
+                    Use
+                  </button>
+                </p>
+              ) : null}
             </section>
           </>
         )}

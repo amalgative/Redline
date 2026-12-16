@@ -8,13 +8,11 @@ import { history } from "../../commands/history";
 import { AddMarkupCommand } from "../../commands/markupCommands";
 import { DEFAULT_STYLE, newId } from "../../scene/markup";
 import { bus } from "../../../ipc/bus";
-import { editOutline } from "../../bookmarks/outlineState";
-import { insertAt, moveTo, nodeAt, countTree, newBookmark } from "../../bookmarks/bookmarks";
 import type { OutlineNode } from "../../render/PdfRenderer";
 import { searchTargetsForScope, countScopePages, type ScopeName } from "../../search/scope";
-import { collectRun, UNCAPPED } from "../../search/collect";
-import { DEFAULT_SEARCH_OPTIONS, runSearch, type SearchHit } from "../../search/textSearch";
-import { runVisualSearch, type VisualHit } from "../../search/visualSearch";
+import { UNCAPPED } from "../../search/collect";
+import type { SearchHit } from "../../search/textSearch";
+import type { VisualHit } from "../../search/visualSearch";
 import { useSearchStore } from "../../../state/searchStore";
 import { useSetsStore } from "../../../state/setsStore";
 import { sortSetEntries } from "../../sets/sets";
@@ -24,14 +22,12 @@ import { applySpaceDelete, markupsInSpace, nextSpaceColor, nextSpaceName, spaceB
 import { useFlagsStore } from "../../../state/flagsStore";
 import { useLinksStore } from "../../../state/linksStore";
 import { LinksCommand } from "../../commands/linkCommands";
-import { hyperlinksFromUrlHits, urlPattern } from "../../links/urlLinks";
 import { flagViews } from "../../flags/flags";
 import { newFlagRecord } from "../../flags/flags";
 import { SYMBOLS, SYMBOL_GROUPS, getSymbol, symbolSize } from "../../symbols/symbols";
 import { FlagsCommand } from "../../commands/flagCommands";
 import type { FlagMarkup, SymbolMarkup } from "../../scene/markup";
-import { allMarkups, pairByIndex, runCompare, summarize, type CompareSummary } from "../../compare/compareRun";
-import { openDocSource } from "../../compare/rasterSource";
+import type { CompareSummary } from "../../compare/compareRun";
 import { COMPARE_SUBJECT } from "../../compare/compareMarkups";
 import { currentAuthor } from "../../../state/authorStore";
 
@@ -94,6 +90,10 @@ export function registerNavigationActions(): void {
           note: "No pages are in scope — no document is open, or the chosen scope covers nothing.",
         };
       }
+      const [{ DEFAULT_SEARCH_OPTIONS, runSearch }, { collectRun }] = await Promise.all([
+        import("../../search/textSearch"),
+        import("../../search/collect"),
+      ]);
       const options = {
         ...DEFAULT_SEARCH_OPTIONS,
         ...Object.fromEntries(Object.entries(opts).filter(([, v]) => v !== undefined)),
@@ -167,6 +167,10 @@ export function registerNavigationActions(): void {
           note: "No pages of this document are in scope — a visual search can only cover the document the example came from.",
         };
       }
+      const [{ runVisualSearch }, { collectRun }] = await Promise.all([
+        import("../../search/visualSearch"),
+        import("../../search/collect"),
+      ]);
       const r = await collectRun<VisualHit>(
         (cb) =>
           runVisualSearch(
@@ -448,6 +452,10 @@ export function registerNavigationActions(): void {
       if (!o) throw new Error(`Original document ${originalDocId} is not open.`);
       if (!r) throw new Error(`Revised document ${revisedDocId} is not open.`);
 
+      const [{ allMarkups, pairByIndex, runCompare, summarize }, { openDocSource }] = await Promise.all([
+        import("../../compare/compareRun"),
+        import("../../compare/rasterSource"),
+      ]);
       const paired = pages ?? pairByIndex(o.pageCount, r.pageCount).pairs;
       // ⚠ Unpaired pages are the thing a reviewer most needs told: a revision
       // that added two sheets must not look like one that changed nothing on
@@ -733,6 +741,12 @@ export function registerNavigationActions(): void {
       const doc = useDocumentsStore.getState().documents.find((d) => d.id === id);
       if (!doc) throw new Error(`Document ${id} is not open.`);
       const pages = page != null ? [page] : Array.from({ length: doc.pageCount }, (_, i) => i);
+      const [{ DEFAULT_SEARCH_OPTIONS, runSearch }, { collectRun, UNCAPPED }, { hyperlinksFromUrlHits, urlPattern }] =
+        await Promise.all([
+          import("../../search/textSearch"),
+          import("../../search/collect"),
+          import("../../links/urlLinks"),
+        ]);
       // Reuses the search runner's page index and rects rather than scanning
       // the text a second time — the reason `runSearch` takes a RegExp.
       const found = await collectRun<SearchHit>(
@@ -793,6 +807,10 @@ export function registerNavigationActions(): void {
     }),
     handler: async ({ docId, title, page, path }) => {
       const id = resolveDocId(docId);
+      const [{ editOutline }, { insertAt, countTree, newBookmark }] = await Promise.all([
+        import("../../bookmarks/outlineState"),
+        import("../../bookmarks/bookmarks"),
+      ]);
       const next = await editOutline(id, (t) => insertAt(t, path ?? [], newBookmark(title, page)));
       return {
         title,
@@ -846,6 +864,10 @@ export function registerNavigationActions(): void {
        * the two refusals below still refuse, atomically.
        */
       let outcome: { node: OutlineNode; moved: OutlineNode[] } | undefined;
+      const [{ editOutline }, { moveTo, nodeAt, countTree }] = await Promise.all([
+        import("../../bookmarks/outlineState"),
+        import("../../bookmarks/bookmarks"),
+      ]);
       const next = await editOutline(id, (before) => {
         const node = nodeAt(before, from);
         // ⚠ `moveTo` returns the tree UNCHANGED for a missing node or a move into

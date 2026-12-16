@@ -10,6 +10,7 @@
 
 import { useState } from "react";
 import { useSettingsStore } from "../../state/settingsStore";
+import { sessionForServer } from "../../state/serverAuthStore";
 import { serverBase } from "../../ipc/huddleClient";
 import { PlanroomSession, createPlanroom, joinPlanroom } from "../../ipc/planroomClient";
 import { DEFAULT_STALE_DAYS, type JoinPlanroomRequest, type LockMode } from "../../ipc/planroomProtocol";
@@ -36,7 +37,7 @@ export function CreatePlanroomDialog({ onClose, servers }: { onClose: () => void
   const [server, setServer] = useState(servers[0] ?? "");
   const [hostCode, setHostCode] = useState("");
   const [title, setTitle] = useState("");
-  const [identity, setIdentity] = useState("");
+  const [identity, setIdentity] = useState(() => (servers[0] ? sessionForServer(servers[0])?.identity ?? "" : ""));
   const [mode, setMode] = useState<"invite" | "open">("invite");
   const [openRole, setOpenRole] = useState<"view" | "markup">("markup");
   const [password, setPassword] = useState("");
@@ -194,10 +195,11 @@ export interface PlanroomJoinPrefill { server?: string; code?: string; identity?
 
 export function JoinPlanroomDialog({ onClose, servers, prefill = {} }: { onClose: () => void; servers: readonly string[]; prefill?: PlanroomJoinPrefill }) {
   const update = useSettingsStore((s) => s.update);
-  const [server, setServer] = useState(prefill.server ?? servers[0] ?? "");
+  const initialServer = prefill.server ?? servers[0] ?? "";
+  const [server, setServer] = useState(initialServer);
   const [code, setCode] = useState(prefill.code ?? "");
   const [password, setPassword] = useState("");
-  const [identity, setIdentity] = useState(prefill.identity ?? "");
+  const [identity, setIdentity] = useState(() => prefill.identity ?? (initialServer ? sessionForServer(initialServer)?.identity ?? "" : ""));
   const [hostKey, setHostKey] = useState(prefill.hostKey ?? "");
   const [asHost, setAsHost] = useState(false);
   const [busy, setBusy] = useState(false);

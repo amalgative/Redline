@@ -597,7 +597,7 @@ export async function replaceTextRunInFont(doc: PDFDocument, ref: TextRunRef, te
 }
 
 /** Characters a pdf-lib custom font has no glyph for. */
-function faceHasEveryGlyph(font: object, text: string): string[] {
+export function faceHasEveryGlyph(font: object, text: string): string[] {
   const fk = (font as unknown as { embedder?: { font?: { hasGlyphForCodePoint?: (cp: number) => boolean } } }).embedder?.font;
   if (typeof fk?.hasGlyphForCodePoint !== "function") return [];
   return [...new Set([...text].filter((ch) => !/\s/.test(ch) && !fk.hasGlyphForCodePoint!(ch.codePointAt(0)!)))];

@@ -10,7 +10,7 @@ import {
 import { history } from "../engine/commands/history";
 import { ModifyMarkupsCommand } from "../engine/commands/markupCommands";
 import { resolveToolStyle, toolSlot } from "../engine/settings/schema";
-import { MAX_GAP_CLOSE_PTS } from "../engine/measure/dynamicFillRun";
+import { MAX_GAP_CLOSE_PTS } from "../engine/measure/dynamicFill";
 import { recordRecentFromMarkup } from "../engine/toolbox/toolbox";
 import type { ArrowHead, CalloutMarkup, CommentPos, DimEnd, LabelPos, LineStyle, Markup, TickStyle } from "../engine/scene/markup";
 import { appendCalloutLeader } from "../engine/scene/transform";

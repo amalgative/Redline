@@ -12,23 +12,37 @@ import {
   type SearchScope,
 } from "../../state/searchStore";
 import {
+  captureVisualTemplatePatch,
+  runMultiSymbolVisualSearch,
   runVisualSearch,
   suggestColor,
   templatePreview as makeTemplatePreview,
   type VisualHit,
 } from "../../engine/search/visualSearch";
-import { AddMarkupsCommand } from "../../engine/commands/markupCommands";
+import { AddMarkupsCommand, ModifyMarkupsCommand } from "../../engine/commands/markupCommands";
 import { history } from "../../engine/commands/history";
 import { LinksCommand } from "../../engine/commands/linkCommands";
 import { hyperlinksForCheckedHits } from "../../engine/search/hyperlinkChecked";
 import { textMarkupsForCheckedHits } from "../../engine/search/textMarkupChecked";
-import { newId, type CountStyle, type Markup, type TextMarkupStyle } from "../../engine/scene/markup";
+import { newId, type CountStyle, type LegendMarkup, type Markup, type TextMarkupStyle } from "../../engine/scene/markup";
 import {
   buildAutoCountMarkups,
+  buildMultiSymbolAutoCountMarkups,
   filterVisualHitsByMinScore,
   groupVisualHits,
+  mergeLegendSubjects,
+  type AutoCountConfig,
   type VisualSortMode,
 } from "../../engine/search/visualGroup";
+import {
+  decodeGrayPatch,
+  deleteVisualTemplate,
+  encodeGrayPatch,
+  removeSymbolFromVisualTemplate,
+  saveSymbolToVisualTemplate,
+  setActiveVisualTemplate,
+  useVisualTemplateStore,
+} from "../../state/visualTemplateStore";
 import { TAKEOFF_TOOLS } from "../../engine/toolbox/takeoffCatalog";
 import { addToMyTools } from "../../engine/toolbox/toolbox";
 import { boxFromHitRect, redactionFields } from "../../engine/redaction/redactionMark";
@@ -222,6 +236,23 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
   /** Visual results filtering & grouping. */
   const [minScorePct, setMinScorePct] = useState(0);
   const [visualSort, setVisualSort] = useState<VisualSortMode>("page");
+  /** Saved multi-symbol Count Templates + Dynamic Legend linking. */
+  const templates = useVisualTemplateStore((s) => s.templates);
+  const activeTemplateId = useVisualTemplateStore((s) => s.activeTemplateId);
+  const [showTemplates, setShowTemplates] = useState(false);
+  const [templateName, setTemplateName] = useState("");
+  const [autoLinkLegend, setAutoLinkLegend] = useState(true);
+  const activeTemplate = useMemo(
+    () => templates.find((t) => t.id === activeTemplateId) ?? null,
+    [templates, activeTemplateId],
+  );
+  const symbolSubjectMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const t of templates) {
+      for (const s of t.symbols) map.set(s.id, s.subject);
+    }
+    return map;
+  }, [templates]);
 
   /** The region picker delivered a symbol — remember it and switch to Visual. */
   useEffect(
@@ -322,6 +353,73 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
     setReport(`Saved "${subject}" count preset to My Tools.`);
   };
 
+  const saveSymbolToTemplate = async () => {
+    if (!activeDocId || !template) return;
+    const captured = await captureVisualTemplatePatch(activeDocId, template.page, template.rect, {
+      searchMarkups: visual.searchMarkups,
+      color: visual.color,
+      limitBySelection: visual.limitBySelection,
+    });
+    if (!captured) return;
+    const enc = encodeGrayPatch(captured.gray);
+    const subject = countSubject.trim() || "Visual search";
+    const name = templateName.trim() || activeTemplate?.name || "Takeoff Symbols";
+    const saved = saveSymbolToVisualTemplate(
+      name,
+      {
+        subject,
+        label: countLabel.trim(),
+        color: countColor,
+        countStyle,
+        groupAsOne,
+        previewDataUrl: captured.previewDataUrl,
+        patchWidth: enc.width,
+        patchHeight: enc.height,
+        patchGrayBase64: enc.base64,
+      },
+      !templateName.trim() && activeTemplate ? activeTemplate.id : undefined,
+    );
+    setShowTemplates(true);
+    setReport(`Saved "${subject}" into template "${saved.name}".`);
+  };
+
+  const startTemplateVisualSearch = () => {
+    if (!activeDocId || !activeTemplate || activeTemplate.symbols.length === 0) return;
+    const pages = targets.find((t) => t.docId === activeDocId)?.pages ?? [];
+    if (!pages.length) return;
+    setLimitNote(null);
+    const decoded = activeTemplate.symbols.map((s) => ({
+      id: s.id,
+      gray: decodeGrayPatch(s),
+    }));
+    const run = runMultiSymbolVisualSearch(activeDocId, decoded, pages, visual, {
+      onHits: (hits) => addVisualHits(hits),
+      onProgress: (done, all) => setProgress(done, all),
+      onDone: (cancelled) => finish(cancelled),
+    });
+    beginVisual(run, pages.length);
+  };
+
+  const syncLinkedLegend = (docId: string, addedSubjects: readonly string[]) => {
+    const subjects = mergeLegendSubjects([], addedSubjects);
+    if (!subjects.length) return;
+    const legendName = activeTemplate?.name || "Visual Search Count";
+    const page = useDocumentsStore.getState().documents.find((d) => d.id === docId)?.currentPage ?? 0;
+    const scene = useSceneStore.getState().scenes[docId];
+    const existing = scene?.markups.find(
+      (m): m is LegendMarkup =>
+        m.type === "legend" && m.page === page && m.scope === "toolset" && m.toolSetName === legendName,
+    );
+    if (existing) {
+      const merged = mergeLegendSubjects(existing.toolSubjects ?? [], subjects);
+      if (merged.length !== (existing.toolSubjects ?? []).length) {
+        history.execute(new ModifyMarkupsCommand(docId, [existing], [{ ...existing, toolSubjects: merged }]));
+      }
+      return;
+    }
+    bus.emit("legend:place", { scope: "toolset", toolSubjects: subjects, toolSetName: legendName });
+  };
+
   /**
    * §1400 — Apply Count Measurement to Checked. Drops a count markup at the
    * centre of every ticked match, which is the whole point of visual search in a
@@ -336,20 +434,39 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
       return;
     }
     const activeLayerId = useSceneStore.getState().scenes[activeDocId]?.activeLayerId ?? null;
-    const markups = buildAutoCountMarkups(
-      picked,
-      {
-        subject: countSubject,
-        label: countLabel,
-        color: countColor,
-        countStyle,
-        groupAsOne,
-        author: currentAuthor(),
-      },
-      () => activeLayerId,
-    );
+    const fallback: AutoCountConfig = {
+      subject: countSubject,
+      label: countLabel,
+      color: countColor,
+      countStyle,
+      groupAsOne,
+      author: currentAuthor(),
+    };
+    const bySymbol = new Map<string, AutoCountConfig>();
+    for (const t of templates) {
+      for (const s of t.symbols) {
+        bySymbol.set(s.id, {
+          subject: s.subject,
+          label: s.label,
+          color: s.color,
+          countStyle: s.countStyle,
+          groupAsOne: s.groupAsOne,
+          author: currentAuthor(),
+        });
+      }
+    }
+    const hasTemplateHits = picked.some((h) => !!h.symbolId);
+    const markups = hasTemplateHits
+      ? buildMultiSymbolAutoCountMarkups(picked, bySymbol, fallback, () => activeLayerId)
+      : buildAutoCountMarkups(picked, fallback, () => activeLayerId);
     // Through the command stack, so one Ctrl+Z takes back the whole batch.
     history.execute(new AddMarkupsCommand(activeDocId, markups as never, "Apply Auto-Count"));
+    if (autoLinkLegend) {
+      syncLinkedLegend(
+        activeDocId,
+        markups.map((m) => m.subject),
+      );
+    }
     setReport(`${markups.length} count measurement${markups.length === 1 ? "" : "s"} applied.`);
   };
 
@@ -1014,6 +1131,14 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                 />
                 Group batch
               </label>
+              <label title="Automatically create or update a linked Dynamic Legend for counted subjects">
+                <input
+                  type="checkbox"
+                  checked={autoLinkLegend}
+                  onChange={(e) => setAutoLinkLegend(e.target.checked)}
+                />
+                Auto-link Dynamic Legend
+              </label>
               <div className="pnl-toolbar">
                 <button
                   className="tool"
@@ -1022,7 +1147,112 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                 >
                   Save to My Tools
                 </button>
+                <button
+                  className="tool"
+                  disabled={!activeDocId}
+                  onClick={() => {
+                    if (!activeDocId) return;
+                    const subjects =
+                      activeTemplate?.symbols.map((s) => s.subject) ?? [countSubject.trim() || "Visual search"];
+                    syncLinkedLegend(activeDocId, subjects);
+                  }}
+                  title="Place or update a Dynamic Legend linked to these counted subjects"
+                >
+                  Place / Update Legend
+                </button>
               </div>
+            </div>
+          )}
+
+          <button
+            className="pnl-disclosure"
+            aria-expanded={showTemplates}
+            onClick={() => setShowTemplates((v) => !v)}
+          >
+            <span className="pnl-disclosure-caret" aria-hidden="true">{showTemplates ? "▾" : "▸"}</span>
+            Count Templates
+            {!showTemplates && (
+              <span className="pnl-disclosure-summary">
+                {activeTemplate ? `${activeTemplate.name} (${activeTemplate.symbols.length})` : `${templates.length} saved`}
+              </span>
+            )}
+          </button>
+
+          {showTemplates && (
+            <div className="pnl-search-opts pnl-visual-opts" data-testid="visual-count-templates">
+              <div className="pnl-toolbar">
+                <select
+                  className="pnl-search-scope"
+                  value={activeTemplateId}
+                  onChange={(e) => setActiveVisualTemplate(e.target.value)}
+                  aria-label="Saved visual count template"
+                >
+                  <option value="">New template…</option>
+                  {templates.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name} ({t.symbols.length})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  className="tool"
+                  disabled={!template || !activeDocId}
+                  onClick={() => void saveSymbolToTemplate()}
+                  title="Save the picked symbol and current Auto-Count style into this template"
+                >
+                  + Save Symbol
+                </button>
+              </div>
+              <input
+                type="text"
+                className="pnl-search-input"
+                value={templateName}
+                onChange={(e) => setTemplateName(e.target.value)}
+                placeholder={activeTemplate ? `Rename or new template (${activeTemplate.name})` : "Template name (e.g. Electrical)"}
+              />
+              {activeTemplate && activeTemplate.symbols.length > 0 && (
+                <>
+                  <div className="pnl-visual-chips">
+                    {activeTemplate.symbols.map((s) => (
+                      <span
+                        key={s.id}
+                        className="pnl-visual-chip"
+                        style={{ ["--chip-color" as string]: s.color }}
+                      >
+                        <span className="pnl-visual-chip-swatch" />
+                        {s.previewDataUrl ? (
+                          <img className="pnl-visual-chip-thumb" src={s.previewDataUrl} alt="" />
+                        ) : null}
+                        <span>{s.subject}</span>
+                        <button
+                          type="button"
+                          className="pnl-linkbtn"
+                          aria-label={`Remove ${s.subject}`}
+                          onClick={() => removeSymbolFromVisualTemplate(activeTemplate.id, s.id)}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                  <div className="pnl-toolbar">
+                    <button
+                      className="btn"
+                      disabled={!activeDocId || status === "running"}
+                      onClick={startTemplateVisualSearch}
+                    >
+                      Search Template ({activeTemplate.symbols.length})
+                    </button>
+                    <button
+                      type="button"
+                      className="tool"
+                      onClick={() => deleteVisualTemplate(activeTemplate.id)}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           )}
 
@@ -1394,6 +1624,9 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                             p. {resolvePageLabel(h.docId, h.page, null)}
                           </span>
                           <span className="pnl-search-text">
+                            {h.symbolId && symbolSubjectMap.get(h.symbolId)
+                              ? `${symbolSubjectMap.get(h.symbolId)} · `
+                              : ""}
                             {Math.round(h.score * 100)}%{h.rotation ? ` · ${h.rotation}°` : ""}
                           </span>
                         </button>

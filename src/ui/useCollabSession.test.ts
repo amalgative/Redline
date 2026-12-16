@@ -54,6 +54,12 @@ test("⚠⚠ retrying says how long, and dialling says which attempt", () => {
      reads as a retry and makes an ordinary connection look troubled. */
   assert.doesNotMatch(describeState(S({ phase: "dialling", attempt: 1 })), /attempt/);
   assert.match(describeState(S({ phase: "dialling", attempt: 4 })), /attempt 4/);
+
+  /* Server v0.2.4 graceful drain (1001 server_shutdown) surfaces restart wording. */
+  assert.equal(
+    describeState(S({ phase: "retrying", inMs: 1000, attempt: 0, reason: "server_shutdown" })),
+    "Server is restarting. Reconnecting in 1s.",
+  );
 });
 
 /**

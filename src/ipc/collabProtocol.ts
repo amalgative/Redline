@@ -11,6 +11,7 @@ import {
   RoomStateFrameSchema,
   type ChatMessage,
 } from "./huddleProtocol";
+import { PlanroomStateFrameSchema } from "./planroomProtocol";
 
 /**
  * §H12 step 2 — the collaboration wire ENVELOPE, **mirrored**.
@@ -98,6 +99,11 @@ import {
 
 /** Mirrors `PROTOCOL_VERSION` in `packages/protocol/src/messages.ts`. */
 export const PROTOCOL_VERSION = 1;
+
+/** Client products sharing the collaboration server, mirrored from `ClientProductSchema`. */
+export const ClientProductSchema = z.enum(["redline", "draft", "sequence"]);
+export type ClientProduct = z.infer<typeof ClientProductSchema>;
+export const CLIENT_PRODUCT: ClientProduct = "redline";
 
 /**
  * What we declare at the handshake.
@@ -194,6 +200,10 @@ export const HelloSchema = z.object({
    *  behind it. Do not build anything on a self-hosted grant that assumes the
    *  identity was proven (`CLAUDE.md` coupling 5). */
   identity: z.string().optional(),
+  /** Client product identifier so sibling products evolve independently of Redline's markup major. */
+  product: ClientProductSchema.optional(),
+  /** Product-specific wire schema version checked when `product` is present. */
+  productSchemaVersion: z.string().min(1).optional(),
 });
 
 /**
@@ -512,6 +522,8 @@ export const ServerFrameSchema = z.discriminatedUnion("t", [
      the Huddle, and a document room turning read-only or writable. */
   HuddleStateFrameSchema,
   RoomStateFrameSchema,
+  /* Plan Room control-room live state push (coupling 12, `planroomProtocol.ts`). */
+  PlanroomStateFrameSchema,
 ]);
 export type ServerFrame = z.infer<typeof ServerFrameSchema>;
 
@@ -529,7 +541,6 @@ export const OTHER_PRODUCT_FRAMES = [
   "draftBranches",
   "draftIds",
   "draftRefused",
-  "planroomState",
 ] as const;
 
 export type FrameReading =

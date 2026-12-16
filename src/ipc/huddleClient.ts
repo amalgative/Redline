@@ -40,6 +40,7 @@ import {
   type MintHuddleLinksRequest,
   type ReopenHuddleRequest,
   type SetPresenterRequest,
+  type PresenterViewport,
   type PresenterAtRequest,
   type FollowRequest,
 } from "./huddleProtocol";
@@ -382,8 +383,11 @@ export class HuddleSession {
 
   /** Manage and the host: choose who presents (someone in the Huddle now), or `null` to stop. */
   setPresenter(identity: string | null) { return this.jsonCall<{ presenter: string | null }>("POST", this.h("/presenter"), { identity } satisfies SetPresenterRequest); }
-  /** The presenter only: where they are. */
-  presenterAt(docId: string, page: number) { return this.jsonCall<{ docId: string; page: number }>("POST", this.h("/presenter/at"), { docId, page } satisfies PresenterAtRequest); }
+  /** The presenter only: where they are (including optional viewport zoom/pan). */
+  presenterAt(docId: string, page: number, viewport?: PresenterViewport) {
+    const body: PresenterAtRequest = viewport ? { docId, page, viewport } : { docId, page };
+    return this.jsonCall<{ docId: string; page: number; viewport?: PresenterViewport }>("POST", this.h("/presenter/at"), body);
+  }
   /** Anyone: follow the presenter, or stop. Counted by the server; the following itself is this client's. */
   follow(following: boolean) { return this.jsonCall<{ followers: number }>("POST", this.h("/follow"), { following } satisfies FollowRequest); }
 

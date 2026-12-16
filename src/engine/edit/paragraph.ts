@@ -1,10 +1,11 @@
+import fontkit from "@pdf-lib/fontkit";
 import { PDFDict, PDFDocument, PDFName, PDFRef } from "pdf-lib";
 import type { Operation } from "../redaction/contentTokens";
 import { formatNumber, invertMatrix } from "../redaction/geometry";
 import { multiply, type Matrix, type ShowOp } from "../redaction/textWalker";
 import { mapRect } from "../export/pageTransform";
 import { eraseContent, type EraseRegion } from "./eraseContent";
-import { apply, baseFontOf, hex, pageStreams, storeStream, stringsOf, type CanonicalRect, type FontCodec, type PageStream } from "./pageText";
+import { apply, baseFontOf, faceHasEveryGlyph, hex, pageStreams, storeStream, stringsOf, type CanonicalRect, type FontCodec, type PageStream } from "./pageText";
 import { codesOf } from "./toUnicode";
 
 /**
@@ -295,6 +296,16 @@ export type ReflowRefusal = {
   overBy?: number;
 };
 
+interface AltFont {
+  name: string;
+  font: {
+    ref: PDFRef;
+    encodeText(s: string): { toString(): string };
+    widthOfTextAtSize(s: string, size: number): number;
+  };
+  fontsDict: PDFDict;
+}
+
 interface Plan {
   ok: true;
   stream: PageStream;
@@ -305,11 +316,13 @@ interface Plan {
   anchor: ShowOp;
   before: string;
   after: string;
-  /** Encoded new lines and the root-space origin of each. */
-  lines: { codes: number[]; x: number; y: number }[];
+  /** Pre-formatted PDF hex literal and root-space origin for each wrapped line. */
+  lines: { hex: string; x: number; y: number }[];
   linesBefore: number;
   /** The linear part every new line is drawn with (root space). */
   L: { a: number; b: number; c: number; d: number };
+  /** Alternate embedded font metadata when writing path-2 fallback text. */
+  alt?: AltFont;
   /**
    * Canonical rectangles where NEW ink goes beyond the paragraph's old ink: each extra line
    * whole, and the part of a kept line that now reaches further right than it did. Empty
@@ -365,7 +378,13 @@ function fillAt(ops: readonly Operation[], bytes: Uint8Array): string[] {
 
 const close = (p: number, q: number, tol: number) => Math.abs(p - q) <= tol * Math.max(1e-9, Math.abs(p), Math.abs(q));
 
-function plan(doc: PDFDocument, pageIndex: number, lineIds: readonly string[], text: string): Plan | ReflowRefusal {
+function plan(
+  doc: PDFDocument,
+  pageIndex: number,
+  lineIds: readonly string[],
+  text: string,
+  embedAlt?: AltFont["font"],
+): Plan | ReflowRefusal {
   const b = buildLines(doc, pageIndex);
   if (!b.ok) return { ok: false, reason: b.reason };
   const chosen = lineIds.map((id) => b.built.find((x) => x.line.id === id));
@@ -406,13 +425,32 @@ function plan(doc: PDFDocument, pageIndex: number, lineIds: readonly string[], t
   const fills = fillAt(stream.ops, stream.bytes);
   if (shows.some((s) => fills[s.index] !== fills[anchor.index])) return { ok: false, reason: "it changes colour part-way through" };
 
-  const enc = codec.encode(text.replace(/\n/g, ""));
-  if (!enc.ok) return { ok: false, reason: "the font has no glyph for some characters", missing: enc.missing };
+  let alt: AltFont | undefined;
+  if (embedAlt) {
+    const missing = faceHasEveryGlyph(embedAlt, text);
+    if (missing.length) return { ok: false, reason: "the chosen font has no glyph for some characters", missing };
+    if (!stream.resources) return { ok: false, reason: "the text's stream has no resources to add a font to" };
+    const fontsDict =
+      stream.fonts ??
+      (() => {
+        const d = doc.context.obj({});
+        stream.resources!.set(PDFName.of("Font"), d);
+        return d;
+      })();
+    let n = 1;
+    while (fontsDict.has(PDFName.of(`EdP${n}`))) n++;
+    alt = { name: `EdP${n}`, font: embedAlt, fontsDict };
+  } else {
+    const enc = codec.encode(text.replace(/\n/g, ""));
+    if (!enc.ok) return { ok: false, reason: "the font has no glyph for some characters", missing: enc.missing };
+  }
 
   /* Geometry, in the stream's root space. */
   const hScale = anchor.hScale ?? 1;
   const widthOf = (codes: readonly number[]) =>
     codes.reduce((w, c) => w + ((codec.metrics.widthOf(c) / 1000) * anchor.size + anchor.charSpacing + (c === 32 && codec.codeBytes === 1 ? anchor.wordSpacing : 0)) * hScale * L.a, 0);
+  const altWordWidth = (word: string) =>
+    alt ? (alt.font.widthOfTextAtSize(word, anchor.size) + anchor.charSpacing * [...word].length) * hScale * L.a : 0;
   const origins = lines.map((l) => ({ x: l.x0, y: l.baseY }));
   const right = Math.max(...lines.map((l) => l.x1));
   const n = origins.length;
@@ -420,37 +458,56 @@ function plan(doc: PDFDocument, pageIndex: number, lineIds: readonly string[], t
   const originOf = (k: number) => (k < n ? origins[k] : { x: origins[n - 1].x, y: origins[n - 1].y + step.y * (k - n + 1) });
 
   /* Wrap: words break at spaces; a typed line break is kept (§45.2.1). */
-  const space = codec.encode(" ");
-  const spaceW = space.ok ? widthOf(space.codes) : 0;
-  const out: { codes: number[]; x: number; y: number }[] = [];
+  const space = alt ? null : codec.encode(" ");
+  const spaceW = alt
+    ? (alt.font.widthOfTextAtSize(" ", anchor.size) + anchor.charSpacing + anchor.wordSpacing) * hScale * L.a
+    : space!.ok
+      ? widthOf(space!.codes)
+      : 0;
+  const out: { hex: string; width: number; x: number; y: number }[] = [];
   for (const para of text.split("\n")) {
-    let cur: number[] = [];
+    let curCodes: number[] = [];
+    let curWords: string[] = [];
     let curW = 0;
     const flush = () => {
       const o = originOf(out.length);
-      out.push({ codes: cur, x: o.x, y: o.y });
-      cur = [];
+      if (alt) {
+        const lineText = curWords.join(" ");
+        const lineHex = lineText.length ? alt.font.encodeText(lineText).toString() : "";
+        out.push({ hex: lineHex, width: curW, x: o.x, y: o.y });
+        curWords = [];
+      } else {
+        out.push({ hex: curCodes.length ? hex(curCodes, codec.codeBytes) : "", width: curW, x: o.x, y: o.y });
+        curCodes = [];
+      }
       curW = 0;
     };
     for (const word of para.split(" ")) {
-      const w = codec.encode(word);
-      if (!w.ok) return { ok: false, reason: "the font has no glyph for some characters", missing: w.missing };
-      const ww = widthOf(w.codes);
+      let wCodes: number[] = [];
+      let ww = 0;
+      if (alt) {
+        ww = altWordWidth(word);
+      } else {
+        const w = codec.encode(word);
+        if (!w.ok) return { ok: false, reason: "the font has no glyph for some characters", missing: w.missing };
+        wCodes = w.codes;
+        ww = widthOf(wCodes);
+      }
       // ⚠ ONE place decides whether a word fits, asked again after each wrap — the measure is
       // per line (a hanging first line is wider than the body's).
       for (;;) {
         const room = right - originOf(out.length).x + 0.01 * rsize;
-        if (!cur.length) {
-          // ⚠ A line never STARTS with the space a wrap fell on — and needs no rule to say so:
-          // the "word" between two spaces is empty, so starting a line with it starts nothing.
-          // (A mutation removing an explicit `if (!word.length) break` here changed no result.)
+        const empty = alt ? !curWords.length : !curCodes.length;
+        if (empty) {
           if (ww > room) return { ok: false, reason: `“${word}” is wider than the paragraph` };
-          cur = [...w.codes];
+          if (alt) curWords = word.length ? [word] : [];
+          else curCodes = [...wCodes];
           curW = ww;
           break;
         }
         if (curW + spaceW + ww <= room) {
-          cur.push(...(space.ok ? space.codes : []), ...w.codes);
+          if (alt) curWords.push(word);
+          else curCodes.push(...(space!.ok ? space!.codes : []), ...wCodes);
           curW += spaceW + ww;
           break;
         }
@@ -459,7 +516,7 @@ function plan(doc: PDFDocument, pageIndex: number, lineIds: readonly string[], t
     }
     flush();
   }
-  if (!space.ok && /\S \S/.test(text)) return { ok: false, reason: "the font has no glyph for some characters", missing: [" "] };
+  if (!alt && !space!.ok && /\S \S/.test(text)) return { ok: false, reason: "the font has no glyph for some characters", missing: [" "] };
 
   /*
    * Where new ink goes beyond old ink — for the empty-space check (§45.2.1). ⚠ Not only the
@@ -470,8 +527,8 @@ function plan(doc: PDFDocument, pageIndex: number, lineIds: readonly string[], t
   if (!listed.ok) return { ok: false, reason: listed.reason };
   const claims: EraseRegion[] = [];
   out.forEach((ln, k) => {
-    if (!ln.codes.length) return;
-    const end = ln.x + widthOf(ln.codes);
+    if (!ln.hex) return;
+    const end = ln.x + ln.width;
     // ⚠⚠ From where the old line ENDS, trailing spaces included — not from its last ink. On
     // FHES every line ends with a space character, and a claim starting at the last ink found
     // exactly one glyph in it: the paragraph's own invisible space. Every edit was refused as
@@ -489,7 +546,7 @@ function plan(doc: PDFDocument, pageIndex: number, lineIds: readonly string[], t
     };
     claims.push({ page: pageIndex, ...mapRect(listed.toCanonical, user) });
   });
-  return { ok: true, stream, page: pageIndex, codec, shows, anchor, before, after: text, lines: out, linesBefore: n, L, claims };
+  return { ok: true, stream, page: pageIndex, codec, shows, anchor, before, after: text, lines: out, linesBefore: n, L, ...(alt ? { alt } : {}), claims };
 }
 
 /* ── writing ───────────────────────────────────────────────────────────── */
@@ -542,16 +599,18 @@ function rewritten(p: Plan): Uint8Array {
   if (!inv) throw new Error("the text is drawn through a matrix that cannot be inverted");
   const rise = anchor.rise ?? 0;
   let insert = "\n";
+  if (p.alt) insert += `/${p.alt.name} ${num(anchor.size)} Tf\n`;
   for (const line of p.lines) {
-    if (!line.codes.length) continue;
+    if (!line.hex) continue;
     // Text-space (0, rise) must land on the line's origin: the origin is where the PEN is.
     const root: Matrix = [p.L.a, p.L.b, p.L.c, p.L.d, line.x - p.L.c * rise, line.y - p.L.d * rise];
     const tm = multiply(root, inv);
-    insert += `${tm.map(num6).join(" ")} Tm ${hex(line.codes, stride)} Tj\n`;
+    insert += `${tm.map(num6).join(" ")} Tm ${line.hex} Tj\n`;
   }
   const tlm = anchor.tlm!;
   const end = anchor.tmEnd!;
-  // `Tm` set both matrices; the line matrix goes back first, then the pen along it.
+  // `Tm` set both matrices; restore original font (when switched), line matrix, then pen along it.
+  if (p.alt) insert += `/${anchor.fontName ?? "Helvetica"} ${num(anchor.size)} Tf\n`;
   const dx = Math.abs(tlm[0]) >= Math.abs(tlm[1]) ? (end[4] - tlm[4]) / tlm[0] : (end[5] - tlm[5]) / tlm[1];
   insert += `${tlm.map(num6).join(" ")} Tm`;
   const back = (-dx * 1000) / (anchor.size * (anchor.hScale ?? 1));
@@ -665,8 +724,41 @@ export async function reflowParagraphBytes(
   lineIds: readonly string[],
   text: string,
 ): Promise<({ ok: true; bytes: Uint8Array } & Omit<Extract<ReflowResult, { ok: true }>, "ok">) | ReflowRefusal> {
+  return reflowBytes(source, pageIndex, lineIds, text);
+}
+
+/**
+ * Re-wrap the paragraph using an embedded fallback font (`program`) when its original font lacks glyphs.
+ * Keeps the original graphics/font state intact for surrounding text and enforces the same empty-space check.
+ */
+export async function reflowParagraphBytesInFont(
+  source: Uint8Array,
+  pageIndex: number,
+  lineIds: readonly string[],
+  text: string,
+  program: Uint8Array,
+): Promise<({ ok: true; bytes: Uint8Array } & Omit<Extract<ReflowResult, { ok: true }>, "ok">) | ReflowRefusal> {
+  return reflowBytes(source, pageIndex, lineIds, text, program);
+}
+
+async function reflowBytes(
+  source: Uint8Array,
+  pageIndex: number,
+  lineIds: readonly string[],
+  text: string,
+  program?: Uint8Array,
+): Promise<({ ok: true; bytes: Uint8Array } & Omit<Extract<ReflowResult, { ok: true }>, "ok">) | ReflowRefusal> {
   const doc = await PDFDocument.load(source.slice(), { updateMetadata: false, ignoreEncryption: true });
-  const p = plan(doc, pageIndex, lineIds, text);
+  let embedAlt: AltFont["font"] | undefined;
+  if (program) {
+    doc.registerFontkit(fontkit);
+    try {
+      embedAlt = (await doc.embedFont(program, { subset: true })) as unknown as AltFont["font"];
+    } catch (e) {
+      return { ok: false, reason: `the chosen font could not be embedded: ${e instanceof Error ? e.message : String(e)}` };
+    }
+  }
+  const p = plan(doc, pageIndex, lineIds, text, embedAlt);
   if (!p.ok) return p;
   try {
     if (!(await regionsAreEmpty(source, p.claims))) {
@@ -675,11 +767,11 @@ export async function reflowParagraphBytes(
         ? { ok: false, reason: `it needs ${over} more line${over === 1 ? "" : "s"} than it has, and the space it would run into is not empty`, overBy: over }
         : { ok: false, reason: "a line would run over something drawn beside the paragraph" };
     }
-    // ⚠⚠ THE SAME REWRITE THE TESTS DRIVE, not a second copy of it. This function used to
-    // plan and store for itself, which left `reflowParagraph` exported and reachable ONLY
-    // from its tests — `doorCensus` went 65 → 66 on it — so twenty-odd tests were proving a
-    // rewrite the app did not run. The app's door is this one; the only thing it adds is the
-    // free-space check above and the save below.
+    if (p.alt) {
+      p.alt.fontsDict.set(PDFName.of(p.alt.name), p.alt.font.ref);
+      store(doc, p, rewritten(p));
+      return { ok: true, before: p.before, after: p.after, linesBefore: p.linesBefore, linesAfter: p.lines.length, bytes: await doc.save() };
+    }
     const r = reflowParagraph(doc, pageIndex, lineIds, text);
     if (!r.ok) return r;
     return { ...r, bytes: await doc.save() };

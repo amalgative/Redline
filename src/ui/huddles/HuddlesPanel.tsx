@@ -9,6 +9,7 @@
 
 import { useRef, useState } from "react";
 import { useSettingsStore } from "../../state/settingsStore";
+import { useServerAuthStore } from "../../state/serverAuthStore";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { mayTake, type DocumentStatus, type HuddleRole } from "../../ipc/huddleProtocol";
 import {
@@ -67,7 +68,9 @@ export function HuddlesPanel() {
 
   /* Servers this computer already knows — for the dialogs' address lists. (Saved rooms
      from before H1.9 still name servers a person used, so they are offered too.) */
-  const servers = [...new Set([...collab.huddles.map((h) => h.server), ...collab.rooms.map((r) => r.url.replace(/^ws/i, "http"))].filter(Boolean))];
+  const authSessions = useServerAuthStore((s) => s.sessions);
+  const servers = [...new Set([...collab.huddles.map((h) => h.server), ...collab.rooms.map((r) => r.url.replace(/^ws/i, "http")), ...Object.keys(authSessions)].filter(Boolean))];
+  const signedInCount = Object.keys(authSessions).length;
 
   return (
     <div className="pnl-section" data-testid="huddles-panel">
@@ -81,6 +84,11 @@ export function HuddlesPanel() {
         ) : null}
       </div>
 
+      {signedInCount > 0 ? (
+        <p className="hint" data-testid="huddle-signed-in">
+          Signed in: {Object.values(authSessions).map((s) => s.session.identity).join(", ")}
+        </p>
+      ) : null}
       {leftBecause ? <p className="pnl-note pnl-note--warn" data-testid="huddle-left-because">{leftBecause}</p> : null}
       {phase === "in" ? <OpenHuddle /> : (
         collab.huddles.length === 0 ? (

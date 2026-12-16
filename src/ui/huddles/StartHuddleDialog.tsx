@@ -13,6 +13,7 @@
 import { useMemo, useRef, useState } from "react";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { useSettingsStore } from "../../state/settingsStore";
+import { sessionForServer } from "../../state/serverAuthStore";
 import { pickDocuments } from "../../ipc/commands";
 import { HuddleSession, createHuddle, docIdFor, joinHuddle, serverBase } from "../../ipc/huddleClient";
 import { enterHuddle } from "../huddleSession";
@@ -31,7 +32,7 @@ export function StartHuddleDialog({ onClose, servers }: { onClose: () => void; s
   const [server, setServer] = useState(servers[0] ?? "");
   const [hostCode, setHostCode] = useState("");
   const [title, setTitle] = useState("");
-  const [identity, setIdentity] = useState("");
+  const [identity, setIdentity] = useState(() => (servers[0] ? sessionForServer(servers[0])?.identity ?? "" : ""));
   const [mode, setMode] = useState<"invite" | "open">("invite");
   const [openRole, setOpenRole] = useState<"view" | "markup">("markup");
   const [password, setPassword] = useState("");

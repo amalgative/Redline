@@ -195,7 +195,23 @@ export type HuddleInviteRequest = z.infer<typeof HuddleInviteRequestSchema>;
 /** §63.14 presenter mode — mirrors the servers' three strict requests. */
 export const SetPresenterRequestSchema = z.object({ identity: z.string().trim().min(1).max(320).nullable() }).strict();
 export type SetPresenterRequest = z.infer<typeof SetPresenterRequestSchema>;
-export const PresenterAtRequestSchema = z.object({ docId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), page: z.number().int().min(0).max(100_000) }).strict();
+export const PRESENTER_VIEWPORT_FITS = ["page", "width", "custom"] as const;
+export const PresenterViewportSchema = z
+  .object({
+    zoom: z.number().finite().positive().max(64).optional(),
+    x: z.number().finite().min(-1e6).max(1e6).optional(),
+    y: z.number().finite().min(-1e6).max(1e6).optional(),
+    fit: z.enum(PRESENTER_VIEWPORT_FITS).optional(),
+  })
+  .strict();
+export type PresenterViewport = z.infer<typeof PresenterViewportSchema>;
+export const PresenterAtRequestSchema = z
+  .object({
+    docId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+    page: z.number().int().min(0).max(100_000),
+    viewport: PresenterViewportSchema.optional(),
+  })
+  .strict();
 export type PresenterAtRequest = z.infer<typeof PresenterAtRequestSchema>;
 export const FollowRequestSchema = z.object({ following: z.boolean() }).strict();
 export type FollowRequest = z.infer<typeof FollowRequestSchema>;
@@ -347,7 +363,7 @@ export const HuddleStateFrameSchema = z
     host: z.string().min(1).optional(),
     purgeAt: z.number().int().positive().optional(),
     /** §63.14 — who presents, where (once they have said), how many follow. Absent: nobody presents. */
-    presenter: z.object({ name: z.string().min(1), docId: z.string().min(1).optional(), page: z.number().int().min(0).optional(), followers: z.number().int().min(0) }).passthrough().optional(),
+    presenter: z.object({ name: z.string().min(1), docId: z.string().min(1).optional(), page: z.number().int().min(0).optional(), viewport: PresenterViewportSchema.optional(), followers: z.number().int().min(0) }).passthrough().optional(),
   })
   .passthrough();
 export type HuddleStateFrame = z.infer<typeof HuddleStateFrameSchema>;

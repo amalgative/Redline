@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ParagraphSelection } from "../state/editParagraphStore";
+import { FontPicker } from "./FontPicker";
 import { useModalEscape } from "./useModalEscape";
 
 /**
@@ -16,9 +17,12 @@ export function EditParagraphDialog({
   shown,
   ragged,
   error,
+  missing,
+  suggestions,
   busy,
   measure,
   onApply,
+  onApplyInFont,
   onClose,
 }: {
   selection: ParagraphSelection | null;
@@ -27,17 +31,24 @@ export function EditParagraphDialog({
   /** The chosen lines do not share a left edge: they will be re-wrapped left-aligned (§45.2.2). */
   ragged: boolean;
   error: string | null;
+  missing: string[] | null;
+  suggestions: string[];
   busy: boolean;
   /** Lines the text would need, or why it cannot be written — asked as the person types. */
   measure: (text: string) => Promise<{ ok: true; before: number; after: number } | { ok: false; message: string }>;
   onApply: (text: string) => void;
+  onApplyInFont: (text: string, family: string) => void;
   onClose: () => void;
 }) {
   const [text, setText] = useState("");
+  const [family, setFamily] = useState("");
   const [count, setCount] = useState<{ before: number; after: number } | null>(null);
   const [cannot, setCannot] = useState<string | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   useModalEscape(!!selection && !busy, onClose, { capture: true });
+  useEffect(() => {
+    if (missing && !family) setFamily(suggestions[0] ?? "Helvetica");
+  }, [missing, suggestions, family]);
   useEffect(() => {
     if (!selection) return;
     setText(shown);
@@ -117,15 +128,38 @@ export function EditParagraphDialog({
               {error ?? cannot}
             </p>
           )}
+          {missing && (
+            <div className="edit-text-other-font" data-edit-paragraph-other-font>
+              <p className="hint">
+                Or re-wrap it in another font, embedded in the file. It will look different from the text around it.
+                {suggestions[0] && ` ${suggestions[0]} is the closest installed match.`}
+              </p>
+              <label className="frow">
+                <span>Font</span>
+                <FontPicker value={family} onChange={setFamily} />
+              </label>
+            </div>
+          )}
         </div>
         <footer className="modal-foot">
           <span className="spacer" />
           <button className="tool" onClick={onClose} disabled={busy}>
             Cancel
           </button>
-          <button className="btn" data-edit-paragraph-replace onClick={() => onApply(text)} disabled={busy}>
-            {busy ? "Replacing…" : "Replace"}
-          </button>
+          {missing ? (
+            <button
+              className="btn"
+              data-edit-paragraph-replace-font
+              onClick={() => onApplyInFont(text, family)}
+              disabled={busy || !family}
+            >
+              {busy ? "Replacing…" : `Replace in ${family || "this font"}`}
+            </button>
+          ) : (
+            <button className="btn" data-edit-paragraph-replace onClick={() => onApply(text)} disabled={busy}>
+              {busy ? "Replacing…" : "Replace"}
+            </button>
+          )}
         </footer>
       </div>
     </div>

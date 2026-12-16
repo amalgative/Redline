@@ -431,6 +431,15 @@ export type AppEvents = {
     docId: string;
     kind: "pan" | "zoom";
   };
+  /** Follow mode: mirror the Huddle presenter's page + viewport without treating it as a user gesture. */
+  "viewport:applyPresenter": {
+    docId: string;
+    page: number;
+    zoom?: number;
+    x?: number;
+    y?: number;
+    fit?: "page" | "width" | "custom";
+  };
 };
 
 export const bus = new EventBus<AppEvents>();

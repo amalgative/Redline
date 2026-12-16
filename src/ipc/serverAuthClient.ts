@@ -1,0 +1,335 @@
+/**
+ * HTTP client for Amalgative Server v0.3.0 `/auth/*` endpoints:
+ * Email 6-digit OTP / Magic-Link and OIDC / SSO sign-in (Amalgative Server identity API).
+ */
+
+import { z } from "zod";
+import { defaultTransport, serverBase, type HttpTransport, type Result } from "./huddleClient";
+
+export const ServerAuthModeSchema = z.enum(["off", "optional", "required"]);
+export type ServerAuthMode = z.infer<typeof ServerAuthModeSchema>;
+
+export const ServerAuthConfigSchema = z
+  .object({
+    mode: ServerAuthModeSchema,
+    emailEnabled: z.boolean(),
+    oidcEnabled: z.boolean(),
+    oidcIssuer: z.string().nullable(),
+    allowedDomains: z.array(z.string()),
+    sessionTtlHours: z.number().int().positive(),
+    legacyJoinAllowed: z.boolean(),
+  })
+  .passthrough();
+export type ServerAuthConfig = z.infer<typeof ServerAuthConfigSchema>;
+
+export const ServerInfoSchema = z
+  .object({
+    name: z.string().optional(),
+    version: z.string().optional(),
+    license: z.string().optional(),
+    adminConfigured: z.boolean().optional(),
+    pkiRelay: z.object({ enabled: z.boolean() }).passthrough().optional(),
+    auth: ServerAuthConfigSchema.optional(),
+    schemas: z.record(z.string(), z.string()).optional(),
+  })
+  .passthrough();
+export type ServerInfo = z.infer<typeof ServerInfoSchema>;
+
+export const ServerAuthSessionSchema = z
+  .object({
+    id: z.string().min(1),
+    identity: z.string().min(1),
+    name: z.string(),
+    provider: z.enum(["email", "oidc"]),
+    createdAt: z.number().int().nonnegative(),
+    expiresAt: z.number().int().positive(),
+    lastSeen: z.number().int().nonnegative(),
+    revokedAt: z.number().int().nonnegative().nullable(),
+  })
+  .passthrough();
+export type ServerAuthSession = z.infer<typeof ServerAuthSessionSchema>;
+
+export const ServerOwnSessionSchema = ServerAuthSessionSchema.extend({
+  current: z.boolean(),
+}).passthrough();
+export type ServerOwnSession = z.infer<typeof ServerOwnSessionSchema>;
+
+const EmailStartResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    challengeId: z.string().min(1),
+    expiresInSec: z.number().positive().optional(),
+    expiresAt: z.number().int().positive().optional(),
+  })
+  .passthrough()
+  .refine((v) => v.expiresInSec !== undefined || v.expiresAt !== undefined, {
+    message: "Email challenge response must include expiresInSec or expiresAt.",
+  });
+
+const OwnSessionsResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    sessions: z.array(ServerOwnSessionSchema),
+  })
+  .passthrough();
+
+const LogoutOthersResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    revoked: z.number().int().nonnegative(),
+  })
+  .passthrough();
+
+const SessionMintResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    token: z.string().startsWith("ams_"),
+    session: ServerAuthSessionSchema,
+  })
+  .passthrough();
+
+const SessionCheckResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    session: ServerAuthSessionSchema,
+  })
+  .passthrough();
+
+const OidcStartResponseSchema = z
+  .object({
+    authorizeUrl: z.string().url(),
+    state: z.string().min(1),
+  })
+  .passthrough();
+
+function errorFrom(json: unknown, status: number, fallback: string): { reason: string; message: string } {
+  if (json && typeof json === "object") {
+    const obj = json as { error?: unknown; reason?: unknown; message?: unknown };
+    const msg =
+      typeof obj.message === "string" && obj.message.trim()
+        ? obj.message
+        : typeof obj.error === "string" && obj.error.trim()
+          ? obj.error
+          : fallback;
+    const reason = typeof obj.reason === "string" && obj.reason.trim() ? obj.reason : `http-${status}`;
+    return { reason, message: msg };
+  }
+  return { reason: `http-${status}`, message: fallback };
+}
+
+export async function fetchServerInfo(
+  base: string,
+  http: HttpTransport = defaultTransport,
+): Promise<Result<ServerInfo>> {
+  const url = `${serverBase(base)}/info`;
+  const r = await http.send({ method: "GET", url });
+  if (r.status !== 200) {
+    const e = errorFrom(r.json, r.status, `Server info check failed (${r.status}).`);
+    return { ok: false, status: r.status, ...e };
+  }
+  const parsed = ServerInfoSchema.safeParse(r.json);
+  if (!parsed.success) {
+    return { ok: false, status: 500, reason: "bad-reply", message: "The server returned an unexpected /info payload." };
+  }
+  return { ok: true, value: parsed.data };
+}
+
+export async function fetchServerAuthConfig(
+  base: string,
+  http: HttpTransport = defaultTransport,
+): Promise<Result<ServerAuthConfig>> {
+  const url = `${serverBase(base)}/auth/config`;
+  const r = await http.send({ method: "GET", url });
+  if (r.status === 404) {
+    return {
+      ok: true,
+      value: {
+        mode: "off",
+        emailEnabled: false,
+        oidcEnabled: false,
+        oidcIssuer: null,
+        allowedDomains: [],
+        sessionTtlHours: 168,
+        legacyJoinAllowed: true,
+      },
+    };
+  }
+  if (r.status !== 200) {
+    const e = errorFrom(r.json, r.status, `Auth config check failed (${r.status}).`);
+    return { ok: false, status: r.status, ...e };
+  }
+  const parsed = ServerAuthConfigSchema.safeParse(r.json);
+  if (!parsed.success) {
+    return { ok: false, status: 500, reason: "bad-reply", message: "The server returned an unexpected auth configuration." };
+  }
+  return { ok: true, value: parsed.data };
+}
+
+export function buildServerLoginUrl(base: string, appRedirect?: string): string {
+  const loginBase = `${serverBase(base)}/login`;
+  const trimmed = appRedirect?.trim();
+  if (!trimmed) return loginBase;
+  const params = new URLSearchParams({ app_redirect: trimmed });
+  return `${loginBase}?${params.toString()}`;
+}
+
+export async function startEmailAuth(
+  base: string,
+  email: string,
+  http: HttpTransport = defaultTransport,
+): Promise<Result<{ challengeId: string; expiresInSec: number; expiresAt: number }>> {
+  const url = `${serverBase(base)}/auth/email/start`;
+  const r = await http.send({
+    method: "POST",
+    url,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email: email.trim() }),
+  });
+  if (r.status !== 200) {
+    const e = errorFrom(r.json, r.status, `Could not send sign-in code (${r.status}).`);
+    return { ok: false, status: r.status, ...e };
+  }
+  const parsed = EmailStartResponseSchema.safeParse(r.json);
+  if (!parsed.success) {
+    return { ok: false, status: 500, reason: "bad-reply", message: "The server returned an unexpected sign-in challenge." };
+  }
+  const expiresInSec =
+    parsed.data.expiresInSec ?? Math.max(1, Math.round((parsed.data.expiresAt! - Date.now()) / 1000));
+  const expiresAt = parsed.data.expiresAt ?? Date.now() + Math.round(expiresInSec * 1000);
+  return { ok: true, value: { challengeId: parsed.data.challengeId, expiresInSec, expiresAt } };
+}
+
+export async function verifyEmailAuth(
+  base: string,
+  req: { challengeId: string; email: string; code: string },
+  http: HttpTransport = defaultTransport,
+): Promise<Result<{ token: string; session: ServerAuthSession }>> {
+  const url = `${serverBase(base)}/auth/email/verify`;
+  const r = await http.send({
+    method: "POST",
+    url,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      challengeId: req.challengeId,
+      email: req.email.trim(),
+      code: req.code.trim(),
+    }),
+  });
+  if (r.status !== 200) {
+    const e = errorFrom(r.json, r.status, `Verification failed (${r.status}).`);
+    return { ok: false, status: r.status, ...e };
+  }
+  const parsed = SessionMintResponseSchema.safeParse(r.json);
+  if (!parsed.success) {
+    return { ok: false, status: 500, reason: "bad-reply", message: "The server returned an unexpected auth session." };
+  }
+  return { ok: true, value: { token: parsed.data.token, session: parsed.data.session } };
+}
+
+export async function startOidcAuth(
+  base: string,
+  redirect?: string,
+  http: HttpTransport = defaultTransport,
+): Promise<Result<{ authorizeUrl: string; state: string }>> {
+  const params = new URLSearchParams({ format: "json" });
+  if (redirect && redirect.trim()) params.set("redirect", redirect.trim());
+  const url = `${serverBase(base)}/auth/oidc/start?${params.toString()}`;
+  const r = await http.send({ method: "GET", url });
+  if (r.status !== 200) {
+    const e = errorFrom(r.json, r.status, `OIDC sign-in is unavailable (${r.status}).`);
+    return { ok: false, status: r.status, ...e };
+  }
+  const parsed = OidcStartResponseSchema.safeParse(r.json);
+  if (!parsed.success) {
+    return { ok: false, status: 500, reason: "bad-reply", message: "The server returned an unexpected OIDC response." };
+  }
+  return { ok: true, value: { authorizeUrl: parsed.data.authorizeUrl, state: parsed.data.state } };
+}
+
+export async function fetchServerAuthSession(
+  base: string,
+  token: string,
+  http: HttpTransport = defaultTransport,
+): Promise<Result<ServerAuthSession>> {
+  const url = `${serverBase(base)}/auth/session`;
+  const r = await http.send({
+    method: "GET",
+    url,
+    headers: { authorization: `Bearer ${token.trim()}` },
+  });
+  if (r.status !== 200) {
+    const e = errorFrom(r.json, r.status, `Session check failed (${r.status}).`);
+    return { ok: false, status: r.status, ...e };
+  }
+  const parsed = SessionCheckResponseSchema.safeParse(r.json);
+  if (!parsed.success) {
+    return { ok: false, status: 500, reason: "bad-reply", message: "The server returned an unexpected session payload." };
+  }
+  return { ok: true, value: parsed.data.session };
+}
+
+export async function logoutServerAuth(
+  base: string,
+  token: string,
+  http: HttpTransport = defaultTransport,
+): Promise<Result<{ revoked: string }>> {
+  const url = `${serverBase(base)}/auth/logout`;
+  const r = await http.send({
+    method: "POST",
+    url,
+    headers: { authorization: `Bearer ${token.trim()}` },
+  });
+  if (r.status !== 200) {
+    const e = errorFrom(r.json, r.status, `Sign-out failed (${r.status}).`);
+    return { ok: false, status: r.status, ...e };
+  }
+  const revoked =
+    r.json && typeof r.json === "object" && "revoked" in r.json && typeof (r.json as { revoked: unknown }).revoked === "string"
+      ? (r.json as { revoked: string }).revoked
+      : "";
+  return { ok: true, value: { revoked } };
+}
+
+export async function fetchServerOwnSessions(
+  base: string,
+  token: string,
+  http: HttpTransport = defaultTransport,
+): Promise<Result<ServerOwnSession[]>> {
+  const url = `${serverBase(base)}/auth/sessions`;
+  const r = await http.send({
+    method: "GET",
+    url,
+    headers: { authorization: `Bearer ${token.trim()}` },
+  });
+  if (r.status !== 200) {
+    const e = errorFrom(r.json, r.status, `Could not list sessions (${r.status}).`);
+    return { ok: false, status: r.status, ...e };
+  }
+  const parsed = OwnSessionsResponseSchema.safeParse(r.json);
+  if (!parsed.success) {
+    return { ok: false, status: 500, reason: "bad-reply", message: "The server returned an unexpected sessions payload." };
+  }
+  return { ok: true, value: parsed.data.sessions };
+}
+
+export async function logoutOtherServerSessions(
+  base: string,
+  token: string,
+  http: HttpTransport = defaultTransport,
+): Promise<Result<{ revoked: number }>> {
+  const url = `${serverBase(base)}/auth/logout-others`;
+  const r = await http.send({
+    method: "POST",
+    url,
+    headers: { authorization: `Bearer ${token.trim()}` },
+  });
+  if (r.status !== 200) {
+    const e = errorFrom(r.json, r.status, `Sign-out other devices failed (${r.status}).`);
+    return { ok: false, status: r.status, ...e };
+  }
+  const parsed = LogoutOthersResponseSchema.safeParse(r.json);
+  if (!parsed.success) {
+    return { ok: false, status: 500, reason: "bad-reply", message: "The server returned an unexpected sign-out payload." };
+  }
+  return { ok: true, value: { revoked: parsed.data.revoked } };
+}

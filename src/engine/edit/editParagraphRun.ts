@@ -2,7 +2,8 @@ import { PDFDocument } from "pdf-lib";
 import { docRegistry, replaceDocumentBytes } from "../documents/registry";
 import { useEditTextStore } from "../../state/editTextStore";
 import { useEditParagraphStore, type ParagraphSelection } from "../../state/editParagraphStore";
-import { measureReflow, pageTextLines, paragraphText, proposeParagraph, reflowParagraphBytes, type PageTextLine } from "./paragraph";
+import { measureReflow, pageTextLines, paragraphText, proposeParagraph, reflowParagraphBytes, reflowParagraphBytesInFont, type PageTextLine } from "./paragraph";
+import { prepareInstalledFace, suggestFamiliesForFontName } from "./editTextRun";
 
 /**
  * §45.2 — Edit Paragraph as operations on an OPEN document (`editTextRun.ts`'s split: the
@@ -103,12 +104,36 @@ function refusalText(reason: string, missing?: string[]): string {
 
 export type ParagraphApply = { ok: true; message: string } | { ok: false; message: string; missing?: string[] };
 
+/** Suggest installed fallback families when the paragraph's own font lacks characters. */
+export async function suggestParagraphFamilies(s: ParagraphSelection): Promise<string[]> {
+  return suggestFamiliesForFontName(s.lines[0]?.fontName ?? "");
+}
+
 /**
  * Re-wrap the highlighted paragraph as `text` and swap the document's bytes.
  * ⚠⚠ The lines are read AGAIN from the current bytes and must still say what the dialog
  * showed — `applyTextEdit`'s rule: anything else means the document changed underneath.
  */
 export async function applyParagraphEdit(s: ParagraphSelection, shown: string, text: string): Promise<ParagraphApply> {
+  return applyParagraph(s, shown, text, null);
+}
+
+/** Path 2 — re-wrap the paragraph in an installed fallback `family` when its own font lacks glyphs. */
+export async function applyParagraphEditInFont(
+  s: ParagraphSelection,
+  shown: string,
+  text: string,
+  family: string,
+): Promise<ParagraphApply> {
+  return applyParagraph(s, shown, text, family);
+}
+
+async function applyParagraph(
+  s: ParagraphSelection,
+  shown: string,
+  text: string,
+  family: string | null,
+): Promise<ParagraphApply> {
   const rt = docRegistry.get(s.docId);
   if (!rt) return { ok: false, message: "That document is not open." };
   if (text === shown) return { ok: false, message: "The text is unchanged." };
@@ -120,10 +145,27 @@ export async function applyParagraphEdit(s: ParagraphSelection, shown: string, t
     return { ok: false, message: "The page changed after the paragraph was picked. Click it again." };
   }
   const before = rt.pdfBytes;
-  const r = await reflowParagraphBytes(new Uint8Array(before), s.page, s.lines.map((l) => l.id), text);
-  if (!r.ok) return { ok: false, message: refusalText(r.reason, r.missing), ...(r.missing ? { missing: r.missing } : {}) };
+  const lineIds = s.lines.map((l) => l.id);
+  let r;
+  if (family === null) {
+    r = await reflowParagraphBytes(new Uint8Array(before), s.page, lineIds, text);
+  } else {
+    const prep = await prepareInstalledFace(family, s.lines[0]?.fontName ?? "");
+    if (!prep.ok) return { ok: false, message: prep.message };
+    r = await reflowParagraphBytesInFont(new Uint8Array(before), s.page, lineIds, text, prep.bytes);
+  }
+  if (!r.ok) {
+    if (r.missing && family) {
+      return {
+        ok: false,
+        message: `${family} has no ${r.missing.map((c) => `“${c}”`).join(", ")}, so the paragraph can't be written in it.`,
+        missing: r.missing,
+      };
+    }
+    return { ok: false, message: refusalText(r.reason, r.missing), ...(r.missing ? { missing: r.missing } : {}) };
+  }
   const clip = (t: string) => (t.length > 32 ? `${t.slice(0, 31)}…` : t);
-  const what = `paragraph “${clip(r.before)}” (${r.linesBefore} → ${r.linesAfter} line${r.linesAfter === 1 ? "" : "s"})`;
+  const what = `paragraph “${clip(r.before)}”${family ? ` in ${family}` : ""} (${r.linesBefore} → ${r.linesAfter} line${r.linesAfter === 1 ? "" : "s"})`;
   // The same recovery slot as Edit Text: one byte swap to undo, whichever tool made it.
   useEditTextStore.getState().setDoc(s.docId, { bytes: before.slice(0), what });
   useEditParagraphStore.getState().set(null);

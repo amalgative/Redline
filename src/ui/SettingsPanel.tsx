@@ -3,6 +3,7 @@ import { applySettingsSearch, queryTerms, SUB_ATTR } from "./settingsSearch";
 import { Toggle } from "./common/Toggle";
 import { BACKGROUND_CHECK_HINT, DESKTOP_ONLY_COLLAB } from "./huddles/huddlesModel";
 import { HuddleCacheSettings } from "./huddles/HuddleCacheSettings";
+import { ServerAccountSection } from "./settings/ServerAccountSection";
 import { ACTIVITY_PANELS, isPanelVisible } from "./panels/activityPanels";
 import { LicensePanel } from "../licensing/ui/LicensePanel";
 import { redlineHost } from "../licensing/redlineHost";
@@ -19,6 +20,7 @@ import {
   type UserSettings,
 } from "../engine/settings/schema";
 import { useSettingsStore } from "../state/settingsStore";
+import { discoveredPkiRelayUrl, useServerAuthStore } from "../state/serverAuthStore";
 import { usePwaStore } from "../state/pwaStore";
 import { hasTauri } from "../ipc/commands";
 import { toggleSnapKind } from "../engine/settings/snapToggle";
@@ -79,6 +81,12 @@ export function SettingsPanel({
   const settings = useSettingsStore((s) => s.settings);
   const update = useSettingsStore((s) => s.update);
   const setSettings = useSettingsStore((s) => s.setSettings);
+  const serverInfos = useServerAuthStore((s) => s.infos);
+  const serverSessions = useServerAuthStore((s) => s.sessions);
+  const autoPkiRelay = useMemo(
+    () => (Object.keys(serverInfos).length || Object.keys(serverSessions).length ? discoveredPkiRelayUrl() : null),
+    [serverInfos, serverSessions],
+  );
   // Two-level nav: the active top-level group + the active sub-tab within it.
   const [group, setGroup] = useState<string>("General");
   const [sub, setSub] = useState<string>("General");
@@ -906,6 +914,18 @@ export function SettingsPanel({
                 <p className="hint" style={{ paddingTop: 4 }}>
                   Optional stateless CORS relay for browser OCSP, CRL, AIA caIssuers, and RFC 3161 TSA requests (only hashes, cert IDs, and public CA certificates transit; verification runs locally).
                 </p>
+                {!settings.pkiRelayUrl.trim() && autoPkiRelay ? (
+                  <p className="hint" style={{ paddingTop: 4 }} data-testid="settings-auto-pki-relay">
+                    Auto-detected server relay: {autoPkiRelay}{" "}
+                    <button
+                      type="button"
+                      className="tool"
+                      onClick={() => update((st) => ({ ...st, pkiRelayUrl: autoPkiRelay }))}
+                    >
+                      Use
+                    </button>
+                  </p>
+                ) : null}
                 <DocusignSettings />
               </section>
             )}
@@ -996,6 +1016,7 @@ export function SettingsPanel({
                 <p className="hint">
                   Huddles live on a server your firm runs. Start or join one from the Huddles panel.
                 </p>
+                <ServerAccountSection />
               </section>
             )}
 

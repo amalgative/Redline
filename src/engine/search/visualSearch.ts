@@ -63,6 +63,8 @@ export interface VisualHit {
   rotation: number;
   /** A small preview of the match and its surroundings (§1398), as a data URL. */
   thumbnail: string | null;
+  /** Set when matched from a multi-symbol count template entry. */
+  symbolId?: string;
 }
 
 export interface VisualRun {
@@ -342,6 +344,107 @@ export function runVisualSearch(
       // The flag alone only takes effect BETWEEN pages, and one page of a
       // full-size sheet is seconds of uninterruptible correlation. Killing the
       // worker stops it now, which is what Cancel has to mean.
+      terminateMatchWorker();
+    },
+  };
+}
+
+/**
+ * Capture a portable grayscale template patch + PNG thumbnail from a selected region
+ * (honouring `searchMarkups` and `limitBySelection` intruder cleanup) for saving in a template.
+ */
+export async function captureVisualTemplatePatch(
+  docId: string,
+  sourcePage: number,
+  region: SearchRect,
+  opts: Pick<VisualSearchOptions, "searchMarkups" | "color" | "limitBySelection"> = {},
+): Promise<{ gray: Gray; previewDataUrl: string | null } | null> {
+  const src = await rasterPage(docId, sourcePage, { searchMarkups: opts.searchMarkups, color: opts.color });
+  if (!src) return null;
+  const tx = Math.round(region.minX * MATCH_SCALE);
+  const ty = Math.round((src.heightPts - region.maxY) * MATCH_SCALE);
+  const tw = Math.round((region.maxX - region.minX) * MATCH_SCALE);
+  const th = Math.round((region.maxY - region.minY) * MATCH_SCALE);
+  if (tw < 3 || th < 3) return null;
+  const template = crop(src.gray, tx, ty, tw, th);
+  if (opts.limitBySelection) {
+    const source = sourceOf(docId, sourcePage);
+    const subpaths = source?.renderer.getPageSubpaths
+      ? (await source.renderer.getPageSubpaths(source.index, region)).subpaths
+      : [];
+    const intruders = subpathsOutside(subpaths, region).filter((s) => s.points?.length);
+    eraseSubpaths(template, intruders, {
+      scale: MATCH_SCALE,
+      heightPts: src.heightPts,
+      radius: ERASE_RADIUS_PX,
+      originX: tx,
+      originY: ty,
+    });
+  }
+  const previewDataUrl = await templatePreview(docId, sourcePage, region, opts);
+  return { gray: template, previewDataUrl };
+}
+
+/**
+ * Single-pass multi-symbol visual search: rasterizes each page ONCE and runs correlation
+ * against each symbol patch, tagging emitted hits with `symbolId`.
+ */
+export function runMultiSymbolVisualSearch(
+  docId: string,
+  symbols: readonly { id: string; gray: Gray }[],
+  pages: number[],
+  opts: Pick<VisualSearchOptions, "sensitivity" | "rotations" | "searchMarkups" | "color">,
+  cb: {
+    onHits: (hits: VisualHit[]) => void;
+    onProgress: (done: number, total: number) => void;
+    onDone: (cancelled: boolean) => void;
+  },
+): VisualRun {
+  let cancelled = false;
+  void (async () => {
+    let done = 0;
+    for (const page of pages) {
+      if (cancelled) break;
+      const raster = await rasterPage(docId, page, { searchMarkups: opts.searchMarkups, color: opts.color });
+      if (cancelled) break;
+      if (raster) {
+        for (const sym of symbols) {
+          if (cancelled) break;
+          // Copy grayscale data per symbol because matchTemplateAsync transfers the buffer.
+          const grayCopy: Gray = {
+            width: raster.gray.width,
+            height: raster.gray.height,
+            data: raster.gray.data.slice(),
+          };
+          const matches = await matchTemplateAsync(grayCopy, sym.gray, {
+            sensitivity: opts.sensitivity,
+            rotations: opts.rotations,
+          });
+          if (cancelled) break;
+          if (matches.length) {
+            const hits: VisualHit[] = matches.map((m, i) => ({
+              id: `vs-${sym.id}-${page}-${i}-${Math.round(m.x)}-${Math.round(m.y)}`,
+              docId,
+              page,
+              bounds: toCanonical(m, raster.heightPts),
+              score: m.score,
+              rotation: m.rotation,
+              thumbnail: thumbnailOf(raster.bitmap, m),
+              symbolId: sym.id,
+            }));
+            cb.onHits(hits);
+          }
+        }
+      }
+      done++;
+      cb.onProgress(done, pages.length);
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    cb.onDone(cancelled);
+  })();
+  return {
+    cancel: () => {
+      cancelled = true;
       terminateMatchWorker();
     },
   };

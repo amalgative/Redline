@@ -70,6 +70,18 @@ export interface FillOptions {
 }
 
 /**
+ * The widest gap Gap Close may be asked to seal, in POINTS.
+ *
+ * ⚠ Not an arbitrary slider range. Swept against a real scanned architectural
+ * sheet (24×36", `/Rotate 270`, 2 px/pt): at 1pt and 2pt the enclosed regions
+ * are rooms, and at 6pt the dilation merges the plan into a single 9.2M-pixel
+ * blob that is still UNDER `maxFraction` — so it comes back as a confident,
+ * plausible, completely wrong area rather than a `leaked` refusal. The cap is
+ * where the guard stops covering for the setting.
+ */
+export const MAX_GAP_CLOSE_PTS = 4;
+
+/**
  * The extra outset that puts the traced ring on the INK EDGE rather than one
  * pixel inside it, in raster pixels.
  *

@@ -71,6 +71,43 @@ export function groupVisualHits(
   });
 }
 
+function createCountMarkup(
+  h: VisualHit,
+  config: AutoCountConfig,
+  layerId: string | null,
+  sharedGroupId: string | undefined,
+  id: string,
+  createdAt: number,
+): CountMarkup {
+  const subject = config.subject.trim() || "Visual search";
+  const label = config.label?.trim() ?? "";
+  const color = config.color || "#e5484d";
+  const strokeWidth = config.strokeWidth ?? 2;
+  const author = config.author ?? "";
+  const x = (h.bounds.minX + h.bounds.maxX) / 2;
+  const y = (h.bounds.minY + h.bounds.maxY) / 2;
+  return {
+    id,
+    page: h.page,
+    layerId,
+    type: "count",
+    x,
+    y,
+    strokeColor: color,
+    strokeWidth,
+    strokeOpacity: 1,
+    fillColor: null,
+    fillOpacity: 1,
+    lineStyle: "solid",
+    author,
+    createdAt,
+    subject,
+    ...(config.countStyle ? { countStyle: config.countStyle } : {}),
+    ...(sharedGroupId ? { groupId: sharedGroupId } : {}),
+    ...(label ? { custom: { [LABEL_KEY]: label } } : {}),
+  };
+}
+
 /**
  * Convert checked visual search hits into centred `CountMarkup` items carrying
  * Subject, Label, colour, glyph style, author, and optional shared group ID.
@@ -83,36 +120,74 @@ export function buildAutoCountMarkups(
 ): CountMarkup[] {
   if (!hits.length) return [];
   const stamp = opts?.stamp ?? Date.now();
-  const subject = config.subject.trim() || "Visual search";
-  const label = config.label?.trim() ?? "";
-  const color = config.color || "#e5484d";
-  const strokeWidth = config.strokeWidth ?? 2;
-  const author = config.author ?? "";
   const sharedGroupId = config.groupAsOne && hits.length > 1 ? (opts?.groupId ?? newId()) : undefined;
+  return hits.map((h, i) =>
+    createCountMarkup(
+      h,
+      config,
+      getLayerId(h.page),
+      sharedGroupId,
+      opts?.makeId ? opts.makeId(i) : `vc-${stamp}-${i}`,
+      stamp + i,
+    ),
+  );
+}
 
+/**
+ * Convert checked multi-symbol visual search hits into per-symbol `CountMarkup` items,
+ * applying each symbol's own Subject/Label/Colour/Glyph/Group settings.
+ */
+export function buildMultiSymbolAutoCountMarkups(
+  hits: readonly VisualHit[],
+  bySymbol: ReadonlyMap<string, AutoCountConfig>,
+  fallback: AutoCountConfig,
+  getLayerId: (page: number) => string | null,
+  opts?: { stamp?: number },
+): CountMarkup[] {
+  if (!hits.length) return [];
+  const stamp = opts?.stamp ?? Date.now();
+  const countsByKey = new Map<string, number>();
+  for (const h of hits) {
+    const key = h.symbolId ?? "__default";
+    countsByKey.set(key, (countsByKey.get(key) ?? 0) + 1);
+  }
+  const groupIds = new Map<string, string>();
+  for (const [key, count] of countsByKey) {
+    const cfg = hKeyConfig(key, bySymbol, fallback);
+    if (cfg.groupAsOne && count > 1) groupIds.set(key, newId());
+  }
   return hits.map((h, i) => {
-    const x = (h.bounds.minX + h.bounds.maxX) / 2;
-    const y = (h.bounds.minY + h.bounds.maxY) / 2;
-    const m: CountMarkup = {
-      id: opts?.makeId ? opts.makeId(i) : `vc-${stamp}-${i}`,
-      page: h.page,
-      layerId: getLayerId(h.page),
-      type: "count",
-      x,
-      y,
-      strokeColor: color,
-      strokeWidth,
-      strokeOpacity: 1,
-      fillColor: null,
-      fillOpacity: 1,
-      lineStyle: "solid",
-      author,
-      createdAt: stamp + i,
-      subject,
-      ...(config.countStyle ? { countStyle: config.countStyle } : {}),
-      ...(sharedGroupId ? { groupId: sharedGroupId } : {}),
-      ...(label ? { custom: { [LABEL_KEY]: label } } : {}),
-    };
-    return m;
+    const key = h.symbolId ?? "__default";
+    const cfg = hKeyConfig(key, bySymbol, fallback);
+    return createCountMarkup(
+      h,
+      cfg,
+      getLayerId(h.page),
+      groupIds.get(key),
+      `vc-${stamp}-${i}`,
+      stamp + i,
+    );
   });
+}
+
+function hKeyConfig(
+  key: string,
+  bySymbol: ReadonlyMap<string, AutoCountConfig>,
+  fallback: AutoCountConfig,
+): AutoCountConfig {
+  if (key === "__default") return fallback;
+  return bySymbol.get(key) ?? fallback;
+}
+
+/** Merge newly counted subjects onto a Legend's existing `toolSubjects`, deduplicated. */
+export function mergeLegendSubjects(existing: readonly string[], added: readonly string[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of [...existing, ...added]) {
+    const s = raw.trim();
+    if (!s || seen.has(s)) continue;
+    seen.add(s);
+    out.push(s);
+  }
+  return out;
 }

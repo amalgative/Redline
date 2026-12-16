@@ -236,7 +236,12 @@ export const BreakCheckoutRequestSchema = z
   .strict();
 
 export const PlanroomInviteRequestSchema = z
-  .object({ email: z.string().trim().min(3).max(254), role: z.enum(PLANROOM_INVITE_ROLES) })
+  .object({
+    email: z.string().trim().min(3).max(254),
+    role: z.enum(PLANROOM_INVITE_ROLES),
+    /** Plaintext join code for sending an invite email (verified against codeHash, never stored). */
+    code: z.string().min(1).max(200).optional(),
+  })
   .strict();
 export type PlanroomInviteRequest = z.infer<typeof PlanroomInviteRequestSchema>;
 export const PlanroomInviteRemoveSchema = z.object({ email: z.string().trim().min(1).max(254) }).strict();
@@ -401,9 +406,42 @@ export const MarkupSetSummarySchema = z
   .passthrough();
 export type MarkupSetSummary = z.infer<typeof MarkupSetSummarySchema>;
 
+export const PlanroomStateFrameSchema = z
+  .object({
+    t: z.literal("planroomState"),
+    planroomId: z.string().regex(PLANROOM_ID_RE),
+    title: z.string().min(1),
+    state: z.enum(PLANROOM_STATES),
+    mode: z.enum(PLANROOM_MODES),
+    lockMode: z.enum(LOCK_MODES),
+    folders: z.array(z.string()),
+    files: z.array(
+      z
+        .object({
+          fileId: z.string().regex(FILE_ID_RE),
+          folder: z.string(),
+          name: z.string().min(1),
+          currentVersion: z.number().int().min(1),
+          checkout: z
+            .object({
+              holder: z.string().min(1),
+              since: z.number().int().nonnegative(),
+              mode: z.enum(LOCK_MODES),
+              note: z.string().optional(),
+            })
+            .passthrough()
+            .optional(),
+        })
+        .passthrough(),
+    ),
+    updatedAt: z.number().int().nonnegative(),
+  })
+  .passthrough();
+export type PlanroomStateFrame = z.infer<typeof PlanroomStateFrameSchema>;
+
 /* ── rooms ─────────────────────────────────────────────────────────────────── */
 
-/** The Plan Room's control room — presence only in P1. */
+/** The Plan Room's control room (live chat and `planroomState` tree updates). */
 export const planroomControlRoom = (planroomId: string): string => `project:${planroomId}`;
 /** One file's markup room. ⚠ Keyed by the FILE id, so markups survive a rename, a move and a new version. */
 export const planroomFileRoom = (planroomId: string, fileId: string): string => `doc:${planroomId}/${fileId}`;

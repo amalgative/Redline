@@ -32,7 +32,7 @@ import { createPresenceSender, rosterFrom, type Peer, type PresenceSender } from
 import type { Presence } from "../ipc/collabProtocol";
 import type { ChatMessage } from "../ipc/huddleProtocol";
 import type { PlanroomHistory, PlanroomSession } from "../ipc/planroomClient";
-import { planroomControlRoom, planroomFileRoom, type PlanroomRole, type PlanroomSummary } from "../ipc/planroomProtocol";
+import { planroomControlRoom, planroomFileRoom, type PlanroomRole, type PlanroomStateFrame, type PlanroomSummary } from "../ipc/planroomProtocol";
 import { useDocumentsStore } from "../state/documentsStore";
 import { colorForClient } from "./useCollabSession";
 import { setReadOnly } from "../state/readOnlyStore";
@@ -209,19 +209,24 @@ export async function enterPlanroom(joined: PlanroomSession, runtime: PlanroomRu
         rt.transport,
         {
           onFrame: (frame) => {
-            if (frame.t !== "chatMessage") return;
-            usePlanroomStore.setState((st) => {
-              const already = st.chat.some((m) => m.id === frame.message.id);
-              const me = identity();
-              const fromSelf = !!me && (frame.message.sender === me || frame.message.senderName === me);
-              const bump = !already && !planroomChatVisible && !fromSelf ? 1 : 0;
-              return {
-                chat: mergeChatMessages(st.chat, [frame.message]),
-                chatSupported: true,
-                chatError: null,
-                ...(bump ? { chatUnread: st.chatUnread + bump } : {}),
-              };
-            });
+            if (frame.t === "chatMessage") {
+              usePlanroomStore.setState((st) => {
+                const already = st.chat.some((m) => m.id === frame.message.id);
+                const me = identity();
+                const fromSelf = !!me && (frame.message.sender === me || frame.message.senderName === me);
+                const bump = !already && !planroomChatVisible && !fromSelf ? 1 : 0;
+                return {
+                  chat: mergeChatMessages(st.chat, [frame.message]),
+                  chatSupported: true,
+                  chatError: null,
+                  ...(bump ? { chatUnread: st.chatUnread + bump } : {}),
+                };
+              });
+              return;
+            }
+            if (frame.t === "planroomState") {
+              applyPlanroomStateFrame(frame);
+            }
           },
         },
       );
@@ -239,6 +244,60 @@ export async function enterPlanroom(joined: PlanroomSession, runtime: PlanroomRu
   }, PLANROOM_TICKET_RENEW_MS);
   poll = rt.setInterval(() => void refreshPlanroom(), PLANROOM_POLL_MS);
   await refreshPlanroom();
+}
+
+/** Apply a live `planroomState` push frame into `usePlanroomStore`. */
+function applyPlanroomStateFrame(frame: PlanroomStateFrame): void {
+  const cur = usePlanroomStore.getState();
+  if (cur.phase !== "in" || cur.planroomId !== frame.planroomId) return;
+  if (!cur.summary) {
+    void refreshPlanroom();
+    return;
+  }
+  const existingById = new Map(cur.summary.files.map((f) => [f.fileId, f]));
+  let needsFullRefresh = false;
+  const files = frame.files.map((f, index) => {
+    const prev = existingById.get(f.fileId);
+    if (!prev || prev.currentVersion !== f.currentVersion) needsFullRefresh = true;
+    return {
+      fileId: f.fileId,
+      folder: f.folder,
+      name: f.name,
+      position: prev?.position ?? index,
+      currentVersion: f.currentVersion,
+      pdfHash: prev?.pdfHash ?? "0".repeat(64),
+      bytes: prev?.bytes ?? 0,
+      checkout: f.checkout
+        ? {
+            holder: f.checkout.holder,
+            since: f.checkout.since,
+            mode: f.checkout.mode,
+            ...(f.checkout.note !== undefined ? { note: f.checkout.note } : {}),
+            stale: prev?.checkout?.holder === f.checkout.holder ? prev.checkout.stale : false,
+          }
+        : null,
+    };
+  });
+  usePlanroomStore.setState((st) =>
+    st.summary && st.planroomId === frame.planroomId
+      ? {
+          summary: {
+            ...st.summary,
+            title: frame.title,
+            state: frame.state,
+            mode: frame.mode,
+            lockMode: frame.lockMode,
+            folders: frame.folders,
+            files,
+          },
+          problem: null,
+        }
+      : st,
+  );
+  for (const fileId of [...bindings.keys()]) {
+    if (!frame.files.some((f) => f.fileId === fileId)) closePlanroomFile(fileId);
+  }
+  if (needsFullRefresh) void refreshPlanroom();
 }
 
 /**

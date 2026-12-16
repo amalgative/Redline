@@ -44,6 +44,7 @@ import type { Markup } from "../engine/scene/markup";
 import type { Layer } from "../engine/scene/layer";
 import { useSettingsStore } from "../state/settingsStore";
 import { useDocumentsStore } from "../state/documentsStore";
+import { useAppStore } from "../state/store";
 import { hostOf, noteHuddle, othersIn } from "./huddles/huddlesModel";
 import {
   HUDDLE_ROLES,
@@ -52,6 +53,7 @@ import {
   type ChatMessage,
   type HuddleRole,
   type HuddleStateFrame,
+  type PresenterViewport,
   type RoomReadOnlyReason,
 } from "../ipc/huddleProtocol";
 import { colorForClient } from "./useCollabSession";
@@ -908,12 +910,19 @@ async function goToPresenter(): Promise<void> {
     const ds = useDocumentsStore.getState();
     if (ds.activeDocId !== room.localDocId) ds.setActiveDoc(room.localDocId);
     useDocumentsStore.getState().setCurrentPage(room.localDocId, p.page);
+    if (p.viewport) {
+      bus.emit("viewport:applyPresenter", {
+        docId: room.localDocId,
+        page: p.page,
+        ...p.viewport,
+      });
+    }
   } finally {
     moving = false;
   }
 }
 
-/** The presenter's client: post where I am, a moment after I settle there. */
+/** The presenter's client: post where I am (page + viewport), a moment after I settle there. */
 function postPosition(): void {
   if (postTimer !== null) clearTimeout(postTimer);
   postTimer = setTimeout(() => {
@@ -925,10 +934,20 @@ function postPosition(): void {
     const docId = roomOfLocal(ds.activeDocId);
     const page = ds.documents.find((d) => d.id === ds.activeDocId)?.currentPage;
     if (!docId || page === undefined) return;
-    const key = `${docId}#${page}`;
+    const vp = useAppStore.getState().viewport;
+    let viewport: PresenterViewport | undefined;
+    if (Number.isFinite(vp.scale) && vp.scale > 0 && vp.scale <= 64 && Number.isFinite(vp.offsetX) && Number.isFinite(vp.offsetY)) {
+      const zoom = Math.round(vp.scale * 100) / 100;
+      const x = Math.max(-1e6, Math.min(1e6, Math.round(vp.offsetX)));
+      const y = Math.max(-1e6, Math.min(1e6, Math.round(vp.offsetY)));
+      viewport = { zoom, x, y, fit: "custom" };
+    }
+    const qx = viewport ? Math.round((viewport.x ?? 0) / 8) : 0;
+    const qy = viewport ? Math.round((viewport.y ?? 0) / 8) : 0;
+    const key = `${docId}#${page}@${viewport?.zoom ?? 0}:${qx},${qy}`;
     if (key === lastPosted) return;
     lastPosted = key;
-    void s.presenterAt(docId, page);
+    void s.presenterAt(docId, page, viewport);
   }, 250);
 }
 
@@ -988,4 +1007,11 @@ bus.on("viewport:userGesture", ({ docId }) => {
   expected = null;
   useHuddleStore.setState({ following: false, followNote: `You stopped following ${name} — you panned or zoomed. Follow again to catch up.` });
   void session?.follow(false);
+});
+
+/* Presenter publishes viewport zoom/pan updates (debounced inside postPosition). */
+bus.on("viewport:changed", () => {
+  const st = useHuddleStore.getState();
+  if (st.phase !== "in") return;
+  if (st.huddle?.presenter?.name === me() && me()) postPosition();
 });

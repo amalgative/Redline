@@ -7,6 +7,7 @@ import { browserSidecar } from "./ipc/browserSidecar";
 import { primeInstallSource } from "./updater/redlineUpdaterHost";
 import { startWebUpdateWatch, UPDATE_NOTICE } from "./ipc/webUpdate";
 import { useAppStore } from "./state/store";
+import { consumeAuthCallbackHash } from "./state/serverAuthStore";
 import { initPwaListeners, watchServiceWorkerRegistration } from "./state/pwaStore";
 import { installNativeContextMenuSuppressor } from "./ui/nativeContextMenu";
 import { LicenseGate } from "./licensing/ui/LicenseGate";
@@ -33,6 +34,7 @@ if (!hasTauri()) void browserSidecar();
  * See `ipc/webUpdate.ts`; a no-op on the dev server and on desktop.
  */
 if (!hasTauri()) {
+  void consumeAuthCallbackHash();
   startWebUpdateWatch(
     () => useAppStore.getState().notice === UPDATE_NOTICE,
     () => useAppStore.getState().setNotice(UPDATE_NOTICE, "reload"),

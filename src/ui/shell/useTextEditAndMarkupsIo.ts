@@ -41,6 +41,8 @@ export function useTextEditAndMarkupsIo({ setError, setNotice }: TextEditAndMark
     ragged: boolean;
     error: string | null;
     busy: boolean;
+    missing: string[] | null;
+    suggestions: string[];
   } | null>(null);
 
   useEffect(
@@ -65,7 +67,7 @@ export function useTextEditAndMarkupsIo({ setError, setNotice }: TextEditAndMark
       if (shown === null) {
         setNotice("Some of this paragraph's characters can't be read from the file, so it can't be edited safely.");
       } else {
-        setEditPara({ selection, shown, ragged: isRagged(selection), error: null, busy: false });
+        setEditPara({ selection, shown, ragged: isRagged(selection), error: null, busy: false, missing: null, suggestions: [] });
       }
     },
     [setNotice],

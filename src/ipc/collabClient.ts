@@ -1,4 +1,5 @@
 import {
+  CLIENT_PRODUCT,
   PROTOCOL_VERSION,
   handshakeSchemaVersion,
   isFatalRefusal,
@@ -76,6 +77,13 @@ export interface CollabTransport {
   clearTimer: (handle: unknown) => void;
 }
 
+export const SERVER_SHUTDOWN_CLOSE_CODE = 1001;
+export const SERVER_SHUTDOWN_CLOSE_REASON = "server_shutdown";
+
+export function isServerShutdownClose(ev?: { code?: number; reason?: string }): boolean {
+  return ev?.code === SERVER_SHUTDOWN_CLOSE_CODE && (ev.reason ?? "") === SERVER_SHUTDOWN_CLOSE_REASON;
+}
+
 /** The subset of `WebSocket` this client uses. */
 export interface CollabSocket {
   send: (data: string) => void;
@@ -83,7 +91,7 @@ export interface CollabSocket {
   readonly isOpen: boolean;
   onopen: (() => void) | null;
   onmessage: ((data: unknown) => void) | null;
-  onclose: (() => void) | null;
+  onclose: ((ev?: { code?: number; reason?: string }) => void) | null;
   onerror: (() => void) | null;
 }
 
@@ -127,7 +135,7 @@ export type CollabState =
   /** The socket is open and `hello` has gone out; no `welcome` yet. */
   | { phase: "handshaking" }
   | { phase: "joined"; clock: number }
-  | { phase: "retrying"; inMs: number; attempt: number }
+  | { phase: "retrying"; inMs: number; attempt: number; reason?: "server_shutdown" }
   /** ⚠ Terminal. A refusal is an answer, not an outage — see the header. */
   | { phase: "refused"; code: string; message?: string };
 
@@ -171,10 +179,10 @@ export function createCollabClient(
     pingTimer = null;
   };
 
-  const scheduleRetry = () => {
+  const scheduleRetry = (reason?: "server_shutdown") => {
     if (!wanted) return;
     const inMs = backoffMs;
-    setState({ phase: "retrying", inMs, attempt });
+    setState({ phase: "retrying", inMs, attempt, ...(reason ? { reason } : {}) });
     retryTimer = transport.setTimer(() => {
       retryTimer = null;
       dial();
@@ -205,10 +213,13 @@ export function createCollabClient(
        * replay its entire history, which is what `welcome`'s snapshot exists to
        * avoid.
        */
+      const schemaVersion = handshakeSchemaVersion();
       const hello: ClientFrame = {
         t: "hello",
         protocol: PROTOCOL_VERSION,
-        schemaVersion: handshakeSchemaVersion(),
+        schemaVersion,
+        product: CLIENT_PRODUCT,
+        productSchemaVersion: schemaVersion,
         room: opts.room,
         clientId: opts.clientId,
         token: opts.tokenFor ? opts.tokenFor() : opts.token,
@@ -316,10 +327,17 @@ export function createCollabClient(
       handlers.onFrame?.(frame);
     };
 
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
       if (socket !== ws) return;
       socket = null;
       stopTimers();
+      if (isServerShutdownClose(ev)) {
+        backoffMs = INITIAL_BACKOFF_MS;
+        /* ⚠ Server v0.2.4 drains active sockets with 1001 server_shutdown before closing;
+           restart cleanly from initial backoff rather than carrying stale failure delay. */
+        scheduleRetry("server_shutdown");
+        return;
+      }
       /* ⚠ `wanted` is false after `disconnect()` or a fatal refusal, and
          `scheduleRetry` respects it — a closed socket must not resurrect one. */
       scheduleRetry();
@@ -426,7 +444,7 @@ export function webSocketTransport(): CollabTransport {
       };
       ws.onopen = () => wrapper.onopen?.();
       ws.onmessage = (ev: MessageEvent) => wrapper.onmessage?.(ev.data);
-      ws.onclose = () => wrapper.onclose?.();
+      ws.onclose = (ev: CloseEvent) => wrapper.onclose?.({ code: ev.code, reason: ev.reason });
       ws.onerror = () => wrapper.onerror?.();
       return wrapper;
     },

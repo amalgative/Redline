@@ -25,11 +25,9 @@ import {
  *
  * - **Demo sends nothing to real people; production emails clients.** One
  *   checkbox, and both report success.
- * - **The connection lasts until the app closes.** Tokens live in the process
- *   only — §H6b.2 wants the OS keychain and there is no keychain binding in this
- *   build, and writing a bearer credential anywhere reachable would be worse
- *   than not writing it. A user who is not told this will read a lost connection
- *   as a bug.
+ * - **OS keychain storage (§H6b.2).** Refresh tokens are stored in the OS
+ *   credential store (never `settings.json`); `remembered` reports whether
+ *   saving succeeded so the UI tells the user if the connection is session-only.
  */
 export function DocusignSettings() {
   const settings = useSettingsStore((s) => s.settings);
@@ -89,7 +87,11 @@ export function DocusignSettings() {
       setNote("Waiting for DocuSign in your browser…");
       const done = await docusignCompleteConnect();
       setSession(await docusignSession());
-      setNote(`Connected to ${done.accountName} (${done.environment}).`);
+      setNote(
+        done.remembered === false
+          ? `Connected to ${done.accountName} (${done.environment}) — session only (OS keychain unavailable).`
+          : `Connected to ${done.accountName} (${done.environment}) — saved in OS keychain.`,
+      );
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
     } finally {

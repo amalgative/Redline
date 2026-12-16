@@ -3281,6 +3281,57 @@ export function Viewport({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [commit]);
 
+  // Follow mode: mirror the Huddle presenter's zoom/pan viewport without counting it as a user gesture.
+  useEffect(() => {
+    return bus.on("viewport:applyPresenter", (msg) => {
+      if (msg.docId !== docIdRef.current) return;
+      const st = stackRef.current;
+      const layout = pageStack();
+      if (!st) return;
+      const box = pageBox(layout, msg.page);
+      let nextVp: ViewportState | null = null;
+      if (msg.fit === "page" && box) {
+        const target = layout.spread === 2 ? rowBounds(layout, box) : box;
+        const f = fitPage(target.width, target.height, st.cssSize.w, st.cssSize.h);
+        nextVp = { scale: f.scale, offsetX: f.offsetX - target.x * f.scale, offsetY: f.offsetY - target.y * f.scale };
+      } else if (msg.fit === "width" && box) {
+        const target = layout.spread === 2 ? rowBounds(layout, box) : box;
+        const f = fitWidth(target.width, target.height, st.cssSize.w, st.cssSize.h);
+        nextVp = { scale: f.scale, offsetX: f.offsetX - target.x * f.scale, offsetY: f.offsetY - target.y * f.scale };
+      } else if (typeof msg.zoom === "number" && Number.isFinite(msg.zoom)) {
+        const scale = clampScale(msg.zoom);
+        const offsetX = typeof msg.x === "number" && Number.isFinite(msg.x) ? msg.x : vpRef.current.offsetX;
+        const offsetY = typeof msg.y === "number" && Number.isFinite(msg.y) ? msg.y : vpRef.current.offsetY;
+        const raw: ViewportState = { scale, offsetX, offsetY };
+        nextVp = layout.mode === "continuous" ? clampPan(raw, layout, { width: st.cssSize.w, height: st.cssSize.h }) : raw;
+      }
+      if (!nextVp) return;
+      applyingSyncRef.current = true;
+      try {
+        if (msg.page !== pageIndexRef.current && layout.mode !== "continuous") {
+          pendingSyncVpRef.current = nextVp;
+          if (isActive()) {
+            lastStorePageRef.current = msg.page;
+            useDocumentsStore.getState().setCurrentPage(docIdRef.current, msg.page);
+          }
+          loadPageRef.current?.(msg.page);
+        } else {
+          if (msg.page !== pageIndexRef.current && layout.mode === "continuous") {
+            setActivePage(msg.page);
+            if (isActive()) {
+              lastStorePageRef.current = msg.page;
+              useDocumentsStore.getState().setCurrentPage(docIdRef.current, msg.page);
+            }
+          }
+          commit(nextVp);
+        }
+      } finally {
+        applyingSyncRef.current = false;
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [commit]);
+
   // Self-load: render this document's current page from the registry (cached
   // raster if available) and fit it. Also re-renders when the document navigates
   // to another page (documentsStore.currentPage).

@@ -7,6 +7,7 @@ import { listen } from "@tauri-apps/api/event";
 import { requestFilePath, requestFilePaths } from "../ui/common/fileDialogRequest";
 import { browserSidecar } from "./browserSidecar";
 import { isBrowserDirPath, isBrowserFilePath, isHandlePath, JSON_FILES, listBrowserDirectory, nativeFilesAvailable, parentBrowserDirectory, PDF_FILES, pickBrowserFiles, pickBrowserFolder, pickBrowserSaveDirectory, pickOpenNative, pickSaveNative, readBrowserFileBytes, writeBrowserDirFile, writeHandleBytes } from "./browserFiles";
+import { resolveWebPkiRelayUrl } from "../state/serverAuthStore";
 import { useSettingsStore } from "../state/settingsStore";
 
 const isCloudPath = (p: string): boolean => p.startsWith("cloud:");
@@ -1195,6 +1196,7 @@ export async function docusignCompleteConnect(): Promise<{
   accountName: string;
   baseUri: string;
   environment: string;
+  remembered?: boolean;
 }> {
   if (!hasTauri()) throw desktopOnly("Sending documents through DocuSign");
   return await invoke("docusign_complete_connect", {});
@@ -1545,7 +1547,7 @@ export async function signDocument(req: {
       reason: req.reason,
       location: req.location,
       timestampUrl: req.timestampUrl,
-      relayUrl: useSettingsStore.getState().settings.pkiRelayUrl,
+      relayUrl: resolveWebPkiRelayUrl(useSettingsStore.getState().settings.pkiRelayUrl),
       certify: req.certify,
       targetField: req.targetField,
       appearance: req.appearance,
@@ -1671,7 +1673,7 @@ export async function timestampDocument(req: {
     const stamped = await timestampPdfWeb({
       pdf: req.pdf,
       timestampUrl: req.timestampUrl,
-      relayUrl: useSettingsStore.getState().settings.pkiRelayUrl,
+      relayUrl: resolveWebPkiRelayUrl(useSettingsStore.getState().settings.pkiRelayUrl),
     });
     await writeFileBytes(req.outputPath, stamped, "application/pdf");
     return stamped;
@@ -1725,7 +1727,7 @@ export async function checkRevocation(
   if (!hasTauri()) {
     const { checkWebRevocation } = await import("../engine/sign/webRevocation");
     const { reports } = await checkWebRevocation(pdf, {
-      relayUrl: useSettingsStore.getState().settings.pkiRelayUrl,
+      relayUrl: resolveWebPkiRelayUrl(useSettingsStore.getState().settings.pkiRelayUrl),
     });
     return reports;
   }
@@ -1765,7 +1767,7 @@ export async function addLtv(req: {
     const { bytes, gaps } = await addWebLtv({
       pdf: req.pdf,
       timestampUrl: req.timestampUrl,
-      relayUrl: useSettingsStore.getState().settings.pkiRelayUrl,
+      relayUrl: resolveWebPkiRelayUrl(useSettingsStore.getState().settings.pkiRelayUrl),
     });
     await writeFileBytes(req.outputPath, bytes, "application/pdf");
     return gaps;

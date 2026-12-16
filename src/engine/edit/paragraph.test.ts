@@ -1,10 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { PDFDocument, PDFName, degrees } from "pdf-lib";
+import { fileURLToPath } from "node:url";
+import { PDFDict, PDFDocument, PDFName, degrees } from "pdf-lib";
 import { FHES, fixtureAbsent } from "../testing/fixtures.ts";
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
-import { measureReflow, pageTextLines, paragraphText, proposeParagraph, reflowParagraph, reflowParagraphBytes, type PageTextLine } from "./paragraph.ts";
+import { measureReflow, pageTextLines, paragraphText, proposeParagraph, reflowParagraph, reflowParagraphBytes, reflowParagraphBytesInFont, type PageTextLine } from "./paragraph.ts";
+
+const LIB = new Uint8Array(readFileSync(fileURLToPath(new URL("../../../node_modules/pdfjs-dist/standard_fonts/LiberationSans-Regular.ttf", import.meta.url))));
 
 /**
  * `spec.md` §45.2 — Edit Paragraph.
@@ -587,4 +590,56 @@ test("⛔⛔ FHES: a real general note is re-wrapped, pdf.js reads it, and every
   if (!again.ok) return;
   const h2 = again.lines.find((l) => l.text?.startsWith("18. PROVIDE AND INSTALL"))!;
   assert.equal(norm(paragraphText(proposeParagraph(again.lines, h2.id).map((id) => again.lines.find((l) => l.id === id)!))!), norm(after));
+});
+
+test("reflowParagraphBytesInFont embeds a fallback font when the sheet font lacks glyphs and still enforces empty space", { skip: fixtureAbsent(FHES) }, async () => {
+  // 1) Synthetic subset-embedded paragraph lacking glyphs (e.g. "Q", "z", "9").
+  const subDoc = await PDFDocument.create();
+  subDoc.registerFontkit((await import("@pdf-lib/fontkit")).default);
+  const subFont = await subDoc.embedFont(LIB, { subset: true });
+  const pg0 = subDoc.addPage([500, 400]);
+  pg0.drawText("ALPHA BETA GAMMA DELTA EPSILON ZETA", { font: subFont, x: 50, y: 320, size: 12 });
+  const fontKey = [...pg0.node.Resources()!.lookup(PDFName.of("Font"), PDFDict).asMap().keys()][0].asString();
+  const encSub = (s: string) => subFont.encodeText(s).toString();
+  pg0.node.set(
+    PDFName.of("Contents"),
+    subDoc.context.register(
+      subDoc.context.stream(`BT ${fontKey} 12 Tf 1 0 0 1 50 320 Tm ${encSub("ALPHA BETA GAMMA")} Tj 1 0 0 1 50 304 Tm ${encSub("DELTA EPSILON ZETA")} Tj ET`),
+    ),
+  );
+  const subBytes = new Uint8Array(await subDoc.save());
+  const subListed = pageTextLines(await load(subBytes.slice()), 0);
+  assert.ok(subListed.ok);
+  if (!subListed.ok) return;
+  const subIds = proposeParagraph(subListed.lines, subListed.lines[0]!.id);
+  const subsetEdit = "Quick brown quiz 999";
+
+  const nativeRes = await reflowParagraphBytes(subBytes, 0, subIds, subsetEdit);
+  assert.equal(nativeRes.ok, false);
+  if (!nativeRes.ok) assert.ok((nativeRes.missing?.length ?? 0) > 0);
+
+  const altRes = await reflowParagraphBytesInFont(subBytes, 0, subIds, subsetEdit, LIB);
+  assert.ok(altRes.ok, altRes.ok ? "" : altRes.reason);
+  if (!altRes.ok) return;
+  const pdfDoc = await pdfjs.getDocument({ data: altRes.bytes.slice(), verbosity: 0 }).promise;
+  const pdfPg = await pdfDoc.getPage(1);
+  const txt = ((await pdfPg.getTextContent()).items as { str: string }[]).map((i) => i.str).join("").replace(/\s+/g, "");
+  await pdfDoc.loadingTask.destroy();
+  assert.ok(txt.includes("Quickbrownquiz999"), `fallback text readable by pdf.js: ${txt}`);
+
+  // 2) FHES Note 18 overflow onto drawn content below still refuses under fallback font.
+  const bytes = new Uint8Array(readFileSync(FHES));
+  const page = 1;
+  const listed = pageTextLines(await load(bytes.slice()), page);
+  assert.ok(listed.ok);
+  if (!listed.ok) return;
+  const hit = listed.lines.find((l) => l.text?.includes("PROVIDE FIRE RESISTANT CLOSURE"));
+  assert.ok(hit);
+  const ids = proposeParagraph(listed.lines, hit!.id);
+  const picked = ids.map((id) => listed.lines.find((l) => l.id === id)!);
+  const before = paragraphText(picked)!;
+  const tooLong = `${before} `.repeat(18).trim();
+  const overflow = await reflowParagraphBytesInFont(bytes, page, ids, tooLong, LIB);
+  assert.equal(overflow.ok, false);
+  if (!overflow.ok) assert.ok((overflow.overBy ?? 0) > 0, overflow.reason);
 });

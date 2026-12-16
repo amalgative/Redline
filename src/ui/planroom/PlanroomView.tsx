@@ -14,6 +14,7 @@
 import { useState } from "react";
 import { create } from "zustand";
 import { useSettingsStore } from "../../state/settingsStore";
+import { useServerAuthStore } from "../../state/serverAuthStore";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { confirmAction } from "../../state/confirmStore";
 import { pickSavePdf, writeFileBytes } from "../../ipc/commands";
@@ -78,7 +79,9 @@ export function PlanroomView() {
   const problem = usePlanroomStore((s) => (s.phase !== "in" ? s.problem : null));
   const dialog = usePlanroomDialog((s) => s.dialog);
   const [mineMenu, setMineMenu] = useState<{ x: number; y: number; id: string } | null>(null);
-  const servers = [...new Set([...collab.planrooms.map((p) => p.server), ...collab.huddles.map((h) => h.server)].filter(Boolean))];
+  const authSessions = useServerAuthStore((s) => s.sessions);
+  const servers = [...new Set([...collab.planrooms.map((p) => p.server), ...collab.huddles.map((h) => h.server), ...Object.keys(authSessions)].filter(Boolean))];
+  const signedInCount = Object.keys(authSessions).length;
   const prefillOf = (id: string): PlanroomJoinPrefill | null => {
     const p = collab.planrooms.find((x) => x.planroomId === id);
     return p ? { server: p.server, code: p.code, identity: p.identity, ...(p.hostKey ? { hostKey: p.hostKey } : {}) } : null;
@@ -104,6 +107,11 @@ export function PlanroomView() {
           </span>
         ) : null}
       </div>
+      {signedInCount > 0 ? (
+        <p className="hint" data-testid="planroom-signed-in">
+          Signed in: {Object.values(authSessions).map((s) => s.session.identity).join(", ")}
+        </p>
+      ) : null}
       {problem ? <p className="pnl-note pnl-note--warn" data-testid="planroom-left-because">{problem}</p> : null}
       {phase === "in" ? <OpenPlanroom /> : collab.planrooms.length === 0 ? (
         <p className="pnl-empty-msg" data-testid="planrooms-empty">No Plan Rooms yet. Create one or join with a server and code.</p>

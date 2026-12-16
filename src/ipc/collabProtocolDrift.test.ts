@@ -297,8 +297,9 @@ test("⚠ this client can send exactly the frames it should", () => {
   const options = ClientFrameSchema.options.map((o) => o.shape.t.value);
   assert.deepEqual(options.sort(), ["chatHistoryReq", "chatSend", "hello", "op", "ping", "presence"]);
   const server = ServerFrameSchema.options.map((o) => o.shape.t.value);
-  /* ⚠ `huddleState` and `roomState` joined 2026-09-23 with coupling (11) — `huddleProtocol.ts`. */
-  assert.deepEqual(server.sort(), ["chatHistory", "chatMessage", "error", "huddleState", "op", "pong", "presence", "roomState", "welcome"]);
+  /* ⚠ `huddleState` and `roomState` joined 2026-09-23 with coupling (11) — `huddleProtocol.ts`;
+     `planroomState` joined with Server 0.3.0 / coupling (12) — `planroomProtocol.ts`. */
+  assert.deepEqual(server.sort(), ["chatHistory", "chatMessage", "error", "huddleState", "op", "planroomState", "pong", "presence", "roomState", "welcome"]);
 });
 
 

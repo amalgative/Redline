@@ -8,7 +8,6 @@ import { history } from "../../commands/history";
 import { DeletePagesCommand, InsertBlankPageCommand, InsertExternalPagesCommand, ReorderPagesCommand, ReplacePagesCommand, CropPagesCommand, RotatePagesCommand, SetPageLabelsCommand, PastePagesCommand } from "../../commands/pageCommands";
 import { buildClip, clipSources, rehomeClip, usePageClipboardStore } from "../../pages/pageClipboard";
 import { adoptSource } from "../../documents/registry";
-import { pageSnapshotDataUrl } from "../../pages/pageSnapshot";
 import { describePlan, planPageSetup } from "../../pages/pageSetup";
 import { SHEET_SIZES, sheetSizeById } from "../../pages/sheetSizes";
 import { normalizeCrop } from "../../pages/crop";
@@ -355,6 +354,7 @@ export function registerPageActions(): void {
     handler: async ({ docId, page, includeMarkups }) => {
       const id = resolveDocId(docId);
       const p = page ?? currentPage(id);
+      const { pageSnapshotDataUrl } = await import("../../pages/pageSnapshot");
       const dataUrl = await pageSnapshotDataUrl(id, p, { includeMarkups });
       if (!dataUrl) throw new Error(`page.copyToSnapshot: page ${p + 1} could not be rendered`);
       const ok = await writeClipboardImage(dataUrl);

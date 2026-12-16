@@ -145,6 +145,7 @@ pub struct Connected {
     pub account_name: String,
     pub base_uri: String,
     pub environment: String,
+    pub remembered: bool,
 }
 
 fn accept_with_timeout<F>(
@@ -257,23 +258,10 @@ pub async fn docusign_complete_connect(_app: AppHandle) -> Result<Connected, Str
         .map_err(|e| e.to_string())?;
 
     /*
-     * ⚠⚠⚠ **THE TOKENS LIVE IN THIS PROCESS AND NOWHERE ELSE, AND THAT IS A
-     * KNOWN GAP RATHER THAN A DESIGN.** §H6b.2 puts the refresh token in the OS
-     * KEYCHAIN — never in `settings.json`, which `MySignatures` fills with
-     * pictures and which is deliberately copyable between machines. No keychain
-     * binding is in this build, so writing it anywhere reachable would be worse
-     * than not writing it at all.
-     *
-     * ▶ The consequence, which the UI must SAY rather than let the user
-     * discover: **the connection lasts until the app closes.** Signing in again
-     * is a browser round trip, not a lost account.
-     */
-    /*
      * ⚠⚠ **THE REFRESH TOKEN GOES TO THE OS CREDENTIAL STORE, and a failure to
      * save it is NOT fatal.** The user has just signed in successfully; telling
-     * them it failed would be false. What they lose is only that the connection
-     * will not survive a restart — which the panel already says is the case
-     * when there is no keychain, and which is true rather than alarming.
+     * them it failed would be false. Instead `remembered` reports whether the
+     * credential persisted across restarts so the UI can tell the user honestly.
      */
     let remembered = super::store::save_refresh(pending.env, &tokens.refresh_token).is_ok();
 
@@ -284,13 +272,13 @@ pub async fn docusign_complete_connect(_app: AppHandle) -> Result<Connected, Str
         environment: pending.env,
         integration_key: pending.integration_key.clone(),
     });
-    let _ = remembered;
 
     Ok(Connected {
         account_id: info.account_id,
         account_name: info.name,
         base_uri: info.base_uri,
         environment: pending.env.as_str().to_string(),
+        remembered,
     })
 }
 

@@ -53,13 +53,35 @@ export type ApplyResult = { ok: true; message: string } | { ok: false; message: 
  * computer has it (its full font usually holds the glyph the file's subset lacks), then
  * installed metric-compatible lookalikes. Loads the font list first on the desktop.
  */
-export async function suggestFamilies(run: PageTextRun): Promise<string[]> {
+export async function suggestFamiliesForFontName(fontName: string): Promise<string[]> {
   await useFontStore.getState().loadIfGranted();
   const families = useFontStore.getState().families.map((f) => f.name);
   const lower = new Map(families.map((f) => [f.toLowerCase(), f]));
-  const parsed = parseFontName(`/${run.fontName}`);
+  const parsed = parseFontName(`/${fontName}`);
   const wanted = [parsed.family, ...(LOOKALIKES[parsed.family.toLowerCase()] ?? [])];
   return [...new Set(wanted.flatMap((w) => (lower.has(w.toLowerCase()) ? [lower.get(w.toLowerCase())!] : [])))];
+}
+
+export async function prepareInstalledFace(
+  family: string,
+  fontName: string,
+): Promise<{ ok: true; bytes: Uint8Array } | { ok: false; message: string }> {
+  const store = useFontStore.getState();
+  const parsed = parseFontName(`/${fontName}`);
+  const face = faceFor(store.faces, family, parsed.bold, parsed.italic) ?? faceFor(store.faces, family, false, false);
+  if (!face) return { ok: false, message: `${family} is not installed on this computer.` };
+  const prepared = prepareFace(await store.source.file(face));
+  if ("fallback" in prepared) {
+    return {
+      ok: false,
+      message: prepared.fallback === "restricted" ? `${family}'s license does not allow it to be embedded in a PDF. Choose another font.` : `${family} could not be read.`,
+    };
+  }
+  return { ok: true, bytes: prepared.bytes };
+}
+
+export async function suggestFamilies(run: PageTextRun): Promise<string[]> {
+  return suggestFamiliesForFontName(run.fontName);
 }
 
 export async function applyTextEdit(docId: string, picked: PageTextRun, text: string): Promise<ApplyResult> {
@@ -85,19 +107,9 @@ async function apply(docId: string, picked: PageTextRun, text: string, family: s
   let r: ReplaceTextResult;
   if (family === null) r = replaceTextRun(doc, picked.ref, text);
   else {
-    const store = useFontStore.getState();
-    const parsed = parseFontName(`/${picked.fontName}`);
-    // ⚠ The drawing's own weight and slant, or the family's regular — said in the result.
-    const face = faceFor(store.faces, family, parsed.bold, parsed.italic) ?? faceFor(store.faces, family, false, false);
-    if (!face) return { ok: false, message: `${family} is not installed on this computer.` };
-    const prepared = prepareFace(await store.source.file(face));
-    if ("fallback" in prepared) {
-      return {
-        ok: false,
-        message: prepared.fallback === "restricted" ? `${family}'s license does not allow it to be embedded in a PDF. Choose another font.` : `${family} could not be read.`,
-      };
-    }
-    r = await replaceTextRunInFont(doc, picked.ref, text, prepared.bytes);
+    const prep = await prepareInstalledFace(family, picked.fontName);
+    if (!prep.ok) return { ok: false, message: prep.message };
+    r = await replaceTextRunInFont(doc, picked.ref, text, prep.bytes);
   }
   if (!r.ok) {
     const font = family ?? "This font";

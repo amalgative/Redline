@@ -75,11 +75,18 @@ export function PlanroomPeopleSection({ session, summary }: { session: PlanroomS
 
   const add = async () => {
     setMessage(null);
+    setCopyable(null);
     const who = email.trim();
-    const r = await session.invite({ email: who, role: newRole });
+    const r = await session.invite({ email: who, role: newRole, code: session.joinCode });
     if (!r.ok) { setMessage(r.message); return; }
-    /* ⚠ Never mailed in P1 — the reply says `mailed: false` every time. Hand back the text. */
-    setCopyable({ to: who, text: textFor(newRole) });
+    const mail = r.value.mail;
+    if (mail && !mail.sent) {
+      setCopyable({ to: who, text: mail.text ?? textFor(newRole) });
+    } else if (!mail) {
+      setCopyable({ to: who, text: textFor(newRole) });
+    } else {
+      setMessage(`Invited ${who} — the invitation was emailed.`);
+    }
     setEmail("");
     await load();
   };
@@ -188,7 +195,7 @@ export function PlanroomPeopleSection({ session, summary }: { session: PlanroomS
       </div>
       {copyable ? (
         <div data-testid="planroom-invite-copyable">
-          <p className="pnl-note">{`${copyable.to} is on the list. This server does not send email — send them this yourself:`}</p>
+          <p className="pnl-note">{`${copyable.to} is on the list. The server could not send email — send them this yourself:`}</p>
           <pre className="hint" data-testid="planroom-invite-text">{copyable.text}</pre>
           <div className="pnl-btnrow">
             <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-invite-copy" onClick={() => void navigator.clipboard?.writeText(copyable.text)}>Copy</button>

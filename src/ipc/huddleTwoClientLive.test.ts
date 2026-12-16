@@ -19,6 +19,8 @@ import { huddleControlRoom, huddleDocumentRoom } from "./huddleProtocol.ts";
 import { PlanroomSession, createPlanroom, joinPlanroom } from "./planroomClient.ts";
 import { planroomControlRoom } from "./planroomProtocol.ts";
 import { PROTOCOL_VERSION, parseServerFrame } from "./collabProtocol.ts";
+import { fetchServerInfo } from "./serverAuthClient.ts";
+import { pkiRelayEndpoint } from "../engine/sign/webPkiRelay.ts";
 import { SCHEMA_VERSION } from "../engine/scene/markup.ts";
 import { devDir, siblingRepo } from "../engine/testing/devDir.ts";
 
@@ -46,6 +48,7 @@ const s = await startSelfHostedServer({
   host: "127.0.0.1", port: 0, dataDir: ${JSON.stringify(join(dir, "data"))}, licenseKey: undefined, licensePubKey: undefined,
   dev: true, joinCode: "", adminToken: ${JSON.stringify(ADMIN)}, maxRooms: 0, maxMembersPerRoom: 50,
   tlsCertPath: undefined, tlsKeyPath: undefined, allowlistOnly: false, workspaceId: "wsp_e2e", hostCode: "",
+  pkiRelay: true,
 });
 process.stdout.write("URL " + s.url + "\\n");
 process.stdin.on("end", async () => { await s.close(); process.exit(0); });
@@ -76,7 +79,7 @@ process.stdin.resume();
 }
 
 interface WsLike {
-  on(event: "open" | "message" | "error", fn: (arg?: unknown) => void): void;
+  on(event: "open" | "message" | "error" | "close", fn: (...args: unknown[]) => void): void;
   send(data: string): void;
   close(): void;
 }
@@ -90,10 +93,7 @@ function connectWs(wsUrl: string, room: string, clientId: string, token: string,
   ws.on("message", (d: unknown) => {
     const raw = JSON.parse(String(d)) as Record<string, unknown>;
     const reading = parseServerFrame(raw);
-    assert.ok(
-      reading.kind === "ours" || (reading.kind === "other" && reading.t === "planroomState"),
-      `unexpected frame: ${JSON.stringify(raw)}`,
-    );
+    assert.equal(reading.kind, "ours", `unexpected frame: ${JSON.stringify(raw)}`);
     frames.push(raw);
     for (const fn of [...listeners]) fn();
   });
@@ -103,6 +103,8 @@ function connectWs(wsUrl: string, room: string, clientId: string, token: string,
         t: "hello",
         protocol: PROTOCOL_VERSION,
         schemaVersion: SCHEMA_VERSION,
+        product: "redline",
+        productSchemaVersion: SCHEMA_VERSION,
         room,
         clientId,
         token,
@@ -131,6 +133,7 @@ test("two live clients collaborate across Huddle markups + threaded/page-tagged 
   const srv = await boot();
   const wsUrl = srv.base.replace(/^http/, "ws");
   const sockets: { close: () => void }[] = [];
+  let stopped = false;
   try {
     // ── 1) Huddle two-client sync + chat ──
     const created = await createHuddle(srv.base, {
@@ -200,6 +203,15 @@ test("two live clients collaborate across Huddle markups + threaded/page-tagged 
     const page2 = await h2.listChat({ before: page1.value.messages[0]!.at, limit: 10 });
     assert.ok(page2.ok && page2.value.messages[0]?.id === "hc-1");
 
+    // Presenter viewport follow round-trip over Server 0.3.0.
+    assert.ok((await h1.setPresenter("alice@firm.example")).ok);
+    const vpRes = await h1.presenterAt("a-101", 1, { zoom: 1.75, x: 120, y: 240, fit: "custom" });
+    assert.ok(vpRes.ok);
+    const vpFrame = await ctrl2.waitFor(
+      (f) => f.t === "huddleState" && (f.presenter as { viewport?: { zoom?: number } } | undefined)?.viewport?.zoom === 1.75,
+    );
+    assert.deepEqual((vpFrame.presenter as { viewport?: unknown }).viewport, { zoom: 1.75, x: 120, y: 240, fit: "custom" });
+
     // Finishing locks posting (409) while history remains readable (200).
     assert.ok((await h1.finish()).ok);
     const blocked = await h2.postChat({ id: "hc-3", body: "after finish" });
@@ -237,8 +249,47 @@ test("two live clients collaborate across Huddle markups + threaded/page-tagged 
     const prPost2 = await p2.postChat({ id: "prc-2", body: "Got it, reviewing now", replyTo: "prc-1" });
     assert.ok(prPost2.ok && prPost2.value.replyTo === "prc-1");
     await pCtrl1.waitFor((f) => f.t === "chatMessage" && (f.message as { id: string }).id === "prc-2");
+
+    // Plan Room folder creation pushes live `planroomState` over control WS + invite accepts join code.
+    assert.ok((await p1.createFolder("/Structural")).ok);
+    const prState = await pCtrl2.waitFor(
+      (f) => f.t === "planroomState" && Array.isArray(f.folders) && (f.folders as string[]).includes("/Structural"),
+    );
+    assert.equal(prState.planroomId, p1.planroomId);
+    const inv = await p1.invite({ email: "carol@firm.example", role: "markup", code: p1.joinCode });
+    assert.ok(inv.ok && inv.value.email === "carol@firm.example");
+
+    // ── 3) GET /info capabilities & Web PKI CORS Relay route ──
+    const info = await fetchServerInfo(srv.base);
+    assert.ok(info.ok);
+    assert.equal(info.value.pkiRelay?.enabled, true);
+    assert.equal(info.value.auth?.mode, "off");
+    assert.equal(info.value.schemas?.redline, SCHEMA_VERSION);
+
+    const relayReqUrl = pkiRelayEndpoint(`${srv.base}/pki`, "crl", "https://crl.example.com/root.crl");
+    assert.equal(relayReqUrl, `${srv.base}/pki/crl?target=${encodeURIComponent("https://crl.example.com/root.crl")}`);
+    const ssrfRes = await fetch(`${srv.base}/pki/crl?target=${encodeURIComponent("http://127.0.0.1/blocked")}`);
+    assert.equal(ssrfRes.status, 400);
+    assert.match(await ssrfRes.text(), /Blocked private or local target host/);
+
+    // ── 4) Server v0.2.4 /login handoff, /auth/sessions guard, and 1001 server_shutdown drain ──
+    const loginPage = await fetch(`${srv.base}/login`);
+    assert.equal(loginPage.status, 200);
+    assert.match(await loginPage.text(), /app_redirect/);
+
+    const ownSessionsUnauth = await fetch(`${srv.base}/auth/sessions`);
+    assert.equal(ownSessionsUnauth.status, 401);
+
+    const closed = new Promise<{ code: unknown; reason: string }>((res) => {
+      pCtrl1.ws.on("close", (code, reason) => res({ code, reason: String(reason ?? "") }));
+    });
+    stopped = true;
+    await srv.stop();
+    const closeInfo = await closed;
+    assert.equal(closeInfo.code, 1001);
+    assert.equal(closeInfo.reason, "server_shutdown");
   } finally {
     for (const s of sockets) try { s.close(); } catch { /* closing */ }
-    await srv.stop();
+    if (!stopped) await srv.stop();
   }
 });

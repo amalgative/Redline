@@ -12,6 +12,7 @@
 
 import { useState } from "react";
 import { useSettingsStore } from "../../state/settingsStore";
+import { sessionForServer } from "../../state/serverAuthStore";
 import { HuddleSession, joinHuddle, serverBase } from "../../ipc/huddleClient";
 import type { JoinHuddleRequest } from "../../ipc/huddleProtocol";
 import { enterHuddle, useHuddleStore } from "../huddleSession";
@@ -28,10 +29,11 @@ export interface JoinPrefill {
 
 export function JoinHuddleDialog({ onClose, servers, prefill = {} }: { onClose: () => void; servers: readonly string[]; prefill?: JoinPrefill }) {
   const update = useSettingsStore((s) => s.update);
-  const [server, setServer] = useState(prefill.server ?? servers[0] ?? "");
+  const initialServer = prefill.server ?? servers[0] ?? "";
+  const [server, setServer] = useState(initialServer);
   const [code, setCode] = useState(prefill.code ?? "");
   const [password, setPassword] = useState("");
-  const [identity, setIdentity] = useState(prefill.identity ?? "");
+  const [identity, setIdentity] = useState(() => prefill.identity ?? (initialServer ? sessionForServer(initialServer)?.identity ?? "" : ""));
   /* §A3.4 — the host key, typed: hosting from a second computer, or after the admin re-keyed
      the Huddle. Prefilled (and hidden) when My Huddles already holds it. */
   const [hostKey, setHostKey] = useState(prefill.hostKey ?? "");

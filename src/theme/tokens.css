@@ -3543,6 +3543,39 @@ body {
   border-radius: 2px;
 }
 
+.pnl-visual-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(4px * var(--ui-scale));
+}
+
+.pnl-visual-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(4px * var(--ui-scale));
+  padding: calc(2px * var(--ui-scale)) calc(6px * var(--ui-scale));
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  font-size: calc(11px * var(--ui-scale));
+  color: var(--text);
+}
+
+.pnl-visual-chip-swatch {
+  width: calc(8px * var(--ui-scale));
+  height: calc(8px * var(--ui-scale));
+  border-radius: 2px;
+  background: var(--chip-color, var(--accent));
+}
+
+.pnl-visual-chip-thumb {
+  width: calc(16px * var(--ui-scale));
+  height: calc(16px * var(--ui-scale));
+  object-fit: contain;
+  background: #fff;
+  border-radius: 2px;
+}
+
 /* A result row: checkbox (or its spacer) + the hit button (§1412). */
 .pnl-search-row {
   display: flex;

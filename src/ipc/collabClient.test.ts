@@ -49,7 +49,7 @@ class FakeSocket implements CollabSocket {
   private open = false;
   onopen: (() => void) | null = null;
   onmessage: ((data: unknown) => void) | null = null;
-  onclose: (() => void) | null = null;
+  onclose: ((ev?: { code?: number; reason?: string }) => void) | null = null;
   onerror: (() => void) | null = null;
 
   constructor(readonly url: string) {
@@ -75,10 +75,10 @@ class FakeSocket implements CollabSocket {
     this.onmessage?.(typeof frame === "string" ? frame : JSON.stringify(frame));
   }
   /** Drive: the connection drops. */
-  drop() {
+  drop(code?: number, reason?: string) {
     this.open = false;
     this.closed = true;
-    this.onclose?.();
+    this.onclose?.(code !== undefined || reason !== undefined ? { code, reason } : undefined);
   }
   get frames(): Record<string, unknown>[] {
     return this.sent.map((s) => JSON.parse(s));
@@ -163,6 +163,8 @@ test("⚠⚠ the hello carries the protocol and OUR markup SCHEMA_VERSION", () =
   assert.equal(hello.t, "hello");
   assert.equal(hello.protocol, PROTOCOL_VERSION);
   assert.equal(hello.schemaVersion, SCHEMA_VERSION, "the server compares this major — a copy that drifted is a refusal");
+  assert.equal(hello.product, "redline");
+  assert.equal(hello.productSchemaVersion, SCHEMA_VERSION);
   assert.equal(hello.room, "doc:p1/d1");
   assert.equal(hello.clientId, "c-me");
 });
@@ -604,4 +606,20 @@ test("⚠ a non-fatal error on an already-joined session changes nothing", () =>
   h.last().deliver(welcome(42));
   h.last().deliver({ t: "error", code: "read_only", message: "no", fatal: false });
   assert.equal(c.state().phase, "joined", "a refused op must not tear down the session");
+});
+
+test("1001 server_shutdown resets backoff to initial 1s, tags retrying reason, and resumes from since", () => {
+  const h = harness();
+  const c = createCollabClient(OPTS, h.transport);
+  c.connect();
+  h.last().accept();
+  h.last().deliver(welcome(42));
+
+  h.last().drop(1001, "server_shutdown");
+  assert.deepEqual(c.state(), { phase: "retrying", inMs: 1000, attempt: 0, reason: "server_shutdown" });
+  assert.equal(h.pending()[0], 1000);
+
+  h.tick();
+  h.last().accept();
+  assert.equal(h.last().frames[0]!.since, 42);
 });

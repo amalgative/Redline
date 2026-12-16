@@ -4,10 +4,13 @@ import { toGray } from "../search/visualMatch";
 import { newId, type AreaMarkup, type Point } from "../scene/markup";
 import {
   dynamicFill,
+  MAX_GAP_CLOSE_PTS,
   type FillFailure,
   type FillOptions,
 } from "./dynamicFill";
 import type { Space } from "../spaces/spaces";
+
+export { MAX_GAP_CLOSE_PTS };
 
 /**
  * Dynamic Fill — the runner (Feature_list.md §649).
@@ -19,18 +22,6 @@ import type { Space } from "../spaces/spaces";
 
 /** Raster scale for filling, in device px per PDF point. */
 export const FILL_SCALE = 2;
-
-/**
- * The widest gap Gap Close may be asked to seal, in POINTS.
- *
- * ⚠ Not an arbitrary slider range. Swept against a real scanned architectural
- * sheet (24×36", `/Rotate 270`, 2 px/pt): at 1pt and 2pt the enclosed regions
- * are rooms, and at 6pt the dilation merges the plan into a single 9.2M-pixel
- * blob that is still UNDER `maxFraction` — so it comes back as a confident,
- * plausible, completely wrong area rather than a `leaked` refusal. The cap is
- * where the guard stops covering for the setting.
- */
-export const MAX_GAP_CLOSE_PTS = 4;
 
 /**
  * Gap Close as shipped, in POINTS.

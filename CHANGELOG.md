@@ -19,6 +19,24 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.2 R — 2026-12-16
+### Added
+
+- **Amalgative Server v0.2.1–v0.2.4 collaboration & identity**: per-product WebSocket handshake, `GET /info` capability discovery with automatic/one-click Web PKI CORS relay routing (`/pki/{ocsp,crl,aia,tsa}`), Huddle presenter viewport follow (`zoom`, `x`, `y`, `fit`), live Plan Room `planroomState` updates and join-code email invites, optional verified Server Account sign-in (**Email 6-digit OTP**, **OIDC / SSO**, **Sign in in Browser…** `/login` handoff, and **Devices** / **Sign out other devices**), and graceful server-restart reconnection (`1001 server_shutdown`).
+- **Edit Paragraph fallback font reflow**: when a PDF's embedded subset font lacks a newly typed glyph in **Edit Paragraph**, Redline now offers a fallback font picker to re-embed and reflow the paragraph cleanly.
+- **Visual Search multi-symbol count templates & Dynamic Legend**: save and reuse multi-symbol count template groups in **Visual Search**, run single-pass multi-symbol counts, and auto-link results into a **Dynamic Legend**.
+
+### Changed
+
+- **DocuSign OS keychain status**: **Settings ▸ Tools ▸ Signature** now surfaces whether your DocuSign credentials are remembered in the OS keychain across restarts.
+- **Web startup bundle trimming**: deferred additional conductor, form, signature, and link modules via dynamic imports to further shrink the initial web bundle.
+
+### Fixed
+
+### Removed
+
+---
+
 ## 0.9.1 R — 2026-12-15
 ### Added
 
