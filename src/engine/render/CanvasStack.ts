@@ -158,7 +158,13 @@ export class CanvasStack {
    * numbers and `sourceWidth`/`sourceHeight` would draw a rotated page into its
    * own unrotated footprint — squashed, and only on rotated pages.
    */
-  drawStack(sheets: readonly StackSheet[], vp: ViewportState, region?: StackRegion): void {
+  drawStack(
+    sheets: readonly StackSheet[],
+    vp: ViewportState,
+    region?: StackRegion | readonly StackRegion[],
+  ): void {
+    const regions = !region ? [] : Array.isArray(region) ? region : [region as StackRegion];
+    const regionForPage = (pg: number) => regions.find((r) => r.page === pg);
     const ctx = this.raster.getContext("2d");
     if (!ctx) return;
     const { w, h } = this.cssSize;
@@ -192,11 +198,12 @@ export class CanvasStack {
       // Sharp region overlay: the region's page-point rect mapped to screen (CSS)
       // px under the current viewport. Anchored to the page, so it stays put as the
       // viewport pans/zooms (softening only until the next re-render).
-      if (page && region && region.page === box.page) {
+      const matched = regionForPage(box.page);
+      if (page && matched) {
         // Snap to the device-pixel grid so the (near-1:1) blit doesn't resample and
         // soften/alias the already-sharp region bitmap.
         const snap = (v: number) => Math.round(v * this.dpr) / this.dpr;
-        const r = region.raster;
+        const r = matched.raster;
         const rx = snap(ox + r.x * vp.scale);
         const ry = snap(oy + r.y * vp.scale);
         ctx.drawImage(r.bitmap, rx, ry, snap(r.w * vp.scale), snap(r.h * vp.scale));

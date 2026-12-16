@@ -131,10 +131,24 @@ export function StatusBar() {
   const units = useSettingsStore((s) => s.settings.units);
   const pageViewMode = useSettingsStore((s) => s.settings.behavior.pageViewMode);
   const sideBySide = useSettingsStore((s) => s.settings.behavior.pageSideBySide);
+  const viewSync = useSettingsStore((s) => s.settings.behavior.viewSync);
   const togglePageViewMode = () =>
     useSettingsStore.getState().update((s) => ({
       ...s,
       behavior: { ...s.behavior, pageViewMode: s.behavior.pageViewMode === "single" ? "continuous" : "single" },
+    }));
+  const toggleSideBySide = () =>
+    useSettingsStore.getState().update((s) => ({
+      ...s,
+      behavior: { ...s.behavior, pageSideBySide: !s.behavior.pageSideBySide },
+    }));
+  const cycleViewSync = () =>
+    useSettingsStore.getState().update((s) => ({
+      ...s,
+      behavior: {
+        ...s.behavior,
+        viewSync: s.behavior.viewSync === "off" ? "document" : s.behavior.viewSync === "document" ? "page" : "off",
+      },
     }));
   // Snapping (`engine/settings/snapToggle.ts`). The button is on when ANY kind is on — there
   // is no master switch, so View ▸ Grid & Snap's ticks can never disagree with it.
@@ -269,6 +283,40 @@ export function StatusBar() {
             onClick={togglePageViewMode}
           >
             <ViewIcon id={pageViewMode === "continuous" ? "pageScroll" : "pageSingle"} />
+          </button>
+        </Tooltip>
+        <Tooltip
+          placement="top"
+          content={sideBySide ? "Side-by-Side (2-up) — click for 1-up" : "1-up — click for Side-by-Side (2-up)"}
+        >
+          <button
+            className={`sb-btn sb-icon${sideBySide ? " active" : ""}`}
+            aria-label="Side-by-side pages"
+            aria-pressed={sideBySide}
+            aria-disabled={!hasDoc}
+            onClick={() => hasDoc && toggleSideBySide()}
+          >
+            <ViewIcon id="pageSpread" />
+          </button>
+        </Tooltip>
+        <Tooltip
+          placement="top"
+          content={
+            viewSync === "document"
+              ? "View Sync: Document (§509) — click for Page (§511)"
+              : viewSync === "page"
+                ? "View Sync: Page (§511) — click to turn off"
+                : "View Sync: Off — click for Synchronize Document (§509)"
+          }
+        >
+          <button
+            className={`sb-btn sb-icon${viewSync !== "off" ? " active" : ""}`}
+            aria-label="Synchronize split views"
+            aria-pressed={viewSync !== "off"}
+            aria-disabled={!hasDoc}
+            onClick={() => hasDoc && cycleViewSync()}
+          >
+            <ViewIcon id="viewSync" />
           </button>
         </Tooltip>
         <Tooltip content="Actual size — zoom to 100% (1:1)" placement="top">

@@ -6,6 +6,7 @@ import { selectionBoundsOnPage } from "../engine/scene/nudge";
 import { toggleSnap } from "../engine/settings/snapToggle";
 import { canRedoActive, canUndoActive, redoActive, undoActive } from "../engine/commands/undoRouting";
 import { revealOnPage } from "../engine/viewport/revealOnPage";
+import { SYNC_MODES, toggleSyncMode } from "../engine/viewport/viewSync";
 import { hasTauri } from "../ipc/commands";
 import { bus } from "../ipc/bus";
 import { useDocumentsStore } from "../state/documentsStore";
@@ -167,7 +168,7 @@ export function CommandPaletteDialog({ open, onClose }: { open: boolean; onClose
       { id: "file:new", label: "New PDF…", category: "File", shortcut: `${MOD}+N`, run: shell.newPdf },
       { id: "file:template", label: "New from Template…", category: "File", run: shell.newFromTemplate },
       { id: "file:open", label: "Open…", category: "File", shortcut: `${MOD}+O`, run: shell.openDocument },
-      { id: "file:combine", label: "Combine PDFs…", category: "File", keywords: ["merge", "staple"], run: shell.combineDocuments },
+      { id: "file:combine", label: "Combine PDFs…", category: "File", shortcut: `${MOD}+Shift+M`, keywords: ["merge", "staple"], run: shell.combineDocuments },
       { id: "file:save", label: "Save", category: "File", shortcut: `${MOD}+S`, disabled: !hasDoc, disabledReason: noDocReason, run: shell.saveDocument },
       { id: "file:save-as", label: "Save As…", category: "File", shortcut: `${MOD}+Shift+S`, disabled: !hasDoc, disabledReason: noDocReason, run: shell.saveDocumentAs },
       { id: "file:pdfa", label: "Save a Copy as PDF/A…", category: "File", keywords: ["archive", "pdf/a"], disabled: !hasDoc, disabledReason: noDocReason, run: shell.saveCopyPdfA },
@@ -244,6 +245,67 @@ export function CommandPaletteDialog({ open, onClose }: { open: boolean; onClose
       { id: "view:sheet-dim50", label: "Sheet Display: Dim 50%", category: "View", keywords: ["glare"], run: () => setSheetDisplay("dim50") },
       { id: "view:sheet-invert", label: "Sheet Display: Invert Sheet", category: "View", keywords: ["dark"], run: () => setSheetDisplay("invert") },
       { id: "view:new-view", label: "New View", category: "View", keywords: ["split", "pane"], disabled: !hasDoc, disabledReason: noDocReason, run: shell.newView },
+      {
+        id: "view:mode-single",
+        label: "View: Single Page",
+        category: "View",
+        keywords: ["page", "layout", "1-up"],
+        run: () =>
+          useSettingsStore.getState().update((s) => ({
+            ...s,
+            behavior: { ...s.behavior, pageViewMode: "single", pageSideBySide: false },
+          })),
+      },
+      {
+        id: "view:mode-continuous",
+        label: "View: Scroll Through Pages (Continuous)",
+        category: "View",
+        keywords: ["continuous", "scroll", "stack"],
+        run: () =>
+          useSettingsStore.getState().update((s) => ({
+            ...s,
+            behavior: { ...s.behavior, pageViewMode: "continuous", pageSideBySide: false },
+          })),
+      },
+      {
+        id: "view:mode-sidebyside",
+        label: "View: Side-by-Side",
+        category: "View",
+        keywords: ["spread", "two-up", "facing"],
+        disabled: !hasDoc,
+        disabledReason: noDocReason,
+        run: () =>
+          useSettingsStore.getState().update((s) => ({
+            ...s,
+            behavior: { ...s.behavior, pageViewMode: "single", pageSideBySide: true },
+          })),
+      },
+      {
+        id: "view:mode-continuous-sidebyside",
+        label: "View: Continuous Side-by-Side",
+        category: "View",
+        keywords: ["continuous", "spread", "two-up", "scroll"],
+        disabled: !hasDoc,
+        disabledReason: noDocReason,
+        run: () =>
+          useSettingsStore.getState().update((s) => ({
+            ...s,
+            behavior: { ...s.behavior, pageViewMode: "continuous", pageSideBySide: true },
+          })),
+      },
+      ...SYNC_MODES.map((m): PaletteCommand => ({
+        id: `view:sync-${m.mode}`,
+        label: `View: ${m.label}`,
+        category: "View",
+        keywords: ["sync", "split", "pan", "zoom"],
+        disabled: !hasDoc || shell.paneCount() < 2,
+        disabledReason: !hasDoc ? noDocReason : "Open a split view first",
+        run: () =>
+          useSettingsStore.getState().update((s) => ({
+            ...s,
+            behavior: { ...s.behavior, viewSync: toggleSyncMode(s.behavior.viewSync, m.mode) },
+          })),
+      })),
       ...LAYOUT_PRESETS.map((p): PaletteCommand => ({
         id: `view:layout-${p.id}`,
         label: `Layout: ${p.label}`,
@@ -254,6 +316,38 @@ export function CommandPaletteDialog({ open, onClose }: { open: boolean; onClose
         run: () => shell.applyLayout(p),
       })),
     );
+
+    if (desktop) {
+      out.push({
+        id: "window:popout",
+        label: "Pop Out Tab to New Window",
+        category: "View",
+        keywords: ["detach", "monitor", "window", "tab"],
+        disabled: !hasDoc,
+        disabledReason: noDocReason,
+        run: () => shell.popOutTab(),
+      });
+      if (shell.isPopoutWindow) {
+        out.push(
+          {
+            id: "window:reattach",
+            label: "Move Tab to Main Window",
+            category: "View",
+            keywords: ["dock", "attach", "window", "tab"],
+            disabled: !hasDoc,
+            disabledReason: noDocReason,
+            run: () => shell.reattachTab(),
+          },
+          {
+            id: "window:focus-main",
+            label: "Focus Main Window",
+            category: "View",
+            keywords: ["main", "window"],
+            run: () => shell.focusMainWindow(),
+          },
+        );
+      }
+    }
 
     // 7. Document
     out.push(

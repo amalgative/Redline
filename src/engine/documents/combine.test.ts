@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { PDFDocument, PDFArray, PDFDict, PDFName, PDFHexString, StandardFonts } from "pdf-lib";
-import { combineDocuments, moveInList, CombineSourceError } from "./combine.ts";
+import { PDFDocument, PDFArray, PDFDict, PDFName, PDFHexString, StandardFonts, degrees } from "pdf-lib";
+import { combineDocuments, moveInList, stepRotation, CombineSourceError } from "./combine.ts";
 import { readOutline } from "./outlineRead.ts";
 import type { OutlineNode } from "../render/PdfRenderer.ts";
 import { bakeOutlines } from "../export/exportPdf.ts";
@@ -275,4 +275,29 @@ test("⚠⚠⚠ a REAL 97-bookmark set keeps its outline through a combine",
   assert.equal(resolved.length, nested.length, "a real destination was lost in the remap");
   assert.equal(Math.min(...resolved), 1, "the first sheet should sit behind the cover");
   assert.equal(Math.max(...resolved), 86, "the last sheet is page 86 of 87");
+});
+
+test("stepRotation wraps quarter turns cleanly in both directions", () => {
+  assert.equal(stepRotation(0, 90), 90);
+  assert.equal(stepRotation(270, 90), 0);
+  assert.equal(stepRotation(0, -90), 270);
+  assert.equal(stepRotation(90, -90), 0);
+});
+
+test("combineDocuments adds per-source rotation onto existing /Rotate without touching siblings", async () => {
+  const aDoc = await PDFDocument.create();
+  aDoc.addPage([200, 100]).setRotation(degrees(90));
+  const bDoc = await PDFDocument.create();
+  bDoc.addPage([200, 100]);
+
+  const res = await combineDocuments([
+    { name: "a.pdf", bytes: await aDoc.save(), rotate: 90 },
+    { name: "b.pdf", bytes: await bDoc.save() },
+    { name: "c.pdf", bytes: await bDoc.save(), rotate: 270 },
+  ]);
+  const out = await PDFDocument.load(res.bytes);
+  assert.deepEqual(
+    out.getPages().map((p) => p.getRotation().angle),
+    [180, 0, 270],
+  );
 });

@@ -58,7 +58,7 @@ export async function readMarkupsPayload(bytes: Uint8Array): Promise<MarkupsPayl
  * visible bug rather than a corrupted tree. `attachments.ts`'s `deleteAttachment`
  * has the full recursive walk for the case where that matters.
  */
-function detachPayloadEntries(doc: PDFDocument): unknown[] {
+export function detachAttachmentEntries(doc: PDFDocument, filename: string): unknown[] {
   const detached: unknown[] = [];
   const names = doc.context.lookup(doc.catalog.get(PDFName.of("Names")));
   if (!(names instanceof PDFDict)) return detached;
@@ -71,27 +71,15 @@ function detachPayloadEntries(doc: PDFDocument): unknown[] {
   for (let i = 0; i + 1 < arr.size(); i += 2) {
     const key = arr.get(i);
     const spec = arr.get(i + 1);
-    // ⚠ The key is a PDF string and is usually HEX (`<FEFF…>`) — comparing its
-    // `toString()` never matches the plain name, which reads as "no duplicate
-    // found" and leaves the bug in place.
     const text =
       key instanceof PDFHexString || key instanceof PDFString ? key.decodeText() : String(key);
-    if (text === MARKUPS_ATTACHMENT) detached.push(spec);
+    if (text === filename) detached.push(spec);
     else keep.push(key, spec);
   }
   if (!detached.length) return detached;
   if (keep.length) ef.set(PDFName.of("Names"), doc.context.obj(keep as never));
   else names.delete(PDFName.of("EmbeddedFiles"));
 
-  /**
-   * ⚠⚠ **AND OUT OF `/AF`, OR THE SWEEP CANNOT COLLECT IT.** A filespec an
-   * associated-files array still names is REACHABLE, so `sweepOrphans` correctly
-   * refuses to remove it and the superseded payload stays in the file — with
-   * `/AF` then growing by one per save, which is the same accumulation moved one
-   * dictionary along. `attachments.ts`'s `deleteAttachment` records this exact
-   * trap; measured here as `catalog /AF entries=2` after a single re-save while
-   * the name tree correctly held one.
-   */
   const ours = new Set(detached.map((d) => String(d)));
   for (const holder of [doc.catalog, ...doc.getPages().map((pg) => pg.node)]) {
     const afRaw = holder.get(PDFName.of("AF"));
@@ -99,7 +87,6 @@ function detachPayloadEntries(doc: PDFDocument): unknown[] {
     if (!(af instanceof PDFArray)) continue;
     const kept = af.asArray().filter((sp) => !ours.has(String(sp)));
     if (kept.length === af.size()) continue;
-    // An empty `/AF` claims the document has associated files when it has none.
     if (kept.length) holder.set(PDFName.of("AF"), doc.context.obj(kept as never));
     else holder.delete(PDFName.of("AF"));
   }
@@ -133,7 +120,7 @@ function detachPayloadEntries(doc: PDFDocument): unknown[] {
  * rewriting every file this app has produced is a separate decision.
  */
 export async function attachPayload(doc: PDFDocument, p: MarkupsPayload): Promise<void> {
-  const detached = detachPayloadEntries(doc);
+  const detached = detachAttachmentEntries(doc, MARKUPS_ATTACHMENT);
   const payload: MarkupsPayload & { version: number } = { version: MARKUPS_FORMAT_VERSION, ...p };
   await doc.attach(new TextEncoder().encode(JSON.stringify(payload)), MARKUPS_ATTACHMENT, {
     mimeType: "application/json",

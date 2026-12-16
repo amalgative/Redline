@@ -41,12 +41,12 @@ export type FlattenScope =
  * first place. Keeping the original is the only exact inverse.
  */
 export interface FlattenRecovery {
-  /** The document's bytes before the bake. */
-  bytes: ArrayBuffer;
+  /** Pre-flatten bytes when captured in-session with unbaked page-model state; null for persisted PDF recovery. */
+  bytes: ArrayBuffer | null;
   /** The markups that were removed from the scene. */
   markups: Markup[];
-  /** The page model as it stood before the bake flattened it into the bytes. */
-  pageModel: PageEntry[];
+  /** The page model before a same-session bake, or null when loaded from persisted PDF recovery. */
+  pageModel: PageEntry[] | null;
   /** For the menu item's label — "Unflatten 12 markups". */
   count: number;
 }
@@ -98,6 +98,6 @@ export function unflattenable(recovery: FlattenRecovery | null | undefined): num
 export function describeFlatten(count: number, allowRecovery: boolean): string {
   const what = `${count} markup${count === 1 ? "" : "s"}`;
   return allowRecovery
-    ? `${what} will move into the page content and stop being editable. Unflatten can bring them back while this document stays open.`
+    ? `${what} will move into the page content and stop being editable. Unflatten can bring them back — including after saving and reopening.`
     : `${what} will move into the page content permanently. Without markup recovery this CANNOT be undone.`;
 }

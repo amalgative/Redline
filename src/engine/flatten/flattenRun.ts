@@ -8,6 +8,7 @@ import { exportAnnotatedPdf } from "../export/exportPdf";
 import { resolveExportLabels } from "../export/exportContext";
 import { EMPTY_DOC_FLAGS } from "../flags/flags";
 import { partitionForFlatten, type FlattenScope } from "./flatten";
+import { unflattenPdfBytes } from "./flattenRecovery";
 
 /**
  * Flatten (§295) and Unflatten (§297) as engine operations.
@@ -61,6 +62,7 @@ export async function flattenDocument(
 
   const beforeBytes = rt.pdfBytes;
   const beforeModel = usePageModelStore.getState().modelOf(docId);
+  const prevRec = useFlattenStore.getState().ofDoc(docId);
 
   const undrawable: string[] = [];
   const baked = await exportAnnotatedPdf(beforeBytes.slice(0), toFlatten, {
@@ -72,13 +74,8 @@ export async function flattenDocument(
     pageLabels: await resolveExportLabels(docId),
     flags: EMPTY_DOC_FLAGS,
     markupOutput: "content",
-    // ⚠⚠ **A FLATTENED TAKEOFF CARRIES ITS NUMBERS, AND AN EXPORT DOES NOT.**
-    // The two look inconsistent and are not: a saved round-trip PDF keeps the
-    // markup live in the embedded JSON, so a baked figure would be a second
-    // copy that goes stale the moment anyone recalibrates the sheet. Flattening
-    // destroys that copy — the markup leaves the scene and cannot be
-    // recalculated — so the ink becomes the only record of what was measured.
-    // Leaving it out here produces a takeoff drawing with no quantities on it.
+    recoverableFlatten: allowRecovery,
+    payloadMarkups: remaining,
     units: useSettingsStore.getState().settings.units,
     onUndrawable: (m) => undrawable.push(`${m.type}${m.subject ? ` (${m.subject})` : ""}`),
   });
@@ -91,15 +88,14 @@ export async function flattenDocument(
   void ensurePageLabels(docId);
 
   if (allowRecovery) {
+    const mergedMarkups = [...(prevRec?.markups ?? []), ...toFlatten];
     useFlattenStore.getState().setDoc(docId, {
-      bytes: beforeBytes,
-      markups: toFlatten,
-      pageModel: beforeModel,
-      count: toFlatten.length,
+      bytes: prevRec?.bytes ? prevRec.bytes : !prevRec ? beforeBytes : null,
+      markups: mergedMarkups,
+      pageModel: prevRec?.pageModel ? prevRec.pageModel : !prevRec ? beforeModel : null,
+      count: mergedMarkups.length,
     });
   } else {
-    // ⚠ Stale bytes would restore the document to before an EARLIER flatten,
-    // silently undoing work done in between.
     useFlattenStore.getState().clearDoc(docId);
   }
   // ⚠ `flattened` counts what was CONSUMED from the scene, which is what the
@@ -122,17 +118,27 @@ export async function unflattenDocument(docId: string): Promise<number | null> {
   const rt = docRegistry.get(docId);
   if (!rt) throw new Error(`Document ${docId} has no runtime — it is not open.`);
   const rec = useFlattenStore.getState().ofDoc(docId);
-  if (!rec) return null;
+  let restoredMarkups: typeof rec extends null ? never : NonNullable<typeof rec>["markups"];
 
-  await replaceDocumentBytes(docId, rec.bytes, {
-    onLoaded: () => usePageModelStore.getState().setModel(docId, rec.pageModel),
-  });
+  if (rec?.bytes && rec.pageModel) {
+    await replaceDocumentBytes(docId, rec.bytes, {
+      onLoaded: () => usePageModelStore.getState().setModel(docId, rec.pageModel!),
+    });
+    restoredMarkups = rec.markups;
+  } else {
+    const restored = await unflattenPdfBytes(rt.pdfBytes.slice(0));
+    if (!restored) return null;
+    const restoredAb = restored.bytes.buffer.slice(
+      restored.bytes.byteOffset,
+      restored.bytes.byteOffset + restored.bytes.byteLength,
+    ) as ArrayBuffer;
+    await replaceDocumentBytes(docId, restoredAb);
+    restoredMarkups = restored.markups;
+  }
+
   const scene = sceneOf(useSceneStore.getState(), docId);
-  // ⚠ Restored markups go FIRST, then whatever was drawn after the flatten —
-  // they were underneath at the time, and reversing that would reorder the
-  // sheet as a side effect of an undo.
-  useSceneStore.getState().setMarkups(docId, [...rec.markups, ...scene.markups]);
+  useSceneStore.getState().setMarkups(docId, [...restoredMarkups, ...scene.markups]);
   useFlattenStore.getState().clearDoc(docId);
   void ensurePageLabels(docId);
-  return rec.markups.length;
+  return restoredMarkups.length;
 }

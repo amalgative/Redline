@@ -17,6 +17,7 @@ mod licensing;
 mod updater;
 mod migrate;
 pub mod openwith;
+mod popout;
 mod relaunch;
 mod commands;
 mod db;
@@ -50,6 +51,7 @@ pub fn run() {
         // copy would turn a recoverable annoyance into a dead application.
         // See `migrate.rs` for why it copies rather than moves.
         .manage(openwith::PendingOpens::default())
+        .manage(popout::PopoutStore::default())
         .setup(|app| {
             use tauri::Manager;
             // ⚠⚠ Linux and Windows hand a document over as a command-line
@@ -88,7 +90,16 @@ pub fn run() {
             {
                 use tauri::Emitter;
                 app.handle().on_menu_event(|app, event| {
-                    let _ = app.emit("native-menu", event.id().0.clone());
+                    let target = app
+                        .webview_windows()
+                        .into_iter()
+                        .find(|(label, w)| {
+                            (label == "main" || popout::is_popout_label(label))
+                                && w.is_focused().unwrap_or(false)
+                        })
+                        .map(|(label, _)| label)
+                        .unwrap_or_else(|| "main".to_string());
+                    let _ = app.emit_to(&target, "native-menu", event.id().0.clone());
                 });
             }
             let win_cfg = app
@@ -215,6 +226,14 @@ pub fn run() {
             ai::ai_chat_stream,
             ai::ai_key_present,
             commands::take_pending_opens,
+            popout::window_open_popout,
+            popout::window_take_popout_init,
+            popout::window_close_popout,
+            popout::window_set_title,
+            popout::window_reattach_to_main,
+            popout::window_take_reattach,
+            popout::window_list_popouts,
+            popout::window_focus,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

@@ -4,10 +4,13 @@ import {
   SYNC_MODES,
   followerPage,
   followerViewport,
+  fromPageLocalViewport,
+  toPageLocalViewport,
   toggleSyncMode,
   type SyncSource,
   type SyncTarget,
 } from "./viewSync.ts";
+import { layoutPages, pageBox } from "./pageLayout.ts";
 import { MAX_ZOOM, MIN_ZOOM } from "./ViewportTransform.ts";
 
 /**
@@ -201,4 +204,37 @@ test("⚠ clicking the mode that is already on turns sync OFF", () => {
 test("⚠ the mode list is the two the spec names, with distinct §s", () => {
   assert.equal(SYNC_MODES.length, 2);
   assert.deepEqual(SYNC_MODES.map((m) => m.section), [509, 511]);
+});
+
+test("toPageLocalViewport and fromPageLocalViewport preserve fractional sheet focus in continuous & side-by-side layouts", () => {
+  const sizes = [
+    { width: 612, height: 792, rotate: 0 as const },
+    { width: 792, height: 612, rotate: 0 as const },
+    { width: 612, height: 792, rotate: 0 as const },
+  ];
+  const leaderLayout = layoutPages(sizes, { mode: "continuous", spread: 2, coverPage: false });
+  const followerLayout = layoutPages(sizes, { mode: "continuous", spread: 1, coverPage: false });
+  const bLeader = pageBox(leaderLayout, 1)!;
+  const bFollower = pageBox(followerLayout, 1)!;
+  const surface = { width: 800, height: 600 };
+
+  // Centre the leader window on (0.5, 0.5) of facing page 1 inside the 2-up spread.
+  const scale = 1.25;
+  const stackVp = {
+    scale,
+    offsetX: surface.width / 2 - (bLeader.x + 0.5 * bLeader.width) * scale,
+    offsetY: surface.height / 2 - (bLeader.y + 0.5 * bLeader.height) * scale,
+  };
+  const localSrc = toPageLocalViewport(stackVp, bLeader);
+  const localTgt = followerViewport(
+    "document",
+    { page: 1, viewport: localSrc, sheet: bLeader, surface },
+    { pageCount: sizes.length, sheet: bFollower, surface },
+  );
+  assert.ok(localTgt);
+  const stackedTgt = fromPageLocalViewport(localTgt, bFollower);
+  const cx = (surface.width / 2 - stackedTgt.offsetX) / stackedTgt.scale - bFollower.x;
+  const cy = (surface.height / 2 - stackedTgt.offsetY) / stackedTgt.scale - bFollower.y;
+  assert.ok(Math.abs(cx / bFollower.width - 0.5) < 1e-6);
+  assert.ok(Math.abs(cy / bFollower.height - 0.5) < 1e-6);
 });

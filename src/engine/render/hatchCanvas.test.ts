@@ -96,3 +96,24 @@ test("⚠ a HOLLOW markup is not hatched on screen either — it matches the exp
   ).inkCount();
   assert.equal(changed, 0, `a hollow rectangle was hatched on screen (${changed} px)`);
 });
+
+test("area cutout punches same-winding holes out of canvas built-in and custom hatches", () => {
+  const cutouts = [
+    [
+      { x: 90, y: 70 },
+      { x: 190, y: 70 },
+      { x: 190, y: 150 },
+      { x: 90, y: 150 },
+    ],
+  ];
+  const customHatch = {
+    id: "diag-cut-canvas",
+    name: "Diag45",
+    families: [{ angle: 45, origin: [0, 0], delta: [0, 8], dash: [] }],
+  };
+  for (const extra of [{ hatch: "diagonal" }, { customHatch }]) {
+    const diff = renderDiff(sample("area", { ...extra, cutouts }), sample("area", { cutouts }));
+    assert.equal(diff.inkNear(140, 110, 20), false, "cutout interior must remain free of hatch strokes");
+    assert.equal(diff.inkNear(65, 110, 15), true, "outer area ring must still be hatched");
+  }
+});

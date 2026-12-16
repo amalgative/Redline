@@ -11,6 +11,7 @@ import { detectPattern } from "../sets/revisions";
 import { isEmptyHeaderFooter, type HeaderFooterConfig } from "../headers/headers";
 import { reduceFileSize, repairPdf, formatSize, type OptimizeOptions } from "../documents/optimize";
 import { buildSummary, renderSummaryPdf, type SummaryOptions } from "../export/summaryReport";
+import type { Units } from "../settings/schema";
 import { stem } from "./stem";
 import {
   cropNote,
@@ -174,7 +175,7 @@ export type BatchOp =
   | { kind: "print"; job: PrintJob }
   | { kind: "reduce"; options: OptimizeOptions }
   | { kind: "repair" }
-  | { kind: "flatten" }
+  | { kind: "flatten"; allowRecovery?: boolean; units?: Units }
   | { kind: "summary"; options: SummaryOptions };
 
 
@@ -232,7 +233,9 @@ export function describeOp(op: BatchOp): string {
     case "repair":
       return "Rebuild the cross-reference table and rewrite each PDF cleanly";
     case "flatten":
-      return "Bake embedded markups into page content so they cannot be edited";
+      return op.allowRecovery
+        ? "Bake embedded markups into page content with persisted recovery metadata"
+        : "Bake embedded markups into page content so they cannot be edited";
     case "summary":
       return `Create a markups summary report grouped by ${op.options.groupBy}`;
   }
@@ -435,6 +438,7 @@ export async function runBatch(
         }
         const ab = input.bytes.buffer.slice(input.bytes.byteOffset, input.bytes.byteOffset + input.bytes.byteLength) as ArrayBuffer;
         const { exportAnnotatedPdf } = await import("../export/exportPdf");
+        const undrawable: string[] = [];
         out = await exportAnnotatedPdf(ab, payload.markups, {
           layers: payload.layers,
           activeLayerId: payload.activeLayerId,
@@ -443,9 +447,18 @@ export async function runBatch(
           links: payload.links,
           spaces: payload.spaces,
           stitch: payload.stitch,
+          xfdfVault: payload.xfdfVault,
+          headerFooter: payload.headerFooter,
+          watermark: payload.watermark,
+          units: op.units,
           markupOutput: "content",
+          recoverableFlatten: Boolean(op.allowRecovery),
+          payloadMarkups: [],
+          onUndrawable: (m) => undrawable.push(`${m.type}${m.subject ? ` (${m.subject})` : ""}`),
         });
-        note = `${payload.markups.length} markup${payload.markups.length === 1 ? "" : "s"} flattened`;
+        const suffix = op.allowRecovery ? " (recoverable)" : "";
+        const warn = undrawable.length ? `; ${undrawable.length} undrawable` : "";
+        note = `${payload.markups.length} markup${payload.markups.length === 1 ? "" : "s"} flattened${suffix}${warn}`;
       } else if (op.kind === "summary") {
         const payload = await readMarkupsPayload(input.bytes);
         if (!payload || !payload.markups.length) {

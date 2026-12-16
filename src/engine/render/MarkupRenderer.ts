@@ -559,10 +559,14 @@ function drawShape(
     }
     case "ellipse": {
       const c = pdfToScreen(vp, pageHeight, m.cx, m.cy);
-      ctx.beginPath();
-      // Rotation is applied by the outer transform (markupRotation = angle), so
-      // the ellipse itself is drawn axis-aligned here.
-      ctx.ellipse(c.x, c.y, Math.abs(m.rx) * vp.scale, Math.abs(m.ry) * vp.scale, 0, 0, Math.PI * 2);
+      const traceEllipse = () => {
+        ctx.beginPath();
+        // Rotation is applied by the outer transform (markupRotation = angle), so
+        // the ellipse itself is drawn axis-aligned here.
+        ctx.ellipse(c.x, c.y, Math.abs(m.rx) * vp.scale, Math.abs(m.ry) * vp.scale, 0, 0, Math.PI * 2);
+      };
+      traceEllipse();
+      let hatched = false;
       if (m.fillColor) {
         ctx.globalAlpha = m.fillOpacity;
         ctx.fillStyle = m.fillColor;
@@ -573,10 +577,13 @@ function drawShape(
         {
           const rx = Math.abs(m.rx) * vp.scale;
           const ry = Math.abs(m.ry) * vp.scale;
-          paintHatch(ctx, m, { x: c.x - rx, y: c.y - ry, w: rx * 2, h: ry * 2 }, vp.scale, vp, pageHeight);
+          hatched = paintHatch(ctx, m, { x: c.x - rx, y: c.y - ry, w: rx * 2, h: ry * 2 }, vp.scale, vp, pageHeight);
         }
       }
       if (!m.noStroke) {
+        // Re-declare only when paintHatch() drew, because its beginPath() overwrites
+        // the active path while unhatched strokes reuse the single traced path.
+        if (hatched) traceEllipse();
         ctx.globalAlpha = m.strokeOpacity;
         ctx.strokeStyle = m.strokeColor;
         ctx.stroke();
@@ -752,12 +759,16 @@ function drawShape(
       const chain = polyChain(m);
       if (chain.length < 2) break;
       const sp = chain.map((pt) => pdfToScreen(vp, pageHeight, pt.x, pt.y));
-      ctx.beginPath();
-      sp.forEach((s, i) => {
-        if (i === 0) ctx.moveTo(s.x, s.y);
-        else ctx.lineTo(s.x, s.y);
-      });
-      ctx.closePath();
+      const tracePolygon = () => {
+        ctx.beginPath();
+        sp.forEach((s, i) => {
+          if (i === 0) ctx.moveTo(s.x, s.y);
+          else ctx.lineTo(s.x, s.y);
+        });
+        ctx.closePath();
+      };
+      tracePolygon();
+      let hatched = false;
       if (m.fillColor) {
         ctx.globalAlpha = m.fillOpacity;
         ctx.fillStyle = m.fillColor;
@@ -770,45 +781,55 @@ function drawShape(
           const ys = sp.map((q) => q.y);
           const x = Math.min(...xs);
           const y = Math.min(...ys);
-          paintHatch(ctx, m, { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y }, vp.scale, vp, pageHeight);
+          hatched = paintHatch(ctx, m, { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y }, vp.scale, vp, pageHeight);
         }
       }
       if (!m.noStroke) {
         ctx.globalAlpha = m.strokeOpacity;
         ctx.strokeStyle = m.strokeColor;
         if (m.lineStyle === "cloud") drawCloud(ctx, sp, true, cloudScreenRadius(vp.scale, m.dashScale));
-        else ctx.stroke();
+        else {
+          if (hatched) tracePolygon();
+          ctx.stroke();
+        }
       }
       break;
     }
     case "area": {
       if (m.points.length < 2) break;
-      ctx.beginPath();
       let sx = 0;
       let sy = 0;
-      m.points.forEach((pt, i) => {
+      const outer = m.points.map((pt) => {
         const s = pdfToScreen(vp, pageHeight, pt.x, pt.y);
         sx += s.x;
         sy += s.y;
-        if (i === 0) ctx.moveTo(s.x, s.y);
-        else ctx.lineTo(s.x, s.y);
+        return s;
       });
-      ctx.closePath();
       // §645/§647 voids, as extra subpaths so an even-odd fill punches them out.
       //
       // ⚠ Only the VALID ones — the same set `netArea` subtracts. Drawing a
       // cutout the maths refused would show a hole in a shape whose number does
       // not have one, and the picture disagreeing with the value is worse than
       // either being wrong on its own.
-      const holes = m.cutouts?.length ? validCutouts(m.points, m.cutouts) : [];
-      for (const ring of holes) {
-        ring.forEach((pt, i) => {
-          const s = pdfToScreen(vp, pageHeight, pt.x, pt.y);
+      const holes = (m.cutouts?.length ? validCutouts(m.points, m.cutouts) : []).map((ring) =>
+        ring.map((pt) => pdfToScreen(vp, pageHeight, pt.x, pt.y)),
+      );
+      const traceArea = () => {
+        ctx.beginPath();
+        outer.forEach((s, i) => {
           if (i === 0) ctx.moveTo(s.x, s.y);
           else ctx.lineTo(s.x, s.y);
         });
         ctx.closePath();
-      }
+        for (const ring of holes) {
+          ring.forEach((s, i) => {
+            if (i === 0) ctx.moveTo(s.x, s.y);
+            else ctx.lineTo(s.x, s.y);
+          });
+          ctx.closePath();
+        }
+      };
+      traceArea();
       // Area takeoffs read best with a light shade even when hollow; use the
       // stroke color at low opacity when no explicit fill is set.
       ctx.globalAlpha = m.fillColor ? m.fillOpacity : 0.15;
@@ -824,18 +845,16 @@ function drawShape(
        * ⚠⚠ `hatchScale` aside, this must stay in step with `exportPdf`'s area
        * case — `HATCHABLE` is the list both are tested against.
        */
+      let hatched = false;
       {
-        /* ⚠ The area case builds its path inline and keeps no point array, so
-           the bounds are re-derived here rather than borrowed from a variable
-           the polygon case happens to have. */
-        const pts = m.points.map((pt) => pdfToScreen(vp, pageHeight, pt.x, pt.y));
-        const axs = pts.map((q) => q.x);
-        const ays = pts.map((q) => q.y);
+        const axs = outer.map((q) => q.x);
+        const ays = outer.map((q) => q.y);
         const ax = Math.min(...axs);
         const ay = Math.min(...ays);
-        paintHatch(ctx, m, { x: ax, y: ay, w: Math.max(...axs) - ax, h: Math.max(...ays) - ay }, vp.scale, vp, pageHeight);
+        hatched = paintHatch(ctx, m, { x: ax, y: ay, w: Math.max(...axs) - ax, h: Math.max(...ays) - ay }, vp.scale, vp, pageHeight);
       }
       if (!m.noStroke) {
+        if (hatched) traceArea();
         ctx.globalAlpha = m.strokeOpacity;
         ctx.strokeStyle = m.strokeColor;
         // Strokes every subpath, so a void's edge is drawn — it is a real edge.

@@ -1424,15 +1424,12 @@ test("⚠ flatten.apply's description says it is NOT undoable with ⌘Z", () => 
   assert.match(t.description, /flatten\.revert/);
 });
 
-test("⚠ flatten.apply's description says recovery is IN MEMORY and lost on close", () => {
+test("⚠ flatten.apply's description explains persisted recovery vs permanent allowRecovery: false", () => {
   ensure();
-  // §0.8 parks recovery persistence behind the §H2 blob store. Until that
-  // lands, a caller told "you can undo this" would be wrong the moment the
-  // document closes — on an operation that destroys editable markups.
   const t = conductor.manifest().find((x) => x.name === "flatten.apply");
   assert.ok(t);
-  assert.match(t.description, /memory/i);
-  assert.match(t.description, /lost|session/i);
+  assert.match(t.description, /saved in the PDF|recovery/i);
+  assert.match(t.description, /allowRecovery: false/);
 });
 
 test("the flatten scope is a discriminated union — a page scope needs a page", async () => {
@@ -1999,6 +1996,7 @@ test("⚠ the Automate entries are PER-ENTRY actions, not one batch.run dispatch
     "batch.rotate", "batch.crop", "batch.split",
     "batch.headers", "batch.stamp", "batch.slipSheet",
     "batch.compare", "batch.overlay",
+    "batch.flatten", "batch.reduce", "batch.ocr",
   ]) {
     assert.ok(names.includes(n), `${n} missing`);
   }

@@ -221,3 +221,107 @@ test("⚠⚠ EVERY hatchable type exports its pattern — the canvas twin's othe
   }
   assert.equal(blind.length, 0, `types the EXPORT does not hatch: ${blind.join(", ")}`);
 });
+
+async function renderImage(bytes: Uint8Array): Promise<{ width: number; height: number; data: Uint8ClampedArray }> {
+  const d = await pdfjs.getDocument({ data: bytes.slice() }).promise;
+  const page = await d.getPage(1);
+  const vp = page.getViewport({ scale: 2 });
+  const cv = createCanvas(vp.width, vp.height);
+  const c2d = cv.getContext("2d");
+  c2d.fillStyle = "white";
+  c2d.fillRect(0, 0, vp.width, vp.height);
+  await page.render({ canvas: c2d.canvas as never, canvasContext: c2d as never, viewport: vp }).promise;
+  const { width, height, data } = c2d.getImageData(0, 0, cv.width, cv.height);
+  await d.loadingTask.destroy();
+  return { width, height, data };
+}
+
+function boxStats(img: { width: number; data: Uint8ClampedArray }, x0: number, y0: number, x1: number, y1: number) {
+  let ink = 0;
+  let sumR = 0;
+  let count = 0;
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const r = img.data[(y * img.width + x) * 4];
+      if (r < 160) ink++;
+      sumR += r;
+      count++;
+    }
+  }
+  return { ink, meanR: sumR / Math.max(1, count) };
+}
+
+test("area cutout punches holes cleanly out of both built-in and custom hatches", async () => {
+  const cutout = [
+    [
+      { x: 90, y: 70 },
+      { x: 190, y: 70 },
+      { x: 190, y: 130 },
+      { x: 90, y: 130 },
+    ],
+  ];
+  const customHatch = {
+    id: "diag-cut",
+    name: "Diag45",
+    families: [{ angle: 45, origin: [0, 0], delta: [0, 8], dash: [] }],
+  };
+  for (const extra of [{ hatch: "diagonal" }, { customHatch }]) {
+    const img = await renderImage(await bake(shape("area", { ...extra, cutouts: cutout })));
+    // Hole interior: PDF x 90..190, y 70..130 -> scale 2 (220 flipped): screen x 200..360, y 200..280
+    const hole = boxStats(img, 200, 200, 360, 280);
+    // Left ring margin: PDF x 40..90, y 40..160 -> screen x 100..160, y 140..340
+    const ring = boxStats(img, 100, 140, 160, 340);
+    assert.equal(hole.ink, 0, `expected 0 hatch ink inside cutout, saw ${hole.ink}`);
+    assert.ok(ring.ink > 20, `expected hatch ink outside cutout, saw ${ring.ink}`);
+  }
+});
+
+test("hatch PDF export honors strokeOpacity on both built-in and custom hatches", async () => {
+  const customHatch = {
+    id: "grid-op",
+    name: "Grid",
+    families: [{ angle: 0, origin: [0, 0], delta: [0, 6], dash: [] }],
+  };
+  const baseBox = [100, 140, 460, 340] as const;
+  const plain = boxStats(await renderImage(await bake(rect({ fillColor: "#eeeeee" }))), ...baseBox);
+  for (const extra of [{ hatch: "cross" }, { customHatch }]) {
+    const full = boxStats(await renderImage(await bake(rect({ fillColor: "#eeeeee", strokeOpacity: 1, ...extra }))), ...baseBox);
+    const faint = boxStats(await renderImage(await bake(rect({ fillColor: "#eeeeee", strokeOpacity: 0.25, ...extra }))), ...baseBox);
+    assert.ok(faint.meanR > full.meanR + 2, `0.25 opacity (${faint.meanR}) should be lighter than 1.0 (${full.meanR})`);
+    assert.ok(faint.meanR < plain.meanR - 1, `0.25 opacity (${faint.meanR}) should still darken fill (${plain.meanR})`);
+  }
+});
+
+test("rotated rectangle customHatch rotates pattern lines with the shape", async () => {
+  const horizCustom = {
+    id: "h-rot",
+    name: "Horiz",
+    families: [{ angle: 0, origin: [0, 0], delta: [0, 8], dash: [] }],
+  };
+  const rotRect = {
+    ...BASE,
+    id: "rot-r",
+    type: "rectangle",
+    x: 80,
+    y: 60,
+    width: 140,
+    height: 100,
+    rotation: Math.PI / 4,
+    customHatch: horizCustom,
+    subject: "r",
+  } as unknown as Markup;
+  const bytes = await bake(rotRect);
+  const img = await renderImage(bytes);
+  // Sample centered 60x60 box inside the rotated 140x100 shape centered at (150, 110) -> screen (300, 220)
+  const center = boxStats(img, 270, 190, 330, 250);
+  assert.ok(center.ink > 60, `expected customHatch ink inside rotated shape, saw ${center.ink}`);
+  // Horizontal scanline across the center must cross multiple 45-degree rotated stripes!
+  let runs = 0;
+  let prev = false;
+  for (let x = 250; x < 350; x++) {
+    const isInk = img.data[(220 * img.width + x) * 4] < 160;
+    if (isInk !== prev) runs++;
+    prev = isInk;
+  }
+  assert.ok(runs >= 4, `rotated 0-deg hatch should intersect horizontal scanline repeatedly, saw ${runs} transitions`);
+});

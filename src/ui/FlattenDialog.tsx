@@ -93,7 +93,7 @@ export function FlattenDialog({
           </p>
           {allowRecovery && count > 0 && (
             <p className="hint">
-              Recovery keeps pre-flatten bytes in memory (not saved in the file) so Unflatten works until you close the document.
+              Recovery metadata is saved in the PDF so Unflatten can restore these markups even after saving and reopening.
             </p>
           )}
         </div>

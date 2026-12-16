@@ -47,6 +47,8 @@ import { orderByKeys, setMaxRecents, toolBelongsToPanel } from "../engine/toolbo
 import { confirmAction, useConfirmStore } from "../state/confirmStore";
 import { usePromptStore } from "../state/promptStore";
 import { TOOL_DEFAULT_LINE_STYLE_OPTS } from "./lineStyles";
+import { lineStyleChoices, lineStyleChoiceValue } from "./lineStyleChoices";
+import { hatchChoices, hatchChoiceValue } from "./hatchChoices";
 import { FontPicker } from "./FontPicker";
 
 /**
@@ -584,16 +586,45 @@ export function SettingsPanel({
                 <label className="frow"><span>Stroke width (pt)</span>
                   <input type="number" min={0.25} step={0.25} value={g.strokeWidth} onChange={(e) => setGlobal({ strokeWidth: Number(e.target.value) })} /></label>
                 <label className="frow"><span>Line style</span>
-                  <Select<StyleDefaults["lineStyle"]> value={g.lineStyle} ariaLabel="Line style"
-                    onChange={(v) => setGlobal({ lineStyle: v })}
-                    options={TOOL_DEFAULT_LINE_STYLE_OPTS} /></label>
+                  <Select<string>
+                    value={lineStyleChoiceValue(g, ["line"], settings.lineStyleSets)}
+                    ariaLabel="Line style"
+                    onChange={(v) => {
+                      const choice = lineStyleChoices(g, ["line"], settings.lineStyleSets).find((c) => c.value === v);
+                      if (!choice || choice.value === "custom:kept") return;
+                      setGlobal({
+                        ...(choice.patch.lineStyle !== undefined ? { lineStyle: choice.patch.lineStyle } : {}),
+                        dashArray: choice.patch.dashArray,
+                        customLine: choice.patch.customLine,
+                      });
+                    }}
+                    options={lineStyleChoices(g, ["line"], settings.lineStyleSets).map(({ value, label }) => ({ value, label }))}
+                  /></label>
                 <label className="frow"><span>Stroke opacity</span>
                   <input type="range" min={0} max={1} step={0.05} value={g.strokeOpacity} onChange={(e) => setGlobal({ strokeOpacity: Number(e.target.value) })} /></label>
                 <label className="frow"><span>Fill</span>
                   <input type="checkbox" checked={g.fillColor !== null} onChange={(e) => setGlobal({ fillColor: e.target.checked ? "#ffff00" : null })} /></label>
                 {g.fillColor !== null && (
-                  <label className="frow"><span>Fill color</span>
-                    <input type="color" value={g.fillColor} onChange={(e) => setGlobal({ fillColor: e.target.value })} /></label>
+                  <>
+                    <label className="frow"><span>Fill color</span>
+                      <input type="color" value={g.fillColor} onChange={(e) => setGlobal({ fillColor: e.target.value })} /></label>
+                    <label className="frow"><span>Hatch</span>
+                      <Select<string>
+                        value={hatchChoiceValue(g, settings.hatchPatternSets)}
+                        ariaLabel="Hatch"
+                        onChange={(v) => {
+                          const choice = hatchChoices(g, settings.hatchPatternSets).find((c) => c.value === v);
+                          if (!choice || choice.value === "custom:kept") return;
+                          setGlobal({ hatch: choice.hatch, customHatch: choice.customHatch });
+                        }}
+                        options={hatchChoices(g, settings.hatchPatternSets).map(({ value, label }) => ({ value, label }))}
+                      /></label>
+                    {(g.hatch || g.customHatch) && (
+                      <label className="frow"><span>Hatch scale</span>
+                        <input type="range" min={0.25} max={4} step={0.25} value={g.hatchScale ?? 1}
+                          onChange={(e) => setGlobal({ hatchScale: Number(e.target.value) })} /></label>
+                    )}
+                  </>
                 )}
               </section>
             )}
@@ -618,8 +649,26 @@ export function SettingsPanel({
                 <label className="frow"><span>Fill (area)</span>
                   <input type="checkbox" checked={em.fillColor !== null} onChange={(e) => setMeasure({ fillColor: e.target.checked ? "#1e88e5" : null })} /></label>
                 {em.fillColor !== null && (
-                  <label className="frow"><span>Fill color</span>
-                    <input type="color" value={em.fillColor} onChange={(e) => setMeasure({ fillColor: e.target.value })} /></label>
+                  <>
+                    <label className="frow"><span>Fill color</span>
+                      <input type="color" value={em.fillColor} onChange={(e) => setMeasure({ fillColor: e.target.value })} /></label>
+                    <label className="frow"><span>Hatch</span>
+                      <Select<string>
+                        value={hatchChoiceValue(em, settings.hatchPatternSets)}
+                        ariaLabel="Measurement hatch"
+                        onChange={(v) => {
+                          const choice = hatchChoices(em, settings.hatchPatternSets).find((c) => c.value === v);
+                          if (!choice || choice.value === "custom:kept") return;
+                          setMeasure({ hatch: choice.hatch, customHatch: choice.customHatch });
+                        }}
+                        options={hatchChoices(em, settings.hatchPatternSets).map(({ value, label }) => ({ value, label }))}
+                      /></label>
+                    {(em.hatch || em.customHatch) && (
+                      <label className="frow"><span>Hatch scale</span>
+                        <input type="range" min={0.25} max={4} step={0.25} value={em.hatchScale ?? 1}
+                          onChange={(e) => setMeasure({ hatchScale: Number(e.target.value) })} /></label>
+                    )}
+                  </>
                 )}
               </section>
             )}

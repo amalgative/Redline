@@ -663,7 +663,7 @@ export function MenuBar() {
         /* §438, §758 — the stapler for LOOSE files. ⚠ NOT the Set's Combine
            (§1188), which writes an open SET and lives on the Sets panel; this
            one takes arbitrary PDFs and needs no document open. */
-        { label: "Combine…", action: shell.combineDocuments },
+        { label: "Combine PDFs…", shortcut: `${MOD}+Shift+M`, action: shell.combineDocuments },
         { label: "Save", shortcut: `${MOD}+S`, action: shell.saveDocument, disabled: !hasDoc, separatorBefore: true },
         { label: "Save As…", shortcut: `${MOD}+Shift+S`, action: shell.saveDocumentAs, disabled: !hasDoc },
         // §58.1 — a NEW archival file; the open document is untouched.
@@ -1278,10 +1278,7 @@ export function MenuBar() {
           ],
         },
         { label: "Single Page", iconNode: <ViewIcon id="pageSingle" />, checked: pageViewMode === "single" && !sideBySide, action: () => setView("single", false), separatorBefore: true },
-        // ⚠ NOT §483 "Continuous Mode", which shows all pages in a single column.
-        // This steps one page per wheel notch and still renders one page at a
-        // time, so it is named for what it does. §483 is tracked in docs/TODO.md
-        // (F1); the page-stack engine for it exists and is unused.
+        // Continuous single-column layout — virtualizes all sheets in vertical scroll order.
         { label: "Scroll Through Pages", iconNode: <ViewIcon id="pageScroll" />, checked: pageViewMode === "continuous" && !sideBySide, action: () => setView("continuous", false) },
         // §485 / §487 — the other two corners of the same cross product.
         { label: "Side-by-Side", checked: pageViewMode === "single" && sideBySide, action: () => setView("single", true), disabled: !hasDoc },
@@ -1538,6 +1535,29 @@ export function MenuBar() {
         { label: "Activity Bar", checked: shell.isActivityBarOpen(), action: shell.toggleActivityBar, separatorBefore: true },
         { label: "Toolbar", checked: shell.isToolsOpen(), action: shell.toggleTools },
         { label: "Markups List", checked: !markupsCollapsed, action: toggleMarkups },
+        ...(desktop
+          ? [
+              {
+                label: "Pop Out Tab to New Window",
+                separatorBefore: true,
+                disabled: !hasDoc,
+                action: () => shell.popOutTab(),
+              },
+              ...(shell.isPopoutWindow
+                ? [
+                    {
+                      label: "Move Tab to Main Window",
+                      disabled: !hasDoc,
+                      action: () => shell.reattachTab(),
+                    },
+                    {
+                      label: "Focus Main Window",
+                      action: () => shell.focusMainWindow(),
+                    },
+                  ]
+                : []),
+            ]
+          : []),
       ],
     },
     {

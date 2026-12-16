@@ -59,7 +59,8 @@ interface PickerType {
 
 interface PermissionedDirHandle extends FileSystemDirectoryHandle {
   values?(): AsyncIterable<FileSystemHandle>;
-  getDirectoryHandle(name: string): Promise<PermissionedDirHandle>;
+  getDirectoryHandle(name: string, options?: { create?: boolean }): Promise<PermissionedDirHandle>;
+  getFileHandle(name: string, options?: { create?: boolean }): Promise<PermissionedHandle>;
   queryPermission?(o: { mode: Mode }): Promise<PermissionState>;
   requestPermission?(o: { mode: Mode }): Promise<PermissionState>;
 }
@@ -352,11 +353,22 @@ export function parentBrowserDirectory(path: string): string | null {
   return `${DIR_PREFIX}${parsed.id}/${[parsed.root, ...parentSegs].join("/")}`;
 }
 
-async function ensureDirPermission(handle: PermissionedDirHandle): Promise<void> {
+export function isBrowserDirPath(path: string): boolean {
+  return path.startsWith(DIR_PREFIX);
+}
+
+/** Can this browser pick a local folder for writing outputs (`showDirectoryPicker`)? */
+export function nativeSaveDirectoryAvailable(): boolean {
+  return typeof pickers().showDirectoryPicker === "function";
+}
+
+async function ensureDirPermission(handle: PermissionedDirHandle, mode: Mode = "read"): Promise<void> {
   if (!handle.queryPermission || !handle.requestPermission) return;
-  if ((await handle.queryPermission({ mode: "read" })) === "granted") return;
-  if ((await handle.requestPermission({ mode: "read" })) === "granted") return;
-  throw new Error(`Permission to read folder "${handle.name}" was not given.`);
+  if ((await handle.queryPermission({ mode })) === "granted") return;
+  if ((await handle.requestPermission({ mode })) === "granted") return;
+  throw new Error(
+    `Permission to ${mode === "read" ? "read" : "write to"} folder "${handle.name}" was not given.`,
+  );
 }
 
 /** Pick a local folder in Chromium (`showDirectoryPicker`) or via directory input elsewhere. */
@@ -494,4 +506,46 @@ export async function listBrowserDirectory(path: string): Promise<BrowserDirEntr
     entries.push({ name: f.name, path: mem, isDir: false, size: f.size });
   }
   return sortDirEntries(entries);
+}
+
+/**
+ * Pick an output directory in the browser for batch results.
+ * Returns a `dir:<id>/<name>` handle path when Chromium's `showDirectoryPicker`
+ * is available (`null` if cancelled), or `""` where the browser falls back to
+ * downloading individual files.
+ */
+export async function pickBrowserSaveDirectory(): Promise<string | null> {
+  const picker = pickers().showDirectoryPicker;
+  if (typeof picker !== "function") return "";
+  try {
+    const handle = await picker({ mode: "readwrite" });
+    const id = newId();
+    liveDirs.set(id, handle);
+    return `${DIR_PREFIX}${id}/${handle.name.replace(/[\\/]/g, "_")}`;
+  } catch (e) {
+    if (isAbort(e)) return null;
+    throw e;
+  }
+}
+
+/** Write bytes to a file (creating any intermediate subdirectories) under a picked browser folder. */
+export async function writeBrowserDirFile(path: string, bytes: Uint8Array): Promise<void> {
+  const parsed = parseBrowserDirPath(path);
+  if (!parsed || parsed.segments.length < 1 || parsed.segments.some((s) => s === "." || s === "..")) {
+    throw new Error(`Invalid output folder path "${path}".`);
+  }
+  const rootHandle = liveDirs.get(parsed.id);
+  if (!rootHandle) {
+    throw new Error("Output folder access expired — please choose the folder again.");
+  }
+  await ensureDirPermission(rootHandle, "readwrite");
+  let dirHandle = rootHandle;
+  for (const seg of parsed.segments.slice(0, -1)) {
+    dirHandle = await dirHandle.getDirectoryHandle(seg, { create: true });
+  }
+  const fileName = parsed.segments[parsed.segments.length - 1]!;
+  const fileHandle = await dirHandle.getFileHandle(fileName, { create: true });
+  const writable = await fileHandle.createWritable();
+  await writable.write(bytes as BufferSource);
+  await writable.close();
 }

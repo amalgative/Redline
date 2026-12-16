@@ -1,10 +1,16 @@
+import type { IDockviewPanelProps } from "dockview-react";
 import { Viewport } from "../Viewport";
 
 /**
- * dockview panel hosting one document's canvas. Each open document has its own
- * viewport panel (tab), bound to its document id via the panel params, so every
- * document keeps its own transform state and renders its own scene.
+ * dockview panel hosting one document's canvas. Each open document (or split view
+ * of one document) keeps its own viewport panel, zoom/pan, and active sheet.
  */
-export function ViewportPanel({ docId }: { docId: string }) {
-  return <Viewport docId={docId} />;
+export function ViewportPanel({
+  docId,
+  panelApi,
+}: {
+  docId: string;
+  panelApi?: IDockviewPanelProps["api"];
+}) {
+  return <Viewport docId={docId} panelApi={panelApi} />;
 }

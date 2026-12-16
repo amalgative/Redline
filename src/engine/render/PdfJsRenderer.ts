@@ -210,6 +210,22 @@ export class PdfJsRenderer implements PdfRenderer {
 
   /** The bytes as loaded, for the name-tree reads pdf.js 6 cannot do. */
   private raw: ArrayBuffer | null = null;
+  /** Concurrent render count per 0-based page so cleanup() only runs when idle. */
+  private activePageRenders = new Map<number, number>();
+
+  private beginPageRender(index: number): void {
+    this.activePageRenders.set(index, (this.activePageRenders.get(index) ?? 0) + 1);
+  }
+
+  private endPageRender(index: number, page: { cleanup(): void }, allowCleanup: boolean): void {
+    const next = Math.max(0, (this.activePageRenders.get(index) ?? 1) - 1);
+    if (next === 0) {
+      this.activePageRenders.delete(index);
+      if (allowCleanup) page.cleanup();
+    } else {
+      this.activePageRenders.set(index, next);
+    }
+  }
 
   async load(data: ArrayBuffer, opts: LoadOptions = {}): Promise<void> {
     this.destroy();
@@ -326,28 +342,21 @@ export class PdfJsRenderer implements PdfRenderer {
     index: number,
     renderScale = 1,
     rotate = 0,
-    opts: { cleanup?: boolean; crop?: PageCrop | null; maxDim?: number } = {},
+    opts: { cleanup?: boolean; crop?: PageCrop | null; maxDim?: number; signal?: AbortSignal } = {},
   ): Promise<RenderedPage> {
     if (!this.doc) throw new Error("PdfJsRenderer: no document loaded");
+    if (opts.signal?.aborted) throw new DOMException("Render aborted", "AbortError");
+    this.beginPageRender(index);
     const page = await this.doc.getPage(index + 1); // pdf.js is 1-based
     const rotation = totalRotation(page, rotate);
     const base = page.getViewport({ scale: 1, rotation }); // 1 unit = 1 PDF point (display dims)
 
-    // A CROP is not a clip over the finished raster — the rendered page has to
-    // BECOME the cropped region, and report its size, or every consumer that
-    // lays out from width/height disagrees with the pixels. The crop is measured
-    // against the page's INTRINSIC display size (its own /Rotate, not ours), so
-    // that is the viewport it converts through.
     let region = { x: 0, y: 0, w: base.width, h: base.height };
     if (opts.crop) {
       const intrinsic = page.getViewport({ scale: 1, rotation: totalRotation(page, 0) });
       region = cropRegion(opts.crop, intrinsic.width, intrinsic.height, quarter(rotate));
     }
 
-    // Rasterize at renderScale device-px/point; width/height stay in points so
-    // all coordinate math is resolution-independent (only the bitmap is denser).
-    // Cap the raster's larger side (a big sheet at high DPI would be enormous) —
-    // sharp DEEP zoom is handled by renderPageRegion, not this.
     const scale = clampRasterScale(
       renderScale,
       Math.max(region.w, region.h),
@@ -359,23 +368,24 @@ export class PdfJsRenderer implements PdfRenderer {
     canvas.width = Math.max(1, Math.ceil(region.w * scale));
     canvas.height = Math.max(1, Math.ceil(region.h * scale));
     const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("PdfJsRenderer: 2D context unavailable");
+    if (!ctx) {
+      this.endPageRender(index, page, opts.cleanup !== false);
+      throw new Error("PdfJsRenderer: 2D context unavailable");
+    }
 
-    // Pass the shared OCG config so baked-in-layer visibility toggles apply.
     const optionalContentConfigPromise = this.getOcgConfig() ?? undefined;
-    // Translate so the region's top-left lands at the canvas origin. Identity
-    // for an uncropped page, so the common path is unchanged.
     const transform =
       region.x || region.y ? [1, 0, 0, 1, -region.x * scale, -region.y * scale] : undefined;
-    await page.render({ canvas: ctx.canvas, canvasContext: ctx, viewport, transform, optionalContentConfigPromise, ...this.renderExtras() }).promise;
-    // cleanup() frees pdf.js's per-page scratch, but it is NOT safe while another
-    // render of the same page is in flight — it wedges that page permanently.
-    // Callers that share a page with the viewport opt out.
-    if (opts.cleanup !== false) page.cleanup();
+    const renderTask = page.render({ canvas: ctx.canvas, canvasContext: ctx, viewport, transform, optionalContentConfigPromise, ...this.renderExtras() });
+    const onAbort = () => renderTask.cancel();
+    opts.signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      await renderTask.promise;
+    } finally {
+      opts.signal?.removeEventListener("abort", onAbort);
+      this.endPageRender(index, page, opts.cleanup !== false);
+    }
 
-    // The cropped region IS the page now — its size is what every consumer
-    // lays out from, so returning base.* here would render one size and lay out
-    // another.
     return { bitmap: canvas, width: region.w, height: region.h, renderScale: scale };
   }
 
@@ -385,15 +395,13 @@ export class PdfJsRenderer implements PdfRenderer {
     region: { x: number; y: number; w: number; h: number },
     rotate = 0,
     crop?: PageCrop | null,
+    signal?: AbortSignal,
   ): Promise<RegionRaster> {
     if (!this.doc) throw new Error("PdfJsRenderer: no document loaded");
+    if (signal?.aborted) throw new DOMException("Render aborted", "AbortError");
+    this.beginPageRender(index);
     const page = await this.doc.getPage(index + 1); // pdf.js is 1-based
     const rs = Math.max(0.1, renderScale);
-    // ⚠ On a CROPPED page the caller's region is relative to the CROPPED sheet
-    // (that is the page as far as the viewport is concerned), while this renders
-    // in the full page's space. Without shifting by the crop's own origin, deep
-    // zoom sharpens the wrong part of the sheet — and only past the zoom
-    // threshold, which makes it look like a rendering glitch rather than a bug.
     let origin = { x: 0, y: 0 };
     if (crop) {
       const intrinsic = page.getViewport({ scale: 1, rotation: totalRotation(page, 0) });
@@ -401,20 +409,28 @@ export class PdfJsRenderer implements PdfRenderer {
       origin = { x: cr.x, y: cr.y };
     }
     region = { ...region, x: region.x + origin.x, y: region.y + origin.y };
-    // Full-page (rotated/display) viewport at rs, then a translate so the region's
-    // top-left lands at the canvas origin — only the region's pixels are drawn.
     const viewport = page.getViewport({ scale: rs, rotation: totalRotation(page, rotate) });
 
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.ceil(region.w * rs));
     canvas.height = Math.max(1, Math.ceil(region.h * rs));
     const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("PdfJsRenderer: 2D context unavailable");
+    if (!ctx) {
+      this.endPageRender(index, page, true);
+      throw new Error("PdfJsRenderer: 2D context unavailable");
+    }
 
     const optionalContentConfigPromise = this.getOcgConfig() ?? undefined;
     const transform = [1, 0, 0, 1, -region.x * rs, -region.y * rs];
-    await page.render({ canvas: ctx.canvas, canvasContext: ctx, viewport, transform, optionalContentConfigPromise, ...this.renderExtras() }).promise;
-    page.cleanup();
+    const renderTask = page.render({ canvas: ctx.canvas, canvasContext: ctx, viewport, transform, optionalContentConfigPromise, ...this.renderExtras() });
+    const onAbort = () => renderTask.cancel();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      await renderTask.promise;
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
+      this.endPageRender(index, page, true);
+    }
 
     return { bitmap: canvas, x: region.x, y: region.y, w: region.w, h: region.h, renderScale: rs };
   }
@@ -912,5 +928,6 @@ export class PdfJsRenderer implements PdfRenderer {
     this.ocgConfig = null;
     this.vectorPoints.clear();
     this.textRuns.clear();
+    this.activePageRenders.clear();
   }
 }

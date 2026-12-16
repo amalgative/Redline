@@ -1,11 +1,12 @@
 import type { OcrPage } from "../engine/ocr/textLayer";
 import { isProfileFileName } from "../engine/settings/profileRegistry";
 import type { InstallSource } from "../updater/core/host";
+import type { PopoutMeta, PopoutTransfer, PopoutWindowInfo } from "../ui/shell/popout";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { requestFilePath, requestFilePaths } from "../ui/common/fileDialogRequest";
 import { browserSidecar } from "./browserSidecar";
-import { isBrowserFilePath, isHandlePath, JSON_FILES, listBrowserDirectory, nativeFilesAvailable, parentBrowserDirectory, PDF_FILES, pickBrowserFiles, pickBrowserFolder, pickOpenNative, pickSaveNative, readBrowserFileBytes, writeHandleBytes } from "./browserFiles";
+import { isBrowserDirPath, isBrowserFilePath, isHandlePath, JSON_FILES, listBrowserDirectory, nativeFilesAvailable, parentBrowserDirectory, PDF_FILES, pickBrowserFiles, pickBrowserFolder, pickBrowserSaveDirectory, pickOpenNative, pickSaveNative, readBrowserFileBytes, writeBrowserDirFile, writeHandleBytes } from "./browserFiles";
 
 /**
  * Typed wrappers over the Rust command surface. All filesystem/DB access crosses
@@ -826,8 +827,9 @@ export async function writeFileBytes(
   mime = "application/pdf",
 ): Promise<void> {
   if (!hasTauri()) {
-    // ⚠ A native handle is written IN PLACE; anything else is still a download.
+    // ⚠ A native handle or picked folder writes IN PLACE; anything else downloads.
     if (isHandlePath(path)) return await writeHandleBytes(path, bytes);
+    if (isBrowserDirPath(path)) return await writeBrowserDirFile(path, bytes);
     downloadBlob(new Blob([bytes as BlobPart], { type: mime }), path, "markup.pdf");
     return;
   }
@@ -864,7 +866,7 @@ export async function pickSavePdf(defaultName: string): Promise<string | null> {
  * (no filesystem — callers download each file by name instead). Null if cancelled.
  */
 export async function pickSaveDirectory(): Promise<string | null> {
-  if (!hasTauri()) return "";
+  if (!hasTauri()) return await pickBrowserSaveDirectory();
   return await requestFilePath({ mode: "folder", title: "Choose Output Folder", formats: [] });
 }
 
@@ -998,14 +1000,24 @@ export function pickTextFile(accept: string): Promise<string | null> {
     const input = document.createElement("input");
     input.type = "file";
     input.accept = accept;
+    input.style.display = "none";
+    let settled = false;
+    const done = (val: string | null) => {
+      if (settled) return;
+      settled = true;
+      input.remove();
+      resolve(val);
+    };
     input.onchange = () => {
       const f = input.files?.[0];
-      if (!f) return resolve(null);
+      if (!f) return done(null);
       const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result ?? ""));
-      reader.onerror = () => resolve(null);
+      reader.onload = () => done(String(reader.result ?? ""));
+      reader.onerror = () => done(null);
       reader.readAsText(f);
     };
+    input.addEventListener("cancel", () => done(null));
+    document.body.appendChild(input);
     input.click();
   });
 }
@@ -1879,4 +1891,53 @@ export async function fontList(): Promise<InstalledFontFace[]> {
 export async function fontFileBytes(path: string): Promise<Uint8Array> {
   if (!hasTauri()) throw desktopOnly("Reading an installed font file");
   return new Uint8Array(base64ToArrayBuffer(await invoke<string>("font_file_bytes", { path })));
+}
+
+/* ── Desktop multi-window pop-out tabs ────────────────────────────────────── */
+
+export async function windowOpenPopout(meta: PopoutMeta, pdfBase64: string): Promise<string> {
+  if (!hasTauri()) throw desktopOnly("Opening a detached document window");
+  return await invoke<string>("window_open_popout", { meta, pdfBase64 });
+}
+
+export async function windowTakePopoutInit(): Promise<PopoutTransfer | null> {
+  if (!hasTauri()) return null;
+  return await invoke<PopoutTransfer | null>("window_take_popout_init");
+}
+
+export async function windowClosePopout(): Promise<void> {
+  if (!hasTauri()) return;
+  await invoke("window_close_popout");
+}
+
+export async function windowSetTitle(title: string): Promise<void> {
+  if (!hasTauri()) return;
+  await invoke("window_set_title", { title });
+}
+
+export async function windowReattachToMain(meta: PopoutMeta, pdfBase64: string): Promise<void> {
+  if (!hasTauri()) throw desktopOnly("Moving a document back to the main window");
+  await invoke("window_reattach_to_main", { meta, pdfBase64 });
+}
+
+export async function windowTakeReattach(token: string): Promise<PopoutTransfer | null> {
+  if (!hasTauri()) return null;
+  return await invoke<PopoutTransfer | null>("window_take_reattach", { token });
+}
+
+export async function windowListPopouts(): Promise<PopoutWindowInfo[]> {
+  if (!hasTauri()) return [];
+  return await invoke<PopoutWindowInfo[]>("window_list_popouts");
+}
+
+export async function windowFocus(label: string): Promise<void> {
+  if (!hasTauri()) return;
+  await invoke("window_focus", { label });
+}
+
+export async function onPopoutReattach(cb: (token: string) => void): Promise<() => void> {
+  if (!hasTauri()) return () => {};
+  return await listen<string>("popout:reattach", (e) => {
+    if (typeof e.payload === "string") cb(e.payload);
+  });
 }

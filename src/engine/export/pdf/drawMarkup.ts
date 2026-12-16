@@ -95,7 +95,8 @@ export function drawMarkup(
     { x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h },
   ];
 
-  const hatchOver = (outline: Point[]): void => drawHatchOver(page, m, stroke, outline);
+  const hatchOver = (outline: Point[], holes?: Point[][]): void =>
+    drawHatchOver(page, m, stroke, outline, { holes, rot, ctr });
   const labelChipW = (value: string | undefined): number => chipWidthFor(m, fonts, value);
   const bakeLabel = (anchor: Point, value: string, extra?: Partial<MeasureLabelStyle>): void =>
     bakeMeasureLabelChip(page, m, fonts, P, rot, anchor, value, extra);
@@ -136,10 +137,7 @@ export function drawMarkup(
         const t = (i / N) * Math.PI * 2;
         const ex = Math.abs(m.rx) * Math.cos(t);
         const ey = Math.abs(m.ry) * Math.sin(t);
-        const a = m.angle ?? 0;
-        const ca = Math.cos(a);
-        const sa = Math.sin(a);
-        pts.push({ x: m.cx + ex * ca - ey * sa, y: m.cy + ex * sa + ey * ca });
+        pts.push({ x: m.cx + ex, y: m.cy + ey });
       }
       hatchOver(pts.map(P));
       break;

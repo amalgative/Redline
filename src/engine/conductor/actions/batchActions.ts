@@ -11,6 +11,8 @@ import type { BatchOp } from "../../batch/batch";
 import { describeMacroRun, effectStepNote, macroBatchHost, macroBatchProblem, runMacroBatch, summarizeMacroBatch } from "../../batch/batchMacro";
 import type { HotFolderConfig, HotFolderState, MacroWorkflow } from "../../batch/hotFolder";
 import { getSymbol } from "../../symbols/symbols";
+import { DEFAULT_OPTIMIZE_OPTIONS } from "../../documents/optimize";
+import { useSettingsStore } from "../../../state/settingsStore";
 
 export function registerBatchActions(): void {
   // ── §H1.8 the remaining Automate entries ───────────────────────────────────
@@ -745,6 +747,117 @@ export function registerBatchActions(): void {
       const before = h ? reportState(h.state) : null;
       const stopped = await stopHotFolder(id);
       return { stopped, ...(before ? { state: { ...before, running: false } } : {}) };
+    },
+  });
+
+  conductor.register({
+    name: "batch.flatten",
+    title: "Batch flatten markups",
+    description:
+      "Flatten embedded Redline markups into PDF page content across many files at once (Automate ▸ Flatten). Call this when a set of marked-up PDFs must be issued or archived with markups baked into the page streams. Takes ABSOLUTE PATHS and writes outputs into `outputDir`, never altering the originals. With `allowRecovery` (default true), tagged content streams and recovery metadata are saved so Unflatten can restore markups later; with `allowRecovery: false` markups are flattened permanently.",
+    kind: "effect",
+    params: z.object({
+      files: BATCH_FILES,
+      outputDir: z.string(),
+      allowRecovery: z.boolean().optional(),
+    }),
+    handler: ({ files, outputDir, allowRecovery }) =>
+      runBatchAction(files, outputDir, {
+        kind: "flatten",
+        allowRecovery: allowRecovery ?? true,
+        units: useSettingsStore.getState().settings.units,
+      }),
+  });
+
+  conductor.register({
+    name: "batch.reduce",
+    title: "Batch reduce PDF file size",
+    description:
+      "Losslessly compress and reclaim unreferenced PDF objects across many files at once (Automate ▸ Reduce File Size, §289). Call this when a folder of drawings needs smaller file sizes without re-encoding page content. Takes ABSOLUTE PATHS and writes shrunk outputs into `outputDir`, skipping files that would grow or are encrypted. Every boolean option defaults to the conservative lossless preset (`objectStreams`, `javascript`, `thumbnails`, `pieceInfo` on; `attachments`, `metadata`, `structureTree` off).",
+    kind: "effect",
+    params: z.object({
+      files: BATCH_FILES,
+      outputDir: z.string(),
+      objectStreams: z.boolean().optional(),
+      javascript: z.boolean().optional(),
+      thumbnails: z.boolean().optional(),
+      pieceInfo: z.boolean().optional(),
+      attachments: z.boolean().optional(),
+      metadata: z.boolean().optional(),
+      structureTree: z.boolean().optional(),
+    }),
+    handler: ({
+      files,
+      outputDir,
+      objectStreams,
+      javascript,
+      thumbnails,
+      pieceInfo,
+      attachments,
+      metadata,
+      structureTree,
+    }) =>
+      runBatchAction(files, outputDir, {
+        kind: "reduce",
+        options: {
+          ...DEFAULT_OPTIMIZE_OPTIONS,
+          ...(objectStreams !== undefined ? { objectStreams } : {}),
+          ...(javascript !== undefined ? { javascript } : {}),
+          ...(thumbnails !== undefined ? { thumbnails } : {}),
+          ...(pieceInfo !== undefined ? { pieceInfo } : {}),
+          ...(attachments !== undefined ? { attachments } : {}),
+          ...(metadata !== undefined ? { metadata } : {}),
+          ...(structureTree !== undefined ? { structureTree } : {}),
+        },
+      }),
+  });
+
+  conductor.register({
+    name: "batch.ocr",
+    title: "Batch OCR scanned PDFs",
+    description:
+      "Run Tesseract OCR across many scanned PDFs at once and write searchable PDFs with an invisible text layer (Automate ▸ OCR). Call this when a folder of rasterized or scanned drawings needs searchable text. Requires the desktop OCR engine (`ocrEngine().available`). Takes ABSOLUTE PATHS and writes outputs into `outputDir`, reporting pages processed or skipped per file (files that already have searchable text or fail are reported in `results`).",
+    kind: "effect",
+    params: z.object({
+      files: BATCH_FILES,
+      outputDir: z.string(),
+      lang: z.string().optional(),
+      dpi: z.number().min(72).max(600).optional(),
+      deskew: z.boolean().optional(),
+    }),
+    handler: async ({ files, outputDir, lang, dpi, deskew }) => {
+      const { ocrEngine, ocrPage } = await import("../../../ipc/commands");
+      const engine = await ocrEngine();
+      if (!engine.available) {
+        throw new Error(engine.reason ?? "OCR engine is not available in this environment.");
+      }
+      const [{ loadPdfJsOcrDoc, runBatchOcr }, { summarize }, inputs] = await Promise.all([
+        import("../../batch/batchOcr"),
+        import("../../batch/batch"),
+        readBatchInputs(files),
+      ]);
+      const opts = {
+        lang: lang?.trim() || "eng",
+        dpi: dpi ?? 300,
+        deskew: deskew ?? true,
+      };
+      const res = await runBatchOcr(inputs, opts, {
+        loadDoc: loadPdfJsOcrDoc,
+        recognise: (imageBase64, l, d, rot) => ocrPage({ imageBase64, lang: l, dpi: d, pageRotation: rot }),
+      });
+      const written = await writeBatchOutputs(outputDir, res.files);
+      return {
+        written,
+        summary: summarize(res),
+        operation: `Run OCR (${opts.lang}, ${opts.dpi} DPI)`,
+        results: res.results.map((r) => ({
+          input: r.input,
+          outputs: r.outputs,
+          ...(r.note ? { note: r.note } : {}),
+          ...(r.error ? { error: r.error } : {}),
+        })),
+        failed: res.results.filter((r) => r.error).length,
+      };
     },
   });
 

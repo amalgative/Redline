@@ -10,6 +10,8 @@ import {
   SYMBOL_TOOLS,
   addMyToolsSection,
   addToMyTools,
+  applyTool,
+  captureTool,
   deleteMyToolsSection,
   moveMyTool,
   renameMyToolsSection,
@@ -559,4 +561,65 @@ test("⚠ hiddenSections holds ANY set key, not just the catalog ones Settings o
     toolbox: { hiddenSections: ["recent", "my", "mysec-Favorites", "tko-electrical"] },
   });
   assert.deepEqual(parsed.toolbox.hiddenSections, ["recent", "my", "mysec-Favorites", "tko-electrical"]);
+});
+
+test("captureTool and applyTool preserve customLine, dashArray, hatch, hatchScale, and customHatch", () => {
+  const customLine = {
+    id: "cl-tb",
+    name: "Steam",
+    elements: [{ kind: "line" as const, id: "e-tb", dash: [8, 4], width: 1, offset: 0 }],
+  };
+  const customHatch = {
+    id: "ch-tb",
+    name: "Grid",
+    families: [{ angle: 45, origin: [0, 0] as [number, number], delta: [0, 10] as [number, number], dash: [] }],
+  };
+  const rect = {
+    id: "m-1",
+    type: "rectangle",
+    page: 0,
+    layerId: null,
+    x: 0,
+    y: 0,
+    width: 100,
+    height: 50,
+    strokeColor: "#ff0000",
+    strokeWidth: 2,
+    strokeOpacity: 1,
+    fillColor: "#cccccc",
+    fillOpacity: 0.4,
+    lineStyle: "dashed",
+    dashScale: 1,
+    customLine,
+    hatchScale: 1.5,
+    customHatch,
+    author: "t",
+    createdAt: 0,
+    subject: "Steam Trap",
+  } as const;
+
+  const captured = captureTool(rect as never);
+  assert.ok(captured);
+  assert.deepEqual(captured.style.customLine, customLine);
+  assert.deepEqual(captured.style.customHatch, customHatch);
+  assert.equal(captured.style.hatchScale, 1.5);
+
+  applyTool(captured);
+  const afterCustom = useSettingsStore.getState().settings.toolDefaults.rectangle;
+  assert.deepEqual(afterCustom.customLine, customLine);
+  assert.deepEqual(afterCustom.customHatch, customHatch);
+  assert.equal(afterCustom.hatchScale, 1.5);
+
+  const plainDashTool = mk("Plain", "rectangle", {
+    style: { lineStyle: "solid", fillColor: "#ffffff", hatch: "diagonal", dashArray: undefined },
+  });
+  applyTool(plainDashTool);
+  const afterPlain = useSettingsStore.getState().settings.toolDefaults.rectangle;
+  assert.equal(afterPlain.lineStyle, "solid");
+  assert.equal(afterPlain.customLine, undefined);
+  assert.equal(afterPlain.hatch, "diagonal");
+  assert.equal(afterPlain.customHatch, undefined);
+
+  const rawDashTool = captureTool({ ...rect, customLine: undefined, dashArray: [4, 2] } as never);
+  assert.deepEqual(rawDashTool?.style.dashArray, [4, 2]);
 });

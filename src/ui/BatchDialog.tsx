@@ -10,7 +10,8 @@ import { listPrinters, type PrinterInfo } from "../engine/print/spool";
 import { PdfJsRenderer } from "../engine/render/PdfJsRenderer";
 import { DEFAULT_OPTIMIZE_OPTIONS, type OptimizeOptions } from "../engine/documents/optimize";
 import { DEFAULT_SUMMARY_OPTIONS, type SummaryGroupBy } from "../engine/export/summaryReport";
-import { idList, ocrEngine, type DigitalId, type OcrEngineReport } from "../ipc/commands";
+import { hasTauri, idList, ocrEngine, type DigitalId, type OcrEngineReport } from "../ipc/commands";
+import { nativeSaveDirectoryAvailable } from "../ipc/browserFiles";
 import { useSettingsStore } from "../state/settingsStore";
 import type { BatchOcrOptions, BatchSignOptions } from "./shell/useBatchOperations";
 import { useModalEscape } from "./useModalEscape";
@@ -194,6 +195,7 @@ export function BatchDialog({
   const [printerError, setPrinterError] = useState<string | null>(null);
   const [printer, setPrinter] = useState("");
   const [reduceOpts, setReduceOpts] = useState<OptimizeOptions>(DEFAULT_OPTIMIZE_OPTIONS);
+  const [flattenRecovery, setFlattenRecovery] = useState(true);
   const [summaryGroup, setSummaryGroup] = useState<SummaryGroupBy>(DEFAULT_SUMMARY_OPTIONS.groupBy);
   const [summaryOnlyComments, setSummaryOnlyComments] = useState(DEFAULT_SUMMARY_OPTIONS.onlyWithComments);
   const [summaryTitle, setSummaryTitle] = useState("");
@@ -246,7 +248,11 @@ export function BatchDialog({
       : kind === "repair"
         ? { kind: "repair" }
       : kind === "flatten"
-        ? { kind: "flatten" }
+        ? {
+            kind: "flatten",
+            allowRecovery: flattenRecovery,
+            units: useSettingsStore.getState().settings.units,
+          }
       : kind === "summary"
         ? {
             kind: "summary",
@@ -340,13 +346,15 @@ export function BatchDialog({
   const configProblem =
     kind === "headers" && isEmptyHeaderFooter(hf)
       ? "Every header and footer slot is empty — nothing would be drawn."
-      : kind === "ocr" && ocrCheck && !ocrCheck.available
-        ? ocrCheck.reason || "OCR engine is not available."
-        : kind === "sign" && !signIdsLoaded
-          ? "Loading Digital IDs…"
-          : kind === "sign" && !signId
-            ? "No Digital ID selected. Add or generate one in Manage Digital IDs first."
-            : null;
+      : kind === "ocr" && !ocrCheck
+        ? "Checking OCR engine…"
+        : kind === "ocr" && ocrCheck && !ocrCheck.available
+          ? ocrCheck.reason || "OCR engine is not available."
+          : kind === "sign" && !signIdsLoaded
+            ? "Loading Digital IDs…"
+            : kind === "sign" && !signId
+              ? "No Digital ID selected. Add or generate one in Manage Digital IDs first."
+              : null;
 
   /* ── The preview ───────────────────────────────────────────────────────── */
 
@@ -658,6 +666,7 @@ export function BatchDialog({
 
   // ⚠ The two-group operations need BOTH groups. Without this, Run is live with
   // one side empty and the batch "succeeds" having compared nothing.
+  const canWriteFolder = hasTauri() || nativeSaveDirectoryAvailable();
   const twoGroup = kind === "slip" || kind === "compare";
   const canRun =
     available && files.length > 0 && !running && !rangeProblem && !configProblem &&
@@ -1145,9 +1154,20 @@ export function BatchDialog({
               )}
 
               {kind === "flatten" && (
-                <p className="hint">
-                  Bakes embedded Redline markups directly into each PDF&rsquo;s page content so they cannot be moved or edited afterwards.
-                </p>
+                <>
+                  <label className="frow">
+                    <span>Allow markup recovery</span>
+                    <input
+                      type="checkbox"
+                      checked={flattenRecovery}
+                      onChange={(e) => setFlattenRecovery(e.target.checked)}
+                    />
+                  </label>
+                  <p className="hint">
+                    Bakes embedded Redline markups directly into each PDF&rsquo;s page content so they cannot be moved or edited afterwards.
+                    {flattenRecovery ? " Recovery metadata is saved in each PDF so Unflatten can restore them later." : ""}
+                  </p>
+                </>
               )}
 
               {kind === "summary" && (
@@ -1309,7 +1329,9 @@ export function BatchDialog({
                   </label>
                   {configProblem && <p className="hint warn">{configProblem}</p>}
                   <p className="hint">
-                    Writes an incrementally signed PDF copy of each chosen file into the output folder you pick next.
+                    {canWriteFolder
+                      ? "Writes an incrementally signed PDF copy of each chosen file into the output folder you pick next."
+                      : "Downloads an incrementally signed PDF copy for each chosen file. Use a Chromium browser to save directly to a folder."}
                   </p>
                 </>
               )}
@@ -1409,7 +1431,9 @@ export function BatchDialog({
                   ? "Correct the setting marked above and Run becomes available."
                   : kind === "print" && printer
                   ? "The originals are never modified."
-                  : "Results are written to a folder you choose next — the originals are never modified."}
+                  : canWriteFolder
+                  ? "Results are written to a folder you choose next — the originals are never modified."
+                  : "Results will download as separate PDF files — the originals are never modified. Use a Chromium browser to save directly to a folder."}
               </p>
 
               {running && (

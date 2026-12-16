@@ -3,10 +3,14 @@ import assert from "node:assert/strict";
 import {
   browserDirDisplayPath,
   handlePath,
+  isBrowserDirPath,
   isHandlePath,
   nativeFilesAvailable,
+  nativeSaveDirectoryAvailable,
   parentBrowserDirectory,
   parseHandlePath,
+  pickBrowserSaveDirectory,
+  writeBrowserDirFile,
 } from "./browserFiles.ts";
 
 /** The path form of a native file handle — see browserFiles.ts. The API half is driven in Chromium by probe-nativefiles.mjs. */
@@ -82,4 +86,63 @@ test("browserDirDisplayPath and parentBrowserDirectory navigate picked browser t
   assert.equal(parentBrowserDirectory(sub), "dir:d1/Drawings/Structural");
   assert.equal(parentBrowserDirectory("dir:d1/Drawings/Structural"), root);
   assert.equal(parentBrowserDirectory(root), null);
+});
+
+test("isBrowserDirPath and nativeSaveDirectoryAvailable detect folder handles", () => {
+  assert.equal(isBrowserDirPath("dir:abc/Out"), true);
+  assert.equal(isBrowserDirPath("fsa:abc/a.pdf"), false);
+  assert.equal(nativeSaveDirectoryAvailable(), false);
+  assert.equal(withWindow({ showDirectoryPicker: async () => ({}) }, nativeSaveDirectoryAvailable), true);
+});
+
+test("pickBrowserSaveDirectory and writeBrowserDirFile write nested outputs via mocked handles", async () => {
+  // Without showDirectoryPicker, falls back to "" (download fallback)
+  const fallback = await withWindow({}, pickBrowserSaveDirectory);
+  assert.equal(fallback, "");
+
+  // AbortError returns null
+  const cancelled = await withWindow(
+    {
+      showDirectoryPicker: async () => {
+        throw new DOMException("cancelled", "AbortError");
+      },
+    },
+    pickBrowserSaveDirectory,
+  );
+  assert.equal(cancelled, null);
+
+  // Mock writable FileSystemDirectoryHandle tree
+  const written = new Map<string, Uint8Array>();
+  const makeDir = (prefix: string): Record<string, unknown> => ({
+    name: prefix || "BatchOut",
+    kind: "directory",
+    queryPermission: async () => "granted",
+    getDirectoryHandle: async (name: string) => makeDir(prefix ? `${prefix}/${name}` : name),
+    getFileHandle: async (name: string) => {
+      const key = prefix ? `${prefix}/${name}` : name;
+      let buf = new Uint8Array(0);
+      return {
+        name,
+        kind: "file",
+        createWritable: async () => ({
+          write: async (data: Uint8Array) => {
+            buf = new Uint8Array(data);
+          },
+          close: async () => {
+            written.set(key, buf);
+          },
+        }),
+      };
+    },
+  });
+
+  const dirPath = await withWindow({ showDirectoryPicker: async () => makeDir("") }, pickBrowserSaveDirectory);
+  assert.ok(dirPath && isBrowserDirPath(dirPath));
+
+  const payload = new Uint8Array([1, 2, 3, 4]);
+  await writeBrowserDirFile(`${dirPath}/sub/out.pdf`, payload);
+  assert.deepEqual(written.get("sub/out.pdf"), payload);
+
+  await assert.rejects(() => writeBrowserDirFile(`${dirPath}/../escape.pdf`, payload), /Invalid output folder path/);
+  await assert.rejects(() => writeBrowserDirFile(dirPath!, payload), /Invalid output folder path/);
 });

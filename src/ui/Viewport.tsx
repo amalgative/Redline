@@ -6,6 +6,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import type { IDockviewPanelProps } from "dockview-react";
 import { CanvasStack, type StackSheet } from "../engine/render/CanvasStack";
 import type { RegionRaster, RenderedPage, TextLayerHandle } from "../engine/render/PdfRenderer";
 import { drawGrips, drawGroupGrips, drawMarkup, drawNoteBubble, drawSelection, hasWash } from "../engine/render/MarkupRenderer";
@@ -86,8 +87,14 @@ import type { ScrollMode, SpreadWidth } from "../engine/viewport/pageLayout";
 import {
   followerPage,
   followerViewport,
+  fromPageLocalViewport,
+  toPageLocalViewport,
   type ViewSyncMode,
 } from "../engine/viewport/viewSync";
+import { RasterQueue } from "../engine/viewport/rasterQueue";
+import { normalizeWheelDelta } from "../engine/viewport/wheelDelta";
+import { computeScrollbar, offsetYForScrollbarRatio } from "../engine/viewport/scrollbar";
+import { PageRasterCache } from "../engine/documents/pageCache";
 import { docRegistry, replaceDocumentBytes, sourceRendererFor } from "../engine/documents/registry";
 import { drawHeaderFooterCanvas, drawWatermarkCanvas } from "../engine/render/decorationsCanvas";
 import { headerCtxFor } from "../engine/export/exportContext";
@@ -197,13 +204,18 @@ export const isTextMarkTool = (t: string): boolean => t === "highlight" || t ===
  * scene. Global keyboard/view commands act only when this viewport's document
  * is the active one.
  */
-export function Viewport({ docId }: { docId: string }) {
+export function Viewport({
+  docId,
+  panelApi,
+}: {
+  docId: string;
+  panelApi?: IDockviewPanelProps["api"];
+}) {
   const containerRef = useRef<HTMLDivElement>(null);
   const stackRef = useRef<CanvasStack | null>(null);
   const pageRef = useRef<RenderedPage | null>(null);
-  // Last sharp visible-region raster (deep-zoom deblur) + the page it belongs to.
-  const sharpRegionRef = useRef<RegionRaster | null>(null);
-  const sharpRegionPageRef = useRef(-1);
+  // Last sharp visible-region rasters (deep-zoom deblur), keyed by 0-based page.
+  const sharpRegionsRef = useRef<Map<number, RegionRaster>>(new Map());
   const pageIndexRef = useRef(0); // 0-based page currently shown by this pane
   /**
    * §509/§511 — this pane's identity, and the re-entry guard.
@@ -232,11 +244,16 @@ export function Viewport({ docId }: { docId: string }) {
    */
   const stackSizesRef = useRef<{ docId: string; version: number; sizes: PageSize[] } | null>(null);
   const layoutCacheRef = useRef<{ key: string; layout: PageLayout } | null>(null);
-  /** Pages whose base raster is being rendered right now (one per page, not one
-   *  per viewport — a column has several legitimately in flight). */
-  const rasterInFlightRef = useRef<Set<number>>(new Set());
+  const rasterQueueRef = useRef<RasterQueue>(new RasterQueue(3));
   /** `paintRaster` before it exists — an async raster lands after this render. */
   const paintRasterRef = useRef<() => void>(() => {});
+  const pendingSyncVpRef = useRef<ViewportState | null>(null);
+  const loadPageRef = useRef<((idx: number) => void) | null>(null);
+  const interactiveRafRef = useRef<number | null>(null);
+  const interactiveVpRef = useRef<ViewportState | null>(null);
+  const scrollbarRef = useRef<HTMLDivElement>(null);
+  const scrollbarThumbRef = useRef<HTMLDivElement>(null);
+  const scrollbarDragRef = useRef<{ grabOffset: number } | null>(null);
   /** The last `currentPage` this pane saw in the store, so a hover-driven active
    *  page cannot be mistaken for the user navigating. */
   const lastStorePageRef = useRef(-1);
@@ -431,10 +448,12 @@ export function Viewport({ docId }: { docId: string }) {
     drawGhostRef.current();
   }, [editor?.content, editor?.widthPx, editor?.fontPx, editor?.autoSize, editor?.boxHeight, editor?.mode]);
 
-  // Latest docId available to once-mounted listeners.
+  // Latest docId & per-pane focus available to once-mounted listeners.
   const docIdRef = useRef(docId);
   docIdRef.current = docId;
-  const isActive = () => useDocumentsStore.getState().activeDocId === docIdRef.current;
+  const isPaneActiveRef = useRef(panelApi ? panelApi.isActive : useDocumentsStore.getState().activeDocId === docId);
+  const isActive = () =>
+    panelApi ? isPaneActiveRef.current : useDocumentsStore.getState().activeDocId === docIdRef.current;
 
   // Redraw indirection so once-mounted listeners always hit the latest closures.
   const drawMarkupsRef = useRef<() => void>(() => {});
@@ -735,47 +754,70 @@ export function Viewport({ docId }: { docId: string }) {
    */
   function ensureRasters(): void {
     const rt = docRegistry.get(docIdRef.current);
+    const stack = stackRef.current;
     if (!rt) return;
     const layout = pageStack();
-    /**
-     * ⚠⚠ **`boxes.length`, not the mode.** This used to read `mode !==
-     * "continuous"` with the note "single mode's one raster is `load`'s job" —
-     * true while `single` meant exactly one page. §485 Side-by-Side is `single`
-     * mode with TWO boxes, and `load` fetches only the active page, so the
-     * facing page would have stayed blank forever with no error anywhere.
-     * ⚠ The condition the comment always MEANT is "does this layout hold more
-     * than one page", and that is what it now asks.
-     */
-    if (layout.boxes.length <= 1) return;
-    for (const pg of pagesInView(layout)) {
-      if (rt.pages.has(pg) || rasterInFlightRef.current.has(pg)) continue;
+    const overscan = pagesInView(layout);
+    if (rt.pages instanceof PageRasterCache) {
+      rt.pages.setPinned(paneIdRef.current, overscan.length ? overscan : [pageIndexRef.current]);
+    }
+    if (layout.boxes.length <= 1) {
+      rasterQueueRef.current.cancelAll();
+      return;
+    }
+    const onScreen =
+      layout.mode === "continuous" && stack
+        ? visiblePages(layout, visibleWindow(vpRef.current, stack.cssSize.h), 0)
+        : layout.boxes.map((b) => b.page);
+    const onScreenSet = new Set(onScreen);
+    const prioritized = [...onScreen, ...overscan.filter((p) => !onScreenSet.has(p))];
+
+    let addedBlank = false;
+    const needed: number[] = [];
+    for (const pg of prioritized) {
+      if (rt.pages.has(pg)) continue;
       const entry = resolvePageEntry(docIdRef.current, pg);
       if (entry?.blank) {
         rt.pages.set(pg, makeBlankPage(entry.blank.width, entry.blank.height, window.devicePixelRatio || 1));
-        paintRasterRef.current();
+        addedBlank = true;
         continue;
       }
-      const renderer = (entry && sourceRendererFor(rt, entry)) || rt.renderer;
-      rasterInFlightRef.current.add(pg);
-      void renderer
-        .renderPage(entry?.sourceIndex ?? pg, window.devicePixelRatio || 1, effectiveRotation(entry?.rotate), {
-          crop: entry?.crop,
-        })
-        .then((r) => {
-          rasterInFlightRef.current.delete(pg);
-          // ⚠ The document may have closed, or its page model changed, while
-          // this was in flight — `rt` is then the wrong runtime to cache into.
-          if (docRegistry.get(docIdRef.current) !== rt) return;
-          rt.pages.set(pg, r);
-          // Repaint even if this page has since scrolled away: the raster is
-          // cached either way, and the paint is one clear + N blits.
-          paintRasterRef.current();
-          drawMarkupsRef.current();
-        })
-        .catch(() => {
-          rasterInFlightRef.current.delete(pg);
-        });
+      needed.push(pg);
     }
+    if (addedBlank) {
+      paintRasterRef.current();
+    }
+
+    rasterQueueRef.current.sync(needed, async (pg, signal) => {
+      if (docRegistry.get(docIdRef.current) !== rt || rt.pages.has(pg)) return;
+      const entry = resolvePageEntry(docIdRef.current, pg);
+      if (entry?.blank) return;
+      const renderer = (entry && sourceRendererFor(rt, entry)) || rt.renderer;
+      try {
+        const r = await renderer.renderPage(
+          entry?.sourceIndex ?? pg,
+          window.devicePixelRatio || 1,
+          effectiveRotation(entry?.rotate),
+          { crop: entry?.crop, signal },
+        );
+        if (signal.aborted || docRegistry.get(docIdRef.current) !== rt) return;
+        rt.pages.set(pg, r);
+        if (pg === pageIndexRef.current) {
+          pageRef.current = r;
+          shownPageRef.current = pg;
+        }
+        paintRasterRef.current();
+        drawMarkupsRef.current();
+        const pending = pendingRevealRef.current;
+        if (pending && pending.page === pg) {
+          pendingRevealRef.current = null;
+          setActivePage(pg);
+          revealRef.current(pending);
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+      }
+    });
   }
 
   /**
@@ -914,8 +956,10 @@ export function Viewport({ docId }: { docId: string }) {
     const pg = dominantPage(layout, visibleWindow(vpRef.current, stack.cssSize.h));
     if (pg == null || pg === pageIndexRef.current) return;
     setActivePage(pg);
+    if (!isActive()) return;
     const docs = useDocumentsStore.getState();
     if ((docs.documents.find((d) => d.id === docIdRef.current)?.currentPage ?? 0) === pg) return;
+    lastStorePageRef.current = pg;
     docs.setCurrentPage(docIdRef.current, pg);
   }
 
@@ -959,7 +1003,7 @@ export function Viewport({ docId }: { docId: string }) {
    * is exactly the answer that puts a markup on a page nobody aimed at.
    */
   function retargetFromPointer(clientX: number, clientY: number): void {
-    if (scrollMode() !== "continuous") return;
+    if (pageStack().boxes.length <= 1) return;
     const el = containerRef.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
@@ -1042,6 +1086,7 @@ export function Viewport({ docId }: { docId: string }) {
    *  `inherit` restores the zoom captured when the jump was requested, since a
    *  page change otherwise re-fits the sheet. */
   function applyReveal(req: RevealRequest): void {
+    if (req.page !== pageIndexRef.current) setActivePage(req.page);
     const stack = stackRef.current;
     const page = pageRef.current;
     if (!stack || !page) return;
@@ -1055,7 +1100,7 @@ export function Viewport({ docId }: { docId: string }) {
         commit(fitActivePage(fitPage) ?? fitPage(page.width, page.height, w, h));
         break;
       case "fitWidth":
-        commit(fitWidth(page.width, page.height, w, h));
+        commit(fitActivePage(fitWidth) ?? fitWidth(page.width, page.height, w, h));
         break;
       case "actualSize":
         commit(zoomTo(vpRef.current, w / 2, h / 2, 1));
@@ -1068,9 +1113,10 @@ export function Viewport({ docId }: { docId: string }) {
 
   function makeToolCtx(): ToolContext {
     const id = docIdRef.current;
+    const activeBox = pageBox(pageStack(), pageIndexRef.current);
     return {
-      vp: vpRef.current,
-      pageHeight: pageOrient().sh,
+      vp: activeBox ? anchoredVp(activeBox) : vpRef.current,
+      pageHeight: activeBox?.sourceHeight ?? pageOrient().sh,
       page: pageIndexRef.current,
       docId: id,
       activeLayerId: scene().activeLayerId,
@@ -1363,8 +1409,9 @@ export function Viewport({ docId }: { docId: string }) {
       captureRegion: (rect) => {
         const stack = stackRef.current;
         if (!stack) return null;
-        const vp = vpRef.current;
-        const ph = pageOrient().sh;
+        const activeBox = pageBox(pageStack(), pageIndexRef.current);
+        const vp = activeBox ? anchoredVp(activeBox) : vpRef.current;
+        const ph = activeBox?.sourceHeight ?? pageOrient().sh;
         // Canonical rect → screen box (maxY is the top edge in canonical Y-up).
         const c1 = pdfToScreen(vp, ph, rect.minX, rect.maxY);
         const c2 = pdfToScreen(vp, ph, rect.maxX, rect.minY);
@@ -2199,28 +2246,15 @@ export function Viewport({ docId }: { docId: string }) {
     return pg == null ? null : Number(pg);
   }
 
-  // Paint the raster layer: the full-page base bitmap + the current sharp region
-  // overlay (only when it belongs to the page on screen).
   const paintRaster = useCallback(() => {
     const stack = stackRef.current;
     if (!stack) return;
-    const sharp = sharpRegionRef.current;
-    // ⚠ The region carries the page it was rendered FOR, and `drawStack` draws
-    // it only on that sheet. In a column the old "is it the current page?" test
-    // is not enough on its own — the current page is one of several on screen.
-    const region = sharp ? { page: sharpRegionPageRef.current, raster: sharp } : undefined;
-    stack.drawStack(sheetsToPaint(), vpRef.current, region);
+    const regions = Array.from(sharpRegionsRef.current.entries()).map(([page, raster]) => ({ page, raster }));
+    stack.drawStack(sheetsToPaint(), vpRef.current, regions);
     ensureRasters();
   }, []);
   paintRasterRef.current = paintRaster;
 
-  // Debounced sharp re-render (deep-zoom deblur): once the viewport settles,
-  // re-rasterize just the VISIBLE slice of the page at ~vp.scale × dpr. Rendering
-  // the whole page at deep zoom is impossible for a large sheet, but the visible
-  // slice's pixel size stays bounded by the viewport, so this is crisp at any
-  // zoom on any sheet size. The overlay is anchored to the page in point space
-  // (drawn under the current viewport), so coordinates/markups are untouched.
-  // Guarded against overlapping renders and superseded results (seq).
   const sharpTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const sharpSeq = useRef(0);
   const sharpInFlight = useRef(false);
@@ -2231,68 +2265,94 @@ export function Viewport({ docId }: { docId: string }) {
         sharpTimer.current = setTimeout(run, 80); // retry once the current render frees
         return;
       }
-      const page = pageRef.current;
       const rt = docRegistry.get(docId);
       const stack = stackRef.current;
-      if (!page || !rt || !stack) return;
+      if (!rt || !stack) return;
       const dpr = window.devicePixelRatio || 1;
-      // ⚠ The ACTIVE page's own origin, not the viewport's. Measuring the
-      // visible slice against the viewport would, for any sheet below the
-      // first, clamp to a rect that is off the top of that page — and sharpen a
-      // strip the reader is not looking at.
-      const activeBox = pageBox(pageStack(), pageIndexRef.current);
-      const vp = activeBox ? anchoredVp(activeBox) : vpRef.current;
+      const layout = pageStack();
       const { w: cssW, h: cssH } = stack.cssSize;
-      // Visible page rect in top-down points: point = (screen − offset) / scale.
       const clamp = (v: number, hi: number) => Math.max(0, Math.min(hi, v));
-      const x0 = clamp((0 - vp.offsetX) / vp.scale, page.width);
-      const x1 = clamp((cssW - vp.offsetX) / vp.scale, page.width);
-      const y0 = clamp((0 - vp.offsetY) / vp.scale, page.height);
-      const y1 = clamp((cssH - vp.offsetY) / vp.scale, page.height);
-      if (x1 - x0 < 1 || y1 - y0 < 1) return; // page off-screen / degenerate
-      const target = Math.min(MAX_RENDER_SCALE, Math.max(1, vp.scale * dpr));
-      // If the cached base bitmap is already at (or above) the on-screen density,
-      // no overlay is needed — drop any stale region and skip the heavy re-render.
-      // This keeps fit/moderate zoom fast (the common case); the region cost is
-      // paid only when actually zoomed in past the base resolution.
-      const baseScale = page.renderScale ?? 1;
-      if (target <= baseScale * (1 + SHARP_TOLERANCE)) {
-        if (sharpRegionRef.current) {
-          sharpRegionRef.current = null;
-          paintRaster();
+      const EPS = 0.5;
+
+      const onScreenPages =
+        layout.mode === "continuous"
+          ? visiblePages(layout, visibleWindow(vpRef.current, cssH), 0)
+          : layout.boxes.map((b) => b.page);
+      const candidatePages: number[] = [];
+      if (onScreenPages.includes(pageIndexRef.current)) candidatePages.push(pageIndexRef.current);
+      for (const pg of onScreenPages) {
+        if (!candidatePages.includes(pg) && candidatePages.length < 2) candidatePages.push(pg);
+      }
+
+      let dropped = false;
+      for (const cachedPg of Array.from(sharpRegionsRef.current.keys())) {
+        if (!candidatePages.includes(cachedPg)) {
+          sharpRegionsRef.current.delete(cachedPg);
+          dropped = true;
         }
+      }
+
+      let nextJob: {
+        idx: number;
+        target: number;
+        region: { x: number; y: number; w: number; h: number };
+      } | null = null;
+
+      for (const idx of candidatePages) {
+        const box = pageBox(layout, idx);
+        const page = (idx === shownPageRef.current ? pageRef.current : null) ?? rt.pages.get(idx);
+        if (!page) continue;
+        const pageW = box ? box.width : page.width;
+        const pageH = box ? box.height : page.height;
+        const vp = box ? anchoredVp(box) : vpRef.current;
+        const x0 = clamp((0 - vp.offsetX) / vp.scale, pageW);
+        const x1 = clamp((cssW - vp.offsetX) / vp.scale, pageW);
+        const y0 = clamp((0 - vp.offsetY) / vp.scale, pageH);
+        const y1 = clamp((cssH - vp.offsetY) / vp.scale, pageH);
+        if (x1 - x0 < 1 || y1 - y0 < 1) continue;
+        const target = Math.min(MAX_RENDER_SCALE, Math.max(1, vp.scale * dpr));
+        const baseScale = page.renderScale ?? 1;
+        if (target <= baseScale * (1 + SHARP_TOLERANCE)) {
+          if (sharpRegionsRef.current.delete(idx)) dropped = true;
+          continue;
+        }
+        const cur = sharpRegionsRef.current.get(idx);
+        if (
+          cur &&
+          Math.abs(cur.renderScale - target) / target < SHARP_TOLERANCE &&
+          cur.x <= x0 + EPS &&
+          cur.y <= y0 + EPS &&
+          cur.x + cur.w >= x1 - EPS &&
+          cur.y + cur.h >= y1 - EPS
+        ) {
+          continue;
+        }
+        const visW = x1 - x0;
+        const visH = y1 - y0;
+        const budget = MAX_REGION_DIM / target;
+        const rw = Math.min(pageW, Math.max(visW, Math.min(visW * REGION_MARGIN, budget)));
+        const rh = Math.min(pageH, Math.max(visH, Math.min(visH * REGION_MARGIN, budget)));
+        const cx = (x0 + x1) / 2;
+        const cy = (y0 + y1) / 2;
+        nextJob = {
+          idx,
+          target,
+          region: {
+            x: Math.min(Math.max(cx - rw / 2, 0), Math.max(0, pageW - rw)),
+            y: Math.min(Math.max(cy - rh / 2, 0), Math.max(0, pageH - rh)),
+            w: rw,
+            h: rh,
+          },
+        };
+        break;
+      }
+
+      if (dropped && !nextJob) {
+        paintRaster();
         return;
       }
-      // Skip if the current region already covers the view at ~the same density.
-      const cur = sharpRegionPageRef.current === pageIndexRef.current ? sharpRegionRef.current : null;
-      const EPS = 0.5;
-      if (
-        cur &&
-        Math.abs(cur.renderScale - target) / target < SHARP_TOLERANCE &&
-        cur.x <= x0 + EPS &&
-        cur.y <= y0 + EPS &&
-        cur.x + cur.w >= x1 - EPS &&
-        cur.y + cur.h >= y1 - EPS
-      )
-        return;
-      // Render a margin BEYOND the visible rect so panning/small zoom changes stay
-      // covered without a re-render. On heavy sheets the render cost is dominated by
-      // the page's op list, not the raster size, so a bigger region is nearly free —
-      // and it's capped to MAX_REGION_DIM px so memory stays bounded.
-      const visW = x1 - x0;
-      const visH = y1 - y0;
-      const budget = MAX_REGION_DIM / target; // max region side in points at this density
-      const rw = Math.min(page.width, Math.max(visW, Math.min(visW * REGION_MARGIN, budget)));
-      const rh = Math.min(page.height, Math.max(visH, Math.min(visH * REGION_MARGIN, budget)));
-      const cx = (x0 + x1) / 2;
-      const cy = (y0 + y1) / 2;
-      const region = {
-        x: Math.min(Math.max(cx - rw / 2, 0), Math.max(0, page.width - rw)),
-        y: Math.min(Math.max(cy - rh / 2, 0), Math.max(0, page.height - rh)),
-        w: rw,
-        h: rh,
-      };
-      const idx = pageIndexRef.current;
+      if (!nextJob) return;
+      const { idx, target, region } = nextJob;
       const entry = resolvePageEntry(docId, idx);
       if (entry?.blank) return; // a blank sheet has no detail to sharpen
       const src = entry?.sourceIndex ?? idx;
@@ -2304,11 +2364,12 @@ export function Viewport({ docId }: { docId: string }) {
         .renderPageRegion(src, target, region, rot, entry?.crop)
         .then((r) => {
           sharpInFlight.current = false;
-          // Ignore if the page changed or a newer sharp render superseded this one.
-          if (seq !== sharpSeq.current || pageIndexRef.current !== idx) return;
-          sharpRegionRef.current = r;
-          sharpRegionPageRef.current = idx;
+          if (seq !== sharpSeq.current || docRegistry.get(docIdRef.current) !== rt) return;
+          sharpRegionsRef.current.set(idx, r);
           paintRaster();
+          if (candidatePages.length > 1) {
+            sharpTimer.current = setTimeout(run, 20);
+          }
         })
         .catch(() => {
           sharpInFlight.current = false;
@@ -2497,8 +2558,26 @@ export function Viewport({ docId }: { docId: string }) {
     if (activeTool !== "loupe") setLoupeAt(null);
   }, [activeTool]);
 
+  const updateScrollbarDom = useCallback((layout: PageLayout, vp: ViewportState) => {
+    const bar = scrollbarRef.current;
+    const thumb = scrollbarThumbRef.current;
+    const stack = stackRef.current;
+    if (!bar || !thumb || !stack) return;
+    const metrics = computeScrollbar(layout, vp, { width: stack.cssSize.w, height: stack.cssSize.h });
+    bar.style.display = metrics.visible ? "block" : "none";
+    if (metrics.visible) {
+      thumb.style.height = `${metrics.thumbHeight}px`;
+      thumb.style.transform = `translateY(${metrics.thumbTop}px)`;
+    }
+  }, []);
+
   const commit = useCallback(
     (vp: ViewportState) => {
+      if (interactiveRafRef.current != null) {
+        cancelAnimationFrame(interactiveRafRef.current);
+        interactiveRafRef.current = null;
+        interactiveVpRef.current = null;
+      }
       vpRef.current = vp;
       paintRaster();
       drawMarkupsRef.current();
@@ -2506,15 +2585,11 @@ export function Viewport({ docId }: { docId: string }) {
       syncTextLayers(vp);
       scheduleSharp();
       syncDominantPage();
+      updateScrollbarDom(pageStack(), vp);
       if (isActive()) {
         setViewport(vp);
         bus.emit("viewport:changed", vp);
       }
-      /**
-       * §509/§511 — announce, unless this move WAS a sync. ⚠ Without that
-       * guard the follower's own commit re-broadcasts and the two panes ping
-       * each other indefinitely.
-       */
       if (!applyingSyncRef.current && syncModeRef.current !== "off") {
         const box = pageBox(pageStack(), pageIndexRef.current);
         const st = stackRef.current;
@@ -2523,15 +2598,50 @@ export function Viewport({ docId }: { docId: string }) {
             paneId: paneIdRef.current,
             docId: docIdRef.current,
             page: pageIndexRef.current,
-            viewport: vp,
+            viewport: toPageLocalViewport(vp, box),
             sheet: { width: box.width, height: box.height },
             surface: { width: st.cssSize.w, height: st.cssSize.h },
           });
         }
       }
     },
-    [setViewport, scheduleSharp, paintRaster],
+    [setViewport, scheduleSharp, paintRaster, updateScrollbarDom],
   );
+
+  const scheduleInteractiveCommit = useCallback(
+    (vp: ViewportState) => {
+      interactiveVpRef.current = vp;
+      if (interactiveRafRef.current != null) return;
+      interactiveRafRef.current = requestAnimationFrame(() => {
+        interactiveRafRef.current = null;
+        const next = interactiveVpRef.current;
+        interactiveVpRef.current = null;
+        if (next) commit(next);
+      });
+    },
+    [commit],
+  );
+
+  useEffect(() => {
+    if (!panelApi) return;
+    isPaneActiveRef.current = panelApi.isActive;
+    if (panelApi.isActive) {
+      lastStorePageRef.current = pageIndexRef.current;
+      useDocumentsStore.getState().setCurrentPage(docIdRef.current, pageIndexRef.current);
+      setViewport(vpRef.current);
+      bus.emit("viewport:changed", vpRef.current);
+    }
+    const disp = panelApi.onDidActiveChange((ev) => {
+      isPaneActiveRef.current = ev.isActive;
+      if (ev.isActive) {
+        lastStorePageRef.current = pageIndexRef.current;
+        useDocumentsStore.getState().setCurrentPage(docIdRef.current, pageIndexRef.current);
+        setViewport(vpRef.current);
+        bus.emit("viewport:changed", vpRef.current);
+      }
+    });
+    return () => disp.dispose();
+  }, [panelApi, setViewport]);
 
   useEffect(() => {
     if (!isActiveDoc) return;
@@ -2580,7 +2690,16 @@ export function Viewport({ docId }: { docId: string }) {
        * ⚠ A fit the reader ASKED for is not this: View ▸ Fit Page / Fit Width
        * and the status-bar buttons commit their own fit and are unaffected.
        */
-      if (didFitRef.current) {
+      const syncedVp = pendingSyncVpRef.current;
+      if (syncedVp) {
+        pendingSyncVpRef.current = null;
+        applyingSyncRef.current = true;
+        try {
+          commit(syncedVp);
+        } finally {
+          applyingSyncRef.current = false;
+        }
+      } else if (didFitRef.current) {
         commit(vpRef.current); // repaint the new raster under the current view
       } else {
         didFitRef.current = true;
@@ -2614,9 +2733,10 @@ export function Viewport({ docId }: { docId: string }) {
     [],
   );
 
-  // Cancel a pending sharp re-render on unmount (avoid a late setstate/draw).
+  // Cancel a pending sharp re-render / interactive rAF on unmount (avoid a late setstate/draw).
   useEffect(() => () => {
     if (sharpTimer.current) clearTimeout(sharpTimer.current);
+    if (interactiveRafRef.current != null) cancelAnimationFrame(interactiveRafRef.current);
   }, []);
 
   // Mount canvas stack, resize observer, scene subscription.
@@ -2638,6 +2758,7 @@ export function Viewport({ docId }: { docId: string }) {
       paintRaster();
       drawMarkupsRef.current();
       drawGhostRef.current();
+      updateScrollbarDom(pageStack(), vpRef.current);
       syncTextLayers(vpRef.current);
       scheduleSharp(); // viewport size changed → refresh the sharp region
     });
@@ -2980,31 +3101,43 @@ export function Viewport({ docId }: { docId: string }) {
       if (!rt || count <= 0) return;
       const seq = ++version;
       void (async () => {
-        const sizes: PageSize[] = [];
-        for (let i = 0; i < count; i++) {
-          const entry = resolvePageEntry(docId, i);
-          const rotate = effectiveRotation(entry?.rotate);
-          if (entry?.blank) {
-            const { width, height } = entry.blank;
-            const turned = rotate === 90 || rotate === 270;
-            sizes.push({ width: turned ? height : width, height: turned ? width : height, rotate });
-            continue;
+        const sizes: PageSize[] = new Array(count);
+        const BATCH = 16;
+        for (let start = 0; start < count; start += BATCH) {
+          const end = Math.min(count, start + BATCH);
+          const batch = await Promise.all(
+            Array.from({ length: end - start }, async (_, offset) => {
+              const i = start + offset;
+              const entry = resolvePageEntry(docId, i);
+              const rotate = effectiveRotation(entry?.rotate);
+              if (entry?.blank) {
+                const { width, height } = entry.blank;
+                const turned = rotate === 90 || rotate === 270;
+                return { width: turned ? height : width, height: turned ? width : height, rotate };
+              }
+              if (rotate === 0 && !entry?.crop) {
+                const cachedSize = rt.pageSizes.get(i);
+                if (cachedSize) return { width: cachedSize.width, height: cachedSize.height, rotate };
+              }
+              const renderer = (entry && sourceRendererFor(rt, entry)) || rt.renderer;
+              const size = await renderer
+                .pageSize(entry?.sourceIndex ?? i, rotate, entry?.crop)
+                .catch(() => null);
+              if (!size) return null;
+              if (rotate === 0 && !entry?.crop) {
+                rt.pageSizes.set(i, { width: size.width, height: size.height });
+              }
+              return { width: size.width, height: size.height, rotate };
+            }),
+          );
+          if (cancelled || seq !== version || batch.some((s) => s === null)) return;
+          for (let offset = 0; offset < batch.length; offset++) {
+            sizes[start + offset] = batch[offset]!;
           }
-          const renderer = (entry && sourceRendererFor(rt, entry)) || rt.renderer;
-          const size = await renderer
-            .pageSize(entry?.sourceIndex ?? i, rotate, entry?.crop)
-            .catch(() => null);
-          // ⚠ A single failure abandons the whole set rather than substituting a
-          // guess. One wrong size displaces every page below it, and the reader
-          // has no way to tell that from a badly-made PDF.
-          if (cancelled || seq !== version || !size) return;
-          sizes.push({ width: size.width, height: size.height, rotate });
         }
         if (cancelled || seq !== version) return;
         stackSizesRef.current = { docId, version: seq, sizes };
         layoutCacheRef.current = null;
-        // The column has just appeared under a viewport fitted to one page —
-        // put the page the user was on back under them before painting it.
         scrollToActivePage();
         commit(vpRef.current);
       })();
@@ -3055,24 +3188,52 @@ export function Viewport({ docId }: { docId: string }) {
       const mode = syncModeRef.current;
       if (mode === "off" || msg.paneId === paneIdRef.current) return;
       const st = stackRef.current;
-      const box = pageBox(pageStack(), pageIndexRef.current);
-      if (!st || !box) return;
+      const layout = pageStack();
+      if (!st) return;
       const doc = useDocumentsStore.getState().documents.find((d) => d.id === docIdRef.current);
+      const pageCount = doc?.pageCount ?? layout.boxes.length;
+      const currentBox = pageBox(layout, pageIndexRef.current);
+      if (!currentBox) return;
+      const destPage =
+        followerPage(mode, msg, {
+          pageCount,
+          sheet: { width: currentBox.width, height: currentBox.height },
+          surface: { width: st.cssSize.w, height: st.cssSize.h },
+        }) ?? pageIndexRef.current;
+      const destBox = pageBox(layout, destPage) ?? currentBox;
       const target = {
-        pageCount: doc?.pageCount ?? 0,
-        sheet: { width: box.width, height: box.height },
+        pageCount,
+        sheet: { width: destBox.width, height: destBox.height },
         surface: { width: st.cssSize.w, height: st.cssSize.h },
       };
-      const nextPage = followerPage(mode, msg, target);
-      const nextVp = followerViewport(mode, msg, target);
+      const localVp = followerViewport(mode, msg, target);
+      if (!localVp) return;
+      const rawStackedVp = fromPageLocalViewport(localVp, destBox);
+      const nextVp =
+        layout.mode === "continuous"
+          ? clampPan(rawStackedVp, layout, { width: st.cssSize.w, height: st.cssSize.h })
+          : rawStackedVp;
       applyingSyncRef.current = true;
       try {
-        // ⚠ The page first: turning a sheet re-fits, which would otherwise
-        // discard the viewport this just computed.
-        if (nextPage != null && nextPage !== pageIndexRef.current) {
-          useDocumentsStore.getState().setCurrentPage(docIdRef.current, nextPage);
+        if (destPage !== pageIndexRef.current) {
+          if (layout.mode === "continuous") {
+            setActivePage(destPage);
+            if (isActive()) {
+              lastStorePageRef.current = destPage;
+              useDocumentsStore.getState().setCurrentPage(docIdRef.current, destPage);
+            }
+            commit(nextVp);
+          } else {
+            pendingSyncVpRef.current = nextVp;
+            if (isActive()) {
+              lastStorePageRef.current = destPage;
+              useDocumentsStore.getState().setCurrentPage(docIdRef.current, destPage);
+            }
+            loadPageRef.current?.(destPage);
+          }
+        } else {
+          commit(nextVp);
         }
-        if (nextVp) commit(nextVp);
       } finally {
         applyingSyncRef.current = false;
       }
@@ -3129,11 +3290,13 @@ export function Viewport({ docId }: { docId: string }) {
           showPage(p);
         });
     };
+    loadPageRef.current = load;
     const pageOf = () =>
       useDocumentsStore.getState().documents.find((d) => d.id === docId)?.currentPage ?? 0;
     load(pageOf());
     lastStorePageRef.current = pageOf();
     const unsub = useDocumentsStore.subscribe(() => {
+      if (panelApi && !isPaneActiveRef.current) return;
       const idx = pageOf();
       if (scrollMode() === "continuous") {
         /**
@@ -3186,8 +3349,9 @@ export function Viewport({ docId }: { docId: string }) {
     // rendered-page cache and re-render the visible page with the new config.
     const unsubRaster = bus.on("raster:invalidated", ({ docId: id }) => {
       if (id !== docId) return;
+      rasterQueueRef.current.cancelAll();
       docRegistry.get(docId)?.pages.clear();
-      sharpRegionRef.current = null; // its bitmap reflects the old OCG state
+      sharpRegionsRef.current.clear(); // bitmaps reflect the old OCG state
       load(pageOf());
     });
     const loadSigWidgets = async () => {
@@ -3290,8 +3454,9 @@ export function Viewport({ docId }: { docId: string }) {
     // stale — drop them all and re-render the (clamped) current page.
     const unsubPages = bus.on("pages:changed", ({ docId: id }) => {
       if (id !== docId) return;
+      rasterQueueRef.current.cancelAll();
       docRegistry.get(docId)?.pages.clear();
-      sharpRegionRef.current = null;
+      sharpRegionsRef.current.clear();
       // A logical index now maps to different source geometry.
       contentIndexRef.current = null;
       void loadFormFields();
@@ -3299,6 +3464,10 @@ export function Viewport({ docId }: { docId: string }) {
     });
     return () => {
       cancelled = true;
+      loadPageRef.current = null;
+      rasterQueueRef.current.cancelAll();
+      const curRt = docRegistry.get(docId);
+      if (curRt?.pages instanceof PageRasterCache) curRt.pages.unpinPane(paneIdRef.current);
       unsub();
       unsubRaster();
       unsubPages();
@@ -3317,27 +3486,18 @@ export function Viewport({ docId }: { docId: string }) {
       e.preventDefault();
       const rect = el.getBoundingClientRect();
       const behavior = useSettingsStore.getState().settings.behavior;
+      const baseVp = interactiveVpRef.current ?? vpRef.current;
+      const { dx, dy } = normalizeWheelDelta(e.deltaX, e.deltaY, e.deltaMode, rect.height);
       // Ctrl/Cmd always zooms; a plain wheel zooms too when the user opts in.
       const zoom = e.ctrlKey || e.metaKey || behavior.wheelZoomNoModifier;
       if (zoom) {
-        const factor = Math.exp(-e.deltaY * 0.0025 * behavior.wheelZoomSpeed);
-        commit(zoomAt(vpRef.current, e.clientX - rect.left, e.clientY - rect.top, factor));
+        const factor = Math.exp(-dy * 0.0025 * behavior.wheelZoomSpeed);
+        scheduleInteractiveCommit(zoomAt(baseVp, e.clientX - rect.left, e.clientY - rect.top, factor));
       } else {
-        const panned = pan(vpRef.current, -e.deltaX, -e.deltaY);
-        /**
-         * ⚠⚠ **A column's wheel is a SCROLL, and a scroll stops at the ends.**
-         * Unclamped, twelve notches on a 21-sheet set left the viewport
-         * completely empty — and it STAYED empty through +10 s, further
-         * notches, and scrolling all the way back, because the way back is
-         * just as unbounded and the reader cannot see how far out they are.
-         * Only Fit page recovered it. See `clampPan`.
-         *
-         * ⚠ Single mode is deliberately left alone: there the wheel is a PAN,
-         * and panning a drawing into space is ordinary CAD behaviour.
-         */
+        const panned = pan(baseVp, -dx, -dy);
         const layout = pageStack();
         const stack = stackRef.current;
-        commit(
+        scheduleInteractiveCommit(
           layout.mode === "continuous" && stack
             ? clampPan(panned, layout, { width: stack.cssSize.w, height: stack.cssSize.h })
             : panned,
@@ -3346,7 +3506,7 @@ export function Viewport({ docId }: { docId: string }) {
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [commit]);
+  }, [scheduleInteractiveCommit]);
 
   // Menu/chrome-driven viewport commands (View menu) — only for the active doc.
   useEffect(() => {
@@ -3527,7 +3687,7 @@ export function Viewport({ docId }: { docId: string }) {
            coordinate may be negative. Neither is bound in the keymap. */
         if (anchor && drawing.precisionCommit && /^[0-9@dr.'<-]$/.test(e.key)) {
           e.preventDefault();
-          const scr = pdfToScreen(vpRef.current, pageOrient().sh, anchor.x, anchor.y);
+          const scr = canonToScreen(anchor.x, anchor.y);
           setPrecision({ left: scr.x + 12, top: scr.y + 12, text: e.key, shift: e.shiftKey });
           return;
         }
@@ -3567,8 +3727,9 @@ export function Viewport({ docId }: { docId: string }) {
           case "0":
             if (stack && pageRef.current) {
               e.preventDefault();
-              const p = pageRef.current;
-              commit(fitPage(p.width, p.height, stack.cssSize.w, stack.cssSize.h));
+              commit(
+                fitActivePage(fitPage) ?? fitPage(pageRef.current.width, pageRef.current.height, stack.cssSize.w, stack.cssSize.h),
+              );
             }
             break;
           case "=":
@@ -3684,8 +3845,7 @@ export function Viewport({ docId }: { docId: string }) {
           const down = e.key === "ArrowDown" || e.key === "PageDown";
           const step = (e.key === "PageDown" || e.key === "PageUp" ? 0.9 : 0.3) * H;
           const next = pan(vp, 0, down ? -step : step);
-          const minOffY = Math.min(0, H - layout.height * vp.scale);
-          commit({ ...next, offsetY: Math.max(minOffY, Math.min(0, next.offsetY)) });
+          commit(clampPan(next, layout, { width: stack.cssSize.w, height: stack.cssSize.h }));
         }
         return;
       }
@@ -3951,6 +4111,15 @@ export function Viewport({ docId }: { docId: string }) {
       return;
     }
     if (e.button !== 0) return;
+    if (pageStack().boxes.length > 1) {
+      const el = containerRef.current;
+      if (el) {
+        const rect = el.getBoundingClientRect();
+        if (!screenToPage(vpRef.current, pageStack(), e.clientX - rect.left, e.clientY - rect.top)) {
+          return;
+        }
+      }
+    }
     if (useSceneStore.getState().activeTool === "select" && useFormsUiStore.getState().editFieldsMode) {
       const fpt = docPoint(e);
       if (fpt) {
@@ -4213,7 +4382,14 @@ export function Viewport({ docId }: { docId: string }) {
       const dx = e.clientX - panning.current.x;
       const dy = e.clientY - panning.current.y;
       panning.current = { x: e.clientX, y: e.clientY };
-      commit(pan(vpRef.current, dx, dy));
+      const layout = pageStack();
+      const stack = stackRef.current;
+      const panned = pan(interactiveVpRef.current ?? vpRef.current, dx, dy);
+      scheduleInteractiveCommit(
+        layout.mode === "continuous" && stack
+          ? clampPan(panned, layout, { width: stack.cssSize.w, height: stack.cssSize.h })
+          : panned,
+      );
       return;
     }
     if (zoomBoxRef.current) {
@@ -4415,6 +4591,7 @@ export function Viewport({ docId }: { docId: string }) {
     const el = containerRef.current;
     const page = pageRef.current;
     if (!el || !page) return;
+    retargetFromPointer(e.clientX, e.clientY);
     const rect = el.getBoundingClientRect();
     const pt = screenToCanon(e.clientX - rect.left, e.clientY - rect.top);
 
@@ -5148,6 +5325,53 @@ export function Viewport({ docId }: { docId: string }) {
           onPointerLeave={onPointerLeave}
           onContextMenu={onContextMenu}
         />
+        <div
+          ref={scrollbarRef}
+          className="vp-scrollbar"
+          aria-hidden="true"
+          onPointerDown={(e) => {
+            const bar = scrollbarRef.current;
+            const thumb = scrollbarThumbRef.current;
+            const stack = stackRef.current;
+            if (!bar || !thumb || !stack) return;
+            const layout = pageStack();
+            if (layout.mode !== "continuous") return;
+            const barRect = bar.getBoundingClientRect();
+            const metrics = computeScrollbar(layout, vpRef.current, { width: stack.cssSize.w, height: stack.cssSize.h });
+            if (!metrics.visible) return;
+            const localY = e.clientY - barRect.top;
+            const onThumb = localY >= metrics.thumbTop && localY <= metrics.thumbTop + metrics.thumbHeight;
+            const grabOffset = onThumb ? localY - metrics.thumbTop : metrics.thumbHeight / 2;
+            scrollbarDragRef.current = { grabOffset };
+            bar.setPointerCapture?.(e.pointerId);
+            const travel = Math.max(1, barRect.height - metrics.thumbHeight);
+            const thumbTop = Math.max(0, Math.min(travel, localY - grabOffset));
+            const offsetY = offsetYForScrollbarRatio(layout, vpRef.current, stack.cssSize.h, thumbTop / travel);
+            scheduleInteractiveCommit(clampPan({ ...vpRef.current, offsetY }, layout, { width: stack.cssSize.w, height: stack.cssSize.h }));
+          }}
+          onPointerMove={(e) => {
+            const drag = scrollbarDragRef.current;
+            const bar = scrollbarRef.current;
+            const stack = stackRef.current;
+            if (!drag || !bar || !stack) return;
+            const layout = pageStack();
+            const metrics = computeScrollbar(layout, vpRef.current, { width: stack.cssSize.w, height: stack.cssSize.h });
+            if (!metrics.visible) return;
+            const barRect = bar.getBoundingClientRect();
+            const travel = Math.max(1, barRect.height - metrics.thumbHeight);
+            const thumbTop = Math.max(0, Math.min(travel, e.clientY - barRect.top - drag.grabOffset));
+            const offsetY = offsetYForScrollbarRatio(layout, vpRef.current, stack.cssSize.h, thumbTop / travel);
+            scheduleInteractiveCommit(clampPan({ ...vpRef.current, offsetY }, layout, { width: stack.cssSize.w, height: stack.cssSize.h }));
+          }}
+          onPointerUp={() => {
+            scrollbarDragRef.current = null;
+          }}
+          onPointerCancel={() => {
+            scrollbarDragRef.current = null;
+          }}
+        >
+          <div ref={scrollbarThumbRef} className="vp-scrollbar-thumb" />
+        </div>
       </div>
       <ViewportOverlays
         docIdRef={docIdRef}

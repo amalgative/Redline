@@ -109,6 +109,9 @@ export const NEVER_AUTO: ReadonlySet<string> = new Set([
      is the worst auto-approve in this registry. */
   "security.set",
   "batch.slipSheet",
+  "batch.flatten",
+  "batch.reduce",
+  "batch.ocr",
   /* ⚠⚠⚠ §55's hot folders, and `hotfolder.start` is a STRONGER case than
      `batch.macro` above rather than an equal one. `batch.macro` runs somebody's
      macro over a folder ONCE, on files the caller named. This runs it over every

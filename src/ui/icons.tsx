@@ -518,6 +518,8 @@ export type ViewIconId =
   | "actualSize"
   | "pageSingle"
   | "pageScroll"
+  | "pageSpread"
+  | "viewSync"
   | "markups"
   | "layout"
   | "addView"
@@ -564,8 +566,22 @@ const VIEW_PATHS: Record<ViewIconId, React.ReactNode> = {
   // Continuous scroll — stacked pages with a down chevron.
   pageScroll: (
     <>
-      <rect x="6" y="2.5" width="12" height="8" rx="1" {...STROKE} />
-      <rect x="6" y="13.5" width="12" height="8" rx="1" {...STROKE} />
+      <rect x="4.5" y="2.5" width="12" height="8" rx="1" {...STROKE} />
+      <rect x="4.5" y="13.5" width="12" height="8" rx="1" {...STROKE} />
+      <line x1="20" y1="4" x2="20" y2="20" {...STROKE} />
+    </>
+  ),
+  // Side-by-side spread — two facing page sheets.
+  pageSpread: (
+    <>
+      <rect x="2.5" y="4.5" width="8.5" height="15" rx="1" {...STROKE} />
+      <rect x="13" y="4.5" width="8.5" height="15" rx="1" {...STROKE} />
+    </>
+  ),
+  // View sync — linked opposing arrows.
+  viewSync: (
+    <>
+      <path d="M4 9h13l-3-3M20 15H7l3 3" {...STROKE} />
     </>
   ),
   // Workspace profiles — a person / ID badge.

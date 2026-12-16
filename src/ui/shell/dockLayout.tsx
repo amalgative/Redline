@@ -78,7 +78,7 @@ export const TOGGLEABLE: Record<PanelId, { title: string; component: string }> =
 // the tab closes the document. (The Markups List is a bottom sheet — see
 // BottomSheet.)
 export const DOCK_COMPONENTS: Record<string, React.FunctionComponent<IDockviewPanelProps>> = {
-  viewport: (props) => <ViewportPanel docId={props.params.docId as string} />,
+  viewport: (props) => <ViewportPanel docId={props.params.docId as string} panelApi={props.api} />,
   tools: (props) => <ToolsPanel api={props.api} />,
   activity: (props) => <ActivityBar api={props.api} />,
   pages: (props) => lazyPanel(<PagesPanel api={props.api} />),

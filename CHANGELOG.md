@@ -19,6 +19,32 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.8.1 R — 2026-12-15
+### Added
+
+- **Virtualized continuous scrolling & interactive scrollbar**: continuous scroll mode now uses a bounded LRU page raster cache (`24` sheets, pinned to visible panes), a priority concurrency-limited raster queue that cancels off-screen renders, parallel page-size fetching, rAF-coalesced wheel/drag updates, `WheelEvent.deltaMode` line/page normalization, and a draggable vertical virtual scrollbar.
+- **Status bar & Command Palette toggles for Side-by-Side and View Sync**: added quick buttons in the status bar and commands in the Command Palette for Single Page, Continuous, Side-by-Side, Continuous Side-by-Side, Synchronize Document, and Synchronize Page.
+- **Persisted PDF Flatten / Unflatten recovery**: flattening markups with **Allow markup recovery** now tags flattened streams (`/AmalgativeFlattened`) and embeds recovery metadata (`amalgative-flatten-recovery.json`) inside the PDF so **Document ▸ Unflatten** works even after saving, closing, and reopening.
+- **Conductor / MCP wrappers for Batch Automate**: registered `batch.flatten`, `batch.reduce`, and `batch.ocr` actions behind `NEVER_AUTO` confirmation, and added an **Allow markup recovery** toggle to **Batch Flatten Markups**.
+- **Custom line styles & hatch defaults in Settings**: Drawing and Measurement default tabs now expose palette custom line styles (`lineStyleSets`) and built-in or `.pat` custom hatch patterns (`hatchPatternSets`) with hatch scale sliders.
+- **Desktop multi-window pop-out tabs**: added **Pop Out Tab to New Window** and **Move Tab to Main Window** (tab right-click menu, **Window** menu, and Command Palette) so open documents can be detached to separate OS windows for dual-monitor plan review and cleanly reattached, with close-guard confirmation for open detached windows.
+- **Automate batch tools & Script runner enabled in web**: enabled 17 Automate batch operations and **Automate ▸ Script…** in the browser via File System Access folder handles (`showDirectoryPicker`) in Chromium browsers and per-file download fallback elsewhere (**Batch OCR** remains desktop-only for the native Tesseract sidecar).
+- **Combine PDFs preview, per-file rotation, and File menu shortcut**: clicking any PDF in **File ▸ Combine PDFs…** now renders a live page-by-page preview pane, each queued PDF can be rotated in 90° steps before combining, and `Ctrl+Shift+M` / `⌘+Shift+M` opens the Combine PDFs dialog directly from anywhere or the **File** menu.
+
+### Changed
+
+- Split view panes now track focus and active page independently per pane so splitting a single multi-page document preserves each pane's own sheet, zoom, and shortcuts.
+
+### Fixed
+
+- Fixed tool live previews, Side-by-Side spread right-page targeting, context menus, gap clicks, precision anchor popups, `Ctrl+0`, Snapshot View capture, multi-sheet deep-zoom sharpening, and **Synchronize Document / Page** view-sync alignment across continuous and side-by-side layouts.
+- Fixed Batch Flatten leaving flattened markups in the editable `amalgative-markups.json` payload (preventing double-drawn markups on reopen), freed in-memory flatten recovery buffers on document close, and surfaced undrawable-markup warnings from **Flatten Markups**.
+- Fixed Format Painter and Takeoff Hanger presets dropping or leaving stale `customLine`, `dashArray`, `hatch`, `hatchScale`, and `customHatch` properties, hid the irrelevant dash-scale slider in `PropertiesBar` when a custom line style is active, and aligned canvas and PDF export hatch rendering for same-winding area cutouts, `strokeOpacity`, and rotated custom `.pat` hatches (including fixing double-rotated ellipse hatch boundaries).
+
+### Removed
+
+---
+
 ## 0.8.0 R — 2026-12-15
 ### Added
 

@@ -17,6 +17,7 @@ import {
   pushGraphicsState,
   radians,
   rgb,
+  setGraphicsState,
   type PDFFont,
   type PDFPage,
   type RGB,
@@ -71,7 +72,7 @@ export interface PdfDrawContext {
   isCloud: boolean;
   boxCorners: (x: number, y: number, w: number, h: number) => Point[];
   strokeCloud: (pts: Point[], closed: boolean) => void;
-  hatchOver: (outline: Point[]) => void;
+  hatchOver: (outline: Point[], holes?: Point[][]) => void;
   labelChipW: (value: string | undefined) => number;
   bakeLabel: (anchor: Point, value: string, extra?: Partial<MeasureLabelStyle>) => void;
   labels?: MeasureLabelText;
@@ -86,6 +87,30 @@ export interface PdfDrawContext {
  * lets entries go when the document does.
  */
 const hatchPatterns = new WeakMap<PDFDocument, Map<string, { name: string; ref: PDFRef }>>();
+const hatchStates = new WeakMap<PDFDocument, Map<string, { name: string; ref: PDFRef }>>();
+
+function ensureAlphaState(page: PDFPage, alpha: number): string {
+  const a = Math.max(0, Math.min(1, alpha));
+  const key = a.toFixed(4);
+  const doc = page.doc;
+  const ctx = doc.context;
+  const store = hatchStates.get(doc) ?? new Map<string, { name: string; ref: PDFRef }>();
+  hatchStates.set(doc, store);
+  let entry = store.get(key);
+  if (!entry) {
+    const name = `AmdrGS${store.size}`;
+    const ref = ctx.register(ctx.obj({ Type: "ExtGState", CA: a, ca: a }));
+    entry = { name, ref };
+    store.set(key, entry);
+  }
+  const res = page.node.Resources();
+  if (res) {
+    const existing = res.lookup(PDFName.of("ExtGState"));
+    if (existing instanceof PDFDict) existing.set(PDFName.of(entry.name), entry.ref);
+    else res.set(PDFName.of("ExtGState"), ctx.obj({ [entry.name]: entry.ref }));
+  }
+  return entry.name;
+}
 
 /** Helvetica per document, for a custom style's repeated text and legends. */
 const STYLE_FONT = new WeakMap<PDFDocument, PDFFont>();
@@ -158,27 +183,54 @@ export function bakeStyledLine(page: PDFPage, g: StyledLine, m: Markup): void {
 }
 
 /**
- * Overlay a custom or built-in tiling hatch pattern clipped by `outline`.
+ * Overlay a custom or built-in tiling hatch pattern clipped by `outline` (and any `holes`).
  * Exported helper for {@link drawMarkup}.
  */
-export function drawHatchOver(page: PDFPage, m: Markup, stroke: RGB, outline: Point[]): void {
+export function drawHatchOver(
+  page: PDFPage,
+  m: Markup,
+  stroke: RGB,
+  outline: Point[],
+  opts?: { holes?: Point[][]; rot?: number; ctr?: Point | null },
+): void {
+  const holes = opts?.holes ?? [];
+  const rings = holes.length > 0 ? [outline, ...holes] : [outline];
+  const alpha = m.strokeOpacity < 1 ? m.strokeOpacity : null;
+  const appendRingOps = (ops: PDFOperator[], pts: Point[], fmt: (v: number) => string) => {
+    if (pts.length < 3) return;
+    ops.push(PDFOperator.of(PDFOperatorNames.MoveTo, [fmt(pts[0].x), fmt(pts[0].y)]));
+    for (const q of pts.slice(1)) ops.push(PDFOperator.of(PDFOperatorNames.LineTo, [fmt(q.x), fmt(q.y)]));
+    ops.push(PDFOperator.of(PDFOperatorNames.ClosePath));
+  };
   const custom = customHatchOf(m);
   if (custom) {
     if (outline.length < 3) return;
-    const xs = outline.map((q) => q.x);
-    const ys = outline.map((q) => q.y);
-    const segs = customHatchSegments(
+    const rot = opts?.rot ?? 0;
+    const ctr = opts?.ctr ?? null;
+    const boxPts = rot && ctr ? outline.map((q) => rotatePoint(q, ctr, -rot)) : outline;
+    const xs = boxPts.map((q) => q.x);
+    const ys = boxPts.map((q) => q.y);
+    const rawSegs = customHatchSegments(
       custom,
       { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) },
       m.hatchScale ?? 1,
     );
-    if (!segs || segs.length === 0) return;
+    if (!rawSegs || rawSegs.length === 0) return;
+    const segs: [number, number, number, number][] = rot && ctr
+      ? rawSegs.map(([x1, y1, x2, y2]) => {
+          const p1 = rotatePoint({ x: x1, y: y1 }, ctr, rot);
+          const p2 = rotatePoint({ x: x2, y: y2 }, ctr, rot);
+          return [p1.x, p1.y, p2.x, p2.y];
+        })
+      : rawSegs;
     const n = (v: number) => v.toFixed(3);
     const ops: PDFOperator[] = [pushGraphicsState()];
-    ops.push(PDFOperator.of(PDFOperatorNames.MoveTo, [n(outline[0].x), n(outline[0].y)]));
-    for (const q of outline.slice(1)) ops.push(PDFOperator.of(PDFOperatorNames.LineTo, [n(q.x), n(q.y)]));
-    ops.push(PDFOperator.of(PDFOperatorNames.ClosePath));
-    ops.push(PDFOperator.of(PDFOperatorNames.ClipNonZero), PDFOperator.of(PDFOperatorNames.EndPath));
+    if (alpha !== null) ops.push(setGraphicsState(ensureAlphaState(page, alpha)));
+    for (const r of rings) appendRingOps(ops, r, n);
+    ops.push(
+      PDFOperator.of(holes.length > 0 ? PDFOperatorNames.ClipEvenOdd : PDFOperatorNames.ClipNonZero),
+      PDFOperator.of(PDFOperatorNames.EndPath),
+    );
     ops.push(PDFOperator.of(PDFOperatorNames.StrokingColorRgb, [n(stroke.red), n(stroke.green), n(stroke.blue)]));
     ops.push(PDFOperator.of(PDFOperatorNames.SetLineWidth, ["0.6"]), PDFOperator.of(PDFOperatorNames.SetLineCapStyle, ["1"]));
     for (const [x1, y1, x2, y2] of segs) {
@@ -221,21 +273,18 @@ export function drawHatchOver(page: PDFPage, m: Markup, stroke: RGB, outline: Po
     if (existing instanceof PDFDict) existing.set(PDFName.of(name), ref);
     else res.set(PDFName.of("Pattern"), ctx.obj({ [name]: ref }));
   }
-  const path: PDFOperator[] = [
-    PDFOperator.of(PDFOperatorNames.MoveTo, [String(outline[0].x), String(outline[0].y)]),
-  ];
-  for (const q of outline.slice(1)) {
-    path.push(PDFOperator.of(PDFOperatorNames.LineTo, [String(q.x), String(q.y)]));
-  }
-  path.push(PDFOperator.of(PDFOperatorNames.ClosePath));
-  page.pushOperators(
-    pushGraphicsState(),
+  const path: PDFOperator[] = [];
+  for (const r of rings) appendRingOps(path, r, String);
+  const ops: PDFOperator[] = [pushGraphicsState()];
+  if (alpha !== null) ops.push(setGraphicsState(ensureAlphaState(page, alpha)));
+  ops.push(
     ...path,
     PDFOperator.of(PDFOperatorNames.NonStrokingColorspace, ["/Pattern"]),
     PDFOperator.of(PDFOperatorNames.NonStrokingColorN, [`/${name}`]),
-    PDFOperator.of(PDFOperatorNames.FillNonZero),
+    PDFOperator.of(holes.length > 0 ? PDFOperatorNames.FillEvenOdd : PDFOperatorNames.FillNonZero),
     popGraphicsState(),
   );
+  page.pushOperators(...ops);
 }
 
 /** Measure label chip width in bold Helvetica points (0 when no value is baked). */
@@ -556,7 +605,7 @@ export function drawAreaMarkup(c: PdfDrawContext): void {
       opacity: m.fillColor ? m.fillOpacity : 0.15,
       borderWidth: 0,
     });
-    c.hatchOver(apts);
+    c.hatchOver(apts, holes);
   }
   for (let i = 0; i < apts.length; i++) {
     c.page.drawLine({

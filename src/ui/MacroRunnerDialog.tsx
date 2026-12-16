@@ -1,4 +1,6 @@
 import { Toggle } from "./common/Toggle";
+import { hasTauri } from "../ipc/commands";
+import { nativeSaveDirectoryAvailable } from "../ipc/browserFiles";
 import { conductor } from "../engine/conductor/conductor";
 import { effectStepNote, macroBatchProblem, type MacroBatchFileResult } from "../engine/batch/batchMacro";
 import { parseMacro } from "../engine/macro/macro";
@@ -94,6 +96,7 @@ export function MacroRunnerDialog({
   const secrets = macro ? macro.steps.flatMap((step, i) => secretsNeeded(i, step)) : [];
 
   const canRun = available && files.length > 0 && !!macro && !problem && !running;
+  const canWriteFolder = hasTauri() || nativeSaveDirectoryAvailable();
 
   return (
     <div className="modal-backdrop" onClick={running ? undefined : onClose}>
@@ -209,7 +212,9 @@ export function MacroRunnerDialog({
             </strong>{" "}
             {problem || !macro
               ? "Correct the macro above and Run becomes available."
-              : "Each file is opened, the steps are replayed into it, and the result is written to a folder you choose next — the originals are never modified."}
+              : canWriteFolder
+                ? "Each file is opened, the steps are replayed into it, and the result is written to a folder you choose next — the originals are never modified."
+                : "Each file is opened, the steps are replayed into it, and the result downloads as a separate PDF — the originals are never modified. Use a Chromium browser to save directly to a folder."}
           </p>
 
           {running && (

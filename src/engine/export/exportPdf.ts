@@ -18,7 +18,8 @@ export {
   type TextFonts,
   type TextRun,
 };
-import { PDFDocument, concatTransformationMatrix, degrees, popGraphicsState, pushGraphicsState, type PDFImage, type PDFPage } from "pdf-lib";
+import { PDFBool, PDFDict, PDFDocument, PDFName, concatTransformationMatrix, degrees, popGraphicsState, pushGraphicsState, type PDFImage, type PDFPage } from "pdf-lib";
+import { FLATTENED_STREAM_KEY, attachFlattenRecovery, readFlattenRecovery, stripFlattenRecovery } from "../flatten/flattenRecovery";
 import { resolveConnectors, type Markup } from "../scene/markup";
 import { measureLabelText, type MeasureLabelText } from "../measure/labelText";
 import type { OutlineNode } from "../render/PdfRenderer";
@@ -50,6 +51,10 @@ export interface ExportOptions {
   pageLabels?: (string | null)[];
   flags?: DocFlags;
   markupOutput?: MarkupOutput;
+  /** When `markupOutput === "content"`, persist tagged `/AmalgativeFlattened` streams + recovery JSON (`true`) or strip prior recovery (`false`). */
+  recoverableFlatten?: boolean;
+  /** Override the editable markups list stored in `amalgative-markups.json` (used by Flatten to keep only non-flattened markups editable). */
+  payloadMarkups?: Markup[];
   links?: DocLinks;
   spaces?: DocSpaces;
   /**
@@ -166,6 +171,8 @@ export async function exportAnnotatedPdf(
     pageLabels,
     flags = EMPTY_DOC_FLAGS,
     markupOutput = "annotations",
+    recoverableFlatten,
+    payloadMarkups: payloadMarkupsOverride,
     links = EMPTY_DOC_LINKS,
     spaces = EMPTY_DOC_SPACES,
     stitch = EMPTY_STITCH,
@@ -231,7 +238,7 @@ export async function exportAnnotatedPdf(
    * first version took it first and put 3D windows BACK into the payload, which
    * `window.export.test.ts` caught ("the /Rect is the only truth").
    */
-  const payloadMarkups = markups;
+  const payloadMarkups = payloadMarkupsOverride ?? markups;
   markups = withLiveLegends(markups, calibration, legendCtx?.units ?? null);
 
   const measureLabels = new Map<string, MeasureLabelText>();
@@ -305,7 +312,16 @@ export async function exportAnnotatedPdf(
       // In-place path: nothing rotates the page, so what it carries IS intrinsic.
       const rot = page.getRotation().angle;
       if (markupOutput !== "annotations")
-        drawPageMarkups(page, pageMarkups, fonts, images, rot, onUndrawable, measureLabels);
+        drawPageMarkups(
+          page,
+          pageMarkups,
+          fonts,
+          images,
+          rot,
+          onUndrawable,
+          measureLabels,
+          Boolean(recoverableFlatten),
+        );
       if (markupOutput !== "content")
         await addMarkupAnnotations(selfDoc, page, pageMarkups,
           { matrix: matrixForPage(page, rot), onDegrade: onAnnotationDegrade, fonts: exportFonts,
@@ -321,6 +337,14 @@ export async function exportAnnotatedPdf(
     bakePageLabels(selfDoc, pageLabels);
     bakeOutlines(selfDoc, bookmarks);
     await attachPayload(selfDoc, { markups: payloadMarkups, layers, activeLayerId, calibration, flags, links, spaces, stitch, xfdfVault, headerFooter, watermark });
+    if (markupOutput === "content") {
+      if (recoverableFlatten === true) {
+        const prev = await readFlattenRecovery(pdfBytes);
+        await attachFlattenRecovery(selfDoc, [...(prev?.markups ?? []), ...markups]);
+      } else if (recoverableFlatten === false) {
+        stripFlattenRecovery(selfDoc);
+      }
+    }
     // The window rects, written onto the annotations the file already owns.
     applyModel3DWindows(selfDoc, model3dWindows);
     return await selfDoc.save();
@@ -383,7 +407,16 @@ export async function exportAnnotatedPdf(
     const pageMarkups = byPage.get(i);
     if (pageMarkups) {
       if (markupOutput !== "annotations")
-        drawPageMarkups(page, pageMarkups, fonts, images, intrinsicRotation, onUndrawable, measureLabels);
+        drawPageMarkups(
+          page,
+          pageMarkups,
+          fonts,
+          images,
+          intrinsicRotation,
+          onUndrawable,
+          measureLabels,
+          Boolean(recoverableFlatten),
+        );
       if (markupOutput !== "content")
         await addMarkupAnnotations(out, page, pageMarkups, {
           matrix: matrixForPage(page, intrinsicRotation),
@@ -413,6 +446,14 @@ export async function exportAnnotatedPdf(
   bakeOutlines(out, bookmarks);
   reattachAcroForm(out);
   await attachPayload(out, { markups: payloadMarkups, layers, activeLayerId, calibration, flags, links, spaces, stitch, xfdfVault, headerFooter, watermark });
+  if (markupOutput === "content") {
+    if (recoverableFlatten === true) {
+      const prev = await readFlattenRecovery(pdfBytes);
+      await attachFlattenRecovery(out, [...(prev?.markups ?? []), ...markups]);
+    } else if (recoverableFlatten === false) {
+      stripFlattenRecovery(out);
+    }
+  }
   // ⚠ AFTER `copyPages`: a ref captured before the copy is stale, which is why
   // `applyModel3DWindows` matches on `/NM` and not on a reference.
   applyModel3DWindows(out, model3dWindows);
@@ -492,6 +533,7 @@ function drawPageMarkups(
   /** Dimension labels to bake, by markup id. Empty for an ordinary export —
    *  see `ExportOptions.units` for why that is the default. */
   measureLabels?: Map<string, MeasureLabelText>,
+  tagFlattened = false,
 ): void {
   // Attached leaders resolve against the page's own markups, so a baked leader
   // ends on the cloud exactly as the canvas draws it. Connector LINES resolve
@@ -500,6 +542,13 @@ function drawPageMarkups(
   const byId = new Map(pageMarkups.map((k) => [k.id, k]));
   const resolveMarkup = (id: string) => byId.get(id);
   if (!pageMarkups.length) return;
+  if (tagFlattened) {
+    page.node.normalize();
+    const stream = (
+      page as unknown as { getContentStream(useExisting?: boolean): { dict: PDFDict } }
+    ).getContentStream(false);
+    stream.dict.set(PDFName.of(FLATTENED_STREAM_KEY), PDFBool.True);
+  }
   const cb = page.getCropBox();
   const box: PdfBox = { x0: cb.x, y0: cb.y, x1: cb.x + cb.width, y1: cb.y + cb.height };
   const matrix = canonicalToUser(box, normalizeQuarter(intrinsicRotation));

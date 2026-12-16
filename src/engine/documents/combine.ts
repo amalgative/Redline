@@ -1,4 +1,4 @@
-import { PDFDocument, PDFDict, PDFName, PDFRef, PDFString, PDFHexString } from "pdf-lib";
+import { PDFDocument, PDFDict, PDFName, PDFRef, PDFString, PDFHexString, degrees } from "pdf-lib";
 import { bakeOutlines, reattachAcroForm } from "../export/exportPdf";
 import { readAttachments, addAttachment } from "../attachments/attachments";
 import { readOutline, remapOutline } from "./outlineRead";
@@ -43,12 +43,22 @@ const toArrayBuffer = (u8: Uint8Array): ArrayBuffer =>
  * being rebuilt on purpose.
  */
 
+/** Quarter-turn clockwise rotation applied to every page of a combined source. */
+export type CombineRotation = 0 | 90 | 180 | 270;
+
+/** Advance a quarter-turn rotation by 90° clockwise or counter-clockwise. */
+export function stepRotation(current: CombineRotation, delta: 90 | -90): CombineRotation {
+  return ((((current + delta) % 360) + 360) % 360) as CombineRotation;
+}
+
 export interface CombineSource {
   /** Shown in the bookmark and used to disambiguate colliding names. */
   name: string;
   bytes: Uint8Array;
   /** 0-based page indices to take; omitted or empty = every page. */
   pages?: readonly number[];
+  /** Additional clockwise quarter-turn rotation applied when combined. */
+  rotate?: CombineRotation;
 }
 
 export interface CombineOptions {
@@ -283,7 +293,10 @@ export async function combineDocuments(
     const before = out.getPageCount();
     if (valid.length) {
       const copied = await out.copyPages(doc, valid);
-      for (const p of copied) out.addPage(p);
+      for (const p of copied) {
+        if (src.rotate) p.setRotation(degrees((p.getRotation().angle + src.rotate) % 360));
+        out.addPage(p);
+      }
     }
     /*
      * ⚠⚠ A MAP from this source's page indices to where they LANDED — not a

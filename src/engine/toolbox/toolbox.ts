@@ -56,7 +56,8 @@ export function orderByKeys<T>(
 /** Markup style keys copied into a saved tool (the appearance a tool re-applies). */
 const STYLE_KEYS: (keyof MarkupStyle)[] = [
   "strokeColor", "strokeWidth", "strokeOpacity", "fillColor", "fillOpacity",
-  "lineStyle", "dashScale", "noStroke", "arrowHead", "leaderColor",
+  "lineStyle", "dashScale", "dashArray", "customLine", "hatch", "hatchScale",
+  "customHatch", "noStroke", "arrowHead", "leaderColor",
   "labelSize", "tickStyle", "dimEnd",
 ];
 
@@ -489,9 +490,26 @@ export function applyTool(tool: CustomTool): void {
     if (base === "text") {
       if (tool.text) next.text = { ...s.text, ...tool.text };
     } else if (Object.keys(tool.style ?? {}).length) {
+      const merged: Record<string, unknown> = {
+        ...(s.toolDefaults as Record<string, object>)[styleSlot],
+        ...tool.style,
+      };
+      if (tool.style.customLine !== undefined) delete merged.dashArray;
+      else if (tool.style.dashArray !== undefined) delete merged.customLine;
+      else if (tool.style.lineStyle !== undefined) {
+        delete merged.customLine;
+        delete merged.dashArray;
+      }
+      if (tool.style.customHatch !== undefined) delete merged.hatch;
+      else if (tool.style.hatch !== undefined) delete merged.customHatch;
+      else if ("fillColor" in tool.style) {
+        delete merged.hatch;
+        delete merged.customHatch;
+        if (tool.style.hatchScale === undefined) delete merged.hatchScale;
+      }
       next.toolDefaults = {
         ...s.toolDefaults,
-        [styleSlot]: { ...(s.toolDefaults as Record<string, object>)[styleSlot], ...tool.style },
+        [styleSlot]: merged,
       };
     }
     return next;

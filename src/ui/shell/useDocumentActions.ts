@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import type { CombineOptions } from "../../engine/documents/combine";
+import type { CombineFileEntry } from "../CombineDialog";
 import { docRegistry } from "../../engine/documents/registry";
 import { uniqueDocumentName } from "../../engine/documents/uniqueName";
 import type { SummaryOptions } from "../../engine/export/summaryReport";
@@ -120,7 +121,12 @@ export function useDocumentActions({
         setError(null);
         setLoading(true);
         const { flattenDocument } = await import("../../engine/flatten/flattenRun");
-        await flattenDocument(docId, scope, allowRecovery);
+        const outcome = await flattenDocument(docId, scope, allowRecovery);
+        if (outcome.undrawable.length > 0) {
+          setError(
+            `Flattened ${outcome.flattened} markup(s), but ${outcome.undrawable.length} could not be drawn: ${outcome.undrawable.join(", ")}.`,
+          );
+        }
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
       } finally {
@@ -150,17 +156,18 @@ export function useDocumentActions({
 
   /** File ▸ Combine… — read the chosen PDFs, staple them, write, then OPEN it. */
   const runCombine = useCallback(
-    async (files: readonly string[], options: CombineOptions) => {
+    async (files: readonly CombineFileEntry[], options: CombineOptions) => {
       setCombineError(null);
       const target = await pickSavePdf("Combined.pdf");
       if (!target) return;
       setCombineBusy(true);
       try {
         const sources = [];
-        for (const path of files) {
+        for (const item of files) {
           sources.push({
-            name: path.split(/[\\/]/).pop() ?? path,
-            bytes: new Uint8Array(await readPdfBytes(path)),
+            name: item.path.split(/[\\/]/).pop() ?? item.path,
+            bytes: new Uint8Array(await readPdfBytes(item.path)),
+            ...(item.rotate ? { rotate: item.rotate } : {}),
           });
         }
         const { combineDocuments } = await import("../../engine/documents/combine");

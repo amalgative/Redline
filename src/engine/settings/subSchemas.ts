@@ -104,6 +104,8 @@ const StyleObject = z.object({
   lineStyle: LineStyleSchema.catch("solid"),
   /** Dash / revision-cloud scale multiplier. */
   dashScale: z.number().positive().catch(1),
+  /** Explicit PDF dash array override. */
+  dashArray: z.array(z.number().nonnegative()).optional().catch(undefined),
   /** No outline — draw fill only. */
   noStroke: z.boolean().catch(false),
   /** Arrow terminator style (used by the Arrow tool). */
@@ -407,17 +409,10 @@ const BehaviorObject = z.object({
   marqueeWindowColor: z.string().catch("#00a2ff"),
   marqueeCrossingColor: z.string().catch("#00c878"),
   marqueeFlip: z.boolean().catch(false),
-  /** Page view mode: "single" (one page, pan with the wheel) or "continuous"
-   *  (the wheel steps a page at a time).
+  /** Page view mode: "single" (single sheet or spread, wheel pans) or
+   *  "continuous" (virtualized scrollable page column).
    *
-   *  ⚠⚠ **`"continuous"` is NOT Feature_list §483's "Continuous Mode"**, which
-   *  shows *all pages in a single column*. This renders ONE page and changes
-   *  what the wheel does; `layoutPages` is still called with a single page.
-   *  The UI is labelled "Scroll Through Pages" for that reason. §483 is tracked
-   *  as F1 in `docs/TODO.md` — the page-stack engine it needs
-   *  (`viewport/pageLayout.ts`, `stackTransform.ts`) is complete and unused.
-   *  ⚠ The enum VALUE stays `"continuous"`: it is persisted in user settings,
-   *  so renaming it would silently reset everyone to single-page. */
+   *  ⚠ The enum value stays `"continuous"` as persisted in user settings. */
   pageViewMode: z.enum(["single", "continuous"]).catch("single"),
   /**
    * §485 **Side-by-Side** — two pages per row.

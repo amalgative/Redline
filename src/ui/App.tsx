@@ -124,6 +124,15 @@ import {
   signDocument,
   timestampDocument,
   addLtv,
+  windowOpenPopout,
+  windowTakePopoutInit,
+  windowClosePopout,
+  windowSetTitle,
+  windowReattachToMain,
+  windowTakeReattach,
+  windowListPopouts,
+  windowFocus,
+  onPopoutReattach,
 } from "../ipc/commands";
 import { parseMarkupsPayload, MARKUPS_FORMAT_VERSION, type MarkupsPayload } from "../engine/export/pdf/payloadData";
 import { summarizeDegrades } from "../engine/export/degradeSummary";
@@ -162,6 +171,9 @@ import { useXfdfVaultStore } from "../state/xfdfVaultStore";
 import { startMcpBridge, stopMcpBridge } from "../engine/conductor/mcpBridge";
 import { newId, markupBounds, type Markup } from "../engine/scene/markup";
 import { docRegistry, ensurePageLabels, registerAuxSource, exportSourcesFor, sourceRendererFor, replaceDocumentBytes, type DocRuntime } from "../engine/documents/registry";
+import { PageRasterCache } from "../engine/documents/pageCache";
+import { readFlattenRecovery } from "../engine/flatten/flattenRecovery";
+import { useFlattenStore } from "../state/flattenStore";
 import { ThumbnailCache } from "../engine/render/ThumbnailCache";
 import { history } from "../engine/commands/history";
 import { parseSettingsChecked } from "../engine/settings/schema";
@@ -241,6 +253,9 @@ import { currentAuthor } from "../state/authorStore";
 import { startMarkupListMemory } from "./panels/markupListMemory";
 import { fileNameOf, importPdfAnnotations } from "./shell/appDocumentHelpers";
 import { usePrintActions } from "./shell/usePrintActions";
+import { useShell } from "./shell/ShellContext";
+import { ContextMenu, type ContextMenuItem } from "./common/ContextMenu";
+import { base64ToBytes, bytesToBase64, isPopoutWindow, popoutWindowTitle } from "./shell/popout";
 import { useBatchOperations } from "./shell/useBatchOperations";
 import { usePageLabelActions } from "./shell/usePageLabelActions";
 import { useOcrActions } from "./shell/useOcrActions";
@@ -610,6 +625,8 @@ async function flushSavable(
  */
 const ViewTab = (props: IDockviewPanelHeaderProps) => {
   const docId = docIdOfPanel({ params: props.params as Record<string, unknown> });
+  const shell = useShell();
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   /*
    * ⚠ `s.reasonFor(docId)`, not `s.failures[docId] ?? null` spelled out again.
    * The store already carries that exact body, with tests, and this line was
@@ -622,12 +639,35 @@ const ViewTab = (props: IDockviewPanelHeaderProps) => {
    * only an improvement where the duplicate can drift.*
    */
   const reason = useSaveHealthStore((s) => (docId ? s.reasonFor(docId) : null));
+  const menuItems: ContextMenuItem[] = [
+    ...(hasTauri() && docId
+      ? [{ label: "Pop Out to New Window", onClick: () => shell.popOutTab(docId) }]
+      : []),
+    ...(hasTauri() && shell.isPopoutWindow && docId
+      ? [{ label: "Move Tab to Main Window", onClick: () => shell.reattachTab(docId) }]
+      : []),
+    {
+      label: "Close Tab",
+      separatorBefore: hasTauri(),
+      onClick: () => void closeViewPanel(props),
+    },
+  ];
   return (
-    <DockviewDefaultTab
-      {...props}
-      closeActionOverride={() => void closeViewPanel(props)}
-      {...(reason === null ? {} : { "data-save-failed": "true", title: saveFailureTooltip(reason) })}
-    />
+    <>
+      <DockviewDefaultTab
+        {...props}
+        closeActionOverride={() => void closeViewPanel(props)}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setMenu({ x: e.clientX, y: e.clientY });
+        }}
+        {...(reason === null ? {} : { "data-save-failed": "true", title: saveFailureTooltip(reason) })}
+      />
+      {menu && (
+        <ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(null)} />
+      )}
+    </>
   );
 };
 
@@ -682,6 +722,9 @@ function selectionSize(scene: { selection: string[]; markups: Markup[] } | undef
 
 export default function App() {
   const dockApiRef = useRef<DockviewApi | null>(null);
+  const [dockReady, setDockReady] = useState(false);
+  const isPopout = useMemo(() => isPopoutWindow(), []);
+  const popoutInitStartedRef = useRef(false);
   // Set while programmatically rebuilding the layout (preset apply), so panel
   // removals from api.clear() don't trigger document teardown.
   const rebuildingRef = useRef(false);
@@ -799,6 +842,7 @@ export default function App() {
    * whether `updates.autoCheck` allows it. A no-op in a browser (`isSupported()`).
    */
   useEffect(() => {
+    if (isPopout) return;
     const tick = () =>
       void useUpdaterStore
         .getState()
@@ -809,7 +853,7 @@ export default function App() {
       window.clearTimeout(first);
       window.clearInterval(every);
     };
-  }, []);
+  }, [isPopout]);
   /* §H6b — the DocuSign send dialog. ⚠ The bytes are captured when the request
      arrives, so a document edited while the dialog is open still sends what the
      sender reviewed. */
@@ -872,6 +916,12 @@ export default function App() {
     (s) => s.documents.find((d) => d.id === s.activeDocId)?.currentPage ?? 0,
   );
   const activeDocIdReactive = useDocumentsStore((s) => s.activeDocId);
+  const activeDocName = useDocumentsStore((s) => s.documents.find((d) => d.id === s.activeDocId)?.name ?? null);
+
+  useEffect(() => {
+    if (!isPopout || !hasTauri()) return;
+    void windowSetTitle(popoutWindowTitle(activeDocName));
+  }, [isPopout, activeDocName]);
 
   /**
    * The Pages panel's selection, reactively, for the Print dialog's option list.
@@ -938,6 +988,7 @@ export default function App() {
   // MCP bridge: connect to / disconnect from the external MCP server as the
   // opt-in setting changes (settings.ai.mcpBridge). Local-only, off by default.
   useEffect(() => {
+    if (isPopout) return;
     const apply = () => {
       const b = useSettingsStore.getState().settings.ai.mcpBridge;
       if (b.enabled && b.url) startMcpBridge(b.url);
@@ -949,7 +1000,7 @@ export default function App() {
       unsub();
       stopMcpBridge();
     };
-  }, []);
+  }, [isPopout]);
 
   // DEV: expose stores + the conductor for debugging/verification in a plain
   // browser (the conductor is also reachable in prod via the Tauri bridge).
@@ -1306,6 +1357,7 @@ export default function App() {
    * what was on disk — the feature would silently never have anything to offer.
    */
   useEffect(() => {
+    if (isPopout) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let unsub: (() => void) | undefined;
     /**
@@ -1339,7 +1391,7 @@ export default function App() {
       if (timer) clearTimeout(timer);
       unsub?.();
     };
-  }, []);
+  }, [isPopout]);
 
   /**
    * Keep the session's remembered page in step with what each document shows.
@@ -1351,6 +1403,7 @@ export default function App() {
    * feature working while quietly doing half of it.
    */
   useEffect(() => {
+    if (isPopout) return;
     let seen: { id: string; path: string | null; page: number }[] = [];
     return useDocumentsStore.subscribe((st) => {
       const now = st.documents.map((d) => ({ id: d.id, path: d.path, page: d.currentPage }));
@@ -1365,7 +1418,7 @@ export default function App() {
       }
       seen = now;
     });
-  }, []);
+  }, [isPopout]);
 
   // Which providers have an API key. ⚠ NAMES only — this used to load every key
   // into a store and debounce-save the map back, which is precisely what made
@@ -1526,6 +1579,21 @@ export default function App() {
             envelope: markupsEnvelope(d.id),
           }));
           if (!(await askToBakePdf(openDocs))) return; // stay open
+          if (isPopout) {
+            await windowClosePopout();
+            return;
+          }
+          const popouts = await windowListPopouts();
+          if (popouts.length > 0) {
+            const ok = await confirmAction({
+              message: `${popouts.length} detached document window${popouts.length === 1 ? " is" : "s are"} still open. Close all windows and quit? Any unsaved changes in detached windows will be discarded.`,
+              confirmLabel: "Quit all windows",
+            });
+            if (!ok) {
+              void windowFocus(popouts[0].label);
+              return;
+            }
+          }
           await invoke("license_quit");
         })
         .then(
@@ -1541,7 +1609,7 @@ export default function App() {
       window.removeEventListener("beforeunload", onBeforeUnload);
       unlisten?.();
     };
-  }, []);
+  }, [isPopout]);
 
   // Document autosave: persist EVERY unsaved document's markups to its .amed on
   // the configured interval (app.autoSaveInterval seconds; 0 = off / manual
@@ -2449,7 +2517,7 @@ export default function App() {
   const finishOpen = useCallback(
     async (
       pdfBytes: ArrayBuffer,
-      opts: { path: string | null; amedPath: string | null; name: string; markupsRaw: string | null },
+      opts: { path: string | null; amedPath: string | null; name: string; markupsRaw: string | null; preferRawMarkups?: boolean },
     ) => {
       /**
        * §H11.3 — refuse a rights-managed file BEFORE anything renders.
@@ -2527,20 +2595,35 @@ export default function App() {
        * the very prompt this exists for, on exactly the documents that need it.
        */
       let payloadFromPdf = false;
-      try {
-        payload = await renderer.getEmbeddedMarkups();
-        payloadFromPdf = payload !== null;
-      } catch (e) {
-        setError(
-          `This document's markup record could not be read (${e instanceof Error ? e.message : String(e)}). ` +
-            `Any markups already inside it are NOT shown, and this file cannot be saved.`,
-        );
-      }
-      if (!payload && opts.markupsRaw) {
+      if (opts.preferRawMarkups && opts.markupsRaw) {
         try {
           payload = parseMarkupsPayload(JSON.parse(opts.markupsRaw));
         } catch {
           /* ignore corrupt markups */
+        }
+        try {
+          const embedded = await renderer.getEmbeddedMarkups();
+          const curMarkups = payload?.markups ?? [];
+          payloadFromPdf = embedded ? JSON.stringify(embedded.markups) === JSON.stringify(curMarkups) : curMarkups.length === 0;
+        } catch {
+          payloadFromPdf = false;
+        }
+      } else {
+        try {
+          payload = await renderer.getEmbeddedMarkups();
+          payloadFromPdf = payload !== null;
+        } catch (e) {
+          setError(
+            `This document's markup record could not be read (${e instanceof Error ? e.message : String(e)}). ` +
+              `Any markups already inside it are NOT shown, and this file cannot be saved.`,
+          );
+        }
+        if (!payload && opts.markupsRaw) {
+          try {
+            payload = parseMarkupsPayload(JSON.parse(opts.markupsRaw));
+          } catch {
+            /* ignore corrupt markups */
+          }
         }
       }
       const markups = payload?.markups ?? [];
@@ -2554,7 +2637,7 @@ export default function App() {
       docRegistry.set(id, {
         renderer,
         pdfBytes,
-        pages: new Map([[0, page]]),
+        pages: new PageRasterCache([[0, page]]),
         pageSizes: new Map([[0, { width: page.width, height: page.height }]]),
         thumbnails: new ThumbnailCache((logical, w) => {
           // Resolve the LOGICAL page → its source page + rotation (or a blank),
@@ -2585,6 +2668,15 @@ export default function App() {
         useFlagsStore.getState().setDoc(id, payload.flags);
       if (payload?.links && !isEmptyDocLinks(payload.links))
         useLinksStore.getState().setDoc(id, payload.links);
+      const flatRec = await readFlattenRecovery(pdfBytes.slice(0)).catch(() => null);
+      if (flatRec) {
+        useFlattenStore.getState().setDoc(id, {
+          bytes: null,
+          markups: flatRec.markups,
+          pageModel: null,
+          count: flatRec.count,
+        });
+      }
       // §1719 — a PDF authored elsewhere shows its own Named Destinations as
       // Places. In the background, and AFTER the payload's own links are set, so
       // `mergePdfPlaces` can let an authored Place win a name clash. Failure is
@@ -2754,8 +2846,8 @@ export default function App() {
           ...(pos ? { position: pos } : {}),
         });
       }
-      // Only a real, reopenable path belongs in the Open Recent list.
-      if (opts.path) {
+      // Only a real, reopenable path belongs in the Open Recent list (skipped in popouts).
+      if (opts.path && !isPopout) {
         useRecentFilesStore.getState().record({ path: opts.path, name: opts.name });
         useSessionStore.getState().open({ path: opts.path, name: opts.name });
       }
@@ -2775,7 +2867,7 @@ export default function App() {
        */
       return id;
     },
-    [],
+    [isPopout],
   );
 
   // Open a document from a known filesystem path (File ▸ Open on desktop, Open
@@ -2877,6 +2969,7 @@ export default function App() {
    * feature was doing before this.
    */
   useEffect(() => {
+    if (isPopout) return;
     let cancelled = false;
     const openAll = (paths: readonly string[]) => {
       for (const p of paths) if (!cancelled) void openPath(p);
@@ -2891,7 +2984,7 @@ export default function App() {
       cancelled = true;
       un?.();
     };
-  }, [openPath]);
+  }, [isPopout, openPath]);
 
 
   // Open a document from bytes the user picked in the browser (web preview build,
@@ -2949,6 +3042,19 @@ export default function App() {
     setNotice,
     setLoading,
   });
+
+  useEffect(() => {
+    const onCombineKey = (e: KeyboardEvent) => {
+      if (fileDialogShowing()) return;
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.shiftKey && e.key.toLowerCase() === "m") {
+        e.preventDefault();
+        setCombineError(null);
+        setCombineOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onCombineKey);
+    return () => window.removeEventListener("keydown", onCombineKey);
+  }, [setCombineError, setCombineOpen]);
 
   // Document ▸ Extract Pages: bake the active doc (markups + page order/rotation
   // flattened), copy the chosen LOGICAL pages into a new PDF, and save/download
@@ -3812,6 +3918,134 @@ export default function App() {
     addActivityPanel(api, s.theme.scale ?? 1, s.layout.activityBar);
   }, []);
 
+  const buildPopoutPayload = useCallback(async (targetDocId?: string) => {
+    const id = targetDocId ?? useDocumentsStore.getState().activeDocId;
+    if (!id) return null;
+    const doc = useDocumentsStore.getState().documents.find((d) => d.id === id);
+    const rt = docRegistry.get(id);
+    if (!doc || !rt) return null;
+    const envelope = markupsEnvelope(id);
+    if (doc.amedPath && isUnsaved(id, envelope)) {
+      await flushSavable([{ id, name: doc.name, amedPath: doc.amedPath, envelope }]);
+    }
+    return {
+      id,
+      meta: {
+        name: doc.name,
+        path: doc.path,
+        amedPath: doc.amedPath,
+        currentPage: doc.currentPage,
+        markupsRaw: envelope,
+      },
+      pdfBase64: bytesToBase64(new Uint8Array(rt.pdfBytes)),
+    };
+  }, []);
+
+  const detachDocPanels = useCallback((docId: string) => {
+    const api = dockApiRef.current;
+    if (!api) return;
+    for (const p of api.panels.filter((panel) => docIdOfPanel(panel) === docId)) {
+      api.removePanel(p);
+    }
+  }, []);
+
+  const openPopoutTransfer = useCallback(
+    async (transfer: {
+      meta: { path: string | null; amedPath: string | null; name: string; currentPage: number; markupsRaw: string | null };
+      pdfBase64: string;
+    }) => {
+      try {
+        setLoading(true);
+        const bytes = base64ToBytes(transfer.pdfBase64);
+        const ab = bytes.slice().buffer;
+        const openedId = await finishOpen(ab, {
+          path: transfer.meta.path,
+          amedPath: transfer.meta.amedPath,
+          name: transfer.meta.name,
+          markupsRaw: transfer.meta.markupsRaw,
+          preferRawMarkups: true,
+        });
+        if (openedId && transfer.meta.currentPage > 0) {
+          useDocumentsStore.getState().setCurrentPage(openedId, transfer.meta.currentPage);
+        }
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [finishOpen, setError, setLoading],
+  );
+
+  const popOutTab = useCallback(
+    (targetDocId?: string) => {
+      if (!hasTauri()) return;
+      void (async () => {
+        try {
+          const payload = await buildPopoutPayload(targetDocId);
+          if (!payload) return;
+          await windowOpenPopout(payload.meta, payload.pdfBase64);
+          detachDocPanels(payload.id);
+        } catch (e) {
+          setError(e instanceof Error ? e.message : String(e));
+        }
+      })();
+    },
+    [buildPopoutPayload, detachDocPanels, setError],
+  );
+
+  const reattachTab = useCallback(
+    (targetDocId?: string) => {
+      if (!hasTauri() || !isPopout) return;
+      void (async () => {
+        try {
+          const payload = await buildPopoutPayload(targetDocId);
+          if (!payload) return;
+          await windowReattachToMain(payload.meta, payload.pdfBase64);
+          detachDocPanels(payload.id);
+          if (useDocumentsStore.getState().documents.length === 0) {
+            await windowClosePopout();
+          }
+        } catch (e) {
+          setError(e instanceof Error ? e.message : String(e));
+        }
+      })();
+    },
+    [buildPopoutPayload, detachDocPanels, isPopout, setError],
+  );
+
+  const focusMainWindow = useCallback(() => {
+    if (!hasTauri()) return;
+    void windowFocus("main").catch((e) => setError(e instanceof Error ? e.message : String(e)));
+  }, [setError]);
+
+  useEffect(() => {
+    if (!dockReady || !isPopout || !hasTauri() || popoutInitStartedRef.current) return;
+    popoutInitStartedRef.current = true;
+    void windowTakePopoutInit().then((transfer) => {
+      if (transfer) return openPopoutTransfer(transfer);
+    });
+  }, [dockReady, isPopout, openPopoutTransfer]);
+
+  useEffect(() => {
+    if (isPopout || !hasTauri()) return;
+    let cancelled = false;
+    let un: (() => void) | undefined;
+    void onPopoutReattach((token) => {
+      if (cancelled) return;
+      void windowTakeReattach(token).then((transfer) => {
+        if (transfer && !cancelled) return openPopoutTransfer(transfer);
+      });
+    }).then((u) => {
+      if (cancelled) u();
+      else un = u;
+    });
+    return () => {
+      cancelled = true;
+      un?.();
+    };
+  }, [isPopout, openPopoutTransfer]);
+
   const shell: ShellApi = useMemo(
     () => ({
       newPdf: () => setNewPdfOpen(true),
@@ -4006,8 +4240,12 @@ export default function App() {
       switchView,
       balanceSplits,
       unsplit,
+      isPopoutWindow: isPopout,
+      popOutTab,
+      reattachTab,
+      focusMainWindow,
     }),
-    [openDocument, openPath, saveDocument, saveDocumentAs, exportMarkups, importMarkups, togglePanel, toggleTools, toggleActivityBar, applyLayout, newView, splitView, toggleSplit, switchView, balanceSplits, unsplit],
+    [openDocument, openPath, saveDocument, saveDocumentAs, exportMarkups, importMarkups, togglePanel, toggleTools, toggleActivityBar, applyLayout, newView, splitView, toggleSplit, switchView, balanceSplits, unsplit, isPopout, popOutTab, reattachTab, focusMainWindow],
   );
 
   const onDockReady = useCallback((event: DockviewReadyEvent) => {
@@ -4043,6 +4281,7 @@ export default function App() {
       const stillOpen = api.panels.some((p) => docIdOfPanel(p) === docId);
       if (stillOpen) return;
       docRegistry.get(docId)?.thumbnails.dispose();
+      docRegistry.get(docId)?.pages.clear();
       docRegistry.get(docId)?.sources?.forEach((s) => s.renderer.destroy());
       docRegistry.delete(docId);
       useSceneStore.getState().destroyScene(docId);
@@ -4052,6 +4291,7 @@ export default function App() {
       useSpacesStore.getState().clearDoc(docId);
       useXfdfVaultStore.getState().clearDoc(docId);
       usePageModelStore.getState().clearDoc(docId);
+      useFlattenStore.getState().clearDoc(docId);
       /* ⚠⚠ `forgetDocumentState`, not `forgetDoc` alone. The version store was
          the ONE kind of per-document state this handler did not drop —
          `amedStore`'s cache grew by an entry per document opened and was never
@@ -4097,6 +4337,7 @@ export default function App() {
       bumpLayout((n) => n + 1);
       bus.emit("layout:changed", undefined);
     });
+    setDockReady(true);
   }, [tryOpenStartupPanel]);
 
   return (
@@ -5212,12 +5453,12 @@ export default function App() {
             <BatchDialog
               open
               kind={batchKind}
-              available={hasTauri()}
+              available
               files={batchFiles}
               previewOp={previewBatchOp}
-              onPickFiles={() => void pickDocuments().then(setBatchFiles)}
+              onPickFiles={() => void pickDocuments().then((picked) => { if (picked.length) setBatchFiles(picked); })}
               replacements={slipFiles}
-              onPickReplacements={() => void pickDocuments().then(setSlipFiles)}
+              onPickReplacements={() => void pickDocuments().then((picked) => { if (picked.length) setSlipFiles(picked); })}
               onRunSlip={() => void runSlipSheetOp()}
               onRunLink={() => void runBatchLinkOp()}
               onRunCompare={() => void runBatchCompareOp()}
@@ -5244,9 +5485,9 @@ export default function App() {
           {macroOpen && (
             <MacroRunnerDialog
               open
-              available={hasTauri()}
+              available
               files={macroFiles}
-              onPickFiles={() => void pickDocuments().then(setMacroFiles)}
+              onPickFiles={() => void pickDocuments().then((picked) => { if (picked.length) setMacroFiles(picked); })}
               macroText={macroText}
               onMacroText={setMacroText}
               onLoadMacro={() => {

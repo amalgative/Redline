@@ -6,6 +6,7 @@ import { parseMacro } from "../../engine/macro/macro";
 import { conductor } from "../../engine/conductor/conductor";
 import { docRegistry } from "../../engine/documents/registry";
 import { PdfJsRenderer } from "../../engine/render/PdfJsRenderer";
+import { summarize } from "../../engine/batch/batch";
 import { ocrPage, pickSaveDirectory, readPdfBytes, signDocument, writeFileBytes } from "../../ipc/commands";
 import { currentAuthor } from "../../state/authorStore";
 import { useDocumentsStore } from "../../state/documentsStore";
@@ -488,77 +489,26 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
         setBatchResults(null);
         const dir = await pickSaveDirectory();
         if (dir === null) return;
-        const [{ runOcr, describeOcr }, { appendTextLayer }, { summarize }] = await Promise.all([
-          import("../../engine/ocr/pipeline"),
-          import("../../engine/ocr/textLayer"),
-          import("../../engine/batch/batch"),
+        const [{ loadPdfJsOcrDoc, runBatchOcr }, inputs] = await Promise.all([
+          import("../../engine/batch/batchOcr"),
+          readBatchFiles(batchFiles),
         ]);
-        const results: BatchFileResult[] = [];
-        const outputs: { name: string; bytes: Uint8Array }[] = [];
-        for (let i = 0; i < batchFiles.length; i++) {
-          const path = batchFiles[i];
-          const name = path.split(/[\\/]/).pop() ?? path;
-          setBatchRunning({ index: i, total: batchFiles.length, name });
-          const r = new PdfJsRenderer();
-          try {
-            const raw = await readPdfBytes(path);
-            await r.load(raw.slice(0));
-            const count = r.pageCount();
-            const sizes = new Map<number, { width: number; height: number }>();
-            for (let p = 0; p < count; p++) {
-              const sz = await r.pageSize(p);
-              if (sz) sizes.set(p, { width: sz.width, height: sz.height });
-            }
-            let written: Uint8Array | null = null;
-            const res = await runOcr(
-              Array.from({ length: count }, (_, p) => p),
-              opts.lang,
-              {
-                pageSize: (p) => sizes.get(p) ?? null,
-                existingText: (p) => r.getPageText(p),
-                raster: async (p, scale) => {
-                  const rendered = await r.renderPage(p, scale, 0);
-                  if (rendered.bitmap instanceof HTMLCanvasElement) {
-                    return rendered.bitmap.toDataURL("image/png");
-                  }
-                  const c = document.createElement("canvas");
-                  const rs = rendered.renderScale ?? scale;
-                  c.width = Math.max(1, Math.round(rendered.width * rs));
-                  c.height = Math.max(1, Math.round(rendered.height * rs));
-                  const ctx = c.getContext("2d");
-                  if (!ctx) return null;
-                  ctx.drawImage(rendered.bitmap, 0, 0, c.width, c.height);
-                  return c.toDataURL("image/png");
-                },
-                recognise: (imageBase64, lang, dpi, pageRotation) =>
-                  ocrPage({ imageBase64, lang, dpi, pageRotation }),
-                source: () => new Uint8Array(raw),
-                append: async (source, byPage) => {
-                  const appended = await appendTextLayer(source, byPage);
-                  return { bytes: appended.bytes, wordsPlaced: appended.wordsPlaced };
-                },
-                write: async (bytes) => {
-                  written = bytes;
-                },
-                deskew: deskewPngDataUrl,
-              },
-              { targetDpi: opts.dpi, deskew: opts.deskew },
-            );
-            if (written) {
-              await writeFileBytes(dir ? `${dir}/${name}` : name, written);
-              outputs.push({ name, bytes: written });
-              results.push({ input: name, outputs: [name], note: describeOcr(res) });
-            } else {
-              results.push({ input: name, outputs: [], note: describeOcr(res) });
-            }
-          } catch (e) {
-            results.push({ input: name, outputs: [], error: e instanceof Error ? e.message : String(e) });
-          } finally {
-            r.destroy();
-          }
+        const res = await runBatchOcr(
+          inputs,
+          opts,
+          {
+            loadDoc: loadPdfJsOcrDoc,
+            recognise: (imageBase64, lang, dpi, pageRotation) =>
+              ocrPage({ imageBase64, lang, dpi, pageRotation }),
+            deskew: deskewPngDataUrl,
+          },
+          (index, total, name) => setBatchRunning({ index, total, name }),
+        );
+        for (const f of res.files) {
+          await writeFileBytes(dir ? `${dir}/${f.name}` : f.name, f.bytes);
         }
-        setBatchResults(results);
-        setBatchSummary(summarize({ files: outputs, results }));
+        setBatchResults(res.results);
+        setBatchSummary(summarize(res));
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
       } finally {

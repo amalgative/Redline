@@ -94,4 +94,47 @@ mod tests {
             "the app's own window must still be granted, or this guard is passing because nothing is",
         );
     }
+
+    fn window_pattern_matches(pattern: &str, label: &str) -> bool {
+        if let Some(prefix) = pattern.strip_suffix('*') {
+            label.starts_with(prefix)
+        } else {
+            pattern == label
+        }
+    }
+
+    #[test]
+    fn no_capability_file_reaches_the_signing_window() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/capabilities");
+        let entries = std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{dir}: {e}"));
+        let mut checked = Vec::new();
+        for entry in entries {
+            let path = entry.expect("dir entry").path();
+            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            let file_name = path.file_name().unwrap().to_string_lossy().to_string();
+            let raw = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+            let v: serde_json::Value = serde_json::from_str(&raw).expect("capability file must be valid JSON");
+            let windows = v
+                .get("windows")
+                .and_then(|w| w.as_array())
+                .unwrap_or_else(|| panic!("{file_name} must declare a `windows` array"));
+            assert!(!windows.is_empty(), "{file_name} must name at least one window");
+            for w in windows {
+                let pat = w.as_str().unwrap_or_else(|| panic!("{file_name} has non-string window entry"));
+                assert_ne!(pat, "*", "{file_name} must not grant `*` to all windows");
+                assert!(
+                    !window_pattern_matches(pat, SIGNING_WINDOW_LABEL),
+                    "{file_name} window pattern `{pat}` matches `{SIGNING_WINDOW_LABEL}`",
+                );
+            }
+            checked.push(file_name);
+        }
+        assert!(checked.contains(&"default.json".to_string()));
+        assert!(checked.contains(&"popout.json".to_string()));
+        assert!(window_pattern_matches("popout-*", "popout-1"));
+        assert!(!window_pattern_matches("popout-*", SIGNING_WINDOW_LABEL));
+        assert!(!window_pattern_matches("popout-*", "main"));
+    }
 }

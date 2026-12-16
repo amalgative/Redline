@@ -228,6 +228,14 @@ export interface ShellApi {
   balanceSplits: () => void;
   /** §507 — eliminate the current split. ⚠ Panes are MOVED, never closed. */
   unsplit: () => void;
+  /** True inside a detached document pop-out window (`popout-*`). */
+  isPopoutWindow: boolean;
+  /** Detach a document tab into its own OS window (desktop only). */
+  popOutTab: (docId?: string) => void;
+  /** Move a document tab from a pop-out window back into the main window. */
+  reattachTab: (docId?: string) => void;
+  /** Bring the main application window to the foreground. */
+  focusMainWindow: () => void;
 }
 
 export const ShellContext = createContext<ShellApi | null>(null);

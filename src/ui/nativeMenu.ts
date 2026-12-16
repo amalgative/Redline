@@ -25,6 +25,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { isPopoutWindow } from "./shell/popout";
 
 /** Is this the macOS build? ⚠ Same test `MenuBar.tsx` already uses for ⌘ vs Ctrl. */
 export function isMac(): boolean {
@@ -205,6 +206,7 @@ export async function syncNativeMenu(
   const json = JSON.stringify(tree);
   if (json === lastJson) return;
   lastJson = json;
+  if (isPopoutWindow()) return;
   try {
     await invoke("set_app_menu", { menus: tree });
     if (!installed) {

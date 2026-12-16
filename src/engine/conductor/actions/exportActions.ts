@@ -665,7 +665,7 @@ export function registerExportActions(): void {
     name: "flatten.apply",
     title: "Flatten markups into the page",
     description:
-      "Bake markups into the page content so they can no longer be selected, edited or removed (§295). Call this when the user wants markups made permanent before issuing a set, or wants a drawing nobody can alter. ⚠ This is NOT undoable with ⌘Z. With `allowRecovery` (the default) flatten.revert can put it back for the rest of this session; with `allowRecovery: false` it is permanent immediately. ⚠ Recovery is held IN MEMORY and is lost when the document closes or the app restarts — treat it as an undo for right now, not as a safety net.",
+      "Bake markups into the page content so they can no longer be selected, edited or removed (§295). Call this when the user wants markups made permanent before issuing a set, or wants a drawing nobody can alter. ⚠ This is NOT undoable with ⌘Z. With `allowRecovery` (the default) recovery metadata is saved in the PDF so flatten.revert can restore the markups even after saving and reopening; with `allowRecovery: false` it is permanent immediately and strips prior recovery.",
     kind: "effect",
     params: z.object({
       docId: z.string().optional(),
@@ -697,7 +697,7 @@ export function registerExportActions(): void {
         };
       }
       const base = recover
-        ? "flatten.revert can restore this for the rest of this session only."
+        ? "flatten.revert can restore these markups (saved in the PDF so recovery persists across reopen when saved)."
         : "Flattened permanently — there is no way back to the editable markups.";
       // ⚠⚠ A markup the draw path could not bake has left the scene and is NOT
       // in the page either, so silence here would report a clean flatten over
@@ -715,7 +715,7 @@ export function registerExportActions(): void {
     name: "flatten.revert",
     title: "Unflatten",
     description:
-      "Put back exactly what the last recoverable flatten took (§297) — the markups become editable again and the page content returns to what it was. Call this when the user regrets a flatten. ⚠ Only works while the document has stayed open: recovery is held in memory, not saved with the file. Returns `restored: null` when there is nothing to undo, which means the document was never flattened OR was flattened without recovery — those are different situations and neither is an error.",
+      "Put back exactly what recoverable flattens took (§297) — the markups become editable again and the flattened page streams are removed. Call this when the user regrets a flatten. Works both in-session and after saving and reopening when `allowRecovery` was enabled. Returns `restored: null` when there is nothing to undo, which means the document was never flattened OR was flattened without recovery — those are different situations and neither is an error.",
     kind: "effect",
     params: z.object({ docId: z.string().optional() }),
     handler: async ({ docId }) => {
@@ -728,7 +728,7 @@ export function registerExportActions(): void {
         ...(restored === null
           ? {
               note:
-                "Nothing to unflatten — this document has not been flattened in this session, " +
+                "Nothing to unflatten — this document has no persisted or session flatten recovery, " +
                 "or was flattened with recovery turned off.",
             }
           : { expected: available }),

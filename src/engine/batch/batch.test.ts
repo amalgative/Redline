@@ -889,6 +889,19 @@ test("reduce, repair, flatten, and summary describe themselves and handle plain 
   const flatMarked = await runBatch([{ name: "marked.pdf", bytes: marked }], { kind: "flatten" });
   assert.equal(flatMarked.files.length, 1);
   assert.match(flatMarked.results[0].note ?? "", /1 markup flattened/);
+  const flatPayload = await (await import("../export/exportPdf.ts")).readMarkupsPayload(flatMarked.files[0].bytes);
+  assert.equal(flatPayload?.markups.length ?? 0, 0, "batch flatten clears editable markups so they do not double-draw");
+
+  const flatRecoverable = await runBatch([{ name: "marked.pdf", bytes: marked }], {
+    kind: "flatten",
+    allowRecovery: true,
+  });
+  assert.equal(flatRecoverable.files.length, 1);
+  assert.match(flatRecoverable.results[0].note ?? "", /recoverable/);
+  const recBytes = flatRecoverable.files[0].bytes;
+  const recAb = recBytes.buffer.slice(recBytes.byteOffset, recBytes.byteOffset + recBytes.byteLength) as ArrayBuffer;
+  const flatRec = await (await import("../flatten/flattenRecovery.ts")).readFlattenRecovery(recAb);
+  assert.equal(flatRec?.count, 1);
 
   const sumMarked = await runBatch([{ name: "marked.pdf", bytes: marked }], {
     kind: "summary",

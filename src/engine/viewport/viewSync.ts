@@ -132,6 +132,30 @@ export function followerViewport(
 }
 
 /**
+ * Convert a stack-space viewport into page-local coordinates anchored at `box`'s
+ * top-left origin so multi-page/spread viewports sync cleanly across panes.
+ */
+export function toPageLocalViewport(vp: ViewportState, box: { x: number; y: number }): ViewportState {
+  return {
+    scale: vp.scale,
+    offsetX: vp.offsetX + box.x * vp.scale,
+    offsetY: vp.offsetY + box.y * vp.scale,
+  };
+}
+
+/**
+ * Re-anchor a page-local viewport computed by `followerViewport` back into the
+ * follower's stack at `box`.
+ */
+export function fromPageLocalViewport(localVp: ViewportState, box: { x: number; y: number }): ViewportState {
+  return {
+    scale: localVp.scale,
+    offsetX: localVp.offsetX - box.x * localVp.scale,
+    offsetY: localVp.offsetY - box.y * localVp.scale,
+  };
+}
+
+/**
  * Whether the two sync modes may be on together.
  *
  * ⚠ They may not: §511 is *"without regard to page index"* and §509 is *"by

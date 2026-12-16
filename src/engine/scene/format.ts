@@ -18,6 +18,11 @@ const STYLE_KEYS = [
   "fillOpacity",
   "lineStyle",
   "dashScale",
+  "dashArray",
+  "customLine",
+  "hatch",
+  "hatchScale",
+  "customHatch",
   "noStroke",
   "arrowHead",
   "leaderColor",
@@ -81,6 +86,27 @@ export function applyFormat(m: Markup, fmt: MarkupFormat): Markup {
     if (!isText && TEXT_KEY_SET.has(k)) continue;
     if (TEXT_KEY_SET.has(k)) paintedText = true;
     out[k] = v;
+  }
+  if ("lineStyle" in fmt || "customLine" in fmt || "dashArray" in fmt) {
+    if ("customLine" in fmt) {
+      delete out.dashArray;
+    } else if ("dashArray" in fmt) {
+      delete out.customLine;
+    } else {
+      delete out.customLine;
+      delete out.dashArray;
+    }
+  }
+  if ("fillColor" in fmt || "hatch" in fmt || "customHatch" in fmt) {
+    if ("customHatch" in fmt) {
+      delete out.hatch;
+    } else if ("hatch" in fmt) {
+      delete out.customHatch;
+    } else {
+      delete out.hatch;
+      delete out.customHatch;
+      if (!("hatchScale" in fmt)) delete out.hatchScale;
+    }
   }
   if (isText && paintedText) delete out.spans;
   return out as unknown as Markup;

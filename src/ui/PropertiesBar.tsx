@@ -562,52 +562,55 @@ export function PropertiesBar() {
         </span>
       )}
 
-      {ctrls.lineStyle && (
-        <span className="props-group">
-          <Select<string>
-            value={lineStyleChoiceValue(shape, styleTypes, lineStyleSets)}
-            ariaLabel="Line style"
-            tooltip="Line style" tooltipPlacement={tip}
-            /**
-             * ⚠⚠ **`dashArray: undefined` alongside it, and that is the whole
-             * reason the carried array is safe.** An imported markup can hold a
-             * foreign file's own dash, which WINS over `lineStyle`
-             * (`render/dash.ts`) — so picking a style without clearing it would
-             * change the enum and draw exactly the same line. A dropdown that
-             * does nothing is this repo's §H7 rule inverted: a control enabled
-             * for no reason that does nothing when used.
-             */
-            onChange={(v) => {
-              /* §725 — each entry carries its patch (`lineStyleChoices`): a built-in clears
-                 `customLine` as well as `dashArray`, a custom style sets its snapshot. */
-              const choice = lineStyleChoices(shape, styleTypes, lineStyleSets).find((c) => c.value === v);
-              if (!choice || choice.value === "custom:kept") return;
-              edit(choice.patch, () => setToolShape(choice.patch), true);
-            }}
-            options={lineStyleChoices(shape, styleTypes, lineStyleSets).map(({ value, label }) => ({ value, label }))}
-          />
-          {shape.lineStyle !== "solid" && (
-            <Tooltip placement={tip} content="Line pattern scale (dash / cloud size)">
-              <label className="props-ctl">
-                <span className="props-ico">⇔</span>
-                <input
-                  type="range"
-                  aria-label="Line pattern scale"
-                  min={0.25}
-                  max={4}
-                  step={0.25}
-                  value={shape.dashScale ?? 1}
-                  onChange={(e) => {
-                    const dashScale = Number(e.target.value);
-                    edit({ dashScale }, () => setToolShape({ dashScale }), false);
-                  }}
-                  onMouseUp={() => hasSel && commit()}
-                />
-              </label>
-            </Tooltip>
-          )}
-        </span>
-      )}
+      {ctrls.lineStyle && (() => {
+        const activeLineChoice = lineStyleChoiceValue(shape, styleTypes, lineStyleSets);
+        return (
+          <span className="props-group">
+            <Select<string>
+              value={activeLineChoice}
+              ariaLabel="Line style"
+              tooltip="Line style" tooltipPlacement={tip}
+              /**
+               * ⚠⚠ **`dashArray: undefined` alongside it, and that is the whole
+               * reason the carried array is safe.** An imported markup can hold a
+               * foreign file's own dash, which WINS over `lineStyle`
+               * (`render/dash.ts`) — so picking a style without clearing it would
+               * change the enum and draw exactly the same line. A dropdown that
+               * does nothing is this repo's §H7 rule inverted: a control enabled
+               * for no reason that does nothing when used.
+               */
+              onChange={(v) => {
+                /* §725 — each entry carries its patch (`lineStyleChoices`): a built-in clears
+                   `customLine` as well as `dashArray`, a custom style sets its snapshot. */
+                const choice = lineStyleChoices(shape, styleTypes, lineStyleSets).find((c) => c.value === v);
+                if (!choice || choice.value === "custom:kept") return;
+                edit(choice.patch, () => setToolShape(choice.patch), true);
+              }}
+              options={lineStyleChoices(shape, styleTypes, lineStyleSets).map(({ value, label }) => ({ value, label }))}
+            />
+            {shape.lineStyle !== "solid" && !activeLineChoice.startsWith("custom:") && (
+              <Tooltip placement={tip} content="Line pattern scale (dash / cloud size)">
+                <label className="props-ctl">
+                  <span className="props-ico">⇔</span>
+                  <input
+                    type="range"
+                    aria-label="Line pattern scale"
+                    min={0.25}
+                    max={4}
+                    step={0.25}
+                    value={shape.dashScale ?? 1}
+                    onChange={(e) => {
+                      const dashScale = Number(e.target.value);
+                      edit({ dashScale }, () => setToolShape({ dashScale }), false);
+                    }}
+                    onMouseUp={() => hasSel && commit()}
+                  />
+                </label>
+              </Tooltip>
+            )}
+          </span>
+        );
+      })()}
 
       {type === "arrow" && (
         <span className="props-group">

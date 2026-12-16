@@ -114,7 +114,7 @@ export function paintHatch(
   scale: number,
   vp: ViewportState,
   pageHeight: number,
-): void {
+): boolean {
   /*
    * §796 — a CUSTOM pattern wins over the built-in name (`customHatchOf` is its one reader).
    * ⚠ Walked in PAGE space (PDF points, y-up) and anchored to the page origin, then mapped
@@ -125,13 +125,13 @@ export function paintHatch(
   if (custom) {
     const k = (m as { hatchScale?: number }).hatchScale ?? 1;
     // ⚠ Lines closer than two pixels are mush, and the walk would be enormous: skipped, as the built-in's sub-2px cell is.
-    if (!(finestSpacing(custom) * k * scale >= 2)) return;
+    if (!(finestSpacing(custom) * k * scale >= 2)) return false;
     const a = screenToPdf(vp, pageHeight, bounds.x, bounds.y);
     const b = screenToPdf(vp, pageHeight, bounds.x + bounds.w, bounds.y + bounds.h);
     const segs = customHatchSegments(custom, { x0: Math.min(a.x, b.x), y0: Math.min(a.y, b.y), x1: Math.max(a.x, b.x), y1: Math.max(a.y, b.y) }, k);
-    if (!segs) return; // ⚠ all or nothing — see customHatchSegments
+    if (!segs) return false; // ⚠ all or nothing — see customHatchSegments
     ctx.save();
-    ctx.clip();
+    ctx.clip("evenodd");
     ctx.globalAlpha = m.strokeOpacity;
     ctx.strokeStyle = m.strokeColor;
     ctx.lineWidth = Math.max(0.5, 0.6 * scale);
@@ -145,17 +145,17 @@ export function paintHatch(
     }
     ctx.stroke();
     ctx.restore();
-    return;
+    return true;
   }
   const hatch = (m as { hatch?: string }).hatch;
   const fillColor = (m as { fillColor?: string | null }).fillColor;
-  if (!hatch || !fillColor) return;
+  if (!hatch || !fillColor) return false;
   const cell = hatchCell((m as { hatchScale?: number }).hatchScale) * scale;
   // ⚠ A sub-pixel cell would loop hundreds of thousands of times for one shape
   // at low zoom, and is not legible anyway — dropped rather than drawn as mush.
-  if (!Number.isFinite(cell) || cell < 2) return;
+  if (!Number.isFinite(cell) || cell < 2) return false;
   ctx.save();
-  ctx.clip();
+  ctx.clip("evenodd");
   ctx.globalAlpha = m.strokeOpacity;
   // ⚠ Floored to a cell boundary so the tiling is STABLE as the shape moves;
   // otherwise the pattern crawls under a dragged markup.
@@ -170,6 +170,7 @@ export function paintHatch(
     }
   }
   ctx.restore();
+  return true;
 }
 
 /**
