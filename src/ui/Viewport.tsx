@@ -253,6 +253,7 @@ export function Viewport({
   /** ⚠ A ref, read on the hot commit path — a subscription there would be one
    *  commit stale and would broadcast under the previous mode. */
   const syncModeRef = useRef<ViewSyncMode>("off");
+  const [syncCursor, setSyncCursor] = useState<{ x: number; y: number } | null>(null);
   const vpRef = useRef<ViewportState>({ scale: 1, offsetX: 0, offsetY: 0 });
   const spaceHeld = useRef(false);
   /**
@@ -3260,7 +3261,48 @@ export function Viewport({
   const viewSyncSetting = useSettingsStore((st) => st.settings.behavior.viewSync);
   useEffect(() => {
     syncModeRef.current = viewSyncSetting;
+    if (viewSyncSetting === "off") {
+      setSyncCursor(null);
+      return;
+    }
+    if (isActive()) {
+      const box = pageBox(pageStack(), pageIndexRef.current);
+      const st = stackRef.current;
+      if (box && st) {
+        bus.emit("viewsync:leader", {
+          paneId: paneIdRef.current,
+          docId: docIdRef.current,
+          page: pageIndexRef.current,
+          viewport: toPageLocalViewport(vpRef.current, box),
+          sheet: { width: box.width, height: box.height },
+          surface: { width: st.cssSize.w, height: st.cssSize.h },
+        });
+      }
+    }
   }, [viewSyncSetting]);
+
+  useEffect(() => {
+    return bus.on("viewsync:cursor", (msg) => {
+      const mode = syncModeRef.current;
+      if (mode === "off" || msg.paneId === paneIdRef.current) return;
+      if ("clear" in msg) {
+        setSyncCursor(null);
+        return;
+      }
+      const layout = pageStack();
+      const targetPage =
+        mode === "document"
+          ? Math.max(0, Math.min(msg.page, Math.max(0, layout.boxes.length - 1)))
+          : pageIndexRef.current;
+      const box = pageBox(layout, targetPage);
+      if (!box) {
+        setSyncCursor(null);
+        return;
+      }
+      const screen = pageToScreen(vpRef.current, layout, targetPage, msg.fx * box.width, msg.fy * box.height);
+      setSyncCursor(screen ? { x: screen.x, y: screen.y } : null);
+    });
+  }, []);
 
   /**
    * §509/§511 — follow the leader pane.
@@ -4761,6 +4803,22 @@ export function Viewport({
     const pt = docPoint(e);
     cursorCanonRef.current = pt;
     bus.emit("cursor:moved", pt ? { x: pt.x, y: pt.y } : null);
+    if (syncModeRef.current !== "off") {
+      if (pt) {
+        const box = pageBox(pageStack(), pageIndexRef.current);
+        if (box && box.width > 0 && box.height > 0) {
+          bus.emit("viewsync:cursor", {
+            paneId: paneIdRef.current,
+            docId: docIdRef.current,
+            page: pageIndexRef.current,
+            fx: pt.x / box.width,
+            fy: pt.y / box.height,
+          });
+        }
+      } else {
+        bus.emit("viewsync:cursor", { paneId: paneIdRef.current, clear: true });
+      }
+    }
     /* §H12 — tell the room where we are. ⚠ Every move, deliberately: the
        throttling is `collabPresence`'s job and it suppresses rather than
        coalescing, so a second filter here would only make the cursor step.
@@ -5407,6 +5465,9 @@ export function Viewport({
       return;
     }
     bus.emit("cursor:moved", null);
+    if (syncModeRef.current !== "off") {
+      bus.emit("viewsync:cursor", { paneId: paneIdRef.current, clear: true });
+    }
     // Drop the crosshair/ruler cursor markers when the pointer leaves the canvas.
     cursorScreenRef.current = null;
     /**
@@ -5766,6 +5827,25 @@ export function Viewport({
         >
           <div ref={scrollbarThumbRef} className="vp-scrollbar-thumb" />
         </div>
+        {syncCursor && (
+          <div
+            data-testid="viewsync-ghost-cursor"
+            aria-hidden="true"
+            style={{
+              position: "absolute",
+              left: syncCursor.x,
+              top: syncCursor.y,
+              width: 18,
+              height: 18,
+              transform: "translate(-50%, -50%)",
+              borderRadius: "50%",
+              border: "2px solid var(--accent)",
+              background: "rgba(225, 29, 72, 0.14)",
+              pointerEvents: "none",
+              zIndex: 18,
+            }}
+          />
+        )}
       </div>
       <ViewportOverlays
         docIdRef={docIdRef}

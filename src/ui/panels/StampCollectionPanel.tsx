@@ -20,7 +20,10 @@ import {
   orderByKeys,
   SYMBOL_TOOLS,
   toolBelongsToPanel,
+  importToolSet,
 } from "../../engine/toolbox/toolbox";
+import { parseToolChestBundle, serializeToolChestBundle } from "../../engine/toolbox/toolsetFormat";
+import { saveTextViaPicker } from "../../ipc/commands";
 import { getSymbol, SYMBOL_GROUPS } from "../../engine/symbols/symbols";
 import { hasStampTokens, previewStampLabel } from "../../engine/symbols/stampVars";
 import { AnyToolSwatch, SymbolSwatch, UNDO_HINT } from "./toolboxParts";
@@ -78,6 +81,58 @@ export function StampCollectionPanel({ api }: { api: DockviewPanelApi }) {
   const [createOpen, setCreateOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
+  const [importNotice, setImportNotice] = useState<{ kind: "ok" | "warn"; text: string } | null>(null);
+  const importFileRef = useRef<HTMLInputElement>(null);
+
+  const exportStampsAmtc = async (sectionFilter?: string) => {
+    const sets: { name: string; panel: "stampCollection"; tools: CustomTool[] }[] = [];
+    if (sectionFilter) {
+      const list = myStamps.filter((t) => t.section === sectionFilter);
+      if (list.length) sets.push({ name: sectionFilter, panel: "stampCollection", tools: list });
+    } else {
+      const base = myStamps.filter((t) => !t.section || !mySections.includes(t.section));
+      if (base.length) sets.push({ name: "My Stamps", panel: "stampCollection", tools: base });
+      for (const sec of mySections) {
+        const list = myStamps.filter((t) => t.section === sec);
+        if (list.length) sets.push({ name: sec, panel: "stampCollection", tools: list });
+      }
+    }
+    if (sets.length === 0) {
+      setImportNotice({ kind: "warn", text: "Create or save at least one custom stamp before exporting." });
+      return;
+    }
+    const slug = (sectionFilter || "redline-stamps").toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-|-$/g, "") || "stamps";
+    await saveTextViaPicker(`${slug}.amtc`, "amtc", serializeToolChestBundle(sectionFilter || "Redline Stamps", sets), "application/json");
+  };
+
+  const handleImportFile = async (file: File | null) => {
+    if (!file) return;
+    const text = await file.text().catch(() => null);
+    if (text === null) {
+      setImportNotice({ kind: "warn", text: `Could not read “${file.name}”.` });
+      return;
+    }
+    const parsed = parseToolChestBundle(text, file.name, { preferredPanel: "stampCollection" });
+    if (parsed.fileRefusal) {
+      setImportNotice({ kind: "warn", text: parsed.fileRefusal });
+      return;
+    }
+    let added = 0;
+    const sectionsAdded: string[] = [];
+    for (const ts of parsed.toolSets) {
+      const res = importToolSet(ts.name, ts.tools, ts.panel);
+      if (res.added > 0) {
+        added += res.added;
+        sectionsAdded.push(res.section);
+      }
+    }
+    setImportNotice({
+      kind: parsed.refused.length > 0 || added === 0 ? "warn" : "ok",
+      text: added > 0
+        ? `Imported ${added} stamp${added === 1 ? "" : "s"} / tool${added === 1 ? "" : "s"} into ${sectionsAdded.map((s) => `“${s}”`).join(", ")} (${UNDO_HINT}).`
+        : "No valid stamps were found in that file.",
+    });
+  };
 
   const setView = (v: "symbol" | "detail") =>
     useSettingsStore.getState().update((s) => ({ ...s, stampCollection: { ...s.stampCollection, view: v } }));
@@ -99,6 +154,8 @@ export function StampCollectionPanel({ api }: { api: DockviewPanelApi }) {
       { label: view === "symbol" ? "✓ Symbol view" : "Symbol view", onClick: () => setView("symbol") },
       { label: view === "detail" ? "✓ Detail view" : "Detail view", onClick: () => setView("detail") },
       { label: "Add selection as stamp", separatorBefore: true, disabled: !capturable, onClick: addSelectionAsStamp },
+      { label: "Import Stamps / Tool Chest (.amtc, .json, .btx)…", separatorBefore: true, onClick: () => importFileRef.current?.click() },
+      { label: "Export Stamps (.amtc)…", onClick: () => void exportStampsAmtc() },
     ];
     setMenu({ x: r.left, y: r.bottom, items });
   };
@@ -214,6 +271,7 @@ export function StampCollectionPanel({ api }: { api: DockviewPanelApi }) {
       y: e.clientY,
       items: [
         { label: "Rename", onClick: () => setEditingSection(name) },
+        { label: "Export section (.amtc)…", disabled: count === 0, onClick: () => void exportStampsAmtc(name) },
         {
           label: "Delete section",
           separatorBefore: true,
@@ -474,6 +532,29 @@ export function StampCollectionPanel({ api }: { api: DockviewPanelApi }) {
         <span className="tbx-foot-label">Size</span>
         <input className="tbx-size" type="range" min={20} max={64} step={2} value={iconSize} onChange={(e) => setIconSize(Number(e.target.value))} aria-label="Stamp size" />
       </div>
+
+      {importNotice && (
+        <div className="pnl-section" style={{ display: "flex", alignItems: "flex-start", gap: 6 }}>
+          <p className={`pnl-note${importNotice.kind === "warn" ? " pnl-note--warn" : ""}`} style={{ flex: 1, margin: 0 }}>
+            {importNotice.text}
+          </p>
+          <button type="button" className="tool" onClick={() => setImportNotice(null)} aria-label="Dismiss import message" title="Dismiss">
+            ×
+          </button>
+        </div>
+      )}
+      <input
+        ref={importFileRef}
+        type="file"
+        data-testid="stamps-import-input"
+        accept=".amtc,.json,.btx,application/json,application/xml,text/xml"
+        style={{ display: "none" }}
+        onChange={(e) => {
+          const f = e.currentTarget.files?.[0] ?? null;
+          e.currentTarget.value = "";
+          void handleImportFile(f);
+        }}
+      />
 
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
       <CustomStampDialog open={createOpen} onClose={() => setCreateOpen(false)} />

@@ -85,3 +85,61 @@ export function analyzeInkCoverage(
     sampleCount: samples,
   };
 }
+
+export interface PlateVisibility {
+  c: boolean;
+  m: boolean;
+  y: boolean;
+  k: boolean;
+}
+
+/**
+ * Render an RGBA plate separation, overprint simulation, and optional TAC warning
+ * heatmap preview buffer from rendered sheet pixels.
+ */
+export function renderPlatePreviewRgba(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  opts: {
+    plates: PlateVisibility;
+    overprint?: boolean;
+    highlightTacLimit?: number | null;
+  },
+): Uint8ClampedArray {
+  const total = Math.max(0, Math.floor(width) * Math.floor(height));
+  const len = Math.min(total * 4, rgba.length - (rgba.length % 4));
+  const out = new Uint8ClampedArray(len);
+  const limit = opts.highlightTacLimit && opts.highlightTacLimit > 0 ? opts.highlightTacLimit : null;
+  const overprint = !!opts.overprint;
+  const { c: showC, m: showM, y: showY, k: showK } = opts.plates;
+
+  for (let off = 0; off < len; off += 4) {
+    const a = (rgba[off + 3] ?? 255) / 255;
+    const rIn = Math.round((rgba[off] ?? 255) * a + 255 * (1 - a));
+    const gIn = Math.round((rgba[off + 1] ?? 255) * a + 255 * (1 - a));
+    const bIn = Math.round((rgba[off + 2] ?? 255) * a + 255 * (1 - a));
+    const { c, m, y, k, tac } = rgbToCmyk(rIn, gIn, bIn);
+
+    if (limit !== null && tac > limit) {
+      out[off] = 255;
+      out[off + 1] = 0;
+      out[off + 2] = 220;
+      out[off + 3] = 255;
+      continue;
+    }
+
+    const cn = showC ? c / 100 : 0;
+    const mn = showM ? m / 100 : 0;
+    const yn = showY ? y / 100 : 0;
+    const kn = showK ? k / 100 : 0;
+
+    // Under overprint simulation, dark black ink slightly multiplies over underlying process inks.
+    const kFactor = overprint && kn > 0.05 && cn + mn + yn > 0.15 ? 1 - Math.min(1, kn * 1.15) : 1 - kn;
+    out[off] = Math.round(255 * (1 - cn) * kFactor);
+    out[off + 1] = Math.round(255 * (1 - mn) * kFactor);
+    out[off + 2] = Math.round(255 * (1 - yn) * kFactor);
+    out[off + 3] = 255;
+  }
+  return out;
+}

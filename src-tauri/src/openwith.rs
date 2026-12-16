@@ -67,6 +67,60 @@ pub fn path_from_file_url(url: &str) -> Option<String> {
     parsed.to_file_path().ok()?.to_str().map(|s| s.to_string())
 }
 
+/// Accept `amalgative-redline://` collaboration deep links on macOS `RunEvent::Opened`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn collab_handoff_from_url(url: &str) -> Option<String> {
+    let trimmed = url.trim();
+    if trimmed.to_ascii_lowercase().starts_with("amalgative-redline://") {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
+fn is_allowed_suite_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    ["amalgative-draft://", "amalgative-sequence://", "https://"]
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
+}
+
+/// Launch a validated companion suite deep-link or HTTPS URL outside Redline.
+#[tauri::command]
+pub fn open_suite_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !is_allowed_suite_url(trimmed) {
+        return Err(format!(
+            "Refusing to launch unsupported URL scheme: {}",
+            trimmed.split(':').next().unwrap_or("blank")
+        ));
+    }
+    #[cfg(target_os = "linux")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(trimmed);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("open");
+        c.arg(trimmed);
+        c
+    };
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("cmd");
+        c.args(["/C", "start", "", trimmed]);
+        c
+    };
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        return Err("External suite launch is unsupported on this platform.".to_string());
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,5 +151,25 @@ mod tests {
     fn a_non_file_scheme_is_refused_rather_than_guessed_at() {
         assert_eq!(path_from_file_url("https://example.invalid/x.pdf"), None);
         assert_eq!(path_from_file_url("not a url"), None);
+    }
+
+    #[test]
+    fn collab_handoff_url_accepts_redline_protocol_only() {
+        assert_eq!(
+            collab_handoff_from_url("  amalgative-redline://planroom?code=ABC-123  ").as_deref(),
+            Some("amalgative-redline://planroom?code=ABC-123")
+        );
+        assert_eq!(collab_handoff_from_url("https://redline.amalgative.com/planroom"), None);
+        assert_eq!(collab_handoff_from_url("file:///tmp/a.pdf"), None);
+    }
+
+    #[test]
+    fn allowed_suite_url_restricts_to_companion_schemes_and_https() {
+        assert!(is_allowed_suite_url("amalgative-draft://redline?page=2"));
+        assert!(is_allowed_suite_url("amalgative-sequence://room?sheet=1"));
+        assert!(is_allowed_suite_url("https://draft.amalgative.com/?redline=1"));
+        assert!(!is_allowed_suite_url("http://draft.amalgative.com"));
+        assert!(!is_allowed_suite_url("file:///etc/passwd"));
+        assert!(!is_allowed_suite_url("javascript:alert(1)"));
     }
 }

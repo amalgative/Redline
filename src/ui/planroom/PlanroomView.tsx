@@ -17,8 +17,8 @@ import { useSettingsStore } from "../../state/settingsStore";
 import { useServerAuthStore } from "../../state/serverAuthStore";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { confirmAction } from "../../state/confirmStore";
-import { hasTauri, pickSaveAnyFile, pickSavePdf, writeFileBytes } from "../../ipc/commands";
-import { buildDraftPickupPackage, carryOpenPickupsToRevision } from "../../engine/interop/draftPickups";
+import { hasTauri, openSuiteUrl, pickSaveAnyFile, pickSavePdf, writeFileBytes } from "../../ipc/commands";
+import { buildDraftHandoffUrls, buildDraftPickupPackage, carryOpenPickupsToRevision, isOpenPickupMarkup } from "../../engine/interop/draftPickups";
 import { readMarkupsPayload } from "../../engine/export/exportPdf";
 import { useSceneStore } from "../../state/sceneStore";
 import { AddMarkupsCommand } from "../../engine/commands/markupCommands";
@@ -66,7 +66,7 @@ export type PlanroomDialog =
   | { kind: "join"; prefill?: PlanroomJoinPrefill }
   | { kind: "add"; folder: string }
   | { kind: "checkout"; fileId: string }
-  | { kind: "checkin"; fileId: string }
+  | { kind: "checkin"; fileId: string; initialSlipSheet?: boolean }
   | { kind: "break"; fileId: string }
   | { kind: "newFolder"; parent: string }
   | { kind: "moveFolder"; path: string }
@@ -164,7 +164,7 @@ function Dialogs({ dialog, servers }: { dialog: NonNullable<PlanroomDialog>; ser
     case "join": return <JoinPlanroomDialog servers={servers} prefill={dialog.prefill ?? {}} onClose={close} />;
     case "add": return <AddFilesDialog folder={dialog.folder} onClose={close} />;
     case "checkout": { const f = fileOf(dialog.fileId); return f && summary ? <CheckOutDialog file={f} setting={summary.lockMode} onClose={close} /> : null; }
-    case "checkin": { const f = fileOf(dialog.fileId); return f ? <CheckInDialog file={f} onClose={close} /> : null; }
+    case "checkin": { const f = fileOf(dialog.fileId); return f ? <CheckInDialog file={f} initialSlipSheet={!!dialog.initialSlipSheet} onClose={close} /> : null; }
     case "break": { const f = fileOf(dialog.fileId); return f ? <BreakLockDialog file={f} onClose={close} /> : null; }
     case "share": { const f = fileOf(dialog.fileId); return f ? <PlanroomShareDialog file={f} {...(dialog.version !== undefined ? { version: dialog.version } : {})} onClose={close} /> : null; }
     case "huddle": return summary ? <PlanroomHuddleDialog files={summary.files} {...(dialog.pinned ? { pinned: dialog.pinned } : {})} onClose={close} /> : null;
@@ -208,6 +208,7 @@ function Dialogs({ dialog, servers }: { dialog: NonNullable<PlanroomDialog>; ser
 function OpenPlanroom() {
   const summary = usePlanroomStore((s) => s.summary);
   const rooms = usePlanroomStore((s) => s.rooms);
+  const chatSupported = usePlanroomStore((s) => s.chatSupported);
   const problem = usePlanroomStore((s) => s.problem);
   const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
   const [history, setHistory] = useState<string | null>(null);
@@ -259,12 +260,15 @@ function OpenPlanroom() {
       { label: "History", onClick: () => { setHistory(f.fileId); void loadHistory(f.fileId); } },
       ...(f.currentVersion >= 2 ? [{ label: "Back-Check Pickups vs Previous Version", onClick: () => void backCheckPickups(f) }] : []),
       ...(rooms[f.fileId] ? [{ label: "Export Pickups for Draft (.json)…", onClick: () => void exportFilePickups(f) }] : []),
+      ...(rooms[f.fileId] && chatSupported ? [{ label: "Post Pickup Summary to Chat", onClick: () => void postFilePickupSummary(f) }] : []),
+      { label: "Open in Amalgative Draft…", onClick: () => void openFileInDraft(f) },
       { label: "Download a copy…", onClick: () => void download(f.fileId, f.name).then(setNote) },
       ...(may("share") ? [{ label: "Share a link…", onClick: () => openPlanroomDialog({ kind: "share", fileId: f.fileId }) }] : []),
       ...(may("startHuddle") ? [{ label: "Start a Huddle from this…", onClick: () => openPlanroomDialog({ kind: "huddle", pinned: { fileId: f.fileId, version: f.currentVersion } }) }] : []),
       ...(!c && may("checkOut") ? [{ label: "Check out…", separatorBefore: true, onClick: () => openPlanroomDialog({ kind: "checkout", fileId: f.fileId }) }] : []),
       ...(mine ? [
         { label: "Check in…", separatorBefore: true, onClick: () => openPlanroomDialog({ kind: "checkin", fileId: f.fileId }) },
+        ...(f.currentVersion >= 1 ? [{ label: "Slip-Sheet Revision…", onClick: () => openPlanroomDialog({ kind: "checkin", fileId: f.fileId, initialSlipSheet: true }) }] : []),
         { label: "Undo check-out", onClick: () => void undo(f) },
       ] : []),
       ...(c && !mine && may("breakCheckOut") ? [{ label: "Break check-out…", separatorBefore: true, onClick: () => openPlanroomDialog({ kind: "break", fileId: f.fileId }) }] : []),
@@ -326,6 +330,40 @@ function OpenPlanroom() {
       URL.revokeObjectURL(url);
     }
     setNote(`Exported ${pkg.count} open pickup${pkg.count === 1 ? "" : "s"} for Amalgative Draft.`);
+  };
+
+  const openFileInDraft = async (f: PlanroomFileSummary) => {
+    const docId = usePlanroomStore.getState().rooms[f.fileId]?.localDocId;
+    const openMarkups = docId ? (useSceneStore.getState().scenes[docId]?.markups ?? []).filter(isOpenPickupMarkup) : [];
+    const saved = useSettingsStore.getState().settings.collab.planrooms.find((p) => p.planroomId === summary.planroomId);
+    const urls = buildDraftHandoffUrls({
+      server: session.base,
+      ...(saved?.code ? { code: saved.code } : {}),
+      fileId: f.fileId,
+      docName: f.name,
+      markupCount: openMarkups.length,
+    });
+    try {
+      await openSuiteUrl(hasTauri() ? urls.desktopUrl : urls.webUrl);
+      setNote(`Opened handoff to Amalgative Draft for ${f.name}.`);
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const postFilePickupSummary = async (f: PlanroomFileSummary) => {
+    const docId = usePlanroomStore.getState().rooms[f.fileId]?.localDocId;
+    if (!docId) return;
+    const open = (useSceneStore.getState().scenes[docId]?.markups ?? []).filter(isOpenPickupMarkup);
+    const sample = open
+      .slice(0, 5)
+      .map((m) => `p.${m.page + 1}: ${m.subject || m.type}`)
+      .join("; ");
+    const body = open.length === 0
+      ? `[Redline Pickups] ${f.name} (v${f.currentVersion}): 0 open pickups remaining.`
+      : `[Redline Pickups] ${f.name} (v${f.currentVersion}): ${open.length} open pickup${open.length === 1 ? "" : "s"} for Draft — ${sample}${open.length > 5 ? ` (+${open.length - 5} more)` : ""}`;
+    const res = await session.postChat({ body });
+    setNote(res.ok ? `Posted ${open.length} pickup summary to Plan Room chat.` : res.message);
   };
 
   const undo = async (f: PlanroomFileSummary) => {

@@ -216,11 +216,14 @@ export function CheckOutDialog({ file, setting, onClose }: { file: PlanroomFileS
 
 /* ── Check in (the holder) ────────────────────────────────────────────────── */
 
-export function CheckInDialog({ file, onClose }: { file: PlanroomFileSummary; onClose: () => void }) {
+export function CheckInDialog({ file, initialSlipSheet = false, onClose }: { file: PlanroomFileSummary; initialSlipSheet?: boolean; onClose: () => void }) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const src = useSources();
   const roomOpen = usePlanroomStore((s) => !!s.rooms[file.fileId]);
   const [note, setNote] = useState("");
+  const [slipSheet, setSlipSheet] = useState(() => initialSlipSheet && file.currentVersion >= 1);
+  const [matchByLabel, setMatchByLabel] = useState(true);
+  const [keepSuperseded, setKeepSuperseded] = useState(true);
   const [compare, setCompare] = useState(() => roomOpen && file.currentVersion >= 1);
   const [addClouds, setAddClouds] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -246,9 +249,56 @@ export function CheckInDialog({ file, onClose }: { file: PlanroomFileSummary; on
     const flushed = await flushFileRoom(file.fileId);
     if (!flushed.ok && whole) { setBusy(false); setProgress(null); setMessage(flushed.message); return; }
     try {
-      const bytes = await one.bytes();
+      const incomingBytes = await one.bytes();
+      let bytes = incomingBytes;
+      let slipNote = "";
+      if (slipSheet && file.currentVersion >= 1) {
+        setProgress(`Preparing slip-sheet against v${file.currentVersion}…`);
+        const cur = await fetchVersionBytes(file.fileId, file.currentVersion, file.pdfHash);
+        if (!cur.ok) {
+          setProgress(null);
+          setMessage(`Could not load current v${file.currentVersion} for slip-sheet: ${cur.message}`);
+          return;
+        }
+        const [{ PDFDocument }, { readPdfPageLabels, slipSheetDocument }] = await Promise.all([
+          import("pdf-lib"),
+          import("../../engine/batch/batchSlipSheet"),
+        ]);
+        const [origDoc, revDoc] = await Promise.all([
+          PDFDocument.load(cur.bytes, { updateMetadata: false, ignoreEncryption: true }),
+          PDFDocument.load(incomingBytes, { updateMetadata: false, ignoreEncryption: true }),
+        ]);
+        const origLabels = readPdfPageLabels(origDoc);
+        const revLabels = readPdfPageLabels(revDoc);
+        const origMap = new Map<string, number>();
+        origLabels.forEach((lbl, idx) => {
+          const norm = lbl?.trim().toLowerCase();
+          if (norm && !origMap.has(norm)) origMap.set(norm, idx);
+        });
+        const replacement = { name: one.name, bytes: incomingBytes };
+        const plan: import("../../engine/batch/batchSlipSheet").PageReplacementPlan[] = [];
+        const usedTargets = new Set<number>();
+        for (let rIdx = 0; rIdx < revDoc.getPageCount(); rIdx++) {
+          const rLbl = revLabels[rIdx]?.trim().toLowerCase();
+          const mapped = matchByLabel && rLbl ? origMap.get(rLbl) : undefined;
+          const targetPage = mapped !== undefined ? mapped : (rIdx < origDoc.getPageCount() ? rIdx : -1);
+          if (targetPage >= 0 && !usedTargets.has(targetPage)) {
+            usedTargets.add(targetPage);
+            plan.push({ targetPage, replacement, replacementPage: rIdx });
+          }
+        }
+        if (plan.length > 0) {
+          const out = await slipSheetDocument(cur.bytes, plan, {
+            keepSuperseded,
+            preserveMarkups: true,
+          });
+          bytes = out.bytes;
+          slipNote = `Slip-sheeted ${out.replaced} sheet${out.replaced === 1 ? "" : "s"} (${out.kept} kept${out.supersededAdded ? `, ${out.supersededAdded} SUPERSEDED` : ""}).`;
+        }
+      }
+      const combinedNote = [note.trim(), slipNote].filter(Boolean).join(" · ");
       setProgress("Uploading 0%");
-      const r = await session.checkin(file.fileId, bytes, { ...(note.trim() ? { note: note.trim() } : {}), onProgress: (f) => setProgress(`Uploading ${Math.round(f * 100)}%`) });
+      const r = await session.checkin(file.fileId, bytes, { ...(combinedNote ? { note: combinedNote } : {}), onProgress: (f) => setProgress(`Uploading ${Math.round(f * 100)}%`) });
       if (!r.ok) {
         setProgress(null);
         setMessage(r.message);
@@ -384,6 +434,42 @@ export function CheckInDialog({ file, onClose }: { file: PlanroomFileSummary; on
               <span>Note</span>
               <input className="pnl-input" data-testid="planroom-checkin-note" value={note} placeholder="what changed" onChange={(e) => setNote(e.target.value)} />
             </label>
+            {file.currentVersion >= 1 ? (
+              <>
+                <label className="pnl-check">
+                  <input
+                    type="checkbox"
+                    data-testid="planroom-checkin-slipsheet"
+                    checked={slipSheet}
+                    disabled={busy}
+                    onChange={(e) => setSlipSheet(e.target.checked)}
+                  />
+                  {`Slip-Sheet revision onto v${file.currentVersion} (preserve markups & unaffected sheets)`}
+                </label>
+                {slipSheet ? (
+                  <>
+                    <label className="pnl-check">
+                      <input
+                        type="checkbox"
+                        checked={matchByLabel}
+                        disabled={busy}
+                        onChange={(e) => setMatchByLabel(e.target.checked)}
+                      />
+                      Match sheets by page label (fallback to page number)
+                    </label>
+                    <label className="pnl-check">
+                      <input
+                        type="checkbox"
+                        checked={keepSuperseded}
+                        disabled={busy}
+                        onChange={(e) => setKeepSuperseded(e.target.checked)}
+                      />
+                      Keep replaced sheets marked SUPERSEDED
+                    </label>
+                  </>
+                ) : null}
+              </>
+            ) : null}
             {roomOpen && file.currentVersion >= 1 ? (
               <>
                 <label className="pnl-check">

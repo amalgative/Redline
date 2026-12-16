@@ -122,3 +122,18 @@ test("buildLinkedTemplateXlsx + inspectXlsxSheets + applyQuantityLinksToXlsx pre
   assert.match(outS1, /<c r="C2" s="1"><f>B2\*25<\/f><\/c>/);
   assert.match(outWb, /fullCalcOnLoad="1"/);
 });
+
+test("QuantityBinding preserves optional persisted Sequence row and column identifiers", () => {
+  const b: QuantityBinding = {
+    id: "seq-1",
+    sheetName: "Takeoff",
+    cellRef: "B2",
+    subject: "LED Fixture",
+    metric: "count",
+    sequenceRowId: "row-42",
+    sequenceColumnId: "col-qty",
+  };
+  const roundTripped = JSON.parse(JSON.stringify(b)) as QuantityBinding;
+  assert.equal(roundTripped.sequenceRowId, "row-42");
+  assert.equal(roundTripped.sequenceColumnId, "col-qty");
+});

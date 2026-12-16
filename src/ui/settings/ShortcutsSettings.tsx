@@ -11,6 +11,26 @@ import {
 import { useSettingsStore } from "../../state/settingsStore";
 import { confirmAction } from "../../state/confirmStore";
 
+const IS_MAC = typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/i.test(navigator.platform ?? "");
+
+function formatChordForOs(chord: string): string {
+  return IS_MAC ? chord.replace(/\bMod\+/g, "⌘").replace(/\bAlt\+/g, "⌥").replace(/\bShift\+/g, "⇧") : chord.replace(/\bMod\+/g, "Ctrl+");
+}
+
+const APP_SHORTCUTS: readonly { label: string; chord: string; group: string }[] = [
+  { group: "File & Navigation", label: "New PDF", chord: "Mod+N" },
+  { group: "File & Navigation", label: "Save Document", chord: "Mod+S" },
+  { group: "File & Navigation", label: "Save As", chord: "Mod+Shift+S" },
+  { group: "File & Navigation", label: "Print Document", chord: "Mod+P" },
+  { group: "File & Navigation", label: "Find Text", chord: "Mod+F" },
+  { group: "File & Navigation", label: "Command Palette", chord: "Mod+K" },
+  { group: "File & Navigation", label: "Settings", chord: "Mod+," },
+  { group: "View & Edit", label: "Undo / Redo", chord: "Mod+Z / Mod+Y" },
+  { group: "View & Edit", label: "Zoom In / Out", chord: "Mod+= / Mod+-" },
+  { group: "View & Edit", label: "Fit Page", chord: "Mod+0" },
+  { group: "View & Edit", label: "Duplicate / Group / Ungroup", chord: "Mod+D / Mod+G / Mod+Shift+G" },
+];
+
 export function ShortcutsSettings() {
   const settings = useSettingsStore((s) => s.settings);
 
@@ -23,6 +43,7 @@ export function ShortcutsSettings() {
    * next keypress would land on whichever the handler happened to read.
    */
   const [capturing, setCapturing] = useState<string | null>(null);
+  const [filter, setFilter] = useState("");
   const shortcutBindings = useMemo(() => toolChords(), []);
   const shortcutMap = useMemo(
     () => effectiveChords(shortcutBindings, settings.shortcuts),
@@ -158,6 +179,17 @@ export function ShortcutsSettings() {
       <p className="hint">
         Click a shortcut and press the keys you want (<strong>Esc</strong> cancels; <strong>↺</strong> restores default). Only your overrides are stored.
       </p>
+      <div className="frow">
+        <span>Filter shortcuts</span>
+        <input
+          type="text"
+          className="pnl-inp"
+          data-testid="shortcuts-filter"
+          placeholder="Search tool name, group, or key…"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+        />
+      </div>
       {hasCustomShortcuts && (
         <div className="frow">
           <span className="hint">
@@ -169,19 +201,22 @@ export function ShortcutsSettings() {
         </div>
       )}
       {shortcutConflicts.length > 0 && (
-        /*
-          ⚠⚠ Conflicts are REPORTED, never auto-resolved. Silently
-          dropping one of two bindings leaves the user with a key that
-          does something they did not choose — the same complaint as a
-          key that does nothing, from the other direction.
-          ⚠ `pnl-note err` — both classes already exist.
-        */
-        <p className="pnl-note err">
-          {shortcutConflicts
-            .map((c) => `${c.chord} is bound to ${c.ids.join(" and ")}`)
-            .join("; ")}
-          . The first one listed wins.
-        </p>
+        <div className="pnl-note err" style={{ display: "grid", gap: 4 }}>
+          {shortcutConflicts.map((c) => (
+            <div key={c.chord} className="frow">
+              <span>{`${formatChordForOs(c.chord)} is bound to ${c.ids.map((id) => toolLabel.get(id) ?? id).join(" and ")} (first wins)`}</span>
+              <button
+                type="button"
+                className="tool"
+                onClick={() => {
+                  for (const id of c.ids.slice(1)) setShortcut(id, null);
+                }}
+              >
+                Reset conflicting
+              </button>
+            </div>
+          ))}
+        </div>
       )}
       {/*
         ⚠⚠ ADDING is a different job from the rebinding below.
@@ -262,7 +297,7 @@ export function ShortcutsSettings() {
               <span>{toolLabel.get(x.toolId) ?? x.toolId}</span>
               <span className="act-reorder">
                 <button type="button" className="tool" disabled aria-label={x.chord}>
-                  {x.chord}
+                  {formatChordForOs(x.chord)}
                 </button>
                 <button
                   type="button"
@@ -278,45 +313,92 @@ export function ShortcutsSettings() {
         </div>
       )}
       <h4>Built-in shortcuts</h4>
-      {shortcutGroups.map(([group, items]) => (
-        <div key={group}>
-          <h4>{group}</h4>
-          {items.map((b) => {
-            const chord = shortcutMap.get(b.id) ?? b.chord;
-            const custom = chord !== b.chord;
-            const clash = shortcutConflicts.some((c) => c.ids.includes(b.id));
-            return (
-              <div className="frow" key={b.id}>
-                <span>{b.label}</span>
-                <span className="act-reorder">
-                  <button
-                    type="button"
-                    className={`tool${clash ? " err" : ""}`}
-                    aria-label={`Change the shortcut for ${b.label}`}
-                    title={
-                      capturing === b.id
-                        ? "Press the keys you want, or Esc to cancel"
-                        : `Currently ${chord}${custom ? ` (default ${b.chord})` : ""}`
-                    }
-                    onClick={() => setCapturing(capturing === b.id ? null : b.id)}
-                  >
-                    {capturing === b.id ? "Press keys…" : chord}
-                  </button>
-                  <button
-                    type="button"
-                    className="act-move"
-                    aria-label={`Reset ${b.label} to its default shortcut`}
-                    disabled={!custom}
-                    onClick={() => setShortcut(b.id, null)}
-                  >
-                    ↺
-                  </button>
-                </span>
+      {(() => {
+        const fq = filter.trim().toLowerCase();
+        const filteredGroups = shortcutGroups
+          .map(([group, items]) => {
+            const matches = fq
+              ? items.filter((b) => {
+                  const chord = shortcutMap.get(b.id) ?? b.chord;
+                  return (
+                    b.label.toLowerCase().includes(fq) ||
+                    group.toLowerCase().includes(fq) ||
+                    chord.toLowerCase().includes(fq) ||
+                    formatChordForOs(chord).toLowerCase().includes(fq)
+                  );
+                })
+              : items;
+            return [group, matches] as const;
+          })
+          .filter(([, items]) => items.length > 0);
+        const filteredApp = fq
+          ? APP_SHORTCUTS.filter(
+              (a) =>
+                a.label.toLowerCase().includes(fq) ||
+                a.group.toLowerCase().includes(fq) ||
+                a.chord.toLowerCase().includes(fq) ||
+                formatChordForOs(a.chord).toLowerCase().includes(fq),
+            )
+          : APP_SHORTCUTS;
+
+        return (
+          <>
+            {filteredGroups.length === 0 && filteredApp.length === 0 ? (
+              <p className="hint">{`No shortcuts match “${filter.trim()}”.`}</p>
+            ) : null}
+            {filteredGroups.map(([group, items]) => (
+              <div key={group}>
+                <h4>{group}</h4>
+                {items.map((b) => {
+                  const chord = shortcutMap.get(b.id) ?? b.chord;
+                  const custom = chord !== b.chord;
+                  const clash = shortcutConflicts.some((c) => c.ids.includes(b.id));
+                  return (
+                    <div className="frow" key={b.id}>
+                      <span>{b.label}</span>
+                      <span className="act-reorder">
+                        <button
+                          type="button"
+                          className={`tool${clash ? " err" : ""}`}
+                          aria-label={`Change the shortcut for ${b.label}`}
+                          title={
+                            capturing === b.id
+                              ? "Press the keys you want, or Esc to cancel"
+                              : `Currently ${formatChordForOs(chord)}${custom ? ` (default ${formatChordForOs(b.chord)})` : ""}`
+                          }
+                          onClick={() => setCapturing(capturing === b.id ? null : b.id)}
+                        >
+                          {capturing === b.id ? "Press keys…" : formatChordForOs(chord)}
+                        </button>
+                        <button
+                          type="button"
+                          className="act-move"
+                          aria-label={`Reset ${b.label} to its default shortcut`}
+                          disabled={!custom}
+                          onClick={() => setShortcut(b.id, null)}
+                        >
+                          ↺
+                        </button>
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
-            );
-          })}
-        </div>
-      ))}
+            ))}
+            {filteredApp.length > 0 && (
+              <div>
+                <h4>App &amp; Navigation</h4>
+                {filteredApp.map((a) => (
+                  <div className="frow" key={a.label}>
+                    <span>{a.label}</span>
+                    <span className="hint">{formatChordForOs(a.chord)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        );
+      })()}
     </section>
   );
 }

@@ -1,4 +1,4 @@
-import { decodePDFRawStream, PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, PDFStream } from "pdf-lib";
+import { decodePDFRawStream, PDFArray, PDFBool, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, PDFStream } from "pdf-lib";
 import { authorA11yMetadata } from "../a11y/authorMetadata";
 import { isEncryptedPdf } from "../documents/encryption";
 import { sanitizePdf } from "../documents/sanitize";
@@ -10,6 +10,7 @@ export type PreflightFixupId =
   | "strip-javascript"
   | "set-a11y-metadata"
   | "strip-transparency-groups"
+  | "strip-overprint"
   | "fix-all-safe";
 
 export interface PreflightFixupDescriptor {
@@ -25,6 +26,19 @@ export interface PreflightFixupResult {
   changed: boolean;
 }
 
+export interface SpotInkInfo {
+  name: string;
+  alternate: string;
+  kind: "Separation" | "DeviceN";
+}
+
+export interface OverprintSummary {
+  strokeOverprint: boolean;
+  fillOverprint: boolean;
+  overprintMode: number;
+  extGStateCount: number;
+}
+
 export interface PageBoxReport {
   pageCount: number;
   pageNumber: number;
@@ -35,6 +49,8 @@ export interface PageBoxReport {
   artBox?: [number, number, number, number];
   colorSpaces: string[];
   hasOutputIntent: boolean;
+  spotInks: SpotInkInfo[];
+  overprint: OverprintSummary;
 }
 
 function toExactArrayBuffer(u8: Uint8Array): ArrayBuffer {
@@ -189,6 +205,13 @@ async function applySingleFixup(
       if (scrubDictTransparency(doc, page.node)) changed = true;
     }
     message = changed ? "Cleared transparency groups and fractional alpha states." : "No page transparency flags found.";
+  } else if (fixupId === "strip-overprint") {
+    const r = await stripOverprintFlags(bytes);
+    return {
+      bytes: r.bytes,
+      changed: r.cleared > 0,
+      message: r.cleared > 0 ? `Cleared overprint flags on ${r.cleared} ExtGState entry(s).` : "No overprint flags found.",
+    };
   }
   const out = changed ? await doc.save() : new Uint8Array(bytes);
   return { bytes: out, changed, message };
@@ -264,6 +287,8 @@ export async function inspectPageBoxes(bytes: ArrayBuffer, pageIndex = 0): Promi
       mediaBox: [0, 0, 0, 0],
       colorSpaces: [],
       hasOutputIntent,
+      spotInks: [],
+      overprint: { strokeOverprint: false, fillOverprint: false, overprintMode: 0, extGStateCount: 0 },
     };
   }
   const mb = page.getMediaBox();
@@ -274,18 +299,72 @@ export async function inspectPageBoxes(bytes: ArrayBuffer, pageIndex = 0): Promi
     Math.round((mb.y + mb.height) * 100) / 100,
   ];
   const colorSpaces = new Set<string>();
+  const spotInks: SpotInkInfo[] = [];
+  const seenSpot = new Set<string>();
   const resources = doc.context.lookupMaybe(page.node.get(PDFName.of("Resources")), PDFDict);
   const csDict = resources ? doc.context.lookupMaybe(resources.get(PDFName.of("ColorSpace")), PDFDict) : undefined;
+  const decodeCsName = (v: unknown): string => {
+    const resolved = doc.context.lookup(v as Parameters<typeof doc.context.lookup>[0]);
+    if (resolved instanceof PDFName) return resolved.asString().replace(/^\//, "");
+    if (resolved instanceof PDFArray && resolved.size() > 0) {
+      const first = doc.context.lookup(resolved.get(0));
+      if (first instanceof PDFName) return first.asString().replace(/^\//, "");
+    }
+    return "DeviceCMYK";
+  };
   if (csDict) {
     for (const [k, raw] of csDict.entries()) {
       const target = doc.context.lookup(raw);
       if (target instanceof PDFName) colorSpaces.add(target.asString().replace(/^\//, ""));
       else if (target instanceof PDFArray && target.size() > 0) {
         const first = doc.context.lookup(target.get(0));
-        colorSpaces.add(first instanceof PDFName ? first.asString().replace(/^\//, "") : k.asString().replace(/^\//, ""));
+        const kindName = first instanceof PDFName ? first.asString().replace(/^\//, "") : k.asString().replace(/^\//, "");
+        colorSpaces.add(kindName);
+        if (kindName === "Separation" && target.size() >= 3) {
+          const ink = doc.context.lookup(target.get(1));
+          const inkName = ink instanceof PDFName ? ink.decodeText() : "Spot";
+          const alt = decodeCsName(target.get(2));
+          const key = `Separation:${inkName}`;
+          if (!seenSpot.has(key)) {
+            seenSpot.add(key);
+            spotInks.push({ name: inkName, alternate: alt, kind: "Separation" });
+          }
+        } else if (kindName === "DeviceN" && target.size() >= 3) {
+          const namesArr = doc.context.lookupMaybe(target.get(1), PDFArray);
+          const alt = decodeCsName(target.get(2));
+          if (namesArr) {
+            for (let i = 0; i < namesArr.size(); i++) {
+              const ink = doc.context.lookup(namesArr.get(i));
+              const inkName = ink instanceof PDFName ? ink.decodeText() : `Ink ${i + 1}`;
+              const key = `DeviceN:${inkName}`;
+              if (!seenSpot.has(key)) {
+                seenSpot.add(key);
+                spotInks.push({ name: inkName, alternate: alt, kind: "DeviceN" });
+              }
+            }
+          }
+        }
       } else {
         colorSpaces.add(k.asString().replace(/^\//, ""));
       }
+    }
+  }
+  const extDict = resources ? doc.context.lookupMaybe(resources.get(PDFName.of("ExtGState")), PDFDict) : undefined;
+  let strokeOverprint = false;
+  let fillOverprint = false;
+  let overprintMode = 0;
+  let extGStateCount = 0;
+  if (extDict) {
+    for (const [, raw] of extDict.entries()) {
+      const gs = doc.context.lookupMaybe(raw, PDFDict);
+      if (!gs) continue;
+      extGStateCount++;
+      const opStroke = doc.context.lookup(gs.get(PDFName.of("OP")));
+      const opFill = doc.context.lookup(gs.get(PDFName.of("op")));
+      if (opStroke instanceof PDFBool && opStroke.asBoolean()) strokeOverprint = true;
+      if (opFill instanceof PDFBool && opFill.asBoolean()) fillOverprint = true;
+      const opm = doc.context.lookupMaybe(gs.get(PDFName.of("OPM")), PDFNumber);
+      if (opm && opm.asNumber() > overprintMode) overprintMode = opm.asNumber();
     }
   }
   const contentText = (() => {
@@ -327,7 +406,65 @@ export async function inspectPageBoxes(bytes: ArrayBuffer, pageIndex = 0): Promi
     artBox: readBox(doc, page.node, "ArtBox"),
     colorSpaces: [...colorSpaces].sort(),
     hasOutputIntent,
+    spotInks,
+    overprint: { strokeOverprint, fillOverprint, overprintMode, extGStateCount },
   };
+}
+
+/** Apply symmetric BleedBox and TrimBox insets (points) to the active page or all pages. */
+export async function applyPageBoxes(
+  bytes: ArrayBuffer,
+  opts: { pageIndex: number; allPages?: boolean; bleedInsetPt: number; trimInsetPt: number },
+): Promise<Uint8Array> {
+  if (await isEncryptedPdf(bytes)) {
+    throw new Error("Encrypted document — remove security before editing page geometry boxes.");
+  }
+  const doc = await PDFDocument.load(bytes);
+  const pages = doc.getPages();
+  const indices = opts.allPages
+    ? pages.map((_, i) => i)
+    : [Math.max(0, Math.min(opts.pageIndex, Math.max(0, pages.length - 1)))];
+
+  for (const idx of indices) {
+    const p = pages[idx];
+    if (!p) continue;
+    const mb = p.getMediaBox();
+    const maxInset = Math.min(mb.width, mb.height) / 2 - 1;
+    const bIn = Math.max(0, Math.min(opts.bleedInsetPt, maxInset));
+    const tIn = Math.max(0, Math.min(opts.trimInsetPt, maxInset));
+    p.setBleedBox(mb.x + bIn, mb.y + bIn, Math.max(1, mb.width - 2 * bIn), Math.max(1, mb.height - 2 * bIn));
+    p.setTrimBox(mb.x + tIn, mb.y + tIn, Math.max(1, mb.width - 2 * tIn), Math.max(1, mb.height - 2 * tIn));
+  }
+  return doc.save();
+}
+
+/** Clear `/OP` and `/op` overprint flags in page `/ExtGState` dictionaries. */
+export async function stripOverprintFlags(bytes: ArrayBuffer): Promise<{ bytes: Uint8Array; cleared: number }> {
+  if (await isEncryptedPdf(bytes)) {
+    throw new Error("Encrypted document — remove security before modifying overprint flags.");
+  }
+  const doc = await PDFDocument.load(bytes);
+  let cleared = 0;
+  for (const page of doc.getPages()) {
+    const resources = doc.context.lookupMaybe(page.node.get(PDFName.of("Resources")), PDFDict);
+    const ext = resources ? doc.context.lookupMaybe(resources.get(PDFName.of("ExtGState")), PDFDict) : undefined;
+    if (!ext) continue;
+    for (const [, raw] of ext.entries()) {
+      const gs = doc.context.lookupMaybe(raw, PDFDict);
+      if (!gs) continue;
+      let hit = false;
+      for (const k of ["OP", "op"] as const) {
+        const val = doc.context.lookup(gs.get(PDFName.of(k)));
+        if (val instanceof PDFBool && val.asBoolean()) {
+          gs.set(PDFName.of(k), PDFBool.False);
+          hit = true;
+        }
+      }
+      if (hit) cleared++;
+    }
+  }
+  const out = cleared > 0 ? await doc.save() : new Uint8Array(bytes);
+  return { bytes: out, cleared };
 }
 
 /** Write TrimBox, BleedBox, and/or ArtBox coordinates `[x0, y0, x1, y1]` (points) on a page. */

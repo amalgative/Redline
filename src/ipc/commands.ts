@@ -535,6 +535,15 @@ export async function onOpenWith(handler: (paths: string[]) => void): Promise<()
   return un;
 }
 
+/** Launch a validated companion Amalgative suite URL (`amalgative-draft://`, `https://`). */
+export async function openSuiteUrl(url: string): Promise<void> {
+  if (hasTauri()) {
+    await invoke("open_suite_url", { url });
+    return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
 /** Load the persisted settings JSON (config dir, or localStorage in browser). */
 export async function settingsLoad(): Promise<string | null> {
   if (!hasTauri()) return localStorage.getItem(LS_SETTINGS);

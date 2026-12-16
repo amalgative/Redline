@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { Markup } from "../scene/markup.ts";
 import {
+  buildDraftHandoffUrls,
   buildDraftPickupPackage,
   carryOpenPickupsToRevision,
   isOpenPickupMarkup,
@@ -66,4 +67,23 @@ test("carryOpenPickupsToRevision clones open pickups with new IDs and back-check
   assert.notEqual(carried[0]?.id, "m1");
   assert.equal(carried[0]?.status, PICKUP_STATUS_FOR_PICKUP);
   assert.ok(carried[0]?.comments?.includes("Back-Check from v1"));
+});
+
+test("buildDraftHandoffUrls generates amalgative-draft:// and web URLs with 1-based page", () => {
+  const urls = buildDraftHandoffUrls({
+    server: "https://collab.firm.example",
+    code: "PR-204",
+    fileId: "f9",
+    docName: "A-101.pdf",
+    page: 1,
+    x: 120.256,
+    y: 45.5,
+    markupCount: 3,
+  });
+  assert.ok(urls.desktopUrl.startsWith("amalgative-draft://redline?"));
+  assert.ok(urls.desktopUrl.includes("code=PR-204"));
+  assert.ok(urls.desktopUrl.includes("page=2"));
+  assert.ok(urls.desktopUrl.includes("x=120.26"));
+  assert.ok(urls.desktopUrl.includes("pickups=3"));
+  assert.ok(urls.webUrl.startsWith("https://draft.amalgative.com/?redline=1&"));
 });

@@ -29,7 +29,7 @@ import {
   toolSetLegendSubjects,
   importToolSet,
 } from "../../engine/toolbox/toolbox";
-import { importToolSetText, serializeToolSet } from "../../engine/toolbox/toolsetFormat";
+import { parseToolChestBundle, serializeToolChestBundle, serializeToolSet } from "../../engine/toolbox/toolsetFormat";
 import { saveTextViaPicker } from "../../ipc/commands";
 import { bus } from "../../ipc/bus";
 import { TAKEOFF_GROUPS } from "../../engine/toolbox/takeoffCatalog";
@@ -100,6 +100,29 @@ export function TakeoffHangerPanel({ api }: { api: DockviewPanelApi }) {
     await saveTextViaPicker(`${slug}.redlinetoolset.json`, "json", serializeToolSet(title, tools), "application/json");
   };
 
+  const exportToolChestAmtc = async () => {
+    const sets: { name: string; panel: "toolbox" | "stampCollection"; tools: CustomTool[] }[] = [];
+    const customHangers = myTools.filter((t) => !t.section || !mySections.includes(t.section));
+    if (customHangers.length) sets.push({ name: "My Tools", panel: "toolbox", tools: customHangers });
+    for (const sec of mySections) {
+      const list = myTools.filter((t) => t.section === sec);
+      if (list.length) sets.push({ name: sec, panel: "toolbox", tools: list });
+    }
+    const allStamps = useSettingsStore.getState().settings.customTools.filter((t) => toolBelongsToPanel(t, "stampCollection"));
+    const stampSecs = useSettingsStore.getState().settings.stampCollection.sections;
+    const baseStamps = allStamps.filter((t) => !t.section || !stampSecs.includes(t.section));
+    if (baseStamps.length) sets.push({ name: "My Stamps", panel: "stampCollection", tools: baseStamps });
+    for (const sec of stampSecs) {
+      const list = allStamps.filter((t) => t.section === sec);
+      if (list.length) sets.push({ name: sec, panel: "stampCollection", tools: list });
+    }
+    if (sets.length === 0) {
+      setImportNotice({ kind: "warn", text: "Create at least one custom Takeoff Hanger tool or Stamp before exporting." });
+      return;
+    }
+    await saveTextViaPicker("redline-library.amtc", "amtc", serializeToolChestBundle("Redline Tool Chest", sets), "application/json");
+  };
+
   const handleImportFile = async (file: File | null) => {
     if (!file) return;
     const text = await file.text().catch(() => null);
@@ -107,22 +130,32 @@ export function TakeoffHangerPanel({ api }: { api: DockviewPanelApi }) {
       setImportNotice({ kind: "warn", text: `Could not read “${file.name}”.` });
       return;
     }
-    const parsed = importToolSetText(text, file.name);
+    const parsed = parseToolChestBundle(text, file.name, { preferredPanel: "toolbox" });
     if (parsed.fileRefusal) {
       setImportNotice({ kind: "warn", text: parsed.fileRefusal });
       return;
     }
-    const res = importToolSet(parsed.name, parsed.tools, "toolbox");
+    let added = 0;
+    const sectionsAdded: string[] = [];
+    for (const ts of parsed.toolSets) {
+      const res = importToolSet(ts.name, ts.tools, ts.panel);
+      if (res.added > 0) {
+        added += res.added;
+        sectionsAdded.push(res.section);
+      }
+    }
     const parts: string[] = [];
-    if (res.added > 0) parts.push(`Imported ${res.added} tool${res.added === 1 ? "" : "s"} into “${res.section}” (${UNDO_HINT}).`);
-    else parts.push("No Takeoff Hanger tools were imported.");
-    if (res.skippedPanel > 0) parts.push(`${res.skippedPanel} stamp item${res.skippedPanel === 1 ? "" : "s"} skipped.`);
+    if (added > 0) {
+      parts.push(`Imported ${added} item${added === 1 ? "" : "s"} into ${sectionsAdded.map((s) => `“${s}”`).join(", ")} (${UNDO_HINT}).`);
+    } else {
+      parts.push("No valid tools were found to import.");
+    }
     if (parsed.refused.length > 0) {
       const sample = parsed.refused.slice(0, 2).map((r) => `${r.name}: ${r.reason}`).join("; ");
       parts.push(`${parsed.refused.length} refused (${sample}${parsed.refused.length > 2 ? "; …" : ""}).`);
     }
     setImportNotice({
-      kind: parsed.refused.length > 0 || res.added === 0 ? "warn" : "ok",
+      kind: parsed.refused.length > 0 || added === 0 ? "warn" : "ok",
       text: parts.join(" "),
     });
   };
@@ -151,7 +184,8 @@ export function TakeoffHangerPanel({ api }: { api: DockviewPanelApi }) {
         },
       },
       { label: "Add selected markup to My Tools", disabled: !capturable, onClick: addSelectionToMyTools },
-      { label: "Import tool set (.json, .btx)…", onClick: () => importFileRef.current?.click() },
+      { label: "Import Tool Chest / Set (.amtc, .json, .btx)…", onClick: () => importFileRef.current?.click() },
+      { label: "Export Tool Chest (.amtc)…", onClick: () => void exportToolChestAmtc() },
       { label: "Clear Recent Tools", disabled: recents.length === 0, onClick: clearRecents },
       // §1826 Maximum Recents, where the spec puts it — the Recent Tools
       // properties menu. ⚠ Presets rather than a field because this menu has no
@@ -546,7 +580,7 @@ export function TakeoffHangerPanel({ api }: { api: DockviewPanelApi }) {
         <input
           ref={importFileRef}
           type="file"
-          accept=".json,.btx,application/json,application/xml,text/xml"
+          accept=".amtc,.json,.btx,application/json,application/xml,text/xml"
           style={{ display: "none" }}
           onChange={(e) => {
             const f = e.currentTarget.files?.[0] ?? null;

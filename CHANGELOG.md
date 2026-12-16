@@ -19,6 +19,24 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.8 R — 2026-12-16
+### Added
+
+- **Desktop Deep-Links & Reverse Draft Handoff**: desktop builds now route `amalgative-redline://` launch links directly into the **Collaboration** panel, and **Open in Draft…** launches Amalgative Draft (`amalgative-draft://` or `draft.amalgative.com`) from any markup or Plan Room file, alongside **Post Pickup Summary to Chat**.
+- **Persistent Sequence Quantity Link Bindings**: **Quantity Link (Live Sequence)** remembers per-binding Sequence row and column selections across sessions for one-click updates.
+- **Plan Room Revision Slip-Sheeting**: **Check In** now includes **Slip-Sheet Mode** (plus a **Slip-Sheet Revision…** file menu shortcut) to replace matching sheets by page label or index, preserve existing markups and unaffected pages, and optionally keep replaced sheets marked `SUPERSEDED`.
+- **Shareable `.amtc` Tool Chest & Stamp Libraries**: export and import combined multi-section `.amtc` libraries of custom Takeoff Hanger tools and Stamps directly from the **Takeoff Hanger** and **Stamps** panels (alongside `.redlinetoolset.json` and `.btx`).
+- **Print Production Depth**: added interactive **C/M/Y/K plate separation** toggles, **Overprint black-ink simulation**, **TAC warning heatmap** preview canvas, `/Separation` & `/DeviceN` **Spot Ink Inspector**, `/OP`/`/op` overprint inspection and **Strip Overprint Flags** fixup, and custom single- or all-page **BleedBox & TrimBox** insets.
+- **Shortcuts Filter & Split-View Sync Polish**: added live shortcut search, OS key glyphs (`⌘`/`Ctrl`), one-click conflict reset, and an App & Navigation reference list in **Settings ▸ Shortcuts**; upgraded the Status Bar **View Sync** button (`Sync: Doc` / `Sync: Page`) to auto-split when only one pane is open, immediately align panes when enabled, and mirror a synchronized ghost crosshair across split views.
+
+### Changed
+
+### Fixed
+
+### Removed
+
+---
+
 ## 0.9.7 R — 2026-12-16
 ### Added
 

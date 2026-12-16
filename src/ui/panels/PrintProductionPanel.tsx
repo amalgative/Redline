@@ -1,7 +1,18 @@
-import { useEffect, useReducer, useState } from "react";
-import { inspectPageBoxes, setPageBoxes, type PageBoxReport } from "../../engine/preflight/fixups";
+import { useEffect, useReducer, useRef, useState } from "react";
+import {
+  applyPageBoxes,
+  inspectPageBoxes,
+  setPageBoxes,
+  stripOverprintFlags,
+  type PageBoxReport,
+} from "../../engine/preflight/fixups";
 import { docRegistry, replaceDocumentBytes } from "../../engine/documents/registry";
-import { analyzeInkCoverage, type InkCoverageReport } from "../../engine/print/inkCoverage";
+import {
+  analyzeInkCoverage,
+  renderPlatePreviewRgba,
+  type InkCoverageReport,
+  type PlateVisibility,
+} from "../../engine/print/inkCoverage";
 import { bus } from "../../ipc/bus";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { useSettingsStore } from "../../state/settingsStore";
@@ -52,6 +63,14 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
   const [boxes, setBoxes] = useState<PageBoxReport | null>(null);
   const [ink, setInk] = useState<InkCoverageReport | null>(null);
   const [tacLimit, setTacLimit] = useState<number>(300);
+  const [plates, setPlates] = useState<PlateVisibility>({ c: true, m: true, y: true, k: true });
+  const [overprintSim, setOverprintSim] = useState(false);
+  const [tacHeatmap, setTacHeatmap] = useState(false);
+  const [sampledPixels, setSampledPixels] = useState<{ rgba: Uint8ClampedArray; width: number; height: number } | null>(null);
+  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [bleedIn, setBleedIn] = useState("0.125");
+  const [trimIn, setTrimIn] = useState("0.25");
+  const [applyAllPages, setApplyAllPages] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [reloadKey, reload] = useReducer((n: number) => n + 1, 0);
@@ -63,6 +82,7 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
 
   useEffect(() => {
     setInk(null);
+    setSampledPixels(null);
     if (!docId) {
       setBoxes(null);
       return;
@@ -78,6 +98,28 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
       .catch(() => { if (!cancelled) setBoxes(null); });
     return () => { cancelled = true; };
   }, [docId, currentPage, reloadKey]);
+
+  useEffect(() => {
+    const canvas = previewCanvasRef.current;
+    if (!canvas || !sampledPixels) return;
+    canvas.width = sampledPixels.width;
+    canvas.height = sampledPixels.height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const rendered = renderPlatePreviewRgba(sampledPixels.rgba, sampledPixels.width, sampledPixels.height, {
+      plates,
+      overprint: overprintSim,
+      highlightTacLimit: tacHeatmap ? tacLimit : null,
+    });
+    const imgData = new ImageData(new Uint8ClampedArray(rendered), sampledPixels.width, sampledPixels.height);
+    ctx.putImageData(imgData, 0, 0);
+  }, [sampledPixels, plates, overprintSim, tacHeatmap, tacLimit]);
+
+  const toExactBuf = (u8: Uint8Array): ArrayBuffer => {
+    const copy = new Uint8Array(u8.byteLength);
+    copy.set(u8);
+    return copy.buffer;
+  };
 
   const analyzeActivePage = async () => {
     if (!docId) return;
@@ -105,6 +147,7 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
       ctx.fillRect(0, 0, w, h);
       ctx.drawImage(rendered.bitmap, 0, 0, w, h);
       const img = ctx.getImageData(0, 0, w, h);
+      setSampledPixels({ rgba: new Uint8ClampedArray(img.data), width: w, height: h });
       setInk(analyzeInkCoverage(img.data, w, h, tacLimit));
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
@@ -113,27 +156,59 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
     }
   };
 
-  const applyStandardBleedTrim = async () => {
+  const applyCustomBoxes = async () => {
     if (!docId || !boxes || busy) return;
     const rt = docRegistry.get(docId);
     if (!rt) return;
+    const bleedMargin = Math.max(0, (Number(bleedIn) || 0) * 72);
+    const trimMargin = Math.max(0, (Number(trimIn) || 0) * 72);
     const [x0, y0, x1, y1] = boxes.mediaBox;
-    const bleedMargin = 9; // 0.125 in
-    const trimMargin = 18; // 0.25 in
-    if (x1 - x0 <= trimMargin * 2 || y1 - y0 <= trimMargin * 2) {
-      setNote("Page is too small for 0.125 in bleed + trim insets.");
+    const maxMargin = Math.max(bleedMargin, trimMargin);
+    if (x1 - x0 <= maxMargin * 2 || y1 - y0 <= maxMargin * 2) {
+      setNote("Page is too small for the requested bleed/trim insets.");
       return;
     }
     setBusy(true);
     setNote(null);
     try {
-      const next = await setPageBoxes(rt.pdfBytes.slice(0), currentPage, {
-        bleedBox: [x0 + bleedMargin, y0 + bleedMargin, x1 - bleedMargin, y1 - bleedMargin],
-        trimBox: [x0 + trimMargin, y0 + trimMargin, x1 - trimMargin, y1 - trimMargin],
-      });
-      const buf = next.buffer.slice(next.byteOffset, next.byteOffset + next.byteLength) as ArrayBuffer;
-      await replaceDocumentBytes(docId, buf);
-      setNote(`Applied 0.125 in BleedBox & TrimBox on p.${currentPage + 1} — save to keep.`);
+      const next = applyAllPages
+        ? await applyPageBoxes(rt.pdfBytes.slice(0), {
+            pageIndex: currentPage,
+            allPages: true,
+            bleedInsetPt: bleedMargin,
+            trimInsetPt: trimMargin,
+          })
+        : await setPageBoxes(rt.pdfBytes.slice(0), currentPage, {
+            bleedBox: [x0 + bleedMargin, y0 + bleedMargin, x1 - bleedMargin, y1 - bleedMargin],
+            trimBox: [x0 + trimMargin, y0 + trimMargin, x1 - trimMargin, y1 - trimMargin],
+          });
+      await replaceDocumentBytes(docId, toExactBuf(next));
+      setNote(
+        applyAllPages
+          ? `Applied ${bleedIn}" bleed & ${trimIn}" trim across all ${boxes.pageCount} pages — save to keep.`
+          : `Applied ${bleedIn}" bleed & ${trimIn}" trim on p.${currentPage + 1} — save to keep.`,
+      );
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStripOverprint = async () => {
+    if (!docId || busy) return;
+    const rt = docRegistry.get(docId);
+    if (!rt) return;
+    setBusy(true);
+    setNote(null);
+    try {
+      const res = await stripOverprintFlags(rt.pdfBytes.slice(0));
+      if (res.cleared === 0) {
+        setNote("No /OP or /op overprint flags found in document resources.");
+        return;
+      }
+      await replaceDocumentBytes(docId, toExactBuf(res.bytes));
+      setNote(`Cleared overprint flags on ${res.cleared} graphics state(s) — save to keep.`);
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
     } finally {
@@ -239,6 +314,85 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
               </div>
             </div>
           )}
+          <div data-testid="pp-separations" style={{ marginTop: 8, display: "grid", gap: 4 }}>
+            <div className="pnl-subhead">Plates, Overprint &amp; TAC Heatmap</div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {(["c", "m", "y", "k"] as const).map((ch) => (
+                <label key={ch} className="pnl-check">
+                  <input
+                    type="checkbox"
+                    data-testid={`pp-plate-${ch}`}
+                    checked={plates[ch]}
+                    onChange={(e) => setPlates((p) => ({ ...p, [ch]: e.target.checked }))}
+                  />
+                  {ch.toUpperCase()}
+                </label>
+              ))}
+            </div>
+            <label className="pnl-check">
+              <input
+                type="checkbox"
+                data-testid="pp-overprint-toggle"
+                checked={overprintSim}
+                onChange={(e) => setOverprintSim(e.target.checked)}
+              />
+              Overprint black ink simulation
+            </label>
+            <label className="pnl-check">
+              <input
+                type="checkbox"
+                data-testid="pp-tac-heatmap-toggle"
+                checked={tacHeatmap}
+                onChange={(e) => setTacHeatmap(e.target.checked)}
+              />
+              Highlight TAC &gt; {tacLimit}% (magenta overlay)
+            </label>
+            {sampledPixels && (
+              <canvas
+                ref={previewCanvasRef}
+                data-testid="pp-preview-canvas"
+                style={{ width: "100%", borderRadius: 4, border: "1px solid var(--border-subtle)" }}
+              />
+            )}
+          </div>
+        </div>
+
+        <div className="pnl-section" data-testid="pp-ink-manager">
+          <div className="pnl-subhead">Spot Inks &amp; Overprint States</div>
+          {!boxes ? (
+            <p className="pnl-note">Open a document to inspect spot ink separations and overprint states.</p>
+          ) : (
+            <div className="pp-box-table">
+              <div className="pp-box-row">
+                <span>Spot / DeviceN Inks</span>
+                <span>{boxes.spotInks.length ? `${boxes.spotInks.length} detected` : "Process only"}</span>
+              </div>
+              {boxes.spotInks.map((inkInfo) => (
+                <div className="pp-box-row" key={`${inkInfo.kind}:${inkInfo.name}`}>
+                  <span>{inkInfo.name}</span>
+                  <span>{`${inkInfo.kind} → ${inkInfo.alternate}`}</span>
+                </div>
+              ))}
+              <div className="pp-box-row">
+                <span>Overprint (/OP, /op)</span>
+                <span>
+                  {boxes.overprint.strokeOverprint || boxes.overprint.fillOverprint
+                    ? `Active (OPM ${boxes.overprint.overprintMode})`
+                    : "None detected"}
+                </span>
+              </div>
+              {(boxes.overprint.strokeOverprint || boxes.overprint.fillOverprint) && (
+                <button
+                  type="button"
+                  className="pnl-btn pnl-btn--sm"
+                  disabled={busy}
+                  onClick={() => void handleStripOverprint()}
+                >
+                  Strip Overprint Flags
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="pnl-section" data-testid="pp-page-boxes">
@@ -264,13 +418,27 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
                 <span>Output Intent</span>
                 <span>{boxes.hasOutputIntent ? "Present" : "Missing"}</span>
               </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4, marginTop: 4 }}>
+                <label className="pnl-field">
+                  <span>Bleed (in)</span>
+                  <input type="number" step="0.0625" min="0" className="pnl-inp" value={bleedIn} onChange={(e) => setBleedIn(e.target.value)} />
+                </label>
+                <label className="pnl-field">
+                  <span>Trim (in)</span>
+                  <input type="number" step="0.0625" min="0" className="pnl-inp" value={trimIn} onChange={(e) => setTrimIn(e.target.value)} />
+                </label>
+              </div>
+              <label className="pnl-check">
+                <input type="checkbox" checked={applyAllPages} onChange={(e) => setApplyAllPages(e.target.checked)} />
+                {`Apply to all ${boxes.pageCount} pages`}
+              </label>
               <button
                 type="button"
                 className="pnl-btn"
                 disabled={busy}
-                onClick={() => void applyStandardBleedTrim()}
+                onClick={() => void applyCustomBoxes()}
               >
-                Set 0.125 in Bleed &amp; Trim
+                Apply Bleed &amp; Trim
               </button>
             </div>
           )}

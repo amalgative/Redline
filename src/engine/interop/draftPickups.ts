@@ -122,3 +122,33 @@ export function carryOpenPickupsToRevision(
       } as Markup;
     });
 }
+
+export interface DraftHandoffOptions {
+  readonly server?: string;
+  readonly code?: string;
+  readonly fileId?: string;
+  readonly docName?: string;
+  /** 0-based page index in Redline (converted to 1-based for Draft sheets). */
+  readonly page?: number;
+  readonly x?: number;
+  readonly y?: number;
+  readonly markupCount?: number;
+}
+
+/** Build desktop (`amalgative-draft://`) and web (`https://draft.amalgative.com/`) reverse-handoff URLs. */
+export function buildDraftHandoffUrls(opts: DraftHandoffOptions): { desktopUrl: string; webUrl: string } {
+  const params = new URLSearchParams();
+  if (opts.server?.trim()) params.set("server", opts.server.trim());
+  if (opts.code?.trim()) params.set("code", opts.code.trim());
+  if (opts.fileId?.trim()) params.set("fileId", opts.fileId.trim());
+  if (opts.docName?.trim()) params.set("doc", opts.docName.trim());
+  if (opts.page !== undefined && opts.page >= 0) params.set("page", String(opts.page + 1));
+  if (opts.x !== undefined && Number.isFinite(opts.x)) params.set("x", String(Math.round(opts.x * 100) / 100));
+  if (opts.y !== undefined && Number.isFinite(opts.y)) params.set("y", String(Math.round(opts.y * 100) / 100));
+  if (opts.markupCount !== undefined && opts.markupCount >= 0) params.set("pickups", String(opts.markupCount));
+  const qs = params.toString();
+  return {
+    desktopUrl: `amalgative-draft://redline${qs ? `?${qs}` : ""}`,
+    webUrl: `https://draft.amalgative.com/?redline=1${qs ? `&${qs}` : ""}`,
+  };
+}

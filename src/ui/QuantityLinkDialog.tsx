@@ -98,6 +98,20 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
   useEffect(() => {
     if (!open) return;
     if (!subject && availableSubjects.length > 0) setSubject(availableSubjects[0]!);
+    setSeqRowByBinding((prev) => {
+      const next = { ...prev };
+      for (const b of bindings) {
+        if (!next[b.id] && b.sequenceRowId) next[b.id] = b.sequenceRowId;
+      }
+      return next;
+    });
+    setSeqColByBinding((prev) => {
+      const next = { ...prev };
+      for (const b of bindings) {
+        if (!next[b.id] && b.sequenceColumnId) next[b.id] = b.sequenceColumnId;
+      }
+      return next;
+    });
     try {
       const raw = localStorage.getItem("amalgative-sequence-link");
       if (raw) {
@@ -132,25 +146,37 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
       // Seed default row/column picks for bindings that have not yet selected one.
       if (snap.rows.length > 0 && snap.columns.length > 0) {
         const defaultColId = snap.columns[Math.min(1, snap.columns.length - 1)]!.id;
-        setSeqRowByBinding((prev) => {
-          const next = { ...prev };
-          for (const b of bindings) {
-            if (!next[b.id]) {
-              const matchedIdx = snap.grid
-                .slice(1)
-                .findIndex((row) => row.some((cell) => cell.toLowerCase().includes(b.subject.toLowerCase())));
-              next[b.id] = matchedIdx >= 0 ? snap.rows[matchedIdx]!.id : snap.rows[0]!.id;
-            }
+        const nextRows = { ...seqRowByBinding };
+        const nextCols = { ...seqColByBinding };
+        for (const b of bindings) {
+          let nextRow = nextRows[b.id];
+          if (!nextRow) {
+            nextRow =
+              b.sequenceRowId && snap.rows.some((r) => r.id === b.sequenceRowId)
+                ? b.sequenceRowId
+                : (() => {
+                    const matchedIdx = snap.grid
+                      .slice(1)
+                      .findIndex((row) => row.some((cell) => cell.toLowerCase().includes(b.subject.toLowerCase())));
+                    return matchedIdx >= 0 ? snap.rows[matchedIdx]!.id : snap.rows[0]!.id;
+                  })();
+            nextRows[b.id] = nextRow;
           }
-          return next;
-        });
-        setSeqColByBinding((prev) => {
-          const next = { ...prev };
-          for (const b of bindings) {
-            if (!next[b.id]) next[b.id] = defaultColId;
+          let nextCol = nextCols[b.id];
+          if (!nextCol) {
+            nextCol =
+              b.sequenceColumnId && snap.columns.some((c) => c.id === b.sequenceColumnId)
+                ? b.sequenceColumnId
+                : defaultColId;
+            nextCols[b.id] = nextCol;
           }
-          return next;
-        });
+          const patch: { sequenceRowId?: string; sequenceColumnId?: string } = {};
+          if (nextRow && nextRow !== b.sequenceRowId) patch.sequenceRowId = nextRow;
+          if (nextCol && nextCol !== b.sequenceColumnId) patch.sequenceColumnId = nextCol;
+          if (patch.sequenceRowId || patch.sequenceColumnId) updateBinding(b.id, patch);
+        }
+        setSeqRowByBinding(nextRows);
+        setSeqColByBinding(nextCols);
       }
       onDone(`Loaded Sequence sheet "${snap.title || snap.sheetId}" (${snap.rows.length} rows).`);
     } catch (e) {
@@ -492,21 +518,27 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
                             <td style={{ padding: "5px 8px" }}>
                               {seqSnapshot && rowOptions.length > 0 ? (
                                 <Select<string>
-                                  value={seqRowByBinding[b.id] || rowOptions[0]!.value}
+                                  value={seqRowByBinding[b.id] || b.sequenceRowId || rowOptions[0]!.value}
                                   ariaLabel="Sequence row"
-                                  onChange={(v) => setSeqRowByBinding((p) => ({ ...p, [b.id]: v }))}
+                                  onChange={(v) => {
+                                    setSeqRowByBinding((p) => ({ ...p, [b.id]: v }));
+                                    updateBinding(b.id, { sequenceRowId: v });
+                                  }}
                                   options={rowOptions}
                                 />
                               ) : (
-                                <span className="hint">Load sheet</span>
+                                <span className="hint">{b.sequenceRowId ? "Load sheet to confirm" : "Load sheet"}</span>
                               )}
                             </td>
                             <td style={{ padding: "5px 8px" }}>
                               {seqSnapshot && colOptions.length > 0 ? (
                                 <Select<string>
-                                  value={seqColByBinding[b.id] || colOptions[0]!.value}
+                                  value={seqColByBinding[b.id] || b.sequenceColumnId || colOptions[0]!.value}
                                   ariaLabel="Sequence column"
-                                  onChange={(v) => setSeqColByBinding((p) => ({ ...p, [b.id]: v }))}
+                                  onChange={(v) => {
+                                    setSeqColByBinding((p) => ({ ...p, [b.id]: v }));
+                                    updateBinding(b.id, { sequenceColumnId: v });
+                                  }}
                                   options={colOptions}
                                 />
                               ) : (

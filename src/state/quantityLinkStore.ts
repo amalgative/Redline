@@ -15,16 +15,22 @@ function loadBindings(): QuantityBinding[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (b): b is QuantityBinding =>
-        !!b &&
-        typeof b === "object" &&
-        typeof (b as QuantityBinding).id === "string" &&
-        typeof (b as QuantityBinding).sheetName === "string" &&
-        typeof (b as QuantityBinding).cellRef === "string" &&
-        typeof (b as QuantityBinding).subject === "string" &&
-        typeof (b as QuantityBinding).metric === "string",
-    );
+    return parsed
+      .filter(
+        (b): b is QuantityBinding =>
+          !!b &&
+          typeof b === "object" &&
+          typeof (b as QuantityBinding).id === "string" &&
+          typeof (b as QuantityBinding).sheetName === "string" &&
+          typeof (b as QuantityBinding).cellRef === "string" &&
+          typeof (b as QuantityBinding).subject === "string" &&
+          typeof (b as QuantityBinding).metric === "string",
+      )
+      .map((b) => ({
+        ...b,
+        ...(typeof b.sequenceRowId === "string" && b.sequenceRowId ? { sequenceRowId: b.sequenceRowId } : {}),
+        ...(typeof b.sequenceColumnId === "string" && b.sequenceColumnId ? { sequenceColumnId: b.sequenceColumnId } : {}),
+      }));
   } catch {
     return [];
   }

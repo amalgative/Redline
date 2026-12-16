@@ -82,7 +82,7 @@ const QuantityLinkDialog = lazy(() => import("./QuantityLinkDialog").then((m) =>
 const SendToSequenceDialog = lazy(() => import("./SendToSequenceDialog").then((m) => ({ default: m.SendToSequenceDialog })));
 import type { SendToSequenceInitial } from "./SendToSequenceDialog";
 import { readDraftPlotPdfMeta, draftSheetToCalibration } from "../engine/interop/draftPdfMeta";
-import { consumeCollabHandoffFromWindow, setPendingCollabHandoff, type CollabHandoffTarget } from "../engine/interop/collabHandoff";
+import { consumeCollabHandoffFromWindow, parseCollabHandoffUrl, setPendingCollabHandoff, type CollabHandoffTarget } from "../engine/interop/collabHandoff";
 const FormResponseExportDialog = lazy(() =>
   import("./FormResponseExportDialog").then((m) => ({ default: m.FormResponseExportDialog })),
 );
@@ -3133,7 +3133,18 @@ export default function App() {
     if (isPopout) return;
     let cancelled = false;
     const openAll = (paths: readonly string[]) => {
-      for (const p of paths) if (!cancelled) void openPath(p);
+      for (const p of paths) {
+        if (cancelled) continue;
+        const handoff = parseCollabHandoffUrl(p);
+        if (handoff) {
+          handoffRef.current = handoff;
+          setPendingCollabHandoff(handoff);
+          bus.emit("panel:open", { id: "collaboration" });
+          bus.emit("collab:handoff", handoff);
+        } else {
+          void openPath(p);
+        }
+      }
     };
     void takePendingOpens().then(openAll);
     let un: (() => void) | undefined;

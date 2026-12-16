@@ -232,6 +232,7 @@ pub fn run() {
             ai::ai_chat_stream,
             ai::ai_key_present,
             commands::take_pending_opens,
+            openwith::open_suite_url,
             popout::window_open_popout,
             popout::window_take_popout_init,
             popout::window_close_popout,
@@ -265,7 +266,10 @@ pub fn run() {
                 use tauri::{Emitter, Manager};
                 let paths: Vec<String> = urls
                     .iter()
-                    .filter_map(|u| openwith::path_from_file_url(u.as_str()))
+                    .filter_map(|u| {
+                        openwith::path_from_file_url(u.as_str())
+                            .or_else(|| openwith::collab_handoff_from_url(u.as_str()))
+                    })
                     .collect();
                 if !paths.is_empty() {
                     if let Some(state) = app.try_state::<openwith::PendingOpens>() {

@@ -144,14 +144,16 @@ export function StatusBar() {
       ...s,
       behavior: { ...s.behavior, pageSideBySide: !s.behavior.pageSideBySide },
     }));
-  const cycleViewSync = () =>
+  const cycleViewSync = () => {
+    const next = viewSync === "off" ? "document" : viewSync === "document" ? "page" : "off";
+    if (next !== "off" && shell.paneCount() < 2) {
+      shell.splitView("right");
+    }
     useSettingsStore.getState().update((s) => ({
       ...s,
-      behavior: {
-        ...s.behavior,
-        viewSync: s.behavior.viewSync === "off" ? "document" : s.behavior.viewSync === "document" ? "page" : "off",
-      },
+      behavior: { ...s.behavior, viewSync: next },
     }));
+  };
   // Snapping (`engine/settings/snapToggle.ts`). The button is on when ANY kind is on — there
   // is no master switch, so View ▸ Grid & Snap's ticks can never disagree with it.
   const snapGrid = useSettingsStore((s) => s.settings.behavior.snapToGrid);
@@ -310,10 +312,14 @@ export function StatusBar() {
               ? "View Sync: Document (§509) — click for Page (§511)"
               : viewSync === "page"
                 ? "View Sync: Page (§511) — click to turn off"
-                : "View Sync: Off — click for Synchronize Document (§509)"
+                : shell.paneCount() < 2
+                  ? "Split right & Synchronize views (§509)"
+                  : "View Sync: Off — click for Synchronize Document (§509)"
           }
         >
           <button
+            type="button"
+            data-testid="sb-viewsync-btn"
             className={`sb-btn sb-icon${viewSync !== "off" ? " active" : ""}`}
             aria-label="Synchronize split views"
             aria-pressed={viewSync !== "off"}
@@ -321,6 +327,9 @@ export function StatusBar() {
             onClick={() => hasDoc && cycleViewSync()}
           >
             <ViewIcon id="viewSync" />
+            <span style={{ marginLeft: 4 }}>
+              {viewSync === "document" ? "Sync: Doc" : viewSync === "page" ? "Sync: Page" : "Sync"}
+            </span>
           </button>
         </Tooltip>
         <Tooltip content="Actual size — zoom to 100% (1:1)" placement="top">

@@ -60,6 +60,10 @@ export type AppEvents = {
     sheet: { width: number; height: number };
     surface: { width: number; height: number };
   };
+  /** Synchronized ghost crosshair across split revision panes. */
+  "viewsync:cursor":
+    | { paneId: string; docId: string; page: number; fx: number; fy: number }
+    | { paneId: string; clear: true };
   /** Menu/chrome-driven viewport commands (Viewport owns the transform math). */
   "view:command": ViewCommand;
   /** Set an absolute zoom level on the active viewport (anchored at center). */

@@ -20,6 +20,8 @@ export interface QuantityBinding {
   space?: string;
   metric: QuantityMetric;
   docName?: string;
+  sequenceRowId?: string;
+  sequenceColumnId?: string;
 }
 
 export interface QuantitySourceDoc {

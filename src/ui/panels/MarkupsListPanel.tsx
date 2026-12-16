@@ -34,9 +34,10 @@ import { arrangementOf, removeView, saveView, updateView, type ListArrangement, 
 import {
   PICKUP_STATUS_BACK_CHECKED,
   PICKUP_STATUS_FOR_PICKUP,
+  buildDraftHandoffUrls,
   buildDraftPickupPackage,
 } from "../../engine/interop/draftPickups";
-import { hasTauri, pickSaveAnyFile, writeFileBytes } from "../../ipc/commands";
+import { hasTauri, openSuiteUrl, pickSaveAnyFile, writeFileBytes } from "../../ipc/commands";
 import { useAppStore } from "../../state/store";
 
 import {
@@ -602,6 +603,22 @@ export function MarkupsListPanel() {
     });
   };
 
+  const openMarkupInDraft = async (m: Markup) => {
+    if (!activeDocId) return;
+    const docName = useDocumentsStore.getState().documents.find((d) => d.id === activeDocId)?.name ?? "document.pdf";
+    const b = markupBounds(m);
+    const urls = buildDraftHandoffUrls({
+      docName,
+      page: m.page,
+      ...(b ? { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 } : {}),
+    });
+    try {
+      await openSuiteUrl(hasTauri() ? urls.desktopUrl : urls.webUrl);
+    } catch (e) {
+      useAppStore.getState().setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   /**
    * Row menu — the ROADMAP's right-click convention, Bookmarks is the worked
    * example. This is a LIST panel showing markups, so it takes the standard
@@ -693,6 +710,7 @@ export function MarkupsListPanel() {
       { label: `Mark “For Pickup”${suffix}`, separatorBefore: true, onClick: () => rowMenuDeps.setStatus(targets(), PICKUP_STATUS_FOR_PICKUP), disabled: anyLocked },
       { label: `Mark “Back-Checked”${suffix}`, onClick: () => rowMenuDeps.setStatus(targets(), PICKUP_STATUS_BACK_CHECKED), disabled: anyLocked },
       { label: "Send to Sequence…", separatorBefore: true, onClick: () => sendMarkupToSequence(m), disabled: !activeDocId },
+      { label: "Open in Draft…", onClick: () => void openMarkupInDraft(m), disabled: !activeDocId },
       { label: "Export Open Pickups for Draft (.json)…", onClick: () => void exportPickupsJson(true), disabled: !activeDocId || markups.length === 0 },
     ];
   };
