@@ -534,6 +534,10 @@ const BehaviorObject = z.object({
    *  import that module (it would pull pdf.js into settings). A test marries
    *  them; change both together. */
   dynamicFillGapClose: z.number().min(0).max(4).catch(1),
+  /** Field / Tablet mode: enlarged touch targets + floating quick action bar. */
+  fieldMode: z.boolean().catch(false).default(false),
+  /** Stylus-only drawing: single-finger touch pans the drawing while Apple Pencil / stylus inks. */
+  stylusOnlyDraw: z.boolean().catch(false).default(false),
 });
 export const BehaviorSchema = BehaviorObject.default({});
 
@@ -867,4 +871,61 @@ export const BookmarkStructureSchema: z.ZodType<BookmarkStructure> = z.object({
   leafColor: z.string().catch(""),
   nodes: z.array(StructureNodeSchema).catch([]).default([]),
 }) as z.ZodType<BookmarkStructure>;
+
+/**
+ * A saved Automation Script (macro) in `settings.savedMacros` (§39).
+ * Uses `survivors` in `UserSettingsObject` so one corrupt entry never wipes the library.
+ */
+export const SavedMacroSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  recordedOn: z.string().optional(),
+  steps: z
+    .array(
+      z.object({
+        name: z.string().min(1),
+        params: z.unknown().optional(),
+      }),
+    )
+    .catch([])
+    .default([]),
+  continueOnError: z.boolean().catch(false).default(false),
+});
+export type SavedMacro = z.infer<typeof SavedMacroSchema>;
+
+/**
+ * A saved Hot Folder watcher configuration in `settings.hotFolders` (§55.0).
+ * Always desktop-only at runtime (`HotFolderFs`), persisted cleanly alongside saved scripts.
+ */
+export const SavedHotFolderSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  workflowId: z.string().catch(""),
+  watchPath: z.string().catch(""),
+  successPath: z.string().catch(""),
+  processedPath: z.string().catch(""),
+  errorPath: z.string().catch(""),
+  logPath: z.string().catch(""),
+  sweepMs: z.number().int().min(1000).max(3_600_000).catch(10_000).default(10_000),
+  maxBytes: z.number().int().min(1024).catch(512 * 1024 * 1024).default(512 * 1024 * 1024),
+});
+export type SavedHotFolder = z.infer<typeof SavedHotFolderSchema>;
+
+/**
+ * Non-secret metadata for a user-configured Cloud / CDE storage connection.
+ * Credentials/tokens/passwords are strictly stripped here and live only in memory/session.
+ */
+export const CloudConnectionSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  kind: z.enum(["webdav", "s3", "gdrive", "onedrive", "dropbox", "procore", "acc"]).catch("webdav"),
+  baseUrl: z.string().optional(),
+  bucket: z.string().optional(),
+  region: z.string().optional(),
+  rootPath: z.string().optional(),
+  username: z.string().optional(),
+  projectId: z.string().optional(),
+  corsRelayUrl: z.string().optional(),
+});
+export type CloudConnection = z.infer<typeof CloudConnectionSchema>;
 

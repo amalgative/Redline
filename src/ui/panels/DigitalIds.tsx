@@ -67,13 +67,14 @@ export function DigitalIds() {
   const activeDocId = useDocumentsStore((st) => st.activeDocId);
   const settings = useSettingsStore((st) => st.settings);
   const timestampUrl = settings.timestampUrl;
+  const pkiRelayUrl = settings.pkiRelayUrl;
   const trustSystemRoots = settings.trustSystemRoots;
   const templates = settings.signatureAppearances;
   const savedGraphics = settings.signatures;
   const desktop = hasTauri();
   const desktopReason = desktop
     ? undefined
-    : "Batch signing, OS root certificates, online OCSP/CRL checks, and LTV gathering require the desktop app.";
+    : "Batch signing and OS root certificates require the desktop app.";
 
   const refresh = useCallback(async () => {
     const [nextIds, nextTrusted] = await Promise.all([idList(), idListTrusted()]);
@@ -889,15 +890,10 @@ export function DigitalIds() {
                 <button
                   type="button"
                   className="tool"
-                  disabled={!desktop || busy || !activeDocId || !timestampUrl.trim()}
-                  title={desktopReason ?? "Embed long-term validation data (/DSS) and timestamp"}
+                  disabled={busy || !activeDocId || !timestampUrl.trim()}
+                  title="Embed long-term validation data (/DSS) and timestamp"
                   onClick={() =>
-                    void requestFilePath({
-                      mode: "save",
-                      title: "Save PDF with long-term validation",
-                      formats: [{ label: "PDF", extensions: ["pdf"] }, ALL_FILES],
-                      defaultName: "long-term-valid.pdf",
-                    }).then((outputPath) => {
+                    void pickSavePdf("long-term-valid.pdf").then((outputPath) => {
                       if (outputPath) bus.emit("ltv:document", { outputPath, timestampUrl });
                     })
                   }
@@ -905,6 +901,18 @@ export function DigitalIds() {
                   Add LTV…
                 </button>
               </div>
+              <label className="frow" style={{ marginTop: 8 }}>
+                <span>PKI CORS relay URL (web)</span>
+                <input
+                  type="url"
+                  aria-label="PKI CORS relay URL"
+                  placeholder="https://pki-relay.example.com"
+                  value={pkiRelayUrl}
+                  onChange={(e) =>
+                    useSettingsStore.getState().update((st) => ({ ...st, pkiRelayUrl: e.target.value }))
+                  }
+                />
+              </label>
               <p className="hint">
                 {timestampUrl.trim()
                   ? !desktop

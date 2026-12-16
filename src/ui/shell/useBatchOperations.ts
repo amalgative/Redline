@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import type { BatchFileResult, BatchOp } from "../../engine/batch/batch";
+import type { BatchFileResult, BatchOp, BatchSecurityOptions } from "../../engine/batch/batch";
 import type { LinkHit, SheetRef, TextPiece } from "../../engine/batch/batchLink";
 import { macroBatchHost, macroBatchProblem, runMacroBatch, summarizeMacroBatch, type MacroBatchFileResult } from "../../engine/batch/batchMacro";
 import { parseMacro } from "../../engine/macro/macro";
@@ -565,6 +565,36 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
     [batchFiles, setError],
   );
 
+  /** Automate ▸ Batch Security… — encrypt each chosen PDF with AES-256 and permissions. */
+  const runBatchSecurityOp = useCallback(
+    async (opts: BatchSecurityOptions) => {
+      if (!batchFiles.length) return;
+      try {
+        setError(null);
+        setBatchResults(null);
+        const dir = await pickSaveDirectory();
+        if (dir === null) return;
+        const [{ runBatchSecurity, summarize }, inputs] = await Promise.all([
+          import("../../engine/batch/batch"),
+          readBatchFiles(batchFiles),
+        ]);
+        const res = await runBatchSecurity(inputs, opts, (index, name) =>
+          setBatchRunning({ index, total: inputs.length, name }),
+        );
+        for (const f of res.files) {
+          await writeFileBytes(dir ? `${dir}/${f.name}` : f.name, f.bytes);
+        }
+        setBatchResults(res.results);
+        setBatchSummary(summarize(res));
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        setBatchRunning(null);
+      }
+    },
+    [batchFiles, setError],
+  );
+
   return {
     batchKind,
     setBatchKind,
@@ -597,5 +627,6 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
     runBatchOp,
     runBatchOcrOp,
     runBatchSignOp,
+    runBatchSecurityOp,
   };
 }

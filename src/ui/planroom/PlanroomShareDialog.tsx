@@ -60,6 +60,35 @@ export function PlanroomShareDialog({ file, version, onClose }: { file: Planroom
     void reload();
   };
 
+  const rotate = async (l: ShareRow) => {
+    const session = currentPlanroomSession();
+    if (!session) return;
+    setBusy(true);
+    setMessage(null);
+    const rev = await session.revokeShare(l.id);
+    if (!rev.ok) {
+      setBusy(false);
+      setMessage(rev.message);
+      void reload();
+      return;
+    }
+    const n = Math.max(1, Math.min(3650, Number.parseInt(days, 10) || 14));
+    const recreated = await session.createShare({
+      fileId: file.fileId,
+      version: l.version ?? v,
+      noDownload: l.noDownload,
+      ...(l.expiresAt ? { expiresAt: Date.now() + n * DAY } : {}),
+    });
+    setBusy(false);
+    if (!recreated.ok) {
+      setMessage(recreated.message);
+      void reload();
+      return;
+    }
+    setMade({ url: shareUrl(session.base, recreated.value), version: recreated.value.version });
+    void reload();
+  };
+
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
       <div className="modal" role="dialog" aria-modal="true" aria-label={`Share v${v} of ${file.name}`} data-testid="planroom-share" onClick={(e) => e.stopPropagation()}>
@@ -107,7 +136,12 @@ export function PlanroomShareDialog({ file, version, onClose }: { file: Planroom
                     {l.noDownload ? " · no download" : ""}
                     {l.revokedAt ? ` · revoked ${formatDate(l.revokedAt)}` : ""}
                   </span>
-                  {!l.revokedAt ? <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-share-revoke" onClick={() => void revoke(l.id)}>Revoke</button> : null}
+                  {!l.revokedAt ? (
+                    <>
+                      <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-share-rotate" disabled={busy} onClick={() => void rotate(l)}>Rotate</button>
+                      <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-share-revoke" disabled={busy} onClick={() => void revoke(l.id)}>Revoke</button>
+                    </>
+                  ) : null}
                 </li>
               ))}
             </ul>

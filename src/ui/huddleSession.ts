@@ -31,11 +31,13 @@
 import { create } from "zustand";
 import { bus } from "../ipc/bus";
 import { createCollabClient, webSocketTransport, type CollabClient, type CollabState, type CollabTransport } from "../ipc/collabClient";
+import { clearCollabQueue, loadCollabQueue, saveCollabQueue } from "../ipc/collabQueueStore";
 import { animationFrames, createCollabSync, sceneStoreBridge, type CollabSync, type FrameScheduler, type LostEdit, type SceneBridge } from "../ipc/collabSync";
 import { createPresenceSender, rosterFrom, type Peer, type PresenceSender } from "../ipc/collabPresence";
 import type { Presence } from "../ipc/collabProtocol";
 import { sha256Hex, type HuddleSession } from "../ipc/huddleClient";
 import { docRegistry } from "../engine/documents/registry";
+import { revealOnPage } from "../engine/viewport/revealOnPage";
 import { findLocalCopy, heldCopies, type OpenCandidate } from "./huddles/localCopy";
 import { diskCopies } from "./huddles/diskCopies";
 import type { Markup } from "../engine/scene/markup";
@@ -66,6 +68,8 @@ export interface HuddleRoomView {
   readOnly: boolean;
   reason?: RoomReadOnlyReason;
   peers: Peer[];
+  /** Count of locally queued markups waiting for reconnect/delivery. */
+  queuedCount?: number;
   /** §63.15 — what happened to my queued edits over the last disconnection, until dismissed. */
   merge?: MergeReport;
   /**
@@ -379,21 +383,27 @@ function bindRoom(docId: string, localDocId: string): void {
      `useCollabSession.ts` records the two-client failure that mixing them caused. */
   /* ⚠ The stamp's author carries the person's Huddle identity (then this client), so §63.15's
      report can say WHO a lost edit lost to; the client id keeps two tabs of one person apart. */
-  const sync = createCollabSync({ docId: localDocId, roomDocId: docId, clientId, ...(identity ? { author: `${identity}#${clientId}` } : {}) }, r.bridge, r.frames, (ops) => client.send({ t: "op", ops }));
+  const queueKey = `huddle:${s.huddleId}:${docId}`;
+  const sync = createCollabSync(
+    {
+      docId: localDocId,
+      roomDocId: docId,
+      clientId,
+      ...(identity ? { author: `${identity}#${clientId}` } : {}),
+      onQueueChange: (ops, lamport) => {
+        setRoom({ queuedCount: ops.length });
+        void saveCollabQueue(queueKey, ops, lamport, client.clock());
+      },
+    },
+    r.bridge,
+    r.frames,
+    (ops) => client.send({ t: "op", ops }),
+  );
   /* §63.15 — the reconnect's bookkeeping. */
   let everJoined = false;
   let downSince: number | null = null;
   let flushAfterFirstFrame = false;
   const pendingLost: LostEdit[] = [];
-  /**
-   * ⚠⚠⚠ Flush AFTER the first frame of a join has been applied, never on `joined` itself:
-   * `collabClient` reports `joined` just BEFORE it hands over that frame (the welcome or the
-   * delta). Flushing first sent the offline queue ahead of the reconciliation — a delta's
-   * older remote op then overwrote a newer offline edit locally while the room kept it
-   * (the screens disagree), and a snapshot replaced markups the room had just accepted
-   * from this very client (mine vanished for me alone). Found 2026-09-23 by mutating the
-   * reconnect probe's `since`.
-   */
   const afterFirstFrame = () => {
     if (!flushAfterFirstFrame) return;
     flushAfterFirstFrame = false;
@@ -404,7 +414,8 @@ function bindRoom(docId: string, localDocId: string): void {
       downSince = null;
     }
     everJoined = true;
-    sync.flush();
+    if (sync.flush()) void clearCollabQueue(queueKey);
+    setRoom({ queuedCount: sync.queued() });
   };
   const client: CollabClient = createCollabClient(
     {
@@ -428,15 +439,17 @@ function bindRoom(docId: string, localDocId: string): void {
       },
       onFrame: (frame) => {
         if (frame.t === "welcome") {
-          /* A RE-join's snapshot keeps what the queue can honestly carry (collabSync). */
-          const rep = sync.applyWelcome(frame, everJoined ? { keepQueue: true } : {});
+          /* A RE-join's snapshot (or hydrated offline queue) keeps what can honestly be carried. */
+          const rep = sync.applyWelcome(frame, everJoined || sync.queued() > 0 ? { keepQueue: true } : {});
           pendingLost.push(...rep.unresolved);
-          setRoom({ peers: rosterFrom(frame, clientId) });
+          setRoom({ peers: rosterFrom(frame, clientId), queuedCount: sync.queued() });
         } else if (frame.t === "op") {
           const rep = sync.applyOps(frame);
           if (downSince !== null) pendingLost.push(...rep.lost);
         } else if (frame.t === "presence") {
-          setRoom({ peers: rosterFrom(frame, clientId) });
+          const peers = rosterFrom(frame, clientId);
+          setRoom({ peers });
+          followPresenterCursor(docId, localDocId, peers);
         } else if (frame.t === "roomState") {
           setRoom(frame.readOnly ? { readOnly: true, ...(frame.reason ? { reason: frame.reason } : {}) } : { readOnly: false, reason: undefined });
         }
@@ -450,6 +463,16 @@ function bindRoom(docId: string, localDocId: string): void {
     now: () => Date.now(),
   });
   bindings.set(docId, { clientId, client, sync, stopSync: sync.start(), presence });
+  void loadCollabQueue(queueKey).then((persisted) => {
+    if (!persisted?.ops.length) return;
+    if (bindings.get(docId)?.sync !== sync) return;
+    sync.hydrateQueue(persisted.ops, persisted.lamport);
+    setRoom({ queuedCount: sync.queued() });
+    if (client.state().phase === "joined" && !flushAfterFirstFrame) {
+      if (sync.flush()) void clearCollabQueue(queueKey);
+      setRoom({ queuedCount: sync.queued() });
+    }
+  });
   /* ⚠ Markups made in this document are by the person's HUDDLE identity, not their app's
      signature — or the round's report cannot say who said what (`state/authorStore.ts`). */
   if (identity) setDocumentAuthor(localDocId, identity);
@@ -629,6 +652,73 @@ function onPresenterFrame(was: PresenterFact, now: PresenterFact): void {
   if (now && now.name === me() && was?.name !== me()) { lastPosted = null; postPosition(); }
 }
 
+let lastCursorFollowAt = 0;
+let lastCursorFollowPt: { x: number; y: number } | null = null;
+
+function followPresenterCursor(docId: string, localDocId: string, peers: readonly Peer[], force = false): void {
+  const st = useHuddleStore.getState();
+  const p = st.huddle?.presenter;
+  if (!st.following || moving || !p || p.docId !== docId) return;
+  if (useDocumentsStore.getState().activeDocId !== localDocId) return;
+  const peer = peers.find((x) => x.name === p.name && x.cursor);
+  if (!peer?.cursor) return;
+  const targetPage = peer.page ?? p.page ?? 0;
+  if (p.page !== undefined && targetPage !== p.page) return;
+  const now = Date.now();
+  if (!force) {
+    if (now - lastCursorFollowAt < 250) return;
+    if (
+      lastCursorFollowPt &&
+      Math.hypot(peer.cursor.x - lastCursorFollowPt.x, peer.cursor.y - lastCursorFollowPt.y) < 24
+    ) {
+      return;
+    }
+  }
+  lastCursorFollowAt = now;
+  lastCursorFollowPt = { ...peer.cursor };
+  expected = { localDocId, page: targetPage, until: now + 600 };
+  revealOnPage({
+    docId: localDocId,
+    page: targetPage,
+    rect: {
+      minX: peer.cursor.x - 40,
+      minY: peer.cursor.y - 40,
+      maxX: peer.cursor.x + 40,
+      maxY: peer.cursor.y + 40,
+    },
+    mode: "center",
+  });
+}
+
+/** Force reconnect / flush queued edits across Huddle control and document rooms. */
+export function retryHuddleSync(): void {
+  control?.retryNow();
+  for (const [docId, b] of bindings) {
+    if (b.client.state().phase === "joined") {
+      b.sync.flush();
+    } else {
+      b.client.retryNow();
+    }
+    const localDocId = useHuddleStore.getState().rooms[docId]?.localDocId;
+    if (localDocId) {
+      useHuddleStore.setState((st) => {
+        const prev = st.rooms[docId];
+        return prev ? { rooms: { ...st.rooms, [docId]: { ...prev, queuedCount: b.sync.queued() } } } : st;
+      });
+    }
+  }
+}
+
+/** Snap the active follower back onto the presenter's current sheet & cursor position. */
+export async function snapToPresenter(): Promise<void> {
+  await goToPresenter();
+  const st = useHuddleStore.getState();
+  const docId = st.huddle?.presenter?.docId;
+  if (!docId) return;
+  const room = st.rooms[docId];
+  if (room) followPresenterCursor(docId, room.localDocId, room.peers, true);
+}
+
 /** Follow the presenter, or stop. Returns the refusal, or null. */
 export async function setFollowing(on: boolean): Promise<string | null> {
   const s = session;
@@ -726,5 +816,20 @@ useDocumentsStore.subscribe((ds, prev) => {
   const name = st.huddle?.presenter?.name ?? "the presenter";
   expected = null;
   useHuddleStore.setState({ following: false, followNote: `You stopped following ${name} — you moved. Follow again to catch up.` });
+  void session?.follow(false);
+});
+
+/* Manual pan or wheel-zoom on the followed document also breaks follow mode cleanly. */
+bus.on("viewport:userGesture", ({ docId }) => {
+  const st = useHuddleStore.getState();
+  if (st.phase !== "in" || !st.following || moving) return;
+  const pDoc = st.huddle?.presenter?.docId;
+  const room = pDoc ? st.rooms[pDoc] : undefined;
+  if (!room || room.localDocId !== docId) return;
+  const e = expected;
+  if (e && Date.now() < e.until) return;
+  const name = st.huddle?.presenter?.name ?? "the presenter";
+  expected = null;
+  useHuddleStore.setState({ following: false, followNote: `You stopped following ${name} — you panned or zoomed. Follow again to catch up.` });
   void session?.follow(false);
 });

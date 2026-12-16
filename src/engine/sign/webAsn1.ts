@@ -334,6 +334,10 @@ export interface ParsedX509 {
   spkiAlgOid: string;
   spkiCurveOid?: string;
   ski?: Uint8Array;
+  ocspUrls?: string[];
+  caIssuerUrls?: string[];
+  crlUrls?: string[];
+  ekuOids?: string[];
 }
 
 const DN_OID_LABELS: Record<string, string> = {
@@ -404,20 +408,65 @@ export function parseX509Cert(der: Uint8Array): ParsedX509 {
   }
 
   let ski: Uint8Array | undefined;
+  const ocspUrls: string[] = [];
+  const caIssuerUrls: string[] = [];
+  const crlUrls: string[] = [];
+  const ekuOids: string[] = [];
+  const pushUnique = (arr: string[], val: string) => {
+    const clean = val.trim();
+    if (clean && !arr.includes(clean)) arr.push(clean);
+  };
   for (; idx < tbs.children.length; idx++) {
     const extWrap = tbs.children[idx];
     if (extWrap.tag !== 0xa3 || extWrap.children.length === 0) continue;
     const extSeq = extWrap.children[0];
     for (const ext of extSeq.children) {
       if (ext.children.length < 2) continue;
-      if (decodeOid(ext.children[0].content) === "2.5.29.14") {
-        const oct = ext.children[ext.children.length - 1];
-        try {
-          const inner = parseDerNode(oct.content);
+      const extOid = decodeOid(ext.children[0].content);
+      const oct = ext.children[ext.children.length - 1];
+      if (oct.tag !== 0x04) continue;
+      try {
+        const inner = parseDerNode(oct.content);
+        if (extOid === "2.5.29.14") {
           if (inner.tag === 0x04) ski = inner.content;
-        } catch {
-          // Ignore malformed SKI extension
+        } else if (extOid === "1.3.6.1.5.5.7.1.1" && inner.tag === 0x30) {
+          // AuthorityInfoAccessSyntax: SEQUENCE OF AccessDescription
+          for (const ad of inner.children) {
+            if (ad.tag !== 0x30 || ad.children.length < 2) continue;
+            const method = decodeOid(ad.children[0].content);
+            const loc = ad.children[1];
+            if (loc.tag !== 0x86) continue; // uniformResourceIdentifier [6]
+            const uri = decodeDerString(loc);
+            if (method === "1.3.6.1.5.5.7.48.1") pushUnique(ocspUrls, uri);
+            else if (method === "1.3.6.1.5.5.7.48.2") pushUnique(caIssuerUrls, uri);
+          }
+        } else if (extOid === "2.5.29.31" && inner.tag === 0x30) {
+          // CRLDistributionPoints: SEQUENCE OF DistributionPoint
+          for (const dp of inner.children) {
+            if (dp.tag !== 0x30) continue;
+            for (const dpField of dp.children) {
+              if (dpField.tag !== 0xa0) continue; // distributionPoint [0]
+              for (const dpName of dpField.children) {
+                if (dpName.tag === 0xa0) {
+                  // fullName [0] GeneralNames
+                  for (const gn of dpName.children) {
+                    if (gn.tag === 0x86) pushUnique(crlUrls, decodeDerString(gn));
+                  }
+                }
+              }
+            }
+          }
+        } else if (extOid === "2.5.29.37" && inner.tag === 0x30) {
+          // ExtKeyUsageSyntax: SEQUENCE OF KeyPurposeId
+          for (const oidNode of inner.children) {
+            if (oidNode.tag === 0x06) {
+              const eku = decodeOid(oidNode.content);
+              if (eku && !ekuOids.includes(eku)) ekuOids.push(eku);
+            }
+          }
         }
+      } catch {
+        // Ignore malformed optional X.509 extensions
       }
     }
   }
@@ -455,5 +504,9 @@ export function parseX509Cert(der: Uint8Array): ParsedX509 {
     spkiAlgOid,
     spkiCurveOid,
     ski,
+    ocspUrls,
+    caIssuerUrls,
+    crlUrls,
+    ekuOids,
   };
 }

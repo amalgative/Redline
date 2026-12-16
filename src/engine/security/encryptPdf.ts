@@ -32,23 +32,23 @@
  * consume the result. That is a product consequence, not a bug in this file, and
  * it is why encryption is applied last.
  */
-import { PDFDocument, PDFName, PDFNumber, PDFHexString, PDFString, PDFDict, PDFRawStream, PDFStream, PDFBool } from "pdf-lib";
+import { PDFArray, PDFBool, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFRawStream, PDFStream, PDFString } from "pdf-lib";
 import { ALL_ALLOWED, pFromPermissions, type Permissions } from "./permissions.ts";
 
 /* ── bytes ────────────────────────────────────────────────────────────────── */
 
-const cat = (...parts: Uint8Array[]): Uint8Array => {
+export const cat = (...parts: Uint8Array[]): Uint8Array => {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   let i = 0;
   for (const p of parts) { out.set(p, i); i += p.length; }
   return out;
 };
 
-const hex = (b: Uint8Array): string => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
-const utf8 = (s: string): Uint8Array => new TextEncoder().encode(s);
+export const hex = (b: Uint8Array): string => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+export const utf8 = (s: string): Uint8Array => new TextEncoder().encode(s);
 
 /** A 16-byte all-zero IV — used where the spec asks for ECB or a null IV. */
-const ZERO_IV = new Uint8Array(16);
+export const ZERO_IV = new Uint8Array(16);
 
 /* ── AES, and the three no-padding modes R6 needs ─────────────────────────── */
 
@@ -65,7 +65,7 @@ const ZERO_IV = new Uint8Array(16);
  * ⚠ And this covers `/Perms`, which the spec specifies as **ECB**: a single-block
  * ECB encryption is identical to CBC with a zero IV, so no ECB mode is needed.
  */
-async function aesCbcNoPad(key: Uint8Array, iv: Uint8Array, data: Uint8Array): Promise<Uint8Array> {
+export async function aesCbcNoPad(key: Uint8Array, iv: Uint8Array, data: Uint8Array): Promise<Uint8Array> {
   if (data.length % 16 !== 0) {
     throw new Error(`aesCbcNoPad: input must be a multiple of 16 bytes, got ${data.length}`);
   }
@@ -75,12 +75,12 @@ async function aesCbcNoPad(key: Uint8Array, iv: Uint8Array, data: Uint8Array): P
 }
 
 /** AES-256-CBC **with** PKCS#7 — what strings and streams use, after their IV. */
-async function aesCbcPadded(key: Uint8Array, iv: Uint8Array, data: Uint8Array): Promise<Uint8Array> {
+export async function aesCbcPadded(key: Uint8Array, iv: Uint8Array, data: Uint8Array): Promise<Uint8Array> {
   const k = await crypto.subtle.importKey("raw", key as BufferSource, "AES-CBC", false, ["encrypt"]);
   return new Uint8Array(await crypto.subtle.encrypt({ name: "AES-CBC", iv: iv as BufferSource }, k, data as BufferSource));
 }
 
-const sha = async (bits: 256 | 384 | 512, data: Uint8Array): Promise<Uint8Array> =>
+export const sha = async (bits: 256 | 384 | 512, data: Uint8Array): Promise<Uint8Array> =>
   new Uint8Array(await crypto.subtle.digest(`SHA-${bits}`, data as BufferSource));
 
 /**
@@ -97,7 +97,7 @@ const sha = async (bits: 256 | 384 | 512, data: Uint8Array): Promise<Uint8Array>
  * fail in the field. The condition is evaluated with E from the PREVIOUS round,
  * which is why `e` is declared outside the loop.
  */
-async function hash2B(password: Uint8Array, salt: Uint8Array, udata: Uint8Array): Promise<Uint8Array> {
+export async function hash2B(password: Uint8Array, salt: Uint8Array, udata: Uint8Array): Promise<Uint8Array> {
   let k = await sha(256, cat(password, salt, udata));
   let e = new Uint8Array(0);
   for (let round = 0; round < 64 || e[e.length - 1] > round - 32; round++) {
@@ -215,32 +215,53 @@ export async function encryptDocument(doc: PDFDocument, opts: EncryptOptions): P
     return cat(iv, await aesCbcPadded(fileKey, iv, plain));
   };
 
+  const isMetadataStream = (s: PDFStream): boolean => s.dict.get(PDFName.of("Type")) === PDFName.of("Metadata");
+  const visited = new WeakSet<object>();
+
+  /** Recursively encrypt direct strings inside dicts/arrays; indirect refs are handled by the top loop. */
+  const encryptValue = async (val: unknown): Promise<void> => {
+    if (!val || typeof val !== "object" || visited.has(val)) return;
+    visited.add(val);
+    if (val instanceof PDFDict) {
+      for (const [key, entry] of val.entries()) {
+        if (entry instanceof PDFString || entry instanceof PDFHexString) {
+          /* ⚠⚠ `asBytes()` for BOTH kinds. A literal was read with `asString()` and re-encoded
+             as UTF-8 — which encrypts the RAW literal and corrupts bytes above 0x7f. */
+          val.set(key, PDFHexString.of(hex(await encryptBytes(entry.asBytes()))));
+        } else {
+          await encryptValue(entry);
+        }
+      }
+    } else if (val instanceof PDFArray) {
+      for (let i = 0; i < val.size(); i++) {
+        const entry = val.get(i);
+        if (entry instanceof PDFString || entry instanceof PDFHexString) {
+          val.set(i, PDFHexString.of(hex(await encryptBytes(entry.asBytes()))));
+        } else {
+          await encryptValue(entry);
+        }
+      }
+    }
+  };
+
   for (const [ref, obj] of ctx.enumerateIndirectObjects()) {
-    void ref;
     /**
      * ⚠⚠ Streams are REPLACED, not mutated. `drawText` and friends produce a
      * `PDFContentStream` whose bytes are generated at serialise time, so
-     * assigning `.contents` on one silently does nothing — the first spike did
-     * exactly that, encrypted 0 streams, and produced a file pdf.js opened to a
-     * blank page with no error.
+     * assigning `.contents` on one silently does nothing.
+     * When `encryptMetadata` is false, `/Type /Metadata` streams stay in the clear.
      */
     if (obj instanceof PDFStream) {
-      const enc = await encryptBytes(obj.getContents());
-      const dict = obj.dict;
-      dict.set(PDFName.of("Length"), PDFNumber.of(enc.length));
-      ctx.assign(ref, PDFRawStream.of(dict, enc));
-    }
-    const dict = obj instanceof PDFStream ? obj.dict : obj instanceof PDFDict ? obj : null;
-    if (!dict) continue;
-    for (const [key, value] of dict.entries()) {
-      if (value instanceof PDFString || value instanceof PDFHexString) {
-        /* ⚠⚠ `asBytes()` for BOTH kinds. A literal was read with `asString()` and re-encoded
-           as UTF-8 — which encrypts the RAW literal: `\(` kept its backslash, an octal escape
-           stayed four characters, and a byte above 0x7f became two. The string a reader
-           decrypted was not the string that had been there. */
-        const plain = value.asBytes();
-        dict.set(key, PDFHexString.of(hex(await encryptBytes(plain))));
+      if (encryptMetadata || !isMetadataStream(obj)) {
+        const enc = await encryptBytes(obj.getContents());
+        obj.dict.set(PDFName.of("Length"), PDFNumber.of(enc.length));
+        ctx.assign(ref, PDFRawStream.of(obj.dict, enc));
       }
+      await encryptValue(obj.dict);
+    } else if (obj instanceof PDFString || obj instanceof PDFHexString) {
+      ctx.assign(ref, PDFHexString.of(hex(await encryptBytes(obj.asBytes()))));
+    } else {
+      await encryptValue(obj);
     }
   }
 

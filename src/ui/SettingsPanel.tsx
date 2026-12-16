@@ -19,6 +19,8 @@ import {
   type UserSettings,
 } from "../engine/settings/schema";
 import { useSettingsStore } from "../state/settingsStore";
+import { usePwaStore } from "../state/pwaStore";
+import { hasTauri } from "../ipc/commands";
 import { toggleSnapKind } from "../engine/settings/snapToggle";
 import { DocusignSettings } from "./settings/DocusignSettings";
 import { ProfilesSettings } from "./settings/ProfilesSettings";
@@ -490,6 +492,40 @@ export function SettingsPanel({
                   With plain-wheel zoom off, plain wheel pans and Ctrl/Cmd+wheel zooms.
                 </p>
                 <label className="frow">
+                  <span>Field / Tablet touch mode</span>
+                  <input
+                    type="checkbox"
+                    checked={settings.behavior.fieldMode}
+                    onChange={(e) => setBehavior({ fieldMode: e.target.checked })}
+                  />
+                </label>
+                <p className="hint">
+                  Enlarges touch hit targets to 40px+ and pins a floating quick action bar for pinch/stylus markup in the field.
+                </p>
+                <label className="frow">
+                  <span>Stylus-only drawing (finger pans)</span>
+                  <input
+                    type="checkbox"
+                    checked={settings.behavior.stylusOnlyDraw}
+                    onChange={(e) => setBehavior({ stylusOnlyDraw: e.target.checked })}
+                  />
+                </label>
+                <p className="hint">
+                  When on, single-finger touch drags pan the sheet while Apple Pencil / stylus draws with the active tool.
+                </p>
+                {(() => {
+                  const canInstall = usePwaStore.getState().canInstall;
+                  if (hasTauri() || !canInstall) return null;
+                  return (
+                    <div className="frow">
+                      <span>Web App (PWA)</span>
+                      <button type="button" className="btn" onClick={() => void usePwaStore.getState().promptInstall()}>
+                        Install as App
+                      </button>
+                    </div>
+                  );
+                })()}
+                <label className="frow">
                   <span>Document auto-save (seconds, 0 = off)</span>
                   <input
                     type="number"
@@ -857,6 +893,18 @@ export function SettingsPanel({
                 </label>
                 <p className="hint" style={{ paddingTop: 4 }}>
                   Verify signatures against your trusted list plus OS root certificates when enabled. Since OS roots target web servers rather than document-signing CAs, the Signatures panel always reports which store vouched.
+                </p>
+                <label className="frow" style={{ marginTop: 8 }}>
+                  <span>PKI CORS relay URL (web)</span>
+                  <input
+                    type="url"
+                    placeholder="https://pki-relay.example.com"
+                    value={settings.pkiRelayUrl}
+                    onChange={(e) => update((st) => ({ ...st, pkiRelayUrl: e.target.value }))}
+                  />
+                </label>
+                <p className="hint" style={{ paddingTop: 4 }}>
+                  Optional stateless CORS relay for browser OCSP, CRL, AIA caIssuers, and RFC 3161 TSA requests (only hashes, cert IDs, and public CA certificates transit; verification runs locally).
                 </p>
                 <DocusignSettings />
               </section>

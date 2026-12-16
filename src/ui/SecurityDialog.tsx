@@ -42,12 +42,17 @@ import { useModalEscape } from "./useModalEscape";
 interface Props {
   open: boolean;
   documentName: string;
+  isEncrypted?: boolean;
+  hasMarkups?: boolean;
   onClose: () => void;
   onProtect: (opts: {
     ownerPassword: string;
     userPassword: string;
     permissions: Permissions;
+    includeMarkups?: boolean;
   }) => void;
+  onRemoveSecurity?: (ownerPassword: string) => Promise<void> | void;
+  onBatchProtect?: () => void;
 }
 
 /**
@@ -81,7 +86,7 @@ interface Props {
 export const protectCopyNotice = (documentName: string): string =>
   `Protect writes a new protected file. \u201c${documentName}\u201d stays open and unchanged.`;
 
-const ROWS: { cap: Capability; label: string; note?: string }[] = [
+export const SECURITY_PERMISSION_ROWS: { cap: Capability; label: string; note?: string }[] = [
   { cap: "print", label: "Printing" },
   {
     cap: "printHighRes",
@@ -116,38 +121,34 @@ const ROWS: { cap: Capability; label: string; note?: string }[] = [
   },
 ];
 
-export function SecurityDialog({ open, documentName, onClose, onProtect }: Props) {
+export function SecurityDialog({
+  open,
+  documentName,
+  isEncrypted = false,
+  hasMarkups = false,
+  onClose,
+  onProtect,
+  onRemoveSecurity,
+  onBatchProtect,
+}: Props) {
   const [ownerPassword, setOwner] = useState("");
   const [userPassword, setUser] = useState("");
   const [perms, setPerms] = useState<Permissions>({ ...ALL_ALLOWED });
+  const [includeMarkups, setIncludeMarkups] = useState(true);
+  const [removeBusy, setRemoveBusy] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
 
-  /**
-   * ⚠⚠⚠ **RESET ON OPEN — AND A PROBE CONTROL FOUND THIS, NOT A REVIEW.**
-   *
-   * `if (!open) return null` renders nothing but does NOT unmount, so `useState`
-   * survives every close. Measured 2026-09-07: protecting one file with printing
-   * denied and then reopening the dialog produced a SECOND file with printing
-   * denied — identical `/P` flags — from a form the user believed showed
-   * defaults. The probe's control ("a different choice produces a different
-   * file") is the only thing that caught it; every other check passed.
-   *
-   * ⚠⚠ **The passwords are the worse half.** They persisted too, so the owner
-   * password for document A sat in the field while protecting document B — and
-   * a `type="password"` field shows dots, so it looks blank-ish and reads as
-   * fresh. Protecting B with A's password silently is a security defect, not an
-   * inconvenience.
-   *
-   * ▶ Defaults every time. A user protecting several files in a row re-ticks;
-   * that is the cheap direction, and the expensive one is invisible.
-   */
   useEffect(() => {
     if (!open) return;
     setOwner("");
     setUser("");
     setPerms({ ...ALL_ALLOWED });
+    setIncludeMarkups(true);
+    setRemoveBusy(false);
+    setRemoveError(null);
   }, [open]);
 
-  useModalEscape(open, onClose);
+  useModalEscape(open && !removeBusy, onClose);
 
   if (!open) return null;
 
@@ -156,80 +157,154 @@ export function SecurityDialog({ open, documentName, onClose, onProtect }: Props
      gates the button rather than being validated after the fact. */
   const ready = ownerPassword.trim().length > 0;
 
+  const handleRemove = async () => {
+    if (!onRemoveSecurity || removeBusy) return;
+    setRemoveBusy(true);
+    setRemoveError(null);
+    try {
+      await onRemoveSecurity(ownerPassword);
+      onClose();
+    } catch (e) {
+      setRemoveError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setRemoveBusy(false);
+    }
+  };
+
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" onClick={removeBusy ? undefined : onClose}>
       <div className="modal" role="dialog" aria-modal="true" aria-label="Security" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head"><strong>Security</strong></header>
         <div className="modal-body">
-          <label className="frow">
-            <span>Owner password</span>
-            <input
-              type="password"
-              autoFocus
-              value={ownerPassword}
-              aria-label="Owner password"
-              onChange={(e) => setOwner(e.target.value)}
-            />
-          </label>
-          <p className="hint">
-            Required. Grants full rights and is what makes the restrictions below
-            enforceable.
-          </p>
+          {isEncrypted ? (
+            <>
+              <p className="hint">
+                <strong>“{documentName}” is currently password-protected / restricted.</strong> Enter the owner password to save an unprotected copy that you can freely edit, optimize, or re-encrypt.
+              </p>
+              <label className="frow">
+                <span>Owner password</span>
+                <input
+                  type="password"
+                  autoFocus
+                  value={ownerPassword}
+                  aria-label="Owner password"
+                  onChange={(e) => { setOwner(e.target.value); setRemoveError(null); }}
+                  onKeyDown={(e) => { if (e.key === "Enter" && ownerPassword.length > 0) void handleRemove(); }}
+                />
+              </label>
+              <p className="hint">
+                Required. If the document only has permission restrictions with no owner password, leave blank only if permitted; an open/view password cannot strip owner restrictions.
+              </p>
+              {removeError && <p className="hint warn">{removeError}</p>}
+              <p className="hint">Saving an unprotected copy leaves “{documentName}” open and unchanged.</p>
+            </>
+          ) : (
+            <>
+              <label className="frow">
+                <span>Owner password</span>
+                <input
+                  type="password"
+                  autoFocus
+                  value={ownerPassword}
+                  aria-label="Owner password"
+                  onChange={(e) => setOwner(e.target.value)}
+                />
+              </label>
+              <p className="hint">
+                Required. Grants full rights and is what makes the restrictions below
+                enforceable.
+              </p>
 
-          <label className="frow">
-            <span>Open password</span>
-            <input
-              type="password"
-              value={userPassword}
-              aria-label="Open password"
-              onChange={(e) => setUser(e.target.value)}
-            />
-          </label>
-          {/*
-            ⚠⚠ The sentence that stops the blank case reading as "no security".
-            It is the common one and it is genuinely encrypted.
-          */}
-          <p className="hint">
-            {userPassword
-              ? "Anyone opening the file will be asked for this."
-              : "Leave blank and the file opens with no prompt — it is still encrypted, and the restrictions below still apply."}
-          </p>
+              <label className="frow">
+                <span>Open password</span>
+                <input
+                  type="password"
+                  value={userPassword}
+                  aria-label="Open password"
+                  onChange={(e) => setUser(e.target.value)}
+                />
+              </label>
+              {/*
+                ⚠⚠ The sentence that stops the blank case reading as "no security".
+                It is the common one and it is genuinely encrypted.
+              */}
+              <p className="hint">
+                {userPassword
+                  ? "Anyone opening the file will be asked for this."
+                  : "Leave blank and the file opens with no prompt — it is still encrypted, and the restrictions below still apply."}
+              </p>
 
-          <p className="hint"><strong>Allowed in the protected file</strong></p>
-          {ROWS.map((r) => (
-            <label className="frow" key={r.cap}>
-              <span>{r.label}{r.note ? <><br /><small>{r.note}</small></> : null}</span>
-              <input
-                type="checkbox"
-                checked={perms[r.cap]}
-                aria-label={r.label}
-                onChange={() => toggle(r.cap)}
-              />
-            </label>
-          ))}
+              <p className="hint"><strong>Allowed in the protected file</strong></p>
+              {SECURITY_PERMISSION_ROWS.map((r) => (
+                <label className="frow" key={r.cap}>
+                  <span>{r.label}{r.note ? <><br /><small>{r.note}</small></> : null}</span>
+                  <input
+                    type="checkbox"
+                    checked={perms[r.cap]}
+                    aria-label={r.label}
+                    onChange={() => toggle(r.cap)}
+                  />
+                </label>
+              ))}
 
-          {/*
-            ⚠⚠⚠ The consequence, said plainly rather than discovered. Acrobat and
-            Revu change the open document; this writes a copy, for the reason in
-            the header. A user who protects and keeps editing must not believe
-            the original is protected.
-          */}
-          <p className="hint">{protectCopyNotice(documentName)}</p>
+              {hasMarkups && (
+                <label className="frow">
+                  <span>Include current markups</span>
+                  <input
+                    type="checkbox"
+                    checked={includeMarkups}
+                    aria-label="Include current markups"
+                    onChange={(e) => setIncludeMarkups(e.target.checked)}
+                  />
+                </label>
+              )}
+
+              {/*
+                ⚠⚠⚠ The consequence, said plainly rather than discovered. Acrobat and
+                Revu change the open document; this writes a copy, for the reason in
+                the header. A user who protects and keeps editing must not believe
+                the original is protected.
+              */}
+              <p className="hint">{protectCopyNotice(documentName)}</p>
+            </>
+          )}
         </div>
         <footer className="modal-foot">
+          {onBatchProtect && (
+            <button
+              className="tool"
+              disabled={removeBusy}
+              onClick={() => {
+                onClose();
+                onBatchProtect();
+              }}
+            >
+              Batch Protect…
+            </button>
+          )}
           <span className="spacer" />
-          <button className="tool" onClick={onClose}>Cancel</button>
-          <button
-            className="btn"
-            disabled={!ready}
-            title={ready ? undefined : "An owner password is required"}
-            onClick={() => {
-              onProtect({ ownerPassword, userPassword, permissions: perms });
-              onClose();
-            }}
-          >
-            Protect
-          </button>
+          <button className="tool" onClick={onClose} disabled={removeBusy}>Cancel</button>
+          {isEncrypted ? (
+            <button
+              className="btn"
+              disabled={!onRemoveSecurity || removeBusy}
+              onClick={() => void handleRemove()}
+            >
+              {removeBusy ? "Removing…" : "Save Unprotected Copy…"}
+            </button>
+          ) : (
+            <button
+              className="btn"
+              disabled={!ready}
+              title={ready ? undefined : "An owner password is required"}
+              onClick={() => {
+                onProtect({ ownerPassword, userPassword, permissions: perms, includeMarkups });
+                onClose();
+              }}
+            >
+              Protect
+            </button>
+          )}
         </footer>
       </div>
     </div>

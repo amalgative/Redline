@@ -19,6 +19,32 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.0 R — 2026-12-15
+### Added
+
+- **Toolset export/import & Bluebeam `.btx` import (Takeoff Hanger)**: export any tool set as portable `.redlinetoolset.json` from its set menu and import `.redlinetoolset.json` or Bluebeam `.btx` tool chests directly into a new undoable **Takeoff Hanger** section.
+- **Custom line styles on arrows and measurements**: palette custom line styles now render and appear in Style pickers for `arrow`, `length`, `polylength`, `area`, and `lengthdim` markups (preserving arrowheads, end ticks, witness lines, cutouts, and labels) across canvas and PDF exports.
+- **PDF Remove Security & Batch Security**: **Automate ▸ Security…** now lets you remove password/permission restrictions using the owner password (pure-TS decryption across V1–V6 AES-256, AES-128, and RC4 PDFs) and choose whether to include current markups when encrypting; added **Automate ▸ Batch Security…** (and Command Palette / dialog shortcut) to encrypt multiple PDFs in one pass on desktop and web.
+- **Script Manager & Hot Folders UI**: added **Automate ▸ Script Manager…** (record conductor macros, manage/persist a saved script library across restarts, reorder or remove steps, import/export `.json`, replay on the active PDF, or launch **Automate ▸ Script…** preloaded with any saved script) and **Automate ▸ Hot Folders…** (configure desktop watch/output/processed/error folders, pre-flight validate with `hotFolderConfigProblem`, start/stop background daemons cleanly on quit, sweep once, and inspect JSONL audit logs).
+- **Auto-Count & Visual Search enhancements**: added live viewport overlays for picked symbol templates and visual matches (active, checked, and unchecked), an expandable **Auto-Count** bar with **Takeoff Hanger** count presets, custom Subject/Label/Colour/glyph style/group batching, **Save to My Tools**, score threshold filtering + **Check ≥ X%**, per-page grouped visual results, and a direct **Apply Count** action.
+- **Accessibility Tagging Phases 2 & 3 (`Save a Tagged Copy`)**: optional content-stream-order paragraph tagging (`/P`) for text objects alongside multi-MCID `/Figure` graphics and separated top-level `/Artifact` blocks, plus a sheet **Pick on Sheet…** title-block region picker that promotes title-block text to `/Sect /T` and leading `/P` elements while stating plainly that stream order is not visual reading order.
+- **Huddles & Plan Room GA polish**: durable IndexedDB offline markup queue (`collabQueueStore`) that survives browser restarts and reconciles on reconnect, `online` event fast-reconnect + **Sync now** status banner, smoother presenter cursor follow + **Snap / Stop** controls (auto-breaking on manual pan/zoom), Plan Room canvas peer cursors & selection highlights, host **Revoke / Rotate** controls for Huddle download links, and **Rotate** for Plan Room share links.
+- **Field / Tablet & PWA Mode**: installable Progressive Web App (`manifest.webmanifest`, app icons, and offline app-shell service worker in web builds), multi-touch pinch-zoom & two-finger pan, palm rejection and **Stylus-only drawing (finger pans)** mode, stationary tablet long-press context menu, `onPointerCancel` gesture recovery, enlarged touch targets (`[data-field="true"]` / `@media (pointer: coarse)`), a **Field / Tablet** role preset, and a floating **Field Quick Bar**.
+- **Cloud Storage & CDE Connectors**: added `cloud:` virtual URI routing across desktop and web plus a new **Cloud / CDE** tab in the Folder panel and **Manage…** connection dialog supporting WebDAV / Nextcloud / SharePoint DAV, S3-compatible buckets (AWS / Cloudflare R2 / MinIO / B2 with WebCrypto SigV4), Google Drive, OneDrive / SharePoint Graph, Dropbox, Procore, and Autodesk ACC (non-secret metadata in settings, session-only secrets never written to `settings.json`, ETag conflict guard on save-back).
+- **Web PKI CORS Relay, Browser Revocation & Web LTV (`/DSS`)**: added X.509 AIA/CRLDP/EKU extraction, browser-native RFC 6960 OCSP + CRL fallback (only on `unknown`/unreachable) + AIA `caIssuers` fetching, incremental `/DSS` + `/VRI` Long-Term Validation (**Add LTV…**) and **Check revocation** support in the web build, a zero-dependency stateless PKI CORS relay (`tools/pki-relay/worker.mjs` & `server.mjs`, documented in `docs/PKI_RELAY.md`), and a **PKI CORS relay URL (web)** setting.
+- **DocuSign UI polish & local Sent Envelopes history**: added **Send** / **Sent Envelopes** tabs in **Send for signature** persisted locally (`amalgative-docusign-envelopes`) for status checks, captive signing, and downloading signed PDFs + Certificates of Completion, plus a copyable `http://127.0.0.1:53682/callback` Redirect URI and 3-step Integration Key guide in Settings.
+
+### Changed
+
+### Fixed
+
+- **Page-aligned built-in hatches in `/AP` annotation streams**: exported `/AP` annotation appearances now phase-align built-in tiling hatches to page coordinates so adjacent markups match flattened PDF exports.
+- **Recursive PDF encryption & `encryptMetadata: false`**: `encryptDocument` now encrypts strings inside nested dictionaries, arrays, and indirect string objects while keeping `/Type /Metadata` streams unencrypted when `encryptMetadata` is disabled.
+
+### Removed
+
+---
+
 ## 0.8.1 R — 2026-12-15
 ### Added
 

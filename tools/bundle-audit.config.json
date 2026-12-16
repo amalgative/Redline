@@ -1,7 +1,11 @@
 {
   "maxBytes": 26214400,
   "allowStrings": {
-    "an excellent source": "NOT the product: the English word 'excellent' inside libjpeg-turbo's README.ijg, which ships verbatim in the notices chunk because its licence requires the text reproduced unaltered. The watch list is a substring match, so 'excel' finds it. Added 2026-10-13 with the OCR engine's credits; a licence text cannot be reworded, which is what every other hit here was fixed by."
+    "an excellent source": "NOT the product: the English word 'excellent' inside libjpeg-turbo's README.ijg, which ships verbatim in the notices chunk because its licence requires the text reproduced unaltered. The watch list is a substring match, so 'excel' finds it. Added 2026-10-13 with the OCR engine's credits; a licence text cannot be reworded, which is what every other hit here was fixed by.",
+    "RevuToolChest": "XML root element name (<RevuToolChest>) required to validate imported .btx tool chest files.",
+    "procore": "Cloud/CDE connector identifier, UI label, and REST API host (https://api.procore.com) for truthful Procore Documents integration.",
+    "autodesk": "Cloud/CDE connector UI label and REST API host (https://developer.api.autodesk.com) for truthful Autodesk Construction Cloud (ACC) integration.",
+    "SharePoint": "Cloud storage connector UI label for Microsoft SharePoint DAV and Microsoft Graph OneDrive/SharePoint integration."
   },
   "_comment": "ONE entry as of 2026-10-13, and it is not a string we wrote: see its reason. Before that, EMPTY as of 2026-08-19, and that was the finished state rather than an oversight. PLAN.md section 7 O-h was settled that day: every string a user READS names a format or a behaviour, never a product. The two entries here excused an export label and a line of help text, and both said the same thing better without the names - 'XFDF (annotation exchange)' tells a user what the format is FOR, which is what the product names were standing in for. Unlike Draft, this app has no magic-byte sentinels to exempt, so zero is the right number. If a mark ever has to come back, note that an exemption must now COVER the mark it silences, must still match something in the bundle, and must itself contain a term from the trademarks list."
 }

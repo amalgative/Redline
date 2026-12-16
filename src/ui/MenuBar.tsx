@@ -1450,12 +1450,15 @@ export function MenuBar() {
         { label: "Slip Sheet…", action: () => shell.batch("slip") },
         { label: "Sign & Seal…", action: () => shell.batch("sign"), separatorBefore: true },
         { label: "Security…", action: shell.security, disabled: !hasDoc },
+        { label: "Batch Security…", action: () => shell.batch("security") },
         { label: "OCR…", action: () => shell.batch("ocr"), separatorBefore: true },
         // §394 — "Scripts can be created and executed for multiple PDFs". The
         // Action Wizard's multi-document runner (spec §39.0, §203). ⚠ Like the
         // batch rows above it this operates on a GROUP OF FILES, so it needs no
         // document open and is never disabled on that basis.
         { label: "Script…", action: shell.macroRunner },
+        { label: "Script Manager…", action: shell.scriptManager },
+        { label: "Hot Folders…", action: shell.hotFolders },
         { label: "Reduce File Size…", action: () => shell.batch("reduce") },
         { label: "Repair PDF…", action: () => shell.batch("repair") },
         { label: "Flatten Markups…", action: () => shell.batch("flatten") },

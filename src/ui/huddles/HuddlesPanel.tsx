@@ -11,7 +11,17 @@ import { useRef, useState } from "react";
 import { useSettingsStore } from "../../state/settingsStore";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { mayTake, type DocumentStatus, type HuddleRole } from "../../ipc/huddleProtocol";
-import { currentHuddleSession, dismissMergeReport, leaveHuddle, openHuddleDocument, resolveLostEdit, setFollowing, useHuddleStore } from "../huddleSession";
+import {
+  currentHuddleSession,
+  dismissMergeReport,
+  leaveHuddle,
+  openHuddleDocument,
+  resolveLostEdit,
+  retryHuddleSync,
+  setFollowing,
+  snapToPresenter,
+  useHuddleStore,
+} from "../huddleSession";
 import { describeState } from "../useCollabSession";
 import { Select } from "../common/Select";
 import { StartHuddleDialog } from "./StartHuddleDialog";
@@ -191,8 +201,31 @@ function OpenHuddle() {
         {`${stateLabel(huddle.state, huddle.purgeAt)} · Round ${huddle.round} · ${roleLabel(role)} · ${serverHost}`}
       </p>
       <PresenterSection role={role} />
-      {/* ⚠ A dropped connection is SAID — a panel that goes quiet while retrying reads as a hung app. */}
-      {control.phase !== "joined" ? <p className="pnl-note pnl-note--warn" data-testid="huddle-connection">{describeState(control)}</p> : null}
+      {(() => {
+        const queuedTotal = Object.values(rooms).reduce((n, r) => n + (r.queuedCount ?? 0), 0);
+        if (queuedTotal <= 0 && control.phase === "joined") return null;
+        return (
+          <>
+            {/* ⚠ A dropped connection or queued offline markups are SAID — never silent. */}
+            {control.phase !== "joined" ? (
+              <p className="pnl-note pnl-note--warn" data-testid="huddle-connection">
+                {describeState(control)}{" "}
+                <button type="button" className="pnl-linkbtn" data-testid="huddle-retry-sync" onClick={() => retryHuddleSync()}>
+                  Retry
+                </button>
+              </p>
+            ) : null}
+            {queuedTotal > 0 ? (
+              <p className="pnl-note pnl-note--warn" data-testid="huddle-offline-queue">
+                {`${queuedTotal} markup change${queuedTotal === 1 ? "" : "s"} queued offline — will sync automatically on reconnect.`}{" "}
+                <button type="button" className="pnl-linkbtn" data-testid="huddle-sync-now" onClick={() => retryHuddleSync()}>
+                  Sync now
+                </button>
+              </p>
+            ) : null}
+          </>
+        );
+      })()}
 
       <div className="pnl-subhead"><span>Documents</span></div>
       {docs.length === 0 ? <p className="pnl-empty-msg">No documents in this Huddle yet.</p> : (
@@ -486,8 +519,29 @@ function PresenterSection({ role }: { role: HuddleRole }) {
         ) : (
           <>
             <p className="hint" data-testid="huddle-presenter-name">{`${p.name} is presenting${p.page !== undefined ? ` — page ${p.page + 1}` : ""}.`}</p>
-            <div data-testid="huddle-follow">
+            <div data-testid="huddle-follow" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
               <Toggle label={`Follow ${p.name}`} checked={following} onChange={(v) => void setFollowing(v).then((m) => setProblem(m))} />
+              {following && (
+                <>
+                  <button
+                    type="button"
+                    className="pnl-btn pnl-btn--sm"
+                    data-testid="huddle-follow-snap"
+                    onClick={() => void snapToPresenter()}
+                    title="Jump immediately to the presenter's sheet and cursor"
+                  >
+                    Snap
+                  </button>
+                  <button
+                    type="button"
+                    className="pnl-btn pnl-btn--sm"
+                    data-testid="huddle-follow-stop"
+                    onClick={() => void setFollowing(false).then((m) => setProblem(m))}
+                  >
+                    Stop
+                  </button>
+                </>
+              )}
             </div>
           </>
         )

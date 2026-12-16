@@ -204,3 +204,43 @@ test("an owner password is required — permissions with nothing protecting them
   doc.addPage([200, 200]);
   await assert.rejects(() => encryptDocument(doc, { ownerPassword: "" }), /owner password is required/);
 });
+
+test("recursively encrypts strings inside nested dicts, arrays, and indirect strings", async () => {
+  const { PDFName, PDFString } = await import("pdf-lib");
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([200, 200]);
+  page.drawText(MARKER, { x: 20, y: 100, size: 12 });
+  const nested = doc.context.obj({
+    Inner: { Deep: PDFString.of(MARKER) },
+    List: [PDFString.of(MARKER), { Item: PDFString.of(MARKER) }],
+  });
+  page.node.set(PDFName.of("CustomNested"), nested);
+  const indirectStr = doc.context.register(PDFString.of(MARKER));
+  page.node.set(PDFName.of("CustomIndirectStr"), indirectStr);
+
+  const plainBytes = await doc.save({ useObjectStreams: false });
+  assert.equal(markerVisible(plainBytes), true, "calibration: marker visible before encryption");
+
+  const encBytes = await encryptPdfBytes(asBuffer(plainBytes), OPTS({ userPassword: "pw" }));
+  assert.equal(markerVisible(encBytes), false, "nested, array, and indirect strings must all be encrypted");
+});
+
+test("encryptMetadata: false keeps /Type /Metadata stream plaintext while encrypting document", async () => {
+  const { PDFName } = await import("pdf-lib");
+  const doc = await PDFDocument.create();
+  doc.addPage([200, 200]).drawText("SECRET-BODY", { x: 20, y: 100, size: 12 });
+  const xmp = '<x:xmpmeta xmlns:x="adobe:ns:meta/">PUBLIC-XMP-TAG</x:xmpmeta>';
+  const metaStream = doc.context.stream(new TextEncoder().encode(xmp), {
+    Type: PDFName.of("Metadata"),
+    Subtype: PDFName.of("XML"),
+  });
+  doc.catalog.set(PDFName.of("Metadata"), doc.context.register(metaStream));
+
+  const encMetaFalse = await encryptPdfBytes(
+    asBuffer(await doc.save({ useObjectStreams: false })),
+    OPTS({ userPassword: "pw", encryptMetadata: false }),
+  );
+  const rawLatin = new TextDecoder("latin1").decode(encMetaFalse);
+  assert.ok(rawLatin.includes("PUBLIC-XMP-TAG"), "XMP metadata stream stays unencrypted when encryptMetadata=false");
+  assert.equal(rawLatin.includes("SECRET-BODY"), false, "page body stays encrypted");
+});

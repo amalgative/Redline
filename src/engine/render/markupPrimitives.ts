@@ -283,20 +283,23 @@ export function drawArrowShaftHead(
   chain: { x: number; y: number }[],
   style: "arrow" | "open" | "dot" | "bar" | "none",
   head: number,
+  headOnly = false,
 ): void {
   if (chain.length < 2) return;
   const b = chain[chain.length - 1];
   const prev = chain[chain.length - 2];
   const angle = Math.atan2(b.y - prev.y, b.x - prev.x);
   const shortEnd = style === "arrow" || style === "open";
-  ctx.beginPath();
-  ctx.moveTo(chain[0].x, chain[0].y);
-  for (let i = 1; i < chain.length - 1; i++) ctx.lineTo(chain[i].x, chain[i].y);
-  ctx.lineTo(
-    shortEnd ? b.x - Math.cos(angle) * head * 0.8 : b.x,
-    shortEnd ? b.y - Math.sin(angle) * head * 0.8 : b.y,
-  );
-  ctx.stroke();
+  if (!headOnly) {
+    ctx.beginPath();
+    ctx.moveTo(chain[0].x, chain[0].y);
+    for (let i = 1; i < chain.length - 1; i++) ctx.lineTo(chain[i].x, chain[i].y);
+    ctx.lineTo(
+      shortEnd ? b.x - Math.cos(angle) * head * 0.8 : b.x,
+      shortEnd ? b.y - Math.sin(angle) * head * 0.8 : b.y,
+    );
+    ctx.stroke();
+  }
   ctx.setLineDash([]);
   const lx = b.x - Math.cos(angle - Math.PI / 6) * head;
   const ly = b.y - Math.sin(angle - Math.PI / 6) * head;

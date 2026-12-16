@@ -13,6 +13,7 @@ import { operations, tokenize } from "../redaction/contentTokens";
 import { preflight, type PreflightFinding } from "../preflight/rules";
 import { pdfText, readPdfText } from "../pdfText";
 import { authorA11yMetadata } from "./authorMetadata";
+import { segmentPageStream, type StreamRect } from "./segmentPageStream";
 
 /**
  * **Save a Tagged Copy** — `spec.md` §34.6, Phase 1: *the sheet as a described figure.*
@@ -82,6 +83,24 @@ export interface TagOptions {
   pageLabels?: readonly (string | null | undefined)[];
   /** The user's description of each sheet, by 0-based index. Missing or blank → the default. */
   sheetDescriptions?: readonly (string | null | undefined)[];
+  /**
+   * Phase 2 (§34.6.4): expose text objects (`BT..ET`) as `/P` elements in
+   * content-stream order while keeping non-text content in `/Figure`. Defaults
+   * false so Phase 1 callers remain untouched.
+   */
+  exposeTextRuns?: boolean;
+  /**
+   * Phase 3 (§34.6.4): canonical user-picked title-block rectangle applied to
+   * every sheet. Implies Phase 2 segmentation; matching text becomes `/Sect /T`
+   * and leading `/P` elements.
+   */
+  titleBlockRect?: StreamRect | null;
+  /**
+   * Optional Unicode title-block strings per 0-based page extracted by the UI
+   * renderer (used when present; falls back to stream-decoded text then sheet
+   * label).
+   */
+  titleBlockTexts?: readonly (string | null | undefined)[];
 }
 
 export interface TagReport {
@@ -94,10 +113,18 @@ export interface TagReport {
   unlabelledWidgets: string[];
   /** 0-based pages whose description is still the default "Drawing sheet {label}". */
   defaultDescriptions: number[];
-  /** 0-based pages whose own content already marks something `/Artifact` — now inside the Figure. */
+  /** 0-based pages whose own content already marks something `/Artifact` inside the Figure. */
   artifactPages: number[];
   /** Anything the metadata step could not do, in words. */
   notes: string[];
+  /** True when at least one sheet was segmented with Phase 2 text `/P` runs. */
+  textExposed?: boolean;
+  /** Total `/P` text-object elements emitted across all sheets. */
+  textRuns?: number;
+  /** Count of sheets whose title-block region produced a `/Sect /T` or leading `/P`. */
+  titleBlockPages?: number;
+  /** Total leading `/P` elements extracted from `titleBlockRect`. */
+  titleBlockRuns?: number;
 }
 
 export type TagOutcome =
@@ -328,34 +355,108 @@ export async function tagForAccessibility(bytes: ArrayBuffer, opts: TagOptions):
   const nums: PDFObject[] = [];
   let nextKey = 0;
   const report: TagReport = { pages: 0, annotations: 0, links: 0, widgets: 0, unlabelledWidgets: [], defaultDescriptions: [], artifactPages, notes: [...meta.refusals] };
+  const segmentText = Boolean(opts.exposeTextRuns || opts.titleBlockRect);
+  const remainingArtifacts = new Set(artifactPages);
+  let textRuns = 0;
+  let titleBlockPages = 0;
+  let titleBlockRuns = 0;
+  let anySegmented = false;
 
   doc.getPages().forEach((page, i) => {
     const label = labelOf(i);
+    let sectTitle = label;
     const sect = ctx.nextRef();
     const kids: PDFRef[] = [];
 
-    /* ── the sheet's own content: ONE figure, ONE marked-content sequence ── */
     const typed = opts.sheetDescriptions?.[i]?.trim();
-    if (!typed) report.defaultDescriptions.push(i);
-    const figure = ctx.register(
-      ctx.obj({
-        Type: PDFName.of("StructElem"),
-        S: PDFName.of("Figure"),
-        P: sect,
-        Pg: page.ref,
-        K: PDFNumber.of(0),
-        Alt: text(typed || defaultSheetDescription(label)),
-      }),
-    );
-    kids.push(figure);
     const prev = page.node.get(PDFName.of("Contents"));
-    const list = prev instanceof PDFArray ? prev.asArray() : prev ? [prev] : [];
-    const open = ctx.register(ctx.stream("/Figure <</MCID 0>> BDC\n"));
-    const close = ctx.register(ctx.stream("\nEMC\n"));
-    page.node.set(PDFName.of("Contents"), ctx.obj([open, ...list, close]));
-    page.node.set(PDFName.of("StructParents"), PDFNumber.of(nextKey));
-    nums.push(PDFNumber.of(nextKey), ctx.obj([figure]));
-    nextKey++;
+
+    const addPara = (mcid: number, parentMap: PDFRef[]) => {
+      const ref = ctx.register(
+        ctx.obj({
+          Type: PDFName.of("StructElem"),
+          S: PDFName.of("P"),
+          P: sect,
+          Pg: page.ref,
+          K: PDFNumber.of(mcid),
+        }),
+      );
+      kids.push(ref);
+      parentMap[mcid] = ref;
+    };
+
+    const seg = segmentText ? segmentPageStream(contentBytes(doc, prev), opts.titleBlockRect ?? null) : null;
+    if (seg && seg.fallback) {
+      report.notes.push(`Sheet ${label}: ${seg.reason}`);
+    }
+
+    if (seg && !seg.fallback && seg.nextMcid > 0) {
+      anySegmented = true;
+      if (!seg.hasArtifactInsideFigure) remainingArtifacts.delete(i);
+      const streamRef = ctx.register(ctx.flateStream(seg.bytes));
+      page.node.set(PDFName.of("Contents"), ctx.obj([streamRef]));
+
+      const pageParents: PDFRef[] = new Array(seg.nextMcid);
+      const titleText = (opts.titleBlockTexts?.[i]?.trim() || seg.titleText || "").trim();
+      if (opts.titleBlockRect) {
+        if (titleText || seg.titleParagraphs.length > 0) titleBlockPages++;
+        if (titleText) sectTitle = titleText;
+      }
+
+      // Phase 3: title-block paragraphs are placed first in /Sect order.
+      for (const p of seg.titleParagraphs) addPara(p.mcid, pageParents);
+      titleBlockRuns += seg.titleParagraphs.length;
+
+      // Non-text drawing graphics stay one described multi-MCID /Figure.
+      if (seg.figureMcids.length > 0) {
+        if (!typed) report.defaultDescriptions.push(i);
+        const figureK =
+          seg.figureMcids.length === 1
+            ? PDFNumber.of(seg.figureMcids[0])
+            : ctx.obj(seg.figureMcids.map((m) => PDFNumber.of(m)));
+        const figure = ctx.register(
+          ctx.obj({
+            Type: PDFName.of("StructElem"),
+            S: PDFName.of("Figure"),
+            P: sect,
+            Pg: page.ref,
+            K: figureK,
+            Alt: text(typed || defaultSheetDescription(label)),
+          }),
+        );
+        kids.push(figure);
+        for (const m of seg.figureMcids) pageParents[m] = figure;
+      }
+
+      // Phase 2: remaining text objects join in content-stream order.
+      for (const p of seg.bodyParagraphs) addPara(p.mcid, pageParents);
+      textRuns += seg.titleParagraphs.length + seg.bodyParagraphs.length;
+
+      page.node.set(PDFName.of("StructParents"), PDFNumber.of(nextKey));
+      nums.push(PDFNumber.of(nextKey), ctx.obj(pageParents));
+      nextKey++;
+    } else {
+      /* ── Phase 1: the sheet's own content: ONE figure, ONE marked-content sequence ── */
+      if (!typed) report.defaultDescriptions.push(i);
+      const figure = ctx.register(
+        ctx.obj({
+          Type: PDFName.of("StructElem"),
+          S: PDFName.of("Figure"),
+          P: sect,
+          Pg: page.ref,
+          K: PDFNumber.of(0),
+          Alt: text(typed || defaultSheetDescription(label)),
+        }),
+      );
+      kids.push(figure);
+      const list = prev instanceof PDFArray ? prev.asArray() : prev ? [prev] : [];
+      const open = ctx.register(ctx.stream("/Figure <</MCID 0>> BDC\n"));
+      const close = ctx.register(ctx.stream("\nEMC\n"));
+      page.node.set(PDFName.of("Contents"), ctx.obj([open, ...list, close]));
+      page.node.set(PDFName.of("StructParents"), PDFNumber.of(nextKey));
+      nums.push(PDFNumber.of(nextKey), ctx.obj([figure]));
+      nextKey++;
+    }
 
     /* ── its annotations: the author's own words, never ours ── */
     const annots = ctx.lookup(page.node.get(PDFName.of("Annots")));
@@ -445,10 +546,20 @@ export async function tagForAccessibility(bytes: ArrayBuffer, opts: TagOptions):
       page.node.set(PDFName.of("Tabs"), PDFName.of("S"));
     }
 
-    ctx.assign(sect, ctx.obj({ Type: PDFName.of("StructElem"), S: PDFName.of("Sect"), P: docElem, T: text(label), K: kids }));
+    ctx.assign(sect, ctx.obj({ Type: PDFName.of("StructElem"), S: PDFName.of("Sect"), P: docElem, T: text(sectTitle), K: kids }));
     sects.push(sect);
     report.pages++;
   });
+
+  report.artifactPages = [...remainingArtifacts].sort((a, b) => a - b);
+  if (segmentText && anySegmented) {
+    report.textExposed = true;
+    report.textRuns = textRuns;
+    if (opts.titleBlockRect) {
+      report.titleBlockPages = titleBlockPages;
+      report.titleBlockRuns = titleBlockRuns;
+    }
+  }
 
   ctx.assign(docElem, ctx.obj({ Type: PDFName.of("StructElem"), S: PDFName.of("Document"), P: root, K: sects }));
   const parentTree = ctx.register(ctx.obj({ Nums: nums }));

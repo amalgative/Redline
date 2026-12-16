@@ -79,12 +79,12 @@ test("⚠⚠ every tool-group id a preset names is a REAL group", () => {
   }
 });
 
-test("the All view and the five roles of Feature_list.md:17 are present, by name", () => {
+test("the All view, Field / Tablet, and the five roles of Feature_list.md:17 are present, by name", () => {
   assert.deepEqual(
     ROLE_PRESETS.map((p) => p.name),
-    ["All", "AEC Coordination", "Design & Creative", "Legal & Compliance", "Finance & Accounting", "General Review"],
+    ["All", "AEC Coordination", "Design & Creative", "Legal & Compliance", "Finance & Accounting", "General Review", "Field / Tablet"],
   );
-  assert.equal(new Set(ROLE_PRESETS.map((p) => p.id)).size, 6, "preset ids are not unique");
+  assert.equal(new Set(ROLE_PRESETS.map((p) => p.id)).size, 7, "preset ids are not unique");
   for (const p of ROLE_PRESETS) {
     assert.equal(p.source, "preset");
     assert.ok(p.description.length > 20, `${p.id} has no usable description`);

@@ -341,6 +341,15 @@ export const ROLE_PRESETS: WorkspaceView[] = [
     "pages",
     { markupList: true },
   ),
+  preset(
+    "role-field-tablet",
+    "Field / Tablet",
+    "On-site markup & punchlist review — large viewport, pages, flags, measurements, collaboration, plan room and properties.",
+    ["pages", "flags", "measurements", "collaboration", "planroom", "properties", "files"],
+    ["navigate", "annotate", "draw", "measure"],
+    "none",
+    { markupList: true, zoom: true, snap: true, scale: true },
+  ),
 ];
 
 /**

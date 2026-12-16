@@ -91,7 +91,7 @@ export const cursorForTool = (t: ToolId, isTextMark: (tool: string) => boolean):
       ? "zoom-in"
       : t === "textselect" || isTextMark(t)
         ? "text"
-        : t === "labelregion" || t === "regionscale" || t === "setscale" || t === "formfield"
+        : t === "labelregion" || t === "titleblockregion" || t === "regionscale" || t === "setscale" || t === "formfield"
           ? "crosshair"
           : "default";
 

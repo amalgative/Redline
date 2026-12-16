@@ -27,6 +27,7 @@ import {
   loadHistory,
   openPlanroomFile,
   refreshPlanroom,
+  retryPlanroomSync,
   usePlanroomStore,
 } from "../planroomSession";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
@@ -192,6 +193,7 @@ function Dialogs({ dialog, servers }: { dialog: NonNullable<PlanroomDialog>; ser
 
 function OpenPlanroom() {
   const summary = usePlanroomStore((s) => s.summary);
+  const rooms = usePlanroomStore((s) => s.rooms);
   const problem = usePlanroomStore((s) => s.problem);
   const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
   const [history, setHistory] = useState<string | null>(null);
@@ -353,6 +355,18 @@ function OpenPlanroom() {
         })}
       </ul>
       {summary.files.length === 0 ? <p className="pnl-empty-msg" data-testid="planroom-no-files">No files yet.</p> : null}
+      {(() => {
+        const queuedTotal = Object.values(rooms).reduce((n, r) => n + (r.queuedCount ?? 0), 0);
+        if (queuedTotal <= 0) return null;
+        return (
+          <p className="pnl-note pnl-note--warn" data-testid="planroom-offline-queue">
+            {`${queuedTotal} markup change${queuedTotal === 1 ? "" : "s"} queued offline — will sync automatically on reconnect.`}{" "}
+            <button type="button" className="pnl-linkbtn" data-testid="planroom-sync-now" onClick={() => retryPlanroomSync()}>
+              Sync now
+            </button>
+          </p>
+        );
+      })()}
       {note ? <p className="pnl-note pnl-note--warn" data-testid="planroom-note">{note}</p> : null}
       {problem ? <p className="pnl-note pnl-note--warn" data-testid="planroom-problem">{problem}</p> : null}
       {/* §64.2 — who may join; Manage and the host. ⚠ Without it a default (invitation-only)

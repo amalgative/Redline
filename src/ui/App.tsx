@@ -76,6 +76,8 @@ import { describeSubsetLosses, remapToPageSubset } from "../engine/pages/pageSub
 import { setMacroBatchHost } from "../engine/batch/batchMacro";
 import type { BatchOp } from "../engine/batch/batch";
 const MacroRunnerDialog = lazy(() => import("./MacroRunnerDialog").then((m) => ({ default: m.MacroRunnerDialog })));
+const ScriptManagerDialog = lazy(() => import("./ScriptManagerDialog").then((m) => ({ default: m.ScriptManagerDialog })));
+const HotFoldersDialog = lazy(() => import("./HotFoldersDialog").then((m) => ({ default: m.HotFoldersDialog })));
 import { useLegendStore } from "../state/legendStore";
 const LegendDialog = lazy(() => import("./LegendDialog").then((m) => ({ default: m.LegendDialog })));
 import { useRegistrationStore } from "../state/registrationStore";
@@ -176,6 +178,8 @@ import { readFlattenRecovery } from "../engine/flatten/flattenRecovery";
 import { useFlattenStore } from "../state/flattenStore";
 import { ThumbnailCache } from "../engine/render/ThumbnailCache";
 import { history } from "../engine/commands/history";
+import { undoActive, redoActive } from "../engine/commands/undoRouting";
+import { usePwaStore } from "../state/pwaStore";
 import { parseSettingsChecked } from "../engine/settings/schema";
 import { bootLoad, bootMessage, bootWarnings, mayOverwrite } from "../engine/settings/bootLoad";
 import { applyTheme, resolveTheme } from "../theme/themes";
@@ -196,6 +200,7 @@ import { registerProfileDockBridge, useProfilesStore, type ProfilesFile } from "
 import { useRecentFilesStore, type RecentFile } from "../state/recentFilesStore";
 import { resolveBrowserOpen } from "../ipc/browserOpen";
 import { isHandlePath, saveHintOnce } from "../ipc/browserFiles";
+import { isCloudPath } from "../engine/cloud/registry";
 import { FileChooser } from "./common/FileChooser";
 import { fileDialogShowing } from "./common/fileDialogRequest";
 import { chooserFs } from "../ipc/chooserFs";
@@ -798,6 +803,7 @@ export default function App() {
     runBatchOp,
     runBatchOcrOp,
     runBatchSignOp,
+    runBatchSecurityOp,
     ...batchOps
   } = useBatchOperations({ setError });
   const { numberPages, createPageLabels, startLabelRegionDraw } = usePageLabelActions({
@@ -811,6 +817,8 @@ export default function App() {
   const { editText, setEditText, editPara, setEditPara, measureParagraph, exportMarkups, importMarkups } =
     useTextEditAndMarkupsIo({ setError, setNotice });
 
+  const [scriptManagerOpen, setScriptManagerOpen] = useState(false);
+  const [hotFoldersOpen, setHotFoldersOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<{ group: string; sub?: string } | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
@@ -896,6 +904,16 @@ export default function App() {
   const [preflightOpen, setPreflightOpen] = useState(false);
   const [a11yOpen, setA11yOpen] = useState(false);
   const [tagCopyOpen, setTagCopyOpen] = useState(false);
+  const [titleBlockRect, setTitleBlockRect] = useState<{ minX: number; minY: number; maxX: number; maxY: number } | null>(null);
+  useEffect(
+    () =>
+      bus.on("a11y:titleBlockPicked", ({ rect }) => {
+        setTitleBlockRect(rect);
+        useSceneStore.getState().setActiveTool("select");
+        setTagCopyOpen(true);
+      }),
+    [],
+  );
   /** §141 — the placed legend whose settings are open, by document and id. */
   const [legendEdit, setLegendEdit] = useState<{ docId: string; id: string } | null>(null);
   useEffect(() => bus.on("legend:edit", (p) => setLegendEdit(p)), []);
@@ -906,6 +924,14 @@ export default function App() {
   // Which edge the quick-settings / properties bar docks to (or "off"). Reactive
   // so moving it re-mounts <PropertiesBar/> in the matching layout slot.
   const quickSettingsEdge = useSettingsStore((s) => s.settings.layout.quickSettings);
+  const fieldMode = useSettingsStore((s) => s.settings.behavior.fieldMode);
+  const stylusOnlyDraw = useSettingsStore((s) => s.settings.behavior.stylusOnlyDraw);
+  const activeTool = useSceneStore((s) => s.activeTool);
+  const pwaCanInstall = usePwaStore((s) => s.canInstall);
+  const pwaOffline = usePwaStore((s) => s.isOffline);
+  useEffect(() => {
+    document.documentElement.dataset.field = fieldMode ? "true" : "";
+  }, [fieldMode]);
   // Active doc page info for page-op dialogs (Extract). Primitive selectors keep
   // referential stability so the props don't churn on unrelated store updates.
   const activePageCount = useDocumentsStore(
@@ -917,6 +943,9 @@ export default function App() {
   );
   const activeDocIdReactive = useDocumentsStore((s) => s.activeDocId);
   const activeDocName = useDocumentsStore((s) => s.documents.find((d) => d.id === s.activeDocId)?.name ?? null);
+  useEffect(() => {
+    setTitleBlockRect(null);
+  }, [activeDocIdReactive]);
 
   useEffect(() => {
     if (!isPopout || !hasTauri()) return;
@@ -1519,6 +1548,7 @@ export default function App() {
    */
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      void import("../engine/batch/hotFolder").then((m) => m.stopAllHotFolders());
       if (!unsavedDocuments().length) return;
       e.preventDefault();
       e.returnValue = "";
@@ -1594,6 +1624,7 @@ export default function App() {
               return;
             }
           }
+          await import("../engine/batch/hotFolder").then((m) => m.stopAllHotFolders()).catch(() => {});
           await invoke("license_quit");
         })
         .then(
@@ -1834,7 +1865,8 @@ export default function App() {
       const { exportAnnotatedPdf } = await import("../engine/export/exportPdf");
       const baked = await exportOptionsFor(active.id, rt, (_m, reason) => degrades.push({ reason }), (f) => fontFallbacks.push(f));
       const out = await exportAnnotatedPdf(rt.pdfBytes.slice(0), baked.markups, baked.options);
-      const known = active.path && /\.pdf$/i.test(active.path) ? active.path : null;
+      const known =
+        active.path && (/\.pdf$/i.test(active.path) || isCloudPath(active.path)) ? active.path : null;
       /**
        * ⚠ The document's OWN name as the default, not `markup.pdf`. This branch
        * is a document with nowhere to go yet — a New PDF, or a copy opened from a
@@ -4140,6 +4172,8 @@ export default function App() {
       splitDocument: () => setSplitOpen(true),
       batch: (kind) => openBatch(kind),
       macroRunner: () => openMacroRunner(),
+      scriptManager: () => setScriptManagerOpen(true),
+      hotFolders: () => setHotFoldersOpen(true),
       flattenMarkups: () => setFlattenOpen(true),
       combineDocuments: () => {
         setCombineError(null);
@@ -4364,6 +4398,50 @@ export default function App() {
 
         {quickSettingsEdge === "bottom" && <PropertiesBar />}
         <BottomSheet />
+        {fieldMode && (
+          <div className="field-bar" role="toolbar" aria-label="Field quick actions" data-testid="field-quick-bar">
+            {([
+              ["select", "Select"],
+              ["pan", "Pan"],
+              ["pen", "Pen"],
+              ["note", "Note"],
+              ["callout", "Callout"],
+            ] as const).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className={`tool${activeTool === id ? " sel" : ""}`}
+                onClick={() => useSceneStore.getState().setActiveTool(id)}
+              >
+                {label}
+              </button>
+            ))}
+            <button type="button" className="tool" onClick={() => undoActive()}>
+              Undo
+            </button>
+            <button type="button" className="tool" onClick={() => redoActive()}>
+              Redo
+            </button>
+            <button
+              type="button"
+              className={`tool${stylusOnlyDraw ? " sel" : ""}`}
+              title="Stylus-only drawing (finger pans)"
+              onClick={() =>
+                useSettingsStore
+                  .getState()
+                  .update((s) => ({ ...s, behavior: { ...s.behavior, stylusOnlyDraw: !s.behavior.stylusOnlyDraw } }))
+              }
+            >
+              {stylusOnlyDraw ? "Stylus Lock: On" : "Stylus Lock"}
+            </button>
+            {pwaOffline && <span className="field-badge-offline">Offline</span>}
+            {!hasTauri() && pwaCanInstall && (
+              <button type="button" className="btn" onClick={() => void usePwaStore.getState().promptInstall()}>
+                Install App
+              </button>
+            )}
+          </div>
+        )}
         <StatusBar />
 
         <Suspense fallback={null}>
@@ -5027,6 +5105,29 @@ export default function App() {
                 return usePageModelStore.getState().modelOf(active.id).map((_, i) => resolvePageLabel(active.id, i, source));
               }}
               appLanguage={typeof navigator !== "undefined" ? navigator.language : ""}
+              titleBlockRect={titleBlockRect}
+              onPickTitleBlock={() => {
+                setTagCopyOpen(false);
+                useSceneStore.getState().setActiveTool("titleblockregion");
+                setNotice("Drag a rectangle around the title block on any sheet.");
+              }}
+              onClearTitleBlock={() => setTitleBlockRect(null)}
+              readTitleBlockTexts={async (rect) => {
+                const active = useDocumentsStore.getState().getActive();
+                const rt = active ? docRegistry.get(active.id) : undefined;
+                if (!active || !rt) return [];
+                const box = {
+                  x: rect.minX,
+                  y: rect.minY,
+                  width: rect.maxX - rect.minX,
+                  height: rect.maxY - rect.minY,
+                };
+                const out: string[] = [];
+                for (let i = 0; i < active.pageCount; i++) {
+                  out.push(await rt.renderer.getPageTextInRegion(i, box));
+                }
+                return out;
+              }}
               onSave={(bytes, name) => {
                 void (async () => {
                   try {
@@ -5259,12 +5360,37 @@ export default function App() {
             <SecurityDialog
               open
               documentName={useDocumentsStore.getState().getActive()?.name ?? "document"}
+              isEncrypted={!!(activeDocIdReactive && docRegistry.get(activeDocIdReactive)?.renderer.encrypted)}
+              hasMarkups={(activeDocIdReactive ? (useSceneStore.getState().scenes[activeDocIdReactive]?.markups.length ?? 0) : 0) > 0}
               onClose={() => setSecurityOpen(false)}
-              onProtect={({ ownerPassword, userPassword, permissions }) => {
+              onBatchProtect={() => openBatch("security")}
+              onRemoveSecurity={async (ownerPassword) => {
+                const rt = activeDocIdReactive ? docRegistry.get(activeDocIdReactive) : null;
+                if (!rt || !activeDocIdReactive) return;
+                const { decryptPdfBytes } = await import("../engine/security/decryptPdf");
+                const res = await decryptPdfBytes(rt.pdfBytes.slice(0), ownerPassword, { requireOwner: true });
+                const base = (useDocumentsStore.getState().getActive()?.name ?? "document").replace(/\.pdf$/i, "");
+                const target = await pickSavePdf(`${base} unlocked.pdf`);
+                if (!target) return;
+                await writeFileBytes(target, res.bytes);
+              }}
+              onProtect={({ ownerPassword, userPassword, permissions, includeMarkups }) => {
                 void (async () => {
                   try {
                     const rt = activeDocIdReactive ? docRegistry.get(activeDocIdReactive) : null;
-                    if (!rt) return;
+                    if (!rt || !activeDocIdReactive) return;
+                    const { isEncryptedPdf, describeWriteFailure } = await import("../engine/documents/encryption");
+                    const rawAb = rt.pdfBytes.slice(0);
+                    if (await isEncryptedPdf(rawAb)) {
+                      setError(describeWriteFailure(new Error("Document is encrypted.")));
+                      return;
+                    }
+                    let sourceBytes: ArrayBuffer | Uint8Array = rawAb;
+                    if (includeMarkups) {
+                      const { exportAnnotatedPdf } = await import("../engine/export/exportPdf");
+                      const baked = await exportOptionsFor(activeDocIdReactive, rt, () => {});
+                      sourceBytes = await exportAnnotatedPdf(rawAb, baked.markups, baked.options);
+                    }
                     /**
                      * ⚠⚠ **ENCRYPTION IS THE LAST THING THAT TOUCHES THESE BYTES,
                      * and that is the whole reason Protect writes a COPY.** Anything
@@ -5272,11 +5398,11 @@ export default function App() {
                      * claiming to be encrypted, and objects inside an `ObjStm` must
                      * not be individually encrypted while `optimize.ts` defaults
                      * object streams to true. `encryptPdfBytes` forces
-                     * `useObjectStreams: false`; taking the runtime's bytes straight
-                     * here means nothing runs after it.
+                     * `useObjectStreams: false`; taking the runtime's (or just-baked)
+                     * bytes straight here means nothing runs after it.
                      */
                     const { encryptPdfBytes } = await import("../engine/security/encryptPdf");
-                    const out = await encryptPdfBytes(rt.pdfBytes.slice(0), {
+                    const out = await encryptPdfBytes(sourceBytes, {
                       ownerPassword,
                       userPassword,
                       permissions,
@@ -5465,6 +5591,7 @@ export default function App() {
               onRunOverlay={() => void runBatchOverlayOp()}
               onRunOcr={(o) => void runBatchOcrOp(o)}
               onRunSign={(o) => void runBatchSignOp(o)}
+              onRunSecurity={(o) => void runBatchSecurityOp(o)}
               onClose={() => {
                 // ⚠ Stop the comparison before dropping the dialog — see
                 // `compareRunRef`. Every other batch finishes too fast to matter.
@@ -5497,6 +5624,7 @@ export default function App() {
                   if (t !== null) setMacroText(t);
                 });
               }}
+              onOpenScriptManager={() => setScriptManagerOpen(true)}
               continueOnError={macroContinue}
               onContinueOnError={setMacroContinue}
               onClose={() => setMacroOpen(false)}
@@ -5504,6 +5632,25 @@ export default function App() {
               running={macroRunning}
               results={macroResults}
               summary={macroSummary}
+            />
+          )}
+          {scriptManagerOpen && (
+            <ScriptManagerDialog
+              open
+              hasDoc={!!activeDocIdReactive}
+              onClose={() => setScriptManagerOpen(false)}
+              onRunBatch={(json, cont) => {
+                setMacroText(json);
+                setMacroContinue(cont);
+                openMacroRunner();
+              }}
+            />
+          )}
+          {hotFoldersOpen && (
+            <HotFoldersDialog
+              open
+              onClose={() => setHotFoldersOpen(false)}
+              onOpenScriptManager={() => setScriptManagerOpen(true)}
             />
           )}
         </Suspense>

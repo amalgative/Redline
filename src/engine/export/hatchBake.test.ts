@@ -325,3 +325,31 @@ test("rotated rectangle customHatch rotates pattern lines with the shape", async
   }
   assert.ok(runs >= 4, `rotated 0-deg hatch should intersect horizontal scanline repeatedly, saw ${runs} transitions`);
 });
+
+test("built-in hatches in /AP annotations align with flattened content export at non-cell-multiple coordinates", async () => {
+  const bakeMode = async (m: Markup, markupOutput: "content" | "annotations") => {
+    const src = await PDFDocument.create();
+    src.addPage([300, 220]);
+    const sb = await src.save();
+    return exportAnnotatedPdf(sb.buffer.slice(sb.byteOffset, sb.byteOffset + sb.byteLength) as ArrayBuffer, [m], { markupOutput });
+  };
+  for (const id of ["vertical", "horizontal", "diagonal"] as const) {
+    // x: 45, y: 43 are NOT multiples of the hatch cell (6/8 pt), exposing any corner anchoring in /AP streams
+    const m = rect({ x: 45, y: 43, width: 180, height: 110, hatch: id, fillColor: "#dddddd", strokeColor: "#000000" });
+    const flatImg = await renderImage(await bakeMode(m, "content"));
+    const annotImg = await renderImage(await bakeMode(m, "annotations"));
+    // Interior sample: PDF x 55..215, y 53..143 -> screen x 110..430, y 154..334
+    let mismatches = 0;
+    let total = 0;
+    for (let y = 160; y < 328; y++) {
+      for (let x = 116; x < 424; x++) {
+        total++;
+        const fInk = flatImg.data[(y * flatImg.width + x) * 4] < 170;
+        const aInk = annotImg.data[(y * annotImg.width + x) * 4] < 170;
+        if (fInk !== aInk) mismatches++;
+      }
+    }
+    const ratio = mismatches / Math.max(1, total);
+    assert.ok(ratio < 0.01, `${id}: /AP hatch drifted from flattened page (${mismatches}/${total} pixels mismatched)`);
+  }
+});

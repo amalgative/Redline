@@ -73,6 +73,8 @@ export interface PdfDrawContext {
   boxCorners: (x: number, y: number, w: number, h: number) => Point[];
   strokeCloud: (pts: Point[], closed: boolean) => void;
   hatchOver: (outline: Point[], holes?: Point[][]) => void;
+  hasCustomLine: (rawPts: readonly Point[], closed: boolean) => boolean;
+  bakeCustomPath: (rawPts: readonly Point[], closed: boolean) => boolean;
   labelChipW: (value: string | undefined) => number;
   bakeLabel: (anchor: Point, value: string, extra?: Partial<MeasureLabelStyle>) => void;
   labels?: MeasureLabelText;
@@ -191,7 +193,7 @@ export function drawHatchOver(
   m: Markup,
   stroke: RGB,
   outline: Point[],
-  opts?: { holes?: Point[][]; rot?: number; ctr?: Point | null },
+  opts?: { holes?: Point[][]; rot?: number; ctr?: Point | null; origin?: Point },
 ): void {
   const holes = opts?.holes ?? [];
   const rings = holes.length > 0 ? [outline, ...holes] : [outline];
@@ -242,8 +244,10 @@ export function drawHatchOver(
   }
   if (!m.hatch || !m.fillColor || outline.length < 3) return;
   const cell = hatchCell(m.hatchScale);
+  const ox = opts?.origin ? ((opts.origin.x % cell) + cell) % cell : 0;
+  const oy = opts?.origin ? ((opts.origin.y % cell) + cell) % cell : 0;
   const rgbVal: [number, number, number] = [stroke.red, stroke.green, stroke.blue];
-  const key = `${m.hatch}:${cell}:${rgbVal.map((c) => c.toFixed(3)).join(",")}`;
+  const key = `${m.hatch}:${cell}:${ox.toFixed(3)},${oy.toFixed(3)}:${rgbVal.map((c) => c.toFixed(3)).join(",")}`;
   const doc = page.doc;
   const ctx = doc.context;
   const store = hatchPatterns.get(doc) ?? new Map<string, { name: string; ref: PDFRef }>();
@@ -260,6 +264,7 @@ export function drawHatchOver(
         BBox: [0, 0, cell, cell],
         XStep: cell,
         YStep: cell,
+        ...(ox !== 0 || oy !== 0 ? { Matrix: [1, 0, 0, 1, ox, oy] } : {}),
         Resources: ctx.obj({}),
       }),
     );
@@ -607,27 +612,38 @@ export function drawAreaMarkup(c: PdfDrawContext): void {
     });
     c.hatchOver(apts, holes);
   }
-  for (let i = 0; i < apts.length; i++) {
-    c.page.drawLine({
-      start: apts[i],
-      end: apts[(i + 1) % apts.length],
-      thickness: c.sw,
-      color: c.stroke,
-      opacity: c.so,
-      ...c.lineDash,
-    });
-  }
-  for (const raw of m.cutouts?.length ? validCutouts(m.points, m.cutouts) : []) {
-    const ring = raw.map(c.P);
-    for (let i = 0; i < ring.length; i++) {
-      c.page.drawLine({
-        start: ring[i],
-        end: ring[(i + 1) % ring.length],
-        thickness: c.sw,
-        color: c.stroke,
-        opacity: c.so,
-        ...c.lineDash,
-      });
+  if (!m.noStroke) {
+    let customDrawn = false;
+    if (c.bakeCustomPath(m.points, true)) {
+      customDrawn = true;
+      for (const raw of m.cutouts?.length ? validCutouts(m.points, m.cutouts) : []) {
+        c.bakeCustomPath(raw, true);
+      }
+    }
+    if (!customDrawn) {
+      for (let i = 0; i < apts.length; i++) {
+        c.page.drawLine({
+          start: apts[i],
+          end: apts[(i + 1) % apts.length],
+          thickness: c.sw,
+          color: c.stroke,
+          opacity: c.so,
+          ...c.lineDash,
+        });
+      }
+      for (const raw of m.cutouts?.length ? validCutouts(m.points, m.cutouts) : []) {
+        const ring = raw.map(c.P);
+        for (let i = 0; i < ring.length; i++) {
+          c.page.drawLine({
+            start: ring[i],
+            end: ring[(i + 1) % ring.length],
+            thickness: c.sw,
+            color: c.stroke,
+            opacity: c.so,
+            ...c.lineDash,
+          });
+        }
+      }
     }
   }
   if (c.labels?.value && !m.measureAs && m.points.length >= 3) {
@@ -663,17 +679,20 @@ export function drawLengthDimMarkup(c: PdfDrawContext, head: number): void {
     !!m.labelGap && !!c.labels?.value && (m.labelPos ?? "on") === "on" && !(m.labelDx || m.labelDy);
   const dl = Math.hypot(bp.x - ap.x, bp.y - ap.y) || 1;
   const halfGap = c.labelChipW(c.labels?.value) / 2 + 4;
-  const at = (d: number): Point => ({
-    x: ap.x + ((bp.x - ap.x) / dl) * d,
-    y: ap.y + ((bp.y - ap.y) / dl) * d,
+  const atRaw = (d: number): Point => ({
+    x: g.ap.x + ((g.bp.x - g.ap.x) / dl) * d,
+    y: g.ap.y + ((g.bp.y - g.ap.y) / dl) * d,
   });
-  const dimSeg = (from: Point, to: Point) =>
-    c.page.drawLine({ start: from, end: to, thickness: c.sw, color: c.stroke, opacity: c.so });
-  if (dimGap) {
-    if (dl / 2 - halfGap > 0) dimSeg(ap, at(dl / 2 - halfGap));
-    if (dl / 2 + halfGap < dl) dimSeg(at(dl / 2 + halfGap), bp);
+  const dimSeg = (rawFrom: Point, rawTo: Point) => {
+    if (!c.bakeCustomPath([rawFrom, rawTo], false)) {
+      c.page.drawLine({ start: c.P(rawFrom), end: c.P(rawTo), thickness: c.sw, color: c.stroke, opacity: c.so, ...c.lineDash });
+    }
+  };
+  if (dimGap && (!c.m.customLine || c.hasCustomLine([g.ap, g.bp], false))) {
+    if (dl / 2 - halfGap > 0) dimSeg(g.ap, atRaw(dl / 2 - halfGap));
+    if (dl / 2 + halfGap < dl) dimSeg(atRaw(dl / 2 + halfGap), g.bp);
   } else {
-    dimSeg(ap, bp);
+    dimSeg(g.ap, g.bp);
   }
 
   const ang = Math.atan2(bp.y - ap.y, bp.x - ap.x);

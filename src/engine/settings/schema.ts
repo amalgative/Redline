@@ -9,12 +9,15 @@ import {
   AppSchema,
   BehaviorSchema,
   BookmarkStructureSchema,
+  CloudConnectionSchema,
   CollabSchema,
   CustomToolSchema,
   DEFAULT_STATUSES,
   DimensionStyleSchema,
   LayoutSchema,
   MEASURE_TOOL_IDS,
+  SavedHotFolderSchema,
+  SavedMacroSchema,
   SignatureSchema,
   SketchToScaleSchema,
   survivors,
@@ -31,6 +34,7 @@ export {
   AiSchema,
   AppSchema,
   BehaviorSchema,
+  CloudConnectionSchema,
   CollabSchema,
   CustomToolSchema,
   DimensionStyleSchema,
@@ -41,6 +45,8 @@ export {
   LineStyleSchema,
   MEASURE_TOOL_IDS,
   MetricUnitSchema,
+  SavedHotFolderSchema,
+  SavedMacroSchema,
   SignatureSchema,
   StyleDefaultsSchema,
   TextDefaultsSchema,
@@ -53,6 +59,7 @@ export {
   type AiConfig,
   type AiProvider,
   type AppSettings,
+  type CloudConnection,
   type CollabConfig,
   type CollabRoom,
   type CustomTool,
@@ -63,6 +70,8 @@ export {
   type LayoutSettings,
   type OverridableTool,
   type PlanroomEntry,
+  type SavedHotFolder,
+  type SavedMacro,
   type SignatureSettings,
   type StyleDefaults,
   type TextDefaults,
@@ -532,6 +541,8 @@ const UserSettingsObject = z.object({
    * than quietly producing an untimestamped signature.
    */
   timestampUrl: z.string().catch("").default(""),
+  /** Optional stateless CORS relay base URL for web OCSP/CRL/AIA/TSA requests. */
+  pkiRelayUrl: z.string().catch("").default(""),
   /** Default appearance of a NEW unlinked flag — written by Flag Properties ▸
    *  Set as Default (Feature_list.md §1610-1612, which is explicit that this
    *  applies to unlinked flags only; a linked flag takes its colour from the
@@ -553,6 +564,11 @@ const UserSettingsObject = z.object({
     })
     .catch({ rev: "" })
     .default({ rev: "" }),
+  /** Saved automation scripts / recorded macros (§39) and hot folder configs (§55.0). */
+  savedMacros: survivors(SavedMacroSchema).catch([]).default([]),
+  hotFolders: survivors(SavedHotFolderSchema).catch([]).default([]),
+  /** Non-secret cloud storage & CDE connector profiles (`cloud:` URIs). */
+  cloudConnections: survivors(CloudConnectionSchema).catch([]).default([]),
 });
 export type CustomScalePreset = z.infer<typeof UserSettingsObject>["scalePresets"]["custom"][number];
 export type MarkupCustomColumn = z.infer<typeof UserSettingsObject>["markupCustomColumns"][number];

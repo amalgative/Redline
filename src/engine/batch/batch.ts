@@ -4,7 +4,9 @@ import { finishPageSubset, readMarkupsPayload } from "../export/exportPdf";
 import { describeSubsetLosses, remapToPageSubset, subsetLostAnything } from "../pages/pageSubset";
 import { composePrint } from "../print/compose";
 import { describeScaling, type PrintJob } from "../print/job";
-import { describeWriteFailure } from "../documents/encryption";
+import { describeWriteFailure, ENCRYPTED_SKIP_REASON, isEncryptedPdf } from "../documents/encryption";
+import { encryptPdfBytes } from "../security/encryptPdf";
+import type { Permissions } from "../security/permissions";
 import { isEmptyWatermark, type WatermarkConfig } from "../watermark/watermark";
 import { getSymbol } from "../symbols/symbols";
 import { detectPattern } from "../sets/revisions";
@@ -202,6 +204,7 @@ export const RUN_SUMMARY = {
   slip: "Replace each sheet's content with its new revision",
   ocr: "Recognise text on scanned pages and embed an invisible searchable text layer",
   sign: "Apply a digital signature to every chosen PDF and write signed copies",
+  security: "Encrypt every chosen PDF with an owner password and document permissions",
 } as const;
 
 /** Human description of an op, for the confirmation line and the report. */
@@ -644,6 +647,47 @@ export function matchByBaseName<T extends { name: string }>(
   }
   const unusedRight = right.filter((r) => !used.has(baseOf(r.name))).map((r) => r.name);
   return { pairs, unmatchedLeft, unusedRight };
+}
+
+export interface BatchSecurityOptions {
+  ownerPassword: string;
+  userPassword?: string;
+  permissions: Permissions;
+}
+
+/**
+ * Encrypt a group of PDFs with AES-256 (V5/R6) password and `/P` permissions,
+ * reporting already-encrypted files cleanly rather than failing the batch.
+ */
+export async function runBatchSecurity(
+  inputs: readonly BatchInput[],
+  opts: BatchSecurityOptions,
+  onProgress?: (index: number, name: string) => void,
+): Promise<BatchResult> {
+  const files: BatchOutput[] = [];
+  const results: BatchFileResult[] = [];
+  for (let i = 0; i < inputs.length; i++) {
+    const inp = inputs[i];
+    onProgress?.(i, inp.name);
+    const outName = `${stem(inp.name)}.pdf`;
+    try {
+      const ab = inp.bytes.buffer.slice(inp.bytes.byteOffset, inp.bytes.byteOffset + inp.bytes.byteLength) as ArrayBuffer;
+      if (await isEncryptedPdf(ab)) {
+        results.push({ input: inp.name, outputs: [], error: ENCRYPTED_SKIP_REASON });
+        continue;
+      }
+      const outBytes = await encryptPdfBytes(ab, {
+        ownerPassword: opts.ownerPassword,
+        userPassword: opts.userPassword ?? "",
+        permissions: opts.permissions,
+      });
+      files.push({ name: outName, bytes: outBytes });
+      results.push({ input: inp.name, outputs: [outName] });
+    } catch (e) {
+      results.push({ input: inp.name, outputs: [], error: describeWriteFailure(e) });
+    }
+  }
+  return { files, results };
 }
 
 /** Pair each target with its replacement, by name once the revision is stripped. */

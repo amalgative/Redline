@@ -18,6 +18,7 @@ import {
 import { preflight } from "../preflight/rules.ts";
 import { SAMPLE } from "../testing/fixtures.ts";
 import { claimPdfUa, defaultSheetDescription, describeTagRefusal, pageProblem, readTagFacts, saveTaggedCopy, tagForAccessibility } from "./tagDocument.ts";
+import { segmentPageStream } from "./segmentPageStream.ts";
 import { drawingDoc, encryptedDoc, exact, signedDoc } from "./tagFixture.ts";
 
 /**
@@ -538,4 +539,96 @@ test("the claim is written once: claiming a copy that already claims changes not
   assert.ok(r.ok && r.copy.claimsPdfUa);
   const again = await claimPdfUa(r.copy.bytes);
   assert.equal(again, r.copy.bytes);
+});
+
+/* ───────────────────── Phase 2 & Phase 3 (text & title block) ───────────────────── */
+
+test("Phase 2: exposeTextRuns tags text objects as /P in content-stream order with multi-MCID /Figure and identical pdf.js output", async () => {
+  const doc = await drawingDoc({ text: true, annotations: true, widgets: "labelled" });
+  const loaded = await load(new Uint8Array(doc));
+  // Add a second graphics stream on page 1 after text to verify multi-MCID /Figure.
+  const extra = loaded.context.register(loaded.context.stream("q 10 10 20 20 re S Q"));
+  const p0 = loaded.getPages()[0];
+  const prev = p0.node.get(PDFName.of("Contents"));
+  const list = prev instanceof PDFArray ? prev.asArray() : prev ? [prev] : [];
+  p0.node.set(PDFName.of("Contents"), loaded.context.obj([...list, extra]));
+  const src = exact(await loaded.save({ useObjectStreams: false }));
+
+  const res = await saveTaggedCopy(src, { ...OPTS, exposeTextRuns: true });
+  assert.ok(res.ok);
+  assert.equal(res.copy.report.textExposed, true);
+  assert.ok((res.copy.report.textRuns ?? 0) >= 3);
+  assert.equal(res.copy.claimsPdfUa, true, `expected PDF/UA claim cleanly: ${res.copy.withheld.join("; ")}`);
+
+  const out = await load(res.copy.bytes);
+  const t = tree(out);
+  for (let i = 0; i < out.getPageCount(); i++) {
+    const kids = t.kidsOf(t.sects[i]);
+    const tags = kids.map((k) => name(k.el, "S"));
+    assert.ok(tags.includes("/Figure"), `page ${i + 1} retains its Figure`);
+    assert.ok(tags.includes("/P"), `page ${i + 1} exposes /P elements`);
+    assert.ok(!tags.some((tag) => /^\/H\d*$/.test(tag ?? "")), "never promotes headings");
+    const whole = contentsOf(out, i).map((r) => streamText(out, r)).join("\n");
+    assert.equal(pageProblem(bytesOf(whole)), null, `page ${i + 1} stream balanced`);
+    const a = await drawn(new Uint8Array(src), i + 1);
+    const b = await drawn(res.copy.bytes, i + 1);
+    assert.deepEqual(b.ops, a.ops, `page ${i + 1} drawing operators preserved`);
+    assert.deepEqual(await textOf(res.copy.bytes, i + 1), await textOf(new Uint8Array(src), i + 1));
+  }
+});
+
+test("Phase 2: top-level /Artifact blocks stay outside /Figure so PDF/UA claim succeeds cleanly", async () => {
+  const src = await drawingDoc({ text: true, rawPage1: "/Artifact BMC 0 0 5 5 re f EMC" });
+  const res = await saveTaggedCopy(src, { ...OPTS, exposeTextRuns: true });
+  assert.ok(res.ok);
+  assert.deepEqual(res.copy.report.artifactPages, [], "top-level artifacts are separated from figures");
+  assert.equal(res.copy.claimsPdfUa, true, `withheld: ${res.copy.withheld.join("; ")}`);
+  const pf = await preflight(exact(res.copy.bytes), "pdfua1");
+  assert.deepEqual(pf.findings.filter((f) => f.severity === "fail"), []);
+});
+
+test("Phase 3: titleBlockRect hoists title-block /P first in /Sect and populates /Sect /T with label fallback", async () => {
+  const fontkit = (await import("@pdf-lib/fontkit")).default;
+  const { rgb } = await import("pdf-lib");
+  const doc = await PDFDocument.create();
+  doc.registerFontkit(fontkit);
+  const ttf = new Uint8Array(
+    readFileSync(new URL("../../../node_modules/pdfjs-dist/standard_fonts/LiberationSans-Regular.ttf", import.meta.url)),
+  );
+  const font = await doc.embedFont(ttf, { subset: false });
+
+  // Sheet 1: body note drawn first in stream order, title block drawn after in bottom-right.
+  const p1 = doc.addPage([792, 612]);
+  p1.drawText("GENERAL NOTES", { x: 80, y: 500, size: 12, font });
+  p1.drawRectangle({ x: 40, y: 40, width: 712, height: 532, borderColor: rgb(0, 0, 0), borderWidth: 1 });
+  p1.drawText("FLOOR PLAN A-101", { x: 640, y: 70, size: 14, font });
+
+  // Sheet 2: body note only, empty title-block corner -> falls back to pageLabels[1].
+  const p2 = doc.addPage([792, 612]);
+  p2.drawText("ROOF FRAMING", { x: 80, y: 500, size: 12, font });
+  p2.drawRectangle({ x: 40, y: 40, width: 712, height: 532, borderColor: rgb(0, 0, 0), borderWidth: 1 });
+
+  const src = exact(await doc.save({ useObjectStreams: false }));
+  const res = await saveTaggedCopy(src, {
+    ...OPTS,
+    pageLabels: ["Sheet 1", "A-102"],
+    titleBlockRect: { minX: 600, minY: 40, maxX: 760, maxY: 120 },
+    titleBlockTexts: ["FIRST FLOOR PLAN", ""],
+  });
+  assert.ok(res.ok);
+  assert.equal(res.copy.report.titleBlockPages, 1);
+  assert.equal(res.copy.report.titleBlockRuns, 1);
+
+  const out = await load(res.copy.bytes);
+  const t = tree(out);
+  assert.equal(said(out, t.sects[0].get(PDFName.of("T"))), "FIRST FLOOR PLAN");
+  assert.equal(said(out, t.sects[1].get(PDFName.of("T"))), "A-102", "empty title block falls back to page label");
+
+  const p1Kids = t.kidsOf(t.sects[0]).map((k) => name(k.el, "S"));
+  assert.deepEqual(p1Kids, ["/P", "/Figure", "/P"], "title-block /P precedes /Figure before body /P without duplication");
+});
+
+test("segmentPageStream falls back safely on unterminated inline images", () => {
+  const seg = segmentPageStream(bytesOf("BT /F1 12 Tf (Hello) Tj ET\nBI /W 2 /H 1 /CS /G /BPC 8 ID \x01\x02"));
+  assert.equal(seg.fallback, true);
 });

@@ -21,9 +21,13 @@ export function someOf(names: readonly string[], max = 6): string {
   return `${names.slice(0, max).join(", ")} and ${names.length - max} more`;
 }
 
-/** The sentence every report carries, and the form shows before anything is written. */
+/** The sentence every Phase 1 report carries, and the form shows before anything is written. */
 export const FIGURE_COST =
   "Text on a sheet is inside its figure, so a screen reader reads the sheet's description — not the notes, dimensions or labels drawn on it.";
+
+/** The sentence every Phase 2/3 report carries when sheet text objects are exposed as /P. */
+export const STREAM_ORDER_NOTE =
+  "Sheet text was tagged as paragraphs in content-stream order — a fact about the file, not a claim of visual reading order. Headings, tables and lists are not generated.";
 
 /** What a description is, said where the user types one. */
 export const DESCRIPTION_IS_YOURS =
@@ -33,7 +37,19 @@ export function describeTaggedCopy(copy: TaggedCopy, labels: readonly string[]):
   const { report } = copy;
   const lines: string[] = [];
 
-  lines.push(`${plural(report.pages, "sheet")} tagged, each as one figure with a description.`);
+  if (report.textExposed) {
+    const runs = report.textRuns ?? 0;
+    lines.push(
+      `${plural(report.pages, "sheet")} tagged with ${plural(runs, "text object")} exposed as paragraphs in content-stream order and drawing graphics described as figures.`,
+    );
+    if ((report.titleBlockPages ?? 0) > 0) {
+      lines.push(
+        `${plural(report.titleBlockPages ?? 0, "sheet")} used the user-marked title block for its section title and leading paragraphs.`,
+      );
+    }
+  } else {
+    lines.push(`${plural(report.pages, "sheet")} tagged, each as one figure with a description.`);
+  }
 
   const defaults = report.defaultDescriptions.length;
   if (defaults === report.pages) {
@@ -64,7 +80,7 @@ export function describeTaggedCopy(copy: TaggedCopy, labels: readonly string[]):
 
   for (const note of report.notes) lines.push(`Note: ${note}.`);
 
-  lines.push(FIGURE_COST);
+  lines.push(report.textExposed ? STREAM_ORDER_NOTE : FIGURE_COST);
 
   if (copy.claimsPdfUa) {
     lines.push(

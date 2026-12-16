@@ -26,6 +26,7 @@
 import { create } from "zustand";
 import { bus } from "../ipc/bus";
 import { createCollabClient, webSocketTransport, type CollabClient, type CollabState, type CollabTransport } from "../ipc/collabClient";
+import { clearCollabQueue, loadCollabQueue, saveCollabQueue } from "../ipc/collabQueueStore";
 import { animationFrames, createCollabSync, sceneStoreBridge, type CollabSync, type FrameScheduler, type LostEdit, type SceneBridge } from "../ipc/collabSync";
 import { createPresenceSender, rosterFrom, type Peer, type PresenceSender } from "../ipc/collabPresence";
 import type { Presence } from "../ipc/collabProtocol";
@@ -54,6 +55,8 @@ export interface PlanroomRoomView {
   /** The server's `roomState`: read-only for this person (a whole-document lock, in a Plan Room). */
   readOnly: boolean;
   peers: Peer[];
+  /** Count of locally queued markups waiting for reconnect/delivery. */
+  queuedCount?: number;
   /** The last refusal of an op batch — `document_locked` names the holder. */
   refused?: string;
   /**
@@ -266,11 +269,22 @@ function bindRoom(fileId: string, localDocId: string, version: number): void {
   /* ⚠ The wire's document id is the FILE id, never the local per-open id (`huddleSession.ts`).
      The stamp's author carries the Plan Room identity, so a lost edit can say whom it lost to. */
   const who = identity();
-  const sync = createCollabSync({ docId: localDocId, roomDocId: fileId, clientId, ...(who ? { author: `${who}#${clientId}` } : {}) }, r.bridge, r.frames, (ops) => client.send({ t: "op", ops }));
-  /* ⚠⚠⚠ Huddle's reconnect fix (main `9c38b591`), ported: flush AFTER the join's first frame,
-     and a RE-join's snapshot keeps what the queue can honestly carry. The whole-document-lock
-     check-in flush below depends on it — a holder reconnecting just before checking in is
-     exactly the case it fixes. */
+  const queueKey = `planroom:${s.planroomId}:${fileId}`;
+  const sync = createCollabSync(
+    {
+      docId: localDocId,
+      roomDocId: fileId,
+      clientId,
+      ...(who ? { author: `${who}#${clientId}` } : {}),
+      onQueueChange: (ops, lamport) => {
+        setRoom({ queuedCount: ops.length });
+        void saveCollabQueue(queueKey, ops, lamport, client.clock());
+      },
+    },
+    r.bridge,
+    r.frames,
+    (ops) => client.send({ t: "op", ops }),
+  );
   let everJoined = false;
   let downSince: number | null = null;
   let flushAfterFirstFrame = false;
@@ -287,7 +301,8 @@ function bindRoom(fileId: string, localDocId: string, version: number): void {
     }
     everJoined = true;
     synced = true;
-    sync.flush();
+    if (sync.flush()) void clearCollabQueue(queueKey);
+    setRoom({ queuedCount: sync.queued() });
   };
   const binding: Partial<Binding> & { pongWaiters: (() => void)[] } = { pongWaiters: [], synced: () => synced };
   const client: CollabClient = createCollabClient(
@@ -307,9 +322,6 @@ function bindRoom(fileId: string, localDocId: string, version: number): void {
         setRoom({ state: st });
         if (st.phase === "joined") flushAfterFirstFrame = true;
         else if (st.phase === "refused") {
-          /* ⚠ The server closed this file's room for good — a removal, a switch to invitation-only,
-             the file or the Plan Room deleted. Ask the tree WHY (it leaves and says so on a 403 or
-             410), rather than leave a room that reads "open" and receives nothing. */
           synced = false;
           void refreshPlanroom();
         } else {
@@ -319,9 +331,9 @@ function bindRoom(fileId: string, localDocId: string, version: number): void {
       },
       onFrame: (frame) => {
         if (frame.t === "welcome") {
-          const rep = sync.applyWelcome(frame, everJoined ? { keepQueue: true } : {});
+          const rep = sync.applyWelcome(frame, everJoined || sync.queued() > 0 ? { keepQueue: true } : {});
           pendingLost.push(...rep.unresolved);
-          setRoom({ peers: rosterFrom(frame, clientId) });
+          setRoom({ peers: rosterFrom(frame, clientId), queuedCount: sync.queued() });
         } else if (frame.t === "op") {
           const rep = sync.applyOps(frame);
           if (downSince !== null) pendingLost.push(...rep.lost);
@@ -331,7 +343,6 @@ function bindRoom(fileId: string, localDocId: string, version: number): void {
           for (const w of binding.pongWaiters.splice(0)) w();
         } else if (frame.t === "roomState") {
           setRoom({ readOnly: frame.readOnly });
-          /* The lock moved: the tree says who holds it — re-read it now, not at the next poll. */
           void refreshPlanroom();
         } else if (frame.t === "error" && !frame.fatal) {
           setRoom({ refused: frame.message ?? frame.code });
@@ -348,6 +359,16 @@ function bindRoom(fileId: string, localDocId: string, version: number): void {
   });
   Object.assign(binding, { clientId, client, sync, stopSync: sync.start(), presence });
   bindings.set(fileId, binding as Binding);
+  void loadCollabQueue(queueKey).then((persisted) => {
+    if (!persisted?.ops.length) return;
+    if (bindings.get(fileId)?.sync !== sync) return;
+    sync.hydrateQueue(persisted.ops, persisted.lamport);
+    setRoom({ queuedCount: sync.queued() });
+    if (client.state().phase === "joined" && !flushAfterFirstFrame) {
+      if (sync.flush()) void clearCollabQueue(queueKey);
+      setRoom({ queuedCount: sync.queued() });
+    }
+  });
   /* Markups are by the person's Plan Room identity, not their app's signature. */
   if (identity()) setDocumentAuthor(localDocId, identity());
   client.connect();
@@ -455,6 +476,34 @@ export function leavePlanroom(): void {
 export function reportPlanroomPresence(fileId: string, p: Partial<Presence>): void {
   const b = bindings.get(fileId);
   b?.presence.update({ ...presenceFor(b.clientId), ...p } as Presence);
+}
+
+/** Peers in the Plan Room file bound to `localDocId`, for the canvas cursor layer. */
+export function planroomPeersFor(localDocId: string): Peer[] {
+  for (const r of Object.values(usePlanroomStore.getState().rooms)) if (r.localDocId === localDocId) return r.peers;
+  return [];
+}
+
+/** Report presence for whichever Plan Room file owns `localDocId`. */
+export function reportPlanroomPresenceFor(localDocId: string, p: Partial<Presence>): void {
+  for (const [fileId, r] of Object.entries(usePlanroomStore.getState().rooms)) {
+    if (r.localDocId === localDocId) { reportPlanroomPresence(fileId, p); return; }
+  }
+}
+
+/** Retry / flush queued edits across all bound Plan Room file rooms. */
+export function retryPlanroomSync(): void {
+  for (const [fileId, b] of bindings) {
+    if (b.client.state().phase === "joined") {
+      b.sync.flush();
+    } else {
+      b.client.retryNow();
+    }
+    usePlanroomStore.setState((st) => {
+      const prev = st.rooms[fileId];
+      return prev ? { rooms: { ...st.rooms, [fileId]: { ...prev, queuedCount: b.sync.queued() } } } : st;
+    });
+  }
 }
 
 /** The session this module is using. `null` when not in one. */

@@ -6770,4 +6770,70 @@ body {
   cursor: pointer;
 }
 
+/* ── Field / Tablet mode & coarse-pointer touch targets ───────────────────── */
+[data-field="true"] .app {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@media (pointer: coarse) {
+  .app {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}
+
+[data-field="true"] .tool,
+[data-field="true"] .btn,
+[data-field="true"] .act-btn,
+[data-field="true"] .pnl-btn,
+[data-field="true"] .menu-item,
+[data-field="true"] .menu-title {
+  min-height: 40px;
+  min-width: 40px;
+  padding-inline: calc(10px * var(--ui-scale));
+}
+
+@media (pointer: coarse) {
+  .tool,
+  .act-btn,
+  .pnl-btn,
+  .menu-title {
+    min-height: 36px;
+    min-width: 36px;
+  }
+}
+
+.field-bar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(36px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bg-elev) 94%, transparent);
+  border: 1px solid var(--border);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(8px);
+  max-width: calc(100vw - 24px);
+  overflow-x: auto;
+}
+
+.field-bar .tool.sel,
+.field-bar .btn {
+  min-height: 40px;
+}
+
+.field-badge-offline {
+  font-size: 0.8em;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, #f59e0b 20%, transparent);
+  color: #f59e0b;
+  white-space: nowrap;
+}
+
+
 

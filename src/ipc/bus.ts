@@ -377,6 +377,12 @@ export type AppEvents = {
     page: number;
     rect: { minX: number; minY: number; maxX: number; maxY: number };
   };
+  /** User dragged a title-block rectangle for Save a Tagged Copy Phase 3. */
+  "a11y:titleBlockPicked": {
+    docId: string;
+    page: number;
+    rect: { minX: number; minY: number; maxX: number; maxY: number };
+  };
   /**
    * Erase Content (`Feature_list.md:340`) — a region was dragged; take the text,
    * vectors and images under it out of the page.
@@ -419,6 +425,11 @@ export type AppEvents = {
     page: number;
     rect?: { minX: number; minY: number; maxX: number; maxY: number };
     mode: "fit" | "center" | "fitPage" | "fitWidth" | "actualSize" | "inherit";
+  };
+  /** User manually panned or zoomed in the viewport (breaks Huddle follow mode). */
+  "viewport:userGesture": {
+    docId: string;
+    kind: "pan" | "zoom";
   };
 };
 

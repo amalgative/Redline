@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { TaggedCopy } from "./tagDocument.ts";
-import { FIGURE_COST, describeTaggedCopy, someOf } from "./tagText.ts";
+import { FIGURE_COST, STREAM_ORDER_NOTE, describeTaggedCopy, someOf } from "./tagText.ts";
 
 /**
  * `spec.md` §34.6 — what **Save a Tagged Copy** says it did. The sentences are the only
@@ -65,4 +65,12 @@ test("a long list is cut, and says how many it left out", () => {
 
 test("a note from the metadata step reaches the report", () => {
   assert.match(text(copy({ notes: ["the document's XMP metadata is in a shape this build will not edit, so the title was written only to the document properties"] })), /Note: the document's XMP metadata is in a shape/);
+});
+
+test("Phase 2/3 reports state stream-order honesty note and title-block usage without forbidden words", () => {
+  const t = text(copy({ textExposed: true, textRuns: 7, titleBlockPages: 2, titleBlockRuns: 2 }));
+  assert.ok(t.includes(STREAM_ORDER_NOTE));
+  assert.match(t, /7 text objects exposed as paragraphs in content-stream order/);
+  assert.match(t, /2 sheets used the user-marked title block/);
+  assert.doesNotMatch(t, /\baccessible\b|\bconform/i);
 });

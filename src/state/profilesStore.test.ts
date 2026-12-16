@@ -191,8 +191,8 @@ test("⚠⚠⚠ applyView changes LAYOUT ONLY — a saved profile's settings are
   assert.equal(P().activeProfileId, null, "⚠ the two axes have separate markers");
 });
 
-test("the All view and the five presets are in the registry before any scan has happened", () => {
-  assert.equal(P().registry.length, 6);
+test("the All view and the six presets are in the registry before any scan has happened", () => {
+  assert.equal(P().registry.length, 7);
   assert.deepEqual(P().registry.map((v) => v.name), [
     "All",
     "AEC Coordination",
@@ -200,6 +200,7 @@ test("the All view and the five presets are in the registry before any scan has 
     "Legal & Compliance",
     "Finance & Accounting",
     "General Review",
+    "Field / Tablet",
   ]);
 });
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { defaultSheetDescription, describeTagRefusal, readTagFacts, saveTaggedCopy, type TagFacts, type TaggedCopy } from "../engine/a11y/tagDocument";
-import { DESCRIPTION_IS_YOURS, FIGURE_COST, describeTaggedCopy, someOf } from "../engine/a11y/tagText";
+import type { StreamRect } from "../engine/a11y/segmentPageStream";
+import { DESCRIPTION_IS_YOURS, FIGURE_COST, STREAM_ORDER_NOTE, describeTaggedCopy, someOf } from "../engine/a11y/tagText";
 import { useModalEscape } from "./useModalEscape";
 
 /**
@@ -29,6 +30,11 @@ interface Props {
   pageLabels: () => string[];
   /** This computer's language, OFFERED — never applied without a click. */
   appLanguage: string;
+  /** Phase 3: user-picked title-block rectangle on canonical sheet coordinates. */
+  titleBlockRect?: StreamRect | null;
+  onPickTitleBlock?: () => void;
+  onClearTitleBlock?: () => void;
+  readTitleBlockTexts?: (rect: StreamRect) => Promise<string[]>;
   onSave: (bytes: Uint8Array, suggestedName: string) => void;
   onClose: () => void;
 }
@@ -43,14 +49,44 @@ type Phase =
 
 const exact = (b: Uint8Array): ArrayBuffer => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
 
-export function TaggedCopyDialog({ open, documentName, bake, pageLabels, appLanguage, onSave, onClose }: Props) {
+export function TaggedCopyDialog({
+  open,
+  documentName,
+  bake,
+  pageLabels,
+  appLanguage,
+  titleBlockRect,
+  onPickTitleBlock,
+  onClearTitleBlock,
+  readTitleBlockTexts,
+  onSave,
+  onClose,
+}: Props) {
   const [phase, setPhase] = useState<Phase>({ kind: "reading" });
   const [lang, setLang] = useState("");
   const [title, setTitle] = useState("");
   const [titleIsFileName, setTitleIsFileName] = useState(false);
   const [descriptions, setDescriptions] = useState<Record<number, string>>({});
+  const [exposeTextRuns, setExposeTextRuns] = useState(true);
+  const [titleBlockSample, setTitleBlockSample] = useState<string>("");
   const started = useRef(false);
   const stem = documentName.replace(/\.pdf$/i, "");
+
+  useEffect(() => {
+    if (!open || !titleBlockRect || !readTitleBlockTexts) {
+      setTitleBlockSample("");
+      return;
+    }
+    let cancelled = false;
+    void readTitleBlockTexts(titleBlockRect).then((texts) => {
+      if (cancelled) return;
+      const sample = texts.find((t) => t.trim())?.trim() ?? "";
+      setTitleBlockSample(sample);
+    }).catch(() => {
+      if (!cancelled) setTitleBlockSample("");
+    });
+    return () => { cancelled = true; };
+  }, [open, titleBlockRect, readTitleBlockTexts]);
 
   // ⚠ Started on the open TRANSITION only (PreflightDialog's rule).
   useEffect(() => {
@@ -92,11 +128,15 @@ export function TaggedCopyDialog({ open, documentName, bake, pageLabels, appLang
     const { input, facts, labels } = phase;
     setPhase({ kind: "tagging", input, facts, labels });
     try {
+      const titleBlockTexts =
+        titleBlockRect && readTitleBlockTexts ? await readTitleBlockTexts(titleBlockRect) : undefined;
       const r = await saveTaggedCopy(exact(input), {
         lang,
         title,
         pageLabels: labels,
         sheetDescriptions: labels.map((_, i) => descriptions[i] ?? ""),
+        exposeTextRuns: exposeTextRuns || Boolean(titleBlockRect),
+        ...(titleBlockRect ? { titleBlockRect, titleBlockTexts } : {}),
       });
       if (r.ok) setPhase({ kind: "done", copy: r.copy, labels });
       else setPhase({ kind: "refused", why: describeTagRefusal(r.refusal) });
@@ -195,10 +235,50 @@ export function TaggedCopyDialog({ open, documentName, bake, pageLabels, appLang
                 </p>
               )}
 
-              {/* ⚠⚠ THE HONEST HALF, before anything is written: what Phase 1 does not do. */}
+              <label className="frow">
+                <span>Expose sheet text</span>
+                <label className="pnl-check">
+                  <input
+                    type="checkbox"
+                    checked={exposeTextRuns || Boolean(titleBlockRect)}
+                    disabled={busy || Boolean(titleBlockRect)}
+                    onChange={(e) => setExposeTextRuns(e.target.checked)}
+                  />
+                  <span>Tag text objects as paragraphs (/P) in content-stream order</span>
+                </label>
+              </label>
+
+              {onPickTitleBlock && (
+                <div className="frow">
+                  <span>Title block region</span>
+                  <div className="pnl-toolbar">
+                    <button
+                      type="button"
+                      className="tool"
+                      disabled={busy}
+                      onClick={onPickTitleBlock}
+                      title="Drag a rectangle on the drawing around its title block"
+                    >
+                      {titleBlockRect ? "Re-pick on Sheet…" : "Pick on Sheet…"}
+                    </button>
+                    {titleBlockRect && onClearTitleBlock && (
+                      <button type="button" className="tool" disabled={busy} onClick={onClearTitleBlock}>
+                        Clear
+                      </button>
+                    )}
+                    {titleBlockRect && (
+                      <span className="hint">
+                        {`${Math.round(titleBlockRect.maxX - titleBlockRect.minX)}×${Math.round(titleBlockRect.maxY - titleBlockRect.minY)} pt`}
+                        {titleBlockSample ? ` · “${titleBlockSample.slice(0, 40)}${titleBlockSample.length > 40 ? "…" : ""}”` : ""}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* ⚠⚠ THE HONEST HALF, before anything is written: what tagging does and does not do. */}
               <p className="hint" data-tagcopy-limits>
-                ⚠ {FIGURE_COST} Headings, reading order and tables are <strong>not</strong> generated: they say what a
-                document MEANS, and a guessed one is read aloud as fact.
+                ⚠ {exposeTextRuns || titleBlockRect ? STREAM_ORDER_NOTE : `${FIGURE_COST} Headings, reading order and tables are not generated: they say what a document MEANS, and a guessed one is read aloud as fact.`}
               </p>
               {phase.kind === "tagging" && <p className="hint">Tagging…</p>}
             </div>

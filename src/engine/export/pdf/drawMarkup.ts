@@ -1,5 +1,5 @@
 import { bakeTextBlock, hexToRgb, type TextFonts } from "./fonts";
-import { STYLABLE_CLOSED, styledOutline } from "../../palettes/lineStylePath";
+import { customLineOf, DIRECT_LINE_STYLABLE, shortenTip, STYLABLE_CLOSED, styledLine, styledOutline } from "../../palettes/lineStylePath";
 import { BlendMode, radians, type PDFImage, type PDFPage } from "pdf-lib";
 import { arcPoints, arrowBranchChain, markupCenter, markupRotation, measureLabelAnchor, polyChain, rotatePoint, type Markup, type Point, COUNT_MARKER_RADIUS } from "../../scene/markup";
 import { arrowHeadLength, dimDotRadius, dimTickHalfLength } from "../../scene/arrowHead";
@@ -55,12 +55,18 @@ export function drawMarkup(
    * record — which is why the caller decides and this function does not.
    */
   labels?: MeasureLabelText,
+  /** World-space origin shift (for /AP appearance Form XObjects so tiling patterns stay page-aligned). */
+  hatchOrigin?: Point,
 ): void {
-  if ((m as { customLine?: unknown }).customLine !== undefined) {
+  if ((m as { customLine?: unknown }).customLine !== undefined && DIRECT_LINE_STYLABLE.has(m.type)) {
     const styled = styledOutline(m);
     if (styled) {
-      if (STYLABLE_CLOSED.has(m.type)) drawMarkup(page, { ...m, noStroke: true, customLine: undefined } as Markup, fonts, images, resolveMarkup, labels);
+      if (STYLABLE_CLOSED.has(m.type)) drawMarkup(page, { ...m, noStroke: true, customLine: undefined } as Markup, fonts, images, resolveMarkup, labels, hatchOrigin);
       bakeStyledLine(page, styled, m);
+      if (m.measureAs && labels?.value) {
+        const la = measureLabelAnchor(m);
+        if (la) bakeMeasureLabelChip(page, m, fonts, (p) => p, 0, la, labels.value);
+      }
       return;
     }
   }
@@ -96,15 +102,25 @@ export function drawMarkup(
   ];
 
   const hatchOver = (outline: Point[], holes?: Point[][]): void =>
-    drawHatchOver(page, m, stroke, outline, { holes, rot, ctr });
+    drawHatchOver(page, m, stroke, outline, { holes, rot, ctr, origin: hatchOrigin });
+  const customStyle = customLineOf(m as { customLine?: unknown });
+  const hasCustomLine = (rawPts: readonly Point[], closed: boolean): boolean =>
+    !!customStyle && rawPts.length >= 2 && styledLine(customStyle, rawPts, closed, sw > 0 ? sw : 1) !== null;
+  const bakeCustomPath = (rawPts: readonly Point[], closed: boolean): boolean => {
+    if (!customStyle || rawPts.length < 2) return false;
+    const st = styledLine(customStyle, rawPts.map(P), closed, sw > 0 ? sw : 1);
+    if (!st) return false;
+    bakeStyledLine(page, st, m);
+    return true;
+  };
   const labelChipW = (value: string | undefined): number => chipWidthFor(m, fonts, value);
   const bakeLabel = (anchor: Point, value: string, extra?: Partial<MeasureLabelStyle>): void =>
     bakeMeasureLabelChip(page, m, fonts, P, rot, anchor, value, extra);
 
   const ctx: PdfDrawContext = {
     page, m, fonts, stroke, fill, sw, so, fo, blend, lineDash, borderProps,
-    P, rot, spin, isCloud, boxCorners, strokeCloud, hatchOver, labelChipW, bakeLabel,
-    labels, resolveMarkup,
+    P, rot, spin, isCloud, boxCorners, strokeCloud, hatchOver, hasCustomLine, bakeCustomPath,
+    labelChipW, bakeLabel, labels, resolveMarkup,
   };
 
   switch (m.type) {
@@ -191,9 +207,12 @@ export function drawMarkup(
         x: a.x + ((b.x - a.x) / dl) * d,
         y: a.y + ((b.y - a.y) / dl) * d,
       });
-      const seg = (from: Point, to: Point) =>
-        page.drawLine({ start: P(from), end: P(to), thickness: sw, color: stroke, opacity: so, ...lineDash });
-      if (gapOn) {
+      const seg = (from: Point, to: Point) => {
+        if (!bakeCustomPath([from, to], false)) {
+          page.drawLine({ start: P(from), end: P(to), thickness: sw, color: stroke, opacity: so, ...lineDash });
+        }
+      };
+      if (gapOn && (!customStyle || hasCustomLine([a, b], false))) {
         if (g1 > 0) seg(a, along(g1));
         if (g2 < dl) seg(along(g2), b);
       } else {
@@ -237,38 +256,45 @@ export function drawMarkup(
       const style = m.arrowHead ?? "arrow";
       const shortEnd = style === "arrow" || style === "open";
       const drawChain = (raw: { x: number; y: number }[]) => {
-        const chain = raw.map(P);
-        if (chain.length < 2) return;
-        const tip = chain[chain.length - 1];
-        const prev = chain[chain.length - 2];
-        const ang = Math.atan2(tip.y - prev.y, tip.x - prev.x);
-        const end = shortEnd
-          ? { x: tip.x - Math.cos(ang) * head * 0.8, y: tip.y - Math.sin(ang) * head * 0.8 }
+        if (raw.length < 2) return;
+        const tip = raw[raw.length - 1];
+        const prev = raw[raw.length - 2];
+        const angRaw = Math.atan2(tip.y - prev.y, tip.x - prev.x);
+        const endRaw = shortEnd
+          ? { x: tip.x - Math.cos(angRaw) * head * 0.8, y: tip.y - Math.sin(angRaw) * head * 0.8 }
           : tip;
-        for (let i = 0; i + 1 < chain.length; i++) {
-          const last = i + 2 === chain.length;
-          page.drawLine({
-            start: chain[i], end: last ? end : chain[i + 1],
-            thickness: sw, color: stroke, opacity: so, ...lineDash,
-          });
+        const customOk = bakeCustomPath(shortenTip(raw, shortEnd ? head * 0.8 : 0), false);
+        const chain = raw.map(P);
+        const cTip = chain[chain.length - 1];
+        const cPrev = chain[chain.length - 2];
+        const ang = Math.atan2(cTip.y - cPrev.y, cTip.x - cPrev.x);
+        if (!customOk) {
+          const end = P(endRaw);
+          for (let i = 0; i + 1 < chain.length; i++) {
+            const last = i + 2 === chain.length;
+            page.drawLine({
+              start: chain[i], end: last ? end : chain[i + 1],
+              thickness: sw, color: stroke, opacity: so, ...lineDash,
+            });
+          }
         }
-        const lx = tip.x - Math.cos(ang - Math.PI / 6) * head;
-        const ly = tip.y - Math.sin(ang - Math.PI / 6) * head;
-        const rx = tip.x - Math.cos(ang + Math.PI / 6) * head;
-        const ry = tip.y - Math.sin(ang + Math.PI / 6) * head;
+        const lx = cTip.x - Math.cos(ang - Math.PI / 6) * head;
+        const ly = cTip.y - Math.sin(ang - Math.PI / 6) * head;
+        const rx = cTip.x - Math.cos(ang + Math.PI / 6) * head;
+        const ry = cTip.y - Math.sin(ang + Math.PI / 6) * head;
         if (style === "arrow") {
-          const d = `M 0 0 L ${lx - tip.x} ${-(ly - tip.y)} L ${rx - tip.x} ${-(ry - tip.y)} Z`;
-          page.drawSvgPath(d, { x: tip.x, y: tip.y, color: stroke, opacity: so, borderWidth: 0 });
+          const d = `M 0 0 L ${lx - cTip.x} ${-(ly - cTip.y)} L ${rx - cTip.x} ${-(ry - cTip.y)} Z`;
+          page.drawSvgPath(d, { x: cTip.x, y: cTip.y, color: stroke, opacity: so, borderWidth: 0 });
         } else if (style === "open") {
-          page.drawLine({ start: { x: lx, y: ly }, end: tip, thickness: sw, color: stroke, opacity: so });
-          page.drawLine({ start: tip, end: { x: rx, y: ry }, thickness: sw, color: stroke, opacity: so });
+          page.drawLine({ start: { x: lx, y: ly }, end: cTip, thickness: sw, color: stroke, opacity: so });
+          page.drawLine({ start: cTip, end: { x: rx, y: ry }, thickness: sw, color: stroke, opacity: so });
         } else if (style === "dot") {
-          page.drawCircle({ x: tip.x, y: tip.y, size: head * 0.4, color: stroke, opacity: so, borderWidth: 0 });
+          page.drawCircle({ x: cTip.x, y: cTip.y, size: head * 0.4, color: stroke, opacity: so, borderWidth: 0 });
         } else if (style === "bar") {
           const px = Math.cos(ang + Math.PI / 2) * head * 0.5;
           const py = Math.sin(ang + Math.PI / 2) * head * 0.5;
           page.drawLine({
-            start: { x: tip.x - px, y: tip.y - py }, end: { x: tip.x + px, y: tip.y + py },
+            start: { x: cTip.x - px, y: cTip.y - py }, end: { x: cTip.x + px, y: cTip.y + py },
             thickness: sw, color: stroke, opacity: so,
           });
         }
@@ -299,10 +325,13 @@ export function drawMarkup(
       break;
     }
     case "polylength": {
-      const raw = m.closed && m.points.length > 2 ? [...m.points, m.points[0]] : m.points;
-      const pts = raw.map(P);
-      for (let i = 0; i + 1 < pts.length; i++) {
-        page.drawLine({ start: pts[i], end: pts[i + 1], thickness: sw, color: stroke, opacity: so, ...lineDash });
+      const closed = !!m.closed && m.points.length > 2;
+      const raw = closed ? [...m.points, m.points[0]] : m.points;
+      if (!bakeCustomPath(m.points, closed)) {
+        const pts = raw.map(P);
+        for (let i = 0; i + 1 < pts.length; i++) {
+          page.drawLine({ start: pts[i], end: pts[i + 1], thickness: sw, color: stroke, opacity: so, ...lineDash });
+        }
       }
       for (let i = 0; labels?.segments && i + 1 < raw.length; i++) {
         const lbl = labels.segments[i];

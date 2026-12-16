@@ -7,6 +7,7 @@ import { listen } from "@tauri-apps/api/event";
 import { requestFilePath, requestFilePaths } from "../ui/common/fileDialogRequest";
 import { browserSidecar } from "./browserSidecar";
 import { isBrowserDirPath, isBrowserFilePath, isHandlePath, JSON_FILES, listBrowserDirectory, nativeFilesAvailable, parentBrowserDirectory, PDF_FILES, pickBrowserFiles, pickBrowserFolder, pickBrowserSaveDirectory, pickOpenNative, pickSaveNative, readBrowserFileBytes, writeBrowserDirFile, writeHandleBytes } from "./browserFiles";
+import { isCloudPath, listCloudDirectory, parentCloudDirectory, readCloudBytes, writeCloudBytes } from "../engine/cloud/registry";
 
 /**
  * Typed wrappers over the Rust command surface. All filesystem/DB access crosses
@@ -103,6 +104,7 @@ export async function pickFolder(): Promise<string | null> {
  * large tree costs one cheap read rather than a walk nobody asked for.
  */
 export async function listDirectory(path: string): Promise<DirEntry[]> {
+  if (isCloudPath(path)) return await listCloudDirectory(path);
   if (!hasTauri()) return await listBrowserDirectory(path);
   const rows = await invoke<{ name: string; path: string; is_dir: boolean; size: number }[]>(
     "list_directory",
@@ -113,6 +115,7 @@ export async function listDirectory(path: string): Promise<DirEntry[]> {
 
 /** The parent of a folder, or null at the filesystem/picked-folder root. */
 export async function parentDirectory(path: string): Promise<string | null> {
+  if (isCloudPath(path)) return parentCloudDirectory(path);
   if (!hasTauri()) return parentBrowserDirectory(path);
   return (await invoke<string | null>("parent_directory", { path })) ?? null;
 }
@@ -277,6 +280,11 @@ export async function writeClipboardImage(dataUrl: string): Promise<boolean> {
 
 /** Read a file's bytes via Rust; returns an ArrayBuffer for pdf.js. */
 export async function readPdfBytes(path: string): Promise<ArrayBuffer> {
+  if (isCloudPath(path)) {
+    const buf = await readCloudBytes(path);
+    if (!looksLikePdf(buf)) throw new Error(`Cloud file is not a valid PDF`);
+    return buf;
+  }
   if (!hasTauri()) {
     if (isBrowserFilePath(path)) {
       const buf = await readBrowserFileBytes(path);
@@ -826,6 +834,10 @@ export async function writeFileBytes(
    */
   mime = "application/pdf",
 ): Promise<void> {
+  if (isCloudPath(path)) {
+    await writeCloudBytes(path, bytes, mime);
+    return;
+  }
   if (!hasTauri()) {
     // ⚠ A native handle or picked folder writes IN PLACE; anything else downloads.
     if (isHandlePath(path)) return await writeHandleBytes(path, bytes);
@@ -894,6 +906,7 @@ export async function pickAnyFile(): Promise<string | null> {
 
 /** Read any file's bytes. See {@link pickAnyFile} on the command's name. */
 export async function readFileBytes(path: string): Promise<ArrayBuffer> {
+  if (isCloudPath(path)) return await readCloudBytes(path);
   // ⚠ Throws, never returns empty bytes: `document.combine` would otherwise merge
   // nothing and call it a success, and Sets would read "absent" as a fact.
   // ⚠ A file the browser picked (a handle or an upload) is readable; any other
@@ -1510,7 +1523,10 @@ export async function signDocument(req: {
   appearance?: SignAppearancePayload;
 }): Promise<Uint8Array | void> {
   if (!hasTauri()) {
-    const { signPdfWeb } = await import("../engine/sign/webPdfSign");
+    const [{ signPdfWeb }, { useSettingsStore }] = await Promise.all([
+      import("../engine/sign/webPdfSign"),
+      import("../state/settingsStore"),
+    ]);
     const signed = await signPdfWeb({
       pdf: req.pdf,
       id: req.id,
@@ -1519,6 +1535,7 @@ export async function signDocument(req: {
       reason: req.reason,
       location: req.location,
       timestampUrl: req.timestampUrl,
+      relayUrl: useSettingsStore.getState().settings.pkiRelayUrl,
       certify: req.certify,
       targetField: req.targetField,
       appearance: req.appearance,
@@ -1640,10 +1657,14 @@ export async function timestampDocument(req: {
   timestampUrl: string;
 }): Promise<Uint8Array | void> {
   if (!hasTauri()) {
-    const { timestampPdfWeb } = await import("../engine/sign/webPdfSign");
+    const [{ timestampPdfWeb }, { useSettingsStore }] = await Promise.all([
+      import("../engine/sign/webPdfSign"),
+      import("../state/settingsStore"),
+    ]);
     const stamped = await timestampPdfWeb({
       pdf: req.pdf,
       timestampUrl: req.timestampUrl,
+      relayUrl: useSettingsStore.getState().settings.pkiRelayUrl,
     });
     await writeFileBytes(req.outputPath, stamped, "application/pdf");
     return stamped;
@@ -1694,7 +1715,16 @@ export async function checkRevocation(
   pdf: ArrayBuffer,
   trustSystemRoots = true,
 ): Promise<RevocationReport[]> {
-  if (!hasTauri()) throw desktopOnly("Checking whether a certificate was revoked");
+  if (!hasTauri()) {
+    const [{ checkWebRevocation }, { useSettingsStore }] = await Promise.all([
+      import("../engine/sign/webRevocation"),
+      import("../state/settingsStore"),
+    ]);
+    const { reports } = await checkWebRevocation(pdf, {
+      relayUrl: useSettingsStore.getState().settings.pkiRelayUrl,
+    });
+    return reports;
+  }
   return await invoke<RevocationReport[]>("pdf_check_revocation", {
     pdfBase64: arrayBufferToBase64(pdf),
     trustSystemRoots,
@@ -1726,7 +1756,19 @@ export async function addLtv(req: {
   /** ⚠ Widens the pool a chain may be built through, NOT what is trusted. */
   trustSystemRoots?: boolean;
 }): Promise<string[]> {
-  if (!hasTauri()) throw desktopOnly("Adding long-term validation");
+  if (!hasTauri()) {
+    const [{ addWebLtv }, { useSettingsStore }] = await Promise.all([
+      import("../engine/sign/webDss"),
+      import("../state/settingsStore"),
+    ]);
+    const { bytes, gaps } = await addWebLtv({
+      pdf: req.pdf,
+      timestampUrl: req.timestampUrl,
+      relayUrl: useSettingsStore.getState().settings.pkiRelayUrl,
+    });
+    await writeFileBytes(req.outputPath, bytes, "application/pdf");
+    return gaps;
+  }
   return await invoke<string[]>("pdf_add_ltv", {
     pdfBase64: arrayBufferToBase64(
       req.pdf.buffer.slice(req.pdf.byteOffset, req.pdf.byteOffset + req.pdf.byteLength) as ArrayBuffer,

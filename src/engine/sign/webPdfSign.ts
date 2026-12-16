@@ -31,13 +31,13 @@ const EOF_SLACK = 32;
 const enc = new TextEncoder();
 const dec = new TextDecoder("latin1");
 
-interface NewObject {
+export interface NewObject {
   id: number;
   gen: number;
   body: Uint8Array;
 }
 
-function serializePdfObject(obj: PDFObject): Uint8Array {
+export function serializePdfObject(obj: PDFObject): Uint8Array {
   const buf = new Uint8Array(obj.sizeInBytes());
   obj.copyBytesInto(buf, 0);
   return buf;
@@ -75,7 +75,7 @@ function formatPdfDateLocal(d: Date): string {
  * object ids (e.g. reporting 4 on a file whose /XRef is object 6 and /Size is 7),
  * so allocating `largestObjectNumber + 1` collided with live /ObjStm / /XRef ids.
  */
-function baseObjectCeiling(base: Uint8Array, doc: PDFDocument): number {
+export function baseObjectCeiling(base: Uint8Array, doc: PDFDocument): number {
   let ceiling = doc.context.largestObjectNumber + 1;
   const text = dec.decode(base);
   for (const m of text.matchAll(/\/Size\s+(\d+)/g)) {
@@ -89,7 +89,7 @@ function baseObjectCeiling(base: Uint8Array, doc: PDFDocument): number {
   return ceiling;
 }
 
-function syntheticIdString(): string {
+export function syntheticIdString(): string {
   const b = globalThis.crypto.getRandomValues(new Uint8Array(32));
   const h = bytesToHex(b).toUpperCase();
   return `[<${h.slice(0, 32)}> <${h.slice(32)}>]`;
@@ -132,11 +132,11 @@ function indexPairs(sorted: ReadonlyArray<{ id: number }>): string {
   return parts.join(" ");
 }
 
-function trailerRefString(val: PDFObject | undefined): string | null {
+export function trailerRefString(val: PDFObject | undefined): string | null {
   return val instanceof PDFRef ? `${val.objectNumber} ${val.generationNumber} R` : null;
 }
 
-function trailerIdString(val: PDFObject | undefined): string | null {
+export function trailerIdString(val: PDFObject | undefined): string | null {
   if (!(val instanceof PDFArray) || val.size() !== 2) return null;
   const parts: string[] = [];
   for (let i = 0; i < 2; i++) {
@@ -150,7 +150,7 @@ function trailerIdString(val: PDFObject | undefined): string | null {
   return `[${parts[0]} ${parts[1]}]`;
 }
 
-function incrementalAppend(opts: {
+export function incrementalAppend(opts: {
   base: Uint8Array;
   objects: NewObject[];
   prevSize: number;
@@ -450,7 +450,7 @@ function buildAppearanceObjects(opts: {
   return { apObjId, objects };
 }
 
-function fieldNameOf(w: PDFDict): string {
+export function fieldNameOf(w: PDFDict): string {
   const parts: string[] = [];
   let cur: PDFDict | undefined = w;
   const seen = new Set<PDFDict>();
@@ -639,6 +639,7 @@ export async function signPdfWeb(req: {
   reason: string;
   location: string;
   timestampUrl?: string;
+  relayUrl?: string;
   certify: string;
   targetField?: string;
   appearance?: SignAppearancePayload;
@@ -857,7 +858,7 @@ export async function signPdfWeb(req: {
     chainDers,
     privateKey,
     signingTime: now,
-    fetchTimestampToken: tsaUrl ? (sigDigest) => fetchWebTimestamp(tsaUrl, sigDigest, req.fetchImpl) : undefined,
+    fetchTimestampToken: tsaUrl ? (sigDigest) => fetchWebTimestamp(tsaUrl, sigDigest, req.fetchImpl, req.relayUrl) : undefined,
   });
   if (cmsDer.length > RESERVED_BYTES) {
     throw new Error(`CMS signature (${cmsDer.length} bytes) exceeds ${RESERVED_BYTES}-byte reservation.`);
@@ -875,6 +876,7 @@ export async function signPdfWeb(req: {
 export async function timestampPdfWeb(req: {
   pdf: Uint8Array;
   timestampUrl: string;
+  relayUrl?: string;
   fetchImpl?: typeof fetch;
 }): Promise<Uint8Array> {
   const url = req.timestampUrl.trim();
@@ -950,7 +952,7 @@ export async function timestampPdfWeb(req: {
   if (sigBodyStart === undefined) throw new Error("Timestamp object offset missing.");
   const { ltPos, digestInput } = locateHoleAndPatchByteRange(out, sigBodyStart);
   const digestSha256 = await sha256(digestInput);
-  const tokenDer = await fetchWebTimestamp(url, digestSha256, req.fetchImpl);
+  const tokenDer = await fetchWebTimestamp(url, digestSha256, req.fetchImpl, req.relayUrl);
   if (tokenDer.length > RESERVED_BYTES) {
     throw new Error(`Timestamp token (${tokenDer.length} bytes) exceeds ${RESERVED_BYTES}-byte reservation.`);
   }

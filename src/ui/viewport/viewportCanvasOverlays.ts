@@ -18,6 +18,7 @@ import {
 import type { SnapGuide, SnapKind } from "../../engine/geometry/snap";
 import type { PageRotation } from "../../engine/viewport/pageRotation";
 import { useCalibrationStore } from "../../state/calibrationStore";
+import { useDocumentsStore } from "../../state/documentsStore";
 import { useSceneStore } from "../../state/sceneStore";
 import { useSearchStore } from "../../state/searchStore";
 import { useSettingsStore } from "../../state/settingsStore";
@@ -294,15 +295,32 @@ export function paintReplyIndicators(
   ctx.restore();
 }
 
-/** Draw text-search result boxes on visible sheets in screen space. */
+/** Draw text-search and visual-search boxes on visible sheets in screen space. */
 export function paintSearchHits(
   ctx: CanvasRenderingContext2D,
   docId: string,
   shownPages: Set<number>,
   canonToScreen: (x: number, y: number, page?: number) => { x: number; y: number },
 ): void {
-  const { results, activeId } = useSearchStore.getState();
-  if (!results.length) return;
+  const { results, visualResults, template, checked, activeId, mode } = useSearchStore.getState();
+  const hasText = results.length > 0;
+  const hasVisual = visualResults.length > 0 || (mode === "visual" && template !== null);
+  if (!hasText && !hasVisual) return;
+
+  const drawCanonRect = (
+    page: number,
+    r: { minX: number; minY: number; maxX: number; maxY: number },
+  ) => {
+    const a = canonToScreen(r.minX, r.minY, page);
+    const b = canonToScreen(r.maxX, r.maxY, page);
+    const x = Math.min(a.x, b.x);
+    const y = Math.min(a.y, b.y);
+    const w = Math.max(2, Math.abs(b.x - a.x));
+    const h = Math.max(2, Math.abs(b.y - a.y));
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeRect(x, y, w, h);
+  };
+
   ctx.save();
   for (const hit of results) {
     if (hit.docId !== docId || !shownPages.has(hit.page)) continue;
@@ -311,15 +329,38 @@ export function paintSearchHits(
     ctx.strokeStyle = active ? "#ff8a00" : "rgba(200,160,0,0.55)";
     ctx.lineWidth = active ? 1.5 : 1;
     for (const r of hit.rects) {
-      const a = canonToScreen(r.minX, r.minY, hit.page);
-      const b = canonToScreen(r.maxX, r.maxY, hit.page);
-      const x = Math.min(a.x, b.x);
-      const y = Math.min(a.y, b.y);
-      const w = Math.max(2, Math.abs(b.x - a.x));
-      const h = Math.max(2, Math.abs(b.y - a.y));
-      ctx.fillRect(x, y, w, h);
-      ctx.strokeRect(x, y, w, h);
+      drawCanonRect(hit.page, r);
     }
+  }
+
+  if (mode === "visual" && template && shownPages.has(template.page) && docId === useDocumentsStore.getState().activeDocId) {
+    ctx.save();
+    ctx.setLineDash([5, 3]);
+    ctx.fillStyle = "rgba(99,102,241,0.12)";
+    ctx.strokeStyle = "#4f46e5";
+    ctx.lineWidth = 1.5;
+    drawCanonRect(template.page, template.rect);
+    ctx.restore();
+  }
+
+  for (const hit of visualResults) {
+    if (hit.docId !== docId || !shownPages.has(hit.page)) continue;
+    const active = hit.id === activeId;
+    const isChecked = checked.has(hit.id);
+    if (active) {
+      ctx.fillStyle = "rgba(255,149,0,0.32)";
+      ctx.strokeStyle = "#ff8a00";
+      ctx.lineWidth = 2;
+    } else if (isChecked) {
+      ctx.fillStyle = "rgba(34,197,94,0.22)";
+      ctx.strokeStyle = "#16a34a";
+      ctx.lineWidth = 1.5;
+    } else {
+      ctx.fillStyle = "rgba(59,130,246,0.14)";
+      ctx.strokeStyle = "rgba(59,130,246,0.75)";
+      ctx.lineWidth = 1;
+    }
+    drawCanonRect(hit.page, hit.bounds);
   }
   ctx.restore();
 }

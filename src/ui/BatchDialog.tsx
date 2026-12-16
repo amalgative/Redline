@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Select } from "./common/Select";
-import { describeOp, pageScopeProblem, RUN_SUMMARY, scopedPages, type BatchFileResult, type BatchOp, type Quarter90 } from "../engine/batch/batch";
+import { describeOp, pageScopeProblem, RUN_SUMMARY, scopedPages, type BatchFileResult, type BatchOp, type BatchSecurityOptions, type Quarter90 } from "../engine/batch/batch";
+import { ALL_ALLOWED, type Permissions } from "../engine/security/permissions";
+import { SECURITY_PERMISSION_ROWS } from "./SecurityDialog";
 import { DEFAULT_WATERMARK } from "../engine/watermark/watermark";
 import { DEFAULT_HEADER_FOOTER, isEmptyHeaderFooter, type HeaderFooterConfig } from "../engine/headers/headers";
 import { SYMBOLS } from "../engine/symbols/symbols";
@@ -48,7 +50,8 @@ export type BatchKind =
   | "flatten"
   | "summary"
   | "ocr"
-  | "sign";
+  | "sign"
+  | "security";
 
 interface Props {
   open: boolean;
@@ -69,6 +72,7 @@ interface Props {
   onRunOverlay?: () => void;
   onRunOcr?: (opts: BatchOcrOptions) => void;
   onRunSign?: (opts: BatchSignOptions) => void;
+  onRunSecurity?: (opts: BatchSecurityOptions) => void;
   onClose: () => void;
   onRun: (op: BatchOp) => void;
   /**
@@ -124,11 +128,12 @@ const TITLE: Record<BatchKind, string> = {
   summary: "Batch Summary Reports",
   ocr: "Batch OCR",
   sign: "Batch Sign & Seal",
+  security: "Batch Security",
 };
 
 export function BatchDialog({
   open, kind, available, files, onPickFiles, onClose, onRun, running, results, summary, headerSeed,
-  replacements = [], onPickReplacements, onRunSlip, onRunLink, onRunCompare, onRunOverlay, onRunOcr, onRunSign, previewOp,
+  replacements = [], onPickReplacements, onRunSlip, onRunLink, onRunCompare, onRunOverlay, onRunOcr, onRunSign, onRunSecurity, previewOp,
 }: Props) {
   // The shared Select is string-keyed, so the quarter turn round-trips as text.
   const [by, setBy] = useState<"90" | "180" | "270">("90");
@@ -212,6 +217,9 @@ export function BatchDialog({
   const [signLocation, setSignLocation] = useState("");
   const [signCertify, setSignCertify] = useState("");
   const [signTimestampUrl, setSignTimestampUrl] = useState(() => useSettingsStore.getState().settings.timestampUrl);
+  const [secOwnerPassword, setSecOwnerPassword] = useState("");
+  const [secUserPassword, setSecUserPassword] = useState("");
+  const [secPerms, setSecPerms] = useState<Permissions>(() => ({ ...ALL_ALLOWED }));
 
   /**
    * ⚠⚠ **The page range does NOT follow you from one operation to the next.**
@@ -225,7 +233,10 @@ export function BatchDialog({
    */
   useEffect(() => {
     setPageRange("");
-  }, [kind]);
+    setSecOwnerPassword("");
+    setSecUserPassword("");
+    setSecPerms({ ...ALL_ALLOWED });
+  }, [kind, open]);
 
   const num = (s: string) => Math.max(0, Number(s) || 0);
   const op: BatchOp =
@@ -243,6 +254,8 @@ export function BatchDialog({
         ? { kind: "rotate", by: 90 } // unused: ocr runs through onRunOcr
       : kind === "sign"
         ? { kind: "rotate", by: 90 } // unused: sign runs through onRunSign
+      : kind === "security"
+        ? { kind: "rotate", by: 90 } // unused: security runs through onRunSecurity
       : kind === "reduce"
         ? { kind: "reduce", options: reduceOpts }
       : kind === "repair"
@@ -354,7 +367,9 @@ export function BatchDialog({
             ? "Loading Digital IDs…"
             : kind === "sign" && !signId
               ? "No Digital ID selected. Add or generate one in Manage Digital IDs first."
-              : null;
+              : kind === "security" && !secOwnerPassword.trim()
+                ? "An owner password is required to protect files."
+                : null;
 
   /* ── The preview ───────────────────────────────────────────────────────── */
 
@@ -1336,6 +1351,51 @@ export function BatchDialog({
                 </>
               )}
 
+              {kind === "security" && (
+                <>
+                  <label className="frow">
+                    <span>Owner password</span>
+                    <input
+                      type="password"
+                      value={secOwnerPassword}
+                      aria-label="Owner password"
+                      onChange={(e) => setSecOwnerPassword(e.target.value)}
+                    />
+                  </label>
+                  <p className="hint">Required. Grants full rights and enforces the permissions below.</p>
+                  <label className="frow">
+                    <span>Open password</span>
+                    <input
+                      type="password"
+                      value={secUserPassword}
+                      aria-label="Open password"
+                      onChange={(e) => setSecUserPassword(e.target.value)}
+                    />
+                  </label>
+                  <p className="hint">
+                    {secUserPassword
+                      ? "Anyone opening these files will be asked for this password."
+                      : "Leave blank to open without a prompt while still enforcing restrictions."}
+                  </p>
+                  <p className="hint"><strong>Allowed in protected files</strong></p>
+                  {SECURITY_PERMISSION_ROWS.map((r) => (
+                    <label className="frow" key={r.cap}>
+                      <span>{r.label}{r.note ? <><br /><small>{r.note}</small></> : null}</span>
+                      <input
+                        type="checkbox"
+                        checked={secPerms[r.cap]}
+                        aria-label={r.label}
+                        onChange={() => setSecPerms((p) => ({ ...p, [r.cap]: !p[r.cap] }))}
+                      />
+                    </label>
+                  ))}
+                  {configProblem && <p className="hint warn">{configProblem}</p>}
+                  <p className="hint">
+                    Writes AES-256 encrypted copies; already-encrypted files are reported and skipped.
+                  </p>
+                </>
+              )}
+
               {/**
                 * ⚠⚠ **What the operation DOES, on one real file, before it runs
                 * on forty.** The bytes on the right are the ones that would be
@@ -1492,7 +1552,13 @@ export function BatchDialog({
                               timestampUrl: signTimestampUrl.trim(),
                               certify: signCertify,
                             })
-                          : onRun(op)
+                          : kind === "security"
+                            ? onRunSecurity?.({
+                                ownerPassword: secOwnerPassword,
+                                userPassword: secUserPassword,
+                                permissions: secPerms,
+                              })
+                            : onRun(op)
             }
             disabled={!canRun}
             title={

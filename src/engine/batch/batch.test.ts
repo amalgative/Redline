@@ -911,3 +911,37 @@ test("reduce, repair, flatten, and summary describe themselves and handle plain 
   assert.equal(sumMarked.files[0].name, "marked-summary.pdf");
   assert.match(sumMarked.results[0].note ?? "", /1 markup/);
 });
+
+test("runBatchSecurity encrypts plain PDFs cleanly and reports already-encrypted inputs", async () => {
+  const { runBatchSecurity } = await import("./batch.ts");
+  const { encryptPdfBytes } = await import("../security/encryptPdf.ts");
+  const { decryptPdfBytes } = await import("../security/decryptPdf.ts");
+  const { ALL_ALLOWED } = await import("../security/permissions.ts");
+
+  const doc = await PDFDocument.create();
+  doc.addPage([200, 200]).drawText("BATCH-SEC-OK", { x: 20, y: 100, size: 12 });
+  const plainBytes = await doc.save({ useObjectStreams: false });
+  const alreadyEnc = await encryptPdfBytes(
+    plainBytes.buffer.slice(plainBytes.byteOffset, plainBytes.byteOffset + plainBytes.byteLength) as ArrayBuffer,
+    { ownerPassword: "old", userPassword: "old", permissions: { ...ALL_ALLOWED } },
+  );
+
+  const res = await runBatchSecurity(
+    [
+      { name: "plan.pdf", bytes: plainBytes },
+      { name: "locked.pdf", bytes: alreadyEnc },
+    ],
+    {
+      ownerPassword: "owner",
+      userPassword: "open",
+      permissions: { ...ALL_ALLOWED, print: false },
+    },
+  );
+  assert.equal(res.files.length, 1);
+  assert.equal(res.files[0].name, "plan.pdf");
+  assert.equal(res.results[0].error, undefined);
+  assert.match(res.results[1].error ?? "", /password-protected/);
+
+  const dec = await decryptPdfBytes(res.files[0].bytes, "owner", { requireOwner: true });
+  assert.equal(dec.permissions.print, false);
+});

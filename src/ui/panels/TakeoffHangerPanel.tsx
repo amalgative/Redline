@@ -27,7 +27,10 @@ import {
   toolBelongsToPanel,
   setMaxRecents,
   toolSetLegendSubjects,
+  importToolSet,
 } from "../../engine/toolbox/toolbox";
+import { importToolSetText, serializeToolSet } from "../../engine/toolbox/toolsetFormat";
+import { saveTextViaPicker } from "../../ipc/commands";
 import { bus } from "../../ipc/bus";
 import { TAKEOFF_GROUPS } from "../../engine/toolbox/takeoffCatalog";
 import { AnyToolSwatch, UNDO_HINT } from "./toolboxParts";
@@ -86,6 +89,40 @@ export function TakeoffHangerPanel({ api }: { api: DockviewPanelApi }) {
   const [newSectionOpen, setNewSectionOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
+  const [importNotice, setImportNotice] = useState<{ kind: "ok" | "warn"; text: string } | null>(null);
+  const importFileRef = useRef<HTMLInputElement>(null);
+
+  const exportSet = async (title: string, tools: readonly CustomTool[]) => {
+    const slug = title.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-|-$/g, "") || "toolset";
+    await saveTextViaPicker(`${slug}.redlinetoolset.json`, "json", serializeToolSet(title, tools), "application/json");
+  };
+
+  const handleImportFile = async (file: File | null) => {
+    if (!file) return;
+    const text = await file.text().catch(() => null);
+    if (text === null) {
+      setImportNotice({ kind: "warn", text: `Could not read “${file.name}”.` });
+      return;
+    }
+    const parsed = importToolSetText(text, file.name);
+    if (parsed.fileRefusal) {
+      setImportNotice({ kind: "warn", text: parsed.fileRefusal });
+      return;
+    }
+    const res = importToolSet(parsed.name, parsed.tools, "toolbox");
+    const parts: string[] = [];
+    if (res.added > 0) parts.push(`Imported ${res.added} tool${res.added === 1 ? "" : "s"} into “${res.section}” (${UNDO_HINT}).`);
+    else parts.push("No Takeoff Hanger tools were imported.");
+    if (res.skippedPanel > 0) parts.push(`${res.skippedPanel} stamp item${res.skippedPanel === 1 ? "" : "s"} skipped.`);
+    if (parsed.refused.length > 0) {
+      const sample = parsed.refused.slice(0, 2).map((r) => `${r.name}: ${r.reason}`).join("; ");
+      parts.push(`${parsed.refused.length} refused (${sample}${parsed.refused.length > 2 ? "; …" : ""}).`);
+    }
+    setImportNotice({
+      kind: parsed.refused.length > 0 || res.added === 0 ? "warn" : "ok",
+      text: parts.join(" "),
+    });
+  };
 
   const setView = (v: "symbol" | "detail") =>
     useSettingsStore.getState().update((s) => ({ ...s, toolbox: { ...s.toolbox, view: v } }));
@@ -103,6 +140,7 @@ export function TakeoffHangerPanel({ api }: { api: DockviewPanelApi }) {
       { label: view === "symbol" ? "✓ Symbol view" : "Symbol view", onClick: () => setView("symbol") },
       { label: view === "detail" ? "✓ Detail view" : "Detail view", onClick: () => setView("detail") },
       { label: "Add selected markup to My Tools", separatorBefore: true, disabled: !capturable, onClick: addSelectionToMyTools },
+      { label: "Import tool set (.json, .btx)…", onClick: () => importFileRef.current?.click() },
       { label: "Clear Recent Tools", disabled: recents.length === 0, onClick: clearRecents },
       // §1826 Maximum Recents, where the spec puts it — the Recent Tools
       // properties menu. ⚠ Presets rather than a field because this menu has no
@@ -247,8 +285,14 @@ export function TakeoffHangerPanel({ api }: { api: DockviewPanelApi }) {
       );
     }
     items.push({
+      label: "Export tool set…",
+      separatorBefore: true,
+      disabled: tools.length === 0,
+      title: tools.length === 0 ? "No tools in this set to export" : `Export “${title}” as portable JSON`,
+      onClick: () => { void exportSet(title, tools); },
+    });
+    items.push({
       label: "Hide this tool set",
-      separatorBefore: items.length > 0,
       title: `Hide “${title}” (restore from Tool sets menu)`,
       onClick: () => setHidden(key, true),
     });
@@ -459,6 +503,27 @@ export function TakeoffHangerPanel({ api }: { api: DockviewPanelApi }) {
             </button>
           )}
         </div>
+        {importNotice && (
+          <div className="pnl-section" style={{ display: "flex", alignItems: "flex-start", gap: 6 }}>
+            <p className={`pnl-note${importNotice.kind === "warn" ? " pnl-note--warn" : ""}`} style={{ flex: 1, margin: 0 }}>
+              {importNotice.text}
+            </p>
+            <button type="button" className="tool" onClick={() => setImportNotice(null)} aria-label="Dismiss import message" title="Dismiss">
+              ×
+            </button>
+          </div>
+        )}
+        <input
+          ref={importFileRef}
+          type="file"
+          accept=".json,.btx,application/json,application/xml,text/xml"
+          style={{ display: "none" }}
+          onChange={(e) => {
+            const f = e.currentTarget.files?.[0] ?? null;
+            e.currentTarget.value = "";
+            void handleImportFile(f);
+          }}
+        />
         {toolSets.map((t) => section(t.key, t.title, t.tools, t.set, t.empty, t.sectionName))}
         {toolSets.every((t) => hiddenSections.includes(t.key)) && (
           <div className="pnl-section">

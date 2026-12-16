@@ -5,6 +5,7 @@
  * a CORS-enabled relay.
  */
 import { concatBytes, decodeOid, derInt, derNull, derOctetString, derOid, derSeq, derTag, parseDerNode, type DerNode } from "./webAsn1";
+import { pkiRelayEndpoint } from "./webPkiRelay";
 
 const OID_SHA256 = "2.16.840.1.101.3.4.2.1";
 
@@ -78,15 +79,17 @@ export async function fetchWebTimestamp(
   tsaUrl: string,
   digestSha256: Uint8Array,
   fetchImpl: typeof fetch = globalThis.fetch,
+  relayUrl?: string,
 ): Promise<Uint8Array> {
   const url = tsaUrl.trim();
   if (!/^https?:\/\//i.test(url)) {
     throw new Error("Timestamp server URL must begin with http:// or https://.");
   }
+  const endpoint = pkiRelayEndpoint(relayUrl, "tsa", url);
   const reqBody = buildTimeStampReq(digestSha256);
   let res: Response;
   try {
-    res = await fetchImpl(url, {
+    res = await fetchImpl(endpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/timestamp-query",

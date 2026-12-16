@@ -49,6 +49,9 @@ export type ToolId =
   // Transient mode: drag a rectangle to pick the region for Create Page Labels ▸
   // From Region. Creates no markup; hands the rect to the app via the tool ctx.
   | "labelregion"
+  // Transient mode: drag a rectangle around a sheet's title block for Save a
+  // Tagged Copy (Phase 3). Creates no markup; hands the rect to the app.
+  | "titleblockregion"
   // Transient mode: drag a rectangle to set an unlinked flag's Snapshot View
   // action target (Feature_list.md §1635). Creates no markup.
   | "snapshotregion"

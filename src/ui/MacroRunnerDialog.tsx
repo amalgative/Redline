@@ -1,6 +1,9 @@
 import { Toggle } from "./common/Toggle";
+import { Select } from "./common/Select";
 import { hasTauri } from "../ipc/commands";
 import { nativeSaveDirectoryAvailable } from "../ipc/browserFiles";
+import { useSettingsStore } from "../state/settingsStore";
+import { savedMacroToMacro } from "../engine/macro/scriptLibrary";
 import { conductor } from "../engine/conductor/conductor";
 import { effectStepNote, macroBatchProblem, type MacroBatchFileResult } from "../engine/batch/batchMacro";
 import { parseMacro } from "../engine/macro/macro";
@@ -64,6 +67,7 @@ interface Props {
   onMacroText: (next: string) => void;
   /** Read a macro file from disk. Absent in the web build. */
   onLoadMacro?: () => void;
+  onOpenScriptManager?: () => void;
   continueOnError: boolean;
   onContinueOnError: (next: boolean) => void;
   onClose: () => void;
@@ -75,9 +79,10 @@ interface Props {
 }
 
 export function MacroRunnerDialog({
-  open, available, files, onPickFiles, macroText, onMacroText, onLoadMacro,
+  open, available, files, onPickFiles, macroText, onMacroText, onLoadMacro, onOpenScriptManager,
   continueOnError, onContinueOnError, onClose, onRun, running, results, summary,
 }: Props) {
+  const savedMacros = useSettingsStore((s) => s.settings.savedMacros);
   useModalEscape(open && !running, onClose);
   if (!open) return null;
 
@@ -125,13 +130,40 @@ export function MacroRunnerDialog({
                 : `${files.length} file${files.length === 1 ? "" : "s"} selected.`}
           </p>
 
+          {savedMacros.length > 0 && (
+            <label className="frow">
+              <span>Saved script</span>
+              <Select<string>
+                value=""
+                ariaLabel="Load saved script"
+                onChange={(id) => {
+                  const found = savedMacros.find((m) => m.id === id);
+                  if (!found) return;
+                  onMacroText(JSON.stringify(savedMacroToMacro(found), null, 2));
+                  onContinueOnError(found.continueOnError);
+                }}
+                options={[
+                  { value: "", label: "Choose a saved script…" },
+                  ...savedMacros.map((m) => ({ value: m.id, label: `${m.name} (${m.steps.length} steps)` })),
+                ]}
+              />
+            </label>
+          )}
+
           <label className="frow">
             <span>Macro</span>
-            {onLoadMacro && (
-              <button className="tool" onClick={onLoadMacro} disabled={!!running}>
-                Load…
-              </button>
-            )}
+            <span style={{ display: "inline-flex", gap: 6 }}>
+              {onOpenScriptManager && (
+                <button className="tool" onClick={() => { onClose(); onOpenScriptManager(); }} disabled={!!running}>
+                  Manage Scripts…
+                </button>
+              )}
+              {onLoadMacro && (
+                <button className="tool" onClick={onLoadMacro} disabled={!!running}>
+                  Load…
+                </button>
+              )}
+            </span>
           </label>
           <textarea
             className="pnl-textarea"

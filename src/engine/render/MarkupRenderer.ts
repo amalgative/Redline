@@ -1,5 +1,5 @@
 import { validCutouts } from "../measure/cutouts";
-import { STYLABLE_CLOSED, styledOutline } from "../palettes/lineStylePath";
+import { customLineOf, DIRECT_LINE_STYLABLE, shortenTip, STYLABLE_CLOSED, styledLine, styledOutline } from "../palettes/lineStylePath";
 import { layoutLegendInBox } from "../measure/legendMarkup";
 import { areaCentroid, centroidMarkArms } from "../measure/centroid";
 import { arrowHeadLength, dimDotRadius, dimSlashHalfLength, dimTickHalfLength, dimWitnessOvershoot } from "../scene/arrowHead";
@@ -72,11 +72,15 @@ export function drawMarkup(
    * over it from `styledOutline` — the walk the PDF writer reads too.
    * ⚠ `customLine` is removed from the copy, so the recursion is one level deep.
    */
-  if ((m as { customLine?: unknown }).customLine !== undefined) {
+  if ((m as { customLine?: unknown }).customLine !== undefined && DIRECT_LINE_STYLABLE.has(m.type)) {
     const styled = opts?.pass === "wash" ? null : styledOutline(m);
     if (styled) {
       if (STYLABLE_CLOSED.has(m.type)) drawMarkup(ctx, { ...m, noStroke: true, customLine: undefined } as Markup, vp, pageHeight, opts);
       paintStyledLine(ctx, styled, m, vp, pageHeight, opts);
+      if (m.measureAs && opts?.measureLabel) {
+        const la = measureLabelAnchor(m);
+        if (la) drawMeasureLabel(ctx, pdfToScreen(vp, pageHeight, la.x, la.y), opts.measureLabel, baseLabelOpts(m, vp.scale));
+      }
       return;
     }
   }
@@ -131,6 +135,14 @@ function drawShape(
   pageHeight: number,
   opts?: DrawMarkupOpts,
 ): void {
+  const customStyle = opts?.pass === "wash" ? null : customLineOf(m as { customLine?: unknown });
+  const paintCustomPath = (pts: readonly { x: number; y: number }[], closed: boolean): boolean => {
+    if (!customStyle || pts.length < 2) return false;
+    const styled = styledLine(customStyle, pts, closed, m.strokeWidth > 0 ? m.strokeWidth : 1);
+    if (!styled) return false;
+    paintStyledLine(ctx, styled, m, vp, pageHeight, opts);
+    return true;
+  };
   switch (m.type) {
     case "rectangle": {
       const p0 = pdfToScreen(vp, pageHeight, m.x, m.y);
@@ -604,29 +616,31 @@ function drawShape(
     case "arrow": {
       const head = arrowHeadLength(m.strokeWidth) * vp.scale;
       const style = m.arrowHead ?? "arrow";
+      const shortDist = style === "arrow" || style === "open" ? arrowHeadLength(m.strokeWidth) * 0.8 : 0;
       ctx.globalAlpha = m.strokeOpacity;
       ctx.strokeStyle = m.strokeColor;
       ctx.fillStyle = m.strokeColor;
       const toScreen = (p: { x: number; y: number }) => pdfToScreen(vp, pageHeight, p.x, p.y);
+      const drawShaftChain = (rawChain: { x: number; y: number }[]) => {
+        const customOk = paintCustomPath(shortenTip(rawChain, shortDist), false);
+        drawArrowShaftHead(ctx, rawChain.map(toScreen), style, head, customOk);
+      };
       // Main shaft: tail → bends → head.
-      drawArrowShaftHead(
-        ctx,
-        [{ x: m.x1, y: m.y1 }, ...(m.waypoints ?? []), { x: m.x2, y: m.y2 }].map(toScreen),
-        style,
-        head,
-      );
+      drawShaftChain([{ x: m.x1, y: m.y1 }, ...(m.waypoints ?? []), { x: m.x2, y: m.y2 }]);
       // Extra branches: each from its origin (a break point, or the tail) with
       // its own arrowhead.
       (m.branches ?? []).forEach((br, bi) => {
         if (br.length === 0) return;
         applyLineDash(ctx, m, vp.scale);
-        drawArrowShaftHead(ctx, arrowBranchChain(m, bi).map(toScreen), style, head);
+        drawShaftChain(arrowBranchChain(m, bi));
       });
       break;
     }
     case "length": {
-      const a = pdfToScreen(vp, pageHeight, m.x1, m.y1);
-      const b = pdfToScreen(vp, pageHeight, m.x2, m.y2);
+      const pa = { x: m.x1, y: m.y1 };
+      const pb = { x: m.x2, y: m.y2 };
+      const a = pdfToScreen(vp, pageHeight, pa.x, pa.y);
+      const b = pdfToScreen(vp, pageHeight, pb.x, pb.y);
       const ang = Math.atan2(b.y - a.y, b.x - a.x);
       ctx.globalAlpha = m.strokeOpacity;
       ctx.strokeStyle = m.strokeColor;
@@ -643,17 +657,27 @@ function drawShape(
         const half = cw / 2 + 4;
         const g1 = dl / 2 - half;
         const g2 = dl / 2 + half;
-        ctx.beginPath();
-        if (g1 > 0) {
-          ctx.moveTo(a.x, a.y);
-          ctx.lineTo(a.x + ux * g1, a.y + uy * g1);
+        const t1 = g1 / dl;
+        const t2 = g2 / dl;
+        const p1 = { x: pa.x + (pb.x - pa.x) * t1, y: pa.y + (pb.y - pa.y) * t1 };
+        const p2 = { x: pa.x + (pb.x - pa.x) * t2, y: pa.y + (pb.y - pa.y) * t2 };
+        const customActive = !!customStyle && (styledLine(customStyle, [pa, pb], false, m.strokeWidth > 0 ? m.strokeWidth : 1) !== null);
+        if (customActive) {
+          if (g1 > 0) paintCustomPath([pa, p1], false);
+          if (g2 < dl) paintCustomPath([p2, pb], false);
+        } else {
+          ctx.beginPath();
+          if (g1 > 0) {
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(a.x + ux * g1, a.y + uy * g1);
+          }
+          if (g2 < dl) {
+            ctx.moveTo(a.x + ux * g2, a.y + uy * g2);
+            ctx.lineTo(b.x, b.y);
+          }
+          ctx.stroke();
         }
-        if (g2 < dl) {
-          ctx.moveTo(a.x + ux * g2, a.y + uy * g2);
-          ctx.lineTo(b.x, b.y);
-        }
-        ctx.stroke();
-      } else {
+      } else if (!paintCustomPath([pa, pb], false)) {
         ctx.beginPath();
         ctx.moveTo(a.x, a.y);
         ctx.lineTo(b.x, b.y);
@@ -714,18 +738,17 @@ function drawShape(
       if (m.points.length < 2) break;
       ctx.globalAlpha = m.strokeOpacity;
       ctx.strokeStyle = m.strokeColor;
-      ctx.beginPath();
-      let sx = 0;
-      let sy = 0;
-      m.points.forEach((pt, i) => {
-        const s = pdfToScreen(vp, pageHeight, pt.x, pt.y);
-        sx += s.x;
-        sy += s.y;
-        if (i === 0) ctx.moveTo(s.x, s.y);
-        else ctx.lineTo(s.x, s.y);
-      });
-      if (m.closed && m.points.length > 2) ctx.closePath();
-      ctx.stroke();
+      const closed = !!m.closed && m.points.length > 2;
+      if (!paintCustomPath(m.points, closed)) {
+        ctx.beginPath();
+        m.points.forEach((pt, i) => {
+          const s = pdfToScreen(vp, pageHeight, pt.x, pt.y);
+          if (i === 0) ctx.moveTo(s.x, s.y);
+          else ctx.lineTo(s.x, s.y);
+        });
+        if (closed) ctx.closePath();
+        ctx.stroke();
+      }
       // Per-segment length labels (one at each segment midpoint).
       if (opts?.segmentLabels) {
         const pts = m.points;
@@ -854,11 +877,20 @@ function drawShape(
         hatched = paintHatch(ctx, m, { x: ax, y: ay, w: Math.max(...axs) - ax, h: Math.max(...ays) - ay }, vp.scale, vp, pageHeight);
       }
       if (!m.noStroke) {
-        if (hatched) traceArea();
-        ctx.globalAlpha = m.strokeOpacity;
-        ctx.strokeStyle = m.strokeColor;
-        // Strokes every subpath, so a void's edge is drawn — it is a real edge.
-        ctx.stroke();
+        let customDrawn = false;
+        if (paintCustomPath(m.points, true)) {
+          customDrawn = true;
+          for (const ring of m.cutouts?.length ? validCutouts(m.points, m.cutouts) : []) {
+            paintCustomPath(ring, true);
+          }
+        }
+        if (!customDrawn) {
+          if (hatched) traceArea();
+          ctx.globalAlpha = m.strokeOpacity;
+          ctx.strokeStyle = m.strokeColor;
+          // Strokes every subpath, so a void's edge is drawn — it is a real edge.
+          ctx.stroke();
+        }
       }
       if (opts?.measureLabel && m.points.length >= 3) {
         const la = measureLabelAnchor(m)!;
@@ -945,17 +977,27 @@ function drawShape(
         const half = cw / 2 + 4;
         const g1 = dl / 2 - half;
         const g2 = dl / 2 + half;
-        ctx.beginPath();
-        if (g1 > 0) {
-          ctx.moveTo(ap.x, ap.y);
-          ctx.lineTo(ap.x + ux * g1, ap.y + uy * g1);
+        const t1 = g1 / dl;
+        const t2 = g2 / dl;
+        const p1 = { x: g.ap.x + (g.bp.x - g.ap.x) * t1, y: g.ap.y + (g.bp.y - g.ap.y) * t1 };
+        const p2 = { x: g.ap.x + (g.bp.x - g.ap.x) * t2, y: g.ap.y + (g.bp.y - g.ap.y) * t2 };
+        const customActive = !!customStyle && (styledLine(customStyle, [g.ap, g.bp], false, m.strokeWidth > 0 ? m.strokeWidth : 1) !== null);
+        if (customActive) {
+          if (g1 > 0) paintCustomPath([g.ap, p1], false);
+          if (g2 < dl) paintCustomPath([p2, g.bp], false);
+        } else {
+          ctx.beginPath();
+          if (g1 > 0) {
+            ctx.moveTo(ap.x, ap.y);
+            ctx.lineTo(ap.x + ux * g1, ap.y + uy * g1);
+          }
+          if (g2 < dl) {
+            ctx.moveTo(ap.x + ux * g2, ap.y + uy * g2);
+            ctx.lineTo(bp.x, bp.y);
+          }
+          ctx.stroke();
         }
-        if (g2 < dl) {
-          ctx.moveTo(ap.x + ux * g2, ap.y + uy * g2);
-          ctx.lineTo(bp.x, bp.y);
-        }
-        ctx.stroke();
-      } else {
+      } else if (!paintCustomPath([g.ap, g.bp], false)) {
         ctx.beginPath();
         ctx.moveTo(ap.x, ap.y);
         ctx.lineTo(bp.x, bp.y);

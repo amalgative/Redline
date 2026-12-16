@@ -112,6 +112,32 @@ export function DocusignSettings() {
       <p className="hint" style={{ paddingTop: 4, paddingBottom: 8 }}>
         Public client ID (not a secret); create one in a DocuSign developer account.
       </p>
+      <div className="frow">
+        <span>Redirect URI</span>
+        <div style={{ display: "flex", gap: 6, flex: 1, minWidth: 0 }}>
+          <input
+            type="text"
+            readOnly
+            aria-label="DocuSign OAuth Redirect URI"
+            value="http://127.0.0.1:53682/callback"
+          />
+          <button
+            type="button"
+            className="tool"
+            onClick={() => {
+              void navigator.clipboard?.writeText("http://127.0.0.1:53682/callback");
+              setNote("Copied http://127.0.0.1:53682/callback to clipboard.");
+            }}
+          >
+            Copy
+          </button>
+        </div>
+      </div>
+      <ol className="hint" style={{ margin: "4px 0 8px", paddingLeft: 18 }}>
+        <li>Create a DocuSign App / Integration Key configured for Authorization Code Grant (PKCE, no client secret required).</li>
+        <li>Add the Redirect URI above to your DocuSign app settings.</li>
+        <li>Paste the Integration Key above and click Connect….</li>
+      </ol>
       {/* ⚠⚠⚠ ONE CHECKBOX BETWEEN A TEST AND AN EMAIL TO A CLIENT, and both
           report success. Demo is the default and the sentence says why. */}
       <label className="frow">

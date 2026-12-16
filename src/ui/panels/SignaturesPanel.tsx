@@ -138,7 +138,7 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
   const desktop = hasTauri();
   const desktopOnlyReason = desktop
     ? undefined
-    : "Online revocation checks (OCSP/CRL), OS root certificates, LTV gathering, and DocuSign require the desktop app.";
+    : "OS root certificates and DocuSign require the desktop app. Web revocation checks, timestamps, and LTV use CORS-enabled CA/TSA endpoints or a configured PKI CORS Relay URL in Settings.";
 
   /**
    * ⚠⚠ **Built by the engine (`signedRefusal`), never duplicated in prose.**
@@ -327,34 +327,32 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
         >
           Manage IDs…
         </button>
+        <button
+          className="pnl-btn pnl-btn--sm"
+          disabled={busy || !activeDocId || !signed.length}
+          title="Check online (OCSP/CRL) whether certificates were revoked"
+          onClick={() => {
+            const rt = activeDocId ? docRegistry.get(activeDocId) : null;
+            if (!rt) return;
+            setBusy(true);
+            setError(null);
+            void checkRevocation(rt.pdfBytes.slice(0), trustSystemRoots)
+              .then((rs) => setRevocation(new Map(rs.map((r) => [r.field, r]))))
+              .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+              .finally(() => setBusy(false));
+          }}
+        >
+          Check revocation
+        </button>
         {desktop && (
-          <>
-            <button
-              className="pnl-btn pnl-btn--sm"
-              disabled={busy || !activeDocId || !signed.length}
-              title="Check online (OCSP/CRL) whether certificates were revoked"
-              onClick={() => {
-                const rt = activeDocId ? docRegistry.get(activeDocId) : null;
-                if (!rt) return;
-                setBusy(true);
-                setError(null);
-                void checkRevocation(rt.pdfBytes.slice(0), trustSystemRoots)
-                  .then((rs) => setRevocation(new Map(rs.map((r) => [r.field, r]))))
-                  .catch((e) => setError(e instanceof Error ? e.message : String(e)))
-                  .finally(() => setBusy(false));
-              }}
-            >
-              Check revocation
-            </button>
-            <button
-              className="pnl-btn pnl-btn--sm"
-              disabled={busy || !activeDocId}
-              title="Send document via DocuSign…"
-              onClick={() => bus.emit("docusign:open", {})}
-            >
-              DocuSign…
-            </button>
-          </>
+          <button
+            className="pnl-btn pnl-btn--sm"
+            disabled={busy || !activeDocId}
+            title="Send document via DocuSign…"
+            onClick={() => bus.emit("docusign:open", {})}
+          >
+            DocuSign…
+          </button>
         )}
         <span className="pnl-grow" />
         <button className="pnl-btn pnl-btn--sm" onClick={() => void refresh()} disabled={busy || !activeDocId}>

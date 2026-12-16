@@ -12,6 +12,7 @@ import {
 } from "../ipc/commands";
 import { signersForAssignments, type FieldAssignment } from "../engine/sign/docusignTabs";
 import { readSignatures, type SignatureInfo } from "../engine/sign/signatures";
+import { useDocusignHistoryStore } from "../state/docusignHistoryStore";
 import { useSettingsStore } from "../state/settingsStore";
 
 /**
@@ -69,6 +70,11 @@ export function DocusignSendDialog({
   const [status, setStatus] = useState<string | null>(null);
   /** ⚠ The confirmation is a SECOND step, never the first click. */
   const [confirming, setConfirming] = useState(false);
+  const [tab, setTab] = useState<"send" | "history">("send");
+  const envelopes = useDocusignHistoryStore((s) => s.envelopes);
+  const recordEnvelope = useDocusignHistoryStore((s) => s.recordEnvelope);
+  const updateEnvelopeStatus = useDocusignHistoryStore((s) => s.updateStatus);
+  const removeEnvelope = useDocusignHistoryStore((s) => s.removeEnvelope);
   const desktop = hasTauri();
   const dialogRef = useRef<HTMLDivElement | null>(null);
 
@@ -127,16 +133,24 @@ export function DocusignSendDialog({
         // difference between a test and an email to a client is silent.
         productionSend: production,
       });
+      const nextCaptives = signers
+        .map((s, index) => ({ index, email: s.email, name: s.name, captive: s.signInApp === true }))
+        .filter((s) => s.captive)
+        .map(({ index, email, name }) => ({ index, email, name }));
       setSent(id);
       setConfirming(false);
       // ⚠ Captured from the SAME array that was sent, by position, because the
       // position is what the captive recipient's identity was built from.
-      setCaptives(
-        signers
-          .map((s, index) => ({ index, email: s.email, name: s.name, captive: s.signInApp === true }))
-          .filter((s) => s.captive)
-          .map(({ index, email, name }) => ({ index, email, name })),
-      );
+      setCaptives(nextCaptives);
+      recordEnvelope({
+        envelopeId: id,
+        fileName,
+        subject,
+        environment: production ? "production" : "demo",
+        sentAt: Date.now(),
+        recipients: signers.map((s) => ({ name: s.name, email: s.email, signInApp: s.signInApp })),
+        captives: nextCaptives,
+      });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setConfirming(false);
@@ -147,21 +161,39 @@ export function DocusignSendDialog({
 
   const ready = desktop && session?.connected === true && assignments.length > 0 && fields.length > 0;
 
-  const downloadCompleted = async () => {
-    if (!sent) return;
+  const downloadEnvelopeById = async (envelopeId: string, sourceFileName: string) => {
     setBusy(true);
     setError(null);
     try {
-      const base = fileName.replace(/\.pdf$/i, "") || "document";
+      const base = sourceFileName.replace(/\.pdf$/i, "") || "document";
       const documentPath = await pickSavePdf(`${base}-signed.pdf`);
       if (!documentPath) return;
       const certificatePath = /\.pdf$/i.test(documentPath)
         ? documentPath.replace(/\.pdf$/i, "-certificate.pdf")
         : `${documentPath}-certificate.pdf`;
-      await docusignDownload({ envelopeId: sent, documentPath, certificatePath });
+      await docusignDownload({ envelopeId, documentPath, certificatePath });
       setStatus("Saved signed PDF and Certificate of Completion.");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const downloadCompleted = async () => {
+    if (!sent) return;
+    await downloadEnvelopeById(sent, fileName);
+  };
+
+  const checkEnvelopeStatus = async (envelopeId: string) => {
+    setBusy(true);
+    try {
+      const st = await docusignStatus(envelopeId);
+      const summary = `${st.status}${st.recipients.length ? ` — ${st.recipients.join("; ")}` : ""}`;
+      setStatus(summary);
+      updateEnvelopeStatus(envelopeId, summary);
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
@@ -178,8 +210,24 @@ export function DocusignSendDialog({
         aria-label="Send for signature"
         onClick={(e) => e.stopPropagation()}
       >
-        <header className="modal-head">
+        <header className="modal-head" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
           <strong>Send for signature</strong>
+          <div style={{ display: "flex", gap: 4 }}>
+            <button
+              type="button"
+              className={`tool${tab === "send" ? " active" : ""}`}
+              onClick={() => setTab("send")}
+            >
+              Send
+            </button>
+            <button
+              type="button"
+              className={`tool${tab === "history" ? " active" : ""}`}
+              onClick={() => setTab("history")}
+            >
+              Sent Envelopes ({envelopes.length})
+            </button>
+          </div>
         </header>
 
         <div className="modal-body">
@@ -192,13 +240,101 @@ export function DocusignSendDialog({
               No DocuSign account is connected. Connect one in Settings ▸ Tools ▸ Signature first.
             </p>
           ) : null}
-          {fields.length === 0 && !error && (
-            <p className="hint">
-              This document has no unsigned signature fields. Use <strong>Add Signature Field</strong> in the
-              Signatures panel to place one where each signature belongs — that box becomes the place DocuSign
-              asks them to sign.
-            </p>
-          )}
+
+          {tab === "history" ? (
+            envelopes.length === 0 ? (
+              <p className="hint">No sent DocuSign envelopes recorded on this device yet.</p>
+            ) : (
+              envelopes.map((env) => (
+                <div key={env.envelopeId} className="pnl-section" style={{ marginBottom: 10 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                    <strong>{env.fileName}</strong>
+                    <span className="hint">
+                      {env.environment === "production" ? "Production" : "Demo"} · {new Date(env.sentAt).toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="hint">
+                    {env.subject} · ID: <code>{env.envelopeId}</code>
+                  </div>
+                  <div className="hint">
+                    Recipients: {env.recipients.map((r) => `${r.name} <${r.email}>`).join(", ")}
+                  </div>
+                  {env.lastStatus && (
+                    <div className="hint">
+                      Status: <strong>{env.lastStatus}</strong>
+                    </div>
+                  )}
+                  <div className="btn-row" style={{ marginTop: 6, flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className="tool"
+                      disabled={!desktop || !session?.connected || busy}
+                      onClick={() => void checkEnvelopeStatus(env.envelopeId)}
+                    >
+                      Check status
+                    </button>
+                    {env.captives.map((c) => (
+                      <button
+                        key={c.index}
+                        type="button"
+                        className="tool"
+                        disabled={!desktop || !session?.connected || busy}
+                        onClick={() =>
+                          void (async () => {
+                            setBusy(true);
+                            setSignOutcome(null);
+                            try {
+                              const event = await docusignSignInApp({
+                                envelopeId: env.envelopeId,
+                                email: c.email,
+                                name: c.name,
+                                recipientIndex: c.index,
+                              });
+                              setSignOutcome(
+                                event === "signing_complete"
+                                  ? `${c.name} signed.`
+                                  : `${c.name} did not sign — DocuSign reported “${event || "the window closed"}”.`,
+                              );
+                            } catch (e) {
+                              setSignOutcome(e instanceof Error ? e.message : String(e));
+                            } finally {
+                              setBusy(false);
+                            }
+                          })()
+                        }
+                      >
+                        Sign in browser ({c.name})
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      className="tool"
+                      disabled={!desktop || !session?.connected || busy}
+                      onClick={() => void downloadEnvelopeById(env.envelopeId, env.fileName)}
+                    >
+                      Download Signed + Certificate…
+                    </button>
+                    <button
+                      type="button"
+                      className="tool"
+                      disabled={busy}
+                      onClick={() => removeEnvelope(env.envelopeId)}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </div>
+              ))
+            )
+          ) : (
+            <>
+              {fields.length === 0 && !error && (
+                <p className="hint">
+                  This document has no unsigned signature fields. Use <strong>Add Signature Field</strong> in the
+                  Signatures panel to place one where each signature belongs — that box becomes the place DocuSign
+                  asks them to sign.
+                </p>
+              )}
 
           {fields.length > 0 && (
             <>
@@ -331,24 +467,7 @@ export function DocusignSendDialog({
                 type="button"
                 className="tool"
                 disabled={busy}
-                onClick={() =>
-                  void (async () => {
-                    setBusy(true);
-                    try {
-                      const st = await docusignStatus(sent);
-                      /* ⚠⚠ DocuSign's own word, not a paraphrase — and the
-                         per-recipient lines, because "delivered" for the
-                         envelope says nothing about who has actually signed. */
-                      setStatus(
-                        `${st.status}${st.recipients.length ? ` — ${st.recipients.join("; ")}` : ""}`,
-                      );
-                    } catch (e) {
-                      setStatus(e instanceof Error ? e.message : String(e));
-                    } finally {
-                      setBusy(false);
-                    }
-                  })()
-                }
+                onClick={() => void checkEnvelopeStatus(sent)}
               >
                 Check status
               </button>
@@ -363,6 +482,8 @@ export function DocusignSendDialog({
               </button>
             </div>
           )}
+            </>
+          )}
           {status && <p className="hint">{status}</p>}
           {error && <p className="hint warn">{error}</p>}
         </div>
@@ -371,9 +492,10 @@ export function DocusignSendDialog({
           {/* ⚠ Cancel first, matching every other dialog here: a stray Return
               landing where the previous button was must not send. */}
           <button type="button" className="tool" onClick={onClose} disabled={busy}>
-            {sent ? "Close" : "Cancel"}
+            {sent || tab === "history" ? "Close" : "Cancel"}
           </button>
-          {!sent &&
+          {tab === "send" &&
+            !sent &&
             (confirming ? (
               <button type="button" className="tool" disabled={busy} onClick={() => void send()}>
                 {production ? "Send to recipients" : "Send to demo"}

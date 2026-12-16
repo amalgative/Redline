@@ -9,6 +9,9 @@ import { useSessionStore } from "../../state/sessionStore";
 import { useRecentFilesStore } from "../../state/recentFilesStore";
 import { browserDirDisplayPath } from "../../ipc/browserFiles";
 import { hasTauri, listDirectory, parentDirectory, pickFolder, type DirEntry } from "../../ipc/commands";
+import { useSettingsStore } from "../../state/settingsStore";
+import { cloudDisplayPath, formatCloudPath, isCloudPath } from "../../engine/cloud/registry";
+import { CloudConnectionsDialog } from "../CloudConnectionsDialog";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
 
 /**
@@ -43,7 +46,7 @@ import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
  *   `RegionPickTool`), but it is a cross-panel interaction and its own change.
  */
 
-type Mode = "recent" | "explorer";
+type Mode = "recent" | "explorer" | "cloud";
 
 export function FolderPanel({ api }: { api: DockviewPanelApi }) {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -75,6 +78,9 @@ export function FolderPanel({ api }: { api: DockviewPanelApi }) {
     { x: number; y: number; path: string; name: string; isDir: boolean; recent: boolean } | null
   >(null);
   const [loading, setLoading] = useState(false);
+  const cloudConnections = useSettingsStore((s) => s.settings.cloudConnections);
+  const [selectedCloudId, setSelectedCloudId] = useState<string>(() => useSettingsStore.getState().settings.cloudConnections[0]?.id ?? "");
+  const [cloudManageOpen, setCloudManageOpen] = useState(false);
 
   const browse = useCallback(async (path: string, quietIfExpired = false) => {
     setLoading(true);
@@ -118,6 +124,17 @@ export function FolderPanel({ api }: { api: DockviewPanelApi }) {
     if (target) void browse(target, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode]);
+
+  useEffect(() => {
+    if (mode !== "cloud") return;
+    const targetConn = selectedCloudId || cloudConnections[0]?.id || "";
+    if (!targetConn) return;
+    if (targetConn !== selectedCloudId) setSelectedCloudId(targetConn);
+    if (!dir || !isCloudPath(dir)) {
+      void browse(formatCloudPath(targetConn, "/"));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, selectedCloudId, cloudConnections.length]);
 
   const up = async () => {
     if (!dir) return;
@@ -230,6 +247,15 @@ export function FolderPanel({ api }: { api: DockviewPanelApi }) {
         >
           Explorer
         </button>
+        <button
+          className={`tool${mode === "cloud" ? " sel" : ""}`}
+          onClick={() => {
+            setMode("cloud");
+            setFilter("");
+          }}
+        >
+          Cloud / CDE
+        </button>
       </div>
 
       {mode === "recent" ? (
@@ -290,6 +316,91 @@ export function FolderPanel({ api }: { api: DockviewPanelApi }) {
                   >
                     <CloseSvg />
                   </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      ) : mode === "cloud" ? (
+        <>
+          <div className="pnl-toolbar">
+            <select
+              className="pnl-search-scope"
+              value={selectedCloudId}
+              aria-label="Cloud connection"
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setSelectedCloudId(nextId);
+                if (nextId) void browse(formatCloudPath(nextId, "/"));
+              }}
+            >
+              {cloudConnections.length === 0 && <option value="">No connections…</option>}
+              {cloudConnections.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} ({c.kind})
+                </option>
+              ))}
+            </select>
+            <button className="tool" onClick={() => setCloudManageOpen(true)}>
+              Manage…
+            </button>
+            <button
+              className="tool"
+              disabled={!dir || !parentDir || loading}
+              title={!dir ? "Select a connection first" : !parentDir ? "Already at root folder" : "Parent folder"}
+              onClick={() => void up()}
+            >
+              Up
+            </button>
+            <button
+              className="tool"
+              disabled={!dir || loading}
+              title={dir ? "Refresh folder" : "Select a connection first"}
+              onClick={() => { if (dir) void browse(dir); }}
+            >
+              Refresh
+            </button>
+          </div>
+          {dir && isCloudPath(dir) && (
+            <div className="pnl-subhead" title={cloudDisplayPath(dir, cloudConnections)}>
+              <span className="pnl-path-text">{cloudDisplayPath(dir, cloudConnections)}</span>
+              <span className="pnl-count">{entries.length}</span>
+            </div>
+          )}
+          {error && (
+            <p className="pnl-note err" onClick={() => setError(null)}>
+              {error}
+            </p>
+          )}
+          {cloudConnections.length === 0 ? (
+            <div className="pnl-body pnl-body--pad">
+              <p className="pnl-lead">
+                Add a WebDAV, S3, Google Drive, OneDrive/SharePoint, Dropbox, Procore, or Autodesk ACC connection via{" "}
+                <strong>Manage…</strong>.
+              </p>
+            </div>
+          ) : loading ? (
+            <div className="pnl-body pnl-body--center">
+              <p className="pnl-empty-msg">Reading…</p>
+            </div>
+          ) : entries.length === 0 ? (
+            <div className="pnl-body pnl-body--center">
+              <p className="pnl-empty-msg">No documents or subfolders.</p>
+            </div>
+          ) : (
+            <ul className="pnl-recent">
+              {shownEntries.map((e) => (
+                <li key={e.path} className="pnl-recent-row">
+                  <button
+                    className="pnl-recent-open"
+                    title={cloudDisplayPath(e.path, cloudConnections)}
+                    onClick={() => (e.isDir ? void browse(e.path) : shell.openRecent(e.path))}
+                  >
+                    {e.isDir && <FolderSvg />}
+                    {e.name}
+                  </button>
+                  {!e.isDir && openPaths.has(e.path) && <span className="pnl-badge">Open</span>}
+                  {!e.isDir && <span className="pnl-flag-page">{size(e.size)}</span>}
                 </li>
               ))}
             </ul>
@@ -430,6 +541,15 @@ export function FolderPanel({ api }: { api: DockviewPanelApi }) {
       {menu && (
         <ContextMenu x={menu.x} y={menu.y} items={rowMenuItems(menu)} onClose={() => setMenu(null)} />
       )}
+      <CloudConnectionsDialog
+        open={cloudManageOpen}
+        onClose={() => setCloudManageOpen(false)}
+        onSelectConnection={(id) => {
+          setSelectedCloudId(id);
+          setMode("cloud");
+          void browse(formatCloudPath(id, "/"));
+        }}
+      />
     </div>
   );
 }

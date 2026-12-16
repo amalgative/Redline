@@ -17,8 +17,11 @@ test("built-ins first, then the palette's styles — on a type that can draw the
   assert.equal(c.length, 8 + 1);
 });
 
-test("⚠⚠ NOT offered where it would not draw — a measurement, an arrow, or a mixed selection", () => {
-  for (const types of [["length"], ["arrow"], ["rectangle", "area"], []]) {
+test("⚠⚠ offered where it draws (shapes, arrows, measurements + tool aliases) — NOT on empty or unstylable selections", () => {
+  for (const types of [["length"], ["arrow"], ["polylength"], ["area"], ["lengthdim"], ["multilength"], ["perimeter"], ["dimension"], ["rectangle", "area"]]) {
+    assert.ok(lineStyleChoices(SHAPE, types, SETS).some((c) => c.value.startsWith("custom:")), JSON.stringify(types));
+  }
+  for (const types of [["text"], ["rectangle", "text"], []]) {
     assert.ok(!lineStyleChoices(SHAPE, types, SETS).some((c) => c.value.startsWith("custom:")), JSON.stringify(types));
   }
 });

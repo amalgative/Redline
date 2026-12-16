@@ -96,6 +96,10 @@ export interface ShellApi {
    * so the user can READ it before running it over a folder.
    */
   macroRunner: () => void;
+  /** Automate ▸ Script Manager… — record, organize, edit steps, and replay saved macros. */
+  scriptManager: () => void;
+  /** Automate ▸ Hot Folders… — configure and start/stop desktop watch-folder daemons. */
+  hotFolders: () => void;
   /** Document ▸ Flatten Markups (§295) — open the scope/recovery dialog. */
   flattenMarkups: () => void;
   /** File ▸ Combine… — the stapler for LOOSE files (Feature_list:438, :758).

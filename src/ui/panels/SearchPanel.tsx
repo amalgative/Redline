@@ -22,7 +22,15 @@ import { history } from "../../engine/commands/history";
 import { LinksCommand } from "../../engine/commands/linkCommands";
 import { hyperlinksForCheckedHits } from "../../engine/search/hyperlinkChecked";
 import { textMarkupsForCheckedHits } from "../../engine/search/textMarkupChecked";
-import { newId, type Markup, type TextMarkupStyle } from "../../engine/scene/markup";
+import { newId, type CountStyle, type Markup, type TextMarkupStyle } from "../../engine/scene/markup";
+import {
+  buildAutoCountMarkups,
+  filterVisualHitsByMinScore,
+  groupVisualHits,
+  type VisualSortMode,
+} from "../../engine/search/visualGroup";
+import { TAKEOFF_TOOLS } from "../../engine/toolbox/takeoffCatalog";
+import { addToMyTools } from "../../engine/toolbox/toolbox";
 import { boxFromHitRect, redactionFields } from "../../engine/redaction/redactionMark";
 import { currentAuthor } from "../../state/authorStore";
 import { useLinksStore } from "../../state/linksStore";
@@ -98,6 +106,17 @@ const TEXT_MARKUP_LABEL: Record<TextMarkupStyle, string> = {
 };
 
 const SCOPES: SearchScope[] = ["document", "page", "openDocs", "set", "recents", "folder"];
+
+const COUNT_STYLE_OPTIONS: { value: CountStyle; label: string }[] = [
+  { value: "dot", label: "Dot" },
+  { value: "checkmark", label: "Checkmark" },
+  { value: "cross", label: "Cross" },
+  { value: "star", label: "Star" },
+  { value: "triangle", label: "Triangle" },
+  { value: "square", label: "Square" },
+];
+
+const TAKEOFF_COUNT_PRESETS = TAKEOFF_TOOLS.filter((t) => t.baseTool === "count");
 
 export function SearchPanel({ api }: { api: DockviewPanelApi }) {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -192,6 +211,17 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
   const [limitNote, setLimitNote] = useState<string | null>(null);
   /** Options collapsed away — they're set once and then in the way. */
   const [showOptions, setShowOptions] = useState(false);
+  /** Auto-Count styling & preset controls (Takeoff Hanger / custom count settings). */
+  const [showAutoCount, setShowAutoCount] = useState(false);
+  const [countPresetId, setCountPresetId] = useState("");
+  const [countSubject, setCountSubject] = useState("Visual search");
+  const [countLabel, setCountLabel] = useState("");
+  const [countColor, setCountColor] = useState("#e5484d");
+  const [countStyle, setCountStyle] = useState<CountStyle>("dot");
+  const [groupAsOne, setGroupAsOne] = useState(false);
+  /** Visual results filtering & grouping. */
+  const [minScorePct, setMinScorePct] = useState(0);
+  const [visualSort, setVisualSort] = useState<VisualSortMode>("page");
 
   /** The region picker delivered a symbol — remember it and switch to Visual. */
   useEffect(
@@ -260,6 +290,38 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
     revealOnPage({ docId: h.docId, page: h.page, rect: h.bounds, mode: "center" });
   };
 
+  const visibleVisualResults = useMemo(
+    () => filterVisualHitsByMinScore(visualResults, minScorePct / 100),
+    [visualResults, minScorePct],
+  );
+  const visualGroups = useMemo(
+    () => groupVisualHits(visibleVisualResults, visualSort),
+    [visibleVisualResults, visualSort],
+  );
+
+  const applyTakeoffPreset = (presetId: string) => {
+    setCountPresetId(presetId);
+    const tool = TAKEOFF_COUNT_PRESETS.find((t) => t.id === presetId);
+    if (!tool) return;
+    setCountSubject(tool.subject ?? tool.name);
+    setCountLabel(tool.label ?? "");
+    setCountColor(tool.style?.strokeColor ?? "#e5484d");
+  };
+
+  const saveCountPresetToToolbox = () => {
+    const subject = countSubject.trim() || "Visual search";
+    const label = countLabel.trim();
+    addToMyTools({
+      id: newId(),
+      name: subject,
+      baseTool: "count",
+      subject,
+      ...(label ? { label } : {}),
+      style: { strokeColor: countColor, strokeWidth: 2 },
+    });
+    setReport(`Saved "${subject}" count preset to My Tools.`);
+  };
+
   /**
    * §1400 — Apply Count Measurement to Checked. Drops a count markup at the
    * centre of every ticked match, which is the whole point of visual search in a
@@ -268,31 +330,26 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
   const applyCountToChecked = () => {
     setMenuOpen(false);
     if (!activeDocId) return;
-    const picked = visualResults.filter((h) => checked.has(h.id));
+    const picked = visibleVisualResults.filter((h) => checked.has(h.id));
     if (!picked.length) {
       setReport("No checked results.");
       return;
     }
-    const stamp = Date.now();
-    const markups = picked.map((h, i) => ({
-      id: `vc-${stamp}-${i}`,
-      page: h.page,
-      layerId: useSceneStore.getState().scenes[activeDocId]?.activeLayerId ?? null,
-      type: "count" as const,
-      x: (h.bounds.minX + h.bounds.maxX) / 2,
-      y: (h.bounds.minY + h.bounds.maxY) / 2,
-      strokeColor: "#e5484d",
-      strokeWidth: 2,
-      strokeOpacity: 1,
-      fillColor: null,
-      fillOpacity: 1,
-      lineStyle: "solid" as const,
-      author: "",
-      createdAt: stamp + i,
-      subject: "Visual search",
-    }));
+    const activeLayerId = useSceneStore.getState().scenes[activeDocId]?.activeLayerId ?? null;
+    const markups = buildAutoCountMarkups(
+      picked,
+      {
+        subject: countSubject,
+        label: countLabel,
+        color: countColor,
+        countStyle,
+        groupAsOne,
+        author: currentAuthor(),
+      },
+      () => activeLayerId,
+    );
     // Through the command stack, so one Ctrl+Z takes back the whole batch.
-    history.execute(new AddMarkupsCommand(activeDocId, markups as never));
+    history.execute(new AddMarkupsCommand(activeDocId, markups as never, "Apply Auto-Count"));
     setReport(`${markups.length} count measurement${markups.length === 1 ? "" : "s"} applied.`);
   };
 
@@ -316,15 +373,23 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
     return on.length ? on.join(" · ") : "none";
   }, [options]);
 
-  // Every visual match is actionable (§1400); only content-layer text hits are.
+  // Every visible visual match is actionable (§1400); only content-layer text hits are.
   const checkableCount = useMemo(
-    () => (mode === "visual" ? visualResults.length : results.filter(isCheckable).length),
-    [mode, results, visualResults],
+    () => (mode === "visual" ? visibleVisualResults.length : results.filter(isCheckable).length),
+    [mode, results, visibleVisualResults],
   );
-  const allChecked = checkableCount > 0 && checked.size === checkableCount;
+  const checkedActionCount = useMemo(() => {
+    if (mode !== "visual") return checked.size;
+    return visibleVisualResults.filter((h) => checked.has(h.id)).length;
+  }, [mode, checked, visibleVisualResults]);
+  const allChecked = checkableCount > 0 && checkedActionCount === checkableCount;
   const checkEverything = (on: boolean) => {
     if (mode !== "visual") return checkAll(on);
-    useSearchStore.setState({ checked: on ? new Set(visualResults.map((h) => h.id)) : new Set<string>() });
+    useSearchStore.setState({ checked: on ? new Set(visibleVisualResults.map((h) => h.id)) : new Set<string>() });
+  };
+  const checkAboveScore = (pct: number) => {
+    const matches = filterVisualHitsByMinScore(visualResults, pct / 100);
+    useSearchStore.setState({ checked: new Set(matches.map((h) => h.id)) });
   };
 
   /**
@@ -637,10 +702,10 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
     items.push({ label: "Uncheck all", onClick: () => checkEverything(false) });
     if (m.visual) {
       items.push({
-        label: `Apply Count Measurement to Checked (${checked.size})`,
+        label: `Apply Count Measurement to Checked (${checkedActionCount})`,
         separatorBefore: true,
         onClick: applyCountToChecked,
-        disabled: !checked.size,
+        disabled: !checkedActionCount,
       });
     } else {
       items.push({
@@ -695,7 +760,13 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
     <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`}>
       <div className="pnl-head">
         <span className="pnl-title">Search</span>
-        <span className="pnl-count">{mode === "visual" ? visualResults.length : results.length}</span>
+        <span className="pnl-count">
+          {mode === "visual"
+            ? minScorePct > 0 && visibleVisualResults.length !== visualResults.length
+              ? `${visibleVisualResults.length}/${visualResults.length}`
+              : visualResults.length
+            : results.length}
+        </span>
       </div>
 
       {/* §1312 — the panel does Text or Visual. */}
@@ -861,6 +932,134 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
               note={limitNote ?? undefined}
             />
           </div>)}
+
+          <button
+            className="pnl-disclosure"
+            aria-expanded={showAutoCount}
+            onClick={() => setShowAutoCount((v) => !v)}
+          >
+            <span className="pnl-disclosure-caret" aria-hidden="true">{showAutoCount ? "▾" : "▸"}</span>
+            Auto-Count
+            {!showAutoCount && (
+              <span className="pnl-disclosure-summary">
+                {countSubject.trim() || "Visual search"} · {countStyle}
+              </span>
+            )}
+          </button>
+
+          {showAutoCount && (
+            <div className="pnl-search-opts pnl-visual-opts">
+              <label title="Pre-populate Subject, Label and Colour from Takeoff Hanger count presets">
+                <span>Preset</span>
+                <select
+                  className="pnl-search-scope"
+                  value={countPresetId}
+                  onChange={(e) => applyTakeoffPreset(e.target.value)}
+                >
+                  <option value="">Custom count…</option>
+                  {TAKEOFF_COUNT_PRESETS.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label title="Subject written to generated Count measurements">
+                <span>Subject</span>
+                <input
+                  type="text"
+                  className="pnl-search-input"
+                  value={countSubject}
+                  onChange={(e) => setCountSubject(e.target.value)}
+                  placeholder="Visual search"
+                />
+              </label>
+              <label title="Optional Markups List Label">
+                <span>Label</span>
+                <input
+                  type="text"
+                  className="pnl-search-input"
+                  value={countLabel}
+                  onChange={(e) => setCountLabel(e.target.value)}
+                  placeholder="Optional"
+                />
+              </label>
+              <label title="Marker glyph shape">
+                <span>Style</span>
+                <select
+                  className="pnl-search-scope"
+                  value={countStyle}
+                  onChange={(e) => setCountStyle(e.target.value as CountStyle)}
+                >
+                  {COUNT_STYLE_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label title="Count marker colour">
+                <span>Colour</span>
+                <input
+                  type="color"
+                  value={countColor}
+                  onChange={(e) => setCountColor(e.target.value)}
+                />
+              </label>
+              <label title="Link applied count markers in one shared markup group">
+                <input
+                  type="checkbox"
+                  checked={groupAsOne}
+                  onChange={(e) => setGroupAsOne(e.target.checked)}
+                />
+                Group batch
+              </label>
+              <div className="pnl-toolbar">
+                <button
+                  className="tool"
+                  onClick={saveCountPresetToToolbox}
+                  title="Save these Auto-Count settings as a reusable Count preset in My Tools"
+                >
+                  Save to My Tools
+                </button>
+              </div>
+            </div>
+          )}
+
+          {visualResults.length > 0 && (
+            <div className="pnl-search-opts pnl-visual-opts">
+              <label title="Hide visual matches below this confidence score">
+                <span>Min score</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={95}
+                  step={5}
+                  value={minScorePct}
+                  onChange={(e) => setMinScorePct(Number(e.target.value))}
+                />
+                <span className="pnl-search-page">{minScorePct ? `${minScorePct}%` : "All"}</span>
+              </label>
+              <div className="pnl-toolbar">
+                <select
+                  className="pnl-search-scope"
+                  value={visualSort}
+                  onChange={(e) => setVisualSort(e.target.value as VisualSortMode)}
+                  title="Sort matches within each page"
+                >
+                  <option value="page">Sort: By Page</option>
+                  <option value="score">Sort: Best Score</option>
+                </select>
+                <button
+                  className="tool"
+                  onClick={() => checkAboveScore(minScorePct || 80)}
+                  title={`Check all matches ≥ ${minScorePct || 80}%`}
+                >
+                  Check ≥ {minScorePct || 80}%
+                </button>
+              </div>
+            </div>
+          )}
 
           {!template && (
             <p className="pnl-note">
@@ -1052,17 +1251,27 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
               type="checkbox"
               checked={allChecked}
               ref={(el) => {
-                if (el) el.indeterminate = checked.size > 0 && !allChecked;
+                if (el) el.indeterminate = checkedActionCount > 0 && !allChecked;
               }}
               onChange={(e) => checkEverything(e.target.checked)}
             />
             <span>All</span>
           </label>
-          <span className="pnl-count">{checked.size} checked</span>
+          <span className="pnl-count">{checkedActionCount} checked</span>
+          {mode === "visual" && (
+            <button
+              className="btn"
+              disabled={!checkedActionCount}
+              onClick={applyCountToChecked}
+              title="Place a Count measurement at every checked match"
+            >
+              Apply Count ({checkedActionCount})
+            </button>
+          )}
           <div className="pnl-menu-wrap" ref={checkMenuRef}>
             <button
               className="tool"
-              disabled={!checked.size}
+              disabled={!checkedActionCount}
               onClick={() => setMenuOpen((v) => !v)}
               title="Commands that act on checked results"
             >
@@ -1118,47 +1327,82 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                   : "Ready — click Search."
                 : "No area selected yet."}
             </p>
+          ) : visibleVisualResults.length === 0 ? (
+            <p className="pnl-note">
+              No matches at ≥ {minScorePct}%. Lower Min score to see all {visualResults.length}.
+            </p>
           ) : (
-            <ul className="pnl-visual-results" role="list">
-              {visualResults.map((h) => (
-                <li key={h.id} className="pnl-search-row">
-                  <input
-                    type="checkbox"
-                    className="pnl-search-check"
-                    checked={checked.has(h.id)}
-                    onChange={() => toggleChecked(h.id)}
-                  />
-                  <button
-                    className={`pnl-visual-hit${h.id === activeId ? " sel" : ""}`}
-                    onClick={() => goToVisual(h)}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      setRowMenu({
-                        x: e.clientX,
-                        y: e.clientY,
-                        id: h.id,
-                        checkable: true,
-                        visual: true,
-                        go: () => goToVisual(h),
-                      });
-                    }}
-                    title={`Score ${h.score.toFixed(3)}${h.rotation ? `, rotated ${h.rotation}°` : ""}`}
-                  >
-                    {h.thumbnail ? (
-                      <img className="pnl-visual-thumb" src={h.thumbnail} alt="" />
-                    ) : (
-                      <span className="pnl-visual-thumb" />
-                    )}
-                    <span className="pnl-search-page">
-                      p. {resolvePageLabel(h.docId, h.page, null)}
-                    </span>
-                    <span className="pnl-search-text">
-                      {Math.round(h.score * 100)}%{h.rotation ? ` · ${h.rotation}°` : ""}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+            visualGroups.map((g) => {
+              const allPageChecked = g.hits.every((h) => checked.has(h.id));
+              const somePageChecked = !allPageChecked && g.hits.some((h) => checked.has(h.id));
+              const togglePage = (on: boolean) => {
+                const next = new Set(checked);
+                for (const h of g.hits) {
+                  if (on) next.add(h.id);
+                  else next.delete(h.id);
+                }
+                useSearchStore.setState({ checked: next });
+              };
+              return (
+                <div key={g.page} className="pnl-search-group">
+                  <div className="pnl-subhead pnl-toolbar">
+                    <label className="pnl-check" title="Check or uncheck all matches on this page">
+                      <input
+                        type="checkbox"
+                        checked={allPageChecked}
+                        ref={(el) => {
+                          if (el) el.indeterminate = somePageChecked;
+                        }}
+                        onChange={(e) => togglePage(e.target.checked)}
+                      />
+                      <span>
+                        p. {resolvePageLabel(activeDocId ?? "", g.page, null)} ({g.hits.length})
+                      </span>
+                    </label>
+                  </div>
+                  <ul className="pnl-visual-results" role="list">
+                    {g.hits.map((h) => (
+                      <li key={h.id} className="pnl-search-row">
+                        <input
+                          type="checkbox"
+                          className="pnl-search-check"
+                          checked={checked.has(h.id)}
+                          onChange={() => toggleChecked(h.id)}
+                        />
+                        <button
+                          className={`pnl-visual-hit${h.id === activeId ? " sel" : ""}`}
+                          onClick={() => goToVisual(h)}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            setRowMenu({
+                              x: e.clientX,
+                              y: e.clientY,
+                              id: h.id,
+                              checkable: true,
+                              visual: true,
+                              go: () => goToVisual(h),
+                            });
+                          }}
+                          title={`Score ${h.score.toFixed(3)}${h.rotation ? `, rotated ${h.rotation}°` : ""}`}
+                        >
+                          {h.thumbnail ? (
+                            <img className="pnl-visual-thumb" src={h.thumbnail} alt="" />
+                          ) : (
+                            <span className="pnl-visual-thumb" />
+                          )}
+                          <span className="pnl-search-page">
+                            p. {resolvePageLabel(h.docId, h.page, null)}
+                          </span>
+                          <span className="pnl-search-text">
+                            {Math.round(h.score * 100)}%{h.rotation ? ` · ${h.rotation}°` : ""}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              );
+            })
           )
         ) : !activeDoc ? (
           <p className="pnl-note">Open a document to search it.</p>

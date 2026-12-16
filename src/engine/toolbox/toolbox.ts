@@ -360,6 +360,38 @@ export function deleteMyToolsSection(name: string, panel: ToolPanel = "toolbox")
 }
 
 /**
+ * Import a whole tool set (from Redline JSON or Bluebeam `.btx`) into a new
+ * non-colliding custom section in a single undoable settings edit.
+ */
+export function importToolSet(
+  name: string,
+  tools: readonly CustomTool[],
+  panel: ToolPanel = "toolbox",
+): { section: string; added: number; skippedPanel: number } {
+  const matching = tools.filter((t) => toolBelongsToPanel(t, panel));
+  const skippedPanel = tools.length - matching.length;
+  if (matching.length === 0) return { section: "", added: 0, skippedPanel };
+
+  const existing = new Set(useSettingsStore.getState().settings[panel].sections);
+  const base = name.trim() || "Imported Tools";
+  let section = base;
+  let n = 2;
+  while (existing.has(section)) section = `${base} (${n++})`;
+
+  settingsEdit(`Import tool set “${section}”`, () => {
+    useSettingsStore.getState().update((s) => ({
+      ...s,
+      [panel]: { ...s[panel], sections: [...s[panel].sections, section] },
+      customTools: [
+        ...s.customTools,
+        ...matching.map((t) => ({ ...t, id: newId(), section })),
+      ],
+    }));
+  });
+  return { section, added: matching.length, skippedPanel };
+}
+
+/**
  * Reorder a My Tools entry by one slot (dir -1 = up, +1 = down) **within the
  * list the panel is displaying** — `siblingIds` is that list, in display order.
  *

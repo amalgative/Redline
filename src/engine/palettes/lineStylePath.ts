@@ -1,5 +1,5 @@
 import { normalizeStyle, type CustomLineStyle } from "./lineStyleSets";
-import { markupCenter, markupRotation, polyChain, rotatePoint, type Markup, type PolyMarkup } from "../scene/markup";
+import { lengthDimPoints, markupCenter, markupRotation, polyChain, rotatePoint, type Markup, type PolyMarkup } from "../scene/markup";
 
 /**
  * **§725's application clause — a custom LINE STYLE drawn along a markup's outline.**
@@ -175,14 +175,51 @@ export function styledLine(style: CustomLineStyle, path: readonly Pt[], closed: 
 }
 
 /**
- * The markup types a custom line style is drawn on — the ones whose outline IS a line the
- * style can follow. ⚠ Not measurements (their labels and ticks hang off the line) and not
- * arrows (their heads do): those keep the built-in styles, and the Style list says so by
- * not offering custom ones there.
+ * The markup types a custom line style is drawn on: pure geometry, arrows, and linear/area
+ * measurements (`line`, `polyline`, `polygon`, `rectangle`, `ellipse`, `arrow`, `length`,
+ * `polylength`, `area`, `lengthdim`).
  */
-export const LINE_STYLABLE: ReadonlySet<string> = new Set(["line", "polyline", "polygon", "rectangle", "ellipse"]);
-/** Of those, the ones with an inside: drawn first with their outline OFF, then styled. */
-export const STYLABLE_CLOSED: ReadonlySet<string> = new Set(["polygon", "rectangle", "ellipse"]);
+export const LINE_STYLABLE: ReadonlySet<string> = new Set([
+  "line",
+  "polyline",
+  "polygon",
+  "rectangle",
+  "ellipse",
+  "arrow",
+  "length",
+  "polylength",
+  "area",
+  "lengthdim",
+]);
+/** The pure geometric types drawn via the top-level short-circuit in the renderers. */
+export const DIRECT_LINE_STYLABLE: ReadonlySet<string> = new Set([
+  "line",
+  "polyline",
+  "polygon",
+  "rectangle",
+  "ellipse",
+]);
+/** Of the stylable types, the ones with an inside fill: drawn first with their outline OFF, then styled. */
+export const STYLABLE_CLOSED: ReadonlySet<string> = new Set(["polygon", "rectangle", "ellipse", "area"]);
+
+/** Map UI tool aliases (`multilength`, `perimeter`, `dimension`, `measure`) to markup types. */
+export function normalizeLineStylableType(type: string): string {
+  if (type === "multilength" || type === "perimeter") return "polylength";
+  if (type === "dimension") return "lengthdim";
+  if (type === "measure") return "length";
+  return type;
+}
+
+/** Shorten the last segment's tip by `dist` along its incoming direction (for arrowheads). */
+export function shortenTip(pts: readonly Pt[], dist: number): Pt[] {
+  const out = pts.map((p) => ({ x: p.x, y: p.y }));
+  if (out.length < 2 || !(dist > 0)) return out;
+  const tip = out[out.length - 1];
+  const prev = out[out.length - 2];
+  const ang = Math.atan2(tip.y - prev.y, tip.x - prev.x);
+  out[out.length - 1] = { x: tip.x - Math.cos(ang) * dist, y: tip.y - Math.sin(ang) * dist };
+  return out;
+}
 
 /**
  * The outline a markup DRAWS, in page space (y up), with its display rotation applied — or
@@ -195,7 +232,12 @@ export function markupOutline(m: Markup): { points: Pt[]; closed: boolean } | nu
   let closed: boolean;
   switch (m.type) {
     case "line":
+    case "length":
       pts = [{ x: m.x1, y: m.y1 }, { x: m.x2, y: m.y2 }];
+      closed = false;
+      break;
+    case "arrow":
+      pts = [{ x: m.x1, y: m.y1 }, ...(m.waypoints ?? []), { x: m.x2, y: m.y2 }];
       closed = false;
       break;
     case "polyline":
@@ -203,6 +245,20 @@ export function markupOutline(m: Markup): { points: Pt[]; closed: boolean } | nu
       pts = polyChain(m as PolyMarkup).map((p) => ({ x: p.x, y: p.y }));
       closed = m.type === "polygon";
       break;
+    case "polylength":
+      pts = m.points.map((p) => ({ x: p.x, y: p.y }));
+      closed = !!m.closed && pts.length > 2;
+      break;
+    case "area":
+      pts = m.points.map((p) => ({ x: p.x, y: p.y }));
+      closed = true;
+      break;
+    case "lengthdim": {
+      const g = lengthDimPoints(m);
+      pts = [g.ap, g.bp];
+      closed = false;
+      break;
+    }
     case "rectangle":
       pts = [{ x: m.x, y: m.y }, { x: m.x + m.width, y: m.y }, { x: m.x + m.width, y: m.y + m.height }, { x: m.x, y: m.y + m.height }];
       closed = true;

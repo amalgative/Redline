@@ -137,6 +137,8 @@ const MAX_BACKOFF_MS = 15000;
 export interface CollabClient {
   connect: () => void;
   disconnect: () => void;
+  /** Cancel backoff retry timer and attempt an immediate reconnect when wanted. */
+  retryNow: () => void;
   send: (frame: ClientFrame) => boolean;
   state: () => CollabState;
   /** The last server clock seen, or undefined. ⚠ The `since` cursor. */
@@ -257,6 +259,10 @@ export function createCollabClient(
            refusal, and it retried for ever against a refused handshake. */
         wanted = false;
         stopTimers();
+        if (onlineCleanup) {
+          onlineCleanup();
+          onlineCleanup = null;
+        }
         setState({ phase: "refused", code: frame.code, ...(frame.message ? { message: frame.message } : {}) });
         try {
           ws.close();
@@ -335,17 +341,41 @@ export function createCollabClient(
     pingTimer = transport.setTimer(tick, ms);
   };
 
+  const retryNow = () => {
+    if (!wanted || socket !== null) return;
+    if (retryTimer !== null) {
+      transport.clearTimer(retryTimer);
+      retryTimer = null;
+    }
+    backoffMs = INITIAL_BACKOFF_MS;
+    dial();
+  };
+
+  let onlineCleanup: (() => void) | null = null;
+  const attachOnlineListener = () => {
+    if (onlineCleanup || typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+    const onOnline = () => retryNow();
+    window.addEventListener("online", onOnline);
+    onlineCleanup = () => window.removeEventListener("online", onOnline);
+  };
+
   return {
     connect() {
       if (wanted) return;
       wanted = true;
       backoffMs = INITIAL_BACKOFF_MS;
       attempt = 0;
+      attachOnlineListener();
       dial();
     },
+    retryNow,
     disconnect() {
       wanted = false;
       stopTimers();
+      if (onlineCleanup) {
+        onlineCleanup();
+        onlineCleanup = null;
+      }
       const ws = socket;
       socket = null;
       if (ws) {

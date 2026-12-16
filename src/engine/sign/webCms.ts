@@ -46,7 +46,7 @@ const OID_MESSAGE_DIGEST = "1.2.840.113549.1.9.4";
 const OID_SIGNING_TIME = "1.2.840.113549.1.9.5";
 const OID_TIMESTAMP_TOKEN = "1.2.840.113549.1.9.16.2.14";
 
-function hashForOid(oid: string): "SHA-1" | "SHA-256" | "SHA-384" | "SHA-512" | null {
+export function hashForOid(oid: string): "SHA-1" | "SHA-256" | "SHA-384" | "SHA-512" | null {
   switch (oid) {
     case OID_SHA1:
     case OID_RSA_SHA1:
@@ -134,7 +134,7 @@ function derEcdsaToP1363(derSig: Uint8Array, coordLen: number): Uint8Array | nul
   }
 }
 
-async function verifySignatureWithCert(
+export async function verifySignatureWithCert(
   cert: ParsedX509,
   sigAlgOid: string,
   digestOid: string,
@@ -277,6 +277,48 @@ function failFindings(overrides: Partial<Omit<CryptoFindings, "field" | "coversW
     trustedVia: "",
     ...overrides,
   };
+}
+
+/** Extract embedded X.509 certificates and primary SignerInfo certificate from a CMS SignedData blob. */
+export function extractCmsCerts(cmsDer: Uint8Array): { signerCert: ParsedX509; certs: ParsedX509[] } | null {
+  let contentInfo: DerNode;
+  try {
+    contentInfo = parseDerNode(cmsDer, 0);
+  } catch {
+    return null;
+  }
+  if (contentInfo.tag !== 0x30 || contentInfo.children.length < 2) return null;
+  if (decodeOid(contentInfo.children[0].content) !== OID_SIGNED_DATA) return null;
+  const signedData = contentInfo.children[1]?.children[0];
+  if (!signedData || signedData.tag !== 0x30 || signedData.children.length < 4) return null;
+
+  const certs: ParsedX509[] = [];
+  let signerInfosNode: DerNode | null = null;
+  for (const child of signedData.children) {
+    if (child.tag === 0xa0) {
+      for (const cNode of child.children) {
+        try {
+          certs.push(parseX509Cert(cNode.raw));
+        } catch {
+          // Ignore non-cert entries
+        }
+      }
+    }
+    if (child.tag === 0x31) signerInfosNode = child;
+  }
+
+  const sidNode = signerInfosNode?.children[0]?.children[1];
+  let signerCert: ParsedX509 | undefined;
+  if (sidNode?.tag === 0x30 && sidNode.children.length >= 2) {
+    const sidIssuer = sidNode.children[0].raw;
+    const sidSerial = sidNode.children[1].raw;
+    signerCert = certs.find((c) => bytesEqual(c.issuerRaw, sidIssuer) && bytesEqual(c.serialRaw, sidSerial));
+  } else if (sidNode?.tag === 0x80) {
+    signerCert = certs.find((c) => c.ski && bytesEqual(c.ski, sidNode.content));
+  }
+  if (!signerCert && certs.length === 1) signerCert = certs[0];
+  if (!signerCert) return null;
+  return { signerCert, certs };
 }
 
 /**

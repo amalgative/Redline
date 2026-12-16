@@ -38,13 +38,18 @@ test("⚠⚠⚠ on screen: two rails either side and ties every 10 pt — and NO
   assert.equal(plain.inkNear(100, 100, 0), true, "the control: without the style the plain line IS there");
 });
 
-test("⚠⚠ every type it is offered on draws it — and the control: a type outside the set draws as before", () => {
+test("⚠⚠ every type in LINE_STYLABLE (shapes, arrows, measurements) draws the style", () => {
   const shapes: Record<string, Record<string, unknown>> = {
     line: { x1: 40, y1: 100, x2: 240, y2: 100 },
     polyline: { points: [{ x: 40, y: 60 }, { x: 140, y: 160 }, { x: 240, y: 60 }] },
     polygon: { points: [{ x: 40, y: 40 }, { x: 240, y: 40 }, { x: 140, y: 180 }] },
     rectangle: { x: 40, y: 40, width: 200, height: 140 },
     ellipse: { cx: 140, cy: 110, rx: 100, ry: 70, angle: 0 },
+    arrow: { x1: 40, y1: 100, x2: 240, y2: 100, arrowHead: "arrow" },
+    length: { x1: 40, y1: 100, x2: 240, y2: 100, tickStyle: "tick" },
+    polylength: { points: [{ x: 40, y: 60 }, { x: 140, y: 160 }, { x: 240, y: 60 }], closed: false },
+    area: { points: [{ x: 40, y: 40 }, { x: 240, y: 40 }, { x: 140, y: 180 }], cutouts: [[{ x: 110, y: 60 }, { x: 170, y: 60 }, { x: 140, y: 100 }]] },
+    lengthdim: { x1: 40, y1: 80, x2: 240, y2: 80, offset: 25, dimEnd: "arrow" },
   };
   assert.deepEqual([...LINE_STYLABLE].sort(), Object.keys(shapes).sort(), "the test covers exactly the set");
   for (const [type, geo] of Object.entries(shapes)) {
@@ -52,8 +57,26 @@ test("⚠⚠ every type it is offered on draws it — and the control: a type ou
     const off = { ...BASE, id: type, type, ...geo } as never as Markup;
     assert.ok(renderDiff(on, off, SIZE).inkCount() > 0, `${type} draws the style`);
   }
-  const arrow = { ...BASE, id: "a", type: "arrow", x1: 40, y1: 100, x2: 240, y2: 100, headStyle: "arrow" } as never as Markup;
-  assert.equal(renderDiff({ ...(arrow as object), customLine: RAIL } as never, arrow, SIZE).inkCount(), 0, "an arrow keeps its built-in style");
+  const textBox = { ...BASE, id: "tx", type: "text", x: 40, y: 80, width: 120, height: 40, text: "Note", boxed: true } as never as Markup;
+  assert.equal(renderDiff({ ...(textBox as object), customLine: RAIL } as never, textBox, SIZE).inkCount(), 0, "an unstylable type keeps its built-in style");
+});
+
+test("custom line styles on arrow & measurements keep arrowheads, rails, and no double-rotation in canvas and PDF", async () => {
+  const arrowM = { ...BASE, id: "arr1", type: "arrow", x1: 40, y1: 100, x2: 240, y2: 100, arrowHead: "arrow", customLine: RAIL } as never as Markup;
+  const rArrow = renderMarkup(arrowM, SIZE);
+  assert.equal(rArrow.inkNear(100, 103, 0), true, "arrow upper rail");
+  assert.equal(rArrow.inkNear(100, 97, 0), true, "arrow lower rail");
+  assert.equal(rArrow.inkNear(236, 100, 0), true, "arrowhead preserved at tip");
+  assert.equal(rArrow.inkNear(100, 100, 0), false, "no plain center line on arrow shaft");
+
+  const darkArrowPdf = await pixels(await bake(arrowM, "annotations"));
+  assert.ok(darkArrowPdf(100, 103) < 128, "PDF arrow upper rail");
+  assert.ok(darkArrowPdf(238, 100) < 128, "PDF arrowhead tip");
+
+  const lenM = { ...BASE, id: "len1", type: "length", x1: 40, y1: 100, x2: 240, y2: 100, tickStyle: "tick", customLine: RAIL } as never as Markup;
+  const darkLenPdf = await pixels(await bake(lenM, "content"));
+  assert.ok(darkLenPdf(100, 103) < 128, "PDF length upper rail");
+  assert.ok(darkLenPdf(40, 104) < 128, "PDF length end tick preserved");
 });
 
 test("⚠ a closed shape keeps its FILL under the style", () => {

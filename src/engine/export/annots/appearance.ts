@@ -95,31 +95,20 @@ export async function buildAppearance(
   const dx = pad + escape.left - b.minX;
   const dy = pad + escape.bottom - b.minY;
   let shifted = shiftMarkup(m, dx, dy);
-  /*
-   * ⚠⚠ §796 — a custom hatch is anchored to the PAGE origin, and this appearance is drawn in a
-   * space shifted by (dx, dy). Shifting the markup alone anchored the pattern to the
-   * appearance's corner instead (`shiftPatternOrigin` has the measurement), so its origin
-   * moves by the same shift and the lines land where the screen and a flattened export put them.
-   * ⚠ Not done inside `shiftMarkup` (`translateMarkup`): that is also the editor's MOVE, and a
-   * moved markup must not drag its pattern along.
-   * ⚠ The BUILT-IN pattern has the same offset inside an appearance (its tiling pattern
-   * space is the form's), and is left as it was: a separate change, not made here.
-   */
-  {
-    const ch = customHatchOf(shifted);
-    if (ch) shifted = { ...shifted, customHatch: shiftPatternOrigin(ch, dx, dy, shifted.hatchScale ?? 1) } as Markup;
-  }
-  try {
-    // ⚠⚠ **The image has to be embedded in the SCRATCH doc, not the output.**
-    // `drawMarkup`'s image case is `images?.get(m.src)` — called without a map
-    // it draws NOTHING, and a page with no drawing operations is written with no
-    // `/Contents`, which `embedPdf` below rejects with "Can't embed page with
-    // missing Contents". That threw the whole save. Measured on
-    // `BB_test.pdf`, whose two `/Stamp` annotations import as `image`
-    // markups: dropping just those two exported fine.
-    // ⚠ A PDFImage belongs to the document it was embedded in, so this cannot
-    // reuse the output document's map — it must be the scratch's own.
-    await drawIntoScratch(scratch, page, shifted, fonts);
+    /*
+     * §796 / built-in hatch alignment — both custom and built-in hatches anchor to PAGE
+     * origin, while this appearance is shifted by (dx, dy). Custom hatches move their
+     * pattern origin via `shiftPatternOrigin`; built-in tiling patterns pass `hatchOrigin`
+     * into `drawMarkup` so `drawHatchOver` emits a phase-aligned pattern `/Matrix`.
+     * ⚠ Not done inside `shiftMarkup` (`translateMarkup`): that is also the editor's MOVE,
+     * and a moved markup must not drag its pattern along.
+     */
+    {
+      const ch = customHatchOf(shifted);
+      if (ch) shifted = { ...shifted, customHatch: shiftPatternOrigin(ch, dx, dy, shifted.hatchScale ?? 1) } as Markup;
+    }
+    try {
+      await drawIntoScratch(scratch, page, shifted, fonts, { x: dx, y: dy });
   } catch {
     // A markup the draw path can't handle must not sink the whole save — the
     // annotation is simply written without an appearance and the viewer
@@ -151,6 +140,7 @@ async function drawIntoScratch(
   page: PDFPage,
   m: Markup,
   fonts: TextFonts,
+  hatchOrigin: { x: number; y: number },
 ): Promise<void> {
   let images: Map<string, PDFImage> | undefined;
   if (m.type === "image" && typeof m.src === "string") {
@@ -164,7 +154,7 @@ async function drawIntoScratch(
     const embedded = mime.includes("png") ? await scratch.embedPng(bytes) : await scratch.embedJpg(bytes);
     images = new Map([[m.src, embedded]]);
   }
-  drawMarkup(page, m, fonts, images);
+  drawMarkup(page, m, fonts, images, undefined, undefined, hatchOrigin);
 }
 
 /**

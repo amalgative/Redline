@@ -164,6 +164,11 @@ export interface CollabSyncOptions {
    * plumbed through the handshake.
    */
   author?: string;
+  /** Durable queue state restored at startup (optional). */
+  initialQueue?: readonly MarkupOp[];
+  initialLamport?: number;
+  /** Fired whenever queued unsent ops change (after enqueue, flush, or reconciliation). */
+  onQueueChange?: (ops: MarkupOp[], lamport: number) => void;
 }
 
 /**
@@ -276,6 +281,10 @@ export interface CollabSync {
   pushMarkups: (ids: readonly string[]) => number;
   /** How many ops are minted and unsent. */
   queued: () => number;
+  /** Snapshot of queued unsent ops. */
+  queuedOps: () => MarkupOp[];
+  /** Restore persisted unsent ops (e.g. from IndexedDB) and advance Lamport clock. */
+  hydrateQueue: (ops: readonly MarkupOp[], persistedLamport?: number) => number;
   /** The Lamport clock this client stamps with. */
   lamport: () => number;
 }
@@ -324,7 +333,7 @@ export function createCollabSync(
   let applying = 0;
   let unsubscribe: (() => void) | null = null;
   let scheduled = false;
-  let lamport = 0;
+  let lamport = opts.initialLamport ?? 0;
 
   /**
    * Ops awaiting a frame, keyed by the ENTITY they touch — see the header on why
@@ -333,12 +342,33 @@ export function createCollabSync(
    */
   const queue = new Map<string, MarkupOp>();
 
+  const keyForOp = (op: MarkupOp): string | null =>
+    op.kind === "put"
+      ? (op.markup as unknown as Markup).id
+      : op.kind === "delete"
+        ? op.id
+        : op.kind === "layers"
+          ? LAYERS_KEY
+          : null;
+
+  const notifyQueue = () => {
+    opts.onQueueChange?.([...queue.values()], lamport);
+  };
+
   const stampFor = () => ({ ts: ++lamport, author });
 
   /** ⚠ Advance PAST anything seen, per `ops.ts` — a Lamport clock, not a counter. */
   const observe = (ts: number) => {
     if (ts > lamport) lamport = ts;
   };
+
+  if (opts.initialQueue?.length) {
+    for (const op of opts.initialQueue) {
+      observe(op.ts);
+      const k = keyForOp(op);
+      if (k) queue.set(k, op);
+    }
+  }
 
   const rebase = () => {
     const scene = bridge.read(docId);
@@ -362,6 +392,8 @@ export function createCollabSync(
    * on every pointer move is the cost this diff exists to avoid.
    */
   const mint = () => {
+    const beforeSize = queue.size;
+    let mutated = false;
     const scene = bridge.read(docId);
     const seen = new Set<MarkupId>();
 
@@ -370,20 +402,15 @@ export function createCollabSync(
       if (baseMarkups.get(m.id) === m) continue;
       const put: PutOp = { kind: "put", docId: wireDocId, markup: m as unknown as PutOp["markup"], ...stampFor() };
       enqueue(m.id, put);
+      mutated = true;
     }
     for (const id of baseMarkups.keys()) {
-      if (!seen.has(id)) enqueue(id, { kind: "delete", docId: wireDocId, id, ...stampFor() });
+      if (!seen.has(id)) {
+        enqueue(id, { kind: "delete", docId: wireDocId, id, ...stampFor() });
+        mutated = true;
+      }
     }
 
-    /*
-     * ⚠ Layers are WHOLE-LIST LWW on the wire (`ops.ts`), so there is nothing to
-     * diff inside the list: the resulting list IS the op. ⚠⚠ Its key is a
-     * constant, so two layer changes in one frame coalesce to the last — which
-     * is what whole-list LWW means.
-     * ⚠ `baseLayers === null` is "never rebased", i.e. before `start()`. It is
-     * not the same as an empty list, and minting from it would send a layer op
-     * for a document nobody has touched.
-     */
     if (baseLayers !== null && scene.layers !== baseLayers) {
       const op: LayersOp = {
         kind: "layers",
@@ -392,9 +419,11 @@ export function createCollabSync(
         ...stampFor(),
       };
       enqueue(LAYERS_KEY, op);
+      mutated = true;
     }
 
     rebase();
+    if (mutated || queue.size !== beforeSize) notifyQueue();
   };
 
   const onStoreChange = () => {
@@ -420,7 +449,10 @@ export function createCollabSync(
     /* ⚠⚠ Only clear on success. An op that never left has to survive to the next
        attempt — `collabClient.send` returns false while reconnecting, and a
        caller that assumed delivery would drop markups silently. */
-    if (left) queue.clear();
+    if (left) {
+      queue.clear();
+      notifyQueue();
+    }
     return left;
   }
 
@@ -465,6 +497,7 @@ export function createCollabSync(
       }
       /* ⚠ Sent on the next frame like anything else, so pressing Add on three
          rows in one tick is one batch rather than three. */
+      if (queued > 0) notifyQueue();
       if (queued > 0 && !scheduled) {
         scheduled = true;
         frames.schedule(() => {
@@ -476,6 +509,23 @@ export function createCollabSync(
     },
 
     queued: () => queue.size,
+    queuedOps: () => [...queue.values()],
+    hydrateQueue(persisted, persistedLamport) {
+      if (persistedLamport !== undefined) observe(persistedLamport);
+      let added = 0;
+      for (const op of persisted) {
+        observe(op.ts);
+        const k = keyForOp(op);
+        if (!k) continue;
+        const existing = queue.get(k);
+        if (existing && beats(existing, op)) continue;
+        queue.delete(k);
+        queue.set(k, op);
+        added++;
+      }
+      if (added > 0) notifyQueue();
+      return added;
+    },
     lamport: () => lamport,
 
     applyOps(frame: OpBroadcast): ApplyReport {
@@ -543,6 +593,7 @@ export function createCollabSync(
           if (layers !== null) bridge.setLayers(docId, layers);
         });
       }
+      if (report.lost.length > 0) notifyQueue();
       return report;
     },
 
@@ -605,6 +656,7 @@ export function createCollabSync(
          resent — see the header. */
       queue.clear();
       for (const [k, op] of keep) queue.set(k, op);
+      notifyQueue();
       return { markups: ms.length, layers: ls.length, displaced, kept: keep.size, unresolved };
     },
   };
