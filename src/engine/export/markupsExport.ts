@@ -1,8 +1,11 @@
 // Serialise a document's markups to interchange formats for the File ▸ Markup
 // List submenu. JSON round-trips the full v2 envelope (re-importable); CSV /
 // Markdown / XML are report-oriented flat views of the Markups List columns.
+import type { DocCalibration } from "../measure/calibration";
+import { evaluateCustomColumn } from "../scene/customColumns";
 import type { Markup } from "../scene/markup";
 import { markupBounds } from "../scene/markup";
+import type { MarkupCustomColumn } from "../settings/schema";
 
 /** Human-facing type label (matches the Markups List's Type column). */
 function typeLabel(m: Markup): string {
@@ -72,9 +75,20 @@ export function csvCell(v: string | number): string {
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-export function markupsToCsv(markups: Markup[]): string {
-  const lines = [ROW_HEADERS.join(",")];
-  for (const r of markupRows(markups)) lines.push(rowValues(r).map(csvCell).join(","));
+export interface MarkupsTabularOptions {
+  customColumns?: readonly MarkupCustomColumn[];
+  calibration?: DocCalibration | null;
+}
+
+export function markupsToCsv(markups: Markup[], opts: MarkupsTabularOptions = {}): string {
+  const customCols = opts.customColumns ?? [];
+  const headers = [...ROW_HEADERS, ...customCols.map((cc) => cc.name || "(unnamed)")];
+  const lines = [headers.map(csvCell).join(",")];
+  const rows = markupRows(markups);
+  for (let i = 0; i < rows.length; i++) {
+    const extra = customCols.map((cc) => evaluateCustomColumn(cc, markups[i]!, customCols, opts.calibration ?? null).text);
+    lines.push([...rowValues(rows[i]!), ...extra].map(csvCell).join(","));
+  }
   return lines.join("\r\n");
 }
 
@@ -82,11 +96,16 @@ function mdCell(v: string | number): string {
   return String(v).replace(/\|/g, "\\|").replace(/\n/g, " ");
 }
 
-export function markupsToMarkdown(markups: Markup[]): string {
+export function markupsToMarkdown(markups: Markup[], opts: MarkupsTabularOptions = {}): string {
+  const customCols = opts.customColumns ?? [];
   const rows = markupRows(markups);
-  const head = `| ${ROW_HEADERS.join(" | ")} |`;
-  const sep = `| ${ROW_HEADERS.map(() => "---").join(" | ")} |`;
-  const body = rows.map((r) => `| ${rowValues(r).map(mdCell).join(" | ")} |`);
+  const headers = [...ROW_HEADERS, ...customCols.map((cc) => cc.name || "(unnamed)")];
+  const head = `| ${headers.map(mdCell).join(" | ")} |`;
+  const sep = `| ${headers.map(() => "---").join(" | ")} |`;
+  const body = rows.map((r, i) => {
+    const extra = customCols.map((cc) => evaluateCustomColumn(cc, markups[i]!, customCols, opts.calibration ?? null).text);
+    return `| ${[...rowValues(r), ...extra].map(mdCell).join(" | ")} |`;
+  });
   return [`# Markups (${rows.length})`, "", head, sep, ...body, ""].join("\n");
 }
 
@@ -100,11 +119,16 @@ function xmlEscape(v: string | number): string {
 
 /** XML view: one <markup> per row plus the raw geometry bounds (canonical PDF
  *  points, Y-up) so the file is a usable takeoff export, not only a table. */
-export function markupsToXml(markups: Markup[]): string {
+export function markupsToXml(markups: Markup[], opts: MarkupsTabularOptions = {}): string {
+  const customCols = opts.customColumns ?? [];
   const rows = markupRows(markups);
   const items = markups.map((m, i) => {
     const b = markupBounds(m);
     const r = rows[i];
+    const customXml = customCols.map((cc) => {
+      const val = evaluateCustomColumn(cc, m, customCols, opts.calibration ?? null).text;
+      return `    <custom name="${xmlEscape(cc.name || cc.id)}">${xmlEscape(val)}</custom>`;
+    });
     return [
       `  <markup index="${r.index}" type="${xmlEscape(r.type)}" page="${r.page}">`,
       `    <subject>${xmlEscape(r.subject)}</subject>`,
@@ -113,6 +137,7 @@ export function markupsToXml(markups: Markup[]): string {
       `    <color>${xmlEscape(r.color)}</color>`,
       `    <status>${xmlEscape(r.status)}</status>`,
       `    <comments>${xmlEscape(r.comments)}</comments>`,
+      ...customXml,
       `    <bounds x="${b.minX.toFixed(2)}" y="${b.minY.toFixed(2)}" width="${(b.maxX - b.minX).toFixed(2)}" height="${(b.maxY - b.minY).toFixed(2)}" />`,
       `  </markup>`,
     ].join("\n");
@@ -131,18 +156,24 @@ export function markupsToJson(payload: MarkupsPayload): string {
   return JSON.stringify({ version: MARKUPS_FORMAT_VERSION, ...payload }, null, 2);
 }
 
+export type SerializeMarkupsOptions = XfdfExportOptions & MarkupsTabularOptions;
+
 /** Serialise to the chosen format. Non-JSON formats drop the geometry detail the
  *  JSON envelope keeps, so only JSON is a faithful round-trip. */
 export function serializeMarkups(
   format: MarkupsExportFormat,
   payload: MarkupsPayload,
-  opts: XfdfExportOptions = {},
+  opts: SerializeMarkupsOptions = {},
 ): string {
+  const tabOpts: MarkupsTabularOptions = {
+    customColumns: opts.customColumns,
+    calibration: opts.calibration ?? payload.calibration ?? null,
+  };
   switch (format) {
     case "json": return markupsToJson(payload);
-    case "csv": return markupsToCsv(payload.markups);
-    case "markdown": return markupsToMarkdown(payload.markups);
-    case "xml": return markupsToXml(payload.markups);
+    case "csv": return markupsToCsv(payload.markups, tabOpts);
+    case "markdown": return markupsToMarkdown(payload.markups, tabOpts);
+    case "xml": return markupsToXml(payload.markups, tabOpts);
     // XFDF is the only format whose coordinates are PDF user space, so it needs
     // the per-page geometry (`opts.pageSpace`) to map out of canonical.
     case "xfdf": return exportXfdf(payload.markups, opts).xml;

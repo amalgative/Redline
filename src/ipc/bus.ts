@@ -409,6 +409,11 @@ export type AppEvents = {
     point: { x: number; y: number };
     shift: boolean;
   };
+  /** Prompt user to pick an image file and embed it on the current page. */
+  "edit:insertImage": {
+    docId: string;
+    page: number;
+  };
   /**
    * Navigate the view within `page` — flag actions and search-hit jumps.
    *

@@ -5,6 +5,7 @@ import type { VisualHit } from "./visualSearch";
 export type VisualSortMode = "page" | "score";
 
 export interface VisualPageGroup {
+  docId: string;
   /** 0-based page index. */
   page: number;
   hits: VisualHit[];
@@ -44,8 +45,13 @@ export function groupVisualHits(
   hits: readonly VisualHit[],
   sort: VisualSortMode = "page",
 ): VisualPageGroup[] {
-  const byPage = new Map<number, VisualHit[]>();
+  const byDoc = new Map<string, Map<number, VisualHit[]>>();
   for (const h of hits) {
+    let byPage = byDoc.get(h.docId);
+    if (!byPage) {
+      byPage = new Map<number, VisualHit[]>();
+      byDoc.set(h.docId, byPage);
+    }
     let list = byPage.get(h.page);
     if (!list) {
       list = [];
@@ -53,22 +59,26 @@ export function groupVisualHits(
     }
     list.push(h);
   }
-  const pages = [...byPage.keys()].sort((a, b) => a - b);
-  return pages.map((page) => {
-    const pageHits = [...byPage.get(page)!];
-    pageHits.sort((a, b) => {
-      if (sort === "score") {
-        if (b.score !== a.score) return b.score - a.score;
-      }
-      // Top-to-bottom, left-to-right in Y-up PDF canonical coordinates.
-      const dy = b.bounds.maxY - a.bounds.maxY;
-      if (Math.abs(dy) > 1e-3) return dy;
-      const dx = a.bounds.minX - b.bounds.minX;
-      if (Math.abs(dx) > 1e-3) return dx;
-      return b.score - a.score;
-    });
-    return { page, hits: pageHits };
-  });
+  const groups: VisualPageGroup[] = [];
+  for (const [docId, byPage] of byDoc.entries()) {
+    const pages = [...byPage.keys()].sort((a, b) => a - b);
+    for (const page of pages) {
+      const pageHits = [...byPage.get(page)!];
+      pageHits.sort((a, b) => {
+        if (sort === "score") {
+          if (b.score !== a.score) return b.score - a.score;
+        }
+        // Top-to-bottom, left-to-right in Y-up PDF canonical coordinates.
+        const dy = b.bounds.maxY - a.bounds.maxY;
+        if (Math.abs(dy) > 1e-3) return dy;
+        const dx = a.bounds.minX - b.bounds.minX;
+        if (Math.abs(dx) > 1e-3) return dx;
+        return b.score - a.score;
+      });
+      groups.push({ docId, page, hits: pageHits });
+    }
+  }
+  return groups;
 }
 
 function createCountMarkup(

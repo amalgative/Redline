@@ -10,8 +10,8 @@
  * names a perfectly ordinary line which simply is not the one the prose means — and that
  * is the common case, because every insert above a target moves it silently.
  *
- * ▶ Measured 2026-10-02, the day this was written: `registry.ts` said "`App.tsx:2664`
- * fires this on every open (`void ensurePageLabels(id)`)". `App.tsx:2664` was `);` and
+ * ▶ Measured 2026-10-02, the day this was written: `registry.ts` said "`App.tsx:2664` (sic)
+ * fires this on every open (`void ensurePageLabels(id)`)". `App.tsx:2664` (sic) was `);` and
  * the real call was at **3221** — stale by 557 lines, in three separate files, passing
  * the guard the whole time. It only became a FAILURE when an unrelated commit shifted it
  * one line further onto whitespace.
@@ -21,7 +21,7 @@
  * This tool flags a pin whose target is a blank line, a lone closing brace, an `import`,
  * or bare comment punctuation: lines prose almost never means to cite. **It cannot read
  * the prose.** A pin that has drifted onto a normal-looking wrong line passes this tool
- * exactly as it passes `pathCitations` — `App.tsx:2664` → `);` is caught here only
+ * exactly as it passes `pathCitations` — `App.tsx:2664` (sic) → `);` is caught here only
  * because `);` is punctuation, and `frameInset: {` would not have been.
  * ▶ So the number it prints is a FLOOR on how many pins are wrong, never a count. Do not
  * report "N stale pins"; report "N suspect, M traced".
@@ -62,7 +62,7 @@ const IGNORED = "src-tauri/gen";
  *
  * A census that scans for a pattern will find that pattern in its own prose, and in the
  * prose of the guard it stands beside. `pathCitations.test.ts` names three example pins
- * while explaining what a pin is; this file names `App.tsx:2664` while explaining why it
+ * while explaining what a pin is; this file names `App.tsx:2664` (sic) while explaining why it
  * was wrong. Neither is a claim about those lines, and "fixing" them would destroy the
  * explanation.
  *

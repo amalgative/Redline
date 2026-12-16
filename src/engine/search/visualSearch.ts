@@ -71,6 +71,11 @@ export interface VisualRun {
   cancel: () => void;
 }
 
+export interface VisualSearchTarget {
+  docId: string;
+  pages: readonly number[];
+}
+
 export interface VisualSearchOptions {
   /** Presented as "Accuracy": how closely a candidate must match. */
   sensitivity: number;
@@ -240,8 +245,8 @@ function thumbnailOf(
 }
 
 /**
- * Run a visual search for the symbol in `region` (canonical rect on `sourcePage`)
- * across `pages` of one document.
+ * Run a visual search for the symbol in `region` (canonical rect on `sourcePage` of `docId`)
+ * across `pages` of one document OR `targets` across multiple open documents / Sets.
  *
  * Chunked page-by-page with a cancel flag, exactly like the text runner, so a
  * long search can be abandoned and the UI never blocks for the whole sheet set.
@@ -250,7 +255,7 @@ export function runVisualSearch(
   docId: string,
   sourcePage: number,
   region: SearchRect,
-  pages: number[],
+  pagesOrTargets: number[] | readonly VisualSearchTarget[],
   opts: VisualSearchOptions,
   cb: {
     onHits: (hits: VisualHit[]) => void;
@@ -262,6 +267,11 @@ export function runVisualSearch(
   },
 ): VisualRun {
   let cancelled = false;
+  const targetList: VisualSearchTarget[] =
+    pagesOrTargets.length > 0 && typeof pagesOrTargets[0] === "number"
+      ? [{ docId, pages: pagesOrTargets as number[] }]
+      : (pagesOrTargets as readonly VisualSearchTarget[]).filter((t) => t.pages.length > 0);
+  const totalPages = targetList.reduce((n, t) => n + t.pages.length, 0);
 
   void (async () => {
     const rasterOpts = { searchMarkups: opts.searchMarkups, color: opts.color };
@@ -306,34 +316,40 @@ export function runVisualSearch(
     }
 
     let done = 0;
-    for (const page of pages) {
+    for (const target of targetList) {
       if (cancelled) break;
-      const raster = page === sourcePage ? src : await rasterPage(docId, page, rasterOpts);
-      if (cancelled) break;
-      if (raster) {
-        // Off the main thread: this is the one uninterruptible stretch of the
-        // search, and on a full-size sheet it is seconds long. ⚠ It TRANSFERS
-        // `raster.gray`'s buffer — nothing may read the grayscale afterwards.
-        const matches = await matchTemplateAsync(raster.gray, template, {
-          sensitivity: opts.sensitivity,
-          rotations: opts.rotations,
-        });
+      for (const page of target.pages) {
         if (cancelled) break;
-        const hits = matches.map((m, i) => ({
-          id: `v${page}-${i}-${Math.round(m.x)}-${Math.round(m.y)}`,
-          docId,
-          page,
-          bounds: toCanonical(m, raster.heightPts),
-          score: m.score,
-          rotation: m.rotation,
-          thumbnail: thumbnailOf(raster.bitmap, m),
-        }));
-        if (hits.length && !cancelled) cb.onHits(hits);
+        const reuseSource = target.docId === docId && page === sourcePage;
+        const raster = reuseSource ? src : await rasterPage(target.docId, page, rasterOpts);
+        if (cancelled) break;
+        if (raster) {
+          // Off the main thread: transfer a copy when reusing `src` so the worker
+          // transfer never detaches `src.gray.data` across visits.
+          const grayArg: Gray = reuseSource
+            ? { width: raster.gray.width, height: raster.gray.height, data: raster.gray.data.slice() }
+            : raster.gray;
+          const matches = await matchTemplateAsync(grayArg, template, {
+            sensitivity: opts.sensitivity,
+            rotations: opts.rotations,
+          });
+          if (cancelled) break;
+          const hits = matches.map((m, i) => ({
+            id: `v-${target.docId}-${page}-${i}-${Math.round(m.x)}-${Math.round(m.y)}`,
+            docId: target.docId,
+            page,
+            bounds: toCanonical(m, raster.heightPts),
+            score: m.score,
+            rotation: m.rotation,
+            thumbnail: thumbnailOf(raster.bitmap, m),
+          }));
+          if (hits.length && !cancelled) cb.onHits(hits);
+        }
+        done++;
+        cb.onProgress(done, totalPages);
+        // Yield so the UI can paint between pages.
+        await new Promise((r) => setTimeout(r, 0));
       }
-      done++;
-      cb.onProgress(done, pages.length);
-      // Yield so the UI can paint between pages.
-      await new Promise((r) => setTimeout(r, 0));
     }
     cb.onDone(cancelled);
   })();
@@ -390,7 +406,7 @@ export async function captureVisualTemplatePatch(
  * against each symbol patch, tagging emitted hits with `symbolId`.
  */
 export function runMultiSymbolVisualSearch(
-  docId: string,
+  docIdOrTargets: string | readonly VisualSearchTarget[],
   symbols: readonly { id: string; gray: Gray }[],
   pages: number[],
   opts: Pick<VisualSearchOptions, "sensitivity" | "rotations" | "searchMarkups" | "color">,
@@ -401,44 +417,53 @@ export function runMultiSymbolVisualSearch(
   },
 ): VisualRun {
   let cancelled = false;
+  const targetList: VisualSearchTarget[] =
+    typeof docIdOrTargets === "string"
+      ? [{ docId: docIdOrTargets, pages }]
+      : docIdOrTargets.filter((t) => t.pages.length > 0);
+  const totalPages = targetList.reduce((n, t) => n + t.pages.length, 0);
+
   void (async () => {
     let done = 0;
-    for (const page of pages) {
+    for (const target of targetList) {
       if (cancelled) break;
-      const raster = await rasterPage(docId, page, { searchMarkups: opts.searchMarkups, color: opts.color });
-      if (cancelled) break;
-      if (raster) {
-        for (const sym of symbols) {
-          if (cancelled) break;
-          // Copy grayscale data per symbol because matchTemplateAsync transfers the buffer.
-          const grayCopy: Gray = {
-            width: raster.gray.width,
-            height: raster.gray.height,
-            data: raster.gray.data.slice(),
-          };
-          const matches = await matchTemplateAsync(grayCopy, sym.gray, {
-            sensitivity: opts.sensitivity,
-            rotations: opts.rotations,
-          });
-          if (cancelled) break;
-          if (matches.length) {
-            const hits: VisualHit[] = matches.map((m, i) => ({
-              id: `vs-${sym.id}-${page}-${i}-${Math.round(m.x)}-${Math.round(m.y)}`,
-              docId,
-              page,
-              bounds: toCanonical(m, raster.heightPts),
-              score: m.score,
-              rotation: m.rotation,
-              thumbnail: thumbnailOf(raster.bitmap, m),
-              symbolId: sym.id,
-            }));
-            cb.onHits(hits);
+      for (const page of target.pages) {
+        if (cancelled) break;
+        const raster = await rasterPage(target.docId, page, { searchMarkups: opts.searchMarkups, color: opts.color });
+        if (cancelled) break;
+        if (raster) {
+          for (const sym of symbols) {
+            if (cancelled) break;
+            // Copy grayscale data per symbol because matchTemplateAsync transfers the buffer.
+            const grayCopy: Gray = {
+              width: raster.gray.width,
+              height: raster.gray.height,
+              data: raster.gray.data.slice(),
+            };
+            const matches = await matchTemplateAsync(grayCopy, sym.gray, {
+              sensitivity: opts.sensitivity,
+              rotations: opts.rotations,
+            });
+            if (cancelled) break;
+            if (matches.length) {
+              const hits: VisualHit[] = matches.map((m, i) => ({
+                id: `vs-${sym.id}-${target.docId}-${page}-${i}-${Math.round(m.x)}-${Math.round(m.y)}`,
+                docId: target.docId,
+                page,
+                bounds: toCanonical(m, raster.heightPts),
+                score: m.score,
+                rotation: m.rotation,
+                thumbnail: thumbnailOf(raster.bitmap, m),
+                symbolId: sym.id,
+              }));
+              cb.onHits(hits);
+            }
           }
         }
+        done++;
+        cb.onProgress(done, totalPages);
+        await new Promise((r) => setTimeout(r, 0));
       }
-      done++;
-      cb.onProgress(done, pages.length);
-      await new Promise((r) => setTimeout(r, 0));
     }
     cb.onDone(cancelled);
   })();

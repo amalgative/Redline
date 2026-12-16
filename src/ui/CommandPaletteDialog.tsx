@@ -25,6 +25,7 @@ import {
 } from "./commandPaletteModel";
 import { ACTIVITY_PANELS, isPanelEnabled, isPanelVisible } from "./panels/activityPanels";
 import { setSheetDisplay } from "./SheetDisplaySelect";
+import { startReadAloud, toggleReadingOrderOverlay } from "../engine/a11y/speechController";
 import { useShell, type PanelId } from "./shell/ShellContext";
 import { LAYOUT_PRESETS } from "./shell/layouts";
 import { TOOL_GROUPS, isEnabled } from "./toolList";
@@ -174,6 +175,10 @@ export function CommandPaletteDialog({ open, onClose }: { open: boolean; onClose
       { id: "file:pdfa", label: "Save a Copy as PDF/A…", category: "File", keywords: ["archive", "pdf/a"], disabled: !hasDoc, disabledReason: noDocReason, run: shell.saveCopyPdfA },
       { id: "file:export-png", label: "Export as PNG…", category: "File", keywords: ["image", "raster"], disabled: !hasDoc, disabledReason: noDocReason, run: () => shell.exportAs("png") },
       { id: "file:export-jpg", label: "Export as JPEG…", category: "File", keywords: ["image", "photo"], disabled: !hasDoc, disabledReason: noDocReason, run: () => shell.exportAs("jpg") },
+      { id: "file:export-docx", label: "Export as Document (.docx)…", category: "File", keywords: ["docx", "document", "text"], disabled: !hasDoc, disabledReason: noDocReason, run: () => shell.exportAs("docx") },
+      { id: "file:export-pptx", label: "Export as Presentation (.pptx)…", category: "File", keywords: ["pptx", "slides", "deck"], disabled: !hasDoc, disabledReason: noDocReason, run: () => shell.exportAs("pptx") },
+      { id: "file:export-xlsx", label: "Export as Spreadsheet (.xlsx)…", category: "File", keywords: ["xlsx", "spreadsheet", "takeoff", "workbook"], disabled: !hasDoc, disabledReason: noDocReason, run: () => shell.exportAs("xlsx") },
+      { id: "file:quantity-link", label: "Quantity Link (.xlsx)…", category: "File", keywords: ["quantity", "link", "xlsx", "takeoff", "workbook", "cells"], run: shell.openQuantityLink },
       { id: "file:export-txt", label: "Export as Text…", category: "File", disabled: !hasDoc, disabledReason: noDocReason, run: () => shell.exportAs("txt") },
       { id: "file:print", label: "Print…", category: "File", keywords: ["printer", "pdf", "paper", "grayscale"], shortcut: `${MOD}+P`, disabled: !hasDoc, disabledReason: noDocReason, run: shell.printDocument },
     );
@@ -193,6 +198,11 @@ export function CommandPaletteDialog({ open, onClose }: { open: boolean; onClose
         },
       },
       { id: "edit:spell", label: "Check Spelling…", category: "Edit", disabled: !hasDoc, disabledReason: noDocReason, run: shell.checkSpelling },
+      { id: "edit:erase-content", label: "Erase Content", category: "Edit", keywords: ["pdf content", "erase", "remove"], disabled: !hasDoc, disabledReason: noDocReason, run: shell.eraseContent },
+      { id: "edit:edit-text", label: "Edit PDF Text", category: "Edit", keywords: ["pdf content", "text"], disabled: !hasDoc, disabledReason: noDocReason, run: shell.editText },
+      { id: "edit:edit-paragraph", label: "Edit PDF Paragraph", category: "Edit", keywords: ["pdf content", "reflow"], disabled: !hasDoc, disabledReason: noDocReason, run: shell.editParagraph },
+      { id: "edit:edit-images", label: "Edit PDF Images", category: "Edit", keywords: ["pdf content", "image", "raster", "picture", "replace", "resize"], disabled: !hasDoc, disabledReason: noDocReason, run: shell.editImages },
+      { id: "edit:insert-image", label: "Insert PDF Image…", category: "Edit", keywords: ["pdf content", "image", "embed", "photo", "logo"], disabled: !hasDoc, disabledReason: noDocReason, run: shell.insertPdfImage },
       { id: "edit:settings", label: "Settings…", category: "Edit", shortcut: `${MOD}+,`, keywords: ["preferences", "shortcuts", "theme"], run: shell.openSettings },
     );
 
@@ -241,6 +251,30 @@ export function CommandPaletteDialog({ open, onClose }: { open: boolean; onClose
         category: "View",
         keywords: ["tablet", "touch", "stylus", "field"],
         run: () => useSettingsStore.getState().update((s) => ({ ...s, behavior: { ...s.behavior, fieldMode: !s.behavior.fieldMode } })),
+      },
+      {
+        id: "view:reading-order",
+        label: "Toggle Reading Order Overlay",
+        category: "View",
+        keywords: ["accessibility", "tts", "blocks", "reading order"],
+        disabled: !hasDoc,
+        disabledReason: noDocReason,
+        run: () => {
+          const doc = useDocumentsStore.getState().getActive();
+          if (doc) toggleReadingOrderOverlay(doc.id, doc.currentPage);
+        },
+      },
+      {
+        id: "view:read-out-loud",
+        label: "Read Out Loud (Current Page)",
+        category: "View",
+        keywords: ["accessibility", "tts", "speak", "speech", "voice", "read aloud"],
+        disabled: !hasDoc,
+        disabledReason: noDocReason,
+        run: () => {
+          const doc = useDocumentsStore.getState().getActive();
+          if (doc) void startReadAloud(doc.id, doc.currentPage, "page");
+        },
       },
       {
         id: "view:snap",

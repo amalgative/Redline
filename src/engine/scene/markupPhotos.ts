@@ -1,11 +1,15 @@
-import { newId, type Markup, type MarkupPhoto } from "./markup";
+import { newId, type MarkupPhoto } from "./markup";
 
-export function addPhotoToMarkup<T extends Markup>(markup: T, photo: MarkupPhoto): T {
+export interface PhotoOwner {
+  photos?: MarkupPhoto[];
+}
+
+export function addPhotoToMarkup<T extends PhotoOwner>(markup: T, photo: MarkupPhoto): T {
   const prev = markup.photos ?? [];
   return { ...markup, photos: [...prev, photo] };
 }
 
-export function removePhotoFromMarkup<T extends Markup>(markup: T, photoId: string): T {
+export function removePhotoFromMarkup<T extends PhotoOwner>(markup: T, photoId: string): T {
   const prev = markup.photos;
   if (!prev?.length) return markup;
   const next = prev.filter((p) => p.id !== photoId);
@@ -17,7 +21,7 @@ export function removePhotoFromMarkup<T extends Markup>(markup: T, photoId: stri
   return { ...markup, photos: next };
 }
 
-export function updatePhotoCaption<T extends Markup>(markup: T, photoId: string, caption: string): T {
+export function updatePhotoCaption<T extends PhotoOwner>(markup: T, photoId: string, caption: string): T {
   const prev = markup.photos;
   if (!prev?.length) return markup;
   const trimmed = caption.trim();

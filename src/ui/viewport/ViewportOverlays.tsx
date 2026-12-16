@@ -1,5 +1,11 @@
-import { type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from "react";
+import { useEffect, useRef, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
+import {
+  decodeImageFileForPdf,
+  runDeletePageImage,
+  runInsertPageImage,
+  runReplacePageImage,
+} from "../../engine/edit/editImageRun";
 import { cssFontFamily } from "../../engine/fonts/cssFamily";
 import type { Point } from "../../engine/geometry/hitTest";
 import { displayLengthUnit } from "../../engine/measure/format";
@@ -10,7 +16,11 @@ import { replyPreview } from "../../engine/scene/replyIndicator";
 import type { ToolContext } from "../../engine/tools/Tool";
 import { getTool } from "../../engine/tools/tools";
 import type { ViewportState } from "../../engine/viewport/ViewportTransform";
+import { bus } from "../../ipc/bus";
+import { docRegistry } from "../../engine/documents/registry";
 import { useCalibrationStore } from "../../state/calibrationStore";
+import { useDocumentsStore } from "../../state/documentsStore";
+import { useEditImageStore } from "../../state/editImageStore";
 import { useLayoutStore } from "../../state/layoutStore";
 import { useSceneStore } from "../../state/sceneStore";
 import { useSettingsStore } from "../../state/settingsStore";
@@ -100,8 +110,163 @@ export function ViewportOverlays({
   onCommitFormField,
   onCancelFormField,
 }: ViewportOverlaysProps) {
+  const editImageState = useEditImageStore();
+  const insertInputRef = useRef<HTMLInputElement>(null);
+  const replaceInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    return bus.on("edit:insertImage", ({ docId }) => {
+      if (docId !== docIdRef.current) return;
+      insertInputRef.current?.click();
+    });
+  }, [docIdRef]);
+
+  const selImage =
+    editImageState.selectedId
+      ? editImageState.images.find((im) => im.id === editImageState.selectedId) ?? null
+      : null;
+
+  const handleInsertFile = async (file: File | undefined) => {
+    if (!file) return;
+    const docId = docIdRef.current;
+    const page = pageIndexRef.current;
+    try {
+      const encoded = await decodeImageFileForPdf(file);
+      const sz = await docRegistry.get(docId)?.renderer.pageSize(page).catch(() => null);
+      const pw = sz?.width ?? 612;
+      const ph = sz?.height ?? 792;
+      const wMax = Math.max(48, Math.min(240, pw * 0.4));
+      const hMax = Math.max(48, Math.min(240, ph * 0.4));
+      const aspect = encoded.width / Math.max(1, encoded.height);
+      let w = wMax;
+      let h = w / Math.max(0.05, aspect);
+      if (h > hMax) {
+        h = hMax;
+        w = h * aspect;
+      }
+      const cx = pw / 2;
+      const cy = ph / 2;
+      const res = await runInsertPageImage(docId, page, encoded.bytes, encoded.mime, {
+        x: Math.max(12, cx - w / 2),
+        y: Math.max(12, cy - h / 2),
+        width: w,
+        height: h,
+      });
+      if (!res.ok) useEditImageStore.getState().setError(res.message);
+      else useSceneStore.getState().setActiveTool("editimage");
+    } catch (e) {
+      useEditImageStore.getState().setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const handleReplaceFile = async (file: File | undefined) => {
+    if (!file || !selImage) return;
+    try {
+      const encoded = await decodeImageFileForPdf(file);
+      const res = await runReplacePageImage(docIdRef.current, selImage, encoded.bytes, encoded.mime);
+      if (!res.ok) useEditImageStore.getState().setError(res.message);
+    } catch (e) {
+      useEditImageStore.getState().setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const activeDoc = useDocumentsStore((s) => s.documents.find((d) => d.id === docIdRef.current));
+
   return (
     <>
+      <input
+        ref={insertInputRef}
+        type="file"
+        accept="image/*"
+        style={{ display: "none" }}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          void handleInsertFile(f);
+        }}
+      />
+      <input
+        ref={replaceInputRef}
+        type="file"
+        accept="image/*"
+        style={{ display: "none" }}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          void handleReplaceFile(f);
+        }}
+      />
+      {activeTool === "editimage" && (
+        <div
+          role="toolbar"
+          aria-label="Embedded image tools"
+          style={{
+            position: "absolute",
+            top: 10,
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 28,
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            padding: "5px 10px",
+            background: "var(--bg-elev)",
+            border: "1px solid var(--border)",
+            borderRadius: 6,
+            boxShadow: "0 4px 14px rgba(0,0,0,0.32)",
+            fontSize: 12,
+            color: "var(--text)",
+            maxWidth: "calc(100% - 24px)",
+            flexWrap: "wrap",
+          }}
+        >
+          <span>
+            {editImageState.images.length} image{editImageState.images.length === 1 ? "" : "s"} on p.
+            {(activeDoc?.currentPage ?? pageIndexRef.current) + 1}
+          </span>
+          <button
+            type="button"
+            className="tool"
+            disabled={editImageState.busy}
+            onClick={() => insertInputRef.current?.click()}
+          >
+            Insert Image…
+          </button>
+          {selImage && (
+            <>
+              <span style={{ color: "var(--text-dim)" }}>
+                /{selImage.ref.name} ({selImage.pixelWidth}×{selImage.pixelHeight}px)
+              </span>
+              <button
+                type="button"
+                className="tool"
+                disabled={editImageState.busy}
+                onClick={() => replaceInputRef.current?.click()}
+              >
+                Replace…
+              </button>
+              <button
+                type="button"
+                className="tool danger"
+                disabled={editImageState.busy}
+                onClick={() => void runDeletePageImage(docIdRef.current, selImage)}
+              >
+                Delete
+              </button>
+            </>
+          )}
+          {editImageState.error && (
+            <span role="status" style={{ color: "var(--danger)" }}>{editImageState.error}</span>
+          )}
+          <button
+            type="button"
+            className="tool"
+            onClick={() => useSceneStore.getState().setActiveTool("select")}
+          >
+            Done
+          </button>
+        </div>
+      )}
       {activeTool === "loupe" && loupeAt && (
         <canvas
           ref={loupeCanvasRef}

@@ -63,6 +63,10 @@ export function markupTargets(markups: readonly Markup[]): SpellTarget[] {
       if (!ph.caption || !ph.caption.trim()) continue;
       out.push({ id: `${m.id}:photo:${ph.id}`, label: `${labelFor(m, "content")} — photo caption`, text: ph.caption });
     }
+    for (const clip of m.audioNotes ?? []) {
+      if (!clip.label || !clip.label.trim()) continue;
+      out.push({ id: `${m.id}:audio:${clip.id}`, label: `${labelFor(m, "content")} — voice note label`, text: clip.label });
+    }
   }
   return out;
 }

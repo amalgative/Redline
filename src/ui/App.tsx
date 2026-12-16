@@ -78,6 +78,7 @@ const ScriptManagerDialog = lazy(() => import("./ScriptManagerDialog").then((m) 
 const HotFoldersDialog = lazy(() => import("./HotFoldersDialog").then((m) => ({ default: m.HotFoldersDialog })));
 import { useLegendStore } from "../state/legendStore";
 const LegendDialog = lazy(() => import("./LegendDialog").then((m) => ({ default: m.LegendDialog })));
+const QuantityLinkDialog = lazy(() => import("./QuantityLinkDialog").then((m) => ({ default: m.QuantityLinkDialog })));
 import { useRegistrationStore } from "../state/registrationStore";
 const SummaryReportDialog = lazy(() => import("./SummaryReportDialog").then((m) => ({ default: m.SummaryReportDialog })));
 import { useHeaderFooterStore } from "../state/headerFooterStore";
@@ -172,8 +173,6 @@ import { readFlattenRecovery } from "../engine/flatten/flattenRecovery";
 import { useFlattenStore } from "../state/flattenStore";
 import { ThumbnailCache } from "../engine/render/ThumbnailCache";
 import { history } from "../engine/commands/history";
-import { undoActive, redoActive } from "../engine/commands/undoRouting";
-import { usePwaStore } from "../state/pwaStore";
 import { parseSettingsChecked } from "../engine/settings/schema";
 import { bootLoad, bootMessage, bootWarnings, mayOverwrite } from "../engine/settings/bootLoad";
 import { applyTheme, resolveTheme } from "../theme/themes";
@@ -253,6 +252,8 @@ import { fileNameOf, importPdfAnnotations } from "./shell/appDocumentHelpers";
 import { usePrintActions } from "./shell/usePrintActions";
 import { useShell } from "./shell/ShellContext";
 import { ContextMenu, type ContextMenuItem } from "./common/ContextMenu";
+import { FieldQuickBar } from "./FieldQuickBar";
+import { ReadAloudBar } from "./ReadAloudBar";
 import { base64ToBytes, bytesToBase64, isPopoutWindow, popoutWindowTitle } from "./shell/popout";
 import { useBatchOperations } from "./shell/useBatchOperations";
 import { usePageLabelActions } from "./shell/usePageLabelActions";
@@ -893,6 +894,7 @@ export default function App() {
   const [legendOpen, setLegendOpen] = useState(false);
   const [optimize, setOptimize] = useState<{ mode: OptimizeMode } | null>(null);
   const [sanitizeOpen, setSanitizeOpen] = useState(false);
+  const [quantityLinkOpen, setQuantityLinkOpen] = useState(false);
   const [pdfaOpen, setPdfaOpen] = useState(false);
   const [preflightOpen, setPreflightOpen] = useState(false);
   const [a11yOpen, setA11yOpen] = useState(false);
@@ -918,10 +920,6 @@ export default function App() {
   // so moving it re-mounts <PropertiesBar/> in the matching layout slot.
   const quickSettingsEdge = useSettingsStore((s) => s.settings.layout.quickSettings);
   const fieldMode = useSettingsStore((s) => s.settings.behavior.fieldMode);
-  const stylusOnlyDraw = useSettingsStore((s) => s.settings.behavior.stylusOnlyDraw);
-  const activeTool = useSceneStore((s) => s.activeTool);
-  const pwaCanInstall = usePwaStore((s) => s.canInstall);
-  const pwaOffline = usePwaStore((s) => s.isOffline);
   useEffect(() => {
     document.documentElement.dataset.field = fieldMode ? "true" : "";
   }, [fieldMode]);
@@ -4102,6 +4100,20 @@ export default function App() {
       },
       editText: () => useSceneStore.getState().setActiveTool("edittext"),
       editParagraph: () => useSceneStore.getState().setActiveTool("editparagraph"),
+      editImages: () => useSceneStore.getState().setActiveTool("editimage"),
+      insertPdfImage: () => {
+        const doc = useDocumentsStore.getState().getActive();
+        if (!doc) return;
+        bus.emit("edit:insertImage", { docId: doc.id, page: doc.currentPage });
+      },
+      undoEditImage: () => {
+        const doc = useDocumentsStore.getState().getActive();
+        if (!doc) return;
+        void import("../engine/edit/editImageRun")
+          .then(({ undoImageEdit }) => undoImageEdit(doc.id, doc.currentPage))
+          .then((what) => setNotice(what ? `Undid the image edit: ${what}` : "There is no image edit to undo."))
+          .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+      },
       undoEditText: () => {
         const id = useDocumentsStore.getState().activeDocId;
         if (!id) return;
@@ -4258,6 +4270,7 @@ export default function App() {
       saveDocumentAs: () => void saveDocumentAs(),
       saveCopyPdfA: () => setPdfaOpen(true),
       exportMarkups: (f) => void exportMarkups(f),
+      openQuantityLink: () => setQuantityLinkOpen(true),
       importMarkups: () => void importMarkups(),
       openSettings: (section) => {
         setSettingsSection(section && typeof section.group === "string" ? section : null);
@@ -4404,50 +4417,8 @@ export default function App() {
 
         {quickSettingsEdge === "bottom" && <PropertiesBar />}
         <BottomSheet />
-        {fieldMode && (
-          <div className="field-bar" role="toolbar" aria-label="Field quick actions" data-testid="field-quick-bar">
-            {([
-              ["select", "Select"],
-              ["pan", "Pan"],
-              ["pen", "Pen"],
-              ["note", "Note"],
-              ["callout", "Callout"],
-            ] as const).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                className={`tool${activeTool === id ? " sel" : ""}`}
-                onClick={() => useSceneStore.getState().setActiveTool(id)}
-              >
-                {label}
-              </button>
-            ))}
-            <button type="button" className="tool" onClick={() => undoActive()}>
-              Undo
-            </button>
-            <button type="button" className="tool" onClick={() => redoActive()}>
-              Redo
-            </button>
-            <button
-              type="button"
-              className={`tool${stylusOnlyDraw ? " sel" : ""}`}
-              title="Stylus-only drawing (finger pans)"
-              onClick={() =>
-                useSettingsStore
-                  .getState()
-                  .update((s) => ({ ...s, behavior: { ...s.behavior, stylusOnlyDraw: !s.behavior.stylusOnlyDraw } }))
-              }
-            >
-              {stylusOnlyDraw ? "Stylus Lock: On" : "Stylus Lock"}
-            </button>
-            {pwaOffline && <span className="field-badge-offline">Offline</span>}
-            {!hasTauri() && pwaCanInstall && (
-              <button type="button" className="btn" onClick={() => void usePwaStore.getState().promptInstall()}>
-                Install App
-              </button>
-            )}
-          </div>
-        )}
+        {fieldMode && <FieldQuickBar onNotice={setNotice} onError={setError} />}
+        <ReadAloudBar />
         <StatusBar />
 
         <Suspense fallback={null}>
@@ -4565,6 +4536,14 @@ export default function App() {
               initialFormat={exportReq.format}
               initialRange={exportReq.range}
               onClose={() => setExportReq(null)}
+              onDone={(m) => { setError(null); setNotice(m); }}
+              onError={(m) => setError(m)}
+            />
+          )}
+          {quantityLinkOpen && (
+            <QuantityLinkDialog
+              open
+              onClose={() => setQuantityLinkOpen(false)}
               onDone={(m) => { setError(null); setNotice(m); }}
               onError={(m) => setError(m)}
             />

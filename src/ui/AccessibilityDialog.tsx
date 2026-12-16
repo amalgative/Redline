@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { startReadAloud, toggleReadingOrderOverlay } from "../engine/a11y/speechController";
+import { useDocumentsStore } from "../state/documentsStore";
+import { useReadAloudStore } from "../state/readAloudStore";
 import { useModalEscape } from "./useModalEscape";
 import {
   authorA11yMetadata,
@@ -41,6 +44,8 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
   const [labels, setLabels] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const readingOrderVisible = useReadAloudStore((s) => s.readingOrderVisible);
+  const activeDoc = useDocumentsStore((s) => s.documents.find((d) => d.id === s.activeDocId) ?? null);
 
   // ⚠ On the open TRANSITION, not on `bytes` — the buffer identity changes on unrelated
   // renders, and an effect depending on it that also calls setState loops the component.
@@ -169,6 +174,28 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
           {busy && <p className="hint">Writing…</p>}
         </div>
         <footer className="modal-foot">
+          <button
+            type="button"
+            className={`tool${readingOrderVisible ? " sel" : ""}`}
+            disabled={!activeDoc}
+            onClick={() => activeDoc && toggleReadingOrderOverlay(activeDoc.id, activeDoc.currentPage)}
+            title="Show visual reading-order block boxes on the current page"
+          >
+            {readingOrderVisible ? "Hide Reading Order" : "Show Reading Order"}
+          </button>
+          <button
+            type="button"
+            className="tool"
+            disabled={!activeDoc}
+            onClick={() => {
+              if (!activeDoc) return;
+              void startReadAloud(activeDoc.id, activeDoc.currentPage, "page");
+              onClose();
+            }}
+            title="Open Read Out Loud speech toolbar for the current page"
+          >
+            Read Out Loud
+          </button>
           {/* ⚠ `tool` and `btn`, which are what every other dialog's footer uses. An
               earlier draft wrote `className="primary"` — a name defined NOWHERE in
               `tokens.css` and used nowhere else, which would have rendered an unstyled

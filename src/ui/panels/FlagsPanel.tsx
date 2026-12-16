@@ -9,7 +9,16 @@ import { EMPTY_SCENE, useSceneStore } from "../../state/sceneStore";
 import { useFlagsStore } from "../../state/flagsStore";
 import { useSettingsStore } from "../../state/settingsStore";
 import { resolvePageLabel } from "../../state/pageModelStore";
-import { type FlagMarkup } from "../../engine/scene/markup";
+import { type FlagMarkup, type MarkupAudio, type MarkupPhoto } from "../../engine/scene/markup";
+import { addPhotoToMarkup, removePhotoFromMarkup } from "../../engine/scene/markupPhotos";
+import {
+  addAudioToMarkup,
+  MAX_VOICE_NOTE_SECONDS,
+  formatAudioDuration,
+  removeAudioFromMarkup,
+  updateAudioLabel,
+} from "../../engine/scene/markupAudio";
+import { CameraCaptureButton, useVoiceRecorder } from "../MediaCaptureControls";
 import {
   describeFlagAction,
   flagViews,
@@ -79,6 +88,35 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
   const views = useMemo(() => flagViews(docFlags, flagMarkups), [docFlags, flagMarkups]);
   const markupById = useMemo(() => new Map(flagMarkups.map((m) => [m.id, m])), [flagMarkups]);
   const sel = views.find((v) => v.key === selected) ?? null;
+  const activeFlag = propsFor ? (views.find((v) => v.key === propsFor.key) ?? propsFor) : null;
+
+  const patchFlagMedia = (
+    v: FlagView,
+    patchFn: <T extends { photos?: MarkupPhoto[]; audioNotes?: MarkupAudio[] }>(item: T) => T,
+    label: string,
+  ) => {
+    if (!activeDocId) return;
+    if (v.linked) {
+      const m = markupById.get(v.id);
+      if (!m) return;
+      history.execute(new ModifyMarkupsCommand(activeDocId, [m], [patchFn(m)]));
+      return;
+    }
+    const rec = docFlags.unlinked.find((r) => r.id === v.id);
+    if (!rec) return;
+    history.execute(
+      new FlagsCommand(activeDocId, label, () => {
+        useFlagsStore.getState().replaceUnlinked(activeDocId, patchFn(rec));
+      }),
+    );
+  };
+
+  const flagVoiceTargetRef = useRef<FlagView | null>(null);
+  const voiceRec = useVoiceRecorder((clip) => {
+    const target = flagVoiceTargetRef.current ?? sel;
+    flagVoiceTargetRef.current = null;
+    if (target) patchFlagMedia(target, (it) => addAudioToMarkup(it, clip), "Flag voice note");
+  });
 
   // A rectangle dragged for Snapshot View comes back on the bus; reopen the
   // Action dialog on the flag that asked for it, with the rect filled in.
@@ -306,6 +344,40 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
         <button className="tool" onClick={() => sel && setPropsFor(sel)} disabled={!sel} title="Flag properties">
           Properties
         </button>
+        <CameraCaptureButton
+          label="📷"
+          disabled={!sel}
+          title={sel ? "Capture or attach site photo to selected flag" : "Select a flag first"}
+          onCaptured={(ph) => sel && patchFlagMedia(sel, (it) => addPhotoToMarkup(it, ph), "Flag photo")}
+          onError={(msg) => setError(msg)}
+        />
+        <button
+          type="button"
+          className={`tool${voiceRec.recording ? " sel" : ""}`}
+          aria-pressed={voiceRec.recording}
+          disabled={!sel || voiceRec.busy}
+          title={
+            voiceRec.recording
+              ? "Stop and attach voice note to flag"
+              : sel
+                ? "Record voice note on selected flag"
+                : "Select a flag first"
+          }
+          onClick={() => {
+            if (voiceRec.recording) {
+              voiceRec.stop();
+            } else if (sel) {
+              flagVoiceTargetRef.current = sel;
+              void voiceRec.start();
+            }
+          }}
+        >
+          {voiceRec.recording
+            ? `■ ${formatAudioDuration(voiceRec.elapsedSec)}/${formatAudioDuration(MAX_VOICE_NOTE_SECONDS)}`
+            : voiceRec.busy
+              ? "Saving…"
+              : "🎙"}
+        </button>
         {shownViews.length > 1 && (
           <>
             <button className="tool" onClick={() => stepFlag(-1)} title="Previous flag">
@@ -376,6 +448,9 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
         </div>
       )}
       {error && <p className="pnl-note err" onClick={() => setError(null)}>{error}</p>}
+      {voiceRec.error && (
+        <p className="pnl-note err" onClick={voiceRec.clearError}>{voiceRec.error}</p>
+      )}
       <div className="pnl-body pnl-scroll" onContextMenu={bgMenu.open}>
         {!activeDocId ? (
           <p className="pnl-note">Open a document to see its flags.</p>
@@ -430,6 +505,16 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
                     {v.title}
                   </span>
                   <span className="pnl-flag-page">p. {resolvePageLabel(activeDocId, v.page, null)}</span>
+                  {(v.photos?.length ?? 0) > 0 && (
+                    <span className="pnl-photo-badge" title={`${v.photos!.length} photo${v.photos!.length === 1 ? "" : "s"}`}>
+                      📷 {v.photos!.length}
+                    </span>
+                  )}
+                  {(v.audioNotes?.length ?? 0) > 0 && (
+                    <span className="pnl-photo-badge" title={`${v.audioNotes!.length} voice note${v.audioNotes!.length === 1 ? "" : "s"}`}>
+                      🎙 {v.audioNotes!.length}
+                    </span>
+                  )}
                   {/* §1576: linked flags carry a symbol, unlinked ones don't. */}
                   {v.linked && <span className="pnl-flag-link" title="Linked to page marker">⛓</span>}
                 </button>
@@ -449,9 +534,14 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
       )}
       <PanelMenu anchor={bgMenu.anchor} items={bgItems} onClose={bgMenu.close} />
       <FlagPropertiesDialog
-        flag={propsFor}
+        flag={activeFlag}
         onClose={() => setPropsFor(null)}
         onApply={(p, asDefault) => propsFor && applyProps(propsFor, p, asDefault)}
+        onAddPhoto={(f, ph) => patchFlagMedia(f, (it) => addPhotoToMarkup(it, ph), "Flag photo")}
+        onRemovePhoto={(f, pid) => patchFlagMedia(f, (it) => removePhotoFromMarkup(it, pid), "Remove flag photo")}
+        onAddAudio={(f, clip) => patchFlagMedia(f, (it) => addAudioToMarkup(it, clip), "Flag voice note")}
+        onRemoveAudio={(f, aid) => patchFlagMedia(f, (it) => removeAudioFromMarkup(it, aid), "Remove voice note")}
+        onRenameAudio={(f, aid, lbl) => patchFlagMedia(f, (it) => updateAudioLabel(it, aid, lbl), "Rename voice note")}
       />
       <FlagActionDialog
         flag={actionFor}

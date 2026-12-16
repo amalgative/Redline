@@ -19,6 +19,28 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.3 R — 2026-12-16
+### Added
+
+- **Office format exports & Quantity Link (`.xlsx`)**: zero-dependency export to **Spreadsheet (`.xlsx`)**, **Document (`.docx`)**, and **Presentation (`.pptx`)** from **File ▸ Export**, plus live workbook cell binding and formula-preserving takeoff updates via **File ▸ Markup List ▸ Quantity Link (`.xlsx)…**.
+- **Typed & formula custom columns**: configure **Number** (with prefix/suffix), **Date**, and **Formula** (referencing measurements, counts, and other columns like `Area * [Unit Cost]`) custom columns in **Settings ▸ Tools ▸ Columns**, with live formula validation, **Markups List** inline editing, **mk-subtotals** footer aggregation, and spreadsheet formula export.
+- **PDF embedded image editing**: select, move, resize, replace, delete, or insert raster images directly in page content streams via **Edit ▸ PDF Content ▸ Edit Images** and **Insert Image…** with single-step undo recovery.
+- **Field camera capture & voice notes**: attach camera photos and audio voice recordings directly to markups and flags from the **Field Quick Bar**, **Properties** panel, **Flags** panel, and **Flag Properties** dialog, with playback controls and inclusion in summary reports.
+- **Read Out Loud & visual Reading Order**: listen to extracted document text per page or forward from the cursor with voice/rate controls via **View ▸ Read Out Loud**, and inspect detected block reading sequence directly on sheets with **View ▸ Reading Order Overlay** (and shortcut actions in **Document ▸ Accessibility…**).
+- **Multi-document Visual Search**: search symbol templates across **Open Docs** and the **Current Set** in addition to the active document or current page.
+
+### Changed
+
+- **Scrollbars & color-scheme synchronization**: unified dropdown menu, submenu, and side-panel scrollbars across **Light**, **Dark**, and **OLED** themes and synced document `color-scheme` metadata cleanly.
+
+### Fixed
+
+- **Field Quick Bar & Read Out Loud overlap**: automatically lift the floating **Field Quick Bar** above the docked **Read Out Loud** playback bar when both are open simultaneously.
+
+### Removed
+
+---
+
 ## 0.9.2 R — 2026-12-16
 ### Added
 

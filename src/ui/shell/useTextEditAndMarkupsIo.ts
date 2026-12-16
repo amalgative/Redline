@@ -7,13 +7,14 @@ import { buildPageSpace } from "../../engine/export/pageSpace";
 import { parseMarkupsPayload } from "../../engine/export/pdf/payloadData";
 import { newId, type Markup } from "../../engine/scene/markup";
 import { bus } from "../../ipc/bus";
-import { pickTextFile, saveTextViaPicker } from "../../ipc/commands";
+import { pickSaveAnyFile, pickTextFile, saveTextViaPicker, writeFileBytes } from "../../ipc/commands";
 import { useCalibrationStore } from "../../state/calibrationStore";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { useEditParagraphStore, type ParagraphSelection } from "../../state/editParagraphStore";
 import { useFlagsStore } from "../../state/flagsStore";
 import { useLinksStore } from "../../state/linksStore";
 import { sceneOf, useSceneStore } from "../../state/sceneStore";
+import { useSettingsStore } from "../../state/settingsStore";
 import { useSpacesStore } from "../../state/spacesStore";
 import { useXfdfVaultStore } from "../../state/xfdfVaultStore";
 
@@ -128,15 +129,34 @@ export function useTextEditAndMarkupsIo({ setError, setNotice }: TextEditAndMark
   );
 
   const exportMarkups = useCallback(
-    async (format: MarkupsExportFormat) => {
+    async (format: MarkupsExportFormat | "xlsx") => {
       const active = useDocumentsStore.getState().getActive();
       if (!active) return;
       try {
         setError(null);
         const scene = sceneOf(useSceneStore.getState(), active.id);
+        const base = (active.name || "markups").replace(/\.pdf$/i, "");
+        if (format === "xlsx") {
+          const { buildMarkupsXlsx } = await import("../../engine/export/exportXlsx");
+          const bytes = buildMarkupsXlsx({
+            markups: scene.markups,
+            calibration: useCalibrationStore.getState().ofDoc(active.id),
+            spaces: useSpacesStore.getState().ofDoc(active.id).spaces,
+            customColumns: useSettingsStore.getState().settings.markupCustomColumns,
+            title: active.name || base,
+          });
+          const target = await pickSaveAnyFile(`${base}-markups.xlsx`);
+          if (!target) return;
+          await writeFileBytes(
+            target,
+            bytes,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          );
+          setNotice(`Exported ${scene.markups.length} markup${scene.markups.length === 1 ? "" : "s"} to ${target}.`);
+          return;
+        }
         const { serializeMarkups, MARKUPS_EXPORT_META } = await import("../../engine/export/markupsExport");
         const meta = MARKUPS_EXPORT_META[format];
-        const base = (active.name || "markups").replace(/\.pdf$/i, "");
         let text: string;
         if (format === "xfdf") {
           const [{ exportXfdf }, pageSpace] = await Promise.all([
@@ -159,16 +179,24 @@ export function useTextEditAndMarkupsIo({ setError, setNotice }: TextEditAndMark
             );
           }
         } else {
-          text = serializeMarkups(format, {
-            markups: scene.markups,
-            layers: scene.layers,
-            activeLayerId: scene.activeLayerId,
-            calibration: useCalibrationStore.getState().ofDoc(active.id),
-            flags: useFlagsStore.getState().ofDoc(active.id),
-            links: useLinksStore.getState().ofDoc(active.id),
-            spaces: useSpacesStore.getState().ofDoc(active.id),
-            xfdfVault: useXfdfVaultStore.getState().ofDoc(active.id),
-          });
+          const cal = useCalibrationStore.getState().ofDoc(active.id);
+          text = serializeMarkups(
+            format,
+            {
+              markups: scene.markups,
+              layers: scene.layers,
+              activeLayerId: scene.activeLayerId,
+              calibration: cal,
+              flags: useFlagsStore.getState().ofDoc(active.id),
+              links: useLinksStore.getState().ofDoc(active.id),
+              spaces: useSpacesStore.getState().ofDoc(active.id),
+              xfdfVault: useXfdfVaultStore.getState().ofDoc(active.id),
+            },
+            {
+              customColumns: useSettingsStore.getState().settings.markupCustomColumns,
+              calibration: cal,
+            },
+          );
         }
         await saveTextViaPicker(`${base}-markups.${meta.ext}`, meta.ext, text, meta.mime);
       } catch (e) {

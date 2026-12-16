@@ -26,6 +26,8 @@ import { useSettingsStore } from "../../state/settingsStore";
 import { PanelMenu, actionItem, uiItem, usePanelMenu } from "./panelMenu";
 import { useCollabStore } from "../useCollabSession";
 import { currentAuthor, useAuthorStore } from "../../state/authorStore";
+import type { MarkupCustomColumn, MarkupCustomColumnType } from "../../engine/settings/schema";
+import { evaluateCustomColumn, formatCustomNumber } from "../../engine/scene/customColumns";
 import { labelPatch, markupLabel } from "../../engine/scene/markupLabel";
 import { displayRows, groupRows } from "./markupGroups";
 import { arrangementOf, removeView, saveView, updateView, type ListArrangement, type MarkupListView } from "./markupViews";
@@ -126,22 +128,107 @@ export function MarkupsListPanel() {
   // arranged by the user's display order (unordered columns keep their natural
   // order after the ordered ones; the always-on # column stays pinned first).
   const customCols = useSettingsStore((s) => s.settings.markupCustomColumns);
+  const docCal = useCalibrationStore((s) => (activeDocId ? s.ofDoc(activeDocId) : null));
   const allColumns = useMemo<ColumnDef[]>(() => {
-    const custom: ColumnDef[] = customCols.map((cc) => ({
-      id: `custom:${cc.id}`,
-      label: cc.name || "(unnamed)",
-      tdClass: "mk-custom",
-      render: (m, c) => (
-        <EditableCell value={m.custom?.[cc.id] ?? ""} onCommit={(v) => c.setCustom(m, cc.id, v)} />
-      ),
-      sort: (m) => m.custom?.[cc.id] ?? "",
-    }));
+    const custom: ColumnDef[] = customCols.map((cc) => {
+      const colType = cc.type ?? "text";
+      const isNum = colType === "number" || colType === "formula";
+      return {
+        id: `custom:${cc.id}`,
+        label: cc.name || "(unnamed)",
+        tdClass: isNum ? "mk-custom mk-num" : "mk-custom",
+        render: (m, c) => {
+          const raw = m.custom?.[cc.id] ?? "";
+          if (colType === "checkbox") {
+            const checked = raw === "true" || raw === "1" || raw.toLowerCase() === "yes";
+            return (
+              <input
+                type="checkbox"
+                checked={checked}
+                aria-label={cc.name || "Checkbox"}
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => c.setCustom(m, cc.id, e.target.checked ? "true" : "")}
+              />
+            );
+          }
+          if (colType === "choice") {
+            const opts = cc.choices ?? [];
+            return (
+              <select
+                className="mk-edit-input"
+                value={raw}
+                aria-label={cc.name || "Choice"}
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => c.setCustom(m, cc.id, e.target.value)}
+              >
+                <option value="">—</option>
+                {opts.map((opt) => (
+                  <option key={opt} value={opt}>{opt}</option>
+                ))}
+                {raw && !opts.includes(raw) && <option value={raw}>{raw}</option>}
+              </select>
+            );
+          }
+          if (colType === "date") {
+            return (
+              <input
+                type="date"
+                className="mk-edit-input"
+                value={raw}
+                aria-label={cc.name || "Date"}
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => c.setCustom(m, cc.id, e.target.value)}
+              />
+            );
+          }
+          if (colType === "formula") {
+            const ev = evaluateCustomColumn(cc, m, customCols, docCal);
+            return (
+              <span
+                className={ev.error ? "mk-editable mk-formula-err" : "mk-editable"}
+                title={ev.error ? `${ev.error} (${cc.formula ?? ""})` : `${cc.formula ?? ""}`}
+              >
+                {ev.text || "—"}
+              </span>
+            );
+          }
+          if (colType === "number") {
+            const ev = evaluateCustomColumn(cc, m, customCols, docCal);
+            return (
+              <EditableCell
+                value={ev.text}
+                editValue={raw}
+                onCommit={(v) => c.setCustom(m, cc.id, v)}
+              />
+            );
+          }
+          return (
+            <EditableCell value={raw} onCommit={(v) => c.setCustom(m, cc.id, v)} />
+          );
+        },
+        sort: (m) => {
+          if (isNum) {
+            return evaluateCustomColumn(cc, m, customCols, docCal).num ?? Number.NEGATIVE_INFINITY;
+          }
+          if (colType === "checkbox") {
+            const raw = m.custom?.[cc.id] ?? "";
+            return raw === "true" || raw === "1" || raw.toLowerCase() === "yes" ? 1 : 0;
+          }
+          return m.custom?.[cc.id] ?? "";
+        },
+        ...(isNum
+          ? {
+              group: (m) => evaluateCustomColumn(cc, m, customCols, docCal).text || "",
+            }
+          : {}),
+      };
+    });
     const cols = [...BUILTIN_COLUMNS, ...custom];
     const pos = new Map(colOrder.map((id, i) => [id, i]));
     const rank = (c: ColumnDef, i: number) =>
       c.alwaysOn ? -1 : pos.has(c.id) ? pos.get(c.id)! : cols.length + i;
     return cols.map((c, i) => ({ c, r: rank(c, i) })).sort((a, b) => a.r - b.r).map((x) => x.c);
-  }, [customCols, colOrder]);
+  }, [customCols, docCal, colOrder]);
 
   const isVisible = (c: ColumnDef) => colVis[c.id] ?? c.defaultVisible !== false;
   const visibleColumns = useMemo(
@@ -347,9 +434,10 @@ export function MarkupsListPanel() {
     setEditing({ id: m.id, col, ids });
   };
   /** A custom column made from the list's own column menu — created AND shown. */
-  const addCustomColumn = (name: string) => {
+  const addCustomColumn = (name: string, type: MarkupCustomColumnType = "text") => {
     const id = crypto.randomUUID();
-    useSettingsStore.getState().update((st) => ({ ...st, markupCustomColumns: [...st.markupCustomColumns, { id, name }] }));
+    const nextCol: MarkupCustomColumn = { id, name, type };
+    useSettingsStore.getState().update((st) => ({ ...st, markupCustomColumns: [...st.markupCustomColumns, nextCol] }));
     setColVis(`custom:${id}`, true);
   };
   const setCustom = (m: Markup, colId: string, value: string) => {
@@ -663,13 +751,14 @@ export function MarkupsListPanel() {
         m.comments ?? "",
         markupLabel(m),
         ...Object.values(m.custom ?? {}),
+        ...customCols.map((cc) => evaluateCustomColumn(cc, m, customCols, docCal).text),
       ]
         .join(" ")
         .toLowerCase()
         .includes(q),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [markups, q, bookmarkMap, rt?.pageLabels]);
+  }, [markups, q, bookmarkMap, rt?.pageLabels, customCols, docCal]);
 
   // View-only sort (never mutates scene order). Stable: ties keep insertion
   // order. The row number (#) then reflects the sorted position.
@@ -702,6 +791,50 @@ export function MarkupsListPanel() {
       else next.add(key);
       return next;
     });
+
+  const totalCustomCols = useMemo(
+    () =>
+      customCols.filter((cc) => {
+        const t = cc.type ?? "text";
+        return (t === "number" || t === "formula") && cc.includeInTotal !== false && shows(`custom:${cc.id}`);
+      }),
+    // shows closes over visibleColumns; keep aligned
+    [customCols, visibleColumns], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
+  const customTotalsFor = (scope: readonly Markup[]) =>
+    totalCustomCols
+      .map((cc) => {
+        let sum = 0;
+        let count = 0;
+        for (const m of scope) {
+          const ev = evaluateCustomColumn(cc, m, customCols, docCal);
+          if (ev.num !== null && Number.isFinite(ev.num)) {
+            sum += ev.num;
+            count++;
+          }
+        }
+        return count > 0 ? { id: cc.id, name: cc.name || "(unnamed)", text: formatCustomNumber(sum, cc) } : null;
+      })
+      .filter((x): x is { id: string; name: string; text: string } => x !== null);
+
+  const groupedMarkups = useMemo(() => {
+    if (!groupCol) return new Map<string, Markup[]>();
+    const ctx: ColCtx = { bookmarkOf: (p) => bookmarkMap.get(p) ?? "", pageLabelOf, layerNameOf, calOf, units };
+    const keyOf = (m: Markup) => (groupCol.group ? groupCol.group(m, ctx) : String(groupCol.sort!(m, ctx)));
+    const map = new Map<string, Markup[]>();
+    for (const m of sortedMarkups) {
+      const k = keyOf(m);
+      let list = map.get(k);
+      if (!list) {
+        list = [];
+        map.set(k, list);
+      }
+      list.push(m);
+    }
+    return map;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sortedMarkups, groupCol, bookmarkMap, rt?.pageLabels, customCols, docCal]);
 
   const subtotals = useMemo(() => {
     const scope = selected.size > 0 ? sortedMarkups.filter((m) => selected.has(m.id)) : sortedMarkups;
@@ -752,13 +885,15 @@ export function MarkupsListPanel() {
         }
       }
     }
+    const customTotals = customTotalsFor(scope);
     if (
       lenCount === 0 &&
       uncalLenCount === 0 &&
       areaCount === 0 &&
       uncalAreaCount === 0 &&
       volCount === 0 &&
-      countTotal === 0
+      countTotal === 0 &&
+      customTotals.length === 0
     ) {
       return null;
     }
@@ -783,8 +918,10 @@ export function MarkupsListPanel() {
             : totalVolDisplay.toFixed(units.decimalPlaces)
           : null,
       countTotal,
+      customTotals,
     };
-  }, [sortedMarkups, selected, calOf, units]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sortedMarkups, selected, calOf, units, totalCustomCols, customCols, docCal]);
 
   /**
    * **The panel's BACKGROUND menu — what a right-click on empty space offers.**
@@ -1003,6 +1140,7 @@ export function MarkupsListPanel() {
           )}
           {shownRows.map((shown) => {
             if (shown.kind === "group") {
+              const gTotals = customTotalsFor(groupedMarkups.get(shown.key) ?? []);
               return (
                 <tr
                   key={`group:${shown.key}`}
@@ -1017,6 +1155,11 @@ export function MarkupsListPanel() {
                       {groupCol?.label}: {shown.key || "(none)"}
                     </span>
                     <span className="mk-group-count">{shown.count}</span>
+                    {gTotals.length > 0 && (
+                      <span className="mk-group-totals">
+                        {gTotals.map((gt) => `${gt.name}: ${gt.text}`).join(" · ")}
+                      </span>
+                    )}
                   </td>
                 </tr>
               );
@@ -1245,6 +1388,9 @@ export function MarkupsListPanel() {
           {subtotals.areaText && <span>Area {subtotals.areaText}</span>}
           {subtotals.volumeText && <span>Volume {subtotals.volumeText}</span>}
           {subtotals.countTotal > 0 && <span>Count {subtotals.countTotal}</span>}
+          {subtotals.customTotals.map((ct) => (
+            <span key={ct.id}>{ct.name} {ct.text}</span>
+          ))}
         </div>
       )}
       {rowMenu && (() => {

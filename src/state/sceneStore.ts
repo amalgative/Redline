@@ -66,6 +66,9 @@ export type ToolId =
   // Click a LINE of the drawing's own text to re-wrap its paragraph (spec.md §45.2).
   // ⚠ Creates no markup; rewrites the document's bytes, like Edit Text.
   | "editparagraph"
+  // Click, move, resize, replace, delete, or insert embedded raster images directly
+  // in the PDF content stream (`engine/edit/pageImages.ts`).
+  | "editimage"
   | "formfield"
   // Drag a rectangle to define a clickable hyperlink area (Feature_list §1736).
   // Creates no markup — hyperlinks live in linksStore, not the scene.

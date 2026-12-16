@@ -39,6 +39,7 @@ export const TOOL_HINTS: Record<string, string> = {
   zoom: "Click to zoom in · Ctrl/Alt-click to zoom out · drag a box to zoom to it",
   // §45.2 — three gestures, none of them guessable.
   editparagraph: "Click a line of the drawing's text to pick its paragraph · Shift-click adds or removes a line · click the paragraph again, or press Enter, to edit it",
+  editimage: "Click an embedded image to select · drag to move or drag handles to resize · Delete removes · Esc finishes",
   formfield: "Drag a box to place the form field · Esc to cancel",
 };
 

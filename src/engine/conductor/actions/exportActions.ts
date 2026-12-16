@@ -149,18 +149,26 @@ export function registerExportActions(): void {
       // ⚠ The FULL payload, not just markups. JSON is the round-trip format:
       // dropping calibration, flags, links or spaces here would give a file
       // that imports cleanly and has quietly lost the measurement scale.
-      const text = serializeMarkups(format as MarkupsExportFormat, {
-        markups: scene.markups,
-        layers: scene.layers,
-        activeLayerId: scene.activeLayerId,
-        calibration: useCalibrationStore.getState().ofDoc(id),
-        flags: useFlagsStore.getState().ofDoc(id),
-        links: useLinksStore.getState().ofDoc(id),
-        spaces: useSpacesStore.getState().ofDoc(id),
-        // R5 — another reviewer's un-modelled annotations, carried verbatim so
-        // an import→export cycle does not delete their comments.
-        xfdfVault: useXfdfVaultStore.getState().ofDoc(id),
-      });
+      const cal = useCalibrationStore.getState().ofDoc(id);
+      const text = serializeMarkups(
+        format as MarkupsExportFormat,
+        {
+          markups: scene.markups,
+          layers: scene.layers,
+          activeLayerId: scene.activeLayerId,
+          calibration: cal,
+          flags: useFlagsStore.getState().ofDoc(id),
+          links: useLinksStore.getState().ofDoc(id),
+          spaces: useSpacesStore.getState().ofDoc(id),
+          // R5 — another reviewer's un-modelled annotations, carried verbatim so
+          // an import→export cycle does not delete their comments.
+          xfdfVault: useXfdfVaultStore.getState().ofDoc(id),
+        },
+        {
+          customColumns: useSettingsStore.getState().settings.markupCustomColumns,
+          calibration: cal,
+        },
+      );
       if (path) {
         requireFileWrites("the markup list");
         await writeTextFile(path, text);
@@ -197,7 +205,13 @@ export function registerExportActions(): void {
       const { buildSummary, renderSummaryPdf } = await import("../../export/summaryReport");
       const summary = buildSummary(
         scene.markups,
-        { title: reportTitle, onlyWithComments: onlyWithComments ?? false, groupBy },
+        {
+          title: reportTitle,
+          onlyWithComments: onlyWithComments ?? false,
+          groupBy,
+          customColumns: useSettingsStore.getState().settings.markupCustomColumns,
+          calibration: useCalibrationStore.getState().ofDoc(id),
+        },
         (p) => resolvePageLabel(id, p, labels),
       );
       const bytes = await renderSummaryPdf(summary, {

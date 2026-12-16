@@ -79,6 +79,18 @@ export {
   type ToolDefaults,
   type Units,
 } from "./subSchemas";
+
+/** Supported types for user-defined Markups List columns. */
+export const MarkupCustomColumnTypeSchema = z.enum([
+  "text",
+  "number",
+  "choice",
+  "checkbox",
+  "date",
+  "formula",
+]);
+export type MarkupCustomColumnType = z.infer<typeof MarkupCustomColumnTypeSchema>;
+
 const UserSettingsObject = z.object({
   version: z.number().int().catch(1),
   app: AppSchema,
@@ -272,9 +284,21 @@ const UserSettingsObject = z.object({
   /** User-customizable Markups List review statuses (the "" = none option is
    *  always available implicitly and is not stored here). */
   markupStatuses: survivors(z.string()).catch(DEFAULT_STATUSES).default(DEFAULT_STATUSES),
-  /** User-defined Markups List columns. Each markup stores its per-column value
-   *  in `markup.custom[id]`. */
-  markupCustomColumns: survivors(z.object({ id: z.string(), name: z.string().catch("") }))
+/** User-defined Markups List columns. Each markup stores its per-column value
+   *  in `markup.custom[id]` (formula columns compute dynamically from row data). */
+  markupCustomColumns: survivors(
+    z.object({
+      id: z.string(),
+      name: z.string().catch(""),
+      type: MarkupCustomColumnTypeSchema.catch("text").optional(),
+      decimals: z.number().int().min(0).max(6).catch(2).optional(),
+      currency: z.string().max(6).catch("").optional(),
+      unit: z.string().max(16).catch("").optional(),
+      choices: z.array(z.string()).catch([]).optional(),
+      formula: z.string().catch("").optional(),
+      includeInTotal: z.boolean().catch(true).optional(),
+    }),
+  )
     .catch([])
     .default([]),
   /**

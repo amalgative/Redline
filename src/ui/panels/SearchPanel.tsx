@@ -18,6 +18,7 @@ import {
   suggestColor,
   templatePreview as makeTemplatePreview,
   type VisualHit,
+  type VisualSearchTarget,
 } from "../../engine/search/visualSearch";
 import { AddMarkupsCommand, ModifyMarkupsCommand } from "../../engine/commands/markupCommands";
 import { history } from "../../engine/commands/history";
@@ -288,15 +289,23 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
     setShowColors(true);
   };
 
+  const resolveVisualTargets = (): VisualSearchTarget[] => {
+    const active: VisualSearchTarget[] = targets
+      .filter((t) => t.pages.length > 0)
+      .map((t) => ({ docId: t.docId, pages: t.pages }));
+    if (active.length > 0) return active;
+    if (!activeDocId) return [];
+    const fallback = targets.find((t) => t.docId === activeDocId)?.pages ?? [];
+    return fallback.length ? [{ docId: activeDocId, pages: fallback }] : [];
+  };
+
   const startVisual = () => {
     if (!activeDocId || !template) return;
-    // Visual search reuses the scope's page list, so Current Page / Current
-    // Document / All Open behave the same way they do for text — but only for
-    // THIS document, since the template is a region of one of its pages.
-    const pages = targets.find((t) => t.docId === activeDocId)?.pages ?? [];
-    if (!pages.length) return;
+    const visualTargets = resolveVisualTargets();
+    const totalPages = visualTargets.reduce((n, t) => n + t.pages.length, 0);
+    if (!totalPages) return;
     setLimitNote(null);
-    const run = runVisualSearch(activeDocId, template.page, template.rect, pages, visual, {
+    const run = runVisualSearch(activeDocId, template.page, template.rect, visualTargets, visual, {
       onHits: (hits) => addVisualHits(hits),
       onProgress: (done, all) => setProgress(done, all),
       onDone: (cancelled) => finish(cancelled),
@@ -311,7 +320,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
               : "nothing crossed the selection",
         ),
     });
-    beginVisual(run, pages.length);
+    beginVisual(run, totalPages);
   };
 
   /** Jump to a visual match. */
@@ -384,20 +393,21 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
   };
 
   const startTemplateVisualSearch = () => {
-    if (!activeDocId || !activeTemplate || activeTemplate.symbols.length === 0) return;
-    const pages = targets.find((t) => t.docId === activeDocId)?.pages ?? [];
-    if (!pages.length) return;
+    if (!activeTemplate || activeTemplate.symbols.length === 0) return;
+    const visualTargets = resolveVisualTargets();
+    const totalPages = visualTargets.reduce((n, t) => n + t.pages.length, 0);
+    if (!totalPages) return;
     setLimitNote(null);
     const decoded = activeTemplate.symbols.map((s) => ({
       id: s.id,
       gray: decodeGrayPatch(s),
     }));
-    const run = runMultiSymbolVisualSearch(activeDocId, decoded, pages, visual, {
+    const run = runMultiSymbolVisualSearch(visualTargets, decoded, [], visual, {
       onHits: (hits) => addVisualHits(hits),
       onProgress: (done, all) => setProgress(done, all),
       onDone: (cancelled) => finish(cancelled),
     });
-    beginVisual(run, pages.length);
+    beginVisual(run, totalPages);
   };
 
   const syncLinkedLegend = (docId: string, addedSubjects: readonly string[]) => {
@@ -427,13 +437,11 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
    */
   const applyCountToChecked = () => {
     setMenuOpen(false);
-    if (!activeDocId) return;
     const picked = visibleVisualResults.filter((h) => checked.has(h.id));
     if (!picked.length) {
       setReport("No checked results.");
       return;
     }
-    const activeLayerId = useSceneStore.getState().scenes[activeDocId]?.activeLayerId ?? null;
     const fallback: AutoCountConfig = {
       subject: countSubject,
       label: countLabel,
@@ -455,19 +463,36 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
         });
       }
     }
-    const hasTemplateHits = picked.some((h) => !!h.symbolId);
-    const markups = hasTemplateHits
-      ? buildMultiSymbolAutoCountMarkups(picked, bySymbol, fallback, () => activeLayerId)
-      : buildAutoCountMarkups(picked, fallback, () => activeLayerId);
-    // Through the command stack, so one Ctrl+Z takes back the whole batch.
-    history.execute(new AddMarkupsCommand(activeDocId, markups as never, "Apply Auto-Count"));
-    if (autoLinkLegend) {
-      syncLinkedLegend(
-        activeDocId,
-        markups.map((m) => m.subject),
-      );
+    const byDoc = new Map<string, VisualHit[]>();
+    for (const h of picked) {
+      let arr = byDoc.get(h.docId);
+      if (!arr) {
+        arr = [];
+        byDoc.set(h.docId, arr);
+      }
+      arr.push(h);
     }
-    setReport(`${markups.length} count measurement${markups.length === 1 ? "" : "s"} applied.`);
+
+    let totalApplied = 0;
+    for (const [docId, docHits] of byDoc.entries()) {
+      const activeLayerId = useSceneStore.getState().scenes[docId]?.activeLayerId ?? null;
+      const hasTemplateHits = docHits.some((h) => !!h.symbolId);
+      const markups = hasTemplateHits
+        ? buildMultiSymbolAutoCountMarkups(docHits, bySymbol, fallback, () => activeLayerId)
+        : buildAutoCountMarkups(docHits, fallback, () => activeLayerId);
+      if (!markups.length) continue;
+      // Through the command stack, so one Ctrl+Z takes back each document's batch.
+      history.execute(new AddMarkupsCommand(docId, markups as never, "Apply Auto-Count"));
+      totalApplied += markups.length;
+      if (autoLinkLegend) {
+        syncLinkedLegend(
+          docId,
+          markups.map((m) => m.subject),
+        );
+      }
+    }
+    const docNote = byDoc.size > 1 ? ` across ${byDoc.size} documents` : "";
+    setReport(`${totalApplied} count measurement${totalApplied === 1 ? "" : "s"} applied${docNote}.`);
   };
 
   /** What's on, for the collapsed Options row — hiding a setting must not hide
@@ -968,15 +993,13 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
             onChange={(e) => setScope(e.target.value as SearchScope)}
           >
             {SCOPES.map((s) => (
-              <option key={s} value={s} disabled={!!SEARCH_SCOPE_DEFERRED[s] || s === "openDocs" || s === "recents" || s === "folder"}>
+              <option key={s} value={s} disabled={!!SEARCH_SCOPE_DEFERRED[s] || s === "recents" || s === "folder"}>
                 {SEARCH_SCOPE_LABELS[s]}
-                {s === "openDocs"
-                  ? " — this document only"
-                  : s === "recents" || s === "folder"
-                    ? " — text search only"
-                    : SEARCH_SCOPE_DEFERRED[s]
-                      ? " — not available"
-                      : ""}
+                {s === "recents" || s === "folder"
+                  ? " — text search only"
+                  : SEARCH_SCOPE_DEFERRED[s]
+                    ? " — not available"
+                    : ""}
               </option>
             ))}
           </select>
@@ -1563,6 +1586,10 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
             </p>
           ) : (
             visualGroups.map((g) => {
+              const multiVisualDoc = new Set(visualGroups.map((x) => x.docId)).size > 1;
+              const groupDocName = multiVisualDoc
+                ? (documents.find((d) => d.id === g.docId)?.name ?? g.docId)
+                : "";
               const allPageChecked = g.hits.every((h) => checked.has(h.id));
               const somePageChecked = !allPageChecked && g.hits.some((h) => checked.has(h.id));
               const togglePage = (on: boolean) => {
@@ -1574,7 +1601,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                 useSearchStore.setState({ checked: next });
               };
               return (
-                <div key={g.page} className="pnl-search-group">
+                <div key={`${g.docId}:${g.page}`} className="pnl-search-group">
                   <div className="pnl-subhead pnl-toolbar">
                     <label className="pnl-check" title="Check or uncheck all matches on this page">
                       <input
@@ -1586,7 +1613,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                         onChange={(e) => togglePage(e.target.checked)}
                       />
                       <span>
-                        p. {resolvePageLabel(activeDocId ?? "", g.page, null)} ({g.hits.length})
+                        {groupDocName ? `${groupDocName} · ` : ""}p. {resolvePageLabel(g.docId, g.page, null)} ({g.hits.length})
                       </span>
                     </label>
                   </div>

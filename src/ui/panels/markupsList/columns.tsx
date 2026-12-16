@@ -93,22 +93,26 @@ function ColorSwatch({ m, onColor }: { m: Markup; onColor?: (color: string) => v
  *  cancels on Escape. Used for user-editable columns (custom columns). */
 export function EditableCell({
   value,
+  editValue,
   onCommit,
   requested,
   onDone,
 }: {
   value: string;
+  /** Optional raw value shown while editing (e.g. unformatted number for Number columns). */
+  editValue?: string;
   onCommit: (v: string) => void;
   /** Open for typing without the double-click — a menu's Rename or Edit Label asked for it. */
   requested?: boolean;
   /** The edit ended, saved or not. Called AFTER `onCommit`, which may still need the request. */
   onDone?: () => void;
 }) {
+  const initialDraft = editValue ?? value;
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(value);
+  const [draft, setDraft] = useState(initialDraft);
   useEffect(() => {
-    if (!editing) setDraft(value);
-  }, [value, editing]);
+    if (!editing) setDraft(editValue ?? value);
+  }, [value, editValue, editing]);
   useEffect(() => {
     if (requested) setEditing(true);
   }, [requested]);
@@ -124,6 +128,7 @@ export function EditableCell({
         title={value || "Double-click to edit"}
         onDoubleClick={(e) => {
           e.stopPropagation();
+          setDraft(editValue ?? value);
           setEditing(true);
         }}
       >
@@ -143,7 +148,7 @@ export function EditableCell({
           onCommit(draft);
           end();
         } else if (e.key === "Escape") {
-          setDraft(value);
+          setDraft(editValue ?? value);
           end();
         }
       }}
@@ -423,6 +428,14 @@ export const BUILTIN_COLUMNS: ColumnDef[] = [
             title={`${m.photos!.length} attached site photo${m.photos!.length === 1 ? "" : "s"}`}
           >
             📷 {m.photos!.length}
+          </span>
+        )}
+        {(m.audioNotes?.length ?? 0) > 0 && (
+          <span
+            className="pnl-photo-badge"
+            title={`${m.audioNotes!.length} attached voice note${m.audioNotes!.length === 1 ? "" : "s"}`}
+          >
+            🎙 {m.audioNotes!.length}
           </span>
         )}
       </span>

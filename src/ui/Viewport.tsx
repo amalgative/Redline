@@ -81,11 +81,22 @@ import {
 } from "../engine/viewport/touchGestures";
 import {
   computeReplyBadges,
+  paintEditableImages,
+  paintReadingOrder,
   paintReplyIndicators,
   paintSearchHits,
   paintSignatureFields,
   paintViewportAids,
 } from "./viewport/viewportCanvasOverlays";
+import { loadReadingOrderForPage } from "../engine/a11y/speechController";
+import { useReadAloudStore } from "../state/readAloudStore";
+import {
+  runDeletePageImage,
+  runTransformPageImage,
+  scanDocumentImages,
+} from "../engine/edit/editImageRun";
+import type { PageImageItem } from "../engine/edit/pageImages";
+import { useEditImageStore } from "../state/editImageStore";
 import { getTool } from "../engine/tools/tools";
 import { defaultOrigin, originRefusal, type PageOrigin } from "../engine/measure/pageOrigin";
 import { regionAt, resolveCalibration } from "../engine/measure/calibration";
@@ -501,6 +512,13 @@ export function Viewport({
   const [formEditor, setFormEditor] = useState<ActiveFormEditor | null>(null);
   const formDragRef = useRef<{
     field: FormField;
+    handle: FormHandle;
+    startPt: Point;
+    orig: FormRect;
+    rect: FormRect;
+  } | null>(null);
+  const imgDragRef = useRef<{
+    item: PageImageItem;
     handle: FormHandle;
     startPt: Point;
     orig: FormRect;
@@ -2082,6 +2100,8 @@ export function Viewport({
           canonToScreen,
         },
       );
+      paintEditableImages(ctx, docIdRef.current, new Set(sheetsToDraw().map((sh) => sh.box.page)), canonToScreen);
+      paintReadingOrder(ctx, docIdRef.current, new Set(sheetsToDraw().map((sh) => sh.box.page)), canonToScreen);
       drawSignatureFields(ctx);
       drawHyperlinks(ctx);
       drawSearchHits(ctx);
@@ -2690,6 +2710,15 @@ export function Viewport({
     (page: RenderedPage) => {
       pageRef.current = page;
       shownPageRef.current = pageIndexRef.current;
+      if (useSceneStore.getState().activeTool === "editimage") {
+        const eis = useEditImageStore.getState();
+        if (eis.docId !== docIdRef.current || eis.page !== pageIndexRef.current) {
+          void scanDocumentImages(docIdRef.current, pageIndexRef.current);
+        }
+      }
+      if (useReadAloudStore.getState().readingOrderVisible) {
+        void loadReadingOrderForPage(docIdRef.current, pageIndexRef.current);
+      }
       const stack = stackRef.current;
       if (!stack) return;
       const { w, h } = stack.cssSize;
@@ -2803,11 +2832,24 @@ export function Viewport({
           disarmSignPlacement();
         }
         getTool(prevToolRef.current).cancel();
+        if (prevToolRef.current === "editimage" && at !== "editimage") {
+          useEditImageStore.getState().clearActive();
+        }
         prevToolRef.current = at;
+        if (at === "editimage") {
+          void scanDocumentImages(docIdRef.current, pageIndexRef.current);
+        }
         if (at !== "select") setFormEditor(null);
         drawGhostRef.current();
       }
       drawMarkupsRef.current();
+    });
+    const unsubEditImage = useEditImageStore.subscribe(() => drawGhostRef.current());
+    const unsubReadAloud = useReadAloudStore.subscribe(() => {
+      if (useReadAloudStore.getState().readingOrderVisible) {
+        void loadReadingOrderForPage(docIdRef.current, pageIndexRef.current);
+      }
+      drawGhostRef.current();
     });
     const unsubFormsUi = useFormsUiStore.subscribe((st) => {
       if (st.editFieldsMode) setFormEditor(null);
@@ -2841,6 +2883,8 @@ export function Viewport({
       unsubParagraph();
       unsubHeaders();
       unsubWatermark();
+      unsubEditImage();
+      unsubReadAloud();
       ro.disconnect();
       stack.destroy();
       stackRef.current = null;
@@ -3526,6 +3570,13 @@ export function Viewport({
       if (id === docId) {
         void loadSigWidgets();
         void loadFormFields();
+        useReadAloudStore.getState().clearDocBlocks(docId);
+        if (useReadAloudStore.getState().readingOrderVisible) {
+          void loadReadingOrderForPage(docId, pageIndexRef.current);
+        }
+        if (useSceneStore.getState().activeTool === "editimage") {
+          void scanDocumentImages(docId, pageIndexRef.current);
+        }
       }
     });
     const unsubSigsChanged = bus.on("signatures:changed", ({ docId: id }) => {
@@ -3551,6 +3602,10 @@ export function Viewport({
       // A logical index now maps to different source geometry.
       contentIndexRef.current = null;
       void loadFormFields();
+      useReadAloudStore.getState().clearDocBlocks(docId);
+      if (useSceneStore.getState().activeTool === "editimage") {
+        void scanDocumentImages(docId, pageOf());
+      }
       load(pageOf());
     });
     return () => {
@@ -3944,6 +3999,14 @@ export function Viewport({
       }
       if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
+        if (useSceneStore.getState().activeTool === "editimage") {
+          const st = useEditImageStore.getState();
+          const selImg = st.selectedId ? st.images.find((im) => im.id === st.selectedId) : undefined;
+          if (selImg && st.docId === id) {
+            void runDeletePageImage(id, selImg);
+          }
+          return;
+        }
         const ids = scene().selection;
         if (ids.length) history.execute(new DeleteMarkupsCommand(id, ids));
         return;
@@ -4266,6 +4329,42 @@ export function Viewport({
         }
       }
     }
+    if (useSceneStore.getState().activeTool === "editimage") {
+      const ptImg = docPoint(e);
+      const st = useEditImageStore.getState();
+      if (ptImg && st.docId === docIdRef.current && st.page === pageIndexRef.current) {
+        const curSel = st.selectedId ? st.images.find((im) => im.id === st.selectedId) : undefined;
+        const tolPt = 8 / Math.max(vpRef.current.scale, 0.1);
+        const selHandle = curSel ? hitFormHandle(curSel.rect, ptImg, tolPt) : null;
+        let hitItem: PageImageItem | undefined = selHandle ? curSel : undefined;
+        if (!hitItem) {
+          for (let i = st.images.length - 1; i >= 0; i--) {
+            const im = st.images[i]!;
+            if (
+              ptImg.x >= im.rect.x &&
+              ptImg.x <= im.rect.x + im.rect.width &&
+              ptImg.y >= im.rect.y &&
+              ptImg.y <= im.rect.y + im.rect.height
+            ) {
+              hitItem = im;
+              break;
+            }
+          }
+        }
+        if (hitItem) {
+          const handle = selHandle && hitItem.id === curSel?.id ? selHandle : "body";
+          st.setSelectedId(hitItem.id);
+          const orig = { ...hitItem.rect };
+          imgDragRef.current = { item: hitItem, handle, startPt: ptImg, orig, rect: orig };
+          (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+          drawGhostRef.current();
+          return;
+        }
+        st.setSelectedId(null);
+        drawGhostRef.current();
+      }
+      return;
+    }
     if (useSceneStore.getState().activeTool === "select" && useFormsUiStore.getState().editFieldsMode) {
       const fpt = docPoint(e);
       if (fpt) {
@@ -4473,6 +4572,32 @@ export function Viewport({
       scheduleLoupe(e.clientX - contRect.left, e.clientY - contRect.top);
     }
     // Hyperlink, signature-field, & form-field hover: highlight the region and update cursor
+    if (useSceneStore.getState().activeTool === "editimage" && !imgDragRef.current) {
+      const ptHover = docPoint(e);
+      const st = useEditImageStore.getState();
+      let nextCursor: string | null = null;
+      if (ptHover && st.docId === docIdRef.current && st.page === pageIndexRef.current) {
+        const curSel = st.selectedId ? st.images.find((im) => im.id === st.selectedId) : undefined;
+        const tolPt = 8 / Math.max(vpRef.current.scale, 0.1);
+        const h = curSel ? hitFormHandle(curSel.rect, ptHover, tolPt) : null;
+        if (h) nextCursor = cursorForFormHandle(h);
+        else {
+          for (let i = st.images.length - 1; i >= 0; i--) {
+            const im = st.images[i]!;
+            if (
+              ptHover.x >= im.rect.x &&
+              ptHover.x <= im.rect.x + im.rect.width &&
+              ptHover.y >= im.rect.y &&
+              ptHover.y <= im.rect.y + im.rect.height
+            ) {
+              nextCursor = "pointer";
+              break;
+            }
+          }
+        }
+      }
+      if (nextCursor !== formCursor) setFormCursor(nextCursor);
+    }
     if (useSceneStore.getState().activeTool === "select" && !formDragRef.current) {
       const hp = docPoint(e);
       const over = hp ? hyperlinkAt(hp)?.id ?? null : null;
@@ -4581,6 +4706,27 @@ export function Viewport({
       drawGhostRef.current();
       return;
     }
+    if (imgDragRef.current) {
+      const ptDrag = docPoint(e);
+      if (ptDrag) {
+        const drag = imgDragRef.current;
+        let next = applyFormDrag(drag.orig, drag.handle, ptDrag.x - drag.startPt.x, ptDrag.y - drag.startPt.y, 10);
+        if (e.shiftKey && drag.handle !== "body" && drag.orig.height > 0 && drag.orig.width > 0) {
+          const aspect = drag.orig.width / drag.orig.height;
+          if (drag.handle === "nw" || drag.handle === "ne" || drag.handle === "sw" || drag.handle === "se") {
+            const adjH = next.width / aspect;
+            if (drag.handle === "sw" || drag.handle === "se") {
+              next = { ...next, y: drag.orig.y + drag.orig.height - adjH, height: adjH };
+            } else {
+              next = { ...next, height: adjH };
+            }
+          }
+        }
+        drag.rect = next;
+        useEditImageStore.getState().setPreviewRect(next);
+      }
+      return;
+    }
     if (formDragRef.current) {
       const ptDrag = docPoint(e);
       if (ptDrag) {
@@ -4630,6 +4776,21 @@ export function Viewport({
     // pointerleave synthesises an up for it.
     const hadGesture = gestureRef.current;
     gestureRef.current = false;
+    if (imgDragRef.current) {
+      const drag = imgDragRef.current;
+      imgDragRef.current = null;
+      useEditImageStore.getState().setPreviewRect(null);
+      const moved =
+        Math.abs(drag.rect.x - drag.orig.x) > 0.5 ||
+        Math.abs(drag.rect.y - drag.orig.y) > 0.5 ||
+        Math.abs(drag.rect.width - drag.orig.width) > 0.5 ||
+        Math.abs(drag.rect.height - drag.orig.height) > 0.5;
+      if (moved) {
+        void runTransformPageImage(docIdRef.current, drag.item, drag.rect);
+      }
+      drawGhostRef.current();
+      return;
+    }
     if (formDragRef.current) {
       const drag = formDragRef.current;
       formDragRef.current = null;
@@ -5526,6 +5687,8 @@ export function Viewport({
             panning.current = null;
             zoomBoxRef.current = null;
             formDragRef.current = null;
+            imgDragRef.current = null;
+            useEditImageStore.getState().setPreviewRect(null);
             textDragRef.current = null;
             gestureRef.current = false;
             getTool(useSceneStore.getState().activeTool).cancel();

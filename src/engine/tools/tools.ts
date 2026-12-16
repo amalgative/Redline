@@ -66,6 +66,7 @@ const registry: Record<string, Tool> = {
   edittext: new PointPickTool("edittext", (ctx, p) => ctx.beginEditText?.(p)),
   // §45.2 — the same click, on a LINE; Shift is read off the pointer event that ended it.
   editparagraph: new PointPickTool("editparagraph", (ctx, p) => ctx.beginEditParagraph?.(p, !!ctx.modifiers?.shift)),
+  editimage: new PointPickTool("editimage", () => {}),
   formfield: new RegionPickTool("formfield", (ctx, r) => ctx.beginFormField?.(r)),
   visualregion: new RegionPickTool("visualregion", (ctx, r) => ctx.beginVisualRegion?.(r)),
   rectangle: new ShapeTool("rectangle", rectMarkup),

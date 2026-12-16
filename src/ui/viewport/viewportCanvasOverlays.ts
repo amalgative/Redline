@@ -22,6 +22,9 @@ import { useDocumentsStore } from "../../state/documentsStore";
 import { useSceneStore } from "../../state/sceneStore";
 import { useSearchStore } from "../../state/searchStore";
 import { useSettingsStore } from "../../state/settingsStore";
+import { useEditImageStore } from "../../state/editImageStore";
+import { useReadAloudStore } from "../../state/readAloudStore";
+import { formHandlePositions } from "./formFieldInteraction";
 
 export interface OverlaySigField {
   fieldName: string;
@@ -361,6 +364,120 @@ export function paintSearchHits(
       ctx.lineWidth = 1;
     }
     drawCanonRect(hit.page, hit.bounds);
+  }
+  ctx.restore();
+}
+
+/**
+ * Draw outlines + resize handles around embedded PDF images when the `editimage` tool is active.
+ */
+export function paintEditableImages(
+  ctx: CanvasRenderingContext2D,
+  docId: string,
+  shownPages: Set<number>,
+  canonToScreen: (x: number, y: number, page?: number) => { x: number; y: number },
+): void {
+  if (useSceneStore.getState().activeTool !== "editimage") return;
+  const st = useEditImageStore.getState();
+  if (st.docId !== docId || !shownPages.has(st.page) || st.images.length === 0) return;
+
+  ctx.save();
+  for (const im of st.images) {
+    const isSel = im.id === st.selectedId;
+    const r = isSel && st.previewRect ? st.previewRect : im.rect;
+    const a = canonToScreen(r.x, r.y, im.ref.page);
+    const b = canonToScreen(r.x + r.width, r.y + r.height, im.ref.page);
+    const x = Math.min(a.x, b.x);
+    const y = Math.min(a.y, b.y);
+    const w = Math.max(2, Math.abs(b.x - a.x));
+    const h = Math.max(2, Math.abs(b.y - a.y));
+
+    if (isSel) {
+      ctx.setLineDash([]);
+      ctx.fillStyle = "rgba(239, 74, 74, 0.12)";
+      ctx.strokeStyle = "#ef4a4a";
+      ctx.lineWidth = 2;
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeRect(x, y, w, h);
+
+      const handles = formHandlePositions(r);
+      ctx.fillStyle = "#ffffff";
+      ctx.strokeStyle = "#ef4a4a";
+      ctx.lineWidth = 1.5;
+      for (const pt of Object.values(handles)) {
+        const sp = canonToScreen(pt.x, pt.y, im.ref.page);
+        ctx.fillRect(sp.x - 4, sp.y - 4, 8, 8);
+        ctx.strokeRect(sp.x - 4, sp.y - 4, 8, 8);
+      }
+    } else {
+      ctx.setLineDash([5, 3]);
+      ctx.fillStyle = "rgba(59, 130, 246, 0.06)";
+      ctx.strokeStyle = "rgba(59, 130, 246, 0.78)";
+      ctx.lineWidth = 1.25;
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeRect(x, y, w, h);
+    }
+  }
+  ctx.restore();
+}
+
+/**
+ * Draw visual reading-order numbered blocks and active Read Out Loud highlight in screen space.
+ */
+export function paintReadingOrder(
+  ctx: CanvasRenderingContext2D,
+  docId: string,
+  shownPages: Set<number>,
+  canonToScreen: (x: number, y: number, page?: number) => { x: number; y: number },
+): void {
+  const st = useReadAloudStore.getState();
+  const showAll = st.readingOrderVisible;
+  const activePlaying = st.docId === docId && st.blockIndex >= 0 && st.status !== "idle";
+  if (!showAll && !activePlaying) return;
+
+  ctx.save();
+  for (const page of shownPages) {
+    const blocks = st.getPageBlocks(docId, page);
+    if (!blocks.length) continue;
+    for (let i = 0; i < blocks.length; i++) {
+      const blk = blocks[i]!;
+      const isActive = st.docId === docId && st.page === page && i === st.blockIndex;
+      if (!showAll && !isActive) continue;
+
+      const a = canonToScreen(blk.rect.x, blk.rect.y, page);
+      const b = canonToScreen(blk.rect.x + blk.rect.width, blk.rect.y + blk.rect.height, page);
+      const x = Math.min(a.x, b.x);
+      const y = Math.min(a.y, b.y);
+      const w = Math.max(4, Math.abs(b.x - a.x));
+      const h = Math.max(4, Math.abs(b.y - a.y));
+
+      if (isActive) {
+        ctx.setLineDash([]);
+        ctx.fillStyle = "rgba(239, 74, 74, 0.16)";
+        ctx.strokeStyle = "#ef4a4a";
+        ctx.lineWidth = 2;
+        ctx.fillRect(x, y, w, h);
+        ctx.strokeRect(x, y, w, h);
+      } else {
+        ctx.setLineDash([4, 3]);
+        ctx.fillStyle = "rgba(37, 99, 235, 0.08)";
+        ctx.strokeStyle = "rgba(37, 99, 235, 0.72)";
+        ctx.lineWidth = 1;
+        ctx.fillRect(x, y, w, h);
+        ctx.strokeRect(x, y, w, h);
+      }
+
+      if (showAll || isActive) {
+        const label = String(blk.index);
+        ctx.font = "600 10px system-ui, sans-serif";
+        const tw = Math.max(12, Math.ceil(ctx.measureText(label).width) + 8);
+        ctx.fillStyle = isActive ? "#ef4a4a" : "#2563eb";
+        ctx.fillRect(x, Math.max(0, y - 16), tw, 15);
+        ctx.fillStyle = "#ffffff";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, x + 4, Math.max(8, y - 8));
+      }
+    }
   }
   ctx.restore();
 }

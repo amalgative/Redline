@@ -565,8 +565,8 @@ const NOT_A_CLAIM: readonly string[] = [
   // was exempted — five others in the same sweep turned out to be FALSE and
   // were corrected instead of listed. An exemption is a claim that a line
   // asserts nothing; it is not a way to make a red guard green.
-  "summaryReport.ts:16", // hypothetical — "conflating the two WOULD leave it unbuilt", asserts nothing
-  "flags.ts:227", // corrected-history note (quotes the "unbuilt stubs" line it replaced)
+  "summaryReport.ts::unbuilt while looking finished.", // hypothetical — "conflating the two WOULD leave it unbuilt", asserts nothing
+  "flags.ts::are unbuilt stubs), so their actions", // corrected-history note (quotes the "unbuilt stubs" line it replaced)
   "runFlagAction.ts:15", // (16 → 15: two imports became one with revealOnPage, 2026-10-03) corrected-history note — "this used to say … unbuilt subsystems; both shipped"
   "publish.ts:19", // corrected-history — the §952/§537 naming gap, about a PAST mis-filing
   "sets.ts:23", // corrected-history — what the docstring used to list as unbuilt

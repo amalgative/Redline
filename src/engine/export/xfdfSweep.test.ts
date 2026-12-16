@@ -425,6 +425,7 @@ test("⚠⚠ every MarkupMeta field is swept, or exempted by name", () => {
     endAttach: "detailCallout.test.ts + xfdfFixtureSweep — 1 test fails without the emit",
     slope: "this file's own '§966 slope survives the XFDF round trip'",
     photos: "site photo payloads live in the .amed project and Markups Summary PDF appendix rather than XFDF streams",
+    audioNotes: "voice note audio payloads live in the .amed project and Markups Summary PDF details rather than XFDF streams",
     /**
      * ⚠⚠ **NOT COVERED, AND NOT CARRIED — `xfdf.ts` mentions `custom` zero
      * times.** A user's own Markups List column values are dropped silently on

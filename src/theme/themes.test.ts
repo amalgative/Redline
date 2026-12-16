@@ -4,6 +4,7 @@ import {
   THEME_PRESETS,
   THEME_TOKENS,
   UI_SCALES,
+  applyTheme,
   contrastColor,
   resolveTheme,
   type ThemeColors,
@@ -176,4 +177,30 @@ test("⚠ UI_SCALES: each value parses to its own scale, unique and ascending", 
   const scales = UI_SCALES.map((s) => s.scale);
   assert.deepEqual(scales, [...scales].sort((a, b) => a - b), "UI scales are not in ascending order");
   assert.ok(scales.includes(1), "there must be a 1× option");
+});
+
+test("applyTheme sets colorScheme and data-surface from resolved bgPanel luminance", () => {
+  const props = new Map<string, string>();
+  const style: { colorScheme: string; setProperty: (k: string, v: string) => void } = {
+    colorScheme: "",
+    setProperty: (k, v) => {
+      props.set(k, v);
+    },
+  };
+  const dataset: Record<string, string> = {};
+  const prevDoc = (globalThis as { document?: unknown }).document;
+  (globalThis as { document?: unknown }).document = { documentElement: { style, dataset } };
+  try {
+    applyTheme(THEME_PRESETS.dark);
+    assert.equal(style.colorScheme, "dark");
+    assert.equal(dataset.surface, "dark");
+    assert.ok(props.has("--border-strong"));
+
+    applyTheme(THEME_PRESETS.light);
+    assert.equal(style.colorScheme, "light");
+    assert.equal(dataset.surface, "light");
+  } finally {
+    if (prevDoc === undefined) delete (globalThis as { document?: unknown }).document;
+    else (globalThis as { document?: unknown }).document = prevDoc;
+  }
 });

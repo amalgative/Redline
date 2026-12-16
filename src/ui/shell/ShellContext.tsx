@@ -66,6 +66,12 @@ export interface ShellApi {
   undoEditText: () => void;
   /** §45.2 — arm the Edit Paragraph tool. */
   editParagraph: () => void;
+  /** Edit, move, resize, replace, or delete embedded PDF images. */
+  editImages: () => void;
+  /** Prompt user to embed a new image into the current page content stream. */
+  insertPdfImage: () => void;
+  /** Put back the last embedded-image content edit on this document. */
+  undoEditImage: () => void;
   extractPages: () => void;
   /** §1873 Page Setup — size + rotation over a page range. */
   pageSetup: () => void;
@@ -110,7 +116,7 @@ export interface ShellApi {
   /** §1905 Print Pages — the Print dialog, scoped to the Pages panel's selection. */
   printPages: () => void;
   /** F13 — File ▸ Export ▸ Image / Text, opened on the named format. */
-  exportAs: (format: "png" | "jpg" | "txt" | "html", range?: string) => void;
+  exportAs: (format: "png" | "jpg" | "txt" | "html" | "docx" | "pptx" | "xlsx", range?: string) => void;
   /** Sets ▸ Print Set (§1194). Opens the Print dialog over the active Set. */
   printSet: () => void;
   /** Document ▸ Headers & Footers (§267-271) — open the add/edit dialog. */
@@ -192,9 +198,11 @@ export interface ShellApi {
   saveDocumentAs: () => void;
   /** §58.1 — File ▸ Save a Copy as PDF/A…; opens the dialog. */
   saveCopyPdfA: () => void;
-  /** Export the active doc's markups to a file (JSON round-trips; CSV/MD/XML are
+  /** Export the active doc's markups to a file (JSON round-trips; CSV/MD/XML/XLSX are
    *  report views). */
-  exportMarkups: (format: MarkupsExportFormat) => void;
+  exportMarkups: (format: MarkupsExportFormat | "xlsx") => void;
+  /** File ▸ Markup List ▸ Quantity Link (.xlsx)… — sync takeoff totals into spreadsheet cells. */
+  openQuantityLink: () => void;
   /** Import markups from a JSON envelope into the active doc (undoable). */
   importMarkups: () => void;
   openSettings: (section?: { group: string; sub?: string }) => void;

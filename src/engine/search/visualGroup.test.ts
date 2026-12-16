@@ -49,6 +49,18 @@ test("groupVisualHits groups by page ascending and sorts by page geometry or sco
     byScore[0]!.hits.map((h) => h.id),
     ["p0-bottom", "p0-top-left", "p0-top-right"],
   );
+
+  // Hits across multiple open documents keep per-document page groups separate.
+  const multiDoc: VisualHit[] = [
+    hit("d1-p0", 0, { minX: 10, minY: 10, maxX: 20, maxY: 20 }, 0.9),
+    { ...hit("d2-p0", 0, { minX: 10, minY: 10, maxX: 20, maxY: 20 }, 0.85), docId: "doc-2" },
+    { ...hit("d2-p1", 1, { minX: 10, minY: 10, maxX: 20, maxY: 20 }, 0.8), docId: "doc-2" },
+  ];
+  const multiGrouped = groupVisualHits(multiDoc, "page");
+  assert.deepEqual(
+    multiGrouped.map((g) => `${g.docId}:${g.page}`),
+    ["doc-1:0", "doc-2:0", "doc-2:1"],
+  );
 });
 
 test("buildAutoCountMarkups applies takeoff metadata, label, style, and optional shared groupId", () => {

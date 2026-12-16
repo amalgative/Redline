@@ -6,9 +6,11 @@ import { uniqueDocumentName } from "../../engine/documents/uniqueName";
 import type { SummaryOptions } from "../../engine/export/summaryReport";
 import type { FlattenScope } from "../../engine/flatten/flatten";
 import { pickDocumentSource, pickSavePdf, readPdfBytes, writeFileBytes } from "../../ipc/commands";
+import { useCalibrationStore } from "../../state/calibrationStore";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { resolvePageLabel } from "../../state/pageModelStore";
 import { sceneOf, useSceneStore } from "../../state/sceneStore";
+import { useSettingsStore } from "../../state/settingsStore";
 import { fileNameOf } from "./appDocumentHelpers";
 
 interface DocumentActionsDeps {
@@ -86,7 +88,11 @@ export function useDocumentActions({
         const { buildSummary, renderSummaryPdf } = await import("../../engine/export/summaryReport");
         const summary = buildSummary(
           scene.markups,
-          opts,
+          {
+            ...opts,
+            customColumns: useSettingsStore.getState().settings.markupCustomColumns,
+            calibration: useCalibrationStore.getState().ofDoc(active.id),
+          },
           (p) => resolvePageLabel(active.id, p, labels),
         );
         const bytes = await renderSummaryPdf(

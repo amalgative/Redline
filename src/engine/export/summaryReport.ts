@@ -1,6 +1,10 @@
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { winAnsiSafe } from "./winAnsi";
-import type { Markup, MarkupPhoto } from "../scene/markup";
+import type { DocCalibration } from "../measure/calibration";
+import { evaluateCustomColumn, formatCustomNumber } from "../scene/customColumns";
+import type { Markup, MarkupAudio, MarkupPhoto } from "../scene/markup";
+import { formatAudioDuration } from "../scene/markupAudio";
+import type { MarkupCustomColumn } from "../settings/schema";
 
 /**
  * Markups Summary report (Feature_list.md §402, §1911, §210).
@@ -28,6 +32,9 @@ export interface SummaryOptions {
   title: string;
   /** Append attached markup site photos to the PDF summary (default: true). */
   includePhotos?: boolean;
+  /** Optional typed/formula custom columns to include in row details and totals. */
+  customColumns?: readonly MarkupCustomColumn[];
+  calibration?: DocCalibration | null;
 }
 
 export const DEFAULT_SUMMARY_OPTIONS: SummaryOptions = {
@@ -66,7 +73,9 @@ export interface SummaryRow {
   layer?: string;
   replies?: number;
   lastActivity?: string;
+  customValues?: { name: string; value: string }[];
   photos?: MarkupPhoto[];
+  audioNotes?: MarkupAudio[];
 }
 
 export interface SummaryGroup {
@@ -79,6 +88,7 @@ export interface Summary {
   total: number;
   /** Counts per subject — what a takeoff reader actually looks for. */
   bySubject: { subject: string; count: number }[];
+  customTotals?: { name: string; value: string }[];
 }
 
 /** How a page is named in the report; the caller resolves sheet labels. */
@@ -112,18 +122,31 @@ export function buildSummary(
   // Stable order first, so the numbering is reproducible between runs.
   const ordered = [...kept].sort((a, b) => a.page - b.page || (a.createdAt ?? 0) - (b.createdAt ?? 0));
 
-  const rows: SummaryRow[] = ordered.map((m, i) => ({
-    id: m.id,
-    index: i + 1,
-    type: m.type,
-    subject: m.subject ?? "",
-    author: m.author ?? "",
-    date: dateOf(m),
-    page: m.page,
-    comment: commentOf(m),
-    measurement: measurementOf(m),
-    ...(m.photos?.length ? { photos: m.photos } : {}),
-  }));
+  const customCols = opts.customColumns ?? [];
+  const cal = opts.calibration ?? null;
+
+  const rows: SummaryRow[] = ordered.map((m, i) => {
+    const customValues = customCols
+      .map((cc) => {
+        const ev = evaluateCustomColumn(cc, m, customCols, cal);
+        return ev.text ? { name: cc.name || "(unnamed)", value: ev.text } : null;
+      })
+      .filter((x): x is { name: string; value: string } => x !== null);
+    return {
+      id: m.id,
+      index: i + 1,
+      type: m.type,
+      subject: m.subject ?? "",
+      author: m.author ?? "",
+      date: dateOf(m),
+      page: m.page,
+      comment: commentOf(m),
+      measurement: measurementOf(m),
+      ...(customValues.length ? { customValues } : {}),
+      ...(m.photos?.length ? { photos: m.photos } : {}),
+      ...(m.audioNotes?.length ? { audioNotes: m.audioNotes } : {}),
+    };
+  });
 
   const key = (r: SummaryRow): string => {
     switch (opts.groupBy) {
@@ -157,11 +180,31 @@ export function buildSummary(
     counts.set(s, (counts.get(s) ?? 0) + 1);
   }
 
+  const customTotals = customCols
+    .filter((cc) => {
+      const t = cc.type ?? "text";
+      return (t === "number" || t === "formula") && cc.includeInTotal !== false;
+    })
+    .map((cc) => {
+      let sum = 0;
+      let count = 0;
+      for (const m of ordered) {
+        const ev = evaluateCustomColumn(cc, m, customCols, cal);
+        if (ev.num !== null && Number.isFinite(ev.num)) {
+          sum += ev.num;
+          count++;
+        }
+      }
+      return count > 0 ? { name: cc.name || "(unnamed)", value: formatCustomNumber(sum, cc) } : null;
+    })
+    .filter((x): x is { name: string; value: string } => x !== null);
+
   return {
     groups,
     total: rows.length,
     bySubject: [...counts].map(([subject, count]) => ({ subject, count }))
       .sort((a, b) => b.count - a.count || a.subject.localeCompare(b.subject)),
+    ...(customTotals.length ? { customTotals } : {}),
   };
 }
 
@@ -213,6 +256,13 @@ function detailOf(r: SummaryRow): string {
   if (r.color) parts.push(`Colour: ${r.color}`);
   if (r.replies !== undefined) parts.push(`${r.replies} repl${r.replies === 1 ? "y" : "ies"}`);
   if (r.lastActivity) parts.push(`Last activity: ${r.lastActivity}`);
+  if (r.customValues?.length) {
+    for (const cv of r.customValues) parts.push(`${cv.name}: ${cv.value}`);
+  }
+  if (r.audioNotes?.length) {
+    const durs = r.audioNotes.map((a) => formatAudioDuration(a.durationSec)).join(", ");
+    parts.push(`Voice notes: ${r.audioNotes.length} (${durs})`);
+  }
   return parts.join("  ·  ");
 }
 
@@ -271,6 +321,12 @@ export async function renderSummaryPdf(
     need(LINE * (summary.bySubject.length + 2));
     text("Totals by subject", 11, bold);
     for (const s of summary.bySubject) text(`${s.subject}: ${s.count}`, 9, font, 10);
+    y -= 6;
+  }
+  if (summary.customTotals?.length) {
+    need(LINE * (summary.customTotals.length + 2));
+    text("Custom column totals", 11, bold);
+    for (const ct of summary.customTotals) text(`${ct.name}: ${ct.value}`, 9, font, 10);
     y -= 6;
   }
 

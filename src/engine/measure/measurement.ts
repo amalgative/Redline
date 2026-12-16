@@ -176,7 +176,7 @@ function computeMeasurementBase(m: Markup, cal: ScaleCalibration | undefined): M
  * Checked before the type switch above, because the same ellipse is a plain
  * ellipse without the flag and a diameter measurement with it.
  */
-function interpretedMeasurement(m: Markup, cal: ScaleCalibration | undefined): Measurement | null {
+export function interpretedMeasurement(m: Markup, cal: ScaleCalibration | undefined): Measurement | null {
   switch (m.measureAs) {
     case "diameter":
       if (m.type !== "ellipse") return null;

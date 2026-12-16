@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import type { MarkupCustomColumnType } from "../../../engine/settings/schema";
 import { Tooltip } from "../../common/Tooltip";
 import type { ColumnDef } from "./columns";
 import { viewState, type ListArrangement, type MarkupListView } from "../markupViews";
@@ -85,14 +86,16 @@ export function ColumnsMenu({
   columns: ColumnDef[];
   isVisible: (c: ColumnDef) => boolean;
   onToggle: (c: ColumnDef) => void;
-  /** Create a custom column with this name (owner, 2026-10-03: from the list, not only Settings). */
-  onAdd: (name: string) => void;
+  /** Create a custom column with this name and optional type. */
+  onAdd: (name: string, type?: MarkupCustomColumnType) => void;
 }) {
   const [adding, setAdding] = useState<string | null>(null);
+  const [addingType, setAddingType] = useState<MarkupCustomColumnType>("text");
   const commitAdd = () => {
     const name = (adding ?? "").trim();
-    if (name) onAdd(name);
+    if (name) onAdd(name, addingType);
     setAdding(null);
+    setAddingType("text");
   };
   const { open, setOpen, pos, btnRef, popRef } = useAnchoredMenu();
 
@@ -144,26 +147,56 @@ export function ColumnsMenu({
             ))}
             <div className="mk-cols-add">
               {adding === null ? (
-                <button type="button" className="mk-cols-addbtn" onClick={() => setAdding("")}>
+                <button type="button" className="mk-cols-addbtn" onClick={() => { setAdding(""); setAddingType("text"); }}>
                   Add column…
                 </button>
               ) : (
-                <input
-                  className="mk-edit-input"
-                  autoFocus
-                  aria-label="New column name"
-                  placeholder="Column name"
-                  value={adding}
-                  onChange={(e) => setAdding(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") commitAdd();
-                    else if (e.key === "Escape") {
-                      e.stopPropagation();
+                <div
+                  style={{ display: "flex", flexDirection: "column", gap: 4 }}
+                  onBlur={(e) => {
+                    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                    if ((adding ?? "").trim()) commitAdd();
+                    else {
                       setAdding(null);
+                      setAddingType("text");
                     }
                   }}
-                  onBlur={commitAdd}
-                />
+                >
+                  <input
+                    className="mk-edit-input"
+                    autoFocus
+                    aria-label="New column name"
+                    placeholder="Column name"
+                    value={adding}
+                    onChange={(e) => setAdding(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") commitAdd();
+                      else if (e.key === "Escape") {
+                        e.stopPropagation();
+                        setAdding(null);
+                        setAddingType("text");
+                      }
+                    }}
+                  />
+                  <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+                    <select
+                      aria-label="New column type"
+                      value={addingType}
+                      onChange={(e) => setAddingType(e.target.value as MarkupCustomColumnType)}
+                      style={{ flex: 1, fontSize: 11 }}
+                    >
+                      <option value="text">Text</option>
+                      <option value="number">Number</option>
+                      <option value="choice">Choice</option>
+                      <option value="checkbox">Checkbox</option>
+                      <option value="date">Date</option>
+                      <option value="formula">Formula</option>
+                    </select>
+                    <button type="button" className="mk-cols-addbtn" style={{ marginLeft: "auto" }} onClick={commitAdd}>
+                      Add
+                    </button>
+                  </div>
+                </div>
               )}
             </div>
           </div>,

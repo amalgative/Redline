@@ -302,12 +302,24 @@ export interface MarkupPhoto {
   height: number;
 }
 
+export interface MarkupAudio {
+  id: string;
+  /** Audio clip data URL (webm/opus, ogg/opus, or mp4/aac from MediaRecorder). */
+  src: string;
+  mimeType: string;
+  durationSec: number;
+  recordedAt: number;
+  label?: string;
+}
+
 export interface MarkupMeta {
   author: string;
   createdAt: number; // epoch ms
   subject: string;
   /** Attached site photos / field snapshots on this markup (absent when none). */
   photos?: MarkupPhoto[];
+  /** Attached voice note audio clips on this markup (absent when none). */
+  audioNotes?: MarkupAudio[];
   /**
    * The markup's comment thread, oldest first.
    *

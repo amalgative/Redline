@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { FLAG_DEFAULT_COLOR, FLAG_GREEN, type FlagView } from "../engine/flags/flags";
+import type { MarkupAudio, MarkupPhoto } from "../engine/scene/markup";
+import { CameraCaptureButton, VoiceNotesSection } from "./MediaCaptureControls";
 import { useModalEscape } from "./useModalEscape";
 
 /**
@@ -27,12 +29,26 @@ interface Props {
   flag: FlagView | null;
   onClose: () => void;
   onApply: (p: FlagProps, setAsDefault: boolean) => void;
+  onAddPhoto?: (flag: FlagView, photo: MarkupPhoto) => void;
+  onRemovePhoto?: (flag: FlagView, photoId: string) => void;
+  onAddAudio?: (flag: FlagView, clip: MarkupAudio) => void;
+  onRemoveAudio?: (flag: FlagView, audioId: string) => void;
+  onRenameAudio?: (flag: FlagView, audioId: string, label: string) => void;
 }
 
 /** Red and green are the signature-tab colours; the picker covers anything else. */
 const SWATCHES = [FLAG_DEFAULT_COLOR, FLAG_GREEN, "#f9a825", "#1e88e5", "#8e24aa", "#37474f"];
 
-export function FlagPropertiesDialog({ flag, onClose, onApply }: Props) {
+export function FlagPropertiesDialog({
+  flag,
+  onClose,
+  onApply,
+  onAddPhoto,
+  onRemovePhoto,
+  onAddAudio,
+  onRemoveAudio,
+  onRenameAudio,
+}: Props) {
   const [title, setTitle] = useState("");
   const [color, setColor] = useState(FLAG_DEFAULT_COLOR);
   const [bold, setBold] = useState(false);
@@ -136,6 +152,49 @@ export function FlagPropertiesDialog({ flag, onClose, onApply }: Props) {
               <input type="checkbox" checked={asDefault} onChange={(e) => setAsDefault(e.target.checked)} />
               <span>Set as Default for new unlinked flags</span>
             </label>
+          )}
+          {(onAddPhoto || onAddAudio) && (
+            <div style={{ marginTop: 8, paddingTop: 8, borderTop: "1px solid var(--border)" }}>
+              {onAddPhoto && (
+                <div style={{ marginBottom: 8 }}>
+                  <div className="pnl-subhead">
+                    <span>Site Photos</span>
+                    {(flag.photos?.length ?? 0) > 0 && <span className="pnl-count">{flag.photos!.length}</span>}
+                  </div>
+                  <CameraCaptureButton
+                    label="📷 Attach / Capture Photo"
+                    onCaptured={(ph) => onAddPhoto(flag, ph)}
+                  />
+                  {(flag.photos?.length ?? 0) > 0 && (
+                    <div className="pnl-photo-grid" style={{ marginTop: 6 }}>
+                      {flag.photos!.map((ph) => (
+                        <div key={ph.id} className="pnl-photo-card">
+                          <img src={ph.src} alt={ph.caption || "Flag photo"} className="pnl-photo-thumb" />
+                          {onRemovePhoto && (
+                            <button
+                              type="button"
+                              className="pnl-photo-del"
+                              aria-label="Remove flag photo"
+                              onClick={() => onRemovePhoto(flag, ph.id)}
+                            >
+                              ×
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+              {onAddAudio && (
+                <VoiceNotesSection
+                  audioNotes={flag.audioNotes}
+                  onAdd={(clip) => onAddAudio(flag, clip)}
+                  onRemove={(id) => onRemoveAudio?.(flag, id)}
+                  onRename={(id, lbl) => onRenameAudio?.(flag, id, lbl)}
+                />
+              )}
+            </div>
           )}
         </div>
         <footer className="modal-foot">

@@ -72,6 +72,9 @@ import { isEmptyHeaderFooter } from "../engine/headers/headers";
 import { unflattenable } from "../engine/flatten/flatten";
 import { useEraseStore } from "../state/eraseStore";
 import { useEditTextStore } from "../state/editTextStore";
+import { useEditImageStore } from "../state/editImageStore";
+import { useReadAloudStore } from "../state/readAloudStore";
+import { startReadAloud, stopReadAloud, toggleReadingOrderOverlay } from "../engine/a11y/speechController";
 import { canCaptureTool, saveMarkupAsTool, canCaptureStamp, saveMarkupAsStamp, activateHangerTool } from "../engine/toolbox/toolbox";
 import { LOOKING_TOOLS, useReadOnlyStore } from "../state/readOnlyStore";
 import { CarryOfferBar } from "./huddles/CarryOfferBar";
@@ -445,6 +448,9 @@ export function MenuBar() {
      put back, so it has to re-render when an erase happens. */
   const eraseRecovery = useEraseStore((st) => st.ofDoc(activeDocId));
   const editTextRecovery = useEditTextStore((st) => st.ofDoc(activeDocId));
+  const editImageRecovery = useEditImageStore((st) => st.recoveryOf(activeDocId));
+  const readingOrderVisible = useReadAloudStore((st) => st.readingOrderVisible);
+  const readAloudStatus = useReadAloudStore((st) => st.status);
   // §269-271 — Add is for a document with none, Edit for one that has one.
   const hasHeaderFooter = !isEmptyHeaderFooter(useHeaderFooterStore((st) => st.ofDoc(activeDocId)));
   const hasWatermark = !isEmptyWatermark(useWatermarkStore((st) => st.ofDoc(activeDocId)));
@@ -686,6 +692,9 @@ export function MenuBar() {
              * word comes back.
              */
             { label: "Image (PNG / JPEG)…", separatorBefore: true, action: () => shell.exportAs("png"), disabled: !hasDoc },
+            { label: "Document (.docx)…", action: () => shell.exportAs("docx"), disabled: !hasDoc },
+            { label: "Presentation (.pptx)…", action: () => shell.exportAs("pptx"), disabled: !hasDoc },
+            { label: "Spreadsheet (.xlsx)…", action: () => shell.exportAs("xlsx"), disabled: !hasDoc },
             { label: "Text / HTML…", action: () => shell.exportAs("txt"), disabled: !hasDoc },
           ],
         },
@@ -698,6 +707,7 @@ export function MenuBar() {
             { label: "Import (JSON / XFDF)…", action: shell.importMarkups },
             // XFDF first: it's the interop format, the others are report views.
             { label: "Export as XFDF…", separatorBefore: true, action: () => shell.exportMarkups("xfdf") },
+            { label: "Export as Spreadsheet (.xlsx)…", action: () => shell.exportMarkups("xlsx") },
             { label: "Export as JSON…", action: () => shell.exportMarkups("json") },
             { label: "Export as CSV…", action: () => shell.exportMarkups("csv") },
             { label: "Export as Markdown…", action: () => shell.exportMarkups("markdown") },
@@ -706,6 +716,7 @@ export function MenuBar() {
             // this submenu because that is where a user looks for it, and
             // labelled so the difference is visible.
             { label: "Markups Summary (PDF)…", separatorBefore: true, action: shell.markupSummary },
+            { label: "Quantity Link (.xlsx)…", separatorBefore: true, action: shell.openQuantityLink },
           ],
         },
         { label: "Settings…", shortcut: `${MOD}+,`, action: shell.openSettings, separatorBefore: true },
@@ -834,6 +845,25 @@ export function MenuBar() {
               action: shell.undoEditText,
               disabled: !editTextRecovery,
               title: editTextRecovery ? "Restore the document to just before the last text edit" : "No text has been edited in this document",
+            },
+            {
+              label: "Edit Images",
+              action: shell.editImages,
+              disabled: !hasDoc,
+              separatorBefore: true,
+              title: hasDoc ? "Select, move, resize, replace, or delete embedded PDF images" : "Open a document first",
+            },
+            {
+              label: "Insert Image…",
+              action: shell.insertPdfImage,
+              disabled: !hasDoc,
+              title: hasDoc ? "Embed a raster image directly onto the current page" : "Open a document first",
+            },
+            {
+              label: editImageRecovery ? `Undo Edit Image: ${editImageRecovery.what}` : "Undo Edit Image",
+              action: shell.undoEditImage,
+              disabled: !editImageRecovery,
+              title: editImageRecovery ? "Restore the document to just before the last image edit" : "No embedded images have been edited in this document",
             },
           ],
         },
@@ -1381,6 +1411,42 @@ export function MenuBar() {
           checked: showSpaces,
           action: toggleSpaces,
           disabled: !hasDoc,
+        },
+        {
+          label: "Reading Order Overlay",
+          checked: readingOrderVisible,
+          disabled: !hasDoc,
+          action: () => {
+            if (!activeDoc) return;
+            toggleReadingOrderOverlay(activeDoc.id, activeDoc.currentPage);
+          },
+        },
+        {
+          label: "Read Out Loud",
+          checked: readAloudStatus !== "idle",
+          disabled: !hasDoc,
+          children: [
+            {
+              label: "Read Current Page",
+              disabled: !hasDoc,
+              action: () => {
+                if (activeDoc) void startReadAloud(activeDoc.id, activeDoc.currentPage, "page");
+              },
+            },
+            {
+              label: "Read to End of Document",
+              disabled: !hasDoc,
+              action: () => {
+                if (activeDoc) void startReadAloud(activeDoc.id, activeDoc.currentPage, "document");
+              },
+            },
+            {
+              label: "Stop Reading",
+              separatorBefore: true,
+              disabled: readAloudStatus === "idle",
+              action: () => stopReadAloud(false),
+            },
+          ],
         },
         { label: "Full-Screen Crosshair", checked: showCrosshair, action: toggleCrosshair },
         { label: "Field Quick Bar", checked: fieldMode, action: toggleFieldMode },

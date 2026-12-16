@@ -6,6 +6,10 @@ import { RASTER_FORMATS } from "../engine/export/rasterEncode";
 import { describeRasterExport, exportPagesAsImages } from "../engine/export/exportRaster";
 import { describeTextExport, exportPagesAsText } from "../engine/export/exportText";
 import { pickSaveAnyFile, pickSaveDirectory, writeFileBytes, writeTextFile } from "../ipc/commands";
+import { useCalibrationStore } from "../state/calibrationStore";
+import { EMPTY_SCENE, useSceneStore } from "../state/sceneStore";
+import { useSettingsStore } from "../state/settingsStore";
+import { useSpacesStore } from "../state/spacesStore";
 import { joinPath } from "./common/fileDialogModel";
 import { useModalEscape } from "./useModalEscape";
 
@@ -47,9 +51,10 @@ interface Props {
   onError: (message: string) => void;
 }
 
-export type ExportFormat = "png" | "jpg" | "txt" | "html";
+export type ExportFormat = "png" | "jpg" | "txt" | "html" | "docx" | "pptx" | "xlsx";
 
 const isImage = (f: ExportFormat) => f === "png" || f === "jpg";
+const isRendered = (f: ExportFormat) => isImage(f) || f === "pptx";
 
 export function ExportFormatDialog({
   open, docId, docName, pageCount, initialFormat, initialRange, onClose, onDone, onError,
@@ -104,12 +109,14 @@ export function ExportFormatDialog({
   if (!open) return null;
 
   const img = isImage(format);
-  const valid = indices.length > 0 && !!docId;
+  const rendered = isRendered(format);
+  const valid = (format === "xlsx" || indices.length > 0) && !!docId;
 
   const run = async () => {
     if (!valid || !docId || busy) return;
     setBusy(true);
     try {
+      const stem = docName.replace(/\.[a-z0-9]+$/i, "") || "document";
       if (img) {
         const mime = format === "jpg" ? "image/jpeg" : "image/png";
         const r = await exportPagesAsImages(docId, indices, {
@@ -139,9 +146,53 @@ export function ExportFormatDialog({
         if (dir == null) return; // cancelled
         for (const f of r.files) await writeFileBytes(joinPath(dir, f.name), f.bytes, mime);
         onDone(`Exported ${describeRasterExport(r)} to ${dir || "your downloads"}.`);
+      } else if (format === "docx") {
+        const { exportPagesAsDocx } = await import("../engine/export/exportOffice");
+        const r = await exportPagesAsDocx(docId, indices, { title: docName });
+        const target = await pickSaveAnyFile(`${stem}.docx`);
+        if (!target) return;
+        await writeFileBytes(
+          target,
+          r.bytes,
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        );
+        onDone(`Saved ${target} — ${r.pagesWithText} of ${r.pageCount} page${r.pageCount === 1 ? "" : "s"} carried selectable text.`);
+      } else if (format === "pptx") {
+        const { exportPagesAsPptx } = await import("../engine/export/exportOffice");
+        const r = await exportPagesAsPptx(docId, indices, { scale, quality, includeMarkups, baseName: docName });
+        if (!r.slideCount) {
+          onError("Nothing was exported — no sheets could be rendered.");
+          return;
+        }
+        const target = await pickSaveAnyFile(`${stem}.pptx`);
+        if (!target) return;
+        await writeFileBytes(
+          target,
+          r.bytes,
+          "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        );
+        onDone(`Saved ${target} — ${r.slideCount} slide${r.slideCount === 1 ? "" : "s"}${r.skippedCount ? `, ${r.skippedCount} skipped` : ""}.`);
+      } else if (format === "xlsx") {
+        const { buildMarkupsXlsx } = await import("../engine/export/exportXlsx");
+        const scene = useSceneStore.getState().scenes[docId] ?? EMPTY_SCENE;
+        const bytes = buildMarkupsXlsx({
+          markups: scene.markups,
+          calibration: useCalibrationStore.getState().ofDoc(docId),
+          spaces: useSpacesStore.getState().ofDoc(docId).spaces,
+          customColumns: useSettingsStore.getState().settings.markupCustomColumns,
+          title: docName,
+        });
+        const target = await pickSaveAnyFile(`${stem}-takeoff.xlsx`);
+        if (!target) return;
+        await writeFileBytes(
+          target,
+          bytes,
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        );
+        onDone(`Saved ${target} — ${scene.markups.length} markup${scene.markups.length === 1 ? "" : "s"} + Takeoff Summary.`);
       } else {
         const r = await exportPagesAsText(docId, indices, { format: format as "txt" | "html", title: docName });
-        const target = await pickSaveAnyFile(`${docName.replace(/\.[a-z0-9]+$/i, "")}.${format}`);
+        const target = await pickSaveAnyFile(`${stem}.${format}`);
         if (!target) return; // cancelled
         await writeTextFile(target, r.text, format === "html" ? "text/html" : "text/plain");
         /**
@@ -191,24 +242,29 @@ export function ExportFormatDialog({
               onChange={setFormat}
               options={[
                 ...RASTER_FORMATS.map((f) => ({ value: (f.ext === "jpg" ? "jpg" : "png") as ExportFormat, label: f.label })),
+                { value: "pptx", label: "Presentation (.pptx) — rendered sheets" },
+                { value: "docx", label: "Document (.docx) — the content layer" },
+                { value: "xlsx", label: "Spreadsheet (.xlsx) — markups & takeoff" },
                 { value: "txt", label: "Text (.txt) — the content layer" },
                 { value: "html", label: "HTML (.html) — the content layer" },
               ]}
             />
           </label>
 
-          <label className="frow">
-            <span>Pages</span>
-            <input
-              type="text"
-              autoFocus
-              placeholder={`e.g. 1-3, 5 (default: all ${pageCount})`}
-              value={range}
-              onChange={(e) => setRange(e.target.value)}
-            />
-          </label>
+          {format !== "xlsx" && (
+            <label className="frow">
+              <span>Pages</span>
+              <input
+                type="text"
+                autoFocus
+                placeholder={`e.g. 1-3, 5 (default: all ${pageCount})`}
+                value={range}
+                onChange={(e) => setRange(e.target.value)}
+              />
+            </label>
+          )}
 
-          {img && (
+          {rendered && (
             <>
               <label className="frow">
                 <span>Resolution</span>
@@ -223,7 +279,7 @@ export function ExportFormatDialog({
                   ]}
                 />
               </label>
-              {format === "jpg" && (
+              {(format === "jpg" || format === "pptx") && (
                 <label className="frow">
                   <span>JPEG quality</span>
                   <input type="number" min={0.1} max={1} step={0.05} value={quality}
@@ -245,11 +301,15 @@ export function ExportFormatDialog({
           <p className="hint">
             {!valid
               ? "Enter a valid page range."
-              : img
-                ? `${indices.length} ${indices.length === 1 ? "page" : "pages"} → ${indices.length} ${
-                    indices.length === 1 ? "file" : "separate files"
-                  }, named by sheet. You will be asked for a FOLDER.`
-                : `${indices.length} ${indices.length === 1 ? "page" : "pages"} → one ${format.toUpperCase()} file. ⚠ Only text that is in the document's content layer — a scanned sheet has none.`}
+              : format === "xlsx"
+                ? "Writes one .xlsx workbook with a Markups sheet and a Takeoff Summary sheet."
+                : format === "pptx"
+                  ? `${indices.length} ${indices.length === 1 ? "page" : "pages"} → one 16:9 .pptx presentation.`
+                  : img
+                    ? `${indices.length} ${indices.length === 1 ? "page" : "pages"} → ${indices.length} ${
+                        indices.length === 1 ? "file" : "separate files"
+                      }, named by sheet. You will be asked for a FOLDER.`
+                    : `${indices.length} ${indices.length === 1 ? "page" : "pages"} → one ${format.toUpperCase()} file. ⚠ Only text that is in the document's content layer — a scanned sheet has none.`}
           </p>
         </div>
         <footer className="modal-foot">

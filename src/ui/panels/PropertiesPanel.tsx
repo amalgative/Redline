@@ -21,6 +21,12 @@ import {
   removePhotoFromMarkup,
   updatePhotoCaption,
 } from "../../engine/scene/markupPhotos";
+import {
+  addAudioToMarkup,
+  removeAudioFromMarkup,
+  updateAudioLabel,
+} from "../../engine/scene/markupAudio";
+import { CameraCaptureButton, VoiceNotesSection } from "../MediaCaptureControls";
 import { useModalEscape } from "../useModalEscape";
 import { ColorField } from "../common/ColorField";
 import { COLOR_FIELD_TEXT } from "../colorFieldText";
@@ -884,15 +890,21 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
               >
                 {photoBusy ? "Attaching…" : "+ Add Photo…"}
               </button>
+              <CameraCaptureButton
+                label="📷 Capture"
+                disabled={photoBusy}
+                onCaptured={(ph) => commitMarkupReplace(addPhotoToMarkup(first, ph))}
+                onError={(msg) => setPhotoError(msg)}
+              />
               {typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia && (
                 <button
                   type="button"
                   className="tool"
                   disabled={camActive}
                   onClick={() => void startCamera()}
-                  title="Capture a site photo from camera"
+                  title="Capture a site photo from live camera preview"
                 >
-                  Camera
+                  Live Cam
                 </button>
               )}
             </div>
@@ -949,6 +961,15 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
               </div>
             )}
           </section>
+        )}
+
+        {!multi && first && (
+          <VoiceNotesSection
+            audioNotes={first.audioNotes}
+            onAdd={(clip) => commitMarkupReplace(addAudioToMarkup(first, clip))}
+            onRemove={(audioId) => commitMarkupReplace(removeAudioFromMarkup(first, audioId))}
+            onRename={(audioId, lbl) => commitMarkupReplace(updateAudioLabel(first, audioId, lbl))}
+          />
         )}
 
         <section className="pnl-section">

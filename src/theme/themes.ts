@@ -183,6 +183,10 @@ export function strongBorder(colors: ThemeColors): string {
   return best;
 }
 
+function isDarkSurface(hex: string): boolean {
+  return relLuminance(hex) < 0.25;
+}
+
 /** Apply theme colors as CSS variables on :root (live). */
 export function applyTheme(colors: ThemeColors): void {
   const root = document.documentElement;
@@ -191,4 +195,8 @@ export function applyTheme(colors: ThemeColors): void {
   root.style.setProperty("--accent-fg", contrastColor(colors.accent));
   // ⚠ The 3:1 boundary for the few controls a border ALONE identifies — see `strongBorder`.
   root.style.setProperty("--border-strong", strongBorder(colors));
+  // Keep native controls, selects, and scrollbars matched to the resolved panel surface.
+  const surface = isDarkSurface(colors.bgPanel) ? "dark" : "light";
+  root.style.colorScheme = surface;
+  root.dataset.surface = surface;
 }
