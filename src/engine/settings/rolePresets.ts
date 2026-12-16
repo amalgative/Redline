@@ -93,6 +93,8 @@ export type ViewLayout = Partial<
     | "hiddenTools"
     | "activityPanels"
     | "activityPanelOrder"
+    | "activityBarColumns"
+    | "activityBarButtonSize"
     | "startupPanel"
     | "statusBar"
   >

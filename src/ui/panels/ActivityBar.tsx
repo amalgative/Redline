@@ -1,51 +1,172 @@
 import { useEffect, useMemo, useReducer, useRef } from "react";
-import { isPanelEnabled } from "./activityPanels";
 import type { DockviewPanelApi } from "dockview-react";
 import { useShell, type PanelId } from "../shell/ShellContext";
+import type { Edge } from "../../engine/settings/schema";
 import { PanelIcon } from "../icons";
 import { Tooltip } from "../common/Tooltip";
+import type { ContextMenuItem } from "../common/ContextMenu";
+import { PanelMenu, usePanelMenu } from "./panelMenu";
 import { useRail } from "./useRail";
-import { orderActivityPanels, isActivityPanelVisible } from "./activityPanels";
+import { isPanelEnabled, orderActivityPanels, isActivityPanelVisible } from "./activityPanels";
 import { useSettingsStore } from "../../state/settingsStore";
 import { bus } from "../../ipc/bus";
 import { useHuddleStore } from "../huddleSession";
 import { usePlanroomStore } from "../planroomSession";
 
+const BUTTON_PX: Record<"compact" | "normal" | "large", number> = {
+  compact: 24,
+  normal: 28,
+  large: 34,
+};
+
 /**
  * The activity bar — a vertical rail of panel launchers, a chrome dockview panel
  * that mirrors the tool chest (same fixed width, grip "grab bar", button style,
- * and a Window toggle). Each icon toggles a left-drawer panel open/closed; the
- * active panel's icon stays highlighted. Chrome only: drives the dockview panels
- * through the shell. The item list lives in `activityPanels.ts` (shared with the
- * Window ▸ Activity Bar menu); `enabled: false` items render disabled and carry
- * their own REASON in the tooltip — "coming soon" told the user nothing and made
- * a stub look like a broken button.
+ * right-click customization menu, and a Window toggle). Each icon toggles a
+ * left-drawer panel open/closed; the active panel's icon stays highlighted.
  */
-
 export function ActivityBar({ api }: { api: DockviewPanelApi }) {
   const shell = useShell();
   const ref = useRef<HTMLDivElement>(null);
-  const orientation = useRail(api, ref);
   // This panel renders inside the dock, so App's re-renders don't reach it —
   // re-read panel-open state whenever the dock layout changes.
   const [, bump] = useReducer((n: number) => n + 1, 0);
   useEffect(() => bus.on("layout:changed", bump), []);
-  // Custom order + per-panel visibility from Settings ▸ Layout ▸ Activity Bar.
+  // Custom order + per-panel visibility + lane/button sizing from Settings ▸ Interface ▸ Activity Bar.
   const order = useSettingsStore((s) => s.settings.layout.activityPanelOrder);
   const vis = useSettingsStore((s) => s.settings.layout.activityPanels);
+  const columns = useSettingsStore((s) => s.settings.layout.activityBarColumns);
+  const buttonSize = useSettingsStore((s) => s.settings.layout.activityBarButtonSize);
+  const activityBarEdge = useSettingsStore((s) => s.settings.layout.activityBar);
+  const update = useSettingsStore((s) => s.update);
+  const orientation = useRail(api, ref, columns, BUTTON_PX[buttonSize] ?? 28);
+  const bgMenu = usePanelMenu();
   const huddleUnread = useHuddleStore((s) => s.chatUnread);
   const planroomUnread = usePlanroomStore((s) => s.chatUnread);
+
+  const ordered = useMemo(() => orderActivityPanels(order), [order]);
   const items = useMemo(
-    () => orderActivityPanels(order).filter((p) => isActivityPanelVisible(vis, p.id)),
-    [order, vis],
+    () => ordered.filter((p) => isActivityPanelVisible(vis, p.id)),
+    [ordered, vis],
   );
+
+  const laneLabel = orientation === "horizontal" ? "Row" : "Column";
+  const hasHidden = ordered.some((p) => !isActivityPanelVisible(vis, p.id));
+
+  const togglePanelVis = (id: string) =>
+    update((s) => ({
+      ...s,
+      layout: {
+        ...s.layout,
+        activityPanels: {
+          ...s.layout.activityPanels,
+          [id]: !isActivityPanelVisible(s.layout.activityPanels, id),
+        },
+      },
+    }));
+
+  const setColumns = (n: 1 | 2 | 3) =>
+    update((s) => ({ ...s, layout: { ...s.layout, activityBarColumns: n } }));
+
+  const setButtonSize = (sz: "compact" | "normal" | "large") =>
+    update((s) => ({ ...s, layout: { ...s.layout, activityBarButtonSize: sz } }));
+
+  const setDockEdge = (edge: Edge) =>
+    update((s) => ({ ...s, layout: { ...s.layout, activityBar: edge } }));
+
+  const showAllPanels = () =>
+    update((s) => ({ ...s, layout: { ...s.layout, activityPanels: {} } }));
+
+  const resetActivityBarLayout = () =>
+    update((s) => ({
+      ...s,
+      layout: {
+        ...s.layout,
+        activityBarColumns: 1,
+        activityBarButtonSize: "normal",
+        activityPanels: {},
+        activityPanelOrder: [],
+      },
+    }));
+
+  const panelToggleItems: ContextMenuItem[] = ordered.map((p) => ({
+    label: p.label,
+    checked: isActivityPanelVisible(vis, p.id),
+    disabled: !isPanelEnabled(p),
+    title: !isPanelEnabled(p) ? p.reason : undefined,
+    onClick: () => togglePanelVis(p.id),
+  }));
+
+  const menuItems: ContextMenuItem[] = [
+    ...([1, 2, 3] as const).map((n): ContextMenuItem => ({
+      label: `${n} ${n === 1 ? laneLabel : `${laneLabel}s`}`,
+      checked: columns === n,
+      onClick: () => setColumns(n),
+    })),
+    {
+      label: "Button Size",
+      separatorBefore: true,
+      onClick: () => {},
+      submenu: [
+        { label: "Compact", checked: buttonSize === "compact", onClick: () => setButtonSize("compact") },
+        { label: "Standard", checked: buttonSize === "normal", onClick: () => setButtonSize("normal") },
+        { label: "Large", checked: buttonSize === "large", onClick: () => setButtonSize("large") },
+      ],
+    },
+    {
+      label: "Dock Position",
+      onClick: () => {},
+      submenu: (
+        [
+          ["left", "Left"],
+          ["right", "Right"],
+          ["top", "Top"],
+          ["bottom", "Bottom"],
+        ] as const
+      ).map(([edge, label]) => ({
+        label,
+        checked: activityBarEdge === edge,
+        onClick: () => setDockEdge(edge),
+      })),
+    },
+    {
+      label: "Panels",
+      separatorBefore: true,
+      onClick: () => {},
+      submenu: panelToggleItems,
+    },
+    {
+      label: "Show All Panels",
+      separatorBefore: true,
+      disabled: !hasHidden,
+      title: hasHidden ? undefined : "All panels are already visible",
+      onClick: showAllPanels,
+    },
+    {
+      label: "Reset Activity Bar Layout",
+      onClick: resetActivityBarLayout,
+    },
+  ];
+
+  const panelClasses = [
+    "tools-panel",
+    `tools-panel--${orientation}`,
+    columns >= 2 ? "tools-panel--multi" : "",
+    columns === 2 ? "tools-panel--cols2" : "",
+    buttonSize === "compact" ? "tools-panel--compact" : buttonSize === "large" ? "tools-panel--large" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   return (
     <div
       ref={ref}
-      className={`tools-panel tools-panel--${orientation}`}
+      className={panelClasses}
+      data-testid="activity-bar"
       role="toolbar"
       aria-label="Panels"
       aria-orientation={orientation}
+      onContextMenu={bgMenu.open}
     >
       {items.map((it) => {
         // Only enabled items have a working drawer, so their id is a PanelId.
@@ -72,6 +193,7 @@ export function ActivityBar({ api }: { api: DockviewPanelApi }) {
           </Tooltip>
         );
       })}
+      <PanelMenu anchor={bgMenu.anchor} items={menuItems} onClose={bgMenu.close} />
     </div>
   );
 }

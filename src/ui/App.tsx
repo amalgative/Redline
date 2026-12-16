@@ -3181,7 +3181,9 @@ export default function App() {
     async (entries: { name: string; bytes: Uint8Array; path?: string }[]) => {
       if (!entries.length) return;
       const { classifyDropOrInputFile, createPdfFromInputs } = await import("../engine/export/createFromFiles");
-      const convertible: { name: string; bytes: Uint8Array }[] = [];
+      const { extractDraftDocument, extractSequenceDocument } = await import("../ipc/commands");
+      const desktop = hasTauri();
+      const convertible: { name: string; bytes: Uint8Array; preExtractedJson?: string }[] = [];
       for (const entry of entries) {
         const kind = classifyDropOrInputFile(entry.name);
         if (kind === "pdf" || kind === "amed") {
@@ -3195,7 +3197,13 @@ export default function App() {
             await openBytes(uniqueDocumentName(entry.name, openDocumentNames()), buf);
           }
         } else if (kind !== null) {
-          convertible.push({ name: entry.name, bytes: entry.bytes });
+          let preExtractedJson: string | undefined;
+          if (desktop && entry.path && kind === "draft") {
+            preExtractedJson = await extractDraftDocument(entry.path);
+          } else if (desktop && entry.path && entry.name.toLowerCase().endsWith(".amsq")) {
+            preExtractedJson = await extractSequenceDocument(entry.path);
+          }
+          convertible.push({ name: entry.name, bytes: entry.bytes, preExtractedJson });
         }
       }
       if (convertible.length > 0) {

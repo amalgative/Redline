@@ -135,6 +135,8 @@ export const ViewLayoutSchema = z
     hiddenTools: z.array(z.string()).optional(),
     activityPanels: idRecord(knownPanel, "panel").optional(),
     activityPanelOrder: idList(knownPanel, "panel").optional(),
+    activityBarColumns: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
+    activityBarButtonSize: z.enum(["compact", "normal", "large"]).optional(),
     startupPanel: z.enum(["none", "pages", "bookmarks", "layers"]).optional(),
     statusBar: z
       .object({

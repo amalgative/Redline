@@ -16,7 +16,7 @@ const TINY_PNG = Uint8Array.from(
   (c) => c.charCodeAt(0),
 );
 
-test("classifyDropOrInputFile classifies PDF, .amed, images, and structured text", () => {
+test("classifyDropOrInputFile classifies PDF, .amed, images, structured text, Draft, and Sequence files", () => {
   assert.equal(classifyDropOrInputFile("A101.PDF"), "pdf");
   assert.equal(classifyDropOrInputFile("bundle.amed"), "amed");
   assert.equal(classifyDropOrInputFile("photo.png"), "image");
@@ -25,6 +25,18 @@ test("classifyDropOrInputFile classifies PDF, .amed, images, and structured text
   assert.equal(classifyDropOrInputFile("schedule.csv"), "csv");
   assert.equal(classifyDropOrInputFile("spec.html"), "html");
   assert.equal(classifyDropOrInputFile("readme.txt"), "text");
+  assert.equal(classifyDropOrInputFile("site.amdr"), "draft");
+  assert.equal(classifyDropOrInputFile("template.amdt"), "draft");
+  assert.equal(classifyDropOrInputFile("curtainwall.amsys"), "draft");
+  assert.equal(classifyDropOrInputFile("floor.dxf"), "dxf");
+  assert.equal(classifyDropOrInputFile("detail.svg"), "svg");
+  assert.equal(classifyDropOrInputFile("logo.ai"), "ai");
+  assert.equal(classifyDropOrInputFile("tower.ifc"), "cad3d");
+  assert.equal(classifyDropOrInputFile("bracket.step"), "cad3d");
+  assert.equal(classifyDropOrInputFile("master.amsq"), "sequence");
+  assert.equal(classifyDropOrInputFile("master.xer"), "sequence");
+  assert.equal(classifyDropOrInputFile("plan.xml"), "sequence");
+  assert.equal(classifyDropOrInputFile("milestones.ics"), "sequence");
   assert.equal(classifyDropOrInputFile("archive.zip"), null);
 });
 
@@ -65,11 +77,44 @@ test("createPdfFromInputs converts PNG + Markdown + CSV + HTML + TXT into a mult
   assert.equal(parsed.getPageCount(), res.pageCount);
 });
 
-test("classifyExternalBridgeFile detects Office and CAD formats cleanly", () => {
+test("classifyExternalBridgeFile detects Office and binary CAD CLI formats cleanly", () => {
   assert.equal(classifyExternalBridgeFile("Specs.docx"), "office");
   assert.equal(classifyExternalBridgeFile("Estimate.XLSX"), "office");
   assert.equal(classifyExternalBridgeFile("Deck.pptx"), "office");
-  assert.equal(classifyExternalBridgeFile("FloorPlan.dxf"), "cad");
   assert.equal(classifyExternalBridgeFile("Detail.DWG"), "cad");
+  assert.equal(classifyExternalBridgeFile("Sheet.dwt"), "cad");
+  assert.equal(classifyExternalBridgeFile("Export.dwfx"), "cad");
+  assert.equal(classifyExternalBridgeFile("FloorPlan.dxf"), null);
   assert.equal(classifyExternalBridgeFile("photo.png"), null);
+});
+
+test("createPdfFromInputs converts Draft JSON, DXF, SVG, and Sequence XER/AMSQ inputs cleanly", async () => {
+  const enc = new TextEncoder();
+  const res = await createPdfFromInputs([
+    {
+      name: "plan.dxf",
+      bytes: enc.encode("0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0\n20\n0\n11\n100\n21\n50\n0\nENDSEC\n0\nEOF"),
+    },
+    {
+      name: "sys.amsys",
+      bytes: enc.encode(JSON.stringify({ layers: [{ id: "0", name: "0", color: "#111111" }], entities: [{ id: "1", type: "circle", layerId: "0", center: { x: 10, y: 10 }, radius: 5 }] })),
+    },
+    {
+      name: "sched.amsq",
+      bytes: new Uint8Array(0),
+      preExtractedJson: JSON.stringify({
+        meta: { name: "Pre-Extracted" },
+        columns: [{ id: "c1", system: "taskName", name: "Task Name" }],
+        rows: [{ id: "r1", parentId: null, cells: { c1: "Mobilize" } }],
+      }),
+    },
+    {
+      name: "milestones.ics",
+      bytes: enc.encode("BEGIN:VCALENDAR\nBEGIN:VEVENT\nSUMMARY:Substantial Completion\nDTSTART:20261201\nEND:VEVENT\nEND:VCALENDAR"),
+    },
+  ]);
+  assert.equal(res.convertedCount, 4);
+  assert.equal(res.skipped.length, 0);
+  const loaded = await PDFDocument.load(res.bytes);
+  assert.equal(loaded.getPageCount(), 4);
 });

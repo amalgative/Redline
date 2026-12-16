@@ -179,6 +179,31 @@ export function ActivityBarSettingsTab() {
           onChange={(v) => setLayout({ startupPanel: v })} options={STARTUP_OPTIONS} /></label>
       <p className="hint">Which drawer opens automatically when the app launches.</p>
 
+      <label className="frow"><span>Columns</span>
+        <Select<"1" | "2" | "3">
+          value={String(settings.layout.activityBarColumns) as "1" | "2" | "3"}
+          ariaLabel="Activity bar columns"
+          onChange={(v) => setLayout({ activityBarColumns: v === "3" ? 3 : v === "2" ? 2 : 1 })}
+          options={[
+            { value: "1", label: "1 (single)" },
+            { value: "2", label: "2 (wide)" },
+            { value: "3", label: "3 (compact grid)" },
+          ]}
+        />
+      </label>
+      <label className="frow"><span>Button size</span>
+        <Select<"compact" | "normal" | "large">
+          value={settings.layout.activityBarButtonSize}
+          ariaLabel="Activity bar button size"
+          onChange={(v) => setLayout({ activityBarButtonSize: v })}
+          options={[
+            { value: "compact", label: "Compact" },
+            { value: "normal", label: "Standard" },
+            { value: "large", label: "Large" },
+          ]}
+        />
+      </label>
+
       <h4>Panels</h4>
       {orderActivityPanels(settings.layout.activityPanelOrder).map((p, i, arr) => (
         <div className="frow" key={p.id}>

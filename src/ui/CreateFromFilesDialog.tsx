@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { PDFDocument } from "pdf-lib";
 import {
+  classifyDropOrInputFile,
   classifyExternalBridgeFile,
   createPdfFromInputs,
 } from "../engine/export/createFromFiles";
@@ -8,6 +9,8 @@ import { PAGE_TEMPLATES } from "../engine/export/newPdf";
 import {
   convertFileToPdf,
   converterProbe,
+  extractDraftDocument,
+  extractSequenceDocument,
   hasTauri,
   pickConvertibleFiles,
   readFileBytes,
@@ -118,6 +121,7 @@ export function CreateFromFilesDialog({ open, onClose, onCreated, onError }: Pro
     setBusy(true);
     try {
       const merged = await PDFDocument.create();
+      const desktop = hasTauri();
       for (const f of files) {
         const extKind = classifyExternalBridgeFile(f.name);
         if (extKind !== null) {
@@ -125,17 +129,35 @@ export function CreateFromFilesDialog({ open, onClose, onCreated, onError }: Pro
           const src = await PDFDocument.load(pdfAb);
           const pages = await merged.copyPages(src, src.getPageIndices());
           for (const p of pages) merged.addPage(p);
-        } else {
-          const ab = await readFileBytes(f.path);
-          const chunk = await createPdfFromInputs([{ name: f.name, bytes: new Uint8Array(ab) }], {
+          continue;
+        }
+        const ab = await readFileBytes(f.path);
+        const bytes = new Uint8Array(ab);
+        const dropKind = classifyDropOrInputFile(f.name);
+        let preExtractedJson: string | undefined;
+        if (desktop && dropKind === "draft") {
+          preExtractedJson = await extractDraftDocument(f.path);
+        } else if (desktop && f.name.toLowerCase().endsWith(".amsq")) {
+          preExtractedJson = await extractSequenceDocument(f.path);
+        }
+        let pdfBytes: Uint8Array;
+        try {
+          const chunk = await createPdfFromInputs([{ name: f.name, bytes, preExtractedJson }], {
             pageSize,
             orientation,
             transcodeImageToPng: typeof createImageBitmap === "function" ? decodeWebpToPng : undefined,
           });
-          const src = await PDFDocument.load(chunk.bytes);
-          const pages = await merged.copyPages(src, src.getPageIndices());
-          for (const p of pages) merged.addPage(p);
+          pdfBytes = chunk.bytes;
+        } catch (err) {
+          if (desktop && dropKind === "dxf") {
+            pdfBytes = new Uint8Array(await convertFileToPdf(f.path));
+          } else {
+            throw err;
+          }
         }
+        const src = await PDFDocument.load(pdfBytes);
+        const pages = await merged.copyPages(src, src.getPageIndices());
+        for (const p of pages) merged.addPage(p);
       }
       const saved = await merged.save();
       const baseName = files.length === 1 ? `${files[0]!.name.replace(/\.[^.]+$/, "")}.pdf` : "Combined-Files.pdf";
@@ -160,15 +182,15 @@ export function CreateFromFilesDialog({ open, onClose, onCreated, onError }: Pro
       >
         <header className="modal-head">
           <strong>Create PDF from Files</strong>
-          <span className="hint">PNG, JPEG, WebP, Markdown, Text, HTML, CSV, Office, CAD</span>
+          <span className="hint">Images, Text, Draft (.amdr/.dxf/.svg/3D), Sequence (.amsq/.xer/.xml/.ics), Office</span>
         </header>
         <div className="modal-body">
           <p className="hint" data-testid="cff-bridge-status">
             {!hasTauri()
-              ? "Built-in conversion supports PNG, JPEG, WebP, Markdown, Text, HTML, and CSV in browser mode. Office & DXF/DWG bridges require the desktop app."
+              ? "Built-in conversion supports PNG, JPEG, WebP, Markdown, Text, HTML, CSV, ASCII DXF/SVG/AI/3D, and JSON .amsys/.amsq/.xer/.xml/.ics. Binary SQLite containers & Office/DWG bridges require the desktop app."
               : bridge === null
                 ? "Checking local Office & CAD CLI bridges…"
-                : `Desktop bridges — Office: ${bridge.officeAvailable ? (bridge.officeTool ?? "ready") : "install LibreOffice"}, CAD: ${bridge.cadAvailable ? (bridge.cadTool ?? "ready") : "install dwg2pdf"}`}
+                : `Built-in: Draft (.amdr/.amdt/.amsys/.dxf/.svg/3D) & Sequence (.amsq/.xer/.xml/.ics) · Bridges — Office: ${bridge.officeAvailable ? (bridge.officeTool ?? "ready") : "install LibreOffice"}, CAD: ${bridge.cadAvailable ? (bridge.cadTool ?? "ready") : "install dwg2pdf"}`}
           </p>
           <div className="frow">
             <button type="button" className="tool" disabled={busy} onClick={() => void addFiles()}>

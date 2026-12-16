@@ -230,6 +230,8 @@ const VIEW_LAYOUT_KEYS = [
   "hiddenTools",
   "activityPanels",
   "activityPanelOrder",
+  "activityBarColumns",
+  "activityBarButtonSize",
   "startupPanel",
   "statusBar",
 ] as const satisfies readonly (keyof ViewLayout)[];

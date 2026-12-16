@@ -88,18 +88,23 @@ export const PDF_FILES: FileKind = { type: { description: "PDF", accept: { "appl
 export const JSON_FILES: FileKind = { type: { description: "JSON", accept: { "application/json": [".json"] } }, inputAccept: ".json,application/json" };
 export const CONVERTIBLE_FILES: FileKind = {
   type: {
-    description: "Images, Text, Markdown, HTML, CSV",
+    description: "Images, Text, Markdown, HTML, CSV, Draft/CAD, Sequence Schedules",
     accept: {
       "image/png": [".png"],
       "image/jpeg": [".jpg", ".jpeg"],
       "image/webp": [".webp"],
-      "text/plain": [".txt"],
+      "image/svg+xml": [".svg"],
+      "text/plain": [".txt", ".dxf", ".xer", ".stl", ".obj", ".ply", ".ifc", ".step", ".stp", ".igs", ".iges"],
       "text/markdown": [".md"],
       "text/html": [".html", ".htm"],
       "text/csv": [".csv"],
+      "text/calendar": [".ics"],
+      "application/xml": [".xml"],
+      "application/json": [".amdr", ".amdt", ".amsys", ".amsq", ".gltf"],
     },
   },
-  inputAccept: ".png,.jpg,.jpeg,.webp,.txt,.md,.html,.htm,.csv",
+  inputAccept:
+    ".png,.jpg,.jpeg,.webp,.txt,.md,.html,.htm,.csv,.amdr,.amdt,.amsys,.dxf,.svg,.ai,.stl,.obj,.ply,.ifc,.step,.stp,.igs,.iges,.3dm,.glb,.gltf,.3mf,.amsq,.xer,.xml,.ics",
 };
 
 const PDF_TYPE: PickerType = PDF_FILES.type;

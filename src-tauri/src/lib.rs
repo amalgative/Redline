@@ -242,6 +242,8 @@ pub fn run() {
             popout::window_focus,
             convert::converter_probe,
             convert::convert_file_to_pdf,
+            convert::extract_draft_document,
+            convert::extract_sequence_document,
             scanner::scanner_list,
             scanner::scanner_acquire,
             scanner::scanner_open_app,

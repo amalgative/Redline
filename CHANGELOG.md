@@ -19,6 +19,21 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.6 R — 2026-12-16
+### Added
+
+- **Activity Bar Right-Click Menu & Layout Options**: right-click the Activity Bar to switch between 1–3 columns/rows, adjust button size (`Compact` / `Standard` / `Large`), move dock position (`Left` / `Right` / `Top` / `Bottom`), toggle individual panel buttons on or off, show all panels, or reset the Activity Bar layout (persisted in **Settings** and workspace profiles).
+- **Amalgative Draft File Format Conversion**: convert `.amdr`, `.amdt`, and `.amsys` drawings (including `.amsys` parameter summary sheets via desktop SQLite extraction or JSON on web), ASCII `.dxf`, `.svg`, PDF-compatible `.ai`, and 3D/BIM model summary & projection sheets (`.stl`, `.obj`, `.ply`, `.ifc`, `.step`/`.stp`, `.igs`/`.iges`, `.3dm`, `.glb`/`.gltf`, `.3mf`) directly into PDF via **File ▸ Create PDF from Files…** or workspace drag-and-drop, plus desktop CLI conversion for `.dwg`, `.dwt`, `.dwf`, and `.dwfx`.
+- **Amalgative Sequence & Schedule File Format Conversion**: convert `.amsq` schedules (SQLite on desktop, JSON on web/desktop), `.xer` schedules, Schedule `.xml`, and `.ics` iCalendar files into multi-page landscape schedule and Gantt timeline PDFs via **File ▸ Create PDF from Files…** or workspace drag-and-drop.
+
+### Changed
+
+### Fixed
+
+### Removed
+
+---
+
 ## 0.9.5 R — 2026-12-16
 ### Added
 

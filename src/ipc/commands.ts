@@ -109,8 +109,32 @@ export async function pickConvertibleFiles(): Promise<string[]> {
           "ods",
           "odp",
           "rtf",
+          "amdr",
+          "amdt",
+          "amsys",
           "dxf",
           "dwg",
+          "dwt",
+          "dwf",
+          "dwfx",
+          "svg",
+          "ai",
+          "stl",
+          "obj",
+          "ply",
+          "ifc",
+          "step",
+          "stp",
+          "igs",
+          "iges",
+          "3dm",
+          "glb",
+          "gltf",
+          "3mf",
+          "amsq",
+          "xer",
+          "xml",
+          "ics",
         ],
       },
     ],
@@ -2066,6 +2090,20 @@ export async function convertFileToPdf(path: string): Promise<ArrayBuffer> {
   }
   const b64 = await invoke<string>("convert_file_to_pdf", { path });
   return base64ToArrayBuffer(b64);
+}
+
+export async function extractDraftDocument(path: string): Promise<string> {
+  if (!hasTauri()) {
+    throw desktopOnly("Reading binary SQLite Amalgative Draft containers");
+  }
+  return await invoke<string>("extract_draft_document", { path });
+}
+
+export async function extractSequenceDocument(path: string): Promise<string> {
+  if (!hasTauri()) {
+    throw desktopOnly("Reading binary SQLite Amalgative Sequence containers");
+  }
+  return await invoke<string>("extract_sequence_document", { path });
 }
 
 /* ── Track 7C: Native hardware scanner (SANE / ICA / WIA) ────────────────── */

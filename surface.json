@@ -313,6 +313,8 @@
     "hatchPatternSets",
     "hotFolders",
     "layout.activityBar",
+    "layout.activityBarButtonSize",
+    "layout.activityBarColumns",
     "layout.activityPanelOrder",
     "layout.activityPanels",
     "layout.drawers",

@@ -1,12 +1,40 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import { orientedSize, PAGE_TEMPLATES } from "./newPdf";
 import { winAnsiSafe } from "./winAnsi";
+import {
+  parseDraftDto,
+  renderAiToPdf,
+  renderCad3dSheetToPdf,
+  renderDraftDtoToPdf,
+  renderDxfToPdf,
+  renderSvgToPdf,
+} from "./draftConvert";
+import {
+  parseAmsqDto,
+  parseIcsSchedule,
+  parseScheduleXml,
+  parseXerSchedule,
+  renderSequenceToPdf,
+} from "./sequenceConvert";
 
-export type ConvertibleInputKind = "image" | "text" | "markdown" | "html" | "csv";
+export type ConvertibleInputKind =
+  | "image"
+  | "text"
+  | "markdown"
+  | "html"
+  | "csv"
+  | "draft"
+  | "dxf"
+  | "svg"
+  | "ai"
+  | "cad3d"
+  | "sequence";
 
 export interface ConvertibleFileInput {
   name: string;
   bytes: Uint8Array;
+  /** Optional pre-extracted JSON from desktop SQLite `.amdr`/`.amdt`/`.amsys`/`.amsq` containers. */
+  preExtractedJson?: string;
 }
 
 export interface CreateFromFilesOptions {
@@ -28,6 +56,28 @@ export interface CreateFromFilesResult {
 
 const MAX_PAGE_PT = 14400;
 
+export const DRAFT_NATIVE_EXTENSIONS = ["amdr", "amdt", "amsys"] as const;
+
+export const DRAFT_CAD_NATIVE_EXTENSIONS = [
+  "dxf",
+  "svg",
+  "ai",
+  "stl",
+  "obj",
+  "ply",
+  "ifc",
+  "step",
+  "stp",
+  "igs",
+  "iges",
+  "3dm",
+  "glb",
+  "gltf",
+  "3mf",
+] as const;
+
+export const SEQUENCE_EXTENSIONS = ["amsq", "xer", "xml", "ics"] as const;
+
 export const CONVERTIBLE_EXTENSIONS = [
   "png",
   "jpg",
@@ -38,6 +88,9 @@ export const CONVERTIBLE_EXTENSIONS = [
   "html",
   "htm",
   "csv",
+  ...DRAFT_NATIVE_EXTENSIONS,
+  ...DRAFT_CAD_NATIVE_EXTENSIONS,
+  ...SEQUENCE_EXTENSIONS,
 ] as const;
 
 export const OFFICE_EXTENSIONS = [
@@ -53,7 +106,7 @@ export const OFFICE_EXTENSIONS = [
   "rtf",
 ] as const;
 
-export const CAD_EXTENSIONS = ["dxf", "dwg"] as const;
+export const CAD_EXTENSIONS = ["dwg", "dwt", "dwf", "dwfx"] as const;
 
 export type ExternalBridgeKind = "office" | "cad";
 
@@ -65,6 +118,8 @@ export function classifyExternalBridgeFile(name: string): ExternalBridgeKind | n
   return null;
 }
 
+const CAD3D_EXTS = new Set(["stl", "obj", "ply", "ifc", "step", "stp", "igs", "iges", "3dm", "glb", "gltf", "3mf"]);
+
 export function classifyDropOrInputFile(name: string): "pdf" | "amed" | ConvertibleInputKind | null {
   const ext = name.split(".").pop()?.trim().toLowerCase() ?? "";
   if (ext === "pdf") return "pdf";
@@ -74,6 +129,12 @@ export function classifyDropOrInputFile(name: string): "pdf" | "amed" | Converti
   if (ext === "md") return "markdown";
   if (ext === "html" || ext === "htm") return "html";
   if (ext === "csv") return "csv";
+  if (ext === "amdr" || ext === "amdt" || ext === "amsys") return "draft";
+  if (ext === "dxf") return "dxf";
+  if (ext === "svg") return "svg";
+  if (ext === "ai") return "ai";
+  if (CAD3D_EXTS.has(ext)) return "cad3d";
+  if (ext === "amsq" || ext === "xer" || ext === "xml" || ext === "ics") return "sequence";
   return null;
 }
 
@@ -610,6 +671,113 @@ export async function createPdfFromInputs(
         });
       }
       convertedCount++;
+      continue;
+    }
+
+    const isSqliteBytes = (b: Uint8Array) =>
+      b.length >= 16 &&
+      b[0] === 0x53 &&
+      b[1] === 0x51 &&
+      b[2] === 0x4c &&
+      b[3] === 0x69 &&
+      b[4] === 0x74 &&
+      b[5] === 0x65;
+
+    const appendRenderedPdf = async (rendered: Uint8Array) => {
+      const sub = await PDFDocument.load(rendered);
+      const copied = await doc.copyPages(sub, sub.getPageIndices());
+      for (const p of copied) doc.addPage(p);
+      convertedCount++;
+    };
+
+    if (kind === "draft") {
+      const jsonStr =
+        input.preExtractedJson ??
+        (isSqliteBytes(input.bytes)
+          ? (() => {
+              throw new Error(
+                `Binary SQLite container '${input.name}' requires the desktop app. Export DXF/SVG/PDF from Amalgative Draft or open in Redline Desktop.`,
+              );
+            })()
+          : decoder.decode(input.bytes));
+      const rendered = await renderDraftDtoToPdf(parseDraftDto(jsonStr, input.name), {
+        pageSize: pageSize === "fit-image" ? "letter" : pageSize,
+        orientation,
+        marginPt: margin,
+      });
+      await appendRenderedPdf(rendered);
+      continue;
+    }
+
+    if (kind === "dxf") {
+      const rendered = await renderDxfToPdf(input.bytes, input.name, {
+        pageSize: pageSize === "fit-image" ? "letter" : pageSize,
+        orientation,
+        marginPt: margin,
+      });
+      if (!rendered) {
+        throw new Error(`Binary DXF '${input.name}' requires the desktop CAD bridge (dwg2pdf) or ASCII DXF export.`);
+      }
+      await appendRenderedPdf(rendered);
+      continue;
+    }
+
+    if (kind === "svg") {
+      const rendered = await renderSvgToPdf(input.bytes, input.name, {
+        pageSize: pageSize === "fit-image" ? "letter" : pageSize,
+        orientation,
+        marginPt: margin,
+        transcodeImageToPng: opts.transcodeImageToPng,
+      });
+      await appendRenderedPdf(rendered);
+      continue;
+    }
+
+    if (kind === "ai") {
+      await appendRenderedPdf(await renderAiToPdf(input.bytes, input.name));
+      continue;
+    }
+
+    if (kind === "cad3d") {
+      const ext = input.name.split(".").pop()?.trim().toLowerCase() ?? "3d";
+      await appendRenderedPdf(
+        await renderCad3dSheetToPdf(input.bytes, ext, input.name, {
+          pageSize: pageSize === "fit-image" ? "letter" : pageSize,
+          orientation,
+          marginPt: margin,
+        }),
+      );
+      continue;
+    }
+
+    if (kind === "sequence") {
+      const ext = input.name.split(".").pop()?.trim().toLowerCase() ?? "";
+      let model;
+      if (ext === "amsq") {
+        const jsonStr =
+          input.preExtractedJson ??
+          (isSqliteBytes(input.bytes)
+            ? (() => {
+                throw new Error(
+                  `Binary SQLite schedule '${input.name}' requires the desktop app. Export XER, Schedule XML, or ICS or open in Redline Desktop.`,
+                );
+              })()
+            : decoder.decode(input.bytes));
+        model = parseAmsqDto(jsonStr, input.name);
+      } else if (ext === "xer") {
+        model = parseXerSchedule(decoder.decode(input.bytes), input.name);
+      } else if (ext === "xml") {
+        model = parseScheduleXml(decoder.decode(input.bytes), input.name);
+      } else {
+        model = parseIcsSchedule(decoder.decode(input.bytes), input.name);
+      }
+      await appendRenderedPdf(
+        await renderSequenceToPdf(model, {
+          pageSize: pageSize === "fit-image" ? "letter" : pageSize,
+          orientation,
+          marginPt: margin,
+        }),
+      );
       continue;
     }
 
