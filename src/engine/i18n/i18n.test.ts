@@ -14,9 +14,10 @@ import {
 test("every supported locale defines 100% of English keys with non-empty strings", () => {
   const enKeys = Object.keys(MESSAGES.en) as MessageKey[];
   assert.ok(enKeys.length >= 25);
+  assert.equal(SUPPORTED_LOCALES.length, 20);
   assert.equal(LANGUAGE_OPTIONS.length, SUPPORTED_LOCALES.length + 1);
   for (const loc of SUPPORTED_LOCALES) {
-    assert.equal(localeDirection(loc), "ltr");
+    assert.equal(localeDirection(loc), loc === "ar" || loc === "he" ? "rtl" : "ltr");
     for (const k of enKeys) {
       assert.equal(typeof MESSAGES[loc][k], "string", `${loc}.${k} missing`);
       assert.ok(MESSAGES[loc][k].trim().length > 0, `${loc}.${k} empty`);
@@ -30,7 +31,26 @@ test("resolveLocale maps auto navigator tags and falls back cleanly to en", () =
   assert.equal(resolveLocale("auto", "de-DE"), "de");
   assert.equal(resolveLocale("auto", "ja-JP"), "ja");
   assert.equal(resolveLocale("auto", "pt-BR"), "pt");
-  assert.equal(resolveLocale("auto", "zh-Hans"), "en");
+  assert.equal(resolveLocale("auto", "zh-Hans"), "zh-CN");
+  assert.equal(resolveLocale("auto", "zh-CN"), "zh-CN");
+  assert.equal(resolveLocale("auto", "zh-TW"), "zh-TW");
+  assert.equal(resolveLocale("auto", "zh-HK"), "zh-TW");
+  assert.equal(resolveLocale("auto", "zh-Hant-TW"), "zh-TW");
+  assert.equal(resolveLocale("auto", "ko-KR"), "ko");
+  assert.equal(resolveLocale("auto", "it-IT"), "it");
+  assert.equal(resolveLocale("auto", "nl-NL"), "nl");
+  assert.equal(resolveLocale("auto", "pl-PL"), "pl");
+  assert.equal(resolveLocale("auto", "ar-AE"), "ar");
+  assert.equal(resolveLocale("auto", "sv-SE"), "sv");
+  assert.equal(resolveLocale("auto", "nb-NO"), "no");
+  assert.equal(resolveLocale("auto", "nn-NO"), "no");
+  assert.equal(resolveLocale("auto", "da-DK"), "da");
+  assert.equal(resolveLocale("auto", "tr-TR"), "tr");
+  assert.equal(resolveLocale("auto", "vi-VN"), "vi");
+  assert.equal(resolveLocale("auto", "hi-IN"), "hi");
+  assert.equal(resolveLocale("auto", "he-IL"), "he");
+  assert.equal(resolveLocale("auto", "iw-IL"), "he");
+  assert.equal(resolveLocale("auto", "xx-YY"), "en");
   assert.equal(resolveLocale("fr", "en-US"), "fr");
 });
 
@@ -38,6 +58,10 @@ test("t translates keys, interpolates parameters, and formats numbers", () => {
   assert.equal(t("en", "menu.file"), "File");
   assert.equal(t("es", "menu.file"), "Archivo");
   assert.equal(t("de", "menu.file"), "Datei");
+  assert.equal(t("zh-CN", "menu.file"), "文件");
+  assert.equal(t("ar", "menu.file"), "ملف");
+  assert.equal(t("sv", "menu.file"), "Arkiv");
+  assert.equal(t("he", "menu.file"), "קובץ");
   assert.equal(t("es", "start.reopenSession", { count: 3 }), "Reabrir última sesión (3)");
   assert.ok(formatLocaleNumber(1234.5, "en").includes("1"));
 });

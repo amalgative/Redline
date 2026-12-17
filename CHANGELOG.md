@@ -19,6 +19,26 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.9 R — 2026-12-16
+### Added
+
+- **View Sync Cover-Page Offsets**: Synchronized split views (`Sync: Doc`) now support per-document page offsets (`+1`, `-1`, and one-click **Align from Current Pages** in the Status Bar Sync menu and **View ▸ Split View**) so documents that differ by a cover page or inserted sheet track page-for-page bidirectionally.
+- **20 Interface Languages & Full RTL Support**: Expanded the UI language catalog from 6 to **20 languages** (`en`, `es`, `fr`, `de`, `ja`, `pt`, `zh-CN`, `zh-TW`, `ko`, `it`, `nl`, `pl`, `sv`, `no`, `da`, `tr`, `vi`, `hi`, `ar`, and `he`) with automatic right-to-left layout (`dir="rtl"`) for Arabic and Hebrew.
+- **3D Model Section Cuts, Viewpoints & Snapshot to Sheet**: Added interactive **X / Y / Z section-cut** planes, whole-model and selected-part `W × H × D` dimension readouts, **Saved Camera Viewpoints**, and **Snapshot** to place a rendered 3D view onto the active PDF page.
+- **Built-in Sample Drawing**: Added **Open Sample Drawing…** on the start screen to open a calibrated 2-sheet commercial renovation drawing (`A-101`, `M-101`) with spaces, bookmarks, and starter markups.
+- **Rebindable App & Navigation Shortcuts**: Core commands (**New PDF**, **Open PDF**, **Save Document**, **Save As**, **Print**, **Find Text**, **Command Palette**, and **Settings**) can now be rebound and reset individually in **Settings ▸ General ▸ Shortcuts**.
+- **OS Protocol & `.amtc` Associations + Cloud Readiness**: Desktop bundles now register `amalgative-redline://` and `.amtc` tool libraries across macOS, Windows, and Linux; **Collaboration** adds an `@Me` mention filter in chat, **Cloud** extension capability reporting from `GET /info`, HTTP 302/307 presigned download handling, and unified offline queue badges with one-click **Sync** triggers in **Plan Room**, **Field Quick Bar**, and the **Status Bar**.
+
+### Changed
+
+- **Large Bid-Set Performance**: Added row virtualization in the **Markups List** for large markup counts, plus bounded LRU eviction and off-screen queue pruning in the **Pages** thumbnail cache.
+
+### Fixed
+
+### Removed
+
+---
+
 ## 0.9.8 R — 2026-12-16
 ### Added
 

@@ -49,6 +49,8 @@ export type PanelId =
 export interface ShellApi {
   /** File ▸ New PDF: open the blank-PDF dialog (template/size/orientation/count). */
   newPdf: () => void;
+  /** Open a built-in calibrated 2-sheet sample architectural/MEP drawing. */
+  openSampleDrawing: () => void;
   /** File ▸ Create PDF from Files: convert images, Markdown, text, HTML, or CSV into a PDF. */
   createFromFiles: () => void;
   /** Document ▸ Extract Pages: open the extract dialog (page range + move/copy). */

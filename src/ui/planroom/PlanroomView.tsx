@@ -462,15 +462,31 @@ function OpenPlanroom() {
       </ul>
       {summary.files.length === 0 ? <p className="pnl-empty-msg" data-testid="planroom-no-files">No files yet.</p> : null}
       {(() => {
-        const queuedTotal = Object.values(rooms).reduce((n, r) => n + (r.queuedCount ?? 0), 0);
-        if (queuedTotal <= 0) return null;
+        const roomList = Object.values(rooms);
+        const queuedTotal = roomList.reduce((n, r) => n + (r.queuedCount ?? 0), 0);
+        const disconnected = roomList.some(
+          (r) => r.state.phase === "retrying" || r.state.phase === "dialling",
+        );
+        if (queuedTotal <= 0 && !disconnected) return null;
         return (
-          <p className="pnl-note pnl-note--warn" data-testid="planroom-offline-queue">
-            {`${queuedTotal} markup change${queuedTotal === 1 ? "" : "s"} queued offline — will sync automatically on reconnect.`}{" "}
-            <button type="button" className="pnl-linkbtn" data-testid="planroom-sync-now" onClick={() => retryPlanroomSync()}>
-              Sync now
-            </button>
-          </p>
+          <>
+            {disconnected ? (
+              <p className="pnl-note pnl-note--warn" data-testid="planroom-connection">
+                Reconnecting to Plan Room…{" "}
+                <button type="button" className="pnl-linkbtn" data-testid="planroom-retry-sync" onClick={() => retryPlanroomSync()}>
+                  Retry
+                </button>
+              </p>
+            ) : null}
+            {queuedTotal > 0 ? (
+              <p className="pnl-note pnl-note--warn" data-testid="planroom-offline-queue">
+                {`${queuedTotal} markup change${queuedTotal === 1 ? "" : "s"} queued offline — will sync automatically on reconnect.`}{" "}
+                <button type="button" className="pnl-linkbtn" data-testid="planroom-sync-now" onClick={() => retryPlanroomSync()}>
+                  Sync now
+                </button>
+              </p>
+            ) : null}
+          </>
         );
       })()}
       {note ? <p className="pnl-note pnl-note--warn" data-testid="planroom-note">{note}</p> : null}
@@ -518,6 +534,9 @@ function FileRow({ file, me, mayCheckOut, mayBreak, onMenu, showHistory, onHisto
           {file.name}
         </button>
         <span className="hint" data-testid="planroom-file-version">{`v${file.currentVersion} · ${humanBytes(file.bytes)}`}</span>
+        {(room?.queuedCount ?? 0) > 0 ? (
+          <span className="hint" data-testid="planroom-file-queued">{`${room!.queuedCount} queued`}</span>
+        ) : null}
         {!c && mayCheckOut ? (
           <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-file-checkout-btn" onClick={() => openPlanroomDialog({ kind: "checkout", fileId: file.fileId })}>Check out</button>
         ) : mine ? (

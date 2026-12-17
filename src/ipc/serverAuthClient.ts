@@ -31,9 +31,40 @@ export const ServerInfoSchema = z
     pkiRelay: z.object({ enabled: z.boolean() }).passthrough().optional(),
     auth: ServerAuthConfigSchema.optional(),
     schemas: z.record(z.string(), z.string()).optional(),
+    capabilities: z
+      .object({
+        cloud: z
+          .object({
+            enabled: z.boolean().optional(),
+            tier: z.string().optional(),
+            oidcRoleMapping: z.boolean().optional(),
+            presignedDownloads: z.boolean().optional(),
+            projectHub: z.boolean().optional(),
+            mentionNotifications: z.boolean().optional(),
+          })
+          .passthrough()
+          .optional(),
+      })
+      .passthrough()
+      .optional(),
   })
   .passthrough();
 export type ServerInfo = z.infer<typeof ServerInfoSchema>;
+
+/** Summarize optional Amalgative Cloud capability extensions advertised on `GET /info`. */
+export function describeCloudCapabilities(info: ServerInfo | null | undefined): string[] {
+  const cloud = info?.capabilities?.cloud;
+  if (!cloud) return [];
+  const out: string[] = [];
+  if (cloud.oidcRoleMapping) out.push("OIDC Role Mapping");
+  if (cloud.presignedDownloads) out.push("Presigned Blob Offload");
+  if (cloud.projectHub) out.push("Project Hub");
+  if (cloud.mentionNotifications) out.push("@Mention Notifications");
+  if (out.length === 0 && cloud.enabled) {
+    out.push(cloud.tier ? `Cloud (${cloud.tier})` : "Cloud Enabled");
+  }
+  return out;
+}
 
 export const ServerAuthSessionSchema = z
   .object({

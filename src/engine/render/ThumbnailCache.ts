@@ -7,12 +7,14 @@ export type ThumbRenderFn = (index: number, targetWidthPx: number) => Promise<Bl
  * a small scale off a provided render function (which resolves the page-order
  * model), one at a time (a sequential queue, newest-request-first) so scrolling a
  * 1000+ page set never saturates the pdf.js worker or blocks the main thread.
- * Cached as object URLs by LOGICAL index and revoked on {@link clear}/{@link
- * dispose} — a page-model change clears the whole cache (a logical index then
- * maps to a different source). Lives in the docRegistry, one per open document.
+ * Cached as object URLs by LOGICAL index with bounded LRU eviction and revoked on
+ * eviction / {@link clear} / {@link dispose} — a page-model change clears the
+ * whole cache (a logical index then maps to a different source). Lives in the
+ * docRegistry, one per open document.
  */
 export class ThumbnailCache {
   private readonly render: ThumbRenderFn;
+  private readonly maxEntries: number;
   private readonly urls = new Map<number, string>();
   /** Pages queued or in-flight, mapped to their requested target width. */
   private readonly pending = new Map<number, number>();
@@ -22,13 +24,20 @@ export class ThumbnailCache {
   private readonly listeners = new Set<() => void>();
   private disposed = false;
 
-  constructor(render: ThumbRenderFn) {
+  constructor(render: ThumbRenderFn, opts: { maxEntries?: number } = {}) {
     this.render = render;
+    this.maxEntries = Math.max(8, Math.floor(opts.maxEntries ?? 240));
   }
 
   /** The object URL for a rendered page, or undefined if not ready yet. */
   get(index: number): string | undefined {
-    return this.urls.get(index);
+    const url = this.urls.get(index);
+    if (url !== undefined) {
+      // Refresh LRU insertion order on access so visible/recent thumbnails stay resident.
+      this.urls.delete(index);
+      this.urls.set(index, url);
+    }
+    return url;
   }
 
   /**
@@ -47,6 +56,15 @@ export class ThumbnailCache {
     }
     this.pending.set(index, targetWidthPx);
     void this.pump();
+  }
+
+  /** Drop queued thumbnail requests for pages no longer in the active scroll window. */
+  prunePending(keepIndices: ReadonlySet<number>): void {
+    for (const index of [...this.pending.keys()]) {
+      if (!keepIndices.has(index)) {
+        this.pending.delete(index);
+      }
+    }
   }
 
   subscribe(cb: () => void): () => void {
@@ -78,6 +96,22 @@ export class ThumbnailCache {
     for (const cb of this.listeners) cb();
   }
 
+  private storeUrl(index: number, url: string): void {
+    const existing = this.urls.get(index);
+    if (existing !== undefined) {
+      URL.revokeObjectURL(existing);
+      this.urls.delete(index);
+    }
+    this.urls.set(index, url);
+    while (this.urls.size > this.maxEntries) {
+      const oldestKey = this.urls.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldestUrl = this.urls.get(oldestKey);
+      this.urls.delete(oldestKey);
+      if (oldestUrl !== undefined) URL.revokeObjectURL(oldestUrl);
+    }
+  }
+
   /** Drain the queue one render at a time (most-recently-requested first). */
   private async pump(): Promise<void> {
     if (this.disposed || this.current !== null) return;
@@ -93,7 +127,7 @@ export class ThumbnailCache {
       if (this.disposed || renderGen !== this.gen) {
         return;
       }
-      this.urls.set(index, URL.createObjectURL(blob));
+      this.storeUrl(index, URL.createObjectURL(blob));
       this.emit();
     } catch {
       /* leave uncached — a later request can retry */

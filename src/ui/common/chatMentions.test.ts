@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  filterChatMessagesForMentions,
   filterParticipants,
   findActiveMention,
   insertMention,
@@ -64,4 +65,16 @@ test("parseChatMentions keeps @email@domain intact and ignores bare emails", () 
   assert.equal(messageMentionsUser("Check @alice@firm.example", "alice@firm.example"), true);
   assert.equal(messageMentionsUser("Check @Alice_Smith", "Alice Smith"), true);
   assert.equal(messageMentionsUser("Email alice@firm.example", "alice@firm.example"), false);
+});
+
+test("filterChatMessagesForMentions keeps only messages mentioning currentUser when toggled on", () => {
+  const msgs = [
+    { id: "1", body: "General status update" },
+    { id: "2", body: "Please check @alice@firm.example on A-101" },
+    { id: "3", body: "FYI @bob@firm.example" },
+  ];
+  assert.equal(filterChatMessagesForMentions(msgs, "alice@firm.example", false).length, 3);
+  const filtered = filterChatMessagesForMentions(msgs, "alice@firm.example", true);
+  assert.deepEqual(filtered.map((m) => m.id), ["2"]);
+  assert.equal(filterChatMessagesForMentions(msgs, null, true).length, 3);
 });

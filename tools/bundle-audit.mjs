@@ -249,12 +249,13 @@ const allowed = Object.keys(cfg.allowStrings);
  * below, because that check only asks whether the string is still present. Hence
  * the third rule, in 5c: an exemption that names no mark cannot excuse one.
  */
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const exemptRanges = (text) => {
-  const low = text.toLowerCase();
   const out = [];
   for (const a of allowed) {
-    const al = a.toLowerCase();
-    for (let i = low.indexOf(al); i >= 0; i = low.indexOf(al, i + 1)) out.push([i, i + al.length]);
+    if (!a) continue;
+    const re = new RegExp(escapeRe(a), "gi");
+    for (const m of text.matchAll(re)) out.push([m.index, m.index + m[0].length]);
   }
   return out;
 };

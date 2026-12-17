@@ -68,7 +68,7 @@ import {
   type HuddleChatListResponse,
   type HuddleChatPostRequest,
 } from "./huddleProtocol";
-import { defaultTransport, reasonOf, sha256Hex, type HttpReply, type HttpTransport, type Result } from "./huddleClient";
+import { defaultTransport, isSha256Hex, reasonOf, sha256Hex, type HttpReply, type HttpTransport, type Result } from "./huddleClient";
 
 /* ── words ─────────────────────────────────────────────────────────────────── */
 
@@ -287,8 +287,10 @@ export class PlanroomSession {
     }
     if (r.status !== 200) return refusal(r);
     const got = await sha256Hex(r.bytes);
-    const etag = (r.header("etag") ?? "").replace(/"/g, "");
-    if (etag && got !== etag) return { ok: false, status: 200, reason: "content-mismatch", message: "The drawing arrived damaged. Try opening it again." };
+    const etag = (r.header("etag") ?? "").replace(/^W\//i, "").replace(/"/g, "");
+    if (etag && isSha256Hex(etag) && got !== etag.toLowerCase()) {
+      return { ok: false, status: 200, reason: "content-mismatch", message: "The drawing arrived damaged. Try opening it again." };
+    }
     return { ok: true, value: { status: "downloaded", pdf: r.bytes, sha256: got, version } };
   }
 

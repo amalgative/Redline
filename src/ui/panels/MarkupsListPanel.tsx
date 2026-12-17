@@ -54,6 +54,7 @@ import {
 } from "./markupsList/columns";
 import { ColumnsMenu, ViewsMenu } from "./markupsList/menus";
 import { addReply, canEditReply, deleteReply, editReply, replyRows, type Reply } from "../../engine/scene/replyThread";
+import { computeVirtualWindow } from "../../engine/ui/virtualWindow";
 export { addReply, canEditReply, deleteReply, editReply, replyRows };
 /**
  * Markups List — the "object database" (spec §2.0 bottom sheet, §1.0). A
@@ -862,6 +863,64 @@ export function MarkupsListPanel() {
       return next;
     });
 
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(420);
+  const scrollRafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const updateH = () => {
+      if (el.clientHeight > 0) setViewportHeight(el.clientHeight);
+    };
+    updateH();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(updateH);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current);
+    },
+    [],
+  );
+
+  const pinnedRowIndices = useMemo(() => {
+    if (!composer) return [];
+    const idx = shownRows.findIndex((entry) => entry.kind === "row" && entry.row.id === composer.markupId);
+    return idx >= 0 ? [idx] : [];
+  }, [composer, shownRows]);
+
+  const virtualWin = useMemo(
+    () =>
+      computeVirtualWindow({
+        totalCount: shownRows.length,
+        scrollTop,
+        viewportHeight,
+        rowHeight: 26,
+        overscan: 18,
+        threshold: 120,
+        pinnedIndices: pinnedRowIndices,
+      }),
+    [shownRows.length, scrollTop, viewportHeight, pinnedRowIndices],
+  );
+
+  const virtualOrderIndices = useMemo(
+    () => [...virtualWin.pinnedBefore, ...virtualWin.indices, ...virtualWin.pinnedAfter],
+    [virtualWin.pinnedBefore, virtualWin.indices, virtualWin.pinnedAfter],
+  );
+  const handleListScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const top = e.currentTarget.scrollTop;
+    if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current);
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      setScrollTop(top);
+    });
+  };
+
   const totalCustomCols = useMemo(
     () =>
       customCols.filter((cc) => {
@@ -1050,6 +1109,9 @@ export function MarkupsListPanel() {
     ),
   ];
 
+  const topSpacerStyle = virtualWin.topSpacerPx > 0 ? { height: virtualWin.topSpacerPx } : undefined;
+  const bottomSpacerStyle = virtualWin.bottomSpacerPx > 0 ? { height: virtualWin.bottomSpacerPx } : undefined;
+
   return (
     <div className="mk-list">
       {searchOpen && (
@@ -1100,7 +1162,12 @@ export function MarkupsListPanel() {
           </button>
         </p>
       ) : null}
-      <div className="mk-scroll" onContextMenu={bgMenu.open}>
+      <div
+        className="mk-scroll"
+        ref={scrollRef}
+        onContextMenu={bgMenu.open}
+        onScroll={handleListScroll}
+      >
       <table className="mk-table">
         <thead>
           <tr>
@@ -1217,7 +1284,14 @@ export function MarkupsListPanel() {
               </td>
             </tr>
           )}
-          {shownRows.map((shown) => {
+          {topSpacerStyle && (
+            <tr aria-hidden="true" className="mk-vspacer">
+              <td colSpan={visibleColumns.length + 1} style={topSpacerStyle} />
+            </tr>
+          )}
+          {virtualOrderIndices.map((shownIdx) => {
+            const shown = shownRows[shownIdx];
+            if (!shown) return null;
             if (shown.kind === "group") {
               const gTotals = customTotalsFor(groupedMarkups.get(shown.key) ?? []);
               return (
@@ -1445,6 +1519,11 @@ export function MarkupsListPanel() {
             </Fragment>
             );
           })}
+          {bottomSpacerStyle && (
+            <tr aria-hidden="true" className="mk-vspacer">
+              <td colSpan={visibleColumns.length + 1} style={bottomSpacerStyle} />
+            </tr>
+          )}
         </tbody>
       </table>
       </div>

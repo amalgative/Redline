@@ -22,6 +22,10 @@ import { ToolIcon, ViewIcon } from "./icons";
 import { useUpdaterStore } from "../state/updaterStore";
 import { indicatorLabel, prominence } from "../updater/core/policy";
 import { DEFAULT_UPDATER_TEXT } from "../updater/defaultText";
+import { usePwaStore } from "../state/pwaStore";
+import { retryHuddleSync, useHuddleStore } from "./huddleSession";
+import { retryPlanroomSync, usePlanroomStore } from "./planroomSession";
+import { useViewSyncStore } from "../state/viewSyncStore";
 import { useT } from "./useT";
 
 // Log-mapped zoom slider: even feel across the whole 0.1×–64× range.
@@ -134,6 +138,19 @@ export function StatusBar() {
   const pageViewMode = useSettingsStore((s) => s.settings.behavior.pageViewMode);
   const sideBySide = useSettingsStore((s) => s.settings.behavior.pageSideBySide);
   const viewSync = useSettingsStore((s) => s.settings.behavior.viewSync);
+  const syncOffsets = useViewSyncStore((s) => s.offsets);
+  const activeSyncOffset = activeDocId ? (syncOffsets[activeDocId] ?? 0) : 0;
+  const hasAnySyncOffset = Object.values(syncOffsets).some((v) => v !== 0);
+  const [syncMenu, setSyncMenu] = useState<{ x: number; y: number } | null>(null);
+  const setViewSyncMode = (next: "off" | "document" | "page") => {
+    if (next !== "off" && shell.paneCount() < 2) {
+      shell.splitView("right");
+    }
+    useSettingsStore.getState().update((s) => ({
+      ...s,
+      behavior: { ...s.behavior, viewSync: next },
+    }));
+  };
   const togglePageViewMode = () =>
     useSettingsStore.getState().update((s) => ({
       ...s,
@@ -309,7 +326,7 @@ export function StatusBar() {
           placement="top"
           content={
             viewSync === "document"
-              ? "View Sync: Document (§509) — click for Page (§511)"
+              ? `View Sync: Document (§509)${activeSyncOffset !== 0 ? ` — page offset ${activeSyncOffset > 0 ? `+${activeSyncOffset}` : activeSyncOffset}` : ""} — click for Page (§511)`
               : viewSync === "page"
                 ? "View Sync: Page (§511) — click to turn off"
                 : shell.paneCount() < 2
@@ -328,10 +345,90 @@ export function StatusBar() {
           >
             <ViewIcon id="viewSync" />
             <span style={{ marginLeft: 4 }}>
-              {viewSync === "document" ? "Sync: Doc" : viewSync === "page" ? "Sync: Page" : "Sync"}
+              {viewSync === "document"
+                ? `Sync: Doc${activeSyncOffset !== 0 ? ` (${activeSyncOffset > 0 ? `+${activeSyncOffset}` : activeSyncOffset})` : ""}`
+                : viewSync === "page"
+                  ? "Sync: Page"
+                  : "Sync"}
             </span>
           </button>
         </Tooltip>
+        <Tooltip content="View Sync options & cover-page offset" placement="top">
+          <button
+            type="button"
+            className="sb-btn sb-caret"
+            data-testid="sb-viewsync-menu"
+            disabled={!hasDoc}
+            aria-label="View Sync options"
+            aria-haspopup="menu"
+            aria-expanded={!!syncMenu}
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              setSyncMenu({ x: r.left, y: r.top });
+            }}
+          >
+            ▾
+          </button>
+        </Tooltip>
+        {syncMenu && activeDocId && (
+          <ContextMenu
+            x={syncMenu.x}
+            y={syncMenu.y}
+            items={[
+              {
+                label: (
+                  <>
+                    <span className="sb-snap-check">{viewSync === "document" ? "✓" : ""}</span>
+                    Synchronize Document
+                  </>
+                ),
+                onClick: () => setViewSyncMode("document"),
+              },
+              {
+                label: (
+                  <>
+                    <span className="sb-snap-check">{viewSync === "page" ? "✓" : ""}</span>
+                    Synchronize Page (Independent)
+                  </>
+                ),
+                onClick: () => setViewSyncMode("page"),
+              },
+              {
+                label: (
+                  <>
+                    <span className="sb-snap-check">{viewSync === "off" ? "✓" : ""}</span>
+                    Turn Off Sync
+                  </>
+                ),
+                onClick: () => setViewSyncMode("off"),
+              },
+              {
+                label: "Align from Current Pages",
+                separatorBefore: true,
+                disabled: useDocumentsStore.getState().documents.length < 2,
+                onClick: () => {
+                  const docs = useDocumentsStore.getState().documents;
+                  useViewSyncStore.getState().alignFromCurrentPages(docs, activeDocId);
+                  setViewSyncMode("document");
+                },
+              },
+              {
+                label: `Page Offset +1 (This Doc)${activeSyncOffset ? ` [${activeSyncOffset > 0 ? `+${activeSyncOffset}` : activeSyncOffset}]` : ""}`,
+                onClick: () => useViewSyncStore.getState().nudgeOffset(activeDocId, 1),
+              },
+              {
+                label: "Page Offset −1 (This Doc)",
+                onClick: () => useViewSyncStore.getState().nudgeOffset(activeDocId, -1),
+              },
+              {
+                label: "Reset Page Offsets",
+                disabled: !hasAnySyncOffset,
+                onClick: () => useViewSyncStore.getState().resetOffsets(),
+              },
+            ]}
+            onClose={() => setSyncMenu(null)}
+          />
+        )}
         <Tooltip content="Actual size — zoom to 100% (1:1)" placement="top">
           <button className="sb-btn sb-icon" aria-disabled={!hasDoc} aria-label="Actual size"
             onClick={() => hasDoc && bus.emit("view:command", "actualSize")}>
@@ -447,6 +544,7 @@ export function StatusBar() {
 
       {/* RIGHT: zoom · scale · location · file name */}
       <div className="sb-right">
+      <OfflineSyncIndicator />
       <UpdateIndicator />
       {/* Zoom cluster (right of the page-nav): − · slider · + · editable % */}
       {sb.zoom && (
@@ -658,6 +756,38 @@ function UpdateIndicator() {
       title={`${label} — click for details`}
       data-update-indicator
       onClick={() => bus.emit("updater:open", undefined)}
+    >
+      {label}
+    </button>
+  );
+}
+
+function OfflineSyncIndicator() {
+  const t = useT();
+  const isOffline = usePwaStore((s) => s.isOffline);
+  const planroomRooms = usePlanroomStore((s) => s.rooms);
+  const huddleRooms = useHuddleStore((s) => s.rooms);
+  const queuedTotal =
+    Object.values(planroomRooms).reduce((n, r) => n + (r.queuedCount ?? 0), 0) +
+    Object.values(huddleRooms).reduce((n, r) => n + (r.queuedCount ?? 0), 0);
+  if (!isOffline && queuedTotal <= 0) return null;
+  const label = queuedTotal > 0 ? t("status.offlineSync", { count: queuedTotal }) : "Offline";
+  return (
+    <button
+      type="button"
+      className="sb-toggle"
+      data-testid="status-offline-sync"
+      title={
+        queuedTotal > 0
+          ? `${queuedTotal} queued collaboration edit${queuedTotal === 1 ? "" : "s"} — click to retry sync`
+          : "Network connection is offline"
+      }
+      onClick={() => {
+        if (queuedTotal > 0) {
+          retryPlanroomSync();
+          retryHuddleSync();
+        }
+      }}
     >
       {label}
     </button>

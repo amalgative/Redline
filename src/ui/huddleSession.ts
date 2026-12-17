@@ -208,6 +208,7 @@ interface Binding {
   sync: CollabSync;
   stopSync: () => void;
   presence: PresenceSender;
+  queueKey: string;
   /** The canvas's last pointer/selection report for this document, minus its page (§63.5). */
   last?: Partial<Presence>;
 }
@@ -531,7 +532,7 @@ function bindRoom(docId: string, localDocId: string): void {
     clearTimer: (h) => r.transport.clearTimer(h),
     now: () => Date.now(),
   });
-  bindings.set(docId, { clientId, client, sync, stopSync: sync.start(), presence });
+  bindings.set(docId, { clientId, client, sync, stopSync: sync.start(), presence, queueKey });
   void loadCollabQueue(queueKey).then((persisted) => {
     if (!persisted?.ops.length) return;
     if (bindings.get(docId)?.sync !== sync) return;
@@ -765,7 +766,7 @@ export function retryHuddleSync(): void {
   control?.retryNow();
   for (const [docId, b] of bindings) {
     if (b.client.state().phase === "joined") {
-      b.sync.flush();
+      if (b.sync.flush() && b.sync.queued() === 0) void clearCollabQueue(b.queueKey);
     } else {
       b.client.retryNow();
     }

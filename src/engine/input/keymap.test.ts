@@ -5,6 +5,9 @@ import { fileURLToPath } from "node:url";
 import { stripComments } from "../testing/stripComments.ts";
 import { TOOL_GROUPS, isEnabled } from "../../ui/toolList.ts";
 import {
+  allBindings,
+  appCommandChords,
+  appCommandIdForEvent,
   chordFromEvent,
   conflicts,
   displayShortcutForTool,
@@ -195,4 +198,18 @@ test("displayShortcutForTool respects overrides and user-added extraShortcuts", 
     displayShortcutForTool("highlight", bindings, {}, [{ toolId: "highlight", chord: "Mod+Shift+H" }]),
     "Mod+Shift+H",
   );
+});
+
+test("appCommandChords have zero conflicts with tools and honor overrides in appCommandIdForEvent", () => {
+  const appBindings = appCommandChords();
+  assert.ok(appBindings.length >= 8);
+  assert.deepEqual(conflicts(effectiveChords(allBindings())), []);
+
+  assert.equal(appCommandIdForEvent({ key: "s", ctrlKey: true }), "app:save");
+  assert.equal(appCommandIdForEvent({ key: "f", metaKey: true }), "app:find");
+  assert.equal(appCommandIdForEvent({ key: "p", ctrlKey: true, shiftKey: true }), "app:commandPalette");
+
+  const custom = { "app:save": "Mod+Alt+S" };
+  assert.equal(appCommandIdForEvent({ key: "s", ctrlKey: true }, custom), null);
+  assert.equal(appCommandIdForEvent({ key: "s", ctrlKey: true, altKey: true }, custom), "app:save");
 });

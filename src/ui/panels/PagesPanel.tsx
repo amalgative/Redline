@@ -25,7 +25,8 @@ import { Tooltip } from "../common/Tooltip";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
 import { useShell } from "../shell/ShellContext";
 import { sceneOf, useSceneStore } from "../../state/sceneStore";
-import { layerMap, effectiveHidden } from "../../engine/scene/layer";
+import { layerMap, effectiveHidden, type Layer } from "../../engine/scene/layer";
+import type { Markup } from "../../engine/scene/markup";
 import { drawMarkup } from "../../engine/render/MarkupRenderer";
 import {
   PAGES_THUMB_MAX,
@@ -41,24 +42,23 @@ const GAP = 8; // gap between thumbnails
  *  scaled to the thumbnail — so the Pages panel previews reflect the annotations
  *  (reactive to scene edits). Skips pages with no markups (no canvas cost). */
 function ThumbMarkups({
-  docId,
-  pageIndex,
+  pageMarkups,
+  layers,
   width,
   height,
   pageW,
   pageH,
 }: {
-  docId: string;
-  pageIndex: number;
+  pageMarkups: readonly Markup[] | undefined;
+  layers: Layer[];
   width: number;
   height: number;
   pageW: number;
   pageH: number;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const scene = useSceneStore((s) => sceneOf(s, docId));
-  const pageMarkups = useMemo(() => scene.markups.filter((m) => m.page === pageIndex), [scene.markups, pageIndex]);
   useEffect(() => {
+    if (!pageMarkups?.length) return;
     const cv = ref.current;
     if (!cv || pageW <= 0 || pageH <= 0) return;
     const dpr = window.devicePixelRatio || 1;
@@ -67,17 +67,17 @@ function ThumbMarkups({
     const ctx = cv.getContext("2d");
     if (!ctx) return;
     ctx.clearRect(0, 0, cv.width, cv.height);
-    if (pageMarkups.length === 0) return;
     ctx.save();
     ctx.scale(dpr, dpr);
     const vp = { scale: width / pageW, offsetX: 0, offsetY: 0 };
-    const lm = layerMap(scene.layers);
+    const lm = layerMap(layers);
     for (const m of pageMarkups) {
       if (effectiveHidden(m, lm)) continue;
       drawMarkup(ctx, m, vp, pageH);
     }
     ctx.restore();
-  }, [pageMarkups, scene.layers, width, height, pageW, pageH]);
+  }, [pageMarkups, layers, width, height, pageW, pageH]);
+  if (!pageMarkups?.length) return null;
   return (
     <canvas
       ref={ref}
@@ -239,10 +239,30 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
   }, [cols, effThumbW, sizeVersion, pageCount, rowVirtualizer]);
 
   const rows = rowVirtualizer.getVirtualItems();
+  const activeScene = useSceneStore((s) => (activeDocId ? sceneOf(s, activeDocId) : undefined));
+  const markupsByPage = useMemo(() => {
+    const map = new Map<number, Markup[]>();
+    if (!activeScene?.markups.length) return map;
+    for (const m of activeScene.markups) {
+      const list = map.get(m.page);
+      if (list) list.push(m);
+      else map.set(m.page, [m]);
+    }
+    return map;
+  }, [activeScene?.markups]);
 
   // Request thumbnails + true sizes for the visible rows (idempotent).
   const renderTargetW = Math.min(600, Math.round(effThumbW * (window.devicePixelRatio || 1)));
   useEffect(() => {
+    const visibleIndices = new Set<number>();
+    for (const row of rows) {
+      for (let c = 0; c < cols; c++) {
+        const index = row.index * cols + c;
+        if (index >= pageCount) continue;
+        visibleIndices.add(index);
+      }
+    }
+    cache?.prunePending(visibleIndices);
     for (const row of rows) {
       for (let c = 0; c < cols; c++) {
         const index = row.index * cols + c;
@@ -897,16 +917,16 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
                   >
                     <span className="page-thumb" style={{ width: effThumbW, height: h, position: "relative" }}>
                       {url ? (
-                        <img src={url} alt="" width={effThumbW} height={h} draggable={false} />
+                        <img src={url} alt="" width={effThumbW} height={h} draggable={false} decoding="async" />
                       ) : (
                         <span className="page-thumb-skeleton" />
                       )}
-                      {activeDocId && (() => {
+                      {activeDocId && activeScene && (() => {
                         const ps = sizes?.get(index) ?? rt?.pages.get(index);
                         return ps ? (
                           <ThumbMarkups
-                            docId={activeDocId}
-                            pageIndex={index}
+                            pageMarkups={markupsByPage.get(index)}
+                            layers={activeScene.layers}
                             width={effThumbW}
                             height={h}
                             pageW={ps.width}

@@ -13,6 +13,7 @@ import {
      time and would leave `Object3D is not defined` at runtime. */
   Object3D,
   PerspectiveCamera,
+  Plane,
   Raycaster,
   Scene,
   Vector2,
@@ -24,7 +25,18 @@ import { useDockOrientation } from "./useDockOrientation";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
 import { PanelMenu, uiItem, usePanelMenu } from "./panelMenu";
 import { useDocumentsStore } from "../../state/documentsStore";
-import { useSceneStore } from "../../state/sceneStore";
+import { sceneOf, useSceneStore } from "../../state/sceneStore";
+import { AddMarkupCommand } from "../../engine/commands/markupCommands";
+import { history } from "../../engine/commands/history";
+import { newId, type ImageMarkup } from "../../engine/scene/markup";
+import { currentAuthor } from "../../state/authorStore";
+import {
+  DEFAULT_SECTION_STATE,
+  formatBoxDimensions,
+  sectionPlaneConstant,
+  type SavedViewpoint,
+  type SectionState,
+} from "../../engine/model3d/section";
 import { docRegistry, replaceDocumentBytes } from "../../engine/documents/registry";
 import { bus } from "../../ipc/bus";
 import { describe3DContent, find3DAnnotations, type Model3DAnnotation } from "../../engine/documents/model3d";
@@ -166,6 +178,10 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
   const [status, setStatus] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [treeFilter, setTreeFilter] = useState("");
+  const [sectionOpen, setSectionOpen] = useState(false);
+  const [section, setSection] = useState<SectionState>(DEFAULT_SECTION_STATE);
+  const [modelDims, setModelDims] = useState<string | null>(null);
+  const [viewpoints, setViewpoints] = useState<SavedViewpoint[]>([]);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewRef = useRef<ModelView | null>(null);
@@ -252,6 +268,9 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
     setSelected(null);
     setTreeFilter("");
     setActive(null);
+    setSection(DEFAULT_SECTION_STATE);
+    setModelDims(null);
+    setViewpoints([]);
 
     /* ⚠⚠ SNIFFED FROM THE BYTES, never from the extension. An IFC opens
        `ISO-10303-21;` and a GLB opens with its own magic, so the file itself
@@ -293,6 +312,8 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
     }
     try {
       await viewRef.current?.load(bytes);
+      const mbox = viewRef.current?.getModelBox();
+      setModelDims(mbox ? formatBoxDimensions(mbox) : null);
       setActive({ label, kind: "gltf", line: describeGltf(read), roots: read.roots, note: null, warnings: [] });
     } catch (e) {
       setProblem(`${label}: ${(e as Error)?.message ?? "could not be rendered"}`);
@@ -683,13 +704,175 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
       </div>
 
       {active?.kind === "gltf" ? (
-        <div className="pnl-btnrow" style={{ flexWrap: "wrap" }}>
-          <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => viewRef.current?.frame()} title="Fit model in view">Fit</button>
-          <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => viewRef.current?.setView("iso")} title="Isometric view">Iso</button>
-          <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => viewRef.current?.setView("top")} title="Top view">Top</button>
-          <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => viewRef.current?.setView("front")} title="Front view">Front</button>
-          <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => viewRef.current?.setView("side")} title="Side view">Side</button>
-        </div>
+        <>
+          <div className="pnl-btnrow" style={{ flexWrap: "wrap" }}>
+            <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => viewRef.current?.frame()} title="Fit model in view">Fit</button>
+            <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => viewRef.current?.setView("iso")} title="Isometric view">Iso</button>
+            <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => viewRef.current?.setView("top")} title="Top view">Top</button>
+            <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => viewRef.current?.setView("front")} title="Front view">Front</button>
+            <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => viewRef.current?.setView("side")} title="Side view">Side</button>
+            <button
+              type="button"
+              className={`pnl-btn pnl-btn--sm${sectionOpen ? " active" : ""}`}
+              data-testid="model3d-section-toggle"
+              onClick={() => setSectionOpen((v) => !v)}
+              title="Toggle X / Y / Z section planes"
+            >
+              Section
+            </button>
+            <button
+              type="button"
+              className="pnl-btn pnl-btn--sm"
+              data-testid="model3d-snapshot"
+              disabled={!activeDocId}
+              title={activeDocId ? "Place rendered 3D snapshot onto active PDF page" : "Open a PDF first"}
+              onClick={() => {
+                if (!activeDocId) return;
+                const dataUrl = viewRef.current?.captureSnapshotDataUrl();
+                if (!dataUrl) {
+                  setProblem("Nothing rendered to snapshot.");
+                  return;
+                }
+                const doc = useDocumentsStore.getState().getActive();
+                const page = Math.max(0, doc?.currentPage ?? 0);
+                const rt = docRegistry.get(activeDocId);
+                const sz = rt?.pages.get(page);
+                const canvasW = Math.max(1, canvasRef.current?.clientWidth || 320);
+                const canvasH = Math.max(1, canvasRef.current?.clientHeight || 220);
+                const wPt = 260;
+                const hPt = Math.max(60, Math.round((wPt * canvasH) / canvasW));
+                const pageW = sz?.width ?? 612;
+                const pageH = sz?.height ?? 792;
+                const sc = sceneOf(useSceneStore.getState(), activeDocId);
+                const markup: ImageMarkup = {
+                  id: newId(),
+                  type: "image",
+                  page,
+                  layerId: sc.activeLayerId,
+                  author: currentAuthor(),
+                  createdAt: Date.now(),
+                  subject: `3D Snapshot — ${active.label}`,
+                  strokeColor: "#1a73e8",
+                  fillColor: "#1a73e8",
+                  strokeWidth: 1,
+                  strokeOpacity: 1,
+                  fillOpacity: 1,
+                  lineStyle: "solid",
+                  src: dataUrl,
+                  x: Math.max(24, (pageW - wPt) / 2),
+                  y: Math.max(24, (pageH - hPt) / 2),
+                  width: wPt,
+                  height: hPt,
+                };
+                history.execute(new AddMarkupCommand(activeDocId, markup));
+                useSceneStore.getState().setSelection(activeDocId, [markup.id]);
+                setStatus(`Captured 3D snapshot onto page ${page + 1}.`);
+              }}
+            >
+              Snapshot
+            </button>
+          </div>
+          {sectionOpen ? (
+            <div className="m3d-props" data-testid="model3d-section">
+              {(
+                [
+                  ["X", "xEnabled", "xPct"] as const,
+                  ["Y", "yEnabled", "yPct"] as const,
+                  ["Z", "zEnabled", "zPct"] as const,
+                ]
+              ).map(([axisLabel, enKey, pctKey]) => (
+                <div className="pnl-kv" key={axisLabel}>
+                  <label style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                    <input
+                      type="checkbox"
+                      checked={section[enKey]}
+                      onChange={(e) => {
+                        const next = { ...section, [enKey]: e.target.checked };
+                        setSection(next);
+                        viewRef.current?.setSectionState(next);
+                      }}
+                    />
+                    <span>{axisLabel} Cut</span>
+                  </label>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={section[pctKey]}
+                      disabled={!section[enKey]}
+                      aria-label={`${axisLabel} section plane position`}
+                      onChange={(e) => {
+                        const next = { ...section, [pctKey]: Number(e.target.value) };
+                        setSection(next);
+                        viewRef.current?.setSectionState(next);
+                      }}
+                    />
+                    <span>{section[pctKey]}%</span>
+                  </span>
+                </div>
+              ))}
+              <div className="pnl-btnrow">
+                <button
+                  type="button"
+                  className="pnl-btn pnl-btn--sm"
+                  onClick={() => {
+                    setSection(DEFAULT_SECTION_STATE);
+                    viewRef.current?.setSectionState(DEFAULT_SECTION_STATE);
+                  }}
+                >
+                  Reset cuts
+                </button>
+              </div>
+            </div>
+          ) : null}
+          <div className="pnl-btnrow" style={{ flexWrap: "wrap", alignItems: "center" }} data-testid="model3d-viewpoints">
+            <button
+              type="button"
+              className="pnl-btn pnl-btn--sm"
+              onClick={() => {
+                const cam = viewRef.current?.getCameraState();
+                if (!cam) return;
+                const vp: SavedViewpoint = {
+                  id: `vp-${Date.now()}-${viewpoints.length}`,
+                  name: `View ${viewpoints.length + 1}`,
+                  orbit: cam.orbit,
+                  target: cam.target,
+                };
+                setViewpoints((prev) => [...prev, vp]);
+              }}
+            >
+              + Save View
+            </button>
+            {viewpoints.map((vp) => (
+              <span key={vp.id} style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
+                <button
+                  type="button"
+                  className="pnl-btn pnl-btn--sm"
+                  onClick={() => viewRef.current?.setCameraState(vp)}
+                >
+                  {vp.name}
+                </button>
+                <button
+                  type="button"
+                  className="pnl-btn pnl-btn--sm"
+                  aria-label={`Remove ${vp.name}`}
+                  onClick={() => setViewpoints((prev) => prev.filter((item) => item.id !== vp.id))}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+          {modelDims ? (
+            <div className="pnl-sub" data-testid="model3d-dims">
+              Bounds (W × H × D): {modelDims}
+              {selected && viewRef.current?.getNodeBox(selected)
+                ? ` · Selected: ${formatBoxDimensions(viewRef.current.getNodeBox(selected)!)}`
+                : ""}
+            </div>
+          ) : null}
+        </>
       ) : null}
 
       {status ? (
@@ -909,6 +1092,7 @@ class ModelView {
   private target: [number, number, number] = [0, 0, 0];
   private orbit: Orbit = { theta: 0, phi: Math.PI / 2, distance: 5 };
   private fitted = 5;
+  private modelBox: EngineBox3 | null = null;
   private dragging: { x: number; y: number } | null = null;
   /**
    * The gesture in flight, and how far it has travelled in CSS pixels.
@@ -931,6 +1115,7 @@ class ModelView {
     private readonly onPick: (id: string | null) => void = () => {},
   ) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
+    this.renderer.localClippingEnabled = true;
     this.renderer.setClearColor(new Color(0, 0, 0), 0);
     /* ⚠ A modest cap on device pixel ratio. A 3× display would otherwise ask
        SwiftShader — and a laptop GPU — for nine times the fragments to draw a
@@ -971,6 +1156,8 @@ class ModelView {
     if (this.highlight) this.scene.remove(this.highlight);
     this.root = null;
     this.highlight = null;
+    this.modelBox = null;
+    this.renderer.clippingPlanes = [];
     /* ⚠ The id maps go with the scene they describe. A stale entry would let a
        pick or a frame resolve to an object that is no longer in the graph —
        and `intersectObject` on a detached root returns nothing, so it would
@@ -990,8 +1177,63 @@ class ModelView {
     this.root = gltf.scene;
     this.indexNodes(gltf.parser?.associations);
     this.scene.add(this.root);
+    const fullBox = new Box3().setFromObject(this.root);
+    this.modelBox = fullBox.isEmpty() ? null : { min: fullBox.min.toArray(), max: fullBox.max.toArray() };
     this.fit(this.root);
     this.render();
+  }
+
+  getModelBox(): EngineBox3 | null {
+    return this.modelBox;
+  }
+
+  getNodeBox(nodeId: string): EngineBox3 | null {
+    const obj = this.byId.get(nodeId);
+    if (!obj) return null;
+    const b = new Box3().setFromObject(obj);
+    return b.isEmpty() ? null : { min: b.min.toArray(), max: b.max.toArray() };
+  }
+
+  setSectionState(s: SectionState): void {
+    const box = this.modelBox;
+    if (!box) {
+      this.renderer.clippingPlanes = [];
+      this.render();
+      return;
+    }
+    const planes: Plane[] = [];
+    if (s.xEnabled) {
+      planes.push(new Plane(new Vector3(-1, 0, 0), sectionPlaneConstant(box.min[0], box.max[0], s.xPct)));
+    }
+    if (s.yEnabled) {
+      planes.push(new Plane(new Vector3(0, -1, 0), sectionPlaneConstant(box.min[1], box.max[1], s.yPct)));
+    }
+    if (s.zEnabled) {
+      planes.push(new Plane(new Vector3(0, 0, -1), sectionPlaneConstant(box.min[2], box.max[2], s.zPct)));
+    }
+    this.renderer.clippingPlanes = planes;
+    this.render();
+  }
+
+  getCameraState(): { orbit: Orbit; target: [number, number, number] } {
+    return { orbit: { ...this.orbit }, target: [...this.target] as [number, number, number] };
+  }
+
+  setCameraState(st: { orbit: Orbit; target: [number, number, number] }): void {
+    this.orbit = { ...st.orbit };
+    this.target = [...st.target] as [number, number, number];
+    this.apply();
+    this.render();
+  }
+
+  captureSnapshotDataUrl(): string | null {
+    if (!this.root) return null;
+    this.render();
+    try {
+      return this.canvas.toDataURL("image/png");
+    } catch {
+      return null;
+    }
   }
 
   /**

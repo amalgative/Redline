@@ -161,6 +161,11 @@ test("⚠⚠⚠ a downloaded drawing is HASHED against the server's ETag — and
   const bad = fake(() => reply(200, undefined, { bytes: new TextEncoder().encode("%PDF-1.4 truncat"), headers: { etag: `"${hash}"` } }));
   const damaged = await new HuddleSession("http://s", { code: "c", identity: "bo@x" }, joined("t"), bad.http).fetchDocument("a-101");
   assert.ok(!damaged.ok && damaged.reason === "content-mismatch", "⚠⚠⚠ a damaged download was accepted as the drawing");
+
+  // Non-SHA256 ETags (e.g., S3/R2 MD5 or multipart ETags after a 302/307 presigned redirect) are allowed cleanly.
+  const s3Redirect = fake(() => reply(200, undefined, { bytes: pdf, headers: { etag: '"d41d8cd98f00b204e9800998ecf8427e-2"' } }));
+  const fromS3 = await new HuddleSession("http://s", { code: "c", identity: "bo@x" }, joined("t"), s3Redirect.http).fetchDocument("a-101");
+  assert.ok(fromS3.ok && fromS3.value.status === "downloaded" && fromS3.value.sha256 === hash);
 });
 
 test("an upload goes to the document's own path, reports progress, and a failure NAMES the document", async () => {

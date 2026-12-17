@@ -541,7 +541,32 @@ const BehaviorObject = z.object({
   /** Stylus-only drawing: single-finger touch pans the drawing while Apple Pencil / stylus inks. */
   stylusOnlyDraw: z.boolean().catch(false).default(false),
   /** UI language preference ("auto" follows OS/browser locale; fallback "en"). */
-  language: z.enum(["auto", "en", "es", "fr", "de", "ja", "pt"]).catch("auto").default("auto"),
+  language: z
+    .enum([
+      "auto",
+      "en",
+      "es",
+      "fr",
+      "de",
+      "ja",
+      "pt",
+      "zh-CN",
+      "zh-TW",
+      "ko",
+      "it",
+      "nl",
+      "pl",
+      "ar",
+      "sv",
+      "no",
+      "da",
+      "tr",
+      "vi",
+      "hi",
+      "he",
+    ])
+    .catch("auto")
+    .default("auto"),
 });
 export const BehaviorSchema = BehaviorObject.default({});
 

@@ -158,6 +158,7 @@ interface Binding {
   sync: CollabSync;
   stopSync: () => void;
   presence: PresenceSender;
+  queueKey: string;
   /** Resolved by the next `pong` — {@link flushFileRoom}'s proof the server read what went before it. */
   pongWaiters: (() => void)[];
   /**
@@ -508,7 +509,7 @@ function bindRoom(fileId: string, localDocId: string, version: number): void {
     clearTimer: (h) => r.transport.clearTimer(h),
     now: () => Date.now(),
   });
-  Object.assign(binding, { clientId, client, sync, stopSync: sync.start(), presence });
+  Object.assign(binding, { clientId, client, sync, stopSync: sync.start(), presence, queueKey });
   bindings.set(fileId, binding as Binding);
   void loadCollabQueue(queueKey).then((persisted) => {
     if (!persisted?.ops.length) return;
@@ -649,7 +650,7 @@ export function reportPlanroomPresenceFor(localDocId: string, p: Partial<Presenc
 export function retryPlanroomSync(): void {
   for (const [fileId, b] of bindings) {
     if (b.client.state().phase === "joined") {
-      b.sync.flush();
+      if (b.sync.flush() && b.sync.queued() === 0) void clearCollabQueue(b.queueKey);
     } else {
       b.client.retryNow();
     }

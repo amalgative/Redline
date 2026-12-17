@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { displayShortcutForTool, toolChords } from "../engine/input/keymap";
+import { appCommandChords, displayShortcutForTool, effectiveChords, toolChords } from "../engine/input/keymap";
 import { useSettingsStore } from "../state/settingsStore";
 import { useShell } from "./shell/ShellContext";
 import { TOOL_GROUPS, isEnabled } from "./toolList";
@@ -38,17 +38,21 @@ export function ShortcutsCheatsheetDialog({
     const docLabel = t("shortcuts.cat.document");
     const toolsLabel = t("shortcuts.cat.tools");
 
+    const appMap = effectiveChords(appCommandChords(), shortcuts);
+    const fmt = (id: string, fallback: string) =>
+      (appMap.get(id) ?? fallback).replace(/\bMod\+/g, `${MOD}+`);
+
     const base: ShortcutRow[] = [
-      { label: "Command Palette", chord: `${MOD}+K`, category: navLabel },
-      { label: "Find Text", chord: `${MOD}+F`, category: navLabel },
+      { label: "Command Palette", chord: fmt("app:commandPalette", "Mod+K"), category: navLabel },
+      { label: "Find Text", chord: fmt("app:find", "Mod+F"), category: navLabel },
       { label: "Zoom In / Out", chord: `${MOD}+= / ${MOD}+-`, category: navLabel },
       { label: "Fit Page / Actual Size", chord: `${MOD}+0 / ${MOD}+1`, category: navLabel },
       { label: "Temporary Pan", chord: "Space+Drag", category: navLabel },
-      { label: "Settings", chord: `${MOD}+,`, category: navLabel },
-      { label: "New PDF", chord: `${MOD}+N`, category: docLabel },
-      { label: "Open PDF", chord: `${MOD}+O`, category: docLabel },
-      { label: "Save / Save As", chord: `${MOD}+S / ${MOD}+Shift+S`, category: docLabel },
-      { label: "Print", chord: `${MOD}+P`, category: docLabel },
+      { label: "Settings", chord: fmt("app:settings", "Mod+,"), category: navLabel },
+      { label: "New PDF", chord: fmt("app:newPdf", "Mod+N"), category: docLabel },
+      { label: "Open PDF", chord: fmt("app:open", "Mod+O"), category: docLabel },
+      { label: "Save / Save As", chord: `${fmt("app:save", "Mod+S")} / ${fmt("app:saveAs", "Mod+Shift+S")}`, category: docLabel },
+      { label: "Print", chord: fmt("app:print", "Mod+P"), category: docLabel },
       { label: "Undo / Redo", chord: `${MOD}+Z / ${MOD}+Shift+Z`, category: docLabel },
     ];
 

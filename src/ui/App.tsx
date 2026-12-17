@@ -34,6 +34,7 @@ import {
   Watermark,
 } from "./shell/dockLayout";
 import { balancedFraction, toggledDirection, type SplitDirection } from "./shell/multiView";
+import { appCommandIdForEvent } from "../engine/input/keymap";
 import { gridPositions, type LayoutPreset } from "./shell/layouts";
 const SettingsPanel = lazy(() => import("./SettingsPanel").then((m) => ({ default: m.SettingsPanel })));
 const CommandPaletteDialog = lazy(() =>
@@ -2591,43 +2592,51 @@ export default function App() {
     }
   }, [activeToolNow, setNotice]);
 
-  // Ctrl/Cmd+P opens Print (Feature_list.md:62), Ctrl/Cmd+, opens Settings.
+  // Global rebindable app & navigation shortcuts live cleanly in one place so user
+  // overrides in Settings -> Shortcuts apply identically across the workspace.
+  const openDocShortcutRef = useRef<() => void>(() => {});
+  const togglePanelShortcutRef = useRef<(id: PanelId) => void>(() => {});
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      /**
-       * ⚠⚠ **Not while a chooser is open.** `Ctrl+S` here would ask for a path
-       * while an unanswered request was already on screen, and
-       * `serveFileDialog`'s listener is replaced rather than added to — the
-       * first caller's promise would never resolve and its save would hang
-       * silently for the rest of the session. Same for `Ctrl+N`, which would
-       * open the New PDF dialog underneath the chooser.
-       */
-      if (fileDialogShowing()) return;
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key === ",") {
-        e.preventDefault();
-        setSettingsSection(null);
-        setSettingsOpen(true);
-      } else if (
-        (e.ctrlKey || e.metaKey) &&
-        !e.altKey &&
-        (e.key.toLowerCase() === "k" || (e.shiftKey && e.key.toLowerCase() === "p"))
-      ) {
-        e.preventDefault();
-        setCommandPaletteOpen((o) => !o);
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
-        e.preventDefault();
-        if (e.shiftKey) void saveDocumentAs();
-        else void saveDocument();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
-        e.preventDefault();
-        setNewPdfOpen(true);
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "p") {
-        // ⚠ `preventDefault` matters more here than elsewhere: without it the
-        // WEBVIEW's own print dialog opens on top of ours, which is exactly the
-        // `window.print()` path §H3.1 refused — no range, no scale, no markup
-        // control, re-rasterised through the browser engine.
-        e.preventDefault();
-        if (useDocumentsStore.getState().getActive()) setPrintOpen(true);
+      if (e.defaultPrevented || fileDialogShowing()) return;
+      const target = e.target as HTMLElement | null;
+      const isEditable =
+        !!target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      if (isEditable && !e.ctrlKey && !e.metaKey && !e.altKey) return;
+      const cmdId = appCommandIdForEvent(e, useSettingsStore.getState().settings.shortcuts);
+      if (!cmdId) return;
+      e.preventDefault();
+      switch (cmdId) {
+        case "app:settings":
+          setSettingsSection(null);
+          setSettingsOpen(true);
+          break;
+        case "app:commandPalette":
+          setCommandPaletteOpen((o) => !o);
+          break;
+        case "app:save":
+          void saveDocument();
+          break;
+        case "app:saveAs":
+          void saveDocumentAs();
+          break;
+        case "app:newPdf":
+          setNewPdfOpen(true);
+          break;
+        case "app:open":
+          openDocShortcutRef.current();
+          break;
+        case "app:print":
+          if (useDocumentsStore.getState().getActive()) setPrintOpen(true);
+          break;
+        case "app:find":
+          if (!dockApiRef.current?.getPanel("search")) togglePanelShortcutRef.current("search");
+          bus.emit("search:focus", undefined);
+          break;
       }
     };
     window.addEventListener("keydown", onKey);
@@ -3129,6 +3138,45 @@ export default function App() {
    * since moved says so rather than doing nothing — which is what the whole
    * feature was doing before this.
    */
+  const importAmtcPath = useCallback(async (path: string) => {
+    try {
+      const bytes = await readFileBytes(path);
+      const text = new TextDecoder("utf-8").decode(bytes);
+      const fileName = path.split(/[\\/]/).pop() || "library.amtc";
+      const [{ parseToolChestBundle }, { importToolSet }] = await Promise.all([
+        import("../engine/toolbox/toolsetFormat"),
+        import("../engine/toolbox/toolbox"),
+      ]);
+      const parsed = parseToolChestBundle(text, fileName, { preferredPanel: "toolbox" });
+      if (parsed.fileRefusal) {
+        setError(parsed.fileRefusal);
+        return;
+      }
+      let added = 0;
+      const sections: string[] = [];
+      let openStamps = false;
+      let openToolbox = false;
+      for (const ts of parsed.toolSets) {
+        const res = importToolSet(ts.name, ts.tools, ts.panel);
+        if (res.added > 0) {
+          added += res.added;
+          sections.push(res.section);
+          if (ts.panel === "stampCollection") openStamps = true;
+          else openToolbox = true;
+        }
+      }
+      if (added > 0) {
+        if (openToolbox) bus.emit("panel:open", { id: "toolbox" });
+        if (openStamps) bus.emit("panel:open", { id: "stamp-collection" });
+        setNotice(`Imported ${added} tool${added === 1 ? "" : "s"} from ${fileName} into ${sections.join(", ")}.`);
+      } else {
+        setError(`No valid tools were found in ${fileName}.`);
+      }
+    } catch (e) {
+      setError(`Could not open ${path}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }, [setError, setNotice]);
+
   useEffect(() => {
     if (isPopout) return;
     let cancelled = false;
@@ -3141,6 +3189,8 @@ export default function App() {
           setPendingCollabHandoff(handoff);
           bus.emit("panel:open", { id: "collaboration" });
           bus.emit("collab:handoff", handoff);
+        } else if (/\.amtc$/i.test(p)) {
+          void importAmtcPath(p);
         } else {
           void openPath(p);
         }
@@ -3156,7 +3206,7 @@ export default function App() {
       cancelled = true;
       un?.();
     };
-  }, [isPopout, openPath]);
+  }, [importAmtcPath, isPopout, openPath]);
 
 
   // Open a document from bytes the user picked in the browser (web preview build,
@@ -3726,22 +3776,8 @@ export default function App() {
     if (inheritWidth) api.getPanel(id)?.api.setSize({ width: inheritWidth });
   }, []);
 
-  // Ctrl/Cmd+F opens the Search panel and puts the caret in its field
-  // (Feature_list.md §1320). The panel owns the field, so this only opens it and
-  // asks; when it's already open the bus event just re-focuses.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      // ⚠ Not while a chooser is open — it would open the Search panel behind
-      // the dialog and steal the caret from the field being typed into.
-      if (fileDialogShowing()) return;
-      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "f") return;
-      e.preventDefault();
-      if (!dockApiRef.current?.getPanel("search")) togglePanel("search");
-      bus.emit("search:focus", undefined);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [togglePanel]);
+  openDocShortcutRef.current = () => { void openDocument(); };
+  togglePanelShortcutRef.current = togglePanel;
 
   // Open the Search panel because a request is waiting in `searchStore`.
   //
@@ -4435,9 +4471,20 @@ export default function App() {
     };
   }, [isPopout, openPopoutTransfer]);
 
+  const openSampleDrawing = useCallback(async () => {
+    try {
+      const { SAMPLE_DRAWING_NAME, buildSampleDrawingPdf } = await import("../engine/documents/sampleDrawing");
+      const bytes = await buildSampleDrawingPdf();
+      await openBytes(uniqueDocumentName(SAMPLE_DRAWING_NAME, openDocumentNames()), bytes);
+    } catch (e) {
+      setError(`Could not generate sample drawing: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }, [openBytes, setError]);
+
   const shell: ShellApi = useMemo(
     () => ({
       newPdf: () => setNewPdfOpen(true),
+      openSampleDrawing: () => void openSampleDrawing(),
       createFromFiles: () => setCreateFromFilesOpen(true),
       cropPage: () => {
         useSceneStore.getState().setActiveTool("croppage");

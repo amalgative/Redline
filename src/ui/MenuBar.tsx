@@ -57,6 +57,7 @@ import {
   type MultiViewCommand,
 } from "./shell/multiView";
 import { SYNC_MODES, toggleSyncMode } from "../engine/viewport/viewSync";
+import { useViewSyncStore } from "../state/viewSyncStore";
 import { TOOL_GROUPS, isEnabled, orderToolGroups, toolIdOf } from "./toolList";
 import { displayShortcutForTool, toolChords } from "../engine/input/keymap";
 import { selectionBoundsOnPage } from "../engine/scene/nudge";
@@ -1336,6 +1337,34 @@ export function MenuBar() {
                   behavior: { ...st.behavior, viewSync: toggleSyncMode(st.behavior.viewSync, m.mode) },
                 })),
             })),
+            {
+              label: "Align Sync Offset from Current Pages",
+              separatorBefore: true,
+              disabled: !hasDoc || useDocumentsStore.getState().documents.length < 2,
+              action: () => {
+                const st = useDocumentsStore.getState();
+                useViewSyncStore.getState().alignFromCurrentPages(st.documents, st.activeDocId);
+                useSettingsStore.getState().update((s) => ({
+                  ...s,
+                  behavior: { ...s.behavior, viewSync: "document" },
+                }));
+              },
+            },
+            {
+              label: "Sync Page Offset +1 (This Doc)",
+              disabled: !activeDocId,
+              action: () => activeDocId && useViewSyncStore.getState().nudgeOffset(activeDocId, 1),
+            },
+            {
+              label: "Sync Page Offset −1 (This Doc)",
+              disabled: !activeDocId,
+              action: () => activeDocId && useViewSyncStore.getState().nudgeOffset(activeDocId, -1),
+            },
+            {
+              label: "Reset Sync Page Offsets",
+              disabled: !hasDoc,
+              action: () => useViewSyncStore.getState().resetOffsets(),
+            },
           ],
         },
         { label: "Single Page", iconNode: <ViewIcon id="pageSingle" />, checked: pageViewMode === "single" && !sideBySide, action: () => setView("single", false), separatorBefore: true },

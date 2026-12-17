@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  allBindings as getAllBindings,
+  appCommandChords,
   assignableTools,
   chordFromEvent,
   chordIndex,
@@ -17,14 +19,7 @@ function formatChordForOs(chord: string): string {
   return IS_MAC ? chord.replace(/\bMod\+/g, "⌘").replace(/\bAlt\+/g, "⌥").replace(/\bShift\+/g, "⇧") : chord.replace(/\bMod\+/g, "Ctrl+");
 }
 
-const APP_SHORTCUTS: readonly { label: string; chord: string; group: string }[] = [
-  { group: "File & Navigation", label: "New PDF", chord: "Mod+N" },
-  { group: "File & Navigation", label: "Save Document", chord: "Mod+S" },
-  { group: "File & Navigation", label: "Save As", chord: "Mod+Shift+S" },
-  { group: "File & Navigation", label: "Print Document", chord: "Mod+P" },
-  { group: "File & Navigation", label: "Find Text", chord: "Mod+F" },
-  { group: "File & Navigation", label: "Command Palette", chord: "Mod+K" },
-  { group: "File & Navigation", label: "Settings", chord: "Mod+," },
+const FIXED_SHORTCUTS: readonly { label: string; chord: string; group: string }[] = [
   { group: "View & Edit", label: "Undo / Redo", chord: "Mod+Z / Mod+Y" },
   { group: "View & Edit", label: "Zoom In / Out", chord: "Mod+= / Mod+-" },
   { group: "View & Edit", label: "Fit Page", chord: "Mod+0" },
@@ -45,9 +40,11 @@ export function ShortcutsSettings() {
   const [capturing, setCapturing] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
   const shortcutBindings = useMemo(() => toolChords(), []);
+  const appBindings = useMemo(() => appCommandChords(), []);
+  const combinedBindings = useMemo(() => getAllBindings(), []);
   const shortcutMap = useMemo(
-    () => effectiveChords(shortcutBindings, settings.shortcuts),
-    [shortcutBindings, settings.shortcuts],
+    () => effectiveChords(combinedBindings, settings.shortcuts),
+    [combinedBindings, settings.shortcuts],
   );
   /**
    * ⚠ The ADD row captures through the same modal `capturing` state as every
@@ -63,8 +60,9 @@ export function ShortcutsSettings() {
   const toolLabel = useMemo(() => {
     const m = new Map<string, string>();
     for (const t of assignable) m.set(t.id, t.label);
+    for (const a of appBindings) m.set(a.id, a.label);
     return m;
-  }, [assignable]);
+  }, [assignable, appBindings]);
   const assignableGroups = useMemo(() => {
     const by = new Map<string, typeof assignable>();
     for (const t of assignable) {
@@ -77,12 +75,12 @@ export function ShortcutsSettings() {
   /** What already answers to the offered chord — `null` when it is free. */
   const addChordOwner = useMemo(() => {
     if (!addChord) return null;
-    const id = chordIndex(shortcutBindings, settings.shortcuts, extraShortcuts).get(addChord);
+    const id = chordIndex(combinedBindings, settings.shortcuts, extraShortcuts).get(addChord);
     return id ? (toolLabel.get(id) ?? id) : null;
-  }, [addChord, shortcutBindings, settings.shortcuts, extraShortcuts, toolLabel]);
+  }, [addChord, combinedBindings, settings.shortcuts, extraShortcuts, toolLabel]);
   const shortcutConflicts = useMemo(
-    () => conflictsWithExtras(shortcutBindings, settings.shortcuts, extraShortcuts),
-    [shortcutBindings, settings.shortcuts, extraShortcuts],
+    () => conflictsWithExtras(combinedBindings, settings.shortcuts, extraShortcuts),
+    [combinedBindings, settings.shortcuts, extraShortcuts],
   );
   /** Append one added shortcut. */
   const addExtraShortcut = (toolId: string, chord: Chord) =>
@@ -332,20 +330,71 @@ export function ShortcutsSettings() {
           })
           .filter(([, items]) => items.length > 0);
         const filteredApp = fq
-          ? APP_SHORTCUTS.filter(
+          ? appBindings.filter((b) => {
+              const chord = shortcutMap.get(b.id) ?? b.chord;
+              return (
+                b.label.toLowerCase().includes(fq) ||
+                b.group.toLowerCase().includes(fq) ||
+                chord.toLowerCase().includes(fq) ||
+                formatChordForOs(chord).toLowerCase().includes(fq)
+              );
+            })
+          : appBindings;
+        const filteredFixed = fq
+          ? FIXED_SHORTCUTS.filter(
               (a) =>
                 a.label.toLowerCase().includes(fq) ||
                 a.group.toLowerCase().includes(fq) ||
                 a.chord.toLowerCase().includes(fq) ||
                 formatChordForOs(a.chord).toLowerCase().includes(fq),
             )
-          : APP_SHORTCUTS;
+          : FIXED_SHORTCUTS;
 
         return (
           <>
-            {filteredGroups.length === 0 && filteredApp.length === 0 ? (
+            {filteredGroups.length === 0 && filteredApp.length === 0 && filteredFixed.length === 0 ? (
               <p className="hint">{`No shortcuts match “${filter.trim()}”.`}</p>
             ) : null}
+            {filteredApp.length > 0 && (
+              <div data-testid="shortcuts-app-commands">
+                <h4>App &amp; Navigation (Rebindable)</h4>
+                {filteredApp.map((b) => {
+                  const chord = shortcutMap.get(b.id) ?? b.chord;
+                  const custom = chord !== b.chord;
+                  const clash = shortcutConflicts.some((c) => c.ids.includes(b.id));
+                  return (
+                    <div className="frow" key={b.id}>
+                      <span>{b.label}</span>
+                      <span className="act-reorder">
+                        <button
+                          type="button"
+                          className={`tool${clash ? " err" : ""}`}
+                          data-testid={`shortcut-btn-${b.id}`}
+                          aria-label={`Change the shortcut for ${b.label}`}
+                          title={
+                            capturing === b.id
+                              ? "Press the keys you want, or Esc to cancel"
+                              : `Currently ${formatChordForOs(chord)}${custom ? ` (default ${formatChordForOs(b.chord)})` : ""}`
+                          }
+                          onClick={() => setCapturing(capturing === b.id ? null : b.id)}
+                        >
+                          {capturing === b.id ? "Press keys…" : formatChordForOs(chord)}
+                        </button>
+                        <button
+                          type="button"
+                          className="act-move"
+                          aria-label={`Reset ${b.label} to its default shortcut`}
+                          disabled={!custom}
+                          onClick={() => setShortcut(b.id, null)}
+                        >
+                          ↺
+                        </button>
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
             {filteredGroups.map(([group, items]) => (
               <div key={group}>
                 <h4>{group}</h4>
@@ -385,10 +434,10 @@ export function ShortcutsSettings() {
                 })}
               </div>
             ))}
-            {filteredApp.length > 0 && (
+            {filteredFixed.length > 0 && (
               <div>
-                <h4>App &amp; Navigation</h4>
-                {filteredApp.map((a) => (
+                <h4>Fixed Edit &amp; Zoom</h4>
+                {filteredFixed.map((a) => (
                   <div className="frow" key={a.label}>
                     <span>{a.label}</span>
                     <span className="hint">{formatChordForOs(a.chord)}</span>

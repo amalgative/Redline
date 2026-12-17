@@ -14,6 +14,7 @@ import {
 import { serverBase } from "../../ipc/huddleClient";
 import {
   buildServerLoginUrl,
+  describeCloudCapabilities,
   startEmailAuth,
   startOidcAuth,
   type ServerOwnSession,
@@ -385,6 +386,11 @@ export function ServerAccountSection() {
             {info.version ? ` v${info.version}` : ""} · Web PKI CORS Relay:{" "}
             {info.pkiRelay?.enabled ? "enabled" : "disabled"}
           </div>
+          {describeCloudCapabilities(info).length > 0 ? (
+            <div className="hint" data-testid="server-cloud-capabilities">
+              Cloud extensions: {describeCloudCapabilities(info).join(" · ")}
+            </div>
+          ) : null}
           {info.pkiRelay?.enabled ? (
             <div className="frow" data-testid="server-pki-relay-row">
               <span>Web PKI Relay</span>

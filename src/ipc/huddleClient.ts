@@ -95,7 +95,12 @@ export const defaultTransport: HttpTransport = {
         xhr.send(req.body as Uint8Array<ArrayBuffer>);
       });
     }
-    const r = await fetch(req.url, { method: req.method, headers: req.headers, body: req.body as BodyInit | undefined });
+    const r = await fetch(req.url, {
+      method: req.method,
+      headers: req.headers,
+      body: req.body as BodyInit | undefined,
+      redirect: "follow",
+    });
     const bytes = new Uint8Array(await r.arrayBuffer());
     return readReply(r.status, bytes, (n) => r.headers.get(n));
   },
@@ -135,6 +140,11 @@ export function docIdFor(fileName: string, taken: Iterable<string>): string {
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const d = await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>);
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** True when a trimmed ETag is a 64-char SHA-256 hex digest (vs S3/R2 MD5 or multipart ETag). */
+export function isSha256Hex(value: string): boolean {
+  return /^[0-9a-f]{64}$/i.test(value);
 }
 
 /* ── results ───────────────────────────────────────────────────────────────── */
@@ -337,8 +347,10 @@ export class HuddleSession {
       return { ok: false, status: r.status, reason: reason || `http ${r.status}`, message: reason || `The server answered ${r.status}.` };
     }
     const got = await sha256Hex(r.bytes);
-    const etag = (r.header("etag") ?? "").replace(/"/g, "");
-    if (etag && got !== etag) return { ok: false, status: 200, reason: "content-mismatch", message: "The document arrived damaged. Try opening it again." };
+    const etag = (r.header("etag") ?? "").replace(/^W\//i, "").replace(/"/g, "");
+    if (etag && isSha256Hex(etag) && got !== etag.toLowerCase()) {
+      return { ok: false, status: 200, reason: "content-mismatch", message: "The document arrived damaged. Try opening it again." };
+    }
     return { ok: true, value: { status: "downloaded", pdf: r.bytes, sha256: got } };
   }
 

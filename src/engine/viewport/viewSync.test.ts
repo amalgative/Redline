@@ -2,9 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   SYNC_MODES,
+  computeRelativePageOffset,
   followerPage,
   followerViewport,
   fromPageLocalViewport,
+  offsetsFromCurrentPages,
   toPageLocalViewport,
   toggleSyncMode,
   type SyncSource,
@@ -59,6 +61,30 @@ test("⚠ with sync OFF nothing is proposed at all", () => {
 
 test("§509 Synchronize Document carries the PAGE INDEX across", () => {
   assert.equal(followerPage("document", src({ page: 4 }), tgt()), 4);
+  assert.equal(followerPage("document", src({ page: 0 }), tgt(), 1), 1);
+  assert.equal(followerPage("document", src({ page: 3 }), tgt(), -2), 1);
+  assert.equal(followerPage("document", src({ page: 0 }), tgt(), -2), 0);
+  assert.equal(followerPage("page", src({ page: 0 }), tgt(), 3), null);
+});
+
+test("computeRelativePageOffset and offsetsFromCurrentPages support cover-page alignment bidirectionally", () => {
+  const offs = offsetsFromCurrentPages(
+    [
+      { id: "v1", currentPage: 0 }, // e.g., A-101 on page 1 (0-based 0)
+      { id: "v2", currentPage: 1 }, // e.g., B has a cover page, so A-101 is on page 2 (0-based 1)
+    ],
+    "v1",
+  );
+  assert.deepEqual(offs, { v2: 1 });
+  const offMap: Record<string, number> = offs;
+  // Leading from v1 (offset 0) to v2 (offset +1): v2 = v1 + 1
+  const v1ToV2 = computeRelativePageOffset(offMap.v1 ?? 0, offMap.v2 ?? 0);
+  assert.equal(v1ToV2, 1);
+  assert.equal(followerPage("document", src({ page: 4 }), tgt(), v1ToV2), 5);
+  // Leading from v2 (offset +1) to v1 (offset 0): v1 = v2 - 1
+  const v2ToV1 = computeRelativePageOffset(offMap.v2 ?? 0, offMap.v1 ?? 0);
+  assert.equal(v2ToV1, -1);
+  assert.equal(followerPage("document", src({ page: 5 }), tgt(), v2ToV1), 4);
 });
 
 test("⚠⚠ §511 Synchronize Page leaves the page ALONE — that is the whole point", () => {

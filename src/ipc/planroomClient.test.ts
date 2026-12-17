@@ -141,6 +141,11 @@ test("⚠⚠ a download is checked against its hash; If-None-Match skips one we 
   const damaged = fake(() => reply(200, undefined, { bytes: pdf.slice(0, 5), headers: { etag: `"${hash}"` } }));
   const bad = await session(damaged.http).fetchPdf(FID);
   assert.ok(!bad.ok && bad.reason === "content-mismatch", "a truncated drawing was accepted");
+
+  // Non-SHA256 ETags (e.g., S3/R2 presigned redirect MD5/multipart ETags) do not falsely fail content-mismatch.
+  const s3Redirect = fake(() => reply(200, undefined, { bytes: pdf, headers: { etag: '"9b2cf535f27731c974343645a3985328"' } }));
+  const fromS3 = await session(s3Redirect.http).fetchPdf(FID, { version: 4 });
+  assert.ok(fromS3.ok && fromS3.value.status === "downloaded" && fromS3.value.sha256 === hash && fromS3.value.version === 4);
 });
 
 test("a version retention removed says so, with the date — never a bare 'not found'", async () => {

@@ -101,6 +101,14 @@ export function StartScreen() {
           <button className="btn" onClick={() => shell.openDocument()}>
             {t("start.open")}
           </button>
+          <button
+            type="button"
+            className="tool"
+            data-testid="start-open-sample"
+            onClick={() => shell.openSampleDrawing()}
+          >
+            {t("start.openSample")}
+          </button>
           <button type="button" className="tool" onClick={() => shell.createFromFiles()}>
             {t("start.fromFiles")}
           </button>

@@ -18,6 +18,8 @@ import { usePwaStore } from "../state/pwaStore";
 import { sceneOf, useSceneStore } from "../state/sceneStore";
 import { useSettingsStore } from "../state/settingsStore";
 import { hasTauri } from "../ipc/commands";
+import { retryHuddleSync, useHuddleStore } from "./huddleSession";
+import { retryPlanroomSync, usePlanroomStore } from "./planroomSession";
 import { CameraCaptureButton, VideoCaptureButton, useVoiceRecorder } from "./MediaCaptureControls";
 
 const FIELD_TOOLS = [
@@ -44,6 +46,11 @@ export function FieldQuickBar({
   const stylusOnlyDraw = useSettingsStore((s) => s.settings.behavior.stylusOnlyDraw);
   const pwaOffline = usePwaStore((s) => s.isOffline);
   const pwaCanInstall = usePwaStore((s) => s.canInstall);
+  const planroomRooms = usePlanroomStore((s) => s.rooms);
+  const huddleRooms = useHuddleStore((s) => s.rooms);
+  const queuedTotal =
+    Object.values(planroomRooms).reduce((n, r) => n + (r.queuedCount ?? 0), 0) +
+    Object.values(huddleRooms).reduce((n, r) => n + (r.queuedCount ?? 0), 0);
   const [liveStatus, setLiveStatus] = useState("");
 
   const attachMediaToTarget = async (
@@ -174,6 +181,20 @@ export function FieldQuickBar({
           <span style={{ color: "var(--danger)", fontSize: 11 }}>{voice.error}</span>
         )}
         {pwaOffline && <span className="field-badge-offline">Offline</span>}
+        {queuedTotal > 0 && (
+          <button
+            type="button"
+            className="tool"
+            data-testid="field-sync-queue"
+            onClick={() => {
+              retryPlanroomSync();
+              retryHuddleSync();
+              onNotice(`Retrying sync for ${queuedTotal} queued change${queuedTotal === 1 ? "" : "s"}…`);
+            }}
+          >
+            {`Sync (${queuedTotal})`}
+          </button>
+        )}
         {!hasTauri() && pwaCanInstall && (
           <button type="button" className="btn" onClick={() => void usePwaStore.getState().promptInstall()}>
             Install App

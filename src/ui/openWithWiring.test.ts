@@ -85,4 +85,21 @@ test("⚠⚠ the bundle DECLARES the file types, or the OS never offers us", () 
   const exts = fa.flatMap((a: { ext?: string[] }) => a.ext ?? []);
   assert.ok(exts.includes("pdf"), `pdf is not associated (${exts.join(", ")})`);
   assert.ok(exts.includes("amed"), `our own project format is not associated (${exts.join(", ")})`);
+  assert.ok(exts.includes("amtc"), `tool chest library format is not associated (${exts.join(", ")})`);
+});
+
+test("OS bundles register the amalgative-redline:// URL scheme on macOS, Windows, and Linux", () => {
+  const plist = readFileSync(ROOT + "src-tauri/Info.plist", "utf8");
+  assert.ok(plist.includes("CFBundleURLSchemes"), "macOS Info.plist missing CFBundleURLSchemes");
+  assert.ok(plist.includes("amalgative-redline"), "macOS Info.plist missing amalgative-redline scheme");
+
+  const nsh = readFileSync(ROOT + "src-tauri/windows/installer-hooks.nsh", "utf8");
+  assert.ok(nsh.includes("NSIS_HOOK_POSTINSTALL"), "Windows NSIS hook missing NSIS_HOOK_POSTINSTALL");
+  assert.ok(nsh.includes("amalgative-redline"), "Windows NSIS hook missing amalgative-redline protocol");
+
+  const desktop = readFileSync(ROOT + "src-tauri/linux/redline.desktop", "utf8");
+  assert.ok(
+    desktop.includes("x-scheme-handler/amalgative-redline"),
+    "Linux desktop template missing x-scheme-handler/amalgative-redline",
+  );
 });

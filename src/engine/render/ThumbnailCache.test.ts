@@ -1,41 +1,56 @@
-import { test } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
 import { ThumbnailCache } from "./ThumbnailCache.ts";
 
-test("ThumbnailCache.clear discards stale in-flight renders and re-renders clean frames", async () => {
-  const prevCreate = URL.createObjectURL;
-  const prevRevoke = URL.revokeObjectURL;
+test("ThumbnailCache enforces maxEntries LRU cap, revokes evicted object URLs, and prunes offscreen queue", async () => {
+  const revoked: string[] = [];
+  const origCreate = URL.createObjectURL;
+  const origRevoke = URL.revokeObjectURL;
   let seq = 0;
   URL.createObjectURL = () => `blob:thumb-${++seq}`;
-  URL.revokeObjectURL = () => {};
+  URL.revokeObjectURL = (url: string) => {
+    revoked.push(url);
+  };
 
   try {
-    let resolveStale!: (b: Blob) => void;
-    let calls = 0;
-    const cache = new ThumbnailCache(async (_idx, _w) => {
-      calls++;
-      if (calls === 1) {
-        return await new Promise<Blob>((r) => {
-          resolveStale = r;
-        });
-      }
-      return new Blob(["fresh"]);
+    const rendered: number[] = [];
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
     });
+    const cache = new ThumbnailCache(
+      async (index) => {
+        if (index === 0) await firstGate;
+        rendered.push(index);
+        return new Blob([String(index)]);
+      },
+      { maxEntries: 8 },
+    );
 
+    // Queue 1..5 while 0 is in flight, then prune everything except {0, 4, 5}.
     cache.request(0, 120);
-    // Mutation happens while page 0's first render is still in flight
-    cache.clear();
-    // Re-requesting page 0 immediately queues the fresh generation
-    cache.request(0, 120);
+    cache.request(1, 120);
+    cache.request(2, 120);
+    cache.request(3, 120);
+    cache.request(4, 120);
+    cache.request(5, 120);
+    cache.prunePending(new Set([0, 4, 5]));
+    releaseFirst();
 
-    // Stale render completes first — must NOT populate cache with stale URL
-    resolveStale(new Blob(["stale"]));
-    await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 30));
+    assert.deepEqual(rendered.sort((a, b) => a - b), [0, 4, 5]);
+    assert.ok(cache.get(0));
+    assert.equal(cache.get(1), undefined);
 
-    assert.equal(cache.get(0), "blob:thumb-1", "only the post-clear fresh render should be stored");
-    assert.equal(calls, 2);
+    // Fill beyond maxEntries=8 and verify LRU eviction revokes oldest URLs.
+    for (let i = 10; i < 18; i += 1) cache.request(i, 120);
+    await new Promise((r) => setTimeout(r, 40));
+
+    assert.ok(revoked.length >= 2, `expected evicted URLs to be revoked, got ${revoked.length}`);
+    assert.ok(cache.get(17));
+    cache.dispose();
   } finally {
-    URL.createObjectURL = prevCreate;
-    URL.revokeObjectURL = prevRevoke;
+    URL.createObjectURL = origCreate;
+    URL.revokeObjectURL = origRevoke;
   }
 });

@@ -1765,6 +1765,11 @@ body {
   font-size: calc(12px * var(--ui-scale));
 }
 
+.mk-vspacer td {
+  padding: 0;
+  border: 0;
+}
+
 .mk-table thead th {
   position: sticky;
   top: 0;

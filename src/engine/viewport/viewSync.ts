@@ -79,10 +79,36 @@ export function followerPage(
   mode: ViewSyncMode,
   source: SyncSource,
   target: SyncTarget,
+  pageOffset = 0,
 ): number | null {
   if (mode !== "document") return null;
   if (target.pageCount <= 0) return null;
-  return Math.min(Math.max(Math.trunc(source.page), 0), target.pageCount - 1);
+  const raw = Math.trunc(source.page) + Math.trunc(pageOffset);
+  return Math.min(Math.max(raw, 0), target.pageCount - 1);
+}
+
+/** Compute relative follower page offset given leader and follower per-doc offsets. */
+export function computeRelativePageOffset(leaderOffset: number, followerOffset: number): number {
+  return Math.trunc(followerOffset) - Math.trunc(leaderOffset);
+}
+
+/**
+ * Derive per-document View Sync page offsets directly from the page each open
+ * document currently has displayed (anchoring `anchorDocId` at `0`).
+ */
+export function offsetsFromCurrentPages(
+  docs: readonly { id: string; currentPage: number }[],
+  anchorDocId: string | null,
+): Record<string, number> {
+  if (docs.length === 0) return {};
+  const anchor = docs.find((d) => d.id === anchorDocId) ?? docs[0]!;
+  const anchorPage = Math.trunc(anchor.currentPage);
+  const out: Record<string, number> = {};
+  for (const d of docs) {
+    const diff = Math.trunc(d.currentPage) - anchorPage;
+    if (diff !== 0) out[d.id] = diff;
+  }
+  return out;
 }
 
 /** The fractional point at the centre of the leader's window, 0..1 per axis. */

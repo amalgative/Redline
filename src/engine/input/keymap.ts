@@ -170,6 +170,54 @@ export function toolChords(): Binding[] {
   return out;
 }
 
+const APP_COMMAND_SPECS: readonly { id: string; label: string; group: string; key: string }[] = [
+  { id: "app:newPdf", label: "New PDF", group: "File & Navigation", key: "Mod+N" },
+  { id: "app:open", label: "Open PDF", group: "File & Navigation", key: "Mod+O" },
+  { id: "app:save", label: "Save Document", group: "File & Navigation", key: "Mod+S" },
+  { id: "app:saveAs", label: "Save As", group: "File & Navigation", key: "Mod+Shift+S" },
+  { id: "app:print", label: "Print Document", group: "File & Navigation", key: "Mod+P" },
+  { id: "app:find", label: "Find Text", group: "File & Navigation", key: "Mod+F" },
+  { id: "app:commandPalette", label: "Command Palette", group: "File & Navigation", key: "Mod+K" },
+  { id: "app:settings", label: "Settings", group: "File & Navigation", key: "Mod+," },
+];
+
+/** Built-in rebindable application & navigation command shortcuts. */
+export function appCommandChords(): Binding[] {
+  const out: Binding[] = [];
+  for (const spec of APP_COMMAND_SPECS) {
+    const chord = normalizeChord(spec.key);
+    if (!chord) continue;
+    out.push({ id: spec.id, label: spec.label, group: spec.group, chord });
+  }
+  return out;
+}
+
+/** Combined list of all default rebindable bindings (tools + app commands). */
+export function allBindings(): Binding[] {
+  return [...toolChords(), ...appCommandChords()];
+}
+
+/** Resolve which rebindable app command a keyboard event triggers, honoring `settings.shortcuts`. */
+export function appCommandIdForEvent(
+  e: {
+    key: string;
+    ctrlKey?: boolean;
+    metaKey?: boolean;
+    altKey?: boolean;
+    shiftKey?: boolean;
+  },
+  overrides: Readonly<Record<string, string>> = {},
+): string | null {
+  const chord = chordFromEvent(e);
+  if (!chord) return null;
+  const eff = effectiveChords(appCommandChords(), overrides);
+  const direct = idForChord(eff, chord);
+  if (direct) return direct;
+  // Keep Mod+Shift+P as a non-conflicting secondary alias for Command Palette.
+  if (chord === "Mod+Shift+P") return "app:commandPalette";
+  return null;
+}
+
 /**
  * The effective chord for each binding id, with user overrides applied.
  *

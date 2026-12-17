@@ -179,3 +179,13 @@ export function messageMentionsUser(body: string, currentUser?: string | null): 
   }
   return false;
 }
+
+/** Filter chat messages to only those mentioning `currentUser` when `mentionsOnly` is enabled. */
+export function filterChatMessagesForMentions<T extends { body: string }>(
+  messages: readonly T[],
+  currentUser: string | null | undefined,
+  mentionsOnly: boolean,
+): readonly T[] {
+  if (!mentionsOnly || !currentUser?.trim()) return messages;
+  return messages.filter((m) => messageMentionsUser(m.body, currentUser));
+}

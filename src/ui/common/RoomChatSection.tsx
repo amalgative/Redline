@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  filterChatMessagesForMentions,
   filterParticipants,
   findActiveMention,
   insertMention,
@@ -85,6 +86,7 @@ export function RoomChatSection({
   const [tagPage, setTagPage] = useState(false);
   const [replyingTo, setReplyingTo] = useState<RoomChatMessage | null>(null);
   const [sending, setSending] = useState(false);
+  const [mentionsOnly, setMentionsOnly] = useState(false);
   const listRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const prevLenRef = useRef(0);
@@ -110,6 +112,20 @@ export function RoomChatSection({
   }, [messages.length, collapsed]);
 
   const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
+
+  const mentionCount = useMemo(() => {
+    if (!currentUser?.trim()) return 0;
+    let count = 0;
+    for (const m of messages) {
+      if (messageMentionsUser(m.body, currentUser)) count += 1;
+    }
+    return count;
+  }, [messages, currentUser]);
+
+  const visibleMessages = useMemo(
+    () => filterChatMessagesForMentions(messages, currentUser, mentionsOnly),
+    [messages, currentUser, mentionsOnly],
+  );
 
   const activeMention: ActiveMention | null = useMemo(() => {
     if (!canSend || !participants.length) return null;
@@ -188,6 +204,18 @@ export function RoomChatSection({
             {messages.length}
           </span>
         </button>
+        {currentUser?.trim() ? (
+          <button
+            type="button"
+            className="pnl-btn pnl-btn--sm"
+            data-testid={`${testIdPrefix}-mentions-filter`}
+            aria-pressed={mentionsOnly}
+            title="Show only messages mentioning you"
+            onClick={() => setMentionsOnly((v) => !v)}
+          >
+            {`@Me${mentionCount > 0 ? ` (${mentionCount})` : ""}`}
+          </button>
+        ) : null}
       </div>
 
       {!collapsed ? (
@@ -202,6 +230,10 @@ export function RoomChatSection({
                 <p className="hint" data-testid={`${testIdPrefix}-loading`}>Loading chat…</p>
               ) : messages.length === 0 ? (
                 <p className="hint" data-testid={`${testIdPrefix}-empty`}>No messages yet.</p>
+              ) : visibleMessages.length === 0 ? (
+                <p className="hint" data-testid={`${testIdPrefix}-mentions-empty`}>
+                  No @mentions for you yet.
+                </p>
               ) : (
                 <div className="huddle-chat-list" ref={listRef} data-testid={`${testIdPrefix}-list`}>
                   {hasMore ? (
@@ -215,7 +247,7 @@ export function RoomChatSection({
                       {loadingMore ? "Loading older messages…" : "Load older messages"}
                     </button>
                   ) : null}
-                  {messages.map((m) => {
+                  {visibleMessages.map((m) => {
                     const docLabel = m.docId ? (docNames.get(m.docId) ?? m.docId) : null;
                     const parent = m.replyTo ? byId.get(m.replyTo) : undefined;
                     const mentionsMe = messageMentionsUser(m.body, currentUser);

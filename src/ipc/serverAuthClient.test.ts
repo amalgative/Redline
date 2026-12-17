@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildServerLoginUrl,
+  describeCloudCapabilities,
   fetchServerAuthConfig,
   fetchServerAuthSession,
   fetchServerInfo,
@@ -200,10 +201,43 @@ test("fetchServerInfo, checkServerAuthConfig (/info preference + 404 fallback), 
   assert.equal(resolveWebPkiRelayUrl("https://custom-relay.example/"), "https://custom-relay.example/");
   assert.equal(resolveWebPkiRelayUrl("   "), "https://info.firm.example/pki");
 
-  // Server with pkiRelay disabled returns null from serverPkiRelayUrl.
+  // Server with pkiRelay disabled returns null from serverPkiRelayUrl and no cloud badges.
   const disabledRes = await checkServerInfo("https://disabled.firm.example", infoHttp);
   assert.ok(disabledRes.ok);
   assert.equal(serverPkiRelayUrl("https://disabled.firm.example"), null);
+  assert.deepEqual(describeCloudCapabilities(infoRes.value), []);
+
+  // Optional Server v0.2.5+ capabilities.cloud extensions parse cleanly and preserve unknown fields.
+  const cloudHttp = jsonTransport((method, url) =>
+    method === "GET" && url === "https://cloud.firm.example/info"
+      ? {
+          status: 200,
+          json: {
+            name: "amalgative-cloud",
+            version: "0.2.5",
+            pkiRelay: { enabled: true },
+            capabilities: {
+              cloud: {
+                enabled: true,
+                tier: "enterprise",
+                oidcRoleMapping: true,
+                presignedDownloads: true,
+                projectHub: true,
+                mentionNotifications: true,
+              },
+            },
+          },
+        }
+      : { status: 404, json: { error: "not found" } },
+  );
+  const cloudInfo = await fetchServerInfo("https://cloud.firm.example", cloudHttp);
+  assert.ok(cloudInfo.ok);
+  assert.deepEqual(describeCloudCapabilities(cloudInfo.value), [
+    "OIDC Role Mapping",
+    "Presigned Blob Offload",
+    "Project Hub",
+    "@Mention Notifications",
+  ]);
 
   // Older server returning 404 on /info still falls back to /auth/config cleanly.
   const cfgFallback = await checkServerAuthConfig("https://legacy.firm.example", infoHttp);

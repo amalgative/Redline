@@ -105,12 +105,14 @@ import { SetOriginCommand } from "../engine/commands/originCommands";
 import type { ToolContext } from "../engine/tools/Tool";
 import type { ScrollMode, SpreadWidth } from "../engine/viewport/pageLayout";
 import {
+  computeRelativePageOffset,
   followerPage,
   followerViewport,
   fromPageLocalViewport,
   toPageLocalViewport,
   type ViewSyncMode,
 } from "../engine/viewport/viewSync";
+import { useViewSyncStore } from "../state/viewSyncStore";
 import { RasterQueue } from "../engine/viewport/rasterQueue";
 import { normalizeWheelDelta } from "../engine/viewport/wheelDelta";
 import { computeScrollbar, offsetYForScrollbarRatio } from "../engine/viewport/scrollbar";
@@ -253,6 +255,7 @@ export function Viewport({
   /** ⚠ A ref, read on the hot commit path — a subscription there would be one
    *  commit stale and would broadcast under the previous mode. */
   const syncModeRef = useRef<ViewSyncMode>("off");
+  const syncOffsetsRef = useRef<Record<string, number>>({});
   const [syncCursor, setSyncCursor] = useState<{ x: number; y: number } | null>(null);
   const vpRef = useRef<ViewportState>({ scale: 1, offsetX: 0, offsetY: 0 });
   const spaceHeld = useRef(false);
@@ -3259,8 +3262,10 @@ export function Viewport({
    * thing that needs to re-run when the menu changes it.
    */
   const viewSyncSetting = useSettingsStore((st) => st.settings.behavior.viewSync);
+  const viewSyncOffsets = useViewSyncStore((st) => st.offsets);
   useEffect(() => {
     syncModeRef.current = viewSyncSetting;
+    syncOffsetsRef.current = viewSyncOffsets;
     if (viewSyncSetting === "off") {
       setSyncCursor(null);
       return;
@@ -3279,7 +3284,7 @@ export function Viewport({
         });
       }
     }
-  }, [viewSyncSetting]);
+  }, [viewSyncSetting, viewSyncOffsets]);
 
   useEffect(() => {
     return bus.on("viewsync:cursor", (msg) => {
@@ -3290,9 +3295,13 @@ export function Viewport({
         return;
       }
       const layout = pageStack();
+      const relOffset = computeRelativePageOffset(
+        syncOffsetsRef.current[msg.docId] ?? 0,
+        syncOffsetsRef.current[docIdRef.current] ?? 0,
+      );
       const targetPage =
         mode === "document"
-          ? Math.max(0, Math.min(msg.page, Math.max(0, layout.boxes.length - 1)))
+          ? Math.max(0, Math.min(msg.page + relOffset, Math.max(0, layout.boxes.length - 1)))
           : pageIndexRef.current;
       const box = pageBox(layout, targetPage);
       if (!box) {
@@ -3325,12 +3334,21 @@ export function Viewport({
       const pageCount = doc?.pageCount ?? layout.boxes.length;
       const currentBox = pageBox(layout, pageIndexRef.current);
       if (!currentBox) return;
+      const relOffset = computeRelativePageOffset(
+        syncOffsetsRef.current[msg.docId] ?? 0,
+        syncOffsetsRef.current[docIdRef.current] ?? 0,
+      );
       const destPage =
-        followerPage(mode, msg, {
-          pageCount,
-          sheet: { width: currentBox.width, height: currentBox.height },
-          surface: { width: st.cssSize.w, height: st.cssSize.h },
-        }) ?? pageIndexRef.current;
+        followerPage(
+          mode,
+          msg,
+          {
+            pageCount,
+            sheet: { width: currentBox.width, height: currentBox.height },
+            surface: { width: st.cssSize.w, height: st.cssSize.h },
+          },
+          relOffset,
+        ) ?? pageIndexRef.current;
       const destBox = pageBox(layout, destPage) ?? currentBox;
       const target = {
         pageCount,
