@@ -75,16 +75,27 @@ const stem = (name: string): string => name.replace(/\.pdf$/i, "") || "document"
 export async function runBatchOverlay(
   inputs: readonly BatchInput[],
   opts: BatchOverlayOptions = {},
+  onProgress?: (index: number, total: number, name: string) => void,
+  signal?: AbortSignal,
 ): Promise<BatchOverlayResult> {
   const failed: { input: string; error: string }[] = [];
   const readable: { input: BatchInput; pages: number }[] = [];
 
-  for (const input of inputs) {
+  for (let i = 0; i < inputs.length; i++) {
+    const input = inputs[i];
+    if (signal?.aborted) {
+      failed.push({ input: input.name, error: "cancelled" });
+      break;
+    }
+    onProgress?.(i, inputs.length, input.name);
     try {
       readable.push({ input, pages: await pageCountOf(input.bytes) });
     } catch (e) {
       failed.push({ input: input.name, error: describeWriteFailure(e) });
     }
+  }
+  if (signal?.aborted) {
+    return { files: [], layers: [], mode: "files", pageCount: 0, failed, shortLayers: [] };
   }
 
   // ⚠ Decided from what could actually be READ, not from what was picked. Two

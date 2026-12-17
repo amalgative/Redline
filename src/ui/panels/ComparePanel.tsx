@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useReducer, useState } from "react";
+import { PanelTitle } from "./PanelTitle";
 import { DeleteMarkupsCommand } from "../../engine/commands/markupCommands";
 import { history } from "../../engine/commands/history";
 import { collectCompareDiffs, type CompareDiffItem, type CompareDiffKind } from "../../engine/compare/compareDiffList";
@@ -175,7 +176,7 @@ export function ComparePanel(_props?: { api?: unknown }) {
   return (
     <div className="panel" data-testid="compare-panel" onContextMenu={bgMenu.open}>
       <div className="pnl-head">
-        <span>Compare &amp; Overlay</span>
+        <span><PanelTitle id="panel.compare" /></span>
       </div>
       <div className="pnl-body">
         <div className="cmp-tabs">

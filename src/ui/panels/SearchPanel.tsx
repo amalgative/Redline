@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { PanelTitle } from "./PanelTitle";
 import { revealOnPage } from "../../engine/viewport/revealOnPage";
 import type { DockviewPanelApi } from "dockview-react";
 import { useDockOrientation } from "./useDockOrientation";
@@ -901,7 +902,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
   return (
     <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`}>
       <div className="pnl-head">
-        <span className="pnl-title">Search</span>
+        <span className="pnl-title"><PanelTitle id="panel.search" /></span>
         <span className="pnl-count">
           {mode === "visual"
             ? minScorePct > 0 && visibleVisualResults.length !== visualResults.length

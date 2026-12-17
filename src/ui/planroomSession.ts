@@ -28,6 +28,7 @@ import { bus } from "../ipc/bus";
 import { createCollabClient, webSocketTransport, type CollabClient, type CollabState, type CollabTransport } from "../ipc/collabClient";
 import { clearCollabQueue, loadCollabQueue, saveCollabQueue } from "../ipc/collabQueueStore";
 import { animationFrames, createCollabSync, sceneStoreBridge, type CollabSync, type FrameScheduler, type LostEdit, type SceneBridge } from "../ipc/collabSync";
+import type { MarkupOp } from "../ipc/collabProtocol";
 import { createPresenceSender, rosterFrom, type Peer, type PresenceSender } from "../ipc/collabPresence";
 import type { Presence } from "../ipc/collabProtocol";
 import type { ChatMessage } from "../ipc/huddleProtocol";
@@ -59,6 +60,8 @@ export interface PlanroomRoomView {
   peers: Peer[];
   /** Count of locally queued markups waiting for reconnect/delivery. */
   queuedCount?: number;
+  /** Snapshot of queued ops waiting for delivery. */
+  queuedOps?: MarkupOp[];
   /** The last refusal of an op batch — `document_locked` names the holder. */
   refused?: string;
   /**
@@ -429,7 +432,7 @@ function bindRoom(fileId: string, localDocId: string, version: number): void {
       clientId,
       ...(who ? { author: `${who}#${clientId}` } : {}),
       onQueueChange: (ops, lamport) => {
-        setRoom({ queuedCount: ops.length });
+        setRoom({ queuedCount: ops.length, queuedOps: ops });
         void saveCollabQueue(queueKey, ops, lamport, client.clock());
       },
     },
@@ -454,7 +457,7 @@ function bindRoom(fileId: string, localDocId: string, version: number): void {
     everJoined = true;
     synced = true;
     if (sync.flush()) void clearCollabQueue(queueKey);
-    setRoom({ queuedCount: sync.queued() });
+    setRoom({ queuedCount: sync.queued(), queuedOps: sync.queuedOps() });
   };
   const binding: Partial<Binding> & { pongWaiters: (() => void)[] } = { pongWaiters: [], synced: () => synced };
   const client: CollabClient = createCollabClient(
@@ -656,9 +659,28 @@ export function retryPlanroomSync(): void {
     }
     usePlanroomStore.setState((st) => {
       const prev = st.rooms[fileId];
-      return prev ? { rooms: { ...st.rooms, [fileId]: { ...prev, queuedCount: b.sync.queued() } } } : st;
+      return prev
+        ? { rooms: { ...st.rooms, [fileId]: { ...prev, queuedCount: b.sync.queued(), queuedOps: b.sync.queuedOps() } } }
+        : st;
     });
   }
+}
+
+/** Discard a single queued offline op for a Plan Room file. */
+export function discardPlanroomQueuedOp(fileId: string, entityKey: string): boolean {
+  const b = bindings.get(fileId);
+  if (!b) return false;
+  const ok = b.sync.discardOp(entityKey);
+  if (ok && b.sync.queued() === 0) void clearCollabQueue(b.queueKey);
+  return ok;
+}
+
+/** Clear all queued offline ops for a Plan Room file. */
+export function clearPlanroomQueuedOps(fileId: string): void {
+  const b = bindings.get(fileId);
+  if (!b) return;
+  b.sync.clearQueue();
+  void clearCollabQueue(b.queueKey);
 }
 
 /** The session this module is using. `null` when not in one. */

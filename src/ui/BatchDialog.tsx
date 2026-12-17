@@ -89,6 +89,8 @@ interface Props {
   previewOp?: (op: BatchOp, path: string) => Promise<{ before: Uint8Array; after: Uint8Array }>;
   /** Set while a run is in flight, cleared when it finishes. */
   running: { index: number; total: number; name: string } | null;
+  /** Cancel an in-flight batch run. */
+  onCancelRun?: () => void;
   /** The active document's header, if any — the batch's starting point. */
   headerSeed?: HeaderFooterConfig | null;
   results: BatchFileResult[] | null;
@@ -133,7 +135,7 @@ const TITLE: Record<BatchKind, string> = {
 };
 
 export function BatchDialog({
-  open, kind, available, files, onPickFiles, onClose, onRun, running, results, summary, headerSeed,
+  open, kind, available, files, onPickFiles, onClose, onRun, running, onCancelRun, results, summary, headerSeed,
   replacements = [], onPickReplacements, onRunSlip, onRunLink, onRunCompare, onRunOverlay, onRunOcr, onRunSign, onRunSecurity, previewOp,
 }: Props) {
   // The shared Select is string-keyed, so the quarter turn round-trips as text.
@@ -629,7 +631,7 @@ export function BatchDialog({
     return () => { live = false; };
   }, [open, available, kind]);
 
-  useModalEscape(open && !running, onClose);
+  useModalEscape(open, onClose);
 
   if (!open) return null;
 
@@ -1526,9 +1528,19 @@ export function BatchDialog({
               </p>
 
               {running && (
-                <p className="hint">
-                  Processing {running.index + 1} of {running.total}: {running.name}
-                </p>
+                <div className="pnl-stack">
+                  <p className="hint">
+                    Processing {running.index + 1} of {running.total}: {running.name}
+                  </p>
+                  <div className="pnl-progress">
+                    <div
+                      className="pnl-progress-bar"
+                      style={{
+                        width: `${Math.min(100, Math.round(((running.index + 1) / Math.max(1, running.total)) * 100))}%`,
+                      }}
+                    />
+                  </div>
+                </div>
               )}
 
               {results && (
@@ -1555,8 +1567,18 @@ export function BatchDialog({
         </div>
         <footer className="modal-foot">
           <span className="spacer" />
-          <button className="tool" onClick={onClose} disabled={!!running}>
-            {results ? "Close" : "Cancel"}
+          {running && onCancelRun ? (
+            <button
+              type="button"
+              className="tool"
+              data-testid="batch-cancel-run"
+              onClick={onCancelRun}
+            >
+              Cancel Run
+            </button>
+          ) : null}
+          <button className="tool" onClick={onClose}>
+            {running ? "Minimize" : results ? "Close" : "Cancel"}
           </button>
           <button
             className="btn"

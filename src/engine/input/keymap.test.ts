@@ -207,6 +207,7 @@ test("appCommandChords have zero conflicts with tools and honor overrides in app
 
   assert.equal(appCommandIdForEvent({ key: "s", ctrlKey: true }), "app:save");
   assert.equal(appCommandIdForEvent({ key: "f", metaKey: true }), "app:find");
+  assert.equal(appCommandIdForEvent({ key: "j", ctrlKey: true }), "app:jumpToSheet");
   assert.equal(appCommandIdForEvent({ key: "p", ctrlKey: true, shiftKey: true }), "app:commandPalette");
 
   const custom = { "app:save": "Mod+Alt+S" };

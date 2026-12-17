@@ -34,6 +34,7 @@ export interface KeptArrangement {
   sortCol: string | null;
   sortDir: 1 | -1;
   groupBy: string | null;
+  colWidths?: Record<string, number>;
 }
 
 type LayoutSlice = ReturnType<typeof useLayoutStore.getState>;
@@ -44,10 +45,18 @@ const liveOf = (s: LayoutSlice): KeptArrangement => ({
   sortCol: s.markupsSortCol,
   sortDir: s.markupsSortCol === null ? 1 : s.markupsSortDir,
   groupBy: s.markupsGroupBy,
+  ...(Object.keys(s.markupColWidths).length ? { colWidths: { ...s.markupColWidths } } : {}),
 });
 
 const keyOf = (a: KeptArrangement): string =>
-  JSON.stringify([Object.entries(a.colVis).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)), a.colOrder, a.sortCol, a.sortCol === null ? 1 : a.sortDir, a.groupBy]);
+  JSON.stringify([
+    Object.entries(a.colVis).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)),
+    a.colOrder,
+    a.sortCol,
+    a.sortCol === null ? 1 : a.sortDir,
+    a.groupBy,
+    Object.entries(a.colWidths ?? {}).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)),
+  ]);
 
 /** Do two arrangements show the same list? */
 export const sameKept = (a: KeptArrangement, b: KeptArrangement): boolean => keyOf(a) === keyOf(b);

@@ -7,6 +7,7 @@
 import type { CollabConfig, PlanroomEntry } from "../../engine/settings/schema";
 import type { CheckoutSummary, LockMode, PlanroomFileSummary, PlanroomRole, PlanroomSummary, PlanroomVersionSummary, MarkupSetSummary, StoredAt } from "../../ipc/planroomProtocol";
 import { isWithinFolder, mayWriteMarkups, parentFolder } from "../../ipc/planroomProtocol";
+import { buildCollabHandoffUrls } from "../../engine/interop/collabHandoff";
 
 export const PLANROOM_ROLE_LABELS: Record<PlanroomRole, string> = { view: "View", markup: "Markup", manage: "Manage", host: "Host" };
 export const planroomRoleLabel = (r: PlanroomRole | string): string => PLANROOM_ROLE_LABELS[r as PlanroomRole] ?? String(r);
@@ -218,10 +219,14 @@ export function wouldLoseAccess(people: readonly PlanroomPerson[]): string[] {
  * ⚠ It carries the join CODE, so it says so. The password is never written into it.
  */
 export function planroomInvitationText(a: { title: string; server: string; code: string; role: string; from: string; hasPassword?: boolean }): string {
+  const { webUrl, appUrl } = buildCollabHandoffUrls({ kind: "planroom", server: a.server, code: a.code });
   return [
     `${a.from} has invited you to the Plan Room "${a.title}" in Amalgative Redline, as ${planroomRoleLabel(a.role)}.`,
     "",
-    "In Redline: Plan Room ▸ Join, then enter",
+    `Open in browser: ${webUrl}`,
+    `Open desktop app: ${appUrl}`,
+    "",
+    "Or in Redline: Plan Room ▸ Join, then enter",
     `  Server: ${a.server}`,
     `  Code:   ${a.code}`,
     ...(a.hasPassword ? ["  Password: ask me for it — it is not in this message."] : []),

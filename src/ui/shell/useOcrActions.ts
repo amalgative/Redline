@@ -4,6 +4,7 @@ import { pageSnapshotDataUrl } from "../../engine/pages/pageSnapshot";
 import { ocrEngine, ocrPage, type OcrEngineReport } from "../../ipc/commands";
 import { useConfirmStore } from "../../state/confirmStore";
 import { useDocumentsStore } from "../../state/documentsStore";
+import { useAppStore } from "../../state/store";
 import type { OcrPreviewResult, SheetSize } from "../ocrDialogModel";
 
 interface OcrActionsDeps {
@@ -110,6 +111,7 @@ export function useOcrActions({ setError, setNotice }: OcrActionsDeps) {
         setError("Open a document before recognising its text.");
         return;
       }
+      const ac = new AbortController();
       try {
         const [{ runOcr, describeOcr }, { appendTextLayer }] = await Promise.all([
           import("../../engine/ocr/pipeline"),
@@ -134,15 +136,27 @@ export function useOcrActions({ setError, setNotice }: OcrActionsDeps) {
                 bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
               );
             },
-            onProgress: (done, total) =>
-              setNotice(`Recognising text — page ${Math.min(done + 1, total)} of ${total}…`),
+            onProgress: (done, total) => {
+              const curPage = Math.min(done + 1, total);
+              useAppStore.getState().setJobProgress({
+                id: "ocr",
+                label: "Recognising text (OCR)",
+                current: curPage,
+                total,
+                detail: `Page ${curPage} of ${total}`,
+                cancel: () => ac.abort(),
+              });
+            },
             deskew: deskewDataUrl,
           },
-          { targetDpi: o.dpi, deskew: o.deskew },
+          { targetDpi: o.dpi, deskew: o.deskew, signal: ac.signal },
         );
-        setNotice(describeOcr(result));
+        setNotice(ac.signal.aborted ? "OCR cancelled — document left unchanged." : describeOcr(result));
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        const cur = useAppStore.getState().jobProgress;
+        if (cur?.id === "ocr") useAppStore.getState().setJobProgress(null);
       }
     },
     [setError, setNotice],

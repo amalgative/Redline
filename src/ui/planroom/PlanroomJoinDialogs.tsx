@@ -12,6 +12,7 @@ import { useState } from "react";
 import { useSettingsStore } from "../../state/settingsStore";
 import { sessionForServer } from "../../state/serverAuthStore";
 import { serverBase } from "../../ipc/huddleClient";
+import { buildCollabHandoffUrls } from "../../engine/interop/collabHandoff";
 import { PlanroomSession, createPlanroom, joinPlanroom } from "../../ipc/planroomClient";
 import { DEFAULT_STALE_DAYS, type JoinPlanroomRequest, type LockMode } from "../../ipc/planroomProtocol";
 import { enterPlanroom, usePlanroomStore } from "../planroomSession";
@@ -155,6 +156,18 @@ export function CreatePlanroomDialog({ onClose, servers }: { onClose: () => void
               <span>Join code</span>
               <code data-testid="planroom-create-code">{made.code}</code>
               <button type="button" className="tool" data-testid="planroom-create-copycode" onClick={() => void navigator.clipboard?.writeText(made.code)}>Copy</button>
+              <button
+                type="button"
+                className="tool"
+                data-testid="planroom-create-copyweb"
+                onClick={() =>
+                  void navigator.clipboard?.writeText(
+                    buildCollabHandoffUrls({ kind: "planroom", server: serverBase(server), code: made.code }).webUrl,
+                  )
+                }
+              >
+                Copy Web Link
+              </button>
             </label>
             <p className="pnl-note pnl-note--warn">{PLANROOM_CODE_WARNING}</p>
             <label className="frow">

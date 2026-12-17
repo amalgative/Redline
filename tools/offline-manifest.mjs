@@ -18,7 +18,7 @@ export function offlineManifest() {
           const p = join(dir, n);
           return statSync(p).isDirectory() ? walk(p) : [`/${relative("public", p).split("\\").join("/")}`];
         });
-      files.push(...walk("public").filter((f) => f !== "/sw.js"));
+      files.push(...walk("public").filter((f) => f !== "/sw.js" && !f.startsWith("/.well-known/")));
       const entry = Object.values(bundle).find((c) => c.type === "chunk" && c.isEntry);
       this.emitFile({
         type: "asset",

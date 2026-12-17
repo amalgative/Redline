@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createCollabSync, type FrameScheduler, type SceneBridge } from "./collabSync.ts";
+import { createCollabSync, describeQueuedOp, type FrameScheduler, type SceneBridge } from "./collabSync.ts";
 import type { MarkupOp, OpBroadcast, Welcome } from "./collabProtocol.ts";
 import type { Markup } from "../engine/scene/markup.ts";
 import type { Layer } from "../engine/scene/layer.ts";
@@ -750,4 +750,47 @@ test("the FIRST join's snapshot still clears the queue and names what it displac
   assert.equal(h.sync.queued(), 0);
   assert.deepEqual(report.displaced.map((m) => m.id).sort(), ["mine", "new1"]);
   assert.equal(report.kept, 0);
+});
+
+test("discardOp, clearQueue, and describeQueuedOp manage offline queued changes cleanly", () => {
+  let latestOps: MarkupOp[] = [];
+  const h = harness(
+    { markups: [rect("m1")] },
+    { accept: false },
+  );
+  // Also test on a direct createCollabSync with onQueueChange listener:
+  let state = { markups: [rect("m1")], layers: [] as Layer[] };
+  const listeners = new Set<() => void>();
+  const q: (() => void)[] = [];
+  const direct = createCollabSync(
+    { docId: "d", clientId: "c", onQueueChange: (ops) => { latestOps = ops; } },
+    {
+      read: () => state,
+      subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+      setMarkups: (_id, ms) => { state = { ...state, markups: ms }; },
+      setLayers: (_id, ls) => { state = { ...state, layers: ls }; },
+    },
+    { schedule: (fn) => q.push(fn) },
+    () => false,
+  );
+  direct.start();
+  state = { ...state, markups: [rect("m1", 5), rect("m2")] };
+  listeners.forEach((fn) => fn());
+  assert.equal(direct.queued(), 2);
+  assert.equal(latestOps.length, 2);
+
+  const summary = describeQueuedOp(latestOps[0]!);
+  assert.equal(summary.entityKey, "m1");
+  assert.equal(summary.kind, "put");
+  assert.match(summary.summary, /p\.1/);
+
+  assert.equal(direct.discardOp("m1"), true);
+  assert.equal(direct.discardOp("missing"), false);
+  assert.equal(direct.queued(), 1);
+  assert.equal(latestOps.length, 1);
+
+  assert.equal(direct.clearQueue(), 1);
+  assert.equal(direct.queued(), 0);
+  assert.equal(latestOps.length, 0);
+  h.sync.stop();
 });

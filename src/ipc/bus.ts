@@ -459,6 +459,10 @@ export type AppEvents = {
   };
   /** Open the Keyboard Shortcuts Reference modal dialog. */
   "ui:openShortcuts": void;
+  /** Open the Offline Sync Queue conflict-preview modal. */
+  "offlineQueue:open": void;
+  /** Open the Quick Sheet-Number / Label Jump bar. */
+  "sheetJump:open": void;
   /** Route a Draft/web URL handoff directly into Collaboration (Plan Room / Huddle). */
   "collab:handoff": CollabHandoffTarget;
   /** Open the Send-to-Sequence task/punch dialog prefilled with item context. */

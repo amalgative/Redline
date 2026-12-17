@@ -38,6 +38,7 @@ import { canonicalToUser, isIdentity, normalizeQuarter, type PdfBox } from "./pa
 import { applyModel3DWindows, isModel3DWindow } from "../model3d/window";
 import { addMarkupAnnotations, removeReplacedAnnotations } from "./pdfAnnots";
 import { type ExportFonts } from "../fonts/prepareFace";
+import { type Model3DPersistedState } from "../model3d/section";
 import { MeasureDicts } from "./measureDict";
 import type { AnnotDegrade } from "./pdfAnnots";
 import { resolveLegend } from "../measure/legendMarkup";
@@ -69,6 +70,8 @@ export interface ExportOptions {
    * pdf.js — the region did not survive.
    */
   stitch?: DocStitch;
+  /** Saved 3D viewpoints, section cuts, and camera projection mode keyed by model label. */
+  model3d?: Model3DPersistedState;
   /** XFDF passthrough vault (R5) — carried through a save so an imported third
    *  party's annotations survive reopening, not just the current session. */
   xfdfVault?: string[];
@@ -176,6 +179,7 @@ export async function exportAnnotatedPdf(
     links = EMPTY_DOC_LINKS,
     spaces = EMPTY_DOC_SPACES,
     stitch = EMPTY_STITCH,
+    model3d,
     xfdfVault = [],
     bookmarks,
     headerFooter,
@@ -337,7 +341,7 @@ export async function exportAnnotatedPdf(
     await writeLinks(selfDoc, selfDoc.getPages(), links, spaces);
     bakePageLabels(selfDoc, pageLabels);
     bakeOutlines(selfDoc, bookmarks);
-    await attachPayload(selfDoc, { markups: payloadMarkups, layers, activeLayerId, calibration, flags, links, spaces, stitch, xfdfVault, headerFooter, watermark });
+    await attachPayload(selfDoc, { markups: payloadMarkups, layers, activeLayerId, calibration, flags, links, spaces, stitch, ...(model3d ? { model3d } : {}), xfdfVault, headerFooter, watermark });
     if (markupOutput === "content") {
       if (recoverableFlatten === true) {
         const prev = await readFlattenRecovery(pdfBytes);
@@ -447,7 +451,7 @@ export async function exportAnnotatedPdf(
   bakePageLabels(out, pageLabels);
   bakeOutlines(out, bookmarks);
   reattachAcroForm(out);
-  await attachPayload(out, { markups: payloadMarkups, layers, activeLayerId, calibration, flags, links, spaces, stitch, xfdfVault, headerFooter, watermark });
+  await attachPayload(out, { markups: payloadMarkups, layers, activeLayerId, calibration, flags, links, spaces, stitch, ...(model3d ? { model3d } : {}), xfdfVault, headerFooter, watermark });
   if (markupOutput === "content") {
     if (recoverableFlatten === true) {
       const prev = await readFlattenRecovery(pdfBytes);

@@ -44,6 +44,7 @@ export function ShortcutsCheatsheetDialog({
 
     const base: ShortcutRow[] = [
       { label: "Command Palette", chord: fmt("app:commandPalette", "Mod+K"), category: navLabel },
+      { label: "Jump to Sheet", chord: fmt("app:jumpToSheet", "Mod+J"), category: navLabel },
       { label: "Find Text", chord: fmt("app:find", "Mod+F"), category: navLabel },
       { label: "Zoom In / Out", chord: `${MOD}+= / ${MOD}+-`, category: navLabel },
       { label: "Fit Page / Actual Size", chord: `${MOD}+0 / ${MOD}+1`, category: navLabel },

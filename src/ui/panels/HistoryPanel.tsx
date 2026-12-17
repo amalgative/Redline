@@ -1,5 +1,6 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import type { DockviewPanelApi } from "dockview-react";
+import { PanelTitle } from "./PanelTitle";
 import { useDockOrientation } from "./useDockOrientation";
 import { history } from "../../engine/commands/history";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
@@ -40,7 +41,7 @@ export function HistoryPanel({ api }: { api: DockviewPanelApi }) {
   return (
     <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`}>
       <div className="pnl-head">
-        <span className="pnl-title">History</span>
+        <span className="pnl-title"><PanelTitle id="panel.audit-log" /></span>
         <span
           className="pnl-count"
           title={redoEntries.length ? `${entries.length} undoable, ${redoEntries.length} redoable` : undefined}

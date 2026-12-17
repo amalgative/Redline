@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { PanelTitle } from "./PanelTitle";
 import { revealOnPage } from "../../engine/viewport/revealOnPage";
 import type { DockviewPanelApi } from "dockview-react";
 import { useDockOrientation } from "./useDockOrientation";
@@ -199,7 +200,7 @@ export function SpacesPanel({ api }: { api: DockviewPanelApi }) {
   return (
     <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`}>
       <div className="pnl-head">
-        <span className="pnl-title">Spaces</span>
+        <span className="pnl-title"><PanelTitle id="panel.spaces" /></span>
         <span className="pnl-count">{spaces.length}</span>
       </div>
 

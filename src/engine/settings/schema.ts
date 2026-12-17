@@ -334,6 +334,7 @@ const UserSettingsObject = z.object({
       sortCol: z.string().nullable().catch(null),
       sortDir: z.union([z.literal(1), z.literal(-1)]).catch(1),
       groupBy: z.string().nullable().catch(null),
+      colWidths: z.record(z.number()).optional().catch(undefined),
     })
     .nullable()
     .catch(null)

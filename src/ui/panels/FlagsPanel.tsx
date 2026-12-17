@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DockviewPanelApi } from "dockview-react";
+import { PanelTitle } from "./PanelTitle";
 import { useDockOrientation } from "./useDockOrientation";
 import { history } from "../../engine/commands/history";
 import { DeleteMarkupsCommand, ModifyMarkupsCommand } from "../../engine/commands/markupCommands";
@@ -328,7 +329,7 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
   return (
     <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`}>
       <div className="pnl-head">
-        <span className="pnl-title">Flags</span>
+        <span className="pnl-title"><PanelTitle id="panel.flags" /></span>
         <span className="pnl-count">{views.length}</span>
       </div>
       {/* Flags toolbar — §1560-1570. */}

@@ -13,6 +13,7 @@
 
 import { useState } from "react";
 import { create } from "zustand";
+import { bus } from "../../ipc/bus";
 import { useSettingsStore } from "../../state/settingsStore";
 import { useServerAuthStore } from "../../state/serverAuthStore";
 import { useDocumentsStore } from "../../state/documentsStore";
@@ -20,6 +21,7 @@ import { confirmAction } from "../../state/confirmStore";
 import { hasTauri, openSuiteUrl, pickSaveAnyFile, pickSavePdf, writeFileBytes } from "../../ipc/commands";
 import { buildDraftHandoffUrls, buildDraftPickupPackage, carryOpenPickupsToRevision, isOpenPickupMarkup } from "../../engine/interop/draftPickups";
 import { readMarkupsPayload } from "../../engine/export/exportPdf";
+import { buildCollabHandoffUrls } from "../../engine/interop/collabHandoff";
 import { useSceneStore } from "../../state/sceneStore";
 import { AddMarkupsCommand } from "../../engine/commands/markupCommands";
 import { history as cmdHistory } from "../../engine/commands/history";
@@ -97,6 +99,28 @@ export function PlanroomView() {
     return [
       { label: "Open…", onClick: () => openPlanroomDialog({ kind: "join", prefill: pre }) },
       { label: "Copy join code", onClick: () => void navigator.clipboard?.writeText(pre.code ?? "") },
+      {
+        label: "Copy Web Link",
+        onClick: () => {
+          const { webUrl } = buildCollabHandoffUrls({
+            kind: "planroom",
+            server: pre.server ?? "",
+            code: pre.code ?? "",
+          });
+          void navigator.clipboard?.writeText(webUrl);
+        },
+      },
+      {
+        label: "Copy App Link",
+        onClick: () => {
+          const { appUrl } = buildCollabHandoffUrls({
+            kind: "planroom",
+            server: pre.server ?? "",
+            code: pre.code ?? "",
+          });
+          void navigator.clipboard?.writeText(appUrl);
+        },
+      },
       { label: "Forget on this computer", separatorBefore: true, onClick: () => update((s) => ({ ...s, collab: forgetPlanroom(s.collab, id) })) },
     ];
   };
@@ -264,6 +288,34 @@ function OpenPlanroom() {
       { label: "Open in Amalgative Draft…", onClick: () => void openFileInDraft(f) },
       { label: "Download a copy…", onClick: () => void download(f.fileId, f.name).then(setNote) },
       ...(may("share") ? [{ label: "Share a link…", onClick: () => openPlanroomDialog({ kind: "share", fileId: f.fileId }) }] : []),
+      ...(() => {
+        const saved = useSettingsStore
+          .getState()
+          .settings.collab.planrooms.find((p) => p.planroomId === summary.planroomId);
+        if (!saved?.code) return [];
+        const urls = buildCollabHandoffUrls({
+          kind: "planroom",
+          server: session.base,
+          code: saved.code,
+          fileId: f.fileId,
+        });
+        return [
+          {
+            label: "Copy Web File Link",
+            onClick: () => {
+              void navigator.clipboard?.writeText(urls.webUrl);
+              setNote(`Copied web universal link for ${f.name}.`);
+            },
+          },
+          {
+            label: "Copy App File Link",
+            onClick: () => {
+              void navigator.clipboard?.writeText(urls.appUrl);
+              setNote(`Copied desktop app link for ${f.name}.`);
+            },
+          },
+        ];
+      })(),
       ...(may("startHuddle") ? [{ label: "Start a Huddle from this…", onClick: () => openPlanroomDialog({ kind: "huddle", pinned: { fileId: f.fileId, version: f.currentVersion } }) }] : []),
       ...(!c && may("checkOut") ? [{ label: "Check out…", separatorBefore: true, onClick: () => openPlanroomDialog({ kind: "checkout", fileId: f.fileId }) }] : []),
       ...(mine ? [
@@ -483,6 +535,10 @@ function OpenPlanroom() {
                 {`${queuedTotal} markup change${queuedTotal === 1 ? "" : "s"} queued offline — will sync automatically on reconnect.`}{" "}
                 <button type="button" className="pnl-linkbtn" data-testid="planroom-sync-now" onClick={() => retryPlanroomSync()}>
                   Sync now
+                </button>
+                {" · "}
+                <button type="button" className="pnl-linkbtn" data-testid="planroom-inspect-queue" onClick={() => bus.emit("offlineQueue:open", undefined)}>
+                  Inspect queue…
                 </button>
               </p>
             ) : null}

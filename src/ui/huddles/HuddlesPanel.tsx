@@ -8,6 +8,7 @@
  */
 
 import { useRef, useState } from "react";
+import { bus } from "../../ipc/bus";
 import { useSettingsStore } from "../../state/settingsStore";
 import { useServerAuthStore } from "../../state/serverAuthStore";
 import { useDocumentsStore } from "../../state/documentsStore";
@@ -24,6 +25,7 @@ import {
   useHuddleStore,
 } from "../huddleSession";
 import { describeState } from "../useCollabSession";
+import { buildCollabHandoffUrls } from "../../engine/interop/collabHandoff";
 import { Select } from "../common/Select";
 import { StartHuddleDialog } from "./StartHuddleDialog";
 import { JoinHuddleDialog, type JoinPrefill } from "./JoinHuddleDialog";
@@ -62,6 +64,20 @@ export function HuddlesPanel() {
     return [
       { label: "Open…", onClick: () => setDialog({ kind: "join", prefill: { server: h.server, code: h.code, identity: h.identity, ...(h.hostKey ? { hostKey: h.hostKey } : {}), ...(h.deviceToken ? { deviceToken: h.deviceToken } : {}) } }) },
       { label: "Copy join code", onClick: () => void navigator.clipboard?.writeText(h.code) },
+      {
+        label: "Copy Web Link",
+        onClick: () =>
+          void navigator.clipboard?.writeText(
+            buildCollabHandoffUrls({ kind: "huddle", server: h.server, code: h.code }).webUrl,
+          ),
+      },
+      {
+        label: "Copy App Link",
+        onClick: () =>
+          void navigator.clipboard?.writeText(
+            buildCollabHandoffUrls({ kind: "huddle", server: h.server, code: h.code }).appUrl,
+          ),
+      },
       { label: "Forget on this computer", separatorBefore: true, onClick: () => update((s) => ({ ...s, collab: forgetHuddle(s.collab, id) })) },
     ];
   };
@@ -191,19 +207,34 @@ function OpenHuddle() {
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
         <p className="pnl-sub" data-testid="huddle-title" style={{ margin: 0 }}><strong>{huddle.title}</strong></p>
         {savedCode ? (
-          <button
-            type="button"
-            className="pnl-btn pnl-btn--sm"
-            data-testid="huddle-copy-code"
-            title="Copy join code"
-            onClick={() => {
-              void navigator.clipboard?.writeText(savedCode);
-              setCopiedCode(true);
-              setTimeout(() => setCopiedCode(false), 1500);
-            }}
-          >
-            {copiedCode ? "Copied" : "Copy code"}
-          </button>
+          <span className="pnl-btnrow">
+            <button
+              type="button"
+              className="pnl-btn pnl-btn--sm"
+              data-testid="huddle-copy-code"
+              title="Copy join code"
+              onClick={() => {
+                void navigator.clipboard?.writeText(savedCode);
+                setCopiedCode(true);
+                setTimeout(() => setCopiedCode(false), 1500);
+              }}
+            >
+              {copiedCode ? "Copied" : "Copy code"}
+            </button>
+            <button
+              type="button"
+              className="pnl-btn pnl-btn--sm"
+              data-testid="huddle-copy-weblink"
+              title="Copy universal web handoff link"
+              onClick={() => {
+                const base = currentHuddleSession()?.base ?? "";
+                const { webUrl } = buildCollabHandoffUrls({ kind: "huddle", server: base, code: savedCode });
+                void navigator.clipboard?.writeText(webUrl);
+              }}
+            >
+              Web Link
+            </button>
+          </span>
         ) : null}
       </div>
       <p className="hint" data-testid="huddle-state" title={`Stored on ${serverHost}`}>
@@ -229,6 +260,10 @@ function OpenHuddle() {
                 {`${queuedTotal} markup change${queuedTotal === 1 ? "" : "s"} queued offline — will sync automatically on reconnect.`}{" "}
                 <button type="button" className="pnl-linkbtn" data-testid="huddle-sync-now" onClick={() => retryHuddleSync()}>
                   Sync now
+                </button>
+                {" · "}
+                <button type="button" className="pnl-linkbtn" data-testid="huddle-inspect-queue" onClick={() => bus.emit("offlineQueue:open", undefined)}>
+                  Inspect queue…
                 </button>
               </p>
             ) : null}

@@ -23,9 +23,9 @@ import { useLayoutStore } from "../state/layoutStore";
 import { useAppStore } from "../state/store";
 import { launchExternal } from "./launchExternal";
 import { bus } from "../ipc/bus";
-import type { MessageKey } from "../engine/i18n/i18n";
+import { translateMenuLabel, type MessageKey, type SupportedLocale } from "../engine/i18n/i18n";
 import { ShortcutsCheatsheetDialog } from "./ShortcutsCheatsheetDialog";
-import { useT } from "./useT";
+import { useLocale, useT } from "./useT";
 
 const TOP_MENU_KEYS: Record<string, MessageKey> = {
   File: "menu.file",
@@ -58,6 +58,12 @@ import {
 } from "./shell/multiView";
 import { SYNC_MODES, toggleSyncMode } from "../engine/viewport/viewSync";
 import { useViewSyncStore } from "../state/viewSyncStore";
+import {
+  compareAlignedPages,
+  overlayAlignedPages,
+  prepareViewSyncDocs,
+  saveCurrentPairOffsets,
+} from "./shell/alignedCompare";
 import { TOOL_GROUPS, isEnabled, orderToolGroups, toolIdOf } from "./toolList";
 import { displayShortcutForTool, toolChords } from "../engine/input/keymap";
 import { selectionBoundsOnPage } from "../engine/scene/nudge";
@@ -139,7 +145,15 @@ interface Menu {
  * flyout is a DOM child of the wrapper, so moving into it never triggers
  * mouseleave.
  */
-function MenuRow({ item, run }: { item: MenuItem; run: (i: MenuItem) => void }) {
+function MenuRow({
+  item,
+  run,
+  locale,
+}: {
+  item: MenuItem;
+  run: (i: MenuItem) => void;
+  locale: SupportedLocale;
+}) {
   const [openSub, setOpenSub] = useState(false);
   const rowRef = useRef<HTMLButtonElement | null>(null);
   const subRef = useRef<HTMLDivElement | null>(null);
@@ -174,14 +188,18 @@ function MenuRow({ item, run }: { item: MenuItem; run: (i: MenuItem) => void }) 
     const r = btn.getBoundingClientRect();
     const w = sub.offsetWidth;
     const h = sub.offsetHeight;
-    // Open to the right; flip left when that side has no room.
-    const left = r.right + w + 4 <= window.innerWidth ? r.right : Math.max(4, r.left - w);
+    const rtl = document.documentElement.dir === "rtl";
+    // Open to the right in LTR (to the left in RTL); flip when that side lacks room.
+    const left = rtl
+      ? (r.left - w >= 4 ? r.left - w : Math.min(window.innerWidth - w - 4, r.right))
+      : (r.right + w + 4 <= window.innerWidth ? r.right : Math.max(4, r.left - w));
     // -5 keeps the first child level with its parent, as the old `top: -5px` did.
     const top = Math.max(4, Math.min(r.top - 5, window.innerHeight - h - 4));
     setSubPos({ left, top });
   }, [openSub]);
 
-  if (item.header) return <div className="menu-header">{item.label}</div>;
+  const displayLabel = translateMenuLabel(locale, item.label);
+  if (item.header) return <div className="menu-header">{displayLabel}</div>;
 
   const glyph = item.icon ? (
     <span className="menu-icon" aria-hidden="true"><ToolIcon tool={item.icon} /></span>
@@ -200,7 +218,7 @@ function MenuRow({ item, run }: { item: MenuItem; run: (i: MenuItem) => void }) 
       >
         <span className="menu-check">{item.checked ? "✓" : ""}</span>
         {glyph}
-        <span className="menu-label">{item.label}</span>
+        <span className="menu-label">{displayLabel}</span>
         {item.shortcut && <span className="menu-shortcut">{item.shortcut}</span>}
       </button>
     );
@@ -222,7 +240,7 @@ function MenuRow({ item, run }: { item: MenuItem; run: (i: MenuItem) => void }) 
       >
         <span className="menu-check">{item.checked ? "✓" : ""}</span>
         {glyph}
-        <span className="menu-label">{item.label}</span>
+        <span className="menu-label">{displayLabel}</span>
         <span className="menu-arrow">▸</span>
       </button>
       {openSub && (
@@ -241,7 +259,7 @@ function MenuRow({ item, run }: { item: MenuItem; run: (i: MenuItem) => void }) 
           {item.children.map((c, ci) => (
             <Fragment key={`${ci}:${c.label}`}>
               {c.separatorBefore && ci > 0 && <div className="menu-sep" />}
-              <MenuRow item={c} run={run} />
+              <MenuRow item={c} run={run} locale={locale} />
             </Fragment>
           ))}
         </div>
@@ -280,6 +298,7 @@ export function MenuBar() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const pwaCanInstall = usePwaStore((s) => s.canInstall);
   const pwaInstalled = usePwaStore((s) => s.installed);
+  const locale = useLocale();
   const t = useT();
   const shell = useShell();
   const [open, setOpen] = useState<string | null>(null);
@@ -306,6 +325,7 @@ export function MenuBar() {
   const pageViewMode = useSettingsStore((s) => s.settings.behavior.pageViewMode);
   const sideBySide = useSettingsStore((s) => s.settings.behavior.pageSideBySide);
   const viewSync = useSettingsStore((s) => s.settings.behavior.viewSync);
+  const syncAlignByLabel = useViewSyncStore((s) => s.alignByLabel);
   const showCoverPage = useSettingsStore((s) => s.settings.behavior.pageShowCoverPage);
   const activityPanelOrder = useSettingsStore((s) => s.settings.layout.activityPanelOrder);
   const shortcuts = useSettingsStore((s) => s.settings.shortcuts);
@@ -418,6 +438,7 @@ export function MenuBar() {
   const notice = useAppStore((s) => s.notice);
   const errorAction = useAppStore((s) => s.errorAction);
   const noticeAction = useAppStore((s) => s.noticeAction);
+  const jobProgress = useAppStore((s) => s.jobProgress);
   // Auto-dismiss a surfaced error after a few seconds so it never lingers (it is
   // also click-to-dismiss). Each new error restarts the timer.
   // ⚠ Except one that needs a RELOAD: the page is broken until then, and a
@@ -1286,6 +1307,12 @@ export function MenuBar() {
           action: () => bus.emit("commandPalette:open", undefined),
         },
         {
+          label: "Jump to Sheet…",
+          shortcut: `${MOD}+J`,
+          disabled: !hasDoc,
+          action: () => bus.emit("sheetJump:open", undefined),
+        },
+        {
           label: "Layout",
           separatorBefore: true,
           children: [
@@ -1331,19 +1358,44 @@ export function MenuBar() {
               separatorBefore: i === 0,
               checked: viewSync === m.mode,
               disabled: !hasDoc || shell.paneCount() < 2,
-              action: () =>
+              action: () => {
+                const next = toggleSyncMode(useSettingsStore.getState().settings.behavior.viewSync, m.mode);
+                if (next === "document") {
+                  prepareViewSyncDocs(useViewSyncStore.getState().alignByLabel);
+                }
                 useSettingsStore.getState().update((st) => ({
                   ...st,
-                  behavior: { ...st.behavior, viewSync: toggleSyncMode(st.behavior.viewSync, m.mode) },
-                })),
+                  behavior: { ...st.behavior, viewSync: next },
+                }));
+              },
             })),
             {
-              label: "Align Sync Offset from Current Pages",
+              label: "Align by Sheet Label (A-101 ↔ A-101)",
               separatorBefore: true,
+              checked: syncAlignByLabel,
+              disabled: !hasDoc || useDocumentsStore.getState().documents.length < 2,
+              action: () => {
+                const next = !useViewSyncStore.getState().alignByLabel;
+                useViewSyncStore.getState().setAlignByLabel(next);
+                if (next) {
+                  if (shell.paneCount() < 2) shell.splitView("right");
+                  prepareViewSyncDocs(true);
+                  useSettingsStore.getState().update((s) => ({
+                    ...s,
+                    behavior: { ...s.behavior, viewSync: "document" },
+                  }));
+                }
+              },
+            },
+            {
+              label: "Align Sync Offset from Current Pages",
               disabled: !hasDoc || useDocumentsStore.getState().documents.length < 2,
               action: () => {
                 const st = useDocumentsStore.getState();
+                useViewSyncStore.getState().setAlignByLabel(false);
                 useViewSyncStore.getState().alignFromCurrentPages(st.documents, st.activeDocId);
+                saveCurrentPairOffsets();
+                if (shell.paneCount() < 2) shell.splitView("right");
                 useSettingsStore.getState().update((s) => ({
                   ...s,
                   behavior: { ...s.behavior, viewSync: "document" },
@@ -1353,17 +1405,42 @@ export function MenuBar() {
             {
               label: "Sync Page Offset +1 (This Doc)",
               disabled: !activeDocId,
-              action: () => activeDocId && useViewSyncStore.getState().nudgeOffset(activeDocId, 1),
+              action: () => {
+                if (activeDocId) {
+                  useViewSyncStore.getState().nudgeOffset(activeDocId, 1);
+                  saveCurrentPairOffsets();
+                }
+              },
             },
             {
               label: "Sync Page Offset −1 (This Doc)",
               disabled: !activeDocId,
-              action: () => activeDocId && useViewSyncStore.getState().nudgeOffset(activeDocId, -1),
+              action: () => {
+                if (activeDocId) {
+                  useViewSyncStore.getState().nudgeOffset(activeDocId, -1);
+                  saveCurrentPairOffsets();
+                }
+              },
             },
             {
               label: "Reset Sync Page Offsets",
               disabled: !hasDoc,
-              action: () => useViewSyncStore.getState().resetOffsets(),
+              action: () => {
+                useViewSyncStore.getState().setAlignByLabel(false);
+                useViewSyncStore.getState().resetOffsets();
+                saveCurrentPairOffsets();
+              },
+            },
+            {
+              label: "Compare Aligned Pages…",
+              separatorBefore: true,
+              disabled: !hasDoc || useDocumentsStore.getState().documents.length < 2,
+              action: () => compareAlignedPages(shell),
+            },
+            {
+              label: "Overlay Aligned Pages",
+              disabled: !hasDoc || useDocumentsStore.getState().documents.length < 2,
+              action: () => void overlayAlignedPages(),
             },
           ],
         },
@@ -1924,7 +2001,7 @@ export function MenuBar() {
                 {menu.items.map((item, i) => (
                   <Fragment key={`${i}:${item.header ? "h:" : ""}${item.label}`}>
                     {item.separatorBefore && i > 0 && <div className="menu-sep" />}
-                    <MenuRow item={item} run={run} />
+                    <MenuRow item={item} run={run} locale={locale} />
                   </Fragment>
                 ))}
               </div>
@@ -1985,6 +2062,33 @@ export function MenuBar() {
       {/* ⚠ Outside `barRef` on purpose: clicking the message also closes an open
           menu, which is what a click anywhere else in the app already does. */}
       {banner && <div className="menubar-msgrow">{banner}</div>}
+      {jobProgress && (
+        <div className="menubar-msgrow">
+          <div className="job-progress-banner" data-testid="job-progress-banner" role="status">
+            <span className="job-progress-label">
+              {jobProgress.label}: {jobProgress.detail ?? `${jobProgress.current}/${jobProgress.total}`}
+            </span>
+            <div className="job-progress-track" aria-hidden="true">
+              <div
+                className="job-progress-fill"
+                style={{
+                  width: `${Math.min(100, Math.round((jobProgress.current / Math.max(1, jobProgress.total)) * 100))}%`,
+                }}
+              />
+            </div>
+            {jobProgress.cancel ? (
+              <button
+                type="button"
+                className="menubar-error-action"
+                data-testid="job-progress-cancel"
+                onClick={jobProgress.cancel}
+              >
+                Cancel
+              </button>
+            ) : null}
+          </div>
+        </div>
+      )}
       {/* §63.6 — a read-only Huddle document says so for as long as it is one: its OWN row,
           never the dismissible notice, which a click or the next message would clear. */}
       {readOnly && (

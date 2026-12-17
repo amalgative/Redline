@@ -12,6 +12,8 @@ import { useSettingsStore } from "../../state/settingsStore";
 import { bus } from "../../ipc/bus";
 import { useHuddleStore } from "../huddleSession";
 import { usePlanroomStore } from "../planroomSession";
+import { translatePanelTitle } from "../../engine/i18n/i18n";
+import { useLocale, useT } from "../useT";
 
 const BUTTON_PX: Record<"compact" | "normal" | "large", number> = {
   compact: 24,
@@ -27,6 +29,8 @@ const BUTTON_PX: Record<"compact" | "normal" | "large", number> = {
  */
 export function ActivityBar({ api }: { api: DockviewPanelApi }) {
   const shell = useShell();
+  const locale = useLocale();
+  const t = useT();
   const ref = useRef<HTMLDivElement>(null);
   // This panel renders inside the dock, so App's re-renders don't reach it —
   // re-read panel-open state whenever the dock layout changes.
@@ -90,7 +94,7 @@ export function ActivityBar({ api }: { api: DockviewPanelApi }) {
     }));
 
   const panelToggleItems: ContextMenuItem[] = ordered.map((p) => ({
-    label: p.label,
+    label: translatePanelTitle(locale, p.id, p.label),
     checked: isActivityPanelVisible(vis, p.id),
     disabled: !isPanelEnabled(p),
     title: !isPanelEnabled(p) ? p.reason : undefined,
@@ -104,7 +108,7 @@ export function ActivityBar({ api }: { api: DockviewPanelApi }) {
       onClick: () => setColumns(n),
     })),
     {
-      label: "Button Size",
+      label: t("bar.buttonSize"),
       separatorBefore: true,
       onClick: () => {},
       submenu: [
@@ -114,7 +118,7 @@ export function ActivityBar({ api }: { api: DockviewPanelApi }) {
       ],
     },
     {
-      label: "Dock Position",
+      label: t("bar.dockPosition"),
       onClick: () => {},
       submenu: (
         [
@@ -130,20 +134,20 @@ export function ActivityBar({ api }: { api: DockviewPanelApi }) {
       })),
     },
     {
-      label: "Panels",
+      label: t("bar.panels"),
       separatorBefore: true,
       onClick: () => {},
       submenu: panelToggleItems,
     },
     {
-      label: "Show All Panels",
+      label: t("bar.showAllPanels"),
       separatorBefore: true,
       disabled: !hasHidden,
       title: hasHidden ? undefined : "All panels are already visible",
       onClick: showAllPanels,
     },
     {
-      label: "Reset Activity Bar Layout",
+      label: t("bar.resetActivityBar"),
       onClick: resetActivityBarLayout,
     },
   ];
@@ -164,7 +168,7 @@ export function ActivityBar({ api }: { api: DockviewPanelApi }) {
       className={panelClasses}
       data-testid="activity-bar"
       role="toolbar"
-      aria-label="Panels"
+      aria-label={t("bar.panels")}
       aria-orientation={orientation}
       onContextMenu={bgMenu.open}
     >
@@ -173,9 +177,10 @@ export function ActivityBar({ api }: { api: DockviewPanelApi }) {
         const open = isPanelEnabled(it) && shell.isPanelOpen(it.id as PanelId);
         const unread = it.id === "collaboration" ? huddleUnread + planroomUnread : 0;
         const showBadge = !open && unread > 0;
-        const ariaLabel = showBadge ? `${it.label} (${unread} unread)` : it.label;
+        const label = translatePanelTitle(locale, it.id, it.label);
+        const ariaLabel = showBadge ? `${label} (${unread} unread)` : label;
         return (
-          <Tooltip key={it.id} content={isPanelEnabled(it) ? it.label : `${it.label} — ${it.reason}`}>
+          <Tooltip key={it.id} content={isPanelEnabled(it) ? label : `${label} — ${it.reason}`}>
             <button
               className={`tool-btn${open ? " active" : ""}`}
               onClick={() => isPanelEnabled(it) && shell.togglePanel(it.id as PanelId)}

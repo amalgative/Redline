@@ -177,6 +177,7 @@ const APP_COMMAND_SPECS: readonly { id: string; label: string; group: string; ke
   { id: "app:saveAs", label: "Save As", group: "File & Navigation", key: "Mod+Shift+S" },
   { id: "app:print", label: "Print Document", group: "File & Navigation", key: "Mod+P" },
   { id: "app:find", label: "Find Text", group: "File & Navigation", key: "Mod+F" },
+  { id: "app:jumpToSheet", label: "Jump to Sheet", group: "File & Navigation", key: "Mod+J" },
   { id: "app:commandPalette", label: "Command Palette", group: "File & Navigation", key: "Mod+K" },
   { id: "app:settings", label: "Settings", group: "File & Navigation", key: "Mod+," },
 ];

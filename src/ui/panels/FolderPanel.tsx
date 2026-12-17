@@ -1,4 +1,5 @@
 import { useLinksStore } from "../../state/linksStore";
+import { PanelTitle } from "./PanelTitle";
 import { useSceneStore } from "../../state/sceneStore";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -219,7 +220,7 @@ export function FolderPanel({ api }: { api: DockviewPanelApi }) {
   return (
     <div ref={wrapRef} className="pnl-wrap">
       <div className="pnl-head">
-        <span className="pnl-title">Folder</span>
+        <span className="pnl-title"><PanelTitle id="panel.files" /></span>
         {mode === "recent" && recent.length > 0 && (
           <button className="pnl-head-btn" onClick={() => clear()} title="Clear recent files">
             Clear

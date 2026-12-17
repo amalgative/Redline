@@ -11,10 +11,16 @@ import { openPlanroomFile, refreshPlanroom, usePlanroomStore } from "../planroom
 import { mayTakePlanroom } from "../../ipc/planroomProtocol";
 import { ServerAccountSection } from "../settings/ServerAccountSection";
 import { bus } from "../../ipc/bus";
+import { hasTauri } from "../../ipc/commands";
 import { readSequenceSheet, sequenceSnapshotToScheduleModel } from "../../ipc/sequenceClient";
 import { renderSequenceToPdf } from "../../engine/export/sequenceConvert";
 import { defaultSequenceServerUrl, saveStoredSequenceTarget, tokenForSequenceServer } from "../SendToSequenceDialog";
-import { takePendingCollabHandoff, setPendingCollabHandoff, type CollabHandoffTarget } from "../../engine/interop/collabHandoff";
+import {
+  buildCollabHandoffUrls,
+  takePendingCollabHandoff,
+  setPendingCollabHandoff,
+  type CollabHandoffTarget,
+} from "../../engine/interop/collabHandoff";
 
 type CollabTab = "huddles" | "planroom" | "server";
 
@@ -36,6 +42,7 @@ export function CollabPanel() {
     planroomPhase === "in" && huddlePhase !== "in" ? "planroom" : "huddles",
   );
   const [pendingHandoffFileId, setPendingHandoffFileId] = useState<string | null>(null);
+  const [webHandoffAppUrl, setWebHandoffAppUrl] = useState<string | null>(null);
   const [seqServer, setSeqServer] = useState(() => defaultSequenceServerUrl());
   const [seqRoomId, setSeqRoomId] = useState("");
   const [seqSheetId, setSeqSheetId] = useState("");
@@ -56,6 +63,11 @@ export function CollabPanel() {
   useEffect(() => {
     const applyHandoff = (target: CollabHandoffTarget) => {
       setPendingCollabHandoff(null);
+      if (!hasTauri() && target.source === "web") {
+        setWebHandoffAppUrl(buildCollabHandoffUrls(target).appUrl);
+      } else {
+        setWebHandoffAppUrl(null);
+      }
       if (target.kind === "planroom") {
         setTab("planroom");
         setPendingHandoffFileId(target.fileId ?? null);
@@ -151,6 +163,24 @@ export function CollabPanel() {
 
   return (
     <div className="pnl-body pnl-body--pad" data-testid="collab-panel" onContextMenu={bgMenu.open}>
+      {webHandoffAppUrl ? (
+        <div className="collab-handoff-banner" data-testid="collab-open-desktop-banner">
+          <span>Opening link in Web</span>
+          <span className="pnl-btnrow">
+            <a className="pnl-btn pnl-btn--sm" href={webHandoffAppUrl}>
+              Open in Desktop App
+            </a>
+            <button
+              type="button"
+              className="pnl-btn pnl-btn--sm"
+              onClick={() => setWebHandoffAppUrl(null)}
+              aria-label="Dismiss desktop app banner"
+            >
+              ×
+            </button>
+          </span>
+        </div>
+      ) : null}
       <div className="pnl-sig-tabs" role="tablist" aria-label="Collaboration sections">
         <button
           type="button"

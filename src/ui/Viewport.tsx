@@ -106,9 +106,9 @@ import type { ToolContext } from "../engine/tools/Tool";
 import type { ScrollMode, SpreadWidth } from "../engine/viewport/pageLayout";
 import {
   computeRelativePageOffset,
-  followerPage,
   followerViewport,
   fromPageLocalViewport,
+  resolveFollowerPage,
   toPageLocalViewport,
   type ViewSyncMode,
 } from "../engine/viewport/viewSync";
@@ -117,13 +117,13 @@ import { RasterQueue } from "../engine/viewport/rasterQueue";
 import { normalizeWheelDelta } from "../engine/viewport/wheelDelta";
 import { computeScrollbar, offsetYForScrollbarRatio } from "../engine/viewport/scrollbar";
 import { PageRasterCache } from "../engine/documents/pageCache";
-import { docRegistry, replaceDocumentBytes, sourceRendererFor } from "../engine/documents/registry";
+import { docRegistry, ensurePageLabels, replaceDocumentBytes, sourceRendererFor } from "../engine/documents/registry";
 import { drawHeaderFooterCanvas, drawWatermarkCanvas } from "../engine/render/decorationsCanvas";
 import { headerCtxFor } from "../engine/export/exportContext";
 import { useHeaderFooterStore } from "../state/headerFooterStore";
 import { useWatermarkStore } from "../state/watermarkStore";
 import { loupeRegion, loupeRenderScale } from "../engine/render/loupe";
-import { resolvePageEntry, SELF_SOURCE, usePageModelStore } from "../state/pageModelStore";
+import { resolvePageEntry, resolvePageLabel, SELF_SOURCE, usePageModelStore } from "../state/pageModelStore";
 import { makeBlankPage } from "../engine/render/blankPage";
 import { onImageLoaded } from "../engine/render/imageStore";
 import { pickImage, readClipboardImage } from "../ipc/commands";
@@ -256,6 +256,7 @@ export function Viewport({
    *  commit stale and would broadcast under the previous mode. */
   const syncModeRef = useRef<ViewSyncMode>("off");
   const syncOffsetsRef = useRef<Record<string, number>>({});
+  const syncAlignByLabelRef = useRef(false);
   const [syncCursor, setSyncCursor] = useState<{ x: number; y: number } | null>(null);
   const vpRef = useRef<ViewportState>({ scale: 1, offsetX: 0, offsetY: 0 });
   const spaceHeld = useRef(false);
@@ -3263,12 +3264,17 @@ export function Viewport({
    */
   const viewSyncSetting = useSettingsStore((st) => st.settings.behavior.viewSync);
   const viewSyncOffsets = useViewSyncStore((st) => st.offsets);
+  const viewSyncAlignByLabel = useViewSyncStore((st) => st.alignByLabel);
   useEffect(() => {
     syncModeRef.current = viewSyncSetting;
     syncOffsetsRef.current = viewSyncOffsets;
+    syncAlignByLabelRef.current = viewSyncAlignByLabel;
     if (viewSyncSetting === "off") {
       setSyncCursor(null);
       return;
+    }
+    if (viewSyncAlignByLabel) {
+      void ensurePageLabels(docIdRef.current);
     }
     if (isActive()) {
       const box = pageBox(pageStack(), pageIndexRef.current);
@@ -3284,7 +3290,7 @@ export function Viewport({
         });
       }
     }
-  }, [viewSyncSetting, viewSyncOffsets]);
+  }, [viewSyncSetting, viewSyncOffsets, viewSyncAlignByLabel]);
 
   useEffect(() => {
     return bus.on("viewsync:cursor", (msg) => {
@@ -3299,10 +3305,38 @@ export function Viewport({
         syncOffsetsRef.current[msg.docId] ?? 0,
         syncOffsetsRef.current[docIdRef.current] ?? 0,
       );
-      const targetPage =
-        mode === "document"
-          ? Math.max(0, Math.min(msg.page + relOffset, Math.max(0, layout.boxes.length - 1)))
-          : pageIndexRef.current;
+      const alignByLabel = syncAlignByLabelRef.current;
+      let targetPage = pageIndexRef.current;
+      if (mode === "document") {
+        const pageCount = Math.max(1, layout.boxes.length);
+        const sourceLabel = alignByLabel
+          ? resolvePageLabel(msg.docId, msg.page, docRegistry.get(msg.docId)?.pageLabels)
+          : null;
+        const targetLabels = alignByLabel
+          ? Array.from({ length: pageCount }, (_, i) =>
+              resolvePageLabel(docIdRef.current, i, docRegistry.get(docIdRef.current)?.pageLabels),
+            )
+          : null;
+        targetPage =
+          resolveFollowerPage({
+            mode,
+            source: {
+              page: msg.page,
+              viewport: vpRef.current,
+              sheet: { width: 1, height: 1 },
+              surface: { width: 1, height: 1 },
+            },
+            target: {
+              pageCount,
+              sheet: { width: 1, height: 1 },
+              surface: { width: 1, height: 1 },
+            },
+            pageOffset: relOffset,
+            alignByLabel,
+            sourceLabel,
+            targetLabels,
+          }) ?? pageIndexRef.current;
+      }
       const box = pageBox(layout, targetPage);
       if (!box) {
         setSyncCursor(null);
@@ -3338,17 +3372,29 @@ export function Viewport({
         syncOffsetsRef.current[msg.docId] ?? 0,
         syncOffsetsRef.current[docIdRef.current] ?? 0,
       );
+      const alignByLabel = syncAlignByLabelRef.current;
+      const sourceLabel = alignByLabel
+        ? resolvePageLabel(msg.docId, msg.page, docRegistry.get(msg.docId)?.pageLabels)
+        : null;
+      const targetLabels = alignByLabel
+        ? Array.from({ length: pageCount }, (_, i) =>
+            resolvePageLabel(docIdRef.current, i, docRegistry.get(docIdRef.current)?.pageLabels),
+          )
+        : null;
       const destPage =
-        followerPage(
+        resolveFollowerPage({
           mode,
-          msg,
-          {
+          source: msg,
+          target: {
             pageCount,
             sheet: { width: currentBox.width, height: currentBox.height },
             surface: { width: st.cssSize.w, height: st.cssSize.h },
           },
-          relOffset,
-        ) ?? pageIndexRef.current;
+          pageOffset: relOffset,
+          alignByLabel,
+          sourceLabel,
+          targetLabels,
+        }) ?? pageIndexRef.current;
       const destBox = pageBox(layout, destPage) ?? currentBox;
       const target = {
         pageCount,

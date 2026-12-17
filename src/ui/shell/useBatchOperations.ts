@@ -9,6 +9,7 @@ import { PdfJsRenderer } from "../../engine/render/PdfJsRenderer";
 import { ocrPage, pickSaveDirectory, readPdfBytes, signDocument, writeFileBytes } from "../../ipc/commands";
 import { currentAuthor } from "../../state/authorStore";
 import { useDocumentsStore } from "../../state/documentsStore";
+import { useAppStore } from "../../state/store";
 import { askPassword } from "../../state/passwordStore";
 import type { BatchKind } from "../BatchDialog";
 
@@ -88,6 +89,32 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
    * then writes files nobody is waiting for.
    */
   const compareRunRef = useRef<{ cancel: () => void } | null>(null);
+  const batchAbortRef = useRef<AbortController | null>(null);
+  const cancelBatch = useCallback(() => {
+    batchAbortRef.current?.abort();
+    compareRunRef.current?.cancel();
+  }, []);
+  const reportBatchProgress = useCallback(
+    (label: string, index: number, total: number, detail: string) => {
+      setBatchRunning({ index, total, name: detail });
+      useAppStore.getState().setJobProgress({
+        id: "batch",
+        label,
+        current: index + 1,
+        total,
+        detail,
+        cancel: cancelBatch,
+      });
+    },
+    [cancelBatch],
+  );
+  const clearBatchRunState = useCallback(() => {
+    batchAbortRef.current = null;
+    compareRunRef.current = null;
+    setBatchRunning(null);
+    const cur = useAppStore.getState().jobProgress;
+    if (cur?.id === "batch") useAppStore.getState().setJobProgress(null);
+  }, []);
   const [batchResults, setBatchResults] = useState<BatchFileResult[] | null>(null);
   const [batchSummary, setBatchSummary] = useState<string | null>(null);
 
@@ -230,11 +257,14 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
             }
           }
         : undefined;
+      const ac = new AbortController();
+      batchAbortRef.current = ac;
       const result = await runSlipSheet(
         targets,
         replacements,
-        (index, name) => setBatchRunning({ index, total: targets.length, name }),
+        (index, name) => reportBatchProgress("Batch Slip Sheet", index, targets.length, name),
         { ...opts, ...(diffPage ? { diffPage } : {}) },
+        ac.signal,
       );
       for (const f of result.files) await writeFileBytes(dir ? `${dir}/${f.name}` : f.name, f.bytes);
       setBatchResults(result.results);
@@ -242,9 +272,9 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setBatchRunning(null);
+      clearBatchRunState();
     }
-  }, [batchFiles, slipFiles, setError]);
+  }, [batchFiles, slipFiles, setError, reportBatchProgress, clearBatchRunState]);
 
   /** §382 Batch Overlay — stack a group of files, or one file's pages, as layers. */
   const runBatchOverlayOp = useCallback(async () => {
@@ -256,8 +286,15 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
       if (dir === null) return;
       const { runBatchOverlay, summarizeOverlay } = await import("../../engine/batch/batchOverlay");
       const inputs = await readBatchFiles(batchFiles);
-      setBatchRunning({ index: 0, total: inputs.length, name: inputs[0]?.name ?? "" });
-      const res = await runBatchOverlay(inputs);
+      const ac = new AbortController();
+      batchAbortRef.current = ac;
+      reportBatchProgress("Batch Overlay", 0, inputs.length, inputs[0]?.name ?? "");
+      const res = await runBatchOverlay(
+        inputs,
+        {},
+        (index, total, name) => reportBatchProgress("Batch Overlay", index, total, name),
+        ac.signal,
+      );
       for (const f of res.files) await writeFileBytes(dir ? `${dir}/${f.name}` : f.name, f.bytes);
       // ⚠ One output from many inputs, so the per-file rows report what each
       // input BECAME — a layer, or a failure — rather than a file it produced.
@@ -269,9 +306,9 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setBatchRunning(null);
+      clearBatchRunState();
     }
-  }, [batchFiles, setError]);
+  }, [batchFiles, setError, reportBatchProgress, clearBatchRunState]);
 
   /**
    * §380 Batch Compare — compare two groups of drawings and cloud the differences.
@@ -299,7 +336,7 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
         revised,
         { author: currentAuthor() },
         {
-          onProgress: (index, total, name) => setBatchRunning({ index, total, name }),
+          onProgress: (index, total, name) => reportBatchProgress("Batch Compare", index, total, name),
         },
       );
       compareRunRef.current = run;
@@ -328,9 +365,9 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       compareRunRef.current = null;
-      setBatchRunning(null);
+      clearBatchRunState();
     }
-  }, [batchFiles, slipFiles, setError]);
+  }, [batchFiles, slipFiles, setError, reportBatchProgress, clearBatchRunState]);
 
   /**
    * §378 Batch Link — turn every sheet-number reference in a group of files into
@@ -370,10 +407,13 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
         /** The label read FAILED — this file's sheets are absent from the index. */
         labelsFailed: boolean;
       }[] = [];
+      const ac = new AbortController();
+      batchAbortRef.current = ac;
       // Pass 1: read every file's sheet numbers.
       for (const [i, path] of batchFiles.entries()) {
+        if (ac.signal.aborted) break;
         const name = path.split(/[\\/]/).pop() ?? path;
-        setBatchRunning({ index: i, total: batchFiles.length, name });
+        reportBatchProgress("Batch Link", i, batchFiles.length, name);
         const bytes = new Uint8Array(await readPdfBytes(path));
         const r = new PdfJsRenderer();
         await r.load(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
@@ -401,7 +441,11 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
       const results: BatchFileResult[] = [];
       const outFiles: { name: string; bytes: Uint8Array }[] = [];
       for (const [i, f] of loaded.entries()) {
-        setBatchRunning({ index: i, total: loaded.length, name: f.name });
+        if (ac.signal.aborted) {
+          results.push({ input: f.name, outputs: [], error: "cancelled" });
+          continue;
+        }
+        reportBatchProgress("Batch Link", i, loaded.length, f.name);
         try {
           const r = new PdfJsRenderer();
           await r.load(f.bytes.buffer.slice(f.bytes.byteOffset, f.bytes.byteOffset + f.bytes.byteLength) as ArrayBuffer);
@@ -482,8 +526,13 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
         if (dir === null) return;
         const { runBatch, summarize } = await import("../../engine/batch/batch");
         const inputs = await readBatchFiles(batchFiles);
-        const result = await runBatch(inputs, op, (index, name) =>
-          setBatchRunning({ index, total: inputs.length, name }),
+        const ac = new AbortController();
+        batchAbortRef.current = ac;
+        const result = await runBatch(
+          inputs,
+          op,
+          (index, name) => reportBatchProgress(`Batch ${op.kind}`, index, inputs.length, name),
+          ac.signal,
         );
         if (toPrinter && op.kind === "print") {
           const { spoolComposedFiles } = await import("../../engine/print/printRun");
@@ -491,7 +540,7 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
             result.files,
             toPrinter,
             op.job,
-            (index, name) => setBatchRunning({ index, total: result.files.length, name }),
+            (index, name) => reportBatchProgress("Batch Print", index, result.files.length, name),
           );
           const failed = new Map(spooled.filter((x) => !x.ok).map((x) => [x.name, x.error ?? "spooling failed"]));
           for (const r of result.results) {
@@ -512,10 +561,10 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
       } finally {
-        setBatchRunning(null);
+        clearBatchRunState();
       }
     },
-    [batchFiles, setError],
+    [batchFiles, setError, reportBatchProgress, clearBatchRunState],
   );
 
   /** Automate ▸ OCR… — recognise scanned pages across many PDFs. */
@@ -532,6 +581,8 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
           import("../../engine/batch/batch"),
           readBatchFiles(batchFiles),
         ]);
+        const ac = new AbortController();
+        batchAbortRef.current = ac;
         const res = await runBatchOcr(
           inputs,
           opts,
@@ -541,7 +592,8 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
               ocrPage({ imageBase64, lang, dpi, pageRotation }),
             deskew: deskewPngDataUrl,
           },
-          (index, total, name) => setBatchRunning({ index, total, name }),
+          (index, total, name) => reportBatchProgress("Batch OCR", index, total, name),
+          ac.signal,
         );
         for (const f of res.files) {
           await writeFileBytes(dir ? `${dir}/${f.name}` : f.name, f.bytes);
@@ -551,10 +603,10 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
       } finally {
-        setBatchRunning(null);
+        clearBatchRunState();
       }
     },
-    [batchFiles, setError],
+    [batchFiles, setError, reportBatchProgress, clearBatchRunState],
   );
 
   /** Automate ▸ Sign & Seal… — digitally sign or certify each chosen PDF. */
@@ -567,12 +619,18 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
         const dir = await pickSaveDirectory();
         if (dir === null) return;
         const { summarize } = await import("../../engine/batch/batch");
+        const ac = new AbortController();
+        batchAbortRef.current = ac;
         const results: BatchFileResult[] = [];
         const outputs: { name: string; bytes: Uint8Array }[] = [];
         for (let i = 0; i < batchFiles.length; i++) {
           const path = batchFiles[i];
           const name = path.split(/[\\/]/).pop() ?? path;
-          setBatchRunning({ index: i, total: batchFiles.length, name });
+          if (ac.signal.aborted) {
+            results.push({ input: name, outputs: [], error: "cancelled" });
+            continue;
+          }
+          reportBatchProgress("Batch Sign & Seal", i, batchFiles.length, name);
           try {
             const raw = await readPdfBytes(path);
             const outputPath = dir ? `${dir}/${name}` : name;
@@ -598,10 +656,10 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
       } finally {
-        setBatchRunning(null);
+        clearBatchRunState();
       }
     },
-    [batchFiles, setError],
+    [batchFiles, setError, reportBatchProgress, clearBatchRunState],
   );
 
   /** Automate ▸ Batch Security… — encrypt each chosen PDF with AES-256 and permissions. */
@@ -617,8 +675,13 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
           import("../../engine/batch/batch"),
           readBatchFiles(batchFiles),
         ]);
-        const res = await runBatchSecurity(inputs, opts, (index, name) =>
-          setBatchRunning({ index, total: inputs.length, name }),
+        const ac = new AbortController();
+        batchAbortRef.current = ac;
+        const res = await runBatchSecurity(
+          inputs,
+          opts,
+          (index, name) => reportBatchProgress("Batch Security", index, inputs.length, name),
+          ac.signal,
         );
         for (const f of res.files) {
           await writeFileBytes(dir ? `${dir}/${f.name}` : f.name, f.bytes);
@@ -628,10 +691,10 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
       } finally {
-        setBatchRunning(null);
+        clearBatchRunState();
       }
     },
-    [batchFiles, setError],
+    [batchFiles, setError, reportBatchProgress, clearBatchRunState],
   );
 
   return {
@@ -642,6 +705,7 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
     slipFiles,
     setSlipFiles,
     batchRunning,
+    cancelBatch,
     compareRunRef,
     batchResults,
     batchSummary,

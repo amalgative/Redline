@@ -26,6 +26,7 @@ import { markupBounds } from "../../engine/scene/markup";
 import { parsePageRange } from "../../engine/export/pageOps";
 import { Select } from "../common/Select";
 import { setDepth, setRiseDrop } from "../../engine/measure/riseDrop";
+import { PanelTitle } from "./PanelTitle";
 
 /**
  * Measurements panel (Feature_list "panels ▸ measurement"): the measurement
@@ -260,7 +261,7 @@ export function MeasurementsPanel({ api }: { api: DockviewPanelApi }) {
   return (
     <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`}>
       <div className="pnl-head">
-        <span className="pnl-title">Measurements</span>
+        <span className="pnl-title"><PanelTitle id="panel.measurements" /></span>
       </div>
       <div className="pnl-body">
         <section className="pnl-section">

@@ -6,7 +6,12 @@ import {
   followerPage,
   followerViewport,
   fromPageLocalViewport,
+  matchPageByLabel,
+  normalizeSheetLabel,
   offsetsFromCurrentPages,
+  pairKeyForDocs,
+  resolveFollowerPage,
+  signedPairOffset,
   toPageLocalViewport,
   toggleSyncMode,
   type SyncSource,
@@ -263,4 +268,70 @@ test("toPageLocalViewport and fromPageLocalViewport preserve fractional sheet fo
   const cy = (surface.height / 2 - stackedTgt.offsetY) / stackedTgt.scale - bFollower.y;
   assert.ok(Math.abs(cx / bFollower.width - 0.5) < 1e-6);
   assert.ok(Math.abs(cy / bFollower.height - 0.5) < 1e-6);
+});
+
+test("normalizeSheetLabel and matchPageByLabel align shifted sheet labels cleanly", () => {
+  assert.equal(normalizeSheetLabel("  a-101  "), "A-101");
+  assert.equal(normalizeSheetLabel("Sheet  A-202 "), "SHEET A-202");
+
+  const targetLabels = ["Cover", "A-101", "A-102", "M-101"];
+  assert.equal(matchPageByLabel("a-101", targetLabels), 1);
+  assert.equal(matchPageByLabel("  M-101 ", targetLabels), 3);
+  assert.equal(matchPageByLabel("E-101", targetLabels), null);
+  assert.equal(matchPageByLabel("", targetLabels), null);
+});
+
+test("resolveFollowerPage matches sheet labels first when alignByLabel is enabled and falls back to numeric offset", () => {
+  const source = src({ page: 1 });
+  const target = tgt({ pageCount: 4 });
+  const targetLabels = ["Cover", "A-100", "A-101", "M-101"];
+
+  assert.equal(
+    resolveFollowerPage({
+      mode: "document",
+      source,
+      target,
+      pageOffset: 0,
+      alignByLabel: true,
+      sourceLabel: "A-101",
+      targetLabels,
+    }),
+    2,
+  );
+
+  assert.equal(
+    resolveFollowerPage({
+      mode: "document",
+      source,
+      target,
+      pageOffset: 1,
+      alignByLabel: true,
+      sourceLabel: "A-999",
+      targetLabels,
+    }),
+    2,
+  );
+
+  assert.equal(
+    resolveFollowerPage({
+      mode: "page",
+      source,
+      target,
+      alignByLabel: true,
+      sourceLabel: "A-101",
+      targetLabels,
+    }),
+    null,
+  );
+});
+
+test("pairKeyForDocs and signedPairOffset maintain symmetric bidirectional offsets", () => {
+  assert.equal(pairKeyForDocs("Arch-Rev1.pdf", "arch-rev2.pdf"), pairKeyForDocs("arch-rev2.pdf", "Arch-Rev1.pdf"));
+  const key = pairKeyForDocs("BidSet-A.pdf", "BidSet-B.pdf");
+  const pairs: Record<string, number> = { [key]: 2 };
+
+  assert.equal(signedPairOffset(pairs, "BidSet-A.pdf", "BidSet-B.pdf"), 2);
+  assert.equal(signedPairOffset(pairs, "BidSet-B.pdf", "BidSet-A.pdf"), -2);
+  assert.equal(signedPairOffset(pairs, "BidSet-A.pdf", "BidSet-A.pdf"), 0);
+  assert.equal(signedPairOffset(pairs, "BidSet-A.pdf", "Other.pdf"), 0);
 });

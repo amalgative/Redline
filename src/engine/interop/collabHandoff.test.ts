@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseCollabHandoffUrl } from "./collabHandoff.ts";
+import { buildCollabHandoffUrls, parseCollabHandoffUrl } from "./collabHandoff.ts";
 
-test("parseCollabHandoffUrl parses Plan Room and Huddle web + desktop protocol URLs", () => {
+test("parseCollabHandoffUrl parses Plan Room and Huddle web, universal /open, and desktop protocol URLs", () => {
   const prWeb = parseCollabHandoffUrl(
     "https://redline.amalgative.com/planroom?server=https%3A%2F%2Fcollab.example.com&code=PR-42&fileId=file-9",
   );
@@ -11,6 +11,20 @@ test("parseCollabHandoffUrl parses Plan Room and Huddle web + desktop protocol U
     server: "https://collab.example.com",
     code: "PR-42",
     fileId: "file-9",
+  });
+
+  const prOpen = parseCollabHandoffUrl(
+    "https://redline.amalgative.com/open/planroom/?server=https%3A%2F%2Fcollab.example.com&code=PR-42&fileId=file-9",
+  );
+  assert.deepEqual(prOpen, prWeb);
+
+  const hubOpen = parseCollabHandoffUrl(
+    "https://open.amalgative.com/redline/open/huddle?server=https%3A%2F%2Fh.example.com&code=HUD-88",
+  );
+  assert.deepEqual(hubOpen, {
+    kind: "huddle",
+    server: "https://h.example.com",
+    code: "HUD-88",
   });
 
   const prProto = parseCollabHandoffUrl(
@@ -42,4 +56,34 @@ test("parseCollabHandoffUrl parses Plan Room and Huddle web + desktop protocol U
 
   assert.equal(parseCollabHandoffUrl("https://redline.amalgative.com/?action=new-pdf"), null);
   assert.equal(parseCollabHandoffUrl("https://redline.amalgative.com/planroom?server=http://x"), null);
+  assert.equal(parseCollabHandoffUrl("https://redline.amalgative.com/unknown/planroom?code=ABC"), null);
+});
+
+test("buildCollabHandoffUrls produces reversible web universal links and desktop deep links", () => {
+  const built = buildCollabHandoffUrls({
+    kind: "planroom",
+    server: "https://collab.example.com",
+    code: "PR-42",
+    fileId: "sheet-7",
+  });
+  assert.equal(
+    built.webUrl,
+    "https://redline.amalgative.com/open/planroom?server=https%3A%2F%2Fcollab.example.com&code=PR-42&fileId=sheet-7",
+  );
+  assert.equal(
+    built.appUrl,
+    "amalgative-redline://planroom?server=https%3A%2F%2Fcollab.example.com&code=PR-42&fileId=sheet-7",
+  );
+  assert.deepEqual(parseCollabHandoffUrl(built.webUrl), {
+    kind: "planroom",
+    server: "https://collab.example.com",
+    code: "PR-42",
+    fileId: "sheet-7",
+  });
+  assert.deepEqual(parseCollabHandoffUrl(built.appUrl), {
+    kind: "planroom",
+    server: "https://collab.example.com",
+    code: "PR-42",
+    fileId: "sheet-7",
+  });
 });

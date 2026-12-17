@@ -1,5 +1,6 @@
 import { useDocumentsStore } from "../../state/documentsStore";
 import { FileAttachments } from "./FileAttachments";
+import { PanelTitle } from "./PanelTitle";
 
 /** Dockable Attachments panel exposing embedded files, drop-to-attach, filter, preview, save, and delete. */
 export function AttachmentsPanel(_props?: { api?: unknown }) {
@@ -8,7 +9,7 @@ export function AttachmentsPanel(_props?: { api?: unknown }) {
   return (
     <div className="panel" data-testid="attachments-panel">
       <div className="pnl-head">
-        <span>Attachments</span>
+        <span><PanelTitle id="panel.attachments" /></span>
       </div>
       <div className="pnl-body">
         {!activeDocId ? (

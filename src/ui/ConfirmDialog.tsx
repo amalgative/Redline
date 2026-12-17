@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useConfirmStore } from "../state/confirmStore";
 import { usePromptStore } from "../state/promptStore";
+import { useT } from "./useT";
 
 /**
  * The app's confirmation dialog — what `window.confirm` was supposed to be.
@@ -28,6 +29,7 @@ import { usePromptStore } from "../state/promptStore";
  * verb on the button; not the colour.
  */
 export function ConfirmDialog() {
+  const t = useT();
   const queue = useConfirmStore((s) => s.queue);
   const answer = useConfirmStore((s) => s.answer);
 
@@ -54,7 +56,7 @@ export function ConfirmDialog() {
 
   return (
     <div className="modal-backdrop">
-      <div className="modal" role="dialog" aria-modal="true" aria-label="Confirmation">
+      <div className="modal" role="dialog" aria-modal="true" aria-label={t("dialog.confirmation")}>
         <div className="modal-body">
           {/* ⚠ `white-space: pre-wrap`: several of these messages are written as
               paragraphs separated by blank lines (the force-restore one names
@@ -77,7 +79,7 @@ export function ConfirmDialog() {
               where the previous dialog's button was refuses rather than
               proceeds — the same direction the store's teardown answer takes. */}
           <button type="button" className="tool" autoFocus onClick={() => answer(pending.id, "cancel")}>
-            Cancel
+            {t("dialog.cancel")}
           </button>
           {/*
             ⚠⚠ The third button, and it sits BETWEEN Cancel and the confirm.

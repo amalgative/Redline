@@ -16,6 +16,7 @@ import { useSettingsStore } from "../../state/settingsStore";
 import { sessionForServer } from "../../state/serverAuthStore";
 import { pickDocuments } from "../../ipc/commands";
 import { HuddleSession, createHuddle, docIdFor, joinHuddle, serverBase } from "../../ipc/huddleClient";
+import { buildCollabHandoffUrls } from "../../engine/interop/collabHandoff";
 import { enterHuddle } from "../huddleSession";
 import { diskSource, openDocumentSource, uploadToHuddle, type UploadSource } from "./uploadToHuddle";
 import { Toggle } from "../common/Toggle";
@@ -193,6 +194,18 @@ export function StartHuddleDialog({ onClose, servers }: { onClose: () => void; s
               <span>Join code</span>
               <code data-testid="huddle-start-code">{made.code}</code>
               <button type="button" className="tool" data-testid="huddle-start-copycode" onClick={() => void navigator.clipboard?.writeText(made.code)}>Copy</button>
+              <button
+                type="button"
+                className="tool"
+                data-testid="huddle-start-copyweb"
+                onClick={() =>
+                  void navigator.clipboard?.writeText(
+                    buildCollabHandoffUrls({ kind: "huddle", server: serverBase(server), code: made.code }).webUrl,
+                  )
+                }
+              >
+                Copy Web Link
+              </button>
             </label>
             <p className="pnl-note pnl-note--warn">{HUDDLE_CODE_WARNING}</p>
             <label className="frow">

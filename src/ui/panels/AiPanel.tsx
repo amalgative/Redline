@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DockviewPanelApi } from "dockview-react";
+import { PanelTitle } from "./PanelTitle";
 import { useDockOrientation } from "./useDockOrientation";
 import { useShell } from "../shell/ShellContext";
 import { Select } from "../common/Select";
@@ -149,7 +150,7 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
   return (
     <div ref={wrapRef} className="pnl-wrap">
       <div className="pnl-head">
-        <span className="pnl-title">AI Assistant</span>
+        <span className="pnl-title"><PanelTitle id="panel.ai" /></span>
         <div className="pnl-actions">
           {entries.length > 0 && (
             <>

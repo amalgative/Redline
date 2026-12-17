@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import type { DockviewPanelApi } from "dockview-react";
+import { PanelTitle } from "./PanelTitle";
 import { useDockOrientation } from "./useDockOrientation";
 import { useSettingsStore } from "../../state/settingsStore";
 import { useDocumentsStore } from "../../state/documentsStore";
@@ -506,7 +507,7 @@ export function TakeoffHangerPanel({ api }: { api: DockviewPanelApi }) {
     // claim the Stamp Collection makes, and `state/undoScopeStore.ts` explains it.
     <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`} onPointerDownCapture={claimSettingsUndo}>
       <div className="pnl-head">
-        <span className="pnl-title">Takeoff Hanger</span>
+        <span className="pnl-title"><PanelTitle id="panel.toolbox" /></span>
         <button className="pnl-head-btn" onClick={openSetsMenu} aria-label="Tool sets" aria-haspopup="menu" title="Tool sets — show or hide">
           ☰
         </button>

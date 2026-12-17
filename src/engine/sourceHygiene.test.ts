@@ -519,7 +519,7 @@ const NOT_A_CLAIM: readonly string[] = [
   // unbuilt. Prefer `file:line`; a bare name is a claim about a file's entire
   // future, and this repo has now been wrong about one.
   "Viewport.tsx", // the content-index docstring, about extraction cost
-  "StitchingPanel.tsx:48", // corrected-history note (moved 44 → 46 when two imports were added, 2026-10-02; → 48 with the stitched-drawing import and a corrected gap note, 2026-10-03)
+  "StitchingPanel.tsx:49", // corrected-history note (moved 44 → 46 when two imports were added, 2026-10-02; → 48 with the stitched-drawing import and a corrected gap note, 2026-10-03; → 49 with PanelTitle import)
   "snap.ts:20", // corrected-history note (moved 15 → 20 when §533 guidelines were added)
 
   // ── Surfaced by PER-CLAIM matching, 2026-08-26 ────────────────────────────
@@ -538,7 +538,7 @@ const NOT_A_CLAIM: readonly string[] = [
   "publish.ts:19", // corrected-history — the §952/§537 naming gap, about a PAST mis-filing
   "sets.ts:23", // corrected-history — what the docstring used to list as unbuilt
   "sets.ts:26", // corrected-history — same note, naming the shape
-  "SpacesPanel.tsx:38", // corrected-history — "used to say … a separate unbuilt feature. Both were wrong."
+  "SpacesPanel.tsx:39", // corrected-history — "used to say … a separate unbuilt feature. Both were wrong."
   // ⚠ Five in one file, where a single bare "PagesPanel.tsx" used to sit. That
   // is the honest price of `file:line`, and it is the right price: the bare
   // form was hiding a false claim among exactly these.

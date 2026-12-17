@@ -225,18 +225,11 @@ export interface OcrDeps {
 
 /** The dialog's choices. Every field optional; the defaults are §H4c's. */
 export interface OcrOptions {
-  /**
-   * What to ask the renderer for.
-   *
-   * ⚠⚠ **A REQUEST, and on a big sheet it is not granted.** The raster is
-   * capped on pixels, so an ARCH-E sheet is pinned near 146 DPI whatever this
-   * says — see `ui/ocrDialogModel.ts`, which puts the real figure in front of
-   * the user before the run. `dpiFromRaster` still measures what came back;
-   * this only decides what was asked for.
-   */
   targetDpi?: number;
   /** Run {@link OcrDeps.deskew} on each raster first. */
   deskew?: boolean;
+  /** AbortSignal to stop recognition cleanly between pages. */
+  signal?: AbortSignal;
 }
 
 /** ⚠ The payload after the `data:image/png;base64,` prefix, or null. */
@@ -269,6 +262,7 @@ export async function runOcr(
   let done = 0;
 
   for (const page of pages) {
+    if (opts.signal?.aborted) break;
     deps.onProgress?.(done, pages.length);
     done++;
 
@@ -323,7 +317,7 @@ export async function runOcr(
   }
   deps.onProgress?.(done, pages.length);
 
-  if (recognised.size === 0) return { pages: outcomes, wordsPlaced: 0, changed: false };
+  if (opts.signal?.aborted || recognised.size === 0) return { pages: outcomes, wordsPlaced: 0, changed: false };
 
   const { bytes, wordsPlaced } = await deps.append(deps.source(), recognised);
   /*

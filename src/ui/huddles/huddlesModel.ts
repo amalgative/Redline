@@ -5,6 +5,7 @@
 
 import type { CollabConfig, HuddleEntry, HuddleEntryInput } from "../../engine/settings/schema";
 import type { DocumentStatus, HuddleRole, HuddleState } from "../../ipc/huddleProtocol";
+import { buildCollabHandoffUrls } from "../../engine/interop/collabHandoff";
 
 /** "12 October" — the date form §63.8 uses on every surface. UTC, so two people agree. */
 export function formatDay(ms: number): string {
@@ -237,10 +238,14 @@ export function uploadSummary(rows: readonly UploadRow[]): string {
  * ⚠ It carries the join CODE, so it says so: forwarding it is admitting someone.
  */
 export function invitationText(a: { title: string; server: string; code: string; role: string; from: string }): string {
+  const { webUrl, appUrl } = buildCollabHandoffUrls({ kind: "huddle", server: a.server, code: a.code });
   return [
     `${a.from} has invited you to review "${a.title}" in Amalgative Redline, as ${roleLabel(a.role)}.`,
     "",
-    "In Redline: Collaboration ▸ Huddles ▸ Join, then enter",
+    `Open in browser: ${webUrl}`,
+    `Open desktop app: ${appUrl}`,
+    "",
+    "Or in Redline: Collaboration ▸ Huddles ▸ Join, then enter",
     `  Server: ${a.server}`,
     `  Code:   ${a.code}`,
     "",
@@ -255,10 +260,14 @@ export function invitationText(a: { title: string; server: string; code: string;
  * carries, because a reopened Huddle is joined the same way.
  */
 export function reopenText(a: { title: string; server: string; code: string; round: number; from: string }): string {
+  const { webUrl, appUrl } = buildCollabHandoffUrls({ kind: "huddle", server: a.server, code: a.code });
   return [
     `${a.from} has reopened "${a.title}" in Amalgative Redline for round ${a.round} — markups can be added again.`,
     "",
-    "In Redline: Collaboration ▸ Huddles ▸ Join, then enter",
+    `Open in browser: ${webUrl}`,
+    `Open desktop app: ${appUrl}`,
+    "",
+    "Or in Redline: Collaboration ▸ Huddles ▸ Join, then enter",
     `  Server: ${a.server}`,
     `  Code:   ${a.code}`,
     "",

@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from "react";
+import { PanelTitle } from "./PanelTitle";
 import { describeCopiedMarkups, describePlan, planRevisionCopy, revisionCopyNotes } from "../../engine/sets/revisionCopy";
 import { unflattenable } from "../../engine/flatten/flatten";
 import { useFlattenStore } from "../../state/flattenStore";
@@ -615,7 +616,7 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
           className="pnl-title"
           title={set ? `${set.name}${dirty ? " (unsaved)" : ""}` : "Sets"}
         >
-          {set ? `${set.name}${dirty ? " •" : ""}` : "Sets"}
+          {set ? `${set.name}${dirty ? " •" : ""}` : <PanelTitle id="panel.sets" />}
         </span>
         <span className="pnl-count">{entries.length}</span>
       </div>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DockviewPanelApi } from "dockview-react";
+import { PanelTitle } from "./PanelTitle";
 import { useDockOrientation } from "./useDockOrientation";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { useStitchStore } from "../../state/stitchStore";
@@ -289,7 +290,7 @@ export function StitchingPanel({ api }: { api: DockviewPanelApi }) {
   return (
     <div ref={wrapRef} className={`pnl pnl-stitching pnl--${orientation}`} onContextMenu={bgMenu.open}>
       <div className="pnl-head">
-        <span className="pnl-title">Stitching</span>
+        <span className="pnl-title"><PanelTitle id="panel.stitching" /></span>
         <span className="pnl-count">
           {doc.matchlines.length} {doc.matchlines.length === 1 ? "matchline" : "matchlines"}
         </span>

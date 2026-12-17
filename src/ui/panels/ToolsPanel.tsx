@@ -13,6 +13,7 @@ import { activateHangerTool } from "../../engine/toolbox/toolbox";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { LOOKING_TOOLS, useReadOnlyStore } from "../../state/readOnlyStore";
 import { displayShortcutForTool, toolChords } from "../../engine/input/keymap";
+import { useT } from "../useT";
 
 const BUTTON_PX: Record<"compact" | "normal" | "large", number> = {
   compact: 24,
@@ -28,6 +29,7 @@ const BUTTON_PX: Record<"compact" | "normal" | "large", number> = {
  * not yet built render disabled ("coming soon") so the taxonomy stays visible.
  */
 export function ToolsPanel({ api }: { api: DockviewPanelApi }) {
+  const t = useT();
   const activeTool = useSceneStore((s) => s.activeTool);
   const setActiveTool = useSceneStore((s) => s.setActiveTool);
   /* §63.6 — a frozen or locked Huddle document: drawing tools are disabled WITH THE REASON. */
@@ -123,7 +125,7 @@ export function ToolsPanel({ api }: { api: DockviewPanelApi }) {
       onClick: () => setColumns(n),
     })),
     {
-      label: "Button Size",
+      label: t("bar.buttonSize"),
       separatorBefore: true,
       onClick: () => {},
       submenu: [
@@ -133,7 +135,7 @@ export function ToolsPanel({ api }: { api: DockviewPanelApi }) {
       ],
     },
     {
-      label: "Dock Position",
+      label: t("bar.dockPosition"),
       onClick: () => {},
       submenu: (
         [
@@ -155,19 +157,19 @@ export function ToolsPanel({ api }: { api: DockviewPanelApi }) {
       onClick: () => toggleGroup(g.id),
     })),
     {
-      label: "Tools",
+      label: t("bar.tools"),
       onClick: () => {},
       submenu: toolToggleItems,
     },
     {
-      label: "Show All Tools",
+      label: t("bar.showAllTools"),
       separatorBefore: true,
       disabled: !hasHidden,
       title: hasHidden ? undefined : "All tools are already visible",
       onClick: showAllTools,
     },
     {
-      label: "Reset Toolbar Layout",
+      label: t("bar.resetToolbar"),
       onClick: resetToolbarLayout,
     },
   ];

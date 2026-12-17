@@ -702,7 +702,7 @@ test("⚠⚠ ALL THREE surfaces show it — rail tooltip, Window menu row, Setti
   // ⚠ The predicate became `isPanelEnabled(it)` on 2026-08-18 when `enabled:
   // boolean` gave way to `stage` — the shape this scan pins, not the behaviour,
   // so the pattern moves with it.
-  assert.match(rail, /isPanelEnabled\(it\) \? it\.label : `\$\{it\.label\} — \$\{it\.reason\}`/,
+  assert.match(rail, /isPanelEnabled\(it\) \? (?:it\.)?label : `\$\{(?:it\.)?label\} — \$\{it\.reason\}`/,
     "the rail tooltip does not use the reason");
   // ⚠ Forbid the old CODE SHAPE, not the phrase — an earlier version of this
   // assertion banned "coming soon" anywhere in the file and so failed on the

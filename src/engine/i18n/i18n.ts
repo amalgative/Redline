@@ -4,6 +4,7 @@
  * `ko`, `it`, `nl`, `pl`, `ar`, `sv`, `no`, `da`, `tr`, `vi`, `hi`, `he`) +
  * `auto` OS detection, including RTL (`ar`, `he`).
  */
+import { EXTRA_EN_MESSAGES, EXTRA_MESSAGES, MENU_LABEL_TO_KEY } from "./extraMessages";
 
 export type SupportedLocale =
   | "en"
@@ -123,12 +124,62 @@ const EN_MESSAGES = {
   "shortcuts.cat.navigation": "Navigation & View",
   "shortcuts.cat.document": "Document & File",
   "shortcuts.cat.tools": "Drawing & Markup Tools",
+  ...EXTRA_EN_MESSAGES,
 } as const;
 
 export type MessageKey = keyof typeof EN_MESSAGES;
+type BaseMessageKey = Exclude<MessageKey, keyof typeof EXTRA_EN_MESSAGES>;
 
-export const MESSAGES: Record<SupportedLocale, Record<MessageKey, string>> = {
-  en: EN_MESSAGES,
+const BASE_MESSAGES: Record<SupportedLocale, Record<BaseMessageKey, string>> = {
+  en: {
+    "menu.file": EN_MESSAGES["menu.file"],
+    "menu.edit": EN_MESSAGES["menu.edit"],
+    "menu.document": EN_MESSAGES["menu.document"],
+    "menu.view": EN_MESSAGES["menu.view"],
+    "menu.tools": EN_MESSAGES["menu.tools"],
+    "menu.automate": EN_MESSAGES["menu.automate"],
+    "menu.window": EN_MESSAGES["menu.window"],
+    "menu.help": EN_MESSAGES["menu.help"],
+    "menu.undo": EN_MESSAGES["menu.undo"],
+    "menu.redo": EN_MESSAGES["menu.redo"],
+    "menu.commands": EN_MESSAGES["menu.commands"],
+    "start.noDoc": EN_MESSAGES["start.noDoc"],
+    "start.newPdf": EN_MESSAGES["start.newPdf"],
+    "start.open": EN_MESSAGES["start.open"],
+    "start.openSample": EN_MESSAGES["start.openSample"],
+    "start.fromFiles": EN_MESSAGES["start.fromFiles"],
+    "start.combine": EN_MESSAGES["start.combine"],
+    "start.reopenSession": EN_MESSAGES["start.reopenSession"],
+    "start.commands": EN_MESSAGES["start.commands"],
+    "start.recent": EN_MESSAGES["start.recent"],
+    "start.clear": EN_MESSAGES["start.clear"],
+    "start.nothingRecent": EN_MESSAGES["start.nothingRecent"],
+    "start.dropHint": EN_MESSAGES["start.dropHint"],
+    "settings.title": EN_MESSAGES["settings.title"],
+    "settings.search": EN_MESSAGES["settings.search"],
+    "settings.language": EN_MESSAGES["settings.language"],
+    "settings.languageHint": EN_MESSAGES["settings.languageHint"],
+    "settings.done": EN_MESSAGES["settings.done"],
+    "settings.cancel": EN_MESSAGES["settings.cancel"],
+    "settings.group.General": EN_MESSAGES["settings.group.General"],
+    "settings.group.Interface": EN_MESSAGES["settings.group.Interface"],
+    "settings.group.Defaults": EN_MESSAGES["settings.group.Defaults"],
+    "settings.group.Tools": EN_MESSAGES["settings.group.Tools"],
+    "settings.group.Connections": EN_MESSAGES["settings.group.Connections"],
+    "settings.group.Advanced": EN_MESSAGES["settings.group.Advanced"],
+    "status.markupsList": EN_MESSAGES["status.markupsList"],
+    "status.uncalibrated": EN_MESSAGES["status.uncalibrated"],
+    "status.zoomPresets": EN_MESSAGES["status.zoomPresets"],
+    "status.offlineSync": EN_MESSAGES["status.offlineSync"],
+    "shortcuts.title": EN_MESSAGES["shortcuts.title"],
+    "shortcuts.search": EN_MESSAGES["shortcuts.search"],
+    "shortcuts.customize": EN_MESSAGES["shortcuts.customize"],
+    "shortcuts.close": EN_MESSAGES["shortcuts.close"],
+    "shortcuts.empty": EN_MESSAGES["shortcuts.empty"],
+    "shortcuts.cat.navigation": EN_MESSAGES["shortcuts.cat.navigation"],
+    "shortcuts.cat.document": EN_MESSAGES["shortcuts.cat.document"],
+    "shortcuts.cat.tools": EN_MESSAGES["shortcuts.cat.tools"],
+  },
   es: {
     "menu.file": "Archivo",
     "menu.edit": "Editar",
@@ -1062,6 +1113,14 @@ export const MESSAGES: Record<SupportedLocale, Record<MessageKey, string>> = {
   },
 };
 
+export const MESSAGES: Record<SupportedLocale, Record<MessageKey, string>> = SUPPORTED_LOCALES.reduce(
+  (acc, loc) => {
+    acc[loc] = { ...BASE_MESSAGES[loc], ...EXTRA_MESSAGES[loc] };
+    return acc;
+  },
+  {} as Record<SupportedLocale, Record<MessageKey, string>>,
+);
+
 /** Resolve a `"auto"` or explicit language setting against a BCP-47 tag into a supported locale. */
 export function resolveLocale(setting: LanguageSetting, navigatorLang?: string): SupportedLocale {
   if (setting !== "auto" && SUPPORTED_LOCALES.includes(setting)) {
@@ -1122,4 +1181,21 @@ export function formatLocaleNumber(
   opts?: Intl.NumberFormatOptions,
 ): string {
   return new Intl.NumberFormat(locale, opts).format(value);
+}
+
+/** Translate a registered Activity Bar / dock panel title by id, falling back to `fallback`. */
+export function translatePanelTitle(
+  locale: SupportedLocale,
+  panelId: string,
+  fallback: string,
+): string {
+  const key = `panel.${panelId}` as MessageKey;
+  return MESSAGES[locale]?.[key] ?? fallback;
+}
+
+/** Translate a known menu label, falling back to `label` untouched if no key exists. */
+export function translateMenuLabel(locale: SupportedLocale, label: string): string {
+  const key = MENU_LABEL_TO_KEY[label];
+  if (key) return MESSAGES[locale]?.[key] ?? label;
+  return label;
 }

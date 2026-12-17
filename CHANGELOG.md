@@ -19,6 +19,27 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.10 R — 2026-12-16
+### Added
+
+- **View Sync Smart Sheet-Label Alignment & Aligned Diffs**: Split views synchronized with **Sync: Doc** can now match pages across revisions automatically by sheet label (for example `A-101 ↔ A-101`), persist per-document-pair sync offsets, and launch **Compare Aligned Pages…** or **Overlay Aligned Pages** directly from **View ▸ Split View** and the Status Bar Sync menu.
+- **Universal `amalgative.com` Deep-Link Handoff**: Added HTTPS universal-link intake and sharing for `/open/planroom`, `/open/huddle`, and `/redline/open/...` alongside `.well-known` discovery files (`apple-app-site-association`, `assetlinks.json`), clickable/copyable **Web Link** and **App Link** controls in Collaboration panels and invite dialogs, a web-app **Open in Desktop** handoff banner, and Rust desktop deep-link normalization.
+- **3D / BIM Camera, Measure & Persistence Depth**: Added **Orthographic / Perspective** projection toggle and **Measure Point-to-Point** distance tool in the **Model** panel, plus full serialization of saved viewpoints, active X/Y/Z section cuts, and projection mode inside `.amed` / `amalgative-markups.json`.
+- **Field Offline Conflict-Preview Modal**: Replacing automatic blind retry on collaboration conflicts, queued Plan Room and Huddle sync conflicts now open a dedicated review modal where users can choose **Keep Mine**, **Use Server**, or **Discard** per item (or resolve all remaining conflicts together).
+- **Large Bid-Set Ergonomics & Quick Sheet Jump (`Mod+J`)**: Added a unified non-blocking progress and cancellation banner across Batch and OCR jobs, persisted draggable column-width resizers (`Reset Column Widths`) in **Markups List**, and a `Mod+J` (**Go ▸ Jump to Sheet…**) quick filter bar matching sheet labels, titles, and page numbers.
+
+### Changed
+
+- **Deep Interface Localization & Full RTL Layout Polish**: Extended translation coverage across all 20 supported languages (`en`, `es`, `fr`, `de`, `ja`, `pt`, `zh-CN`, `zh-TW`, `ko`, `it`, `nl`, `pl`, `ar`, `sv`, `no`, `da`, `tr`, `vi`, `hi`, `he`) to side panel headers, menus, submenus, context menus, dialogs, status bar, and command palette, paired with logical CSS spacing/alignment rules and `[dir="rtl"]` overrides for Dockview split containers, toggles, and submenu flyouts.
+
+### Fixed
+
+- Fixed RTL menu-bar/context-menu submenu positioning, status-bar overflow calculation under RTL layout, and RTL caret/arrow mirroring.
+
+### Removed
+
+---
+
 ## 0.9.9 R — 2026-12-16
 ### Added
 

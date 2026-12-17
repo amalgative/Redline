@@ -1,21 +1,29 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DockviewPanelApi } from "dockview-react";
+import { PanelTitle } from "./PanelTitle";
 import {
   AmbientLight,
   Box3,
   BoxHelper,
+  BufferGeometry,
   Color,
   DirectionalLight,
+  Group,
+  Line,
+  LineBasicMaterial,
   Mesh,
+  MeshBasicMaterial,
   /* ⚠ A VALUE import, not `type Object3D`. `indexNodes` below filters
      GLTFLoader's `associations` map — whose keys are Object3Ds, Materials AND
      Textures — with an `instanceof`, and a type-only import erases at compile
      time and would leave `Object3D is not defined` at runtime. */
   Object3D,
+  OrthographicCamera,
   PerspectiveCamera,
   Plane,
   Raycaster,
   Scene,
+  SphereGeometry,
   Vector2,
   Vector3,
   WebGLRenderer,
@@ -33,10 +41,16 @@ import { currentAuthor } from "../../state/authorStore";
 import {
   DEFAULT_SECTION_STATE,
   formatBoxDimensions,
+  formatDistance3D,
+  measurePoints3D,
+  orthoFrustumForDistance,
   sectionPlaneConstant,
+  type Point3,
+  type ProjectionMode,
   type SavedViewpoint,
   type SectionState,
 } from "../../engine/model3d/section";
+import { useModel3DStore } from "../../state/model3dStore";
 import { docRegistry, replaceDocumentBytes } from "../../engine/documents/registry";
 import { bus } from "../../ipc/bus";
 import { describe3DContent, find3DAnnotations, type Model3DAnnotation } from "../../engine/documents/model3d";
@@ -180,8 +194,38 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
   const [treeFilter, setTreeFilter] = useState("");
   const [sectionOpen, setSectionOpen] = useState(false);
   const [section, setSection] = useState<SectionState>(DEFAULT_SECTION_STATE);
+  const [projection, setProjection] = useState<ProjectionMode>("perspective");
+  const [measureActive, setMeasureActive] = useState(false);
+  const [measurePts, setMeasurePts] = useState<Point3[]>([]);
   const [modelDims, setModelDims] = useState<string | null>(null);
   const [viewpoints, setViewpoints] = useState<SavedViewpoint[]>([]);
+
+  const activeDocIdRef = useRef<string | null>(activeDocId);
+  activeDocIdRef.current = activeDocId;
+  const sectionRef = useRef(section);
+  sectionRef.current = section;
+  const projectionRef = useRef(projection);
+  projectionRef.current = projection;
+  const viewpointsRef = useRef(viewpoints);
+  viewpointsRef.current = viewpoints;
+  const measureActiveRef = useRef(measureActive);
+  measureActiveRef.current = measureActive;
+
+  const persistEntry = useCallback(
+    (
+      label: string | undefined,
+      patch: Partial<{ viewpoints: SavedViewpoint[]; section: SectionState; projection: ProjectionMode }>,
+    ) => {
+      const docId = activeDocIdRef.current;
+      if (!docId || !label) return;
+      useModel3DStore.getState().setModelEntry(docId, label, {
+        viewpoints: patch.viewpoints ?? viewpointsRef.current,
+        section: patch.section ?? sectionRef.current,
+        projection: patch.projection ?? projectionRef.current,
+      });
+    },
+    [],
+  );
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewRef = useRef<ModelView | null>(null);
@@ -194,7 +238,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
    * render's `active` for ever — and `active` is precisely what the glTF-only
    * guard reads. Read through a ref, it is always the current one.
    */
-  const pickRef = useRef<(id: string | null) => void>(() => {});
+  const pickRef = useRef<(clientX: number, clientY: number, id: string | null) => void>(() => {});
   const activeRef = useRef<typeof active>(null);
   /** The node whose row the next render should scroll to, consumed once. */
   const scrollTargetRef = useRef<string | null>(null);
@@ -248,7 +292,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
     if (!canvas) return;
     let view: ModelView | null = null;
     try {
-      view = new ModelView(canvas, (id) => pickRef.current(id));
+      view = new ModelView(canvas, (clientX, clientY, id) => pickRef.current(clientX, clientY, id));
     } catch (e) {
       // ⚠ A machine with no WebGL is a real user, not an error path. Say so
       // rather than leaving a blank rectangle that looks like a failed load.
@@ -268,9 +312,13 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
     setSelected(null);
     setTreeFilter("");
     setActive(null);
-    setSection(DEFAULT_SECTION_STATE);
+    setMeasurePts([]);
+    viewRef.current?.setMeasurePoints([]);
+    const persisted = useModel3DStore.getState().entryOf(activeDocIdRef.current, label);
+    setSection(persisted.section);
+    setProjection(persisted.projection);
     setModelDims(null);
-    setViewpoints([]);
+    setViewpoints(persisted.viewpoints);
 
     /* ⚠⚠ SNIFFED FROM THE BYTES, never from the extension. An IFC opens
        `ISO-10303-21;` and a GLB opens with its own magic, so the file itself
@@ -312,6 +360,8 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
     }
     try {
       await viewRef.current?.load(bytes);
+      viewRef.current?.setProjection(persisted.projection);
+      viewRef.current?.setSectionState(persisted.section);
       const mbox = viewRef.current?.getModelBox();
       setModelDims(mbox ? formatBoxDimensions(mbox) : null);
       setActive({ label, kind: "gltf", line: describeGltf(read), roots: read.roots, note: null, warnings: [] });
@@ -537,8 +587,18 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
    *
    * ⚠ `select`, never `frame`: the camera stays exactly where it was.
    */
-  const onCanvasPick = useCallback((id: string | null) => {
+  const onCanvasPick = useCallback((clientX: number, clientY: number, id: string | null) => {
     if (activeRef.current?.kind !== "gltf") return;
+    if (measureActiveRef.current) {
+      const pt = viewRef.current?.pickWorldPoint(clientX, clientY) ?? null;
+      if (!pt) return;
+      setMeasurePts((prev) => {
+        const next = prev.length >= 2 ? [pt] : [...prev, pt];
+        viewRef.current?.setMeasurePoints(next);
+        return next;
+      });
+      return;
+    }
     setSelected(id);
     viewRef.current?.select(id);
     if (!id) return;
@@ -648,7 +708,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
   return (
     <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`} data-testid="model3d-panel">
       <div className="pnl-head">
-        <span className="pnl-title">Model</span>
+        <span className="pnl-title"><PanelTitle id="panel.3d-model" /></span>
         <button className="pnl-btn pnl-btn--sm" onClick={() => fileRef.current?.click()}>
           Open model…
         </button>
@@ -711,6 +771,31 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
             <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => viewRef.current?.setView("top")} title="Top view">Top</button>
             <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => viewRef.current?.setView("front")} title="Front view">Front</button>
             <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => viewRef.current?.setView("side")} title="Side view">Side</button>
+            <button
+              type="button"
+              className={`pnl-btn pnl-btn--sm${projection === "orthographic" ? " active" : ""}`}
+              data-testid="m3d-projection-toggle"
+              onClick={() => {
+                const next: ProjectionMode = projection === "perspective" ? "orthographic" : "perspective";
+                setProjection(next);
+                viewRef.current?.setProjection(next);
+                persistEntry(active.label, { projection: next });
+              }}
+              title="Toggle Perspective / Orthographic camera projection"
+            >
+              {projection === "orthographic" ? "Ortho" : "Persp"}
+            </button>
+            <button
+              type="button"
+              className={`pnl-btn pnl-btn--sm${measureActive ? " active" : ""}`}
+              data-testid="m3d-measure-toggle"
+              onClick={() => {
+                setMeasureActive((v) => !v);
+              }}
+              title="Measure point-to-point distance in 3D"
+            >
+              Measure 3D
+            </button>
             <button
               type="button"
               className={`pnl-btn pnl-btn--sm${sectionOpen ? " active" : ""}`}
@@ -790,6 +875,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                         const next = { ...section, [enKey]: e.target.checked };
                         setSection(next);
                         viewRef.current?.setSectionState(next);
+                        persistEntry(active.label, { section: next });
                       }}
                     />
                     <span>{axisLabel} Cut</span>
@@ -806,6 +892,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                         const next = { ...section, [pctKey]: Number(e.target.value) };
                         setSection(next);
                         viewRef.current?.setSectionState(next);
+                        persistEntry(active.label, { section: next });
                       }}
                     />
                     <span>{section[pctKey]}%</span>
@@ -819,11 +906,35 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                   onClick={() => {
                     setSection(DEFAULT_SECTION_STATE);
                     viewRef.current?.setSectionState(DEFAULT_SECTION_STATE);
+                    persistEntry(active.label, { section: DEFAULT_SECTION_STATE });
                   }}
                 >
                   Reset cuts
                 </button>
               </div>
+            </div>
+          ) : null}
+          {measureActive || measurePts.length > 0 ? (
+            <div className="pnl-kv" data-testid="m3d-measure-readout">
+              <span>
+                {measurePts.length === 2
+                  ? `3D Dist: ${formatDistance3D(measurePoints3D(measurePts[0], measurePts[1]))}`
+                  : measurePts.length === 1
+                    ? "Pick second 3D point on model…"
+                    : "Pick first 3D point on model…"}
+              </span>
+              {measurePts.length > 0 ? (
+                <button
+                  type="button"
+                  className="pnl-btn pnl-btn--sm"
+                  onClick={() => {
+                    setMeasurePts([]);
+                    viewRef.current?.setMeasurePoints([]);
+                  }}
+                >
+                  Clear
+                </button>
+              ) : null}
             </div>
           ) : null}
           <div className="pnl-btnrow" style={{ flexWrap: "wrap", alignItems: "center" }} data-testid="model3d-viewpoints">
@@ -838,8 +949,12 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                   name: `View ${viewpoints.length + 1}`,
                   orbit: cam.orbit,
                   target: cam.target,
+                  projection,
+                  section: { ...section },
                 };
-                setViewpoints((prev) => [...prev, vp]);
+                const next = [...viewpoints, vp];
+                setViewpoints(next);
+                persistEntry(active.label, { viewpoints: next });
               }}
             >
               + Save View
@@ -849,7 +964,20 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                 <button
                   type="button"
                   className="pnl-btn pnl-btn--sm"
-                  onClick={() => viewRef.current?.setCameraState(vp)}
+                  onClick={() => {
+                    const nextProj = vp.projection ?? projection;
+                    const nextSec = vp.section ?? section;
+                    if (vp.projection) {
+                      setProjection(vp.projection);
+                      viewRef.current?.setProjection(vp.projection);
+                    }
+                    if (vp.section) {
+                      setSection(vp.section);
+                      viewRef.current?.setSectionState(vp.section);
+                    }
+                    viewRef.current?.setCameraState(vp);
+                    persistEntry(active.label, { projection: nextProj, section: nextSec });
+                  }}
                 >
                   {vp.name}
                 </button>
@@ -857,7 +985,11 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                   type="button"
                   className="pnl-btn pnl-btn--sm"
                   aria-label={`Remove ${vp.name}`}
-                  onClick={() => setViewpoints((prev) => prev.filter((item) => item.id !== vp.id))}
+                  onClick={() => {
+                    const next = viewpoints.filter((item) => item.id !== vp.id);
+                    setViewpoints(next);
+                    persistEntry(active.label, { viewpoints: next });
+                  }}
                 >
                   ×
                 </button>
@@ -1085,10 +1217,13 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
 class ModelView {
   private readonly renderer: WebGLRenderer;
   private readonly scene = new Scene();
-  private readonly camera = new PerspectiveCamera(FOV_DEG, 1, 0.1, 100);
+  private readonly persp = new PerspectiveCamera(FOV_DEG, 1, 0.1, 100);
+  private readonly ortho = new OrthographicCamera(-1, 1, 1, -1, 0.1, 100);
+  private projection: ProjectionMode = "perspective";
   private readonly resizeObserver: ResizeObserver;
   private root: Object3D | null = null;
   private highlight: BoxHelper | null = null;
+  private measureGroup: Group | null = null;
   private target: [number, number, number] = [0, 0, 0];
   private orbit: Orbit = { theta: 0, phi: Math.PI / 2, distance: 5 };
   private fitted = 5;
@@ -1111,8 +1246,8 @@ class ModelView {
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
-    /** Called on a CLICK (not a drag) with the picked node's id, or null. */
-    private readonly onPick: (id: string | null) => void = () => {},
+    /** Called on a CLICK (not a drag) with client coords and picked node id (or null). */
+    private readonly onPick: (clientX: number, clientY: number, id: string | null) => void = () => {},
   ) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
     this.renderer.localClippingEnabled = true;
@@ -1154,6 +1289,7 @@ class ModelView {
   clear(): void {
     if (this.root) this.scene.remove(this.root);
     if (this.highlight) this.scene.remove(this.highlight);
+    this.setMeasurePoints([]);
     this.root = null;
     this.highlight = null;
     this.modelBox = null;
@@ -1224,6 +1360,69 @@ class ModelView {
     this.target = [...st.target] as [number, number, number];
     this.apply();
     this.render();
+  }
+
+  setProjection(mode: ProjectionMode): void {
+    if (this.projection === mode) return;
+    this.projection = mode;
+    this.apply();
+    this.render();
+  }
+
+  private isClippedOut(pt: Vector3): boolean {
+    const planes = this.renderer.clippingPlanes;
+    if (!planes || planes.length === 0) return false;
+    return planes.some((pl) => pl.distanceToPoint(pt) < -1e-4);
+  }
+
+  pickWorldPoint(clientX: number, clientY: number): Point3 | null {
+    if (!this.root) return null;
+    const ndc = pointerToNdc(clientX, clientY, this.canvas.getBoundingClientRect());
+    if (!ndc) return null;
+    this.raycaster.setFromCamera(new Vector2(ndc[0], ndc[1]), this.activeCamera());
+    for (const hit of this.raycaster.intersectObject(this.root, true)) {
+      if (this.isClippedOut(hit.point)) continue;
+      return [hit.point.x, hit.point.y, hit.point.z];
+    }
+    return null;
+  }
+
+  setMeasurePoints(pts: readonly Point3[]): void {
+    if (this.measureGroup) {
+      this.scene.remove(this.measureGroup);
+      this.measureGroup.traverse((o) => {
+        if ((o as Mesh).geometry) (o as Mesh).geometry.dispose();
+        if ((o as Line).geometry) (o as Line).geometry.dispose();
+      });
+      this.measureGroup = null;
+    }
+    if (pts.length === 0) {
+      this.render();
+      return;
+    }
+    const group = new Group();
+    const radius = Math.max(0.015, this.fitted * 0.012);
+    const mat = new MeshBasicMaterial({ color: 0x10b981, depthTest: false });
+    const sphere = new SphereGeometry(radius, 12, 12);
+    for (const p of pts) {
+      const m = new Mesh(sphere.clone(), mat);
+      m.position.set(p[0], p[1], p[2]);
+      group.add(m);
+    }
+    sphere.dispose();
+    if (pts.length >= 2) {
+      const lineGeo = new BufferGeometry().setFromPoints(
+        pts.slice(0, 2).map((p) => new Vector3(p[0], p[1], p[2])),
+      );
+      group.add(new Line(lineGeo, new LineBasicMaterial({ color: 0x10b981, depthTest: false })));
+    }
+    this.measureGroup = group;
+    this.scene.add(group);
+    this.render();
+  }
+
+  private activeCamera(): PerspectiveCamera | OrthographicCamera {
+    return this.projection === "orthographic" ? this.ortho : this.persp;
   }
 
   captureSnapshotDataUrl(): string | null {
@@ -1325,8 +1524,9 @@ class ModelView {
     if (!this.root) return null;
     const ndc = pointerToNdc(clientX, clientY, this.canvas.getBoundingClientRect());
     if (!ndc) return null;
-    this.raycaster.setFromCamera(new Vector2(ndc[0], ndc[1]), this.camera);
+    this.raycaster.setFromCamera(new Vector2(ndc[0], ndc[1]), this.activeCamera());
     for (const hit of this.raycaster.intersectObject(this.root, true)) {
+      if (this.isClippedOut(hit.point)) continue;
       /* Nearest first, and from each hit walk UP to the nearest object the
          loader associated with a glTF node — a multi-primitive mesh arrives as
          a Group of children that have no node index of their own. */
@@ -1360,16 +1560,28 @@ class ModelView {
     this.target = fit.target;
     this.orbit = orbitOfFit(fit);
     this.fitted = fit.distance;
-    this.camera.near = fit.near;
-    this.camera.far = fit.far;
+    this.persp.near = fit.near;
+    this.persp.far = fit.far;
+    this.ortho.near = Math.max(0.001, fit.near);
+    this.ortho.far = fit.far * 2;
     this.apply();
   }
 
   private apply(): void {
     const p = orbitPosition(this.orbit, this.target);
-    this.camera.position.set(p[0], p[1], p[2]);
-    this.camera.lookAt(new Vector3(this.target[0], this.target[1], this.target[2]));
-    this.camera.updateProjectionMatrix();
+    const look = new Vector3(this.target[0], this.target[1], this.target[2]);
+    this.persp.position.set(p[0], p[1], p[2]);
+    this.persp.lookAt(look);
+    this.persp.updateProjectionMatrix();
+
+    const f = orthoFrustumForDistance(this.orbit.distance, FOV_DEG, this.aspect());
+    this.ortho.left = f.left;
+    this.ortho.right = f.right;
+    this.ortho.top = f.top;
+    this.ortho.bottom = f.bottom;
+    this.ortho.position.set(p[0], p[1], p[2]);
+    this.ortho.lookAt(look);
+    this.ortho.updateProjectionMatrix();
   }
 
   private aspect(): number {
@@ -1382,13 +1594,13 @@ class ModelView {
     const w = Math.max(1, this.canvas.clientWidth);
     const h = Math.max(1, this.canvas.clientHeight);
     this.renderer.setSize(w, h, false);
-    this.camera.aspect = w / h;
+    this.persp.aspect = w / h;
     this.apply();
     this.render();
   }
 
   private render(): void {
-    this.renderer.render(this.scene, this.camera);
+    this.renderer.render(this.scene, this.activeCamera());
   }
 
   private onDown = (e: PointerEvent) => {
@@ -1418,7 +1630,7 @@ class ModelView {
     this.canvas.releasePointerCapture?.(e.pointerId);
     /* ⚠ `<=`, and the slop is in CSS pixels. A trackpad tap that moves one or
        two pixels is a click to everybody except an exact comparison. */
-    if (gesture && gesture.moved <= PICK_SLOP_PX) this.onPick(this.pick(e.clientX, e.clientY));
+    if (gesture && gesture.moved <= PICK_SLOP_PX) this.onPick(e.clientX, e.clientY, this.pick(e.clientX, e.clientY));
   };
 
   private onCancel = (e: PointerEvent) => {

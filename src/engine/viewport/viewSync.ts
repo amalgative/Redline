@@ -111,6 +111,76 @@ export function offsetsFromCurrentPages(
   return out;
 }
 
+/** Normalize a sheet number / page label for case- and whitespace-insensitive comparison. */
+export function normalizeSheetLabel(label: string): string {
+  return label.trim().replace(/\s+/g, " ").toUpperCase();
+}
+
+/** Find the first 0-based page index in `targetLabels` matching `sourceLabel` cleanly. */
+export function matchPageByLabel(
+  sourceLabel: string | null | undefined,
+  targetLabels: readonly (string | null | undefined)[] | null | undefined,
+): number | null {
+  if (!sourceLabel || !targetLabels || targetLabels.length === 0) return null;
+  const want = normalizeSheetLabel(sourceLabel);
+  if (!want) return null;
+  for (let i = 0; i < targetLabels.length; i++) {
+    const cand = targetLabels[i];
+    if (!cand) continue;
+    if (normalizeSheetLabel(cand) === want) return i;
+  }
+  return null;
+}
+
+/**
+ * Resolve follower page in View Sync, preferring sheet-label matching when enabled
+ * and falling back to clamped numeric offset if no matching label exists.
+ */
+export function resolveFollowerPage(opts: {
+  mode: ViewSyncMode;
+  source: SyncSource;
+  target: SyncTarget;
+  pageOffset?: number;
+  alignByLabel?: boolean;
+  sourceLabel?: string | null;
+  targetLabels?: readonly (string | null | undefined)[] | null;
+}): number | null {
+  if (opts.mode !== "document" || opts.target.pageCount <= 0) return null;
+  if (opts.alignByLabel) {
+    const matched = matchPageByLabel(opts.sourceLabel, opts.targetLabels);
+    if (matched !== null) {
+      return Math.min(Math.max(matched, 0), opts.target.pageCount - 1);
+    }
+  }
+  return followerPage(opts.mode, opts.source, opts.target, opts.pageOffset ?? 0);
+}
+
+/** Canonical symmetric key for storing a remembered page offset between two named documents. */
+export function pairKeyForDocs(nameA: string, nameB: string): string {
+  const a = nameA.trim().toLowerCase();
+  const b = nameB.trim().toLowerCase();
+  return a <= b ? `${a}\0${b}` : `${b}\0${a}`;
+}
+
+/**
+ * Compute signed offset from `leaderName` to `followerName` from canonical persisted pairs.
+ * A stored positive value for `(A, B)` with `A <= B` means `follower = leader + value` when `A` leads `B`,
+ * and `follower = leader - value` when `B` leads `A`.
+ */
+export function signedPairOffset(
+  pairOffsets: Readonly<Record<string, number>>,
+  leaderName: string,
+  followerName: string,
+): number {
+  const a = leaderName.trim().toLowerCase();
+  const b = followerName.trim().toLowerCase();
+  if (!a || !b || a === b) return 0;
+  const raw = pairOffsets[pairKeyForDocs(a, b)];
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw === 0) return 0;
+  const trunc = Math.trunc(raw);
+  return a <= b ? trunc : -trunc;
+}
+
 /** The fractional point at the centre of the leader's window, 0..1 per axis. */
 function centreFraction(source: SyncSource): { fx: number; fy: number } {
   const { scale, offsetX, offsetY } = source.viewport;

@@ -4,6 +4,14 @@ import type { LayoutPreset } from "./layouts";
 import type { MarkupsExportFormat } from "../../engine/export/markupsExport";
 import type { BatchKind } from "../BatchDialog";
 
+export interface ComparePrefill {
+  originalId?: string;
+  revisedId?: string;
+  originalPage?: number;
+  revisedPage?: number;
+  scope?: "current" | "all";
+}
+
 /**
  * Ids of the dockable dockview panels the shell can add/remove. The Markups List
  * is NOT here — it's the dedicated bottom sheet, controlled via `layoutStore`.
@@ -175,7 +183,7 @@ export interface ShellApi {
   fromScannerCamera: () => void;
   /** Document ▸ Compare Documents (§275) — open the compare dialog (pixel diff
    *  → revision clouds on the revised document). */
-  compareDocuments: () => void;
+  compareDocuments: (prefill?: ComparePrefill) => void;
   /** §277 — open the Overlay Pages dialog (a layered PDF of two documents). */
   overlayPages: () => void;
   /** §141 — configure the legend drawn onto the page at export. */

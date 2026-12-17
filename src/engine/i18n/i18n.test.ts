@@ -8,6 +8,8 @@ import {
   localeDirection,
   resolveLocale,
   t,
+  translateMenuLabel,
+  translatePanelTitle,
   type MessageKey,
 } from "./i18n.ts";
 
@@ -64,4 +66,8 @@ test("t translates keys, interpolates parameters, and formats numbers", () => {
   assert.equal(t("he", "menu.file"), "קובץ");
   assert.equal(t("es", "start.reopenSession", { count: 3 }), "Reabrir última sesión (3)");
   assert.ok(formatLocaleNumber(1234.5, "en").includes("1"));
+  assert.equal(translatePanelTitle("es", "pages", "Pages"), "Páginas");
+  assert.equal(translatePanelTitle("en", "unknown-id", "Custom"), "Custom");
+  assert.equal(translateMenuLabel("fr", "New PDF…"), "Nouveau PDF…");
+  assert.equal(translateMenuLabel("ar", "Unlisted Item"), "Unlisted Item");
 });

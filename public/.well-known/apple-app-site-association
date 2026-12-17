@@ -1,0 +1,20 @@
+{
+  "applinks": {
+    "apps": [],
+    "details": [
+      {
+        "appIDs": ["com.amalgative.redline"],
+        "components": [
+          { "/": "/open/planroom*", "comment": "Redline Plan Room universal handoff" },
+          { "/": "/open/huddle*", "comment": "Redline Huddle universal handoff" },
+          { "/": "/planroom*", "comment": "Redline Plan Room path" },
+          { "/": "/huddle*", "comment": "Redline Huddle path" },
+          { "/": "/redline/open/*", "comment": "Shared amalgative.com handoff path" }
+        ]
+      }
+    ]
+  },
+  "webcredentials": {
+    "apps": ["com.amalgative.redline"]
+  }
+}

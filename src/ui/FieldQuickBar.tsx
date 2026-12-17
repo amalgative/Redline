@@ -18,8 +18,9 @@ import { usePwaStore } from "../state/pwaStore";
 import { sceneOf, useSceneStore } from "../state/sceneStore";
 import { useSettingsStore } from "../state/settingsStore";
 import { hasTauri } from "../ipc/commands";
-import { retryHuddleSync, useHuddleStore } from "./huddleSession";
-import { retryPlanroomSync, usePlanroomStore } from "./planroomSession";
+import { bus } from "../ipc/bus";
+import { useHuddleStore } from "./huddleSession";
+import { usePlanroomStore } from "./planroomSession";
 import { CameraCaptureButton, VideoCaptureButton, useVoiceRecorder } from "./MediaCaptureControls";
 
 const FIELD_TOOLS = [
@@ -187,9 +188,8 @@ export function FieldQuickBar({
             className="tool"
             data-testid="field-sync-queue"
             onClick={() => {
-              retryPlanroomSync();
-              retryHuddleSync();
-              onNotice(`Retrying sync for ${queuedTotal} queued change${queuedTotal === 1 ? "" : "s"}…`);
+              bus.emit("offlineQueue:open", undefined);
+              onNotice(`Inspecting ${queuedTotal} queued change${queuedTotal === 1 ? "" : "s"}…`);
             }}
           >
             {`Sync (${queuedTotal})`}

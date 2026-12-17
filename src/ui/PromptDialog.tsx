@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { usePromptStore } from "../state/promptStore";
+import { useT } from "./useT";
 
 /**
  * Themer-consistent text prompt dialog replacing `window.prompt`.
@@ -8,6 +9,7 @@ import { usePromptStore } from "../state/promptStore";
  * `spacer`, `tool`, `btn`).
  */
 export function PromptDialog() {
+  const t = useT();
   const queue = usePromptStore((s) => s.queue);
   const submit = usePromptStore((s) => s.submit);
   const cancel = usePromptStore((s) => s.cancel);
@@ -86,7 +88,7 @@ export function PromptDialog() {
           <footer className="modal-foot">
             <span className="spacer" />
             <button type="button" className="tool" onClick={() => cancel(pending.id)}>
-              Cancel
+              {t("dialog.cancel")}
             </button>
             <button type="submit" className="btn">
               {pending.confirmLabel}

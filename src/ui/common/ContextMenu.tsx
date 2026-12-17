@@ -82,8 +82,10 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
     }
     const r = el.getBoundingClientRect();
     const pad = 6;
-    let left = sub.right + 2;
-    if (left + r.width > window.innerWidth - pad) left = Math.max(pad, sub.left - r.width - 2);
+    const rtl = document.documentElement.dir === "rtl";
+    let left = rtl ? sub.left - r.width - 2 : sub.right + 2;
+    if (rtl && left < pad) left = Math.min(window.innerWidth - pad - r.width, sub.right + 2);
+    else if (!rtl && left + r.width > window.innerWidth - pad) left = Math.max(pad, sub.left - r.width - 2);
     let top = sub.top - 3;
     if (top + r.height > window.innerHeight - pad) top = Math.max(pad, window.innerHeight - pad - r.height);
     setSubPos({ left, top });

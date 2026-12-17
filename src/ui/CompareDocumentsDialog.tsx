@@ -18,6 +18,7 @@ import { useRegistrationStore, TOTAL_POINTS } from "../state/registrationStore";
 import { alignmentTolerance, isNearIdentity } from "../engine/compare/registration";
 import { DEFAULT_CLOUD_STYLE, type CloudStyle } from "../engine/compare/compareMarkups";
 import type { RectangleMarkup } from "../engine/scene/markup";
+import type { ComparePrefill } from "./shell/ShellContext";
 
 /**
  * Document ▸ Compare Documents (Feature_list.md §275, §172).
@@ -53,6 +54,7 @@ interface Props {
   documents: readonly DocOption[];
   activeDocId: string | null;
   author: string;
+  prefill?: ComparePrefill | null;
   onClose: () => void;
   /** Apply the run's clouds as one undoable step on the revised document. */
   onApply: (revisedDocId: string, markups: RectangleMarkup[]) => void;
@@ -84,6 +86,7 @@ export function CompareDocumentsDialog({
   documents,
   activeDocId,
   author,
+  prefill,
   onClose,
   onApply,
   onStartRegistration,
@@ -124,19 +127,25 @@ export function CompareDocumentsDialog({
     }
     if (seeded.current) return;
     seeded.current = true;
-    const active = activeDocId ?? documents[0]?.id ?? null;
+    const active = prefill?.revisedId ?? activeDocId ?? documents[0]?.id ?? null;
     const others = documents.filter((d) => d.id !== active);
+    const orig = prefill?.originalId ?? (others.length ? others[0].id : active);
     setRevisedId(active);
-    setOriginalId(others.length ? others[0].id : active);
+    setOriginalId(orig);
     const cur = documents.find((d) => d.id === active);
-    setRevisedPage((cur?.currentPage ?? 0) + 1);
+    const origDoc = documents.find((d) => d.id === orig);
+    setRevisedPage(prefill?.revisedPage ?? (cur?.currentPage ?? 0) + 1);
     // With one document open, seed the ORIGINAL to the previous page so the
     // dialog opens on a comparison that means something rather than on the
     // disabled page-against-itself state.
-    setOriginalPage(others.length ? 1 : Math.max(1, cur?.currentPage ?? 1));
+    setOriginalPage(
+      prefill?.originalPage ??
+        (orig && orig !== active ? (origDoc?.currentPage ?? 0) + 1 : Math.max(1, cur?.currentPage ?? 1)),
+    );
+    if (prefill?.scope) setScope(prefill.scope);
     setProgress(null);
     setSummary(null);
-  }, [open, activeDocId, documents]);
+  }, [open, activeDocId, documents, prefill]);
 
   const original = documents.find((d) => d.id === originalId) ?? null;
   const revised = documents.find((d) => d.id === revisedId) ?? null;

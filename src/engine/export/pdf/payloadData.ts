@@ -8,6 +8,7 @@ import { EMPTY_DOC_SPACES, parseDocSpaces, type DocSpaces } from "../../spaces/s
 import { EMPTY_STITCH, parseDocStitch, type DocStitch } from "../../pages/stitchDoc";
 import { type HeaderFooterConfig } from "../../headers/headers";
 import { type WatermarkConfig } from "../../watermark/watermark";
+import { sanitizeModel3DState, type Model3DPersistedState } from "../../model3d/section";
 
 /** Embedded-file name carrying the editable markup data for round-trip re-edit. */
 export const MARKUPS_ATTACHMENT = "amalgative-markups.json";
@@ -44,6 +45,8 @@ export interface MarkupsPayload {
   headerFooter?: HeaderFooterConfig | null;
   /** Watermark configuration. Optional — absent means none. */
   watermark?: WatermarkConfig | null;
+  /** Persisted 3D viewpoints, section cuts, and camera mode keyed by model label. */
+  model3d?: Model3DPersistedState;
   /** XFDF rule R5 passthrough vault: verbatim XML of unknown annotations. */
   xfdfVault: string[];
 }
@@ -118,6 +121,7 @@ export function parseMarkupsPayload(raw: unknown): MarkupsPayload | null {
         stitch: parseDocStitch(o.stitch) ?? EMPTY_STITCH,
         headerFooter: (o.headerFooter as HeaderFooterConfig | undefined) ?? null,
         watermark: (o.watermark as WatermarkConfig | undefined) ?? null,
+        model3d: sanitizeModel3DState(o.model3d),
         xfdfVault: Array.isArray(o.xfdfVault)
           ? (o.xfdfVault as unknown[]).filter((v): v is string => typeof v === "string")
           : [],

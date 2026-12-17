@@ -95,6 +95,7 @@ const NO_BACKGROUND_MENU: Record<string, string> = {
   "PropertiesPanel.tsx": "the property editor for the current selection",
   "ViewportPanel.tsx": "hosts the canvas, whose menu lives in Viewport.tsx",
   "toolboxParts.tsx": "shared row-rendering helpers, not a panel",
+  "PanelTitle.tsx": "shared translated header title helper, not a panel",
 
   // ── listing panels that are exempt on their own merits.
   "HistoryPanel.tsx":

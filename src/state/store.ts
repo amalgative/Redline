@@ -2,6 +2,15 @@ import { create } from "zustand";
 import type { ViewportState } from "../engine/viewport/ViewportTransform";
 import { ASSET_LOAD_FAILED, isAssetLoadFailure } from "../engine/errors/assetLoad";
 
+export interface JobProgress {
+  id: string;
+  label: string;
+  current: number;
+  total: number;
+  detail?: string;
+  cancel?: () => void;
+}
+
 /**
  * UI-facing app state (Zustand). Note: the live viewport used by the render hot
  * path is held imperatively in Viewport.tsx; the copy here is a throttled mirror
@@ -37,10 +46,13 @@ interface AppStore {
    * not time out — it is waiting for the user, who may be mid-drawing.
    */
   noticeAction: "reload" | null;
+  /** Active non-blocking progress banner for long-running OCR / Batch / Export jobs. */
+  jobProgress: JobProgress | null;
   setViewport: (vp: ViewportState) => void;
   setLoading: (loading: boolean) => void;
   setError: (error: string | null) => void;
   setNotice: (notice: string | null, action?: "reload" | null) => void;
+  setJobProgress: (job: JobProgress | null) => void;
 }
 
 export const useAppStore = create<AppStore>((set) => ({
@@ -50,6 +62,7 @@ export const useAppStore = create<AppStore>((set) => ({
   notice: null,
   errorAction: null,
   noticeAction: null,
+  jobProgress: null,
   setViewport: (viewport) => set({ viewport }),
   setLoading: (loading) => set({ loading }),
   /* ⚠ Mapped HERE, once, rather than at each `catch`: every open, create and
@@ -60,4 +73,5 @@ export const useAppStore = create<AppStore>((set) => ({
       ? set({ error: ASSET_LOAD_FAILED, errorAction: "reload" })
       : set({ error, errorAction: null }),
   setNotice: (notice, action = null) => set({ notice, noticeAction: notice === null ? null : action }),
+  setJobProgress: (jobProgress) => set({ jobProgress }),
 }));

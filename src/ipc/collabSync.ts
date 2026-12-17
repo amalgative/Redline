@@ -283,6 +283,10 @@ export interface CollabSync {
   queued: () => number;
   /** Snapshot of queued unsent ops. */
   queuedOps: () => MarkupOp[];
+  /** Drop a single queued op by entity key (markup id or layer key) and notify persistence. */
+  discardOp: (entityKey: string) => boolean;
+  /** Drop all queued ops and notify persistence. Returns number removed. */
+  clearQueue: () => number;
   /** Restore persisted unsent ops (e.g. from IndexedDB) and advance Lamport clock. */
   hydrateQueue: (ops: readonly MarkupOp[], persistedLamport?: number) => number;
   /** The Lamport clock this client stamps with. */
@@ -293,6 +297,55 @@ export interface CollabSync {
  *  collide with a markup id — ids come from `crypto.randomUUID`, but "can never"
  *  is worth being structural rather than probable. */
 const LAYERS_KEY = " layers";
+
+export interface QueuedOpSummary {
+  entityKey: string;
+  kind: MarkupOp["kind"];
+  summary: string;
+  author: string;
+  ts: number;
+}
+
+/** Human-readable summary and entity key for a queued collaboration op. */
+export function describeQueuedOp(op: MarkupOp): QueuedOpSummary {
+  if (op.kind === "put") {
+    const m = op.markup as unknown as Partial<Markup> & { id: string; subject?: string; type?: string; page?: number };
+    const label = m.subject || m.type || "markup";
+    const pageStr = typeof m.page === "number" ? ` (p.${m.page + 1})` : "";
+    return {
+      entityKey: m.id,
+      kind: "put",
+      summary: `Add/edit ${label}${pageStr}`,
+      author: op.author,
+      ts: op.ts,
+    };
+  }
+  if (op.kind === "delete") {
+    return {
+      entityKey: op.id,
+      kind: "delete",
+      summary: `Delete markup ${op.id.slice(0, 8)}`,
+      author: op.author,
+      ts: op.ts,
+    };
+  }
+  if (op.kind === "layers") {
+    return {
+      entityKey: LAYERS_KEY,
+      kind: "layers",
+      summary: `Update markup layers (${op.layers.length})`,
+      author: op.author,
+      ts: op.ts,
+    };
+  }
+  return {
+    entityKey: `pages:${op.docId}`,
+    kind: op.kind,
+    summary: "Page order update",
+    author: op.author,
+    ts: op.ts,
+  };
+}
 
 export function createCollabSync(
   opts: CollabSyncOptions,
@@ -510,6 +563,18 @@ export function createCollabSync(
 
     queued: () => queue.size,
     queuedOps: () => [...queue.values()],
+    discardOp(entityKey) {
+      if (!queue.delete(entityKey)) return false;
+      notifyQueue();
+      return true;
+    },
+    clearQueue() {
+      const count = queue.size;
+      if (count === 0) return 0;
+      queue.clear();
+      notifyQueue();
+      return count;
+    },
     hydrateQueue(persisted, persistedLamport) {
       if (persistedLamport !== undefined) observe(persistedLamport);
       let added = 0;

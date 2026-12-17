@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import type { DockviewPanelApi } from "dockview-react";
+import { PanelTitle } from "./PanelTitle";
 import { useDockOrientation } from "./useDockOrientation";
 import { useSettingsStore } from "../../state/settingsStore";
 import { useDocumentsStore } from "../../state/documentsStore";
@@ -408,7 +409,7 @@ export function StampCollectionPanel({ api }: { api: DockviewPanelApi }) {
     // rule, since the menu is a portal and its clicks land on neither surface.
     <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`} onPointerDownCapture={claimSettingsUndo}>
       <div className="pnl-head">
-        <span className="pnl-title">Stamp Collection</span>
+        <span className="pnl-title"><PanelTitle id="panel.stamp-collection" /></span>
         <button className="pnl-head-btn" onClick={openSectionsMenu} aria-label="Stamp sections" aria-haspopup="menu" title="Sections — show or hide">
           ☰
         </button>

@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from "react";
+import { PanelTitle } from "./PanelTitle";
 import { formatSize } from "../../engine/attachments/attachments";
 import { FlagsCommand } from "../../engine/commands/flagCommands";
 import { history } from "../../engine/commands/history";
@@ -228,7 +229,7 @@ export function FieldMediaPanel(_props?: { api?: unknown }) {
   return (
     <div className="panel" data-testid="field-media-panel" onContextMenu={bgMenu.open}>
       <div className="pnl-head">
-        <span>Field Media ({allItems.length})</span>
+        <span><PanelTitle id="panel.field-media" suffix={` (${allItems.length})`} /></span>
         <span className="pnl-flag-page">{allItems.length ? formatSize(totalBytes) : ""}</span>
       </div>
       <div className="pnl-body">

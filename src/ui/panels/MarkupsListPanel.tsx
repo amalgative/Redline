@@ -111,6 +111,9 @@ export function MarkupsListPanel() {
   const setColVis = useLayoutStore((s) => s.setMarkupColVis);
   const colOrder = useLayoutStore((s) => s.markupColOrder);
   const setColOrder = useLayoutStore((s) => s.setMarkupColOrder);
+  const colWidths = useLayoutStore((s) => s.markupColWidths);
+  const setColWidth = useLayoutStore((s) => s.setMarkupColWidth);
+  const resetColWidths = useLayoutStore((s) => s.resetMarkupColWidths);
   const sortCol = useLayoutStore((s) => s.markupsSortCol);
   const sortDir = useLayoutStore((s) => s.markupsSortDir);
   const cycleSort = useLayoutStore((s) => s.cycleMarkupSort);
@@ -779,6 +782,11 @@ export function MarkupsListPanel() {
         onClick: () => setColVis(c.id, false),
         ...(c.alwaysOn ? { disabled: true, title: "Required column" } : {}),
       },
+      {
+        label: "Reset Column Widths",
+        disabled: Object.keys(colWidths).length === 0,
+        onClick: () => resetColWidths(),
+      },
       ...(customIdOf(c)
         ? [
             { label: "Rename Column", separatorBefore: true, onClick: () => setRenamingCol(c.id) },
@@ -1111,6 +1119,40 @@ export function MarkupsListPanel() {
 
   const topSpacerStyle = virtualWin.topSpacerPx > 0 ? { height: virtualWin.topSpacerPx } : undefined;
   const bottomSpacerStyle = virtualWin.bottomSpacerPx > 0 ? { height: virtualWin.bottomSpacerPx } : undefined;
+  const hasCustomColWidths = Object.keys(colWidths).length > 0;
+  const colWidthStyle = (id: string): { width: number } | undefined =>
+    typeof colWidths[id] === "number" ? { width: colWidths[id] } : undefined;
+  const handleColResizeDown = (e: React.PointerEvent<HTMLSpanElement>) => {
+    const colId = e.currentTarget.dataset.colId;
+    const th = e.currentTarget.closest("th");
+    if (!colId || !th) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startW = colWidths[colId] ?? Math.round(th.getBoundingClientRect().width);
+    const rtl = document.documentElement.dir === "rtl";
+    const onMove = (mv: PointerEvent) => {
+      const dx = rtl ? startX - mv.clientX : mv.clientX - startX;
+      setColWidth(colId, startW + dx);
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+  const handleColResizeDblClick = (e: React.MouseEvent<HTMLSpanElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const colId = e.currentTarget.dataset.colId;
+    if (colId) setColWidth(colId, null);
+  };
+  const stopColResizeClick = (e: React.MouseEvent<HTMLSpanElement>) => {
+    e.stopPropagation();
+  };
 
   return (
     <div className="mk-list">
@@ -1168,7 +1210,13 @@ export function MarkupsListPanel() {
         onContextMenu={bgMenu.open}
         onScroll={handleListScroll}
       >
-      <table className="mk-table">
+      <table className={`mk-table${hasCustomColWidths ? " mk-table--fixed" : ""}`}>
+        <colgroup>
+          <col className="mk-col-gutter" />
+          {visibleColumns.map((c) => (
+            <col key={c.id} style={colWidthStyle(c.id)} />
+          ))}
+        </colgroup>
         <thead>
           <tr>
             <th className="mk-gutter">
@@ -1269,6 +1317,14 @@ export function MarkupsListPanel() {
                   ) : (
                     c.label
                   )}
+                  <span
+                    className="mk-col-resizer"
+                    data-col-id={c.id}
+                    onPointerDown={handleColResizeDown}
+                    onDoubleClick={handleColResizeDblClick}
+                    onClick={stopColResizeClick}
+                    title="Drag to resize column · double-click to reset"
+                  />
                 </th>
               );
             })}

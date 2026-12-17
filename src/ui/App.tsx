@@ -14,7 +14,7 @@ import { ACTIVITY_PANELS, isPanelEnabled } from "./panels/activityPanels";
 import { adviseCommitBefore } from "../engine/version/cadence";
 import { versionStoreFor } from "../engine/version/amedStore";
 import { BottomSheet } from "./panels/BottomSheet";
-import { ShellContext, type PanelId, type ShellApi } from "./shell/ShellContext";
+import { ShellContext, type ComparePrefill, type PanelId, type ShellApi } from "./shell/ShellContext";
 import {
   ACTIVITY_PANEL_ID,
   addActivityPanel,
@@ -58,6 +58,8 @@ const SplitDocumentDialog = lazy(() => import("./SplitDocumentDialog").then((m) 
 const NumberPagesDialog = lazy(() => import("./NumberPagesDialog").then((m) => ({ default: m.NumberPagesDialog })));
 const CreatePageLabelsDialog = lazy(() => import("./CreatePageLabelsDialog").then((m) => ({ default: m.CreatePageLabelsDialog })));
 const MultiplyDialog = lazy(() => import("./MultiplyDialog").then((m) => ({ default: m.MultiplyDialog })));
+const LazyOfflineQueueModal = lazy(() => import("./OfflineQueueModal").then((m) => ({ default: m.OfflineQueueModal })));
+const SheetJumpDialog = lazy(() => import("./SheetJumpDialog").then((m) => ({ default: m.SheetJumpDialog })));
 const CompareDocumentsDialog = lazy(() => import("./CompareDocumentsDialog").then((m) => ({ default: m.CompareDocumentsDialog })));
 const OverlayPagesDialog = lazy(() => import("./OverlayPagesDialog").then((m) => ({ default: m.OverlayPagesDialog })));
 import type { OptimizeMode } from "./OptimizeDialog";
@@ -174,6 +176,7 @@ import { useSpacesStore } from "../state/spacesStore";
 import { SpacesCommand } from "../engine/commands/spaceCommands";
 import { LinksCommand } from "../engine/commands/linkCommands";
 import { useStitchStore } from "../state/stitchStore";
+import { useModel3DStore } from "../state/model3dStore";
 import { isEmptyStitch, nextMatchlineName } from "../engine/pages/stitchDoc";
 import { EMPTY_DOC_SPACES, isEmptyDocSpaces, nextSpaceColor, nextSpaceName } from "../engine/spaces/spaces";
 import { EMPTY_DOC_LINKS, isEmptyDocLinks } from "../engine/links/links";
@@ -475,6 +478,7 @@ async function exportOptionsFor(
       // ⚠⚠ Without this a saved PDF DROPS stitching: the option existing is not
       // the same as a caller passing it, and that is the third layer of the gap.
       stitch: useStitchStore.getState().ofDoc(docId),
+      model3d: useModel3DStore.getState().ofDoc(docId),
       xfdfVault: useXfdfVaultStore.getState().ofDoc(docId),
       // Only when edited — see DocRuntime.outlineEdited.
       bookmarks: rt.outlineEdited ? rt.outline ?? [] : undefined,
@@ -711,6 +715,7 @@ function markupsEnvelope(docId: string): string {
     links: useLinksStore.getState().ofDoc(docId),
     spaces: useSpacesStore.getState().ofDoc(docId),
     stitch: useStitchStore.getState().ofDoc(docId),
+    model3d: useModel3DStore.getState().ofDoc(docId),
   });
 }
 
@@ -788,6 +793,7 @@ export default function App() {
     slipFiles,
     setSlipFiles,
     batchRunning,
+    cancelBatch,
     compareRunRef,
     batchResults,
     batchSummary,
@@ -906,6 +912,13 @@ export default function App() {
   const [labelsOpen, setLabelsOpen] = useState(false);
   const [multiplyOpen, setMultiplyOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
+  const [comparePrefill, setComparePrefill] = useState<ComparePrefill | null>(null);
+  const [offlineQueueOpen, setOfflineQueueOpen] = useState(false);
+  useEffect(() => bus.on("offlineQueue:open", () => setOfflineQueueOpen(true)), []);
+  const [sheetJumpOpen, setSheetJumpOpen] = useState(false);
+  useEffect(() => bus.on("sheetJump:open", () => {
+    if (useDocumentsStore.getState().getActive()) setSheetJumpOpen(true);
+  }), []);
   const [overlayOpen, setOverlayOpen] = useState(false);
   const [legendOpen, setLegendOpen] = useState(false);
   const [optimize, setOptimize] = useState<{ mode: OptimizeMode } | null>(null);
@@ -1758,6 +1771,7 @@ export default function App() {
       useLinksStore.subscribe(schedule),
       useSpacesStore.subscribe(schedule),
       useStitchStore.subscribe(schedule),
+      useModel3DStore.subscribe(schedule),
     ];
     return () => {
       if (timer) clearTimeout(timer);
@@ -2637,6 +2651,9 @@ export default function App() {
           if (!dockApiRef.current?.getPanel("search")) togglePanelShortcutRef.current("search");
           bus.emit("search:focus", undefined);
           break;
+        case "app:jumpToSheet":
+          if (useDocumentsStore.getState().getActive()) setSheetJumpOpen((o) => !o);
+          break;
       }
     };
     window.addEventListener("keydown", onKey);
@@ -2864,6 +2881,8 @@ export default function App() {
       // with the document. Without this the panel is empty after every reopen.
       if (payload?.stitch && !isEmptyStitch(payload.stitch))
         useStitchStore.getState().setDoc(id, payload.stitch);
+      if (payload?.model3d)
+        useModel3DStore.getState().setDoc(id, payload.model3d);
       // R5 vault — a third party's annotations must survive a save/reopen too.
       if (payload?.xfdfVault?.length)
         useXfdfVaultStore.getState().setDoc(id, payload.xfdfVault);
@@ -4609,7 +4628,10 @@ export default function App() {
       watermark: () => setWatermarkOpen(true),
       security: () => setSecurityOpen(true),
       markupSummary: () => setSummaryOpen(true),
-      compareDocuments: () => setCompareOpen(true),
+      compareDocuments: (prefill) => {
+        setComparePrefill(prefill ?? null);
+        setCompareOpen(true);
+      },
       overlayPages: () => setOverlayOpen(true),
       legendOnExport: () => setLegendOpen(true),
       optimizeDocument: (mode) => setOptimize({ mode }),
@@ -4752,6 +4774,7 @@ export default function App() {
       useFlagsStore.getState().clearDoc(docId);
       useLinksStore.getState().clearDoc(docId);
       useSpacesStore.getState().clearDoc(docId);
+      useModel3DStore.getState().clearDoc(docId);
       useXfdfVaultStore.getState().clearDoc(docId);
       usePageModelStore.getState().clearDoc(docId);
       useFlattenStore.getState().clearDoc(docId);
@@ -5779,11 +5802,21 @@ export default function App() {
               documents={openDocuments}
               activeDocId={activeDocIdReactive}
               author={signatureName || "user"}
-              onClose={() => setCompareOpen(false)}
+              prefill={comparePrefill}
+              onClose={() => {
+                setCompareOpen(false);
+                setComparePrefill(null);
+              }}
               // One command for the whole run, so a comparison is one Ctrl+Z — not
               // one per cloud, which on a busy revision is hundreds of undo steps.
               onApply={(docId, marks) => history.execute(new AddMarkupsCommand(docId, marks))}
             />
+          )}
+          {offlineQueueOpen && (
+            <LazyOfflineQueueModal open onClose={() => setOfflineQueueOpen(false)} />
+          )}
+          {sheetJumpOpen && (
+            <SheetJumpDialog open onClose={() => setSheetJumpOpen(false)} />
           )}
           {summaryOpen && (
             <SummaryReportDialog
@@ -6058,11 +6091,9 @@ export default function App() {
               onRunSign={(o) => void runBatchSignOp(o)}
               onRunSecurity={(o) => void runBatchSecurityOp(o)}
               onClose={() => {
-                // ⚠ Stop the comparison before dropping the dialog — see
-                // `compareRunRef`. Every other batch finishes too fast to matter.
-                compareRunRef.current?.cancel();
                 setBatchKind(null);
               }}
+              onCancelRun={cancelBatch}
               onRun={(op) => void runBatchOp(op)}
               headerSeed={useHeaderFooterStore.getState().ofDoc(activeDocIdReactive)}
               running={batchRunning}

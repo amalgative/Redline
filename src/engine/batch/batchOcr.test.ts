@@ -64,7 +64,15 @@ test("runBatchOcr embeds text on scanned PDFs, skips already-text PDFs, and isol
     (i, _t, name) => progress.push(`${i}:${name}`),
   );
 
-  assert.deepEqual(progress, ["0:scan.pdf", "1:vector.pdf", "2:corrupt.pdf"]);
+  assert.deepEqual(progress, [
+    "0:scan.pdf",
+    "0:scan.pdf (p.1/1)",
+    "0:scan.pdf (p.1/1)",
+    "1:vector.pdf",
+    "1:vector.pdf (p.1/1)",
+    "1:vector.pdf (p.1/1)",
+    "2:corrupt.pdf",
+  ]);
   assert.equal(res.files.length, 1);
   assert.equal(res.files[0].name, "scan.pdf");
   assert.equal(res.results.length, 3);

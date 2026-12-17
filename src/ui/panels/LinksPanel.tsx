@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { PanelTitle } from "./PanelTitle";
 import { revealOnPage } from "../../engine/viewport/revealOnPage";
 import { bus } from "../../ipc/bus";
 import type { DockviewPanelApi } from "dockview-react";
@@ -553,7 +554,7 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
   return (
     <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`}>
       <div className="pnl-head">
-        <span className="pnl-title">Links</span>
+        <span className="pnl-title"><PanelTitle id="panel.links" /></span>
         <span className="pnl-count">{links.places.length + links.hyperlinks.length}</span>
       </div>
 

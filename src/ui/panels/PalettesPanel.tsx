@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import type { DockviewPanelApi } from "dockview-react";
+import { PanelTitle } from "./PanelTitle";
 import { useDockOrientation } from "./useDockOrientation";
 import { useSettingsStore } from "../../state/settingsStore";
 import { useDocumentsStore } from "../../state/documentsStore";
@@ -229,7 +230,7 @@ export function PalettesPanel({ api }: { api: DockviewPanelApi }) {
   return (
     <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`} onPointerDown={claimSettingsUndo}>
       <div className="pnl-head">
-        <span className="pnl-title">Palettes</span>
+        <span className="pnl-title"><PanelTitle id="panel.color-palettes" /></span>
         <span className="pnl-count">{tabCount}</span>
       </div>
 

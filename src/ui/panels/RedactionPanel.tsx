@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DockviewPanelApi } from "dockview-react";
+import { PanelTitle } from "./PanelTitle";
 import { revealOnPage } from "../../engine/viewport/revealOnPage";
 import { useDockOrientation } from "./useDockOrientation";
 import { history } from "../../engine/commands/history";
@@ -250,7 +251,7 @@ export function RedactionPanel({ api }: { api: DockviewPanelApi }) {
   return (
     <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`}>
       <div className="pnl-head">
-        <span className="pnl-title">Redaction</span>
+        <span className="pnl-title"><PanelTitle id="panel.redaction" /></span>
         <span className="pnl-count">{marks.length}</span>
       </div>
 

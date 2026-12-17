@@ -344,6 +344,7 @@
     "markupListActiveView",
     "markupListArrangement.colOrder",
     "markupListArrangement.colVis",
+    "markupListArrangement.colWidths",
     "markupListArrangement.groupBy",
     "markupListArrangement.sortCol",
     "markupListArrangement.sortDir",

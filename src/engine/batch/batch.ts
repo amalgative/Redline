@@ -269,6 +269,7 @@ export async function runBatch(
   inputs: readonly BatchInput[],
   op: BatchOp,
   onProgress?: (index: number, name: string) => void,
+  signal?: AbortSignal,
 ): Promise<BatchResult> {
   const files: BatchOutput[] = [];
   const results: BatchFileResult[] = [];
@@ -301,6 +302,10 @@ export async function runBatch(
 
   for (let i = 0; i < inputs.length; i++) {
     const input = inputs[i];
+    if (signal?.aborted) {
+      results.push({ input: input.name, outputs: [], error: "cancelled" });
+      continue;
+    }
     onProgress?.(i, input.name);
     const base = stem(input.name);
     try {
@@ -673,11 +678,16 @@ export async function runBatchSecurity(
   inputs: readonly BatchInput[],
   opts: BatchSecurityOptions,
   onProgress?: (index: number, name: string) => void,
+  signal?: AbortSignal,
 ): Promise<BatchResult> {
   const files: BatchOutput[] = [];
   const results: BatchFileResult[] = [];
   for (let i = 0; i < inputs.length; i++) {
     const inp = inputs[i];
+    if (signal?.aborted) {
+      results.push({ input: inp.name, outputs: [], error: "cancelled" });
+      continue;
+    }
     onProgress?.(i, inp.name);
     const outName = `${stem(inp.name)}.pdf`;
     try {
@@ -757,6 +767,7 @@ export async function runSlipSheet(
   replacements: readonly BatchInput[],
   onProgress?: (index: number, name: string) => void,
   opts: BatchSlipOptions = {},
+  signal?: AbortSignal,
 ): Promise<BatchResult> {
   if (opts.matchBy === "pageLabel") {
     const baseOf = baseNamerFor([...targets.map((f) => f.name), ...replacements.map((f) => f.name)]);
@@ -768,6 +779,10 @@ export async function runSlipSheet(
 
   for (let i = 0; i < pairs.length; i++) {
     const { target, replacement } = pairs[i];
+    if (signal?.aborted) {
+      results.push({ input: target.name, outputs: [], error: "cancelled" });
+      continue;
+    }
     onProgress?.(i, target.name);
     try {
       const r = await slipSheetFile(target.bytes, replacement.bytes, opts);

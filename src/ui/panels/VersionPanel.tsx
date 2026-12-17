@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DockviewPanelApi } from "dockview-react";
+import { PanelTitle } from "./PanelTitle";
 import { useDockOrientation } from "./useDockOrientation";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { EMPTY_SCENE, useSceneStore } from "../../state/sceneStore";
@@ -342,7 +343,7 @@ export function VersionPanel({ api }: { api: DockviewPanelApi }) {
   return (
     <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`}>
       <div className="pnl-head">
-        <span className="pnl-title">Version Control</span>
+        <span className="pnl-title"><PanelTitle id="panel.version-control" /></span>
         <span className="pnl-count">{commits.length}</span>
       </div>
 

@@ -34,7 +34,7 @@ import { createCollabClient, webSocketTransport, type CollabClient, type CollabS
 import { clearCollabQueue, loadCollabQueue, saveCollabQueue } from "../ipc/collabQueueStore";
 import { animationFrames, createCollabSync, sceneStoreBridge, type CollabSync, type FrameScheduler, type LostEdit, type SceneBridge } from "../ipc/collabSync";
 import { createPresenceSender, rosterFrom, type Peer, type PresenceSender } from "../ipc/collabPresence";
-import type { Presence } from "../ipc/collabProtocol";
+import type { MarkupOp, Presence } from "../ipc/collabProtocol";
 import { sha256Hex, type HuddleSession } from "../ipc/huddleClient";
 import { docRegistry } from "../engine/documents/registry";
 import { revealOnPage } from "../engine/viewport/revealOnPage";
@@ -73,6 +73,8 @@ export interface HuddleRoomView {
   peers: Peer[];
   /** Count of locally queued markups waiting for reconnect/delivery. */
   queuedCount?: number;
+  /** Snapshot of queued ops waiting for delivery. */
+  queuedOps?: MarkupOp[];
   /** §63.15 — what happened to my queued edits over the last disconnection, until dismissed. */
   merge?: MergeReport;
   /**
@@ -461,7 +463,7 @@ function bindRoom(docId: string, localDocId: string): void {
       clientId,
       ...(identity ? { author: `${identity}#${clientId}` } : {}),
       onQueueChange: (ops, lamport) => {
-        setRoom({ queuedCount: ops.length });
+        setRoom({ queuedCount: ops.length, queuedOps: ops });
         void saveCollabQueue(queueKey, ops, lamport, client.clock());
       },
     },
@@ -485,7 +487,7 @@ function bindRoom(docId: string, localDocId: string): void {
     }
     everJoined = true;
     if (sync.flush()) void clearCollabQueue(queueKey);
-    setRoom({ queuedCount: sync.queued() });
+    setRoom({ queuedCount: sync.queued(), queuedOps: sync.queuedOps() });
   };
   const client: CollabClient = createCollabClient(
     {
@@ -774,10 +776,29 @@ export function retryHuddleSync(): void {
     if (localDocId) {
       useHuddleStore.setState((st) => {
         const prev = st.rooms[docId];
-        return prev ? { rooms: { ...st.rooms, [docId]: { ...prev, queuedCount: b.sync.queued() } } } : st;
+        return prev
+          ? { rooms: { ...st.rooms, [docId]: { ...prev, queuedCount: b.sync.queued(), queuedOps: b.sync.queuedOps() } } }
+          : st;
       });
     }
   }
+}
+
+/** Discard a single queued offline op for a Huddle document. */
+export function discardHuddleQueuedOp(docId: string, entityKey: string): boolean {
+  const b = bindings.get(docId);
+  if (!b) return false;
+  const ok = b.sync.discardOp(entityKey);
+  if (ok && b.sync.queued() === 0) void clearCollabQueue(b.queueKey);
+  return ok;
+}
+
+/** Clear all queued offline ops for a Huddle document. */
+export function clearHuddleQueuedOps(docId: string): void {
+  const b = bindings.get(docId);
+  if (!b) return;
+  b.sync.clearQueue();
+  void clearCollabQueue(b.queueKey);
 }
 
 /** Snap the active follower back onto the presenter's current sheet & cursor position. */

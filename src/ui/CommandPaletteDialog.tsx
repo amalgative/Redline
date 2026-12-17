@@ -32,6 +32,7 @@ import { useShell, type PanelId } from "./shell/ShellContext";
 import { LAYOUT_PRESETS } from "./shell/layouts";
 import { TOOL_GROUPS, isEnabled } from "./toolList";
 import { useModalEscape } from "./useModalEscape";
+import { useT } from "./useT";
 
 const MOD = navigator.platform.toLowerCase().includes("mac") ? "⌘" : "Ctrl";
 let recentCommandIds: string[] = [];
@@ -56,6 +57,7 @@ function flattenOutline(
 }
 
 export function CommandPaletteDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const t = useT();
   const shell = useShell();
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
   const documents = useDocumentsStore((s) => s.documents);
@@ -567,11 +569,11 @@ export function CommandPaletteDialog({ open, onClose }: { open: boolean; onClose
         className="modal modal-wide"
         role="dialog"
         aria-modal="true"
-        aria-label="Command Palette"
+        aria-label={t("palette.title")}
         onClick={(e) => e.stopPropagation()}
       >
         <header className="modal-head">
-          <strong>Command Palette</strong>
+          <strong>{t("palette.title")}</strong>
           <span className="spacer" />
           <span className="hint">
             {filtered.length} {filtered.length === 1 ? "command" : "commands"}
@@ -583,8 +585,8 @@ export function CommandPaletteDialog({ open, onClose }: { open: boolean; onClose
               ref={inputRef}
               type="text"
               className="pnl-input"
-              placeholder="Type a command, tool, panel, or :page…"
-              aria-label="Search commands"
+              placeholder={t("palette.placeholder")}
+              aria-label={t("palette.title")}
               value={query}
               autoFocus
               onChange={(e) => setQuery(e.target.value)}
@@ -648,7 +650,7 @@ export function CommandPaletteDialog({ open, onClose }: { open: boolean; onClose
                       alignItems: "center",
                       gap: 8,
                       width: "100%",
-                      textAlign: "left",
+                      textAlign: "start",
                       padding: "6px 8px",
                       border: "none",
                       borderRadius: 4,

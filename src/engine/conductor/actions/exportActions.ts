@@ -24,6 +24,7 @@ import { useWatermarkStore } from "../../../state/watermarkStore";
 import { useXfdfVaultStore } from "../../../state/xfdfVaultStore";
 import { useSpacesStore } from "../../../state/spacesStore";
 import { useStitchStore } from "../../../state/stitchStore";
+import { useModel3DStore } from "../../../state/model3dStore";
 import { useFlagsStore } from "../../../state/flagsStore";
 import { useLinksStore } from "../../../state/linksStore";
 
@@ -296,6 +297,7 @@ export function registerExportActions(): void {
         // keys, and caught the half-fix that gave Save its stitching and left
         // the conductor — the AI, MCP and Action Wizard route — without it.
         stitch: useStitchStore.getState().ofDoc(id),
+        model3d: useModel3DStore.getState().ofDoc(id),
         xfdfVault: useXfdfVaultStore.getState().ofDoc(id),
         // Only when edited — see DocRuntime.outlineEdited.
         bookmarks: rt.outlineEdited ? rt.outline ?? [] : undefined,

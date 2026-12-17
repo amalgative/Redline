@@ -20,6 +20,8 @@ interface LayoutStore {
   /** Markups List column display order (ids). Columns not listed keep their
    *  natural order after the listed ones (so new columns append at the end). */
   markupColOrder: string[];
+  /** Custom column widths (id -> CSS px). Absent id uses natural column width. */
+  markupColWidths: Record<string, number>;
   /** Markups List sort column id, or null for natural (insertion) order. */
   markupsSortCol: string | null;
   /** Sort direction: 1 = ascending, -1 = descending. */
@@ -40,8 +42,19 @@ interface LayoutStore {
   setMarkupSort: (id: string | null, dir: 1 | -1) => void;
   /** Group the Markups List by a column (null = no grouping). */
   setMarkupsGroupBy: (id: string | null) => void;
+  /** Set a Markups List column's explicit pixel width (null clears to auto). */
+  setMarkupColWidth: (id: string, width: number | null) => void;
+  /** Reset all custom Markups List column widths to auto. */
+  resetMarkupColWidths: () => void;
   /** Replace the Markups List's whole arrangement at once — applying a saved view. */
-  applyMarkupArrangement: (a: { colVis: Record<string, boolean>; colOrder: string[]; sortCol: string | null; sortDir: 1 | -1; groupBy: string | null }) => void;
+  applyMarkupArrangement: (a: {
+    colVis: Record<string, boolean>;
+    colOrder: string[];
+    sortCol: string | null;
+    sortDir: 1 | -1;
+    groupBy: string | null;
+    colWidths?: Record<string, number>;
+  }) => void;
 }
 
 export const MARKUPS_MIN_H = 80;
@@ -50,12 +63,16 @@ export const MARKUPS_MAX_H = 700;
 export const PAGES_THUMB_MIN = 60;
 export const PAGES_THUMB_MAX = 260;
 
+export const MARKUP_COL_MIN_W = 48;
+export const MARKUP_COL_MAX_W = 600;
+
 export const useLayoutStore = create<LayoutStore>((set) => ({
   markupsCollapsed: true,
   markupsHeight: 220,
   pagesThumbSize: 120,
   markupColVis: {},
   markupColOrder: [],
+  markupColWidths: {},
   markupsSortCol: null,
   markupsSortDir: 1,
   markupsGroupBy: null,
@@ -68,16 +85,25 @@ export const useLayoutStore = create<LayoutStore>((set) => ({
   setMarkupColVis: (id, visible) =>
     set((s) => ({ markupColVis: { ...s.markupColVis, [id]: visible } })),
   setMarkupColOrder: (ids) => set({ markupColOrder: ids }),
+  setMarkupColWidth: (id, width) =>
+    set((s) => {
+      const next = { ...s.markupColWidths };
+      if (width === null || !Number.isFinite(width)) delete next[id];
+      else next[id] = Math.round(Math.max(MARKUP_COL_MIN_W, Math.min(MARKUP_COL_MAX_W, width)));
+      return { markupColWidths: next };
+    }),
+  resetMarkupColWidths: () => set({ markupColWidths: {} }),
   setMarkupsGroupBy: (id) => set({ markupsGroupBy: id }),
   // ⚠ Copies: the store must never share an array or a map with the view it was applied from.
   applyMarkupArrangement: (a) =>
-    set({
+    set((s) => ({
       markupColVis: { ...a.colVis },
       markupColOrder: [...a.colOrder],
+      markupColWidths: a.colWidths ? { ...a.colWidths } : s.markupColWidths,
       markupsSortCol: a.sortCol,
       markupsSortDir: a.sortCol === null ? 1 : a.sortDir,
       markupsGroupBy: a.groupBy,
-    }),
+    })),
   setMarkupSort: (id, dir) => set({ markupsSortCol: id, markupsSortDir: id === null ? 1 : dir }),
   cycleMarkupSort: (id) =>
     set((s) => {

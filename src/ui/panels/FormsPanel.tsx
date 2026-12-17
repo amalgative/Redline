@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { PanelTitle } from "./PanelTitle";
 import { revealOnPage } from "../../engine/viewport/revealOnPage";
 import type { DockviewPanelApi } from "dockview-react";
 import { useDockOrientation } from "./useDockOrientation";
@@ -932,7 +933,7 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
   return (
     <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`}>
       <div className="pnl-head">
-        <span className="pnl-title">Forms</span>
+        <span className="pnl-title"><PanelTitle id="panel.forms" /></span>
         {/* Widgets vs FIELDS: a radio group is several widgets and one question,
             and the count a user filling the form recognises is the question. */}
         <span className="pnl-count">

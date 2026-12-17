@@ -41,6 +41,7 @@ const EXEMPT: Record<string, string> = {
   // `panelMenu.test.ts`, including the preventDefault rule this file checks —
   // which it holds as a pure predicate rather than a regex over a handler.
   "panelMenu.tsx": "the background-menu helper — it builds items for panels, it is not one",
+  "PanelTitle.tsx": "shared translated header title helper for panels, not a listing panel",
   "AiPanel.tsx": "a transcript; its turns are not objects with verbs",
   "BottomSheet.tsx": "a container for other panels",
   // ⚠⚠ REASON CORRECTED 2026-08-04. It read "a read-only property sheet, not a

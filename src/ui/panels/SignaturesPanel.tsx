@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { PanelTitle } from "./PanelTitle";
 import { revealOnPage } from "../../engine/viewport/revealOnPage";
 import type { DockviewPanelApi } from "dockview-react";
 import { useDockOrientation } from "./useDockOrientation";
@@ -292,7 +293,7 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
   return (
     <div className="pnl-wrap" ref={wrapRef}>
       <div className="pnl-head">
-        <span className="pnl-title">Signatures</span>
+        <span className="pnl-title"><PanelTitle id="panel.signatures" /></span>
         <span className="pnl-count">
           {signed.length} signed{unsigned.length ? ` · ${unsigned.length} awaiting` : ""}
         </span>

@@ -69,12 +69,17 @@ export async function runBatchOcr(
   opts: BatchOcrSettings,
   deps: BatchOcrDeps,
   onProgress?: (index: number, total: number, name: string) => void,
+  signal?: AbortSignal,
 ): Promise<BatchResult> {
   const results: BatchFileResult[] = [];
   const files: { name: string; bytes: Uint8Array }[] = [];
 
   for (let i = 0; i < inputs.length; i++) {
     const input = inputs[i];
+    if (signal?.aborted) {
+      results.push({ input: input.name, outputs: [], error: "cancelled" });
+      continue;
+    }
     onProgress?.(i, inputs.length, input.name);
     let doc: BatchOcrDocLoader | null = null;
     try {
@@ -100,9 +105,11 @@ export async function runBatchOcr(
           write: async (bytes) => {
             written = bytes;
           },
+          onProgress: (done, pageTotal) =>
+            onProgress?.(i, inputs.length, `${input.name} (p.${Math.min(done + 1, pageTotal)}/${pageTotal})`),
           deskew: deps.deskew,
         },
-        { targetDpi: opts.dpi, deskew: opts.deskew },
+        { targetDpi: opts.dpi, deskew: opts.deskew, signal },
       );
       if (written) {
         files.push({ name: input.name, bytes: written });

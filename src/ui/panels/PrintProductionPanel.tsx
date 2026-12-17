@@ -1,4 +1,5 @@
 import { useEffect, useReducer, useRef, useState } from "react";
+import { PanelTitle } from "./PanelTitle";
 import {
   applyPageBoxes,
   inspectPageBoxes,
@@ -235,7 +236,7 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
   return (
     <div className="panel" data-testid="print-production-panel" onContextMenu={bgMenu.open}>
       <div className="pnl-head">
-        <span>Print Production</span>
+        <span><PanelTitle id="panel.print-production" /></span>
       </div>
       <div className="pnl-body">
         <div className="pnl-section" data-testid="pp-output-preview">
