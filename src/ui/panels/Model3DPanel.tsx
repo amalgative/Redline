@@ -76,6 +76,15 @@ import { describeIfc, IFC_NO_GEOMETRY, looksLikeIfc, readIfc } from "../../engin
 import { type IfcMeshPart, type IfcStoreyInfo } from "../../engine/model3d/ifcGeometry";
 import { extractIfcMeshesAsync } from "../../engine/model3d/ifcGeometryWorker";
 import { looksLikeAmbd, readAmbd } from "../../engine/model3d/ambd";
+import { projectSectionCutTo2D } from "../../engine/model3d/sectionProjection";
+import {
+  buildAmbdDiffColorMap,
+  buildPinsFromAmbdDiff,
+  diffAmbdModels,
+  mergeAmbdDiffMeshes,
+  type AmbdDiffFilter,
+  type AmbdDiffResult,
+} from "../../engine/model3d/ambdDiff";
 import { exportPinsToBcfZip, importPinsFromBcfZip } from "../../engine/model3d/bcf";
 import { clashesToPins, runBimClashCheck } from "../../engine/model3d/clashCheck";
 import {
@@ -383,6 +392,11 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
     setSchedDoc(null);
     setSchedDates([]);
     setSchedIdx(0);
+    activeAmbdBytesRef.current = null;
+    baseAmbdPartsRef.current = [];
+    setAmbdDiff(null);
+    setAmbdDiffFilter("all");
+    viewRef.current?.applyNodeColors(null);
     viewRef.current?.setMeasurePoints([]);
     const persisted = useModel3DStore.getState().entryOf(activeDocIdRef.current, label);
     setSection(persisted.section);
@@ -402,6 +416,8 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
         viewRef.current?.clear();
         return;
       }
+      activeAmbdBytesRef.current = bytes;
+      baseAmbdPartsRef.current = read.parts;
       if (read.parts.length > 0 && viewRef.current) {
         viewRef.current.loadMeshes(read.parts);
         viewRef.current.setProjection(persisted.projection);
@@ -528,6 +544,38 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const bcfFileRef = useRef<HTMLInputElement>(null);
   const schedFileRef = useRef<HTMLInputElement>(null);
+  const ambdDiffFileRef = useRef<HTMLInputElement>(null);
+  const activeAmbdBytesRef = useRef<Uint8Array | null>(null);
+  const baseAmbdPartsRef = useRef<IfcMeshPart[]>([]);
+  const [ambdDiff, setAmbdDiff] = useState<AmbdDiffResult | null>(null);
+  const [ambdDiffFilter, setAmbdDiffFilter] = useState<AmbdDiffFilter>("all");
+  const onPickAmbdDiff = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const compBytes = new Uint8Array(await file.arrayBuffer());
+      const baseBytes =
+        activeAmbdBytesRef.current ??
+        new TextEncoder().encode(JSON.stringify({ name: active?.label ?? "Baseline", levels: [], elements: [] }));
+      const diff = diffAmbdModels(baseBytes, compBytes, active?.label ?? "Current BIM", file.name);
+      if (!diff) {
+        setProblem(`Could not parse "${file.name}" as Draft BIM (.ambd) JSON.`);
+        return;
+      }
+      const compRead = readAmbd(compBytes);
+      if (compRead.ok && viewRef.current) {
+        const merged = mergeAmbdDiffMeshes(baseAmbdPartsRef.current, compRead.parts, diff);
+        if (merged.length > 0) viewRef.current.loadMeshes(merged);
+        viewRef.current.applyNodeColors(buildAmbdDiffColorMap(diff, "all"));
+      }
+      setAmbdDiffFilter("all");
+      setAmbdDiff(diff);
+      setStatus(diff.summaryLine);
+    } catch (err) {
+      setProblem(`BIM diff failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
   const onPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
@@ -1064,6 +1112,14 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
           className="pnl-hidden-file"
           onChange={(e) => void onPick4D(e)}
         />
+        <input
+          ref={ambdDiffFileRef}
+          type="file"
+          accept=".ambd,.json,application/json"
+          data-testid="m3d-ambd-diff-file"
+          className="pnl-hidden-file"
+          onChange={(e) => void onPickAmbdDiff(e)}
+        />
       </div>
 
       {/* ⚠⚠ The BACKGROUND surface. `bgMenu.open` ignores an event a row has
@@ -1406,7 +1462,126 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
             >
               Open Draft BIM
             </button>
+            <button
+              type="button"
+              className="pnl-btn pnl-btn--sm"
+              data-testid="m3d-project-cut-2d"
+              disabled={!activeDocId || !active.hasGeometry}
+              title="Project the current horizontal 3D section cut into 2D PDF linework"
+              onClick={() => {
+                if (!activeDocId) return;
+                const parts = viewRef.current?.getMeshParts() ?? [];
+                if (parts.length === 0) {
+                  setStatus("No 3D mesh geometry loaded to project.");
+                  return;
+                }
+                const doc = useDocumentsStore.getState().getActive();
+                const page = Math.max(0, doc?.currentPage ?? 0);
+                const rt = docRegistry.get(activeDocId);
+                const sz = rt?.pages.get(page);
+                const sc = sceneOf(useSceneStore.getState(), activeDocId);
+                const projected = projectSectionCutTo2D({
+                  parts,
+                  box: viewRef.current?.getModelBox() ?? null,
+                  section,
+                  page,
+                  pageSize: { width: sz?.width ?? 612, height: sz?.height ?? 792 },
+                  layerId: sc.activeLayerId,
+                  author: currentAuthor(),
+                });
+                if (projected.markups.length === 0) {
+                  setStatus(`No triangles intersected cut plane at Y=${projected.cutElevation}.`);
+                  return;
+                }
+                history.execute(new AddMarkupsCommand(activeDocId, projected.markups, "Project 3D Section Cut"));
+                useSceneStore.getState().setSelection(activeDocId, projected.markups.map((m) => m.id));
+                setStatus(
+                  `Projected ${projected.segmentsCount} section segment${projected.segmentsCount === 1 ? "" : "s"} (${projected.elementsCount} element${projected.elementsCount === 1 ? "" : "s"}) to page ${page + 1}.`,
+                );
+              }}
+            >
+              Project Cut 2D
+            </button>
+            <button
+              type="button"
+              className="pnl-btn pnl-btn--sm"
+              data-testid="m3d-ambd-diff-btn"
+              title="Compare loaded BIM against another Draft .ambd revision file"
+              onClick={() => ambdDiffFileRef.current?.click()}
+            >
+              Compare .ambd…
+            </button>
           </div>
+          {ambdDiff ? (
+            <div className="m3d-props" data-testid="m3d-ambd-diff-summary">
+              <div className="pnl-kv">
+                <span>{ambdDiff.summaryLine}</span>
+                <span className="pnl-btnrow">
+                  <button
+                    type="button"
+                    className="pnl-btn pnl-btn--sm"
+                    disabled={!activeDocId || ambdDiff.added.length + ambdDiff.modified.length + ambdDiff.removed.length === 0}
+                    onClick={() => {
+                      if (!activeDocId) return;
+                      const doc = useDocumentsStore.getState().getActive();
+                      const page = Math.max(0, doc?.currentPage ?? 0);
+                      const rt = docRegistry.get(activeDocId);
+                      const sz = rt?.pages.get(page);
+                      const sc = sceneOf(useSceneStore.getState(), activeDocId);
+                      const diffPins = buildPinsFromAmbdDiff(ambdDiff, {
+                        page,
+                        pageSize: { width: sz?.width ?? 612, height: sz?.height ?? 792 },
+                        layerId: sc.activeLayerId,
+                        author: currentAuthor(),
+                      });
+                      if (diffPins.length === 0) return;
+                      history.execute(new AddMarkupsCommand(activeDocId, diffPins, "Pin BIM Diffs"));
+                      useSceneStore.getState().setSelection(activeDocId, diffPins.map((m) => m.id));
+                      setStatus(`Pinned ${diffPins.length} BIM revision change${diffPins.length === 1 ? "" : "s"} on page ${page + 1}.`);
+                    }}
+                  >
+                    Pin Diffs
+                  </button>
+                  <button
+                    type="button"
+                    className="pnl-btn pnl-btn--sm"
+                    onClick={() => {
+                      if (viewRef.current) {
+                        if (baseAmbdPartsRef.current.length > 0) viewRef.current.loadMeshes(baseAmbdPartsRef.current);
+                        viewRef.current.applyNodeColors(null);
+                      }
+                      setAmbdDiffFilter("all");
+                      setAmbdDiff(null);
+                    }}
+                  >
+                    Clear
+                  </button>
+                </span>
+              </div>
+              <div className="pnl-btnrow">
+                {(["all", "added", "modified", "removed"] as const).map((kind) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    className={`pnl-btn pnl-btn--sm${ambdDiffFilter === kind ? " active" : ""}`}
+                    data-testid={`m3d-diff-filter-${kind}`}
+                    onClick={() => {
+                      setAmbdDiffFilter(kind);
+                      viewRef.current?.applyNodeColors(buildAmbdDiffColorMap(ambdDiff, kind));
+                    }}
+                  >
+                    {kind === "all"
+                      ? "All"
+                      : kind === "added"
+                        ? `Added (${ambdDiff.added.length})`
+                        : kind === "modified"
+                          ? `Modified (${ambdDiff.modified.length})`
+                          : `Removed (${ambdDiff.removed.length})`}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
           {schedDoc && schedDates.length > 0 ? (
             <div className="m3d-4d-scrub" data-testid="m3d-4d-scrub">
               <div className="pnl-kv">

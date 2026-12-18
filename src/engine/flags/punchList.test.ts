@@ -2,9 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PDFArray, PDFDict, PDFDocument, PDFName } from "pdf-lib";
 import {
+  applyPunchUpdatesToMarkups,
   buildPunchListPdf,
   collectPunchItems,
+  exportPunchListCsv,
   pairBeforeAfterPhotos,
+  parsePunchUpdatesCsv,
   summarizePunchItems,
 } from "./punchList.ts";
 import type { FlagMarkup, MarkupPhoto } from "../scene/markup.ts";
@@ -118,4 +121,66 @@ test("buildPunchListPdf embeds before/after photos and clickable /Link jump-back
   const dest = dict.lookup(PDFName.of("Dest"), PDFArray);
   // Punch item was on logical page 1 of source -> now page index 2 after 1 prepended report page
   assert.equal(dest.get(0), loaded.getPages()[2]!.ref);
+});
+
+test("exportPunchListCsv, parsePunchUpdatesCsv, and applyPunchUpdatesToMarkups round-trip edits cleanly", () => {
+  const baseFlag: Omit<FlagMarkup, "id" | "page" | "label" | "punch"> = {
+    type: "flag",
+    layerId: null,
+    author: "Inspector",
+    createdAt: 100,
+    subject: "Punch",
+    strokeColor: "#ef4a4a",
+    strokeWidth: 1.5,
+    strokeOpacity: 1,
+    fillColor: "#ef4a4a",
+    fillOpacity: 1,
+    lineStyle: "solid",
+    x: 120,
+    y: 340,
+    width: 34,
+    height: 15,
+  };
+  const m1: FlagMarkup = {
+    ...baseFlag,
+    id: "f-csv-1",
+    page: 0,
+    label: "Touch-up paint",
+    comments: "Needs 2nd coat",
+    punch: { number: "P-01", trade: "Finishes", assignee: "Alex", priority: "low", punchStatus: "open", dueDate: "2026-12-20" },
+  };
+  const m2: FlagMarkup = {
+    ...baseFlag,
+    id: "f-csv-2",
+    page: 1,
+    label: "Valve tag",
+    comments: "Tag missing, verify",
+    punch: { number: "P-02", trade: "Plumbing", assignee: "Pat", priority: "high", punchStatus: "in_progress" },
+  };
+
+  const items = collectPunchItems([m1, m2]);
+  const csv = exportPunchListCsv(items, (p) => (p === 0 ? "A-101" : "P-101"));
+  assert.match(csv, /^ID,Number,Title,Sheet,Status,Trade,Priority,Assignee,Due Date,Comments/m);
+  assert.match(csv, /,Needs 2nd coat\n/);
+  assert.match(csv, /"Tag missing, verify"/);
+
+  const editedCsv = [
+    "ID,Number,Status,Priority,Assignee,Due Date,Comments",
+    'f-csv-1,P-01,ready_for_review,high,Jordan,2026-12-28,"Repainted, ready for inspection"',
+    ",P-02,Verified,critical,Dana,,",
+  ].join("\n");
+
+  const parsed = parsePunchUpdatesCsv(editedCsv);
+  assert.deepEqual(parsed.errors, []);
+  assert.equal(parsed.updates.length, 2);
+
+  const applied = applyPunchUpdatesToMarkups([m1, m2], parsed.updates);
+  assert.equal(applied.updatedCount, 2);
+  assert.equal(applied.after[0]!.punch?.punchStatus, "ready_for_review");
+  assert.equal(applied.after[0]!.punch?.priority, "high");
+  assert.equal(applied.after[0]!.punch?.assignee, "Jordan");
+  assert.equal(applied.after[0]!.comments, "Repainted, ready for inspection");
+  assert.equal(applied.after[1]!.punch?.punchStatus, "verified");
+  assert.equal(applied.after[1]!.punch?.priority, "critical");
+  assert.equal(m1.punch?.punchStatus, "open");
 });

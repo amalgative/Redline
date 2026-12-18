@@ -2,6 +2,7 @@ import type { Markup } from "../scene/markup";
 import type { ScaleCalibration } from "./calibration";
 import { UnitsSchema, type Units } from "../settings/schema";
 import { buildLegend, type Legend, type LegendRow } from "./legend";
+import { evaluateAssemblyForMarkup, type TakeoffAssembly } from "./assemblies";
 
 /**
  * **A legend as a PLACED MARKUP** — §141 *"dynamic legends (live summary tables on page)"* and
@@ -79,6 +80,7 @@ export function resolveLegend(
   all: readonly Markup[],
   calFor: (page: number) => ScaleCalibration | undefined,
   units: Units | null,
+  assemblies?: readonly TakeoffAssembly[],
 ): Legend {
   const scoped = legendScopeMarkups(m, all);
   // ⚠ Clamped: `maxRows` arrives from files too, and NaN or 1e9 would be a legend of every row or none.
@@ -89,7 +91,64 @@ export function resolveLegend(
     const counted = buildLegend(scoped, undefined, UnitsSchema.parse({}), { measurementsOnly: m.measurementsOnly, maxRows });
     return { rows: counted.rows.map((r) => ({ ...r, total: null })), hiddenRows: counted.hiddenRows };
   }
-  return buildLegend(scoped, (x) => calFor(x.page), units, { measurementsOnly: m.measurementsOnly, maxRows });
+  const hasAssignedAssembly =
+    Boolean(assemblies?.length) && scoped.some((item) => Boolean(item.assemblyId));
+  if (!hasAssignedAssembly) {
+    return buildLegend(scoped, (x) => calFor(x.page), units, { measurementsOnly: m.measurementsOnly, maxRows });
+  }
+
+  const base = buildLegend(scoped, (x) => calFor(x.page), units, {
+    measurementsOnly: m.measurementsOnly,
+    maxRows: Number.MAX_SAFE_INTEGER,
+  });
+  const byAsmId = new Map(assemblies!.map((a) => [a.id, a]));
+  const agg = new Map<
+    string,
+    { label: string; unit: string; color: string; quantity: number; cost: number; markupIds: Set<string> }
+  >();
+  for (const item of scoped) {
+    if (!item.assemblyId) continue;
+    const asm = byAsmId.get(item.assemblyId);
+    if (!asm) continue;
+    const pCal = calFor(item.page);
+    const lines = evaluateAssemblyForMarkup(
+      asm,
+      item,
+      pCal ? { default: pCal, pages: {}, regions: [] } : null,
+    );
+    for (const line of lines) {
+      const key = `${line.assemblyId}::${line.componentId}`;
+      const existing = agg.get(key);
+      if (!existing) {
+        agg.set(key, {
+          label: `${line.assemblyName}: ${line.componentName}`,
+          unit: line.unit,
+          color: item.strokeColor,
+          quantity: line.quantity,
+          cost: line.totalCost ?? 0,
+          markupIds: new Set([item.id]),
+        });
+      } else {
+        existing.quantity = Number((existing.quantity + line.quantity).toFixed(4));
+        existing.cost = Number((existing.cost + (line.totalCost ?? 0)).toFixed(2));
+        existing.markupIds.add(item.id);
+      }
+    }
+  }
+  const asmRows: LegendRow[] = [...agg.values()].map((entry) => ({
+    subject: entry.label,
+    color: entry.color,
+    count: entry.markupIds.size,
+    total:
+      entry.cost > 0
+        ? `${entry.quantity} ${entry.unit} ($${entry.cost.toFixed(2)})`
+        : `${entry.quantity} ${entry.unit}`,
+  }));
+  const combined = [...base.rows, ...asmRows];
+  return {
+    rows: combined.slice(0, maxRows),
+    hiddenRows: Math.max(0, combined.length - maxRows),
+  };
 }
 
 /** One thing to draw, in canonical space (y-up). Text `y` is the BASELINE. */

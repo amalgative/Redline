@@ -1,13 +1,16 @@
 import { useMemo, useRef, useState } from "react";
 import {
   BUILTIN_TAKEOFF_ASSEMBLIES,
+  CSI_MASTERFORMAT_PACKS,
   exportCostCatalogCsv,
   importCostCatalogCsv,
+  mergeCsiPackAssemblies,
   parseAssembliesJson,
   resolveAssemblies,
   serializeAssembliesJson,
   validateAssemblyFormula,
   type AssemblyComponent,
+  type CsiPackId,
   type TakeoffAssembly,
 } from "../../engine/measure/assemblies";
 import { pickSaveAnyFile, writeFileBytes } from "../../ipc/commands";
@@ -36,6 +39,7 @@ export function AssembliesSettings() {
   const customIds = useMemo(() => new Set(customAssemblies.map((a) => a.id)), [customAssemblies]);
 
   const [editing, setEditing] = useState<TakeoffAssembly | null>(null);
+  const [csiPackId, setCsiPackId] = useState<CsiPackId>(CSI_MASTERFORMAT_PACKS[0]!.id);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -231,6 +235,37 @@ export function AssembliesSettings() {
             if (f) void handleImportFile(f);
           }}
         />
+      </div>
+
+      <div className="pnl-btnrow">
+        <select
+          className="pnl-select"
+          data-testid="asm-csi-pack-select"
+          aria-label="CSI MasterFormat assembly pack"
+          value={csiPackId}
+          onChange={(e) => setCsiPackId(e.target.value as CsiPackId)}
+        >
+          {CSI_MASTERFORMAT_PACKS.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.label}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          className="tool"
+          data-testid="asm-load-csi-btn"
+          onClick={() => {
+            const res = mergeCsiPackAssemblies(customAssemblies, csiPackId);
+            saveCustom(res.assemblies);
+            setErrMsg(null);
+            setStatusMsg(
+              `Loaded ${res.packLabel}: ${res.addedCount} added${res.updatedCount ? `, ${res.updatedCount} updated` : ""}.`,
+            );
+          }}
+        >
+          Load CSI Pack
+        </button>
       </div>
 
       {errMsg && <p className="colcfg-err">{errMsg}</p>}

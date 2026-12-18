@@ -19,6 +19,7 @@ import { useServerAuthStore } from "../../state/serverAuthStore";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { confirmAction } from "../../state/confirmStore";
 import { hasTauri, openSuiteUrl, pickSaveAnyFile, pickSavePdf, writeFileBytes } from "../../ipc/commands";
+import { saveOfflineFieldPack } from "../../engine/pwa/offlineFieldPack";
 import {
   buildDraftHandoffUrls,
   buildDraftPickupPackage,
@@ -256,6 +257,7 @@ function OpenPlanroom() {
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set());
   const [filter, setFilter] = useState("");
   const [signoffOpen, setSignoffOpen] = useState(false);
+  const [syncingFolder, setSyncingFolder] = useState<string | null>(null);
   const session = currentPlanroomSession();
   if (!summary || !session) return <p className="pnl-note" data-testid="planroom-loading">{problem ?? "Reading the Plan Room…"}</p>;
   const signoffs = parseSignoffFromChatMessages(chat);
@@ -309,6 +311,59 @@ function OpenPlanroom() {
   const openMenu = (e: React.MouseEvent, items: ContextMenuItem[]) => { e.preventDefault(); e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, items }); };
   const report = (r: { ok: boolean; message?: string } | undefined) => { setNote(r && !r.ok ? (r.message ?? "Refused.") : null); void refreshPlanroom(); };
 
+  const syncFolderOffline = async (folderPath: string) => {
+    const folderNodes = tree.filter(
+      (fld) => fld.path === folderPath || (folderPath === "/" ? true : fld.path.startsWith(`${folderPath}/`)),
+    );
+    const seen = new Set<string>();
+    const files: PlanroomFileSummary[] = [];
+    for (const fld of folderNodes) {
+      for (const f of fld.files) {
+        if (!seen.has(f.fileId)) {
+          seen.add(f.fileId);
+          files.push(f);
+        }
+      }
+    }
+    if (files.length === 0) {
+      setNote(`No files in folder "${folderPath}" to cache offline.`);
+      return;
+    }
+    setSyncingFolder(folderPath);
+    let savedCount = 0;
+    let failedCount = 0;
+    try {
+      const { PDFDocument } = await import("pdf-lib");
+      for (const f of files) {
+        const got = await fetchVersionBytes(f.fileId, f.currentVersion);
+        if (!got.ok) {
+          failedCount++;
+          continue;
+        }
+        let pageCount = 1;
+        try {
+          const loaded = await PDFDocument.load(got.bytes, { ignoreEncryption: true });
+          pageCount = Math.max(1, loaded.getPageCount());
+        } catch {
+          pageCount = 1;
+        }
+        await saveOfflineFieldPack({
+          id: `planroom:${summary.planroomId}:${f.fileId}`,
+          name: f.name,
+          pageCount,
+          bytes: got.bytes,
+        });
+        savedCount++;
+      }
+      setNote(
+        `Cached ${savedCount} file${savedCount === 1 ? "" : "s"} from "${folderPath === "/" ? "Root" : folderPath}" for offline field access` +
+          (failedCount > 0 ? ` (${failedCount} failed).` : "."),
+      );
+    } finally {
+      setSyncingFolder(null);
+    }
+  };
+
   const folderItems = (path: string): ContextMenuItem[] => [
     ...(may("addFile") ? [{ label: "Add files here…", onClick: () => openPlanroomDialog({ kind: "add", folder: path }) }] : []),
     ...(may("editFolders") ? [
@@ -318,6 +373,7 @@ function OpenPlanroom() {
         { label: "Delete (only when empty)", disabled: !folderIsEmpty(summary, path), onClick: () => void session.deleteFolder(path).then(report) },
       ] : []),
     ] : []),
+    { label: "Sync Folder Offline", onClick: () => void syncFolderOffline(path) },
     { label: "Refresh", separatorBefore: true, onClick: () => void refreshPlanroom() },
   ];
 
@@ -544,7 +600,20 @@ function OpenPlanroom() {
                     {folder.path === "/" ? "Root" : folder.name}
                   </span>
                 </button>
-                {folder.files.length === 0 ? <span className="hint">empty</span> : null}
+                {folder.files.length === 0 ? (
+                  <span className="hint">empty</span>
+                ) : (
+                  <button
+                    type="button"
+                    className="pnl-linkbtn"
+                    data-testid="planroom-sync-folder-offline"
+                    disabled={syncingFolder !== null}
+                    title="Cache all files in this folder into IndexedDB Offline Field Packs"
+                    onClick={() => void syncFolderOffline(folder.path)}
+                  >
+                    {syncingFolder === folder.path ? "Syncing…" : "Sync Offline"}
+                  </button>
+                )}
               </div>
               {!isCollapsed && (
                 <ul className="pnl-list">

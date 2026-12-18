@@ -19,7 +19,15 @@ import { readSequenceSheet, sequenceSnapshotToScheduleModel } from "../../ipc/se
 import { renderSequenceToPdf } from "../../engine/export/sequenceConvert";
 import { revealOnPage } from "../../engine/viewport/revealOnPage";
 import { useDocumentsStore } from "../../state/documentsStore";
-import { useSceneStore } from "../../state/sceneStore";
+import { EMPTY_SCENE, useSceneStore } from "../../state/sceneStore";
+import { useSignatureRequestStore } from "../../state/signatureRequestStore";
+import { useShell } from "../shell/ShellContext";
+import { collectPunchItems } from "../../engine/flags/punchList";
+import { markupBounds } from "../../engine/scene/markup";
+import {
+  buildProjectHubInbox,
+  type ProjectHubInboxFilter,
+} from "../../engine/collab/projectHubInbox";
 import { defaultSequenceServerUrl, loadStoredSequenceTarget, saveStoredSequenceTarget, tokenForSequenceServer } from "../SendToSequenceDialog";
 import { collectMentionsForUser, countUnreadMentions, type MentionInboxItem } from "../../engine/collab/mentionInbox";
 import {
@@ -65,6 +73,12 @@ export function CollabPanel() {
   const [guestName, setGuestName] = useState(() => readSavedGuestName());
   const [mentionsOpen, setMentionsOpen] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
+  const [hubOpen, setHubOpen] = useState(true);
+  const [hubFilter, setHubFilter] = useState<ProjectHubInboxFilter>("all");
+  const shell = useShell();
+  const signatureEnvelopes = useSignatureRequestStore((s) => s.envelopes);
+  const activeDocId = useDocumentsStore((s) => s.activeDocId);
+  const activeMarkups = useSceneStore((s) => (activeDocId ? s.scenes[activeDocId]?.markups : undefined) ?? EMPTY_SCENE.markups);
   const [seenMentionIds, setSeenMentionIds] = useState<string[]>(() => {
     try {
       const raw = typeof localStorage !== "undefined" ? localStorage.getItem("amalgative-seen-mentions-v1") : null;
@@ -529,6 +543,78 @@ export function CollabPanel() {
           })}
         </div>
       )}
+      {(() => {
+        const punchItems = collectPunchItems(activeMarkups);
+        const hubItems = buildProjectHubInbox({
+          mentions: mentionItems,
+          seenMentionIds,
+          punchItems,
+          punchDocId: activeDocId,
+          signatureEnvelopes,
+          filter: hubFilter,
+        });
+        return (
+          <div className="collab-mention-box" data-testid="collab-hub-inbox">
+            <div className="collab-mention-head">
+              <strong>Project Hub Inbox ({hubItems.length})</strong>
+              <button
+                type="button"
+                className="pnl-btn pnl-btn--sm"
+                onClick={() => setHubOpen((v) => !v)}
+              >
+                {hubOpen ? "Collapse" : "Expand"}
+              </button>
+            </div>
+            {hubOpen && (
+              <>
+                <div className="pnl-btnrow">
+                  {(["all", "mention", "punch", "signature"] as const).map((kind) => (
+                    <button
+                      key={kind}
+                      type="button"
+                      className={`pnl-btn pnl-btn--sm${hubFilter === kind ? " active" : ""}`}
+                      data-testid={`collab-hub-filter-${kind}`}
+                      onClick={() => setHubFilter(kind)}
+                    >
+                      {kind === "all" ? "All" : kind === "mention" ? "Mentions" : kind === "punch" ? "Punch" : "Signatures"}
+                    </button>
+                  ))}
+                </div>
+                {hubItems.length === 0 ? (
+                  <p className="hint">No pending mentions, open punch items, or signature requests.</p>
+                ) : (
+                  hubItems.slice(0, 12).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="collab-mention-row"
+                      onClick={() => {
+                        if (item.kind === "mention" && item.mention) {
+                          handleMentionJump(item.mention);
+                        } else if (item.kind === "punch" && item.docId && item.page !== undefined) {
+                          const target = activeMarkups.find((m) => m.id === item.markupId);
+                          if (item.markupId) useSceneStore.getState().setSelection(item.docId, [item.markupId]);
+                          revealOnPage({
+                            docId: item.docId,
+                            page: item.page,
+                            ...(target ? { rect: markupBounds(target) } : {}),
+                            mode: "fitPage",
+                          });
+                        } else if (item.kind === "signature") {
+                          if (!shell.isPanelOpen("signatures")) shell.togglePanel("signatures");
+                        }
+                      }}
+                    >
+                      <span><strong>[{item.badge}]</strong> {item.title}</span>
+                      <span className="hint">{item.detail}</span>
+                    </button>
+                  ))
+                )}
+              </>
+            )}
+          </div>
+        );
+      })()}
       <div className="pnl-sig-tabs" role="tablist" aria-label="Collaboration sections">
         <button
           type="button"

@@ -127,6 +127,43 @@ export function deleteMacroStep(id: string, index: number): void {
   updateSavedMacro(id, { steps: target.steps.filter((_, i) => i !== index) });
 }
 
+export function addMacroStep(
+  id: string,
+  actionName: string,
+  params?: Record<string, unknown>,
+): void {
+  const cleanName = actionName.trim();
+  const target = useSettingsStore.getState().settings.savedMacros.find((m) => m.id === id);
+  if (!target || !cleanName) return;
+  updateSavedMacro(id, {
+    steps: [
+      ...target.steps,
+      {
+        name: cleanName,
+        ...(params !== undefined ? { params } : {}),
+      },
+    ],
+  });
+}
+
+export function updateMacroStepParams(
+  id: string,
+  index: number,
+  params: Record<string, unknown> | undefined,
+): void {
+  const target = useSettingsStore.getState().settings.savedMacros.find((m) => m.id === id);
+  if (!target || index < 0 || index >= target.steps.length) return;
+  const nextSteps = target.steps.map((st, i) =>
+    i === index
+      ? {
+          name: st.name,
+          ...(params !== undefined ? { params } : {}),
+        }
+      : st,
+  );
+  updateSavedMacro(id, { steps: nextSteps });
+}
+
 export function upsertHotFolderConfig(cfg: SavedHotFolder): void {
   const clean: SavedHotFolder = {
     ...cfg,

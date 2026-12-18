@@ -41,6 +41,16 @@ export default defineConfig(async () => ({
     rollupOptions: {
       output: {
         manualChunks(id) {
+          if (id.includes("/src/engine/i18n/") || id.includes("\\src\\engine\\i18n\\")) return "engine-i18n";
+          if (id.includes("/src/engine/redaction/") || id.includes("\\src\\engine\\redaction\\")) return "engine-redaction";
+          if (
+            id.includes("/src/engine/export/") || id.includes("\\src\\engine\\export\\") ||
+            id.includes("/src/engine/forms/") || id.includes("\\src\\engine\\forms\\") ||
+            id.includes("/src/engine/sign/") || id.includes("\\src\\engine\\sign\\") ||
+            id.includes("/src/engine/model3d/") || id.includes("\\src\\engine\\model3d\\")
+          ) {
+            return "engine-pdf";
+          }
           if (!id.includes("node_modules")) return undefined;
           if (id.includes("node_modules/@pdf-lib/fontkit/")) return "vendor-fontkit";
           if (id.includes("node_modules/three/")) return "vendor-three";

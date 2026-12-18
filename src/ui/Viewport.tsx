@@ -68,6 +68,7 @@ import {
 import { conductor } from "../engine/conductor/conductor";
 import { formatLength } from "../engine/measure/format";
 import { measureLabelText } from "../engine/measure/labelText";
+import { resolveAssemblies } from "../engine/measure/assemblies";
 import { useCalibrationStore } from "../state/calibrationStore";
 import { type AidTheme } from "../engine/render/viewportAids";
 import {
@@ -1761,6 +1762,7 @@ export function Viewport({
       }
       // Layer- or markup-hidden markups aren't drawn (view toggle composes over layer).
       const units = useSettingsStore.getState().settings.units;
+      const assemblies = resolveAssemblies(useSettingsStore.getState().settings.takeoffAssemblies);
       const docCal = docIdRef.current ? useCalibrationStore.getState().ofDoc(docIdRef.current) : null;
       // Count markers show a per-subject running ordinal (1,2,3… like Bluebeam).
       const countSeq = new Map<string, number>();
@@ -1828,7 +1830,7 @@ export function Viewport({
         // which count), each measured at its own page's scale. Live every paint, never stored.
         const legend =
           m.type === "legend"
-            ? resolveLegend(m, markups, (p) => (docCal ? resolveCalibration(docCal, p) : undefined), units)
+            ? resolveLegend(m, markups, (p) => (docCal ? resolveCalibration(docCal, p) : undefined), units, assemblies)
             : undefined;
         drawMarkup(ctx, m, pvp, mh, { pass: "ink", measureLabel, segmentLabels, countIndex, hideText, invert, hairline, resolveMarkup, legend });
       }
@@ -2570,6 +2572,7 @@ export function Viewport({
       const invert = behavior.invertPageColors;
       const hairline = behavior.disableLineWeights;
       const units = useSettingsStore.getState().settings.units;
+      const assemblies = resolveAssemblies(useSettingsStore.getState().settings.takeoffAssemblies);
       const docCal = useCalibrationStore.getState().ofDoc(docId);
       const wm = useWatermarkStore.getState().ofDoc(docId);
       const hf = useHeaderFooterStore.getState().ofDoc(docId);
@@ -2607,7 +2610,7 @@ export function Viewport({
         const labelText = measureLabelText(m, docCal, units);
         const legend =
           m.type === "legend"
-            ? resolveLegend(m, markups, (p) => (docCal ? resolveCalibration(docCal, p) : undefined), units)
+            ? resolveLegend(m, markups, (p) => (docCal ? resolveCalibration(docCal, p) : undefined), units, assemblies)
             : undefined;
         drawMarkup(ctx, m, loupeVp, sh, {
           pass: "ink",

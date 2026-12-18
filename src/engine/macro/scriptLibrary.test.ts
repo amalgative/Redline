@@ -4,6 +4,7 @@ import { useSettingsStore } from "../../state/settingsStore.ts";
 import { parseSettings, SavedHotFolderSchema, SavedMacroSchema } from "../settings/schema.ts";
 import { settingsHistory } from "../settings/settingsHistory.ts";
 import {
+  addMacroStep,
   deleteHotFolderConfig,
   deleteMacroStep,
   deleteSavedMacro,
@@ -14,6 +15,7 @@ import {
   savedMacroToMacro,
   savedMacroToWorkflow,
   saveMacroToLibrary,
+  updateMacroStepParams,
   updateSavedMacro,
   upsertHotFolderConfig,
 } from "./scriptLibrary.ts";
@@ -79,6 +81,11 @@ test("scriptLibrary CRUD: save, update, move step, delete step, duplicate, delet
   const updated = useSettingsStore.getState().settings.savedMacros[0];
   assert.equal(updated.name, "Rotate Only");
   assert.equal(updated.continueOnError, true);
+
+  addMacroStep(saved.id, "page.rotate", { by: 180 });
+  assert.equal(useSettingsStore.getState().settings.savedMacros[0].steps.length, 2);
+  updateMacroStepParams(saved.id, 1, { by: 270 });
+  assert.deepEqual(useSettingsStore.getState().settings.savedMacros[0].steps[1]!.params, { by: 270 });
 
   const dup = duplicateSavedMacro(saved.id);
   assert.ok(dup);

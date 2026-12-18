@@ -9,6 +9,24 @@ import {
   readA11yFields,
   type A11yFieldState,
 } from "../engine/a11y/authorMetadata";
+import {
+  applyStructTagEdits,
+  readStructTagTree,
+  STRUCT_TAG_ROLES,
+  type StructTagMove,
+  type StructTagNode,
+} from "../engine/a11y/tagTree";
+
+interface EditableTagRow {
+  origPath: string;
+  curPath: string;
+  node: StructTagNode;
+}
+
+function parentPathOf(path: string): string {
+  const dot = path.lastIndexOf(".");
+  return dot >= 0 ? path.slice(0, dot) : "";
+}
 
 /**
  * `spec.md` §34 — **the accessibility facts a user can supply, and nowhere to invent
@@ -44,6 +62,11 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
   const [labels, setLabels] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [tagNodes, setTagNodes] = useState<EditableTagRow[]>([]);
+  const [tagEdits, setTagEdits] = useState<Record<string, string>>({});
+  const [altEdits, setAltEdits] = useState<Record<string, string>>({});
+  const [pendingMoves, setPendingMoves] = useState<StructTagMove[]>([]);
+  const [tagStatus, setTagStatus] = useState<string | null>(null);
   const readingOrderVisible = useReadAloudStore((s) => s.readingOrderVisible);
   const activeDoc = useDocumentsStore((s) => s.documents.find((d) => d.id === s.activeDocId) ?? null);
 
@@ -60,13 +83,21 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
     started.current = true;
     setError(null);
     setBusy(false);
+    setTagStatus(null);
+    setTagEdits({});
+    setAltEdits({});
+    setPendingMoves([]);
     if (!bytes) return;
     void (async () => {
       try {
-        const found = await readA11yFields(bytes.slice(0));
+        const [found, tree] = await Promise.all([
+          readA11yFields(bytes.slice(0)),
+          readStructTagTree(bytes.slice(0)),
+        ]);
         setFields(found);
         /* ⚠ Pre-filled from the EXISTING /TU only. A field with no label starts empty. */
         setLabels(Object.fromEntries(found.map((f) => [f.name, f.label ?? ""])));
+        setTagNodes(tree.map((node) => ({ origPath: node.path, curPath: node.path, node })));
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
       }
@@ -89,6 +120,81 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
       });
       onApply(r.bytes, describeA11yWrite(r));
       onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const hasPendingTagChanges =
+    Object.keys(tagEdits).length > 0 || Object.keys(altEdits).length > 0 || pendingMoves.length > 0;
+
+  const moveTagSibling = (rowIdx: number, direction: -1 | 1) => {
+    const target = tagNodes[rowIdx];
+    if (!target) return;
+    const pPath = parentPathOf(target.curPath);
+    const sameParent = tagNodes
+      .map((r, idx) => ({ r, idx }))
+      .filter(({ r }) => parentPathOf(r.curPath) === pPath);
+    const sibPos = sameParent.findIndex(({ idx }) => idx === rowIdx);
+    const swapPos = sibPos + direction;
+    if (sibPos < 0 || swapPos < 0 || swapPos >= sameParent.length) return;
+
+    const partner = sameParent[swapPos]!;
+    const aIdx = Math.min(rowIdx, partner.idx);
+    const bIdx = Math.max(rowIdx, partner.idx);
+    // Collect contiguous subtrees so nested children move together with their parent node.
+    const endOf = (startIdx: number, baseDepth: number) => {
+      let end = startIdx + 1;
+      while (end < tagNodes.length && tagNodes[end]!.node.depth > baseDepth) end++;
+      return end;
+    };
+    const aEnd = endOf(aIdx, tagNodes[aIdx]!.node.depth);
+    const bEnd = endOf(bIdx, tagNodes[bIdx]!.node.depth);
+    if (aEnd !== bIdx) return;
+
+    const blockA = tagNodes.slice(aIdx, aEnd);
+    const blockB = tagNodes.slice(bIdx, bEnd);
+    const oldPathA = tagNodes[aIdx]!.curPath;
+    const oldPathB = tagNodes[bIdx]!.curPath;
+    const reindexPrefix = (p: string, from: string, to: string) =>
+      p === from ? to : p.startsWith(`${from}.`) ? `${to}${p.slice(from.length)}` : p;
+    const nextRows = [
+      ...tagNodes.slice(0, aIdx),
+      ...blockB.map((r) => ({ ...r, curPath: reindexPrefix(r.curPath, oldPathB, oldPathA) })),
+      ...blockA.map((r) => ({ ...r, curPath: reindexPrefix(r.curPath, oldPathA, oldPathB) })),
+      ...tagNodes.slice(bEnd),
+    ];
+    setTagNodes(nextRows);
+    setPendingMoves((prev) => [...prev, { path: target.curPath, direction }]);
+  };
+
+  const applyTagChanges = async () => {
+    if (!bytes || !hasPendingTagChanges) return;
+    setBusy(true);
+    setError(null);
+    setTagStatus(null);
+    try {
+      const res = await applyStructTagEdits(bytes.slice(0), {
+        roleEdits: tagEdits,
+        altEdits,
+        moves: pendingMoves,
+      });
+      if (res.updatedCount > 0) {
+        const onlyRoles = Object.keys(altEdits).length === 0 && pendingMoves.length === 0;
+        const noun = onlyRoles ? "role" : "change";
+        const msg = `Updated ${res.updatedCount} structure tag ${noun}${res.updatedCount === 1 ? "" : "s"}.`;
+        onApply(res.bytes, msg);
+        const reloaded = await readStructTagTree(res.bytes.slice(0));
+        setTagNodes(reloaded.map((node) => ({ origPath: node.path, curPath: node.path, node })));
+        setTagEdits({});
+        setAltEdits({});
+        setPendingMoves([]);
+        setTagStatus(msg);
+      } else {
+        setTagStatus("No structure tags changed.");
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -187,6 +293,106 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
             field labels you type here. It also does not mark the file as PDF/UA: that is a claim,
             not a setting. Check what a document still lacks with Document ▸ Preflight ▸ PDF/UA-1.
           </p>
+
+          <div data-testid="a11y-tag-tree" className="opt-list">
+            <div className="pnl-toolbar" style={{ justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+              <strong>Structure Tag Tree ({tagNodes.length})</strong>
+              <button
+                type="button"
+                className="tool"
+                data-testid="a11y-apply-tags"
+                disabled={busy || !bytes || !hasPendingTagChanges}
+                onClick={() => void applyTagChanges()}
+              >
+                Apply Tag Changes
+              </button>
+            </div>
+            {tagNodes.length === 0 ? (
+              <p className="hint">No <code>/StructTreeRoot</code> tags present in this PDF yet. Use Document ▸ Save a Tagged Copy… to generate structure tags.</p>
+            ) : (
+              tagNodes.map((row, i) => {
+                const { node, origPath, curPath } = row;
+                const currentRole = tagEdits[origPath] ?? node.role;
+                const currentAlt = altEdits[origPath] ?? node.alt;
+                const roleChoices = STRUCT_TAG_ROLES.includes(node.role as (typeof STRUCT_TAG_ROLES)[number])
+                  ? STRUCT_TAG_ROLES
+                  : [node.role, ...STRUCT_TAG_ROLES];
+                const pPath = parentPathOf(curPath);
+                const sameParent = tagNodes.filter((r) => parentPathOf(r.curPath) === pPath);
+                const sibPos = sameParent.findIndex((r) => r.origPath === origPath);
+                return (
+                  <div className="frow" key={origPath}>
+                    <span style={{ paddingLeft: Math.min(node.depth, 5) * 12 }}>
+                      <code>/{currentRole}</code>{" "}
+                      <span className="hint">{node.title || `#${node.index + 1}`}</span>
+                    </span>
+                    <div className="pnl-btnrow">
+                      <select
+                        className="pnl-select"
+                        data-testid={`a11y-tag-role-${i}`}
+                        aria-label={`Tag role for node ${i + 1}`}
+                        value={currentRole}
+                        disabled={busy}
+                        onChange={(e) => {
+                          const nextRole = e.target.value;
+                          setTagEdits((prev) => {
+                            const next = { ...prev };
+                            if (nextRole === node.role) delete next[origPath];
+                            else next[origPath] = nextRole;
+                            return next;
+                          });
+                        }}
+                      >
+                        {roleChoices.map((role) => (
+                          <option key={role} value={role}>
+                            /{role}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        data-testid={`a11y-tag-alt-${i}`}
+                        aria-label={`Alt description for node ${i + 1}`}
+                        placeholder="/Alt description…"
+                        value={currentAlt}
+                        disabled={busy}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setAltEdits((prev) => {
+                            const next = { ...prev };
+                            if (val === node.alt) delete next[origPath];
+                            else next[origPath] = val;
+                            return next;
+                          });
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="tool"
+                        data-testid={`a11y-tag-up-${i}`}
+                        disabled={busy || sibPos <= 0}
+                        aria-label={`Move tag ${i + 1} up`}
+                        onClick={() => moveTagSibling(i, -1)}
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        className="tool"
+                        data-testid={`a11y-tag-down-${i}`}
+                        disabled={busy || sibPos < 0 || sibPos >= sameParent.length - 1}
+                        aria-label={`Move tag ${i + 1} down`}
+                        onClick={() => moveTagSibling(i, 1)}
+                      >
+                        ↓
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+            {tagStatus && <p className="hint">{tagStatus}</p>}
+          </div>
 
           {error && <p className="hint warn">{error}</p>}
           {busy && <p className="hint">Writing…</p>}

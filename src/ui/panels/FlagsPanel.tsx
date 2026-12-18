@@ -50,11 +50,19 @@ import {
 import {
   PUNCH_STATUSES,
   PUNCH_TRADES,
+  applyPunchUpdatesToMarkups,
   buildPunchListPdf,
   collectPunchItems,
+  exportPunchListCsv,
   pairBeforeAfterPhotos,
+  parsePunchUpdatesCsv,
   summarizePunchItems,
+  type PunchItem,
 } from "../../engine/flags/punchList";
+import { buildRfiPdf } from "../../engine/flags/rfiBuilder";
+import { RFI_STATUSES, buildRfiLogPdf, exportRfiLogCsv, type RfiStatus } from "../../engine/flags/rfiLog";
+import { useRfiLogStore } from "../../state/rfiLogStore";
+import { pickSaveAnyFile, pickSavePdf, writeFileBytes } from "../../ipc/commands";
 import { runFlagAction } from "../../engine/flags/runFlagAction";
 import { FlagPropertiesDialog, type FlagProps } from "../FlagPropertiesDialog";
 import { FlagActionDialog } from "../FlagActionDialog";
@@ -129,6 +137,10 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
   const [punchStatusFilter, setPunchStatusFilter] = useState<PunchStatus | "all">("all");
   const [punchTradeFilter, setPunchTradeFilter] = useState<string>("all");
   const [exportingPunch, setExportingPunch] = useState(false);
+  const punchCsvInputRef = useRef<HTMLInputElement | null>(null);
+  const rfiEntries = useRfiLogStore((s) => s.entries);
+  const setRfiStatus = useRfiLogStore((s) => s.setStatus);
+  const removeRfiEntry = useRfiLogStore((s) => s.remove);
   const dragKey = useRef<string | null>(null);
 
   useEffect(() => {
@@ -237,6 +249,108 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setExportingPunch(false);
+    }
+  };
+
+  const exportPunchCsv = async () => {
+    if (!activeDocId || punchItems.length === 0) return;
+    try {
+      setError(null);
+      const csv = exportPunchListCsv(punchItems, (p) => resolvePageLabel(activeDocId, p, null));
+      const stem = (doc?.name ?? "punch-list").replace(/\.pdf$/i, "");
+      const target = await pickSaveAnyFile(`${stem}-punch.csv`);
+      if (!target) return;
+      await writeFileBytes(target, new TextEncoder().encode(csv), "text/csv;charset=utf-8");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const importPunchCsv = async (file: File) => {
+    if (!activeDocId) return;
+    try {
+      setError(null);
+      const text = await file.text();
+      const parsed = parsePunchUpdatesCsv(text);
+      if (parsed.errors.length > 0 && parsed.updates.length === 0) {
+        setError(parsed.errors[0] ?? "Failed to import punch CSV.");
+        return;
+      }
+      const applied = applyPunchUpdatesToMarkups(scene.markups, parsed.updates);
+      if (applied.updatedCount === 0) {
+        setError("No matching punch items changed in CSV.");
+        return;
+      }
+      history.execute(new ModifyMarkupsCommand(activeDocId, applied.before, applied.after));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const exportItemRfi = async (item: PunchItem) => {
+    if (!activeDocId) return;
+    try {
+      setError(null);
+      const deepLinkOrigin = typeof window !== "undefined" && /^https?:/i.test(window.location.origin)
+        ? window.location.origin
+        : "https://redline.amalgative.com";
+      const rfiNumber = `RFI-${item.number.replace(/^P-/i, "")}`;
+      const sheetLabel = resolvePageLabel(activeDocId, item.page, null) || `Page ${item.page + 1}`;
+      const res = await buildRfiPdf({
+        rfiNumber,
+        projectName: doc?.name ?? "Project",
+        sheetLabel,
+        item,
+        deepLinkOrigin,
+      });
+      useRfiLogStore.getState().upsert({
+        id: rfiNumber.toLowerCase(),
+        rfiNumber,
+        punchId: item.id,
+        punchNumber: item.number,
+        title: item.title,
+        sheetLabel,
+        trade: item.trade,
+        assignee: item.assignee,
+        dueDate: item.dueDate,
+        status: "sent",
+      });
+      const outPath = await pickSavePdf(`${rfiNumber}.pdf`);
+      if (!outPath) return;
+      await writeFileBytes(outPath, res.bytes, "application/pdf");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const exportRfiRegisterCsv = async () => {
+    if (rfiEntries.length === 0) return;
+    try {
+      setError(null);
+      const csv = exportRfiLogCsv(rfiEntries);
+      const stem = (doc?.name ?? "project").replace(/\.pdf$/i, "");
+      const target = await pickSaveAnyFile(`${stem}-rfi-log.csv`);
+      if (!target) return;
+      await writeFileBytes(target, new TextEncoder().encode(csv), "text/csv;charset=utf-8");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const exportRfiRegisterPdf = async () => {
+    if (rfiEntries.length === 0) return;
+    try {
+      setError(null);
+      const bytes = await buildRfiLogPdf({
+        title: `${doc?.name ?? "Project"} — RFI Log`,
+        projectName: doc?.name ?? "Project",
+        entries: rfiEntries,
+      });
+      const outPath = await pickSavePdf("rfi-register.pdf");
+      if (!outPath) return;
+      await writeFileBytes(outPath, bytes, "application/pdf");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
     }
   };
   const sel = views.find((v) => v.key === selected) ?? null;
@@ -516,6 +630,38 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
             >
               {exportingPunch ? tr("submittal.building") : tr("punch.exportPdf")}
             </button>
+            <button
+              type="button"
+              className="tool"
+              data-testid="punch-export-csv"
+              disabled={!activeDocId || punchItems.length === 0}
+              onClick={() => void exportPunchCsv()}
+              title="Export punch items to CSV for external tracking"
+            >
+              Export CSV
+            </button>
+            <button
+              type="button"
+              className="tool"
+              data-testid="punch-import-csv"
+              disabled={!activeDocId}
+              onClick={() => punchCsvInputRef.current?.click()}
+              title="Import status/assignee/due date updates from Punch CSV"
+            >
+              Import CSV
+            </button>
+            <input
+              ref={punchCsvInputRef}
+              type="file"
+              accept=".csv,text/csv"
+              aria-label="Import Punch CSV"
+              style={{ display: "none" }}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                if (f) void importPunchCsv(f);
+              }}
+            />
             {activeCollabRoom && (
               <span className="pnl-badge" data-testid="punch-sync-badge">
                 {activeCollabRoom.queued > 0
@@ -637,11 +783,78 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
                         onCaptured={(ph) => addPunchPhoto(item.id, ph, "after")}
                         onError={(msg) => setError(msg)}
                       />
+                      <button
+                        type="button"
+                        className="tool"
+                        data-testid="punch-rfi-btn"
+                        title="Generate a Field RFI PDF from this punch item"
+                        onClick={() => void exportItemRfi(item)}
+                      >
+                        Create RFI…
+                      </button>
                     </div>
                   </div>
                 );
               })
             )}
+            <div className="sigreq-card" data-testid="punch-rfi-log">
+              <div className="sigreq-row">
+                <strong>RFI Log ({rfiEntries.length})</strong>
+                <div className="pnl-btnrow">
+                  <button
+                    type="button"
+                    className="tool"
+                    data-testid="rfi-export-csv"
+                    disabled={rfiEntries.length === 0}
+                    onClick={() => void exportRfiRegisterCsv()}
+                  >
+                    Export RFI CSV
+                  </button>
+                  <button
+                    type="button"
+                    className="tool"
+                    data-testid="rfi-export-pdf"
+                    disabled={rfiEntries.length === 0}
+                    onClick={() => void exportRfiRegisterPdf()}
+                  >
+                    Export RFI PDF
+                  </button>
+                </div>
+              </div>
+              {rfiEntries.length === 0 ? (
+                <p className="hint">No RFIs logged yet. Click &ldquo;Create RFI…&rdquo; on any punch card to log and export an RFI.</p>
+              ) : (
+                rfiEntries.map((entry, idx) => (
+                  <div className="sigreq-row" key={entry.id}>
+                    <span>
+                      <strong>{entry.rfiNumber}</strong> ({entry.sheetLabel}) — {entry.title}
+                    </span>
+                    <div className="pnl-btnrow">
+                      <select
+                        data-testid={`rfi-status-${idx}`}
+                        aria-label={`${entry.rfiNumber} status`}
+                        value={entry.status}
+                        onChange={(e) => setRfiStatus(entry.id, e.target.value as RfiStatus)}
+                      >
+                        {RFI_STATUSES.map((st) => (
+                          <option key={st.id} value={st.id}>
+                            {st.label}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        className="tool"
+                        aria-label={`Remove ${entry.rfiNumber} from log`}
+                        onClick={() => removeRfiEntry(entry.id)}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
           </div>
         </>
       ) : (

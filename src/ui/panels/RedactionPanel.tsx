@@ -14,6 +14,7 @@ import { PanelMenu, actionItem, usePanelMenu } from "./panelMenu";
 import { docRegistry, replaceDocumentBytes } from "../../engine/documents/registry";
 import { bus } from "../../ipc/bus";
 import { applyRedactions, type ApplyRedactionsResult, type DocumentMark } from "../../engine/redaction/applyRedactions";
+import { summarizeRedactionQueue } from "../../engine/redaction/redactPresets";
 import type { RasterDecoder } from "../../engine/redaction/maskImagePixels";
 
 const decodeBrowserRasterImage: RasterDecoder = async (bytes, mime) => {
@@ -140,10 +141,26 @@ export function RedactionPanel({ api }: { api: DockviewPanelApi }) {
   const [busy, setBusy] = useState(false);
   const [report, setReport] = useState<ApplyRedactionsResult | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [excludedIds, setExcludedIds] = useState<ReadonlySet<string>>(new Set());
+
+  const burnMarks = useMemo(
+    () => marks.filter((m) => !excludedIds.has(m.id)),
+    [marks, excludedIds],
+  );
+  const queueSummary = useMemo(() => summarizeRedactionQueue(burnMarks), [burnMarks]);
 
   useEffect(() => {
-    if (marks.length === 0) setConfirming(false);
-  }, [marks.length]);
+    if (marks.length === 0) {
+      setConfirming(false);
+      setExcludedIds(new Set());
+    } else {
+      const liveIds = new Set(marks.map((m) => m.id));
+      setExcludedIds((prev) => {
+        const next = new Set([...prev].filter((id) => liveIds.has(id)));
+        return next.size === prev.size ? prev : next;
+      });
+    }
+  }, [marks]);
 
   /*
    * ⚠ The Menu Bar's Apply Redactions asks through the bus rather than doing the
@@ -189,7 +206,7 @@ export function RedactionPanel({ api }: { api: DockviewPanelApi }) {
        * redact the unrotated box — a different region from the one on screen,
        * which is the exact bug the bake shipped with once.
        */
-      const docMarks: DocumentMark[] = marks.map((m) => {
+      const docMarks: DocumentMark[] = burnMarks.map((m) => {
         const rotation = markupRotation(m);
         return {
           page: m.page,
@@ -200,6 +217,11 @@ export function RedactionPanel({ api }: { api: DockviewPanelApi }) {
           ...(rotation ? { rotation } : {}),
         };
       });
+      if (docMarks.length === 0) {
+        setFailure("Select at least one redaction mark in the review checklist before applying.");
+        setConfirming(false);
+        return;
+      }
       const result = await applyRedactions(new Uint8Array(source), docMarks, {
         decodeRasterImage: decodeBrowserRasterImage,
       });
@@ -211,7 +233,7 @@ export function RedactionPanel({ api }: { api: DockviewPanelApi }) {
       /* ⚠ Only the marks whose page was actually applied are spent. A mark over
          a refused page still describes work that has not happened. */
       const done = new Set(result.pages.filter((p) => p.applied).map((p) => p.page));
-      const spent = marks.filter((m) => done.has(m.page)).map((m) => m.id);
+      const spent = burnMarks.filter((m) => done.has(m.page)).map((m) => m.id);
       if (spent.length) history.execute(new DeleteMarkupsCommand(activeDocId, spent));
 
       setReport(result);
@@ -358,12 +380,44 @@ export function RedactionPanel({ api }: { api: DockviewPanelApi }) {
       {confirming && (
         <div className="pnl-note--warn">
           <p className="pnl-note err">
-            Permanently redact {marks.length} mark{marks.length === 1 ? "" : "s"}?{" "}
+            Permanently redact {burnMarks.length} of {marks.length} mark{marks.length === 1 ? "" : "s"} across {queueSummary.pages.length} page{queueSummary.pages.length === 1 ? "" : "s"}?{" "}
             <strong>This cannot be undone.</strong>
           </p>
+          <div className="pnl-section" data-testid="redact-review-drawer">
+            <div className="pnl-subhead">
+              Pre-Burn Review ({queueSummary.pages.map((p) => `p.${p.page + 1}: ${p.count}`).join(" · ") || "0 selected"})
+            </div>
+            <ul className="pnl-list" role="list" style={{ maxHeight: 140, overflowY: "auto" }}>
+              {marks.map((m) => {
+                const include = !excludedIds.has(m.id);
+                return (
+                  <li key={m.id}>
+                    <label className="pnl-check">
+                      <input
+                        type="checkbox"
+                        checked={include}
+                        onChange={(e) => {
+                          setExcludedIds((prev) => {
+                            const next = new Set(prev);
+                            if (e.target.checked) next.delete(m.id);
+                            else next.add(m.id);
+                            return next;
+                          });
+                        }}
+                      />
+                      <span>
+                        p.{resolvePageLabel(activeDocId, m.page, null)} —{" "}
+                        {m.overlayText || m.coveredText || `${Math.round(m.width)}×${Math.round(m.height)} pt`}
+                      </span>
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
           <div className="pnl-btnrow">
-            <button className="btn" onClick={runApply} disabled={busy}>
-              {busy ? "Applying…" : "Purge now"}
+            <button className="btn" onClick={runApply} disabled={busy || burnMarks.length === 0}>
+              {busy ? "Applying…" : `Purge ${burnMarks.length} now`}
             </button>
             <button className="tool" onClick={() => setConfirming(false)} disabled={busy}>
               Cancel

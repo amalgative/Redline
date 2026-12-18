@@ -14,16 +14,13 @@ import {
 } from "../../engine/search/textSearch";
 import { boxFromHitRect, redactionFields } from "../../engine/redaction/redactionMark";
 import { currentAuthor } from "../../state/authorStore";
+import {
+  REDACT_PATTERN_PRESETS,
+  loadCustomRedactPresets,
+  saveCustomRedactPresets,
+  type RedactPatternPreset,
+} from "../../engine/redaction/redactPresets";
 import { Select } from "../common/Select";
-
-const PII_PRESETS: { value: string; label: string }[] = [
-  { value: "", label: "Pattern preset…" },
-  { value: "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", label: "Email" },
-  { value: "(?:\\+?1[-.\\s]?)?(?:\\(\\d{3}\\)|\\d{3})[-.\\s]?\\d{3}[-.\\s]?\\d{4}", label: "Phone (US)" },
-  { value: "\\b\\d{3}-\\d{2}-\\d{4}\\b", label: "SSN" },
-  { value: "\\b(?:\\d[ -]*?){13,16}\\b", label: "Credit Card" },
-  { value: "\\b\\d{1,2}[/-]\\d{1,2}[/-]\\d{2,4}\\b", label: "Date (MM/DD/YYYY)" },
-];
 
 /**
  * Search and Redact — find a term, STEP THROUGH the hits, mark the ones you
@@ -64,7 +61,14 @@ export function SearchRedact({ activeDocId }: { activeDocId: string | null }) {
   const [marked, setMarked] = useState<ReadonlySet<string>>(new Set());
   /** Hit ids checked for batch marking (every incoming hit defaults to checked). */
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
+  const [customPresets, setCustomPresets] = useState<RedactPatternPreset[]>(() => loadCustomRedactPresets());
   const runRef = useRef<SearchRun | null>(null);
+
+  const presetOptions = [
+    { value: "", label: "Pattern preset…" },
+    ...REDACT_PATTERN_PRESETS.map((p) => ({ value: p.pattern, label: p.label })),
+    ...customPresets.map((p) => ({ value: p.pattern, label: `${p.label} ★` })),
+  ];
 
   const scene = useSceneStore((s) => (activeDocId ? s.scenes[activeDocId] : undefined) ?? EMPTY_SCENE);
   const pageCount = useDocumentsStore(
@@ -277,7 +281,7 @@ export function SearchRedact({ activeDocId }: { activeDocId: string | null }) {
         <Select<string>
           value=""
           ariaLabel="PII pattern presets"
-          options={PII_PRESETS}
+          options={presetOptions}
           onChange={(v) => {
             if (!v) return;
             setQuery(v);
@@ -286,6 +290,26 @@ export function SearchRedact({ activeDocId }: { activeDocId: string | null }) {
             if (activeDocId && pageCount > 0) findWith(v, true);
           }}
         />
+        {query.trim() && (
+          <button
+            type="button"
+            className="tool"
+            data-testid="redact-save-preset"
+            title="Save current pattern as a reusable redaction preset"
+            onClick={() => {
+              const pat = query.trim();
+              if (!pat || presetOptions.some((o) => o.value === pat)) return;
+              const next: RedactPatternPreset[] = [
+                ...customPresets,
+                { id: `custom-${Date.now().toString(36)}`, label: pat.slice(0, 20), pattern: pat },
+              ];
+              setCustomPresets(next);
+              saveCustomRedactPresets(next);
+            }}
+          >
+            Save Preset
+          </button>
+        )}
       </div>
 
       {regexError && <p className="pnl-note err">{regexError}</p>}

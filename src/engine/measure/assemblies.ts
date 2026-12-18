@@ -437,3 +437,166 @@ export function importCostCatalogCsv(
 
   return { assemblies: [...byId.values()], updatedCount, createdCount, errors };
 }
+
+export type CsiPackId = "div-03-concrete" | "div-09-finishes" | "div-23-hvac" | "div-26-electrical";
+
+export interface CsiMasterformatPack {
+  id: CsiPackId;
+  csiDivision: string;
+  label: string;
+  description: string;
+  assemblies: readonly TakeoffAssembly[];
+}
+
+export const CSI_MASTERFORMAT_PACKS: readonly CsiMasterformatPack[] = [
+  {
+    id: "div-03-concrete",
+    csiDivision: "03",
+    label: "Div 03 — Concrete & Formwork",
+    description: "Strip footings, rebar, formwork, and elevated deck slabs.",
+    assemblies: [
+      {
+        id: "csi-03-strip-footing",
+        name: "03 30 00 Strip Footing & Rebar",
+        description: "Continuous footing concrete (CY), edge forms, and #5 bar.",
+        components: [
+          { id: "footing-cy", name: "3500 PSI Concrete", unit: "CY", formula: "ROUND((Area * IF(Depth > 0, Depth, 1.5)) / 27 * 1.05, 2)", unitCost: 172 },
+          { id: "edge-forms", name: "Edge Formwork", unit: "SF", formula: "ROUND(Length * IF(Depth > 0, Depth, 1.5) * 2, 1)", unitCost: 4.25 },
+          { id: "rebar-lf", name: "#5 Continuous Rebar (3x)", unit: "LF", formula: "ROUND(Length * 3 * 1.1, 1)", unitCost: 1.85 },
+        ],
+      },
+      {
+        id: "csi-03-elevated-deck",
+        name: "03 31 00 Elevated Metal-Deck Slab",
+        description: "Lightweight fill concrete, welded wire fabric, and deck shoring.",
+        components: [
+          { id: "deck-cy", name: "4000 PSI Fill Concrete", unit: "CY", formula: "ROUND((Area * IF(Depth > 0, Depth, 0.5)) / 27 * 1.04, 2)", unitCost: 185 },
+          { id: "wwf-sf", name: "6x6 W2.9 WWF Mesh", unit: "SF", formula: "CEIL(Area * 1.15)", unitCost: 0.78 },
+          { id: "shoring-sf", name: "Temporary Shoring", unit: "SF", formula: "ROUND(Area, 1)", unitCost: 3.5 },
+        ],
+      },
+    ],
+  },
+  {
+    id: "div-09-finishes",
+    csiDivision: "09",
+    label: "Div 09 — Finishes & Framing",
+    description: "Fire-rated shaft/partition GWB assemblies and resilient flooring.",
+    assemblies: [
+      {
+        id: "csi-09-rated-partition",
+        name: "09 29 00 Fire-Rated GWB Partition",
+        description: "Double-layer 5/8 Type X gypsum, track, and acoustic sealant.",
+        components: [
+          { id: "gwb-58", name: "5/8\" Type X GWB (4 Layers)", unit: "sheets", formula: "CEIL((WallArea * 4) / 32 * 1.1)", unitCost: 18.4 },
+          { id: "track-lf", name: "3-5/8\" Runner Track", unit: "LF", formula: "ROUND(Length * 2 * 1.05, 1)", unitCost: 2.15 },
+          { id: "sealant-tubes", name: "Acoustic / Fire Sealant", unit: "tubes", formula: "CEIL(Length / 25)", unitCost: 6.5 },
+        ],
+      },
+      {
+        id: "csi-09-resilient-floor",
+        name: "09 65 00 Resilient LVT & Cove Base",
+        description: "Luxury vinyl tile with 8% waste, adhesive, and 4\" vinyl base.",
+        components: [
+          { id: "lvt-sf", name: "20-mil Commercial LVT", unit: "SF", formula: "CEIL(Area * 1.08)", unitCost: 4.6 },
+          { id: "cove-base", name: "4\" Rubber Cove Base", unit: "LF", formula: "CEIL(Length * 1.05)", unitCost: 2.1 },
+          { id: "adhesive-gal", name: "Pressure-Sensitive Adhesive", unit: "gal", formula: "CEIL(Area / 180)", unitCost: 42 },
+        ],
+      },
+    ],
+  },
+  {
+    id: "div-23-hvac",
+    csiDivision: "23",
+    label: "Div 23 — HVAC Duct & Piping",
+    description: "Galvanized rectangular ductwork, liner, hangers, and chilled water piping.",
+    assemblies: [
+      {
+        id: "csi-23-galv-duct",
+        name: "23 31 00 Rectangular Supply Ductwork",
+        description: "Galvanized sheet metal by weight, acoustic liner, and trapeze hangers.",
+        components: [
+          { id: "sheet-lbs", name: "Galvanized Sheet Metal", unit: "lbs", formula: "ROUND(Length * 6.4 * 1.1, 1)", unitCost: 2.85 },
+          { id: "liner-sf", name: "1\" Acoustic Duct Liner", unit: "SF", formula: "CEIL(Length * 4 * 1.08)", unitCost: 1.95 },
+          { id: "trapeze-ea", name: "Trapeze Hanger Assemblies", unit: "ea", formula: "CEIL(Length / 8) + 1", unitCost: 14.5 },
+        ],
+      },
+      {
+        id: "csi-23-hydronic-pipe",
+        name: "23 21 00 Insulated CHW / HHW Piping",
+        description: "Schedule 40 black steel pipe, fiberglass insulation, and fittings.",
+        components: [
+          { id: "pipe-lf", name: "2\" Sch 40 Steel Pipe", unit: "LF", formula: "ROUND(Length * 1.05, 1)", unitCost: 28 },
+          { id: "insul-lf", name: "1.5\" ASJ Pipe Insulation", unit: "LF", formula: "CEIL(Length * 1.05)", unitCost: 7.25 },
+          { id: "fittings-ea", name: "Welded / Grooved Fittings", unit: "ea", formula: "CEIL(Count + Length / 20)", unitCost: 32 },
+        ],
+      },
+    ],
+  },
+  {
+    id: "div-26-electrical",
+    csiDivision: "26",
+    label: "Div 26 — Electrical Power & Lighting",
+    description: "EMT branch conduit, THHN conductor pulls, and LED troffer fixtures.",
+    assemblies: [
+      {
+        id: "csi-26-branch-emt",
+        name: "26 05 33 3/4\" EMT Branch Homerun",
+        description: "EMT conduit, 3x #12 THHN conductors, and conduit straps.",
+        components: [
+          { id: "emt-lf", name: "3/4\" EMT Conduit", unit: "LF", formula: "CEIL(Length * 1.08)", unitCost: 3.4 },
+          { id: "thhn-lf", name: "#12 THHN Copper Wire (3x)", unit: "LF", formula: "CEIL(Length * 3 * 1.15)", unitCost: 0.62 },
+          { id: "straps-ea", name: "Minerallac Straps", unit: "ea", formula: "CEIL(Length / 8) + 1", unitCost: 2.4 },
+        ],
+      },
+      {
+        id: "csi-26-led-troffer",
+        name: "26 51 00 2x4 LED Troffer Package",
+        description: "Fixture count, 6' MC whip, and zoned occupancy sensor allowance.",
+        components: [
+          { id: "fixture-ea", name: "2x4 LED Troffer", unit: "ea", formula: "CEIL(Count)", unitCost: 165 },
+          { id: "whip-ea", name: "6' Modular MC Whip", unit: "ea", formula: "CEIL(Count)", unitCost: 24 },
+          { id: "sensor-ea", name: "Occupancy Sensor", unit: "ea", formula: "CEIL(Count * 0.25)", unitCost: 58 },
+        ],
+      },
+    ],
+  },
+];
+
+/**
+ * Merge a CSI MasterFormat assembly pack into the caller's custom assembly
+ * list, returning the updated list plus added/updated counts.
+ */
+export function mergeCsiPackAssemblies(
+  existingCustom: readonly TakeoffAssembly[],
+  packId: CsiPackId,
+): { assemblies: TakeoffAssembly[]; addedCount: number; updatedCount: number; packLabel: string } {
+  const pack = CSI_MASTERFORMAT_PACKS.find((p) => p.id === packId) ?? CSI_MASTERFORMAT_PACKS[0]!;
+  const out: TakeoffAssembly[] = existingCustom.map((a) => ({
+    ...a,
+    components: a.components.map((c) => ({ ...c })),
+  }));
+  const idxById = new Map<string, number>();
+  out.forEach((a, idx) => idxById.set(a.id, idx));
+
+  let addedCount = 0;
+  let updatedCount = 0;
+  for (const src of pack.assemblies) {
+    const clone: TakeoffAssembly = {
+      id: src.id,
+      name: src.name,
+      ...(src.description ? { description: src.description } : {}),
+      components: src.components.map((c) => ({ ...c })),
+    };
+    const existingIdx = idxById.get(clone.id);
+    if (existingIdx !== undefined) {
+      out[existingIdx] = clone;
+      updatedCount += 1;
+    } else {
+      idxById.set(clone.id, out.length);
+      out.push(clone);
+      addedCount += 1;
+    }
+  }
+  return { assemblies: out, addedCount, updatedCount, packLabel: pack.label };
+}

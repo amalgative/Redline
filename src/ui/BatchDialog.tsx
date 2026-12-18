@@ -20,6 +20,8 @@ import { nativeSaveDirectoryAvailable } from "../ipc/browserFiles";
 import { useSettingsStore } from "../state/settingsStore";
 import type { BatchOcrOptions, BatchSignOptions } from "./shell/useBatchOperations";
 import { useModalEscape } from "./useModalEscape";
+import { useT } from "./useT";
+import type { MessageKey } from "../engine/i18n/i18n";
 
 /**
  * The Automate menu's batch dialog (§364-390) — one dialog for every batch
@@ -142,6 +144,8 @@ export function BatchDialog({
   slipQuantityDeltas = null,
   replacements = [], onPickReplacements, onRunSlip, onRunLink, onRunCompare, onRunOverlay, onRunOcr, onRunSign, onRunSecurity, previewOp,
 }: Props) {
+  const tr = useT();
+  const titleText = tr(`batch.${kind}` as MessageKey);
   // The shared Select is string-keyed, so the quarter turn round-trips as text.
   const [by, setBy] = useState<"90" | "180" | "270">("90");
   // Batch watermark (§372 / spec.md:2068). ⚠ Defaults come from
@@ -787,9 +791,9 @@ export function BatchDialog({
 
   return (
     <div className="modal-backdrop" onClick={running ? undefined : onClose}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label={TITLE[kind]} onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={titleText} onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
-          <strong>{TITLE[kind]}</strong>
+          <strong>{titleText}</strong>
         </header>
         <div className="modal-body">
           {!available ? (
@@ -802,7 +806,7 @@ export function BatchDialog({
               {supportsPresets && (
                 <>
                   <div className="frow" data-testid="batch-preset-bar">
-                    <span>Preset</span>
+                    <span>{tr("batch.preset")}</span>
                     <div className="sum-template-bar">
                       <Select<string>
                         value={selectedPresetId}
@@ -1794,7 +1798,7 @@ export function BatchDialog({
             </button>
           ) : null}
           <button className="tool" onClick={onClose}>
-            {running ? "Minimize" : results ? "Close" : "Cancel"}
+            {running ? tr("batch.minimize") : results ? tr("batch.close") : tr("batch.cancel")}
           </button>
           <button
             className="btn"
@@ -1849,7 +1853,7 @@ export function BatchDialog({
                       : rangeProblem ?? configProblem ?? undefined
             }
           >
-            {running ? "Running…" : "Run"}
+            {running ? tr("batch.running") : tr("batch.run")}
           </button>
         </footer>
       </div>

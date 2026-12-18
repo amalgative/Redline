@@ -40,7 +40,9 @@ const SettingsPanel = lazy(() => import("./SettingsPanel").then((m) => ({ defaul
 const CommandPaletteDialog = lazy(() =>
   import("./CommandPaletteDialog").then((m) => ({ default: m.CommandPaletteDialog })),
 );
-import { CalibrationDialog } from "./CalibrationDialog";
+const CalibrationDialog = lazy(() =>
+  import("./CalibrationDialog").then((m) => ({ default: m.CalibrationDialog })),
+);
 const NewPdfDialog = lazy(() => import("./NewPdfDialog").then((m) => ({ default: m.NewPdfDialog })));
 const ExtractPagesDialog = lazy(() => import("./ExtractPagesDialog").then((m) => ({ default: m.ExtractPagesDialog })));
 const OcrDialog = lazy(() => import("./OcrDialog").then((m) => ({ default: m.OcrDialog })));
@@ -6402,8 +6404,8 @@ export default function App() {
               }}
             />
           )}
+          <CalibrationDialog />
         </Suspense>
-        <CalibrationDialog />
         {/**
          * ⚠⚠ Mounted ONCE, and it is what answers `requestFilePath`. Every Open,
          * Save As, Export and folder pick parks on a promise until this

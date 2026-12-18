@@ -119,7 +119,7 @@ export function summarizePunchItems(items: readonly PunchItem[]): Record<PunchSt
   return counts;
 }
 
-function decodeDataUrl(src: string): { mime: "png" | "jpeg"; bytes: Uint8Array } | null {
+export function decodeDataUrl(src: string): { mime: "png" | "jpeg"; bytes: Uint8Array } | null {
   const m = /^data:image\/(png|jpe?g);base64,(.+)$/i.exec(src.trim());
   if (!m) return null;
   const mime = m[1]!.toLowerCase() === "png" ? "png" : "jpeg";
@@ -177,7 +177,7 @@ function attachJumpLink(
   annots.push(ref);
 }
 
-function attachUriLink(
+export function attachUriLink(
   doc: PDFDocument,
   sourcePageIdx: number,
   rect: [number, number, number, number],
@@ -382,4 +382,217 @@ export async function buildPunchListPdf(opts: {
 
   const bytes = await doc.save();
   return { bytes, pageCount: doc.getPageCount(), linksCreated };
+}
+
+function csvCell(val: string): string {
+  return /[",\r\n]/.test(val) ? `"${val.replace(/"/g, '""')}"` : val;
+}
+
+function parseCsvRows(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cur = "";
+  let inQuotes = false;
+  const src = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i]!;
+    if (inQuotes) {
+      if (ch === '"') {
+        if (src[i + 1] === '"') {
+          cur += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cur += ch;
+      }
+    } else if (ch === '"' && cur.length === 0) {
+      inQuotes = true;
+    } else if (ch === ",") {
+      row.push(cur);
+      cur = "";
+    } else if (ch === "\n") {
+      row.push(cur);
+      if (row.some((c) => c.trim().length > 0)) rows.push(row);
+      row = [];
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  row.push(cur);
+  if (row.some((c) => c.trim().length > 0)) rows.push(row);
+  return rows;
+}
+
+export interface PunchCsvUpdate {
+  id?: string;
+  number?: string;
+  punchStatus?: PunchStatus;
+  trade?: string;
+  priority?: PunchPriority;
+  assignee?: string;
+  dueDate?: string;
+  comments?: string;
+}
+
+const VALID_PRIORITIES = new Set<PunchPriority>(["low", "medium", "high", "critical"]);
+
+function normalizePunchStatus(raw: string): PunchStatus | undefined {
+  const s = raw.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  for (const st of PUNCH_STATUSES) {
+    if (st.id === s || st.label.toLowerCase().replace(/[\s-]+/g, "_") === s) {
+      return st.id;
+    }
+  }
+  if (s === "resolved") return "closed";
+  return undefined;
+}
+
+/**
+ * Serialize field punch items to RFC-4180 CSV suitable for spreadsheet editing
+ * and subsequent round-trip import via `parsePunchUpdatesCsv`.
+ */
+export function exportPunchListCsv(
+  items: readonly PunchItem[],
+  pageLabel: (page: number) => string,
+): string {
+  const header = ["ID", "Number", "Title", "Sheet", "Status", "Trade", "Priority", "Assignee", "Due Date", "Comments"];
+  const lines = [header.join(",")];
+  for (const it of items) {
+    const sheet = pageLabel(it.page) || `Page ${it.page + 1}`;
+    lines.push(
+      [
+        it.id,
+        it.number,
+        it.title,
+        sheet,
+        it.punchStatus,
+        it.trade,
+        it.priority,
+        it.assignee,
+        it.dueDate,
+        it.comments,
+      ]
+        .map((c) => csvCell(String(c ?? "")))
+        .join(","),
+    );
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+/**
+ * Parse edited Punch List CSV rows into structured update directives.
+ */
+export function parsePunchUpdatesCsv(csvText: string): { updates: PunchCsvUpdate[]; errors: string[] } {
+  const rows = parseCsvRows(csvText);
+  if (rows.length < 2) {
+    return { updates: [], errors: ["CSV must contain a header row and at least one punch item row."] };
+  }
+  const hdr = rows[0]!.map((h) => h.trim().toLowerCase());
+  const col = (...names: string[]) => hdr.findIndex((h) => names.includes(h));
+  const cId = col("id");
+  const cNum = col("number", "#", "punch", "item");
+  const cStatus = col("status", "punch status", "punchstatus");
+  const cTrade = col("trade");
+  const cPriority = col("priority");
+  const cAssignee = col("assignee", "owner");
+  const cDue = col("due date", "due", "duedate");
+  const cComments = col("comments", "notes", "description");
+
+  if (cId < 0 && cNum < 0) {
+    return { updates: [], errors: ["CSV header must include an ID or Number column."] };
+  }
+
+  const updates: PunchCsvUpdate[] = [];
+  const errors: string[] = [];
+  for (let r = 1; r < rows.length; r++) {
+    const row = rows[r]!;
+    const id = cId >= 0 ? (row[cId] ?? "").trim() : "";
+    const num = cNum >= 0 ? (row[cNum] ?? "").trim() : "";
+    if (!id && !num) {
+      errors.push(`Row ${r + 1}: missing both ID and Number.`);
+      continue;
+    }
+    const upd: PunchCsvUpdate = { ...(id ? { id } : {}), ...(num ? { number: num } : {}) };
+    if (cStatus >= 0) {
+      const rawStatus = (row[cStatus] ?? "").trim();
+      if (rawStatus) {
+        const st = normalizePunchStatus(rawStatus);
+        if (!st) {
+          errors.push(`Row ${r + 1}: unknown punch status "${rawStatus}".`);
+          continue;
+        }
+        upd.punchStatus = st;
+      }
+    }
+    if (cTrade >= 0 && row[cTrade] !== undefined) {
+      const t = row[cTrade]!.trim();
+      if (t) upd.trade = t;
+    }
+    if (cPriority >= 0) {
+      const rawPrio = (row[cPriority] ?? "").trim().toLowerCase();
+      if (rawPrio) {
+        if (!VALID_PRIORITIES.has(rawPrio as PunchPriority)) {
+          errors.push(`Row ${r + 1}: unknown priority "${row[cPriority]}".`);
+          continue;
+        }
+        upd.priority = rawPrio as PunchPriority;
+      }
+    }
+    if (cAssignee >= 0 && row[cAssignee] !== undefined) upd.assignee = row[cAssignee]!.trim();
+    if (cDue >= 0 && row[cDue] !== undefined) upd.dueDate = row[cDue]!.trim();
+    if (cComments >= 0 && row[cComments] !== undefined) upd.comments = row[cComments]!.trim();
+    updates.push(upd);
+  }
+  return { updates, errors };
+}
+
+/**
+ * Match parsed CSV updates against scene markups by markup ID or punch number,
+ * returning non-mutating before/after pairs for undoable `ModifyMarkupsCommand`.
+ */
+export function applyPunchUpdatesToMarkups(
+  markups: readonly Markup[],
+  updates: readonly PunchCsvUpdate[],
+): { before: Markup[]; after: Markup[]; updatedCount: number } {
+  const byNumber = new Map<string, string>();
+  for (const it of collectPunchItems(markups)) {
+    byNumber.set(it.number.trim().toUpperCase(), it.id);
+  }
+  const updateById = new Map<string, PunchCsvUpdate>();
+  for (const u of updates) {
+    const targetId =
+      (u.id && markups.some((m) => m.id === u.id) ? u.id : undefined) ??
+      (u.number ? byNumber.get(u.number.trim().toUpperCase()) : undefined);
+    if (targetId) updateById.set(targetId, u);
+  }
+
+  const before: Markup[] = [];
+  const after: Markup[] = [];
+  for (const m of markups) {
+    const upd = updateById.get(m.id);
+    if (!upd) continue;
+    const prevPunch = m.punch ?? {};
+    const nextPunch = {
+      ...prevPunch,
+      ...(upd.punchStatus !== undefined ? { punchStatus: upd.punchStatus } : {}),
+      ...(upd.trade !== undefined ? { trade: upd.trade } : {}),
+      ...(upd.priority !== undefined ? { priority: upd.priority } : {}),
+      ...(upd.assignee !== undefined ? { assignee: upd.assignee } : {}),
+      ...(upd.dueDate !== undefined ? { dueDate: upd.dueDate } : {}),
+    };
+    const nextComments = upd.comments !== undefined ? upd.comments : m.comments;
+    const punchChanged = JSON.stringify(nextPunch) !== JSON.stringify(prevPunch);
+    const commentsChanged = nextComments !== m.comments;
+    if (!punchChanged && !commentsChanged) continue;
+    before.push(m);
+    after.push({
+      ...m,
+      punch: nextPunch,
+      ...(commentsChanged ? { comments: nextComments } : {}),
+    });
+  }
+  return { before, after, updatedCount: after.length };
 }

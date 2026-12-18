@@ -36,7 +36,7 @@ interface AmbdType {
   parameters?: Record<string, unknown>;
 }
 
-interface AmbdElement {
+export interface AmbdElement {
   id: string;
   name?: string;
   category: string;
@@ -50,7 +50,7 @@ interface AmbdElement {
   quantityLinks?: unknown[];
 }
 
-interface AmbdRawDocument {
+export interface AmbdRawDocument {
   version?: number;
   name?: string;
   project?: { name?: string; number?: string };

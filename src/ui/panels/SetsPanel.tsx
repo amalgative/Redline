@@ -40,10 +40,26 @@ import {
 import type { DockviewPanelApi } from "dockview-react";
 import { useDockOrientation } from "./useDockOrientation";
 import { useDocumentsStore } from "../../state/documentsStore";
+import { useCalibrationStore } from "../../state/calibrationStore";
+import { useSettingsStore } from "../../state/settingsStore";
 import { useSetsStore } from "../../state/setsStore";
 import { useSearchStore } from "../../state/searchStore";
 import { useLinksStore } from "../../state/linksStore";
 import { resolvePageLabel } from "../../state/pageModelStore";
+import { resolveAssemblies } from "../../engine/measure/assemblies";
+import { readMarkupsPayload } from "../../engine/export/pdf/payload";
+import {
+  buildSetBidSummaryPdf,
+  buildSetBidSummaryXlsx,
+  computeSetBidSummary,
+  type SetBidSheetInput,
+} from "../../engine/sets/setBidSummary";
+import { pushSetBidSummaryToSequence } from "../../engine/sets/setSequencePush";
+import {
+  defaultSequenceServerUrl,
+  loadStoredSequenceTarget,
+  tokenForSequenceServer,
+} from "../SendToSequenceDialog";
 import {
   entryLabel,
   parseSet,
@@ -53,7 +69,7 @@ import {
   type SetSortBy,
   type SetSortOrder,
 } from "../../engine/sets/sets";
-import { pickSavePdf, pickTextFile, readFileBytes, saveTextViaPicker, writeFileBytes } from "../../ipc/commands";
+import { pickSaveAnyFile, pickSavePdf, pickTextFile, readFileBytes, saveTextViaPicker, writeFileBytes } from "../../ipc/commands";
 import { collateSet, describeCollation } from "../../engine/sets/printSet";
 import { readSetEntrySource } from "../../engine/print/printRun";
 import { packageSet, packageSources } from "../../engine/sets/publish";
@@ -63,7 +79,7 @@ import {
   type DrawingLogFormat,
 } from "../../engine/sets/drawingLog";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
-import { PanelMenu, usePanelMenu } from "./panelMenu";
+import { PanelMenu, uiItem, usePanelMenu } from "./panelMenu";
 import { Select } from "../common/Select";
 import { Toggle } from "../common/Toggle";
 import { useShell } from "../shell/ShellContext";
@@ -302,6 +318,112 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
     if (!shell.isPanelOpen("search")) shell.togglePanel("search");
   };
 
+  const buildCurrentSetBidSummary = async () => {
+    const s = store.getState().set;
+    if (!s?.entries.length) return null;
+    const supersededSet = new Set(previousRevisions(sorted, revInfo));
+    const payloadCache = new Map<string, Awaited<ReturnType<typeof readMarkupsPayload>>>();
+    const sheetInputs: SetBidSheetInput[] = [];
+    for (const e of sorted) {
+      let markups = e.docId ? sceneOf(useSceneStore.getState(), e.docId).markups : undefined;
+      let calibration = e.docId ? useCalibrationStore.getState().ofDoc(e.docId) : null;
+      if (!markups) {
+        const key = e.path ?? e.fileName;
+        if (!payloadCache.has(key)) {
+          try {
+            const bytes = await readSetEntrySource(e);
+            payloadCache.set(key, bytes ? await readMarkupsPayload(bytes) : null);
+          } catch {
+            payloadCache.set(key, null);
+          }
+        }
+        const loaded = payloadCache.get(key);
+        markups = loaded?.markups ?? [];
+        calibration = loaded?.calibration ?? null;
+      }
+      sheetInputs.push({
+        fileName: e.fileName,
+        sheetLabel: entryLabel(e, s.options.show),
+        pageIndex: e.pageIndex,
+        isSuperseded: supersededSet.has(e),
+        markups,
+        calibration,
+      });
+    }
+    const assemblies = resolveAssemblies(useSettingsStore.getState().settings.takeoffAssemblies);
+    return computeSetBidSummary({ setName: s.name, sheets: sheetInputs, assemblies });
+  };
+
+  const exportBidSummaryXlsx = async () => {
+    const s = store.getState().set;
+    if (!s?.entries.length) return;
+    try {
+      setError(null);
+      setNotice(null);
+      const summary = await buildCurrentSetBidSummary();
+      if (!summary) return;
+      const bytes = buildSetBidSummaryXlsx(summary);
+      const target = await pickSaveAnyFile(`${s.name} — Bid Summary.xlsx`);
+      if (!target) return;
+      await writeFileBytes(
+        target,
+        bytes,
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      );
+      setNotice(
+        `Exported Bid Summary (${summary.sheetCount} sheets, $${summary.totalEstimatedCost.toFixed(2)}) to ${target}.`,
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const exportBidCoverPdf = async () => {
+    const s = store.getState().set;
+    if (!s?.entries.length) return;
+    try {
+      setError(null);
+      setNotice(null);
+      const summary = await buildCurrentSetBidSummary();
+      if (!summary) return;
+      const bytes = await buildSetBidSummaryPdf(summary);
+      const target = await pickSavePdf(`${s.name} — Bid Cover.pdf`);
+      if (!target) return;
+      await writeFileBytes(target, bytes);
+      setNotice(`Exported Set Bid Cover (${summary.sheetCount} sheets) to ${target}.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const pushBidToSequence = async () => {
+    const s = store.getState().set;
+    if (!s?.entries.length) return;
+    try {
+      setError(null);
+      setNotice(null);
+      const target = loadStoredSequenceTarget();
+      const serverUrl = target.serverUrl.trim() || defaultSequenceServerUrl();
+      if (!target.roomId.trim() || !target.sheetId.trim()) {
+        setError("Configure an Amalgative Sequence Room ID and Sheet ID in Collaboration or Send to Sequence before pushing.");
+        return;
+      }
+      const summary = await buildCurrentSetBidSummary();
+      if (!summary) return;
+      const token = tokenForSequenceServer(serverUrl);
+      const res = await pushSetBidSummaryToSequence({
+        serverUrl,
+        token,
+        roomId: target.roomId,
+        sheetId: target.sheetId,
+        summary,
+      });
+      setNotice(`Pushed ${res.pushed} Set Bid row${res.pushed === 1 ? "" : "s"} to Sequence sheet ${target.sheetId}.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   const bgMenu = usePanelMenu();
 
   /**
@@ -400,6 +522,24 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
       onClick: () => void packageToPortfolio(),
       disabled: !set?.entries.length,
     },
+    uiItem(
+      "Publish ▸ Export Set Bid Summary (.xlsx)…",
+      "reads open Set documents and assembly pricing to build a multi-sheet .xlsx workbook via a save picker and reports totals in the Sets panel notice",
+      () => void exportBidSummaryXlsx(),
+      { disabled: !set?.entries.length },
+    ),
+    uiItem(
+      "Publish ▸ Export Set Bid Cover (.pdf)…",
+      "aggregates active Set sheets and assembly BOM into a standalone PDF cover sheet via a save picker and reports status in the Sets panel notice",
+      () => void exportBidCoverPdf(),
+      { disabled: !set?.entries.length },
+    ),
+    uiItem(
+      "Publish ▸ Push Set Bid to Sequence…",
+      "reads open Set documents and saved Sequence target metadata to push BOM rows via MCP and reports results inside the Sets panel notice",
+      () => void pushBidToSequence(),
+      { disabled: !set?.entries.length },
+    ),
     {
       // §1194. ⚠⚠ Superseded sheets are EXCLUDED by default — the OPPOSITE of
       // the Drawing Log above, and deliberately so: a log records what exists,

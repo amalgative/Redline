@@ -42,6 +42,7 @@ import { type Model3DPersistedState } from "../model3d/section";
 import { MeasureDicts } from "./measureDict";
 import type { AnnotDegrade } from "./pdfAnnots";
 import { resolveLegend } from "../measure/legendMarkup";
+import type { TakeoffAssembly } from "../measure/assemblies";
 
 export interface ExportOptions {
   layers?: Layer[];
@@ -100,6 +101,8 @@ export interface ExportOptions {
   legend?: LegendConfig | null;
   /** Scale + units the legend's totals are formatted in. */
   legendCtx?: { calibration?: ScaleCalibration; units: Units };
+  /** Resolved takeoff assemblies for live assembly summary rows inside placed legends. */
+  assemblies?: readonly TakeoffAssembly[];
   /**
    * Display units for measurement labels baked into page CONTENT — the FLATTEN
    * answer to "does the number go in the paper?", and the switch that turns it
@@ -152,10 +155,17 @@ export interface ExportOptions {
 }
 
 /** Each placed legend, copied with its rows resolved live against the whole list. */
-function withLiveLegends(markups: Markup[], calibration: DocCalibration, units: Units | null): Markup[] {
+function withLiveLegends(
+  markups: Markup[],
+  calibration: DocCalibration,
+  units: Units | null,
+  assemblies?: readonly TakeoffAssembly[],
+): Markup[] {
   if (!markups.some((m) => m.type === "legend")) return markups;
   return markups.map((m) =>
-    m.type === "legend" ? ({ ...m, resolvedLegend: resolveLegend(m, markups, (p) => resolveCalibration(calibration, p), units) } as Markup) : m,
+    m.type === "legend"
+      ? ({ ...m, resolvedLegend: resolveLegend(m, markups, (p) => resolveCalibration(calibration, p), units, assemblies) } as Markup)
+      : m,
   );
 }
 
@@ -190,6 +200,7 @@ export async function exportAnnotatedPdf(
     headerCtx,
     legend,
     legendCtx,
+    assemblies,
     units,
     onUndrawable,
     onAnnotationDegrade,
@@ -246,7 +257,7 @@ export async function exportAnnotatedPdf(
    * `window.export.test.ts` caught ("the /Rect is the only truth").
    */
   const payloadMarkups = payloadMarkupsOverride ?? markups;
-  markups = withLiveLegends(markups, calibration, legendCtx?.units ?? null);
+  markups = withLiveLegends(markups, calibration, legendCtx?.units ?? null, assemblies);
 
   const measureLabels = new Map<string, MeasureLabelText>();
   if (units) {

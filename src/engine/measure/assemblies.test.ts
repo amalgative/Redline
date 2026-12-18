@@ -2,9 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   BUILTIN_TAKEOFF_ASSEMBLIES,
+  CSI_MASTERFORMAT_PACKS,
   evaluateAssemblyForMarkup,
   exportCostCatalogCsv,
   importCostCatalogCsv,
+  mergeCsiPackAssemblies,
   parseAssembliesJson,
   resolveAssemblies,
   rollupAssemblies,
@@ -117,4 +119,31 @@ test("JSON/CSV cost library round-trip updates unit costs, adds custom assemblie
   const updatedCmu = imported.assemblies.find((a) => a.id === "cmu-wall")!;
   assert.equal(updatedCmu.components.find((c) => c.id === "block")!.unitCost, 4.25);
   assert.equal(imported.assemblies.find((a) => a.id === "custom-roof")!.components[0]!.unitCost, 5.5);
+});
+
+test("CSI_MASTERFORMAT_PACKS formulas are valid and mergeCsiPackAssemblies merges cleanly without duplication", () => {
+  assert.equal(CSI_MASTERFORMAT_PACKS.length, 4);
+  for (const pack of CSI_MASTERFORMAT_PACKS) {
+    assert.ok(pack.assemblies.length >= 2, pack.id);
+    for (const asm of pack.assemblies) {
+      for (const comp of asm.components) {
+        const chk = validateAssemblyFormula(comp.formula);
+        assert.equal(chk.ok, true, `${pack.id}/${asm.id}/${comp.id}: ${chk.error}`);
+      }
+    }
+  }
+
+  const first = mergeCsiPackAssemblies([], "div-03-concrete");
+  assert.equal(first.addedCount, 2);
+  assert.equal(first.updatedCount, 0);
+  assert.equal(first.assemblies.length, 2);
+
+  const second = mergeCsiPackAssemblies(first.assemblies, "div-03-concrete");
+  assert.equal(second.addedCount, 0);
+  assert.equal(second.updatedCount, 2);
+  assert.equal(second.assemblies.length, 2);
+
+  const combined = mergeCsiPackAssemblies(second.assemblies, "div-23-hvac");
+  assert.equal(combined.addedCount, 2);
+  assert.equal(combined.assemblies.length, 4);
 });

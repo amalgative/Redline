@@ -109,6 +109,7 @@ export function SettingsPanel({
   const terms = useMemo(() => queryTerms(query), [query]);
   const searching = terms.length > 0;
   const is = (name: string) => searching || sub === name;
+  const subLabel = (name: string) => tr((`settings.sub.${name}`) as MessageKey);
   const groupOf = (name: string) => SETTINGS_GROUPS.find((g) => g.subs.includes(name))?.group ?? "";
   const goToSub = (name: string) => {
     setQuery("");
@@ -119,7 +120,7 @@ export function SettingsPanel({
   const tabHeading = (name: string) =>
     searching ? (
       <button type="button" className="settings-hit-sub" {...{ [SUB_ATTR]: `${groupOf(name)} ▸ ${name}` }} onClick={() => goToSub(name)} title="Open this tab">
-        {groupOf(name)} ▸ {name}
+        {tr((`settings.group.${groupOf(name)}`) as MessageKey)} ▸ {subLabel(name)}
       </button>
     ) : null;
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -455,7 +456,7 @@ export function SettingsPanel({
                       onDragEnd={reorderable ? () => setDragSub(null) : undefined}
                       title={reorderable ? "Drag to reorder" : undefined}
                     >
-                      {name}
+                      {subLabel(name)}
                     </button>
                   );
                 })}

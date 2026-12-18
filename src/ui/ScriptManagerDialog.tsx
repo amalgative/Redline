@@ -7,12 +7,14 @@ import { parseMacro, unknownSteps } from "../engine/macro/macro";
 import { effectStepNote, macroBatchProblem } from "../engine/batch/batchMacro";
 import { daemonRefusedSteps } from "../engine/batch/hotFolder";
 import {
+  addMacroStep,
   deleteMacroStep,
   deleteSavedMacro,
   duplicateSavedMacro,
   moveMacroStep,
   saveMacroToLibrary,
   savedMacroToMacro,
+  updateMacroStepParams,
   updateSavedMacro,
 } from "../engine/macro/scriptLibrary";
 import { Toggle } from "./common/Toggle";
@@ -41,6 +43,15 @@ export function ScriptManagerDialog({ open, hasDoc, onClose, onRunBatch }: Props
   const [recName, setRecName] = useState("Recorded Script");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ kind: "ok" | "warn"; text: string } | null>(null);
+  const actionOptions = conductor
+    .list()
+    .filter((a) => a.kind !== "read" && !a.name.startsWith("macro."))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const [newStepAction, setNewStepAction] = useState<string>(() =>
+    actionOptions.some((a) => a.name === "page.rotate") ? "page.rotate" : actionOptions[0]?.name ?? "page.rotate",
+  );
+  const [editingStepIdx, setEditingStepIdx] = useState<number | null>(null);
+  const [editingParamsJson, setEditingParamsJson] = useState<string>("{}");
 
   const selected = savedMacros.find((m) => m.id === selectedId) ?? savedMacros[0] ?? null;
 
@@ -328,46 +339,130 @@ export function ScriptManagerDialog({ open, hasDoc, onClose, onRunBatch }: Props
                   </div>
 
                   <p className="hint"><strong>Steps ({selected.steps.length})</strong></p>
+                  <div className="pnl-btnrow" style={{ marginBottom: 8 }}>
+                    <select
+                      className="pnl-select"
+                      data-testid="macro-add-step-select"
+                      aria-label="Action to append to script"
+                      value={newStepAction}
+                      onChange={(e) => setNewStepAction(e.target.value)}
+                    >
+                      {(actionOptions.length > 0 ? actionOptions : [{ name: "page.rotate", title: "Rotate Page" }]).map((a) => (
+                        <option key={a.name} value={a.name}>
+                          {a.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="tool"
+                      data-testid="macro-add-step-btn"
+                      onClick={() => {
+                        addMacroStep(selected.id, newStepAction, {});
+                        setStatus({ kind: "ok", text: `Added step "${newStepAction}".` });
+                      }}
+                    >
+                      + Add Step
+                    </button>
+                  </div>
                   {selected.steps.length === 0 ? (
                     <p className="hint">This script has no steps.</p>
                   ) : (
                     <ol className="pnl-list" style={{ maxHeight: 220, overflowY: "auto" }}>
                       {selected.steps.map((st, idx) => (
-                        <li key={`${idx}-${st.name}`} style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
-                          <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={JSON.stringify(st.params ?? {})}>
-                            <strong>{idx + 1}. {st.name}</strong>
-                            {st.params !== undefined && (
-                              <span className="hint" style={{ marginLeft: 6, fontSize: 11 }}>
-                                {JSON.stringify(st.params)}
-                              </span>
-                            )}
-                          </span>
-                          <button
-                            type="button"
-                            className="tool"
-                            disabled={idx === 0}
-                            aria-label={`Move step ${idx + 1} up`}
-                            onClick={() => moveMacroStep(selected.id, idx, -1)}
-                          >
-                            ↑
-                          </button>
-                          <button
-                            type="button"
-                            className="tool"
-                            disabled={idx === selected.steps.length - 1}
-                            aria-label={`Move step ${idx + 1} down`}
-                            onClick={() => moveMacroStep(selected.id, idx, 1)}
-                          >
-                            ↓
-                          </button>
-                          <button
-                            type="button"
-                            className="tool"
-                            aria-label={`Remove step ${idx + 1}`}
-                            onClick={() => deleteMacroStep(selected.id, idx)}
-                          >
-                            ×
-                          </button>
+                        <li key={`${idx}-${st.name}`} style={{ marginBottom: 6 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                            <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={JSON.stringify(st.params ?? {})}>
+                              <strong>{idx + 1}. {st.name}</strong>
+                              {st.params !== undefined && (
+                                <span className="hint" style={{ marginLeft: 6, fontSize: 11 }}>
+                                  {JSON.stringify(st.params)}
+                                </span>
+                              )}
+                            </span>
+                            <button
+                              type="button"
+                              className="tool"
+                              data-testid={`macro-step-edit-${idx}`}
+                              aria-label={`Edit step ${idx + 1} params`}
+                              onClick={() => {
+                                if (editingStepIdx === idx) {
+                                  setEditingStepIdx(null);
+                                } else {
+                                  setEditingStepIdx(idx);
+                                  setEditingParamsJson(JSON.stringify(st.params ?? {}, null, 2));
+                                }
+                              }}
+                            >
+                              {editingStepIdx === idx ? "Close" : "Edit"}
+                            </button>
+                            <button
+                              type="button"
+                              className="tool"
+                              disabled={idx === 0}
+                              aria-label={`Move step ${idx + 1} up`}
+                              onClick={() => moveMacroStep(selected.id, idx, -1)}
+                            >
+                              ↑
+                            </button>
+                            <button
+                              type="button"
+                              className="tool"
+                              disabled={idx === selected.steps.length - 1}
+                              aria-label={`Move step ${idx + 1} down`}
+                              onClick={() => moveMacroStep(selected.id, idx, 1)}
+                            >
+                              ↓
+                            </button>
+                            <button
+                              type="button"
+                              className="tool"
+                              aria-label={`Remove step ${idx + 1}`}
+                              onClick={() => {
+                                if (editingStepIdx === idx) setEditingStepIdx(null);
+                                deleteMacroStep(selected.id, idx);
+                              }}
+                            >
+                              ×
+                            </button>
+                          </div>
+                          {editingStepIdx === idx && (
+                            <div style={{ marginTop: 4 }}>
+                              <textarea
+                                rows={3}
+                                style={{ width: "100%", fontFamily: "monospace", fontSize: 11 }}
+                                aria-label={`Step ${idx + 1} JSON params`}
+                                value={editingParamsJson}
+                                onChange={(e) => setEditingParamsJson(e.target.value)}
+                              />
+                              <div className="pnl-btnrow" style={{ marginTop: 4 }}>
+                                <button
+                                  type="button"
+                                  className="tool"
+                                  data-testid={`macro-step-save-${idx}`}
+                                  onClick={() => {
+                                    try {
+                                      const parsed = JSON.parse(editingParamsJson || "{}") as unknown;
+                                      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+                                        setStatus({ kind: "warn", text: "Step params must be a JSON object." });
+                                        return;
+                                      }
+                                      updateMacroStepParams(selected.id, idx, parsed as Record<string, unknown>);
+                                      setEditingStepIdx(null);
+                                      setStatus({ kind: "ok", text: `Updated step ${idx + 1} params.` });
+                                    } catch (err) {
+                                      setStatus({
+                                        kind: "warn",
+                                        text: `Invalid JSON: ${err instanceof Error ? err.message : String(err)}`,
+                                      });
+                                    }
+                                  }}
+                                >
+                                  Save Params
+                                </button>
+                              </div>
+                            </div>
+                          )}
                         </li>
                       ))}
                     </ol>

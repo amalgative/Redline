@@ -19,6 +19,28 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.15 R — 2026-12-17
+### Added
+
+- **Estimating & Set Bid Rollups**: Added CSI MasterFormat takeoff assembly packs (`Settings ▸ Tools ▸ Assemblies`), Set Bid Summary (`.xlsx`/`.pdf`), and **Push Set Bid to Sequence…** from the Sets panel.
+- **Field RFI Builder, Persisted RFI Log & Punch CSV Round-Trip**: Added single-click Field RFI PDF generation from Punch items, a persistent RFI Log (`Open` / `Sent` / `Answered` / `Closed`) with CSV/PDF register export, Punch List CSV export/import, and selective Plan Room offline folder sync.
+- **3D→2D Section Cut, `.ambd` BIM Diff & Unified Project Hub Inbox**: Added horizontal 3D→2D section-cut projection onto the active sheet, color-coded `.ambd` BIM revision diff with `All`/`Added`/`Modified`/`Removed` filters, and a filterable Project Hub Inbox for `@mentions`, punch items, and signature envelopes.
+- **Action Wizard Step Editor & Tag Tree Inspector**: Added a visual step add/reorder/edit parameter editor in Script Manager and an interactive `/StructTreeRoot` Tag Tree inspector supporting `/S` role renaming, `/Alt` text editing, and sibling `↑`/`↓` reordering.
+- **Redaction Pre-Burn Review & Expanded AEC Presets**: Added a Pre-Burn Review Checklist showing per-page mark counts and selective checkboxes before applying redactions, plus AEC regex presets (`Sheet / Drawing #`, `PE / License #`, `Currency / Bid Cost`, `Street Address`) and saved custom presets.
+
+### Changed
+
+- **Web Startup Bundle Optimization**: Lazy-loaded CalibrationDialog and split acyclic engine chunks, reducing the main web entry bundle by ~653 kB.
+- **20-Locale UI Polish**: Completed remaining translations across Settings sub-tabs and Batch comparison dialogs.
+
+### Fixed
+
+- Fixed a Collaboration panel scene-selector fallback (`EMPTY_SCENE.markups`) and updated regression coverage across `probe-0918` and `probe-0919`.
+
+### Removed
+
+---
+
 ## 0.9.14 R — 2026-12-17
 ### Added
 

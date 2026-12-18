@@ -6,6 +6,7 @@ import type { LegendMarkup, Markup } from "../scene/markup.ts";
 import type { ScaleCalibration } from "./calibration.ts";
 import { UnitsSchema } from "../settings/schema.ts";
 import { layoutLegendInBox, legendScopeMarkups, resolveLegend } from "./legendMarkup.ts";
+import { resolveAssemblies } from "./assemblies.ts";
 import { toolPresetSubject, toolSetLegendSubjects } from "../toolbox/toolbox.ts";
 import { exportAnnotatedPdf, readMarkupsPayload } from "../export/exportPdf.ts";
 import { renderDiff, renderMarkup } from "../testing/canvasHarness.ts";
@@ -194,4 +195,31 @@ test("on screen: the box draws, with its rows; without rows it still draws and s
   const empty = renderMarkup(legend(), opts);
   assert.ok(empty.inkCount() > 0, "a legend with no rows still shows its box — it does not vanish");
   assert.ok(renderDiff(legend(), legend(), { ...opts, draw: { legend: leg } }).inkCount() === 0, "the control: deterministic");
+});
+
+test("resolveLegend appends live assembly BOM summary rows when assemblies are supplied", () => {
+  const slab = {
+    ...BASE,
+    id: "slab-1",
+    page: 0,
+    subject: "SOG",
+    type: "area",
+    points: [
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      { x: 100, y: 100 },
+      { x: 0, y: 100 },
+    ],
+    depth: 0.5,
+    assemblyId: "concrete-slab",
+  } as unknown as Markup;
+  const leg = resolveLegend(
+    legend({ scope: "page" }),
+    [slab, legend()],
+    () => FEET(0.1),
+    UNITS,
+    resolveAssemblies(),
+  );
+  assert.ok(leg.rows.some((r) => r.subject === "SOG"));
+  assert.ok(leg.rows.some((r) => r.subject.includes("Concrete Slab") && r.total?.includes("CY")));
 });
