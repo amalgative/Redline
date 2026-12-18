@@ -331,12 +331,12 @@ export function StatusBar() {
           placement="top"
           content={
             viewSync === "document"
-              ? `View Sync: Document (§509)${activeSyncOffset !== 0 ? ` — page offset ${activeSyncOffset > 0 ? `+${activeSyncOffset}` : activeSyncOffset}` : ""} — click for Page (§511)`
+              ? `View Sync: Document${activeSyncOffset !== 0 ? ` — page offset ${activeSyncOffset > 0 ? `+${activeSyncOffset}` : activeSyncOffset}` : ""} — click for Page`
               : viewSync === "page"
-                ? "View Sync: Page (§511) — click to turn off"
+                ? "View Sync: Page — click to turn off"
                 : shell.paneCount() < 2
-                  ? "Split right & Synchronize views (§509)"
-                  : "View Sync: Off — click for Synchronize Document (§509)"
+                  ? "Split right & Synchronize views"
+                  : "View Sync: Off — click for Synchronize Document"
           }
         >
           <button

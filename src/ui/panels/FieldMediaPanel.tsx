@@ -240,10 +240,10 @@ export function FieldMediaPanel(_props?: { api?: unknown }) {
           style={{ display: "none" }}
           onChange={(e) => void handlePhotoFiles(e.target.files)}
         />
-        <div className="pnl-btnrow">
+        <div className="pnl-btnrow pnl-btnrow--wrap">
           <button
             type="button"
-            className="pnl-btn"
+            className="pnl-btn pnl-btn--sm"
             disabled={!docId}
             data-testid="fm-add-photo"
             onClick={() => photoInputRef.current?.click()}
@@ -252,7 +252,7 @@ export function FieldMediaPanel(_props?: { api?: unknown }) {
           </button>
           <button
             type="button"
-            className={`pnl-btn${pageOnly ? " on" : ""}`}
+            className={`pnl-btn2 pnl-btn2--sm${pageOnly ? " active on" : ""}`}
             disabled={!docId}
             onClick={() => setPageOnly((v) => !v)}
           >

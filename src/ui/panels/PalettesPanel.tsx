@@ -369,7 +369,7 @@ export function PalettesPanel({ api }: { api: DockviewPanelApi }) {
                 <button type="submit" className="pnl-btn pnl-btn--sm" data-testid="pal-new-ok">
                   Add
                 </button>
-                <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => setCreating(false)}>
+                <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => setCreating(false)}>
                   Cancel
                 </button>
               </form>
@@ -407,17 +407,17 @@ export function PalettesPanel({ api }: { api: DockviewPanelApi }) {
                         {cap && (
                           <button
                             type="button"
-                            className="pnl-btn pnl-btn--sm"
+                            className="pnl-btn2 pnl-btn2--sm"
                             title={`Capture ${cap} into “${p.name}”`}
                             onClick={() => editPalettes("Capture color", (list) => addPaletteColor(list, p.id, cap), cap)}
                           >
                             Capture
                           </button>
                         )}
-                        <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => setRenaming(p.id)}>
+                        <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => setRenaming(p.id)}>
                           Rename
                         </button>
-                        <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => void deleteSet(p)}>
+                        <button type="button" className="pnl-btn2 pnl-btn2--sm danger" onClick={() => void deleteSet(p)}>
                           Delete
                         </button>
                       </>
@@ -459,7 +459,7 @@ export function PalettesPanel({ api }: { api: DockviewPanelApi }) {
             <div className="pnl-btnrow">
               <button
                 type="button"
-                className="pnl-btn"
+                className="pnl-btn2 pnl-btn2--sm"
                 data-testid="pal-capture"
                 disabled={!firstUserPalette || capturable() === null}
                 title={

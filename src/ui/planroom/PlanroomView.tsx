@@ -146,9 +146,9 @@ export function PlanroomView() {
       <div className="pnl-subhead">
         <span>Plan Rooms</span>
         {phase !== "in" ? (
-          <span className="pnl-btnrow">
+          <span className="pnl-btnrow pnl-btnrow--wrap">
             <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-open-create" onClick={() => openPlanroomDialog({ kind: "create" })}>Create</button>
-            <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-open-join" onClick={() => openPlanroomDialog({ kind: "join" })}>Join</button>
+            <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="planroom-open-join" onClick={() => openPlanroomDialog({ kind: "join" })}>Join</button>
           </span>
         ) : null}
       </div>
@@ -172,7 +172,7 @@ export function PlanroomView() {
               <span className="hint" data-testid="planroom-mine-where">{`${planroomRoleLabel(p.role)} · on ${p.server.replace(/^https?:\/\//, "")}`}</span>
               <button
                 type="button"
-                className="pnl-btn pnl-btn--sm"
+                className="pnl-btn2 pnl-btn2--sm"
                 title="More actions"
                 aria-label={`More actions for ${p.title || p.planroomId}`}
                 onClick={(e) => {
@@ -558,11 +558,11 @@ function OpenPlanroom() {
       >
         {`Stored on ${serverHost} · ${identityBadge}`}
       </p>
-      <div className="pnl-btnrow">
+      <div className="pnl-btnrow pnl-btnrow--wrap">
         {may("addFile") ? <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-add-open" onClick={() => openPlanroomDialog({ kind: "add", folder: "/" })}>Add files…</button> : null}
-        {may("editFolders") ? <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-newfolder-open" onClick={() => openPlanroomDialog({ kind: "newFolder", parent: "/" })}>New folder…</button> : null}
-        {may("startHuddle") && summary.files.length ? <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-huddle-open" onClick={() => openPlanroomDialog({ kind: "huddle" })}>Start a Huddle…</button> : null}
-        <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-refresh" onClick={() => void refreshPlanroom()}>Refresh</button>
+        {may("editFolders") ? <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="planroom-newfolder-open" onClick={() => openPlanroomDialog({ kind: "newFolder", parent: "/" })}>New folder…</button> : null}
+        {may("startHuddle") && summary.files.length ? <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="planroom-huddle-open" onClick={() => openPlanroomDialog({ kind: "huddle" })}>Start a Huddle…</button> : null}
+        <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="planroom-refresh" onClick={() => void refreshPlanroom()}>Refresh</button>
       </div>
 
       {summary.files.length >= 4 ? (
@@ -678,11 +678,11 @@ function OpenPlanroom() {
       <div className="signoff-card" data-testid="planroom-signoff">
         <div className="signoff-row">
           <strong>Discipline Sign-Off Matrix</strong>
-          <span className="pnl-btnrow">
-            <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => setSignoffOpen((v) => !v)}>
+          <span className="pnl-btnrow pnl-btnrow--wrap">
+            <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => setSignoffOpen((v) => !v)}>
               {signoffOpen ? "Hide" : "Show"}
             </button>
-            <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => void exportSignoffPdf()}>
+            <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => void exportSignoffPdf()}>
               Cover PDF…
             </button>
           </span>
@@ -699,11 +699,11 @@ function OpenPlanroom() {
             return (
               <div className="signoff-row" key={disc}>
                 <span>{disc}</span>
-                <span className="pnl-btnrow">
+                <span className="pnl-btnrow pnl-btnrow--wrap">
                   <span className={cls}>{rec.status}</span>
                   <button
                     type="button"
-                    className="pnl-btn pnl-btn--sm"
+                    className={`pnl-btn2 pnl-btn2--sm${rec.status === "approved" ? " active" : ""}`}
                     disabled={!chatSupported}
                     onClick={() => void setDisciplineSignoff(disc, "approved")}
                   >
@@ -711,7 +711,7 @@ function OpenPlanroom() {
                   </button>
                   <button
                     type="button"
-                    className="pnl-btn pnl-btn--sm"
+                    className={`pnl-btn2 pnl-btn2--sm${rec.status === "revise" ? " active" : ""}`}
                     disabled={!chatSupported}
                     onClick={() => void setDisciplineSignoff(disc, "revise")}
                   >
@@ -719,7 +719,7 @@ function OpenPlanroom() {
                   </button>
                   <button
                     type="button"
-                    className="pnl-btn pnl-btn--sm"
+                    className="pnl-btn2 pnl-btn2--sm"
                     disabled={!chatSupported}
                     onClick={() => void setDisciplineSignoff(disc, "pending")}
                   >
@@ -733,7 +733,7 @@ function OpenPlanroom() {
       </div>
       <PlanroomChatSection />
       <div className="pnl-btnrow">
-        <button type="button" className="pnl-btn" data-testid="planroom-leave" onClick={() => leavePlanroom()}>Leave</button>
+        <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="planroom-leave" onClick={() => leavePlanroom()}>Leave</button>
       </div>
       {menu ? <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} /> : null}
     </div>
@@ -774,14 +774,14 @@ function FileRow({ file, me, mayCheckOut, mayBreak, onMenu, showHistory, onHisto
           <span className="hint" data-testid="planroom-file-queued">{`${room!.queuedCount} queued`}</span>
         ) : null}
         {!c && mayCheckOut ? (
-          <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-file-checkout-btn" onClick={() => openPlanroomDialog({ kind: "checkout", fileId: file.fileId })}>Check out</button>
+          <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="planroom-file-checkout-btn" onClick={() => openPlanroomDialog({ kind: "checkout", fileId: file.fileId })}>Check out</button>
         ) : mine ? (
-          <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-file-checkin-btn" onClick={() => openPlanroomDialog({ kind: "checkin", fileId: file.fileId })}>Check in</button>
+          <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="planroom-file-checkin-btn" onClick={() => openPlanroomDialog({ kind: "checkin", fileId: file.fileId })}>Check in</button>
         ) : c && mayBreak ? (
-          <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-file-break-btn" onClick={() => openPlanroomDialog({ kind: "break", fileId: file.fileId })}>Break</button>
+          <button type="button" className="pnl-btn2 pnl-btn2--sm danger" data-testid="planroom-file-break-btn" onClick={() => openPlanroomDialog({ kind: "break", fileId: file.fileId })}>Break</button>
         ) : null}
-        <button type="button" className={`pnl-btn pnl-btn--sm${showHistory ? " active" : ""}`} data-testid="planroom-file-history" onClick={onHistory}>History</button>
-        <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-file-actions" title="More actions" onClick={(e) => onMenu(e)}>⋯</button>
+        <button type="button" className={`pnl-btn2 pnl-btn2--sm${showHistory ? " active" : ""}`} data-testid="planroom-file-history" onClick={onHistory}>History</button>
+        <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="planroom-file-actions" title="More actions" onClick={(e) => onMenu(e)}>⋯</button>
       </div>
       {/* ⚠⚠ §64.3 — the holder and the date, everywhere the file appears. */}
       {c ? <p className={mine ? "hint" : "pnl-note pnl-note--warn"} data-testid="planroom-file-checkout">{checkoutLine(c, me)}{c.note ? ` — “${c.note}”` : ""}</p> : null}
@@ -829,13 +829,13 @@ function FileHistory({ file, onNote }: { file: PlanroomFileSummary; onNote: (m: 
               </span>
               {v.removedAt === undefined ? (
                 <>
-                  <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-version-open" onClick={() => void openPlanroomFile(file.fileId, v.version)}>{v.current ? "Open" : "Open (read-only)"}</button>
-                  <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-version-download" onClick={() => void download(file.fileId, file.name, v.version).then(onNote)}>Download…</button>
+                  <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="planroom-version-open" onClick={() => void openPlanroomFile(file.fileId, v.version)}>{v.current ? "Open" : "Open (read-only)"}</button>
+                  <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="planroom-version-download" onClick={() => void download(file.fileId, file.name, v.version).then(onNote)}>Download…</button>
                   {role && mayTakePlanroom(role, "share") ? (
-                    <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-version-share" onClick={() => openPlanroomDialog({ kind: "share", fileId: file.fileId, version: v.version })}>Share…</button>
+                    <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="planroom-version-share" onClick={() => openPlanroomDialog({ kind: "share", fileId: file.fileId, version: v.version })}>Share…</button>
                   ) : null}
                   {role && mayTakePlanroom(role, "startHuddle") ? (
-                    <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-version-huddle" title={`Start a Huddle reviewing v${v.version}`}
+                    <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="planroom-version-huddle" title={`Start a Huddle reviewing v${v.version}`}
                       onClick={() => openPlanroomDialog({ kind: "huddle", pinned: { fileId: file.fileId, version: v.version } })}>Review…</button>
                   ) : null}
                 </>

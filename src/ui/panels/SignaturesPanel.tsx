@@ -329,14 +329,14 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
           Add Field
         </button>
         <button
-          className="pnl-btn pnl-btn--sm"
+          className="tool"
           onClick={() => bus.emit("digitalIds:manage", {})}
           title="Manage Digital IDs, trusted certs, appearances, and TSA"
         >
           Manage IDs…
         </button>
         <button
-          className="pnl-btn pnl-btn--sm"
+          className="tool"
           disabled={busy || !activeDocId || !signed.length}
           title="Check online (OCSP/CRL) whether certificates were revoked"
           onClick={() => {
@@ -354,7 +354,7 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
         </button>
         {desktop && (
           <button
-            className="pnl-btn pnl-btn--sm"
+            className="tool"
             disabled={busy || !activeDocId}
             title="Send document via DocuSign…"
             onClick={() => bus.emit("docusign:open", {})}
@@ -363,7 +363,7 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
           </button>
         )}
         <button
-          className="pnl-btn pnl-btn--sm"
+          className="tool"
           data-testid="sig-request-btn"
           disabled={busy || !activeDocId}
           title="Assign multi-signer signature requests and generate a Completion Audit Certificate PDF"
@@ -372,7 +372,7 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
           Request…
         </button>
         <span className="pnl-grow" />
-        <button className="pnl-btn pnl-btn--sm" onClick={() => void refresh()} disabled={busy || !activeDocId}>
+        <button className="tool" onClick={() => void refresh()} disabled={busy || !activeDocId}>
           {busy ? "Reading…" : "Refresh"}
         </button>
       </div>

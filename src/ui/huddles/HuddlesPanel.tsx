@@ -94,9 +94,9 @@ export function HuddlesPanel() {
       <div className="pnl-subhead">
         <span>Huddles</span>
         {phase !== "in" ? (
-          <span className="pnl-btnrow">
+          <span className="pnl-btnrow pnl-btnrow--wrap">
             <button type="button" className="pnl-btn pnl-btn--sm" data-testid="huddle-open-start" onClick={() => setDialog({ kind: "start" })}>Start</button>
-            <button type="button" className="pnl-btn pnl-btn--sm" data-testid="huddle-open-join" onClick={() => setDialog({ kind: "join" })}>Join</button>
+            <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="huddle-open-join" onClick={() => setDialog({ kind: "join" })}>Join</button>
           </span>
         ) : null}
       </div>
@@ -128,7 +128,7 @@ export function HuddlesPanel() {
                 <span className="hint" data-testid="huddle-mine-where">{[entryStateLabel(h), roleLabel(h.role), hostLabel(h), `on ${h.server.replace(/^https?:\/\//, "")}`].filter(Boolean).join(" · ")}</span>
                 <button
                   type="button"
-                  className="pnl-btn pnl-btn--sm"
+                  className="pnl-btn2 pnl-btn2--sm"
                   data-testid="huddle-mine-more"
                   title="More actions"
                   aria-label={`More actions for ${h.title || h.huddleId}`}
@@ -459,24 +459,24 @@ function OpenHuddle() {
       {huddle.state === "finished" ? (
         /* §63.8 — every attendee, either form, produced here. */
         <div className="pnl-btnrow">
-          <button type="button" className="pnl-btn" data-testid="huddle-downloads-open" onClick={() => setDownloads(true)}>Downloads…</button>
+          <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="huddle-downloads-open" onClick={() => setDownloads(true)}>Downloads…</button>
         </div>
       ) : null}
       {problem ? <p className="pnl-note pnl-note--warn" data-testid="huddle-problem">{problem}</p> : null}
       {role === "host" ? (
         /* §63.7, §63.11 — the host's controls. ⚠ Offered to the host only; the server
            refuses everyone else regardless. */
-        <div className="pnl-btnrow" data-testid="huddle-host-controls">
+        <div className="pnl-btnrow pnl-btnrow--wrap" data-testid="huddle-host-controls">
           {huddle.state === "open" || huddle.state === "finishing" ? (
-            <button type="button" className="pnl-btn" data-testid="huddle-finish-open" onClick={() => setFinishing(true)}>
+            <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="huddle-finish-open" onClick={() => setFinishing(true)}>
               {huddle.state === "open" ? "Finish…" : "Resume finishing…"}
             </button>
           ) : null}
           {huddle.state === "finished" ? <RetentionControl purgeAt={huddle.purgeAt} onError={setChangeError} /> : null}
           {huddle.state === "finished" ? (
-            <button type="button" className="pnl-btn" data-testid="huddle-reopen" onClick={() => setReopening(true)}>Reopen for round {huddle.round + 1}…</button>
+            <button type="button" className="pnl-btn pnl-btn--sm" data-testid="huddle-reopen" onClick={() => setReopening(true)}>Reopen for round {huddle.round + 1}…</button>
           ) : null}
-          <button type="button" className="pnl-btn" data-testid="huddle-delete" onClick={() => void (async () => {
+          <button type="button" className="pnl-btn2 pnl-btn2--sm danger" data-testid="huddle-delete" onClick={() => void (async () => {
             const ok = await confirmAction({
               message: `Delete "${huddle.title}" now? Its drawings, markups, downloads and links are deleted for everyone, and cannot be brought back.`,
               confirmLabel: "Delete the Huddle",
@@ -488,7 +488,7 @@ function OpenHuddle() {
         </div>
       ) : null}
       <div className="pnl-btnrow">
-        <button type="button" className="pnl-btn" data-testid="huddle-leave" onClick={() => leaveHuddle()}>Leave</button>
+        <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="huddle-leave" onClick={() => leaveHuddle()}>Leave</button>
       </div>
       {docMenu ? (() => {
         const idx = docs.findIndex((x) => x.docId === docMenu.docId);
@@ -534,7 +534,7 @@ function RetentionControl({ purgeAt, onError }: { purgeAt: number | undefined; o
   const [open, setOpen] = useState(false);
   const [keep, setKeep] = useState(purgeAt === undefined);
   const [days, setDays] = useState("30");
-  if (!open) return <button type="button" className="pnl-btn" data-testid="huddle-retention-open" onClick={() => setOpen(true)}>Change delete date…</button>;
+  if (!open) return <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="huddle-retention-open" onClick={() => setOpen(true)}>Change delete date…</button>;
   const save = async () => {
     const r = await currentHuddleSession()?.setRetention(keep ? null : Math.max(1, Math.min(3650, Number.parseInt(days, 10) || 30)));
     if (r && !r.ok) { onError(r.message); return; }
@@ -550,8 +550,8 @@ function RetentionControl({ purgeAt, onError }: { purgeAt: number | undefined; o
           <input className="pnl-input" data-testid="huddle-retention-days" inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value.replace(/\D/g, ""))} />
         </label>
       ) : null}
-      <div className="pnl-btnrow">
-        <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => setOpen(false)}>Cancel</button>
+      <div className="pnl-btnrow pnl-btnrow--wrap">
+        <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => setOpen(false)}>Cancel</button>
         <button type="button" className="pnl-btn pnl-btn--sm" data-testid="huddle-retention-save" onClick={() => void save()}>Save</button>
       </div>
     </div>
@@ -593,7 +593,7 @@ function PresenterSection({ role }: { role: HuddleRole }) {
                 <>
                   <button
                     type="button"
-                    className="pnl-btn pnl-btn--sm"
+                    className="pnl-btn2 pnl-btn2--sm"
                     data-testid="huddle-follow-snap"
                     onClick={() => void snapToPresenter()}
                     title="Jump immediately to the presenter's sheet and cursor"
@@ -602,7 +602,7 @@ function PresenterSection({ role }: { role: HuddleRole }) {
                   </button>
                   <button
                     type="button"
-                    className="pnl-btn pnl-btn--sm"
+                    className="pnl-btn2 pnl-btn2--sm"
                     data-testid="huddle-follow-stop"
                     onClick={() => void setFollowing(false).then((m) => setProblem(m))}
                   >

@@ -583,7 +583,7 @@ export function CollabPanel() {
             </div>
             {hubOpen && (
               <>
-                <div className="pnl-btnrow">
+                <div className="pnl-btnrow pnl-btnrow--wrap">
                   {(["all", "mention", "punch", "signature"] as const).map((kind) => (
                     <button
                       key={kind}

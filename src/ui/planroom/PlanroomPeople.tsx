@@ -155,9 +155,9 @@ export function PlanroomPeopleSection({ session, summary }: { session: PlanroomS
           {pendingClose.length
             ? `Invitation-only takes effect at once: ${pendingClose.join(", ")} ${pendingClose.length === 1 ? "has" : "have"} joined before and ${pendingClose.length === 1 ? "is" : "are"} not on the list, so they lose access — anyone of them connected now is disconnected.`
             : "Invitation-only takes effect at once: anyone connected who is not on the list is disconnected."}
-          <div className="pnl-btnrow">
+          <div className="pnl-btnrow pnl-btnrow--wrap">
             <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-mode-confirm" onClick={() => void switchMode("invite", undefined, true)}>Make it invitation-only</button>
-            <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => setPendingClose(null)}>Keep it open</button>
+            <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => setPendingClose(null)}>Keep it open</button>
           </div>
         </div>
       ) : null}
@@ -196,7 +196,7 @@ export function PlanroomPeopleSection({ session, summary }: { session: PlanroomS
               })()}
               <span className="hint" data-testid="planroom-person-seen">{`${p.invited ? "on the list" : p.role === "host" ? "the host" : "not on the list"}${p.lastJoined ? ` · last joined ${formatDate(p.lastJoined)}` : " · not joined yet"}`}</span>
               {p.invited && !locked ? (
-                <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-person-remove" onClick={() => void remove(p.name)}>Remove</button>
+                <button type="button" className="pnl-btn2 pnl-btn2--sm danger" data-testid="planroom-person-remove" onClick={() => void remove(p.name)}>Remove</button>
               ) : null}
             </li>
           );
@@ -212,9 +212,9 @@ export function PlanroomPeopleSection({ session, summary }: { session: PlanroomS
         <div data-testid="planroom-invite-copyable">
           <p className="pnl-note">{`${copyable.to} is on the list. The server could not send email — send them this yourself:`}</p>
           <pre className="hint" data-testid="planroom-invite-text">{copyable.text}</pre>
-          <div className="pnl-btnrow">
-            <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-invite-copy" onClick={() => void navigator.clipboard?.writeText(copyable.text)}>Copy</button>
-            <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => setCopyable(null)}>Done</button>
+          <div className="pnl-btnrow pnl-btnrow--wrap">
+            <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="planroom-invite-copy" onClick={() => void navigator.clipboard?.writeText(copyable.text)}>Copy</button>
+            <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => setCopyable(null)}>Done</button>
           </div>
         </div>
       ) : null}
@@ -301,7 +301,7 @@ export function PlanroomSettingsSection({ session, summary }: { session: Planroo
       </label>
       <p className="hint">Stale means you can break it. A check-out is never released on its own.</p>
       <div className="pnl-btnrow">
-        <button type="button" className="pnl-btn" data-testid="planroom-settings-save" disabled={busy} onClick={() => void save()}>Save settings</button>
+        <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-settings-save" disabled={busy} onClick={() => void save()}>Save settings</button>
       </div>
       <label className="frow">
         <span>New password</span>
@@ -310,13 +310,13 @@ export function PlanroomSettingsSection({ session, summary }: { session: Planroo
       <p className="hint" data-testid="planroom-settings-password-state">
         {hasPassword === null ? "The server keeps only a fingerprint of a password, so this screen cannot show whether one is set." : hasPassword ? "A password is set." : "No password is set."}
       </p>
-      <div className="pnl-btnrow">
-        <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-settings-setpassword" disabled={busy || !password} onClick={() => void save({ password })}>Set the password</button>
-        <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-settings-clearpassword" disabled={busy || hasPassword === false} onClick={() => void save({ password: null })}>Remove the password</button>
+      <div className="pnl-btnrow pnl-btnrow--wrap">
+        <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="planroom-settings-setpassword" disabled={busy || !password} onClick={() => void save({ password })}>Set the password</button>
+        <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="planroom-settings-clearpassword" disabled={busy || hasPassword === false} onClick={() => void save({ password: null })}>Remove the password</button>
       </div>
       {message ? <p className="pnl-note" data-testid="planroom-settings-message">{message}</p> : null}
       <div className="pnl-btnrow">
-        <button type="button" className="pnl-btn" data-testid="planroom-delete" onClick={() => void del()}>Delete the Plan Room…</button>
+        <button type="button" className="pnl-btn2 pnl-btn2--sm danger" data-testid="planroom-delete" onClick={() => void del()}>Delete the Plan Room…</button>
       </div>
     </div>
   );

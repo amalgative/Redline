@@ -253,13 +253,13 @@ export function ComparePanel(_props?: { api?: unknown }) {
 
         {tab === "compare" ? (
           <>
-            <div className="pnl-btnrow">
-              <button type="button" className="pnl-btn" onClick={() => shell.compareDocuments()}>
+            <div className="pnl-btnrow pnl-btnrow--wrap">
+              <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => shell.compareDocuments()}>
                 Compare Documents…
               </button>
               <button
                 type="button"
-                className="pnl-btn"
+                className="pnl-btn2 pnl-btn2--sm"
                 data-testid="compare-auto-cloud-btn"
                 disabled={documents.length < 2 || busy}
                 title={documents.length < 2 ? "Open at least 2 documents to auto-cloud differences" : "Compare open documents and cloud all differences"}
@@ -269,7 +269,7 @@ export function ComparePanel(_props?: { api?: unknown }) {
               </button>
               <button
                 type="button"
-                className="pnl-btn"
+                className="pnl-btn2 pnl-btn2--sm"
                 disabled={documents.length < 1}
                 onClick={() => shell.splitView("right")}
               >
@@ -372,20 +372,20 @@ export function ComparePanel(_props?: { api?: unknown }) {
                     </div>
                   );
                 })}
-                <div className="pnl-btnrow">
+                <div className="pnl-btnrow pnl-btnrow--wrap">
                   <button
                     type="button"
-                    className="pnl-btn"
+                    className="pnl-btn pnl-btn--sm"
                     disabled={includedOverlayDocs.length < 2 || busy}
                     data-testid="cmp-build-overlay"
                     onClick={() => void runOverlay()}
                   >
                     {busy ? "Building…" : `Build Overlay (${includedOverlayDocs.length})`}
                   </button>
-                  <button type="button" className="pnl-btn" onClick={() => shell.overlayPages()}>
+                  <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => shell.overlayPages()}>
                     3-Point Align…
                   </button>
-                  <button type="button" className="pnl-btn" onClick={() => shell.togglePanel("layers")}>
+                  <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => shell.togglePanel("layers")}>
                     Layers
                   </button>
                 </div>

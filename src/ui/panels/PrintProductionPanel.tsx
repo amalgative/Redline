@@ -246,7 +246,7 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
               <button
                 key={m.value}
                 type="button"
-                className={`pnl-btn${outputPreview === m.value ? " on" : ""}`}
+                className={`pnl-btn2 pnl-btn2--sm${outputPreview === m.value ? " active on" : ""}`}
                 aria-pressed={outputPreview === m.value}
                 data-testid={`pp-mode-${m.value}`}
                 onClick={() => setOutputPreview(m.value)}
@@ -278,7 +278,7 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
           </div>
           <button
             type="button"
-            className="pnl-btn"
+            className="pnl-btn pnl-btn--sm"
             disabled={!docId || busy}
             data-testid="pp-analyze-ink"
             onClick={() => void analyzeActivePage()}
@@ -385,7 +385,7 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
               {(boxes.overprint.strokeOverprint || boxes.overprint.fillOverprint) && (
                 <button
                   type="button"
-                  className="pnl-btn pnl-btn--sm"
+                  className="pnl-btn2 pnl-btn2--sm"
                   disabled={busy}
                   onClick={() => void handleStripOverprint()}
                 >
@@ -419,7 +419,7 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
                 <span>Output Intent</span>
                 <span>{boxes.hasOutputIntent ? "Present" : "Missing"}</span>
               </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4, marginTop: 4 }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 4, marginTop: 4 }}>
                 <label className="pnl-field">
                   <span>Bleed (in)</span>
                   <input type="number" step="0.0625" min="0" className="pnl-inp" value={bleedIn} onChange={(e) => setBleedIn(e.target.value)} />
@@ -435,7 +435,7 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
               </label>
               <button
                 type="button"
-                className="pnl-btn"
+                className="pnl-btn2 pnl-btn2--sm"
                 disabled={busy}
                 onClick={() => void applyCustomBoxes()}
               >
@@ -447,22 +447,22 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
 
         <div className="pnl-section">
           <div className="pnl-subhead">Prepress Tools</div>
-          <div className="pnl-btnrow">
-            <button type="button" className="pnl-btn" disabled={!docId} onClick={() => shell.preflightDocument()}>
+          <div className="pnl-btnrow pnl-btnrow--wrap">
+            <button type="button" className="pnl-btn2 pnl-btn2--sm" disabled={!docId} onClick={() => shell.preflightDocument()}>
               Preflight…
             </button>
-            <button type="button" className="pnl-btn" disabled={!docId} onClick={() => shell.saveCopyPdfA()}>
+            <button type="button" className="pnl-btn2 pnl-btn2--sm" disabled={!docId} onClick={() => shell.saveCopyPdfA()}>
               PDF/A…
             </button>
-            <button type="button" className="pnl-btn" disabled={!docId} onClick={() => shell.flattenMarkups()}>
+            <button type="button" className="pnl-btn2 pnl-btn2--sm" disabled={!docId} onClick={() => shell.flattenMarkups()}>
               Flatten…
             </button>
             {canUnflatten && (
-              <button type="button" className="pnl-btn" onClick={() => shell.unflattenMarkups()}>
+              <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => shell.unflattenMarkups()}>
                 Unflatten
               </button>
             )}
-            <button type="button" className="pnl-btn" disabled={!docId} onClick={() => shell.printDocument()}>
+            <button type="button" className="pnl-btn2 pnl-btn2--sm" disabled={!docId} onClick={() => shell.printDocument()}>
               Print…
             </button>
           </div>

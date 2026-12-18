@@ -19,6 +19,21 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.17 R — 2026-12-18
+### Added
+
+### Changed
+
+- **Consistent Panel Controls & Button Hierarchy**: Unified corner radii, focus styling, native dropdown styling, and clear primary vs. secondary/destructive button hierarchy across Print Production, Compare & Overlay, Signatures, Palettes, Field Media, Spaces, Collaboration, Plan Room, and Huddles panels.
+
+### Fixed
+
+- Fixed narrow-sidebar horizontal clipping and overflow in Collaboration inbox filter chips, Print Production Bleed/Trim inputs, Properties metadata rows, and My Signatures action buttons; removed internal specification section numbers from the View Sync status bar tooltip.
+
+### Removed
+
+---
+
 ## 0.9.16 R — 2026-12-17
 ### Added
 

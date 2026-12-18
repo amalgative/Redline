@@ -279,7 +279,7 @@ export function SpacesPanel({ api }: { api: DockviewPanelApi }) {
                 aria-label="Sequence sheet ID"
               />
             </div>
-            <div className="pnl-btnrow">
+            <div className="pnl-btnrow pnl-btnrow--wrap">
               <button
                 type="button"
                 className="pnl-btn pnl-btn--sm"
@@ -331,7 +331,7 @@ export function SpacesPanel({ api }: { api: DockviewPanelApi }) {
               {savedColors && activeDocId ? (
                 <button
                   type="button"
-                  className="pnl-btn pnl-btn--sm"
+                  className="pnl-btn2 pnl-btn2--sm"
                   onClick={() => {
                     const restore = savedColors;
                     history.execute(
