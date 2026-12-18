@@ -215,4 +215,29 @@ test("buildMarkupsXlsx adjusts formula column letters when subset columns are se
   assert.match(sheet2, /Profit \(5%\)/);
   assert.match(sheet2, /Material Tax \(8%\)/);
   assert.match(sheet2, /Grand Total/);
+  assert.match(sheet1, /state="frozen"/);
+  assert.match(sheet1, /<autoFilter ref="A1:/);
+  assert.ok(zip.has("docProps/core.xml"));
+});
+
+test("buildMarkupsXlsx appends extracted PDF schedule tabs via extraScheduleSheets", async () => {
+  const bytes = buildMarkupsXlsx({
+    markups: [],
+    title: "Door Takeoff",
+    extraScheduleSheets: [
+      {
+        name: "Door Schedule",
+        headers: ["Mark", "Width", "Height"],
+        rows: [["D-101", "3'-0\"", "7'-0\""]],
+      },
+    ],
+  });
+  const zip = await readZip(bytes);
+  const dec = new TextDecoder();
+  const wb = dec.decode(zip.get("xl/workbook.xml")!);
+  assert.match(wb, /sheet name="Door Schedule"/);
+  assert.ok(zip.has("xl/worksheets/sheet3.xml"));
+  const s3 = dec.decode(zip.get("xl/worksheets/sheet3.xml")!);
+  assert.match(s3, /D-101/);
+  assert.match(s3, /state="frozen"/);
 });

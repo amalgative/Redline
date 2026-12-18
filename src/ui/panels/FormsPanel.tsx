@@ -15,7 +15,7 @@ import {
   type FormField,
 } from "../../engine/forms/forms";
 import { bus } from "../../ipc/bus";
-import { useFormsUiStore } from "../../state/formsUiStore";
+import { EMPTY_FIELD_WARNINGS, useFormsUiStore } from "../../state/formsUiStore";
 import { useSceneStore } from "../../state/sceneStore";
 import {
   addFormFields,
@@ -102,6 +102,10 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
   // `EMPTY_MODEL`, and it already handles a null id, so the fallback is not
   // just unnecessary — reinstating it would reintroduce the crash.
   const model = usePageModelStore((s) => s.modelOf(activeDocId));
+  const fieldWarnings = useFormsUiStore(
+    (s) => (activeDocId ? s.fieldWarnings[activeDocId] : undefined) ?? EMPTY_FIELD_WARNINGS,
+  );
+  const warningEntries = useMemo(() => Object.entries(fieldWarnings), [fieldWarnings]);
 
   const [showAllPages, setShowAllPages] = useState(false);
   const [order, setOrder] = useState<"unspecified" | "row" | "column">("unspecified");
@@ -353,7 +357,12 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
     setBusy(true);
     try {
       let next = await setFieldProperties(rt.pdfBytes.slice(0), f.name, props);
-      if (props.format !== undefined || props.calc !== undefined) {
+      if (
+        props.format !== undefined ||
+        props.calc !== undefined ||
+        props.formatJs !== undefined ||
+        props.calculateJs !== undefined
+      ) {
         const ab = next.buffer.slice(next.byteOffset, next.byteOffset + next.byteLength) as ArrayBuffer;
         next = await recalculateFormFields(ab);
       }
@@ -374,11 +383,15 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
     try {
       const res = await setFieldValues(rt.pdfBytes.slice(0), { [f.name]: value });
       if (res.skipped.length) {
-        setNote(res.skipped[0].reason);
+        const reason = res.skipped[0].reason;
+        useFormsUiStore.getState().setFieldWarning(activeDocId, f.name, { kind: "validation", message: reason });
+        setNote(reason);
         return;
       }
+      useFormsUiStore.getState().setFieldWarning(activeDocId, f.name, null);
       await applyBytes(res.bytes);
-      setNote(`Updated ${f.name} (unsaved).`);
+      const alertTail = res.alerts?.length ? ` · ${res.alerts.join(" · ")}` : "";
+      setNote(`Updated ${f.name} (unsaved).${alertTail}`);
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
     } finally {
@@ -1134,6 +1147,12 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
             </div>
           </div>
         )}
+        {warningEntries.length > 0 && (
+          <div className="pnl-note err" data-testid="forms-warning-summary">
+            <strong>{warningEntries.length} validation warning{warningEntries.length === 1 ? "" : "s"}:</strong>{" "}
+            {warningEntries.map(([fname, w]) => `${fname}: ${w.message}`).join(" · ")}
+          </div>
+        )}
         {note && <p className="pnl-note" onClick={() => setNote(null)}>{note}</p>}
         {!activeDocId ? (
           <p className="pnl-note">Open a PDF to see its form fields.</p>
@@ -1168,13 +1187,18 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
                   }}
                   title={`${TYPE_LABEL[f.type]}${f.value ? ` · ${f.value}` : ""} · p. ${resolvePageLabel(activeDocId, f.page, pageLabels)}`}
                 >
-                  <span className="pnl-num">{i + 1}</span>
+                  <span className="pnl-row-idx">{i + 1}</span>
                   <span className="pnl-flag-label">
                     {f.name || "(unnamed)"}
                     {f.type === "radio" && f.buttonValue ? ` · ${f.buttonValue}` : ""}
                   </span>
                   {f.required && <span className="pnl-search-src" title="Required">req</span>}
                   {f.readOnly && <span className="pnl-search-src" title="Read-only">ro</span>}
+                  {fieldWarnings[f.name] && (
+                    <span className="pnl-search-src" title={fieldWarnings[f.name]!.message}>
+                      warn
+                    </span>
+                  )}
                   {/* A field flagged hidden is exactly what someone opens this
                       panel to find, so it is listed and marked, not filtered out. */}
                   {f.hidden && <span className="pnl-search-src" title="Hidden on the sheet">hidden</span>}
@@ -1203,6 +1227,12 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
         {/* ⚠ The tooltip alone is not enough: a user who never hovers sees only
             dead buttons. The reason is stated in the panel as well. */}
         {formsDenied && <p className="pnl-note err">{formsDenied}</p>}
+        {warningEntries.length > 0 && (
+          <div className="pnl-note err" data-testid="forms-warning-summary">
+            <strong>{warningEntries.length} validation warning{warningEntries.length === 1 ? "" : "s"}:</strong>{" "}
+            {warningEntries.map(([fname, w]) => `${fname}: ${w.message}`).join(" · ")}
+          </div>
+        )}
         {note && <p className="pnl-note" onClick={() => setNote(null)}>{note}</p>}
 
         {activeDocId && (
@@ -1212,11 +1242,11 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
               className="pnl-linkbtn"
               onClick={() => setCalcOrderOpen((v) => !v)}
             >
-              {calcOrderOpen ? `▾ Calculation Order (/CO) (${calcOrderNames.length})` : `▸ Calculation Order (/CO) (${calcOrderNames.length})`}
+              {calcOrderOpen ? `▾ Calculation Order (${calcOrderNames.length})` : `▸ Calculation Order (${calcOrderNames.length})`}
             </button>
             {calcOrderOpen && (
               calcOrderNames.length === 0 ? (
-                <p className="hint">No calculated fields in /CO yet.</p>
+                <p className="hint">No calculated fields yet.</p>
               ) : (
                 <div className="pnl-list">
                   {calcOrderNames.map((nm, idx) => (
@@ -1234,10 +1264,13 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
                           [nextList[idx - 1], nextList[idx]] = [nextList[idx]!, nextList[idx - 1]!];
                           setBusy(true);
                           try {
-                            const updated = await setCalculationOrder(rt.pdfBytes.slice(0), nextList);
-                            await replaceDocumentBytes(activeDocId, updated.buffer.slice(updated.byteOffset, updated.byteOffset + updated.byteLength) as ArrayBuffer);
+                            const coBytes = await setCalculationOrder(rt.pdfBytes.slice(0), nextList);
+                            const recalcBytes = await recalculateFormFields(
+                              coBytes.buffer.slice(coBytes.byteOffset, coBytes.byteOffset + coBytes.byteLength) as ArrayBuffer,
+                            );
+                            await replaceDocumentBytes(activeDocId, recalcBytes.buffer.slice(recalcBytes.byteOffset, recalcBytes.byteOffset + recalcBytes.byteLength) as ArrayBuffer);
                             setCalcOrderNames(nextList);
-                            setNote(`Updated /CO calculation order.`);
+                            setNote(`Updated /CO calculation order & recalculated.`);
                           } catch (err) {
                             setNote(err instanceof Error ? err.message : String(err));
                           } finally {
@@ -1259,10 +1292,13 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
                           [nextList[idx], nextList[idx + 1]] = [nextList[idx + 1]!, nextList[idx]!];
                           setBusy(true);
                           try {
-                            const updated = await setCalculationOrder(rt.pdfBytes.slice(0), nextList);
-                            await replaceDocumentBytes(activeDocId, updated.buffer.slice(updated.byteOffset, updated.byteOffset + updated.byteLength) as ArrayBuffer);
+                            const coBytes = await setCalculationOrder(rt.pdfBytes.slice(0), nextList);
+                            const recalcBytes = await recalculateFormFields(
+                              coBytes.buffer.slice(coBytes.byteOffset, coBytes.byteOffset + coBytes.byteLength) as ArrayBuffer,
+                            );
+                            await replaceDocumentBytes(activeDocId, recalcBytes.buffer.slice(recalcBytes.byteOffset, recalcBytes.byteOffset + recalcBytes.byteLength) as ArrayBuffer);
                             setCalcOrderNames(nextList);
-                            setNote(`Updated /CO calculation order.`);
+                            setNote(`Updated /CO calculation order & recalculated.`);
                           } catch (err) {
                             setNote(err instanceof Error ? err.message : String(err));
                           } finally {
@@ -1287,7 +1323,7 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
               className="pnl-linkbtn"
               onClick={() => setDocScriptsOpen((v) => !v)}
             >
-              {docScriptsOpen ? `▾ Document Scripts (§613) (${docScripts.length})` : `▸ Document Scripts (§613) (${docScripts.length})`}
+              {docScriptsOpen ? `▾ Document Scripts (${docScripts.length})` : `▸ Document Scripts (${docScripts.length})`}
             </button>
             {docScriptsOpen && (
               <>

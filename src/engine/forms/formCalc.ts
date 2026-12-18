@@ -1,4 +1,4 @@
-import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFString } from "pdf-lib";
+import { decodePDFRawStream, PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRawStream, PDFStream, PDFString } from "pdf-lib";
 
 /**
  * Declarative form-field formatting and standard calculations (§1688).
@@ -276,6 +276,8 @@ export function orderCalculatedFields(
   }
 
   const getFieldRe = /\bgetField\(\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')\s*\)/g;
+  const afCalcRe = /\bAFSimple_Calculate\(\s*["'][^"']*["']\s*,\s*(?:new\s+Array\(\s*([^)]*)\)|\[([^\]]*)\])/g;
+  const argNameRe = /"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'/g;
   for (const n of nodes) {
     const spec = specs.get(n)!;
     const refs = new Set<string>(spec.calc?.sources ?? []);
@@ -285,6 +287,16 @@ export function orderCalculatedFields(
       while ((m = getFieldRe.exec(spec.calculateJs)) !== null) {
         const ref = m[1] ?? m[2] ?? "";
         if (ref) refs.add(ref);
+      }
+      afCalcRe.lastIndex = 0;
+      while ((m = afCalcRe.exec(spec.calculateJs)) !== null) {
+        const argList = m[1] ?? m[2] ?? "";
+        let am: RegExpExecArray | null;
+        argNameRe.lastIndex = 0;
+        while ((am = argNameRe.exec(argList)) !== null) {
+          const ref = am[1] ?? am[2] ?? "";
+          if (ref) refs.add(ref);
+        }
       }
     }
     for (const dep of refs) {
@@ -379,7 +391,22 @@ export function evaluateCalculations(
 }
 
 function textOf(v: unknown): string | undefined {
-  return v instanceof PDFString || v instanceof PDFHexString ? v.decodeText() : undefined;
+  if (v instanceof PDFString || v instanceof PDFHexString) return v.decodeText();
+  if (v instanceof PDFRawStream) {
+    try {
+      return new TextDecoder("utf-8").decode(decodePDFRawStream(v).decode());
+    } catch {
+      return new TextDecoder("latin1").decode(v.contents);
+    }
+  }
+  if (v instanceof PDFStream) {
+    try {
+      return new TextDecoder("utf-8").decode(v.getContents());
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
 }
 
 function fieldNameForDict(dict: PDFDict): string | undefined {

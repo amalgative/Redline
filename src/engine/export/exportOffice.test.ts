@@ -93,4 +93,51 @@ test("buildPptxFromSlides builds a 16:9 PowerPoint .pptx package with slides, em
   assert.match(rels1, /\.\.\/media\/image1\.jpg/);
   assert.match(rels1, /\.\.\/notesSlides\/notesSlide1\.xml/);
   assert.match(notes1, /Footing depth 36 inches/);
+  assert.ok(zip.has("docProps/core.xml"));
+  assert.ok(zip.has("ppt/notesMasters/notesMaster1.xml"));
+});
+
+test("buildPptxFromSlides supports cover slide, 4:3 aspect ratio, and markup summary table slide", async () => {
+  const fakeJpg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+  const bytes = buildPptxFromSlides(
+    [{ label: "A-101", imageBytes: fakeJpg, mime: "image/jpeg", widthPx: 1200, heightPx: 900 }],
+    {
+      title: "OAC Progress Deck",
+      includeCoverSlide: true,
+      aspectRatio: "4:3",
+      summaryRows: [{ label: "Punch Pin", count: 4, detail: "Level 1 corridor" }],
+    },
+  );
+  const zip = await readZip(bytes);
+  assert.ok(zip.has("ppt/slides/slide1.xml"));
+  assert.ok(zip.has("ppt/slides/slide2.xml"));
+  assert.ok(zip.has("ppt/slides/slide3.xml"));
+  const dec = new TextDecoder();
+  const pres = dec.decode(zip.get("ppt/presentation.xml")!);
+  assert.match(pres, /cx="9144000" cy="6858000"/);
+  assert.match(dec.decode(zip.get("ppt/slides/slide1.xml")!), /OAC Progress Deck/);
+  assert.match(dec.decode(zip.get("ppt/slides/slide3.xml")!), /Markup &amp; Punch Summary/);
+  assert.match(dec.decode(zip.get("ppt/slides/slide3.xml")!), /Punch Pin/);
+});
+
+test("buildDocxFromPages renders headings, markups appendix table, footer, and docProps/app.xml", async () => {
+  const bytes = buildDocxFromPages(
+    [
+      {
+        label: "A-201 Elevations",
+        headings: [{ level: 1, text: "NORTH ELEVATION" }],
+        text: "Stucco patch at parapet",
+        markups: [{ page: 0, type: "callout", subject: "RFI-12", author: "Reviewer", text: "Verify flashing" }],
+      },
+    ],
+    "Elevation Notes",
+  );
+  const zip = await readZip(bytes);
+  assert.ok(zip.has("word/footer1.xml"));
+  assert.ok(zip.has("docProps/app.xml"));
+  const doc = new TextDecoder().decode(zip.get("word/document.xml")!);
+  assert.match(doc, /Heading1/);
+  assert.match(doc, /NORTH ELEVATION/);
+  assert.match(doc, /Markups &amp; Comments \(1\)/);
+  assert.match(doc, /Verify flashing/);
 });

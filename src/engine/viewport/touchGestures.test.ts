@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   computePinchStep,
+  detectDoubleTap,
   isLikelyPalm,
   shouldTreatTouchAsPan,
   trackPointerDown,
@@ -92,4 +93,12 @@ test("shouldTreatTouchAsPan routes single-finger touch to pan when stylus-only o
     }),
     false,
   );
+});
+
+test("detectDoubleTap recognizes rapid second tap within distance threshold", () => {
+  const first = { at: 1000, x: 240, y: 360 };
+  assert.equal(detectDoubleTap(first, 1180, 248, 366), true);
+  assert.equal(detectDoubleTap(first, 1600, 248, 366), false);
+  assert.equal(detectDoubleTap(first, 1180, 310, 366), false);
+  assert.equal(detectDoubleTap(null, 1180, 248, 366), false);
 });

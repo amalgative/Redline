@@ -103,7 +103,7 @@ export async function buildRfiPdf(input: RfiDocumentInput): Promise<{ bytes: Uin
 
   if (input.deepLinkOrigin?.trim()) {
     const origin = input.deepLinkOrigin.trim().replace(/\/+$/, "");
-    const deepUrl = `${origin}/open/punch/${encodeURIComponent(input.item.number)}?page=${input.item.page + 1}&id=${encodeURIComponent(input.item.id)}`;
+    const deepUrl = `${origin}/open/punch/${encodeURIComponent(input.item.number)}?page=${input.item.page + 1}&markupId=${encodeURIComponent(input.item.id)}`;
     page.drawText("Open Punch Pin in Amalgative Redline", {
       x: 52,
       y: metaTop - 84,

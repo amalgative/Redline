@@ -77,6 +77,7 @@ export interface AcroRunResult {
   warnings: string[];
   alerts?: string[];
   uiPatches?: Record<string, FieldUiPatch>;
+  recalculateRequested?: boolean;
 }
 
 /* ── Tokenizer ─────────────────────────────────────────────────────────── */
@@ -767,20 +768,51 @@ function formatDateByPattern(raw: string, pattern: string): string {
   return formatJsDate(d, pattern);
 }
 
+const DATE_FORMAT_PRESETS: readonly string[] = [
+  "m/d",
+  "m/d/yy",
+  "mm/dd/yy",
+  "mm/yy",
+  "d-mmm",
+  "d-mmm-yy",
+  "dd-mmm-yy",
+  "yy-mm-dd",
+  "mmm-yy",
+  "mmmm-yy",
+  "mmm d, yyyy",
+  "mmmm d, yyyy",
+  "m/d/yy h:MM tt",
+  "m/d/yy HH:MM",
+  "yyyy-mm-dd",
+];
+
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const FULL_MONTHS = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+
 function formatJsDate(d: Date, pattern: string): string {
-  const yyyy = String(d.getFullYear());
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const m = String(d.getMonth() + 1);
-  const dd = String(d.getDate()).padStart(2, "0");
-  const day = String(d.getDate());
-  const hh = String(d.getHours()).padStart(2, "0");
-  const min = String(d.getMinutes()).padStart(2, "0");
-  const sec = String(d.getSeconds()).padStart(2, "0");
-  if (pattern === "yyyy-mm-dd HH:MM:ss") return `${yyyy}-${mm}-${dd} ${hh}:${min}:${sec}`;
-  if (pattern === "yyyy-mm-dd") return `${yyyy}-${mm}-${dd}`;
-  if (pattern === "dd/mm/yyyy") return `${dd}/${mm}/${yyyy}`;
-  if (pattern === "m/d/yyyy") return `${m}/${day}/${yyyy}`;
-  return `${mm}/${dd}/${yyyy}`;
+  const hrs24 = d.getHours();
+  const hrs12 = hrs24 % 12 || 12;
+  const tokens: Record<string, string> = {
+    yyyy: String(d.getFullYear()),
+    yy: String(d.getFullYear()).slice(-2),
+    mmmm: FULL_MONTHS[d.getMonth()]!,
+    mmm: SHORT_MONTHS[d.getMonth()]!,
+    mm: String(d.getMonth() + 1).padStart(2, "0"),
+    m: String(d.getMonth() + 1),
+    dd: String(d.getDate()).padStart(2, "0"),
+    d: String(d.getDate()),
+    HH: String(hrs24).padStart(2, "0"),
+    H: String(hrs24),
+    hh: String(hrs12).padStart(2, "0"),
+    h: String(hrs12),
+    MM: String(d.getMinutes()).padStart(2, "0"),
+    ss: String(d.getSeconds()).padStart(2, "0"),
+    tt: hrs24 >= 12 ? "pm" : "am",
+  };
+  return pattern.replace(/yyyy|yy|mmmm|mmm|mm|m|dd|d|HH|H|hh|h|MM|ss|tt/g, (tok) => tokens[tok] ?? tok);
 }
 
 function formatSpecial(raw: string, kind: number): string {
@@ -875,6 +907,7 @@ export function executeAcroScript(
   const warnings: string[] = [];
   const alerts: string[] = [];
   const uiPatches: Record<string, FieldUiPatch> = {};
+  let recalculateRequested = false;
   if (options?.initialUiPatches) {
     for (const [k, v] of Object.entries(options.initialUiPatches)) {
       uiPatches[k] = { ...v };
@@ -1065,9 +1098,51 @@ export function executeAcroScript(
   const afBuiltins: Record<string, (...args: unknown[]) => unknown> = {
     AFMergeChange: (evArg: unknown) => {
       const ev = (evArg && typeof evArg === "object" ? evArg : event) as Partial<AcroEvent>;
-      return ev.willCommit ? String(ev.value ?? "") : `${String(ev.value ?? "")}${String(ev.change ?? "")}`;
+      if (ev.willCommit) return String(ev.value ?? "");
+      const base = String(ev.value ?? "");
+      const ch = String(ev.change ?? "");
+      if (
+        ev.selEnd !== undefined &&
+        ev.selStart !== undefined &&
+        ev.selEnd >= ev.selStart &&
+        ev.selEnd <= base.length
+      ) {
+        return `${base.slice(0, ev.selStart)}${ch}${base.slice(ev.selEnd)}`;
+      }
+      return ch.length >= base.length && !base.endsWith(ch) ? ch : `${base}${ch}`;
     },
     AFMakeNumber: (v: unknown) => toNum(v),
+    AFExtractNums: (strArg: unknown) => {
+      const matches = String(strArg ?? "").match(/\d+(?:\.\d+)?/g);
+      return matches ?? [];
+    },
+    AFMakeArrayFromList: (strArg: unknown) =>
+      String(strArg ?? "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    AFExactMatch: (reArg: unknown, strArg: unknown) => {
+      const s = String(strArg ?? "");
+      if (reArg instanceof RegExp) {
+        const m = reArg.exec(s);
+        return m ? m[0] === s : false;
+      }
+      const rx = new RegExp(`^(?:${String(reArg ?? "")})$`);
+      return rx.test(s);
+    },
+    AFSimple: (opArg: unknown, v1Arg: unknown, v2Arg: unknown) => {
+      const a = toNum(v1Arg);
+      const b = toNum(v2Arg);
+      if (!Number.isFinite(a) || !Number.isFinite(b)) return 0;
+      const op = String(opArg ?? "SUM").toUpperCase();
+      if (op === "AVG") return (a + b) / 2;
+      if (op === "PRD" || op === "MUL") return a * b;
+      if (op === "MIN") return Math.min(a, b);
+      if (op === "MAX") return Math.max(a, b);
+      if (op === "SUB") return a - b;
+      if (op === "DIV") return b === 0 ? 0 : a / b;
+      return a + b;
+    },
     AFNumber_Format: (nDec = 2, sepStyle = 0, negStyle = 0, _curr = 0, sym = "", prepend = true) => {
       const s = String(event.value ?? "").trim();
       if (!s) return;
@@ -1086,12 +1161,23 @@ export function executeAcroScript(
         event.value = body;
       }
     },
-    AFNumber_Keystroke: (_nDec = 2, _sepStyle = 0) => {
+    AFNumber_Keystroke: (nDecArg = 2, sepStyleArg = 0) => {
       const cand = mergedCandidate();
+      const nDec = Math.max(0, Number(nDecArg) || 0);
+      const sepStyle = Number(sepStyleArg) || 0;
+      const decChar = sepStyle === 2 || sepStyle === 3 ? "," : ".";
       if (cand && !/^[0-9.,+\-$€£¥()\s]*$/.test(cand)) {
         event.rc = false;
+        warnings.push("Only numeric characters are allowed.");
+      } else if (nDec === 0 && cand.includes(decChar)) {
+        event.rc = false;
+        warnings.push("Decimals are not allowed in an integer field.");
+      } else if (cand && cand.split(decChar).length - 1 > 1) {
+        event.rc = false;
+        warnings.push("Multiple decimal separators are not allowed.");
       } else if (cand && event.willCommit && Number.isNaN(toNum(cand))) {
         event.rc = false;
+        warnings.push("Value must be a valid number.");
       }
     },
     AFPercent_Format: (nDec = 2, sepStyle = 0) => {
@@ -1106,7 +1192,16 @@ export function executeAcroScript(
       const cand = mergedCandidate();
       if (cand && !/^[0-9.,+\-%\s]*$/.test(cand)) {
         event.rc = false;
+        warnings.push("Only percentage characters are allowed.");
       }
+    },
+    AFDate_Format: (ptf = 0) => {
+      const pat = DATE_FORMAT_PRESETS[Number(ptf) || 0] ?? "mm/dd/yyyy";
+      event.value = formatDateByPattern(String(event.value ?? ""), pat);
+    },
+    AFDate_Keystroke: (ptf = 0) => {
+      const pat = DATE_FORMAT_PRESETS[Number(ptf) || 0] ?? "mm/dd/yyyy";
+      afBuiltins.AFDate_KeystrokeEx!(pat);
     },
     AFDate_FormatEx: (fmt = "mm/dd/yyyy") => {
       event.value = formatDateByPattern(String(event.value ?? ""), String(fmt || "mm/dd/yyyy"));
@@ -1115,19 +1210,36 @@ export function executeAcroScript(
       const cand = mergedCandidate();
       if (cand && !/^[0-9/\-.,\sa-zA-Z:]*$/.test(cand)) {
         event.rc = false;
+        warnings.push("Invalid character for date field.");
       } else if (event.willCommit && cand.trim() && !parseDateWithFormat(cand, String(fmt || "mm/dd/yyyy"))) {
         event.rc = false;
         warnings.push(`Invalid date for format ${String(fmt || "mm/dd/yyyy")}`);
       }
     },
+    AFParseDateEx: (cString = "", cOrder = "mm/dd/yyyy") => parseDateWithFormat(String(cString ?? ""), String(cOrder || "mm/dd/yyyy")),
     AFTime_Format: (ptf = 0) => {
       event.value = formatTime(String(event.value ?? ""), Number(ptf) || 0);
     },
+    AFTime_FormatEx: (fmt = "h:MM tt") => {
+      const s = String(event.value ?? "").trim();
+      if (!s) return;
+      const m = /^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(s);
+      if (!m) return;
+      let hh = Number(m[1]);
+      if (m[4]?.toLowerCase() === "pm" && hh < 12) hh += 12;
+      if (m[4]?.toLowerCase() === "am" && hh === 12) hh = 0;
+      const d = new Date(2026, 0, 1, hh, Number(m[2]), Number(m[3] ?? 0));
+      event.value = formatJsDate(d, String(fmt || "h:MM tt"));
+    },
     AFTime_Keystroke: () => {
-      const cand = event.willCommit ? String(event.value ?? "") : event.change;
+      const cand = mergedCandidate();
       if (cand && !/^[0-9:\sapmAPM]*$/.test(cand)) {
         event.rc = false;
+        warnings.push("Invalid character for time field.");
       }
+    },
+    AFTime_KeystrokeEx: () => {
+      afBuiltins.AFTime_Keystroke!();
     },
     AFSimple_Calculate: (opArg = "SUM", namesArg: unknown = []) => {
       const op = String(opArg ?? "SUM").toUpperCase();
@@ -1164,16 +1276,32 @@ export function executeAcroScript(
     AFSpecial_Format: (psf = 0) => {
       event.value = formatSpecial(String(event.value ?? ""), Number(psf) || 0);
     },
+    AFSpecial_FormatEx: (mask = "") => {
+      const m = String(mask ?? "");
+      if (!m) return;
+      const raw = String(event.value ?? "");
+      if (matchesSpecialMask(raw, m)) event.value = raw;
+    },
     AFSpecial_Keystroke: () => {
-      const cand = event.willCommit ? String(event.value ?? "") : event.change;
+      const cand = mergedCandidate();
       if (cand && !/^[0-9()\-\s]*$/.test(cand)) {
         event.rc = false;
+        warnings.push("Invalid character for special format field.");
       }
     },
     AFSpecial_KeystrokeEx: (mask = "") => {
-      const cand = event.willCommit ? String(event.value ?? "") : `${String(event.value ?? "")}${event.change}`;
+      const cand = mergedCandidate();
       if (!matchesSpecialMask(cand, String(mask ?? ""))) {
         event.rc = false;
+        warnings.push(`Value does not match mask ${String(mask ?? "")}.`);
+      }
+    },
+    AFString_Keystroke: (maxLen = 0) => {
+      const limit = Number(maxLen) || 0;
+      const cand = mergedCandidate();
+      if (limit > 0 && cand.length > limit) {
+        event.rc = false;
+        warnings.push(`Maximum length is ${limit} characters.`);
       }
     },
   };
@@ -1195,7 +1323,9 @@ export function executeAcroScript(
     __isThisProxy: true,
     getField: getFieldProxy,
     resetForm,
-    calculateNow: () => {},
+    calculateNow: () => {
+      recalculateRequested = true;
+    },
     numPages,
     pageNum,
     get numFields() {
@@ -1716,10 +1846,10 @@ export function executeAcroScript(
       for (const st of ds) execStmt(st, rootScope, 0);
     }
     for (const st of stmts) execStmt(st, rootScope, 0);
-    return { ok: true, event, warnings, alerts, uiPatches };
+    return { ok: true, event, warnings, alerts, uiPatches, ...(recalculateRequested ? { recalculateRequested: true } : {}) };
   } catch (e) {
     if (e instanceof ReturnSignal) {
-      return { ok: true, event, warnings, alerts, uiPatches };
+      return { ok: true, event, warnings, alerts, uiPatches, ...(recalculateRequested ? { recalculateRequested: true } : {}) };
     }
     return {
       ok: false,
@@ -1729,13 +1859,14 @@ export function executeAcroScript(
       warnings,
       alerts,
       uiPatches,
+      ...(recalculateRequested ? { recalculateRequested: true } : {}),
     };
   }
 }
 
 export function runAcroKeystroke(
   script: string,
-  opts: { value: string; change: string; willCommit: boolean; targetName: string },
+  opts: { value: string; change: string; willCommit: boolean; targetName: string; selStart?: number; selEnd?: number },
   fieldsMap: Record<string, string>,
   runOpts?: AcroRunOptions,
 ): AcroRunResult {

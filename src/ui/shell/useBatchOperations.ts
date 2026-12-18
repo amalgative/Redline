@@ -6,7 +6,9 @@ import { parseMacro } from "../../engine/macro/macro";
 import { conductor } from "../../engine/conductor/conductor";
 import { docRegistry } from "../../engine/documents/registry";
 import { PdfJsRenderer } from "../../engine/render/PdfJsRenderer";
-import { ocrPage, pickSaveDirectory, readPdfBytes, signDocument, writeFileBytes } from "../../ipc/commands";
+import { listDirectory, ocrPage, pickFolder, pickSaveDirectory, readPdfBytes, signDocument, writeFileBytes } from "../../ipc/commands";
+import { orderedSetEntries } from "../../state/setsStore";
+import { readSetEntrySource } from "../../engine/print/printRun";
 import { currentAuthor } from "../../state/authorStore";
 import { useDocumentsStore } from "../../state/documentsStore";
 import type { QuantityDeltaRow } from "../../engine/measure/quantityAudit";
@@ -132,17 +134,83 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
   /* ── Automate ▸ Script… — §39.0's macro runner over MANY FILES ──────────── */
   const [macroOpen, setMacroOpen] = useState(false);
   const [macroFiles, setMacroFiles] = useState<string[]>([]);
+  const [macroSetInputs, setMacroSetInputs] = useState<{ name: string; bytes: Uint8Array }[] | null>(null);
+  const [macroSourceLabel, setMacroSourceLabel] = useState<string | null>(null);
   const [macroText, setMacroText] = useState("");
   const [macroContinue, setMacroContinue] = useState(false);
   const [macroRunning, setMacroRunning] = useState<{ index: number; total: number; name: string } | null>(null);
   const [macroResults, setMacroResults] = useState<MacroBatchFileResult[] | null>(null);
   const [macroSummary, setMacroSummary] = useState<string | null>(null);
+  const macroAbortRef = useRef<AbortController | null>(null);
 
   const openMacroRunner = useCallback(() => {
     setMacroOpen(true);
     setMacroFiles([]);
+    setMacroSetInputs(null);
+    setMacroSourceLabel(null);
     setMacroResults(null);
     setMacroSummary(null);
+  }, []);
+
+  const pickMacroFiles = useCallback((picked: string[]) => {
+    setMacroSetInputs(null);
+    setMacroSourceLabel(null);
+    setMacroFiles(picked);
+  }, []);
+
+  const pickMacroFolder = useCallback(async () => {
+    try {
+      const dir = await pickFolder();
+      if (!dir) return;
+      const entries = await listDirectory(dir);
+      const pdfs = entries
+        .filter((e) => !e.isDir && /\.pdf$/i.test(e.name))
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((e) => e.path);
+      if (pdfs.length === 0) {
+        setError(`No PDF files found in ${dir}.`);
+        return;
+      }
+      setError(null);
+      setMacroSetInputs(null);
+      setMacroSourceLabel(`Folder: ${dir.split(/[\\/]/).pop() || dir}`);
+      setMacroFiles(pdfs);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, [setError]);
+
+  const useOpenSetForMacro = useCallback(async () => {
+    try {
+      const entries = orderedSetEntries();
+      if (!entries.length) {
+        setError("Open a Set with sheets first.");
+        return;
+      }
+      const seen = new Set<string>();
+      const docs: { name: string; bytes: Uint8Array }[] = [];
+      for (const e of entries) {
+        const key = e.path || e.docId || e.fileName;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const bytes = await readSetEntrySource(e);
+        if (bytes) docs.push({ name: e.fileName, bytes });
+      }
+      if (!docs.length) {
+        setError("None of the open Set's source files could be read.");
+        return;
+      }
+      setError(null);
+      setMacroFiles(docs.map((d) => d.name));
+      setMacroSetInputs(docs);
+      setMacroSourceLabel("Open Set");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, [setError]);
+
+  const cancelScriptRun = useCallback(() => {
+    macroAbortRef.current?.abort();
   }, []);
 
   /**
@@ -184,11 +252,12 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
       setMacroSummary(null);
       const dir = await pickSaveDirectory();
       if (dir === null) return;
-      const inputs = await readBatchFiles(macroFiles);
+      const inputs = macroSetInputs && macroSetInputs.length > 0 ? macroSetInputs : await readBatchFiles(macroFiles);
+      const ac = new AbortController();
+      macroAbortRef.current = ac;
       const result = await runMacroBatch(inputs, parsed.macro, host, {
         ...(macroContinue ? { continueOnError: true } : {}),
-        // ⚠ The same prompt `macro.run` uses. Once per file — see
-        // `MacroBatchOptions.secret` for why the runner does not cache it.
+        signal: ac.signal,
         secret: (req) =>
           askPassword({
             name: `step ${req.index + 1} — ${req.action}`,
@@ -198,7 +267,17 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
               `This macro's step ${req.index + 1} (${req.action}) needs the ${req.field}. ` +
               `Macro files never store passwords, so it was not saved with the recording.`,
           }),
-        onProgress: (index, name) => setMacroRunning({ index, total: inputs.length, name }),
+        onProgress: (index, name) => {
+          setMacroRunning({ index, total: inputs.length, name });
+          useAppStore.getState().setJobProgress({
+            id: "macro-batch",
+            label: `Script: ${parsed.macro.name}`,
+            current: index,
+            total: inputs.length,
+            detail: name,
+            cancel: cancelScriptRun,
+          });
+        },
       });
       for (const f of result.files) {
         await writeFileBytes(dir ? `${dir}/${f.name}` : f.name, f.bytes);
@@ -208,10 +287,12 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      macroAbortRef.current = null;
+      useAppStore.getState().setJobProgress(null);
       setMacroRunning(null);
       if (wasActive && docRegistry.has(wasActive)) useDocumentsStore.getState().setActiveDoc(wasActive);
     }
-  }, [macroFiles, macroText, macroContinue, setError]);
+  }, [macroFiles, macroSetInputs, macroText, macroContinue, cancelScriptRun, setError]);
 
   /** §390 — pair each sheet with its new revision and swap the content. */
   const runSlipSheetOp = useCallback(async (opts: BatchSlipOptions = {}) => {
@@ -734,7 +815,11 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
     macroOpen,
     setMacroOpen,
     macroFiles,
-    setMacroFiles,
+    setMacroFiles: pickMacroFiles,
+    macroSourceLabel,
+    pickMacroFolder,
+    useOpenSetForMacro,
+    cancelScriptRun,
     macroText,
     setMacroText,
     macroContinue,

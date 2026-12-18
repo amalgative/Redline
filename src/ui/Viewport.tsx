@@ -73,12 +73,14 @@ import { useCalibrationStore } from "../state/calibrationStore";
 import { type AidTheme } from "../engine/render/viewportAids";
 import {
   computePinchStep,
+  detectDoubleTap,
   isLikelyPalm,
   shouldTreatTouchAsPan,
   trackPointerDown,
   trackPointerMove,
   trackPointerUp,
   type ActivePointer,
+  type TapSample,
 } from "../engine/viewport/touchGestures";
 import {
   computeReplyBadges,
@@ -564,6 +566,9 @@ export function Viewport({
   const activePointersRef = useRef<Map<number, ActivePointer>>(new Map());
   const touchPanIdsRef = useRef<Set<number>>(new Set());
   const pinchActiveRef = useRef(false);
+  const postPinchSuppressRef = useRef(false);
+  const lastTouchTapRef = useRef<TapSample | null>(null);
+  const penEraserRestoreRef = useRef<ToolId | null>(null);
   const lastPenMsRef = useRef(0);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const clearLongPress = () => {
@@ -2142,6 +2147,7 @@ export function Viewport({
           editMode: formsUi.editFieldsMode,
           hoveredId: hoverFormFieldRef.current,
           selectedId: formsUi.selected?.docId === docIdRef.current ? formsUi.selected.id : null,
+          warnings: formsUi.fieldWarnings[docIdRef.current],
           drag: formDragRef.current ? { fieldId: formDragRef.current.field.id, rect: formDragRef.current.rect } : null,
           canonToScreen,
         },
@@ -4454,7 +4460,7 @@ export function Viewport({
     const fontPx = Math.max(10, Math.min(18, Math.round(heightPx * 0.65)));
     const fieldsMap: Record<string, string> = {};
     for (const item of formFieldsRef.current) fieldsMap[item.name] = item.value;
-    setFormEditor({ field: f, left, top, widthPx, heightPx, fontPx, fieldsMap, docScripts: docScriptsRef.current });
+    setFormEditor({ docId: docIdRef.current, field: f, left, top, widthPx, heightPx, fontPx, fieldsMap, docScripts: docScriptsRef.current });
   };
 
   const commitFormFieldValue = async (
@@ -4470,8 +4476,11 @@ export function Viewport({
         const { setFieldValues } = await import("../engine/forms/formValues");
         const res = await setFieldValues(rt.pdfBytes.slice(0), { [f.name]: value });
         if (res.skipped.length) {
-          useAppStore.getState().setError?.(res.skipped[0].reason);
+          const reason = res.skipped[0].reason;
+          useFormsUiStore.getState().setFieldWarning(currentDocId, f.name, { kind: "validation", message: reason });
+          useAppStore.getState().setError?.(reason);
         } else {
+          useFormsUiStore.getState().setFieldWarning(currentDocId, f.name, null);
           const buf = res.bytes.buffer.slice(res.bytes.byteOffset, res.bytes.byteOffset + res.bytes.byteLength) as ArrayBuffer;
           await replaceDocumentBytes(currentDocId, buf);
           if (res.alerts?.length) {
@@ -4493,9 +4502,21 @@ export function Viewport({
 
   const onPointerDown = (e: ReactPointerEvent) => {
     if (isLikelyPalm({ pointerType: e.pointerType, width: e.width, height: e.height })) return;
-    if (e.pointerType === "pen") lastPenMsRef.current = Date.now();
+    if (e.pointerType === "pen") {
+      lastPenMsRef.current = Date.now();
+      const isBarrelEraser = e.button === 5 || (e.buttons & 32) === 32;
+      if (isBarrelEraser) {
+        const cur = useSceneStore.getState().activeTool;
+        if (cur !== "eraser") {
+          penEraserRestoreRef.current = cur;
+          useSceneStore.getState().setActiveTool("eraser");
+        }
+      }
+    }
 
     if (e.pointerType === "touch") {
+      downScreenRef.current = { x: e.clientX, y: e.clientY };
+      (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
       trackPointerDown(activePointersRef.current, {
         id: e.pointerId,
         x: e.clientX,
@@ -4507,6 +4528,7 @@ export function Viewport({
       if (activePointersRef.current.size >= 2) {
         clearLongPress();
         pinchActiveRef.current = true;
+        postPinchSuppressRef.current = true;
         panning.current = null;
         touchPanIdsRef.current.clear();
         gestureRef.current = false;
@@ -4514,6 +4536,7 @@ export function Viewport({
         drawGhostRef.current();
         return;
       }
+      if (postPinchSuppressRef.current) return;
       clearLongPress();
       const targetEl = containerRef.current;
       const cx = e.clientX;
@@ -4540,7 +4563,6 @@ export function Viewport({
       ) {
         touchPanIdsRef.current.add(e.pointerId);
         panning.current = { x: e.clientX, y: e.clientY };
-        (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
         return;
       }
     }
@@ -4560,7 +4582,8 @@ export function Viewport({
       (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
       return;
     }
-    if (e.button !== 0) return;
+    const isPenEraserPress = e.pointerType === "pen" && (e.button === 5 || (e.buttons & 32) === 32);
+    if (e.button !== 0 && !isPenEraserPress) return;
     if (pageStack().boxes.length > 1) {
       const el = containerRef.current;
       if (el) {
@@ -4820,6 +4843,21 @@ export function Viewport({
         return;
       }
     }
+    if (panning.current) {
+      const dx = e.clientX - panning.current.x;
+      const dy = e.clientY - panning.current.y;
+      panning.current = { x: e.clientX, y: e.clientY };
+      const layout = pageStack();
+      const stack = stackRef.current;
+      const panned = pan(interactiveVpRef.current ?? vpRef.current, dx, dy);
+      scheduleInteractiveCommit(
+        layout.mode === "continuous" && stack
+          ? clampPan(panned, layout, { width: stack.cssSize.w, height: stack.cssSize.h })
+          : panned,
+      );
+      bus.emit("viewport:userGesture", { docId: docIdRef.current, kind: "pan" });
+      return;
+    }
     /* A text drag in progress is extended by the WINDOW listeners installed with
        `textDragRef` — see the effect beside `commitTextMarks` for why not here. */
     // ⚠ Hover only (`buttons === 0`). Retargeting mid-drag would hand the rest
@@ -4951,21 +4989,6 @@ export function Viewport({
     }
     const aids = useSettingsStore.getState().settings.behavior;
     if (aids.showCrosshair || aids.showRulers) requestAidRepaint();
-    if (panning.current) {
-      const dx = e.clientX - panning.current.x;
-      const dy = e.clientY - panning.current.y;
-      panning.current = { x: e.clientX, y: e.clientY };
-      const layout = pageStack();
-      const stack = stackRef.current;
-      const panned = pan(interactiveVpRef.current ?? vpRef.current, dx, dy);
-      scheduleInteractiveCommit(
-        layout.mode === "continuous" && stack
-          ? clampPan(panned, layout, { width: stack.cssSize.w, height: stack.cssSize.h })
-          : panned,
-      );
-      bus.emit("viewport:userGesture", { docId: docIdRef.current, kind: "pan" });
-      return;
-    }
     if (zoomBoxRef.current) {
       const rect = (e.currentTarget as Element).getBoundingClientRect();
       zoomBoxRef.current.cur = { x: e.clientX - rect.left, y: e.clientY - rect.top };
@@ -5056,13 +5079,43 @@ export function Viewport({
   const onPointerUp = (e: ReactPointerEvent) => {
     clearLongPress();
     trackPointerUp(activePointersRef.current, e.pointerId);
+    if (penEraserRestoreRef.current && e.pointerType === "pen") {
+      const prevTool = penEraserRestoreRef.current;
+      penEraserRestoreRef.current = null;
+      useSceneStore.getState().setActiveTool(prevTool);
+    }
     if (touchPanIdsRef.current.delete(e.pointerId)) {
+      const moved = downScreenRef.current
+        ? Math.hypot(e.clientX - downScreenRef.current.x, e.clientY - downScreenRef.current.y)
+        : 99;
       panning.current = null;
       gestureRef.current = false;
+      if (moved < 10 && !pinchActiveRef.current && activePointersRef.current.size === 0) {
+        const now = Date.now();
+        if (detectDoubleTap(lastTouchTapRef.current, now, e.clientX, e.clientY)) {
+          lastTouchTapRef.current = null;
+          const el = containerRef.current;
+          const st = stackRef.current;
+          const pg = pageRef.current;
+          if (el && st && pg) {
+            const fit = fitActivePage(fitPage) ?? fitPage(pg.width, pg.height, st.cssSize.w, st.cssSize.h);
+            const curVp = vpRef.current;
+            if (curVp.scale > fit.scale * 1.35) {
+              commit(fit);
+            } else {
+              const rect = el.getBoundingClientRect();
+              commit(zoomAt(curVp, e.clientX - rect.left, e.clientY - rect.top, 2));
+            }
+          }
+        } else {
+          lastTouchTapRef.current = { at: now, x: e.clientX, y: e.clientY };
+        }
+      }
       return;
     }
-    if (pinchActiveRef.current) {
+    if (pinchActiveRef.current || postPinchSuppressRef.current) {
       if (activePointersRef.current.size < 2) pinchActiveRef.current = false;
+      if (activePointersRef.current.size === 0) postPinchSuppressRef.current = false;
       gestureRef.current = false;
       return;
     }
@@ -6059,6 +6112,11 @@ export function Viewport({
             trackPointerUp(activePointersRef.current, e.pointerId);
             touchPanIdsRef.current.delete(e.pointerId);
             if (activePointersRef.current.size < 2) pinchActiveRef.current = false;
+            if (activePointersRef.current.size === 0) postPinchSuppressRef.current = false;
+            if (penEraserRestoreRef.current) {
+              useSceneStore.getState().setActiveTool(penEraserRestoreRef.current);
+              penEraserRestoreRef.current = null;
+            }
             panning.current = null;
             zoomBoxRef.current = null;
             formDragRef.current = null;

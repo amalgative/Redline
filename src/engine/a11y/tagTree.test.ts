@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PDFDocument, PDFName } from "pdf-lib";
 import { pdfText } from "../pdfText.ts";
-import { applyStructTagEdits, readStructTagTree } from "./tagTree.ts";
+import { applyStructTagEdits, readStructTagTree, syncReadingOrderToTagTree } from "./tagTree.ts";
 
 test("readStructTagTree inspects /StructTreeRoot and applyStructTagEdits updates /S, /Alt, and sibling order", async () => {
   const doc = await PDFDocument.create();
@@ -55,4 +55,41 @@ test("readStructTagTree inspects /StructTreeRoot and applyStructTagEdits updates
   });
   const treeCleared = await readStructTagTree(cleared.bytes);
   assert.equal(treeCleared[1]!.alt, "");
+});
+
+test("applyStructTagEdits supports adding, deleting, artifact marking, and syncReadingOrderToTagTree", async () => {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([612, 792]);
+  const untagged = await doc.save();
+
+  const created = await applyStructTagEdits(untagged, {
+    adds: [
+      { parentPath: "", role: "H1", title: "Second Section", alt: "Heading alt" },
+      { parentPath: "", role: "P", title: "First Block" },
+    ],
+  });
+  assert.equal(created.updatedCount, 2);
+  let tree = await readStructTagTree(created.bytes);
+  assert.equal(tree.length, 2);
+  assert.equal(tree[0]!.role, "H1");
+  assert.equal(tree[1]!.role, "P");
+
+  // Reorder via visual reading order blocks
+  const synced = await syncReadingOrderToTagTree(created.bytes, {
+    0: ["First Block body text", "Second Section overview"],
+  });
+  assert.ok(synced.movedCount >= 1);
+  tree = await readStructTagTree(synced.bytes);
+  assert.equal(tree[0]!.title, "First Block");
+  assert.equal(tree[1]!.title, "Second Section");
+
+  // Artifact mark + delete
+  const remediated = await applyStructTagEdits(synced.bytes, {
+    artifacts: [tree[0]!.path],
+    deletes: [tree[1]!.path],
+  });
+  const finalTree = await readStructTagTree(remediated.bytes);
+  assert.equal(finalTree.length, 1);
+  assert.equal(finalTree[0]!.role, "Artifact");
+  void page;
 });

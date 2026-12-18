@@ -261,7 +261,7 @@ export async function setFieldValues(
     }
     const spec = specs.get(name);
     let valueToSet = raw;
-    if (field instanceof PDFTextField && spec) {
+    if (spec && (field instanceof PDFTextField || field instanceof PDFDropdown || field instanceof PDFOptionList || field instanceof PDFCheckBox || field instanceof PDFRadioGroup)) {
       if (spec.keystrokeJs) {
         const k = runAcroKeystroke(
           spec.keystrokeJs,
@@ -543,8 +543,8 @@ function applyFormattingAndCalculations(
       }
       if (!anyChanged) break;
     }
-    // Keep declarative-only callers guaranteed consistent if orderedNames hit no custom scripts
-    if (orderedNames.length > 0 && orderedNames.every((n) => specs.get(n)?.calc)) {
+    // Honor explicit PDF /CO order when present; only run unordered declarative helper when /CO is absent
+    if (coOrder.length === 0 && orderedNames.length > 0 && orderedNames.every((n) => specs.get(n)?.calc)) {
       next = evaluateCalculations(next, specs);
     }
   }

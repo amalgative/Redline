@@ -21,8 +21,25 @@ export interface RfiLogEntry {
   assignee: string;
   dueDate: string;
   status: RfiStatus;
+  responseNotes?: string;
+  respondedBy?: string;
+  respondedAt?: number;
+  attachmentNames?: string[];
   createdAt: number;
   updatedAt: number;
+}
+
+export interface RfiAttachmentInput {
+  name: string;
+  bytes: Uint8Array;
+  mime?: string;
+}
+
+export interface RfiCloseoutPackageResult {
+  bytes: Uint8Array;
+  totalPages: number;
+  mergedAttachments: number;
+  failedAttachments: { rfiNumber: string; name: string; error: string }[];
 }
 
 /**
@@ -143,4 +160,146 @@ export async function buildRfiLogPdf(opts: {
     }
   }
   return doc.save();
+}
+
+/**
+ * Compile a single merged RFI Closeout Package PDF containing the RFI Register
+ * cover summary, per-RFI divider/response sheets, and appended response PDFs or
+ * raster image sheets. Malformed or encrypted attachments are recorded in
+ * `failedAttachments` rather than aborting the package.
+ */
+export async function buildRfiCloseoutPackagePdf(opts: {
+  title: string;
+  projectName?: string;
+  entries: readonly RfiLogEntry[];
+  attachmentsByRfiId?: Readonly<Record<string, readonly RfiAttachmentInput[]>>;
+  includeRegisterCover?: boolean;
+}): Promise<RfiCloseoutPackageResult> {
+  const pkg = await PDFDocument.create();
+  const regular = await pkg.embedFont(StandardFonts.Helvetica);
+  const bold = await pkg.embedFont(StandardFonts.HelveticaBold);
+
+  if (opts.includeRegisterCover !== false) {
+    const coverBytes = await buildRfiLogPdf({
+      title: opts.title || "Field RFI Closeout Package",
+      projectName: opts.projectName,
+      entries: opts.entries,
+    });
+    const coverDoc = await PDFDocument.load(coverBytes);
+    const copiedCover = await pkg.copyPages(coverDoc, coverDoc.getPageIndices());
+    for (const p of copiedCover) pkg.addPage(p);
+  }
+
+  let mergedAttachments = 0;
+  const failedAttachments: { rfiNumber: string; name: string; error: string }[] = [];
+  const attMap = opts.attachmentsByRfiId ?? {};
+
+  for (const entry of opts.entries) {
+    const atts = attMap[entry.id] ?? [];
+    if (atts.length === 0 && !entry.responseNotes?.trim() && opts.entries.length > 0 && opts.includeRegisterCover !== false) {
+      // Include closeout response/divider pages when closeout data or attachments exist,
+      // or when register cover was suppressed so the document is never empty.
+      if (pkg.getPageCount() > 0 && opts.entries.some((e) => (attMap[e.id]?.length ?? 0) > 0 || Boolean(e.responseNotes?.trim()))) {
+        continue;
+      }
+    }
+
+    const divPage = pkg.addPage([LETTER_W, LETTER_H]);
+    divPage.drawRectangle({ x: 0, y: LETTER_H - 64, width: LETTER_W, height: 64, color: rgb(0.11, 0.12, 0.15) });
+    divPage.drawRectangle({ x: 0, y: LETTER_H - 67, width: LETTER_W, height: 3, color: rgb(0.75, 0.12, 0.12) });
+    divPage.drawText(winAnsiSafe(`${entry.rfiNumber} — ${entry.title}`).slice(0, 72), {
+      x: 40,
+      y: LETTER_H - 34,
+      size: 14,
+      font: bold,
+      color: rgb(1, 1, 1),
+    });
+    divPage.drawText(
+      winAnsiSafe(`Sheet: ${entry.sheetLabel}  |  Punch: ${entry.punchNumber}  |  Status: ${entry.status.toUpperCase()}  |  Trade: ${entry.trade || "General"}`),
+      { x: 40, y: LETTER_H - 52, size: 8.5, font: regular, color: rgb(0.84, 0.86, 0.9) },
+    );
+
+    let y = LETTER_H - 96;
+    divPage.drawText("Closeout Response Notes", { x: 40, y, size: 11, font: bold, color: rgb(0.14, 0.16, 0.2) });
+    y -= 18;
+    const responseBody = entry.responseNotes?.trim() || "(No response notes entered.)";
+    for (const line of responseBody.split(/\r?\n/).slice(0, 14)) {
+      divPage.drawText(winAnsiSafe(line).slice(0, 96), { x: 40, y, size: 9.5, font: regular, color: rgb(0.22, 0.24, 0.28) });
+      y -= 14;
+    }
+
+    y -= 10;
+    divPage.drawText(`Attached Closeout Exhibits (${atts.length})`, { x: 40, y, size: 10.5, font: bold, color: rgb(0.14, 0.16, 0.2) });
+    y -= 16;
+    if (atts.length === 0) {
+      divPage.drawText("None attached.", { x: 40, y, size: 9, font: regular, color: rgb(0.45, 0.47, 0.52) });
+    } else {
+      for (const att of atts) {
+        divPage.drawText(winAnsiSafe(`• ${att.name}`).slice(0, 90), { x: 48, y, size: 9, font: regular, color: rgb(0.2, 0.22, 0.26) });
+        y -= 14;
+      }
+    }
+
+    for (const att of atts) {
+      const lowerName = att.name.toLowerCase();
+      const mime = (att.mime ?? "").toLowerCase();
+      const isPdf = mime.includes("pdf") || lowerName.endsWith(".pdf");
+      const isPng = mime.includes("png") || lowerName.endsWith(".png");
+      const isJpg = mime.includes("jpeg") || mime.includes("jpg") || lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg");
+      try {
+        if (isPdf) {
+          const src = await PDFDocument.load(att.bytes, { ignoreEncryption: true });
+          if (src.isEncrypted) {
+            throw new Error("Encrypted PDF attachment requires unlocking before merge");
+          }
+          const copied = await pkg.copyPages(src, src.getPageIndices());
+          for (const p of copied) pkg.addPage(p);
+          mergedAttachments += 1;
+        } else if (isPng || isJpg) {
+          const img = isPng ? await pkg.embedPng(att.bytes) : await pkg.embedJpg(att.bytes);
+          const imgPage = pkg.addPage([LETTER_W, LETTER_H]);
+          imgPage.drawText(winAnsiSafe(`${entry.rfiNumber} Exhibit: ${att.name}`).slice(0, 84), {
+            x: 40,
+            y: LETTER_H - 36,
+            size: 10,
+            font: bold,
+            color: rgb(0.14, 0.16, 0.2),
+          });
+          const maxW = LETTER_W - 80;
+          const maxH = LETTER_H - 96;
+          const scale = Math.min(maxW / Math.max(1, img.width), maxH / Math.max(1, img.height));
+          const drawW = img.width * scale;
+          const drawH = img.height * scale;
+          imgPage.drawImage(img, {
+            x: (LETTER_W - drawW) / 2,
+            y: 40 + (maxH - drawH) / 2,
+            width: drawW,
+            height: drawH,
+          });
+          mergedAttachments += 1;
+        } else {
+          failedAttachments.push({ rfiNumber: entry.rfiNumber, name: att.name, error: "Unsupported exhibit format (expected PDF, PNG, or JPEG)" });
+        }
+      } catch (e) {
+        failedAttachments.push({
+          rfiNumber: entry.rfiNumber,
+          name: att.name,
+          error: e instanceof Error ? e.message : String(e),
+        });
+      }
+    }
+  }
+
+  if (pkg.getPageCount() === 0) {
+    const emptyPage = pkg.addPage([LETTER_W, LETTER_H]);
+    emptyPage.drawText("No RFIs recorded for closeout.", { x: 40, y: LETTER_H - 80, size: 12, font: regular, color: rgb(0.3, 0.3, 0.35) });
+  }
+
+  const bytes = await pkg.save();
+  return {
+    bytes,
+    totalPages: pkg.getPageCount(),
+    mergedAttachments,
+    failedAttachments,
+  };
 }

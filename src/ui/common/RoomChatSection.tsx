@@ -207,7 +207,7 @@ export function RoomChatSection({
         {currentUser?.trim() ? (
           <button
             type="button"
-            className="pnl-btn pnl-btn--sm"
+            className={`pnl-btn2 pnl-btn2--sm${mentionsOnly ? " active" : ""}`}
             data-testid={`${testIdPrefix}-mentions-filter`}
             aria-pressed={mentionsOnly}
             title="Show only messages mentioning you"

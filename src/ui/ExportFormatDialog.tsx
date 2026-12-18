@@ -54,7 +54,8 @@ interface Props {
 export type ExportFormat = "png" | "jpg" | "txt" | "html" | "docx" | "pptx" | "xlsx";
 
 const isImage = (f: ExportFormat) => f === "png" || f === "jpg";
-const isRendered = (f: ExportFormat) => isImage(f) || f === "pptx";
+const isRendered = (f: ExportFormat, includeDocxImages = false) =>
+  isImage(f) || f === "pptx" || (f === "docx" && includeDocxImages);
 
 export function ExportFormatDialog({
   open, docId, docName, pageCount, initialFormat, initialRange, onClose, onDone, onError,
@@ -65,6 +66,12 @@ export function ExportFormatDialog({
   const [includeMarkups, setIncludeMarkups] = useState(true);
   const [includeDocxImages, setIncludeDocxImages] = useState(false);
   const [includeDocxTables, setIncludeDocxTables] = useState(true);
+  const [includeDocxMarkups, setIncludeDocxMarkups] = useState(true);
+  const [includePptxCover, setIncludePptxCover] = useState(true);
+  const [includePptxNotes, setIncludePptxNotes] = useState(true);
+  const [includePptxSummary, setIncludePptxSummary] = useState(true);
+  const [pptxAspect, setPptxAspect] = useState<"16:9" | "4:3">("16:9");
+  const [includeXlsxSchedules, setIncludeXlsxSchedules] = useState(false);
   const [scale, setScale] = useState(2);
   const [quality, setQuality] = useState(0.9);
   const [busy, setBusy] = useState(false);
@@ -111,7 +118,7 @@ export function ExportFormatDialog({
   if (!open) return null;
 
   const img = isImage(format);
-  const rendered = isRendered(format);
+  const rendered = isRendered(format, includeDocxImages);
   const valid = (format === "xlsx" || indices.length > 0) && !!docId;
 
   const run = async () => {
@@ -154,6 +161,8 @@ export function ExportFormatDialog({
           title: docName,
           includeImages: includeDocxImages,
           includeTables: includeDocxTables,
+          includeMarkupsAppendix: includeDocxMarkups,
+          scale,
           includeMarkups,
         });
         const target = await pickSaveAnyFile(`${stem}.docx`);
@@ -166,7 +175,18 @@ export function ExportFormatDialog({
         onDone(`Saved ${target} — ${r.pagesWithText} of ${r.pageCount} page${r.pageCount === 1 ? "" : "s"} carried selectable text.`);
       } else if (format === "pptx") {
         const { exportPagesAsPptx } = await import("../engine/export/exportOffice");
-        const r = await exportPagesAsPptx(docId, indices, { scale, quality, includeMarkups, baseName: docName });
+        const r = await exportPagesAsPptx(docId, indices, {
+          scale,
+          quality,
+          includeMarkups,
+          baseName: docName,
+          title: docName,
+          includeCoverSlide: includePptxCover,
+          includeNotes: includePptxNotes,
+          includeMarkupNotes: includePptxNotes,
+          includeSummarySlide: includePptxSummary,
+          aspectRatio: pptxAspect,
+        });
         if (!r.slideCount) {
           onError("Nothing was exported — no sheets could be rendered.");
           return;
@@ -188,12 +208,42 @@ export function ExportFormatDialog({
         const calibration = useCalibrationStore.getState().ofDoc(docId);
         const settings = useSettingsStore.getState().settings;
         const assemblyRollup = rollupAssemblies(scene.markups, resolveAssemblies(settings.takeoffAssemblies), calibration);
+        let extraScheduleSheets: { name: string; headers: string[]; rows: string[][] }[] | undefined;
+        if (includeXlsxSchedules) {
+          const [{ docRegistry, sourceRendererFor }, { resolvePageEntry, resolvePageLabel }, { extractSchedulesFromPage }] =
+            await Promise.all([
+              import("../engine/documents/registry"),
+              import("../state/pageModelStore"),
+              import("../engine/schedule/extractSchedules"),
+            ]);
+          const rt = docRegistry.get(docId);
+          if (rt) {
+            const sheets: { name: string; headers: string[]; rows: string[][] }[] = [];
+            for (const p of indices) {
+              const entry = resolvePageEntry(docId, p);
+              if (entry?.blank) continue;
+              const renderer = sourceRendererFor(rt, entry ?? { source: "self", sourceIndex: p, rotate: 0, id: "" });
+              if (!renderer) continue;
+              const srcPage = entry?.sourceIndex ?? p;
+              const [runs, subRes] = await Promise.all([
+                renderer.getPageTextRuns(srcPage).catch(() => []),
+                renderer.getPageSubpaths ? renderer.getPageSubpaths(srcPage).catch(() => ({ subpaths: [], truncated: false })) : Promise.resolve({ subpaths: [], truncated: false }),
+              ]);
+              const label = resolvePageLabel(docId, p, rt.pageLabels);
+              for (const tbl of extractSchedulesFromPage(runs, subRes.subpaths, p, { pageLabel: label })) {
+                sheets.push({ name: tbl.title || `Sheet ${label}`, headers: tbl.headers, rows: tbl.rows });
+              }
+            }
+            if (sheets.length > 0) extraScheduleSheets = sheets;
+          }
+        }
         const bytes = buildMarkupsXlsx({
           markups: scene.markups,
           calibration,
           spaces: useSpacesStore.getState().ofDoc(docId).spaces,
           customColumns: settings.markupCustomColumns,
           assemblyRollup,
+          extraScheduleSheets,
           title: docName,
         });
         const target = await pickSaveAnyFile(`${stem}-takeoff.xlsx`);
@@ -310,6 +360,49 @@ export function ExportFormatDialog({
             </>
           )}
 
+          {format === "pptx" && (
+            <>
+              <label className="frow">
+                <span>Aspect ratio</span>
+                <div data-testid="export-pptx-aspect">
+                  <Select<"16:9" | "4:3">
+                    value={pptxAspect}
+                    ariaLabel="Aspect ratio"
+                    onChange={setPptxAspect}
+                    options={[
+                      { value: "16:9", label: "16:9 — widescreen" },
+                      { value: "4:3", label: "4:3 — standard" },
+                    ]}
+                  />
+                </div>
+              </label>
+              <div data-testid="export-pptx-cover">
+                <Toggle
+                  label="Include cover slide"
+                  checked={includePptxCover}
+                  onChange={setIncludePptxCover}
+                  ariaLabel="Include cover slide"
+                />
+              </div>
+              <div data-testid="export-pptx-notes">
+                <Toggle
+                  label="Include speaker notes & markup comments"
+                  checked={includePptxNotes}
+                  onChange={setIncludePptxNotes}
+                  ariaLabel="Include speaker notes & markup comments"
+                />
+              </div>
+              <div data-testid="export-pptx-summary">
+                <Toggle
+                  label="Include markup summary slide"
+                  checked={includePptxSummary}
+                  onChange={setIncludePptxSummary}
+                  ariaLabel="Include markup summary slide"
+                />
+              </div>
+            </>
+          )}
+
           {format === "docx" && (
             <>
               <div data-testid="export-docx-images">
@@ -328,7 +421,26 @@ export function ExportFormatDialog({
                   ariaLabel="Include extracted tables"
                 />
               </div>
+              <div data-testid="export-docx-markups">
+                <Toggle
+                  label="Include markups & comments table"
+                  checked={includeDocxMarkups}
+                  onChange={setIncludeDocxMarkups}
+                  ariaLabel="Include markups & comments table"
+                />
+              </div>
             </>
+          )}
+
+          {format === "xlsx" && (
+            <div data-testid="export-xlsx-schedules">
+              <Toggle
+                label="Include detected PDF schedules"
+                checked={includeXlsxSchedules}
+                onChange={setIncludeXlsxSchedules}
+                ariaLabel="Include detected PDF schedules"
+              />
+            </div>
           )}
 
           {/* ⚠⚠ Said BEFORE the picker opens. Choosing a filename and getting
@@ -337,9 +449,9 @@ export function ExportFormatDialog({
             {!valid
               ? "Enter a valid page range."
               : format === "xlsx"
-                ? "Writes one .xlsx workbook with a Markups sheet and a Takeoff Summary sheet."
+                ? "Writes one .xlsx workbook with Markups, Takeoff Summary, and optional schedule sheets."
                 : format === "pptx"
-                  ? `${indices.length} ${indices.length === 1 ? "page" : "pages"} → one 16:9 .pptx presentation.`
+                  ? `${indices.length} ${indices.length === 1 ? "page" : "pages"} → one ${pptxAspect} .pptx presentation.`
                   : img
                     ? `${indices.length} ${indices.length === 1 ? "page" : "pages"} → ${indices.length} ${
                         indices.length === 1 ? "file" : "separate files"

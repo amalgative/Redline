@@ -19,6 +19,27 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.16 R — 2026-12-17
+### Added
+
+- **Enriched Office Exports & Conductor Actions**: Added PPTX cover slide, executive summary slide, optional speaker notes, and `16:9`/`4:3` aspect ratio; DOCX heading hierarchy and optional markups appendix; XLSX frozen headers, auto-filters, styled borders, workbook properties, and auto-detected PDF schedule sheets; plus `export.docx`, `export.pptx`, and `export.xlsx` conductor actions.
+- **AcroJS Validation & `/CO` Fidelity**: Expanded `AF*` format, keystroke, range, and validation helpers, `util.printd`, `this.calculateNow()`, `/JS` stream decoding, `/CO` calculation-order preservation, and live field validation warning summaries in the Forms panel.
+- **PDF/UA Tag Tree Remediation & Live Pre-Check**: Added interactive `/StructTreeRoot` Tag Tree node creation, `/Artifact` marking, node deletion, reading-order sync (`Sync Reading Order → Tag Tree`), and live PDF/UA Pre-Check findings in the Accessibility dialog.
+- **Field Tablet Ergonomics & Universal Handoff**: Added `redline.amalgative.com/open/:kind/:code` universal links, `apple-app-site-association`, `Copy Universal Link` in the Collaboration banner, `Fit Page` and PWA update-ready actions in the Field Quick Bar, improved multi-touch pinch/pan and stylus-lock handling, and `44px` coarse-pointer touch targets.
+- **RFI Closeout Package Merge & Multi-Document Action Wizard**: Added in-memory Field RFI attachment PDF/image merge and closeout response notes (`Export Closeout…`), plus Folder and Open Set sources, cooperative cancellation, and CSV/JSON audit report exports in the multi-document Action Wizard runner.
+
+### Changed
+
+- **UI Polish Across Core Panels**: Refined button hierarchy across 3D Model and Collaboration/Huddles panels (neutral secondary controls with accent active states), tightened Forms panel list spacing and removed internal spec tags, improved AI Assistant chip legibility and quick-prompt labels, and enabled measurement `labelGap` by default so dimension lines break cleanly behind measurement text.
+
+### Fixed
+
+- Fixed Markups List `BOM` and `3D` header badge overlap with the Search icon, fixed horizontal clipping of Punch List and RFI Log cards inside narrow sidebars, fixed Collaboration panel top flex-scroll clipping and local page-count fallback, and fixed sequential PDF/UA Tag Tree edits reading stale document bytes in the Accessibility dialog.
+
+### Removed
+
+---
+
 ## 0.9.15 R — 2026-12-17
 ### Added
 

@@ -78,6 +78,9 @@ export const NEVER_AUTO: ReadonlySet<string> = new Set([
 
   // ── 1/3. writes a file to a caller-supplied path, which may already exist ─
   "export.pdf",
+  "export.docx",
+  "export.pptx",
+  "export.xlsx",
   "export.xfdf",
   "export.markupList",
   "export.summaryReport",

@@ -210,14 +210,17 @@ export function CollabPanel() {
   }, [huddlePhase, pendingHuddleDocId, huddleState, pendingDeepLink]);
 
   useEffect(() => {
-    if (!pendingDeepLink?.pinId || pendingHandoffFileId || pendingHuddleDocId) return;
+    if (!pendingDeepLink || pendingHandoffFileId || pendingHuddleDocId) return;
+    if (!pendingDeepLink.pinId && pendingDeepLink.page === undefined && !pendingDeepLink.markupId) return;
     const dl = pendingDeepLink;
     setPendingDeepLink(null);
     const docId = useDocumentsStore.getState().activeDocId;
     if (docId && dl.page !== undefined) revealOnPage({ docId, page: dl.page, mode: "center" });
     if (docId && dl.markupId) useSceneStore.getState().setSelection(docId, [dl.markupId]);
-    bus.emit("panel:open", { id: "3d-model" });
-    setTimeout(() => bus.emit("model3d:focusPin", { pinId: dl.pinId! }), 80);
+    if (dl.pinId) {
+      bus.emit("panel:open", { id: "3d-model" });
+      setTimeout(() => bus.emit("model3d:focusPin", { pinId: dl.pinId! }), 80);
+    }
   }, [pendingDeepLink, pendingHandoffFileId, pendingHuddleDocId]);
 
   const activeCloudBadges = useMemo(() => {
@@ -425,7 +428,7 @@ export function CollabPanel() {
         ];
 
   return (
-    <div className="pnl-body pnl-body--pad" data-testid="collab-panel" onContextMenu={bgMenu.open}>
+    <div className="pnl-body" data-testid="collab-panel" onContextMenu={bgMenu.open}>
       {webHandoffAppUrl ? (
         <div className="collab-handoff-banner" data-testid="collab-open-desktop-banner">
           <div className="collab-guest-row">
@@ -438,9 +441,22 @@ export function CollabPanel() {
               <a className="pnl-btn pnl-btn--sm" href={webHandoffAppUrl}>
                 Open in Desktop App
               </a>
+              {webHandoffTarget && (
+                <button
+                  type="button"
+                  className="pnl-btn2 pnl-btn2--sm"
+                  data-testid="collab-copy-universal-link"
+                  onClick={() => {
+                    const url = buildCollabHandoffUrls(webHandoffTarget).webUrl;
+                    void navigator.clipboard?.writeText(url).catch(() => {});
+                  }}
+                >
+                  Copy Universal Link
+                </button>
+              )}
               <button
                 type="button"
-                className="pnl-btn pnl-btn--sm"
+                className="pnl-btn2 pnl-btn2--sm"
                 onClick={() => { setWebHandoffAppUrl(null); setWebHandoffTarget(null); }}
                 aria-label="Dismiss desktop app banner"
               >
@@ -472,7 +488,7 @@ export function CollabPanel() {
           {mentionItems.length > 0 && (
             <button
               type="button"
-              className={`pnl-btn pnl-btn--sm${unreadMentionCount > 0 ? " active" : ""}`}
+              className={`pnl-btn2 pnl-btn2--sm${unreadMentionCount > 0 ? " active" : ""}`}
               onClick={() => setMentionsOpen((v) => !v)}
             >
               @Mentions ({unreadMentionCount}/{mentionItems.length})
@@ -481,7 +497,7 @@ export function CollabPanel() {
           {activityItems.length > 0 && (
             <button
               type="button"
-              className={`pnl-btn pnl-btn--sm${activityOpen ? " active" : ""}`}
+              className={`pnl-btn2 pnl-btn2--sm${activityOpen ? " active" : ""}`}
               data-testid="collab-activity-toggle"
               onClick={() => setActivityOpen((v) => !v)}
             >
@@ -496,7 +512,7 @@ export function CollabPanel() {
             <strong>{projectHubEnabled ? "Cloud Project Hub Activity" : "Project Activity"}</strong>
             <button
               type="button"
-              className="pnl-btn pnl-btn--sm"
+              className="pnl-btn2 pnl-btn2--sm"
               onClick={() => setActivityOpen(false)}
             >
               Hide
@@ -521,7 +537,7 @@ export function CollabPanel() {
             <strong>@Mentions</strong>
             <button
               type="button"
-              className="pnl-btn pnl-btn--sm"
+              className="pnl-btn2 pnl-btn2--sm"
               onClick={() => setSeenMentionIds(mentionItems.map((m) => m.id))}
             >
               Mark all read
@@ -559,7 +575,7 @@ export function CollabPanel() {
               <strong>Project Hub Inbox ({hubItems.length})</strong>
               <button
                 type="button"
-                className="pnl-btn pnl-btn--sm"
+                className="pnl-btn2 pnl-btn2--sm"
                 onClick={() => setHubOpen((v) => !v)}
               >
                 {hubOpen ? "Collapse" : "Expand"}
@@ -572,7 +588,7 @@ export function CollabPanel() {
                     <button
                       key={kind}
                       type="button"
-                      className={`pnl-btn pnl-btn--sm${hubFilter === kind ? " active" : ""}`}
+                      className={`pnl-btn2 pnl-btn2--sm${hubFilter === kind ? " active" : ""}`}
                       data-testid={`collab-hub-filter-${kind}`}
                       onClick={() => setHubFilter(kind)}
                     >

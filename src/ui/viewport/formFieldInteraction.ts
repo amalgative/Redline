@@ -139,6 +139,7 @@ export function paintFormFields(
     hoveredId: string | null;
     selectedId: string | null;
     drag?: FormDragPreview | null;
+    warnings?: Readonly<Record<string, { message: string }>>;
     canonToScreen: (x: number, y: number, page?: number) => Point;
   },
 ): void {
@@ -149,7 +150,8 @@ export function paintFormFields(
     if (!opts.editMode && f.type === "signature") continue;
     const isSel = opts.selectedId === f.id;
     const isHover = opts.hoveredId === f.id;
-    if (!opts.highlight && !opts.editMode && !isHover && !isSel) continue;
+    const hasWarn = Boolean(opts.warnings?.[f.name]);
+    if (!opts.highlight && !opts.editMode && !isHover && !isSel && !hasWarn) continue;
 
     const r = opts.drag?.fieldId === f.id ? opts.drag.rect : { x: f.x, y: f.y, width: f.width, height: f.height };
     const a = opts.canonToScreen(r.x, r.y, f.page);
@@ -160,16 +162,25 @@ export function paintFormFields(
     const sh = Math.abs(b.y - a.y);
     if (sw < 2 || sh < 2) continue;
 
-    ctx.fillStyle = f.readOnly
-      ? "rgba(148, 163, 184, 0.08)"
-      : isSel || isHover
-        ? "rgba(59, 130, 246, 0.14)"
-        : "rgba(59, 130, 246, 0.08)";
-    ctx.strokeStyle = isSel || isHover ? "#2563eb" : "rgba(37, 99, 235, 0.45)";
-    ctx.lineWidth = isSel || isHover ? 2 : 1;
+    ctx.fillStyle = hasWarn
+      ? "rgba(220, 38, 38, 0.12)"
+      : f.readOnly
+        ? "rgba(148, 163, 184, 0.08)"
+        : isSel || isHover
+          ? "rgba(59, 130, 246, 0.14)"
+          : "rgba(59, 130, 246, 0.08)";
+    ctx.strokeStyle = hasWarn ? "#dc2626" : isSel || isHover ? "#2563eb" : "rgba(37, 99, 235, 0.45)";
+    ctx.lineWidth = hasWarn || isSel || isHover ? 2 : 1;
     ctx.setLineDash(opts.editMode && !isSel ? [4, 3] : []);
     ctx.fillRect(sx, sy, sw, sh);
     ctx.strokeRect(sx, sy, sw, sh);
+    if (hasWarn) {
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#dc2626";
+      ctx.beginPath();
+      ctx.arc(sx + sw - 5, sy + 5, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     if (opts.editMode && isSel) {
       ctx.setLineDash([]);

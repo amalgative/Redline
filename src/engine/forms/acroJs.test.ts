@@ -148,7 +148,34 @@ test("AcroJS Round 3 supports util.printx, RegExp, calculateNow, and checkThisBo
     fields,
   );
   assert.equal(res.ok, true);
+  assert.equal(res.recalculateRequested, true);
   assert.equal(fields.Ack, "Yes");
   assert.equal(fields.Trade, "MEP");
   assert.equal(res.event.value, "(503) 555-0199|true|true");
+});
+
+test("AcroJS extended AF* helpers, token date formatting, mid-string AFMergeChange, and integer keystroke validation", () => {
+  const fields: Record<string, string> = {};
+  const dtRes = executeAcroScript(
+    'AFDate_Format(10);',
+    { targetName: "Issued", value: "2026-12-17" },
+    fields,
+  );
+  assert.equal(dtRes.ok, true);
+  assert.equal(dtRes.event.value, "Dec 17, 2026");
+
+  const utilRes = executeAcroScript(
+    'var m = AFMergeChange(event); var nums = AFExtractNums("RFI-12 cost $45.5"); var arr = AFMakeArrayFromList("A, B, C"); var ex = AFExactMatch("^[A-Z]+$", "MEP"); var calc = AFSimple("PRD", 4, 2.5); event.value = m + "|" + nums[0] + "|" + nums[1] + "|" + arr.length + "|" + ex + "|" + calc;',
+    { targetName: "Out", value: "124", change: "3", selStart: 2, selEnd: 2, willCommit: false },
+    fields,
+  );
+  assert.equal(utilRes.ok, true);
+  assert.equal(utilRes.event.value, "1234|12|45.5|3|true|10");
+
+  const intKey = runAcroKeystroke(
+    "AFNumber_Keystroke(0, 0);",
+    { value: "42", change: ".", willCommit: false, targetName: "Qty" },
+    fields,
+  );
+  assert.equal(intKey.event.rc, false);
 });

@@ -1,9 +1,11 @@
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { runAcroKeystroke } from "../../engine/forms/acroJs";
+import { runAcroKeystroke, runAcroValidate } from "../../engine/forms/acroJs";
 import type { FormField } from "../../engine/forms/forms";
+import { useFormsUiStore } from "../../state/formsUiStore";
 
 export interface ActiveFormEditor {
+  docId?: string;
   field: FormField;
   left: number;
   top: number;
@@ -29,35 +31,58 @@ function InnerFormFieldEditor({
   onCommit: (field: FormField, value: string, tabDelta?: -1 | 0 | 1) => void;
   onCancel: () => void;
 }) {
-  const { field, left, top, widthPx, heightPx, fontPx, fieldsMap = {}, docScripts = [] } = active;
+  const { docId, field, left, top, widthPx, heightPx, fontPx, fieldsMap = {}, docScripts = [] } = active;
   const [draft, setDraft] = useState(field.value);
-  const [keyWarn, setKeyWarn] = useState<string | null>(null);
+  const [warnMsg, setWarnMsg] = useState<string | null>(null);
   const settledRef = useRef(false);
 
-  const handleTextChange = (nextVal: string) => {
+  const handleTextChange = (nextVal: string, selStart?: number | null, selEnd?: number | null) => {
     if (field.keystrokeJs) {
       const inserted =
         nextVal.length >= draft.length && nextVal.startsWith(draft)
           ? nextVal.slice(draft.length)
-          : nextVal;
+          : nextVal.length <= draft.length
+            ? ""
+            : nextVal;
       const k = runAcroKeystroke(
         field.keystrokeJs,
-        { value: draft, change: inserted, willCommit: false, targetName: field.name },
+        {
+          value: draft,
+          change: inserted,
+          willCommit: false,
+          targetName: field.name,
+          ...(selStart !== null && selStart !== undefined ? { selStart } : {}),
+          ...(selEnd !== null && selEnd !== undefined ? { selEnd } : {}),
+        },
         fieldsMap,
         { docScripts },
       );
       if (!k.ok || !k.event.rc) {
-        setKeyWarn(k.error ?? k.warnings[0] ?? "Character blocked by keystroke script");
+        const msg = k.error ?? k.warnings[0] ?? "Character blocked by keystroke script";
+        setWarnMsg(msg);
+        if (docId) useFormsUiStore.getState().setFieldWarning(docId, field.name, { kind: "keystroke", message: msg });
         return;
       }
     }
-    setKeyWarn(null);
+    setWarnMsg(null);
+    if (docId) useFormsUiStore.getState().setFieldWarning(docId, field.name, null);
     setDraft(nextVal);
   };
 
   const finishCommit = (val: string, tabDelta: -1 | 0 | 1 = 0) => {
     if (settledRef.current) return;
+    if (field.validateJs && val !== field.value) {
+      const v = runAcroValidate(field.validateJs, { value: val, targetName: field.name }, fieldsMap, { docScripts });
+      if (!v.ok || !v.event.rc) {
+        const msg = v.error ?? v.warnings[0] ?? "Rejected by field validation script";
+        setWarnMsg(msg);
+        if (docId) useFormsUiStore.getState().setFieldWarning(docId, field.name, { kind: "validation", message: msg });
+        return;
+      }
+    }
     settledRef.current = true;
+    setWarnMsg(null);
+    if (docId) useFormsUiStore.getState().setFieldWarning(docId, field.name, null);
     onCommit(field, val, tabDelta);
   };
 
@@ -77,7 +102,7 @@ function InnerFormFieldEditor({
     fontFamily: "system-ui, sans-serif",
     padding: "1px 4px",
     margin: 0,
-    border: "2px solid #2563eb",
+    border: warnMsg ? "2px solid #dc2626" : "2px solid #2563eb",
     borderRadius: 2,
     background: field.fillColor && field.fillColor !== "transparent" ? field.fillColor : "#ffffff",
     color: field.textColor || "#111827",
@@ -85,6 +110,30 @@ function InnerFormFieldEditor({
     outline: "none",
     zIndex: 420,
   };
+
+  const warningPill = warnMsg ? (
+    <div
+      role="alert"
+      data-testid="form-field-warning"
+      style={{
+        position: "fixed",
+        left,
+        top: top + Math.max(18, heightPx) + 4,
+        maxWidth: Math.max(220, widthPx),
+        padding: "3px 7px",
+        fontSize: 11,
+        fontFamily: "system-ui, sans-serif",
+        background: "#7f1d1d",
+        color: "#fee2e2",
+        border: "1px solid #ef4444",
+        borderRadius: 4,
+        zIndex: 425,
+        pointerEvents: "none",
+      }}
+    >
+      {warnMsg}
+    </div>
+  ) : null;
 
   if (field.type === "dropdown" || field.type === "listbox") {
     const opts = field.options ?? [];
@@ -160,20 +209,52 @@ function InnerFormFieldEditor({
 
   if (field.multiline) {
     return (
-      <textarea
+      <>
+        <textarea
+          autoFocus
+          aria-label={`Edit form field ${field.name}`}
+          value={draft}
+          maxLength={field.maxLength}
+          title={warnMsg ?? undefined}
+          onChange={(e) => handleTextChange(e.target.value, e.currentTarget.selectionStart, e.currentTarget.selectionEnd)}
+          onBlur={() => finishCommit(draft, 0)}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === "Escape") {
+              e.preventDefault();
+              finishCancel();
+            } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+              e.preventDefault();
+              finishCommit(draft, 0);
+            } else if (e.key === "Tab") {
+              e.preventDefault();
+              finishCommit(draft, e.shiftKey ? -1 : 1);
+            }
+          }}
+          style={{ ...baseStyle, resize: "none", lineHeight: "1.2" }}
+        />
+        {warningPill}
+      </>
+    );
+  }
+
+  return (
+    <>
+      <input
         autoFocus
         aria-label={`Edit form field ${field.name}`}
+        type={field.password ? "password" : "text"}
         value={draft}
         maxLength={field.maxLength}
-        title={keyWarn ?? undefined}
-        onChange={(e) => handleTextChange(e.target.value)}
+        title={warnMsg ?? undefined}
+        onChange={(e) => handleTextChange(e.target.value, e.currentTarget.selectionStart, e.currentTarget.selectionEnd)}
         onBlur={() => finishCommit(draft, 0)}
         onKeyDown={(e) => {
           e.stopPropagation();
           if (e.key === "Escape") {
             e.preventDefault();
             finishCancel();
-          } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+          } else if (e.key === "Enter") {
             e.preventDefault();
             finishCommit(draft, 0);
           } else if (e.key === "Tab") {
@@ -181,36 +262,10 @@ function InnerFormFieldEditor({
             finishCommit(draft, e.shiftKey ? -1 : 1);
           }
         }}
-        style={{ ...baseStyle, resize: "none", lineHeight: "1.2" }}
+        style={baseStyle}
       />
-    );
-  }
-
-  return (
-    <input
-      autoFocus
-      aria-label={`Edit form field ${field.name}`}
-      type={field.password ? "password" : "text"}
-      value={draft}
-      maxLength={field.maxLength}
-      title={keyWarn ?? undefined}
-      onChange={(e) => handleTextChange(e.target.value)}
-      onBlur={() => finishCommit(draft, 0)}
-      onKeyDown={(e) => {
-        e.stopPropagation();
-        if (e.key === "Escape") {
-          e.preventDefault();
-          finishCancel();
-        } else if (e.key === "Enter") {
-          e.preventDefault();
-          finishCommit(draft, 0);
-        } else if (e.key === "Tab") {
-          e.preventDefault();
-          finishCommit(draft, e.shiftKey ? -1 : 1);
-        }
-      }}
-      style={baseStyle}
-    />
+      {warningPill}
+    </>
   );
 }
 

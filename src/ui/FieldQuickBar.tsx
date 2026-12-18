@@ -21,6 +21,7 @@ import { sceneOf, useSceneStore } from "../state/sceneStore";
 import { useSettingsStore } from "../state/settingsStore";
 import { hasTauri } from "../ipc/commands";
 import { bus } from "../ipc/bus";
+import { revealOnPage } from "../engine/viewport/revealOnPage";
 import { retryHuddleSync, useHuddleStore } from "./huddleSession";
 import { retryPlanroomSync, usePlanroomStore } from "./planroomSession";
 import { CameraCaptureButton, VideoCaptureButton, useVoiceRecorder } from "./MediaCaptureControls";
@@ -51,6 +52,7 @@ export function FieldQuickBar({
   const stylusOnlyDraw = useSettingsStore((s) => s.settings.behavior.stylusOnlyDraw);
   const pwaOffline = usePwaStore((s) => s.isOffline);
   const pwaCanInstall = usePwaStore((s) => s.canInstall);
+  const pwaUpdateAvailable = usePwaStore((s) => s.updateAvailable);
   const planroomRooms = usePlanroomStore((s) => s.rooms);
   const huddleRooms = useHuddleStore((s) => s.rooms);
   const queuedTotal =
@@ -244,6 +246,23 @@ export function FieldQuickBar({
             </button>
             <button
               type="button"
+              className="tool"
+              data-testid="field-zoom-fit"
+              disabled={!activeDoc}
+              title="Fit active sheet in viewport"
+              onClick={() => {
+                if (!activeDoc) return;
+                revealOnPage({
+                  docId: activeDoc.id,
+                  page: activeDoc.currentPage,
+                  mode: "fitPage",
+                });
+              }}
+            >
+              Fit Page
+            </button>
+            <button
+              type="button"
               className={`tool${!markupsCollapsed ? " sel" : ""}`}
               aria-pressed={!markupsCollapsed}
               title="Toggle Markups List bottom sheet"
@@ -317,6 +336,16 @@ export function FieldQuickBar({
         {!hasTauri() && pwaCanInstall && (
           <button type="button" className="btn" onClick={() => void usePwaStore.getState().promptInstall()}>
             Install App
+          </button>
+        )}
+        {!hasTauri() && pwaUpdateAvailable && (
+          <button
+            type="button"
+            className="btn"
+            data-testid="field-pwa-update"
+            onClick={() => usePwaStore.getState().applyUpdate()}
+          >
+            Update Ready
           </button>
         )}
       </div>

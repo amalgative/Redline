@@ -79,7 +79,7 @@ export const AI_QUICK_PROMPTS: readonly {
   },
   {
     id: "draft-rfi-bim",
-    label: "Draft RFI (Markups & 3D Pins)",
+    label: "Coordinated BIM RFI",
     mode: "docExplainer",
     scope: "bim",
     prompt: "Draft a coordinated RFI summarizing open 3D BIM issue pins, clash locations, and related 2D markups with recommended resolution steps.",

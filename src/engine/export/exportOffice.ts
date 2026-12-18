@@ -4,13 +4,16 @@
 
 import { docRegistry, sourceRendererFor } from "../documents/registry";
 import { resolvePageEntry, resolvePageLabel } from "../../state/pageModelStore";
+import { EMPTY_SCENE, useSceneStore } from "../../state/sceneStore";
 import { extractSchedulesFromPage } from "../schedule/extractSchedules";
 import {
   buildDocxFromPages,
   buildPptxFromSlides,
+  type DocxMarkupSummaryInput,
   type DocxPageInput,
   type DocxTableInput,
   type PptxSlideInput,
+  type PptxSummaryRow,
 } from "./exportOfficeXml";
 import { exportPagesAsImages } from "./exportRaster";
 
@@ -22,6 +25,7 @@ export async function exportPagesAsDocx(
     title?: string;
     includeImages?: boolean;
     includeTables?: boolean;
+    includeMarkupsAppendix?: boolean;
     scale?: number;
     includeMarkups?: boolean;
   } = {},
@@ -29,6 +33,7 @@ export async function exportPagesAsDocx(
   const rt = docRegistry.get(docId);
   const idx = [...new Set(pages)].sort((a, b) => a - b);
   const renderedImages = new Map<number, Uint8Array>();
+  const scene = useSceneStore.getState().scenes[docId] ?? EMPTY_SCENE;
 
   if (opts.includeImages && idx.length > 0) {
     const raster = await exportPagesAsImages(docId, idx, {
@@ -49,6 +54,7 @@ export async function exportPagesAsDocx(
     const entry = resolvePageEntry(docId, page);
     let text = "";
     let tables: DocxTableInput[] | undefined;
+    let headings: { level: 1 | 2; text: string }[] | undefined;
 
     if (rt && !entry?.blank) {
       const renderer = sourceRendererFor(rt, entry ?? { source: "self", sourceIndex: page, rotate: 0, id: "" });
@@ -58,29 +64,57 @@ export async function exportPagesAsDocx(
       } catch {
         text = "";
       }
-      if (opts.includeTables && renderer) {
+      if (renderer) {
         try {
           const runs = await renderer.getPageTextRuns(srcPage);
-          const subpathsRes = renderer.getPageSubpaths
-            ? await renderer.getPageSubpaths(srcPage)
-            : { subpaths: [], truncated: false };
-          const extracted = extractSchedulesFromPage(runs, subpathsRes.subpaths, page, { pageLabel: label });
-          if (extracted.length > 0) {
-            tables = extracted.map((t) => ({ title: t.title, headers: t.headers, rows: t.rows }));
+          const sizes = runs.map((r) => r.height).filter((n) => Number.isFinite(n) && n > 0).sort((a, b) => a - b);
+          const medianSize = sizes.length ? sizes[Math.floor(sizes.length / 2)]! : 11;
+          const seenHeadings = new Set<string>();
+          const foundHeadings: { level: 1 | 2; text: string }[] = [];
+          for (const run of runs) {
+            const clean = run.str.replace(/\s+/g, " ").trim();
+            if (clean.length >= 3 && clean.length <= 96 && run.height >= medianSize * 1.35 && !seenHeadings.has(clean)) {
+              seenHeadings.add(clean);
+              foundHeadings.push({ level: run.height >= medianSize * 1.75 ? 1 : 2, text: clean });
+              if (foundHeadings.length >= 6) break;
+            }
+          }
+          if (foundHeadings.length > 0) headings = foundHeadings;
+          if (opts.includeTables) {
+            const subpathsRes = renderer.getPageSubpaths
+              ? await renderer.getPageSubpaths(srcPage)
+              : { subpaths: [], truncated: false };
+            const extracted = extractSchedulesFromPage(runs, subpathsRes.subpaths, page, { pageLabel: label });
+            if (extracted.length > 0) {
+              tables = extracted.map((t) => ({ title: t.title, headers: t.headers, rows: t.rows }));
+            }
           }
         } catch {
-          tables = undefined;
+          /* fall back to plain page text */
         }
       }
     }
     if (text.trim()) pagesWithText += 1;
     const imgBytes = renderedImages.get(page);
     const dims = imgBytes ? readImageDimensions(imgBytes, "image/jpeg") : undefined;
+    const pageMarkups: DocxMarkupSummaryInput[] | undefined = opts.includeMarkupsAppendix
+      ? scene.markups
+          .filter((m) => m.page === page)
+          .map((m) => ({
+            page,
+            type: m.type,
+            subject: m.subject ?? "",
+            author: m.author ?? "",
+            text: (m.comments || m.subject || "").trim(),
+          }))
+      : undefined;
     collected.push({
       label,
       text,
+      ...(headings?.length ? { headings } : {}),
       ...(imgBytes ? { imageBytes: imgBytes, imageMime: "image/jpeg" as const, widthPx: dims?.widthPx, heightPx: dims?.heightPx } : {}),
       ...(tables?.length ? { tables } : {}),
+      ...(pageMarkups?.length ? { markups: pageMarkups } : {}),
     });
   }
 
@@ -119,9 +153,21 @@ function readImageDimensions(bytes: Uint8Array, mime: "image/jpeg" | "image/png"
 export async function exportPagesAsPptx(
   docId: string,
   pages: readonly number[],
-  opts: { scale: number; quality: number; includeMarkups: boolean; baseName: string },
+  opts: {
+    scale: number;
+    quality: number;
+    includeMarkups: boolean;
+    baseName: string;
+    title?: string;
+    includeCoverSlide?: boolean;
+    includeNotes?: boolean;
+    includeMarkupNotes?: boolean;
+    includeSummarySlide?: boolean;
+    aspectRatio?: "16:9" | "4:3";
+  },
 ): Promise<{ bytes: Uint8Array; slideCount: number; skippedCount: number }> {
   const rt = docRegistry.get(docId);
+  const scene = useSceneStore.getState().scenes[docId] ?? EMPTY_SCENE;
   const res = await exportPagesAsImages(docId, pages, {
     mime: "image/jpeg",
     scale: opts.scale,
@@ -129,20 +175,35 @@ export async function exportPagesAsPptx(
     includeMarkups: opts.includeMarkups,
     baseName: opts.baseName,
   });
+  const includeNotes = opts.includeNotes ?? true;
+  const includeMarkupNotes = opts.includeMarkupNotes ?? true;
   const slides: PptxSlideInput[] = [];
   for (const f of res.files) {
     const label = resolvePageLabel(docId, f.page, rt?.pageLabels);
     const dims = readImageDimensions(f.bytes, "image/jpeg");
     const entry = resolvePageEntry(docId, f.page);
-    let notes = "";
-    if (rt && !entry?.blank) {
+    const noteParts: string[] = [];
+    if (includeNotes && rt && !entry?.blank) {
       const renderer = sourceRendererFor(rt, entry ?? { source: "self", sourceIndex: f.page, rotate: 0, id: "" });
       try {
-        notes = ((await renderer?.getPageText(entry?.sourceIndex ?? f.page)) ?? "").trim();
+        const text = ((await renderer?.getPageText(entry?.sourceIndex ?? f.page)) ?? "").trim();
+        if (text) noteParts.push(text);
       } catch {
-        notes = "";
+        /* skip unreadable text layer */
       }
     }
+    if (includeNotes && includeMarkupNotes) {
+      const pageMarkups = scene.markups.filter((m) => m.page === f.page);
+      if (pageMarkups.length > 0) {
+        noteParts.push(
+          `--- Markups (${pageMarkups.length}) ---\n` +
+            pageMarkups
+              .map((m) => `• [${m.subject || m.type}] ${m.author ? `(${m.author}) ` : ""}${m.comments || ""}`.trim())
+              .join("\n"),
+        );
+      }
+    }
+    const notes = noteParts.join("\n\n").trim();
     slides.push({
       label,
       imageBytes: f.bytes,
@@ -152,9 +213,35 @@ export async function exportPagesAsPptx(
       ...(notes ? { notes } : {}),
     });
   }
+
+  const summaryRows: PptxSummaryRow[] = [];
+  if (opts.includeSummarySlide) {
+    const pageSet = new Set(res.files.map((f) => f.page));
+    const counts = new Map<string, { count: number; comments: string[] }>();
+    for (const m of scene.markups) {
+      if (!pageSet.has(m.page)) continue;
+      const key = (m.subject || m.type).trim() || "Markup";
+      const cur = counts.get(key) ?? { count: 0, comments: [] };
+      cur.count += 1;
+      if (m.comments?.trim() && cur.comments.length < 2) cur.comments.push(m.comments.trim());
+      counts.set(key, cur);
+    }
+    for (const [label, info] of counts) {
+      summaryRows.push({ label, count: info.count, detail: info.comments.join("; ") });
+    }
+  }
+
+  const deckTitle = (opts.title || opts.baseName || "Presentation").replace(/\.pdf$/i, "");
+  const bytes = buildPptxFromSlides(slides, {
+    title: deckTitle,
+    includeCoverSlide: opts.includeCoverSlide,
+    aspectRatio: opts.aspectRatio,
+    summaryRows: summaryRows.length > 0 ? summaryRows : undefined,
+  });
+  const extraSlides = (opts.includeCoverSlide ? 1 : 0) + (summaryRows.length > 0 ? 1 : 0);
   return {
-    bytes: buildPptxFromSlides(slides),
-    slideCount: slides.length,
+    bytes,
+    slideCount: slides.length + extraSlides,
     skippedCount: res.skipped.length,
   };
 }

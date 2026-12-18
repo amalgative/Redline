@@ -71,9 +71,11 @@ import type { BatchFileResult, BatchInput, BatchOutput } from "./batch";
  *   shape IS §55's `HotFolderConfig`, and §55 now defines both; here the files
  *   are chosen and the output folder is picked before each run, which is this
  *   directory's rule.
- * - **No cancellation**, the same as `runBatch`. Only Batch Compare has one,
- *   because only it rasterizes — but a 40-file macro run is long enough that
- *   this is a real gap rather than a symmetry.
+ * - **Cancellation & audit reports.** `opts.signal?: AbortSignal` provides
+ *   cooperative cancellation between files (aborting before or mid-run marks
+ *   remaining files `error: "cancelled"` without writing partial outputs), and
+ *   {@link buildMacroBatchReportCsv} / {@link buildMacroBatchReportJson} build
+ *   in-memory CSV/JSON audit exports on request.
  * - **No macro AUTHORING.** `macro.startRecording` / `finishRecording` ship and
  *   are reachable from the AI and MCP only. §394 says scripts can be *created*
  *   and executed; only the executing half has a door.
@@ -180,6 +182,17 @@ export interface MacroBatchOptions {
   secret?: (req: SecretRequest) => Promise<string | null>;
   /** Called before each file, for a progress display. */
   onProgress?: (index: number, name: string) => void;
+  /** Optional abort signal so a user can cancel a long batch between files. */
+  signal?: AbortSignal;
+}
+
+export interface MacroBatchFileResult extends BatchFileResult {
+  /** Every step that ran, in order — the audit record §39.0 asks for. */
+  steps: StepOutcome[];
+  /** The index the run stopped at, when it stopped early. */
+  stoppedAt?: number;
+  /** Wall-clock milliseconds spent processing this input. */
+  durationMs?: number;
 }
 
 /**
@@ -289,7 +302,12 @@ export async function runMacroBatch(
   await history.isolateAsync(async () => {
     for (let i = 0; i < inputs.length; i++) {
       const input = inputs[i];
+      if (opts.signal?.aborted) {
+        results.push({ input: input.name, outputs: [], steps: [], error: "cancelled" });
+        continue;
+      }
       opts.onProgress?.(i, input.name);
+      const startedAt = Date.now();
       let docId: string | null = null;
       try {
         docId = await h.open(input);
@@ -299,18 +317,13 @@ export async function runMacroBatch(
         });
 
         const failed = report.outcomes.filter((o) => !o.ok);
-        /**
-         * ⚠⚠ Stopped early ⇒ NO FILE. See this module's header: a document that
-         * ran 3 of 11 steps is indistinguishable afterwards from one that ran
-         * all 11, and it would be sitting in the output folder under the same
-         * name.
-         */
         if (report.stoppedAt !== undefined) {
           results.push({
             input: input.name,
             outputs: [],
             steps: report.outcomes,
             stoppedAt: report.stoppedAt,
+            durationMs: Date.now() - startedAt,
             error:
               `stopped at step ${report.stoppedAt + 1} (${macro.steps[report.stoppedAt]?.name}): ` +
               `${failed[failed.length - 1]?.error ?? "the step failed"} — nothing was written for this file`,
@@ -325,12 +338,7 @@ export async function runMacroBatch(
           input: input.name,
           outputs: [name],
           steps: report.outcomes,
-          /**
-           * ⚠ `note`, NOT `error` — the file WAS written. `continueOnError` is
-           * the caller saying a partial result is what they want, and rendering
-           * it as a failure is the inversion `BatchFileResult.note` exists to
-           * prevent (`batch.ts` has paid for that twice in one file).
-           */
+          durationMs: Date.now() - startedAt,
           ...(failed.length
             ? {
                 note:
@@ -340,13 +348,13 @@ export async function runMacroBatch(
             : {}),
         });
       } catch (e) {
-        /**
-         * An encrypted or corrupt file must not stop the other thirty-nine, and
-         * it must be reported as what it IS — `describeWriteFailure` exists
-         * because pdf-lib's own message for an encrypted input recommends
-         * `ignoreEncryption: true`, which produces a corrupt sheet.
-         */
-        results.push({ input: input.name, outputs: [], steps: [], error: describeWriteFailure(e) });
+        results.push({
+          input: input.name,
+          outputs: [],
+          steps: [],
+          durationMs: Date.now() - startedAt,
+          error: describeWriteFailure(e),
+        });
       } finally {
         // ⚠ Every file that OPENED is closed, including the ones that threw
         // afterwards. `docId` stays null when `open` itself failed, and there is
@@ -386,5 +394,50 @@ export function summarizeMacroBatch(r: MacroBatchResult): string {
     `${r.files.length} output${r.files.length === 1 ? "" : "s"}` +
     (failed ? `, ${failed} failed` : "") +
     (partial ? `, ${partial} with failed steps` : "")
+  );
+}
+
+function macroCsvCell(v: string): string {
+  return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+}
+
+/**
+ * Serialize a multi-document macro batch result to RFC-4180 CSV for audit
+ * archiving or sharing alongside processed drawing deliverables.
+ */
+export function buildMacroBatchReportCsv(macro: Macro, r: MacroBatchResult): string {
+  const header = ["File", "Status", "Steps Ran", "Steps Passed", "Outputs", "Duration (ms)", "Detail"];
+  const rows = r.results.map((item) => {
+    const passed = item.steps.filter((s) => s.ok).length;
+    const status = item.error ? (item.error === "cancelled" ? "Cancelled" : "Failed") : item.note ? "Partial" : "Passed";
+    const detail = item.error || item.note || "";
+    return [
+      item.input,
+      status,
+      String(item.steps.length),
+      String(passed),
+      item.outputs.join("; "),
+      String(item.durationMs ?? 0),
+      detail,
+    ]
+      .map(macroCsvCell)
+      .join(",");
+  });
+  return `# Script: ${macroCsvCell(macro.name)}\n${header.join(",")}\n${rows.join("\n")}\n`;
+}
+
+/**
+ * Serialize a multi-document macro batch result with per-step outcomes to JSON.
+ */
+export function buildMacroBatchReportJson(macro: Macro, r: MacroBatchResult): string {
+  return JSON.stringify(
+    {
+      macro: macro.name,
+      generatedAt: new Date().toISOString(),
+      summary: summarizeMacroBatch(r),
+      results: r.results,
+    },
+    null,
+    2,
   );
 }

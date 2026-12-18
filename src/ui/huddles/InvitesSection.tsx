@@ -122,7 +122,7 @@ export function InvitesSection({ session, role, title, liveMode, attendeeCount, 
           {`Switching to invitation-only disconnects ${pendingMode.names.join(", ")} — they are not on the list.`}
           <div className="pnl-btnrow">
             <button type="button" className="pnl-btn pnl-btn--sm" data-testid="huddle-mode-confirm" onClick={() => void switchMode(pendingMode.mode, true)}>Switch and disconnect them</button>
-            <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => setPendingMode(null)}>Keep it open</button>
+            <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => setPendingMode(null)}>Keep it open</button>
           </div>
         </div>
       ) : null}
@@ -155,7 +155,7 @@ export function InvitesSection({ session, role, title, liveMode, attendeeCount, 
               )}
               <span className="hint">{i.verified ? "confirmed" : "not confirmed"}</span>
               {!locked ? (
-                <button type="button" className="pnl-btn pnl-btn--sm" data-testid="huddle-invite-remove" onClick={() => void remove(i.email)}>Remove</button>
+                <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="huddle-invite-remove" onClick={() => void remove(i.email)}>Remove</button>
               ) : null}
             </li>
           );
@@ -170,7 +170,7 @@ export function InvitesSection({ session, role, title, liveMode, attendeeCount, 
         <div data-testid="huddle-invite-copyable">
           <p className="pnl-note">{`Not emailed${copyable.reason ? ` — ${copyable.reason}` : ""}. Send them this yourself:`}</p>
           <pre className="hint" data-testid="huddle-invite-text">{copyable.text ?? ""}</pre>
-          <button type="button" className="pnl-btn pnl-btn--sm" data-testid="huddle-invite-copy" onClick={() => void navigator.clipboard?.writeText(copyable.text ?? "")}>Copy</button>
+          <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="huddle-invite-copy" onClick={() => void navigator.clipboard?.writeText(copyable.text ?? "")}>Copy</button>
         </div>
       ) : null}
       {message ? <p className="pnl-note" data-testid="huddle-invite-message">{message}</p> : null}

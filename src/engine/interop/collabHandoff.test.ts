@@ -118,4 +118,16 @@ test("buildCollabHandoffUrls produces reversible web universal links and desktop
     markupId: "mk-19",
     pinId: "pin-4",
   });
+
+  // Desktop custom scheme with /open/:kind/:code and legacy ?id= alias
+  assert.deepEqual(
+    parseCollabHandoffUrl("amalgative-redline://open/punch/P-12?page=4&id=mk-88"),
+    {
+      kind: "punch",
+      server: "",
+      code: "P-12",
+      page: 3,
+      markupId: "mk-88",
+    },
+  );
 });

@@ -12,10 +12,13 @@ import {
 import {
   applyStructTagEdits,
   readStructTagTree,
+  syncReadingOrderToTagTree,
   STRUCT_TAG_ROLES,
   type StructTagMove,
   type StructTagNode,
 } from "../engine/a11y/tagTree";
+import { loadReadingOrderForPage } from "../engine/a11y/speechController";
+import { preflight, type PreflightReport } from "../engine/preflight/rules";
 
 interface EditableTagRow {
   origPath: string;
@@ -66,38 +69,53 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
   const [tagEdits, setTagEdits] = useState<Record<string, string>>({});
   const [altEdits, setAltEdits] = useState<Record<string, string>>({});
   const [pendingMoves, setPendingMoves] = useState<StructTagMove[]>([]);
+  const [newTagRole, setNewTagRole] = useState<string>("P");
+  const [newTagTitle, setNewTagTitle] = useState("");
   const [tagStatus, setTagStatus] = useState<string | null>(null);
+  const [precheckReport, setPrecheckReport] = useState<PreflightReport | null>(null);
   const readingOrderVisible = useReadAloudStore((s) => s.readingOrderVisible);
   const activeDoc = useDocumentsStore((s) => s.documents.find((d) => d.id === s.activeDocId) ?? null);
 
   // ⚠ On the open TRANSITION, not on `bytes` — the buffer identity changes on unrelated
   // renders, and an effect depending on it that also calls setState loops the component.
-  // (PreflightDialog and OptimizeDialog record the same trap.)
+  // Track the latest mutated buffer in a ref so sequential tag edits don't read stale `bytes`.
   const started = useRef(false);
+  const latestBytesRef = useRef<ArrayBuffer | null>(bytes);
+  const currentBytes = () => latestBytesRef.current ?? bytes;
+  const commitBytes = (next: Uint8Array, msg: string) => {
+    latestBytesRef.current = next.buffer.slice(next.byteOffset, next.byteOffset + next.byteLength) as ArrayBuffer;
+    onApply(next, msg);
+  };
+
   useEffect(() => {
     if (!open) {
       started.current = false;
+      latestBytesRef.current = null;
       return;
     }
     if (started.current) return;
     started.current = true;
+    latestBytesRef.current = bytes;
     setError(null);
     setBusy(false);
     setTagStatus(null);
     setTagEdits({});
     setAltEdits({});
     setPendingMoves([]);
+    setPrecheckReport(null);
     if (!bytes) return;
     void (async () => {
       try {
-        const [found, tree] = await Promise.all([
+        const [found, tree, uaReport] = await Promise.all([
           readA11yFields(bytes.slice(0)),
           readStructTagTree(bytes.slice(0)),
+          preflight(bytes.slice(0), "pdfua1").catch(() => null),
         ]);
         setFields(found);
         /* ⚠ Pre-filled from the EXISTING /TU only. A field with no label starts empty. */
         setLabels(Object.fromEntries(found.map((f) => [f.name, f.label ?? ""])));
         setTagNodes(tree.map((node) => ({ origPath: node.path, curPath: node.path, node })));
+        setPrecheckReport(uaReport);
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
       }
@@ -109,16 +127,17 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
   if (!open) return null;
 
   const apply = async () => {
-    if (!bytes) return;
+    const src = currentBytes();
+    if (!src) return;
     setBusy(true);
     setError(null);
     try {
-      const r = await authorA11yMetadata(bytes.slice(0), {
+      const r = await authorA11yMetadata(src.slice(0), {
         lang,
         title,
         fields: fields.map((f) => ({ name: f.name, label: labels[f.name] ?? "" })),
       });
-      onApply(r.bytes, describeA11yWrite(r));
+      commitBytes(r.bytes, describeA11yWrite(r));
       onClose();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -171,12 +190,13 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
   };
 
   const applyTagChanges = async () => {
-    if (!bytes || !hasPendingTagChanges) return;
+    const src = currentBytes();
+    if (!src || !hasPendingTagChanges) return;
     setBusy(true);
     setError(null);
     setTagStatus(null);
     try {
-      const res = await applyStructTagEdits(bytes.slice(0), {
+      const res = await applyStructTagEdits(src.slice(0), {
         roleEdits: tagEdits,
         altEdits,
         moves: pendingMoves,
@@ -185,15 +205,81 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
         const onlyRoles = Object.keys(altEdits).length === 0 && pendingMoves.length === 0;
         const noun = onlyRoles ? "role" : "change";
         const msg = `Updated ${res.updatedCount} structure tag ${noun}${res.updatedCount === 1 ? "" : "s"}.`;
-        onApply(res.bytes, msg);
-        const reloaded = await readStructTagTree(res.bytes.slice(0));
+        commitBytes(res.bytes, msg);
+        const [reloaded, uaReport] = await Promise.all([
+          readStructTagTree(res.bytes.slice(0)),
+          preflight(res.bytes.slice(0), "pdfua1").catch(() => null),
+        ]);
         setTagNodes(reloaded.map((node) => ({ origPath: node.path, curPath: node.path, node })));
         setTagEdits({});
         setAltEdits({});
         setPendingMoves([]);
+        setPrecheckReport(uaReport);
         setTagStatus(msg);
       } else {
         setTagStatus("No structure tags changed.");
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const applyImmediateTagOp = async (
+    edits: { adds?: { parentPath: string; role: string; title?: string }[]; deletes?: string[]; artifacts?: string[] },
+    label: string,
+  ) => {
+    const src = currentBytes();
+    if (!src) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await applyStructTagEdits(src.slice(0), edits);
+      if (res.updatedCount > 0) {
+        commitBytes(res.bytes, label);
+        const [reloaded, uaReport] = await Promise.all([
+          readStructTagTree(res.bytes.slice(0)),
+          preflight(res.bytes.slice(0), "pdfua1").catch(() => null),
+        ]);
+        setTagNodes(reloaded.map((node) => ({ origPath: node.path, curPath: node.path, node })));
+        setTagEdits({});
+        setAltEdits({});
+        setPendingMoves([]);
+        setPrecheckReport(uaReport);
+        setTagStatus(label);
+      } else {
+        setTagStatus("No structure tags changed.");
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const syncReadingOrderTags = async () => {
+    const src = currentBytes();
+    if (!src || !activeDoc) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const blocks = await loadReadingOrderForPage(activeDoc.id, activeDoc.currentPage);
+      const res = await syncReadingOrderToTagTree(src.slice(0), {
+        [activeDoc.currentPage]: blocks.map((b) => b.text),
+      });
+      if (res.movedCount > 0) {
+        const msg = `Synced ${res.movedCount} tag${res.movedCount === 1 ? "" : "s"} to reading order.`;
+        commitBytes(res.bytes, msg);
+        const [reloaded, uaReport] = await Promise.all([
+          readStructTagTree(res.bytes.slice(0)),
+          preflight(res.bytes.slice(0), "pdfua1").catch(() => null),
+        ]);
+        setTagNodes(reloaded.map((node) => ({ origPath: node.path, curPath: node.path, node })));
+        setPrecheckReport(uaReport);
+        setTagStatus(msg);
+      } else {
+        setTagStatus("Structure tags already match page reading order.");
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -294,17 +380,108 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
             not a setting. Check what a document still lacks with Document ▸ Preflight ▸ PDF/UA-1.
           </p>
 
-          <div data-testid="a11y-tag-tree" className="opt-list">
+          <div data-testid="a11y-pdfua-precheck" className="opt-list">
             <div className="pnl-toolbar" style={{ justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-              <strong>Structure Tag Tree ({tagNodes.length})</strong>
+              <strong>PDF/UA Pre-Check</strong>
               <button
                 type="button"
                 className="tool"
-                data-testid="a11y-apply-tags"
-                disabled={busy || !bytes || !hasPendingTagChanges}
-                onClick={() => void applyTagChanges()}
+                disabled={busy || !currentBytes()}
+                onClick={() => {
+                  const src = currentBytes();
+                  if (!src) return;
+                  void preflight(src.slice(0), "pdfua1").then(setPrecheckReport).catch(() => {});
+                }}
               >
-                Apply Tag Changes
+                Refresh Check
+              </button>
+            </div>
+            {precheckReport ? (
+              <>
+                <p className="hint">
+                  {precheckReport.findings.filter((f) => f.severity === "fail").length} failed ·{" "}
+                  {precheckReport.findings.filter((f) => f.severity === "warn").length} warning ·{" "}
+                  {precheckReport.checked.length} automated checks ·{" "}
+                  {precheckReport.notChecked.length} manual checks not automated
+                </p>
+                {precheckReport.findings
+                  .filter((f) => f.severity === "fail")
+                  .slice(0, 4)
+                  .map((f) => (
+                    <p className="hint warn" key={f.rule}>
+                      {f.label}
+                      {f.detail ? ` — ${f.detail}` : ""}
+                    </p>
+                  ))}
+              </>
+            ) : (
+              <p className="hint">Checking document structure…</p>
+            )}
+          </div>
+
+          <div data-testid="a11y-tag-tree" className="opt-list">
+            <div className="pnl-toolbar" style={{ justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <strong>Structure Tag Tree ({tagNodes.length})</strong>
+              <div className="pnl-btnrow">
+                <button
+                  type="button"
+                  className="tool"
+                  data-testid="a11y-sync-reading-order"
+                  disabled={busy || !bytes || !activeDoc || tagNodes.length < 2}
+                  onClick={() => void syncReadingOrderTags()}
+                >
+                  Sync Reading Order → Tag Tree
+                </button>
+                <button
+                  type="button"
+                  className="tool"
+                  data-testid="a11y-apply-tags"
+                  disabled={busy || !bytes || !hasPendingTagChanges}
+                  onClick={() => void applyTagChanges()}
+                >
+                  Apply Tag Changes
+                </button>
+              </div>
+            </div>
+            <div className="pnl-toolbar" style={{ gap: 6, flexWrap: "wrap" }}>
+              <select
+                className="pnl-select"
+                data-testid="a11y-tag-add-role"
+                aria-label="New tag role"
+                value={newTagRole}
+                disabled={busy || !bytes}
+                onChange={(e) => setNewTagRole(e.target.value)}
+              >
+                {STRUCT_TAG_ROLES.map((role) => (
+                  <option key={role} value={role}>
+                    /{role}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                data-testid="a11y-tag-add-title"
+                aria-label="New tag title"
+                placeholder="New tag title…"
+                value={newTagTitle}
+                disabled={busy || !bytes}
+                onChange={(e) => setNewTagTitle(e.target.value)}
+              />
+              <button
+                type="button"
+                className="tool"
+                data-testid="a11y-tag-add-btn"
+                disabled={busy || !bytes}
+                onClick={() => {
+                  const titleVal = newTagTitle.trim();
+                  setNewTagTitle("");
+                  void applyImmediateTagOp(
+                    { adds: [{ parentPath: "", role: newTagRole, ...(titleVal ? { title: titleVal } : {}) }] },
+                    `Added /${newTagRole} tag node.`,
+                  );
+                }}
+              >
+                Add Tag Node
               </button>
             </div>
             {tagNodes.length === 0 ? (
@@ -385,6 +562,26 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
                         onClick={() => moveTagSibling(i, 1)}
                       >
                         ↓
+                      </button>
+                      <button
+                        type="button"
+                        className="tool"
+                        data-testid={`a11y-tag-artifact-${i}`}
+                        disabled={busy || currentRole === "Artifact"}
+                        title="Mark element as /Artifact"
+                        onClick={() => void applyImmediateTagOp({ artifacts: [origPath] }, `Marked tag #${i + 1} as /Artifact.`)}
+                      >
+                        Artifact
+                      </button>
+                      <button
+                        type="button"
+                        className="tool"
+                        data-testid={`a11y-tag-delete-${i}`}
+                        disabled={busy}
+                        aria-label={`Delete tag ${i + 1}`}
+                        onClick={() => void applyImmediateTagOp({ deletes: [origPath] }, `Removed /${currentRole} tag node.`)}
+                      >
+                        ×
                       </button>
                     </div>
                   </div>

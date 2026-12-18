@@ -6286,7 +6286,11 @@ export default function App() {
               open
               available
               files={macroFiles}
+              sourceLabel={batchOps.macroSourceLabel}
               onPickFiles={() => void pickDocuments().then((picked) => { if (picked.length) setMacroFiles(picked); })}
+              onPickFolder={() => void batchOps.pickMacroFolder()}
+              onUseOpenSet={() => void batchOps.useOpenSetForMacro()}
+              onCancel={batchOps.cancelScriptRun}
               macroText={macroText}
               onMacroText={setMacroText}
               onLoadMacro={() => {

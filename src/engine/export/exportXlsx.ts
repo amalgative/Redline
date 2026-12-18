@@ -35,6 +35,7 @@ export interface XlsxMarkupInput {
   estimating?: EstimatingOverheadConfig;
   assemblyRollup?: readonly AssemblyRollupRow[];
   quantityDeltas?: readonly QuantityDeltaRow[];
+  extraScheduleSheets?: readonly TableXlsxSheet[];
 }
 
 const enc = new TextEncoder();
@@ -96,11 +97,21 @@ function renderSheetXml(rows: readonly (readonly CellSpec[])[], colWidths?: read
           .map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`)
           .join("")}</cols>`
       : "";
+  const headerCols = rows[0]?.length ?? 0;
+  const freezePane =
+    rows.length > 1 && headerCols > 0
+      ? `<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>`
+      : "";
+  const autoFilterXml =
+    rows.length > 1 && headerCols > 0
+      ? `<autoFilter ref="A1:${colLetter(headerCols - 1)}${rows.length}"/>`
+      : "";
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <sheetViews><sheetView workbookViewId="0"/></sheetViews>
+  <sheetViews><sheetView workbookViewId="0">${freezePane}</sheetView></sheetViews>
   ${colsXml}
   <sheetData>${rowsXml}</sheetData>
+  ${autoFilterXml}
 </worksheet>`;
 }
 
@@ -496,7 +507,7 @@ export function buildMarkupsXlsx(input: XlsxMarkupInput): Uint8Array {
         { kind: "num", value: d.beforeQty },
         { kind: "num", value: d.afterQty },
         { kind: "num", value: d.delta },
-        { kind: d.pctDelta !== null ? "num" : "str", value: d.pctDelta !== null ? d.pctDelta : "—" } as CellSpec,
+        { kind: d.pctDelta !== null ? "num" : "str", value: d.pctDelta !== null ? d.pctDelta : "—", ...(d.pctDelta !== null ? { style: 4 } : {}) } as CellSpec,
         { kind: "str", value: d.status },
       ]),
     ];
@@ -507,11 +518,39 @@ export function buildMarkupsXlsx(input: XlsxMarkupInput): Uint8Array {
       widths: [22, 12, 10, 12, 12, 12, 12, 12],
     });
   }
+  if (input.extraScheduleSheets && input.extraScheduleSheets.length > 0) {
+    const usedExtraNames = new Set<string>(["markups", "takeoff summary", ...extraSheets.map((s) => s.name.toLowerCase())]);
+    input.extraScheduleSheets.forEach((sched, sIdx) => {
+      const safeName = sanitizeSheetName(sched.name, usedExtraNames, sIdx);
+      const colCount = Math.max(sched.headers.length, sched.rows.reduce((m, r) => Math.max(m, r.length), 0), 1);
+      const headerCells: CellSpec[] = Array.from({ length: colCount }, (_, c) => ({
+        kind: "str",
+        value: String(sched.headers[c] ?? `Column ${c + 1}`),
+        style: 1,
+      }));
+      const bodyRows: CellSpec[][] = sched.rows.map((r) => Array.from({ length: colCount }, (_, c) => tableValueToCell(r[c] ?? "")));
+      const widths = Array.from({ length: colCount }, (_, c) => {
+        let maxLen = String(sched.headers[c] ?? "").length;
+        for (const r of sched.rows) {
+          const len = String(r[c] ?? "").length;
+          if (len > maxLen) maxLen = len;
+        }
+        return Math.max(10, Math.min(42, maxLen + 4));
+      });
+      extraSheets.push({
+        name: safeName,
+        file: `sheet${extraSheets.length + 3}.xml`,
+        rows: [headerCells, ...bodyRows],
+        widths,
+      });
+    });
+  }
 
   const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
   <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
   <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
   <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
@@ -522,7 +561,14 @@ export function buildMarkupsXlsx(input: XlsxMarkupInput): Uint8Array {
   const rootRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>
 </Relationships>`;
+
+  const coreXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <dc:title>${xmlSafeText(input.title || "Takeoff Workbook")}</dc:title>
+  <dc:creator>Amalgative Redline</dc:creator>
+</cp:coreProperties>`;
 
   const filteredDetailRows = detailRows.map((r) => keepIndices.map((ci) => r[ci]!));
   const detailWidths = keepIndices.map((origIdx) =>
@@ -565,19 +611,24 @@ export function buildMarkupsXlsx(input: XlsxMarkupInput): Uint8Array {
     <fill><patternFill patternType="gray125"/></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFE8ECF2"/></patternFill></fill>
   </fills>
-  <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+  <borders count="2">
+    <border><left/><right/><top/><bottom/><diagonal/></border>
+    <border><left style="thin"><color rgb="FFD0D7DE"/></left><right style="thin"><color rgb="FFD0D7DE"/></right><top style="thin"><color rgb="FFD0D7DE"/></top><bottom style="thin"><color rgb="FFD0D7DE"/></bottom><diagonal/></border>
+  </borders>
   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-  <cellXfs count="4">
+  <cellXfs count="5">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
-    <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>
     <xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
-    <xf numFmtId="164" fontId="1" fillId="2" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1"/>
+    <xf numFmtId="164" fontId="1" fillId="2" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/>
+    <xf numFmtId="2" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
   </cellXfs>
 </styleSheet>`;
 
   const entries = [
     { name: "[Content_Types].xml", data: enc.encode(contentTypes) },
     { name: "_rels/.rels", data: enc.encode(rootRels) },
+    { name: "docProps/core.xml", data: enc.encode(coreXml) },
     { name: "xl/workbook.xml", data: enc.encode(workbook) },
     { name: "xl/_rels/workbook.xml.rels", data: enc.encode(workbookRels) },
     { name: "xl/styles.xml", data: enc.encode(styles) },

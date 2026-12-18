@@ -1,11 +1,18 @@
 import { Toggle } from "./common/Toggle";
 import { Select } from "./common/Select";
-import { hasTauri } from "../ipc/commands";
+import { hasTauri, pickSaveAnyFile, writeTextFile } from "../ipc/commands";
 import { nativeSaveDirectoryAvailable } from "../ipc/browserFiles";
 import { useSettingsStore } from "../state/settingsStore";
+import { useSetsStore } from "../state/setsStore";
 import { savedMacroToMacro } from "../engine/macro/scriptLibrary";
 import { conductor } from "../engine/conductor/conductor";
-import { effectStepNote, macroBatchProblem, type MacroBatchFileResult } from "../engine/batch/batchMacro";
+import {
+  buildMacroBatchReportCsv,
+  buildMacroBatchReportJson,
+  effectStepNote,
+  macroBatchProblem,
+  type MacroBatchFileResult,
+} from "../engine/batch/batchMacro";
 import { parseMacro } from "../engine/macro/macro";
 import { secretsNeeded } from "../engine/macro/secrets";
 import { useModalEscape } from "./useModalEscape";
@@ -61,7 +68,11 @@ interface Props {
   /** Desktop-only: the web build has no real paths and nowhere to write. */
   available: boolean;
   files: string[];
+  sourceLabel?: string | null;
   onPickFiles: () => void;
+  onPickFolder?: () => void;
+  onUseOpenSet?: () => void;
+  onCancel?: () => void;
   /** The macro, as JSON text. Owned by the host so a run can re-read it. */
   macroText: string;
   onMacroText: (next: string) => void;
@@ -79,10 +90,14 @@ interface Props {
 }
 
 export function MacroRunnerDialog({
-  open, available, files, onPickFiles, macroText, onMacroText, onLoadMacro, onOpenScriptManager,
+  open, available, files, sourceLabel, onPickFiles, onPickFolder, onUseOpenSet, onCancel, macroText, onMacroText, onLoadMacro, onOpenScriptManager,
   continueOnError, onContinueOnError, onClose, onRun, running, results, summary,
 }: Props) {
   const savedMacros = useSettingsStore((s) => s.settings.savedMacros);
+  const openSet = useSetsStore((s) => s.set);
+  const openSetDocCount = openSet
+    ? new Set(openSet.entries.map((e) => e.path || e.docId || e.fileName)).size
+    : 0;
   useModalEscape(open && !running, onClose);
   if (!open) return null;
 
@@ -112,9 +127,33 @@ export function MacroRunnerDialog({
         <div className="modal-body">
           <label className="frow">
             <span>Files</span>
-            <button className="tool" onClick={onPickFiles} disabled={!available || !!running}>
-              Choose PDFs…
-            </button>
+            <span className="pnl-btnrow" style={{ flexWrap: "wrap" }}>
+              <button className="tool" onClick={onPickFiles} disabled={!available || !!running}>
+                Choose PDFs…
+              </button>
+              {onPickFolder && (
+                <button
+                  type="button"
+                  className="tool"
+                  data-testid="macro-batch-pick-folder"
+                  disabled={!available || !!running}
+                  onClick={onPickFolder}
+                >
+                  Choose Folder…
+                </button>
+              )}
+              {onUseOpenSet && (
+                <button
+                  type="button"
+                  className="tool"
+                  data-testid="macro-batch-use-set"
+                  disabled={!available || !!running || openSetDocCount === 0}
+                  onClick={onUseOpenSet}
+                >
+                  Use Open Set{openSetDocCount > 0 ? ` (${openSetDocCount})` : ""}
+                </button>
+              )}
+            </span>
           </label>
           {/* ⚠ The degrade is scoped to the half that needs a filesystem, and it
               says WHY rather than merely that something is unavailable — an
@@ -127,7 +166,7 @@ export function MacroRunnerDialog({
                 "and checked."
               : files.length === 0
                 ? "No files chosen yet."
-                : `${files.length} file${files.length === 1 ? "" : "s"} selected.`}
+                : `${files.length} file${files.length === 1 ? "" : "s"} selected${sourceLabel ? ` (${sourceLabel})` : ""}.`}
           </p>
 
           {savedMacros.length > 0 && (
@@ -256,29 +295,70 @@ export function MacroRunnerDialog({
           )}
 
           {results && (
-            <>
-              <p className="hint"><strong>{summary}</strong></p>
+            <div data-testid="macro-batch-report" className="opt-list">
+              <div className="pnl-toolbar" style={{ justifyContent: "space-between", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                <strong>{summary}</strong>
+                {macro && (
+                  <div className="pnl-btnrow">
+                    <button
+                      type="button"
+                      className="tool"
+                      data-testid="macro-batch-export-csv"
+                      onClick={() => {
+                        const csv = buildMacroBatchReportCsv(macro, { files: [], results });
+                        const name = `${macro.name.replace(/[^\w.-]+/g, "_")}-batch-report.csv`;
+                        void pickSaveAnyFile(name).then((target) =>
+                          target ? writeTextFile(target, csv, "text/csv;charset=utf-8") : undefined,
+                        );
+                      }}
+                    >
+                      Export CSV
+                    </button>
+                    <button
+                      type="button"
+                      className="tool"
+                      data-testid="macro-batch-export-json"
+                      onClick={() => {
+                        const json = buildMacroBatchReportJson(macro, { files: [], results });
+                        const name = `${macro.name.replace(/[^\w.-]+/g, "_")}-batch-report.json`;
+                        void pickSaveAnyFile(name).then((target) =>
+                          target ? writeTextFile(target, json, "application/json") : undefined,
+                        );
+                      }}
+                    >
+                      Export JSON
+                    </button>
+                  </div>
+                )}
+              </div>
               <ul className="pnl-list">
                 {results.map((r) => (
                   <li key={r.input}>
-                    {/* ⚠ ✕ is for FAILURE only. A file written with some steps
-                        failed is a ✓ with a note: the user asked for the partial
-                        result, and marking it a failure teaches them to distrust
-                        a clean run — the inversion `BatchFileResult.note` exists
-                        to prevent. */}
                     {r.error ? "✕" : r.outputs.length ? "✓" : "–"} {r.input}
+                    {r.durationMs !== undefined ? ` (${r.durationMs} ms)` : ""}
                     {r.error ? ` — ${r.error}` : r.note ? ` — ${r.note}` : ""}
+                    {r.steps.length > 0 && (
+                      <div className="hint" style={{ marginTop: 2 }}>
+                        {r.steps.map((s) => `${s.ok ? "✓" : "✕"} ${s.index + 1}.${s.name}`).join(" · ")}
+                      </div>
+                    )}
                   </li>
                 ))}
               </ul>
-            </>
+            </div>
           )}
         </div>
         <footer className="modal-foot">
           <span className="spacer" />
-          <button className="tool" onClick={onClose} disabled={!!running}>
-            {results ? "Close" : "Cancel"}
-          </button>
+          {running && onCancel ? (
+            <button type="button" className="tool" data-testid="macro-batch-cancel" onClick={onCancel}>
+              Cancel Run
+            </button>
+          ) : (
+            <button className="tool" onClick={onClose} disabled={!!running}>
+              {results ? "Close" : "Cancel"}
+            </button>
+          )}
           <button
             className="btn"
             onClick={onRun}

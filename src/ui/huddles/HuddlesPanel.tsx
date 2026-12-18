@@ -211,7 +211,7 @@ function OpenHuddle() {
           <span className="pnl-btnrow">
             <button
               type="button"
-              className="pnl-btn pnl-btn--sm"
+              className="pnl-btn2 pnl-btn2--sm"
               data-testid="huddle-copy-code"
               title="Copy join code"
               onClick={() => {
@@ -224,7 +224,7 @@ function OpenHuddle() {
             </button>
             <button
               type="button"
-              className="pnl-btn pnl-btn--sm"
+              className="pnl-btn2 pnl-btn2--sm"
               data-testid="huddle-copy-weblink"
               title="Copy universal web handoff link"
               onClick={() => {
@@ -343,7 +343,7 @@ function OpenHuddle() {
                     />
                     <button
                       type="button"
-                      className="pnl-btn pnl-btn--sm"
+                      className="pnl-btn2 pnl-btn2--sm"
                       data-testid="huddle-doc-actions"
                       title="Document actions"
                       aria-label={`Actions for ${d.name}`}
@@ -359,7 +359,12 @@ function OpenHuddle() {
                 ) : null}
                 {/* §63.5 — page count, markups, who is looking; its own line so a narrow panel stays readable. */}
                 <span className="hint huddle-row-detail" data-testid="huddle-doc-counts">
-                  {docCountsLabel(d, { ...(room ? { localPages: localDocs.find((x) => x.id === room.localDocId)?.pageCount } : {}), me: currentHuddleSession()?.identity ?? "" })}
+                  {docCountsLabel(d, {
+                    ...(localDocs.find((x) => (room && x.id === room.localDocId) || x.name === d.name)?.pageCount != null
+                      ? { localPages: localDocs.find((x) => (room && x.id === room.localDocId) || x.name === d.name)!.pageCount }
+                      : {}),
+                    me: currentHuddleSession()?.identity ?? "",
+                  })}
                 </span>
               </li>
             );
@@ -384,12 +389,12 @@ function OpenHuddle() {
                     <button type="button" className="pnl-btn pnl-btn--sm" data-testid="huddle-merge-restore" onClick={() => resolveLostEdit(d.docId, l.key, "restore")}>
                       {l.mine.kind === "delete" ? "Delete it again" : "Restore mine"}
                     </button>
-                    <button type="button" className="pnl-btn pnl-btn--sm" data-testid="huddle-merge-keep" onClick={() => resolveLostEdit(d.docId, l.key, "dismiss")}>Leave it</button>
+                    <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="huddle-merge-keep" onClick={() => resolveLostEdit(d.docId, l.key, "dismiss")}>Leave it</button>
                   </li>
                 ))}
               </ul>
             ) : null}
-            <button type="button" className="pnl-btn pnl-btn--sm" data-testid="huddle-merge-dismiss" onClick={() => dismissMergeReport(d.docId)}>Dismiss</button>
+            <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="huddle-merge-dismiss" onClick={() => dismissMergeReport(d.docId)}>Dismiss</button>
           </div>
         );
       })}

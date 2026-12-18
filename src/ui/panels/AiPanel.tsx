@@ -241,7 +241,7 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
             <span className="hint">{pendingImage.label}</span>
             <button
               type="button"
-              className="pnl-head-btn"
+              className="tool"
               onClick={() => setPendingImage(null)}
             >
               Remove Image

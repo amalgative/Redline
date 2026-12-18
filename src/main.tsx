@@ -49,6 +49,13 @@ if (!hasTauri()) {
             useAppStore.getState().setNotice(UPDATE_NOTICE, "reload");
           }
         });
+        const checkSwUpdate = () => {
+          if (document.visibilityState === "visible" && navigator.onLine !== false) {
+            void reg.update().catch(() => undefined);
+          }
+        };
+        document.addEventListener("visibilitychange", checkSwUpdate);
+        window.addEventListener("online", checkSwUpdate);
         return navigator.serviceWorker.ready.then((readyReg) => {
           const entry =
             document.querySelector('script[type="module"][src^="/assets/"]')?.getAttribute("src") ?? null;

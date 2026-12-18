@@ -1405,7 +1405,7 @@ export function MarkupsListPanel() {
                 </Tooltip>
                 <button
                   type="button"
-                  className={`mk-search-btn${bomOpen ? " active" : ""}`}
+                  className={`mk-search-btn mk-search-btn--text${bomOpen ? " active" : ""}`}
                   data-testid="markups-bom-toggle"
                   aria-label="Assembly BOM and Quantity Delta"
                   aria-pressed={bomOpen}
@@ -1417,7 +1417,7 @@ export function MarkupsListPanel() {
                 {selFocus3d && (
                   <button
                     type="button"
-                    className="mk-search-btn"
+                    className="mk-search-btn mk-search-btn--text"
                     data-testid="markup-focus-3d-btn"
                     title="Focus linked element or pin in the 3D Model panel"
                     onClick={() => focusLinked3D(selFocus3d)}

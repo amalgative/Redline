@@ -113,3 +113,26 @@ export function computePinchStep(
     dy: midY - prevMidY,
   };
 }
+
+export interface TapSample {
+  at: number;
+  x: number;
+  y: number;
+}
+
+/**
+ * Detect whether a quick second touch tap occurred within `maxMs` and `maxDist` CSS px
+ * of the previous tap (returns `true` on double-tap).
+ */
+export function detectDoubleTap(
+  prev: TapSample | null,
+  nowMs: number,
+  x: number,
+  y: number,
+  maxMs = 320,
+  maxDist = 28,
+): boolean {
+  if (!prev) return false;
+  if (nowMs - prev.at > maxMs || nowMs < prev.at) return false;
+  return Math.hypot(x - prev.x, y - prev.y) <= maxDist;
+}

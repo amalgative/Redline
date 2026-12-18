@@ -60,7 +60,7 @@ import {
   type PunchItem,
 } from "../../engine/flags/punchList";
 import { buildRfiPdf } from "../../engine/flags/rfiBuilder";
-import { RFI_STATUSES, buildRfiLogPdf, exportRfiLogCsv, type RfiStatus } from "../../engine/flags/rfiLog";
+import { buildRfiCloseoutPackagePdf, buildRfiLogPdf, exportRfiLogCsv, RFI_STATUSES, type RfiAttachmentInput, type RfiStatus } from "../../engine/flags/rfiLog";
 import { useRfiLogStore } from "../../state/rfiLogStore";
 import { pickSaveAnyFile, pickSavePdf, writeFileBytes } from "../../ipc/commands";
 import { runFlagAction } from "../../engine/flags/runFlagAction";
@@ -138,8 +138,14 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
   const [punchTradeFilter, setPunchTradeFilter] = useState<string>("all");
   const [exportingPunch, setExportingPunch] = useState(false);
   const punchCsvInputRef = useRef<HTMLInputElement | null>(null);
+  const rfiAttachInputRef = useRef<HTMLInputElement | null>(null);
+  const attachTargetIdRef = useRef<string | null>(null);
   const rfiEntries = useRfiLogStore((s) => s.entries);
+  const rfiAttachments = useRfiLogStore((s) => s.attachmentsById);
   const setRfiStatus = useRfiLogStore((s) => s.setStatus);
+  const setRfiResponseNotes = useRfiLogStore((s) => s.setResponseNotes);
+  const addRfiAttachments = useRfiLogStore((s) => s.addAttachments);
+  const removeRfiAttachment = useRfiLogStore((s) => s.removeAttachment);
   const removeRfiEntry = useRfiLogStore((s) => s.remove);
   const dragKey = useRef<string | null>(null);
 
@@ -349,6 +355,27 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
       const outPath = await pickSavePdf("rfi-register.pdf");
       if (!outPath) return;
       await writeFileBytes(outPath, bytes, "application/pdf");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const exportRfiCloseoutPackage = async () => {
+    if (rfiEntries.length === 0) return;
+    try {
+      setError(null);
+      const res = await buildRfiCloseoutPackagePdf({
+        title: `${doc?.name ?? "Project"} — RFI Closeout Package`,
+        projectName: doc?.name ?? "Project",
+        entries: rfiEntries,
+        attachmentsByRfiId: rfiAttachments,
+      });
+      const outPath = await pickSavePdf("rfi-closeout-package.pdf");
+      if (!outPath) return;
+      await writeFileBytes(outPath, res.bytes, "application/pdf");
+      if (res.failedAttachments.length > 0) {
+        setError(`Saved closeout (${res.totalPages} pp.), skipped ${res.failedAttachments.length} attachment(s).`);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -819,40 +846,111 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
                   >
                     Export RFI PDF
                   </button>
+                  <button
+                    type="button"
+                    className="tool"
+                    data-testid="rfi-export-closeout"
+                    disabled={rfiEntries.length === 0}
+                    onClick={() => void exportRfiCloseoutPackage()}
+                  >
+                    Export Closeout…
+                  </button>
                 </div>
               </div>
+              <input
+                ref={rfiAttachInputRef}
+                type="file"
+                multiple
+                accept=".pdf,application/pdf,image/png,image/jpeg"
+                hidden
+                onChange={(e) => {
+                  const targetId = attachTargetIdRef.current;
+                  const fileList = e.currentTarget.files;
+                  if (!targetId || !fileList?.length) return;
+                  const picked = Array.from(fileList);
+                  e.currentTarget.value = "";
+                  void (async () => {
+                    const loaded: RfiAttachmentInput[] = [];
+                    for (const file of picked) {
+                      const buf = await file.arrayBuffer();
+                      loaded.push({ name: file.name, mime: file.type, bytes: new Uint8Array(buf) });
+                    }
+                    addRfiAttachments(targetId, loaded);
+                  })();
+                }}
+              />
               {rfiEntries.length === 0 ? (
                 <p className="hint">No RFIs logged yet. Click &ldquo;Create RFI…&rdquo; on any punch card to log and export an RFI.</p>
               ) : (
-                rfiEntries.map((entry, idx) => (
-                  <div className="sigreq-row" key={entry.id}>
-                    <span>
-                      <strong>{entry.rfiNumber}</strong> ({entry.sheetLabel}) — {entry.title}
-                    </span>
-                    <div className="pnl-btnrow">
-                      <select
-                        data-testid={`rfi-status-${idx}`}
-                        aria-label={`${entry.rfiNumber} status`}
-                        value={entry.status}
-                        onChange={(e) => setRfiStatus(entry.id, e.target.value as RfiStatus)}
-                      >
-                        {RFI_STATUSES.map((st) => (
-                          <option key={st.id} value={st.id}>
-                            {st.label}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        type="button"
-                        className="tool"
-                        aria-label={`Remove ${entry.rfiNumber} from log`}
-                        onClick={() => removeRfiEntry(entry.id)}
-                      >
-                        ×
-                      </button>
+                rfiEntries.map((entry, idx) => {
+                  const attachedFiles = rfiAttachments[entry.id] ?? [];
+                  return (
+                    <div key={entry.id} style={{ display: "grid", gap: 4 }}>
+                      <div className="sigreq-row">
+                        <span>
+                          <strong>{entry.rfiNumber}</strong> ({entry.sheetLabel}) — {entry.title}
+                        </span>
+                        <div className="pnl-btnrow">
+                          <select
+                            data-testid={`rfi-status-${idx}`}
+                            aria-label={`${entry.rfiNumber} status`}
+                            value={entry.status}
+                            onChange={(e) => setRfiStatus(entry.id, e.target.value as RfiStatus)}
+                          >
+                            {RFI_STATUSES.map((st) => (
+                              <option key={st.id} value={st.id}>
+                                {st.label}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            className="tool"
+                            data-testid={`rfi-attach-${idx}`}
+                            title="Attach PDF or image response exhibit"
+                            onClick={() => {
+                              attachTargetIdRef.current = entry.id;
+                              rfiAttachInputRef.current?.click();
+                            }}
+                          >
+                            Attach{attachedFiles.length > 0 ? ` (${attachedFiles.length})` : "…"}
+                          </button>
+                          <button
+                            type="button"
+                            className="tool"
+                            aria-label={`Remove ${entry.rfiNumber} from log`}
+                            onClick={() => removeRfiEntry(entry.id)}
+                          >
+                            ×
+                          </button>
+                        </div>
+                      </div>
+                      <input
+                        type="text"
+                        data-testid={`rfi-note-${idx}`}
+                        aria-label={`${entry.rfiNumber} response notes`}
+                        placeholder="Closeout response note…"
+                        value={entry.responseNotes ?? ""}
+                        onChange={(e) => setRfiResponseNotes(entry.id, e.target.value, currentAuthor())}
+                      />
+                      {attachedFiles.length > 0 && (
+                        <div className="pnl-btnrow">
+                          {attachedFiles.map((att) => (
+                            <button
+                              key={att.name}
+                              type="button"
+                              className="tool"
+                              title={`Remove attachment ${att.name}`}
+                              onClick={() => removeRfiAttachment(entry.id, att.name)}
+                            >
+                              {att.name} ×
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>

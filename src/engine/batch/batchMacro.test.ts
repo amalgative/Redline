@@ -8,6 +8,8 @@ import { history } from "../commands/history.ts";
 import { MACRO_VERSION, type Macro } from "../macro/macro.ts";
 import type { BatchInput } from "./batch.ts";
 import {
+  buildMacroBatchReportCsv,
+  buildMacroBatchReportJson,
   describeMacroRun,
   effectStepNote,
   macroBatchHost,
@@ -587,4 +589,77 @@ test("⚠⚠ with no host installed the answer is NULL, never 'use whatever is o
   assert.equal(macroBatchHost(), host);
   setMacroBatchHost(null);
   assert.equal(macroBatchHost(), null, "teardown really removes it");
+});
+
+/* ── Cooperative cancellation & CSV/JSON audit reports ─────────────────────── */
+
+test("runMacroBatch honors a pre-aborted signal without opening any file", async () => {
+  ensure();
+  reset();
+  const ac = new AbortController();
+  ac.abort();
+  const { host, calls } = fakeHost();
+  const r = await runMacroBatch(inputsOf("a.pdf", "b.pdf"), macroOf("test.bmWrite"), host, { signal: ac.signal });
+  assert.equal(calls.opened.length, 0);
+  assert.equal(r.files.length, 0);
+  assert.deepEqual(
+    r.results.map((x) => x.error),
+    ["cancelled", "cancelled"],
+  );
+  assert.match(summarizeMacroBatch(r), /0 of 2 files → 0 outputs, 2 failed/);
+});
+
+test("runMacroBatch cancels remaining files mid-run and records durationMs", async () => {
+  ensure();
+  reset();
+  const ac = new AbortController();
+  const { host, calls } = fakeHost({
+    close: async (docId) => {
+      live.delete(docId);
+      if (activeDoc === docId) activeDoc = null;
+      ac.abort();
+    },
+  });
+  const r = await runMacroBatch(inputsOf("a.pdf", "b.pdf"), macroOf("test.bmWrite"), host, { signal: ac.signal });
+  assert.deepEqual(calls.opened, ["a.pdf"]);
+  assert.equal(r.files.length, 1);
+  assert.equal(r.results[0]!.error, undefined);
+  assert.equal(typeof r.results[0]!.durationMs, "number");
+  assert.ok((r.results[0]!.durationMs ?? -1) >= 0);
+  assert.equal(r.results[1]!.error, "cancelled");
+  assert.equal(r.results[1]!.outputs.length, 0);
+});
+
+test("buildMacroBatchReportCsv and buildMacroBatchReportJson format escaped audit reports", () => {
+  const macro = macroOf("test.bmWrite");
+  macro.name = 'Nightly, "A"';
+  const result = {
+    files: [{ name: "a_out.pdf", bytes: new Uint8Array([1]) }],
+    results: [
+      {
+        input: 'a,"1".pdf',
+        outputs: ["a_out.pdf"],
+        steps: [{ index: 0, name: "test.bmWrite", ok: true }],
+        durationMs: 42,
+      },
+      {
+        input: "b.pdf",
+        outputs: [],
+        steps: [],
+        error: "cancelled",
+        durationMs: 0,
+      },
+    ],
+  };
+
+  const csv = buildMacroBatchReportCsv(macro, result);
+  assert.match(csv, /^# Script: "Nightly, ""A"""\nFile,Status,Steps Ran,Steps Passed,Outputs,Duration \(ms\),Detail\n/);
+  assert.match(csv, /"a,""1""\.pdf",Passed,1,1,a_out\.pdf,42,/);
+  assert.match(csv, /b\.pdf,Cancelled,0,0,,0,cancelled/);
+
+  const parsed = JSON.parse(buildMacroBatchReportJson(macro, result));
+  assert.equal(parsed.macro, 'Nightly, "A"');
+  assert.equal(typeof parsed.generatedAt, "string");
+  assert.match(parsed.summary, /1 of 2 files → 1 output, 1 failed/);
+  assert.equal(parsed.results.length, 2);
 });

@@ -110,7 +110,7 @@ export function parseCollabHandoffUrl(rawUrl: string): CollabHandoffTarget | nul
     const rawPage = params.get("page")?.trim();
     const parsedPage = rawPage ? Number.parseInt(rawPage, 10) : NaN;
     const page = Number.isFinite(parsedPage) && parsedPage >= 1 ? parsedPage - 1 : undefined;
-    const markupId = params.get("markupId")?.trim() || undefined;
+    const markupId = (params.get("markupId") || params.get("id"))?.trim() || undefined;
     const pinId = params.get("pinId")?.trim() || undefined;
     const reqId = params.get("reqId")?.trim() || undefined;
     const signer = params.get("signer")?.trim() || undefined;
@@ -120,13 +120,22 @@ export function parseCollabHandoffUrl(rawUrl: string): CollabHandoffTarget | nul
     let kind: CollabHandoffTarget["kind"] | null = null;
     let trailCode: string | undefined;
     if (u.protocol === "amalgative-redline:") {
-      const hostOrPath = (u.hostname || u.pathname.replace(/^\/+/, "")).toLowerCase();
-      const seg = u.pathname.replace(/^\/+|\/+$/g, "");
-      if (hostOrPath.startsWith("planroom")) kind = "planroom";
-      else if (hostOrPath.startsWith("huddle")) kind = "huddle";
-      else if (hostOrPath.startsWith("sign")) kind = "sign";
-      else if (hostOrPath.startsWith("punch")) kind = "punch";
-      if (seg && seg.toLowerCase() !== kind) trailCode = decodeURIComponent(seg);
+      const hostPart = u.hostname ? [u.hostname] : [];
+      const pathParts = u.pathname.replace(/^\/+|\/+$/g, "").split("/").filter(Boolean);
+      const combined = [...hostPart, ...pathParts].join("/");
+      const appPathParsed = parseWebPathParts(`/${combined}`);
+      if (appPathParsed) {
+        kind = appPathParsed.kind;
+        trailCode = appPathParsed.trailCode;
+      } else {
+        const hostOrPath = (u.hostname || u.pathname.replace(/^\/+/, "")).toLowerCase();
+        const seg = u.pathname.replace(/^\/+|\/+$/g, "");
+        if (hostOrPath.startsWith("planroom")) kind = "planroom";
+        else if (hostOrPath.startsWith("huddle")) kind = "huddle";
+        else if (hostOrPath.startsWith("sign")) kind = "sign";
+        else if (hostOrPath.startsWith("punch")) kind = "punch";
+        if (seg && seg.toLowerCase() !== kind) trailCode = decodeURIComponent(seg);
+      }
     } else {
       const pathParsed = parseWebPathParts(u.pathname);
       const qKind = params.get("collab")?.toLowerCase();

@@ -298,7 +298,7 @@ const ToolDefaultsObject = z.object({
   /** Shared style override for ALL measurement tools (length/area/count/…) — so
    *  takeoff markups read distinctly from annotations. Seeded a measurement blue;
    *  unset fields fall back to `global`. */
-  measure: StyleObject.partial().catch({}).default({ strokeColor: "#1e88e5" }),
+  measure: StyleObject.partial().catch({}).default({ strokeColor: "#1e88e5", labelGap: true }),
 });
 export const ToolDefaultsSchema = ToolDefaultsObject.default({});
 export type ToolDefaults = z.infer<typeof ToolDefaultsObject>;

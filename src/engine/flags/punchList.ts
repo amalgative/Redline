@@ -351,7 +351,7 @@ export async function buildPunchListPdf(opts: {
 
       if (opts.deepLinkOrigin?.trim()) {
         const origin = opts.deepLinkOrigin.trim().replace(/\/+$/, "");
-        const deepUrl = `${origin}/open/punch/${encodeURIComponent(item.number)}?page=${item.page + 1}&id=${encodeURIComponent(item.id)}`;
+        const deepUrl = `${origin}/open/punch/${encodeURIComponent(item.number)}?page=${item.page + 1}&markupId=${encodeURIComponent(item.id)}`;
         page.drawText("Open in Redline", { x: 460, y: cardBottom + 18, size: 8, font: bold, color: rgb(0.1, 0.35, 0.72) });
         attachUriLink(doc, rp, [456, cardBottom + 12, LETTER_W - 44, cardBottom + 30], deepUrl);
         linksCreated++;

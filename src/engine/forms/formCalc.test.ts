@@ -114,4 +114,10 @@ test("orderCalculatedFields topologically sorts declarative + custom script depe
     ["Y", { calculateJs: 'event.value = this.getField("X").value;' }],
   ]);
   assert.equal(orderCalculatedFields(cyc).length, 2);
+
+  const afDep = new Map<string, FieldActionSpec>([
+    ["Total", { calculateJs: 'if (true) { AFSimple_Calculate("SUM", ["Sub", "Tax"]); }' }],
+    ["Sub", { calc: { op: "SUM", sources: ["A", "B"] } }],
+  ]);
+  assert.deepEqual(orderCalculatedFields(afDep), ["Sub", "Total"]);
 });

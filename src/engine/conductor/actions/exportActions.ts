@@ -758,4 +758,117 @@ export function registerExportActions(): void {
     },
   });
 
+  conductor.register({
+    name: "export.docx",
+    title: "Export document as Word DOCX",
+    description:
+      "Export pages from the open PDF into a Word DOCX document with extracted text headings, optional sheet raster images, detected schedule tables, and a markups appendix. Use this when sharing editable specifications, punch narratives, or sheet tables for review in Word.",
+    kind: "effect",
+    params: z.object({
+      docId: z.string().optional(),
+      path: z.string(),
+      pages: z.array(z.number().int().min(0)).optional(),
+      includeImages: z.boolean().optional(),
+      includeTables: z.boolean().optional(),
+      includeMarkupsAppendix: z.boolean().optional(),
+    }),
+    handler: async ({ docId, path, pages, includeImages = false, includeTables = true, includeMarkupsAppendix = true }) => {
+      const id = resolveDocId(docId);
+      const doc = useDocumentsStore.getState().documents.find((d) => d.id === id);
+      const pageCount = doc?.pageCount ?? 0;
+      const targetPages = pages?.length ? pages : Array.from({ length: pageCount }, (_, i) => i);
+      const { exportPagesAsDocx } = await import("../../export/exportOffice");
+      const r = await exportPagesAsDocx(id, targetPages, {
+        title: doc?.name || "Document",
+        includeImages,
+        includeTables,
+        includeMarkupsAppendix,
+      });
+      requireFileWrites("a Word document", false);
+      await writeFileBytes(path, r.bytes, "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+      return { writtenTo: path, bytes: r.bytes.byteLength, pageCount: r.pageCount, pagesWithText: r.pagesWithText };
+    },
+  });
+
+  conductor.register({
+    name: "export.pptx",
+    title: "Export document as Presentation (.pptx)",
+    description:
+      "Render pages from the open PDF into a widescreen or standard Presentation (.pptx) deck with optional cover slide, speaker notes, markup comments, and summary table slide. Use this when preparing OAC coordination decks or owner slide presentations.",
+    kind: "effect",
+    params: z.object({
+      docId: z.string().optional(),
+      path: z.string(),
+      pages: z.array(z.number().int().min(0)).optional(),
+      aspectRatio: z.enum(["16:9", "4:3"]).optional(),
+      includeCoverSlide: z.boolean().optional(),
+      includeNotes: z.boolean().optional(),
+      includeSummarySlide: z.boolean().optional(),
+    }),
+    handler: async ({
+      docId,
+      path,
+      pages,
+      aspectRatio = "16:9",
+      includeCoverSlide = true,
+      includeNotes = true,
+      includeSummarySlide = true,
+    }) => {
+      const id = resolveDocId(docId);
+      const doc = useDocumentsStore.getState().documents.find((d) => d.id === id);
+      const pageCount = doc?.pageCount ?? 0;
+      const targetPages = pages?.length ? pages : Array.from({ length: pageCount }, (_, i) => i);
+      const { exportPagesAsPptx } = await import("../../export/exportOffice");
+      const r = await exportPagesAsPptx(id, targetPages, {
+        scale: 2,
+        quality: 0.85,
+        includeMarkups: true,
+        baseName: doc?.name || "Presentation",
+        title: doc?.name || "Presentation",
+        includeCoverSlide,
+        includeNotes,
+        includeMarkupNotes: includeNotes,
+        includeSummarySlide,
+        aspectRatio,
+      });
+      requireFileWrites("a .pptx presentation", false);
+      await writeFileBytes(path, r.bytes, "application/vnd.openxmlformats-officedocument.presentationml.presentation");
+      return { writtenTo: path, bytes: r.bytes.byteLength, slideCount: r.slideCount, skippedCount: r.skippedCount };
+    },
+  });
+
+  conductor.register({
+    name: "export.xlsx",
+    title: "Export markups and takeoff as Spreadsheet (.xlsx)",
+    description:
+      "Build a Spreadsheet (.xlsx) workbook containing individual markups, calibrated Takeoff Summary formulas, Assembly BOM rollups, and custom quantity columns. Use this whenever a cost estimator needs live .xlsx spreadsheets and formulas for quantity takeoffs.",
+    kind: "effect",
+    params: z.object({
+      docId: z.string().optional(),
+      path: z.string(),
+    }),
+    handler: async ({ docId, path }) => {
+      const id = resolveDocId(docId);
+      const doc = useDocumentsStore.getState().documents.find((d) => d.id === id);
+      const scene = sceneOf(useSceneStore.getState(), id);
+      const cal = useCalibrationStore.getState().ofDoc(id);
+      const settings = useSettingsStore.getState().settings;
+      const [{ buildMarkupsXlsx }, { resolveAssemblies, rollupAssemblies }] = await Promise.all([
+        import("../../export/exportXlsx"),
+        import("../../measure/assemblies"),
+      ]);
+      const assemblyRollup = rollupAssemblies(scene.markups, resolveAssemblies(settings.takeoffAssemblies), cal);
+      const bytes = buildMarkupsXlsx({
+        markups: scene.markups,
+        calibration: cal,
+        spaces: useSpacesStore.getState().ofDoc(id).spaces,
+        customColumns: settings.markupCustomColumns,
+        assemblyRollup,
+        title: doc?.name || "Takeoff",
+      });
+      requireFileWrites("a Spreadsheet (.xlsx) workbook", false);
+      await writeFileBytes(path, bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+      return { writtenTo: path, bytes: bytes.byteLength, markups: scene.markups.length };
+    },
+  });
 }

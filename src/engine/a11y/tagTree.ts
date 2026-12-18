@@ -1,4 +1,4 @@
-import { PDFArray, PDFDict, PDFDocument, PDFName, type PDFObject, type PDFRef } from "pdf-lib";
+import { PDFArray, PDFBool, PDFDict, PDFDocument, PDFName, type PDFObject, type PDFRef } from "pdf-lib";
 import { pdfText, readPdfText } from "../pdfText";
 
 export const STRUCT_TAG_ROLES = [
@@ -32,6 +32,7 @@ export interface StructTagNode {
   alt: string;
   title: string;
   childCount: number;
+  pgIndex?: number;
 }
 
 export interface StructTagMove {
@@ -39,10 +40,20 @@ export interface StructTagMove {
   direction: -1 | 1;
 }
 
+export interface StructTagAdd {
+  parentPath: string;
+  role: string;
+  title?: string;
+  alt?: string;
+}
+
 export interface StructTagTreeEdits {
   roleEdits?: Readonly<Record<string, string>>;
   altEdits?: Readonly<Record<string, string>>;
   moves?: readonly StructTagMove[];
+  adds?: readonly StructTagAdd[];
+  deletes?: readonly string[];
+  artifacts?: readonly string[];
 }
 
 const MAX_TAG_NODES = 250;
@@ -62,10 +73,30 @@ function resolveChildren(ctx: PDFDocument["context"], kObj: PDFObject | undefine
   return [];
 }
 
+function isStructDict(obj: unknown): obj is PDFDict {
+  return obj instanceof PDFDict && (obj.has(PDFName.of("S")) || obj.has(PDFName.of("K")));
+}
+
 function resolveStructChildren(ctx: PDFDocument["context"], dict: PDFDict): PDFDict[] {
-  return resolveChildren(ctx, dict.get(PDFName.of("K"))).filter(
-    (d) => d.has(PDFName.of("S")) || d.has(PDFName.of("K")),
-  );
+  return resolveChildren(ctx, dict.get(PDFName.of("K"))).filter((d) => isStructDict(d));
+}
+
+function ensureParentKArray(doc: PDFDocument, parentDict: PDFDict): PDFArray {
+  const kName = PDFName.of("K");
+  const raw = parentDict.get(kName);
+  const looked = raw ? doc.context.lookup(raw) : undefined;
+  if (looked instanceof PDFArray) return looked;
+  const arr = raw ? doc.context.obj([raw]) : doc.context.obj([]);
+  parentDict.set(kName, arr);
+  return arr;
+}
+
+function pageIndexByRefMap(doc: PDFDocument): Map<PDFRef, number> {
+  const map = new Map<PDFRef, number>();
+  doc.getPages().forEach((page, idx) => {
+    map.set(page.ref, idx);
+  });
+  return map;
 }
 
 /**
@@ -77,6 +108,7 @@ export async function readStructTagTree(pdfBytes: Uint8Array | ArrayBuffer): Pro
   const root = doc.catalog.lookupMaybe(PDFName.of("StructTreeRoot"), PDFDict);
   if (!root) return [];
 
+  const pageRefs = pageIndexByRefMap(doc);
   const nodes: StructTagNode[] = [];
   const visited = new Set<PDFRef>();
 
@@ -93,6 +125,8 @@ export async function readStructTagTree(pdfBytes: Uint8Array | ArrayBuffer): Pro
       const role = sObj.asString().replace(/^\//, "");
       const alt = readPdfText(dict.get(PDFName.of("Alt"))) ?? "";
       const title = readPdfText(dict.get(PDFName.of("T"))) ?? "";
+      const pgRaw = dict.get(PDFName.of("Pg"));
+      const pgIndex = pgRaw ? pageRefs.get(pgRaw as PDFRef) : undefined;
       nodes.push({
         path,
         index: nodes.length,
@@ -101,6 +135,7 @@ export async function readStructTagTree(pdfBytes: Uint8Array | ArrayBuffer): Pro
         alt,
         title,
         childCount: children.length,
+        ...(pgIndex !== undefined ? { pgIndex } : {}),
       });
     }
     children.forEach((child, ci) => {
@@ -115,8 +150,9 @@ export async function readStructTagTree(pdfBytes: Uint8Array | ArrayBuffer): Pro
 }
 
 /**
- * Apply `/S` role renames, `/Alt` description edits, and sibling `/K` reorder
- * moves onto `/StructTreeRoot` elements (never writes `pdfuaid:part`).
+ * Apply `/S` role renames, `/Alt` description edits, artifact markings, node
+ * additions/deletions, and sibling `/K` reorder moves onto `/StructTreeRoot`
+ * elements (never writes `pdfuaid:part`).
  */
 export async function applyStructTagEdits(
   pdfBytes: Uint8Array | ArrayBuffer,
@@ -125,10 +161,40 @@ export async function applyStructTagEdits(
   const roleEntries = Object.entries(edits.roleEdits ?? {}).filter(([, role]) => Boolean(role.trim()));
   const altEntries = Object.entries(edits.altEdits ?? {});
   const moves = edits.moves ?? [];
+  const adds = (edits.adds ?? []).filter((a) => Boolean(a.role.trim()));
+  const deletes = edits.deletes ?? [];
+  const artifacts = edits.artifacts ?? [];
+
+  if (
+    roleEntries.length === 0 &&
+    altEntries.length === 0 &&
+    moves.length === 0 &&
+    adds.length === 0 &&
+    deletes.length === 0 &&
+    artifacts.length === 0
+  ) {
+    return { bytes: new Uint8Array(pdfBytes instanceof ArrayBuffer ? pdfBytes : pdfBytes.slice()), updatedCount: 0 };
+  }
 
   const doc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
-  const root = doc.catalog.lookupMaybe(PDFName.of("StructTreeRoot"), PDFDict);
-  if (!root || (roleEntries.length === 0 && altEntries.length === 0 && moves.length === 0)) {
+  if (doc.isEncrypted) {
+    throw new Error("Encrypted PDFs must be decrypted before editing structure tags.");
+  }
+
+  let root = doc.catalog.lookupMaybe(PDFName.of("StructTreeRoot"), PDFDict);
+  if (!root && adds.length > 0) {
+    const newRoot = doc.context.obj({ Type: PDFName.of("StructTreeRoot"), K: doc.context.obj([]) });
+    const rootRef = doc.context.register(newRoot);
+    doc.catalog.set(PDFName.of("StructTreeRoot"), rootRef);
+    const markInfo = doc.catalog.lookupMaybe(PDFName.of("MarkInfo"), PDFDict);
+    if (markInfo) {
+      markInfo.set(PDFName.of("Marked"), PDFBool.True);
+    } else {
+      doc.catalog.set(PDFName.of("MarkInfo"), doc.context.obj({ Marked: PDFBool.True }));
+    }
+    root = newRoot;
+  }
+  if (!root) {
     return { bytes: new Uint8Array(pdfBytes instanceof ArrayBuffer ? pdfBytes : pdfBytes.slice()), updatedCount: 0 };
   }
 
@@ -174,21 +240,62 @@ export async function applyStructTagEdits(
     updatedCount += 1;
   }
 
+  for (const path of artifacts) {
+    const dict = nodesByPath.get(path);
+    if (!dict || !dict.has(PDFName.of("S"))) continue;
+    const cur = dict.lookupMaybe(PDFName.of("S"), PDFName)?.asString().replace(/^\//, "");
+    if (cur !== "Artifact") {
+      dict.set(PDFName.of("S"), PDFName.of("Artifact"));
+      updatedCount += 1;
+    }
+  }
+
+  // Delete deeper paths before shallower ones so parent path prefixes remain valid.
+  const sortedDeletes = [...new Set(deletes)].sort((a, b) => b.length - a.length);
+  for (const path of sortedDeletes) {
+    const targetDict = nodesByPath.get(path);
+    const parts = path.split(".");
+    const idx = Number(parts.pop());
+    const parentDict = nodesByPath.get(parts.join("."));
+    if (!targetDict || !parentDict || !Number.isInteger(idx)) continue;
+    const kArr = ensureParentKArray(doc, parentDict);
+    for (let ai = 0; ai < kArr.size(); ai++) {
+      if (doc.context.lookup(kArr.get(ai)) === targetDict) {
+        kArr.remove(ai);
+        updatedCount += 1;
+        break;
+      }
+    }
+  }
+
+  for (const add of adds) {
+    const parentDict = nodesByPath.get(add.parentPath) ?? root;
+    const parentRef = doc.context.getObjectRef(parentDict);
+    const roleName = add.role.trim().replace(/^\//, "");
+    if (!parentRef || !roleName) continue;
+    const elem = doc.context.obj({
+      Type: PDFName.of("StructElem"),
+      S: PDFName.of(roleName),
+      P: parentRef,
+    });
+    if (add.title?.trim()) elem.set(PDFName.of("T"), pdfText(add.title.trim()));
+    if (add.alt?.trim()) elem.set(PDFName.of("Alt"), pdfText(add.alt.trim()));
+    const elemRef = doc.context.register(elem);
+    const kArr = ensureParentKArray(doc, parentDict);
+    kArr.push(elemRef);
+    updatedCount += 1;
+  }
+
   for (const mv of moves) {
     const parts = mv.path.split(".");
     const idx = Number(parts.pop());
     const parentPath = parts.join(".");
     const parentDict = nodesByPath.get(parentPath);
     if (!parentDict || !Number.isInteger(idx)) continue;
-    const kArr = parentDict.lookupMaybe(PDFName.of("K"), PDFArray);
-    if (!kArr) continue;
-    // Map structure-child ordinals onto actual indices inside parent's /K array.
+    const kArr = ensureParentKArray(doc, parentDict);
     const slotIndices: number[] = [];
     for (let ai = 0; ai < kArr.size(); ai++) {
-      const obj = doc.context.lookup(kArr.get(ai));
-      if (obj instanceof PDFDict && (obj.has(PDFName.of("S")) || obj.has(PDFName.of("K")))) {
-        slotIndices.push(ai);
-      }
+      if (isStructDict(doc.context.lookup(kArr.get(ai)))) slotIndices.push(ai);
     }
     const swapSlot = idx + mv.direction;
     if (idx < 0 || swapSlot < 0 || swapSlot >= slotIndices.length) continue;
@@ -202,4 +309,83 @@ export async function applyStructTagEdits(
   }
 
   return { bytes: await doc.save(), updatedCount };
+}
+
+/**
+ * Reorder page-scoped `/StructElem` siblings under `/StructTreeRoot` to align with
+ * the visual reading-order block titles/snippets supplied per page.
+ */
+export async function syncReadingOrderToTagTree(
+  pdfBytes: Uint8Array | ArrayBuffer,
+  pageOrders: Readonly<Record<number, readonly string[]>>,
+): Promise<{ bytes: Uint8Array; movedCount: number }> {
+  const doc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
+  if (doc.isEncrypted) {
+    throw new Error("Encrypted PDFs must be decrypted before syncing reading order.");
+  }
+  const root = doc.catalog.lookupMaybe(PDFName.of("StructTreeRoot"), PDFDict);
+  if (!root) {
+    return { bytes: new Uint8Array(pdfBytes instanceof ArrayBuffer ? pdfBytes : pdfBytes.slice()), movedCount: 0 };
+  }
+
+  const pageRefs = pageIndexByRefMap(doc);
+  const normalizeText = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+  let movedCount = 0;
+
+  const visitContainer = (parentDict: PDFDict) => {
+    const kRaw = parentDict.get(PDFName.of("K"));
+    const kArr = kRaw ? doc.context.lookup(kRaw) : undefined;
+    if (!(kArr instanceof PDFArray)) return;
+
+    const childSlots: { arrIdx: number; raw: PDFObject; dict: PDFDict; pageIdx: number | undefined; label: string }[] = [];
+    for (let ai = 0; ai < kArr.size(); ai++) {
+      const raw = kArr.get(ai);
+      const looked = doc.context.lookup(raw);
+      if (isStructDict(looked)) {
+        const pgRaw = looked.get(PDFName.of("Pg"));
+        const pgIdx = pgRaw ? pageRefs.get(pgRaw as PDFRef) : undefined;
+        const label = normalizeText(
+          readPdfText(looked.get(PDFName.of("T"))) || readPdfText(looked.get(PDFName.of("Alt"))) || "",
+        );
+        childSlots.push({ arrIdx: ai, raw, dict: looked, pageIdx: pgIdx, label });
+      }
+    }
+
+    const pageGroups = new Map<number, typeof childSlots>();
+    for (const slot of childSlots) {
+      const effectivePage = slot.pageIdx ?? (pageOrders[0]?.length ? 0 : undefined);
+      if (effectivePage !== undefined && pageOrders[effectivePage]?.length) {
+        const list = pageGroups.get(effectivePage) ?? [];
+        list.push(slot);
+        pageGroups.set(effectivePage, list);
+      }
+    }
+
+    for (const [pageIdx, slots] of pageGroups) {
+      if (slots.length < 2) continue;
+      const blocks = pageOrders[pageIdx]!.map(normalizeText);
+      const indexed = slots.map((slot, origPos) => {
+        let rank = origPos;
+        if (slot.label) {
+          const hit = blocks.findIndex((blk) => blk && (blk.includes(slot.label) || slot.label.includes(blk)));
+          if (hit >= 0) rank = hit;
+        }
+        return { slot, origPos, rank };
+      });
+      const sorted = indexed.slice().sort((a, b) => a.rank - b.rank || a.origPos - b.origPos);
+      const changed = sorted.some((item, i) => item.origPos !== i);
+      if (changed) {
+        const targetArrIndices = slots.map((s) => s.arrIdx);
+        sorted.forEach((item, i) => {
+          kArr.set(targetArrIndices[i]!, item.slot.raw);
+        });
+        movedCount += sorted.filter((item, i) => item.origPos !== i).length;
+      }
+    }
+
+    for (const slot of childSlots) visitContainer(slot.dict);
+  };
+
+  visitContainer(root);
+  return { bytes: await doc.save(), movedCount };
 }
