@@ -19,6 +19,23 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.18 R — 2026-12-18
+### Added
+
+- **3D BIM Viewport Wireframe & Ground Grid**: Added an interactive crimson Section Box wireframe gizmo, toggleable ground reference grid (`Grid`), tighter auto-framing for IFC and Draft `.ambd` BIM models, balanced fill lighting, and a cleanly grouped 3D toolbar (`View`, `Inspect`, `BIM & Sheet`).
+
+### Changed
+
+- **Dialog & Panel Polish**: Unified themed range sliders and `3px` focused field styling across panels and dialogs, widened the Export dialog so format labels and page hints display in full, moved `Reset scale` directly under Measurement Scale above Takeoff Assembly/BOM, left-aligned Huddle presence links, softened unverified guest pills, and demoted secondary preview pagers and footer `Done` buttons to neutral controls.
+
+### Fixed
+
+- Fixed area measurement selection grips covering measurement captions (now rendered as an underline bracket below text) and restructured narrow-sidebar Punch & RFI cards so Trade/Assignee inputs never clip and RFI remove (`×`) buttons stay inline.
+
+### Removed
+
+---
+
 ## 0.9.17 R — 2026-12-18
 ### Added
 

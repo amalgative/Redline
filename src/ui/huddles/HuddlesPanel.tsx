@@ -421,7 +421,7 @@ function OpenHuddle() {
             <span className="hint">{roleLabel(a.role)}</span>
             {/* ⚠⚠ §63.9 — the badge IS the honesty; never hide it for "unverified". */}
             <span
-              className={a.verified || a.role === "host" ? "hint" : "pnl-note--warn"}
+              className={a.verified || a.role === "host" ? "huddle-badge-verified" : "huddle-badge-guest"}
               data-testid="huddle-person-verified"
               title={personProof(a.role, a.verified)}
             >

@@ -4,15 +4,20 @@ import { PanelTitle } from "./PanelTitle";
 import {
   AmbientLight,
   Box3,
+  BoxGeometry,
   BoxHelper,
   BufferAttribute,
   BufferGeometry,
   Color,
   DirectionalLight,
   DoubleSide,
+  EdgesGeometry,
+  GridHelper,
   Group,
+  HemisphereLight,
   Line,
   LineBasicMaterial,
+  LineSegments,
   Material,
   Mesh,
   MeshBasicMaterial,
@@ -247,6 +252,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
   const [hiddenIds, setHiddenIds] = useState<Set<string>>(() => new Set());
   const [isolatedIds, setIsolatedIds] = useState<Set<string> | null>(null);
   const [xray, setXray] = useState(false);
+  const [gridVisible, setGridVisible] = useState(false);
   const [storeyCutId, setStoreyCutId] = useState("");
   const [schedDoc, setSchedDoc] = useState<ScheduleStatusDocument | null>(null);
   const [schedDates, setSchedDates] = useState<string[]>([]);
@@ -388,6 +394,8 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
     setHiddenIds(new Set());
     setIsolatedIds(null);
     setXray(false);
+    setGridVisible(false);
+    viewRef.current?.setGridVisible(false);
     setStoreyCutId("");
     setSchedDoc(null);
     setSchedDates([]);
@@ -1144,117 +1152,144 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
 
       {active?.hasGeometry ? (
         <>
-          <div className="pnl-btnrow" style={{ flexWrap: "wrap" }}>
-            <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => viewRef.current?.frame()} title="Fit model in view">Fit</button>
-            <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => viewRef.current?.setView("iso")} title="Isometric view">Iso</button>
-            <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => viewRef.current?.setView("top")} title="Top view">Top</button>
-            <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => viewRef.current?.setView("front")} title="Front view">Front</button>
-            <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => viewRef.current?.setView("side")} title="Side view">Side</button>
-            <button
-              type="button"
-              className={`pnl-btn2 pnl-btn2--sm${projection === "orthographic" ? " active" : ""}`}
-              data-testid="m3d-projection-toggle"
-              onClick={() => {
-                const next: ProjectionMode = projection === "perspective" ? "orthographic" : "perspective";
-                setProjection(next);
-                viewRef.current?.setProjection(next);
-                persistEntry(active.label, { projection: next });
-              }}
-              title="Toggle Perspective / Orthographic camera projection"
-            >
-              {projection === "orthographic" ? "Ortho" : "Persp"}
-            </button>
-            <button
-              type="button"
-              className={`pnl-btn2 pnl-btn2--sm${measureActive ? " active" : ""}`}
-              data-testid="m3d-measure-btn"
-              onClick={() => {
-                setMeasureActive((v) => !v);
-              }}
-              title="Measure point-to-point distance in 3D"
-            >
-              Measure 3D
-            </button>
-            <button
-              type="button"
-              className={`pnl-btn2 pnl-btn2--sm${sectionOpen ? " active" : ""}`}
-              data-testid="model3d-section-toggle"
-              onClick={() => setSectionOpen((v) => !v)}
-              title="Toggle X / Y / Z section planes"
-            >
-              Section
-            </button>
-            <button
-              type="button"
-              className={`pnl-btn2 pnl-btn2--sm${section.boxEnabled ? " active" : ""}`}
-              data-testid="m3d-section-box-toggle"
-              onClick={() => {
-                const next: SectionState = {
-                  ...section,
-                  boxEnabled: !section.boxEnabled,
-                  minXPct: section.minXPct ?? 0,
-                  maxXPct: section.maxXPct ?? 100,
-                  minYPct: section.minYPct ?? 0,
-                  maxYPct: section.maxYPct ?? 100,
-                  minZPct: section.minZPct ?? 0,
-                  maxZPct: section.maxZPct ?? 100,
-                };
-                if (next.boxEnabled) setSectionOpen(true);
-                setSection(next);
-                viewRef.current?.setSectionState(next);
-                persistEntry(active.label, { section: next });
-              }}
-              title="Toggle 6-plane interactive 3D Section Box"
-            >
-              Section Box
-            </button>
-            <button
-              type="button"
-              className="pnl-btn2 pnl-btn2--sm"
-              data-testid="m3d-hide-btn"
-              disabled={!selected || !viewRef.current?.hasNodeMesh(selected)}
-              onClick={() => {
-                if (!selected) return;
-                const next = new Set(hiddenIds);
-                next.add(selected);
-                applyVis(next, null, xray, selected);
-              }}
-              title="Hide selected element"
-            >
-              Hide
-            </button>
-            <button
-              type="button"
-              className={`pnl-btn2 pnl-btn2--sm${isolatedIds ? " active" : ""}`}
-              data-testid="m3d-isolate-btn"
-              disabled={!selected || !viewRef.current?.hasNodeMesh(selected)}
-              onClick={() => {
-                if (!selected) return;
-                applyVis(new Set(), new Set([selected]), xray, selected);
-              }}
-              title="Isolate selected element"
-            >
-              Isolate
-            </button>
-            <button
-              type="button"
-              className="pnl-btn2 pnl-btn2--sm"
-              data-testid="m3d-showall-btn"
-              disabled={hiddenIds.size === 0 && !isolatedIds && !xray}
-              onClick={() => applyVis(new Set(), null, false, selected)}
-              title="Show all elements"
-            >
-              Show All
-            </button>
-            <button
-              type="button"
-              className={`pnl-btn2 pnl-btn2--sm${xray ? " active" : ""}`}
-              data-testid="m3d-xray-btn"
-              onClick={() => applyVis(hiddenIds, isolatedIds, !xray, selected)}
-              title="Toggle semi-transparent X-Ray shading on unselected elements"
-            >
-              X-Ray
-            </button>
+          <div className="m3d-toolgroup">
+            <span className="m3d-toolgroup-lbl">View</span>
+            <div className="pnl-btnrow pnl-btnrow--wrap">
+              <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => viewRef.current?.frame()} title="Fit model in view">Fit</button>
+              <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => viewRef.current?.setView("iso")} title="Isometric view">Iso</button>
+              <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => viewRef.current?.setView("top")} title="Top view">Top</button>
+              <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => viewRef.current?.setView("front")} title="Front view">Front</button>
+              <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => viewRef.current?.setView("side")} title="Side view">Side</button>
+              <button
+                type="button"
+                className={`pnl-btn2 pnl-btn2--sm${projection === "orthographic" ? " active" : ""}`}
+                data-testid="m3d-projection-toggle"
+                onClick={() => {
+                  const next: ProjectionMode = projection === "perspective" ? "orthographic" : "perspective";
+                  setProjection(next);
+                  viewRef.current?.setProjection(next);
+                  persistEntry(active.label, { projection: next });
+                }}
+                title="Toggle Perspective / Orthographic camera projection"
+              >
+                {projection === "orthographic" ? "Ortho" : "Persp"}
+              </button>
+              <button
+                type="button"
+                className={`pnl-btn2 pnl-btn2--sm${gridVisible ? " active" : ""}`}
+                data-testid="m3d-grid-toggle"
+                onClick={() => {
+                  const next = !gridVisible;
+                  setGridVisible(next);
+                  viewRef.current?.setGridVisible(next);
+                }}
+                title="Toggle 3D reference ground grid"
+              >
+                Grid
+              </button>
+            </div>
+          </div>
+
+          <div className="m3d-toolgroup">
+            <span className="m3d-toolgroup-lbl">Inspect</span>
+            <div className="pnl-btnrow pnl-btnrow--wrap">
+              <button
+                type="button"
+                className={`pnl-btn2 pnl-btn2--sm${measureActive ? " active" : ""}`}
+                data-testid="m3d-measure-btn"
+                onClick={() => {
+                  setMeasureActive((v) => !v);
+                }}
+                title="Measure point-to-point distance in 3D"
+              >
+                Measure 3D
+              </button>
+              <button
+                type="button"
+                className={`pnl-btn2 pnl-btn2--sm${sectionOpen ? " active" : ""}`}
+                data-testid="model3d-section-toggle"
+                onClick={() => setSectionOpen((v) => !v)}
+                title="Toggle X / Y / Z section planes"
+              >
+                Section
+              </button>
+              <button
+                type="button"
+                className={`pnl-btn2 pnl-btn2--sm${section.boxEnabled ? " active" : ""}`}
+                data-testid="m3d-section-box-toggle"
+                onClick={() => {
+                  const next: SectionState = {
+                    ...section,
+                    boxEnabled: !section.boxEnabled,
+                    minXPct: section.minXPct ?? 0,
+                    maxXPct: section.maxXPct ?? 100,
+                    minYPct: section.minYPct ?? 0,
+                    maxYPct: section.maxYPct ?? 100,
+                    minZPct: section.minZPct ?? 0,
+                    maxZPct: section.maxZPct ?? 100,
+                  };
+                  if (next.boxEnabled) setSectionOpen(true);
+                  setSection(next);
+                  viewRef.current?.setSectionState(next);
+                  persistEntry(active.label, { section: next });
+                }}
+                title="Toggle 6-plane interactive 3D Section Box"
+              >
+                Section Box
+              </button>
+              <button
+                type="button"
+                className="pnl-btn2 pnl-btn2--sm"
+                data-testid="m3d-hide-btn"
+                disabled={!selected || !viewRef.current?.hasNodeMesh(selected)}
+                onClick={() => {
+                  if (!selected) return;
+                  const next = new Set(hiddenIds);
+                  next.add(selected);
+                  applyVis(next, null, xray, selected);
+                }}
+                title="Hide selected element"
+              >
+                Hide
+              </button>
+              <button
+                type="button"
+                className={`pnl-btn2 pnl-btn2--sm${isolatedIds ? " active" : ""}`}
+                data-testid="m3d-isolate-btn"
+                disabled={!selected || !viewRef.current?.hasNodeMesh(selected)}
+                onClick={() => {
+                  if (!selected) return;
+                  applyVis(new Set(), new Set([selected]), xray, selected);
+                }}
+                title="Isolate selected element"
+              >
+                Isolate
+              </button>
+              <button
+                type="button"
+                className="pnl-btn2 pnl-btn2--sm"
+                data-testid="m3d-showall-btn"
+                disabled={hiddenIds.size === 0 && !isolatedIds && !xray}
+                onClick={() => applyVis(new Set(), null, false, selected)}
+                title="Show all elements"
+              >
+                Show All
+              </button>
+              <button
+                type="button"
+                className={`pnl-btn2 pnl-btn2--sm${xray ? " active" : ""}`}
+                data-testid="m3d-xray-btn"
+                onClick={() => applyVis(hiddenIds, isolatedIds, !xray, selected)}
+                title="Toggle semi-transparent X-Ray shading on unselected elements"
+              >
+                X-Ray
+              </button>
+            </div>
+          </div>
+
+          <div className="m3d-toolgroup">
+            <span className="m3d-toolgroup-lbl">BIM &amp; Sheet</span>
+            <div className="pnl-btnrow pnl-btnrow--wrap">
             <button
               type="button"
               className="pnl-btn2 pnl-btn2--sm"
@@ -1511,6 +1546,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
             >
               Compare .ambd…
             </button>
+            </div>
           </div>
           {ambdDiff ? (
             <div className="m3d-props" data-testid="m3d-ambd-diff-summary">
@@ -1682,6 +1718,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                     <input
                       type="range"
+                      className="m3d-range"
                       min={0}
                       max={100}
                       value={section[pctKey]}
@@ -1728,6 +1765,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                       <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                         <input
                           type="range"
+                          className="m3d-range"
                           min={0}
                           max={100}
                           value={section[key] ?? def}
@@ -2310,6 +2348,9 @@ class ModelView {
   private readonly resizeObserver: ResizeObserver;
   private root: Object3D | null = null;
   private highlight: BoxHelper | null = null;
+  private sectionBoxHelper: LineSegments | null = null;
+  private gridHelper: GridHelper | null = null;
+  private gridShown = false;
   private measureGroup: Group | null = null;
   private pinGroup: Group | null = null;
   private target: [number, number, number] = [0, 0, 0];
@@ -2351,6 +2392,10 @@ class ModelView {
     const key = new DirectionalLight(0xffffff, 1.6);
     key.position.set(1, 2, 3);
     this.scene.add(key);
+    this.scene.add(new HemisphereLight(0xffffff, 0x475569, 0.35));
+    const rim = new DirectionalLight(0xdbeafe, 0.4);
+    rim.position.set(-2, 1.5, -2);
+    this.scene.add(rim);
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(canvas);
@@ -2380,6 +2425,8 @@ class ModelView {
   clear(): void {
     if (this.root) this.scene.remove(this.root);
     if (this.highlight) this.scene.remove(this.highlight);
+    this.clearSectionBoxHelper();
+    this.clearGridHelper();
     this.setMeasurePoints([]);
     this.setPins([], null);
     this.root = null;
@@ -2409,6 +2456,7 @@ class ModelView {
     const fullBox = new Box3().setFromObject(this.root);
     this.modelBox = fullBox.isEmpty() ? null : { min: fullBox.min.toArray(), max: fullBox.max.toArray() };
     this.fit(this.root);
+    this.updateGrid();
     this.render();
   }
 
@@ -2440,7 +2488,8 @@ class ModelView {
     this.scene.add(root);
     const fullBox = new Box3().setFromObject(root);
     this.modelBox = fullBox.isEmpty() ? null : { min: fullBox.min.toArray(), max: fullBox.max.toArray() };
-    this.fit(root);
+    this.fit(root, 0.88);
+    this.updateGrid();
     this.render();
   }
 
@@ -2569,7 +2618,48 @@ class ModelView {
     return b.isEmpty() ? null : { min: b.min.toArray(), max: b.max.toArray() };
   }
 
+  private clearSectionBoxHelper(): void {
+    if (!this.sectionBoxHelper) return;
+    this.scene.remove(this.sectionBoxHelper);
+    this.sectionBoxHelper.geometry.dispose();
+    if (this.sectionBoxHelper.material instanceof Material) this.sectionBoxHelper.material.dispose();
+    this.sectionBoxHelper = null;
+  }
+
+  private clearGridHelper(): void {
+    if (!this.gridHelper) return;
+    this.scene.remove(this.gridHelper);
+    this.gridHelper.geometry.dispose();
+    if (Array.isArray(this.gridHelper.material)) {
+      for (const m of this.gridHelper.material) m.dispose();
+    } else if (this.gridHelper.material instanceof Material) {
+      this.gridHelper.material.dispose();
+    }
+    this.gridHelper = null;
+  }
+
+  private updateGrid(): void {
+    this.clearGridHelper();
+    const box = this.modelBox;
+    if (!this.gridShown || !box) return;
+    const spanX = box.max[0] - box.min[0];
+    const spanZ = box.max[2] - box.min[2];
+    const size = Math.max(2, Math.max(spanX, spanZ) * 1.4);
+    const grid = new GridHelper(size, 12, 0x64748b, 0x334155);
+    grid.position.set((box.min[0] + box.max[0]) / 2, box.min[1] - 0.002, (box.min[2] + box.max[2]) / 2);
+    this.gridHelper = grid;
+    this.scene.add(grid);
+  }
+
+  setGridVisible(visible: boolean): void {
+    if (this.gridShown === visible) return;
+    this.gridShown = visible;
+    this.updateGrid();
+    this.render();
+  }
+
   setSectionState(s: SectionState): void {
+    this.clearSectionBoxHelper();
     const box = this.modelBox;
     if (!box) {
       this.renderer.clippingPlanes = [];
@@ -2579,6 +2669,27 @@ class ModelView {
     this.renderer.clippingPlanes = sectionBoxPlanes(box, s).map(
       (pl) => new Plane(new Vector3(pl.normal[0], pl.normal[1], pl.normal[2]), pl.constant),
     );
+    if (s.boxEnabled) {
+      const spanX = Math.max(0.01, box.max[0] - box.min[0]);
+      const spanY = Math.max(0.01, box.max[1] - box.min[1]);
+      const spanZ = Math.max(0.01, box.max[2] - box.min[2]);
+      const x0 = box.min[0] + ((s.minXPct ?? 0) / 100) * spanX;
+      const x1 = box.min[0] + ((s.maxXPct ?? 100) / 100) * spanX;
+      const y0 = box.min[1] + ((s.minYPct ?? 0) / 100) * spanY;
+      const y1 = box.min[1] + ((s.maxYPct ?? 100) / 100) * spanY;
+      const z0 = box.min[2] + ((s.minZPct ?? 0) / 100) * spanZ;
+      const z1 = box.min[2] + ((s.maxZPct ?? 100) / 100) * spanZ;
+      const edges = new EdgesGeometry(
+        new BoxGeometry(Math.max(0.01, x1 - x0), Math.max(0.01, y1 - y0), Math.max(0.01, z1 - z0)),
+      );
+      const wire = new LineSegments(
+        edges,
+        new LineBasicMaterial({ color: 0xef4a4a, transparent: true, opacity: 0.78 }),
+      );
+      wire.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+      this.sectionBoxHelper = wire;
+      this.scene.add(wire);
+    }
     this.render();
   }
 
@@ -2834,11 +2945,11 @@ class ModelView {
     this.scene.add(this.highlight);
   }
 
-  private fit(subject: Object3D): void {
+  private fit(subject: Object3D, margin = MARGIN): void {
     const box = new Box3().setFromObject(subject);
     if (box.isEmpty()) return;
     const engineBox: EngineBox3 = { min: box.min.toArray(), max: box.max.toArray() };
-    const fit = fitBox(engineBox, { fovDeg: FOV_DEG, aspect: this.aspect(), margin: MARGIN });
+    const fit = fitBox(engineBox, { fovDeg: FOV_DEG, aspect: this.aspect(), margin });
     this.target = fit.target;
     this.orbit = orbitOfFit(fit);
     this.fitted = fit.distance;

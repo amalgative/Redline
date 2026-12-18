@@ -150,7 +150,18 @@ export function drawGrips(
   const s = getGripSize();
   for (const g of markupGrips(m)) {
     const pt = pdfToScreen(vp, pageHeight, g.x, g.y);
-    if (g.kind === "rotate" || g.arc) {
+    if (g.kind === "label") {
+      // Draw a crisp underline bracket beneath the measurement caption rather than
+      // a centered box directly over digits like "2019.20 SF".
+      const barY = pt.y + Math.max(9, s * 2);
+      const halfW = Math.max(10, s * 2.5);
+      ctx.beginPath();
+      ctx.moveTo(pt.x - halfW, barY - 3);
+      ctx.lineTo(pt.x - halfW, barY);
+      ctx.lineTo(pt.x + halfW, barY);
+      ctx.lineTo(pt.x + halfW, barY - 3);
+      ctx.stroke();
+    } else if (g.kind === "rotate" || g.arc) {
       // The rotation handle reads as a circle to distinguish it from resize
       // boxes — and §722 borrows that: an ARC vertex is round, a corner is
       // square. ⚠ Without this the toggle is invisible. The vertex would curve

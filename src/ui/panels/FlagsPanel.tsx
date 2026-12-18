@@ -760,7 +760,7 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
                       </select>
                     </div>
                     <div className="hint">{item.title}</div>
-                    <div className="pnl-btnrow">
+                    <div className="punch-meta-grid">
                       <select
                         value={item.trade}
                         aria-label={`${item.number} trade`}
@@ -783,7 +783,7 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
                         <option value="critical">Critical</option>
                       </select>
                     </div>
-                    <div className="pnl-btnrow">
+                    <div className="punch-fields">
                       <input
                         type="text"
                         placeholder="Assignee"
@@ -886,44 +886,44 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
                   const attachedFiles = rfiAttachments[entry.id] ?? [];
                   return (
                     <div key={entry.id} style={{ display: "grid", gap: 4 }}>
-                      <div className="sigreq-row">
+                      <div className="rfi-head-row">
                         <span>
                           <strong>{entry.rfiNumber}</strong> ({entry.sheetLabel}) — {entry.title}
                         </span>
-                        <div className="pnl-btnrow">
-                          <select
-                            data-testid={`rfi-status-${idx}`}
-                            aria-label={`${entry.rfiNumber} status`}
-                            value={entry.status}
-                            onChange={(e) => setRfiStatus(entry.id, e.target.value as RfiStatus)}
-                          >
-                            {RFI_STATUSES.map((st) => (
-                              <option key={st.id} value={st.id}>
-                                {st.label}
-                              </option>
-                            ))}
-                          </select>
-                          <button
-                            type="button"
-                            className="tool"
-                            data-testid={`rfi-attach-${idx}`}
-                            title="Attach PDF or image response exhibit"
-                            onClick={() => {
-                              attachTargetIdRef.current = entry.id;
-                              rfiAttachInputRef.current?.click();
-                            }}
-                          >
-                            Attach{attachedFiles.length > 0 ? ` (${attachedFiles.length})` : "…"}
-                          </button>
-                          <button
-                            type="button"
-                            className="tool"
-                            aria-label={`Remove ${entry.rfiNumber} from log`}
-                            onClick={() => removeRfiEntry(entry.id)}
-                          >
-                            ×
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          className="tool"
+                          aria-label={`Remove ${entry.rfiNumber} from log`}
+                          onClick={() => removeRfiEntry(entry.id)}
+                        >
+                          ×
+                        </button>
+                      </div>
+                      <div className="pnl-btnrow pnl-btnrow--wrap">
+                        <select
+                          data-testid={`rfi-status-${idx}`}
+                          aria-label={`${entry.rfiNumber} status`}
+                          value={entry.status}
+                          onChange={(e) => setRfiStatus(entry.id, e.target.value as RfiStatus)}
+                        >
+                          {RFI_STATUSES.map((st) => (
+                            <option key={st.id} value={st.id}>
+                              {st.label}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          className="tool"
+                          data-testid={`rfi-attach-${idx}`}
+                          title="Attach PDF or image response exhibit"
+                          onClick={() => {
+                            attachTargetIdRef.current = entry.id;
+                            rfiAttachInputRef.current?.click();
+                          }}
+                        >
+                          Attach{attachedFiles.length > 0 ? ` (${attachedFiles.length})` : "…"}
+                        </button>
                       </div>
                       <input
                         type="text"

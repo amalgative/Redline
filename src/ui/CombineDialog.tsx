@@ -321,7 +321,7 @@ export function CombineDialog({ open, files, busy, error, onPickFiles, onClose, 
                 <div className="batch-pager">
                   {previewPageCount > 1 && (
                     <button
-                      className="btn"
+                      className="tool"
                       aria-label="Previous preview page"
                       disabled={previewBusy || previewPage <= 0}
                       onClick={() => setPreviewPage((p) => Math.max(0, p - 1))}
@@ -338,7 +338,7 @@ export function CombineDialog({ open, files, busy, error, onPickFiles, onClose, 
                   </span>
                   {previewPageCount > 1 && (
                     <button
-                      className="btn"
+                      className="tool"
                       aria-label="Next preview page"
                       disabled={previewBusy || previewPage >= previewPageCount - 1}
                       onClick={() => setPreviewPage((p) => Math.min(previewPageCount - 1, p + 1))}

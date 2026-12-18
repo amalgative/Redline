@@ -4467,6 +4467,19 @@ body {
   width: 480px;
 }
 
+.modal--export {
+  width: 520px;
+}
+
+.modal--export .frow input[type="text"],
+.modal--export .frow input[type="number"],
+.modal--export .frow select,
+.modal--export .frow .uisel {
+  width: 290px;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
 .modal-head,
 .modal-foot {
   display: flex;
@@ -4543,6 +4556,23 @@ body {
   padding: 4px 16px 12px;
 }
 
+.modal-body > * {
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.modal select {
+  border-radius: 3px;
+  color-scheme: inherit;
+}
+
+.panel input[type="range"],
+.pnl-wrap input[type="range"],
+.modal input[type="range"] {
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
 .modal-body section {
   padding: 12px 0;
   border-bottom: 1px solid var(--border);
@@ -4596,7 +4626,19 @@ body {
   background: var(--bg-elev);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 0;
+  border-radius: 3px;
+}
+
+.frow input[type="text"]:focus,
+.frow input[type="password"]:focus,
+.frow input[type="email"]:focus,
+.frow input[type="url"]:focus,
+.frow input[type="search"]:focus,
+.frow input[type="number"]:focus,
+.frow input:not([type]):focus,
+.frow select:focus {
+  outline: none;
+  border-color: var(--accent);
 }
 
 .modal--huddle .frow input:not([type="checkbox"]),
@@ -6077,6 +6119,25 @@ body {
   flex: 1 1 100%;
   min-width: 0;
   overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.huddle-badge-guest {
+  font-size: 0.8em;
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.huddle-badge-verified {
+  font-size: 0.8em;
+  padding: 1px 6px;
+  border-radius: 3px;
+  color: var(--text-dim);
+  white-space: nowrap;
 }
 
 .huddle-chat {
@@ -6581,6 +6642,43 @@ body {
 .m3d-props {
   padding: 0 12px 8px;
   font-size: calc(11px * var(--ui-scale));
+}
+
+.m3d-toolgroup {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.m3d-toolgroup + .m3d-toolgroup {
+  margin-top: 2px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+.m3d-toolgroup-lbl {
+  font-size: calc(9.5px * var(--ui-scale));
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-dim);
+}
+
+.m3d-range {
+  width: 82px;
+  flex: 1 1 64px;
+  min-width: 54px;
+  height: 4px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.m3d-4d-range {
+  width: 100%;
+  height: 4px;
+  accent-color: var(--accent);
+  cursor: pointer;
 }
 /* ⚠ Visually hidden, NOT `display: none`: a display-none input cannot be
    clicked programmatically in every engine, and the button above drives it. */
@@ -8597,6 +8695,39 @@ body {
   border-radius: 4px;
   border: 1px solid var(--border, #444);
   background: var(--bg-subtle, #161616);
+}
+
+.punch-meta-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 4px;
+  min-width: 0;
+}
+
+.punch-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  min-width: 0;
+}
+
+.rfi-head-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.rfi-head-row > span {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rfi-head-row > button {
+  flex: 0 0 auto;
 }
 
 

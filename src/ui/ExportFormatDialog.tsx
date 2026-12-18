@@ -288,7 +288,7 @@ export function ExportFormatDialog({
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
       <div
         ref={dialogRef}
-        className="modal"
+        className="modal modal--export"
         tabIndex={-1}
         role="dialog"
         aria-modal="true"

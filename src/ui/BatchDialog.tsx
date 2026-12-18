@@ -1677,7 +1677,7 @@ export function BatchDialog({
                       </div>
                       <div className="batch-pager">
                         <button
-                          className="btn"
+                          className="tool"
                           disabled={previewPage <= 0}
                           aria-label="Previous page"
                           onClick={() => setPreviewPage((p) => Math.max(0, p - 1))}
@@ -1688,7 +1688,7 @@ export function BatchDialog({
                           Page {Math.max(0, previewPage) + 1} / {shotPages}
                         </span>
                         <button
-                          className="btn"
+                          className="tool"
                           disabled={previewPage >= shotPages - 1}
                           aria-label="Next page"
                           onClick={() => setPreviewPage((p) => Math.min(shotPages - 1, p + 1))}

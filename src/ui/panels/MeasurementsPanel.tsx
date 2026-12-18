@@ -555,6 +555,22 @@ export function MeasurementsPanel({ api }: { api: DockviewPanelApi }) {
                 <span>Scale</span>
                 <span>{selScope ? `from ${selScope}` : "Not calibrated"}</span>
               </div>
+              <button
+                className="pnl-btn2 pnl-wide"
+                onClick={resetSelScale}
+                disabled={!selScope}
+                title={
+                  selScope === "region"
+                    ? "Remove viewport scale"
+                    : selScope === "page"
+                      ? "Remove page scale override"
+                      : selScope === "set"
+                        ? "Clear document scale"
+                        : "This measurement has no scale to reset"
+                }
+              >
+                Reset scale
+              </button>
               <label className="pnl-field">
                 <span>Takeoff Assembly</span>
                 <select
@@ -591,22 +607,6 @@ export function MeasurementsPanel({ api }: { api: DockviewPanelApi }) {
                   </div>
                 );
               })()}
-              <button
-                className="pnl-btn2 pnl-wide"
-                onClick={resetSelScale}
-                disabled={!selScope}
-                title={
-                  selScope === "region"
-                    ? "Remove viewport scale"
-                    : selScope === "page"
-                      ? "Remove page scale override"
-                      : selScope === "set"
-                        ? "Clear document scale"
-                        : "This measurement has no scale to reset"
-                }
-              >
-                Reset scale
-              </button>
             </>
           )}
         </section>

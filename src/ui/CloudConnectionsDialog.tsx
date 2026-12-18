@@ -317,7 +317,7 @@ export function CloudConnectionsDialog({ open, onClose, onSelectConnection }: Pr
         </div>
         <footer className="modal-foot">
           <span className="spacer" />
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="tool" onClick={onClose}>
             Done
           </button>
         </footer>
