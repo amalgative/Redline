@@ -11,7 +11,7 @@ interface Props {
   onSelectConnection?: (connId: string) => void;
 }
 
-const KINDS: CloudProviderKind[] = ["webdav", "s3", "gdrive", "onedrive", "dropbox", "procore", "acc"];
+const KINDS: CloudProviderKind[] = ["webdav", "s3", "gdrive", "onedrive", "dropbox", "box", "procore", "acc", "projectwise"];
 
 export function CloudConnectionsDialog({ open, onClose, onSelectConnection }: Props) {
   useModalEscape(open, onClose);
@@ -149,7 +149,7 @@ export function CloudConnectionsDialog({ open, onClose, onSelectConnection }: Pr
         </header>
         <div className="modal-body">
           <p className="hint">
-            Connect WebDAV/Nextcloud, S3-compatible buckets (AWS, Cloudflare R2, MinIO, B2), Google Drive, OneDrive/SharePoint, Dropbox, Procore, or Autodesk ACC.
+            Connect WebDAV/Nextcloud, S3-compatible buckets (AWS, Cloudflare R2, MinIO, B2), Google Drive, OneDrive/SharePoint, Dropbox, Box, Procore, Autodesk ACC, or ProjectWise (WSG / iTwin).
             Tokens and passwords stay in this session only and are never saved in <code>settings.json</code>.
           </p>
 
@@ -206,7 +206,7 @@ export function CloudConnectionsDialog({ open, onClose, onSelectConnection }: Pr
             </select>
           </label>
 
-          {(kind === "webdav" || kind === "s3" || kind === "onedrive" || kind === "procore" || kind === "acc") && (
+          {(kind === "webdav" || kind === "s3" || kind === "onedrive" || kind === "box" || kind === "procore" || kind === "acc" || kind === "projectwise") && (
             <label className="frow">
               <span>{kind === "s3" ? "Endpoint URL" : "Base URL"}</span>
               <input
@@ -219,9 +219,13 @@ export function CloudConnectionsDialog({ open, onClose, onSelectConnection }: Pr
                       ? "https://s3.amazonaws.com"
                       : kind === "onedrive"
                         ? "Optional SharePoint drive base URL"
-                        : kind === "procore"
-                          ? "https://api.procore.com"
-                          : "https://developer.api.autodesk.com"
+                        : kind === "box"
+                          ? "Optional Box API base URL (https://api.box.com/2.0)"
+                          : kind === "procore"
+                            ? "https://api.procore.com"
+                            : kind === "projectwise"
+                              ? "https://pw.example.com/ws/v2.8 or https://api.bentley.com/storage"
+                              : "https://developer.api.autodesk.com"
                 }
               />
             </label>
@@ -248,29 +252,29 @@ export function CloudConnectionsDialog({ open, onClose, onSelectConnection }: Pr
             </>
           )}
 
-          {kind === "webdav" && (
+          {(kind === "webdav" || kind === "projectwise") && (
             <>
               <label className="frow">
-                <span>Username</span>
+                <span>{kind === "projectwise" ? "Username (WSG optional)" : "Username"}</span>
                 <input value={username} onChange={(e) => setUsername(e.target.value)} />
               </label>
               <label className="frow">
-                <span>Password / App Password (session)</span>
+                <span>{kind === "projectwise" ? "Password (WSG optional, session)" : "Password / App Password (session)"}</span>
                 <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
               </label>
             </>
           )}
 
-          {(kind === "procore" || kind === "acc") && (
+          {(kind === "procore" || kind === "acc" || kind === "projectwise") && (
             <label className="frow">
-              <span>Project ID</span>
+              <span>{kind === "projectwise" ? "Datasource / iTwin Project ID" : "Project ID"}</span>
               <input value={projectId} onChange={(e) => setProjectId(e.target.value)} placeholder="Project identifier" />
             </label>
           )}
 
-          {(kind === "gdrive" || kind === "onedrive" || kind === "dropbox" || kind === "procore" || kind === "acc" || kind === "webdav") && (
+          {(kind === "gdrive" || kind === "onedrive" || kind === "dropbox" || kind === "box" || kind === "procore" || kind === "acc" || kind === "projectwise" || kind === "webdav") && (
             <label className="frow">
-              <span>{kind === "webdav" ? "Bearer Token (optional, session)" : "OAuth Bearer Token (session)"}</span>
+              <span>{kind === "webdav" || kind === "projectwise" ? "Bearer Token (optional, session)" : "OAuth Bearer Token (session)"}</span>
               <input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Paste OAuth access token" />
             </label>
           )}

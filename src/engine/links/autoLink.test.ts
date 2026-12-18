@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   buildAutoLinkRegex,
   collectAutoLinkTargets,
+  extractTitleBlockTargets,
   hyperlinksFromAutoHits,
   type AutoLinkOptions,
 } from "./autoLink.ts";
@@ -106,4 +107,33 @@ test("hyperlinksFromAutoHits builds jumpPage/jumpPlace/hyperlink actions, skips 
   const second = hyperlinksFromAutoHits(hits, targets, 4, res.links, () => `id-${++seq}`, ALL_ON);
   assert.equal(second.links.length, 0);
   assert.equal(second.duplicates, 5);
+});
+
+test("autoLink matches detail/section callout bubbles and extracts title-block targets", () => {
+  const targets = {
+    sheets: extractTitleBlockTargets(["", "A-501 Structural Details", "S-201 Framing Plan"]),
+    places: [],
+  };
+  assert.deepEqual(targets.sheets.map((s) => [s.key, s.page]), [["A-501", 1], ["S-201", 2]]);
+
+  const opts: AutoLinkOptions = { sheets: true, pageRefs: false, places: false, urls: false, detailCallouts: true };
+  const rx = buildAutoLinkRegex(targets, opts)!;
+  assert.ok(rx);
+  const found = "See detail 3/A-501 and SEC B/S-201 on sheet.".match(rx);
+  assert.deepEqual(found, ["detail 3/A-501", "SEC B/S-201"]);
+
+  const res = hyperlinksFromAutoHits(
+    [
+      hit(0, "3/A-501", 10, 10, 50, 12),
+      hit(0, "SEC B/S-201", 80, 10, 70, 12),
+    ],
+    targets,
+    3,
+    [],
+    (() => { let n = 0; return () => `c-${++n}`; })(),
+    opts,
+  );
+  assert.equal(res.links.length, 2);
+  assert.equal(res.links[0]?.title, "Detail 3 → A-501");
+  assert.equal(res.links[1]?.title, "Detail B → S-201");
 });

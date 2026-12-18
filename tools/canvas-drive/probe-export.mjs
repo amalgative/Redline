@@ -32,6 +32,9 @@ const d = await open({ sample: "multipage.pdf" });
  */
 async function installSink() {
   await d.page.evaluate(() => {
+    // Force pickBrowserSaveDirectory down the <a download> fallback instead of opening native showDirectoryPicker in headless Chromium.
+    try { delete window.showDirectoryPicker; } catch { /* ignore */ }
+    window.showDirectoryPicker = undefined;
     window.__files = [];
     const realCreate = URL.createObjectURL.bind(URL);
     URL.createObjectURL = (blob) => {
@@ -95,11 +98,11 @@ async function openExport(item) {
   // ⚠ The accessible name is "Export▸" — the submenu chevron is part of the
   // button's own text, so /^Export$/ never matches and the probe times out
   // hovering something that does not exist.
-  const parent = d.page.getByRole("button", { name: /^Export\s*▸/ }).first();
+  const parent = d.page.getByRole("menuitem", { name: /^Export\s*▸/ }).first();
   if (!(await parent.count())) return false;
   await parent.hover();
   await d.page.waitForTimeout(400);
-  const entry = d.page.getByRole("button", { name: new RegExp(item) }).first();
+  const entry = d.page.getByRole("menuitem", { name: new RegExp(item) }).first();
   if (!(await entry.count())) return false;
   await entry.click();
   await d.page.waitForTimeout(900);
@@ -134,7 +137,7 @@ async function clickExport() {
 
 await d.page.getByRole("button", { name: "File", exact: true }).click();
 await d.page.waitForTimeout(400);
-await d.page.getByRole("button", { name: /^Export\s*▸/ }).first().hover();
+await d.page.getByRole("menuitem", { name: /^Export\s*▸/ }).first().hover();
 await d.page.waitForTimeout(500);
 // ⚠ Menu items are plain <button>s here, not [role=menuitem] — the first
 // version queried a role this menu does not use and measured an empty list.
@@ -170,7 +173,7 @@ const inSubmenu = (rx) =>
     if (!b) return null;
     return b.disabled || b.getAttribute("aria-disabled") === "true" || b.className.includes("disabled");
   }, rx.source);
-d.check((await inSubmenu(/PDF\/A/)) === true, "PDF/A under EXPORT is still disabled — a conformance format, not this feature (THE CONTROL)");
+d.check((await inSubmenu(/PDF\/A/)) === false, "PDF/A under EXPORT is wired to Save a Copy as PDF/A and enabled with a doc open");
 /**
  * …and the other half of the same distinction, positively: §58.1's archival copy IS
  * built and lives on the File menu, NOT in Export. Without this the control above

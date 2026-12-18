@@ -81,12 +81,16 @@ import {
 } from "../engine/viewport/touchGestures";
 import {
   computeReplyBadges,
+  hitTestReadingBlockBadge,
+  hitTestReadingBlockBody,
   paintEditableImages,
+  paintPunchPinIndicators,
   paintReadingOrder,
   paintReplyIndicators,
   paintSearchHits,
   paintSignatureFields,
   paintViewportAids,
+  type ReadingOrderDragState,
 } from "./viewport/viewportCanvasOverlays";
 import { loadReadingOrderForPage } from "../engine/a11y/speechController";
 import { useReadAloudStore } from "../state/readAloudStore";
@@ -125,6 +129,8 @@ import { useWatermarkStore } from "../state/watermarkStore";
 import { loupeRegion, loupeRenderScale } from "../engine/render/loupe";
 import { resolvePageEntry, resolvePageLabel, SELF_SOURCE, usePageModelStore } from "../state/pageModelStore";
 import { makeBlankPage } from "../engine/render/blankPage";
+import { useShell } from "./shell/ShellContext";
+import { openLinkedFile } from "./shell/openLinkedFile";
 import { onImageLoaded } from "../engine/render/imageStore";
 import { pickImage, readClipboardImage } from "../ipc/commands";
 import { copySelection, cutSelection, hasClipboard, paste, pasteAt, pasteInPlace } from "../engine/clipboard";
@@ -195,6 +201,7 @@ import {
 } from "./viewport/formFieldInteraction";
 import { scanFormFields } from "../engine/forms/formScan";
 import { readFieldActions } from "../engine/forms/formCalc";
+import { readButtonActionJs, readDocumentScripts } from "../engine/forms/docScripts";
 import type { FormField } from "../engine/forms/forms";
 import { disarmFieldPlacement } from "../engine/forms/fieldPlacement";
 import { disarmSignPlacement } from "../engine/sign/signPlacement";
@@ -235,6 +242,7 @@ export function Viewport({
   docId: string;
   panelApi?: IDockviewPanelProps["api"];
 }) {
+  const shell = useShell();
   const containerRef = useRef<HTMLDivElement>(null);
   const stackRef = useRef<CanvasStack | null>(null);
   const pageRef = useRef<RenderedPage | null>(null);
@@ -278,6 +286,9 @@ export function Viewport({
   const loadPageRef = useRef<((idx: number) => void) | null>(null);
   const interactiveRafRef = useRef<number | null>(null);
   const interactiveVpRef = useRef<ViewportState | null>(null);
+  const sharpAbortRef = useRef<AbortController | null>(null);
+  const pageLoadAbortRef = useRef<AbortController | null>(null);
+  const readingOrderDragRef = useRef<ReadingOrderDragState | null>(null);
   const scrollbarRef = useRef<HTMLDivElement>(null);
   const scrollbarThumbRef = useRef<HTMLDivElement>(null);
   const scrollbarDragRef = useRef<{ grabOffset: number } | null>(null);
@@ -480,8 +491,17 @@ export function Viewport({
   const docIdRef = useRef(docId);
   docIdRef.current = docId;
   const isPaneActiveRef = useRef(panelApi ? panelApi.isActive : useDocumentsStore.getState().activeDocId === docId);
-  const isActive = () =>
-    panelApi ? isPaneActiveRef.current : useDocumentsStore.getState().activeDocId === docIdRef.current;
+  const isActive = () => {
+    const st = useDocumentsStore.getState();
+    if (panelApi) {
+      return st.activePaneId
+        ? st.activePaneId === panelApi.id
+        : (isPaneActiveRef.current || st.activeDocId === docIdRef.current);
+    }
+    return st.activeDocId === docIdRef.current;
+  };
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
 
   // Redraw indirection so once-mounted listeners always hit the latest closures.
   const drawMarkupsRef = useRef<() => void>(() => {});
@@ -514,6 +534,7 @@ export function Viewport({
   const hoverSigFieldRef = useRef<string | null>(null);
   /** Interactive form fields (canonical coords) on visible/all pages, for click-to-fill and Edit Fields mode. */
   const formFieldsRef = useRef<FormField[]>([]);
+  const docScriptsRef = useRef<string[]>([]);
   const hoverFormFieldRef = useRef<string | null>(null);
   const [formCursor, setFormCursor] = useState<string | null>(null);
   const [formEditor, setFormEditor] = useState<ActiveFormEditor | null>(null);
@@ -731,6 +752,11 @@ export function Viewport({
    * raster paint only — three draw passes each firing renders for the same
    * absent page is how a scroll turns into a render storm.
    */
+  const isLiveRaster = (p: RenderedPage | null | undefined): p is RenderedPage =>
+    !!p &&
+    ((p.bitmap as { width?: number }).width ?? 1) > 0 &&
+    ((p.bitmap as { height?: number }).height ?? 1) > 0;
+
   function sheetsToDraw(): StackSheet[] {
     const layout = pageStack();
     const rt = docRegistry.get(docIdRef.current);
@@ -739,8 +765,11 @@ export function Viewport({
       const box = pageBox(layout, pg);
       // ⚠ In single mode the ONE raster is `pageRef`, which may be a page the
       // registry has not cached yet (a blank sheet is synthesized straight into
-      // it). Reading the registry only would blank the pane on those.
-      const raster = (pg === shownPageRef.current ? pageRef.current : null) ?? rt?.pages.get(pg);
+      // it). Prefer a live cache entry first so split panes sharing `rt.pages`
+      // never read a zeroed bitmap evicted/replaced by another pane.
+      const cached = rt?.pages.get(pg);
+      const own = pg === shownPageRef.current ? pageRef.current : null;
+      const raster = isLiveRaster(cached) ? cached : isLiveRaster(own) ? own : undefined;
       if (box && raster) out.push({ box, page: raster });
     }
     return out;
@@ -768,7 +797,9 @@ export function Viewport({
     for (const pg of pagesInView(layout)) {
       const box = pageBox(layout, pg);
       if (!box) continue;
-      const raster = (pg === shownPageRef.current ? pageRef.current : null) ?? rt?.pages.get(pg);
+      const cached = rt?.pages.get(pg);
+      const own = pg === shownPageRef.current ? pageRef.current : null;
+      const raster = isLiveRaster(cached) ? cached : isLiveRaster(own) ? own : undefined;
       out.push(raster ? { box, page: raster } : { box });
     }
     return out;
@@ -821,7 +852,7 @@ export function Viewport({
     let addedBlank = false;
     const needed: number[] = [];
     for (const pg of prioritized) {
-      if (rt.pages.has(pg)) continue;
+      if (isLiveRaster(rt.pages.get(pg))) continue;
       const entry = resolvePageEntry(docIdRef.current, pg);
       if (entry?.blank) {
         rt.pages.set(pg, makeBlankPage(entry.blank.width, entry.blank.height, window.devicePixelRatio || 1));
@@ -835,7 +866,7 @@ export function Viewport({
     }
 
     rasterQueueRef.current.sync(needed, async (pg, signal) => {
-      if (docRegistry.get(docIdRef.current) !== rt || rt.pages.has(pg)) return;
+      if (docRegistry.get(docIdRef.current) !== rt || isLiveRaster(rt.pages.get(pg))) return;
       const entry = resolvePageEntry(docIdRef.current, pg);
       if (entry?.blank) return;
       const renderer = (entry && sourceRendererFor(rt, entry)) || rt.renderer;
@@ -1318,6 +1349,12 @@ export function Viewport({
         }),
       beginTitleBlockRegion: (rect) =>
         bus.emit("a11y:titleBlockPicked", {
+          docId: docIdRef.current,
+          page: pageIndexRef.current,
+          rect,
+        }),
+      beginScheduleRegion: (rect) =>
+        bus.emit("schedule:regionPicked", {
           docId: docIdRef.current,
           page: pageIndexRef.current,
           rect,
@@ -2108,11 +2145,23 @@ export function Viewport({
         },
       );
       paintEditableImages(ctx, docIdRef.current, new Set(sheetsToDraw().map((sh) => sh.box.page)), canonToScreen);
-      paintReadingOrder(ctx, docIdRef.current, new Set(sheetsToDraw().map((sh) => sh.box.page)), canonToScreen);
+      paintReadingOrder(
+        ctx,
+        docIdRef.current,
+        new Set(sheetsToDraw().map((sh) => sh.box.page)),
+        canonToScreen,
+        readingOrderDragRef.current,
+      );
       drawSignatureFields(ctx);
       drawHyperlinks(ctx);
       drawSearchHits(ctx);
       drawReplyIndicators(ctx);
+      paintPunchPinIndicators(
+        ctx,
+        docIdRef.current,
+        new Set(sheetsToDraw().map((sh) => sh.box.page)),
+        canonToScreen,
+      );
       // View-only aids on top of the ghosts (screen-px space, outside rotation).
       drawViewportAids(ctx);
       /**
@@ -2313,6 +2362,21 @@ export function Viewport({
   }, []);
   paintRasterRef.current = paintRaster;
 
+  const releaseRegionBitmap = (r: RegionRaster | undefined) => {
+    const bmp = r?.bitmap as HTMLCanvasElement | ImageBitmap | undefined;
+    if (!bmp) return;
+    if (typeof (bmp as ImageBitmap).close === "function") {
+      try { (bmp as ImageBitmap).close(); } catch { /* ignore */ }
+    } else if ("getContext" in bmp) {
+      bmp.width = 0;
+      bmp.height = 0;
+    }
+  };
+  const clearSharpRegions = () => {
+    for (const r of sharpRegionsRef.current.values()) releaseRegionBitmap(r);
+    sharpRegionsRef.current.clear();
+  };
+
   const sharpTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const sharpSeq = useRef(0);
   const sharpInFlight = useRef(false);
@@ -2345,6 +2409,7 @@ export function Viewport({
       let dropped = false;
       for (const cachedPg of Array.from(sharpRegionsRef.current.keys())) {
         if (!candidatePages.includes(cachedPg)) {
+          releaseRegionBitmap(sharpRegionsRef.current.get(cachedPg));
           sharpRegionsRef.current.delete(cachedPg);
           dropped = true;
         }
@@ -2358,7 +2423,9 @@ export function Viewport({
 
       for (const idx of candidatePages) {
         const box = pageBox(layout, idx);
-        const page = (idx === shownPageRef.current ? pageRef.current : null) ?? rt.pages.get(idx);
+        const cached = rt.pages.get(idx);
+        const own = idx === shownPageRef.current ? pageRef.current : null;
+        const page = isLiveRaster(cached) ? cached : isLiveRaster(own) ? own : undefined;
         if (!page) continue;
         const pageW = box ? box.width : page.width;
         const pageH = box ? box.height : page.height;
@@ -2371,7 +2438,11 @@ export function Viewport({
         const target = Math.min(MAX_RENDER_SCALE, Math.max(1, vp.scale * dpr));
         const baseScale = page.renderScale ?? 1;
         if (target <= baseScale * (1 + SHARP_TOLERANCE)) {
-          if (sharpRegionsRef.current.delete(idx)) dropped = true;
+          const old = sharpRegionsRef.current.get(idx);
+          if (sharpRegionsRef.current.delete(idx)) {
+            releaseRegionBitmap(old);
+            dropped = true;
+          }
           continue;
         }
         const cur = sharpRegionsRef.current.get(idx);
@@ -2417,12 +2488,20 @@ export function Viewport({
       const rot = effectiveRotation(entry?.rotate);
       const renderer = (entry && sourceRendererFor(rt, entry)) || rt.renderer;
       const seq = ++sharpSeq.current;
+      sharpAbortRef.current?.abort();
+      const ac = new AbortController();
+      sharpAbortRef.current = ac;
       sharpInFlight.current = true;
       void renderer
-        .renderPageRegion(src, target, region, rot, entry?.crop)
+        .renderPageRegion(src, target, region, rot, entry?.crop, ac.signal)
         .then((r) => {
           sharpInFlight.current = false;
-          if (seq !== sharpSeq.current || docRegistry.get(docIdRef.current) !== rt) return;
+          if (sharpAbortRef.current === ac) sharpAbortRef.current = null;
+          if (ac.signal.aborted || seq !== sharpSeq.current || docRegistry.get(docIdRef.current) !== rt) {
+            releaseRegionBitmap(r);
+            return;
+          }
+          releaseRegionBitmap(sharpRegionsRef.current.get(idx));
           sharpRegionsRef.current.set(idx, r);
           paintRaster();
           if (candidatePages.length > 1) {
@@ -2431,6 +2510,7 @@ export function Viewport({
         })
         .catch(() => {
           sharpInFlight.current = false;
+          if (sharpAbortRef.current === ac) sharpAbortRef.current = null;
         });
     };
     sharpTimer.current = setTimeout(run, SHARP_DEBOUNCE_MS);
@@ -2684,6 +2764,7 @@ export function Viewport({
     if (!panelApi) return;
     isPaneActiveRef.current = panelApi.isActive;
     if (panelApi.isActive) {
+      useDocumentsStore.getState().setActivePane(panelApi.id);
       lastStorePageRef.current = pageIndexRef.current;
       useDocumentsStore.getState().setCurrentPage(docIdRef.current, pageIndexRef.current);
       setViewport(vpRef.current);
@@ -2692,6 +2773,7 @@ export function Viewport({
     const disp = panelApi.onDidActiveChange((ev) => {
       isPaneActiveRef.current = ev.isActive;
       if (ev.isActive) {
+        useDocumentsStore.getState().setActivePane(panelApi.id);
         lastStorePageRef.current = pageIndexRef.current;
         useDocumentsStore.getState().setCurrentPage(docIdRef.current, pageIndexRef.current);
         setViewport(vpRef.current);
@@ -3511,7 +3593,7 @@ export function Viewport({
       // a page-model change (bus "pages:changed"), so the key stays simple.
       const entry = resolvePageEntry(docId, idx);
       const cached = rt.pages.get(idx);
-      if (cached) {
+      if (isLiveRaster(cached)) {
         showPage(cached);
         return;
       }
@@ -3526,14 +3608,27 @@ export function Viewport({
       const src = entry?.sourceIndex ?? idx;
       const rot = effectiveRotation(entry?.rotate);
       const renderer = (entry && sourceRendererFor(rt, entry)) || rt.renderer;
+      pageLoadAbortRef.current?.abort();
+      const ac = new AbortController();
+      pageLoadAbortRef.current = ac;
       // Base raster at device-pixel density (renderPage caps huge sheets), so
       // fit/moderate zoom is crisp without a region overlay; deep zoom layers one on.
       void renderer
-        .renderPage(src, window.devicePixelRatio || 1, rot, { crop: entry?.crop })
+        .renderPage(src, window.devicePixelRatio || 1, rot, { crop: entry?.crop, signal: ac.signal })
         .then((p) => {
-          if (cancelled || pageIndexRef.current !== idx) return;
+          if (pageLoadAbortRef.current === ac) pageLoadAbortRef.current = null;
+          if (cancelled || ac.signal.aborted || pageIndexRef.current !== idx) return;
+          const existing = rt.pages.get(idx);
+          if (isLiveRaster(existing)) {
+            showPage(existing);
+            return;
+          }
           rt.pages.set(idx, p);
           showPage(p);
+        })
+        .catch((err) => {
+          if (pageLoadAbortRef.current === ac) pageLoadAbortRef.current = null;
+          if (err instanceof DOMException && err.name === "AbortError") return;
         });
     };
     loadPageRef.current = load;
@@ -3542,7 +3637,7 @@ export function Viewport({
     load(pageOf());
     lastStorePageRef.current = pageOf();
     const unsub = useDocumentsStore.subscribe(() => {
-      if (panelApi && !isPaneActiveRef.current) return;
+      if (panelApi && !isActiveRef.current()) return;
       const idx = pageOf();
       if (scrollMode() === "continuous") {
         /**
@@ -3597,7 +3692,8 @@ export function Viewport({
       if (id !== docId) return;
       rasterQueueRef.current.cancelAll();
       docRegistry.get(docId)?.pages.clear();
-      sharpRegionsRef.current.clear(); // bitmaps reflect the old OCG state
+      sharpAbortRef.current?.abort();
+      clearSharpRegions(); // bitmaps reflect the old OCG state
       load(pageOf());
     });
     const loadSigWidgets = async () => {
@@ -3661,25 +3757,30 @@ export function Viewport({
         const prev = formFieldsRef.current;
         const count = usePageModelStore.getState().countOf(docId) || rt.renderer.pageCount();
         const pages = Array.from({ length: count }, (_, i) => i);
-        const [scannedRaw, actions] = await Promise.all([
+        const [scannedRaw, actions, buttonJsMap, docScripts] = await Promise.all([
           scanFormFields(docId, pages),
           readFieldActions(rt.pdfBytes.slice(0)),
+          readButtonActionJs(rt.pdfBytes.slice(0)),
+          readDocumentScripts(rt.pdfBytes.slice(0)),
         ]);
         const scanned = scannedRaw.map((field) => {
           const spec = actions.get(field.name);
-          return spec
+          const bJs = field.type === "button" ? buttonJsMap[field.name] : undefined;
+          return spec || bJs
             ? {
                 ...field,
-                ...(spec.format ? { format: spec.format } : {}),
-                ...(spec.calc ? { calc: spec.calc } : {}),
-                ...(spec.keystrokeJs ? { keystrokeJs: spec.keystrokeJs } : {}),
-                ...(spec.formatJs ? { formatJs: spec.formatJs } : {}),
-                ...(spec.validateJs ? { validateJs: spec.validateJs } : {}),
-                ...(spec.calculateJs ? { calculateJs: spec.calculateJs } : {}),
+                ...(spec?.format ? { format: spec.format } : {}),
+                ...(spec?.calc ? { calc: spec.calc } : {}),
+                ...(spec?.keystrokeJs ? { keystrokeJs: spec.keystrokeJs } : {}),
+                ...(spec?.formatJs ? { formatJs: spec.formatJs } : {}),
+                ...(spec?.validateJs ? { validateJs: spec.validateJs } : {}),
+                ...(spec?.calculateJs ? { calculateJs: spec.calculateJs } : {}),
+                ...(bJs ? { buttonJs: bJs } : {}),
               }
             : field;
         });
         if (cancelled) return;
+        docScriptsRef.current = docScripts.map((d) => d.script);
         const curSel = useFormsUiStore.getState().selected;
         if (curSel?.docId === docId && !scanned.some((f) => f.id === curSel.id)) {
           const old = prev.find((f) => f.id === curSel.id);
@@ -3726,7 +3827,8 @@ export function Viewport({
       if (id !== docId) return;
       rasterQueueRef.current.cancelAll();
       docRegistry.get(docId)?.pages.clear();
-      sharpRegionsRef.current.clear();
+      sharpAbortRef.current?.abort();
+      clearSharpRegions();
       // A logical index now maps to different source geometry.
       contentIndexRef.current = null;
       void loadFormFields();
@@ -3740,6 +3842,9 @@ export function Viewport({
       cancelled = true;
       loadPageRef.current = null;
       rasterQueueRef.current.cancelAll();
+      sharpAbortRef.current?.abort();
+      pageLoadAbortRef.current?.abort();
+      clearSharpRegions();
       const curRt = docRegistry.get(docId);
       if (curRt?.pages instanceof PageRasterCache) curRt.pages.unpinPane(paneIdRef.current);
       unsub();
@@ -4344,7 +4449,9 @@ export function Viewport({
     const widthPx = Math.abs(c.x - a.x);
     const heightPx = Math.abs(b.y - a.y);
     const fontPx = Math.max(10, Math.min(18, Math.round(heightPx * 0.65)));
-    setFormEditor({ field: f, left, top, widthPx, heightPx, fontPx });
+    const fieldsMap: Record<string, string> = {};
+    for (const item of formFieldsRef.current) fieldsMap[item.name] = item.value;
+    setFormEditor({ field: f, left, top, widthPx, heightPx, fontPx, fieldsMap, docScripts: docScriptsRef.current });
   };
 
   const commitFormFieldValue = async (
@@ -4364,6 +4471,9 @@ export function Viewport({
         } else {
           const buf = res.bytes.buffer.slice(res.bytes.byteOffset, res.bytes.byteOffset + res.bytes.byteLength) as ArrayBuffer;
           await replaceDocumentBytes(currentDocId, buf);
+          if (res.alerts?.length) {
+            useAppStore.getState().setNotice?.(res.alerts.join(" · "));
+          }
         }
       } catch (err) {
         useAppStore.getState().setError?.(err instanceof Error ? err.message : String(err));
@@ -4453,6 +4563,31 @@ export function Viewport({
       if (el) {
         const rect = el.getBoundingClientRect();
         if (!screenToPage(vpRef.current, pageStack(), e.clientX - rect.left, e.clientY - rect.top)) {
+          return;
+        }
+      }
+    }
+    const curToolDown = useSceneStore.getState().activeTool;
+    if (useReadAloudStore.getState().readingOrderVisible && (curToolDown === "select" || curToolDown === "pan")) {
+      const el = containerRef.current;
+      if (el) {
+        const rect = el.getBoundingClientRect();
+        const hitIdx = hitTestReadingBlockBadge(
+          docIdRef.current,
+          pageIndexRef.current,
+          e.clientX - rect.left,
+          e.clientY - rect.top,
+          canonToScreen,
+        );
+        if (hitIdx !== null) {
+          readingOrderDragRef.current = {
+            page: pageIndexRef.current,
+            fromIndex: hitIdx,
+            hoverIndex: hitIdx,
+          };
+          useReadAloudStore.setState({ docId: docIdRef.current, page: pageIndexRef.current, blockIndex: hitIdx });
+          (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+          drawGhostRef.current();
           return;
         }
       }
@@ -4752,7 +4887,7 @@ export function Viewport({
             }
           }
         } else if (!hitTestTop(hp)) {
-          const hf = hitFormField(formFieldsRef.current, pageIndexRef.current, hp, false);
+          const hf = hitFormField(formFieldsRef.current, pageIndexRef.current, hp, false, true);
           if (hf && !hf.readOnly) {
             overForm = hf.id;
             nextFormCursor = hf.type === "text" ? "text" : "pointer";
@@ -4855,6 +4990,21 @@ export function Viewport({
       }
       return;
     }
+    if (readingOrderDragRef.current && contRect) {
+      const drag = readingOrderDragRef.current;
+      const hover = hitTestReadingBlockBody(
+        docIdRef.current,
+        drag.page,
+        e.clientX - contRect.left,
+        e.clientY - contRect.top,
+        canonToScreen,
+      );
+      if (hover !== drag.hoverIndex) {
+        drag.hoverIndex = hover;
+        drawGhostRef.current();
+      }
+      return;
+    }
     if (formDragRef.current) {
       const ptDrag = docPoint(e);
       if (ptDrag) {
@@ -4920,6 +5070,15 @@ export function Viewport({
     // pointerleave synthesises an up for it.
     const hadGesture = gestureRef.current;
     gestureRef.current = false;
+    if (readingOrderDragRef.current) {
+      const drag = readingOrderDragRef.current;
+      readingOrderDragRef.current = null;
+      if (drag.hoverIndex !== null && drag.hoverIndex !== drag.fromIndex) {
+        useReadAloudStore.getState().reorderPageBlock(docIdRef.current, drag.page, drag.fromIndex, drag.hoverIndex);
+      }
+      drawGhostRef.current();
+      return;
+    }
     if (imgDragRef.current) {
       const drag = imgDragRef.current;
       imgDragRef.current = null;
@@ -4981,7 +5140,7 @@ export function Viewport({
         const link = hyperlinkAt(p);
         if (link) {
           const err = runAction(docIdRef.current, link.action, {
-            openFile: () => {},
+            openFile: (path, page) => openLinkedFile(path, page, docIdRef.current, shell.openRecent),
             /**
              * ⚠⚠ **The app's real launcher, not `window.open`.** A macOS
              * WKWebView refuses a scripted `window.open`, so a link in a PDF did
@@ -5009,9 +5168,35 @@ export function Viewport({
           return;
         }
         if (!useFormsUiStore.getState().editFieldsMode && !hitTestTop(p)) {
-          const ff = hitFormField(formFieldsRef.current, pageIndexRef.current, p, false);
+          const ff = hitFormField(formFieldsRef.current, pageIndexRef.current, p, false, true);
           if (ff && !ff.readOnly) {
             useFormsUiStore.getState().setSelectedField(docIdRef.current, ff.id);
+            if (ff.type === "button" && ff.buttonJs) {
+              const currentDocId = docIdRef.current;
+              const rt = docRegistry.get(currentDocId);
+              if (rt) {
+                void (async () => {
+                  try {
+                    const { executeButtonAction } = await import("../engine/forms/formValues");
+                    const res = await executeButtonAction(rt.pdfBytes.slice(0), ff.name);
+                    if (res.error) {
+                      useAppStore.getState().setError?.(res.error);
+                    } else {
+                      if (res.changed) {
+                        const buf = res.bytes.buffer.slice(res.bytes.byteOffset, res.bytes.byteOffset + res.bytes.byteLength) as ArrayBuffer;
+                        await replaceDocumentBytes(currentDocId, buf);
+                      }
+                      if (res.alerts.length) {
+                        useAppStore.getState().setNotice?.(res.alerts.join(" · "));
+                      }
+                    }
+                  } catch (err) {
+                    useAppStore.getState().setError?.(err instanceof Error ? err.message : String(err));
+                  }
+                })();
+              }
+              return;
+            }
             if (ff.type === "checkbox") {
               const nextVal = /^(true|yes|on|1|checked)$/i.test(ff.value.trim()) ? "false" : "true";
               void commitFormFieldValue(ff, nextVal, 0);
@@ -5112,6 +5297,46 @@ export function Viewport({
           ],
         });
         return;
+      }
+    }
+
+    if (useSceneStore.getState().activeTool === "editimage") {
+      const st = useEditImageStore.getState();
+      if (st.docId === docIdRef.current && st.page === pageIndexRef.current) {
+        let hitImg: PageImageItem | undefined;
+        for (let i = st.images.length - 1; i >= 0; i--) {
+          const im = st.images[i]!;
+          if (
+            pt.x >= im.rect.x &&
+            pt.x <= im.rect.x + im.rect.width &&
+            pt.y >= im.rect.y &&
+            pt.y <= im.rect.y + im.rect.height
+          ) {
+            hitImg = im;
+            break;
+          }
+        }
+        if (hitImg) {
+          e.preventDefault();
+          st.setSelectedId(hitImg.id);
+          drawGhostRef.current();
+          const chosen = hitImg;
+          setCtxMenu({
+            x: e.clientX,
+            y: e.clientY,
+            items: [
+              {
+                label: "Replace Image…",
+                onClick: () => bus.emit("edit:replaceImage", { docId: docIdRef.current, page: pageIndexRef.current }),
+              },
+              {
+                label: "Delete Image",
+                onClick: () => void runDeletePageImage(docIdRef.current, chosen),
+              },
+            ],
+          });
+          return;
+        }
       }
     }
 

@@ -274,6 +274,17 @@ export async function addHyperlinkAnnotations(
       if (sp) action = goTo(sp.page, sp.rect.minX, sp.rect.maxY);
     } else if (a.kind === "snapshot" && a.rect) {
       action = goTo(a.page ?? h.page, a.rect.minX, a.rect.maxY);
+    } else if (a.kind === "openFile" && a.path) {
+      const filespec = ctx.obj({
+        Type: "Filespec",
+        F: pdfAscii(a.path),
+        UF: pdfText(a.path),
+      });
+      action = ctx.obj({
+        S: "GoToR",
+        F: filespec,
+        D: [a.page ?? 0, PDFName.of("Fit")],
+      }) as PDFDict;
     }
     if (!action) continue;
 

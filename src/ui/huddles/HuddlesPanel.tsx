@@ -16,6 +16,7 @@ import { mayTake, type DocumentStatus, type HuddleRole } from "../../ipc/huddleP
 import {
   currentHuddleSession,
   dismissMergeReport,
+  jumpToHuddleChatRef,
   leaveHuddle,
   openHuddleDocument,
   resolveLostEdit,
@@ -37,7 +38,7 @@ import { HuddleDownloadsDialog } from "./HuddleDownloadsDialog";
 import { ReopenHuddleDialog } from "./ReopenHuddleDialog";
 import { AddDocumentsDialog } from "./AddDocumentsDialog";
 import { confirmAction } from "../../state/confirmStore";
-import { reusedNote, NAME_NOT_PROOF, STATUS_LABELS, docCountsLabel, entryStateLabel, forgetHuddle, hereLabel, hostLabel, lookingLabel, lostTo, mergeReportSentence, personProof, roleLabel, stateLabel } from "./huddlesModel";
+import { formatDownloadProgress, reusedNote, NAME_NOT_PROOF, STATUS_LABELS, docCountsLabel, entryStateLabel, forgetHuddle, hereLabel, hostLabel, lookingLabel, lostTo, mergeReportSentence, personProof, roleLabel, stateLabel } from "./huddlesModel";
 import { create } from "zustand";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
 import { Toggle } from "../common/Toggle";
@@ -322,7 +323,7 @@ function OpenHuddle() {
                   </button>
                 )}
                 <span className="hint" data-testid="huddle-doc-note">
-                  {busy?.phase === "downloading" ? "downloading…"
+                  {busy?.phase === "downloading" ? formatDownloadProgress(busy)
                     : busy?.phase === "failed" ? busy.message
                     : room ? `open${room.readOnly ? " — read-only" : ""} · ${room.peers.length + 1} here${reusedNote(room.reused)}`
                     /* ⚠ A manager already sees the status in the dropdown beside it — said once. */
@@ -422,7 +423,23 @@ function OpenHuddle() {
               {a.role === "host" ? "Host key" : a.verified ? "Verified" : "Unverified"}
             </span>
             {/* §63.5 — what they are looking at. */}
-            {lookingLabel(a.looking, docs) ? <span className="hint huddle-row-detail" data-testid="huddle-person-looking">{lookingLabel(a.looking, docs)}</span> : null}
+            {lookingLabel(a.looking, docs) ? (
+              a.looking ? (
+                <button
+                  type="button"
+                  className="pnl-linkbtn huddle-row-detail"
+                  data-testid="huddle-person-looking"
+                  title="Jump to attendee's current document and page"
+                  onClick={() => void jumpToHuddleChatRef(a.looking!.docId, a.looking!.page)}
+                >
+                  {lookingLabel(a.looking, docs)}
+                </button>
+              ) : (
+                <span className="hint huddle-row-detail" data-testid="huddle-person-looking">
+                  {lookingLabel(a.looking, docs)}
+                </span>
+              )
+            ) : null}
           </li>
         ))}
       </ul>

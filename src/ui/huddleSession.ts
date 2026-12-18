@@ -107,7 +107,7 @@ export interface HuddleStoreState {
   /** Document rooms this person has open, by the Huddle's docId. */
   rooms: Record<string, HuddleRoomView>;
   /** Documents being fetched, or whose fetch failed (with the words to show). */
-  opening: Record<string, { phase: "downloading" } | { phase: "failed"; message: string }>;
+  opening: Record<string, { phase: "downloading"; fraction?: number; loaded?: number; total?: number | null } | { phase: "failed"; message: string }>;
   /** The last thing that went wrong at the Huddle level — a renewal refused, say. */
   problem: string | null;
   /** §63.14 — am I following the presenter; and why I stopped, when it was not my choice to say. */
@@ -410,7 +410,14 @@ export async function openHuddleDocument(docId: string, name: string): Promise<b
   const hints = [...new Set([summary?.pdfHash, ...(r.knownHashes?.(s.huddleId, docId) ?? [])].filter((h): h is string => !!h))];
   const local = await findLocalCopy(hints, { name, ...(summary ? { size: summary.bytes } : {}) }, heldCopies, r.openCopies?.() ?? [], sha256Hex, diskCopies);
   if (session !== s) return false; // left while a candidate was being hashed
-  const got = await s.fetchDocument(docId, local?.sha256);
+  const got = await s.fetchDocument(docId, local?.sha256, (fraction, loaded, total) => {
+    if (session !== s) return;
+    useHuddleStore.setState((st) => {
+      const cur = st.opening[docId];
+      if (!cur || cur.phase !== "downloading") return st;
+      return { opening: { ...st.opening, [docId]: { phase: "downloading", fraction, loaded, total } } };
+    });
+  });
   if (!got.ok || (got.value.status === "unchanged" && !local)) {
     const message = got.ok ? "The server said this document is unchanged, but there is no copy here." : got.message;
     useHuddleStore.setState((st) => ({ opening: { ...st.opening, [docId]: { phase: "failed", message } } }));

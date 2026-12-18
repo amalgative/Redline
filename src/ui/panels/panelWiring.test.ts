@@ -461,6 +461,8 @@ const HANDLERS_ONLY: Record<string, string> = {
     "reads docRegistry.get() only inside the addPlace() click handler to center a new Place on the active page; never renders from it",
   "FieldMediaPanel.tsx":
     "reads docRegistry.get() only inside the handlePhotoFiles() event handler to read active page size for placing a new Field Flag; renders purely from sceneStore and flagsStore",
+  "FlagsPanel.tsx":
+    "reads docRegistry.get() only inside createPunchPin() and exportPunchReport() event handlers; renders purely from documentsStore, sceneStore, and flagsStore",
   // ⚠ Empty ON PURPOSE, and it must stay a real list rather than being deleted.
   // VersionPanel was here — it renders from the `.amed` store rather than
   // `docRegistry`, so this sweep never covered it, and `version.commit` from the

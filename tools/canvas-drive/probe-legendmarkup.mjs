@@ -149,16 +149,21 @@ const menuItems = () =>
       off: el.getAttribute("aria-disabled") === "true" || el.className.includes("disabled"),
     })),
   );
-const headBoxes = await page.evaluate(() =>
-  [...document.querySelectorAll(".tbx-set")].map((s) => {
-    const r = s.querySelector(".tbx-set-head").getBoundingClientRect();
-    return { title: s.querySelector(".tbx-set-title")?.textContent.trim() ?? "", x: r.left + r.width / 2, y: r.top + r.height / 2, h: r.height };
-  }),
-);
+const headCount = await page.locator(".tbx-set .tbx-set-head").count();
 let offered = null;
 let sawDisabled = null;
-for (const hb of headBoxes) {
-  if (!(hb.h > 0)) continue;
+for (let i = 0; i < headCount; i++) {
+  const hb = await page.evaluate((idx) => {
+    const heads = [...document.querySelectorAll(".tbx-set")];
+    const s = heads[idx];
+    const h = s?.querySelector(".tbx-set-head");
+    if (!s || !h) return null;
+    h.scrollIntoView({ block: "nearest" });
+    const r = h.getBoundingClientRect();
+    return { title: s.querySelector(".tbx-set-title")?.textContent.trim() ?? "", x: r.left + r.width / 2, y: r.top + r.height / 2, h: r.height };
+  }, i);
+  if (!hb || !(hb.h > 0)) continue;
+  await page.waitForTimeout(150);
   await page.mouse.click(hb.x, hb.y, { button: "right" });
   await page.waitForTimeout(400);
   const items = await menuItems();
@@ -206,7 +211,7 @@ await page.evaluate(() => {
 d.check(!(await d.error()), `no error banner before saving (${await d.error()})`);
 await page.getByRole("button", { name: "File", exact: true }).click();
 await page.waitForTimeout(300);
-await page.getByRole("button", { name: /^Save As/ }).first().click();
+await page.getByRole("menuitem", { name: /^Save As/ }).first().click();
 await page.waitForTimeout(4000);
 const bytes = await page.evaluate(async () => {
   const blob = window.__blobs.get(window.__saved[0]);
@@ -214,9 +219,11 @@ const bytes = await page.evaluate(async () => {
 });
 d.check(!!bytes && bytes.length > 1000, `Save As wrote a file (${bytes?.length ?? 0} bytes)`);
 if (bytes) {
-  const { readMarkupsPayload } = await import("../../src/engine/export/exportPdf.ts");
-  const payload = await readMarkupsPayload(new Uint8Array(bytes));
-  const saved = (payload?.markups ?? []).filter((m) => m.type === "legend");
+  const saved = await page.evaluate(async (arr) => {
+    const { readMarkupsPayload } = await import("/src/engine/export/exportPdf.ts");
+    const payload = await readMarkupsPayload(new Uint8Array(arr));
+    return (payload?.markups ?? []).filter((m) => m.type === "legend");
+  }, bytes);
   d.check(saved.length === 3, `⚠⚠ the saved file holds all three legends (${saved.length})`);
   d.check(saved.every((m) => !("resolvedLegend" in m)), "⚠⚠⚠ …with their settings and NO rows — a legend's rows are never stored");
 }

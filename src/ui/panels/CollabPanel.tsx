@@ -1,22 +1,31 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSettingsStore } from "../../state/settingsStore";
+import { checkServerInfo, useServerAuthStore } from "../../state/serverAuthStore";
+import { describeCloudCapabilities } from "../../ipc/serverAuthClient";
+import { serverBase } from "../../ipc/huddleClient";
 import { Toggle } from "../common/Toggle";
 import { PanelMenu, usePanelMenu } from "./panelMenu";
 import type { ContextMenuItem } from "../common/ContextMenu";
 import { HuddlesPanel, openHuddlesDialog } from "../huddles/HuddlesPanel";
-import { useHuddleStore } from "../huddleSession";
+import { currentHuddleSession, jumpToHuddleChatRef, openHuddleDocument, useHuddleStore } from "../huddleSession";
 import { BACKGROUND_CHECK_HINT } from "../huddles/huddlesModel";
 import { PlanroomView, openPlanroomDialog } from "../planroom/PlanroomView";
-import { openPlanroomFile, refreshPlanroom, usePlanroomStore } from "../planroomSession";
+import { currentPlanroomSession, jumpToPlanroomChatRef, openPlanroomFile, refreshPlanroom, usePlanroomStore } from "../planroomSession";
 import { mayTakePlanroom } from "../../ipc/planroomProtocol";
 import { ServerAccountSection } from "../settings/ServerAccountSection";
 import { bus } from "../../ipc/bus";
 import { hasTauri } from "../../ipc/commands";
 import { readSequenceSheet, sequenceSnapshotToScheduleModel } from "../../ipc/sequenceClient";
 import { renderSequenceToPdf } from "../../engine/export/sequenceConvert";
-import { defaultSequenceServerUrl, saveStoredSequenceTarget, tokenForSequenceServer } from "../SendToSequenceDialog";
+import { revealOnPage } from "../../engine/viewport/revealOnPage";
+import { useDocumentsStore } from "../../state/documentsStore";
+import { useSceneStore } from "../../state/sceneStore";
+import { defaultSequenceServerUrl, loadStoredSequenceTarget, saveStoredSequenceTarget, tokenForSequenceServer } from "../SendToSequenceDialog";
+import { collectMentionsForUser, countUnreadMentions, type MentionInboxItem } from "../../engine/collab/mentionInbox";
 import {
   buildCollabHandoffUrls,
+  readSavedGuestName,
+  saveGuestName,
   takePendingCollabHandoff,
   setPendingCollabHandoff,
   type CollabHandoffTarget,
@@ -33,19 +42,51 @@ export function CollabPanel() {
   const enabled = useSettingsStore((s) => s.settings.collab.backgroundCheck);
   const update = useSettingsStore((s) => s.update);
   const huddlePhase = useHuddleStore((s) => s.phase);
+  const huddleState = useHuddleStore((s) => s.huddle);
+  const huddleChat = useHuddleStore((s) => s.chat);
+  const huddleMe = useHuddleStore((s) => s.selfIdentity);
   const huddleUnread = useHuddleStore((s) => s.chatUnread);
   const planroomPhase = usePlanroomStore((s) => s.phase);
-  const planroomRole = usePlanroomStore((s) => s.summary?.role);
+  const planroomSummary = usePlanroomStore((s) => s.summary);
+  const planroomChat = usePlanroomStore((s) => s.chat);
+  const planroomMe = usePlanroomStore((s) => s.selfIdentity);
+  const planroomRole = planroomSummary?.role;
   const planroomUnread = usePlanroomStore((s) => s.chatUnread);
+  const serverInfos = useServerAuthStore((s) => s.infos);
 
   const [tab, setTab] = useState<CollabTab>(() =>
     planroomPhase === "in" && huddlePhase !== "in" ? "planroom" : "huddles",
   );
   const [pendingHandoffFileId, setPendingHandoffFileId] = useState<string | null>(null);
+  const [pendingHuddleDocId, setPendingHuddleDocId] = useState<string | null>(null);
+  const [pendingDeepLink, setPendingDeepLink] = useState<{ page?: number; markupId?: string; pinId?: string } | null>(null);
+  const [webHandoffTarget, setWebHandoffTarget] = useState<CollabHandoffTarget | null>(null);
   const [webHandoffAppUrl, setWebHandoffAppUrl] = useState<string | null>(null);
-  const [seqServer, setSeqServer] = useState(() => defaultSequenceServerUrl());
-  const [seqRoomId, setSeqRoomId] = useState("");
-  const [seqSheetId, setSeqSheetId] = useState("");
+  const [guestName, setGuestName] = useState(() => readSavedGuestName());
+  const [mentionsOpen, setMentionsOpen] = useState(false);
+  const [activityOpen, setActivityOpen] = useState(false);
+  const [seenMentionIds, setSeenMentionIds] = useState<string[]>(() => {
+    try {
+      const raw = typeof localStorage !== "undefined" ? localStorage.getItem("amalgative-seen-mentions-v1") : null;
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string").slice(-500) : [];
+    } catch {
+      return [];
+    }
+  });
+  useEffect(() => {
+    try {
+      if (typeof localStorage !== "undefined") {
+        localStorage.setItem("amalgative-seen-mentions-v1", JSON.stringify(seenMentionIds.slice(-500)));
+      }
+    } catch {
+      /* ignore storage quota failures */
+    }
+  }, [seenMentionIds]);
+  const [seqServer, setSeqServer] = useState(() => loadStoredSequenceTarget().serverUrl || defaultSequenceServerUrl());
+  const [seqRoomId, setSeqRoomId] = useState(() => loadStoredSequenceTarget().roomId);
+  const [seqSheetId, setSeqSheetId] = useState(() => loadStoredSequenceTarget().sheetId);
   const [seqBusy, setSeqBusy] = useState(false);
   const [seqStatus, setSeqStatus] = useState<string | null>(null);
   const [seqError, setSeqError] = useState<string | null>(null);
@@ -59,32 +100,47 @@ export function CollabPanel() {
   }, [planroomPhase, huddlePhase]);
 
   // Draft / Web collaboration handoff listener: focus tab, prefill Join dialog,
-  // and open any pinned fileId once the Plan Room finishes joining.
+  // and open any pinned fileId once the Plan Room or Huddle finishes joining.
   useEffect(() => {
     const applyHandoff = (target: CollabHandoffTarget) => {
       setPendingCollabHandoff(null);
       if (!hasTauri() && target.source === "web") {
+        setWebHandoffTarget(target);
         setWebHandoffAppUrl(buildCollabHandoffUrls(target).appUrl);
       } else {
+        setWebHandoffTarget(null);
         setWebHandoffAppUrl(null);
       }
-      if (target.kind === "planroom") {
+      const identityPrefill = readSavedGuestName().trim() || undefined;
+      if (target.page !== undefined || target.markupId || target.pinId) {
+        setPendingDeepLink({
+          ...(target.page !== undefined ? { page: target.page } : {}),
+          ...(target.markupId ? { markupId: target.markupId } : {}),
+          ...(target.pinId ? { pinId: target.pinId } : {}),
+        });
+      }
+      if (target.kind === "planroom" || target.kind === "punch") {
         setTab("planroom");
         setPendingHandoffFileId(target.fileId ?? null);
+        setPendingHuddleDocId(null);
         openPlanroomDialog({
           kind: "join",
           prefill: {
             ...(target.server ? { server: target.server } : {}),
             code: target.code,
+            ...(identityPrefill ? { identity: identityPrefill } : {}),
           },
         });
       } else {
         setTab("huddles");
+        setPendingHandoffFileId(null);
+        setPendingHuddleDocId(target.fileId ?? null);
         openHuddlesDialog({
           kind: "join",
           prefill: {
             ...(target.server ? { server: target.server } : {}),
             code: target.code,
+            ...(identityPrefill ? { identity: identityPrefill } : {}),
           },
         });
       }
@@ -98,8 +154,201 @@ export function CollabPanel() {
     if (planroomPhase !== "in" || !pendingHandoffFileId) return;
     const fid = pendingHandoffFileId;
     setPendingHandoffFileId(null);
-    void openPlanroomFile(fid);
-  }, [planroomPhase, pendingHandoffFileId]);
+    void openPlanroomFile(fid).then(() => {
+      const dl = pendingDeepLink;
+      if (!dl) return;
+      setPendingDeepLink(null);
+      const docId = usePlanroomStore.getState().rooms[fid]?.localDocId ?? useDocumentsStore.getState().activeDocId;
+      if (docId && dl.page !== undefined) {
+        revealOnPage({ docId, page: dl.page, mode: "center" });
+      }
+      if (docId && dl.markupId) {
+        useSceneStore.getState().setSelection(docId, [dl.markupId]);
+      }
+      if (dl.pinId) {
+        bus.emit("panel:open", { id: "3d-model" });
+        setTimeout(() => bus.emit("model3d:focusPin", { pinId: dl.pinId! }), 80);
+      }
+    });
+  }, [planroomPhase, pendingHandoffFileId, pendingDeepLink]);
+
+  useEffect(() => {
+    if (huddlePhase !== "in" || !pendingHuddleDocId || !huddleState) return;
+    const docEntry = huddleState.documents.find((d) => d.docId === pendingHuddleDocId) ?? huddleState.documents[0];
+    if (!docEntry) return;
+    setPendingHuddleDocId(null);
+    void openHuddleDocument(docEntry.docId, docEntry.name).then(() => {
+      const dl = pendingDeepLink;
+      if (!dl) return;
+      setPendingDeepLink(null);
+      const docId = useHuddleStore.getState().rooms[docEntry.docId]?.localDocId ?? useDocumentsStore.getState().activeDocId;
+      if (docId && dl.page !== undefined) {
+        revealOnPage({ docId, page: dl.page, mode: "center" });
+      }
+      if (docId && dl.markupId) {
+        useSceneStore.getState().setSelection(docId, [dl.markupId]);
+      }
+      if (dl.pinId) {
+        bus.emit("panel:open", { id: "3d-model" });
+        setTimeout(() => bus.emit("model3d:focusPin", { pinId: dl.pinId! }), 80);
+      }
+    });
+  }, [huddlePhase, pendingHuddleDocId, huddleState, pendingDeepLink]);
+
+  useEffect(() => {
+    if (!pendingDeepLink?.pinId || pendingHandoffFileId || pendingHuddleDocId) return;
+    const dl = pendingDeepLink;
+    setPendingDeepLink(null);
+    const docId = useDocumentsStore.getState().activeDocId;
+    if (docId && dl.page !== undefined) revealOnPage({ docId, page: dl.page, mode: "center" });
+    if (docId && dl.markupId) useSceneStore.getState().setSelection(docId, [dl.markupId]);
+    bus.emit("panel:open", { id: "3d-model" });
+    setTimeout(() => bus.emit("model3d:focusPin", { pinId: dl.pinId! }), 80);
+  }, [pendingDeepLink, pendingHandoffFileId, pendingHuddleDocId]);
+
+  const activeCloudBadges = useMemo(() => {
+    const urls = [currentHuddleSession()?.base, currentPlanroomSession()?.base].filter((u): u is string => !!u);
+    const out: string[] = [];
+    for (const u of urls) {
+      const info = serverInfos[u];
+      if (!info) continue;
+      for (const cap of describeCloudCapabilities(info)) {
+        if (!out.includes(cap)) out.push(cap);
+      }
+    }
+    return out;
+  }, [serverInfos, huddlePhase, planroomPhase]);
+
+  const mentionItems = useMemo(() => {
+    const sources: { sourceKind: "huddle" | "planroom"; roomName: string; messages: typeof huddleChat }[] = [];
+    const me = huddleMe || planroomMe;
+    if (huddlePhase === "in" && huddleChat.length > 0 && huddleMe) {
+      sources.push({ sourceKind: "huddle", roomName: huddleState?.title || "Huddle", messages: huddleChat });
+    }
+    if (planroomPhase === "in" && planroomChat.length > 0 && planroomMe) {
+      sources.push({ sourceKind: "planroom", roomName: planroomSummary?.title || "Plan Room", messages: planroomChat });
+    }
+    return collectMentionsForUser(sources, me);
+  }, [huddlePhase, huddleChat, huddleMe, huddleState, planroomPhase, planroomChat, planroomMe, planroomSummary]);
+
+  const unreadMentionCount = useMemo(
+    () => countUnreadMentions(mentionItems, seenMentionIds),
+    [mentionItems, seenMentionIds],
+  );
+
+  const projectHubEnabled = useMemo(() => {
+    const urls = [currentHuddleSession()?.base, currentPlanroomSession()?.base].filter((u): u is string => !!u);
+    return urls.some((u) => !!serverInfos[u]?.capabilities?.cloud?.projectHub);
+  }, [serverInfos, huddlePhase, planroomPhase]);
+
+  const checkedInfoRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const urls = [currentHuddleSession()?.base, currentPlanroomSession()?.base].filter((u): u is string => !!u);
+    for (const u of urls) {
+      const k = serverBase(u);
+      if (!serverInfos[k] && !serverInfos[u] && !checkedInfoRef.current.has(k)) {
+        checkedInfoRef.current.add(k);
+        void checkServerInfo(k);
+      }
+    }
+  }, [huddlePhase, planroomPhase, serverInfos]);
+
+  const activityItems = useMemo(() => {
+    interface ActivityEntry {
+      id: string;
+      at: number;
+      target: "huddles" | "planroom";
+      kindLabel: string;
+      title: string;
+      detail: string;
+    }
+    const items: ActivityEntry[] = [];
+    if (huddlePhase === "in" && huddleState) {
+      for (const m of huddleChat.slice(-6)) {
+        items.push({
+          id: `hc:${m.id}`,
+          at: m.at,
+          target: "huddles",
+          kindLabel: "Huddle Chat",
+          title: `${m.senderName || m.sender || "Teammate"} · ${huddleState.title}`,
+          detail: m.body,
+        });
+      }
+      for (const d of huddleState.documents) {
+        items.push({
+          id: `hd:${d.docId}:${d.status}`,
+          at: 0,
+          target: "huddles",
+          kindLabel: `Huddle · ${d.status}`,
+          title: d.name,
+          detail: `Round ${huddleState.round} · ${huddleState.title}`,
+        });
+      }
+    }
+    if (planroomPhase === "in" && planroomSummary) {
+      for (const m of planroomChat.slice(-6)) {
+        items.push({
+          id: `pc:${m.id}`,
+          at: m.at,
+          target: "planroom",
+          kindLabel: "Plan Room Chat",
+          title: `${m.senderName || m.sender || "Teammate"} · ${planroomSummary.title}`,
+          detail: m.body,
+        });
+      }
+      for (const f of planroomSummary.files) {
+        if (f.checkout) {
+          items.push({
+            id: `pco:${f.fileId}:${f.checkout.since}`,
+            at: f.checkout.since,
+            target: "planroom",
+            kindLabel: "Checked Out",
+            title: f.name,
+            detail: `${f.checkout.holder}${f.checkout.note ? ` — “${f.checkout.note}”` : ""}`,
+          });
+        }
+      }
+    }
+    return items.sort((a, b) => b.at - a.at).slice(0, 12);
+  }, [huddlePhase, huddleState, huddleChat, planroomPhase, planroomSummary, planroomChat]);
+
+  const openGuestJoinFromBanner = () => {
+    if (!webHandoffTarget) return;
+    const clean = guestName.trim();
+    if (clean) saveGuestName(clean);
+    if (webHandoffTarget.kind === "planroom" || webHandoffTarget.kind === "punch") {
+      setTab("planroom");
+      openPlanroomDialog({
+        kind: "join",
+        prefill: {
+          ...(webHandoffTarget.server ? { server: webHandoffTarget.server } : {}),
+          code: webHandoffTarget.code,
+          ...(clean ? { identity: clean } : {}),
+        },
+      });
+    } else {
+      setTab("huddles");
+      openHuddlesDialog({
+        kind: "join",
+        prefill: {
+          ...(webHandoffTarget.server ? { server: webHandoffTarget.server } : {}),
+          code: webHandoffTarget.code,
+          ...(clean ? { identity: clean } : {}),
+        },
+      });
+    }
+  };
+
+  const handleMentionJump = (item: MentionInboxItem) => {
+    setSeenMentionIds((prev) => (prev.includes(item.id) ? prev : [...prev, item.id]));
+    if (item.sourceKind === "huddle") {
+      setTab("huddles");
+      if (item.refDocId) void jumpToHuddleChatRef(item.refDocId, item.refPage);
+    } else {
+      setTab("planroom");
+      if (item.refDocId) void jumpToPlanroomChatRef(item.refDocId, item.refPage);
+    }
+  };
 
   const handlePullSequencePdf = async () => {
     const srv = seqServer.trim() || defaultSequenceServerUrl();
@@ -165,22 +414,121 @@ export function CollabPanel() {
     <div className="pnl-body pnl-body--pad" data-testid="collab-panel" onContextMenu={bgMenu.open}>
       {webHandoffAppUrl ? (
         <div className="collab-handoff-banner" data-testid="collab-open-desktop-banner">
-          <span>Opening link in Web</span>
-          <span className="pnl-btnrow">
-            <a className="pnl-btn pnl-btn--sm" href={webHandoffAppUrl}>
-              Open in Desktop App
-            </a>
+          <div className="collab-guest-row">
+            <span>
+              {webHandoffTarget
+                ? `${webHandoffTarget.kind === "planroom" ? "Plan Room" : webHandoffTarget.kind === "punch" ? "Punch Item" : "Huddle"} ${webHandoffTarget.code}${webHandoffTarget.role === "view" ? " (View Only)" : ""}`
+                : "Opening link in Web"}
+            </span>
+            <span className="pnl-btnrow">
+              <a className="pnl-btn pnl-btn--sm" href={webHandoffAppUrl}>
+                Open in Desktop App
+              </a>
+              <button
+                type="button"
+                className="pnl-btn pnl-btn--sm"
+                onClick={() => { setWebHandoffAppUrl(null); setWebHandoffTarget(null); }}
+                aria-label="Dismiss desktop app banner"
+              >
+                ×
+              </button>
+            </span>
+          </div>
+          {webHandoffTarget && (
+            <div className="collab-guest-row">
+              <input
+                type="text"
+                className="collab-guest-input"
+                value={guestName}
+                placeholder="Your display name"
+                onChange={(e) => setGuestName(e.target.value)}
+              />
+              <button type="button" className="pnl-btn pnl-btn--sm" onClick={openGuestJoinFromBanner}>
+                Join in Browser
+              </button>
+            </div>
+          )}
+        </div>
+      ) : null}
+      {(activeCloudBadges.length > 0 || mentionItems.length > 0 || activityItems.length > 0) && (
+        <div className="collab-cloud-bar" data-testid="collab-cloud-inbox-bar">
+          {activeCloudBadges.length > 0 && (
+            <span className="hint">Cloud: {activeCloudBadges.join(" · ")}</span>
+          )}
+          {mentionItems.length > 0 && (
+            <button
+              type="button"
+              className={`pnl-btn pnl-btn--sm${unreadMentionCount > 0 ? " active" : ""}`}
+              onClick={() => setMentionsOpen((v) => !v)}
+            >
+              @Mentions ({unreadMentionCount}/{mentionItems.length})
+            </button>
+          )}
+          {activityItems.length > 0 && (
+            <button
+              type="button"
+              className={`pnl-btn pnl-btn--sm${activityOpen ? " active" : ""}`}
+              data-testid="collab-activity-toggle"
+              onClick={() => setActivityOpen((v) => !v)}
+            >
+              {projectHubEnabled ? "Project Hub" : "Activity"} ({activityItems.length})
+            </button>
+          )}
+        </div>
+      )}
+      {activityOpen && activityItems.length > 0 && (
+        <div className="collab-mention-box" data-testid="collab-activity-feed">
+          <div className="collab-mention-head">
+            <strong>{projectHubEnabled ? "Cloud Project Hub Activity" : "Project Activity"}</strong>
             <button
               type="button"
               className="pnl-btn pnl-btn--sm"
-              onClick={() => setWebHandoffAppUrl(null)}
-              aria-label="Dismiss desktop app banner"
+              onClick={() => setActivityOpen(false)}
             >
-              ×
+              Hide
             </button>
-          </span>
+          </div>
+          {activityItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className="collab-mention-row"
+              onClick={() => setTab(item.target)}
+            >
+              <span><strong>{item.kindLabel}</strong> · {item.title}</span>
+              <span className="hint">{item.detail}</span>
+            </button>
+          ))}
         </div>
-      ) : null}
+      )}
+      {mentionsOpen && mentionItems.length > 0 && (
+        <div className="collab-mention-box" data-testid="collab-mention-inbox">
+          <div className="collab-mention-head">
+            <strong>@Mentions</strong>
+            <button
+              type="button"
+              className="pnl-btn pnl-btn--sm"
+              onClick={() => setSeenMentionIds(mentionItems.map((m) => m.id))}
+            >
+              Mark all read
+            </button>
+          </div>
+          {mentionItems.map((m) => {
+            const unread = !seenMentionIds.includes(m.id);
+            return (
+              <button
+                key={m.id}
+                type="button"
+                className={`collab-mention-row${unread ? " unread" : ""}`}
+                onClick={() => handleMentionJump(m)}
+              >
+                <span><strong>{m.sender}</strong> ({m.roomName})</span>
+                <span>{m.text}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
       <div className="pnl-sig-tabs" role="tablist" aria-label="Collaboration sections">
         <button
           type="button"

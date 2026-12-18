@@ -75,15 +75,20 @@ if (!(await modalOpen())) process.exit(await d.report("§H9.3 Preflight — no r
 
 /* ── the standard, and its default ────────────────────────────────────────── */
 
-const select = page.locator(".modal select").first();
+const select = page.locator('.modal [role="combobox"]').first();
 d.check((await select.count()) > 0, "the dialog offers a standard to check against");
-const options = await select.locator("option").allInnerTexts();
+const defText = (await select.innerText().catch(() => "")).trim();
+await select.click();
+await page.waitForTimeout(250);
+const options = await page.getByRole("option").allInnerTexts();
+await page.keyboard.press("Escape");
+await page.waitForTimeout(200);
 d.check(options.length === 4, `four standards are offered (${options.join(" · ")})`);
 d.check(
   [/PDF\/X/, /PDF\/A/, /PDF\/E/, /PDF\/UA/].every((rx) => options.some((o) => rx.test(o))),
   "…PDF/X, PDF/A, PDF/E and PDF/UA, by name rather than by code",
 );
-d.check(/PDF\/X-1a/.test(await select.locator("option:checked").innerText()),
+d.check(/PDF\/X-1a/.test(defText),
   "PDF/X-1a is the default, matching the conductor action's own");
 
 /* ⚠ THE CONTROL: nothing to read before Check is pressed. Without it, "a report
@@ -136,7 +141,9 @@ d.check(
  * structure at all — like every fixture in this repo (`docs/SPIKE_A11Y.md` §1) — so a
  * UA report must say so IN THE FINDINGS, not merely in its title.
  */
-await select.selectOption({ label: "PDF/UA-1 (accessibility)" });
+await select.click();
+await page.waitForTimeout(250);
+await page.getByRole("option", { name: "PDF/UA-1 (accessibility)" }).first().click();
 await page.waitForTimeout(300);
 d.check((await resultText()) === "", "⚠ changing to PDF/UA clears the stale report, as the other standards do");
 await checkButton().click();
@@ -166,7 +173,9 @@ d.check(
 
 /* ── changing the standard must not leave a stale report under it ─────────── */
 
-await select.selectOption({ index: 1 });
+await select.click();
+await page.waitForTimeout(250);
+await page.getByRole("option", { name: /PDF\/A-1b/ }).first().click();
 await page.waitForTimeout(500);
 d.check(
   (await resultText()) === "",

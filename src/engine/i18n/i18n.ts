@@ -5,6 +5,7 @@
  * `auto` OS detection, including RTL (`ar`, `he`).
  */
 import { EXTRA_EN_MESSAGES, EXTRA_MESSAGES, MENU_LABEL_TO_KEY } from "./extraMessages";
+import { WAVE_EN_MESSAGES, WAVE_MESSAGES } from "./waveMessages";
 
 export type SupportedLocale =
   | "en"
@@ -125,10 +126,11 @@ const EN_MESSAGES = {
   "shortcuts.cat.document": "Document & File",
   "shortcuts.cat.tools": "Drawing & Markup Tools",
   ...EXTRA_EN_MESSAGES,
+  ...WAVE_EN_MESSAGES,
 } as const;
 
 export type MessageKey = keyof typeof EN_MESSAGES;
-type BaseMessageKey = Exclude<MessageKey, keyof typeof EXTRA_EN_MESSAGES>;
+type BaseMessageKey = Exclude<MessageKey, keyof typeof EXTRA_EN_MESSAGES | keyof typeof WAVE_EN_MESSAGES>;
 
 const BASE_MESSAGES: Record<SupportedLocale, Record<BaseMessageKey, string>> = {
   en: {
@@ -1115,7 +1117,7 @@ const BASE_MESSAGES: Record<SupportedLocale, Record<BaseMessageKey, string>> = {
 
 export const MESSAGES: Record<SupportedLocale, Record<MessageKey, string>> = SUPPORTED_LOCALES.reduce(
   (acc, loc) => {
-    acc[loc] = { ...BASE_MESSAGES[loc], ...EXTRA_MESSAGES[loc] };
+    acc[loc] = { ...BASE_MESSAGES[loc], ...EXTRA_MESSAGES[loc], ...WAVE_MESSAGES[loc] };
     return acc;
   },
   {} as Record<SupportedLocale, Record<MessageKey, string>>,

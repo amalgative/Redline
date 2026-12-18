@@ -44,7 +44,7 @@ d.check(spacesAtStart === 1, `the fill's own Space is there to begin with (${spa
 
 /* ── Draw Polygon: four clicks and a double-click close ───────────────────── */
 
-await d.page.getByRole("button", { name: "Draw Polygon" }).click();
+await d.page.locator(".pnl-toolbar").getByRole("button", { name: "Polygon", exact: true }).first().click();
 await d.page.waitForTimeout(400);
 
 // A quadrilateral that CONTAINS the filled rectangle, with room to spare.
@@ -66,7 +66,7 @@ d.check(/\b1\s*·/.test(polyRow), `and it TAGS the Area inside it: "${polyRow.re
 
 /* ── Draw Space: a drag, over bare paper ──────────────────────────────────── */
 
-await d.page.getByRole("button", { name: "Draw Space" }).click();
+await d.page.locator(".pnl-toolbar").getByRole("button", { name: "Rectangle", exact: true }).first().click();
 await d.page.waitForTimeout(400);
 await d.dragCanonical(330, 560, 480, 680);
 await d.page.waitForTimeout(2500);

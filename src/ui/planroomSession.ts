@@ -83,7 +83,7 @@ export interface PlanroomStoreState {
   /** Superseded versions opened read-only, by local document id. */
   copies: Record<string, PlanroomCopyView>;
   /** Files being fetched, or whose fetch failed (with the words to show). */
-  opening: Record<string, { phase: "downloading" } | { phase: "failed"; message: string }>;
+  opening: Record<string, { phase: "downloading"; fraction?: number; loaded?: number; total?: number | null } | { phase: "failed"; message: string }>;
   /** Connected peers in the Plan Room control room (available to all roles). */
   controlPeers: Peer[];
   /** Histories loaded on demand, by file id. */
@@ -355,11 +355,20 @@ export async function loadHistory(fileId: string): Promise<string | null> {
  * The PDF of a version, from the server — or from this session's cache when the server says
  * (304) the copy on hand is already it. ⚠ Hash-checked in the client either way it arrives.
  */
-export async function fetchVersionBytes(fileId: string, version?: number, knownHash?: string): Promise<{ ok: true; bytes: Uint8Array; sha256: string; version: number | null } | { ok: false; message: string }> {
+export async function fetchVersionBytes(
+  fileId: string,
+  version?: number,
+  knownHash?: string,
+  onProgress?: (fraction: number, loaded?: number, total?: number | null) => void,
+): Promise<{ ok: true; bytes: Uint8Array; sha256: string; version: number | null } | { ok: false; message: string }> {
   const s = session;
   if (!s) return { ok: false, message: "Not in a Plan Room." };
   const have = knownHash && cache.has(knownHash) ? knownHash : undefined;
-  const r = await s.fetchPdf(fileId, { ...(version !== undefined ? { version } : {}), ...(have ? { haveHash: have } : {}) });
+  const r = await s.fetchPdf(fileId, {
+    ...(version !== undefined ? { version } : {}),
+    ...(have ? { haveHash: have } : {}),
+    ...(onProgress ? { onProgress } : {}),
+  });
   if (!r.ok) return { ok: false, message: r.message };
   if (r.value.status === "unchanged") {
     const bytes = have ? cache.get(have) : undefined;
@@ -388,7 +397,14 @@ export async function openPlanroomFile(fileId: string, version?: number): Promis
     closePlanroomFile(fileId);
   }
   usePlanroomStore.setState((x) => ({ opening: { ...x.opening, [fileId]: { phase: "downloading" } } }));
-  const got = await fetchVersionBytes(fileId, current ? undefined : version, current ? file.pdfHash : undefined);
+  const got = await fetchVersionBytes(fileId, current ? undefined : version, current ? file.pdfHash : undefined, (fraction, loaded, total) => {
+    if (session !== s) return;
+    usePlanroomStore.setState((x) => {
+      const cur = x.opening[fileId];
+      if (!cur || cur.phase !== "downloading") return x;
+      return { opening: { ...x.opening, [fileId]: { phase: "downloading", fraction, loaded, total } } };
+    });
+  });
   if (session !== s) return false;
   if (!got.ok) {
     usePlanroomStore.setState((x) => ({ opening: { ...x.opening, [fileId]: { phase: "failed", message: got.message } } }));

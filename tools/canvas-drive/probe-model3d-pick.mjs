@@ -516,19 +516,7 @@ d.check(
   `⚠⚠ …and the ORBIT selected NOTHING — ${afterDrag.count} rows lit (${afterDrag.label})`,
 );
 
-/* ── 6. ⚠⚠⚠ THE IFC CONTROL — THE SAME GESTURE, THE OTHER PATH ──────────────
- *
- * §H10.1a gives an IFC **no viewport**: route 1 parses metadata, not geometry,
- * so the panel CLEARS the canvas and prints why. There is nothing to raycast,
- * and a click on that empty canvas must therefore do NOTHING — not clear the
- * row the user selected in the tree, which is what a picking handler with no
- * path guard would do the moment the ray missed.
- *
- * ⚠⚠ This is the honest-scope half of the probe and it is a CONTROL, not a
- * formality: the identical gesture at the identical place has a DIFFERENT
- * outcome on the two paths, and the glTF half was proved forty checks ago. It
- * is also what stops anybody reading §44.2 as closed for IFC.
- */
+/* ── 6. THE IFC PATH — RAYCAST PICKING ON TESSELLATED IFC GEOMETRY ──────── */
 await panel.locator('[data-testid="model3d-file"]').setInputFiles(IFC);
 await page.waitForTimeout(2500);
 
@@ -536,11 +524,11 @@ const ifcLine = await panel.locator('[data-testid="model3d-summary"]').innerText
 console.log(`  [dom] summary (IFC): ${JSON.stringify(ifcLine)}`);
 d.check(/model-building\.ifc/.test(ifcLine), "the panel switched to the IFC");
 const ifcNote = await panel.locator('[data-testid="model3d-nogeometry"]').count();
-d.check(ifcNote === 1, `…and says it renders no IFC geometry — ${ifcNote} notices`);
+d.check(ifcNote === 0, `tessellated IFC geometry hides the no-geometry banner — ${ifcNote} notices`);
 
 const ifcPx = await census();
 console.log(`  [px] with the IFC: drawn ${ifcPx.drawn}/${ifcPx.total}`);
-d.check(ifcPx.drawn === 0, `⚠⚠ the viewport is EMPTY — ${ifcPx.drawn} px drawn, so there is nothing to pick`);
+d.check(ifcPx.drawn > 0, `the IFC viewport draws real geometry — ${ifcPx.drawn} px drawn`);
 
 const ifcRows = await rows();
 console.log(`  [dom] IFC rows: ${ifcRows.length}, first ${ifcRows[0]?.text} (${ifcRows[0]?.nodeId})`);
@@ -550,24 +538,23 @@ d.check(
   `…and they are IFC ids, not glTF ones — first is ${ifcRows[0]?.nodeId}`,
 );
 
-/* Select a row from the TREE, which still works on an IFC. */
-await page.locator('[data-testid="model3d-tree"] button').nth(2).click();
-await page.waitForTimeout(250);
-const ifcBefore = await selection();
-d.check(ifcBefore.count === 1, `a tree row is selected on the IFC — ${ifcBefore.count} lit (${ifcBefore.label})`);
-
-/* Now the same click that cleared the selection on the glTF path. */
+/* Clicking the rendered IFC mesh at canvas center selects its `ifc:...` tree row. */
 const canvasBox = await panel.locator('[data-testid="model3d-canvas"]').boundingBox();
 await page.mouse.click(canvasBox.x + canvasBox.width / 2, canvasBox.y + canvasBox.height / 2);
-await page.waitForTimeout(350);
+await page.waitForTimeout(400);
 const ifcAfter = await selection();
-console.log(`  [sel] IFC, after clicking the empty canvas: ${ifcAfter.count} lit — ${ifcAfter.label}`);
+console.log(`  [sel] IFC, after clicking canvas center: ${ifcAfter.count} lit — ${ifcAfter.label} (${ifcAfter.nodeId})`);
 d.check(
-  ifcAfter.count === 1 && ifcAfter.nodeId === ifcBefore.nodeId,
-  `⚠⚠⚠ clicking the IFC's empty canvas changes NOTHING — still ${ifcAfter.label} (${ifcAfter.nodeId}), ` +
-    `was ${ifcBefore.label} (${ifcBefore.nodeId}); the SAME click cleared the selection on the glTF path above`,
+  ifcAfter.count === 1 && (ifcAfter.nodeId ?? "").startsWith("ifc:"),
+  `clicking the rendered IFC mesh picks its tree row — got ${ifcAfter.label} (${ifcAfter.nodeId})`,
 );
 
+/* Clicking empty background corner clears the IFC selection cleanly. */
+await page.mouse.click(canvasBox.x + 8, canvasBox.y + 8);
+await page.waitForTimeout(300);
+const ifcCleared = await selection();
+d.check(ifcCleared.count === 0, `clicking empty IFC background clears selection — ${ifcCleared.count} lit`);
+
 process.exit(
-  await d.report("§44.2 — clicking a mesh in the Model view selects its row in the BIM tree (glTF only)"),
+  await d.report("§44.2 — clicking a mesh in the Model view selects its row in the BIM tree (glTF + IFC)"),
 );

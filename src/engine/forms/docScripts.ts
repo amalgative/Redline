@@ -91,9 +91,8 @@ export async function writeDocumentScripts(
   return doc.save();
 }
 
-/** Read Mouse Up (`/AA /U` or `/A`) JavaScript strings keyed by button field name. */
-export async function readButtonActionJs(pdf: ArrayBuffer): Promise<Record<string, string>> {
-  const doc = await PDFDocument.load(pdf, { updateMetadata: false, throwOnInvalidObject: false });
+/** Read Mouse Up (`/AA /U` or `/A`) JavaScript strings keyed by button field name from an already-loaded doc. */
+export function readButtonActionJsFromDoc(doc: PDFDocument): Record<string, string> {
   const out: Record<string, string> = {};
   for (const page of doc.getPages()) {
     const annots = page.node.lookup(PDFName.of("Annots"));
@@ -123,6 +122,12 @@ export async function readButtonActionJs(pdf: ArrayBuffer): Promise<Record<strin
     }
   }
   return out;
+}
+
+/** Read Mouse Up (`/AA /U` or `/A`) JavaScript strings keyed by button field name. */
+export async function readButtonActionJs(pdf: ArrayBuffer): Promise<Record<string, string>> {
+  const doc = await PDFDocument.load(pdf, { updateMetadata: false, throwOnInvalidObject: false });
+  return readButtonActionJsFromDoc(doc);
 }
 
 /** Write or clear Mouse Up (`/AA /U` + `/A`) JavaScript for a push button field (refuses signed PDFs). */
@@ -161,5 +166,71 @@ export async function writeButtonActionJs(
       }
     }
   }
+  return doc.save();
+}
+
+export type DocTriggerKind = "OpenAction" | "WillSave" | "WillPrint" | "DidSave" | "DidPrint";
+
+const TRIGGER_KEY: Record<Exclude<DocTriggerKind, "OpenAction">, string> = {
+  WillSave: "WS",
+  WillPrint: "WP",
+  DidSave: "DS",
+  DidPrint: "DP",
+};
+
+/** Read a catalog document lifecycle JavaScript action (`OpenAction`, `WS`, `WP`, `DS`, `DP`). */
+export async function readDocTriggerJs(pdf: ArrayBuffer, kind: DocTriggerKind): Promise<string> {
+  const doc = await PDFDocument.load(pdf, { updateMetadata: false, throwOnInvalidObject: false });
+  if (kind === "OpenAction") {
+    const act = doc.context.lookupMaybe(doc.catalog.get(PDFName.of("OpenAction")), PDFDict);
+    return act && String(act.get(PDFName.of("S"))) === "/JavaScript" ? textOf(doc, act.get(PDFName.of("JS"))) : "";
+  }
+  const aa = doc.context.lookupMaybe(doc.catalog.get(PDFName.of("AA")), PDFDict);
+  const act = aa ? doc.context.lookupMaybe(aa.get(PDFName.of(TRIGGER_KEY[kind])), PDFDict) : undefined;
+  return act && String(act.get(PDFName.of("S"))) === "/JavaScript" ? textOf(doc, act.get(PDFName.of("JS"))) : "";
+}
+
+/** Write or clear a catalog document lifecycle JavaScript action (`OpenAction`, `WS`, `WP`, `DS`, `DP`). */
+export async function writeDocTriggerJs(
+  pdf: ArrayBuffer,
+  kind: DocTriggerKind,
+  script: string,
+): Promise<Uint8Array> {
+  await assertNotSigned(pdf, "Editing document trigger JavaScript");
+  const doc = await PDFDocument.load(pdf, { updateMetadata: false, throwOnInvalidObject: false });
+  const trimmed = script.trim();
+
+  if (kind === "OpenAction") {
+    if (!trimmed) {
+      const existing = doc.context.lookupMaybe(doc.catalog.get(PDFName.of("OpenAction")), PDFDict);
+      if (existing && String(existing.get(PDFName.of("S"))) === "/JavaScript") {
+        doc.catalog.delete(PDFName.of("OpenAction"));
+      }
+    } else {
+      const actionRef = doc.context.register(
+        doc.context.obj({ S: PDFName.of("JavaScript"), JS: pdfText(trimmed) }),
+      );
+      doc.catalog.set(PDFName.of("OpenAction"), actionRef);
+    }
+    return doc.save();
+  }
+
+  let aa = doc.context.lookupMaybe(doc.catalog.get(PDFName.of("AA")), PDFDict);
+  const key = PDFName.of(TRIGGER_KEY[kind]);
+  if (!trimmed) {
+    if (aa) {
+      aa.delete(key);
+      if (aa.entries().length === 0) doc.catalog.delete(PDFName.of("AA"));
+    }
+    return doc.save();
+  }
+  if (!aa) {
+    aa = doc.context.obj({}) as PDFDict;
+    doc.catalog.set(PDFName.of("AA"), aa);
+  }
+  const actionRef = doc.context.register(
+    doc.context.obj({ S: PDFName.of("JavaScript"), JS: pdfText(trimmed) }),
+  );
+  aa.set(key, actionRef);
   return doc.save();
 }

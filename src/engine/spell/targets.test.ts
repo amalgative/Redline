@@ -81,6 +81,14 @@ test("⚠⚠ no string field on the markup model is missing from FIELDS by accid
     "frameShape", // a callout frame name, an enum kept open for round-tripping
     "mimeType", // audio/video clip MIME type — machine identifier
     "posterSrc", // base64 JPEG poster thumbnail on MarkupVideo — machine data URL
+    "number", // structured punch item sequence code (e.g. P-01)
+    "trade", // AEC punch discipline classification (e.g. Electrical, Mechanical)
+    "assignee", // person/subcontractor name assigned to a punch item
+    "dueDate", // ISO YYYY-MM-DD punch due date string
+    "assemblyId", // parametric takeoff assembly identifier
+    "bimElementId", // linked 3D BIM element identifier
+    "bimPinId", // linked 3D issue pin identifier
+    "bimViewpointId", // linked 3D BCF viewpoint identifier
     // ⚠⚠ `coveredText` is PROSE, and is still excluded: it is the page text a
     // redaction covers, captured from the content layer (§350). It is not
     // authored here and cannot be corrected here — flagging a typo in the

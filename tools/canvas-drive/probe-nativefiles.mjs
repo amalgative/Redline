@@ -112,7 +112,7 @@ const state = () =>
 async function chooseMenu(top, label) {
   await page.getByRole("button", { name: top, exact: true }).click();
   await page.waitForTimeout(300);
-  const item = page.getByRole("button", { name: label }).first();
+  const item = page.getByRole("menuitem", { name: label }).first();
   if (!(await item.count())) {
     await page.keyboard.press("Escape");
     return false;

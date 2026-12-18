@@ -91,11 +91,11 @@ d.check(await d.openPanel("Forms"), "the Forms panel opened");
 /* ── a field to carry the data ───────────────────────────────────────────── */
 
 d.check(await openPanelMenu(), "the Forms panel menu opened");
-/** ⚠ Import is dead before there is a field — the control, checked first. */
+/** ⚠ Export is dead before there is a field — the control, checked first. */
 const rows0 = await menuRows();
 d.check(
-  rows0.find((r) => /Import Data \(FDF\)/.test(r.label))?.off === true,
-  "Import Data (FDF) is DISABLED with no fields to fill (THE CONTROL)",
+  rows0.find((r) => /Export Data \(FDF\)/.test(r.label))?.off === true,
+  "Export Data (FDF) is DISABLED with no fields on shown pages (THE CONTROL)",
 );
 d.check(await chooseRow("Place a new"), "Place a new field was chosen");
 

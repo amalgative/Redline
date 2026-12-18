@@ -67,6 +67,22 @@ pub fn path_from_file_url(url: &str) -> Option<String> {
     parsed.to_file_path().ok()?.to_str().map(|s| s.to_string())
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn is_allowed_collab_path(rest: &str) -> bool {
+    let mut parts = rest.split('/');
+    let Some(kind) = parts.next() else {
+        return false;
+    };
+    if !matches!(kind, "planroom" | "huddle" | "sign" | "punch") {
+        return false;
+    }
+    match (parts.next(), parts.next()) {
+        (None, _) => true,
+        (Some(code), None) => !code.is_empty(),
+        _ => false,
+    }
+}
+
 /// Accept `amalgative-redline://` and `amalgative.com` universal-link collaboration handoffs on macOS `RunEvent::Opened`.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn collab_handoff_from_url(url: &str) -> Option<String> {
@@ -82,14 +98,18 @@ pub fn collab_handoff_from_url(url: &str) -> Option<String> {
     let host = parsed.host_str()?.to_ascii_lowercase();
     let path = parsed.path().trim_matches('/').to_ascii_lowercase();
     let allowed_path = match host.as_str() {
-        "redline.amalgative.com" => matches!(
-            path.as_str(),
-            "open/planroom" | "open/huddle" | "planroom" | "huddle"
-        ),
-        "open.amalgative.com" => matches!(
-            path.as_str(),
-            "redline/open/planroom" | "redline/open/huddle" | "redline/planroom" | "redline/huddle"
-        ),
+        "redline.amalgative.com" => {
+            let rel = path.strip_prefix("open/").unwrap_or(path.as_str());
+            is_allowed_collab_path(rel)
+        }
+        "open.amalgative.com" => {
+            if let Some(after_redline) = path.strip_prefix("redline/") {
+                let rel = after_redline.strip_prefix("open/").unwrap_or(after_redline);
+                is_allowed_collab_path(rel)
+            } else {
+                false
+            }
+        }
         _ => false,
     };
     if allowed_path {
@@ -187,6 +207,26 @@ mod tests {
         assert_eq!(
             collab_handoff_from_url("https://open.amalgative.com/redline/open/huddle?code=HUD-1").as_deref(),
             Some("https://open.amalgative.com/redline/open/huddle?code=HUD-1")
+        );
+        assert_eq!(
+            collab_handoff_from_url("https://redline.amalgative.com/open/sign?reqId=sr-1").as_deref(),
+            Some("https://redline.amalgative.com/open/sign?reqId=sr-1")
+        );
+        assert_eq!(
+            collab_handoff_from_url("https://redline.amalgative.com/open/huddle/ABC-123").as_deref(),
+            Some("https://redline.amalgative.com/open/huddle/ABC-123")
+        );
+        assert_eq!(
+            collab_handoff_from_url("https://open.amalgative.com/redline/open/sign/REQ-42").as_deref(),
+            Some("https://open.amalgative.com/redline/open/sign/REQ-42")
+        );
+        assert_eq!(
+            collab_handoff_from_url("https://redline.amalgative.com/open/punch/P-12").as_deref(),
+            Some("https://redline.amalgative.com/open/punch/P-12")
+        );
+        assert_eq!(
+            collab_handoff_from_url("https://redline.amalgative.com/open/huddle/extra/segment"),
+            None
         );
         assert_eq!(collab_handoff_from_url("https://example.invalid/open/planroom"), None);
         assert_eq!(collab_handoff_from_url("https://redline.amalgative.com/other"), None);

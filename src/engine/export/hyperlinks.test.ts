@@ -89,10 +89,37 @@ test("an action with no faithful PDF equivalent is skipped, not faked", async ()
     hyperlinks: [
       // A Place that doesn't exist — writing a destination would be a guess.
       linkAt("h1", 0, { kind: "jumpPlace", place: "Missing" }),
-      linkAt("h2", 0, { kind: "openFile", path: "/tmp/x.pdf" }),
     ],
   });
-  assert.equal((await linksIn(out)).length, 0, "neither is written as a wrong link");
+  assert.equal((await linksIn(out)).length, 0, "dangling Place is not written as a wrong link");
+});
+
+test("an openFile link exports as PDF /GoToR and round-trips through importPageLinks", async () => {
+  const out = await exportWith({
+    places: [],
+    hyperlinks: [linkAt("h1", 0, { kind: "openFile", path: "A-201.pdf", page: 2 })],
+  });
+  const doc = await pdfjs.getDocument({ data: out.slice() }).promise;
+  const page = await doc.getPage(1);
+  const annots = await page.getAnnotations({ intent: "display" });
+  const { importPageLinks } = await import("../links/importLinks");
+  const imported = await importPageLinks(
+    {
+      page: 0,
+      annotations: annots as never,
+      geometry: { box: { x0: 0, y0: 0, x1: 600, y1: 800 }, rotate: 0 },
+      resolveDest: async () => null,
+    },
+    () => "id-1",
+  );
+  await doc.loadingTask.destroy();
+  assert.equal(annots.length, 1);
+  assert.equal(imported.hyperlinks.length, 1);
+  assert.deepEqual(imported.hyperlinks[0]!.action, {
+    kind: "openFile",
+    path: "A-201.pdf",
+    page: 2,
+  });
 });
 
 test("hyperlinks don't disturb the markups on the page", async () => {

@@ -19,6 +19,92 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.14 R — 2026-12-17
+### Added
+
+### Changed
+
+- Anonymized synthetic test fixture author handles for clean open-source snapshot verification.
+
+### Fixed
+
+### Removed
+
+---
+
+## 0.9.13 R — 2026-12-17
+### Added
+
+- **Custom Takeoff Assemblies & Cost Library**: Parametric takeoff assemblies (`Settings ▸ Tools ▸ Assemblies`) with live formula validation, CSV/JSON cost-catalog import/export, Markups List BOM rollup & Quantity Revision Baseline/Delta drawer, XLSX export formulas, and Quantity Link assembly component links.
+- **Field Punch List, Viewport Quick-Card & Offline Field Packs**: Interactive punch pins on the canvas, floating **Punch Quick-Card** (`status`, `priority`, Before/After photos), hyperlinked Punch List PDF exports with clickable `/URI` deep links, inline priority/due-date/sync-status controls in **Flags**, IndexedDB offline field packs with markup snapshots, automatic sync-queue flush on reconnect, Offline Storage Manager, and collapsible tablet/mobile **Field Quick Bar**.
+- **3D BIM / Draft `.ambd` / 4D `.amsts` / Section Box / BCF 2.1**: Native Draft `.ambd` viewer, MEP IFC swept/revolved geometry, 6-plane interactive **3D Section Box**, point-to-point 3D measurement, saved viewpoints, cross-discipline Clash Check, 4D `.amsts` schedule scrubber, rich BCF 2.1 export/import (viewpoints, clipping planes, comments, snapshots), Draft QuantityLink export, and 2D↔3D markup linkage (`Focus 3D`).
+- **Smart Sheet Comparison & Slip-Sheet Automation**: Sheet matching by normalized PDF `/PageLabels` (`Match sheets by page label`), automatic offset alignment in visual diff previews and Compare, one-click **Cloud All Differences** in **Compare & Overlay**, proportional markup rescaling on sheet size changes, and post-slip-sheet **Quantity Delta** reporting.
+- **Title-Block Naming Wizard, Schedule Extractor & Submittal Package Builder**: Title-Block Auto-OCR Sheet Naming Wizard, AEC Schedule/Table Extractor (region picker, wrapped row merge, CSV/XLSX export, takeoff/AI/Sequence links), Submittal Package Builder with clickable TOC and cover sheets, and camera photo import/enhance filters in Scan.
+- **Multi-Signer E-Signature Requests, Universal Links & Collaboration**: Multi-signer Signature Request workflow with PDF Audit Certificate, `/open/:kind/:code` & `/redline/open/:kind/:code` Universal Links (including `planroom`, `huddle`, `sign`, and `punch`) with macOS entitlements and web fallback banners, Plan Room Discipline Sign-Off Matrix, Huddle thumbnail presence, and AI Assistant Visual/BIM/Schedules context scopes.
+- **Forms, Accessibility, Redaction, PDF/A-2b & Encrypted Markup Round-Trip**: Heuristic PDF auto-tagging & Reading Order shortcut, PDF/A-2b archival export, AcroJS Round 2–3 (`util.scand`, `/CO` calculation order, `/Tabs` editor, UI patches), Bézier/rect/inline-image redaction clipping, enriched DOCX/PPTX export, 20-locale i18n wave coverage, and in-memory recovery of embedded Redline markups when re-opening AES-256 encrypted PDFs.
+
+### Changed
+
+- Offloaded IFC geometry tessellation, schedule extraction, and auto-tagging to Web Workers; optimized large bid-set search, pixel diff, and configurable LRU cache budgets in **Settings ▸ Advanced ▸ Storage**.
+
+### Fixed
+
+- Fixed Plan Room cloud handshake/activity author attribution, `@mention` formatting, `assemblyId` updates in `markup.modify`, and Schedule Extractor button styling.
+
+### Removed
+
+---
+
+## 0.9.12 R — 2026-12-17
+### Added
+
+- **Estimating Custom Columns & Takeoff Rollups**: Added `POW`/`SQRT` formula functions, a one-click **+ Add Estimating Columns (7)** preset (`Area`, `Length`, `Count`, `Depth`, `Slope %`, `Unit Cost`, `Ext Cost`), custom takeoff default properties on custom tools, **Wall Area** & **Custom Quantity** links in **Quantity Link**, live spreadsheet formulas and Overhead/Profit/Tax rollups in **Spreadsheet (.xlsx)** export, and configurable Overhead/Profit/Tax inputs in **Markups & Takeoff Summary**.
+- **Batch Compare, Overlay & Slip Presets**: Added reusable saved presets (`compare` / `overlay` / `slip`), compare sensitivity/auto-align/suffix options, overlay output filename configuration, and matched page-pair previews in **Batch**.
+- **Box & ProjectWise CDE Connectors**: Added `Box` and `ProjectWise` (`WSG` / `iTwin`) connector options to **Cloud Storage & CDE Connections**.
+- **IFC 3D Mesh Rendering, Isolation & 2D Sheet Links**: Added pure TypeScript IFC geometry tessellation (extruded profiles, faceted breps, triangulated/polygonal face sets, void openings, boolean clipping, styled colors), **Hide / Isolate / Show All / X-Ray** visibility controls, **Storey Quick-Cut**, and **3D→2D Sheet Links** in **3D Model**.
+- **Toolbar Options & Expanded Layout Controls**: Added **Window ▸ Toolbars ▸ Toolbar Options…** and expanded **Settings ▸ Interface ▸ Toolbar** with dock position, column/row count, button size, show-all toggle, group ordering, and per-tool visibility toggles.
+- **Collaboration Progress, Project Hub Activity & Identity Badges**: Added live streaming download progress for Huddle and Plan Room PDFs, persistent `@mention` inbox state, collapsible **Project Hub Activity** feed in **Collaboration**, and **OIDC Verified** / **OIDC Group Role** participant badges.
+- **Scanned-Sheet Pixel Masking & `/PieceInfo` Purge**: Added pixel-level raster masking for full-page scanned sheets (`>= 50%` page area, supporting raw/`/FlateDecode` RGB & Grayscale plus browser-decoded `/DCTDecode`, cloning shared scans across pages) and automatic page/catalog `/PieceInfo` stripping during **Apply Redactions**.
+
+### Changed
+
+- Forwarded signed-in server bearer tokens on Huddle and Plan Room join/rejoin requests and dynamically displayed server Cloud capabilities inside join/create banners.
+- Aligned inline `@mention` detection across chat and inbox notifications (full handle, email prefix, and display name tokens) and refreshed the Command & Gap Register (`93 operations · 86 present · 7 partial · 0 signposted · 0 absent`) and menu census (`331 items · 0 signposted-unbuilt`).
+
+### Fixed
+
+- Preserved **3D Model** tree container layout height (`flex-shrink: 0`) when element controls are open, fixed 3D→2D sheet-link highlight bounds conversion, and eliminated false-positive menu-census matches on source comments.
+
+### Removed
+
+---
+
+## 0.9.11 R — 2026-12-17
+### Added
+
+- **AEC Takeoff & Summary Report Templates**: **Markups & Takeoff Summary** now supports preset and custom user templates (`Standard Markup Summary`, `AEC Quantity Takeoff`, `Punch List / Review Log`), toggleable and ordered report columns, cover-page summary totals, material **Waste %** multipliers, and direct **Spreadsheet (.xlsx)** export.
+- **Smarter Auto-Hyperlink & Plan Room Slip-Sheet Visual Diff**: **Auto-Link** now detects detail/section callouts (`3/A-501`) and title-block sheet targets with an interactive **Preview** step before applying; Plan Room **Check In (Slip-Sheet)** shows visual sheet diffs prior to replacing revisions.
+- **Interactive Reading-Order Reordering & Bulk Accessibility Helpers**: **Read Out Loud** (`Reading Order` overlay) now supports direct canvas badge drag-to-reorder and keyboard **↑ / ↓ / Reset** buttons; **Save a Tagged Copy…** and **Accessibility…** add explicit opt-in **Fill Empty** label helpers plus sheet filtering and pagination (`25` per page) for large sets.
+- **Folder & Recents Multi-Document Search + Visual Search**: Added **Folder** (with **Include Sub-Folders** and cached text indexing) and **Recents** multi-document search scopes in **Search**, alongside multi-symbol **Visual Search** template matching with **Apply Count** and **Mark for Redaction** actions.
+- **Custom Line Styles, Custom Hatch Patterns, Paragraph Reflow & Image Replace**: Applied authored **Line Styles** and imported `.pat` **Hatch Patterns** directly to markups; added multi-line **Edit Paragraph** reflow and in-place **Edit Images** replace/extract under **Edit ▸ PDF Content**.
+- **Live Feature Probes & Refreshed Command Register**: Modernized all `152` runnable live browser probes (`152/152` passing) and regenerated the Command & Gap Register (`COMMAND_REGISTER.html`).
+
+### Changed
+
+- **Streamlined Collaboration & Suite Sync**: Preserved guest role hints and saved display names on web join flows, auto-opened pinned Huddle documents, upgraded **Amalgative Draft** `.pickups.json` round-trip matching & deduplicated Plan Room back-checking, expanded **Amalgative Sequence** multi-sheet row syncing, and surfaced a Cloud `@mention` inbox in **Collaboration**.
+- **E-Size (`36" × 48"`) & 500+ Page Performance Hardening**: Bounded raster memory by pixel bytes (`256 MiB`) in addition to page count, bounded cached vector/text extractions (`64` pages LRU), refcounted thumbnail rendering, cancelled stale single-page and zoomed region renders, released offscreen bitmaps immediately, sampled title-block previews to `3` sheets, and made **Preflight** cooperatively yield with live progress and cancellation.
+
+### Fixed
+
+- Preserved active document pane focus (`Ctrl+Z` / `Ctrl+Y` undo/redo and page navigation) while side panels hold Dockview focus.
+- Prevented split-pane shared raster cache invalidation from detaching a sibling pane's live bitmap on wheel pan or load.
+- Kept the **3D Model** viewport fixed-height instead of shrinking when node properties appear on selection.
+- Restored the Plan Room copyable invite text fallback when server email or a public server URL is not configured.
+
+### Removed
+
+---
+
 ## 0.9.10 R — 2026-12-16
 ### Added
 

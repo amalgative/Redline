@@ -9,6 +9,7 @@ import { PdfJsRenderer } from "../../engine/render/PdfJsRenderer";
 import { ocrPage, pickSaveDirectory, readPdfBytes, signDocument, writeFileBytes } from "../../ipc/commands";
 import { currentAuthor } from "../../state/authorStore";
 import { useDocumentsStore } from "../../state/documentsStore";
+import type { QuantityDeltaRow } from "../../engine/measure/quantityAudit";
 import { useAppStore } from "../../state/store";
 import { askPassword } from "../../state/passwordStore";
 import type { BatchKind } from "../BatchDialog";
@@ -117,6 +118,7 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
   }, []);
   const [batchResults, setBatchResults] = useState<BatchFileResult[] | null>(null);
   const [batchSummary, setBatchSummary] = useState<string | null>(null);
+  const [slipQuantityDeltas, setSlipQuantityDeltas] = useState<QuantityDeltaRow[] | null>(null);
 
   const openBatch = useCallback((kind: BatchKind) => {
     setBatchKind(kind);
@@ -124,6 +126,7 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
     setSlipFiles([]);
     setBatchResults(null);
     setBatchSummary(null);
+    setSlipQuantityDeltas(null);
   }, []);
 
   /* ── Automate ▸ Script… — §39.0's macro runner over MANY FILES ──────────── */
@@ -269,6 +272,7 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
       for (const f of result.files) await writeFileBytes(dir ? `${dir}/${f.name}` : f.name, f.bytes);
       setBatchResults(result.results);
       setBatchSummary(summarize(result));
+      setSlipQuantityDeltas(result.quantityDeltas ?? null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -277,7 +281,7 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
   }, [batchFiles, slipFiles, setError, reportBatchProgress, clearBatchRunState]);
 
   /** §382 Batch Overlay — stack a group of files, or one file's pages, as layers. */
-  const runBatchOverlayOp = useCallback(async () => {
+  const runBatchOverlayOp = useCallback(async (opts?: { name?: string }) => {
     if (!batchFiles.length) return;
     try {
       setError(null);
@@ -291,7 +295,7 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
       reportBatchProgress("Batch Overlay", 0, inputs.length, inputs[0]?.name ?? "");
       const res = await runBatchOverlay(
         inputs,
-        {},
+        { ...(opts?.name?.trim() ? { name: opts.name.trim() } : {}) },
         (index, total, name) => reportBatchProgress("Batch Overlay", index, total, name),
         ac.signal,
       );
@@ -318,27 +322,43 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
    * run is cancellable — closing the dialog mid-run must stop the work rather
    * than leave it burning a core and writing files nobody is waiting for.
    */
-  const runBatchCompareOp = useCallback(async () => {
-    if (!batchFiles.length || !slipFiles.length) return;
-    try {
-      setError(null);
-      setBatchResults(null);
-      // The output folder is chosen BEFORE any work, as with every other batch:
-      // cancelling here must cost nothing, and asking after a long run would
-      // strand the results.
-      const dir = await pickSaveDirectory();
-      if (dir === null) return;
-      const { runBatchCompare, summarizeCompare } = await import("../../engine/batch/batchCompare");
-      const originals = await readBatchFiles(batchFiles);
-      const revised = await readBatchFiles(slipFiles);
-      const run = runBatchCompare(
-        originals,
-        revised,
-        { author: currentAuthor() },
-        {
-          onProgress: (index, total, name) => reportBatchProgress("Batch Compare", index, total, name),
-        },
-      );
+  const runBatchCompareOp = useCallback(
+    async (opts?: { sensitivity?: "low" | "normal" | "high"; autoAlign?: boolean; suffix?: string }) => {
+      if (!batchFiles.length || !slipFiles.length) return;
+      try {
+        setError(null);
+        setBatchResults(null);
+        // The output folder is chosen BEFORE any work, as with every other batch:
+        // cancelling here must cost nothing, and asking after a long run would
+        // strand the results.
+        const dir = await pickSaveDirectory();
+        if (dir === null) return;
+        const { runBatchCompare, summarizeCompare } = await import("../../engine/batch/batchCompare");
+        const originals = await readBatchFiles(batchFiles);
+        const revised = await readBatchFiles(slipFiles);
+        const sens =
+          opts?.sensitivity === "low"
+            ? { tolerance: 4, minPixels: 24 }
+            : opts?.sensitivity === "high"
+              ? { tolerance: 1, minPixels: 6 }
+              : { tolerance: 2, minPixels: 12 };
+        const diffOpts = {
+          ...sens,
+          ...(opts?.autoAlign !== undefined ? { maxShift: opts.autoAlign ? 24 : 0 } : {}),
+        };
+        const suffix = opts?.suffix?.trim();
+        const run = runBatchCompare(
+          originals,
+          revised,
+          {
+            author: currentAuthor(),
+            diff: diffOpts,
+            ...(suffix ? { suffix } : {}),
+          },
+          {
+            onProgress: (index, total, name) => reportBatchProgress("Batch Compare", index, total, name),
+          },
+        );
       compareRunRef.current = run;
       const result = await run.done;
       compareRunRef.current = null;
@@ -709,6 +729,7 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
     compareRunRef,
     batchResults,
     batchSummary,
+    slipQuantityDeltas,
     openBatch,
     macroOpen,
     setMacroOpen,

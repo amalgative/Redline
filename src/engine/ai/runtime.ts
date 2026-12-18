@@ -232,12 +232,19 @@ const ASK_SYSTEM =
   "no tools: if the question is about the document on screen, say that you cannot see it and " +
   "that the Doc Explainer profile can.";
 
+export interface ImageAttachment {
+  mediaType: "image/png" | "image/jpeg" | "image/webp";
+  data: string;
+  label?: string;
+}
+
 export interface AskParams {
   prompt: string;
   /** Overrides the default system prompt. */
   system?: string;
   maxTokens?: number;
   effort?: ChatRequest["effort"];
+  images?: ImageAttachment[];
 }
 
 export interface AskResult {
@@ -284,7 +291,18 @@ export async function aiAsk(
         model,
         system,
         messages: [
-          { role: "user", content: [{ type: "text", text: params.prompt }] },
+          {
+            role: "user",
+            content: [
+              { type: "text", text: params.prompt },
+              ...(params.images ?? []).map((im) => ({
+                type: "image" as const,
+                mediaType: im.mediaType,
+                data: im.data,
+                ...(im.label ? { label: im.label } : {}),
+              })),
+            ],
+          },
         ],
         tools: [],
         maxTokens: params.maxTokens ?? DEFAULT_MAX_TOKENS,
@@ -410,6 +428,7 @@ export interface RunProfileParams {
   maxSteps?: number;
   maxTokens?: number;
   effort?: ChatRequest["effort"];
+  images?: ImageAttachment[];
 }
 
 export interface RunProfileResult extends AgentTurn {
@@ -502,7 +521,18 @@ export async function aiRunProfile(
               role: h.role,
               content: [{ type: "text" as const, text: h.text }],
             })),
-          { role: "user" as const, content: [{ type: "text" as const, text: params.prompt }] },
+          {
+            role: "user" as const,
+            content: [
+              { type: "text" as const, text: params.prompt },
+              ...(params.images ?? []).map((im) => ({
+                type: "image" as const,
+                mediaType: im.mediaType,
+                data: im.data,
+                ...(im.label ? { label: im.label } : {}),
+              })),
+            ],
+          },
         ],
         tools: toolsForProfile(profile),
         maxTokens: params.maxTokens ?? DEFAULT_MAX_TOKENS,

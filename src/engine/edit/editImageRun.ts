@@ -42,12 +42,17 @@ async function commitPdfChange(
   before: ArrayBuffer,
   doc: PDFDocument,
   what: string,
+  selectByName?: string,
 ): Promise<{ ok: true } | { ok: false; message: string }> {
   const saved = await doc.save();
   const nextBuf = saved.buffer.slice(saved.byteOffset, saved.byteOffset + saved.byteLength) as ArrayBuffer;
   useEditImageStore.getState().setRecovery(docId, { bytes: before.slice(0), what });
   await replaceDocumentBytes(docId, nextBuf);
-  await scanDocumentImages(docId, page);
+  const items = await scanDocumentImages(docId, page);
+  if (selectByName) {
+    const match = items.find((im) => im.ref.name === selectByName);
+    if (match) useEditImageStore.getState().setSelectedId(match.id);
+  }
   return { ok: true };
 }
 
@@ -85,6 +90,7 @@ export async function runReplacePageImage(
   item: PageImageItem,
   imageBytes: Uint8Array,
   mime: "image/png" | "image/jpeg",
+  opts: { preserveAspect?: boolean } = {},
 ): Promise<{ ok: true } | { ok: false; message: string }> {
   const rt = docRegistry.get(docId);
   if (!rt) return { ok: false, message: "That document is not open." };
@@ -94,12 +100,12 @@ export async function runReplacePageImage(
   try {
     const before = rt.pdfBytes;
     const doc = await load(before);
-    const res = await replacePageImage(doc, item.ref, imageBytes, mime);
+    const res = await replacePageImage(doc, item.ref, imageBytes, mime, opts);
     if (!res.ok) {
       store.setError(res.reason);
       return { ok: false, message: res.reason };
     }
-    return await commitPdfChange(docId, item.ref.page, before, doc, `replace image /${item.ref.name}`);
+    return await commitPdfChange(docId, item.ref.page, before, doc, `replace image /${item.ref.name}`, res.newName);
   } finally {
     useEditImageStore.getState().setBusy(false);
   }

@@ -670,7 +670,7 @@ export function registerNavigationActions(): void {
       rect: z.object({ minX: z.number(), minY: z.number(), maxX: z.number(), maxY: z.number() }),
     }),
     z.object({ kind: z.literal("hyperlink"), url: z.string() }),
-    z.object({ kind: z.literal("openFile"), path: z.string() }),
+    z.object({ kind: z.literal("openFile"), path: z.string(), page: z.number().int().min(0).optional() }),
   ]);
 
   conductor.register({

@@ -65,7 +65,7 @@ try {
   const hostKey = await text(A.page, "planroom-create-hostkey");
   check(/^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code) && hostKey.length >= 40, "P2. the join code and the host key are shown once", `${code} · key ${hostKey.length} chars`);
   await tid(A.page, "planroom-create-done").click();
-  check(await until(A.page, () => /you: Host/.test(document.querySelector('[data-testid="planroom-role"]')?.textContent ?? "")), "P3. the creator is in it, as Host", await text(A.page, "planroom-role"));
+  check(await until(A.page, () => /\bHost\b/.test(document.querySelector('[data-testid="planroom-role"]')?.textContent ?? "")), "P3. the creator is in it, as Host", await text(A.page, "planroom-role"));
 
   /* ── A adds the drawing it has open ────────────────────────────────────── */
   await tid(A.page, "planroom-add-open").click();
@@ -87,10 +87,15 @@ try {
   const listed = await until(B.page, () => document.querySelectorAll('[data-testid="planroom-file"]').length === 1);
   check(listed && (await fileRow(B.page).getAttribute("data-version")) === "1", "⚠⚠ P5. B, who joined with the code, SEES the file A added — at v1 (the server's tree, not A's dialog)",
     await fileRow(B.page).textContent().catch(() => ""));
-  check(/you: Markup/.test(await text(B.page, "planroom-role")), "P6. B is Markup (open mode)", await text(B.page, "planroom-role"));
+  check(/\bMarkup\b/.test(await text(B.page, "planroom-role")), "P6. B is Markup (open mode)", await text(B.page, "planroom-role"));
   const stored = await text(B.page, "planroom-stored");
-  check(stored.startsWith(`Stored on ${server.http.replace(/^https?:\/\//, "")}, in `) && stored.endsWith("on that computer"), "⚠ P7. §64.14 — B is told WHERE the drawings are: the server and its folder", stored);
-  check(/a name is not proof/.test(await text(B.page, "planroom-not-proof")), "⚠ P8. §63.9 — the name-is-not-proof sentence is on screen", await text(B.page, "planroom-not-proof"));
+  const storedTitle = (await tid(B.page, "planroom-stored").getAttribute("title")) ?? "";
+  check(
+    stored.startsWith(`Stored on ${server.http.replace(/^https?:\/\//, "")}`) && /on that computer/.test(storedTitle),
+    "⚠ P7. §64.14 — B is told WHERE the drawings are: the server and its folder",
+    `${stored} (${storedTitle})`,
+  );
+  check(/names unverified/.test(stored) && /a name is not proof/.test(storedTitle), "⚠ P8. §63.9 — the name-is-not-proof sentence is on screen", `${stored} (${storedTitle})`);
 
   /* ── the race: B opens Check out, A takes the lock, B's click is refused by the SERVER ── */
   check(await fileMenu(B.page, "Check out"), "P9. B is offered Check out… on a free file");

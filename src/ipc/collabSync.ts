@@ -310,8 +310,19 @@ export interface QueuedOpSummary {
 export function describeQueuedOp(op: MarkupOp): QueuedOpSummary {
   if (op.kind === "put") {
     const m = op.markup as unknown as Partial<Markup> & { id: string; subject?: string; type?: string; page?: number };
-    const label = m.subject || m.type || "markup";
     const pageStr = typeof m.page === "number" ? ` (p.${m.page + 1})` : "";
+    if (m.punch) {
+      const num = m.punch.number || "Punch";
+      const st = m.punch.punchStatus || "open";
+      return {
+        entityKey: m.id,
+        kind: "put",
+        summary: `Punch ${num} [${st}]${pageStr}`,
+        author: op.author,
+        ts: op.ts,
+      };
+    }
+    const label = m.subject || m.type || "markup";
     return {
       entityKey: m.id,
       kind: "put",

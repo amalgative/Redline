@@ -13,6 +13,7 @@
 
 import { useState } from "react";
 import { useSettingsStore } from "../../state/settingsStore";
+import { tokenForServer } from "../../state/serverAuthStore";
 import { HuddleSession, joinHuddle } from "../../ipc/huddleClient";
 import type { PlanroomFileSummary } from "../../ipc/planroomProtocol";
 import { currentPlanroomSession, loadHistory } from "../planroomSession";
@@ -58,9 +59,10 @@ export function PlanroomHuddleDialog({ files, pinned, onClose }: { files: Planro
     update((st) => ({ ...st, collab: rememberHuddle(st.collab, {
       huddleId: h.huddleId, server: session.base, title: title.trim(), code: h.code, identity, hostKey: h.hostKey, deviceToken: "", role: "host", state: "open", lastJoinedAt: Date.now(),
     }) }));
-    const j = await joinHuddle(session.base, { code: h.code, identity, hostKey: h.hostKey });
+    const authToken = tokenForServer(session.base) ?? undefined;
+    const j = await joinHuddle(session.base, { code: h.code, identity, hostKey: h.hostKey }, undefined, authToken);
     setBusy(false);
-    if (j.ok && j.value.kind === "joined") enterHuddle(new HuddleSession(session.base, { code: h.code, identity, hostKey: h.hostKey }, j.value.join), identity);
+    if (j.ok && j.value.kind === "joined") enterHuddle(new HuddleSession(session.base, { code: h.code, identity, hostKey: h.hostKey }, j.value.join, undefined, authToken), identity);
     else setMessage(`The Huddle was started, but joining it failed: ${j.ok ? "a verification code was asked for" : j.message}. It is in Huddles ▸ My Huddles.`);
     const nameOf = (id: string) => files.find((f) => f.fileId === id)?.name ?? id;
     setMade({

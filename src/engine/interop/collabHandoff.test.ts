@@ -86,4 +86,36 @@ test("buildCollabHandoffUrls produces reversible web universal links and desktop
     code: "PR-42",
     fileId: "sheet-7",
   });
+
+  const withRole = buildCollabHandoffUrls({
+    kind: "huddle",
+    server: "https://collab.example.com",
+    code: "HUD-9",
+    role: "view",
+  });
+  assert.deepEqual(parseCollabHandoffUrl(withRole.webUrl), {
+    kind: "huddle",
+    server: "https://collab.example.com",
+    code: "HUD-9",
+    role: "view",
+  });
+
+  const deep = buildCollabHandoffUrls({
+    kind: "planroom",
+    server: "https://collab.example.com",
+    code: "PR-42",
+    fileId: "sheet-7",
+    page: 2,
+    markupId: "mk-19",
+    pinId: "pin-4",
+  });
+  assert.deepEqual(parseCollabHandoffUrl(deep.webUrl), {
+    kind: "planroom",
+    server: "https://collab.example.com",
+    code: "PR-42",
+    fileId: "sheet-7",
+    page: 2,
+    markupId: "mk-19",
+    pinId: "pin-4",
+  });
 });

@@ -21,7 +21,7 @@ interface StoredTarget {
   sheetId: string;
 }
 
-function loadStoredTarget(): StoredTarget {
+export function loadStoredSequenceTarget(): StoredTarget {
   try {
     const raw = localStorage.getItem(LS_SEQ_LINK);
     if (raw) {
@@ -38,6 +38,10 @@ function loadStoredTarget(): StoredTarget {
     /* ignore storage error */
   }
   return { serverUrl: "", roomId: "", sheetId: "" };
+}
+
+function loadStoredTarget(): StoredTarget {
+  return loadStoredSequenceTarget();
 }
 
 export function saveStoredSequenceTarget(target: StoredTarget): void {

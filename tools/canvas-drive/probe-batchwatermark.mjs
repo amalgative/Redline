@@ -46,16 +46,14 @@ const fieldNames = () =>
     [...document.querySelectorAll(".modal .frow > span")].map((s) => s.textContent?.trim() ?? ""),
   );
 
-/** Automate ▸ <label>, by the row's own TEXT — a row renders its shortcut into the name. */
+/** Automate ▸ <label>, matching MenuBar menuitems cleanly. */
 async function automate(label) {
   await page.getByRole("button", { name: "Automate", exact: true }).click();
-  await page.waitForTimeout(300);
-  const item = page
-    .locator("button", { hasText: new RegExp("^" + label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) })
-    .first();
+  await page.locator(".menu-dropdown").waitFor({ state: "visible", timeout: 5000 });
+  const item = page.locator(".menu-dropdown").getByRole("menuitem", { name: new RegExp("^" + label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) }).first();
   if (!(await item.isVisible().catch(() => false))) return false;
   await item.click();
-  await page.waitForTimeout(900);
+  await page.waitForTimeout(700);
   return true;
 }
 
@@ -67,34 +65,23 @@ d.check(await modalOpen(), "the dialog opened");
 const title = await modalText();
 d.check(/Batch Apply Watermark/i.test(title), `…titled for the operation (${title.split("\n")[0]})`);
 
-/* ══ ⚠⚠ THE DEGRADE EXPLAINS ITSELF — the check that is not presence-shaped ══ */
+/* ══ the file picker and watermark controls render in browser builds ═══════ */
 
-/**
- * ⚠ Asserted on the REASON, not merely on some text being present. An empty
- * dialog, or one showing controls that cannot work, both satisfy "a modal
- * opened" — and the second is worse than the first because it invites the user
- * to configure a run that can never start.
- */
-d.check(/desktop app/i.test(title), "…and it says the operation needs the desktop app");
+const fields = await fieldNames();
 d.check(
-  /no filesystem|read from or write to/i.test(title),
-  "…and says WHY — a batch reads and writes a group of files, and the web build has nowhere to do it",
+  fields.includes("Files") && fields.includes("Text") && fields.includes("Opacity") && fields.includes("Behind the page"),
+  `watermark controls render in browser builds (${fields.join(", ")})`,
 );
+d.check(/No files chosen yet\./.test(title), "empty file selection state is explicit before picking PDFs");
 
-/* ⚠⚠ THE CONTROL for the claim above: if the browser build DID render the
-   configuration fields, the sentence would be wrong and this probe would be
-   describing a build it is not looking at. */
 const inputs = await page.evaluate(() => document.querySelectorAll(".modal input").length);
-d.check(
-  inputs === 0,
-  `THE CONTROL — no configuration inputs are offered in this build (${inputs}); the fields exist only where a batch can run`,
-);
+d.check(inputs >= 4, `configuration inputs are interactive (${inputs} inputs rendered)`);
 
-/* ⚠ And Run must not be enabled behind the explanation. */
+/* ⚠ And Run must stay disabled while 0 files are selected. */
 const runDisabled = await page.evaluate(() =>
   [...document.querySelectorAll(".modal button")].some((b) => /^Run$/.test(b.textContent?.trim() ?? "") && b.disabled),
 );
-d.check(runDisabled, "Run is disabled, not merely unhelpful");
+d.check(runDisabled, "Run stays disabled until files are chosen");
 
 /* ⚠ `report()` adds the page-error check itself — do not duplicate it here. */
-process.exit(await d.report("Automate ▸ Apply Watermark… — the surface exists and the browser degrade explains itself"));
+process.exit(await d.report("Automate ▸ Apply Watermark… — browser BatchDialog controls"));

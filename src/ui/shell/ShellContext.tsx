@@ -132,6 +132,8 @@ export interface ShellApi {
   printPages: () => void;
   /** F13 — File ▸ Export ▸ Image / Text, opened on the named format. */
   exportAs: (format: "png" | "jpg" | "txt" | "html" | "docx" | "pptx" | "xlsx", range?: string) => void;
+  /** File ▸ Export / Document ▸ Extract Schedule / Table: parse plan schedules to CSV/XLSX/Sequence. */
+  extractSchedules: () => void;
   /** Sets ▸ Print Set (§1194). Opens the Print dialog over the active Set. */
   printSet: () => void;
   /** Document ▸ Headers & Footers (§267-271) — open the add/edit dialog. */
@@ -201,8 +203,12 @@ export interface ShellApi {
   openDocument: () => void;
   /** Document ▸ Insert ▸ Layered Pages… — overlay another PDF onto the open doc in a new OCG layer. */
   insertLayeredPages: () => void;
-  /** Open a document from a known path (File ▸ Open Recent, Folder panel). */
-  openRecent: (path: string) => void;
+  /** Open a document from a known path (File ▸ Open Recent, Folder panel, Search hits), optionally jumping to page/rect. */
+  openRecent: (
+    path: string,
+    page?: number,
+    bounds?: { minX: number; minY: number; maxX: number; maxY: number },
+  ) => Promise<string | null> | void;
   /** File ▸ Reopen Files from Last Session (§1662) — reopen the previous
    *  launch's documents, each on the page it was showing. */
   reopenLastSession: () => void;

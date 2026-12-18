@@ -1,7 +1,7 @@
 import type { LineStyle } from "../engine/scene/markup";
 import { normalizeStyle, type CustomLineStyle, type LineStyleSet } from "../engine/palettes/lineStyleSets";
 import { LINE_STYLABLE, normalizeLineStylableType } from "../engine/palettes/lineStylePath";
-import { LINE_STYLE_OPTS } from "./lineStyles";
+import { LINE_STYLE_OPTS, TOOL_DEFAULT_LINE_STYLE_OPTS } from "./lineStyles";
 
 /**
  * The Style dropdown's entries — §725's *"After a new line style is created, it will appear in
@@ -27,8 +27,10 @@ export function lineStyleChoices(
   shape: { lineStyle: LineStyle; customLine?: unknown },
   types: readonly string[],
   sets: readonly LineStyleSet[],
+  opts?: { forDefault?: boolean },
 ): LineStyleChoice[] {
-  const out: LineStyleChoice[] = LINE_STYLE_OPTS.map(({ value, label }) => ({
+  const builtins = opts?.forDefault ? TOOL_DEFAULT_LINE_STYLE_OPTS : LINE_STYLE_OPTS;
+  const out: LineStyleChoice[] = builtins.map(({ value, label }) => ({
     value,
     label,
     patch: { lineStyle: value, dashArray: undefined, customLine: undefined },

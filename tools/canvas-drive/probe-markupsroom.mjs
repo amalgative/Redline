@@ -173,7 +173,7 @@ d.check(/cannot tell the two apart/.test(addTitle), "…and that the room itself
 
 const note = await textOf("mk-displaced-note");
 d.check(note.length > 0, `⚠⚠⚠ the panel says something is displaced without the column on — "${note}"`);
-d.check(/\b1 markup\b/.test(note), "…it carries the COUNT, singular");
+d.check(/\b1\s+(?:local\s+)?markup\b/.test(note), "…it carries the COUNT, singular");
 d.check(/Room column/.test(note), "…and points at where to act, because the column ships off");
 
 /* ── ⚠⚠ the sort separates them ───────────────────────────────────────────── */

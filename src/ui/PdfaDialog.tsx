@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { convertToPdfA3b, type PdfaOutcome, type PdfaReport } from "../engine/pdfa/convertPdfA";
+import { convertToPdfA, convertToPdfA3b, type PdfaOutcome, type PdfaReport, type PdfaStandard } from "../engine/pdfa/convertPdfA";
 import type { FontProblem, PdfaFontSource } from "../engine/pdfa/pdfaFonts";
 import { describeDocumentRefusal, describeFontProblem, describeReport, pageList } from "../engine/pdfa/pdfaText";
 import { useModalEscape } from "./useModalEscape";
@@ -36,14 +36,30 @@ type Phase =
 const NO = "";
 
 export function PdfaDialog({ open, documentName, bake, fonts, producer, onSave, onClose }: Props) {
+  const [standard, setStandard] = useState<PdfaStandard>("PDF/A-3b");
   const [phase, setPhase] = useState<Phase>({ kind: "working" });
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const started = useRef(false);
+  const loadedRef = useRef<{ input: Uint8Array; source: PdfaFontSource } | null>(null);
 
-  const run = async (input: Uint8Array, source: PdfaFontSource, approved: Record<string, string | null>) => {
+  const run = async (
+    input: Uint8Array,
+    source: PdfaFontSource,
+    approved: Record<string, string | null>,
+    targetStandard: PdfaStandard = standard,
+  ) => {
     setPhase({ kind: "working" });
     try {
-      const out = await convertToPdfA3b(input, { producer, nowMs: Date.now(), fonts: source, approved });
+      const baseOpts = {
+        producer,
+        nowMs: Date.now(),
+        fonts: source,
+        approved,
+      };
+      const out =
+        targetStandard === "PDF/A-3b"
+          ? await convertToPdfA3b(input, baseOpts)
+          : await convertToPdfA(input, { ...baseOpts, standard: targetStandard });
       if (out.status === "converted") setPhase({ kind: "done", bytes: out.bytes, report: out.report });
       else if (out.status === "refused") setPhase({ kind: "refused", outcome: out });
       else {
@@ -70,7 +86,8 @@ export function PdfaDialog({ open, documentName, bake, fonts, producer, onSave, 
       setPhase({ kind: "working" });
       try {
         const [input, source] = await Promise.all([bake(), fonts()]);
-        await run(input, source, {});
+        loadedRef.current = { input, source };
+        await run(input, source, {}, standard);
       } catch (e) {
         setPhase({ kind: "error", message: e instanceof Error ? e.message : String(e) });
       }
@@ -92,8 +109,29 @@ export function PdfaDialog({ open, documentName, bake, fonts, producer, onSave, 
         </header>
         <div className="modal-body">
           <p className="hint">
-            Writes a PDF/A-3b archive copy of <strong>{documentName}</strong> (fonts embedded, colors defined, markups preserved). The open document stays unchanged.
+            Writes a {standard} archive copy of <strong>{documentName}</strong> (fonts embedded, colors defined
+            {standard === "PDF/A-3b" ? ", markups preserved" : ", non-PDF/A attachments removed"}). The open document
+            stays unchanged.
           </p>
+          <label className="frow">
+            <span>Archival Standard</span>
+            <select
+              data-testid="pdfa-standard-select"
+              aria-label="Archival Standard"
+              disabled={busy}
+              value={standard}
+              onChange={(e) => {
+                const next = (e.target.value === "PDF/A-2b" ? "PDF/A-2b" : "PDF/A-3b") as PdfaStandard;
+                setStandard(next);
+                if (loadedRef.current) {
+                  void run(loadedRef.current.input, loadedRef.current.source, {}, next);
+                }
+              }}
+            >
+              <option value="PDF/A-3b">PDF/A-3b (Preserves editable markups &amp; attachments)</option>
+              <option value="PDF/A-2b">PDF/A-2b (Strict ISO 19005-2, strips non-PDF/A attachments)</option>
+            </select>
+          </label>
 
           {phase.kind === "working" && <p className="hint" data-pdfa-state="working">Converting…</p>}
 

@@ -721,3 +721,21 @@ test("⚠ the control — a stream nobody reported truncated is not an error", (
     );
   }
 });
+
+each("⚠ every adapter serializes vision ImageBlock attachments cleanly", (a) => {
+  const visionReq: ChatRequest = {
+    ...REQ,
+    messages: [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "Review this sheet crop" },
+          { type: "image", mediaType: "image/png", data: "iVBORw0KGgoAAAANSUhEUg==" },
+        ],
+      },
+    ],
+  };
+  const body = JSON.stringify(a.buildRequest(visionReq));
+  assert.ok(body.includes("iVBORw0KGgoAAAANSUhEUg=="), "base64 image payload must reach provider JSON");
+  assert.ok(body.includes("image/png"), "image MIME type must reach provider JSON");
+});

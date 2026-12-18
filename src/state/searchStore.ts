@@ -11,7 +11,7 @@ import {
 /**
  * Search scopes (Feature_list.md §1330). All six text scopes are live: current
  * document, current page, all open documents, current Set, Recents, and Folder
- * (the last two scan PDFs on disk in the desktop app).
+ * (scanning both open and unopened PDFs/.amed files on desktop and browser).
  */
 export type SearchScope = "document" | "page" | "openDocs" | "set" | "recents" | "folder";
 
@@ -133,11 +133,14 @@ interface SearchStore {
   addVisualHits: (hits: VisualHit[]) => void;
   visualRun: VisualRun | null;
   beginVisual: (run: VisualRun, total: number) => void;
+  /** Informational note for external (Recents/Folder) runs (e.g. skipped/truncated). */
+  externalNote: string | null;
+  setExternalNote: (note: string | null) => void;
   /** Begin a run: clears results and takes ownership of the cancel handle. */
   begin: (run: SearchRun, total: number) => void;
   addHits: (hits: SearchHit[]) => void;
   setProgress: (done: number, total: number) => void;
-  finish: (cancelled: boolean) => void;
+  finish: (cancelled: boolean, runRef?: SearchRun) => void;
   /** Cancel any run and clear results (Clear button / query emptied). */
   reset: () => void;
 }
@@ -145,12 +148,11 @@ interface SearchStore {
 /**
  * Can this result take part in a bulk operation? (§1414, §1414)
  *
- * **Only content-layer hits.** A hit inside a markup has no checkbox at all —
- * the spec is explicit that markup text isn't in the content layer, so it can't
- * be replaced, and a checkbox that silently does nothing is worse than none.
- * Hyperlink Checked follows the same rule so one predicate governs both.
+ * **Only content-layer hits in open documents.** Markup hits and hits from
+ * unopened `file:` documents have no active-document selection to mutate.
  */
-export const isCheckable = (hit: SearchHit): boolean => hit.source === "page";
+export const isCheckable = (hit: SearchHit): boolean =>
+  hit.source === "page" && !hit.docId.startsWith("file:");
 
 export const useSearchStore = create<SearchStore>((set, get) => ({
   query: "",
@@ -171,7 +173,9 @@ export const useSearchStore = create<SearchStore>((set, get) => ({
   templatePreview: null,
   visualResults: [],
   visualRun: null,
+  externalNote: null,
 
+  setExternalNote: (externalNote) => set({ externalNote }),
   setMode: (mode) => set({ mode }),
   setVisual: (patch) => set((s) => ({ visual: { ...s.visual, ...patch } })),
   setTemplate: (template) => set({ template }),
@@ -216,7 +220,7 @@ export const useSearchStore = create<SearchStore>((set, get) => ({
     get().run?.cancel();
     set({
       run, results: [], activeId: null, status: "running",
-      progress: { done: 0, total }, checked: new Set<string>(),
+      progress: { done: 0, total }, checked: new Set<string>(), externalNote: null,
     });
   },
 
@@ -224,19 +228,19 @@ export const useSearchStore = create<SearchStore>((set, get) => ({
 
   setProgress: (done, total) => set({ progress: { done, total } }),
 
-  finish: (cancelled) =>
-    set((s) =>
-      s.status === "running"
-        ? { status: cancelled ? "cancelled" : "done", run: null, visualRun: null }
-        : s,
-    ),
+  finish: (cancelled, runRef) =>
+    set((s) => {
+      if (s.status !== "running") return s;
+      if (runRef && s.run !== runRef) return s;
+      return { status: cancelled ? "cancelled" : "done", run: null, visualRun: null };
+    }),
 
   reset: () => {
     get().run?.cancel();
     get().visualRun?.cancel();
     set({
       results: [], visualResults: [], activeId: null, status: "idle",
-      progress: { done: 0, total: 0 }, run: null, visualRun: null, checked: new Set<string>(),
+      progress: { done: 0, total: 0 }, run: null, visualRun: null, checked: new Set<string>(), externalNote: null,
     });
   },
 }));

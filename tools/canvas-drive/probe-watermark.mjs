@@ -107,7 +107,7 @@ async function menu(top, ...items) {
      * a chevron, a hover-toggle, and now a shortcut.
      */
     const row = page
-      .getByRole("button", { name: new RegExp(`^${items[i]}\\s*(▸)?(\\s+\\S+)?$`) })
+      .getByRole("menuitem", { name: new RegExp(`^${items[i]}\\s*(▸)?(\\s+\\S+)?$`) })
       .first();
     /**
      * ⚠⚠ **A PARENT IS HOVERED, NEVER CLICKED — clicking one CLOSES it.**
@@ -129,9 +129,11 @@ async function menu(top, ...items) {
 
 await menu("Document", "Watermark", "Add…");
 const dialog = page.getByRole("button", { name: /^Apply$/ });
+await dialog.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 d.check(await dialog.count() > 0, "Document ▸ Watermark ▸ Add… opens a dialog with Apply");
 
 const textBox = page.getByLabel("Watermark text");
+await textBox.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 d.check(await textBox.count() > 0, "…and the dialog offers a text field");
 
 /* ── 2 · configure it the way the row describes ───────────────────────────── */

@@ -658,6 +658,66 @@ function updateCalculationOrder(doc: PDFDocument, field: PDFDict, include: boole
   }
 }
 
+function fieldFullName(dict: PDFDict): string {
+  const parts: string[] = [];
+  let cur: PDFDict | undefined = dict;
+  for (let i = 0; cur && i < 16; i++) {
+    const t = cur.lookup(PDFName.of("T"));
+    if (t instanceof PDFString || t instanceof PDFHexString) parts.unshift(t.decodeText());
+    const p: unknown = cur.lookup(PDFName.of("Parent"));
+    cur = p instanceof PDFDict ? p : undefined;
+  }
+  return parts.join(".");
+}
+
+/** Reorder `/AcroForm /CO` calculation order array to match `orderedNames` (refuses signed PDFs). */
+export async function setCalculationOrder(pdf: ArrayBuffer, orderedNames: readonly string[]): Promise<Uint8Array> {
+  await assertNotSigned(pdf, "Reordering form calculation order");
+  const doc = await PDFDocument.load(pdf, { updateMetadata: false, throwOnInvalidObject: false });
+  const acro = doc.context.lookupMaybe(doc.catalog.get(PDFName.of("AcroForm")), PDFDict);
+  if (!acro) return doc.save();
+
+  const refByName = new Map<string, PDFRef>();
+  for (const [ref, obj] of doc.context.enumerateIndirectObjects()) {
+    if (!(obj instanceof PDFDict)) continue;
+    if (!obj.has(PDFName.of("T"))) continue;
+    const nm = fieldFullName(obj);
+    if (nm) refByName.set(nm, ref);
+  }
+  const existing = acro.lookupMaybe(PDFName.of("CO"), PDFArray);
+  const existingRefs = existing ? existing.asArray().filter((r): r is PDFRef => r instanceof PDFRef) : [];
+  const nextRefs: PDFRef[] = [];
+  const seen = new Set<string>();
+  for (const name of orderedNames) {
+    const ref = refByName.get(name);
+    if (ref && !seen.has(String(ref))) {
+      seen.add(String(ref));
+      nextRefs.push(ref);
+    }
+  }
+  for (const ref of existingRefs) {
+    if (!seen.has(String(ref))) nextRefs.push(ref);
+  }
+  if (nextRefs.length > 0) acro.set(PDFName.of("CO"), doc.context.obj(nextRefs as never));
+  else acro.delete(PDFName.of("CO"));
+  return doc.save();
+}
+
+/** Set `/Tabs` on a PDF page (`/R` = Row, `/C` = Column, `/S` = Structure) to persist real PDF tab order. */
+export async function setPageTabOrder(
+  pdf: ArrayBuffer,
+  pageIndex: number,
+  mode: "R" | "C" | "S" | null,
+): Promise<Uint8Array> {
+  await assertNotSigned(pdf, "Changing page tab order");
+  const doc = await PDFDocument.load(pdf, { updateMetadata: false, throwOnInvalidObject: false });
+  const page = doc.getPages()[pageIndex];
+  if (!page) return doc.save();
+  if (!mode) page.node.delete(PDFName.of("Tabs"));
+  else page.node.set(PDFName.of("Tabs"), PDFName.of(mode));
+  return doc.save();
+}
+
 /**
  * Mark a field required, or not (`/Ff` bit 2).
  *

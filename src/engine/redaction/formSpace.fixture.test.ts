@@ -127,6 +127,14 @@ const CASES: Case[] = [
   { name: "⚠⚠⚠ a ROTATED /Matrix — and the MULTIPLY ORDER",
     rect: [40, 40, 240, 240], bbox: [0, 0, 100, 100],
     matrix: [Math.cos(0.4), Math.sin(0.4), -Math.sin(0.4), Math.cos(0.4), 0, 0], box: [20, 20, 40, 40] },
+  { name: "⚠⚠⚠ OBLIQUE 30deg ROTATION + ANISOTROPIC SCALE — non-origin BBox & 2:1 /Rect",
+    rect: [30, 50, 230, 150], bbox: [10, 20, 110, 120],
+    matrix: [
+      1.5 * Math.cos(Math.PI / 6), 1.5 * Math.sin(Math.PI / 6),
+      -0.8 * Math.sin(Math.PI / 6), 0.8 * Math.cos(Math.PI / 6),
+      5, -10,
+    ],
+    box: [35, 45, 30, 25] },
 ];
 
 for (const c of CASES) {
@@ -176,4 +184,52 @@ test("⚠ markInFormSpace round-trips a mark through a skewed fitting", () => {
 
 test("⚠ a degenerate BBox is refused rather than fitted to Infinity", () => {
   assert.equal(appearanceToPage({ x0: 0, y0: 0, x1: 10, y1: 10 }, { x0: 5, y0: 5, x1: 5, y1: 40 }, [1, 0, 0, 1, 0, 0]), null);
+});
+
+test("⚠⚠ 5-mutation discriminator control on oblique + anisotropic appearance transform", async () => {
+  const c = CASES[6]!;
+  const truth = predict(c);
+  const boxRect = { x0: c.box[0], y0: c.box[1], x1: c.box[0] + c.box[2], y1: c.box[1] + c.box[3] };
+  const targetRect = { x0: c.rect[0], y0: c.rect[1], x1: c.rect[2], y1: c.rect[3] };
+  const bbox = { x0: c.bbox[0], y0: c.bbox[1], x1: c.bbox[2], y1: c.bbox[3] };
+
+  const shiftOf = (pred: { x0: number; y0: number; x1: number; y1: number }) =>
+    Math.max(
+      Math.abs(pred.x0 - truth.x0),
+      Math.abs(pred.y0 - truth.y0),
+      Math.abs(pred.x1 - truth.x1),
+      Math.abs(pred.y1 - truth.y1),
+    );
+
+  /* Mutation 1: ignore /Matrix (treat as identity) */
+  const mNoMat = appearanceToPage(targetRect, bbox, [1, 0, 0, 1, 0, 0])!;
+  const p1 = transformedBounds(boxRect, mNoMat);
+  assert.ok(shiftOf({ x0: p1.x0, x1: p1.x1, y0: PAGE - p1.y1, y1: PAGE - p1.y0 }) > 5, "mutation 1 must diverge");
+
+  /* Mutation 2: ignore non-origin BBox offset */
+  const mZeroBBox = appearanceToPage(targetRect, { x0: 0, y0: 0, x1: 100, y1: 100 }, c.matrix)!;
+  const p2 = transformedBounds(boxRect, mZeroBBox);
+  assert.ok(shiftOf({ x0: p2.x0, x1: p2.x1, y0: PAGE - p2.y1, y1: PAGE - p2.y0 }) > 5, "mutation 2 must diverge");
+
+  /* Mutation 3: force isotropic scaling (lose 2:1 /Rect aspect ratio) */
+  const mIso = appearanceToPage({ x0: 30, y0: 50, x1: 130, y1: 150 }, bbox, c.matrix)!;
+  const p3 = transformedBounds(boxRect, mIso);
+  assert.ok(shiftOf({ x0: p3.x0, x1: p3.x1, y0: PAGE - p3.y1, y1: PAGE - p3.y0 }) > 5, "mutation 3 must diverge");
+
+  /* Mutation 4: negate rotation angle (-30deg vs +30deg) */
+  const mNegRot = appearanceToPage(targetRect, bbox, [
+    1.5 * Math.cos(-Math.PI / 6), 1.5 * Math.sin(-Math.PI / 6),
+    -0.8 * Math.sin(-Math.PI / 6), 0.8 * Math.cos(-Math.PI / 6),
+    5, -10,
+  ])!;
+  const p4 = transformedBounds(boxRect, mNegRot);
+  assert.ok(shiftOf({ x0: p4.x0, x1: p4.x1, y0: PAGE - p4.y1, y1: PAGE - p4.y0 }) > 5, "mutation 4 must diverge");
+
+  /* Mutation 5: use only two opposite corners instead of all four corners under rotation */
+  const mReal = appearanceToPage(targetRect, bbox, c.matrix)!;
+  const pt = (x: number, y: number): [number, number] => [mReal[0] * x + mReal[2] * y + mReal[4], mReal[1] * x + mReal[3] * y + mReal[5]];
+  const c0 = pt(boxRect.x0, boxRect.y0);
+  const c1 = pt(boxRect.x1, boxRect.y1);
+  const twoCorner = { x0: Math.min(c0[0], c1[0]), x1: Math.max(c0[0], c1[0]), y0: PAGE - Math.max(c0[1], c1[1]), y1: PAGE - Math.min(c0[1], c1[1]) };
+  assert.ok(shiftOf(twoCorner) > 5, "mutation 5 (two-corner approximation under 30deg rotation) must diverge");
 });

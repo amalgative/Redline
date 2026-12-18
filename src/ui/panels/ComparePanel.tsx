@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useReducer, useState } from "react";
 import { PanelTitle } from "./PanelTitle";
-import { DeleteMarkupsCommand } from "../../engine/commands/markupCommands";
+import { AddMarkupsCommand, DeleteMarkupsCommand } from "../../engine/commands/markupCommands";
 import { history } from "../../engine/commands/history";
 import { collectCompareDiffs, type CompareDiffItem, type CompareDiffKind } from "../../engine/compare/compareDiffList";
-import { docRegistry } from "../../engine/documents/registry";
+import { allMarkups, pairByLabel, runCompare } from "../../engine/compare/compareRun";
+import { openDocSource } from "../../engine/compare/rasterSource";
+import { docRegistry, ensurePageLabels } from "../../engine/documents/registry";
 import { buildOverlayPdf, type OverlayLayer } from "../../engine/pages/overlay";
 import { revealOnPage } from "../../engine/viewport/revealOnPage";
 import { bus } from "../../ipc/bus";
@@ -102,6 +104,51 @@ export function ComparePanel(_props?: { api?: unknown }) {
     if (toRemoveIds.length > 0) {
       history.execute(new DeleteMarkupsCommand(activeDocId, toRemoveIds));
       setNote(`Cleared ${toRemoveIds.length} Compare cloud(s).`);
+    }
+  };
+
+  const cloudAllDiffs = async () => {
+    if (documents.length < 2 || busy) return;
+    const revisedDoc = documents.find((d) => d.id === activeDocId) ?? documents[0];
+    const origDoc = documents.find((d) => d.id !== revisedDoc?.id);
+    if (!origDoc || !revisedDoc) return;
+    setBusy(true);
+    setNote(null);
+    try {
+      await Promise.all([ensurePageLabels(origDoc.id), ensurePageLabels(revisedDoc.id)]);
+      const origLabels = docRegistry.get(origDoc.id)?.pageLabels;
+      const revLabels = docRegistry.get(revisedDoc.id)?.pageLabels;
+      const hasCustomLabels =
+        (origLabels?.some((l) => !!l?.trim()) ?? false) &&
+        (revLabels?.some((l) => !!l?.trim()) ?? false);
+      const { pairs } = hasCustomLabels
+        ? pairByLabel(origLabels, origDoc.pageCount, revLabels, revisedDoc.pageCount)
+        : pairByLabel(null, origDoc.pageCount, null, revisedDoc.pageCount);
+      if (pairs.length === 0) {
+        setNote("No matching pages found to compare.");
+        return;
+      }
+      const summary = await new Promise<import("../../engine/compare/compareRun").CompareSummary>((resolve) => {
+        runCompare(
+          {
+            original: openDocSource(origDoc.id, origDoc.pageCount),
+            revised: openDocSource(revisedDoc.id, revisedDoc.pageCount),
+            pages: pairs,
+            autoAlign: true,
+            author: "Compare",
+          },
+          { onProgress: () => undefined, onDone: resolve },
+        );
+      });
+      const marks = allMarkups(summary);
+      if (marks.length > 0) {
+        history.execute(new AddMarkupsCommand(revisedDoc.id, marks));
+        setNote(`Added ${marks.length} revision cloud(s) to ${revisedDoc.name}.`);
+      } else {
+        setNote("No visual differences detected between open sheets.");
+      }
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -209,6 +256,16 @@ export function ComparePanel(_props?: { api?: unknown }) {
             <div className="pnl-btnrow">
               <button type="button" className="pnl-btn" onClick={() => shell.compareDocuments()}>
                 Compare Documents…
+              </button>
+              <button
+                type="button"
+                className="pnl-btn"
+                data-testid="compare-auto-cloud-btn"
+                disabled={documents.length < 2 || busy}
+                title={documents.length < 2 ? "Open at least 2 documents to auto-cloud differences" : "Compare open documents and cloud all differences"}
+                onClick={() => void cloudAllDiffs()}
+              >
+                {busy ? "Clouding…" : "Cloud All Differences"}
               </button>
               <button
                 type="button"

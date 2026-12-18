@@ -175,7 +175,7 @@ d.check((await shownSets()).length === 0, "every tool set can be hidden at once"
 const note = await d.page.evaluate(
   () => [...document.querySelectorAll(".pnl-note")].map((e) => e.innerText).join(" "),
 );
-d.check(/every tool set is hidden/i.test(note), `…and the empty panel SAYS so (“${note.trim().slice(0, 60)}…”)`);
+d.check(/(?:every|all) tool sets? (?:is|are) hidden/i.test(note), `…and the empty panel SAYS so (“${note.trim().slice(0, 60)}…”)`);
 d.check(/tool sets/i.test(note), "…and names the menu that gets out of it");
 
 await openSetsMenu();

@@ -248,21 +248,95 @@ function cleanNumberText(n: number): string {
 }
 
 /**
+ * Topologically order calculated field names from dependency edges (`calc.sources`
+ * and `getField("...")` references in `calculateJs`), honoring `coOrder` and falling
+ * back cleanly when cycles exist.
+ */
+export function orderCalculatedFields(
+  specs: ReadonlyMap<string, FieldActionSpec>,
+  coOrder: readonly string[] = [],
+): string[] {
+  const nodes: string[] = [];
+  const nodeSet = new Set<string>();
+  const addNode = (n: string) => {
+    const spec = specs.get(n);
+    if (!spec || (!spec.calc?.sources?.length && !spec.calculateJs) || nodeSet.has(n)) return;
+    nodeSet.add(n);
+    nodes.push(n);
+  };
+  for (const n of coOrder) addNode(n);
+  for (const n of specs.keys()) addNode(n);
+  if (nodes.length <= 1) return nodes;
+
+  const depsOf = new Map<string, Set<string>>();
+  const dependentsOf = new Map<string, Set<string>>();
+  for (const n of nodes) {
+    depsOf.set(n, new Set());
+    dependentsOf.set(n, new Set());
+  }
+
+  const getFieldRe = /\bgetField\(\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')\s*\)/g;
+  for (const n of nodes) {
+    const spec = specs.get(n)!;
+    const refs = new Set<string>(spec.calc?.sources ?? []);
+    if (spec.calculateJs) {
+      let m: RegExpExecArray | null;
+      getFieldRe.lastIndex = 0;
+      while ((m = getFieldRe.exec(spec.calculateJs)) !== null) {
+        const ref = m[1] ?? m[2] ?? "";
+        if (ref) refs.add(ref);
+      }
+    }
+    for (const dep of refs) {
+      if (dep !== n && nodeSet.has(dep)) {
+        depsOf.get(n)!.add(dep);
+        dependentsOf.get(dep)!.add(n);
+      }
+    }
+  }
+
+  const indeg = new Map<string, number>();
+  for (const n of nodes) indeg.set(n, depsOf.get(n)!.size);
+
+  const ordered: string[] = [];
+  const visited = new Set<string>();
+  const queue = nodes.filter((n) => (indeg.get(n) ?? 0) === 0);
+
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (visited.has(cur)) continue;
+    visited.add(cur);
+    ordered.push(cur);
+    for (const dep of dependentsOf.get(cur) ?? []) {
+      const nextDeg = (indeg.get(dep) ?? 1) - 1;
+      indeg.set(dep, nextDeg);
+      if (nextDeg === 0 && !visited.has(dep)) queue.push(dep);
+    }
+  }
+
+  for (const n of nodes) {
+    if (!visited.has(n)) ordered.push(n);
+  }
+  return ordered;
+}
+
+/**
  * Compute updated field values for all calculated fields in `specs` given the
- * current field values map. Runs up to 8 passes so dependent totals settle and
- * cyclic references terminate safely.
+ * current field values map. Evaluates in topological order up to 8 passes so
+ * dependent totals settle and cyclic references terminate safely.
  */
 export function evaluateCalculations(
   values: Readonly<Record<string, string>>,
   specs: ReadonlyMap<string, FieldActionSpec>,
 ): Record<string, string> {
   const next: Record<string, string> = { ...values };
-  const calcEntries = [...specs.entries()].filter(([, spec]) => spec.calc && spec.calc.sources.length > 0);
-  if (calcEntries.length === 0) return next;
+  const calcOrder = orderCalculatedFields(specs).filter((n) => specs.get(n)?.calc && specs.get(n)!.calc!.sources.length > 0);
+  if (calcOrder.length === 0) return next;
 
   for (let pass = 0; pass < 8; pass++) {
     let changed = false;
-    for (const [name, spec] of calcEntries) {
+    for (const name of calcOrder) {
+      const spec = specs.get(name)!;
       const calc = spec.calc!;
       const nums: number[] = [];
       for (const src of calc.sources) {
@@ -406,6 +480,12 @@ export function readCalcOrder(doc: PDFDocument): string[] {
     if (name && !out.includes(name)) out.push(name);
   }
   return out;
+}
+
+/** Load a PDF from bytes and read `/AcroForm /CO` field calculation order. */
+export async function readDocCalcOrder(pdf: ArrayBuffer): Promise<string[]> {
+  const doc = await PDFDocument.load(pdf, { updateMetadata: false, throwOnInvalidObject: false });
+  return readCalcOrder(doc);
 }
 
 /** Read declarative `/AA` format and calculation actions from PDF bytes. */

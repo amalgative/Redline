@@ -187,3 +187,132 @@ test("OAuth REST providers (Google Drive, OneDrive, Dropbox, Procore, ACC) norma
   });
   assert.deepEqual(acc.map((r) => r.name), ["Structural", "S1.pdf"]);
 });
+
+test("Box connector lists folders/docs, downloads bytes with ETag, and enforces If-Match 412 conflict check", async () => {
+  clearMemoryCloudSecrets();
+  const conn: CloudConnectionConfig = { id: "box1", name: "Box CDE", kind: "box", baseUrl: "https://box.test/2.0" };
+  const calls: { url: string; method: string; ifMatch: string | null }[] = [];
+  const boxFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    const h = new Headers(init?.headers);
+    const u = String(url);
+    calls.push({ url: u, method: init?.method ?? "GET", ifMatch: h.get("If-Match") });
+    if (u.endsWith("/items?fields=id,name,type,size,etag,modified_at&limit=1000")) {
+      return new Response(
+        JSON.stringify({
+          entries: [
+            { id: "10", name: "Submittals", type: "folder" },
+            { id: "20", name: "M-101.pdf", type: "file", size: 4096, etag: "rev3" },
+            { id: "30", name: "notes.docx", type: "file", size: 120 },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    if (init?.method === "POST") {
+      return new Response(null, { status: 412, statusText: "Precondition Failed" });
+    }
+    return new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46]), {
+      status: 200,
+      headers: { ETag: '"rev3"' },
+    });
+  }) as typeof fetch;
+
+  const list = await listCloudDirectory(formatCloudPath("box1", "/"), {
+    connections: [conn],
+    secret: { token: "box-tok" },
+    fetchImpl: boxFetch,
+  });
+  assert.deepEqual(
+    list.map((e) => [e.name, e.isDir, e.path]),
+    [
+      ["Submittals", true, "cloud:box1/folder:10"],
+      ["M-101.pdf", false, "cloud:box1/file:20"],
+    ],
+  );
+
+  const fileUri = list[1]!.path;
+  const buf = await readCloudBytes(fileUri, { connections: [conn], secret: { token: "box-tok" }, fetchImpl: boxFetch });
+  assert.equal(buf.byteLength, 4);
+  await assert.rejects(
+    writeCloudBytes(fileUri, new Uint8Array([1, 2, 3]), "application/pdf", {
+      connections: [conn],
+      secret: { token: "box-tok" },
+      fetchImpl: boxFetch,
+    }),
+    /ETag mismatch/i,
+  );
+  assert.equal(calls[calls.length - 1]?.ifMatch, '"rev3"');
+});
+
+test("ProjectWise WSG and iTwin Storage connectors list, read, and validate schema metadata cleanly", async () => {
+  const parsed = CloudConnectionSchema.parse({
+    id: "pw1",
+    name: "PW WSG",
+    kind: "projectwise",
+    baseUrl: "https://pw.test/ws/v2.8",
+    projectId: "ds-1",
+    token: "drop-me",
+  }) as Record<string, unknown>;
+  assert.equal(parsed.kind, "projectwise");
+  assert.equal(parsed.token, undefined);
+
+  const wsgConn: CloudConnectionConfig = {
+    id: "pw1",
+    name: "PW WSG",
+    kind: "projectwise",
+    baseUrl: "https://pw.test/ws/v2.8",
+    projectId: "ds-1",
+  };
+  const wsgFetch = (async (url: string | URL | Request) => {
+    const u = String(url);
+    if (u.includes("/PW_WSG/Project")) {
+      return new Response(JSON.stringify({ instances: [{ instanceId: "g-dir", properties: { Name: "Civil" } }] }), { status: 200 });
+    }
+    if (u.includes("/PW_WSG/Document?")) {
+      return new Response(
+        JSON.stringify({ instances: [{ instanceId: "g-doc", properties: { FileName: "C-101.pdf", FileSize: 8192 } }] }),
+        { status: 200 },
+      );
+    }
+    return new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d]), { status: 200, headers: { ETag: '"pw-v1"' } });
+  }) as typeof fetch;
+
+  const entries = await listCloudDirectory(formatCloudPath("pw1", "/"), {
+    connections: [wsgConn],
+    secret: { token: "pw-tok" },
+    fetchImpl: wsgFetch,
+  });
+  assert.deepEqual(entries.map((e) => [e.name, e.isDir, e.path]), [
+    ["Civil", true, "cloud:pw1/folder:g-dir"],
+    ["C-101.pdf", false, "cloud:pw1/file:g-doc"],
+  ]);
+  const bytes = await readCloudBytes(entries[1]!.path, {
+    connections: [wsgConn],
+    secret: { token: "pw-tok" },
+    fetchImpl: wsgFetch,
+  });
+  assert.equal(bytes.byteLength, 5);
+
+  const itwinConn: CloudConnectionConfig = {
+    id: "pw2",
+    name: "iTwin",
+    kind: "projectwise",
+    baseUrl: "https://api.bentley.com/storage",
+    projectId: "itwin-99",
+  };
+  const itwinEntries = await listCloudDirectory(formatCloudPath("pw2", "/"), {
+    connections: [itwinConn],
+    secret: { token: "itwin-tok" },
+    fetchImpl: (async () =>
+      new Response(
+        JSON.stringify({
+          items: [
+            { id: "fld-1", type: "folder", displayName: "Bridges" },
+            { id: "fil-1", type: "file", displayName: "S-201.pdf", size: 512 },
+          ],
+        }),
+        { status: 200 },
+      )) as typeof fetch,
+  });
+  assert.deepEqual(itwinEntries.map((e) => e.name), ["Bridges", "S-201.pdf"]);
+});

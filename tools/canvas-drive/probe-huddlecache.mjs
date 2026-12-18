@@ -77,7 +77,7 @@ d.check(back.found && back.same && back.size === put.size, `…and comes back by
 
 await page.getByRole("button", { name: "File", exact: true }).click();
 await page.waitForTimeout(300);
-await page.getByRole("button", { name: /^Settings/ }).first().click();
+await page.getByRole("menuitem", { name: /^Settings/ }).first().click();
 await page.waitForTimeout(800);
 await page.getByRole("button", { name: "Connections", exact: true }).click();
 await page.waitForTimeout(300);

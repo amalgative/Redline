@@ -427,6 +427,11 @@ test("⚠⚠ every MarkupMeta field is swept, or exempted by name", () => {
     photos: "site photo payloads live in the .amed project and Markups Summary PDF appendix rather than XFDF streams",
     audioNotes: "voice note audio payloads live in the .amed project and Markups Summary PDF details rather than XFDF streams",
     videos: "field video clip payloads live in the .amed project and Markups Summary PDF details rather than XFDF streams",
+    punch: "structured field punch metadata lives in amalgative-markups.json and Punch List PDF reports rather than XFDF streams",
+    assemblyId: "parametric takeoff assembly link ID lives in amalgative-markups.json and .amed rather than ISO XFDF annotation XML",
+    bimElementId: "linked 3D BIM element ID lives in amalgative-markups.json and .amed rather than ISO XFDF annotation XML",
+    bimPinId: "linked 3D Issue Pin ID lives in amalgative-markups.json and .amed rather than ISO XFDF annotation XML",
+    bimViewpointId: "linked 3D BCF Viewpoint ID lives in amalgative-markups.json and .amed rather than ISO XFDF annotation XML",
     /**
      * ⚠⚠ **NOT COVERED, AND NOT CARRIED — `xfdf.ts` mentions `custom` zero
      * times.** A user's own Markups List column values are dropped silently on

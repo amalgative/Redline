@@ -670,7 +670,7 @@ export function registerDocumentAndExportActions(): void {
     name: "security.set",
     title: "Protect a document with a password",
     description:
-      "SECURITY_SET: write a NEW, encrypted copy of the open document \u2014 AES-256 (V5/R6), with the eight PDF permissions set as asked. Call this when the user wants to protect, restrict, lock or password-protect a drawing before issuing it. \u26a0\u26a0 COPY-NOW: this does NOT change the open document, which keeps its markups; it produces a separate protected file. \u26a0\u26a0\u26a0 MARKUPS INSIDE THE OUTPUT CANNOT BE READ BACK BY THIS APP \u2014 not 'may not': re-opening the protected file with the correct password recovers the pages and NONE of the editable markups, because pdf-lib cannot decrypt and the bundled PDF reader cannot enumerate a name tree. Keep the unprotected original if the markups matter. \u26a0 OMIT userPassword (or pass an empty string) for the common case: a file that opens with NO prompt and still enforces the permissions \u2014 that is what 'restrict printing' means. An ownerPassword is REQUIRED, because permissions with nothing protecting them are not a restriction. \u26a0 Permissions default to ALLOWED; name only what to deny. \u26a0 Omit outputPath to get the bytes back instead of writing anywhere.",
+      "SECURITY_SET: write a NEW, encrypted copy of the open document \u2014 AES-256 (V5/R6), with the eight PDF permissions set as asked. Call this when the user wants to protect, restrict, lock or password-protect a drawing before issuing it. \u26a0\u26a0 COPY-NOW: this does NOT change the open document, which keeps its markups; it produces a separate protected file. \u26a0 MARKUPS INSIDE THE PROTECTED COPY RECOVER IN MEMORY when re-opened in Redline with the correct password (or no open prompt for permissions-only copies), though plain third-party readers still cannot edit Redline's embedded markup stream \u2014 keep the unprotected original for direct in-place saves. \u26a0 OMIT userPassword (or pass an empty string) for the common case: a file that opens with NO prompt and still enforces the permissions \u2014 that is what 'restrict printing' means. An ownerPassword is REQUIRED, because permissions with nothing protecting them are not a restriction. \u26a0 Permissions default to ALLOWED; name only what to deny. \u26a0 Omit outputPath to get the bytes back instead of writing anywhere.",
     kind: "effect",
     /**
      * ⚠⚠ **The two passwords are never written into a recorded macro.** A macro
@@ -839,6 +839,16 @@ export function registerDocumentAndExportActions(): void {
       system: z.string().optional(),
       maxTokens: z.number().int().positive().optional(),
       effort: z.enum(["low", "medium", "high"]).optional(),
+      images: z
+        .array(
+          z.object({
+            mediaType: z.enum(["image/png", "image/jpeg", "image/webp"]),
+            data: z.string().min(1),
+            label: z.string().optional(),
+          }),
+        )
+        .max(4)
+        .optional(),
     }),
     handler: async (p) => aiAsk(p),
   });
@@ -873,6 +883,16 @@ export function registerDocumentAndExportActions(): void {
       maxSteps: z.number().int().positive().optional(),
       maxTokens: z.number().int().positive().optional(),
       effort: z.enum(["low", "medium", "high"]).optional(),
+      images: z
+        .array(
+          z.object({
+            mediaType: z.enum(["image/png", "image/jpeg", "image/webp"]),
+            data: z.string().min(1),
+            label: z.string().optional(),
+          }),
+        )
+        .max(4)
+        .optional(),
     }),
     handler: async (p) => aiRunProfile(p),
   });

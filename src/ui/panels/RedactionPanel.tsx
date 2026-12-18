@@ -14,6 +14,44 @@ import { PanelMenu, actionItem, usePanelMenu } from "./panelMenu";
 import { docRegistry, replaceDocumentBytes } from "../../engine/documents/registry";
 import { bus } from "../../ipc/bus";
 import { applyRedactions, type ApplyRedactionsResult, type DocumentMark } from "../../engine/redaction/applyRedactions";
+import type { RasterDecoder } from "../../engine/redaction/maskImagePixels";
+
+const decodeBrowserRasterImage: RasterDecoder = async (bytes, mime) => {
+  if (typeof createImageBitmap !== "function") return null;
+  try {
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    const bmp = await createImageBitmap(new Blob([copy], { type: mime }));
+    try {
+      const width = bmp.width;
+      const height = bmp.height;
+      if (width <= 0 || height <= 0) return null;
+      if (typeof OffscreenCanvas !== "undefined") {
+        const canvas = new OffscreenCanvas(width, height);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return null;
+        ctx.drawImage(bmp, 0, 0);
+        const data = ctx.getImageData(0, 0, width, height).data;
+        return { width, height, rgba: new Uint8Array(data.buffer, data.byteOffset, data.byteLength) };
+      }
+      if (typeof document !== "undefined") {
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return null;
+        ctx.drawImage(bmp, 0, 0);
+        const data = ctx.getImageData(0, 0, width, height).data;
+        return { width, height, rgba: new Uint8Array(data.buffer, data.byteOffset, data.byteLength) };
+      }
+      return null;
+    } finally {
+      bmp.close();
+    }
+  } catch {
+    return null;
+  }
+};
 import { SearchRedact } from "./SearchRedact";
 
 /**
@@ -162,7 +200,9 @@ export function RedactionPanel({ api }: { api: DockviewPanelApi }) {
           ...(rotation ? { rotation } : {}),
         };
       });
-      const result = await applyRedactions(new Uint8Array(source), docMarks);
+      const result = await applyRedactions(new Uint8Array(source), docMarks, {
+        decodeRasterImage: decodeBrowserRasterImage,
+      });
       ownWrite.current = true;
       // ⚠ EXACTLY these bytes, never `.buffer.slice(0)` — see `sourceHygiene.test.ts`.
       const out = result.bytes;
@@ -338,6 +378,7 @@ export function RedactionPanel({ api }: { api: DockviewPanelApi }) {
         <>
           <p className="pnl-note">
             Redacted {report.pagesApplied} page{report.pagesApplied === 1 ? "" : "s"}
+            {report.imagesMasked > 0 ? `, masked ${report.imagesMasked} scanned image${report.imagesMasked === 1 ? "" : "s"}` : ""}
             {report.annotsRemoved > 0 ? `, removed ${report.annotsRemoved} annotation${report.annotsRemoved === 1 ? "" : "s"}` : ""}
             {/* ⚠⚠ §34 — A DESCRIPTION OF REDACTED CONTENT IS SOMETHING TAKEN, so it is
                 reported like the annotations rather than done quietly. A tagged figure's
@@ -345,6 +386,9 @@ export function RedactionPanel({ api }: { api: DockviewPanelApi }) {
                 saved file with the picture gone (`docs/SPIKE_A11Y.md` §2). */}
             {report.altTextsStripped > 0
               ? `, stripped ${report.altTextsStripped} alt-text description${report.altTextsStripped === 1 ? "" : "s"}`
+              : ""}
+            {report.pieceInfoStripped > 0
+              ? `, purged ${report.pieceInfoStripped} PieceInfo block${report.pieceInfoStripped === 1 ? "" : "s"}`
               : ""}
             .{" "}Save the document to keep the change.
           </p>

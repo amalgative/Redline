@@ -1,6 +1,15 @@
 import { PDFArray, PDFDict, PDFDocument, PDFName } from "pdf-lib";
 import { MARKUPS_ATTACHMENT } from "../export/pdf/payloadData";
-import { addOutputIntent, describeAttachments, writeFileId, writeMetadata, type AttachmentFacts } from "./pdfaDocument";
+import {
+  addOutputIntent,
+  describeAttachments,
+  stripEmbeddedAttachments,
+  writeFileId,
+  writeMetadata,
+  type AttachmentFacts,
+  type PdfaStandard,
+} from "./pdfaDocument";
+export type { PdfaStandard };
 import { embedFonts, type FontOutcome, type FontProblem, type PdfaFontSource } from "./pdfaFonts";
 
 /**
@@ -17,10 +26,11 @@ import { embedFonts, type FontOutcome, type FontProblem, type PdfaFontSource } f
 export type DocumentRefusal = "encrypted" | "javascript";
 
 export interface PdfaReport {
-  standard: "PDF/A-3b";
+  standard: PdfaStandard;
   outputIntent: "added" | "kept";
   fonts: FontOutcome[];
   attachments: AttachmentFacts[];
+  attachmentsStripped?: number;
 }
 
 export type PdfaOutcome =
@@ -45,16 +55,19 @@ function byFont(problems: FontProblem[]): FontProblem[] {
   return [...out.values()];
 }
 
-export async function convertToPdfA3b(
+export async function convertToPdfA(
   bytes: Uint8Array,
   opts: {
     producer: string;
     nowMs: number;
     fonts: PdfaFontSource;
+    /** Target archival standard (defaults to PDF/A-3b so editable markups remain attached). */
+    standard?: PdfaStandard;
     /** The user's answers: a font's name → the lookalike family, or null for "no". */
     approved?: Readonly<Record<string, string | null>>;
   },
 ): Promise<PdfaOutcome> {
+  const standard: PdfaStandard = opts.standard ?? "PDF/A-3b";
   // ⚠ Loaded WITH `ignoreEncryption` and then asked, rather than catching pdf-lib's
   // EncryptedPDFError: that `instanceof` failed under the test runner (measured —
   // the throw escaped the catch), and a refusal must not depend on class identity.
@@ -81,15 +94,39 @@ export async function convertToPdfA3b(
   if (questions.length) return { status: "question", fonts: questions };
 
   const outputIntent = addOutputIntent(doc);
-  writeMetadata(doc, opts.producer, opts.nowMs);
-  const attachments = describeAttachments(doc, opts.nowMs, MARKUPS_ATTACHMENT);
+  writeMetadata(doc, opts.producer, opts.nowMs, standard);
+  let attachments: AttachmentFacts[] = [];
+  let attachmentsStripped = 0;
+  if (standard === "PDF/A-2b") {
+    attachmentsStripped = stripEmbeddedAttachments(doc);
+  } else {
+    attachments = describeAttachments(doc, opts.nowMs, MARKUPS_ATTACHMENT);
+    // ⚠ Unused so far but kept honest: an /AF array left EMPTY is not a PDF/A-3 error,
+    // and one is only written when there were attachments.
+    if (!attachments.length && doc.catalog.lookupMaybe(PDFName.of("AF"), PDFArray)?.size() === 0) doc.catalog.delete(PDFName.of("AF"));
+  }
   writeFileId(doc, bytes);
-  // ⚠ Unused so far but kept honest: an /AF array left EMPTY is not a PDF/A-3 error,
-  // and one is only written when there were attachments.
-  if (!attachments.length && doc.catalog.lookupMaybe(PDFName.of("AF"), PDFArray)?.size() === 0) doc.catalog.delete(PDFName.of("AF"));
   return {
     status: "converted",
     bytes: await doc.save(),
-    report: { standard: "PDF/A-3b", outputIntent, fonts: fonts.done, attachments },
+    report: {
+      standard,
+      outputIntent,
+      fonts: fonts.done,
+      attachments,
+      ...(attachmentsStripped > 0 ? { attachmentsStripped } : {}),
+    },
   };
+}
+
+export async function convertToPdfA3b(
+  bytes: Uint8Array,
+  opts: {
+    producer: string;
+    nowMs: number;
+    fonts: PdfaFontSource;
+    approved?: Readonly<Record<string, string | null>>;
+  },
+): Promise<PdfaOutcome> {
+  return convertToPdfA(bytes, { ...opts, standard: "PDF/A-3b" });
 }

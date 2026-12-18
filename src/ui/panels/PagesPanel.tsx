@@ -34,6 +34,7 @@ import {
   useLayoutStore,
 } from "../../state/layoutStore";
 import { useDockOrientation } from "./useDockOrientation";
+import { useHuddleStore } from "../huddleSession";
 
 const PAD = 8; // grid padding
 const GAP = 8; // gap between thumbnails
@@ -240,6 +241,31 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
 
   const rows = rowVirtualizer.getVirtualItems();
   const activeScene = useSceneStore((s) => (activeDocId ? sceneOf(s, activeDocId) : undefined));
+  const huddleAttendees = useHuddleStore((s) => s.huddle?.attendees);
+  const huddleRooms = useHuddleStore((s) => s.rooms);
+  const huddleSelf = useHuddleStore((s) => s.selfIdentity);
+  const peerBadgesByPage = useMemo(() => {
+    const map = new Map<number, string[]>();
+    if (!activeDocId || !huddleAttendees?.length) return map;
+    const roomEntry = Object.entries(huddleRooms).find(([, r]) => r.localDocId === activeDocId);
+    const huddleDocId = roomEntry?.[0];
+    if (!huddleDocId) return map;
+    for (const a of huddleAttendees) {
+      if (a.name === huddleSelf) continue;
+      if (a.looking?.docId !== huddleDocId || typeof a.looking.page !== "number") continue;
+      const initials =
+        a.name
+          .trim()
+          .split(/\s+/)
+          .map((w) => w[0]?.toUpperCase() ?? "")
+          .join("")
+          .slice(0, 2) || "?";
+      const list = map.get(a.looking.page) ?? [];
+      if (!list.includes(initials)) list.push(initials);
+      map.set(a.looking.page, list);
+    }
+    return map;
+  }, [activeDocId, huddleAttendees, huddleRooms, huddleSelf]);
   const markupsByPage = useMemo(() => {
     const map = new Map<number, Markup[]>();
     if (!activeScene?.markups.length) return map;
@@ -934,6 +960,15 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
                           />
                         ) : null;
                       })()}
+                      {peerBadgesByPage.get(index)?.length ? (
+                        <span className="pg-peer-badges" data-testid={`page-peer-badges-${index}`}>
+                          {peerBadgesByPage.get(index)!.slice(0, 3).map((b) => (
+                            <span key={b} className="pg-peer-badge">
+                              {b}
+                            </span>
+                          ))}
+                        </span>
+                      ) : null}
                     </span>
                     <span
                       className="page-thumb-label"

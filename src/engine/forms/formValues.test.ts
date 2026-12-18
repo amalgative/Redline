@@ -2,9 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { PDFDocument, PDFName, PDFString } from "pdf-lib";
-import { recalculateFormFields, setFieldValues, signedFields } from "./formValues.ts";
+import { executeButtonAction, recalculateFormFields, setFieldValues, signedFields } from "./formValues.ts";
 import { setFieldProperties } from "./formWrite.ts";
-import { writeDocumentScripts } from "./docScripts.ts";
+import { writeButtonActionJs, writeDocumentScripts } from "./docScripts.ts";
 import { fixtureAbsent, FHES, wrongFixture } from "../testing/fixtures.ts";
 
 /** ⚠ SKIPPED, never passed, when the gitignored fixture is absent — `engine/testing/fixtures.ts`. */
@@ -322,4 +322,28 @@ test("setFieldValues evaluates document-level script helpers and persists getFie
   const out = await PDFDocument.load(filled.bytes);
   assert.equal(out.getForm().getTextField("Tax").getText(), "20");
   assert.equal(out.getForm().getTextField("Note").getText(), "Taxed");
+});
+
+test("executeButtonAction and FieldUiPatch persist visibility, readonly, background color, and return app.alert", async () => {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([612, 792]);
+  const form = doc.getForm();
+  form.createTextField("Status").addToPage(page, { x: 10, y: 200, width: 80, height: 20 });
+  form.createButton("CalcBtn").addToPage("Reset", page, { x: 10, y: 160, width: 80, height: 24 });
+  let ab = (await doc.save()).buffer as ArrayBuffer;
+
+  const pBtn = await writeButtonActionJs(
+    ab,
+    "CalcBtn",
+    'var f = this.getField("Status"); f.value = "Locked"; f.readonly = true; f.display = display.hidden; f.fillColor = color.red; app.alert("Updated status");',
+  );
+  ab = pBtn.buffer.slice(pBtn.byteOffset, pBtn.byteOffset + pBtn.byteLength) as ArrayBuffer;
+
+  const btnRes = await executeButtonAction(ab, "CalcBtn");
+  assert.equal(btnRes.changed, true);
+  assert.deepEqual(btnRes.alerts, ["Updated status"]);
+  const out = await PDFDocument.load(btnRes.bytes);
+  const statusField = out.getForm().getTextField("Status");
+  assert.equal(statusField.getText(), "Locked");
+  assert.equal(statusField.isReadOnly(), true);
 });

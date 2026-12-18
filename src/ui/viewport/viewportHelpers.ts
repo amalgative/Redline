@@ -39,7 +39,7 @@ export const TOOL_HINTS: Record<string, string> = {
   zoom: "Click to zoom in · Ctrl/Alt-click to zoom out · drag a box to zoom to it",
   // §45.2 — three gestures, none of them guessable.
   editparagraph: "Click a line of the drawing's text to pick its paragraph · Shift-click adds or removes a line · click the paragraph again, or press Enter, to edit it",
-  editimage: "Click an embedded image to select · drag to move or drag handles to resize · Delete removes · Esc finishes",
+  editimage: "Click an embedded image to select · drag to move or resize · use Replace… or right-click to swap · Delete removes · Esc finishes",
   formfield: "Drag a box to place the form field · Esc to cancel",
 };
 
@@ -92,7 +92,7 @@ export const cursorForTool = (t: ToolId, isTextMark: (tool: string) => boolean):
       ? "zoom-in"
       : t === "textselect" || isTextMark(t)
         ? "text"
-        : t === "labelregion" || t === "titleblockregion" || t === "regionscale" || t === "setscale" || t === "formfield"
+        : t === "labelregion" || t === "titleblockregion" || t === "scheduleregion" || t === "regionscale" || t === "setscale" || t === "formfield"
           ? "crosshair"
           : "default";
 

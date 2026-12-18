@@ -20,6 +20,11 @@ const PNG_2X2_BLUE = Uint8Array.from(
   (c) => c.charCodeAt(0),
 );
 
+// Minimal 4x2 baseline SOF0 JPEG (pixel aspect 2:1)
+const JPG_4X2 = new Uint8Array([
+  0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x02, 0x00, 0x04, 0x01, 0x01, 0x11, 0x00, 0xff, 0xd9,
+]);
+
 test("listPageImages, insertPageImage, transformPageImage, replacePageImage, and deletePageImage round-trip", async () => {
   const doc = await PDFDocument.create();
   doc.addPage([612, 792]);
@@ -133,4 +138,80 @@ test("insertPageImage and transformPageImage round-trip accurately on rotated pa
     assert.ok(Math.abs(items[0]!.rect.width - 110) < 0.05);
     assert.ok(Math.abs(items[0]!.rect.height - 55) < 0.05);
   }
+});
+
+test("replacePageImage supports JPEG replacement, preserveAspect centering, and returns newName", async () => {
+  const doc = await PDFDocument.create();
+  doc.addPage([612, 792]);
+  await insertPageImage(doc, 0, PNG_1X1_RED, "image/png", {
+    x: 100,
+    y: 200,
+    width: 200,
+    height: 200,
+  });
+
+  let items = listPageImages(doc, 0);
+  assert.equal(items.length, 1);
+
+  // preserveAspect: true fits 4x2 (2:1) centered inside 200x200 => 200x100 at y=250
+  const repAspect = await replacePageImage(doc, items[0]!.ref, JPG_4X2, "image/jpeg", { preserveAspect: true });
+  assert.equal(repAspect.ok, true);
+  assert.ok(repAspect.ok && typeof repAspect.newName === "string" && repAspect.newName.length > 0);
+
+  const reloaded = await PDFDocument.load(await doc.save());
+  items = listPageImages(reloaded, 0);
+  assert.equal(items.length, 1);
+  assert.equal(items[0]!.ref.name, repAspect.ok ? repAspect.newName : "");
+  assert.equal(items[0]!.pixelWidth, 4);
+  assert.equal(items[0]!.pixelHeight, 2);
+  assert.ok(Math.abs(items[0]!.rect.x - 100) < 0.05);
+  assert.ok(Math.abs(items[0]!.rect.y - 250) < 0.05);
+  assert.ok(Math.abs(items[0]!.rect.width - 200) < 0.05);
+  assert.ok(Math.abs(items[0]!.rect.height - 100) < 0.05);
+
+  // preserveAspect: false stretches into current rect (200x100)
+  const repStretch = await replacePageImage(reloaded, items[0]!.ref, PNG_2X2_BLUE, "image/png", {
+    preserveAspect: false,
+  });
+  assert.equal(repStretch.ok, true);
+  items = listPageImages(reloaded, 0);
+  assert.equal(items[0]!.ref.name, repStretch.ok ? repStretch.newName : "");
+  assert.equal(items[0]!.pixelWidth, 2);
+  assert.equal(items[0]!.pixelHeight, 2);
+  assert.ok(Math.abs(items[0]!.rect.width - 200) < 0.05);
+  assert.ok(Math.abs(items[0]!.rect.height - 100) < 0.05);
+});
+
+test("replacePageImage works on an image inside a non-shared Form XObject", async () => {
+  const srcDoc = await PDFDocument.create();
+  const srcPage = srcDoc.addPage([200, 200]);
+  const srcImg = await srcDoc.embedPng(PNG_1X1_RED);
+  srcPage.drawImage(srcImg, { x: 10, y: 20, width: 120, height: 80 });
+
+  const srcLoaded = await PDFDocument.load(await srcDoc.save());
+
+  const hostDoc = await PDFDocument.create();
+  const hostPage = hostDoc.addPage([612, 792]);
+  const formPage = await hostDoc.embedPage(srcLoaded.getPage(0));
+  hostPage.drawPage(formPage, { x: 50, y: 100 });
+
+  const loaded = await PDFDocument.load(await hostDoc.save());
+  let items = listPageImages(loaded, 0);
+  assert.equal(items.length, 1);
+  assert.ok(items[0]!.ref.form && items[0]!.ref.form.length > 0);
+  assert.equal(items[0]!.pixelWidth, 1);
+
+  const rep = await replacePageImage(loaded, items[0]!.ref, JPG_4X2, "image/jpeg", { preserveAspect: true });
+  assert.equal(rep.ok, true);
+
+  const reloaded = await PDFDocument.load(await loaded.save());
+  items = listPageImages(reloaded, 0);
+  assert.equal(items.length, 1);
+  assert.equal(items[0]!.pixelWidth, 4);
+  assert.equal(items[0]!.pixelHeight, 2);
+  // 120x80 slot at page (60, 120): 4x2 (2:1) fits 120x60 centered vertically at y = 120 + 10 = 130
+  assert.ok(Math.abs(items[0]!.rect.x - 60) < 0.1);
+  assert.ok(Math.abs(items[0]!.rect.y - 130) < 0.1);
+  assert.ok(Math.abs(items[0]!.rect.width - 120) < 0.1);
+  assert.ok(Math.abs(items[0]!.rect.height - 60) < 0.1);
 });

@@ -22,6 +22,7 @@ import { headerCtxFor, legendCtxFor, resolveExportLabels } from "../../export/ex
 import { useHeaderFooterStore } from "../../../state/headerFooterStore";
 import { useWatermarkStore } from "../../../state/watermarkStore";
 import { useXfdfVaultStore } from "../../../state/xfdfVaultStore";
+import { useQuantityAuditStore } from "../../../state/quantityAuditStore";
 import { useSpacesStore } from "../../../state/spacesStore";
 import { useStitchStore } from "../../../state/stitchStore";
 import { useModel3DStore } from "../../../state/model3dStore";
@@ -299,6 +300,7 @@ export function registerExportActions(): void {
         stitch: useStitchStore.getState().ofDoc(id),
         model3d: useModel3DStore.getState().ofDoc(id),
         xfdfVault: useXfdfVaultStore.getState().ofDoc(id),
+        quantitySnapshots: useQuantityAuditStore.getState().ofDoc(id),
         // Only when edited — see DocRuntime.outlineEdited.
         bookmarks: rt.outlineEdited ? rt.outline ?? [] : undefined,
         headerFooter: useHeaderFooterStore.getState().ofDoc(id),

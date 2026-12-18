@@ -3,14 +3,28 @@ import type { DockviewPanelApi } from "dockview-react";
 import { PanelTitle } from "./PanelTitle";
 import { useDockOrientation } from "./useDockOrientation";
 import { history } from "../../engine/commands/history";
-import { DeleteMarkupsCommand, ModifyMarkupsCommand } from "../../engine/commands/markupCommands";
+import { DeleteMarkupsCommand, ModifyMarkupsCommand, AddMarkupsCommand } from "../../engine/commands/markupCommands";
 import { CompositeCommand, FlagsCommand } from "../../engine/commands/flagCommands";
+import { docRegistry } from "../../engine/documents/registry";
 import { useDocumentsStore } from "../../state/documentsStore";
+import { useHuddleStore } from "../huddleSession";
+import { usePlanroomStore } from "../planroomSession";
 import { EMPTY_SCENE, useSceneStore } from "../../state/sceneStore";
 import { useFlagsStore } from "../../state/flagsStore";
 import { useSettingsStore } from "../../state/settingsStore";
 import { resolvePageLabel } from "../../state/pageModelStore";
-import { type FlagMarkup, type MarkupAudio, type MarkupPhoto, type MarkupVideo } from "../../engine/scene/markup";
+import { currentAuthor } from "../../state/authorStore";
+import {
+  FLAG_HEIGHT,
+  FLAG_WIDTH,
+  newId,
+  type FlagMarkup,
+  type MarkupAudio,
+  type MarkupPhoto,
+  type MarkupVideo,
+  type PunchPriority,
+  type PunchStatus,
+} from "../../engine/scene/markup";
 import { addPhotoToMarkup, removePhotoFromMarkup } from "../../engine/scene/markupPhotos";
 import {
   addAudioToMarkup,
@@ -27,22 +41,33 @@ import {
 import { CameraCaptureButton, useVoiceRecorder } from "../MediaCaptureControls";
 import {
   describeFlagAction,
+  FLAG_DEFAULT_COLOR,
   flagViews,
   reorderedKeys,
   type FlagRect,
   type FlagView,
 } from "../../engine/flags/flags";
+import {
+  PUNCH_STATUSES,
+  PUNCH_TRADES,
+  buildPunchListPdf,
+  collectPunchItems,
+  pairBeforeAfterPhotos,
+  summarizePunchItems,
+} from "../../engine/flags/punchList";
 import { runFlagAction } from "../../engine/flags/runFlagAction";
 import { FlagPropertiesDialog, type FlagProps } from "../FlagPropertiesDialog";
 import { FlagActionDialog } from "../FlagActionDialog";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
 import { useShell } from "../shell/ShellContext";
+import { openLinkedFile } from "../shell/openLinkedFile";
 import { redlineHost } from "../../licensing/redlineHost";
 import { useAppStore } from "../../state/store";
 import { launchExternal } from "../launchExternal";
 import { bus } from "../../ipc/bus";
 import { conductor } from "../../engine/conductor/conductor";
 import { PanelMenu, actionItem, usePanelMenu } from "./panelMenu";
+import { useT } from "../useT";
 
 const FLAG_COLORS = ["#ef4a4a", "#f59e0b", "#22c55e", "#3b82f6", "#a855f7"] as const;
 
@@ -60,7 +85,16 @@ const FLAG_COLORS = ["#ef4a4a", "#f59e0b", "#22c55e", "#3b82f6", "#a855f7"] as c
  * (§1647).
  */
 export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
+  const tr = useT();
   const wrapRef = useRef<HTMLDivElement>(null);
+  const punchStatusLabel = (id: PunchStatus, fallback: string) =>
+    id === "open"
+      ? tr("punch.statusOpen")
+      : id === "in_progress"
+        ? tr("punch.statusInProgress")
+        : id === "closed"
+          ? tr("punch.statusResolved")
+          : fallback;
   const orientation = useDockOrientation(api, wrapRef);
   const shell = useShell();
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
@@ -78,6 +112,23 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
   const [thisPageOnly, setThisPageOnly] = useState(false);
+  const planroomRooms = usePlanroomStore((s) => s.rooms);
+  const huddleRooms = useHuddleStore((s) => s.rooms);
+  const activeCollabRoom = useMemo(() => {
+    if (!activeDocId) return null;
+    for (const r of Object.values(planroomRooms)) {
+      if (r.localDocId === activeDocId) return { queued: r.queuedCount ?? 0, label: "Plan Room" };
+    }
+    for (const r of Object.values(huddleRooms)) {
+      if (r.localDocId === activeDocId) return { queued: r.queuedCount ?? 0, label: "Huddle" };
+    }
+    return null;
+  }, [activeDocId, planroomRooms, huddleRooms]);
+
+  const [panelMode, setPanelMode] = useState<"flags" | "punch">("flags");
+  const [punchStatusFilter, setPunchStatusFilter] = useState<PunchStatus | "all">("all");
+  const [punchTradeFilter, setPunchTradeFilter] = useState<string>("all");
+  const [exportingPunch, setExportingPunch] = useState(false);
   const dragKey = useRef<string | null>(null);
 
   useEffect(() => {
@@ -93,6 +144,101 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
   );
   const views = useMemo(() => flagViews(docFlags, flagMarkups), [docFlags, flagMarkups]);
   const markupById = useMemo(() => new Map(flagMarkups.map((m) => [m.id, m])), [flagMarkups]);
+  const punchItems = useMemo(() => collectPunchItems(scene.markups), [scene.markups]);
+  const punchSummary = useMemo(() => summarizePunchItems(punchItems), [punchItems]);
+  const filteredPunch = useMemo(
+    () =>
+      punchItems.filter((it) => {
+        if (punchStatusFilter !== "all" && it.punchStatus !== punchStatusFilter) return false;
+        if (punchTradeFilter !== "all" && it.trade !== punchTradeFilter) return false;
+        return true;
+      }),
+    [punchItems, punchStatusFilter, punchTradeFilter],
+  );
+
+  const createPunchPin = () => {
+    if (!activeDocId) return;
+    const page = doc?.currentPage ?? 0;
+    const sz = docRegistry.get(activeDocId)?.pageSizes.get(page);
+    const num = `P-${String(punchItems.length + 1).padStart(2, "0")}`;
+    const m: FlagMarkup = {
+      id: newId(),
+      type: "flag",
+      page,
+      layerId: scene.activeLayerId,
+      author: currentAuthor(),
+      createdAt: Date.now(),
+      subject: "Punch Item",
+      strokeColor: activeFlagDefaults.color ?? FLAG_DEFAULT_COLOR,
+      fillColor: activeFlagDefaults.color ?? FLAG_DEFAULT_COLOR,
+      strokeWidth: 1.5,
+      strokeOpacity: 1,
+      fillOpacity: 1,
+      lineStyle: "solid",
+      x: (sz?.width ?? 612) * 0.45,
+      y: (sz?.height ?? 792) * 0.55,
+      width: FLAG_WIDTH,
+      height: FLAG_HEIGHT,
+      label: `${num} Field Punch`,
+      punch: {
+        number: num,
+        trade: punchTradeFilter === "all" ? "General" : punchTradeFilter,
+        priority: "medium",
+        punchStatus: "open",
+      },
+    };
+    history.execute(new AddMarkupsCommand(activeDocId, [m], "Add punch pin"));
+    useSceneStore.getState().setSelection(activeDocId, [m.id]);
+  };
+
+  const patchPunchMeta = (
+    markupId: string,
+    patch: Partial<{ punchStatus: PunchStatus; trade: string; priority: PunchPriority; assignee: string; dueDate: string }>,
+  ) => {
+    if (!activeDocId) return;
+    const m = scene.markups.find((x) => x.id === markupId);
+    if (!m) return;
+    history.execute(
+      new ModifyMarkupsCommand(activeDocId, [m], [
+        { ...m, punch: { ...m.punch, ...patch } },
+      ]),
+    );
+  };
+
+  const addPunchPhoto = (markupId: string, photo: MarkupPhoto, phase: "before" | "after") => {
+    if (!activeDocId) return;
+    const m = scene.markups.find((x) => x.id === markupId);
+    if (!m) return;
+    const nextPhoto: MarkupPhoto = { ...photo, phase };
+    history.execute(
+      new ModifyMarkupsCommand(activeDocId, [m], [addPhotoToMarkup(m, nextPhoto)]),
+    );
+  };
+
+  const exportPunchReport = async () => {
+    if (!activeDocId || exportingPunch) return;
+    setExportingPunch(true);
+    try {
+      const rt = docRegistry.get(activeDocId);
+      const deepLinkOrigin = typeof window !== "undefined" && /^https?:/i.test(window.location.origin)
+        ? window.location.origin
+        : "https://redline.amalgative.com";
+      const res = await buildPunchListPdf({
+        title: `${doc?.name ?? "Drawing"} — Punch List Report`,
+        projectName: doc?.name ?? "Project",
+        items: punchItems,
+        sourcePdfBytes: rt ? new Uint8Array(rt.pdfBytes) : undefined,
+        deepLinkOrigin,
+        pageLabel: (p) => resolvePageLabel(activeDocId, p, null),
+      });
+      const ab = res.bytes.buffer.slice(res.bytes.byteOffset, res.bytes.byteOffset + res.bytes.byteLength) as ArrayBuffer;
+      bus.emit("document:openBytes", { name: "punch-list-report.pdf", bytes: ab });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setExportingPunch(false);
+    }
+  };
   const sel = views.find((v) => v.key === selected) ?? null;
   const activeFlag = propsFor ? (views.find((v) => v.key === propsFor.key) ?? propsFor) : null;
 
@@ -192,7 +338,7 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
     setSelected(v.key);
     if (v.linked) useSceneStore.getState().setSelection(activeDocId, [v.id]);
     const err = runFlagAction(activeDocId, v, markupById.get(v.id), {
-      openFile: shell.openRecent,
+      openFile: (path, page) => openLinkedFile(path, page, activeDocId, shell.openRecent),
       openExternal: (url) =>
         launchExternal(url, () => redlineHost.openExternal(url), (m) =>
           useAppStore.getState().setError?.(m),
@@ -330,8 +476,176 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
     <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`}>
       <div className="pnl-head">
         <span className="pnl-title"><PanelTitle id="panel.flags" /></span>
-        <span className="pnl-count">{views.length}</span>
+        <span className="pnl-count">{panelMode === "punch" ? punchItems.length : views.length}</span>
       </div>
+      <div className="pnl-toolbar">
+        <button
+          type="button"
+          className={`tool${panelMode === "flags" ? " sel" : ""}`}
+          onClick={() => setPanelMode("flags")}
+        >
+          Flags ({views.length})
+        </button>
+        <button
+          type="button"
+          className={`tool${panelMode === "punch" ? " sel" : ""}`}
+          data-testid="flags-mode-punch"
+          onClick={() => setPanelMode("punch")}
+        >
+          {tr("punch.title")} ({punchItems.length})
+        </button>
+      </div>
+      {panelMode === "punch" ? (
+        <>
+          <div className="pnl-toolbar">
+            <button
+              type="button"
+              className="btn"
+              data-testid="punch-new-btn"
+              disabled={!activeDocId}
+              onClick={createPunchPin}
+            >
+              {tr("punch.newPin")}
+            </button>
+            <button
+              type="button"
+              className="tool"
+              data-testid="punch-export-pdf"
+              disabled={!activeDocId || punchItems.length === 0 || exportingPunch}
+              onClick={() => void exportPunchReport()}
+            >
+              {exportingPunch ? tr("submittal.building") : tr("punch.exportPdf")}
+            </button>
+            {activeCollabRoom && (
+              <span className="pnl-badge" data-testid="punch-sync-badge">
+                {activeCollabRoom.queued > 0
+                  ? `${activeCollabRoom.label}: ${activeCollabRoom.queued} queued`
+                  : `${activeCollabRoom.label}: Synced`}
+              </span>
+            )}
+          </div>
+          <div className="pnl-toolbar">
+            <select
+              className="pnl-inp"
+              aria-label="Filter punch status"
+              value={punchStatusFilter}
+              onChange={(e) => setPunchStatusFilter(e.target.value as PunchStatus | "all")}
+            >
+              <option value="all">All statuses ({punchSummary.total})</option>
+              {PUNCH_STATUSES.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {punchStatusLabel(s.id, s.label)} ({punchSummary[s.id]})
+                </option>
+              ))}
+            </select>
+            <select
+              className="pnl-inp"
+              aria-label="Filter punch trade"
+              value={punchTradeFilter}
+              onChange={(e) => setPunchTradeFilter(e.target.value)}
+            >
+              <option value="all">All trades</option>
+              {PUNCH_TRADES.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="pnl-body pnl-scroll" onContextMenu={bgMenu.open}>
+            {!activeDocId ? (
+              <p className="pnl-note">Open a document to record field punch items.</p>
+            ) : filteredPunch.length === 0 ? (
+              <p className="pnl-note">No punch items yet. Click &ldquo;+ Punch Pin&rdquo; to drop an inspection pin.</p>
+            ) : (
+              filteredPunch.map((item) => {
+                const pair = pairBeforeAfterPhotos(item.photos);
+                return (
+                  <div className="sigreq-card" key={item.id} data-testid={`punch-item-${item.id}`}>
+                    <div className="sigreq-row">
+                      <button
+                        type="button"
+                        className="tool"
+                        onClick={() => {
+                          if (!activeDocId) return;
+                          useDocumentsStore.getState().setCurrentPage(activeDocId, item.page);
+                          useSceneStore.getState().setSelection(activeDocId, [item.id]);
+                        }}
+                      >
+                        <strong>{item.number}</strong> · p.{resolvePageLabel(activeDocId, item.page, null)}
+                      </button>
+                      <select
+                        value={item.punchStatus}
+                        aria-label={`${item.number} status`}
+                        onChange={(e) => patchPunchMeta(item.id, { punchStatus: e.target.value as PunchStatus })}
+                      >
+                        {PUNCH_STATUSES.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {punchStatusLabel(s.id, s.label)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="hint">{item.title}</div>
+                    <div className="pnl-btnrow">
+                      <select
+                        value={item.trade}
+                        aria-label={`${item.number} trade`}
+                        onChange={(e) => patchPunchMeta(item.id, { trade: e.target.value })}
+                      >
+                        {PUNCH_TRADES.map((t) => (
+                          <option key={t} value={t}>
+                            {t}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={item.priority}
+                        aria-label={`${item.number} ${tr("punch.priority")}`}
+                        onChange={(e) => patchPunchMeta(item.id, { priority: e.target.value as PunchPriority })}
+                      >
+                        <option value="low">Low</option>
+                        <option value="medium">Medium</option>
+                        <option value="high">High</option>
+                        <option value="critical">Critical</option>
+                      </select>
+                    </div>
+                    <div className="pnl-btnrow">
+                      <input
+                        type="text"
+                        placeholder="Assignee"
+                        value={item.assignee}
+                        onChange={(e) => patchPunchMeta(item.id, { assignee: e.target.value })}
+                      />
+                      <input
+                        type="date"
+                        aria-label={`${item.number} due date`}
+                        value={item.dueDate}
+                        onChange={(e) => patchPunchMeta(item.id, { dueDate: e.target.value })}
+                      />
+                    </div>
+                    <div className="pnl-btnrow">
+                      <CameraCaptureButton
+                        label={pair.before ? "📷 Before ✓" : "📷 Before"}
+                        title="Capture or attach Before inspection photo"
+                        onCaptured={(ph) => addPunchPhoto(item.id, ph, "before")}
+                        onError={(msg) => setError(msg)}
+                      />
+                      <CameraCaptureButton
+                        label={pair.after ? "📷 After ✓" : "📷 After"}
+                        title="Capture or attach After verification photo"
+                        onCaptured={(ph) => addPunchPhoto(item.id, ph, "after")}
+                        onError={(msg) => setError(msg)}
+                      />
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </>
+      ) : (
+      <>
       {/* Flags toolbar — §1560-1570. */}
       <div className="pnl-toolbar">
         <button
@@ -543,6 +857,8 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
           </ul>
         )}
       </div>
+      </>
+      )}
 
       {menu && (
         <ContextMenu

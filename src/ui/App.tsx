@@ -72,6 +72,9 @@ const EditParagraphDialog = lazy(() => import("./EditParagraphDialog").then((m) 
 import { VERSION } from "../version";
 const AccessibilityDialog = lazy(() => import("./AccessibilityDialog").then((m) => ({ default: m.AccessibilityDialog })));
 const TaggedCopyDialog = lazy(() => import("./TaggedCopyDialog").then((m) => ({ default: m.TaggedCopyDialog })));
+const ScheduleExtractorDialog = lazy(() =>
+  import("./ScheduleExtractorDialog").then((m) => ({ default: m.ScheduleExtractorDialog })),
+);
 const LegendMarkupDialog = lazy(() => import("./LegendMarkupDialog").then((m) => ({ default: m.LegendMarkupDialog })));
 import { describeSubsetLosses, remapToPageSubset } from "../engine/pages/pageSubset";
 import { setMacroBatchHost } from "../engine/batch/batchMacro";
@@ -182,6 +185,7 @@ import { EMPTY_DOC_SPACES, isEmptyDocSpaces, nextSpaceColor, nextSpaceName } fro
 import { EMPTY_DOC_LINKS, isEmptyDocLinks } from "../engine/links/links";
 import { EMPTY_DOC_FLAGS, isEmptyDocFlags } from "../engine/flags/flags";
 import { useXfdfVaultStore } from "../state/xfdfVaultStore";
+import { useQuantityAuditStore } from "../state/quantityAuditStore";
 import { newId, markupBounds, type Markup } from "../engine/scene/markup";
 import { docRegistry, ensurePageLabels, registerAuxSource, exportSourcesFor, sourceRendererFor, replaceDocumentBytes, type DocRuntime } from "../engine/documents/registry";
 import { PageRasterCache } from "../engine/documents/pageCache";
@@ -251,6 +255,9 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { PromptDialog } from "./PromptDialog";
 import { PasswordDialog } from "./PasswordDialog";
 const DocusignSendDialog = lazy(() => import("./DocusignSendDialog").then((m) => ({ default: m.DocusignSendDialog })));
+const SignatureRequestDialog = lazy(() => import("./SignatureRequestDialog").then((m) => ({ default: m.SignatureRequestDialog })));
+const SubmittalBuilderDialog = lazy(() => import("./SubmittalBuilderDialog").then((m) => ({ default: m.SubmittalBuilderDialog })));
+const TitleBlockWizardDialog = lazy(() => import("./TitleBlockWizardDialog").then((m) => ({ default: m.TitleBlockWizardDialog })));
 const SignDocumentDialog = lazy(() => import("./SignDocumentDialog").then((m) => ({ default: m.SignDocumentDialog })));
 const ManageDigitalIdsDialog = lazy(() => import("./ManageDigitalIdsDialog").then((m) => ({ default: m.ManageDigitalIdsDialog })));
 import { SignatureBanner } from "./SignatureBanner";
@@ -266,6 +273,7 @@ const UpdatePanel = lazy(() => import("../updater/ui/UpdatePanel").then((m) => (
 import { currentAuthor } from "../state/authorStore";
 import { startMarkupListMemory } from "./panels/markupListMemory";
 import { fileNameOf, importPdfAnnotations } from "./shell/appDocumentHelpers";
+import { revealOnPage } from "../engine/viewport/revealOnPage";
 import { usePrintActions } from "./shell/usePrintActions";
 import { useShell } from "./shell/ShellContext";
 import { ContextMenu, type ContextMenuItem } from "./common/ContextMenu";
@@ -480,6 +488,7 @@ async function exportOptionsFor(
       stitch: useStitchStore.getState().ofDoc(docId),
       model3d: useModel3DStore.getState().ofDoc(docId),
       xfdfVault: useXfdfVaultStore.getState().ofDoc(docId),
+      quantitySnapshots: useQuantityAuditStore.getState().ofDoc(docId),
       // Only when edited — see DocRuntime.outlineEdited.
       bookmarks: rt.outlineEdited ? rt.outline ?? [] : undefined,
       headerFooter: useHeaderFooterStore.getState().ofDoc(docId),
@@ -797,6 +806,7 @@ export default function App() {
     compareRunRef,
     batchResults,
     batchSummary,
+    slipQuantityDeltas,
     openBatch,
     macroOpen,
     setMacroOpen,
@@ -882,6 +892,9 @@ export default function App() {
   const [docusignOpen, setDocusignOpen] = useState(false);
   const [docusignPdf, setDocusignPdf] = useState<ArrayBuffer | null>(null);
   const [docusignName, setDocusignName] = useState("document.pdf");
+  const [sigReqOpen, setSigReqOpen] = useState<{ reqId?: string; signerEmail?: string } | null>(null);
+  const [submittalOpen, setSubmittalOpen] = useState(false);
+  const [titleBlockWizardOpen, setTitleBlockWizardOpen] = useState(false);
   const [signReq, setSignReq] = useState<AppEvents["sign:open"] | null>(null);
   const [manageIdsOpen, setManageIdsOpen] = useState(false);
   const [newPdfOpen, setNewPdfOpen] = useState(false);
@@ -932,6 +945,11 @@ export default function App() {
   const [preflightOpen, setPreflightOpen] = useState(false);
   const [a11yOpen, setA11yOpen] = useState(false);
   const [tagCopyOpen, setTagCopyOpen] = useState(false);
+  const [scheduleExtractorOpen, setScheduleExtractorOpen] = useState(false);
+  const [scheduleRegion, setScheduleRegion] = useState<{
+    page: number;
+    rect: { minX: number; minY: number; maxX: number; maxY: number };
+  } | null>(null);
   const [titleBlockRect, setTitleBlockRect] = useState<{ minX: number; minY: number; maxX: number; maxY: number } | null>(null);
   useEffect(
     () =>
@@ -939,6 +957,15 @@ export default function App() {
         setTitleBlockRect(rect);
         useSceneStore.getState().setActiveTool("select");
         setTagCopyOpen(true);
+      }),
+    [],
+  );
+  useEffect(
+    () =>
+      bus.on("schedule:regionPicked", ({ page, rect }) => {
+        setScheduleRegion({ page, rect });
+        useSceneStore.getState().setActiveTool("select");
+        setScheduleExtractorOpen(true);
       }),
     [],
   );
@@ -953,6 +980,18 @@ export default function App() {
   // so moving it re-mounts <PropertiesBar/> in the matching layout slot.
   const quickSettingsEdge = useSettingsStore((s) => s.settings.layout.quickSettings);
   const fieldMode = useSettingsStore((s) => s.settings.behavior.fieldMode);
+  const rasterCachePages = useSettingsStore((s) => s.settings.behavior.rasterCachePages);
+  const rasterCacheMb = useSettingsStore((s) => s.settings.behavior.rasterCacheMb);
+  const thumbnailCacheEntries = useSettingsStore((s) => s.settings.behavior.thumbnailCacheEntries);
+  useEffect(() => {
+    const maxBytes = rasterCacheMb * 1024 * 1024;
+    for (const d of useDocumentsStore.getState().documents) {
+      const rt = docRegistry.get(d.id);
+      if (!rt) continue;
+      if (rt.pages instanceof PageRasterCache) rt.pages.setBudget(rasterCachePages, maxBytes);
+      rt.thumbnails.setMaxEntries(thumbnailCacheEntries);
+    }
+  }, [rasterCachePages, rasterCacheMb, thumbnailCacheEntries]);
   useEffect(() => {
     document.documentElement.dataset.field = fieldMode ? "true" : "";
   }, [fieldMode]);
@@ -969,6 +1008,7 @@ export default function App() {
   const activeDocName = useDocumentsStore((s) => s.documents.find((d) => d.id === s.activeDocId)?.name ?? null);
   useEffect(() => {
     setTitleBlockRect(null);
+    setScheduleRegion(null);
   }, [activeDocIdReactive]);
 
   useEffect(() => {
@@ -2785,20 +2825,25 @@ export default function App() {
       // Open ADDS a document (multiple may be open at once); each becomes a
       // dockview tab. The new panel becomes active → drives activeDocId.
       const id = newId();
+      const { rasterCachePages: rcPages, rasterCacheMb: rcMb, thumbnailCacheEntries: rcThumbs } =
+        useSettingsStore.getState().settings.behavior;
       docRegistry.set(id, {
         renderer,
         pdfBytes,
-        pages: new PageRasterCache([[0, page]]),
+        pages: new PageRasterCache([[0, page]], rcPages, rcMb * 1024 * 1024),
         pageSizes: new Map([[0, { width: page.width, height: page.height }]]),
-        thumbnails: new ThumbnailCache((logical, w) => {
-          // Resolve the LOGICAL page → its source page + rotation (or a blank),
-          // and the renderer that owns that source (self or an inserted external).
-          const e = resolvePageEntry(id, logical);
-          if (e?.blank) return makeBlankThumb(e.blank.width, e.blank.height, w);
-          const rt = docRegistry.get(id);
-          const r = (rt && e && sourceRendererFor(rt, e)) || renderer;
-          return r.renderThumbnail(e?.sourceIndex ?? logical, w, e?.rotate ?? 0, e?.crop);
-        }),
+        thumbnails: new ThumbnailCache(
+          (logical, w) => {
+            // Resolve the LOGICAL page → its source page + rotation (or a blank),
+            // and the renderer that owns that source (self or an inserted external).
+            const e = resolvePageEntry(id, logical);
+            if (e?.blank) return makeBlankThumb(e.blank.width, e.blank.height, w);
+            const rt = docRegistry.get(id);
+            const r = (rt && e && sourceRendererFor(rt, e)) || renderer;
+            return r.renderThumbnail(e?.sourceIndex ?? logical, w, e?.rotate ?? 0, e?.crop);
+          },
+          { maxEntries: rcThumbs },
+        ),
       });
       // Warm the page labels so the synchronous readers (the {sheet} stamp
       // token) see real sheet names without waiting for the Pages panel.
@@ -2819,6 +2864,8 @@ export default function App() {
         useFlagsStore.getState().setDoc(id, payload.flags);
       if (payload?.links && !isEmptyDocLinks(payload.links))
         useLinksStore.getState().setDoc(id, payload.links);
+      if (payload?.quantitySnapshots?.length)
+        useQuantityAuditStore.getState().setDoc(id, payload.quantitySnapshots);
       const flatRec = await readFlattenRecovery(pdfBytes.slice(0)).catch(() => null);
       if (flatRec) {
         useFlattenStore.getState().setDoc(id, {
@@ -3204,10 +3251,19 @@ export default function App() {
         if (cancelled) continue;
         const handoff = parseCollabHandoffUrl(p);
         if (handoff) {
-          handoffRef.current = handoff;
-          setPendingCollabHandoff(handoff);
-          bus.emit("panel:open", { id: "collaboration" });
-          bus.emit("collab:handoff", handoff);
+          if (handoff.kind === "sign") {
+            bus.emit("sigreq:open", { reqId: handoff.reqId, signerEmail: handoff.signer });
+          } else if (handoff.kind === "punch" && (!handoff.server || !handoff.code)) {
+            bus.emit("panel:open", { id: "flags" });
+            const active = useDocumentsStore.getState().activeDocId;
+            if (active && handoff.page !== undefined) useDocumentsStore.getState().setCurrentPage(active, handoff.page);
+            if (active && handoff.markupId) useSceneStore.getState().setSelection(active, [handoff.markupId]);
+          } else {
+            handoffRef.current = handoff;
+            setPendingCollabHandoff(handoff);
+            bus.emit("panel:open", { id: "collaboration" });
+            bus.emit("collab:handoff", handoff);
+          }
         } else if (/\.amtc$/i.test(p)) {
           void importAmtcPath(p);
         } else {
@@ -4010,6 +4066,9 @@ export default function App() {
     [],
   );
 
+  useEffect(() => bus.on("sigreq:open", (payload) => setSigReqOpen(payload ?? {})), []);
+  useEffect(() => bus.on("submittal:open", () => setSubmittalOpen(true)), []);
+  useEffect(() => bus.on("titleblockWizard:open", () => setTitleBlockWizardOpen(true)), []);
   useEffect(() => bus.on("sign:open", (req) => setSignReq(req)), []);
   useEffect(() => bus.on("digitalIds:manage", () => setManageIdsOpen(true)), []);
 
@@ -4552,6 +4611,7 @@ export default function App() {
       pageSetup: () => setPageSetupOpen(true),
       checkSpelling: () => setSpellOpen(true),
       exportAs: (format, range) => setExportReq({ format, range: range ?? "" }),
+      extractSchedules: () => setScheduleExtractorOpen(true),
       newFromTemplate: () => void newFromTemplate(),
       /**
        * §H2.5 — offer a restore point BEFORE the sheet changes.
@@ -4655,7 +4715,25 @@ export default function App() {
       multiply: () => setMultiplyOpen(true),
       openDocument,
       insertLayeredPages: () => void insertLayeredPagesIntoActive(),
-      openRecent: (path: string) => void openPath(path),
+      openRecent: async (path: string, page?: number, bounds?: { minX: number; minY: number; maxX: number; maxY: number }) => {
+        const docs = useDocumentsStore.getState().documents;
+        const existing = docs.find((d) => d.path === path || d.amedPath === path);
+        const wasOpen = Boolean(existing);
+        const docId = existing ? existing.id : await openPath(path);
+        if (!docId) return null;
+        if (wasOpen) useDocumentsStore.getState().setActiveDoc(docId);
+        if (page != null && page >= 0) {
+          useDocumentsStore.getState().setCurrentPage(docId, page);
+          if (bounds) {
+            if (wasOpen) {
+              revealOnPage({ docId, page, rect: bounds, mode: "center" });
+            } else {
+              setTimeout(() => revealOnPage({ docId, page, rect: bounds, mode: "center" }), 90);
+            }
+          }
+        }
+        return docId;
+      },
       lastSessionCount: () => useSessionStore.getState().session.previous.length,
       /**
        * §1662 — reopen the previous launch's documents, each on the page it was
@@ -4742,11 +4820,21 @@ export default function App() {
     tryOpenStartupPanel();
     const handoff = handoffRef.current ?? consumeCollabHandoffFromWindow();
     if (handoff) {
-      handoffRef.current = handoff;
-      setPendingCollabHandoff(handoff);
-      if (!api.getPanel("collaboration")) togglePanel("collaboration");
-      else api.getPanel("collaboration")!.api.setActive();
-      bus.emit("collab:handoff", handoff);
+      if (handoff.kind === "sign") {
+        bus.emit("sigreq:open", { reqId: handoff.reqId, signerEmail: handoff.signer });
+      } else if (handoff.kind === "punch" && (!handoff.server || !handoff.code)) {
+        if (!api.getPanel("flags")) togglePanel("flags");
+        else api.getPanel("flags")!.api.setActive();
+        const active = useDocumentsStore.getState().activeDocId;
+        if (active && handoff.page !== undefined) useDocumentsStore.getState().setCurrentPage(active, handoff.page);
+        if (active && handoff.markupId) useSceneStore.getState().setSelection(active, [handoff.markupId]);
+      } else {
+        handoffRef.current = handoff;
+        setPendingCollabHandoff(handoff);
+        if (!api.getPanel("collaboration")) togglePanel("collaboration");
+        else api.getPanel("collaboration")!.api.setActive();
+        bus.emit("collab:handoff", handoff);
+      }
     }
 
     // dockview's active viewport panel is the single source of truth for the
@@ -4755,12 +4843,17 @@ export default function App() {
       const p = event.panel;
       if (p && !isViewPanel(p)) return;
       useDocumentsStore.getState().setActiveDoc(docIdOfPanel(p ?? undefined));
+      useDocumentsStore.getState().setActivePane(p?.id ?? null);
     });
     // Closing the LAST viewport pane of a document closes that document — tear
     // down its scene + runtime. Other panes of the same doc keep it alive.
     // Skipped during a programmatic layout rebuild (panes are re-added).
     api.onDidRemovePanel((panel) => {
       if (rebuildingRef.current) return;
+      if (isViewPanel(panel) && useDocumentsStore.getState().activePaneId === panel.id) {
+        const nextPane = (api.activePanel && isViewPanel(api.activePanel) ? api.activePanel : null) ?? api.panels.find(isViewPanel);
+        useDocumentsStore.getState().setActivePane(nextPane?.id ?? null);
+      }
       const docId = docIdOfPanel(panel);
       if (!docId) return;
       const stillOpen = api.panels.some((p) => docIdOfPanel(p) === docId);
@@ -4809,6 +4902,7 @@ export default function App() {
       // useRail) so we don't re-enter a splitview mid-mutation.
       if (!api.panels.some(isViewPanel)) {
         useDocumentsStore.getState().setActiveDoc(null);
+        useDocumentsStore.getState().setActivePane(null);
         requestAnimationFrame(() => {
           if (rebuildingRef.current) return;
           const s = useSettingsStore.getState().settings;
@@ -4914,6 +5008,46 @@ export default function App() {
               pdf={docusignPdf}
               fileName={docusignName}
               onClose={() => setDocusignOpen(false)}
+            />
+          )}
+        </Suspense>
+        <Suspense fallback={null}>
+          {titleBlockWizardOpen && (
+            <TitleBlockWizardDialog
+              open
+              docId={useDocumentsStore.getState().getActive()?.id ?? null}
+              pageCount={useDocumentsStore.getState().getActive()?.pageCount ?? 0}
+              onDone={(msg) => setNotice(msg)}
+              onError={(msg) => setError(msg)}
+              onClose={() => setTitleBlockWizardOpen(false)}
+            />
+          )}
+        </Suspense>
+        <Suspense fallback={null}>
+          {submittalOpen && (
+            <SubmittalBuilderDialog
+              open
+              onDone={(msg) => setNotice(msg)}
+              onError={(msg) => setError(msg)}
+              onClose={() => setSubmittalOpen(false)}
+            />
+          )}
+        </Suspense>
+        <Suspense fallback={null}>
+          {sigReqOpen !== null && (
+            <SignatureRequestDialog
+              open
+              pdfBytes={(() => {
+                const a = useDocumentsStore.getState().getActive();
+                const buf = a ? docRegistry.get(a.id)?.pdfBytes : null;
+                return buf ? new Uint8Array(buf) : null;
+              })()}
+              documentName={useDocumentsStore.getState().getActive()?.name ?? "document.pdf"}
+              initialReqId={sigReqOpen.reqId}
+              initialSignerEmail={sigReqOpen.signerEmail}
+              onDone={(m) => setNotice(m)}
+              onError={(m) => setError(m)}
+              onClose={() => setSigReqOpen(null)}
             />
           )}
         </Suspense>
@@ -5600,7 +5734,7 @@ export default function App() {
                 setNotice("Drag a rectangle around the title block on any sheet.");
               }}
               onClearTitleBlock={() => setTitleBlockRect(null)}
-              readTitleBlockTexts={async (rect) => {
+              readTitleBlockTexts={async (rect, limit) => {
                 const active = useDocumentsStore.getState().getActive();
                 const rt = active ? docRegistry.get(active.id) : undefined;
                 if (!active || !rt) return [];
@@ -5610,8 +5744,9 @@ export default function App() {
                   width: rect.maxX - rect.minX,
                   height: rect.maxY - rect.minY,
                 };
+                const cap = limit && limit > 0 ? Math.min(active.pageCount, limit) : active.pageCount;
                 const out: string[] = [];
-                for (let i = 0; i < active.pageCount; i++) {
+                for (let i = 0; i < cap; i++) {
                   out.push(await rt.renderer.getPageTextInRegion(i, box));
                 }
                 return out;
@@ -5630,6 +5765,44 @@ export default function App() {
                 })();
               }}
               onClose={() => setTagCopyOpen(false)}
+            />
+          )}
+        </Suspense>
+        <Suspense fallback={null}>
+          {scheduleExtractorOpen && (
+            <ScheduleExtractorDialog
+              open
+              documentName={useDocumentsStore.getState().getActive()?.name ?? "document"}
+              activePage={useDocumentsStore.getState().getActive()?.currentPage ?? 0}
+              pageCount={useDocumentsStore.getState().getActive()?.pageCount ?? 0}
+              region={scheduleRegion}
+              onPickRegion={() => {
+                setScheduleExtractorOpen(false);
+                useSceneStore.getState().setActiveTool("scheduleregion");
+                setNotice("Drag a rectangle around a schedule table on the active sheet.");
+              }}
+              onClearRegion={() => setScheduleRegion(null)}
+              onCreateMarkups={(markups) => {
+                const active = useDocumentsStore.getState().getActive();
+                if (!active) return;
+                const sc = sceneOf(useSceneStore.getState(), active.id);
+                const tagged = markups.map((m) => ({ ...m, layerId: sc.activeLayerId }));
+                history.execute(new AddMarkupsCommand(active.id, tagged, "Schedule Takeoff"));
+                useSceneStore.getState().setSelection(active.id, tagged.map((m) => m.id));
+                setNotice(`Added ${tagged.length} takeoff markup${tagged.length === 1 ? "" : "s"} from schedule.`);
+              }}
+              readPageData={async (pageIndex) => {
+                const active = useDocumentsStore.getState().getActive();
+                const rt = active ? docRegistry.get(active.id) : undefined;
+                if (!active || !rt) return { runs: [], subpaths: [] };
+                const runs = await rt.renderer.getPageTextRuns(pageIndex);
+                const subpathsRes = rt.renderer.getPageSubpaths ? await rt.renderer.getPageSubpaths(pageIndex) : { subpaths: [], truncated: false };
+                const pageLabel = resolvePageLabel(active.id, pageIndex, rt.pageLabels);
+                return { runs, subpaths: subpathsRes.subpaths, pageLabel };
+              }}
+              onClose={() => setScheduleExtractorOpen(false)}
+              onDone={(msg) => setNotice(msg)}
+              onError={(msg) => setError(msg)}
             />
           )}
         </Suspense>
@@ -6085,8 +6258,8 @@ export default function App() {
               onPickReplacements={() => void pickDocuments().then((picked) => { if (picked.length) setSlipFiles(picked); })}
               onRunSlip={(opts) => void runSlipSheetOp(opts)}
               onRunLink={() => void runBatchLinkOp()}
-              onRunCompare={() => void runBatchCompareOp()}
-              onRunOverlay={() => void runBatchOverlayOp()}
+              onRunCompare={(o) => void runBatchCompareOp(o)}
+              onRunOverlay={(o) => void runBatchOverlayOp(o)}
               onRunOcr={(o) => void runBatchOcrOp(o)}
               onRunSign={(o) => void runBatchSignOp(o)}
               onRunSecurity={(o) => void runBatchSecurityOp(o)}
@@ -6099,6 +6272,7 @@ export default function App() {
               running={batchRunning}
               results={batchResults}
               summary={batchSummary}
+              slipQuantityDeltas={slipQuantityDeltas}
             />
           )}
           {/* Automate ▸ Script… — §39.0's macro runner over many files. ⚠ Its own

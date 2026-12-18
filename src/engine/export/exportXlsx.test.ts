@@ -147,3 +147,72 @@ test("buildMarkupsXlsx exports typed and formula custom columns with live cell f
   assert.match(sheet1, /<f>\(N\(K2\)\*N\(Q2\)\)<\/f><v>30<\/v>/);
   assert.match(sheet2, /<f>SUM\(I2:I2\)<\/f><v>30<\/v>/);
 });
+
+test("buildMarkupsXlsx adjusts formula column letters when subset columns are selected and honors groupBy + estimating overhead", async () => {
+  const { ESTIMATING_COL_IDS, ESTIMATING_COLUMN_PRESETS } = await import("../scene/estimating.ts");
+  const cal: DocCalibration = {
+    default: { scaleX: 1 / 72, scaleY: 1 / 72, isAnisotropic: false, unit: "foot" },
+    pages: {},
+    regions: [],
+  };
+  const spaces: Space[] = [
+    {
+      id: "sp-1",
+      page: 0,
+      name: "Mechanical Room",
+      color: "#2b7de9",
+      points: [{ x: 0, y: 0 }, { x: 400, y: 0 }, { x: 400, y: 400 }, { x: 0, y: 400 }],
+    },
+  ];
+  const markups: Markup[] = [
+    {
+      id: "m1",
+      type: "length",
+      page: 0,
+      layerId: null,
+      author: "Alice",
+      createdAt: Date.UTC(2026, 11, 16, 10, 0),
+      subject: "Pipe",
+      strokeColor: "#e53935",
+      strokeWidth: 2,
+      strokeOpacity: 1,
+      fillColor: null,
+      fillOpacity: 1,
+      lineStyle: "solid",
+      x1: 0,
+      y1: 0,
+      x2: 144,
+      y2: 0, // 2 ft
+      custom: {
+        [ESTIMATING_COL_IDS.unitCost]: "10",
+        [ESTIMATING_COL_IDS.wastePct]: "10",
+        [ESTIMATING_COL_IDS.laborHrs]: "0.5",
+        [ESTIMATING_COL_IDS.laborRate]: "100",
+      },
+    },
+  ];
+
+  // Filter to only subject (2 cols: Subject, Label) + measurement (5 cols: Length..Unit) => Length is col C (idx 2), Unit Cost is col H (idx 7).
+  const bytes = buildMarkupsXlsx({
+    markups,
+    calibration: cal,
+    spaces,
+    customColumns: ESTIMATING_COLUMN_PRESETS,
+    columns: ["subject", "measurement"],
+    groupBy: "space",
+    estimating: { overheadPct: 10, profitPct: 5, taxPct: 8 },
+  });
+  const zip = await readZip(bytes);
+  const dec = new TextDecoder();
+  const sheet1 = dec.decode(zip.get("xl/worksheets/sheet1.xml")!);
+  const sheet2 = dec.decode(zip.get("xl/worksheets/sheet2.xml")!);
+  const styles = dec.decode(zip.get("xl/styles.xml")!);
+
+  assert.match(styles, /formatCode="\$#,##0\.00"/);
+  assert.match(sheet1, /N\(C2\)/);
+  assert.match(sheet2, /Mechanical Room/);
+  assert.match(sheet2, /Overhead \(10%\)/);
+  assert.match(sheet2, /Profit \(5%\)/);
+  assert.match(sheet2, /Material Tax \(8%\)/);
+  assert.match(sheet2, /Grand Total/);
+});

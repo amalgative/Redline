@@ -1,0 +1,7 @@
+/.well-known/*  /.well-known/:splat  200
+/open/*         /index.html           200
+/planroom*      /index.html           200
+/huddle*        /index.html           200
+/sign*          /index.html           200
+/punch*         /index.html           200
+/redline/open/* /index.html           200

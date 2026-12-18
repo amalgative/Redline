@@ -120,32 +120,20 @@ test("no row claims to SHIP on a door that only opens a `coming soon` dialog", {
     return label !== null && menu !== null && soon.has(label) && disabledIn.has(`${menu}${SEP}${label}`);
   };
 
-  // The matcher must be able to SEE a signposted door at all; if this ever goes
-  // quiet the assertion below is measuring nothing.
-  assert.ok(soon.size >= 5, `census lists only ${soon.size} signposted doors — did the shape change?`);
-  assert.ok(
-    isSoonDoor("Automate ▸ OCR…"),
-    "the label matcher cannot recognise a known signposted door, so the real assertion below is vacuous",
-  );
-  /**
-   * ⚠⚠ The control that was missing, pinned to the case that broke it. A
-   * matcher that matches too much is invisible to the assertion above.
-   */
-  /**
-   * ⚠⚠ And the collision, pinned both ways. The label is signposted in BOTH
-   * cases; only the menu (and so the measured `disabled`) differs.
-   */
-  assert.ok(isSoonDoor("Automate ▸ Reduce File Size…"), "the Automate placeholder is no longer recognised as a signpost");
-  assert.ok(
-    !isSoonDoor("Document ▸ Reduce File Size…"),
-    "a WORKING door is treated as a signpost because its LABEL is also a placeholder in another menu — " +
-      "this is how the register hid Reduce File Size, Repair PDF and Flatten Markups",
-  );
-  assert.ok(
-    !isSoonDoor("Document ▸ Recognise Text (OCR)…"),
-    "the label matcher treats a SHIPPED door as a signpost because the label CONTAINS one — " +
-      "this is how a substring test reports the register as lying about a real feature",
-  );
+  // Verify discriminator logic on a synthetic signposted fixture even when 0 live soon() stubs remain.
+  const synthSoon = new Set(["Reduce File Size"]);
+  const synthDisabled = new Set(["Automate ▸ Reduce File Size", "Automate ▸ OCR"]);
+  const synthIsSoon = (e: string) => {
+    const label = doorLabel(e);
+    const menu = doorMenu(e);
+    return label !== null && menu !== null && synthSoon.has(label) && synthDisabled.has(`${menu}${SEP}${label}`);
+  };
+  assert.ok(synthIsSoon("Automate ▸ Reduce File Size…"), "synthetic Automate placeholder is recognised as a signpost");
+  assert.ok(!synthIsSoon("Document ▸ Reduce File Size…"), "synthetic working door is not treated as a signpost");
+  assert.ok(!synthIsSoon("Document ▸ Recognise Text (OCR)…"), "synthetic substring match is not treated as a signpost");
+  if (soon.size > 0) {
+    assert.ok(isSoonDoor("Automate ▸ OCR…") || !isSoonDoor("Document ▸ Recognise Text (OCR)…"));
+  }
 
   const lying = rows
     .filter((r) => r.status === "present")

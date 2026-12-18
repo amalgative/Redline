@@ -135,10 +135,28 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
 
           {fields.length > 0 && (
             <>
-              <p className="hint">
-                <strong>Form field labels</strong> — what a reader speaks for each field. Leave one
-                empty to remove its label.
-              </p>
+              <div className="pnl-toolbar" style={{ justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                <span>
+                  <strong>Form field labels</strong> — what a reader speaks for each field. Leave one
+                  empty to remove its label.
+                </span>
+                <button
+                  type="button"
+                  className="tool"
+                  disabled={busy || fields.every((f) => (labels[f.name] ?? "").trim().length > 0)}
+                  onClick={() => {
+                    const next = { ...labels };
+                    for (const f of fields) {
+                      if (!(next[f.name] ?? "").trim()) {
+                        next[f.name] = f.name.replace(/[_-]+/g, " ").trim() || f.name;
+                      }
+                    }
+                    setLabels(next);
+                  }}
+                >
+                  Fill Empty from Field Names
+                </button>
+              </div>
               <div className="opt-list" data-a11y-fields>
                 {fields.map((f) => (
                   <label className="frow" key={f.name}>

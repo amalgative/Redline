@@ -243,6 +243,7 @@ export function formSourceIn(
   name: string,
   fallback: PDFDict | undefined,
   dc: DescentContext,
+  maskImageFor?: (targetXobjs: unknown, hasOwnRes: boolean) => import("./removeImages.ts").ImageMasker | undefined,
 ): FormSource | null {
   const R = (v: unknown) => (v instanceof PDFRef ? ctx.lookup(v) : v);
   const dict = xobjs instanceof PDFDict ? xobjs : undefined;
@@ -324,7 +325,8 @@ export function formSourceIn(
     },
     /* ⚠ A nested form gets a cloner over ITS OWN resource dictionary, not the
        page's — a clone must be reachable from the `Do` that draws it. */
-    formOf: (n) => formSourceIn(ctx, nested, n, resources, dc),
+    formOf: (n) => formSourceIn(ctx, nested, n, resources, dc, maskImageFor),
+    ...(maskImageFor ? { maskImage: maskImageFor(nested ?? xobjs, own instanceof PDFDict) } : {}),
   };
 }
 

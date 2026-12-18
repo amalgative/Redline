@@ -87,6 +87,17 @@ export interface PreflightReport {
   conformant: boolean;
 }
 
+export interface PreflightOptions {
+  signal?: AbortSignal;
+  onProgress?: (done: number, total: number, phase?: string) => void;
+}
+
+async function yieldToMain(signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+  await new Promise<void>((r) => setTimeout(r, 0));
+  if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+}
+
 /** The base-14 fonts a viewer supplies; legal in plain PDF, never in PDF/A or /X. */
 const STANDARD_14 = new Set([
   "Times-Roman", "Times-Bold", "Times-Italic", "Times-BoldItalic",
@@ -107,12 +118,17 @@ const FONT_FILE_KEYS = ["FontFile", "FontFile2", "FontFile3"];
 export async function preflight(
   bytes: ArrayBuffer,
   standard: PreflightStandard,
+  options?: PreflightOptions,
 ): Promise<PreflightReport> {
+  if (options?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
   const doc = await PDFDocument.load(bytes, {
     ignoreEncryption: true,
     updateMetadata: false,
     throwOnInvalidObject: false,
   });
+  if (options?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+  const totalPages = doc.getPages().length;
+  options?.onProgress?.(0, totalPages, "Checking fonts & metadata");
 
   const findings: PreflightFinding[] = [];
   const checked: string[] = [];
@@ -204,7 +220,7 @@ export async function preflight(
   // ⚠ PDF/E-1 permits transparency and PDF/UA-1 does not care about it; A and X forbid it.
   if (standard !== "pdfe1" && standard !== "pdfua1") {
     checked.push("page.transparency");
-    const pages = transparentPages(doc);
+    const pages = await transparentPages(doc, options);
     if (pages.length) {
       add({
         rule: "page.transparency",
@@ -216,21 +232,23 @@ export async function preflight(
   }
 
   /* ── Device-dependent colour ───────────────────────────────────────────── */
-  if (standard !== "pdfua1") checked.push("color.deviceDependent");
-  const deviceSpaces = deviceColourSpaces(doc);
-  if (standard !== "pdfua1" && deviceSpaces.size && !intentCount) {
-    // ⚠ Only a problem WITHOUT an output intent. Device colour plus an intent
-    // is exactly what PDF/X-1a is: the intent is what gives the numbers a
-    // meaning. Reporting it unconditionally would fail every conforming file.
-    add({
-      rule: "color.deviceDependent",
-      severity: "fail",
-      label: "Device-dependent colour with no output intent",
-      detail: `${[...deviceSpaces].sort().join(", ")} — these numbers have no defined appearance`,
-    });
+  if (standard !== "pdfua1") {
+    checked.push("color.deviceDependent");
+    const deviceSpaces = await deviceColourSpaces(doc, options);
+    if (deviceSpaces.size && !intentCount) {
+      // ⚠ Only a problem WITHOUT an output intent. Device colour plus an intent
+      // is exactly what PDF/X-1a is: the intent is what gives the numbers a
+      // meaning. Reporting it unconditionally would fail every conforming file.
+      add({
+        rule: "color.deviceDependent",
+        severity: "fail",
+        label: "Device-dependent colour with no output intent",
+        detail: `${[...deviceSpaces].sort().join(", ")} — these numbers have no defined appearance`,
+      });
+    }
   }
 
-  if (standard === "pdfua1") uaRules(doc, add, checked);
+  if (standard === "pdfua1") await uaRules(doc, add, checked, options);
 
   const skipped = notCheckedFor(standard);
   return {
@@ -267,7 +285,12 @@ export async function preflight(
  * failing once the spike's fixture was correct, which is why the accessibility work sits
  * on top of §62's font embedding rather than beside it.
  */
-function uaRules(doc: PDFDocument, add: (f: PreflightFinding) => void, checked: string[]): void {
+async function uaRules(
+  doc: PDFDocument,
+  add: (f: PreflightFinding) => void,
+  checked: string[],
+  options?: PreflightOptions,
+): Promise<void> {
   const cat = doc.catalog;
 
   checked.push("ua.tagged");
@@ -302,7 +325,7 @@ function uaRules(doc: PDFDocument, add: (f: PreflightFinding) => void, checked: 
    */
   if (tree) {
     checked.push("ua.mcidJoin");
-    const { named, present } = mcidJoin(doc, tree);
+    const { named, present } = await mcidJoin(doc, tree, options);
     const orphans = [...named].filter((n) => !present.has(n));
     if (orphans.length) {
       add({
@@ -392,7 +415,11 @@ function uaRules(doc: PDFDocument, add: (f: PreflightFinding) => void, checked: 
 }
 
 /** Every MCID the tree names, and every MCID the page streams carry. */
-function mcidJoin(doc: PDFDocument, tree: PDFDict): { named: Set<number>; present: Set<number> } {
+async function mcidJoin(
+  doc: PDFDocument,
+  tree: PDFDict,
+  options?: PreflightOptions,
+): Promise<{ named: Set<number>; present: Set<number> }> {
   const named = new Set<number>();
   const seen = new Set<PDFDict>();
   const visit = (node: unknown) => {
@@ -429,7 +456,10 @@ function mcidJoin(doc: PDFDocument, tree: PDFDict): { named: Set<number>; presen
   visit(tree.get(PDFName.of("K")));
 
   const present = new Set<number>();
-  for (const page of doc.getPages()) {
+  const pages = doc.getPages();
+  for (let pIdx = 0; pIdx < pages.length; pIdx++) {
+    if (options?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    const page = pages[pIdx]!;
     for (const bytes of contentStreams(doc, page)) {
       /* ⚠ Through the TOKENISER, not a regex over the bytes: `/MCID` inside a string
          literal would fool a text search, and this build already has a reader that
@@ -445,6 +475,8 @@ function mcidJoin(doc: PDFDocument, tree: PDFDict): { named: Set<number>; presen
         }
       }
     }
+    options?.onProgress?.(pIdx + 1, pages.length, "Scanning content streams");
+    if ((pIdx & 15) === 15) await yieldToMain(options?.signal);
   }
   return { named, present };
 }
@@ -670,55 +702,67 @@ function isEmbedded(doc: PDFDocument, font: PDFDict): boolean {
 }
 
 /** Pages declaring a transparency group or using a soft mask. */
-function transparentPages(doc: PDFDocument): number[] {
+async function transparentPages(doc: PDFDocument, options?: PreflightOptions): Promise<number[]> {
   const out: number[] = [];
-  doc.getPages().forEach((page, i) => {
+  const pages = doc.getPages();
+  for (let i = 0; i < pages.length; i++) {
+    if (options?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    const page = pages[i]!;
     const group = lookupDict(doc, page.node.get(PDFName.of("Group")));
     if (String(group?.get(PDFName.of("S")) ?? "") === "/Transparency") {
       out.push(i);
-      return;
-    }
-    const res = pageResources(page);
-    const gs = lookupDict(doc, res?.get(PDFName.of("ExtGState")));
-    if (!gs) return;
-    for (const [, ref] of gs.entries()) {
-      const g = lookupDict(doc, ref);
-      if (!g) continue;
-      const smask = g.get(PDFName.of("SMask"));
-      // `/SMask /None` is the explicit "no mask" and must not count.
-      if (smask && String(smask) !== "/None") {
-        out.push(i);
-        return;
+    } else {
+      const res = pageResources(page);
+      const gs = lookupDict(doc, res?.get(PDFName.of("ExtGState")));
+      if (gs) {
+        for (const [, ref] of gs.entries()) {
+          const g = lookupDict(doc, ref);
+          if (!g) continue;
+          const smask = g.get(PDFName.of("SMask"));
+          // `/SMask /None` is the explicit "no mask" and must not count.
+          if (smask && String(smask) !== "/None") {
+            out.push(i);
+            break;
+          }
+          const ca = g.get(PDFName.of("ca"));
+          const CA = g.get(PDFName.of("CA"));
+          if ((ca && Number(String(ca)) < 1) || (CA && Number(String(CA)) < 1)) {
+            out.push(i);
+            break;
+          }
+        }
       }
-      const ca = g.get(PDFName.of("ca"));
-      const CA = g.get(PDFName.of("CA"));
-      if ((ca && Number(String(ca)) < 1) || (CA && Number(String(CA)) < 1)) {
-        out.push(i);
-        return;
-      }
     }
-  });
+    options?.onProgress?.(i + 1, pages.length, "Checking transparency");
+    if ((i & 31) === 31) await yieldToMain(options?.signal);
+  }
   return out;
 }
 
 /** Device colour spaces named anywhere in page resources or image XObjects. */
-function deviceColourSpaces(doc: PDFDocument): Set<string> {
+async function deviceColourSpaces(doc: PDFDocument, options?: PreflightOptions): Promise<Set<string>> {
   const found = new Set<string>();
   const note = (v: unknown) => {
     const s = String(v ?? "").replace(/^\//, "");
     if (s === "DeviceRGB" || s === "DeviceCMYK" || s === "DeviceGray") found.add(s);
   };
-  for (const page of doc.getPages()) {
+  const pages = doc.getPages();
+  for (let i = 0; i < pages.length; i++) {
+    if (options?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    const page = pages[i]!;
     const res = pageResources(page);
     const cs = lookupDict(doc, res?.get(PDFName.of("ColorSpace")));
     if (cs) for (const [, v] of cs.entries()) note(doc.context.lookup(v));
     const xo = lookupDict(doc, res?.get(PDFName.of("XObject")));
-    if (!xo) continue;
-    for (const [, v] of xo.entries()) {
-      const obj = doc.context.lookup(v);
-      const dict = obj instanceof PDFRawStream ? obj.dict : obj instanceof PDFDict ? obj : undefined;
-      if (dict) note(dict.get(PDFName.of("ColorSpace")));
+    if (xo) {
+      for (const [, v] of xo.entries()) {
+        const obj = doc.context.lookup(v);
+        const dict = obj instanceof PDFRawStream ? obj.dict : obj instanceof PDFDict ? obj : undefined;
+        if (dict) note(dict.get(PDFName.of("ColorSpace")));
+      }
     }
+    options?.onProgress?.(i + 1, pages.length, "Checking colour spaces");
+    if ((i & 31) === 31) await yieldToMain(options?.signal);
   }
   return found;
 }

@@ -19,9 +19,23 @@ import { useServerAuthStore } from "../../state/serverAuthStore";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { confirmAction } from "../../state/confirmStore";
 import { hasTauri, openSuiteUrl, pickSaveAnyFile, pickSavePdf, writeFileBytes } from "../../ipc/commands";
-import { buildDraftHandoffUrls, buildDraftPickupPackage, carryOpenPickupsToRevision, isOpenPickupMarkup } from "../../engine/interop/draftPickups";
+import {
+  buildDraftHandoffUrls,
+  buildDraftPickupPackage,
+  carryOpenPickupsToRevision,
+  dedupeCarriedPickups,
+  isOpenPickupMarkup,
+} from "../../engine/interop/draftPickups";
 import { readMarkupsPayload } from "../../engine/export/exportPdf";
 import { buildCollabHandoffUrls } from "../../engine/interop/collabHandoff";
+import {
+  DISCIPLINES,
+  buildSignoffCoverPdf,
+  formatSignoffChatRecord,
+  parseSignoffFromChatMessages,
+  type SignoffDiscipline,
+  type SignoffStatus,
+} from "../../engine/interop/disciplineSignoff";
 import { useSceneStore } from "../../state/sceneStore";
 import { AddMarkupsCommand } from "../../engine/commands/markupCommands";
 import { history as cmdHistory } from "../../engine/commands/history";
@@ -36,10 +50,11 @@ import {
   openPlanroomFile,
   refreshPlanroom,
   retryPlanroomSync,
+  sendPlanroomChat,
   usePlanroomStore,
 } from "../planroomSession";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
-import { mergeReportSentence } from "../huddles/huddlesModel";
+import { formatDownloadProgress, mergeReportSentence } from "../huddles/huddlesModel";
 import { CreatePlanroomDialog, JoinPlanroomDialog, type PlanroomJoinPrefill } from "./PlanroomJoinDialogs";
 import { AddFilesDialog, BreakLockDialog, CheckInDialog, CheckOutDialog, MoveFileDialog, MoveFolderDialog, PlanroomPromptDialog } from "./PlanroomFileDialogs";
 import { PlanroomShareDialog } from "./PlanroomShareDialog";
@@ -232,6 +247,7 @@ function Dialogs({ dialog, servers }: { dialog: NonNullable<PlanroomDialog>; ser
 function OpenPlanroom() {
   const summary = usePlanroomStore((s) => s.summary);
   const rooms = usePlanroomStore((s) => s.rooms);
+  const chat = usePlanroomStore((s) => s.chat);
   const chatSupported = usePlanroomStore((s) => s.chatSupported);
   const problem = usePlanroomStore((s) => s.problem);
   const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
@@ -239,10 +255,39 @@ function OpenPlanroom() {
   const [note, setNote] = useState<string | null>(null);
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set());
   const [filter, setFilter] = useState("");
+  const [signoffOpen, setSignoffOpen] = useState(false);
   const session = currentPlanroomSession();
   if (!summary || !session) return <p className="pnl-note" data-testid="planroom-loading">{problem ?? "Reading the Plan Room…"}</p>;
+  const signoffs = parseSignoffFromChatMessages(chat);
   const role = summary.role as PlanroomRole;
   const me = session.identity;
+
+  const setDisciplineSignoff = async (discipline: SignoffDiscipline, status: SignoffStatus) => {
+    const body = formatSignoffChatRecord({
+      discipline,
+      status,
+      by: me || "Reviewer",
+      at: Date.now(),
+    });
+    const err = await sendPlanroomChat(body, { tagCurrentPage: false });
+    if (err) setNote(err);
+    else setNote(`${discipline} marked ${status}.`);
+  };
+
+  const exportSignoffPdf = async () => {
+    try {
+      const pdfBytes = await buildSignoffCoverPdf({
+        projectTitle: summary.title || summary.planroomId,
+        records: signoffs,
+      });
+      const outPath = await pickSavePdf(`${(summary.title || "planroom").replace(/[^a-z0-9-_]+/gi, "-")}-signoff-cover.pdf`);
+      if (!outPath) return;
+      await writeFileBytes(outPath, pdfBytes, "application/pdf");
+      setNote(`Exported Discipline Sign-Off cover sheet to ${outPath}.`);
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : String(e));
+    }
+  };
   const may = (a: Parameters<typeof mayTakePlanroom>[1]) => mayTakePlanroom(role, a);
   const tree = flattenTree(summary);
   const q = filter.trim().toLowerCase();
@@ -352,9 +397,13 @@ function OpenPlanroom() {
       return;
     }
     const payload = await readMarkupsPayload(prev.bytes).catch(() => null);
-    const carried = carryOpenPickupsToRevision(payload?.markups ?? [], `v${prevVersion}`);
+    const existingMarkups = useSceneStore.getState().scenes[docId]?.markups ?? [];
+    const carried = dedupeCarriedPickups(
+      carryOpenPickupsToRevision(payload?.markups ?? [], `v${prevVersion}`),
+      existingMarkups,
+    );
     if (carried.length === 0) {
-      setNote(`No open pickups found in v${prevVersion}.`);
+      setNote(`No new open pickups to carry from v${prevVersion}.`);
       return;
     }
     cmdHistory.execute(new AddMarkupsCommand(docId, carried));
@@ -430,6 +479,12 @@ function OpenPlanroom() {
   };
 
   const serverHost = session.base.replace(/^https?:\/\//, "");
+  const serverInfo = useServerAuthStore((s) => s.infos[session.base]);
+  const identityBadge = serverInfo?.capabilities?.cloud?.oidcRoleMapping
+    ? "OIDC Group Roles"
+    : serverInfo?.auth?.oidcEnabled
+      ? "OIDC Identity"
+      : "names unverified";
 
   return (
     <div data-testid="planroom-open">
@@ -443,9 +498,9 @@ function OpenPlanroom() {
       <p
         className="hint"
         data-testid="planroom-stored"
-        title={`${storedAtLine(session.base, summary.storedAt)} — ${PLANROOM_NAME_NOT_PROOF}`}
+        title={`${storedAtLine(session.base, summary.storedAt)} — ${serverInfo?.auth?.oidcEnabled ? "Identity verified by server OIDC provider." : PLANROOM_NAME_NOT_PROOF}`}
       >
-        {`Stored on ${serverHost} · names unverified`}
+        {`Stored on ${serverHost} · ${identityBadge}`}
       </p>
       <div className="pnl-btnrow">
         {may("addFile") ? <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-add-open" onClick={() => openPlanroomDialog({ kind: "add", folder: "/" })}>Add files…</button> : null}
@@ -551,6 +606,62 @@ function OpenPlanroom() {
           Plan Room can be joined by nobody but its host. */}
       {may("invite") ? <PlanroomPeopleSection session={session} summary={summary} /> : null}
       {may("settings") ? <PlanroomSettingsSection key={summary.planroomId} session={session} summary={summary} /> : null}
+      <div className="signoff-card" data-testid="planroom-signoff">
+        <div className="signoff-row">
+          <strong>Discipline Sign-Off Matrix</strong>
+          <span className="pnl-btnrow">
+            <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => setSignoffOpen((v) => !v)}>
+              {signoffOpen ? "Hide" : "Show"}
+            </button>
+            <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => void exportSignoffPdf()}>
+              Cover PDF…
+            </button>
+          </span>
+        </div>
+        {signoffOpen ? (
+          DISCIPLINES.map((disc) => {
+            const rec = signoffs[disc];
+            const cls =
+              rec.status === "approved"
+                ? "signoff-status signoff-status--approved"
+                : rec.status === "revise"
+                  ? "signoff-status signoff-status--revise"
+                  : "signoff-status signoff-status--pending";
+            return (
+              <div className="signoff-row" key={disc}>
+                <span>{disc}</span>
+                <span className="pnl-btnrow">
+                  <span className={cls}>{rec.status}</span>
+                  <button
+                    type="button"
+                    className="pnl-btn pnl-btn--sm"
+                    disabled={!chatSupported}
+                    onClick={() => void setDisciplineSignoff(disc, "approved")}
+                  >
+                    Approve
+                  </button>
+                  <button
+                    type="button"
+                    className="pnl-btn pnl-btn--sm"
+                    disabled={!chatSupported}
+                    onClick={() => void setDisciplineSignoff(disc, "revise")}
+                  >
+                    Revise
+                  </button>
+                  <button
+                    type="button"
+                    className="pnl-btn pnl-btn--sm"
+                    disabled={!chatSupported}
+                    onClick={() => void setDisciplineSignoff(disc, "pending")}
+                  >
+                    Reset
+                  </button>
+                </span>
+              </div>
+            );
+          })
+        ) : null}
+      </div>
       <PlanroomChatSection />
       <div className="pnl-btnrow">
         <button type="button" className="pnl-btn" data-testid="planroom-leave" onClick={() => leavePlanroom()}>Leave</button>
@@ -605,7 +716,7 @@ function FileRow({ file, me, mayCheckOut, mayBreak, onMenu, showHistory, onHisto
       </div>
       {/* ⚠⚠ §64.3 — the holder and the date, everywhere the file appears. */}
       {c ? <p className={mine ? "hint" : "pnl-note pnl-note--warn"} data-testid="planroom-file-checkout">{checkoutLine(c, me)}{c.note ? ` — “${c.note}”` : ""}</p> : null}
-      {opening?.phase === "downloading" ? <p className="hint" data-testid="planroom-file-note">downloading…</p>
+      {opening?.phase === "downloading" ? <p className="hint" data-testid="planroom-file-note">{formatDownloadProgress(opening)}</p>
         : opening?.phase === "failed" ? <p className="pnl-note pnl-note--warn" data-testid="planroom-file-note">{opening.message}</p>
         : room && room.state.phase === "refused" ? <p className="pnl-note pnl-note--warn" data-testid="planroom-file-note">{`closed by the server: ${room.state.message ?? room.state.code}`}</p>
         : room ? <p className="hint" data-testid="planroom-file-note">{`open${room.readOnly ? " — read-only" : ""} · ${room.peers.length + 1} here`}</p> : null}

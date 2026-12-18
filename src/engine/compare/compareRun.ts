@@ -7,6 +7,7 @@ import {
   regionsToClouds,
   type CloudStyle,
 } from "./compareMarkups";
+import { planSlipSheetPairs } from "./slipSheetPreview";
 import type { RectangleMarkup } from "../scene/markup";
 
 /**
@@ -78,6 +79,8 @@ export interface CompareOptions {
    * to hide this would also hide genuine hairline moves, and doing it silently
    * is worse than three boxes the user can recognise as the points they picked.
    */
+  /** Set true/false to override automatic offset search when `diff.maxShift` is unset. */
+  autoAlign?: boolean;
   author: string;
   layerId?: string | null;
 }
@@ -196,10 +199,14 @@ export function runCompare(
             ? rasterAlign(inv, COMPARE_SCALE, { heightPts: oSize[1] }, { heightPts: rSize[1] })
             : undefined;
         }
+        const baseDiffOpts =
+          opts.autoAlign !== undefined && opts.diff?.maxShift === undefined
+            ? { ...diffOpts, maxShift: opts.autoAlign ? 24 : 0 }
+            : diffOpts;
         const result = await diffRastersAsync(
           a.gray,
           b.gray,
-          alignPx ? { ...diffOpts, align: alignPx } : diffOpts,
+          alignPx ? { ...baseDiffOpts, align: alignPx } : baseDiffOpts,
         ).catch(() => null);
         if (cancelled) break;
         if (!result) {
@@ -332,4 +339,27 @@ export function pairByIndex(
   const pairs: PagePair[] = [];
   for (let i = 0; i < n; i++) pairs.push({ original: i, revised: i });
   return { pairs, unpaired: Math.abs(originalCount - revisedCount) };
+}
+
+/**
+ * Pair pages across two documents by normalized PDF `/PageLabels`, falling back
+ * to positional pairing for unlabeled sheets.
+ */
+export function pairByLabel(
+  originalLabels: readonly (string | null)[] | null | undefined,
+  originalCount: number,
+  revisedLabels: readonly (string | null)[] | null | undefined,
+  revisedCount: number,
+): { pairs: PagePair[]; unpaired: number } {
+  const plan = planSlipSheetPairs(
+    originalLabels ?? [],
+    originalCount,
+    revisedLabels ?? [],
+    revisedCount,
+    true,
+  );
+  return {
+    pairs: plan.pairs.map((p) => ({ original: p.curPage, revised: p.newPage })),
+    unpaired: plan.untouchedCurPages + plan.unmatchedNewPages,
+  };
 }

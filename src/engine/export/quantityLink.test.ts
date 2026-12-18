@@ -137,3 +137,64 @@ test("QuantityBinding preserves optional persisted Sequence row and column ident
   assert.equal(roundTripped.sequenceRowId, "row-42");
   assert.equal(roundTripped.sequenceColumnId, "col-qty");
 });
+
+test("computeQuantityValue supports wallArea, custom formula column rollups, and wastePct multipliers", async () => {
+  const { ESTIMATING_COL_IDS, ESTIMATING_COLUMN_PRESETS } = await import("../scene/estimating.ts");
+  const markups: Markup[] = [
+    {
+      id: "m_wall",
+      type: "length",
+      page: 0,
+      layerId: null,
+      author: "Est",
+      createdAt: 1,
+      subject: "Partition Wall",
+      strokeColor: "#1e88e5",
+      strokeWidth: 2,
+      strokeOpacity: 1,
+      fillColor: null,
+      fillOpacity: 1,
+      lineStyle: "solid",
+      x1: 0,
+      y1: 0,
+      x2: 720,
+      y2: 0, // 10 ft at 72 pt/ft
+      depth: 9, // wallArea = 90 ft2
+      custom: {
+        [ESTIMATING_COL_IDS.unitCost]: "5",
+        [ESTIMATING_COL_IDS.wastePct]: "0",
+      },
+    },
+  ];
+  const sources: QuantitySourceDoc[] = [
+    {
+      docName: "A-101.pdf",
+      markups,
+      calibration: { default: { scaleX: 1 / 72, scaleY: 1 / 72, isAnisotropic: false, unit: "foot" }, pages: {}, regions: [] },
+      customColumns: ESTIMATING_COLUMN_PRESETS,
+    },
+  ];
+
+  assert.equal(
+    computeQuantityValue({ id: "b1", sheetName: "S", cellRef: "B2", subject: "Partition Wall", metric: "wallArea" }, sources),
+    90,
+  );
+  assert.equal(
+    computeQuantityValue({ id: "b2", sheetName: "S", cellRef: "B3", subject: "Partition Wall", metric: "length", wastePct: 10 }, sources),
+    11,
+  );
+  assert.equal(
+    computeQuantityValue(
+      {
+        id: "b3",
+        sheetName: "S",
+        cellRef: "B4",
+        subject: "Partition Wall",
+        metric: "custom",
+        customColumnId: ESTIMATING_COL_IDS.materialCost,
+      },
+      sources,
+    ),
+    50,
+  );
+});

@@ -2,19 +2,27 @@ import { useSettingsStore } from "../../state/settingsStore";
 import type { DirEntry } from "../../ipc/commands";
 import {
   listAcc,
+  listBox,
   listDropbox,
   listGoogleDrive,
   listOneDrive,
   listProcore,
+  listProjectWise,
+  readAcc,
+  readBox,
   readDropbox,
   readGoogleDrive,
   readOneDrive,
+  readProcore,
+  readProjectWise,
+  writeBox,
   writeDropbox,
   writeGoogleDrive,
   writeOneDrive,
+  writeProjectWise,
 } from "./oauthProviders";
 import { listS3, readS3, writeS3 } from "./s3";
-import { applyRelayUrl, parentRemotePath, type CloudConnectionConfig, type CloudEntry, type CloudSecret } from "./types";
+import { parentRemotePath, type CloudConnectionConfig, type CloudEntry, type CloudSecret } from "./types";
 import { listWebDav, readWebDav, testWebDav, writeWebDav } from "./webdav";
 
 export const CLOUD_PREFIX = "cloud:";
@@ -145,6 +153,12 @@ export async function listCloudDirectory(
     case "acc":
       entries = await listAcc(conn, secret, parsed.remotePath, fetchImpl);
       break;
+    case "box":
+      entries = await listBox(conn, secret, parsed.remotePath, fetchImpl);
+      break;
+    case "projectwise":
+      entries = await listProjectWise(conn, secret, parsed.remotePath, fetchImpl);
+      break;
   }
 
   return entries.map((e) => ({
@@ -182,42 +196,18 @@ export async function readCloudBytes(
     case "dropbox":
       result = await readDropbox(conn, secret, parsed.remotePath, fetchImpl);
       break;
-    case "procore": {
-      const token = secret?.token?.trim();
-      if (!token) throw new Error(`Enter a Bearer token for "${conn.name}" first.`);
-      const base = (conn.baseUrl || "https://api.procore.com").replace(/\/+$/g, "");
-      const fileId = parsed.remotePath.replace(/^\/?(?:file:)?/, "");
-      const metaRes = await fetchImpl(
-        applyRelayUrl(`${base}/rest/v1.0/files/${encodeURIComponent(fileId)}?project_id=${encodeURIComponent(conn.projectId ?? "")}`, conn.corsRelayUrl),
-        { headers: { Authorization: `Bearer ${token}` } },
-      );
-      if (!metaRes.ok) throw new Error(`Procore file metadata failed (${metaRes.status})`);
-      const meta = (await metaRes.json()) as { file_versions?: { url?: string }[] };
-      const dl = meta.file_versions?.[0]?.url;
-      if (!dl) throw new Error("No downloadable file version URL returned by Procore.");
-      const bin = await fetchImpl(applyRelayUrl(dl, conn.corsRelayUrl));
-      if (!bin.ok) throw new Error(`Procore file download failed (${bin.status})`);
-      result = { bytes: await bin.arrayBuffer() };
+    case "procore":
+      result = await readProcore(conn, secret, parsed.remotePath, fetchImpl);
       break;
-    }
-    case "acc": {
-      const token = secret?.token?.trim();
-      if (!token) throw new Error(`Enter a Bearer token for "${conn.name}" first.`);
-      const base = (conn.baseUrl || "https://developer.api.autodesk.com").replace(/\/+$/g, "");
-      const itemId = parsed.remotePath.replace(/^\/+/, "");
-      const metaRes = await fetchImpl(
-        applyRelayUrl(`${base}/data/v1/projects/${encodeURIComponent(conn.projectId ?? "")}/items/${encodeURIComponent(itemId)}`, conn.corsRelayUrl),
-        { headers: { Authorization: `Bearer ${token}` } },
-      );
-      if (!metaRes.ok) throw new Error(`Autodesk ACC item metadata failed (${metaRes.status})`);
-      const meta = (await metaRes.json()) as { included?: { relationships?: { storage?: { meta?: { link?: { href?: string } } } } }[] };
-      const href = meta.included?.[0]?.relationships?.storage?.meta?.link?.href;
-      if (!href) throw new Error("No downloadable storage URL returned by Autodesk ACC.");
-      const bin = await fetchImpl(applyRelayUrl(href, conn.corsRelayUrl), { headers: { Authorization: `Bearer ${token}` } });
-      if (!bin.ok) throw new Error(`Autodesk ACC file download failed (${bin.status})`);
-      result = { bytes: await bin.arrayBuffer() };
+    case "acc":
+      result = await readAcc(conn, secret, parsed.remotePath, fetchImpl);
       break;
-    }
+    case "box":
+      result = await readBox(conn, secret, parsed.remotePath, fetchImpl);
+      break;
+    case "projectwise":
+      result = await readProjectWise(conn, secret, parsed.remotePath, fetchImpl);
+      break;
   }
   if (result.etag) etagCache.set(uri, result.etag);
   return result.bytes;
@@ -256,6 +246,16 @@ export async function writeCloudBytes(
     case "dropbox":
       await writeDropbox(conn, secret, parsed.remotePath, bytes, fetchImpl);
       return;
+    case "box": {
+      const res = await writeBox(conn, secret, parsed.remotePath, bytes, mime, knownEtag, fetchImpl);
+      if (res.etag) etagCache.set(uri, res.etag);
+      return;
+    }
+    case "projectwise": {
+      const res = await writeProjectWise(conn, secret, parsed.remotePath, bytes, mime, knownEtag, fetchImpl);
+      if (res.etag) etagCache.set(uri, res.etag);
+      return;
+    }
     case "procore":
     case "acc":
       throw new Error(`Direct overwrite is not supported for ${conn.kind.toUpperCase()} — use Save As or export a revision.`);

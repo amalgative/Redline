@@ -85,6 +85,8 @@ import { isNearlyIdentity, suggestSize, warpQuad, type Quad } from "./perspectiv
  * ⚠ Offered, defaulted off, and the report says whether it ran.
  */
 
+export type ScanFilter = "original" | "enhance" | "grayscale" | "bw";
+
 /** What the user asked for. ⚠ Every field defaults to the conservative answer. */
 export interface ScanPostProcess {
   /** Rectify using the quad. Ignored when no quad is given. */
@@ -98,6 +100,12 @@ export interface ScanPostProcess {
    * single dark pixel, and this cannot tell one from sensor grain.
    */
   despeckle?: boolean;
+  /** Color / contrast treatment. Defaults to `"original"` to preserve colored redlines. */
+  filter?: ScanFilter;
+  /** Brightness offset (-100 .. +100). */
+  brightness?: number;
+  /** Contrast offset (-100 .. +100). */
+  contrast?: number;
 }
 
 /**
@@ -118,6 +126,129 @@ export interface ScanReport {
   perspective: { applied: boolean; reason?: string; width: number; height: number } | null;
   deskew: { applied: boolean; degrees: number; reason?: string } | null;
   despeckle: { applied: boolean; removed: number } | null;
+  filter?: { mode: ScanFilter; applied: boolean } | null;
+}
+
+function clampByte(v: number): number {
+  return v <= 0 ? 0 : v >= 255 ? 255 : Math.round(v);
+}
+
+function otsuThreshold(hist: Uint32Array, total: number): number {
+  if (total <= 0) return 128;
+  let sum = 0;
+  for (let i = 0; i < 256; i++) sum += i * hist[i]!;
+  let sumB = 0;
+  let wB = 0;
+  let maxVar = -1;
+  let best = 128;
+  for (let t = 0; t < 256; t++) {
+    wB += hist[t]!;
+    if (wB === 0) continue;
+    const wF = total - wB;
+    if (wF === 0) break;
+    sumB += t * hist[t]!;
+    const mB = sumB / wB;
+    const mF = (sum - sumB) / wF;
+    const between = wB * wF * (mB - mF) * (mB - mF);
+    if (between > maxVar) {
+      maxVar = between;
+      best = t;
+    }
+  }
+  return best;
+}
+
+/**
+ * Apply scan tone/color filter and optional brightness/contrast adjustments (-100..100).
+ * `"original"` with zero adjustments returns `frame` unchanged.
+ */
+export function applyScanFilter(
+  frame: Bitmap,
+  filter: ScanFilter = "original",
+  brightness = 0,
+  contrast = 0,
+): Bitmap {
+  const bOff = Math.max(-100, Math.min(100, brightness)) * 1.28;
+  const cFactor = Math.pow(2, Math.max(-100, Math.min(100, contrast)) / 50);
+  if (filter === "original" && bOff === 0 && cFactor === 1) return frame;
+
+  const { width, height, data } = frame;
+  const pxCount = width * height;
+  const out = new Uint8ClampedArray(data.length);
+
+  // Sample luminance histogram for enhance / bw auto-levels
+  const hist = new Uint32Array(256);
+  const step = Math.max(1, Math.floor(pxCount / 16384));
+  let sampled = 0;
+  for (let i = 0; i < pxCount; i += step) {
+    const o = i * 4;
+    const l = clampByte(0.2126 * data[o]! + 0.7152 * data[o + 1]! + 0.0722 * data[o + 2]!);
+    hist[l]! += 1;
+    sampled += 1;
+  }
+
+  let lo = 0;
+  let hi = 255;
+  if (filter === "enhance" && sampled > 0) {
+    let acc = 0;
+    for (let v = 0; v < 256; v++) {
+      acc += hist[v]!;
+      if (acc / sampled <= 0.04) lo = v;
+      if (acc / sampled >= 0.88) {
+        hi = v;
+        break;
+      }
+    }
+    if (hi - lo < 24) {
+      lo = 0;
+      hi = 255;
+    }
+  }
+  const blackFloor = lo * 0.4;
+  const enhanceSpan = Math.max(24, hi - blackFloor);
+  const threshold = filter === "bw" ? clampByte((otsuThreshold(hist, sampled) - 128) / cFactor + 128 - bOff / cFactor) : 128;
+
+  for (let i = 0; i < pxCount; i++) {
+    const o = i * 4;
+    let r = data[o]!;
+    let g = data[o + 1]!;
+    let b = data[o + 2]!;
+    const a = data[o + 3]!;
+
+    if (filter === "enhance") {
+      // Lift paper to white while preserving RGB chroma differences on colored redlines
+      const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      const targetLuma = clampByte(((luma - blackFloor) / enhanceSpan) * 255);
+      const delta = targetLuma - luma;
+      r += delta;
+      g += delta;
+      b += delta;
+    }
+
+    r = (r - 128) * cFactor + 128 + bOff;
+    g = (g - 128) * cFactor + 128 + bOff;
+    b = (b - 128) * cFactor + 128 + bOff;
+
+    if (filter === "grayscale") {
+      const y = clampByte(0.2126 * r + 0.7152 * g + 0.0722 * b);
+      out[o] = y;
+      out[o + 1] = y;
+      out[o + 2] = y;
+    } else if (filter === "bw") {
+      const lumaRaw = 0.2126 * data[o]! + 0.7152 * data[o + 1]! + 0.0722 * data[o + 2]!;
+      const bw = lumaRaw <= threshold ? 0 : 255;
+      out[o] = bw;
+      out[o + 1] = bw;
+      out[o + 2] = bw;
+    } else {
+      out[o] = clampByte(r);
+      out[o + 1] = clampByte(g);
+      out[o + 2] = clampByte(b);
+    }
+    out[o + 3] = a;
+  }
+
+  return { width, height, data: out };
 }
 
 export interface ScanResult {
@@ -218,6 +349,14 @@ export function runCameraScan(frame: Bitmap, quad: Quad | null, opts: ScanPostPr
     report.despeckle = { applied: true, removed: r.removed };
   }
 
+  const filterMode: ScanFilter = opts.filter ?? "original";
+  const bAdj = opts.brightness ?? 0;
+  const cAdj = opts.contrast ?? 0;
+  if (filterMode !== "original" || bAdj !== 0 || cAdj !== 0) {
+    image = applyScanFilter(image, filterMode, bAdj, cAdj);
+    report.filter = { mode: filterMode, applied: true };
+  }
+
   return { image, report };
 }
 
@@ -246,5 +385,6 @@ export function describeScan(report: ScanReport): string {
     );
   }
   if (report.despeckle) parts.push(`Removed ${report.despeckle.removed} speck(s).`);
+  if (report.filter?.applied) parts.push(`Filter: ${report.filter.mode}.`);
   return parts.length === 0 ? "Captured as photographed." : parts.join(" ");
 }

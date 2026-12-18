@@ -331,6 +331,11 @@ const NOT_SWEPT: Record<string, string> = {
   photos: "site photo payloads (compressed JPEG data URLs) live in the .amed sidecar and Markups Summary PDF appendix rather than inside PDF annotation dictionaries",
   audioNotes: "voice note audio data URLs live in the .amed sidecar and Markups Summary PDF details rather than inside PDF annotation dictionaries",
   videos: "field video clip data URLs live in the .amed sidecar and Markups Summary PDF details rather than inside PDF annotation dictionaries",
+  punch: "structured field punch metadata lives in the embedded amalgative-markups.json payload and Punch List PDF appendix rather than standard PDF annotation dictionaries",
+  assemblyId: "parametric takeoff assembly link ID lives in the embedded amalgative-markups.json payload and .amed sidecar rather than standard PDF annotation dictionaries",
+  bimElementId: "linked 3D BIM element ID lives in the embedded amalgative-markups.json payload and .amed sidecar rather than standard PDF annotation dictionaries",
+  bimPinId: "linked 3D Issue Pin ID lives in the embedded amalgative-markups.json payload and .amed sidecar rather than standard PDF annotation dictionaries",
+  bimViewpointId: "linked 3D BCF Viewpoint ID lives in the embedded amalgative-markups.json payload and .amed sidecar rather than standard PDF annotation dictionaries",
 };
 
 for (const iface of ["MarkupStyle", "MarkupMeta"] as const) {

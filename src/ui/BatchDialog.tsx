@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Select } from "./common/Select";
 import { Toggle } from "./common/Toggle";
-import { describeOp, pageScopeProblem, RUN_SUMMARY, scopedPages, type BatchFileResult, type BatchOp, type BatchSecurityOptions, type BatchSlipOptions, type Quarter90 } from "../engine/batch/batch";
+import { describeOp, matchSlipSheets, pageScopeProblem, RUN_SUMMARY, scopedPages, type BatchFileResult, type BatchOp, type BatchSecurityOptions, type BatchSlipOptions, type Quarter90 } from "../engine/batch/batch";
+import { matchComparePairs } from "../engine/batch/batchCompare";
+import type { BatchPreset } from "../engine/settings/schema";
 import { ALL_ALLOWED, type Permissions } from "../engine/security/permissions";
 import { SECURITY_PERMISSION_ROWS } from "./SecurityDialog";
 import { DEFAULT_WATERMARK } from "../engine/watermark/watermark";
@@ -68,9 +70,9 @@ interface Props {
   onRunSlip?: (opts: BatchSlipOptions) => void;
   onRunLink?: () => void;
   /** §380 only — compare `files` (the originals) against `replacements`. */
-  onRunCompare?: () => void;
+  onRunCompare?: (opts?: { sensitivity?: "low" | "normal" | "high"; autoAlign?: boolean; suffix?: string }) => void;
   /** §382 only — overlay every picked file, or the pages of a single one. */
-  onRunOverlay?: () => void;
+  onRunOverlay?: (opts?: { name?: string }) => void;
   onRunOcr?: (opts: BatchOcrOptions) => void;
   onRunSign?: (opts: BatchSignOptions) => void;
   onRunSecurity?: (opts: BatchSecurityOptions) => void;
@@ -95,6 +97,7 @@ interface Props {
   headerSeed?: HeaderFooterConfig | null;
   results: BatchFileResult[] | null;
   summary: string | null;
+  slipQuantityDeltas?: import("../engine/measure/quantityAudit").QuantityDeltaRow[] | null;
 }
 
 /**
@@ -136,6 +139,7 @@ const TITLE: Record<BatchKind, string> = {
 
 export function BatchDialog({
   open, kind, available, files, onPickFiles, onClose, onRun, running, onCancelRun, results, summary, headerSeed,
+  slipQuantityDeltas = null,
   replacements = [], onPickReplacements, onRunSlip, onRunLink, onRunCompare, onRunOverlay, onRunOcr, onRunSign, onRunSecurity, previewOp,
 }: Props) {
   // The shared Select is string-keyed, so the quarter turn round-trips as text.
@@ -227,6 +231,14 @@ export function BatchDialog({
   const [slipKeepSuperseded, setSlipKeepSuperseded] = useState(false);
   const [slipPreserveMarkups, setSlipPreserveMarkups] = useState(true);
   const [slipAutoCloud, setSlipAutoCloud] = useState(false);
+  const [compareSensitivity, setCompareSensitivity] = useState<"low" | "normal" | "high">("normal");
+  const [compareAutoAlign, setCompareAutoAlign] = useState(true);
+  const [compareSuffix, setCompareSuffix] = useState("_compared");
+  const [overlayName, setOverlayName] = useState("");
+  const allBatchPresets = useSettingsStore((s) => s.settings.batchPresets);
+  const updateSettings = useSettingsStore((s) => s.update);
+  const [selectedPresetId, setSelectedPresetId] = useState("");
+  const [savingPresetName, setSavingPresetName] = useState<string | null>(null);
 
   /**
    * ⚠⚠ **The page range does NOT follow you from one operation to the next.**
@@ -243,7 +255,86 @@ export function BatchDialog({
     setSecOwnerPassword("");
     setSecUserPassword("");
     setSecPerms({ ...ALL_ALLOWED });
+    setSelectedPresetId("");
+    setSavingPresetName(null);
   }, [kind, open]);
+
+  const supportsPresets = kind === "compare" || kind === "overlay" || kind === "slip";
+  const presetsForKind = supportsPresets ? allBatchPresets.filter((p) => p.kind === kind) : [];
+
+  const applyBatchPreset = (id: string) => {
+    setSelectedPresetId(id);
+    const p = presetsForKind.find((x) => x.id === id);
+    if (!p) return;
+    if (p.kind === "compare") {
+      if (p.sensitivity) setCompareSensitivity(p.sensitivity);
+      if (p.autoAlign !== undefined) setCompareAutoAlign(p.autoAlign);
+      if (p.suffix !== undefined) setCompareSuffix(p.suffix || "_compared");
+    } else if (p.kind === "overlay") {
+      setOverlayName(p.overlayName ?? "");
+    } else if (p.kind === "slip") {
+      if (p.matchBy) setSlipMatchBy(p.matchBy);
+      if (p.keepSuperseded !== undefined) setSlipKeepSuperseded(p.keepSuperseded);
+      if (p.preserveMarkups !== undefined) setSlipPreserveMarkups(p.preserveMarkups);
+      if (p.autoCloudDiffs !== undefined) setSlipAutoCloud(p.autoCloudDiffs);
+    }
+  };
+
+  const commitSavePreset = () => {
+    const trimmed = (savingPresetName ?? "").trim();
+    if (!trimmed || !supportsPresets) return;
+    const id = `bp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const nextPreset: BatchPreset =
+      kind === "compare"
+        ? {
+            id,
+            name: trimmed,
+            kind: "compare",
+            sensitivity: compareSensitivity,
+            autoAlign: compareAutoAlign,
+            suffix: compareSuffix.trim() || "_compared",
+          }
+        : kind === "overlay"
+          ? { id, name: trimmed, kind: "overlay", overlayName: overlayName.trim() }
+          : {
+              id,
+              name: trimmed,
+              kind: "slip",
+              matchBy: slipMatchBy,
+              keepSuperseded: slipKeepSuperseded,
+              preserveMarkups: slipPreserveMarkups,
+              autoCloudDiffs: slipAutoCloud,
+            };
+    updateSettings((s) => ({ ...s, batchPresets: [...(s.batchPresets ?? []), nextPreset] }));
+    setSelectedPresetId(id);
+    setSavingPresetName(null);
+  };
+
+  const deleteSelectedPreset = () => {
+    if (!selectedPresetId) return;
+    updateSettings((s) => ({
+      ...s,
+      batchPresets: (s.batchPresets ?? []).filter((p) => p.id !== selectedPresetId),
+    }));
+    setSelectedPresetId("");
+  };
+
+  const emptyPairBytes = new Uint8Array(0);
+  const nameOf = (p: string) => p.split(/[\\/]/).pop() ?? p;
+  const comparePairPreview =
+    kind === "compare" && files.length > 0 && replacements.length > 0
+      ? matchComparePairs(
+          files.map((f) => ({ name: nameOf(f), bytes: emptyPairBytes })),
+          replacements.map((r) => ({ name: nameOf(r), bytes: emptyPairBytes })),
+        )
+      : null;
+  const slipPairPreview =
+    kind === "slip" && slipMatchBy === "filename" && files.length > 0 && replacements.length > 0
+      ? matchSlipSheets(
+          files.map((f) => ({ name: nameOf(f), bytes: emptyPairBytes })),
+          replacements.map((r) => ({ name: nameOf(r), bytes: emptyPairBytes })),
+        )
+      : null;
 
   const num = (s: string) => Math.max(0, Number(s) || 0);
   const op: BatchOp =
@@ -708,6 +799,58 @@ export function BatchDialog({
             </p>
           ) : (
             <>
+              {supportsPresets && (
+                <>
+                  <div className="frow" data-testid="batch-preset-bar">
+                    <span>Preset</span>
+                    <div className="sum-template-bar">
+                      <Select<string>
+                        value={selectedPresetId}
+                        ariaLabel="Batch preset"
+                        onChange={applyBatchPreset}
+                        options={[
+                          { value: "", label: presetsForKind.length ? "Choose saved preset…" : "No saved presets" },
+                          ...presetsForKind.map((p) => ({ value: p.id, label: p.name })),
+                        ]}
+                      />
+                      <button
+                        type="button"
+                        className="tool"
+                        data-testid="batch-preset-save"
+                        onClick={() => setSavingPresetName(`${TITLE[kind].replace(/^Batch /, "")} Preset`)}
+                      >
+                        Save…
+                      </button>
+                      {selectedPresetId && (
+                        <button
+                          type="button"
+                          className="tool danger"
+                          data-testid="batch-preset-delete"
+                          onClick={deleteSelectedPreset}
+                        >
+                          Delete
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {savingPresetName !== null && (
+                    <div className="frow">
+                      <span>Preset name</span>
+                      <div className="sum-template-bar">
+                        <input
+                          type="text"
+                          value={savingPresetName}
+                          aria-label="New batch preset name"
+                          onChange={(e) => setSavingPresetName(e.target.value)}
+                          onKeyDown={(e) => { if (e.key === "Enter") commitSavePreset(); }}
+                        />
+                        <button type="button" className="btn" onClick={commitSavePreset}>Save</button>
+                        <button type="button" className="tool" onClick={() => setSavingPresetName(null)}>Cancel</button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
               <label className="frow">
                 {/* ⚠ Named per operation. On a two-group batch "Files" beside
                     "Revised drawings" gives no clue which side it is, and
@@ -850,6 +993,17 @@ export function BatchDialog({
                     checked={slipAutoCloud}
                     onChange={setSlipAutoCloud}
                   />
+                  {slipPairPreview && (
+                    <p className="hint" data-testid="slip-pair-preview">
+                      Preview match: <strong>{slipPairPreview.pairs.length}</strong> paired
+                      {slipPairPreview.unmatchedTargets.length
+                        ? ` · ${slipPairPreview.unmatchedTargets.length} unmatched`
+                        : ""}
+                      {slipPairPreview.unusedReplacements.length
+                        ? ` · ${slipPairPreview.unusedReplacements.length} unused`
+                        : ""}
+                    </p>
+                  )}
                   <p className="hint">
                     Pairs current sheets with revised PDFs and swaps the sheet content cleanly.
                     Unmatched sheets and unused revisions are reported in the results below.
@@ -858,6 +1012,16 @@ export function BatchDialog({
               )}
               {kind === "overlay" && (
                 <>
+                  <label className="frow">
+                    <span>Output file name</span>
+                    <input
+                      type="text"
+                      value={overlayName}
+                      placeholder="overlay.pdf"
+                      aria-label="Overlay output filename"
+                      onChange={(e) => setOverlayName(e.target.value)}
+                    />
+                  </label>
                   <p className="hint">
                     {/* ⚠ §382 is "multiple files OR a multi-page file" — two input
                         shapes, not two phrasings of one. The dialog says both,
@@ -893,6 +1057,46 @@ export function BatchDialog({
                       ? "No revised files chosen yet."
                       : `${replacements.length} revision${replacements.length === 1 ? "" : "s"} selected.`}
                   </p>
+                  <label className="frow">
+                    <span>Sensitivity</span>
+                    <Select<"low" | "normal" | "high">
+                      value={compareSensitivity}
+                      ariaLabel="Compare sensitivity"
+                      onChange={setCompareSensitivity}
+                      options={[
+                        { value: "low", label: "Low (forgiving / scans)" },
+                        { value: "normal", label: "Normal (standard plot)" },
+                        { value: "high", label: "High (hairline changes)" },
+                      ]}
+                    />
+                  </label>
+                  <Toggle
+                    label="Auto-align small registration shifts"
+                    checked={compareAutoAlign}
+                    onChange={setCompareAutoAlign}
+                  />
+                  <label className="frow">
+                    <span>Output suffix</span>
+                    <input
+                      type="text"
+                      value={compareSuffix}
+                      placeholder="_compared"
+                      aria-label="Compare output filename suffix"
+                      onChange={(e) => setCompareSuffix(e.target.value)}
+                    />
+                  </label>
+                  {comparePairPreview && (
+                    <p className="hint" data-testid="compare-pair-preview">
+                      Preview pairing: <strong>{comparePairPreview.pairs.length}</strong> pair
+                      {comparePairPreview.pairs.length === 1 ? "" : "s"}
+                      {comparePairPreview.unmatchedOriginals.length
+                        ? ` · ${comparePairPreview.unmatchedOriginals.length} unpaired original(s)`
+                        : ""}
+                      {comparePairPreview.unusedRevised.length
+                        ? ` · ${comparePairPreview.unusedRevised.length} unused revision(s)`
+                        : ""}
+                    </p>
+                  )}
                   <p className="hint">
                     Each original is paired with the revision whose name matches once a
                     revision suffix is stripped, and the differences are clouded onto a
@@ -1560,6 +1764,18 @@ export function BatchDialog({
                       </li>
                     ))}
                   </ul>
+                  {kind === "slip" && slipQuantityDeltas && slipQuantityDeltas.length > 0 && (
+                    <div className="pnl-section" data-testid="slipsheet-qty-delta">
+                      <div className="pnl-subhead">Quantity Delta ({slipQuantityDeltas.length})</div>
+                      <ul className="pnl-list">
+                        {slipQuantityDeltas.slice(0, 12).map((d) => (
+                          <li key={d.key}>
+                            {d.subject} ({d.metric}): {d.beforeQty} → {d.afterQty} {d.unit} ({d.delta >= 0 ? "+" : ""}{d.delta}, {d.status})
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                 </>
               )}
             </>
@@ -1593,9 +1809,13 @@ export function BatchDialog({
                 : kind === "link"
                   ? onRunLink?.()
                   : kind === "compare"
-                    ? onRunCompare?.()
+                    ? onRunCompare?.({
+                        sensitivity: compareSensitivity,
+                        autoAlign: compareAutoAlign,
+                        suffix: compareSuffix.trim() || "_compared",
+                      })
                     : kind === "overlay"
-                      ? onRunOverlay?.()
+                      ? onRunOverlay?.({ name: overlayName.trim() || undefined })
                       : kind === "ocr"
                         ? onRunOcr?.({ lang: ocrLang, dpi: Number(ocrDpi) || 300, deskew: ocrDeskew })
                         : kind === "sign"

@@ -138,7 +138,15 @@ export interface ToolResultBlock {
   isError?: boolean;
 }
 
-export type ContentBlock = TextBlock | ToolUseBlock | ToolResultBlock;
+export interface ImageBlock {
+  type: "image";
+  mediaType: "image/png" | "image/jpeg" | "image/webp";
+  /** Base64-encoded image bytes (without `data:...;base64,` prefix). */
+  data: string;
+  label?: string;
+}
+
+export type ContentBlock = TextBlock | ImageBlock | ToolUseBlock | ToolResultBlock;
 
 export interface ChatMessage {
   role: "user" | "assistant";

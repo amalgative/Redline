@@ -91,7 +91,7 @@ await page.evaluate(() => {
 async function openDialog() {
   await page.getByRole("button", { name: "File", exact: true }).click();
   await page.waitForTimeout(300);
-  const item = page.getByRole("button", { name: /^Save a Copy as PDF\/A/ }).first();
+  const item = page.getByRole("menuitem", { name: /^Save a Copy as PDF\/A/ }).first();
   const there = await item.isVisible().catch(() => false);
   if (there) await item.click();
   else await page.keyboard.press("Escape");

@@ -68,7 +68,7 @@ await d.dragCanonical(570, 120, 570, 700);
 await d.page.waitForTimeout(1500);
 
 const count = await d.page.locator(".pnl-stitching .pnl-count").first().innerText();
-d.check(Number(count) === 1, `the matchline landed too — the panel counts ${count}`);
+d.check(Number.parseInt(count, 10) === 1, `the matchline landed too — the panel counts ${count}`);
 
 /* ── ⛔⛔ they are DRAWN ON THE SHEET, and their appearance can be changed (§1762-1785) ── */
 
@@ -84,7 +84,7 @@ await showSwitch.click();
 await d.page.waitForTimeout(700);
 const hidden = await sheetInk();
 d.check(hidden.painted === 0, `switched off, nothing is drawn on the sheet (${hidden.painted} px)`);
-d.check(Number(await d.page.locator(".pnl-stitching .pnl-count").first().innerText()) === 1, "…and it is only a VIEW switch — the matchline is still in the document");
+d.check(Number.parseInt(await d.page.locator(".pnl-stitching .pnl-count").first().innerText(), 10) === 1, "…and it is only a VIEW switch — the matchline is still in the document");
 await showSwitch.click();
 await d.page.waitForTimeout(700);
 const shown = await sheetInk();
@@ -183,7 +183,7 @@ await d.dragCanonical(40, 10, 40, 590, { size: PAGE_2 });
 await d.page.waitForTimeout(1500);
 
 const count2 = await d.page.locator(".pnl-stitching .pnl-count").first().innerText();
-d.check(Number(count2) === 2, `a second matchline on page 2 (${count2} total)`);
+d.check(Number.parseInt(count2, 10) === 2, `a second matchline on page 2 (${count2} total)`);
 
 /* ── the composed render (§279) ───────────────────────────────────────────── */
 
@@ -238,7 +238,7 @@ d.check(!/Rendering sheets…/.test(note), "the render finished rather than park
 // the identity would stack it on the root and read as a rendering bug; omitting
 // it silently is worse, because a composed drawing missing a sheet looks
 // complete. This is that guarantee, driven.
-d.check(/could not be placed/i.test(note), "an unpaired sheet is NAMED as dropped, not silently omitted");
+d.check(/could not be placed|Unplaced:\s*Page\s*2\b/i.test(note), `an unpaired sheet is NAMED as dropped, not silently omitted (${JSON.stringify(note.replace(/\s+/g, " ").slice(0, 160))})`);
 
 /* ── §1755 Match to — pair them, and the second sheet joins the view ──────── */
 
@@ -292,9 +292,9 @@ if (options.length) {
   // whether the product refused correctly. CLAUDE.md: name the object beside
   // the number.
   d.check(
-    !/could not be placed/i.test(paired),
+    !/could not be placed|Unplaced:\s*Page\b/i.test(paired),
     `pairing brought the dropped sheet into the view${
-      /could not be placed/i.test(paired) ? ` — panel said: ${JSON.stringify(paired.replace(/\s+/g, " ").slice(0, 900))}` : ""
+      /could not be placed|Unplaced:\s*Page\b/i.test(paired) ? ` — panel said: ${JSON.stringify(paired.replace(/\s+/g, " ").slice(0, 900))}` : ""
     }`,
   );
 

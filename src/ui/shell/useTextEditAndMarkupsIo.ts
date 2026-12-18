@@ -137,12 +137,23 @@ export function useTextEditAndMarkupsIo({ setError, setNotice }: TextEditAndMark
         const scene = sceneOf(useSceneStore.getState(), active.id);
         const base = (active.name || "markups").replace(/\.pdf$/i, "");
         if (format === "xlsx") {
-          const { buildMarkupsXlsx } = await import("../../engine/export/exportXlsx");
+          const [{ buildMarkupsXlsx }, { resolveAssemblies, rollupAssemblies }] = await Promise.all([
+            import("../../engine/export/exportXlsx"),
+            import("../../engine/measure/assemblies"),
+          ]);
+          const calibration = useCalibrationStore.getState().ofDoc(active.id);
+          const settings = useSettingsStore.getState().settings;
+          const assemblyRollup = rollupAssemblies(
+            scene.markups,
+            resolveAssemblies(settings.takeoffAssemblies),
+            calibration,
+          );
           const bytes = buildMarkupsXlsx({
             markups: scene.markups,
-            calibration: useCalibrationStore.getState().ofDoc(active.id),
+            calibration,
             spaces: useSpacesStore.getState().ofDoc(active.id).spaces,
-            customColumns: useSettingsStore.getState().settings.markupCustomColumns,
+            customColumns: settings.markupCustomColumns,
+            assemblyRollup,
             title: active.name || base,
           });
           const target = await pickSaveAnyFile(`${base}-markups.xlsx`);

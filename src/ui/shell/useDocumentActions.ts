@@ -4,8 +4,14 @@ import type { CombineFileEntry } from "../CombineDialog";
 import { docRegistry } from "../../engine/documents/registry";
 import { uniqueDocumentName } from "../../engine/documents/uniqueName";
 import type { SummaryOptions } from "../../engine/export/summaryReport";
+import { applyWasteFactor, type SummaryFormat } from "../../engine/export/summaryTemplates";
+import { resolveCalibration } from "../../engine/measure/calibration";
+import { computeMeasurement, measureAnchor } from "../../engine/measure/measurement";
+import { formatArea, formatLength, formatVolume } from "../../engine/measure/format";
+import { spaceForMarkup } from "../../engine/spaces/spaces";
+import { useSpacesStore } from "../../state/spacesStore";
 import type { FlattenScope } from "../../engine/flatten/flatten";
-import { pickDocumentSource, pickSavePdf, readPdfBytes, writeFileBytes } from "../../ipc/commands";
+import { pickDocumentSource, pickSaveAnyFile, pickSavePdf, readPdfBytes, writeFileBytes } from "../../ipc/commands";
 import { useCalibrationStore } from "../../state/calibrationStore";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { resolvePageLabel } from "../../state/pageModelStore";
@@ -75,9 +81,9 @@ export function useDocumentActions({
     [finishOpen, openDocumentNames, setError, setLoading],
   );
 
-  /** §402 — publish the markups as a PDF report. */
+  /** §402 — publish the markups as a formatted PDF, CSV, or Spreadsheet (.xlsx) takeoff report. */
   const generateSummary = useCallback(
-    async (opts: SummaryOptions) => {
+    async (opts: SummaryOptions & { format?: SummaryFormat }) => {
       const active = useDocumentsStore.getState().getActive();
       if (!active) return;
       try {
@@ -85,15 +91,105 @@ export function useDocumentActions({
         setLoading(true);
         const scene = sceneOf(useSceneStore.getState(), active.id);
         const labels = docRegistry.get(active.id)?.pageLabels ?? null;
+        const settings = useSettingsStore.getState().settings;
+        const calibration = useCalibrationStore.getState().ofDoc(active.id);
+        const spaces = useSpacesStore.getState().ofDoc(active.id).spaces;
+        const units = settings.units;
+        const wastePct = opts.wasteFactorPct ?? 0;
+
+        const spaceOf = (m: typeof scene.markups[number]) =>
+          spaces.length ? (spaceForMarkup(spaces, m)?.name ?? "") : "";
+        const layerMap = new Map(scene.layers.map((l) => [l.id, l.name]));
+        const layerOf = (m: typeof scene.markups[number]) =>
+          (m.layerId ? layerMap.get(m.layerId) : undefined) ?? "";
+        const measurementOf = (m: typeof scene.markups[number]): string => {
+          if (m.type === "count") {
+            const c = applyWasteFactor(1, wastePct);
+            return Number.isInteger(c) ? `${c} ea` : `${c.toFixed(2)} ea`;
+          }
+          const anchor = measureAnchor(m);
+          const cal = calibration ? resolveCalibration(calibration, m.page ?? 0, anchor ?? undefined) : undefined;
+          const meas = computeMeasurement(m, cal);
+          if (!meas || !cal) return "";
+          const scaled = applyWasteFactor(meas.value, wastePct);
+          if (meas.kind === "length") return formatLength(scaled, cal, units);
+          if (meas.kind === "area") {
+            if (typeof m.depth === "number" && m.depth > 0) {
+              return formatVolume(scaled, m.depth, cal, units);
+            }
+            return formatArea(scaled, cal, units);
+          }
+          if (meas.kind === "angle") return `${meas.value.toFixed(1)} deg`;
+          return "";
+        };
+
+        const filteredMarkups = opts.onlyWithComments
+          ? scene.markups.filter((m) => {
+              const c = (m as { comments?: string; content?: string }).comments ?? (m as { content?: string }).content ?? "";
+              return typeof c === "string" && c.trim().length > 0;
+            })
+          : scene.markups;
+        const stem = (active.name || "document").replace(/\.pdf$/i, "");
+        const format: SummaryFormat = opts.format ?? "pdf";
+
+        if (format === "csv") {
+          const { markupsToCsv } = await import("../../engine/export/markupsExport");
+          const csv = markupsToCsv([...filteredMarkups], {
+            customColumns: settings.markupCustomColumns,
+            calibration,
+            columns: opts.columns,
+            spaceOf,
+            layerOf,
+            measurementOf,
+          });
+          const target = await pickSaveAnyFile(`${stem} — takeoff summary.csv`);
+          if (!target) return;
+          await writeFileBytes(target, new TextEncoder().encode(csv));
+          return;
+        }
+
+        if (format === "xlsx") {
+          const [{ buildMarkupsXlsx }, { resolveAssemblies, rollupAssemblies }] = await Promise.all([
+            import("../../engine/export/exportXlsx"),
+            import("../../engine/measure/assemblies"),
+          ]);
+          const assemblyRollup = rollupAssemblies(
+            filteredMarkups,
+            resolveAssemblies(settings.takeoffAssemblies),
+            calibration,
+          );
+          const bytes = buildMarkupsXlsx({
+            markups: filteredMarkups,
+            calibration,
+            spaces,
+            customColumns: settings.markupCustomColumns,
+            assemblyRollup,
+            title: opts.title || active.name || "Takeoff Summary",
+            columns: opts.columns,
+            groupBy: opts.groupBy,
+            wasteFactorPct: wastePct,
+            includeCoverTotals: opts.includeCoverTotals,
+            layerOf,
+            ...(opts.estimating ? { estimating: opts.estimating } : {}),
+          });
+          const target = await pickSaveAnyFile(`${stem} — takeoff summary.xlsx`);
+          if (!target) return;
+          await writeFileBytes(target, bytes);
+          return;
+        }
+
         const { buildSummary, renderSummaryPdf } = await import("../../engine/export/summaryReport");
         const summary = buildSummary(
           scene.markups,
           {
             ...opts,
-            customColumns: useSettingsStore.getState().settings.markupCustomColumns,
-            calibration: useCalibrationStore.getState().ofDoc(active.id),
+            customColumns: settings.markupCustomColumns,
+            calibration,
+            spaceOf,
+            layerOf,
           },
           (p) => resolvePageLabel(active.id, p, labels),
+          measurementOf,
         );
         const bytes = await renderSummaryPdf(
           summary,
@@ -102,9 +198,13 @@ export function useDocumentActions({
             title: opts.title,
             generated: new Date().toLocaleString(),
           },
-          { includePhotos: opts.includePhotos },
+          {
+            includePhotos: opts.includePhotos,
+            includeCoverTotals: opts.includeCoverTotals,
+            columns: opts.columns,
+            wasteFactorPct: wastePct,
+          },
         );
-        const stem = (active.name || "document").replace(/\.pdf$/i, "");
         const target = await pickSavePdf(`${stem} — markups summary.pdf`);
         if (!target) return;
         await writeFileBytes(target, bytes);

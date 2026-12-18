@@ -84,8 +84,8 @@ async function toggleShowGrid() {
    * and the parent's own `onClick` toggles it, so Playwright's hover-then-click
    * opens the submenu and immediately shuts it.
    */
-  await page.getByRole("button", { name: /^Grid & Snap\s*▸?$/ }).first().hover();
-  await page.getByRole("button", { name: /^✓?\s*Show Grid\s*$/ }).first().click();
+  await page.getByRole("menuitem", { name: /^Grid & Snap\s*▸?$/ }).first().hover();
+  await page.getByRole("menuitem", { name: /^✓?\s*Show Grid\s*$/ }).first().click();
   await page.waitForTimeout(2000); // let the 800 ms debounce fire and settle
 }
 

@@ -6,7 +6,9 @@ import type { DockviewPanelApi } from "dockview-react";
 import { useDockOrientation } from "./useDockOrientation";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { docRegistry } from "../../engine/documents/registry";
-import { useLinksStore } from "../../state/linksStore";
+import { useLinksStore, type AutoLinkScopeKind } from "../../state/linksStore";
+import { useSetsStore } from "../../state/setsStore";
+import { useSessionStore } from "../../state/sessionStore";
 import { history } from "../../engine/commands/history";
 import { LinksCommand } from "../../engine/commands/linkCommands";
 import { useSceneStore } from "../../state/sceneStore";
@@ -39,9 +41,21 @@ import { usePageModelStore } from "../../state/pageModelStore";
 import {
   buildAutoLinkRegex,
   collectAutoLinkTargets,
+  extractTitleBlockTargets,
   hyperlinksFromAutoHits,
   type AutoLinkOptions,
 } from "../../engine/links/autoLink";
+import { conductor } from "../../engine/conductor/conductor";
+import { PdfJsRenderer } from "../../engine/render/PdfJsRenderer";
+import { collectFolderFiles } from "../../engine/search/unopenedSearch";
+import { readUnopenedDocumentBytes } from "../../ipc/readUnopenedDoc";
+import { listDirectory, pickFolder, writeFileBytes } from "../../ipc/commands";
+import { browserDirDisplayPath } from "../../ipc/browserFiles";
+import { openLinkedFile } from "../shell/openLinkedFile";
+import { sortSetEntries } from "../../engine/sets/sets";
+import { analyseRevisions, latestRevisions } from "../../engine/sets/revisions";
+import { runFolderAutoLink, type CrossDocEntry } from "../../engine/links/folderAutoLink";
+import { basenameOf } from "../../engine/links/resolveLinkedFile";
 
 /**
  * Links panel (Feature_list.md §1709-1740) — **two sections, by spec** (§1710).
@@ -97,16 +111,71 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
     pageRefs: true,
     places: true,
     urls: true,
+    detailCallouts: true,
   });
   const [sheetTargetCount, setSheetTargetCount] = useState(0);
   const [urlReport, setUrlReport] = useState<string | null>(null);
+  const [previewLinks, setPreviewLinks] = useState<{ link: Hyperlink; selected: boolean }[] | null>(null);
+  const [pickingTitleBlock, setPickingTitleBlock] = useState(false);
+
+  const activeSet = useSetsStore((s) => s.set);
+  const pendingAutoLink = useLinksStore((s) => s.pendingAutoLink);
+  const [autoScope, setAutoScope] = useState<AutoLinkScopeKind>("document");
+  const [autoFolderPath, setAutoFolderPath] = useState<string | null>(() => useSessionStore.getState().session.folderDir);
+  const [autoSubfolders, setAutoSubfolders] = useState(false);
+  const [autoWritePdfs, setAutoWritePdfs] = useState(false);
+  const [autoInPlace, setAutoInPlace] = useState(false);
+  const [autoOutputDir, setAutoOutputDir] = useState<string | null>(null);
+  const [scanPhase, setScanPhase] = useState<"index" | "match">("match");
+
+  useEffect(() => {
+    if (!pendingAutoLink) return;
+    setTab("links");
+    setAutoOpen(true);
+    setAutoScope(pendingAutoLink.scope);
+    if (pendingAutoLink.folderPath) setAutoFolderPath(pendingAutoLink.folderPath);
+    useLinksStore.getState().setPendingAutoLink(null);
+  }, [pendingAutoLink]);
 
   useEffect(() => {
     scanRunRef.current?.cancel();
     scanRunRef.current = null;
     setScanning(false);
     setUrlReport(null);
+    setPreviewLinks(null);
+    setPickingTitleBlock(false);
   }, [activeDocId]);
+
+  useEffect(() => {
+    if (!pickingTitleBlock) return;
+    return bus.on("pageLabels:regionPicked", ({ rect }) => {
+      setPickingTitleBlock(false);
+      if (!activeDocId || !doc) return;
+      const rt = docRegistry.get(activeDocId);
+      if (!rt) return;
+      void (async () => {
+        const b = {
+          x: rect.minX,
+          y: rect.minY,
+          width: rect.maxX - rect.minX,
+          height: rect.maxY - rect.minY,
+        };
+        const texts: string[] = [];
+        for (let p = 0; p < doc.pageCount; p++) {
+          texts.push(await rt.renderer.getPageTextInRegion(p, b));
+        }
+        const extracted = extractTitleBlockTargets(texts);
+        if (!extracted.length) {
+          setUrlReport("No sheet numbers found inside the picked title-block region.");
+          return;
+        }
+        const labels = extracted.map((t) => ({ page: t.page, label: t.label }));
+        await conductor.dispatch("page.setLabels", { docId: activeDocId, labels });
+        setSheetTargetCount(extracted.length);
+        setUrlReport(`Indexed ${extracted.length} sheet label${extracted.length === 1 ? "" : "s"} from title block.`);
+      })();
+    });
+  }, [pickingTitleBlock, activeDocId, doc]);
 
   const snapshotTargets = async (docId: string, pageCount: number, ensurePdfLabels: boolean) => {
     const pdfLabels = ensurePdfLabels ? (await ensurePageLabels(docId)) ?? [] : cachedPageLabels(docId) ?? [];
@@ -142,11 +211,162 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
    * Auto-Link PDF — scan every page's text for sheet references, page/sheet
    * pointers, Named Places, and web URLs in one undoable pass.
    */
-  const runAutoLink = async (optsOverride?: AutoLinkOptions) => {
-    if (!activeDocId || !doc || scanning) return;
+  const runAutoLink = async (optsOverride?: AutoLinkOptions, previewOnly = false) => {
+    if (scanning) return;
     const opts = optsOverride ?? autoOpts;
     setUrlReport(null);
+    setPreviewLinks(null);
+
+    if (autoScope !== "document") {
+      const docs = useDocumentsStore.getState().documents;
+      let entries: CrossDocEntry[] = [];
+      let cancelled = false;
+      scanRunRef.current = {
+        cancel: () => {
+          cancelled = true;
+        },
+      };
+      setScanning(true);
+      setScanPhase("index");
+      setScanProgress({ done: 0, total: 1 });
+      try {
+        if (autoScope === "open") {
+          entries = docs.map((d) => ({
+            path: d.path ?? d.amedPath ?? `open:${d.id}`,
+            name: d.name,
+            docId: d.id,
+          }));
+        } else if (autoScope === "set") {
+          if (!activeSet?.entries.length) {
+            setUrlReport("Open a Set first to Auto-Link across Set sheets.");
+            return;
+          }
+          const sorted = sortSetEntries(activeSet.entries, activeSet.options);
+          const revInfo = analyseRevisions(sorted, activeSet.options.revisions);
+          const latest = latestRevisions(sorted, revInfo);
+          entries = latest
+            .filter((e): e is typeof e & { path: string } => Boolean(e.path))
+            .map((e) => ({
+              path: e.path,
+              name: e.fileName,
+              docId:
+                docs.find((d) => d.path === e.path || d.amedPath === e.path || d.name === e.fileName)?.id ??
+                e.docId ??
+                null,
+            }));
+        } else if (autoScope === "folder") {
+          const folder = autoFolderPath ?? useSessionStore.getState().session.folderDir;
+          if (!folder) {
+            setUrlReport("Choose a folder first to Auto-Link across unopened files.");
+            return;
+          }
+          const collected = await collectFolderFiles(folder, {
+            recursive: autoSubfolders,
+            isCancelled: () => cancelled,
+            listDirectory,
+          });
+          entries = collected.paths.map((path) => ({
+            path,
+            name: basenameOf(path),
+            docId: docs.find((d) => d.path === path || d.amedPath === path)?.id ?? null,
+          }));
+        }
+        if (!entries.length) {
+          setUrlReport("No matching PDF or .amed documents found in scope.");
+          return;
+        }
+        if (autoWritePdfs && !autoInPlace && !autoOutputDir) {
+          setUrlReport("Choose an output folder or enable in-place update before writing unopened PDFs.");
+          return;
+        }
+
+        const summary = await runFolderAutoLink(
+          entries,
+          {
+            autoOpts: opts,
+            relativePaths: true,
+            writeToFiles: autoWritePdfs,
+            outputDir: autoInPlace ? undefined : autoOutputDir ?? undefined,
+          },
+          {
+            readOpenDoc: async (id) => {
+              const targetDoc = useDocumentsStore.getState().documents.find((d) => d.id === id);
+              const rt = docRegistry.get(id);
+              if (!targetDoc || !rt) return null;
+              const pdfLabels = (await ensurePageLabels(id)) ?? [];
+              const modelEntries = usePageModelStore.getState().modelOf(id);
+              const pageLabels = Array.from({ length: targetDoc.pageCount }, (_, idx) => modelEntries[idx]?.label || pdfLabels[idx]);
+              const curLinks = useLinksStore.getState().ofDoc(id);
+              return {
+                pageCount: targetDoc.pageCount,
+                pageLabels,
+                outline: rt.outline,
+                places: curLinks.places,
+                existingLinks: curLinks.hyperlinks,
+                getPageTextRuns: (p) => rt.renderer.getPageTextRuns(p),
+              };
+            },
+            readFileBytes: readUnopenedDocumentBytes,
+            writeFileBytes: (p, bytes) => writeFileBytes(p, bytes),
+            inspectPdf: async (bytes) => {
+              const renderer = new PdfJsRenderer();
+              await renderer.load(bytes);
+              const [pageLabels, outline] = await Promise.all([
+                renderer.pageLabels().catch(() => null),
+                renderer.getOutline().catch(() => null),
+              ]);
+              return {
+                pageCount: renderer.pageCount(),
+                pageLabels: pageLabels ?? undefined,
+                outline,
+                getPageTextRuns: (p) => renderer.getPageTextRuns(p),
+                destroy: () => renderer.destroy(),
+              };
+            },
+            applyToOpenDoc: (id, newLinks) => {
+              const cur = useLinksStore.getState().ofDoc(id);
+              history.execute(
+                new LinksCommand(id, "Auto-Link Cross-Document", () => {
+                  useLinksStore.getState().setDoc(id, {
+                    ...cur,
+                    hyperlinks: [...cur.hyperlinks, ...newLinks],
+                  });
+                }),
+              );
+            },
+          },
+          {
+            isCancelled: () => cancelled,
+            onProgress: (done, total, phase) => {
+              setScanPhase(phase);
+              setScanProgress({ done, total });
+            },
+          },
+        );
+        if (summary.cancelled) {
+          setUrlReport("Auto-link scan cancelled.");
+          return;
+        }
+        setSheetTargetCount(summary.globalSheetCount);
+        const parts = [
+          `${summary.linksCreated} hyperlink${summary.linksCreated === 1 ? "" : "s"} across ${summary.docsScanned} doc${summary.docsScanned === 1 ? "" : "s"}`,
+        ];
+        if (summary.crossFileLinks) parts.push(`${summary.crossFileLinks} cross-file`);
+        if (summary.filesWritten) parts.push(`${summary.filesWritten} PDF${summary.filesWritten === 1 ? "" : "s"} updated`);
+        if (summary.skippedEncrypted) parts.push(`${summary.skippedEncrypted} encrypted skipped`);
+        if (summary.skippedUnreadable) parts.push(`${summary.skippedUnreadable} unreadable skipped`);
+        setUrlReport(parts.join(" · "));
+      } finally {
+        scanRunRef.current = null;
+        setScanning(false);
+        setScanPhase("match");
+      }
+      return;
+    }
+
+    if (!activeDocId || !doc) return;
     setScanning(true);
+    setScanPhase("match");
     setScanProgress({ done: 0, total: doc.pageCount });
     const docId = activeDocId;
     const targets = await snapshotTargets(docId, doc.pageCount, true);
@@ -185,6 +405,15 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
             () => `auto-${stamp}-${i++}`,
             opts,
           );
+          if (previewOnly) {
+            if (res.links.length) {
+              setPreviewLinks(res.links.map((link) => ({ link, selected: true })));
+              setUrlReport(`${res.links.length} candidate hyperlink${res.links.length === 1 ? "" : "s"} ready to review.`);
+            } else {
+              setUrlReport(res.duplicates ? `${res.duplicates} already linked · no new matches` : "No matching references found.");
+            }
+            return;
+          }
           if (res.links.length) {
             history.execute(
               new LinksCommand(docId, "Auto-Link PDF", () => {
@@ -208,6 +437,24 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
         },
       },
     );
+  };
+
+  const applyPreviewLinks = () => {
+    if (!activeDocId || !previewLinks) return;
+    const chosen = previewLinks.filter((p) => p.selected).map((p) => p.link);
+    if (chosen.length) {
+      const cur = useLinksStore.getState().ofDoc(activeDocId);
+      history.execute(
+        new LinksCommand(activeDocId, "Auto-Link PDF", () => {
+          useLinksStore.getState().setDoc(activeDocId, {
+            ...cur,
+            hyperlinks: [...cur.hyperlinks, ...chosen],
+          });
+        }),
+      );
+      setUrlReport(`${chosen.length} hyperlink${chosen.length === 1 ? "" : "s"} created.`);
+    }
+    setPreviewLinks(null);
   };
 
   /**
@@ -380,7 +627,7 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
     if (!activeDocId) return;
     setSelLink(h.id);
     const err = runAction(activeDocId, h.action, {
-      openFile: shell.openRecent,
+      openFile: (path, page) => openLinkedFile(path, page, activeDocId, shell.openRecent),
       openExternal: (url) =>
         launchExternal(url, () => redlineHost.openExternal(url), (m) =>
           useAppStore.getState().setError?.(m),
@@ -551,6 +798,237 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
     ),
   ];
 
+  const autoLinkDrawer = (
+    <div className="pnl-autolink">
+      <div className="pnl-toolbar">
+        <select
+          className="pnl-search-scope"
+          aria-label="Auto-link scope"
+          value={autoScope}
+          disabled={scanning}
+          onChange={(e) => {
+            const next = e.target.value as AutoLinkScopeKind;
+            setAutoScope(next);
+            setPreviewLinks(null);
+            if (next === "folder" && !autoFolderPath) {
+              void pickFolder().then((p) => { if (p) setAutoFolderPath(p); });
+            }
+          }}
+        >
+          {activeDocId && <option value="document">Current Document</option>}
+          {useDocumentsStore.getState().documents.length > 0 && (
+            <option value="open">All Open Documents ({useDocumentsStore.getState().documents.length})</option>
+          )}
+          <option value="set" disabled={!activeSet?.entries.length}>
+            Active Set{activeSet?.entries.length ? ` (${activeSet.entries.length})` : ""}
+          </option>
+          <option value="folder">Folder…</option>
+        </select>
+        {autoScope === "folder" && (
+          <button
+            type="button"
+            className="tool"
+            disabled={scanning}
+            onClick={() => void pickFolder().then((p) => { if (p) setAutoFolderPath(p); })}
+          >
+            Choose…
+          </button>
+        )}
+      </div>
+      {autoScope === "folder" && autoFolderPath && (
+        <div className="pnl-note" title={browserDirDisplayPath(autoFolderPath)}>
+          Folder: <span className="pnl-path-text">{browserDirDisplayPath(autoFolderPath)}</span>
+        </div>
+      )}
+      {autoScope === "folder" && (
+        <label className="pnl-check">
+          <input
+            type="checkbox"
+            checked={autoSubfolders}
+            disabled={scanning}
+            onChange={(e) => setAutoSubfolders(e.target.checked)}
+          />
+          Include subfolders
+        </label>
+      )}
+      {(autoScope === "folder" || autoScope === "set") && (
+        <>
+          <label className="pnl-check">
+            <input
+              type="checkbox"
+              checked={autoWritePdfs}
+              disabled={scanning}
+              onChange={(e) => setAutoWritePdfs(e.target.checked)}
+            />
+            Write /Link &amp; /GoToR annotations into unopened PDFs
+          </label>
+          {autoWritePdfs && (
+            <div className="pnl-toolbar">
+              <button
+                type="button"
+                className="tool"
+                disabled={scanning || autoInPlace}
+                onClick={() => void pickFolder().then((p) => { if (p) setAutoOutputDir(p); })}
+              >
+                {autoOutputDir ? `Out: ${basenameOf(browserDirDisplayPath(autoOutputDir))}` : "Output Folder…"}
+              </button>
+              <label className="pnl-check">
+                <input
+                  type="checkbox"
+                  checked={autoInPlace}
+                  disabled={scanning}
+                  onChange={(e) => setAutoInPlace(e.target.checked)}
+                />
+                Overwrite in-place
+              </label>
+            </div>
+          )}
+        </>
+      )}
+      <label className="pnl-check">
+        <input
+          type="checkbox"
+          checked={autoOpts.sheets}
+          onChange={(e) => setAutoOpts((o) => ({ ...o, sheets: e.target.checked }))}
+        />
+        Sheet numbers ({autoScope === "document" ? sheetTargetCount : "indexed across scope"})
+      </label>
+      <label className="pnl-check">
+        <input
+          type="checkbox"
+          checked={autoOpts.detailCallouts !== false}
+          disabled={!autoOpts.sheets}
+          onChange={(e) => setAutoOpts((o) => ({ ...o, detailCallouts: e.target.checked }))}
+        />
+        Detail / Section callouts (3/A-501)
+      </label>
+      <label className="pnl-check">
+        <input
+          type="checkbox"
+          checked={autoOpts.pageRefs}
+          onChange={(e) => setAutoOpts((o) => ({ ...o, pageRefs: e.target.checked }))}
+        />
+        Page / Sheet refs (“Page 5”, “Sheet 12”)
+      </label>
+      <label className="pnl-check">
+        <input
+          type="checkbox"
+          checked={autoOpts.places}
+          onChange={(e) => setAutoOpts((o) => ({ ...o, places: e.target.checked }))}
+        />
+        Places ({links.places.length})
+      </label>
+      <label className="pnl-check">
+        <input
+          type="checkbox"
+          checked={autoOpts.urls}
+          onChange={(e) => setAutoOpts((o) => ({ ...o, urls: e.target.checked }))}
+        />
+        Web URLs (http / www)
+      </label>
+      <div className="pnl-autolink-actions">
+        <button
+          type="button"
+          className="pnl-btn pnl-btn--sm"
+          disabled={
+            scanning ||
+            (!autoOpts.sheets && !autoOpts.pageRefs && !autoOpts.places && !autoOpts.urls) ||
+            (autoScope === "document" && !activeDocId) ||
+            (autoScope === "set" && !activeSet?.entries.length) ||
+            (autoScope === "folder" && !autoFolderPath)
+          }
+          title={
+            !autoOpts.sheets && !autoOpts.pageRefs && !autoOpts.places && !autoOpts.urls
+              ? "Select at least one link source above"
+              : "Scan every page and create matching hyperlinks"
+          }
+          onClick={() => void runAutoLink(undefined, false)}
+        >
+          {scanning
+            ? `${scanPhase === "index" ? "Indexing" : "Scanning"} ${scanProgress.done}/${scanProgress.total}…`
+            : "Run Auto-Link"}
+        </button>
+        {autoScope === "document" && (
+          <>
+            <button
+              type="button"
+              className="tool"
+              disabled={
+                scanning || !activeDocId || (!autoOpts.sheets && !autoOpts.pageRefs && !autoOpts.places && !autoOpts.urls)
+              }
+              onClick={() => void runAutoLink(undefined, true)}
+              title="Scan and review candidate links before applying"
+            >
+              Preview…
+            </button>
+            <button
+              type="button"
+              className="tool"
+              disabled={scanning || !activeDocId}
+              onClick={() => {
+                setPickingTitleBlock(true);
+                useSceneStore.getState().setActiveTool("labelregion");
+                setUrlReport("Drag around the sheet-number title block on the current sheet.");
+              }}
+              title="Pick title-block region to index sheet numbers across pages"
+            >
+              Index Title Block…
+            </button>
+          </>
+        )}
+        {scanning ? (
+          <button
+            type="button"
+            className="tool"
+            onClick={() => scanRunRef.current?.cancel()}
+            title="Cancel auto-link scan"
+          >
+            Cancel
+          </button>
+        ) : autoScope === "document" && links.hyperlinks.length > 0 ? (
+          <button
+            type="button"
+            className="tool"
+            onClick={() => void clearAllLinks()}
+            title="Delete all hyperlinks in this document"
+          >
+            Delete All
+          </button>
+        ) : null}
+      </div>
+      {previewLinks && autoScope === "document" && (
+        <div className="pnl-autolink-preview">
+          <div className="pnl-autolink-actions">
+            <button type="button" className="btn" onClick={applyPreviewLinks}>
+              Apply Selected ({previewLinks.filter((p) => p.selected).length})
+            </button>
+            <button type="button" className="tool" onClick={() => setPreviewLinks(null)}>
+              Discard
+            </button>
+          </div>
+          {previewLinks.slice(0, 80).map((item, idx) => (
+            <label key={item.link.id} className="pnl-autolink-row">
+              <input
+                type="checkbox"
+                checked={item.selected}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setPreviewLinks((prev) =>
+                    prev ? prev.map((x, j) => (j === idx ? { ...x, selected: checked } : x)) : null,
+                  );
+                }}
+              />
+              <span>p.{item.link.page + 1}: {item.link.title || describeFlagAction(item.link.action)}</span>
+            </label>
+          ))}
+          {previewLinks.length > 80 && (
+            <div className="pnl-note">Showing 80 of {previewLinks.length} matches.</div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`}>
       <div className="pnl-head">
@@ -602,7 +1080,25 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
 
       <div className="pnl-body pnl-scroll" onContextMenu={bgMenu.open}>
         {!activeDocId ? (
-          <p className="pnl-note">Open a document to add hyperlinks or Places.</p>
+          <>
+            <div className="pnl-toolbar">
+              <button
+                className={`tool${autoOpen ? " sel" : ""}`}
+                onClick={() => {
+                  if (!autoOpen && autoScope === "document") {
+                    setAutoScope(activeSet?.entries.length ? "set" : "folder");
+                  }
+                  setAutoOpen((v) => !v);
+                }}
+              >
+                {scanning ? `${scanPhase === "index" ? "Indexing" : "Scanning"} (${scanProgress.done}/${scanProgress.total})…` : "Auto-Link Folder / Set…"}
+              </button>
+            </div>
+            {autoOpen ? autoLinkDrawer : (
+              <p className="pnl-note">Open a document to add hyperlinks or Places, or Auto-Link across a folder or Set.</p>
+            )}
+            {urlReport && <div className="pnl-note" onClick={() => setUrlReport(null)}>{urlReport}</div>}
+          </>
         ) : tab === "places" ? (
           <>
             <div className="pnl-toolbar">
@@ -697,81 +1193,10 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
                 onClick={toggleAutoLink}
                 title="Auto-create hyperlinks across the entire PDF"
               >
-                {scanning ? `Scanning (${scanProgress.done}/${scanProgress.total})…` : "Auto-Link…"}
+                {scanning ? `${scanPhase === "index" ? "Indexing" : "Scanning"} (${scanProgress.done}/${scanProgress.total})…` : "Auto-Link…"}
               </button>
             </div>
-            {autoOpen && (
-              <div className="pnl-autolink">
-                <label className="pnl-check">
-                  <input
-                    type="checkbox"
-                    checked={autoOpts.sheets}
-                    onChange={(e) => setAutoOpts((o) => ({ ...o, sheets: e.target.checked }))}
-                  />
-                  Sheet numbers ({sheetTargetCount})
-                </label>
-                <label className="pnl-check">
-                  <input
-                    type="checkbox"
-                    checked={autoOpts.pageRefs}
-                    onChange={(e) => setAutoOpts((o) => ({ ...o, pageRefs: e.target.checked }))}
-                  />
-                  Page / Sheet refs (“Page 5”, “Sheet 12”)
-                </label>
-                <label className="pnl-check">
-                  <input
-                    type="checkbox"
-                    checked={autoOpts.places}
-                    onChange={(e) => setAutoOpts((o) => ({ ...o, places: e.target.checked }))}
-                  />
-                  Places ({links.places.length})
-                </label>
-                <label className="pnl-check">
-                  <input
-                    type="checkbox"
-                    checked={autoOpts.urls}
-                    onChange={(e) => setAutoOpts((o) => ({ ...o, urls: e.target.checked }))}
-                  />
-                  Web URLs (http / www)
-                </label>
-                <div className="pnl-autolink-actions">
-                  <button
-                    type="button"
-                    className="pnl-btn pnl-btn--sm"
-                    disabled={
-                      scanning || (!autoOpts.sheets && !autoOpts.pageRefs && !autoOpts.places && !autoOpts.urls)
-                    }
-                    title={
-                      !autoOpts.sheets && !autoOpts.pageRefs && !autoOpts.places && !autoOpts.urls
-                        ? "Select at least one link source above"
-                        : "Scan every page and create matching hyperlinks"
-                    }
-                    onClick={() => void runAutoLink()}
-                  >
-                    {scanning ? `Scanning ${scanProgress.done}/${scanProgress.total}…` : "Run Auto-Link"}
-                  </button>
-                  {scanning ? (
-                    <button
-                      type="button"
-                      className="tool"
-                      onClick={() => scanRunRef.current?.cancel()}
-                      title="Cancel auto-link scan"
-                    >
-                      Cancel
-                    </button>
-                  ) : links.hyperlinks.length > 0 ? (
-                    <button
-                      type="button"
-                      className="tool"
-                      onClick={() => void clearAllLinks()}
-                      title="Delete all hyperlinks in this document"
-                    >
-                      Delete All
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-            )}
+            {autoOpen && autoLinkDrawer}
             {urlReport && <div className="pnl-note" onClick={() => setUrlReport(null)}>{urlReport}</div>}
 
             {visibleLinks.length === 0 ? (

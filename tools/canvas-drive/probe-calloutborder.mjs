@@ -123,8 +123,8 @@ await store((id) => {
   a.scene.getState().setSelection(a.documents.getState().activeDocId, [id]);
 }, ids.C);
 await page.waitForTimeout(600);
-const boxCtl = page.locator('[aria-label="Callout box colour"]').first();
-d.check((await boxCtl.count()) === 1, "the Properties bar offers the Callout box colour control");
+const boxCtl = page.locator('[aria-label="Callout box color"]').first();
+d.check((await boxCtl.count()) === 1, "the Properties bar offers the Callout box color control");
 await boxCtl.hover();
 await page.waitForTimeout(900);
 const tip = await page.evaluate(() => [...document.querySelectorAll('[role="tooltip"]')].map((t) => t.innerText).join(" | "));
@@ -134,7 +134,7 @@ const tip = await page.evaluate(() => [...document.querySelectorAll('[role="tool
  * what made a missing fill read as specified behaviour.
  */
 d.check(
-  tip === "Callout box outline colour (None = no outline; the fill stays)",
+  tip === "Callout box outline color (None = no outline; fill stays)",
   `the tooltip says None is NO OUTLINE and the fill stays (${JSON.stringify(tip)})`,
 );
 await boxCtl.click();
@@ -252,7 +252,7 @@ for (const r of ROWS) {
 // ── Document ▸ Flatten Markups… — the REAL exporter, drawn back by pdf.js ────
 await page.getByRole("button", { name: "Document", exact: true }).click();
 await page.waitForTimeout(400);
-const flatItem = page.getByRole("button", { name: /^Flatten Markups/ }).first();
+const flatItem = page.getByRole("menuitem", { name: /^Flatten Markups/ }).first();
 d.check((await flatItem.count()) > 0, "Document ▸ Flatten Markups… is on the menu");
 await flatItem.click();
 await page.waitForTimeout(800);

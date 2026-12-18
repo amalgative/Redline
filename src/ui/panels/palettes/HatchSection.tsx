@@ -26,7 +26,15 @@ import { Field, HatchPreview, NewNameForm, SetHead, type SetEditor } from "./pal
  *   (`customHatch`), the owner's "Copied into each markup", so the note at the
  *   foot of this section says editing here changes no markup already drawn.
  */
-export function HatchSection({ sets, edit }: { sets: HatchPatternSet[]; edit: SetEditor<HatchPatternSet[]> }) {
+export function HatchSection({
+  sets,
+  edit,
+  onApply,
+}: {
+  sets: HatchPatternSet[];
+  edit: SetEditor<HatchPatternSet[]>;
+  onApply?: (pattern: CustomHatchPattern) => void;
+}) {
   const [creatingSet, setCreatingSet] = useState(false);
   const [creatingIn, setCreatingIn] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
@@ -188,6 +196,17 @@ export function HatchSection({ sets, edit }: { sets: HatchPatternSet[]; edit: Se
                   <CustomHatchPreview pattern={pt} />
                   <span className="pal-invlabel">{pt.name}</span>
                   <span className="pnl-grow" />
+                  {onApply && (
+                    <button
+                      type="button"
+                      className="pnl-btn pnl-btn--sm"
+                      data-testid={`pal-hp-apply-${pt.id}`}
+                      title={`Apply “${pt.name}” to selection or tool default`}
+                      onClick={() => onApply(pt)}
+                    >
+                      Apply
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="pnl-btn pnl-btn--sm"

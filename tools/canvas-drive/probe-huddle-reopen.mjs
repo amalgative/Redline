@@ -138,7 +138,7 @@ try {
     return /downloads until/.test(now) && now !== was;
   }, stateBefore);
   const stateAfter = await text(A.page, "huddle-state");
-  const B0 = await until(B.page, (was) => (document.querySelector('[data-testid="huddle-state"]')?.textContent ?? "") !== was && /downloads until/.test(document.querySelector('[data-testid="huddle-state"]')?.textContent ?? ""), stateBefore.replace(/you: Host/, "you: Markup"));
+  const B0 = await until(B.page, (was) => (document.querySelector('[data-testid="huddle-state"]')?.textContent ?? "") !== was && /downloads until/.test(document.querySelector('[data-testid="huddle-state"]')?.textContent ?? ""), stateBefore.replace(/\bHost\b/, "Markup"));
   check(moved && B0, "R0. the host EXTENDS a finished Huddle's delete date — and the new date is what everyone's panel says", `${stateBefore} → ${stateAfter}`);
 
   /* ── the host reopens, asking to tell the invitees — no mail on this server ── */
@@ -153,7 +153,7 @@ try {
   check(/cy@firm\.example/.test(unsent) && unsent.includes(h.body.code), "⚠ R2. with no mail, the invitee's reopen notice comes back as TEXT to send — carrying the join code", unsent.slice(0, 160));
   await tid(A.page, "huddle-reopen-done").click();
 
-  const round2 = await until(A.page, () => /round 2/.test(document.querySelector('[data-testid="huddle-state"]')?.textContent ?? ""));
+  const round2 = await until(A.page, () => /Round 2/i.test(document.querySelector('[data-testid="huddle-state"]')?.textContent ?? ""));
   check(round2 && !/downloads until/.test(await text(A.page, "huddle-state")), "R3. the Huddle is open again, in round 2, with no delete date", await text(A.page, "huddle-state"));
   const writable = await until(B.page, () => !document.querySelector('[data-testid="huddle-readonly"]'));
   check(writable, "⚠⚠ R4. the attendee's canvas is writable again, LIVE — the read-only banner is gone");

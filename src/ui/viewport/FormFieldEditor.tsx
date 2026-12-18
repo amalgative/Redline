@@ -10,6 +10,8 @@ export interface ActiveFormEditor {
   widthPx: number;
   heightPx: number;
   fontPx: number;
+  fieldsMap?: Record<string, string>;
+  docScripts?: readonly string[];
 }
 
 interface FormFieldEditorProps {
@@ -27,17 +29,22 @@ function InnerFormFieldEditor({
   onCommit: (field: FormField, value: string, tabDelta?: -1 | 0 | 1) => void;
   onCancel: () => void;
 }) {
-  const { field, left, top, widthPx, heightPx, fontPx } = active;
+  const { field, left, top, widthPx, heightPx, fontPx, fieldsMap = {}, docScripts = [] } = active;
   const [draft, setDraft] = useState(field.value);
   const [keyWarn, setKeyWarn] = useState<string | null>(null);
   const settledRef = useRef(false);
 
   const handleTextChange = (nextVal: string) => {
     if (field.keystrokeJs) {
+      const inserted =
+        nextVal.length >= draft.length && nextVal.startsWith(draft)
+          ? nextVal.slice(draft.length)
+          : nextVal;
       const k = runAcroKeystroke(
         field.keystrokeJs,
-        { value: draft, change: nextVal, willCommit: false, targetName: field.name },
-        {},
+        { value: draft, change: inserted, willCommit: false, targetName: field.name },
+        fieldsMap,
+        { docScripts },
       );
       if (!k.ok || !k.event.rc) {
         setKeyWarn(k.error ?? k.warnings[0] ?? "Character blocked by keystroke script");
@@ -72,8 +79,8 @@ function InnerFormFieldEditor({
     margin: 0,
     border: "2px solid #2563eb",
     borderRadius: 2,
-    background: "#ffffff",
-    color: "#111827",
+    background: field.fillColor && field.fillColor !== "transparent" ? field.fillColor : "#ffffff",
+    color: field.textColor || "#111827",
     boxSizing: "border-box",
     outline: "none",
     zIndex: 420,

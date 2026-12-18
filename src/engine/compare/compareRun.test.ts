@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { allMarkups, pairByIndex, runCompare, summarize, type CompareSummary } from "./compareRun.ts";
+import { allMarkups, pairByIndex, pairByLabel, runCompare, summarize, type CompareSummary } from "./compareRun.ts";
 import type { PageRasterSource, GrayPage } from "./rasterSource.ts";
 import type { RectangleMarkup } from "../scene/markup.ts";
 import { registerFrom3Points } from "./registration.ts";
@@ -363,4 +363,18 @@ test("⚠ a registration SUPERSEDES the auto-offset rather than combining with i
     );
   });
   assert.deepEqual(summary.pages[0].markups, [], "an identity registration changes nothing");
+});
+
+test("pairByLabel pairs sheets across shifted revisions by normalized PDF PageLabels", () => {
+  const { pairs, unpaired } = pairByLabel(
+    ["G-001", "A-101", "A-102"],
+    3,
+    ["A-102", "G-001"],
+    2,
+  );
+  assert.deepEqual(pairs, [
+    { original: 2, revised: 0 },
+    { original: 0, revised: 1 },
+  ]);
+  assert.equal(unpaired, 1);
 });

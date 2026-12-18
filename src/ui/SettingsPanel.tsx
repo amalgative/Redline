@@ -30,6 +30,7 @@ import { toggleSnapKind } from "../engine/settings/snapToggle";
 import { DocusignSettings } from "./settings/DocusignSettings";
 import { ProfilesSettings } from "./settings/ProfilesSettings";
 import { StatusesSettings, ColumnsSettings } from "./settings/StatusesAndColumnsSettings";
+import { AssembliesSettings } from "./settings/AssembliesSettings";
 import { ThemeSettings } from "./settings/ThemeSettings";
 import { resolveTheme, THEME_PRESETS } from "../theme/themes";
 import { StampsSettings } from "./settings/StampsSettings";
@@ -40,6 +41,7 @@ import {
   ToolbarSettingsTab,
 } from "./settings/LayoutAndBarsSettings";
 import { AiSettingsTab, McpSettingsTab } from "./settings/AiAndMcpSettings";
+import { StorageSettingsTab } from "./settings/StorageSettingsTab";
 import {
   pickOpenJson,
   pickSaveJson,
@@ -54,7 +56,6 @@ import { TAKEOFF_GROUPS } from "../engine/toolbox/takeoffCatalog";
 import { orderByKeys, setMaxRecents, toolBelongsToPanel } from "../engine/toolbox/toolbox";
 import { confirmAction, useConfirmStore } from "../state/confirmStore";
 import { usePromptStore } from "../state/promptStore";
-import { TOOL_DEFAULT_LINE_STYLE_OPTS } from "./lineStyles";
 import { lineStyleChoices, lineStyleChoiceValue } from "./lineStyleChoices";
 import { hatchChoices, hatchChoiceValue } from "./hatchChoices";
 import { FontPicker } from "./FontPicker";
@@ -68,9 +69,9 @@ const SETTINGS_GROUPS: { group: string; subs: readonly string[] }[] = [
   { group: "General", subs: ["General", "Profiles", "Shortcuts", "Updates", "License", "About"] },
   { group: "Interface", subs: ["Theme", "Layout", "Toolbar", "Activity Bar", "Status Bar"] },
   { group: "Defaults", subs: ["Drawing", "Text", "Dimensions", "Units", "Measurement", "Scales", "Selection", "Grid & Snap", "Sketch to Scale"] },
-  { group: "Tools", subs: ["Takeoff Hanger", "Stamp Collection", "Stamps", "Statuses", "Columns", "Signature"] },
+  { group: "Tools", subs: ["Takeoff Hanger", "Stamp Collection", "Stamps", "Statuses", "Columns", "Assemblies", "Signature"] },
   { group: "Connections", subs: ["AI", "MCP", "Collaboration", "Server"] },
-  { group: "Advanced", subs: ["Developer"] },
+  { group: "Advanced", subs: ["Storage", "Developer"] },
 ];
 
 export function SettingsPanel({
@@ -604,6 +605,9 @@ export function SettingsPanel({
             {tabHeading("Columns")}
             {is("Columns") && <ColumnsSettings />}
 
+            {tabHeading("Assemblies")}
+            {is("Assemblies") && <AssembliesSettings />}
+
             {tabHeading("Theme")}
             {is("Theme") && <ThemeSettings />}
 
@@ -668,7 +672,7 @@ export function SettingsPanel({
                     value={lineStyleChoiceValue(g, ["line"], settings.lineStyleSets)}
                     ariaLabel="Line style"
                     onChange={(v) => {
-                      const choice = lineStyleChoices(g, ["line"], settings.lineStyleSets).find((c) => c.value === v);
+                      const choice = lineStyleChoices(g, ["line"], settings.lineStyleSets, { forDefault: true }).find((c) => c.value === v);
                       if (!choice || choice.value === "custom:kept") return;
                       setGlobal({
                         ...(choice.patch.lineStyle !== undefined ? { lineStyle: choice.patch.lineStyle } : {}),
@@ -676,7 +680,7 @@ export function SettingsPanel({
                         customLine: choice.patch.customLine,
                       });
                     }}
-                    options={lineStyleChoices(g, ["line"], settings.lineStyleSets).map(({ value, label }) => ({ value, label }))}
+                    options={lineStyleChoices(g, ["line"], settings.lineStyleSets, { forDefault: true }).map(({ value, label }) => ({ value, label }))}
                   /></label>
                 <label className="frow"><span>Stroke opacity</span>
                   <input type="range" min={0} max={1} step={0.05} value={g.strokeOpacity} onChange={(e) => setGlobal({ strokeOpacity: Number(e.target.value) })} /></label>
@@ -719,9 +723,20 @@ export function SettingsPanel({
                 <label className="frow"><span>Stroke width (pt)</span>
                   <input type="number" min={0.25} step={0.25} value={em.strokeWidth} onChange={(e) => setMeasure({ strokeWidth: Number(e.target.value) })} /></label>
                 <label className="frow"><span>Line style</span>
-                  <Select<StyleDefaults["lineStyle"]> value={em.lineStyle} ariaLabel="Measurement line style"
-                    onChange={(v) => setMeasure({ lineStyle: v })}
-                    options={TOOL_DEFAULT_LINE_STYLE_OPTS} /></label>
+                  <Select<string>
+                    value={lineStyleChoiceValue(em, ["length"], settings.lineStyleSets)}
+                    ariaLabel="Measurement line style"
+                    onChange={(v) => {
+                      const choice = lineStyleChoices(em, ["length"], settings.lineStyleSets, { forDefault: true }).find((c) => c.value === v);
+                      if (!choice || choice.value === "custom:kept") return;
+                      setMeasure({
+                        ...(choice.patch.lineStyle !== undefined ? { lineStyle: choice.patch.lineStyle } : {}),
+                        dashArray: choice.patch.dashArray,
+                        customLine: choice.patch.customLine,
+                      });
+                    }}
+                    options={lineStyleChoices(em, ["length"], settings.lineStyleSets, { forDefault: true }).map(({ value, label }) => ({ value, label }))}
+                  /></label>
                 <label className="frow"><span>Stroke opacity</span>
                   <input type="range" min={0} max={1} step={0.05} value={em.strokeOpacity} onChange={(e) => setMeasure({ strokeOpacity: Number(e.target.value) })} /></label>
                 <label className="frow"><span>Fill (area)</span>
@@ -1116,6 +1131,9 @@ export function SettingsPanel({
                 <ServerAccountSection />
               </section>
             )}
+
+            {tabHeading("Storage")}
+            {is("Storage") && <StorageSettingsTab />}
 
             {tabHeading("Developer")}
             {is("Developer") && (

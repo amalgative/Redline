@@ -270,12 +270,12 @@ d.check(
 
 /** ⚠ Off by default — the state every user meets without touching the control. */
 const toggleOff = await d.page.evaluate(() => {
-  const t = document.querySelector('[aria-label="Colour bookmark names"]');
+  const t = document.querySelector('[aria-label="Color bookmark names"]');
   return t ? t.getAttribute("aria-checked") !== "true" && !t.checked : null;
 });
 d.check(toggleOff === true, `the colour toggle starts OFF (${toggleOff})`);
 
-d.check(await clickByLabel("Colour bookmark names"), "the colour toggle was switched on");
+d.check(await clickByLabel("Color bookmark names"), "the colour toggle was switched on");
 
 /**
  * ⚠ The ONE place this probe cannot use a real pointer: `<input type="color">`
@@ -284,7 +284,7 @@ d.check(await clickByLabel("Colour bookmark names"), "the colour toggle was swit
  * write to settings, the add, the render — is driven for real below.
  */
 await d.page.evaluate(() => {
-  const el = document.querySelector('input[aria-label="Leaf colour"]');
+  const el = document.querySelector('input[aria-label="Leaf color"]');
   if (!el) return;
   const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
   setter.call(el, "#ff6b35");

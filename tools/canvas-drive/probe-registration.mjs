@@ -50,7 +50,7 @@ const activate = async (i) => {
 
 await d.page.getByRole("button", { name: "Document", exact: true }).click();
 await d.page.waitForTimeout(400);
-await d.page.getByRole("button", { name: /Compare Documents/ }).click();
+await d.page.getByRole("menuitem", { name: /Compare Documents/ }).click();
 await d.page.waitForTimeout(1500);
 
 /**

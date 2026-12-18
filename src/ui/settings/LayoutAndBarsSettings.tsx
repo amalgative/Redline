@@ -108,11 +108,16 @@ export function StatusBarSettingsTab() {
   );
 }
 
-/** Toolbar column layout and tool-group visibility/order. */
+/** Toolbar layout, button sizing, group order, and per-tool visibility. */
 export function ToolbarSettingsTab() {
   const { settings, setLayout } = useLayoutActions();
+  const orderedGroups = orderToolGroups(settings.layout.toolGroupOrder);
+  const hiddenSet = new Set(settings.layout.hiddenTools ?? []);
+  const hasHidden =
+    hiddenSet.size > 0 || Object.values(settings.layout.toolGroups).some((v) => v === false);
+
   const moveToolGroup = (id: string, dir: -1 | 1) => {
-    const ids = orderToolGroups(settings.layout.toolGroupOrder).map((g) => g.id);
+    const ids = orderedGroups.map((g) => g.id);
     const i = ids.indexOf(id);
     const j = i + dir;
     if (i < 0 || j < 0 || j >= ids.length) return;
@@ -120,9 +125,31 @@ export function ToolbarSettingsTab() {
     setLayout({ toolGroupOrder: ids });
   };
 
+  const toggleHiddenTool = (toolId: string, visible: boolean) => {
+    const next = new Set(hiddenSet);
+    if (visible) next.delete(toolId);
+    else next.add(toolId);
+    setLayout({ hiddenTools: [...next] });
+  };
+
+  const showAllTools = () => setLayout({ toolGroups: {}, hiddenTools: [] });
+
+  const resetToolbar = () =>
+    setLayout({
+      toolbar: "right",
+      toolbarColumns: 1,
+      toolbarButtonSize: "normal",
+      toolGroups: {},
+      toolGroupOrder: [],
+      hiddenTools: [],
+    });
+
   return (
     <section>
-      <label className="frow"><span>Columns</span>
+      <label className="frow"><span>Dock position</span>
+        <Select<Edge> value={settings.layout.toolbar} ariaLabel="Tool bar dock position"
+          onChange={(v) => setLayout({ toolbar: v })} options={EDGE_OPTIONS} /></label>
+      <label className="frow"><span>Columns / Rows</span>
         <Select<"1" | "2" | "3"> value={String(settings.layout.toolbarColumns) as "1" | "2" | "3"} ariaLabel="Tool bar columns"
           onChange={(v) => setLayout({ toolbarColumns: v === "3" ? 3 : v === "2" ? 2 : 1 })}
           options={[
@@ -130,10 +157,28 @@ export function ToolbarSettingsTab() {
             { value: "2", label: "2 (wide)" },
             { value: "3", label: "3 (compact grid)" },
           ]} /></label>
-      <p className="hint">Number of icons across the tool chest.</p>
+      <label className="frow"><span>Button size</span>
+        <Select<"compact" | "normal" | "large">
+          value={settings.layout.toolbarButtonSize}
+          ariaLabel="Tool bar button size"
+          onChange={(v) => setLayout({ toolbarButtonSize: v })}
+          options={[
+            { value: "compact", label: "Compact" },
+            { value: "normal", label: "Standard" },
+            { value: "large", label: "Large" },
+          ]}
+        /></label>
+      <div className="btn-row" style={{ marginBottom: 10 }}>
+        <button type="button" className="pnl-btn" disabled={!hasHidden} onClick={showAllTools}>
+          Show All Tools
+        </button>
+        <button type="button" className="pnl-btn" onClick={resetToolbar}>
+          Reset Toolbar Layout
+        </button>
+      </div>
 
       <h4>Toolbar groups</h4>
-      {orderToolGroups(settings.layout.toolGroupOrder).map((g, i, arr) => (
+      {orderedGroups.map((g, i, arr) => (
         <div className="frow" key={g.id}>
           <span>{g.label}</span>
           <span className="act-reorder">
@@ -155,6 +200,24 @@ export function ToolbarSettingsTab() {
         </div>
       ))}
       <p className="hint">Show, hide, and reorder each tool group on the toolbar.</p>
+
+      <h4>Individual tools</h4>
+      {orderedGroups.map((g) => (
+        <div key={g.id} style={{ marginBottom: 8 }}>
+          <div className="hint" style={{ marginBottom: 4 }}>{g.label}</div>
+          {g.tools.map((tool) => (
+            <label className="frow" key={tool.id}>
+              <span>{tool.label}</span>
+              <input
+                type="checkbox"
+                aria-label={`Show ${tool.label} tool`}
+                checked={!hiddenSet.has(tool.id)}
+                onChange={(e) => toggleHiddenTool(tool.id, e.target.checked)}
+              />
+            </label>
+          ))}
+        </div>
+      ))}
     </section>
   );
 }

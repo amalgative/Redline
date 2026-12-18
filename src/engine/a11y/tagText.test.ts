@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { TaggedCopy } from "./tagDocument.ts";
-import { FIGURE_COST, STREAM_ORDER_NOTE, describeTaggedCopy, someOf } from "./tagText.ts";
+import { FIGURE_COST, HEURISTIC_TAG_NOTE, STREAM_ORDER_NOTE, describeTaggedCopy, someOf } from "./tagText.ts";
 
 /**
  * `spec.md` §34.6 — what **Save a Tagged Copy** says it did. The sentences are the only
@@ -72,5 +72,22 @@ test("Phase 2/3 reports state stream-order honesty note and title-block usage wi
   assert.ok(t.includes(STREAM_ORDER_NOTE));
   assert.match(t, /7 text objects exposed as paragraphs in content-stream order/);
   assert.match(t, /2 sheets used the user-marked title block/);
+  assert.doesNotMatch(t, /\baccessible\b|\bconform/i);
+});
+
+test("Heuristic auto-tag reports summarize headings, tables, lists, and artifacts without forbidden words", () => {
+  const t = text(
+    copy({
+      textExposed: true,
+      heuristicTagged: true,
+      textRuns: 18,
+      headingsTagged: 3,
+      tablesTagged: 1,
+      listsTagged: 2,
+      artifactsTagged: 4,
+    }),
+  );
+  assert.ok(t.includes(HEURISTIC_TAG_NOTE));
+  assert.match(t, /18 text elements \(3 headings, 1 table, 2 lists, 4 header\/footer artifacts\)/);
   assert.doesNotMatch(t, /\baccessible\b|\bconform/i);
 });

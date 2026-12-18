@@ -96,7 +96,7 @@ async function saveAs() {
   const before = await page.evaluate(() => window.__saved.length);
   await page.getByRole("button", { name: "File", exact: true }).click();
   await page.waitForTimeout(300);
-  await page.getByRole("button", { name: /^Save As/ }).first().click();
+  await page.getByRole("menuitem", { name: /^Save As/ }).first().click();
   await page.waitForTimeout(4500);
   const bytes = await page.evaluate(async (n) => {
     const blob = window.__blobs.get(window.__saved[n]);

@@ -133,12 +133,10 @@ test("⚠⚠ security.set is an `effect` and is NEVER auto-approved", () => {
   );
 });
 
-test("⚠ its description states the markup consequence, because the conductor path has no dialog", () => {
+test("⚠ its description states the copy-now & in-memory markup recovery semantics", () => {
   ensure();
   const d = conductor.list().find((x) => x.name === "security.set")?.description ?? "";
-  // ⚠ Asserted on the DEFINITE claim, not on a hedge: a caller who reads "may
-  // be unreadable" discounts it; one who reads "cannot" does not.
-  assert.match(d, /CANNOT BE READ BACK BY THIS APP/);
+  assert.match(d, /RECOVER IN MEMORY/);
   assert.match(d, /COPY-NOW/, "a caller must know the open document is untouched");
 });
 

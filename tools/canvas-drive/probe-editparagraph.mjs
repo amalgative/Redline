@@ -51,7 +51,7 @@ async function savedLines() {
   const n = await page.evaluate(() => window.__saved.length);
   await page.getByRole("button", { name: "File", exact: true }).click();
   await page.waitForTimeout(300);
-  await page.getByRole("button", { name: /^Save As/ }).first().click();
+  await page.getByRole("menuitem", { name: /^Save As/ }).first().click();
   await page.waitForTimeout(4000);
   const bytes = await page.evaluate(async (i) => {
     const blob = window.__blobs.get(window.__saved[i]);
@@ -100,16 +100,23 @@ const trimmed = (lines) => (lines ?? []).map((t) => (t ?? "").trim());
 /* ── the menu item arms the tool ──────────────────────────────────────────── */
 await page.getByRole("button", { name: "Edit", exact: true }).click();
 await page.waitForTimeout(300);
-await page.getByRole("button", { name: "PDF Content" }).first().hover();
+await page.getByRole("menuitem", { name: "PDF Content" }).first().hover();
 await page.waitForTimeout(400);
-const item = page.getByRole("button", { name: "Edit Paragraph", exact: true });
+const item = page.getByRole("menuitem", { name: "Edit Paragraph", exact: true });
 d.check((await item.count()) === 1 && (await item.isVisible()), "Edit ▸ PDF Content has Edit Paragraph");
 await item.click();
 await page.waitForTimeout(500);
 const hint = await page.locator(".tool-hint").innerText().catch(() => "");
 d.check(/Shift-click adds or removes a line/.test(hint), `the armed tool says how it works (${JSON.stringify(hint.slice(0, 80))})`);
+await page.evaluate(() => {
+  window.__amed?.settings?.getState()?.update((s) => ({ ...s, layout: { ...s.layout, quickSettingsAlways: true } }));
+});
+await page.waitForTimeout(250);
 const barLabel = await page.locator(".props-bar").first().innerText().catch(() => "");
 d.check(/Edit Paragraph tool/.test(barLabel), `the properties bar names it in words, not "Editparagraph tool" (${JSON.stringify(barLabel.slice(0, 40))})`);
+await page.evaluate(() => {
+  window.__amed?.settings?.getState()?.update((s) => ({ ...s, layout: { ...s.layout, quickSettingsAlways: false } }));
+});
 d.check((await wash()) === 0, "the control: nothing is highlighted before a click");
 
 /* ── a click PROPOSES the paragraph ───────────────────────────────────────── */
@@ -205,9 +212,9 @@ d.check(rest(original).length === 2 && JSON.stringify(rest(after)) === JSON.stri
 /* ── undo ─────────────────────────────────────────────────────────────────── */
 await page.getByRole("button", { name: "Edit", exact: true }).click();
 await page.waitForTimeout(300);
-await page.getByRole("button", { name: "PDF Content" }).first().hover();
+await page.getByRole("menuitem", { name: "PDF Content" }).first().hover();
 await page.waitForTimeout(400);
-const undo = page.getByRole("button", { name: /^Undo Edit Text: paragraph “1\. PROVIDE FIRE RESISTANT/ });
+const undo = page.getByRole("menuitem", { name: /^Undo Edit Text: paragraph “1\. PROVIDE FIRE RESISTANT/ });
 d.check((await undo.count()) === 1, "Edit ▸ PDF Content ▸ Undo Edit Text names the PARAGRAPH it will put back");
 await undo.click();
 await page.waitForTimeout(2500);

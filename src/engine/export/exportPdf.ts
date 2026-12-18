@@ -75,6 +75,8 @@ export interface ExportOptions {
   /** XFDF passthrough vault (R5) — carried through a save so an imported third
    *  party's annotations survive reopening, not just the current session. */
   xfdfVault?: string[];
+  /** Preserved quantity snapshots (manual & slip-sheet baselines). */
+  quantitySnapshots?: import("../measure/quantityAudit").QuantitySnapshot[];
   /** The bookmark tree to bake as `/Outlines` (§1438-1462). `undefined` leaves
    *  the source document's own outline untouched; `[]` clears it. */
   bookmarks?: OutlineNode[] | null;
@@ -181,6 +183,7 @@ export async function exportAnnotatedPdf(
     stitch = EMPTY_STITCH,
     model3d,
     xfdfVault = [],
+    quantitySnapshots,
     bookmarks,
     headerFooter,
     watermark,
@@ -341,7 +344,7 @@ export async function exportAnnotatedPdf(
     await writeLinks(selfDoc, selfDoc.getPages(), links, spaces);
     bakePageLabels(selfDoc, pageLabels);
     bakeOutlines(selfDoc, bookmarks);
-    await attachPayload(selfDoc, { markups: payloadMarkups, layers, activeLayerId, calibration, flags, links, spaces, stitch, ...(model3d ? { model3d } : {}), xfdfVault, headerFooter, watermark });
+    await attachPayload(selfDoc, { markups: payloadMarkups, layers, activeLayerId, calibration, flags, links, spaces, stitch, ...(model3d ? { model3d } : {}), xfdfVault, ...(quantitySnapshots?.length ? { quantitySnapshots } : {}), headerFooter, watermark });
     if (markupOutput === "content") {
       if (recoverableFlatten === true) {
         const prev = await readFlattenRecovery(pdfBytes);
@@ -451,7 +454,7 @@ export async function exportAnnotatedPdf(
   bakePageLabels(out, pageLabels);
   bakeOutlines(out, bookmarks);
   reattachAcroForm(out);
-  await attachPayload(out, { markups: payloadMarkups, layers, activeLayerId, calibration, flags, links, spaces, stitch, ...(model3d ? { model3d } : {}), xfdfVault, headerFooter, watermark });
+  await attachPayload(out, { markups: payloadMarkups, layers, activeLayerId, calibration, flags, links, spaces, stitch, ...(model3d ? { model3d } : {}), xfdfVault, ...(quantitySnapshots?.length ? { quantitySnapshots } : {}), headerFooter, watermark });
   if (markupOutput === "content") {
     if (recoverableFlatten === true) {
       const prev = await readFlattenRecovery(pdfBytes);

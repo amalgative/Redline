@@ -7,6 +7,8 @@
         "components": [
           { "/": "/open/planroom*", "comment": "Redline Plan Room universal handoff" },
           { "/": "/open/huddle*", "comment": "Redline Huddle universal handoff" },
+          { "/": "/open/sign*", "comment": "Redline multi-signer e-signature handoff" },
+          { "/": "/open/*", "comment": "Redline universal open handoff routes" },
           { "/": "/planroom*", "comment": "Redline Plan Room path" },
           { "/": "/huddle*", "comment": "Redline Huddle path" },
           { "/": "/redline/open/*", "comment": "Shared amalgative.com handoff path" }

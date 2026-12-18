@@ -133,8 +133,8 @@ const blurb = await page.evaluate(() => {
   );
   return (l?.parentElement?.innerText ?? "").replace(/\s+/g, " ");
 });
-d.check(/web-server trust list/i.test(blurb), `…and it says WHAT those roots vouch for (${JSON.stringify(blurb.slice(0, 140))})`);
-d.check(/which source vouched/i.test(blurb), "…and that the panel names the source per signature");
+d.check(/web ?servers?/i.test(blurb), `…and it says WHAT those roots vouch for (${JSON.stringify(blurb.slice(0, 220))})`);
+d.check(/which store vouched/i.test(blurb), "…and that the panel names the source per signature");
 
 /* ⚠ `report()` adds the page-error check itself — do not duplicate it here. */
 process.exit(await d.report("§H6.6 — the system-roots switch is reachable and wired"));

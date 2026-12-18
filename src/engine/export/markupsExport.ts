@@ -6,6 +6,7 @@ import { evaluateCustomColumn } from "../scene/customColumns";
 import type { Markup } from "../scene/markup";
 import { markupBounds } from "../scene/markup";
 import type { MarkupCustomColumn } from "../settings/schema";
+import { resolveSummaryColumns, type SummaryColumnId } from "./summaryTemplates";
 
 /** Human-facing type label (matches the Markups List's Type column). */
 function typeLabel(m: Markup): string {
@@ -78,16 +79,61 @@ export function csvCell(v: string | number): string {
 export interface MarkupsTabularOptions {
   customColumns?: readonly MarkupCustomColumn[];
   calibration?: DocCalibration | null;
+  columns?: readonly SummaryColumnId[];
+  spaceOf?: (m: Markup) => string;
+  layerOf?: (m: Markup) => string;
+  measurementOf?: (m: Markup) => string;
+}
+
+const COLUMN_LABEL_MAP: Record<SummaryColumnId, string> = {
+  index: "#",
+  type: "Type",
+  subject: "Subject",
+  author: "Author",
+  date: "Date",
+  page: "Page",
+  space: "Space",
+  layer: "Layer",
+  status: "Status",
+  measurement: "Measurement",
+  comments: "Comments",
+};
+
+function columnValueFor(
+  col: SummaryColumnId,
+  m: Markup,
+  row: MarkupRow,
+  opts: MarkupsTabularOptions,
+): string | number {
+  switch (col) {
+    case "index": return row.index;
+    case "type": return row.type;
+    case "subject": return row.subject;
+    case "author": return row.author;
+    case "date": return row.date;
+    case "page": return row.page;
+    case "space": return opts.spaceOf ? opts.spaceOf(m) : "";
+    case "layer": return opts.layerOf ? opts.layerOf(m) : "";
+    case "status": return row.status;
+    case "measurement": return opts.measurementOf ? opts.measurementOf(m) : "";
+    case "comments": return row.comments;
+  }
 }
 
 export function markupsToCsv(markups: Markup[], opts: MarkupsTabularOptions = {}): string {
   const customCols = opts.customColumns ?? [];
-  const headers = [...ROW_HEADERS, ...customCols.map((cc) => cc.name || "(unnamed)")];
+  const selected = opts.columns?.length ? resolveSummaryColumns(opts.columns) : null;
+  const headers = selected
+    ? [...selected.map((c) => COLUMN_LABEL_MAP[c]), ...customCols.map((cc) => cc.name || "(unnamed)")]
+    : [...ROW_HEADERS, ...customCols.map((cc) => cc.name || "(unnamed)")];
   const lines = [headers.map(csvCell).join(",")];
   const rows = markupRows(markups);
   for (let i = 0; i < rows.length; i++) {
+    const base = selected
+      ? selected.map((c) => columnValueFor(c, markups[i]!, rows[i]!, opts))
+      : rowValues(rows[i]!);
     const extra = customCols.map((cc) => evaluateCustomColumn(cc, markups[i]!, customCols, opts.calibration ?? null).text);
-    lines.push([...rowValues(rows[i]!), ...extra].map(csvCell).join(","));
+    lines.push([...base, ...extra].map(csvCell).join(","));
   }
   return lines.join("\r\n");
 }

@@ -6,6 +6,13 @@ import type { Markup, MarkupAudio, MarkupPhoto, MarkupVideo } from "../scene/mar
 import { formatAudioDuration } from "../scene/markupAudio";
 import { formatVideoDuration } from "../scene/markupVideo";
 import type { MarkupCustomColumn } from "../settings/schema";
+import type { EstimatingOverheadConfig } from "../scene/estimating";
+import {
+  DEFAULT_SUMMARY_COLUMNS,
+  resolveSummaryColumns,
+  type SummaryColumnId,
+  type SummaryGroupBy,
+} from "./summaryTemplates";
 
 /**
  * Markups Summary report (Feature_list.md §402, §1911, §210).
@@ -22,7 +29,7 @@ import type { MarkupCustomColumn } from "../settings/schema";
  */
 
 /** §402 — a report is normally read per sheet, but a takeoff reads per subject. */
-export type SummaryGroupBy = "page" | "subject" | "author" | "none";
+export type { SummaryGroupBy };
 
 export interface SummaryOptions {
   groupBy: SummaryGroupBy;
@@ -33,9 +40,18 @@ export interface SummaryOptions {
   title: string;
   /** Append attached markup site photos to the PDF summary (default: true). */
   includePhotos?: boolean;
+  /** Include cover-sheet subject & custom totals summary block (default: true). */
+  includeCoverTotals?: boolean;
+  /** Optional takeoff waste percentage applied in spreadsheet/takeoff summaries. */
+  wasteFactorPct?: number;
+  /** Ordered list of columns to render in headers/details. */
+  columns?: readonly SummaryColumnId[];
   /** Optional typed/formula custom columns to include in row details and totals. */
   customColumns?: readonly MarkupCustomColumn[];
   calibration?: DocCalibration | null;
+  spaceOf?: (m: Markup) => string;
+  layerOf?: (m: Markup) => string;
+  estimating?: EstimatingOverheadConfig;
 }
 
 export const DEFAULT_SUMMARY_OPTIONS: SummaryOptions = {
@@ -43,6 +59,9 @@ export const DEFAULT_SUMMARY_OPTIONS: SummaryOptions = {
   onlyWithComments: false,
   title: "",
   includePhotos: true,
+  includeCoverTotals: true,
+  wasteFactorPct: 0,
+  columns: [...DEFAULT_SUMMARY_COLUMNS],
 };
 
 export interface SummaryRow {
@@ -71,6 +90,7 @@ export interface SummaryRow {
   document?: string;
   status?: string;
   color?: string;
+  space?: string;
   layer?: string;
   replies?: number;
   lastActivity?: string;
@@ -144,6 +164,9 @@ export function buildSummary(
       page: m.page,
       comment: commentOf(m),
       measurement: measurementOf(m),
+      ...(m.status ? { status: m.status } : {}),
+      ...(opts.spaceOf ? (() => { const sp = opts.spaceOf(m); return sp ? { space: sp } : {}; })() : {}),
+      ...(opts.layerOf ? (() => { const ly = opts.layerOf(m); return ly ? { layer: ly } : {}; })() : {}),
       ...(customValues.length ? { customValues } : {}),
       ...(m.photos?.length ? { photos: m.photos } : {}),
       ...(m.audioNotes?.length ? { audioNotes: m.audioNotes } : {}),
@@ -159,6 +182,10 @@ export function buildSummary(
         return r.subject || "(no subject)";
       case "author":
         return r.author || "(no author)";
+      case "space":
+        return r.space || "(no space)";
+      case "layer":
+        return r.layer || "(no layer)";
       case "none":
         return "";
     }
@@ -251,11 +278,13 @@ function wrap(text: string, font: { widthOfTextAtSize(s: string, n: number): num
  * ⚠ Labelled ("Status: Open"), not bare values: a bare "Open · Markups · #ff0000"
  * makes the reader guess which of the three is the layer.
  */
-function detailOf(r: SummaryRow): string {
+function detailOf(r: SummaryRow, visibleCols?: ReadonlySet<SummaryColumnId>): string {
+  const show = (c: SummaryColumnId) => !visibleCols || visibleCols.has(c);
   const parts: string[] = [];
   if (r.document) parts.push(`Document: ${r.document}`);
-  if (r.status) parts.push(`Status: ${r.status}`);
-  if (r.layer) parts.push(`Layer: ${r.layer}`);
+  if (show("status") && r.status) parts.push(`Status: ${r.status}`);
+  if (show("space") && r.space) parts.push(`Space: ${r.space}`);
+  if (show("layer") && r.layer) parts.push(`Layer: ${r.layer}`);
   if (r.color) parts.push(`Colour: ${r.color}`);
   if (r.replies !== undefined) parts.push(`${r.replies} repl${r.replies === 1 ? "y" : "ies"}`);
   if (r.lastActivity) parts.push(`Last activity: ${r.lastActivity}`);
@@ -296,7 +325,12 @@ function decodeDataImage(src: string): { kind: "jpg" | "png"; bytes: Uint8Array 
 export async function renderSummaryPdf(
   summary: Summary,
   meta: { documentName: string; title: string; generated: string },
-  opts?: { includePhotos?: boolean },
+  opts?: {
+    includePhotos?: boolean;
+    includeCoverTotals?: boolean;
+    columns?: readonly SummaryColumnId[];
+    wasteFactorPct?: number;
+  },
 ): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   const font = await doc.embedFont(StandardFonts.Helvetica);
@@ -318,24 +352,31 @@ export async function renderSummaryPdf(
     y -= size + 3;
   };
 
+  const wasteNote =
+    typeof opts?.wasteFactorPct === "number" && opts.wasteFactorPct > 0
+      ? ` · +${opts.wasteFactorPct}% waste factor`
+      : "";
   text(meta.title || meta.documentName || "Markups Summary", 18, bold);
   text(meta.documentName, 10);
-  text(`${summary.total} markup${summary.total === 1 ? "" : "s"} · ${meta.generated}`, 9);
+  text(`${summary.total} markup${summary.total === 1 ? "" : "s"} · ${meta.generated}${wasteNote}`, 9);
   y -= 6;
 
   // Totals by subject — the line a takeoff reader looks for first.
-  if (summary.bySubject.length) {
+  if (opts?.includeCoverTotals !== false && summary.bySubject.length) {
     need(LINE * (summary.bySubject.length + 2));
     text("Totals by subject", 11, bold);
     for (const s of summary.bySubject) text(`${s.subject}: ${s.count}`, 9, font, 10);
     y -= 6;
   }
-  if (summary.customTotals?.length) {
+  if (opts?.includeCoverTotals !== false && summary.customTotals?.length) {
     need(LINE * (summary.customTotals.length + 2));
     text("Custom column totals", 11, bold);
     for (const ct of summary.customTotals) text(`${ct.name}: ${ct.value}`, 9, font, 10);
     y -= 6;
   }
+
+  const colSet = opts?.columns?.length ? new Set(resolveSummaryColumns(opts.columns)) : undefined;
+  const showCol = (c: SummaryColumnId) => !colSet || colSet.has(c);
 
   for (const group of summary.groups) {
     if (group.label) {
@@ -343,11 +384,19 @@ export async function renderSummaryPdf(
       text(group.label, 12, bold);
     }
     for (const row of group.rows) {
-      const head = [row.index + ".", row.type, row.subject, row.author, row.date, row.measurement]
+      const head = [
+        showCol("index") ? row.index + "." : "",
+        showCol("type") ? row.type : "",
+        showCol("subject") ? row.subject : "",
+        showCol("author") ? row.author : "",
+        showCol("date") ? row.date : "",
+        showCol("page") && colSet ? `p.${row.page + 1}` : "",
+        showCol("measurement") ? row.measurement : "",
+      ]
         .filter(Boolean)
-        .join("  ·  ");
-      const commentLines = wrap(row.comment, font, 9, width - 14);
-      const detailLines = wrap(detailOf(row), font, 8, width - 14);
+        .join("  ·  ") || `${row.index}.`;
+      const commentLines = showCol("comments") ? wrap(row.comment, font, 9, width - 14) : [];
+      const detailLines = wrap(detailOf(row, colSet), font, 8, width - 14);
       need(LINE * (1 + detailLines.length + commentLines.length) + 4);
       text(head, 9, bold, 6);
       for (const l of detailLines) text(l, 8, font, 14);

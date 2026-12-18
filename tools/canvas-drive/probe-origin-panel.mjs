@@ -43,12 +43,21 @@ d.check(await d.openPanel("Measurements"), "the Measurements panel opened");
 
 /* ── the section is there, and its state with no scale and no origin ───────── */
 
-/** The Origin section's own subtree, found by its subhead — never the whole panel. */
-const originSection = () =>
-  page.evaluate(() => {
-    const head = [...document.querySelectorAll(".pnl-subhead")].find((h) => h.textContent.trim() === "Origin");
-    if (!head) return null;
-    const sec = head.closest(".pnl-section");
+/** The Origin section's own subtree, found by its disclosure button — never the whole panel. */
+const originSection = async () => {
+  await page.locator(".pnl-section .pnl-disclosure", { hasText: /Origin/ }).first().waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
+  await page.evaluate(() => {
+    const btn = [...document.querySelectorAll(".pnl-section .pnl-disclosure")].find((b) =>
+      /Origin/.test(b.textContent ?? ""),
+    );
+    if (btn && btn.getAttribute("aria-expanded") !== "true") btn.click();
+  });
+  await page.waitForTimeout(150);
+  return await page.evaluate(() => {
+    const btn = [...document.querySelectorAll(".pnl-section .pnl-disclosure")].find((b) =>
+      /Origin/.test(b.textContent ?? ""),
+    );
+    const sec = btn?.closest(".pnl-section");
     if (!sec) return null;
     return {
       text: sec.innerText.replace(/\s+/g, " ").trim(),
@@ -59,6 +68,7 @@ const originSection = () =>
       })),
     };
   });
+};
 
 /*
  * ⚠⚠ `openPanel` clicks the activity-bar button, which TOGGLES — so calling it when
@@ -163,8 +173,11 @@ d.check(
 );
 
 await page.evaluate(() => {
-  const head = [...document.querySelectorAll(".pnl-subhead")].find((h) => h.textContent.trim() === "Origin");
-  const sec = head?.closest(".pnl-section");
+  const btn = [...document.querySelectorAll(".pnl-section .pnl-disclosure")].find((b) =>
+    /Origin/.test(b.textContent ?? ""),
+  );
+  if (btn && btn.getAttribute("aria-expanded") !== "true") btn.click();
+  const sec = btn?.closest(".pnl-section");
   [...(sec?.querySelectorAll("button") ?? [])].find((b) => b.textContent.trim() === "Lower Left")?.click();
 });
 await page.waitForTimeout(1000);
@@ -215,8 +228,11 @@ d.check(
 /* ── ORACLE 2: Clear puts the page back, refusal included ─────────────────── */
 
 await page.evaluate(() => {
-  const head = [...document.querySelectorAll(".pnl-subhead")].find((h) => h.textContent.trim() === "Origin");
-  const sec = head?.closest(".pnl-section");
+  const btn = [...document.querySelectorAll(".pnl-section .pnl-disclosure")].find((b) =>
+    /Origin/.test(b.textContent ?? ""),
+  );
+  if (btn && btn.getAttribute("aria-expanded") !== "true") btn.click();
+  const sec = btn?.closest(".pnl-section");
   [...(sec?.querySelectorAll("button") ?? [])].find((b) => b.textContent.trim() === "Clear")?.click();
 });
 await page.waitForTimeout(900);

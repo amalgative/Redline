@@ -75,7 +75,7 @@ const fmt = (n: number) => (Math.abs(n) >= 100 ? n.toFixed(0) : n.toFixed(1));
 const NAV_TOOLS = new Set([
   "select", "pan", "zoom", "textselect", "loupe", "lasso", "eraser",
   "redactselect", "signature", "setscale", "setorigin", "regionscale",
-  "labelregion", "titleblockregion", "snapshotregion", "croppage", "eraseregion", "edittext",
+  "labelregion", "titleblockregion", "scheduleregion", "snapshotregion", "croppage", "eraseregion", "edittext",
   "editparagraph", "formfield", "hyperlink", "visualregion", "space",
   "spacepoly", "polygoncutout", "ellipsecutout", "matchline",
   "stitchregion", "capture", "stamp", "image", "registerpoint",

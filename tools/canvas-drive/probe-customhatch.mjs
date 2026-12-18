@@ -72,7 +72,7 @@ const shown = () => patternCtl().innerText();
 
 /* A filled rectangle, drawn and selected. */
 d.check(await d.arm("Rectangle", { group: /^Markup/ }), "the Rectangle tool armed");
-await page.locator('[aria-label="Fill colour"]').first().click();
+await page.locator('[aria-label="Fill color"]').first().click();
 await page.waitForTimeout(400);
 await page.locator(".colorfield-sw").first().click();
 await page.waitForTimeout(500);
@@ -142,7 +142,7 @@ await page.evaluate(() => {
 });
 await page.getByRole("button", { name: "File", exact: true }).click();
 await page.waitForTimeout(300);
-await page.getByRole("button", { name: /^Save As/ }).first().click();
+await page.getByRole("menuitem", { name: /^Save As/ }).first().click();
 await page.waitForTimeout(4000);
 const bytes = await page.evaluate(async () => {
   const blob = window.__blobs.get(window.__saved[0]);

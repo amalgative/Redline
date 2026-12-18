@@ -481,9 +481,26 @@ export function CommandPaletteDialog({ open, onClose }: { open: boolean; onClose
         keywords: ["form", "responses", "export", "csv", "json", "xfdf"],
         run: shell.collectFormData,
       },
+      {
+        id: "automate:submittal",
+        label: "Build Submittal Package…",
+        category: "Document",
+        keywords: ["submittal", "package", "toc", "bookmarks", "cover", "combine"],
+        run: () => bus.emit("submittal:open", undefined),
+      },
+      {
+        id: "doc:titleblock-wizard",
+        label: "Title-Block Sheet Naming Wizard…",
+        category: "Document",
+        keywords: ["title block", "page labels", "ocr", "sheet number", "bookmarks", "discipline"],
+        disabled: !hasDoc,
+        disabledReason: noDocReason,
+        run: () => bus.emit("titleblockWizard:open", undefined),
+      },
       { id: "doc:summary", label: "Markups Summary…", category: "Document", keywords: ["report", "pdf"], disabled: !hasDoc, disabledReason: noDocReason, run: shell.markupSummary },
       { id: "doc:fillSign", label: "Fill & Sign (E-Signature)…", category: "Document", keywords: ["signature", "e-sign", "stamp"], run: () => bus.emit("panel:open", { id: "signatures" }) },
       { id: "doc:sign", label: "Sign Document…", category: "Document", keywords: ["digital id", "signature"], disabled: !hasDoc, disabledReason: noDocReason, run: () => bus.emit("sign:open", {}) },
+      { id: "doc:request-signatures", label: "Request Signatures…", category: "Document", keywords: ["envelope", "multi-signer", "signature", "audit"], disabled: !hasDoc, disabledReason: noDocReason, run: () => bus.emit("sigreq:open", {}) },
       { id: "doc:ids", label: "Manage Digital IDs…", category: "Document", keywords: ["certificates", "signature"], run: () => bus.emit("digitalIds:manage", {}) },
       ...(!desktop && !usePwaStore.getState().installed
         ? [

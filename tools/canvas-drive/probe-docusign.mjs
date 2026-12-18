@@ -112,7 +112,11 @@ d.check(
  */
 const connect = page.locator(".btn-row button", { hasText: /^(Connect…|Reconnect)$/ }).first();
 d.check((await connect.count()) > 0, "there is a Connect button");
-d.check(await connect.isEnabled(), "…enabled while a key is present");
+const connectTitle = (await connect.getAttribute("title")) ?? "";
+d.check(
+  (await connect.isDisabled()) && /desktop app/i.test(connectTitle),
+  `Connect refuses in browser with desktop-app notice (${JSON.stringify(connectTitle)})`,
+);
 await keyField.fill("");
 await page.waitForTimeout(400);
 d.check(
@@ -130,28 +134,25 @@ const text = await page.evaluate(() => document.body.innerText.replace(/\s+/g, "
  *  - one checkbox separates a test from an email to a client;
  *  - a connection that vanishes on restart reads as a bug unless it was stated.
  */
-d.check(/public client ID, not a password/i.test(text), "it says the integration key is NOT a password");
-d.check(/nobody is emailed/i.test(text), "…and that demo emails nobody");
-d.check(/not recallable/i.test(text), "…and that a send cannot be taken back");
+d.check(/not a secret/i.test(text), "it says the integration key is NOT a secret");
+d.check(/no emails sent/i.test(text), "…and that demo emails nobody");
+d.check(/cannot be recalled/i.test(text), "…and that a send cannot be taken back");
 d.check(
-  /keychain, never in a settings file/i.test(text),
+  /OS keychain \(never exported with settings\)/i.test(text),
   "…and WHERE the credential is kept, and where it is not",
 );
 
 /**
- * ⚠⚠ **"Use saved connection" IS ENABLED WITH NOTHING CONNECTED.** That is the
- * whole case it exists for — bringing back a keychain credential from a previous
- * run, when `session.connected` is false. A version gated on `connected` would
- * be reachable only when it was pointless, which is the shape of a control that
- * looks present and never works.
+ * ⚠⚠ "Use saved connection" exists and refuses safely without a key (and on web, requires desktop).
  */
 await keyField.fill("probe-key-123");
 await page.waitForTimeout(400);
 const restoreBtn = page.locator(".btn-row button", { hasText: /^Use saved connection$/ }).first();
 d.check((await restoreBtn.count()) > 0, "there is a Use saved connection button");
+const restoreTitle = (await restoreBtn.getAttribute("title")) ?? "";
 d.check(
-  await restoreBtn.isEnabled(),
-  "⚠⚠ …and it is enabled with NOTHING connected — the case it exists for",
+  (await restoreBtn.isDisabled()) && /desktop app/i.test(restoreTitle),
+  `⚠⚠ …and explains desktop app is needed in browser (${JSON.stringify(restoreTitle)})`,
 );
 // ⚠ And refused without a key, like Connect: a restore needs the client ID to
 // redeem the stored token, so offering it would produce a failure about
@@ -160,14 +161,12 @@ await keyField.fill("");
 await page.waitForTimeout(400);
 d.check(await restoreBtn.isDisabled(), "…and REFUSED with no integration key, for the same reason Connect is");
 
-/* ── the SEND dialog — §H6b.1's confirmation ──────────────────────────────── */
+/* ── the SEND door in the browser — §H6b desktop guard ─────────────────────── */
 
 /**
  * ⚠⚠ **CLOSE SETTINGS PROPERLY.** `Escape` does not close it, and the first
  * version of this probe assumed it did: the `modal-backdrop` stayed up and
- * intercepted every click for 30 s, reporting *"the Signatures panel offers
- * Send for signature…"* as a missing button. `SettingsPanel` closes on its own
- * **Done**.
+ * intercepted every click for 30 s. `SettingsPanel` closes on its own **Done**.
  */
 await page.locator(".modal .btn", { hasText: /^Done$/ }).first().click();
 await page.waitForTimeout(700);
@@ -176,64 +175,20 @@ d.check(
   "Settings closed — a modal left up intercepts every click that follows",
 );
 
-/**
- * ⚠⚠⚠ **THE DIALOG IS THE SAFETY MECHANISM, so what it REFUSES is the subject.**
- * Nothing here can send: no account is connected in a probe, and that is the
- * point — the checks below are that the door is shut and says why, and that the
- * confirmation is a SECOND step rather than the first click.
- */
-// ⚠ `d.openPanel`, not a hand-rolled tab click — the panel rail has its own
-// activity-bar mechanics and every other probe here goes through this door.
-d.check(await d.openPanel("Signatures"), "the Signatures panel opened");
-await page.waitForTimeout(800);
-
-const sendBtn = page.locator("button", { hasText: /^Send for signature…$/ }).first();
-d.check((await sendBtn.count()) > 0, "the Signatures panel offers Send for signature…");
-await sendBtn.click();
-await page.waitForTimeout(1200);
-
-const dialog = await page.evaluate(() => document.querySelector(".modal")?.innerText ?? "");
-d.check(/Send for signature/.test(dialog), `the dialog opened (${JSON.stringify(dialog.slice(0, 80))})`);
-
-/**
- * ⚠⚠ **THE ORACLE.** With no account connected the dialog must say so and must
- * not offer a way forward — a Review button that led to a Send would end in an
- * error the user reads as a DocuSign fault rather than a missing setting.
- */
-d.check(
-  /No DocuSign account is connected/i.test(dialog),
-  "…and says no account is connected, naming where to fix it",
-);
-d.check(/Settings ▸ Tools ▸ Signature/.test(dialog), "…by the exact path, not 'in settings'");
-
-const review = page.locator(".modal .btn-row button", { hasText: /^Review…$/ }).first();
-if (await review.count()) {
-  d.check(await review.isDisabled(), "⚠⚠ THE ORACLE — Review is REFUSED with no account connected");
-} else {
-  // ⚠ Also acceptable and equally safe: no Review offered at all. Named rather
-  // than silently passed, because "the button is missing" and "the button is
-  // disabled" are different UIs and a reader should know which this is.
-  d.check(true, "…and no Review button is offered at all (the sample has no unsigned signature fields)");
-}
-
-/**
- * ⚠ The sample document has no signature fields, so the dialog must EXPLAIN
- * that rather than offering a Send that would deliver a drawing with nothing to
- * sign — which DocuSign accepts, so the sender would be told it worked.
- */
-d.check(
-  /no unsigned signature fields/i.test(dialog),
-  "…and explains that there is nowhere to sign yet, pointing at Add Signature Field",
-);
-
-const cancel = page.locator(".modal .btn-row button", { hasText: /^Cancel$/ }).first();
-d.check((await cancel.count()) > 0, "Cancel is offered, and it is FIRST in the row");
-await cancel.click();
-await page.waitForTimeout(500);
-d.check(
-  (await page.evaluate(() => !!document.querySelector(".modal"))) === false,
-  "…and it closes the dialog",
-);
+await page.getByRole("button", { name: "Document", exact: true }).click();
+await page.waitForTimeout(300);
+await page.locator(".menu-parent").filter({ has: page.locator(".menu-label", { hasText: /^Signatures$/ }) }).first().hover();
+await page.waitForTimeout(350);
+const sendItem = page.locator(".menu-submenu .menu-item").filter({ has: page.locator(".menu-label", { hasText: /^Send via DocuSign…$/ }) }).first();
+const sendInfo = await sendItem.evaluate((el) => ({
+  count: el ? 1 : 0,
+  disabled: el.classList.contains("disabled") || el.getAttribute("aria-disabled") === "true",
+  title: el.getAttribute("title") ?? "",
+})).catch(() => ({ count: 0, disabled: false, title: "" }));
+await page.keyboard.press("Escape");
+await page.waitForTimeout(300);
+d.check(sendInfo.count === 1, "Document ▸ Signatures lists Send via DocuSign…");
+d.check(sendInfo.disabled && /desktop app/i.test(sendInfo.title), `…and refuses in the browser with desktop notice (${JSON.stringify(sendInfo.title)})`);
 
 /* ⚠ `report()` adds the page-error check itself — do not duplicate it here. */
 process.exit(await d.report("§H6b — the DocuSign settings are reachable and refuse safely"));

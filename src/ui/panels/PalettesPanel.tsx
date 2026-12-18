@@ -15,8 +15,9 @@ import type { Markup } from "../../engine/scene/markup";
 import { namedDash } from "../../engine/render/dash";
 import { hatchGeometry } from "../../engine/scene/hatch";
 import { addPaletteColor, allPalettes, createPalette, deletePalette, isBuiltinPalette, MAX_PALETTE_COLORS, removePaletteColor, renamePalette, type ColorPalette } from "../../engine/palettes/palettes";
-import type { LineStyleSet } from "../../engine/palettes/lineStyleSets";
-import type { HatchPatternSet } from "../../engine/palettes/hatchSets";
+import type { LineStyleSet, CustomLineStyle } from "../../engine/palettes/lineStyleSets";
+import { LINE_STYLABLE, STYLABLE_CLOSED, normalizeLineStylableType } from "../../engine/palettes/lineStylePath";
+import type { HatchPatternSet, CustomHatchPattern } from "../../engine/palettes/hatchSets";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
 import { PanelMenu, uiItem, usePanelMenu } from "./panelMenu";
 import { type SetEditor } from "./palettes/paletteParts";
@@ -26,39 +27,29 @@ import { HatchSection } from "./palettes/HatchSection";
 const claimSettingsUndo = claimUndoScope("settings");
 
 /**
- * **Palettes panel (`color-palettes`) — 0.8.0.**
+ * **Palettes panel (`color-palettes`) — 0.8.0+.**
  *
- * ## ⚠⚠⚠ ALL THREE COLLECTIONS ARE BUILT. ONE CLAUSE OF EACH SPEC SECTION IS NOT.
+ * Manages three reusable style collections:
  *
- * The activity register promised *"custom colour palettes, line styles and hatch
- * patterns"*. `9a728458` shipped the first and listed the other two read-only;
- * this pass built them. What is on screen now:
+ * - **Colour palettes** — saved stroke/fill swatch sets, applied to the
+ *   selection or armed tool default.
+ * - **§725 line styles** — multi-element line, text, and vector styles collected
+ *   in sets (`engine/palettes/lineStyleSets.ts`), selectable in Properties and
+ *   Settings pickers or applied directly from the panel.
+ * - **§796 hatch patterns** — multi-family vector hatch patterns + `.pat` import
+ *   (`engine/palettes/hatchSets.ts` & `patFile.ts`), selectable in Hatch pickers
+ *   or applied directly from the panel.
  *
- * - **Colour palettes** — saved sets, applied to the selection or the armed
- *   tool's default. ⚠ These are **not in `Feature_list.md` at all** (zero
- *   occurrences of the word over 2,094 lines); they come from `ROADMAP.md`
- *   row 18. `engine/palettes/palettes.ts` records that and what follows.
- * - **§725 line styles** — an editor whose styles carry *"multiple lines, text
- *   and vector content"*, collected in sets. `engine/palettes/lineStyleSets.ts`.
- * - **§796 hatch patterns** — an editor plus `.pat` import, collected in sets.
- *   `engine/palettes/hatchSets.ts` and `engine/palettes/patFile.ts`.
- *
- * ## Line-style and hatch application
- *
- * §725 and §796 custom line styles (`lineStylePath.ts` / `lineStyleChoices.ts`)
- * and custom hatch patterns (`hatchSets.ts` / `hatchChoices.ts`) now appear in
- * the Style and Hatch pickers (`PropertiesBar` and `PropertiesPanel`) and render
- * on screen as well as baking to PDF and XFDF.
+ * Both custom line styles and custom hatch patterns copy a snapshot
+ * (`customLine` / `customHatch`) into each markup so existing drawings remain
+ * self-contained across PDF & XFDF export/import.
  *
  * ## ⚠⚠ THE PREVIEWS READ ONE TABLE EACH, THEY DO NOT RESTATE ANY
  *
  * The built-in line styles call {@link namedDash} and the built-in hatches call
  * {@link hatchGeometry} — the same functions the canvas and the exporter use.
- * The CUSTOM previews call `lineStylePreview` and `patternSegments`, which are
- * the engine's own projections and will be what a renderer reads when the
- * application clause is built. Four previews, four readers, **zero new copies of
- * a geometry table** — the drift `hatch.ts` warns about, in the one surface
- * whose job is to show what these things look like.
+ * The custom previews call `lineStylePreview` and `patternSegments`, which are
+ * the engine's own projections read by canvas & PDF writers.
  *
  * ## ⚠ WHY THIS PANEL DOES NOT FEED `ColorField`'s POPUP
  *
@@ -155,6 +146,71 @@ export function PalettesPanel({ api }: { api: DockviewPanelApi }) {
    * shape whose outline is switched off changes a value nothing draws — the
    * control reads as broken while being perfectly correct.
    */
+  const applyCustomLine = (style: CustomLineStyle) => {
+    const stylable = selected.filter((m) => LINE_STYLABLE.has(normalizeLineStylableType(m.type)));
+    if (activeDocId && stylable.length) {
+      const before = stylable.map((m) => ({ ...m }));
+      const after = before.map((m) => ({
+        ...m,
+        customLine: style,
+        dashArray: undefined,
+        noStroke: false,
+      }) as Markup);
+      history.execute(new ModifyMarkupsCommand(activeDocId, before, after));
+      return;
+    }
+    settingsEdit("Custom line style", () =>
+      useSettingsStore.getState().update((s) => {
+        const slot = toolSlot(activeTool);
+        const defaults = s.toolDefaults as unknown as Record<string, object>;
+        return {
+          ...s,
+          toolDefaults: {
+            ...s.toolDefaults,
+            [slot]: { ...defaults[slot], customLine: style, dashArray: undefined },
+          },
+        };
+      }),
+    );
+  };
+
+  const applyCustomHatch = (pattern: CustomHatchPattern) => {
+    const hatchable = selected.filter((m) => STYLABLE_CLOSED.has(m.type));
+    if (activeDocId && hatchable.length) {
+      const before = hatchable.map((m) => ({ ...m }));
+      const after = before.map((m) => {
+        const curFill = (m as { fillColor?: string | null }).fillColor;
+        return {
+          ...m,
+          customHatch: pattern,
+          hatch: undefined,
+          ...(curFill === null ? { fillColor: "#1e88e5" } : {}),
+        } as Markup;
+      });
+      history.execute(new ModifyMarkupsCommand(activeDocId, before, after));
+      return;
+    }
+    settingsEdit("Custom hatch pattern", () =>
+      useSettingsStore.getState().update((s) => {
+        const slot = toolSlot(activeTool);
+        const defaults = s.toolDefaults as unknown as Record<string, { fillColor?: string | null }>;
+        const cur = defaults[slot];
+        return {
+          ...s,
+          toolDefaults: {
+            ...s.toolDefaults,
+            [slot]: {
+              ...cur,
+              customHatch: pattern,
+              hatch: undefined,
+              ...(cur?.fillColor === null ? { fillColor: "#1e88e5" } : {}),
+            },
+          },
+        };
+      }),
+    );
+  };
+
   const applyColor = (hex: string) => {
     const patch =
       channel === "stroke"
@@ -426,8 +482,8 @@ export function PalettesPanel({ api }: { api: DockviewPanelApi }) {
           </>
         )}
 
-        {tab === "lines" && <LineStyleSection sets={lineStyleSets} edit={editLineStyles} />}
-        {tab === "hatches" && <HatchSection sets={hatchSets} edit={editHatches} />}
+        {tab === "lines" && <LineStyleSection sets={lineStyleSets} edit={editLineStyles} onApply={applyCustomLine} />}
+        {tab === "hatches" && <HatchSection sets={hatchSets} edit={editHatches} onApply={applyCustomHatch} />}
       </div>
 
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}

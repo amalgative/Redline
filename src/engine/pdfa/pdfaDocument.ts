@@ -71,7 +71,14 @@ export interface MetadataFacts {
  * ⚠ The stream is uncompressed: 6.6.2.1 requires a reader to find the packet
  * without decoding it.
  */
-export function writeMetadata(doc: PDFDocument, producer: string, nowMs: number): MetadataFacts {
+export type PdfaStandard = "PDF/A-2b" | "PDF/A-3b";
+
+export function writeMetadata(
+  doc: PDFDocument,
+  producer: string,
+  nowMs: number,
+  standard: PdfaStandard = "PDF/A-3b",
+): MetadataFacts {
   // ⚠ `PDFDocument.getInfoDict` is private; the trailer's /Info is the same object.
   let info = doc.context.lookupMaybe(doc.context.trailerInfo.Info, PDFDict);
   if (!info) {
@@ -105,7 +112,7 @@ export function writeMetadata(doc: PDFDocument, producer: string, nowMs: number)
     `    xmlns:dc="http://purl.org/dc/elements/1.1/"\n` +
     `    xmlns:xmp="http://ns.adobe.com/xap/1.0/"\n` +
     `    xmlns:pdf="http://ns.adobe.com/pdf/1.3/">\n` +
-    `   <pdfaid:part>3</pdfaid:part>\n` +
+    `   <pdfaid:part>${standard === "PDF/A-2b" ? "2" : "3"}</pdfaid:part>\n` +
     `   <pdfaid:conformance>B</pdfaid:conformance>\n` +
     (title !== null
       ? `   <dc:title><rdf:Alt><rdf:li xml:lang="x-default">${xmlEscape(title)}</rdf:li></rdf:Alt></dc:title>\n`
@@ -214,4 +221,31 @@ export function describeAttachments(doc: PDFDocument, nowMs: number, ownPayloadN
   for (const ref of specs) if (!listed.has(ref.toString())) af.push(ref);
   doc.catalog.set(PDFName.of("AF"), af);
   return facts;
+}
+
+/**
+ * Strip embedded file attachments and catalog `/AF` references for strict PDF/A-2b
+ * archival compliance (ISO 19005-2 forbids non-PDF/A embedded attachments).
+ */
+export function stripEmbeddedAttachments(doc: PDFDocument): number {
+  let count = 0;
+  const names = doc.catalog.lookupMaybe(PDFName.of("Names"), PDFDict);
+  const tree = names?.lookupMaybe(PDFName.of("EmbeddedFiles"), PDFDict);
+  if (tree) {
+    const visitCount = (node: PDFDict) => {
+      const leaf = node.lookupMaybe(PDFName.of("Names"), PDFArray);
+      if (leaf) count += Math.floor(leaf.size() / 2);
+      const kids = node.lookupMaybe(PDFName.of("Kids"), PDFArray);
+      for (let i = 0; kids && i < kids.size(); i++) {
+        const kid = kids.lookupMaybe(i, PDFDict);
+        if (kid) visitCount(kid);
+      }
+    };
+    visitCount(tree);
+    names?.delete(PDFName.of("EmbeddedFiles"));
+  }
+  const af = doc.catalog.lookupMaybe(PDFName.of("AF"), PDFArray);
+  if (af && count === 0) count = af.size();
+  doc.catalog.delete(PDFName.of("AF"));
+  return count;
 }

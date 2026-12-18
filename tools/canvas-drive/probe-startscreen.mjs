@@ -56,7 +56,12 @@ async function closeDocumentTab() {
   const tab = page.locator(".dv-default-tab").filter({ hasText: /\.pdf$/i }).first();
   if (await tab.count()) await tab.locator(".dv-default-tab-action").first().click();
   else await page.locator(".dv-default-tab-action").first().click();
-  await page.waitForTimeout(1500);
+  await page.waitForTimeout(400);
+  const discard = page.locator(".modal button", { hasText: /^Discard$/ }).first();
+  if (await discard.isVisible().catch(() => false)) {
+    await discard.click();
+  }
+  await page.waitForTimeout(1200);
 }
 
 const screen = () => page.locator(".start-screen");
@@ -221,35 +226,38 @@ d.check(!(await screen().isVisible()), "…and the start screen is gone, the sta
  * and merely undriven, **not** a third dead string.
  */
 d.check(await d.openPanel("Layers"), "the Layers panel opens on a freshly opened document");
-const layerRows = () => page.locator('[aria-label="Delete layer"]').count();
+const layerRows = () => page.locator(".lyr-row").count();
 d.check(
   (await layerRows()) === 1,
   `…showing the one default layer a document opens with (${await layerRows()})`,
 );
-await page.locator('[aria-label="Delete layer"]').first().click();
-await page.waitForTimeout(700);
-const layersEmpty = await page.evaluate(
-  () => document.querySelector(".lyr-wrap")?.innerText ?? "",
-);
-d.check(
-  /No layers/i.test(layersEmpty),
-  `⚠⚠ …and deleting the last one reaches the empty state (${JSON.stringify(layersEmpty.replace(/\n/g, " ").slice(0, 60))})`,
-);
-/**
- * ⚠⚠⚠ **UNDONE, because deleting a layer makes the document DIRTY and the close
- * guard then stands in front of everything after this.** Two wrong theories were
- * tried first — that the drawer was blocking the tab, and that a drawer
- * contributes its own tab action. Measured: the toggle does close the panel, and
- * there is only ever one tab action. **The close simply asked before
- * discarding, exactly as `probe-closeguard` says it should.**
- * ⚠ The undo is also the cheapest proof the delete is undoable, which is worth
- * having on a control that can empty the list.
- */
+// Last layer's Delete action is disabled so orphaned markups always have a layer to move to.
+await page.locator('[aria-label="Actions for Layer 1"]').first().click();
+await page.waitForTimeout(250);
+const lastDelOff = await page.locator('[role="menu"].context-menu [role="menuitem"]', { hasText: /^Delete$/ }).first().evaluate((el) => el.getAttribute("aria-disabled") === "true" || el.classList.contains("disabled"));
+d.check(lastDelOff, "Delete is disabled on the last remaining layer");
+await page.keyboard.press("Escape");
+await page.waitForTimeout(200);
+// Add a second layer, then delete it and undo.
+await page.locator('[aria-label="New layer"], button[title*="New layer" i], button[title*="Add layer" i]').first().click();
+await page.waitForTimeout(400);
+d.check((await layerRows()) === 2, `adding a layer makes two (${await layerRows()})`);
+await page.locator(".lyr-row").last().locator("button.lyr-act").first().click();
+await page.waitForTimeout(250);
+await page.locator('[role="menu"].context-menu [role="menuitem"]', { hasText: /^Delete$/ }).first().click();
+await page.waitForTimeout(600);
+d.check((await layerRows()) === 1, `deleting the added layer returns to one (${await layerRows()})`);
 await page.keyboard.press("Control+z");
-await page.waitForTimeout(700);
+await page.waitForTimeout(600);
+d.check(
+  (await layerRows()) === 2,
+  `…and Undo brings the layer back (${await layerRows()})`,
+);
+await page.keyboard.press("Control+z");
+await page.waitForTimeout(600);
 d.check(
   (await layerRows()) === 1,
-  `…and Undo brings the layer back, so the document is clean again (${await layerRows()})`,
+  `…and a second Undo returns the document clean with the default layer (${await layerRows()})`,
 );
 await closePanel("Layers", ".lyr-wrap");
 

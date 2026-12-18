@@ -595,6 +595,8 @@ export function applyTool(tool: CustomTool): void {
       subject: presetSubject,
       label: tool.label,
       depth: tool.depth,
+      ...(tool.customDefaults ? { customDefaults: tool.customDefaults } : {}),
+      ...(tool.assemblyId ? { assemblyId: tool.assemblyId } : {}),
     });
   } else {
     useSceneStore.getState().setActiveTakeoff(null);

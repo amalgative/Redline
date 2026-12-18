@@ -24,7 +24,7 @@ const where = () =>
     const id = a.documents.getState().activeDocId;
     return {
       page: a.documents.getState().documents.find((x) => x.id === id)?.currentPage,
-      label: document.body.innerText.match(/Page \d+\/\d+/)?.[0] ?? null,
+      label: document.querySelector('[aria-label="Page number (click to edit)"]')?.textContent?.trim() ?? null,
       selection: a.scene.getState().scenes?.[id]?.selection ?? [],
     };
   });
@@ -39,8 +39,9 @@ await page.evaluate(() => {
 });
 await page.waitForTimeout(800);
 
+const hasPageLabel = (lbl, n, total) => typeof lbl === "string" && new RegExp(`(?:^Page\\s+|\\()${n}/${total}(?:\\)|$)`).test(lbl);
 const start = await where();
-d.check(start.page === 0 && start.label === "Page 1/10", `the control: the document is on page 1 (${start.label})`);
+d.check(start.page === 0 && hasPageLabel(start.label, 1, 10), `the control: the document is on page 1 (${start.label})`);
 
 async function goTo(subject) {
   const row = page.locator("tr.mk-row").filter({ hasText: subject }).first();
@@ -64,7 +65,7 @@ const greenOnSheet = () =>
 
 d.check(await goTo("ProbeFour"), "the row for the page-4 markup has Go to markup on its menu");
 const four = await where();
-d.check(four.page === 3 && four.label === "Page 4/10", `⛔ Go to markup WENT to the markup's page — it used to do nothing (${four.label})`);
+d.check(four.page === 3 && hasPageLabel(four.label, 4, 10), `⛔ Go to markup WENT to the markup's page — it used to do nothing (${four.label})`);
 d.check(JSON.stringify(four.selection) === JSON.stringify(["probe-p4"]), `…with that markup selected (${JSON.stringify(four.selection)})`);
 /*
  * ⛔⛔ …and IN VIEW. Page 4 of the sample is a much larger sheet than page 1, and that is the
@@ -79,7 +80,7 @@ d.check(onFour > 2000, `⛔⛔ …and the markup is IN VIEW on that page — a l
 // From there to another page again — not only "away from page 1".
 d.check(await goTo("ProbeSeven"), "and from page 4, the page-7 markup");
 const seven = await where();
-d.check(seven.page === 6 && seven.label === "Page 7/10", `…goes to page 7 (${seven.label})`);
+d.check(seven.page === 6 && hasPageLabel(seven.label, 7, 10), `…goes to page 7 (${seven.label})`);
 d.check(JSON.stringify(seven.selection) === JSON.stringify(["probe-p7"]), `…selecting it (${JSON.stringify(seven.selection)})`);
 // ⚠⚠ The markups are FILLED so their green cannot hide under the selection outline. An
 // earlier version of this check read 0 px on both hosts and was explained — by two sessions,
@@ -93,6 +94,6 @@ d.check(seen > 2000, `…and from page 4 to page 7 the markup is in view again (
 // And a markup on the page already showing leaves the page alone.
 d.check(await goTo("ProbeSeven"), "Go to markup again, already on its page");
 const still = await where();
-d.check(still.page === 6 && still.label === "Page 7/10", `…stays on page 7 (${still.label})`);
+d.check(still.page === 6 && hasPageLabel(still.label, 7, 10), `…stays on page 7 (${still.label})`);
 
 process.exit(await d.report("Go to markup — a markup on another page"));

@@ -3,10 +3,15 @@ import assert from "node:assert/strict";
 import { PDFDocument } from "pdf-lib";
 import {
   readButtonActionJs,
+  readDocTriggerJs,
   readDocumentScripts,
   writeButtonActionJs,
+  writeDocTriggerJs,
   writeDocumentScripts,
 } from "./docScripts.ts";
+import { PDFName } from "pdf-lib";
+import { setCalculationOrder, setPageTabOrder } from "./formWrite.ts";
+import { readDocCalcOrder } from "./formCalc.ts";
 
 function ab(u8: Uint8Array): ArrayBuffer {
   return u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength) as ArrayBuffer;
@@ -42,4 +47,22 @@ test("writeButtonActionJs and readButtonActionJs round-trip button Mouse Up JS",
 
   const cleared = await writeButtonActionJs(ab(written), "ResetBtn", "");
   assert.deepEqual(await readButtonActionJs(ab(cleared)), {});
+});
+
+test("writeDocTriggerJs / readDocTriggerJs and setCalculationOrder / setPageTabOrder persist in PDF", async () => {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([612, 792]);
+  doc.getForm().createTextField("A").addToPage(page, { x: 20, y: 20, width: 60, height: 20 });
+  doc.getForm().createTextField("B").addToPage(page, { x: 20, y: 60, width: 60, height: 20 });
+  const raw = ab(await doc.save());
+
+  const withWs = await writeDocTriggerJs(raw, "WillSave", 'app.alert("Saving");');
+  assert.equal(await readDocTriggerJs(ab(withWs), "WillSave"), 'app.alert("Saving");');
+
+  const withCo = await setCalculationOrder(ab(withWs), ["B", "A"]);
+  assert.deepEqual(await readDocCalcOrder(ab(withCo)), ["B", "A"]);
+
+  const withTabs = await setPageTabOrder(ab(withCo), 0, "R");
+  const reloaded = await PDFDocument.load(ab(withTabs));
+  assert.equal(String(reloaded.getPage(0).node.get(PDFName.of("Tabs"))), "/R");
 });

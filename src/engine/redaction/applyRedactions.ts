@@ -78,13 +78,21 @@
  * It cannot be removed — the page is untouched by rule — so the redaction is
  * incomplete in a way the caller has to be able to say out loud.
  */
-import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFRef, decodePDFRawStream } from "pdf-lib";
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFRef, PDFStream, decodePDFRawStream } from "pdf-lib";
 import { canonicalToUser, mapRect, normalizeQuarter } from "../export/pageTransform.ts";
 import { metricsForFont } from "./fontMetrics.ts";
-import { type InlineImageTally } from "./contentTokens.ts";
+import { operations, tokenize, type InlineImageTally } from "./contentTokens.ts";
 import { redactContent, redactPage, type RedactionCounts, type RedactionStage } from "./redactPage.ts";
 import { appearanceToPage, markInFormSpace } from "./formSpace.ts";
-import type { RewrittenForm } from "./removeImages.ts";
+import type { ImageMasker, RewrittenForm } from "./removeImages.ts";
+import {
+  cloneImageInto,
+  isJpegImageStream,
+  maskImageStreamPixels,
+  placedQuadArea,
+  type DecodedRasterImage,
+  type RasterDecoder,
+} from "./maskImagePixels.ts";
 import { removeCoveredAnnots, type AnnotRemovalResult, type MarkRect } from "./removeAnnots.ts";
 import type { XObjectKind } from "./removeImages.ts";
 import type { Rect } from "./removeText.ts";
@@ -121,6 +129,10 @@ export interface PageOutcome {
    * no sidebar preview and nothing else would say why.
    */
   thumbStripped?: boolean;
+  /** Intersected raster images masked at pixel level on this page. */
+  imagesMasked?: number;
+  /** True when `/PieceInfo` private metadata was stripped from this page. */
+  pieceInfoStripped?: boolean;
   /**
    * ⚠ How confidently this page's inline images were delimited.
    * **The owner's ruling, 2026-08-31: proceed, and report it per page.** A `scanned`
@@ -185,6 +197,24 @@ export interface ApplyRedactionsResult {
    * with a false reason is worse than a wrong one.
    */
   thumbsStripped: number;
+  /** Raster images masked at the pixel level (e.g. full-page scanned sheets). */
+  imagesMasked: number;
+  /** Page and catalog `/PieceInfo` dictionaries stripped to close private metadata leaks. */
+  pieceInfoStripped: number;
+}
+
+export interface ApplyRedactionsOptions {
+  /**
+   * Controls partial pixel masking for intersected images:
+   * - `"scanned"` (default): mask full-page images (>= 50% of page box area) and drop smaller insets whole.
+   * - `"all"`: mask any supported raster image whose pixels can be decoded safely.
+   * - `"off"`: disable pixel masking and drop all intersected images whole.
+   */
+  pixelMaskImages?: "scanned" | "all" | "off";
+  /** Optional browser/worker decoder for `/DCTDecode` (JPEG) streams. */
+  decodeRasterImage?: RasterDecoder;
+  /** Strip `/PieceInfo` private metadata from redacted pages and catalog (default `true` for redactions). */
+  stripPieceInfo?: boolean;
 }
 
 /**
@@ -202,7 +232,7 @@ export interface ApplyRedactionsResult {
  * longest and most-measured function in this repo would drift, and the drift
  * would be silent: both versions would go on reporting success.
  */
-export interface RemovalOptions {
+export interface RemovalOptions extends ApplyRedactionsOptions {
   /**
    * Paint a filled black rectangle over each mark once the content is gone.
    *
@@ -227,8 +257,9 @@ export interface RemovalOptions {
 export async function applyRedactions(
   source: Uint8Array,
   marks: readonly DocumentMark[],
+  options?: ApplyRedactionsOptions,
 ): Promise<ApplyRedactionsResult> {
-  return removeMarkedContent(source, marks, { bars: true, annots: true });
+  return removeMarkedContent(source, marks, { bars: true, annots: true, ...options });
 }
 
 export async function removeMarkedContent(
@@ -306,16 +337,34 @@ export async function removeMarkedContent(
         unresolvedReplyLinks: 0,
       };
 
+  const maskMode = options.pixelMaskImages ?? "scanned";
+  const stripPieceInfo = options.annots && options.stripPieceInfo !== false;
+
+  /* Whole-document image reference counts so shared images are cloned, never edited in place. */
+  const imageRefCount = new Map<string, number>();
+  for (let pi = 0; pi < doc.getPageCount(); pi++) {
+    const xo = doc.getPage(pi).node.Resources()?.lookupMaybe(PDFName.of("XObject"), PDFDict);
+    if (!xo) continue;
+    for (const [, v] of xo.entries()) {
+      if (!(v instanceof PDFRef)) continue;
+      const x = ctx.lookup(v);
+      if (x instanceof PDFRawStream && String(R(x.dict.get(PDFName.of("Subtype")))) === "/Image") {
+        imageRefCount.set(String(v), (imageRefCount.get(String(v)) ?? 0) + 1);
+      }
+    }
+  }
+
   /* ── the content pass, page by page ───────────────────────────────────── */
   const outcomes: PageOutcome[] = [];
   const applied = new Set<number>();
   const newContent = new Map<number, Uint8Array>();
   /** §179 — form XObject streams the descent rewrote, by page. */
   const newForms = new Map<number, RewrittenForm[]>();
-  /** §179 — image objects whose `Do` was dropped, by page. ⚠ Same reason as
+  /** §179 — image objects whose `Do` was dropped (or cloned away), by page. ⚠ Same reason as
    *  `newForms`: a page later REFUSED must take its drops with it, or an image
    *  would be blanked for a page this run reported as not applied. */
   const droppedImageIds = new Map<number, string[]>();
+  const maskedInPlaceByPage = new Map<number, { ref: PDFRef; origDict: PDFDict; next: PDFStream }[]>();
 
   for (const [pageIndex, rects] of byPage) {
     const page = doc.getPage(pageIndex);
@@ -341,6 +390,70 @@ export async function removeMarkedContent(
     let at = 0;
     for (const p of parts) { content.set(p, at); at += p.length; content[at++] = 0x0a; }
 
+    const decodedImages = new Map<string, DecodedRasterImage>();
+    if (maskMode !== "off" && options.decodeRasterImage && xobjs instanceof PDFDict) {
+      for (const [, v] of xobjs.entries()) {
+        if (!(v instanceof PDFRef)) continue;
+        const x = R(v);
+        if (!(x instanceof PDFRawStream)) continue;
+        if (String(R(x.dict.get(PDFName.of("Subtype")))) !== "/Image") continue;
+        if (!isJpegImageStream(R, x)) continue;
+        const decoded = await options.decodeRasterImage(x.contents, "image/jpeg").catch(() => null);
+        if (decoded) decodedImages.set(String(v), decoded);
+      }
+    }
+
+    const doCounts = new Map<string, number>();
+    if (maskMode !== "off") {
+      for (const op of operations(tokenize(content))) {
+        if (op.op !== "Do") continue;
+        const t = op.operands[0];
+        if (t && t.kind === "name") {
+          const n = t.value as string;
+          doCounts.set(n, (doCounts.get(n) ?? 0) + 1);
+        }
+      }
+    }
+    const pageBox = boxOf(page);
+    const pageArea = Math.max(1, (pageBox.x1 - pageBox.x0) * (pageBox.y1 - pageBox.y0));
+    const hasOwnResDict = page.node.get(PDFName.of("Resources")) !== undefined;
+    const pageMaskedInPlace: { ref: PDFRef; origDict: PDFDict; next: PDFStream }[] = [];
+    const pageReplacedSharedImages: string[] = [];
+
+    const makeMaskImageFor = (targetXobjs: unknown, ownRes: boolean): ImageMasker | undefined =>
+      maskMode === "off"
+        ? undefined
+        : (name, ctm, markRects) => {
+            if (maskMode === "scanned" && placedQuadArea(ctm) / pageArea < 0.5) {
+              return { masked: false };
+            }
+            const rawRef = targetXobjs instanceof PDFDict ? targetXobjs.get(PDFName.of(name)) : undefined;
+            const x = R(rawRef);
+            if (!(x instanceof PDFRawStream) || String(R(x.dict.get(PDFName.of("Subtype")))) !== "/Image") {
+              return { masked: false };
+            }
+            const refKey = rawRef instanceof PDFRef ? String(rawRef) : null;
+            const decoded = refKey ? decodedImages.get(refKey) : undefined;
+            const masked = maskImageStreamPixels(ctx, R, x, ctm, markRects, decoded);
+            if (!masked) return { masked: false };
+
+            const shared =
+              !(rawRef instanceof PDFRef) ||
+              (imageRefCount.get(refKey!) ?? 0) > 1 ||
+              (doCounts.get(name) ?? 0) > 1 ||
+              !ownRes;
+            if (!shared) {
+              pageMaskedInPlace.push({ ref: rawRef, origDict: x.dict, next: masked.stream });
+              return { masked: true };
+            }
+            const fresh = cloneImageInto(ctx, targetXobjs, masked.stream);
+            if (!fresh) return { masked: false };
+            dc.registered.push(fresh);
+            if (refKey) pageReplacedSharedImages.push(refKey);
+            return { masked: true, cloneName: fresh.name };
+          };
+    const maskImage = makeMaskImageFor(xobjs, hasOwnResDict);
+
     const r = redactPage({
       content,
       rects,
@@ -361,17 +474,8 @@ export async function removeMarkedContent(
         const ref = xobjs instanceof PDFDict ? xobjs.get(PDFName.of(name)) : undefined;
         return ref instanceof PDFRef ? String(ref) : null;
       },
-      /*
-       * §179 — resolve a form XObject so the passes can descend into it rather
-       * than refusing the page.
-       *
-       * ⚠⚠ **THE FORM'S OWN `/Resources`, NOT THE PAGE'S.** Its fonts and its
-       * nested XObjects are named in its own dictionary; handing it the page's
-       * would read the wrong font for its text and mis-measure every glyph.
-       * ⚠ `/Resources` is OPTIONAL on a form — a form with none inherits the
-       * page's — so the page's are the fallback rather than the default.
-       */
-      formOf: (name) => formSourceIn(ctx, xobjs, name, undefined, dc),
+      formOf: (name) => formSourceIn(ctx, xobjs, name, undefined, dc, makeMaskImageFor),
+      maskImage,
       /* ⚠ EMPTY on purpose — the annotation decision was taken above, over the
          whole document, because a per-page closure cannot see a cross-page
          reply. Passing them again here would decide the same thing twice with
@@ -390,8 +494,17 @@ export async function removeMarkedContent(
        must be left untouched, and a form stream written anyway would redact a
        page this run reported as not applied. */
     if (r.formsRewritten.length) newForms.set(pageIndex, [...r.formsRewritten]);
-    if (r.imagesDroppedIds.length) droppedImageIds.set(pageIndex, [...r.imagesDroppedIds]);
-    outcomes.push({ page: pageIndex, applied: true, refusals: [], counts: r.counts, inlineImages: r.inlineImages });
+    const combinedImageIds = [...r.imagesDroppedIds, ...pageReplacedSharedImages];
+    if (combinedImageIds.length) droppedImageIds.set(pageIndex, combinedImageIds);
+    if (pageMaskedInPlace.length) maskedInPlaceByPage.set(pageIndex, pageMaskedInPlace);
+    outcomes.push({
+      page: pageIndex,
+      applied: true,
+      refusals: [],
+      counts: r.counts,
+      inlineImages: r.inlineImages,
+      imagesMasked: r.counts.imagesMasked ?? 0,
+    });
   }
 
   /* ⚠ The annotation pass can refuse for the whole document (a covered widget).
@@ -406,6 +519,7 @@ export async function removeMarkedContent(
     newContent.clear();
     newForms.clear();
     droppedImageIds.clear();
+    maskedInPlaceByPage.clear();
   }
 
   /* ── write ────────────────────────────────────────────────────────────── */
@@ -588,6 +702,14 @@ export async function removeMarkedContent(
      * **no Acrobat- or Bluebeam-produced file was in that sample**, which is
      * precisely where a `/Thumb` is most likely to come from.
      */
+    for (const m of maskedInPlaceByPage.get(pageIndex) ?? []) {
+      const alts = m.origDict.get(PDFName.of("Alternates"));
+      if (alts !== undefined) {
+        for (const id of transitiveClosure(doc, [alts])) doomedObjects.add(id);
+      }
+      ctx.assign(m.ref, m.next);
+    }
+
     const thumb = page.node.get(PDFName.of("Thumb"));
     if (thumb !== undefined) {
       page.node.delete(PDFName.of("Thumb"));
@@ -595,6 +717,17 @@ export async function removeMarkedContent(
       for (const id of transitiveClosure(doc, [thumb])) doomedObjects.add(id);
       const outcome = outcomes.find((o) => o.page === pageIndex);
       if (outcome) outcome.thumbStripped = true;
+    }
+
+    if (stripPieceInfo) {
+      const pieceInfo = page.node.get(PDFName.of("PieceInfo"));
+      if (pieceInfo !== undefined) {
+        page.node.delete(PDFName.of("PieceInfo"));
+        if (pieceInfo instanceof PDFRef) doomedObjects.add(String(pieceInfo));
+        for (const id of transitiveClosure(doc, [pieceInfo])) doomedObjects.add(id);
+        const outcome = outcomes.find((o) => o.page === pageIndex);
+        if (outcome) outcome.pieceInfoStripped = true;
+      }
     }
   }
 
@@ -1097,6 +1230,17 @@ export async function removeMarkedContent(
    * references. **It does not.** One implementation, so the two cannot drift;
    * the reasoning above lives beside the function.
    */
+  let catalogPieceInfoStripped = 0;
+  if (stripPieceInfo && outcomes.some((o) => o.applied)) {
+    const catPieceInfo = doc.catalog.get(PDFName.of("PieceInfo"));
+    if (catPieceInfo !== undefined) {
+      doc.catalog.delete(PDFName.of("PieceInfo"));
+      if (catPieceInfo instanceof PDFRef) doomedObjects.add(String(catPieceInfo));
+      for (const id of transitiveClosure(doc, [catPieceInfo])) doomedObjects.add(id);
+      catalogPieceInfoStripped = 1;
+    }
+  }
+
   sweepOrphans(doc, doomedObjects);
 
   const bytes = await doc.save({ useObjectStreams: false });
@@ -1113,5 +1257,7 @@ export async function removeMarkedContent(
     figuresEmptied,
     altTextsStripped,
     thumbsStripped: outcomes.filter((o) => o.thumbStripped).length,
+    imagesMasked: outcomes.reduce((n, o) => n + (o.applied ? (o.imagesMasked ?? 0) : 0), 0),
+    pieceInfoStripped: outcomes.filter((o) => o.pieceInfoStripped).length + catalogPieceInfoStripped,
   };
 }

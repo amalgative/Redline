@@ -52,6 +52,8 @@ export type ToolId =
   // Transient mode: drag a rectangle around a sheet's title block for Save a
   // Tagged Copy (Phase 3). Creates no markup; hands the rect to the app.
   | "titleblockregion"
+  // Transient mode: drag a rectangle around a drawing schedule for Schedule Extractor.
+  | "scheduleregion"
   // Transient mode: drag a rectangle to set an unlinked flag's Snapshot View
   // action target (Feature_list.md §1635). Creates no markup.
   | "snapshotregion"
@@ -176,7 +178,14 @@ interface SceneStore {
    *  measurement tool id it applies to, so a stale preset never leaks onto a
    *  different tool. Persists across revert-to-select so a run of the same preset
    *  stays tagged; cleared when a different drawing tool is chosen. */
-  activeTakeoff: { tool: ToolId; subject: string; label?: string; depth?: number } | null;
+  activeTakeoff: {
+    tool: ToolId;
+    subject: string;
+    label?: string;
+    depth?: number;
+    customDefaults?: Record<string, string>;
+    assemblyId?: string;
+  } | null;
   /** Pending Subject/Name typed into the Properties panel BEFORE drawing — applied
    *  to the next markup the active tool draws (so a run lands pre-named). `tool`
    *  scopes it to one tool; persists across revert-to-select, cleared when a
@@ -201,7 +210,16 @@ interface SceneStore {
   /** Arm the Stamp tool to place a composite group stamp (also switches to stamp). */
   setActiveStampGroup: (tool: CustomTool) => void;
   /** Set (or clear) the pending takeoff preset subject/label/depth. */
-  setActiveTakeoff: (t: { tool: ToolId; subject: string; label?: string; depth?: number } | null) => void;
+  setActiveTakeoff: (
+    t: {
+      tool: ToolId;
+      subject: string;
+      label?: string;
+      depth?: number;
+      customDefaults?: Record<string, string>;
+      assemblyId?: string;
+    } | null,
+  ) => void;
   /** Set (or clear) the pending Subject/Name for the next drawn markup. */
   setPendingSubject: (t: { tool: ToolId; text: string } | null) => void;
   /** Update pre-placement defaults for the Flag tool. */

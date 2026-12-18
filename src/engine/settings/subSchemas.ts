@@ -272,6 +272,11 @@ export const CustomToolSchema = z.object({
    *  linear run's material width (Wall Area = length × depth) or an area's
    *  thickness (Volume = area × depth). Lets a preset ship a "custom width". */
   depth: z.number().optional(),
+  /** Default custom column values (e.g. Unit Cost, Waste %, Labor Hrs/Unit)
+   *  seeded automatically onto markups placed by this takeoff tool. */
+  customDefaults: z.record(z.string(), z.string()).optional(),
+  /** Optional parametric Takeoff Assembly ID attached to measurements drawn by this tool. */
+  assemblyId: z.string().optional(),
   /** Name of the user-created My Tools section this tool lives in (absent =
    *  ungrouped, shown directly under My Tools). */
   section: z.string().optional(),
@@ -567,6 +572,12 @@ const BehaviorObject = z.object({
     ])
     .catch("auto")
     .default("auto"),
+  /** Maximum rendered PDF pages kept in the raster LRU cache per document. */
+  rasterCachePages: z.number().int().min(8).max(128).catch(24).default(24),
+  /** Maximum raster memory budget (MB) kept in the LRU cache per document. */
+  rasterCacheMb: z.number().int().min(64).max(1024).catch(256).default(256),
+  /** Maximum cached page thumbnail object URLs per document. */
+  thumbnailCacheEntries: z.number().int().min(60).max(1000).catch(240).default(240),
 });
 export const BehaviorSchema = BehaviorObject.default({});
 
@@ -956,7 +967,7 @@ export type SavedHotFolder = z.infer<typeof SavedHotFolderSchema>;
 export const CloudConnectionSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
-  kind: z.enum(["webdav", "s3", "gdrive", "onedrive", "dropbox", "procore", "acc"]).catch("webdav"),
+  kind: z.enum(["webdav", "s3", "gdrive", "onedrive", "dropbox", "procore", "acc", "box", "projectwise"]).catch("webdav"),
   baseUrl: z.string().optional(),
   bucket: z.string().optional(),
   region: z.string().optional(),
@@ -966,4 +977,38 @@ export const CloudConnectionSchema = z.object({
   corsRelayUrl: z.string().optional(),
 });
 export type CloudConnection = z.infer<typeof CloudConnectionSchema>;
+
+/** Reusable Automate preset for Batch Compare, Overlay Pages, and Slip-Sheet runs. */
+export const BatchPresetSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  kind: z.enum(["compare", "overlay", "slip"]),
+  sensitivity: z.enum(["low", "normal", "high"]).optional(),
+  autoAlign: z.boolean().optional(),
+  suffix: z.string().optional(),
+  overlayName: z.string().optional(),
+  matchBy: z.enum(["filename", "pageLabel"]).optional(),
+  keepSuperseded: z.boolean().optional(),
+  preserveMarkups: z.boolean().optional(),
+  autoCloudDiffs: z.boolean().optional(),
+});
+export type BatchPreset = z.infer<typeof BatchPresetSchema>;
+
+/** Component line recipe inside a custom or overridden Takeoff Assembly. */
+const AssemblyComponentSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  unit: z.string().min(1),
+  formula: z.string().min(1),
+  unitCost: z.number().finite().min(0).optional(),
+});
+
+/** User-defined or customized Parametric Takeoff Assembly persisted in settings. */
+export const TakeoffAssemblySchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  description: z.string().optional(),
+  components: z.array(AssemblyComponentSchema).min(1),
+});
+
 

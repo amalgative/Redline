@@ -4,10 +4,12 @@
 
 import { docRegistry, sourceRendererFor } from "../documents/registry";
 import { resolvePageEntry, resolvePageLabel } from "../../state/pageModelStore";
+import { extractSchedulesFromPage } from "../schedule/extractSchedules";
 import {
   buildDocxFromPages,
   buildPptxFromSlides,
   type DocxPageInput,
+  type DocxTableInput,
   type PptxSlideInput,
 } from "./exportOfficeXml";
 import { exportPagesAsImages } from "./exportRaster";
@@ -16,10 +18,29 @@ import { exportPagesAsImages } from "./exportRaster";
 export async function exportPagesAsDocx(
   docId: string,
   pages: readonly number[],
-  opts: { title?: string } = {},
+  opts: {
+    title?: string;
+    includeImages?: boolean;
+    includeTables?: boolean;
+    scale?: number;
+    includeMarkups?: boolean;
+  } = {},
 ): Promise<{ bytes: Uint8Array; pagesWithText: number; pageCount: number }> {
   const rt = docRegistry.get(docId);
   const idx = [...new Set(pages)].sort((a, b) => a - b);
+  const renderedImages = new Map<number, Uint8Array>();
+
+  if (opts.includeImages && idx.length > 0) {
+    const raster = await exportPagesAsImages(docId, idx, {
+      mime: "image/jpeg",
+      scale: opts.scale ?? 1.5,
+      quality: 0.85,
+      includeMarkups: opts.includeMarkups ?? true,
+      baseName: opts.title || "Document",
+    });
+    for (const f of raster.files) renderedImages.set(f.page, f.bytes);
+  }
+
   const collected: DocxPageInput[] = [];
   let pagesWithText = 0;
 
@@ -27,16 +48,40 @@ export async function exportPagesAsDocx(
     const label = resolvePageLabel(docId, page, rt?.pageLabels);
     const entry = resolvePageEntry(docId, page);
     let text = "";
+    let tables: DocxTableInput[] | undefined;
+
     if (rt && !entry?.blank) {
       const renderer = sourceRendererFor(rt, entry ?? { source: "self", sourceIndex: page, rotate: 0, id: "" });
+      const srcPage = entry?.sourceIndex ?? page;
       try {
-        text = (await renderer?.getPageText(entry?.sourceIndex ?? page)) ?? "";
+        text = (await renderer?.getPageText(srcPage)) ?? "";
       } catch {
         text = "";
       }
+      if (opts.includeTables && renderer) {
+        try {
+          const runs = await renderer.getPageTextRuns(srcPage);
+          const subpathsRes = renderer.getPageSubpaths
+            ? await renderer.getPageSubpaths(srcPage)
+            : { subpaths: [], truncated: false };
+          const extracted = extractSchedulesFromPage(runs, subpathsRes.subpaths, page, { pageLabel: label });
+          if (extracted.length > 0) {
+            tables = extracted.map((t) => ({ title: t.title, headers: t.headers, rows: t.rows }));
+          }
+        } catch {
+          tables = undefined;
+        }
+      }
     }
     if (text.trim()) pagesWithText += 1;
-    collected.push({ label, text });
+    const imgBytes = renderedImages.get(page);
+    const dims = imgBytes ? readImageDimensions(imgBytes, "image/jpeg") : undefined;
+    collected.push({
+      label,
+      text,
+      ...(imgBytes ? { imageBytes: imgBytes, imageMime: "image/jpeg" as const, widthPx: dims?.widthPx, heightPx: dims?.heightPx } : {}),
+      ...(tables?.length ? { tables } : {}),
+    });
   }
 
   const title = (opts.title || "Document").replace(/\.pdf$/i, "");
@@ -84,17 +129,29 @@ export async function exportPagesAsPptx(
     includeMarkups: opts.includeMarkups,
     baseName: opts.baseName,
   });
-  const slides: PptxSlideInput[] = res.files.map((f) => {
+  const slides: PptxSlideInput[] = [];
+  for (const f of res.files) {
     const label = resolvePageLabel(docId, f.page, rt?.pageLabels);
     const dims = readImageDimensions(f.bytes, "image/jpeg");
-    return {
+    const entry = resolvePageEntry(docId, f.page);
+    let notes = "";
+    if (rt && !entry?.blank) {
+      const renderer = sourceRendererFor(rt, entry ?? { source: "self", sourceIndex: f.page, rotate: 0, id: "" });
+      try {
+        notes = ((await renderer?.getPageText(entry?.sourceIndex ?? f.page)) ?? "").trim();
+      } catch {
+        notes = "";
+      }
+    }
+    slides.push({
       label,
       imageBytes: f.bytes,
       mime: "image/jpeg",
       widthPx: dims.widthPx,
       heightPx: dims.heightPx,
-    };
-  });
+      ...(notes ? { notes } : {}),
+    });
+  }
   return {
     bytes: buildPptxFromSlides(slides),
     slideCount: slides.length,

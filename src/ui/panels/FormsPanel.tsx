@@ -22,7 +22,9 @@ import {
   deleteFormField,
   moveResizeFormField,
   renameFormField,
+  setCalculationOrder,
   setFieldProperties,
+  setPageTabOrder,
   type FieldProperties,
 } from "../../engine/forms/formWrite";
 import { detectFormFields, type DetectedField } from "../../engine/forms/formDetect";
@@ -48,12 +50,15 @@ import {
 } from "../../engine/forms/typewriterMigrate";
 import { conductor } from "../../engine/conductor/conductor";
 import { setFieldValues, recalculateFormFields } from "../../engine/forms/formValues";
-import { readFieldActions } from "../../engine/forms/formCalc";
+import { readDocCalcOrder, readFieldActions } from "../../engine/forms/formCalc";
 import {
   readButtonActionJs,
+  readDocTriggerJs,
   readDocumentScripts,
   writeButtonActionJs,
+  writeDocTriggerJs,
   writeDocumentScripts,
+  type DocTriggerKind,
   type DocumentScript,
 } from "../../engine/forms/docScripts";
 import { FormFieldProperties } from "./FormFieldProperties";
@@ -137,6 +142,10 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
   const [docScriptsOpen, setDocScriptsOpen] = useState(false);
   const [newScriptName, setNewScriptName] = useState("");
   const [newScriptBody, setNewScriptBody] = useState("");
+  const [calcOrderNames, setCalcOrderNames] = useState<string[]>([]);
+  const [calcOrderOpen, setCalcOrderOpen] = useState(false);
+  const [docTriggerKind, setDocTriggerKind] = useState<DocTriggerKind>("WillSave");
+  const [docTriggerBody, setDocTriggerBody] = useState("");
   const setActiveTool = useSceneStore((st) => st.setActiveTool);
   // The source PDF's own labels, so a row names the sheet the way the Pages
   // panel does rather than showing a raw index.
@@ -157,11 +166,13 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
     (async () => {
       // ⚠ The scan lives in `engine/forms/formScan` so the conductor's
       // `form.listFields` cannot read different fields from this panel.
-      const [out, actions, dScripts, bJs] = await Promise.all([
+      const [out, actions, dScripts, bJs, coOrder, trigJs] = await Promise.all([
         scanFormFields(activeDocId, pages),
         readFieldActions(rt.pdfBytes.slice(0)),
         readDocumentScripts(rt.pdfBytes.slice(0)).catch(() => [] as DocumentScript[]),
         readButtonActionJs(rt.pdfBytes.slice(0)).catch(() => ({} as Record<string, string>)),
+        readDocCalcOrder(rt.pdfBytes.slice(0)).catch(() => [] as string[]),
+        readDocTriggerJs(rt.pdfBytes.slice(0), docTriggerKind).catch(() => ""),
       ]);
       const enriched = out.map((field) => {
         const spec = actions.get(field.name);
@@ -180,12 +191,14 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
       if (!cancelled) {
         setDocScripts(dScripts);
         setButtonJsMap(bJs);
+        setCalcOrderNames(coOrder);
+        setDocTriggerBody(trigJs);
         setFields(enriched);
         setBusy(false);
       }
     })();
     return () => { cancelled = true; };
-  }, [activeDocId, pagesKey, reloadKey]);
+  }, [activeDocId, pagesKey, reloadKey, docTriggerKind]);
 
   useEffect(() => {
     setDetected([]);
@@ -1013,14 +1026,28 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
         </label>
         <select
           className="pnl-inp"
+          data-testid="forms-tab-order"
           aria-label="Order Tabs"
-          title="List display order"
+          title="List sort & PDF page /Tabs order"
           value={order}
-          onChange={(e) => setOrder(e.target.value as typeof order)}
+          onChange={async (e) => {
+            const nextOrder = e.target.value as typeof order;
+            setOrder(nextOrder);
+            if (!activeDocId || formsDenied) return;
+            const rt = docRegistry.get(activeDocId);
+            if (!rt) return;
+            const pdfTabs = nextOrder === "row" ? "R" : nextOrder === "column" ? "C" : null;
+            try {
+              const nextBytes = await setPageTabOrder(rt.pdfBytes.slice(0), currentPage, pdfTabs);
+              await replaceDocumentBytes(activeDocId, nextBytes.buffer.slice(nextBytes.byteOffset, nextBytes.byteOffset + nextBytes.byteLength) as ArrayBuffer);
+            } catch {
+              /* signed or read-only documents retain display sort only */
+            }
+          }}
         >
           <option value="unspecified">Order: Default</option>
-          <option value="row">Order: By Row</option>
-          <option value="column">Order: By Column</option>
+          <option value="row">Order: By Row (/Tabs /R)</option>
+          <option value="column">Order: By Column (/Tabs /C)</option>
         </select>
       </div>
 
@@ -1179,6 +1206,81 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
         {note && <p className="pnl-note" onClick={() => setNote(null)}>{note}</p>}
 
         {activeDocId && (
+          <div className="pnl-section" data-testid="forms-calc-order">
+            <button
+              type="button"
+              className="pnl-linkbtn"
+              onClick={() => setCalcOrderOpen((v) => !v)}
+            >
+              {calcOrderOpen ? `▾ Calculation Order (/CO) (${calcOrderNames.length})` : `▸ Calculation Order (/CO) (${calcOrderNames.length})`}
+            </button>
+            {calcOrderOpen && (
+              calcOrderNames.length === 0 ? (
+                <p className="hint">No calculated fields in /CO yet.</p>
+              ) : (
+                <div className="pnl-list">
+                  {calcOrderNames.map((nm, idx) => (
+                    <div className="pnl-detect-row" key={nm}>
+                      <span className="pnl-flag-label">{idx + 1}. {nm}</span>
+                      <button
+                        type="button"
+                        className="tool"
+                        disabled={busy || !!formsDenied || idx === 0}
+                        aria-label={`Move ${nm} up`}
+                        onClick={async () => {
+                          const rt = docRegistry.get(activeDocId);
+                          if (!rt) return;
+                          const nextList = [...calcOrderNames];
+                          [nextList[idx - 1], nextList[idx]] = [nextList[idx]!, nextList[idx - 1]!];
+                          setBusy(true);
+                          try {
+                            const updated = await setCalculationOrder(rt.pdfBytes.slice(0), nextList);
+                            await replaceDocumentBytes(activeDocId, updated.buffer.slice(updated.byteOffset, updated.byteOffset + updated.byteLength) as ArrayBuffer);
+                            setCalcOrderNames(nextList);
+                            setNote(`Updated /CO calculation order.`);
+                          } catch (err) {
+                            setNote(err instanceof Error ? err.message : String(err));
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        className="tool"
+                        disabled={busy || !!formsDenied || idx === calcOrderNames.length - 1}
+                        aria-label={`Move ${nm} down`}
+                        onClick={async () => {
+                          const rt = docRegistry.get(activeDocId);
+                          if (!rt) return;
+                          const nextList = [...calcOrderNames];
+                          [nextList[idx], nextList[idx + 1]] = [nextList[idx + 1]!, nextList[idx]!];
+                          setBusy(true);
+                          try {
+                            const updated = await setCalculationOrder(rt.pdfBytes.slice(0), nextList);
+                            await replaceDocumentBytes(activeDocId, updated.buffer.slice(updated.byteOffset, updated.byteOffset + updated.byteLength) as ArrayBuffer);
+                            setCalcOrderNames(nextList);
+                            setNote(`Updated /CO calculation order.`);
+                          } catch (err) {
+                            setNote(err instanceof Error ? err.message : String(err));
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                      >
+                        ↓
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )
+            )}
+          </div>
+        )}
+
+        {activeDocId && (
           <div className="pnl-section" data-testid="forms-doc-scripts">
             <button
               type="button"
@@ -1272,6 +1374,51 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
                   }}
                 >
                   Save Document Script
+                </button>
+                <div className="pnl-kv">
+                  <span>Trigger</span>
+                  <select
+                    className="pnl-inp"
+                    data-testid="forms-doc-trigger-select"
+                    aria-label="Document lifecycle trigger"
+                    value={docTriggerKind}
+                    onChange={(e) => setDocTriggerKind(e.target.value as DocTriggerKind)}
+                  >
+                    <option value="OpenAction">Open Document (/OpenAction)</option>
+                    <option value="WillSave">Will Save (/WS)</option>
+                    <option value="WillPrint">Will Print (/WP)</option>
+                    <option value="DidSave">Did Save (/DS)</option>
+                    <option value="DidPrint">Did Print (/DP)</option>
+                  </select>
+                </div>
+                <textarea
+                  rows={2}
+                  className="pnl-inp"
+                  placeholder={`Script for ${docTriggerKind} trigger…`}
+                  value={docTriggerBody}
+                  disabled={busy || !!formsDenied}
+                  onChange={(e) => setDocTriggerBody(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="pnl-btn pnl-btn--sm"
+                  disabled={busy || !!formsDenied}
+                  onClick={async () => {
+                    const rt = docRegistry.get(activeDocId);
+                    if (!rt) return;
+                    setBusy(true);
+                    try {
+                      const next = await writeDocTriggerJs(rt.pdfBytes.slice(0), docTriggerKind, docTriggerBody);
+                      await replaceDocumentBytes(activeDocId, next.buffer.slice(next.byteOffset, next.byteOffset + next.byteLength) as ArrayBuffer);
+                      setNote(docTriggerBody.trim() ? `Saved ${docTriggerKind} script.` : `Cleared ${docTriggerKind} script.`);
+                    } catch (e) {
+                      setNote(e instanceof Error ? e.message : String(e));
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  Save Trigger Script
                 </button>
               </>
             )}

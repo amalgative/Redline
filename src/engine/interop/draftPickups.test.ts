@@ -5,9 +5,13 @@ import {
   buildDraftHandoffUrls,
   buildDraftPickupPackage,
   carryOpenPickupsToRevision,
+  dedupeCarriedPickups,
   isOpenPickupMarkup,
+  parseDraftPickupPackage,
   PICKUP_STATUS_BACK_CHECKED,
   PICKUP_STATUS_FOR_PICKUP,
+  PICKUP_STATUS_PICKED_UP,
+  reconcileDraftPickups,
 } from "./draftPickups.ts";
 
 function sampleMarkups(): Markup[] {
@@ -86,4 +90,36 @@ test("buildDraftHandoffUrls generates amalgative-draft:// and web URLs with 1-ba
   assert.ok(urls.desktopUrl.includes("x=120.26"));
   assert.ok(urls.desktopUrl.includes("pickups=3"));
   assert.ok(urls.webUrl.startsWith("https://draft.amalgative.com/?redline=1&"));
+});
+
+test("reconcileDraftPickups updates statuses by ID/centroid and dedupeCarriedPickups avoids duplicates", () => {
+  const list = sampleMarkups();
+  const pkg = buildDraftPickupPackage(list, "A-101.pdf", { onlyOpen: true });
+  assert.equal(pkg.markups[0]?.id, "m1");
+  const updatedJson = JSON.stringify({
+    ...pkg,
+    markups: [{ ...pkg.markups[0]!, status: PICKUP_STATUS_PICKED_UP }],
+  });
+  const parsed = parseDraftPickupPackage(updatedJson);
+  const rec = reconcileDraftPickups(list, parsed);
+  assert.equal(rec.matched, 1);
+  assert.equal(rec.unmatchedCount, 0);
+  assert.equal(rec.patches.length, 1);
+  assert.equal(rec.patches[0]?.id, "m1");
+  assert.equal(rec.patches[0]?.after.status, PICKUP_STATUS_PICKED_UP);
+
+  const carried = carryOpenPickupsToRevision(list, "v1");
+  const carryCheck = dedupeCarriedPickups(carried, []);
+  assert.equal(carryCheck.length, 1);
+  assert.equal(dedupeCarriedPickups(carried, list).length, 0);
+
+  const bimUrls = buildDraftHandoffUrls({
+    docName: "clinic.ambd",
+    workspace: "bim",
+    elementId: "wall-1",
+    pinId: "pin-9",
+  });
+  assert.ok(bimUrls.desktopUrl.includes("workspace=bim"));
+  assert.ok(bimUrls.desktopUrl.includes("elementId=wall-1"));
+  assert.ok(bimUrls.webUrl.includes("pinId=pin-9"));
 });

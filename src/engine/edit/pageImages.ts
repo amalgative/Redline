@@ -55,7 +55,7 @@ export interface PageImageItem {
   ctm: Matrix;
 }
 
-export type PageImageEditResult = { ok: true } | { ok: false; reason: string };
+export type PageImageEditResult = { ok: true; newName?: string } | { ok: false; reason: string };
 
 const enc = new TextEncoder();
 
@@ -397,12 +397,36 @@ export function deletePageImage(doc: PDFDocument, ref: PageImageRef): PageImageE
   return { ok: true };
 }
 
-/** Replace one placed image with new PNG/JPEG image bytes while keeping its placement rectangle. */
+function computeTransformDelta(
+  page: ReturnType<PDFDocument["getPage"]>,
+  active: Matrix,
+  nextCanonicalRect: ImageRect,
+): Matrix | null {
+  const det = active[0] * active[3] - active[1] * active[2];
+  if (Math.abs(det) < 1e-12) return null;
+  const box = boxOf(page);
+  const rot = normalizeQuarter(page.getRotation().angle);
+  const toUser = canonicalToUser(box, rot);
+  const targetCanon: Matrix = [
+    Math.max(0.5, nextCanonicalRect.width),
+    0,
+    0,
+    Math.max(0.5, nextCanonicalRect.height),
+    nextCanonicalRect.x,
+    nextCanonicalRect.y,
+  ];
+  const targetUser = multiply(targetCanon, toUser);
+  const invActive = invertMatrix([active[0], active[1], active[2], active[3], active[4], active[5]]);
+  return multiply(targetUser, invActive);
+}
+
+/** Replace one placed image with new PNG/JPEG image bytes, optionally fitting within the existing box. */
 export async function replacePageImage(
   doc: PDFDocument,
   ref: PageImageRef,
   imageBytes: Uint8Array,
   mime: "image/png" | "image/jpeg",
+  opts: { preserveAspect?: boolean } = {},
 ): Promise<PageImageEditResult> {
   const loc = locateTargetStream(doc, ref);
   if (!loc.ok) return loc;
@@ -415,9 +439,40 @@ export async function replacePageImage(
   const nextName = allocateXObjectName(xobjs);
   xobjs.set(PDFName.of(nextName), embedded.ref);
 
-  const next = spliceBytes(loc.bytes, span.start, span.end, enc.encode(`/${nextName} Do`));
+  let replacementCmd = `/${nextName} Do`;
+  if (opts.preserveAspect && embedded.width > 0 && embedded.height > 0) {
+    const box = boxOf(loc.page);
+    const rot = normalizeQuarter(loc.page.getRotation().angle);
+    const toCanon = multiply(loc.ctm, userToCanonical(box, rot));
+    const mapped = mapRect(
+      [toCanon[0], toCanon[1], toCanon[2], toCanon[3], toCanon[4], toCanon[5]],
+      { minX: 0, minY: 0, maxX: 1, maxY: 1 },
+    );
+    const curW = Math.max(0.5, mapped.maxX - mapped.minX);
+    const curH = Math.max(0.5, mapped.maxY - mapped.minY);
+    const aspect = embedded.width / embedded.height;
+    let fitW = curW;
+    let fitH = curW / aspect;
+    if (fitH > curH) {
+      fitH = curH;
+      fitW = curH * aspect;
+    }
+    if (Math.abs(fitW - curW) > 0.2 || Math.abs(fitH - curH) > 0.2) {
+      const delta = computeTransformDelta(loc.page, loc.ctm, {
+        x: mapped.minX + (curW - fitW) / 2,
+        y: mapped.minY + (curH - fitH) / 2,
+        width: fitW,
+        height: fitH,
+      });
+      if (delta) {
+        replacementCmd = `q ${delta.map(fmtNum).join(" ")} cm /${nextName} Do Q`;
+      }
+    }
+  }
+
+  const next = spliceBytes(loc.bytes, span.start, span.end, enc.encode(replacementCmd));
   storeStream(doc, loc.page, ref.form, next);
-  return { ok: true };
+  return { ok: true, newName: nextName };
 }
 
 /** Move or resize a placed image to match `nextCanonicalRect`. */
@@ -431,27 +486,10 @@ export function transformPageImage(
   const span = opSpanRange(loc.ops[ref.opIndex]!);
   if (!span) return { ok: false, reason: "Could not locate image operator bytes" };
 
-  const active = loc.ctm;
-  const det = active[0] * active[3] - active[1] * active[2];
-  if (Math.abs(det) < 1e-12) {
+  const delta = computeTransformDelta(loc.page, loc.ctm, nextCanonicalRect);
+  if (!delta) {
     return { ok: false, reason: "Image has a degenerate CTM and cannot be transformed" };
   }
-
-  const box = boxOf(loc.page);
-  const rot = normalizeQuarter(loc.page.getRotation().angle);
-  const toUser = canonicalToUser(box, rot);
-
-  const targetCanon: Matrix = [
-    Math.max(0.5, nextCanonicalRect.width),
-    0,
-    0,
-    Math.max(0.5, nextCanonicalRect.height),
-    nextCanonicalRect.x,
-    nextCanonicalRect.y,
-  ];
-  const targetUser = multiply(targetCanon, toUser);
-  const invActive = invertMatrix([active[0], active[1], active[2], active[3], active[4], active[5]]);
-  const delta = multiply(targetUser, invActive);
 
   const cmd = `q ${delta.map(fmtNum).join(" ")} cm /${ref.name} Do Q`;
   const next = spliceBytes(loc.bytes, span.start, span.end, enc.encode(cmd));

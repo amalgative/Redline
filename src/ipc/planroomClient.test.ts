@@ -146,6 +146,16 @@ test("⚠⚠ a download is checked against its hash; If-None-Match skips one we 
   const s3Redirect = fake(() => reply(200, undefined, { bytes: pdf, headers: { etag: '"9b2cf535f27731c974343645a3985328"' } }));
   const fromS3 = await session(s3Redirect.http).fetchPdf(FID, { version: 4 });
   assert.ok(fromS3.ok && fromS3.value.status === "downloaded" && fromS3.value.sha256 === hash && fromS3.value.version === 4);
+
+  let prAttempt = 0;
+  const flaky = fake(() => {
+    prAttempt++;
+    return prAttempt === 1
+      ? reply(502, { reason: "bad-gateway" })
+      : reply(200, undefined, { bytes: pdf, headers: { etag: `"${hash}"` } });
+  });
+  const recovered = await session(flaky.http).fetchPdf(FID);
+  assert.ok(recovered.ok && recovered.value.status === "downloaded" && prAttempt === 2);
 });
 
 test("a version retention removed says so, with the date — never a bare 'not found'", async () => {
@@ -199,4 +209,23 @@ test("⚠ a body the server would refuse is refused HERE, in words, and never se
   assert.equal(sent.length, 0, "a refused body was sent anyway");
   assert.ok((await s.createFolder("/A/B")).ok);
   assert.equal(sent.length, 1);
+});
+
+test("joinPlanroom and PlanroomSession.rejoin forward bearer auth token and fetchPdf accepts onProgress", async () => {
+  const { http, sent } = fake((r) => {
+    if (r.url.endsWith("/planrooms/join")) return reply(200, joined("tk-pr"));
+    if (r.url.includes(`/files/${FID}/pdf`)) return reply(304);
+    return reply(200, {});
+  });
+  const j = await joinPlanroom(BASE, { code: "C0DE", identity: "bo@x" }, http, "ams_tok_pr");
+  assert.ok(j.ok);
+  assert.equal(sent[0]!.headers.authorization, "Bearer ams_tok_pr");
+
+  const s = new PlanroomSession(BASE, { code: "C0DE", identity: "bo@x" }, j.value, http, "ams_tok_pr");
+  await s.rejoin();
+  assert.equal(sent[1]!.headers.authorization, "Bearer ams_tok_pr");
+
+  const dl = await s.fetchPdf(FID, { haveHash: "a".repeat(64), onProgress: () => {} });
+  assert.ok(dl.ok && dl.value.status === "unchanged");
+  assert.equal(sent[2]!.progress, true);
 });

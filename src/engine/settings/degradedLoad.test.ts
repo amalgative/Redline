@@ -267,3 +267,16 @@ test("⚠⚠ upgrading a 0.7.2 file with collab.enabled = true starts the backgr
   assert.equal(on.settings.collab.backgroundCheck, true);
   assert.deepEqual(on.replaced, []);
 });
+
+test("batchPresets survivor parsing keeps valid Compare/Overlay/Slip presets and drops corrupt entries", () => {
+  const raw = {
+    batchPresets: [
+      { id: "bp1", name: "IFC Compare", kind: "compare", sensitivity: "high", autoAlign: true, suffix: "_rev" },
+      { id: "bp2", name: "Bad", kind: "not-a-kind" },
+    ],
+  };
+  const { settings } = parseSettingsChecked(raw);
+  assert.equal(settings.batchPresets.length, 1);
+  assert.equal(settings.batchPresets[0]?.id, "bp1");
+  assert.equal(settings.batchPresets[0]?.sensitivity, "high");
+});

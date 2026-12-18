@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MIN_DESKEW_DEG, describeScan, runCameraScan } from "./pipeline.ts";
+import { MIN_DESKEW_DEG, applyScanFilter, describeScan, runCameraScan } from "./pipeline.ts";
 import { MAX_SKEW_DEG } from "../ocr/deskew.ts";
 import type { Quad } from "./perspective.ts";
 import type { Bitmap } from "../ocr/deskew.ts";
@@ -259,4 +259,39 @@ test("⚠⚠ the summary names what was skipped, not only what ran", () => {
   assert.notEqual(refused, applied);
 
   assert.equal(describeScan({ perspective: null, deskew: null, despeckle: null }), "Captured as photographed.");
+});
+
+test("applyScanFilter and runCameraScan filter modes", () => {
+  // Gray shaded paper with bright red markup stroke
+  const w = 16;
+  const h = 16;
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < w * h; i++) {
+    const isRed = i >= 16 && i < 32;
+    data[i * 4] = isRed ? 220 : 185;
+    data[i * 4 + 1] = isRed ? 30 : 185;
+    data[i * 4 + 2] = isRed ? 30 : 185;
+    data[i * 4 + 3] = 255;
+  }
+  const bmp: Bitmap = { width: w, height: h, data };
+
+  // Original default is a zero-cost pass-through
+  assert.equal(applyScanFilter(bmp, "original", 0, 0), bmp);
+
+  const gray = applyScanFilter(bmp, "grayscale");
+  assert.equal(gray.data[0], gray.data[1]);
+  assert.equal(gray.data[1], gray.data[2]);
+
+  const bw = applyScanFilter(bmp, "bw");
+  for (let i = 0; i < w * h; i++) {
+    const v = bw.data[i * 4]!;
+    assert.ok(v === 0 || v === 255);
+  }
+
+  const enh = runCameraScan(bmp, null, { filter: "enhance", brightness: 10, contrast: 10 });
+  assert.equal(enh.report.filter?.mode, "enhance");
+  assert.equal(enh.report.filter?.applied, true);
+  assert.match(describeScan(enh.report), /Filter: enhance/);
+  // Red channel remains dominant on the markup row
+  assert.ok(enh.image.data[16 * 4]! > enh.image.data[16 * 4 + 1]! + 80);
 });

@@ -29,6 +29,10 @@ export const FIGURE_COST =
 export const STREAM_ORDER_NOTE =
   "Sheet text was tagged as paragraphs in content-stream order — a fact about the file, not a claim of visual reading order. Headings, tables and lists are not generated.";
 
+/** Honest summary when heuristic document auto-tagging inferred structure roles. */
+export const HEURISTIC_TAG_NOTE =
+  "Structure roles (headings, tables, lists, reading order and header/footer artifacts) were inferred heuristically from layout and typography — review reading order with Read Out Loud before sharing.";
+
 /** What a description is, said where the user types one. */
 export const DESCRIPTION_IS_YOURS =
   "Describe what each sheet shows in your own words. Nothing here looks at the drawing: a sheet you leave empty says only “Drawing sheet” and its number.";
@@ -37,7 +41,18 @@ export function describeTaggedCopy(copy: TaggedCopy, labels: readonly string[]):
   const { report } = copy;
   const lines: string[] = [];
 
-  if (report.textExposed) {
+  if (report.heuristicTagged) {
+    const runs = report.textRuns ?? 0;
+    const parts = [
+      report.headingsTagged ? plural(report.headingsTagged, "heading") : "",
+      report.tablesTagged ? plural(report.tablesTagged, "table") : "",
+      report.listsTagged ? plural(report.listsTagged, "list") : "",
+      report.artifactsTagged ? plural(report.artifactsTagged, "header/footer artifact") : "",
+    ].filter(Boolean);
+    lines.push(
+      `${plural(report.pages, "sheet")} auto-tagged with ${plural(runs, "text element")}${parts.length ? ` (${parts.join(", ")})` : ""} and drawing graphics described as figures.`,
+    );
+  } else if (report.textExposed) {
     const runs = report.textRuns ?? 0;
     lines.push(
       `${plural(report.pages, "sheet")} tagged with ${plural(runs, "text object")} exposed as paragraphs in content-stream order and drawing graphics described as figures.`,
@@ -80,7 +95,9 @@ export function describeTaggedCopy(copy: TaggedCopy, labels: readonly string[]):
 
   for (const note of report.notes) lines.push(`Note: ${note}.`);
 
-  lines.push(report.textExposed ? STREAM_ORDER_NOTE : FIGURE_COST);
+  lines.push(
+    report.heuristicTagged ? HEURISTIC_TAG_NOTE : report.textExposed ? STREAM_ORDER_NOTE : FIGURE_COST,
+  );
 
   if (copy.claimsPdfUa) {
     lines.push(

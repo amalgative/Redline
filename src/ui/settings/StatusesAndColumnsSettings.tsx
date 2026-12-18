@@ -1,5 +1,6 @@
 import type { MarkupCustomColumn, MarkupCustomColumnType } from "../../engine/settings/schema";
 import { validateFormula } from "../../engine/scene/customColumns";
+import { ESTIMATING_COLUMN_PRESETS, hasEstimatingColumns, mergeEstimatingColumns } from "../../engine/scene/estimating";
 import { useSettingsStore } from "../../state/settingsStore";
 
 /** Swap two list items (returns the same list if the target index is out of range). */
@@ -212,7 +213,7 @@ export function ColumnsSettings() {
                   <span className="colcfg-err">{formulaErr}</span>
                 ) : (
                   <span className="colcfg-hint">
-                    Fields: Length, Area, Volume, WallArea, Count, Depth, Rise, Slope, Page, [Column Name] · Functions: ROUND, CEIL, FLOOR, ABS, MIN, MAX, IF
+                    Fields: Length, Area, Volume, WallArea, Count, Depth, Rise, Slope, Page, [Column Name] · Functions: ROUND, CEIL, FLOOR, ABS, MIN, MAX, IF, POW, SQRT
                   </span>
                 )}
               </div>
@@ -228,6 +229,16 @@ export function ColumnsSettings() {
             onClick={() => setCustomCols((list) => [...list, { id: crypto.randomUUID(), name: "", type: "text" }])}
           >
             + Add column
+          </button>
+          <button
+            type="button"
+            className="tool"
+            data-testid="add-estimating-columns"
+            title={`Add ${ESTIMATING_COLUMN_PRESETS.length} estimating columns (Unit Cost, Waste %, Material Cost, Labor, Total Cost)`}
+            disabled={hasEstimatingColumns(markupCustomColumns)}
+            onClick={() => setCustomCols((list) => mergeEstimatingColumns(list))}
+          >
+            + Add Estimating Columns ({ESTIMATING_COLUMN_PRESETS.length})
           </button>
         </span>
       </div>

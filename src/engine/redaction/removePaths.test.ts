@@ -62,19 +62,65 @@ test("⚠ only the end of a line is taken when the mark covers only that end", (
   assert.deepEqual(points(text(r.bytes)), [[0, 100], [80, 100]], "the free end must keep its original coordinate");
 });
 
-test("⚠⚠ a subpath containing a CURVE is dropped whole, and counted — never silently", () => {
+test("⚠⚠ a stroked CURVE meeting a mark is subdivided & clipped without dropping the whole path", () => {
   const stream = "0 0 m 50 50 100 50 100 100 c S";
-  const r = okOf(run(stream, [{ x0: 40, y0: 40, x1: 60, y1: 60 }]));
-  assert.equal(r.subpathsDropped, 1, "a bezier cannot be clipped here, so it must be dropped AND reported");
-  assert.equal(points(text(r.bytes)).length, 0);
+  const mark = { x0: 40, y0: 40, x1: 60, y1: 60 };
+  const r = okOf(run(stream, [mark]));
+  const out = text(r.bytes);
+  assert.equal(r.subpathsDropped, 0);
+  assert.ok(r.segmentsClipped >= 1);
+  const pts = points(out);
+  assert.ok(pts.length >= 2, `surviving exterior curve segments expected, got ${out}`);
+  for (const [x, y] of pts) {
+    assert.ok(!(x > mark.x0 && x < mark.x1 && y > mark.y0 && y < mark.y1), `point (${x},${y}) sits inside mark`);
+  }
+  assert.ok(!out.includes(" W ") && !out.includes(" W* "));
 });
 
-test("⚠⚠ a FILLED subpath meeting a mark is dropped whole — a clipped fill is a different shape", () => {
-  const stream = "10 10 100 100 re f";
-  const r = okOf(run(stream, [{ x0: 50, y0: 50, x1: 60, y1: 60 }]));
-  assert.equal(r.subpathsDropped, 1);
-  assert.equal(r.segmentsClipped, 0, "a fill must not be clipped edge-by-edge");
-  assert.equal(points(text(r.bytes)).length, 0);
+test("⚠ a cubic Bézier whose chord misses the mark but whose bulge enters it is detected and clipped", () => {
+  /* Chord is y=0 (misses y=65..90), but curve apex at t=0.5 reaches y=75 inside the mark. */
+  const stream = "0 0 m 0 100 100 100 100 0 c S";
+  const mark = { x0: 40, y0: 65, x1: 60, y1: 90 };
+  const r = okOf(run(stream, [mark]));
+  const out = text(r.bytes);
+  assert.equal(r.subpathsDropped, 0);
+  assert.ok(r.segmentsClipped >= 1, "curve bulge entering mark must trigger clipping");
+  const pts = points(out);
+  assert.ok(pts.length >= 2);
+  for (const [x, y] of pts) {
+    assert.ok(!(x > mark.x0 && x < mark.x1 && y > mark.y0 && y < mark.y1), `point (${x},${y}) sits inside mark`);
+  }
+});
+
+test("⚠⚠ a partially covered filled rectangle splits into exterior `re` strips while non-rect fills drop whole", () => {
+  const partial = okOf(run("10 10 100 100 re f", [{ x0: 50, y0: 50, x1: 60, y1: 60 }]));
+  assert.equal(partial.subpathsDropped, 0);
+  assert.equal(partial.segmentsClipped, 1);
+  const partialOut = text(partial.bytes);
+  assert.ok(partialOut.includes(" re"), `expected surviving exterior re strips, got ${partialOut}`);
+  const reMatches = [...partialOut.matchAll(/(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+re\b/g)];
+  assert.equal(reMatches.length, 4, `expected 4 exterior strips around central hole, got ${partialOut}`);
+  for (const m of reMatches) {
+    const [rx, ry, rw, rh] = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+    const xOverlap = Math.min(rx + rw, 60) - Math.max(rx, 50);
+    const yOverlap = Math.min(ry + rh, 60) - Math.max(ry, 50);
+    assert.ok(xOverlap <= 1e-6 || yOverlap <= 1e-6, `strip (${rx},${ry},${rw},${rh}) still overlaps mark`);
+  }
+
+  const whole = okOf(run("10 10 30 30 re f", [{ x0: 0, y0: 0, x1: 50, y1: 50 }]));
+  assert.equal(whole.subpathsDropped, 1);
+  assert.equal(points(text(whole.bytes)).length, 0);
+
+  const tri = okOf(run("0 0 m 100 0 l 50 100 l f", [{ x0: 40, y0: 20, x1: 60, y1: 40 }]));
+  assert.equal(tri.subpathsDropped, 1);
+  assert.equal(points(text(tri.bytes)).length, 0);
+});
+
+test("⚠ an untouched curved sibling subpath keeps its original `c` tokens verbatim", () => {
+  const stream = "0 100 m 100 100 l 0 0 m 10 20 30 20 40 0 c S";
+  const r = okOf(run(stream, [{ x0: 40, y0: 90, x1: 60, y1: 110 }]));
+  const out = text(r.bytes);
+  assert.ok(out.includes("10 20 30 20 40 0 c"), `untouched curved sibling should keep original cubic operator, got:\n${out}`);
 });
 
 test("⚠⚠ a CLIPPING path is never touched — altering it changes what everything after is clipped to", () => {

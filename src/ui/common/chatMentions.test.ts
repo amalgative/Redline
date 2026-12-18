@@ -63,7 +63,9 @@ test("parseChatMentions keeps @email@domain intact and ignores bare emails", () 
     { type: "text", value: ", email mail@example.org." },
   ]);
   assert.equal(messageMentionsUser("Check @alice@firm.example", "alice@firm.example"), true);
+  assert.equal(messageMentionsUser("Check @Alice", "alice@firm.example"), true);
   assert.equal(messageMentionsUser("Check @Alice_Smith", "Alice Smith"), true);
+  assert.equal(messageMentionsUser("Ask @Smith", "Alice Smith"), true);
   assert.equal(messageMentionsUser("Email alice@firm.example", "alice@firm.example"), false);
 });
 

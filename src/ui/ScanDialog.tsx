@@ -7,7 +7,13 @@ import {
   type CameraDevice,
   type CameraStream,
 } from "../engine/scan/camera";
-import { describeScan, runCameraScan, type ScanTarget } from "../engine/scan/pipeline";
+import {
+  applyScanFilter,
+  describeScan,
+  runCameraScan,
+  type ScanFilter,
+  type ScanTarget,
+} from "../engine/scan/pipeline";
 import type { Point, Quad } from "../engine/scan/perspective";
 import type { Bitmap } from "../engine/ocr/deskew";
 import type { ScanEncoder, ScanPage } from "../engine/scan/scanToPdf";
@@ -116,6 +122,7 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
   const [error, setError] = useState<string | null>(null);
   const [frame, setFrame] = useState<{ width: number; height: number } | null>(null);
   const [dragging, setDragging] = useState<number | null>(null);
+  const [hasImportedPhoto, setHasImportedPhoto] = useState(false);
   /**
    * What the LAST capture's chain actually did.
    *
@@ -131,23 +138,23 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const photoPreviewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const importedFrameRef = useRef<Bitmap | null>(null);
+  const importedPreviewRef = useRef<Bitmap | null>(null);
   const streamRef = useRef<CameraStream | null>(null);
   /** ⚠ The captured PIXELS, off React state — a few 4K bitmaps in a `useState`
    *  is tens of megabytes copied on every keystroke. */
   const pixelsRef = useRef<Map<string, Bitmap>>(new Map());
 
-  /**
-   * Open the camera, and stop it on every exit.
-   *
-   * ⚠⚠ The cleanup is the ONLY place the stream is stopped. Cancel, Escape, the
-   * backdrop and an unmount are four paths to the same close, and a `stop()` in
-   * the button handler covers one of them.
-   */
   useEffect(() => {
     if (!open) return;
     setError(null);
     setSourceMode("camera");
     setScanningHw(false);
+    importedFrameRef.current = null;
+    importedPreviewRef.current = null;
+    setHasImportedPhoto(false);
     setState(initialScanState());
     pixelsRef.current.clear();
     setLastScan(null);
@@ -217,13 +224,79 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
     [scale],
   );
 
+  const importPhotoFile = async (file: File | null) => {
+    if (!file) return;
+    setError(null);
+    try {
+      const bmp = await createImageBitmap(file);
+      const fullCanvas = document.createElement("canvas");
+      fullCanvas.width = bmp.width;
+      fullCanvas.height = bmp.height;
+      const fullCtx = fullCanvas.getContext("2d");
+      if (!fullCtx) {
+        bmp.close();
+        throw new Error("Canvas context unavailable for image decode.");
+      }
+      fullCtx.drawImage(bmp, 0, 0);
+      const fullData = fullCtx.getImageData(0, 0, bmp.width, bmp.height);
+      const fullBitmap: Bitmap = { width: bmp.width, height: bmp.height, data: fullData.data };
+
+      // Build lightweight preview bitmap scaled to <= PREVIEW_W for live filter sliders
+      const pw = Math.min(PREVIEW_W, Math.max(1, bmp.width));
+      const ph = Math.max(1, Math.round((bmp.height / bmp.width) * pw));
+      const prevCanvas = document.createElement("canvas");
+      prevCanvas.width = pw;
+      prevCanvas.height = ph;
+      const prevCtx = prevCanvas.getContext("2d");
+      if (prevCtx) {
+        prevCtx.drawImage(bmp, 0, 0, pw, ph);
+        const pData = prevCtx.getImageData(0, 0, pw, ph);
+        importedPreviewRef.current = { width: pw, height: ph, data: pData.data };
+      } else {
+        importedPreviewRef.current = fullBitmap;
+      }
+      bmp.close();
+
+      importedFrameRef.current = fullBitmap;
+      setHasImportedPhoto(true);
+      setFrame({ width: fullBitmap.width, height: fullBitmap.height });
+      setState((prev) => ({ ...prev, quad: seedQuad(fullBitmap.width, fullBitmap.height) }));
+      setLastScan(`Loaded photo ${file.name} (${fullBitmap.width}×${fullBitmap.height} px).`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  useEffect(() => {
+    if (!hasImportedPhoto) return;
+    const prevBmp = importedPreviewRef.current;
+    const canvas = photoPreviewCanvasRef.current;
+    if (!prevBmp || !canvas) return;
+    const filtered = applyScanFilter(
+      prevBmp,
+      state.post.filter ?? "original",
+      state.post.brightness ?? 0,
+      state.post.contrast ?? 0,
+    );
+    canvas.width = filtered.width;
+    canvas.height = filtered.height;
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.putImageData(new ImageData(new Uint8ClampedArray(filtered.data), filtered.width, filtered.height), 0, 0);
+    }
+  }, [hasImportedPhoto, frame, state.post.filter, state.post.brightness, state.post.contrast]);
+
   const capture = async () => {
-    const stream = streamRef.current;
-    if (!stream || !frame) return;
-    const raw = await stream.grab();
+    if (!frame) return;
+    let raw: Bitmap | null = importedFrameRef.current;
     if (!raw) {
-      setError("The camera stopped before the picture was taken. Try again.");
-      return;
+      const stream = streamRef.current;
+      if (!stream) return;
+      raw = await stream.grab();
+      if (!raw) {
+        setError("The camera stopped before the picture was taken. Try again.");
+        return;
+      }
     }
     const quad = state.quad === null ? null : normaliseQuad(state.quad);
     const { image, report } = runCameraScan(raw, quad, state.post);
@@ -469,8 +542,19 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
                   data-testid="scan-video"
                   playsInline
                   muted
-                  style={{ width: "100%", display: "block", background: "var(--surface-2)" }}
+                  style={{
+                    width: "100%",
+                    display: hasImportedPhoto ? "none" : "block",
+                    background: "var(--surface-2)",
+                  }}
                 />
+                {hasImportedPhoto && (
+                  <canvas
+                    ref={photoPreviewCanvasRef}
+                    data-testid="scan-photo-preview"
+                    style={{ width: "100%", display: "block", background: "var(--surface-2)" }}
+                  />
+                )}
                 {state.quad?.map((p, i) => (
                   <div
                     key={i}
@@ -504,6 +588,48 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
               <p className="hint" data-testid="scan-scanner-status">
                 {scannerStatus(typeof navigator === "undefined" ? "" : navigator.platform, hasTauri())}
               </p>
+
+              <div className="pnl-btnrow">
+                <button
+                  type="button"
+                  className="tool"
+                  data-testid="scan-import-photo"
+                  onClick={() => photoInputRef.current?.click()}
+                >
+                  Import Photo…
+                </button>
+                {hasImportedPhoto && (
+                  <button
+                    type="button"
+                    className="tool"
+                    onClick={() => {
+                      importedFrameRef.current = null;
+                      importedPreviewRef.current = null;
+                      setHasImportedPhoto(false);
+                      const s = streamRef.current?.settings();
+                      if (s) {
+                        setFrame({ width: s.width, height: s.height });
+                        setState((p) => ({ ...p, quad: seedQuad(s.width, s.height) }));
+                      } else {
+                        setFrame(null);
+                      }
+                    }}
+                  >
+                    Use Live Camera
+                  </button>
+                )}
+                <input
+                  ref={photoInputRef}
+                  type="file"
+                  accept="image/*"
+                  style={{ display: "none" }}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0] ?? null;
+                    void importPhotoFile(f);
+                    e.target.value = "";
+                  }}
+                />
+              </div>
 
               <label className="frow">
                 <span>Camera</span>
@@ -574,6 +700,49 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
                   data-testid="scan-despeckle"
                   checked={state.post.despeckle === true}
                   onChange={(e) => setState((p) => ({ ...p, post: { ...p.post, despeckle: e.target.checked } }))}
+                />
+              </label>
+              <label className="frow">
+                <span>Filter</span>
+                <select
+                  data-testid="scan-filter-select"
+                  value={state.post.filter ?? "original"}
+                  onChange={(e) =>
+                    setState((p) => ({ ...p, post: { ...p.post, filter: e.target.value as ScanFilter } }))
+                  }
+                >
+                  <option value="original">Original (preserves colored redlines)</option>
+                  <option value="enhance">Enhance Whitepaper &amp; Ink</option>
+                  <option value="grayscale">Grayscale</option>
+                  <option value="bw">Black &amp; White (Binarize)</option>
+                </select>
+              </label>
+              <label className="frow">
+                <span>Brightness ({state.post.brightness ?? 0})</span>
+                <input
+                  type="range"
+                  data-testid="scan-brightness"
+                  min={-100}
+                  max={100}
+                  step={5}
+                  value={state.post.brightness ?? 0}
+                  onChange={(e) =>
+                    setState((p) => ({ ...p, post: { ...p.post, brightness: Number(e.target.value) } }))
+                  }
+                />
+              </label>
+              <label className="frow">
+                <span>Contrast ({state.post.contrast ?? 0})</span>
+                <input
+                  type="range"
+                  data-testid="scan-contrast"
+                  min={-100}
+                  max={100}
+                  step={5}
+                  value={state.post.contrast ?? 0}
+                  onChange={(e) =>
+                    setState((p) => ({ ...p, post: { ...p.post, contrast: Number(e.target.value) } }))
+                  }
                 />
               </label>
             </>

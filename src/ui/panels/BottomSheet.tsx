@@ -29,8 +29,13 @@ export function BottomSheet() {
   };
   const onHandleMove = (e: ReactPointerEvent) => {
     if (!drag.current) return;
-    // Dragging the handle upward grows the sheet.
-    setHeight(drag.current.startH + (drag.current.startY - e.clientY));
+    const rawH = drag.current.startH + (drag.current.startY - e.clientY);
+    const maxCap =
+      typeof window !== "undefined" && window.innerWidth <= 900
+        ? Math.max(140, Math.round(window.innerHeight * 0.48))
+        : Math.max(240, Math.round((typeof window !== "undefined" ? window.innerHeight : 900) * 0.78));
+    // Dragging the handle upward grows the sheet, clamped so portrait/tablet viewports stay usable.
+    setHeight(Math.min(maxCap, rawH));
   };
   const onHandleUp = (e: ReactPointerEvent) => {
     drag.current = null;

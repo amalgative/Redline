@@ -84,6 +84,15 @@ function toWireBlock(b: ContentBlock): Record<string, unknown> {
         text: b.text,
         ...(b.cache ? { cache_control: { type: "ephemeral" } } : {}),
       };
+    case "image":
+      return {
+        type: "image",
+        source: {
+          type: "base64",
+          media_type: b.mediaType,
+          data: b.data,
+        },
+      };
     case "tool_use":
       return { type: "tool_use", id: b.id, name: b.name, input: b.input };
     case "tool_result":

@@ -71,6 +71,7 @@ const DELIBERATE = new Map([
   ["photos", "attached site photo binaries captured via upload or camera; edited in PropertiesPanel, not via scalar MCP patch"],
   ["audioNotes", "attached voice-note audio binaries recorded via microphone; edited in PropertiesPanel/FlagsPanel/FieldQuickBar, not via scalar MCP patch"],
   ["videos", "attached field video clip binaries recorded/uploaded via MediaCaptureControls; edited in PropertiesPanel/FlagsPanel/FieldQuickBar, not via scalar MCP patch"],
+  ["punch", "structured field punch metadata (status/trade/priority/assignee/dueDate) is managed through the Punch List workflow rather than scalar style patches"],
 ]);
 
 const DOC = "doc-markup-text";

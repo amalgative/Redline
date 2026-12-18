@@ -56,7 +56,7 @@ import type { MetricsResult } from "./fontMetrics.ts";
 import { walk } from "./textWalker.ts";
 import { removeCoveredText, type Rect } from "./removeText.ts";
 import { removeCoveredPaths } from "./removePaths.ts";
-import { removeCoveredImages, type XObjectKind, type RewrittenForm } from "./removeImages.ts";
+import { removeCoveredImages, type ImageMasker, type XObjectKind, type RewrittenForm } from "./removeImages.ts";
 import { formMeetsMark, markInFormSpace, type PdfRect } from "./formSpace.ts";
 import { multiply, type Matrix } from "./textWalker.ts";
 import { removeCoveredAnnots, type AnnotDescriptor } from "./removeAnnots.ts";
@@ -89,6 +89,8 @@ export interface PageRedactionInput {
    * read the wrong font for its text.
    */
   formOf?: (name: string) => FormSource | null;
+  /** Optional pixel-level masking callback for intersected raster images. */
+  maskImage?: ImageMasker;
   /** ⚠ EVERY annotation on the page — the reply closure resolves within this list. */
   annots: readonly AnnotDescriptor[];
 }
@@ -115,6 +117,8 @@ export interface FormSource {
   idOf?: (name: string) => string | null;
   /** ⚠ Forms nest. Absent here means a form inside THIS form refuses. */
   formOf?: (name: string) => FormSource | null;
+  /** Optional pixel-level image masking callback scoped to this form's resources. */
+  maskImage?: ImageMasker;
   /**
    * §179 — register `content` as a NEW form beside this one and return the
    * resource name to draw it with, or null when the caller cannot.
@@ -167,6 +171,8 @@ export interface RedactionCounts {
   subpathsDropped: number;
   /** ⚠ Whole images dropped, because there is no codec to re-encode with. */
   imagesDropped: number;
+  /** Raster images masked at pixel level instead of dropping whole. */
+  imagesMasked?: number;
   /** Annotations dropped from `/Annots`. */
   annotsRemoved: number;
   /** Of those, how many carried words. */
@@ -235,6 +241,7 @@ export interface ContentRedactionInput {
    *  named, so the caller gets no ids rather than wrong ones. */
   idOf?: (name: string) => string | null;
   formOf?: (name: string) => FormSource | null;
+  maskImage?: ImageMasker;
 }
 
 export type ContentRedactionResult =
@@ -246,6 +253,7 @@ export type ContentRedactionResult =
       segmentsClipped: number;
       subpathsDropped: number;
       imagesDropped: number;
+      imagesMasked: number;
       inlineImages: InlineImageTally;
       formsRewritten: readonly RewrittenForm[];
       /**
@@ -274,7 +282,7 @@ export type ContentRedactionResult =
  * @param depth how many forms deep this call is. The page is 0.
  */
 export function redactContent(input: ContentRedactionInput, depth = 0): ContentRedactionResult {
-  const { content, rects, lookupFont, kindOf, idOf, formOf } = input;
+  const { content, rects, lookupFont, kindOf, idOf, formOf, maskImage } = input;
   const refusals: { stage: RedactionStage; reason: string }[] = [];
 
   let bytes = content;
@@ -283,6 +291,7 @@ export function redactContent(input: ContentRedactionInput, depth = 0): ContentR
   let segmentsClipped = 0;
   let subpathsDropped = 0;
   let imagesDropped = 0;
+  let imagesMasked = 0;
   let inlineImages: InlineImageTally = { exact: 0, scanned: 0, unterminated: 0 };
   let formsRewritten: readonly RewrittenForm[] = [];
   let imagesDroppedIds: readonly string[] = [];
@@ -369,6 +378,7 @@ export function redactContent(input: ContentRedactionInput, depth = 0): ContentR
             kindOf: form.kindOf,
             idOf: form.idOf,
             formOf: form.formOf,
+            maskImage: form.maskImage,
           }, depth + 1);
           if (!r.ok) {
             return { ok: false as const, reason: `inside form /${name}: ${r.refusals.map((x) => x.reason).join("; ")}` };
@@ -403,13 +413,14 @@ export function redactContent(input: ContentRedactionInput, depth = 0): ContentR
         }
       : undefined;
 
-    const images = removeCoveredImages(bytes, afterPaths, rects, kindOf, descend, idOf);
+    const images = removeCoveredImages(bytes, afterPaths, rects, kindOf, descend, idOf, maskImage);
     if (!images.ok) {
       refusals.push({ stage: "images", reason: images.reason });
       break chain;
     }
     bytes = images.bytes;
     imagesDropped = images.imagesDropped;
+    imagesMasked = images.imagesMasked;
     formsRewritten = images.formsRewritten;
     imagesDroppedIds = images.imagesDroppedIds;
 
@@ -426,6 +437,7 @@ export function redactContent(input: ContentRedactionInput, depth = 0): ContentR
     segmentsClipped,
     subpathsDropped,
     imagesDropped,
+    imagesMasked,
     inlineImages,
     formsRewritten,
     imagesDroppedIds,
@@ -433,7 +445,7 @@ export function redactContent(input: ContentRedactionInput, depth = 0): ContentR
 }
 
 export function redactPage(input: PageRedactionInput): PageRedactionResult {
-  const { content, rects, lookupFont, kindOf, idOf, formOf, annots } = input;
+  const { content, rects, lookupFont, kindOf, idOf, formOf, maskImage, annots } = input;
   const refusals: { stage: RedactionStage; reason: string }[] = [];
 
   /*
@@ -444,7 +456,7 @@ export function redactPage(input: PageRedactionInput): PageRedactionResult {
   const annotResult = removeCoveredAnnots(annots, rects);
   if (!annotResult.ok) refusals.push({ stage: "annotations", reason: annotResult.reason });
 
-  const body = redactContent({ content, rects, lookupFont, kindOf, idOf, formOf });
+  const body = redactContent({ content, rects, lookupFont, kindOf, idOf, formOf, maskImage });
   if (!body.ok) refusals.push(...body.refusals);
 
   /*
@@ -466,6 +478,7 @@ export function redactPage(input: PageRedactionInput): PageRedactionResult {
       segmentsClipped: body.segmentsClipped,
       subpathsDropped: body.subpathsDropped,
       imagesDropped: body.imagesDropped,
+      imagesMasked: body.imagesMasked,
       annotsRemoved: annotResult.removedIds.length,
       annotTextRemoved: annotResult.textRemoved,
       repliesFollowed: annotResult.repliesFollowed,

@@ -57,6 +57,7 @@ const TOOL_LABELS: Record<string, string> = {
   stitchregion: "Stitch Region",
   labelregion: "Label Region",
   titleblockregion: "Title Block Region",
+  scheduleregion: "Schedule Region",
   snapshotregion: "Snapshot Region",
   croppage: "Crop Page",
   eraseregion: "Erase Content",
@@ -92,7 +93,7 @@ const FILL_TYPES = new Set(["rectangle", "ellipse", "polygon", "area", "highligh
 const NAV_TOOLS = new Set([
   "select", "pan", "zoom", "textselect", "loupe", "lasso", "eraser",
   "redactselect", "signature", "setscale", "setorigin", "regionscale",
-  "labelregion", "titleblockregion", "snapshotregion", "croppage", "eraseregion", "edittext",
+  "labelregion", "titleblockregion", "scheduleregion", "snapshotregion", "croppage", "eraseregion", "edittext",
   "editparagraph", "formfield", "hyperlink", "visualregion", "space",
   "spacepoly", "polygoncutout", "ellipsecutout", "matchline",
   "stitchregion", "capture", "stamp", "image",

@@ -96,28 +96,31 @@ export async function post(url, body, headers = {}) {
   return { status: r.status, body: await r.json().catch(() => null) };
 }
 
-/** Open Window ▸ Panels ▸ Collaboration, where the Huddles panel lives until H1.9. */
+/** Open Window ▸ Panels ▸ Collaboration and select Huddles tab. */
 export async function openCollabPanel(page) {
   await page.getByRole("button", { name: "Window", exact: true }).click();
   await page.waitForTimeout(400);
   await page.locator(".menu-parent").filter({ has: page.locator(".menu-label", { hasText: /^Panels$/ }) }).first().hover();
   await page.waitForTimeout(350);
-  await page.locator(".menu-submenu .menu-item").filter({ has: page.locator(".menu-label", { hasText: /^Huddles$/ }) }).first().click();
+  await page.locator(".menu-submenu .menu-item").filter({ has: page.locator(".menu-label", { hasText: /^Collaboration$/ }) }).first().click();
+  await page.locator('[data-testid="collab-panel"]').first().waitFor({ state: "visible", timeout: 15000 });
+  const tab = page.locator('[data-testid="collab-tab-huddles"]');
+  if ((await tab.count()) > 0) await tab.click();
   await page.locator('[data-testid="huddles-panel"]').first().waitFor({ state: "visible", timeout: 15000 });
 }
 
 /**
- * Open Window ▸ Panels ▸ Plan Room (`spec.md` §64). ⚠ The Plan Room probes boot the SAME
- * server (`bootHuddleServer`) — a Plan Room lives on the Huddle server — and each asserts
- * that the servers checkout it found HAS Plan Room code (`hasPlanrooms`), since an older
- * checkout would boot and then answer every Plan Room route 404.
+ * Open Window ▸ Panels ▸ Collaboration and select Plan Room tab (`spec.md` §64).
  */
 export async function openPlanroomPanel(page) {
   await page.getByRole("button", { name: "Window", exact: true }).click();
   await page.waitForTimeout(400);
   await page.locator(".menu-parent").filter({ has: page.locator(".menu-label", { hasText: /^Panels$/ }) }).first().hover();
   await page.waitForTimeout(350);
-  await page.locator(".menu-submenu .menu-item").filter({ has: page.locator(".menu-label", { hasText: /^Plan Room$/ }) }).first().click();
+  await page.locator(".menu-submenu .menu-item").filter({ has: page.locator(".menu-label", { hasText: /^Collaboration$/ }) }).first().click();
+  await page.locator('[data-testid="collab-panel"]').first().waitFor({ state: "visible", timeout: 15000 });
+  const tab = page.locator('[data-testid="collab-tab-planroom"]');
+  if ((await tab.count()) > 0) await tab.click();
   await page.locator('[data-testid="planroom-panel"]').first().waitFor({ state: "visible", timeout: 15000 });
 }
 

@@ -207,6 +207,8 @@ d.check(
 const lineSets = () => page.evaluate(() => window.__amed?.settings?.getState()?.settings?.lineStyleSets ?? null);
 const hatchSets = () => page.evaluate(() => window.__amed?.settings?.getState()?.settings?.hatchPatternSets ?? null);
 
+await page.getByRole("tab", { name: "Line Styles" }).click();
+await page.waitForTimeout(250);
 d.check((await lineSets())?.length === 0, "⚠⚠ THE CONTROL — no line-style set exists before the probe makes one");
 
 await page.locator('[data-testid="pal-new-linestyle-set"]').click();
@@ -307,11 +309,28 @@ d.check(
 
 /* ══ §796 — the HATCH PATTERN editor and `.pat` import ════════════════════ */
 
+const lsNote = page.locator('[data-testid="pal-ls-use"]');
+d.check((await lsNote.count()) === 1, "§725 — the line-style section says where custom styles are used");
+const lsNoteText = (await lsNote.textContent()) ?? "";
+d.check(/Style/.test(lsNoteText) && /cop(?:y|ies it) into (?:that|each) markup/i.test(lsNoteText), `…in words: the Style list, and a copy per markup — ${JSON.stringify(lsNoteText.slice(0, 80))}`);
+const lineRows = await page.locator('[data-testid="pal-ls-builtin"] .pal-invrow').count();
+d.check(lineRows === 8, `the eight built-in line styles are still listed (${lineRows})`);
+const dashed = await page.evaluate(() => {
+  const rows = [...document.querySelectorAll('[data-testid="pal-ls-builtin"] .pal-invrow')];
+  return rows.map((r) => r.querySelector("line")?.getAttribute("stroke-dasharray") ?? "");
+});
+d.check(
+  dashed[0] === "" && dashed.filter((x) => x !== "").length >= 5,
+  `Solid draws no dash and the dashed styles do — ${JSON.stringify(dashed)}`,
+);
+
+await page.getByRole("tab", { name: "Hatches" }).click();
+await page.waitForTimeout(250);
 d.check((await hatchSets())?.length === 0, "⚠⚠ THE CONTROL — no hatch set exists before the probe makes one");
 const importBtn = page.locator('[data-testid="pal-import-pat"]');
 d.check(await importBtn.isDisabled(), "⚠ Import .pat is disabled with nowhere to import INTO…");
 d.check(
-  /Create a set first/i.test((await importBtn.getAttribute("title")) ?? ""),
+  /Create a (?:hatch )?set first/i.test((await importBtn.getAttribute("title")) ?? ""),
   "…and says why, rather than being greyed in silence",
 );
 
@@ -415,34 +434,16 @@ d.check(
 
 const hatchRows = await page.locator('[data-testid="pal-hatch-builtin"] .pal-invrow').count();
 d.check(hatchRows === 6, `the six built-in hatch patterns are still listed (${hatchRows})`);
-const lineRows = await page.locator('[data-testid="pal-ls-builtin"] .pal-invrow').count();
-d.check(lineRows === 8, `the eight built-in line styles are still listed (${lineRows})`);
-const dashed = await page.evaluate(() => {
-  const rows = [...document.querySelectorAll('[data-testid="pal-ls-builtin"] .pal-invrow')];
-  return rows.map((r) => r.querySelector("line")?.getAttribute("stroke-dasharray") ?? "");
-});
-d.check(
-  dashed[0] === "" && dashed.filter((x) => x !== "").length >= 5,
-  `Solid draws no dash and the dashed styles do — ${JSON.stringify(dashed)}`,
-);
 
 /* ── the clause that is NOT built says so, on screen ──────────────────────── */
 
-/* §725's “Style lists” is BUILT (2026-10-02): the note says where styles go and that a markup
-   keeps its own copy — `probe-customline.mjs` drives the dropdown itself. */
-{
-  const note = page.locator('[data-testid="pal-ls-use"]');
-  d.check((await note.count()) === 1, "§725 — the line-style section says where custom styles are used");
-  const text = (await note.textContent()) ?? "";
-  d.check(/Style/.test(text) && /copies it into that markup/.test(text), `…in words: the Style list, and a copy per markup — ${JSON.stringify(text.slice(0, 80))}`);
-}
 /* §796's “Hatch dropdowns” is BUILT (2026-10-02): the note now says where the patterns go and
    that a markup keeps its own copy — `probe-customhatch.mjs` drives the dropdown itself. */
 {
   const note = page.locator('[data-testid="pal-hatch-use"]');
   d.check((await note.count()) === 1, "§796 — the hatch section says where custom patterns are used");
   const text = (await note.textContent()) ?? "";
-  d.check(/Hatch/.test(text) && /copies it into that markup/.test(text), `…in words: the Hatch list, and a copy per markup — ${JSON.stringify(text.slice(0, 80))}`);
+  d.check(/Hatch/.test(text) && /cop(?:y|ies it) into (?:that|each) markup/i.test(text), `…in words: the Hatch list, and a copy per markup — ${JSON.stringify(text.slice(0, 80))}`);
   d.check(!/cannot yet be applied/i.test(text), "…and no longer claims the gap it closed");
 }
 

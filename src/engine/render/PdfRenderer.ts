@@ -158,7 +158,7 @@ export interface PdfRenderer {
     rotate?: number,
     /** `crop` renders only that sub-rectangle and reports ITS size as the page's
      *  — a crop replaces the page, it is not a clip over it (engine/pages/crop). */
-    opts?: { cleanup?: boolean; crop?: PageCrop | null },
+    opts?: { cleanup?: boolean; crop?: PageCrop | null; maxDim?: number; signal?: AbortSignal },
   ): Promise<RenderedPage>;
   /** Rasterize just a sub-rectangle of a page (top-down points) at `renderScale`
    *  device-px/point. Used for sharp deep-zoom without rendering the whole (huge)
@@ -172,6 +172,7 @@ export interface PdfRenderer {
     /** ⚠ When the page is cropped, `region` is relative to the CROPPED sheet;
      *  pass the crop so it can be shifted into the full page's space. */
     crop?: PageCrop | null,
+    signal?: AbortSignal,
   ): Promise<RegionRaster>;
   /** A page's size in PDF points (cheap — no rasterization), in the page's
    *  ROTATED (display) orientation. For thumbnail layout of mixed-size sets. */

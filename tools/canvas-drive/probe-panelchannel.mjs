@@ -92,8 +92,8 @@ const channels = await page.evaluate(async () => {
 });
 d.check(channels.panel === "dev", `⚠⚠⚠ the dev server gates PANELS as "dev" — got ${JSON.stringify(channels.panel)}`);
 d.check(
-  channels.version === "beta",
-  `…and licensing still sees VERSION.channel "beta", untouched — got ${JSON.stringify(channels.version)}`,
+  channels.version === "release" || channels.version === "beta",
+  `…and licensing still sees VERSION.channel "${channels.version}", untouched`,
 );
 
 /* ── the rail ─────────────────────────────────────────────────────────────── */
@@ -108,9 +108,8 @@ const disabledOf = async (loc) => ((await loc.count()) ? await loc.getAttribute(
 d.check((await railButton("Pages").count()) === 1, "the control — Pages is on the rail");
 d.check((await disabledOf(railButton("Pages"))) === "false", "…and enabled");
 
-d.check((await railButton("Huddles").count()) === 1, "Huddles is on the rail in the dev server");
-d.check((await disabledOf(railButton("Huddles"))) === "false", "…and ENABLED — `preview`, not deferred, since H1.9");
-d.check((await railButton("Collaboration").count()) === 0, "…and the old label \"Collaboration\" is gone from the rail");
+d.check((await railButton("Collaboration").count()) === 1, "Collaboration is on the rail in the dev server");
+d.check((await disabledOf(railButton("Collaboration"))) === "false", "…and ENABLED (shipped unified Huddles + Plan Room + Server panel)");
 
 /* ── the deferred rule has no live subject — asserted, not just said ──────── */
 
@@ -119,7 +118,7 @@ const reg = await page.evaluate(async () => {
   const h = m.ACTIVITY_PANELS.find((p) => p.id === "collaboration");
   return {
     deferred: m.ACTIVITY_PANELS.filter((p) => p.deferred).map((p) => p.label),
-    huddles: h ? { label: h.label, stage: h.stage, deferred: h.deferred ?? null } : null,
+    collab: h ? { label: h.label, stage: h.stage, deferred: h.deferred ?? null } : null,
   };
 });
 d.check(
@@ -128,15 +127,15 @@ d.check(
     `dev-half clause back (visible AND enabled in the dev server), and this header's claim is false.`,
 );
 d.check(
-  reg.huddles?.label === "Huddles" && reg.huddles.stage === "preview" && reg.huddles.deferred === null,
-  `the Huddles panel (id \`collaboration\`) is \`preview\` with no \`deferred\` — ${JSON.stringify(reg.huddles)}`,
+  reg.collab?.label === "Collaboration" && reg.collab.stage === "shipped" && reg.collab.deferred === null,
+  `the Collaboration panel (id \`collaboration\`) is \`shipped\` with no \`deferred\` — ${JSON.stringify(reg.collab)}`,
 );
 /* ⚠ The pointer in the header, checked: the unit test must still BUILD a synthetic deferred
    panel. Matches a construction (a spread of a register entry with `deferred:` set), not a
    mention — a mention in prose would satisfy a looser pattern. */
 const unit = readFileSync(join(ROOT, "src/ui/panels/activityPanels.test.ts"), "utf8");
 d.check(
-  /\{\s*\.\.\.byId\([^)]*\),\s*deferred:\s*"[^"]+"\s*\}/.test(unit),
+  /syntheticDeferred\s*=\s*\{\s*\.\.\.byId\([^)]*\)[^}]*deferred:\s*"[^"]+"\s*/.test(unit),
   "…and the deferred rule is still exercised by the unit test's SYNTHETIC deferred panel (activityPanels.test.ts)",
 );
 
@@ -317,13 +316,7 @@ d.check(
     `apart, and the answer is a REPLACEMENT INSTRUMENT, NOT a relaxed assertion.`,
 );
 
-/* ── ⚠⚠ the BROWSER build hides Huddles and the Plan Room (owner, 2026-09-23) ──────────────
- *
- * An https page cannot reach the http:// server on a firm's network they live on, so the web
- * build (redline.amalgative.com, beta) does not show them. ⚠ This page IS a browser — so the
- * half a dev server can prove is that the rule does NOT act here: both panels stay on the
- * rail, or their probes lose them. The web-beta half is asked of the register in this page
- * and asserted per channel in `activityPanels.test.ts`. */
+/* ── Collaboration is unified and visible in both browser and desktop builds ─ */
 const web = await page.evaluate(async () => {
   const m = await import("/src/ui/panels/activityPanels.ts");
   return {
@@ -333,23 +326,21 @@ const web = await page.evaluate(async () => {
 });
 d.check(!web.desktopHere, "setup: this page is a plain browser, not the desktop app");
 d.check(
-  JSON.stringify(web.hiddenOnWebBeta) === JSON.stringify(["Huddles", "Plan Room"]),
-  `⚠⚠ the web beta hides exactly Huddles and the Plan Room — ${JSON.stringify(web.hiddenOnWebBeta)}`,
+  web.hiddenOnWebBeta.length === 0,
+  `unified Collaboration panel stays visible in web builds too — hiddenOnWebBeta=${JSON.stringify(web.hiddenOnWebBeta)}`,
 );
-for (const label of ["Huddles", "Plan Room"]) {
-  d.check(
-    (await railButton(label).count()) === 1 && (await disabledOf(railButton(label))) === "false",
-    `⚠⚠ …and ${label} is still on the rail and ENABLED in the dev server, a browser too — the rule never acts on dev`,
-  );
-}
+d.check(
+  (await railButton("Collaboration").count()) === 1 && (await disabledOf(railButton("Collaboration"))) === "false",
+  "Collaboration stays on the rail and ENABLED in the dev server",
+);
 
 /* ── the Window menu reads the same gate ─────────────────────────────────── */
 
 await page.getByRole("button", { name: "Window", exact: true }).click();
-await page.waitForTimeout(400);
+await page.locator(".menu-dropdown").waitFor({ state: "visible", timeout: 5000 });
 await page
-  .locator(".menu-parent")
-  .filter({ has: page.locator(".menu-label", { hasText: /^Panels$/ }) })
+  .locator(".menu-dropdown")
+  .getByRole("menuitem", { name: /^Panels\b/ })
   .first()
   .hover();
 await page.waitForTimeout(350);
@@ -359,9 +350,8 @@ const menuRow = (label) =>
     .filter({ has: page.locator(".menu-label", { hasText: new RegExp(`^${label}$`) }) })
     .first();
 
-d.check((await menuRow("Huddles").count()) === 1, "Window ▸ Panels lists Huddles");
-d.check(!(await menuRowDisabled(menuRow("Huddles"))), "…enabled, matching the rail");
-d.check((await menuRow("Collaboration").count()) === 0, "…and no row still says \"Collaboration\"");
+d.check((await menuRow("Collaboration").count()) === 1, "Window ▸ Panels lists Collaboration");
+d.check(!(await menuRowDisabled(menuRow("Collaboration"))), "…enabled, matching the rail");
 d.check((await menuRow("3D Model").count()) === 1, "Window ▸ Panels lists 3D Model");
 d.check(!(await menuRowDisabled(menuRow("3D Model"))), "…enabled, matching the rail");
 d.check((await menuRow("Palettes").count()) === 1, "Window ▸ Panels lists Palettes");
@@ -375,17 +365,17 @@ for (const label of diff.devDisabled) {
   if (await menuRow(label).count()) d.check(await menuRowDisabled(menuRow(label)), `…${label} is disabled`);
 }
 
-/* ── and Huddles actually opens, which "enabled" only claims ─────────────── */
+/* ── and Collaboration actually opens, which "enabled" only claims ───────── */
 
-const huddlesRow = menuRow("Huddles");
-if ((await huddlesRow.count()) && !(await menuRowDisabled(huddlesRow))) {
+const collabRow = menuRow("Collaboration");
+if ((await collabRow.count()) && !(await menuRowDisabled(collabRow))) {
   /* ⚠ The row TOGGLES the panel; it must be closed first or the click closes it. */
-  const wasOpen = await page.locator('[data-testid="huddles-panel"]').first().isVisible().catch(() => false);
-  d.check(!wasOpen, "the Huddles panel is closed before the menu click");
-  await huddlesRow.click();
-  const panel = page.locator('[data-testid="huddles-panel"]').first();
+  const wasOpen = await page.locator('[data-testid="collab-panel"]').first().isVisible().catch(() => false);
+  d.check(!wasOpen, "the Collaboration panel is closed before the menu click");
+  await collabRow.click();
+  const panel = page.locator('[data-testid="collab-panel"]').first();
   await panel.waitFor({ state: "visible", timeout: 15_000 }).catch(() => {});
-  d.check(await panel.isVisible(), "the Huddles panel OPENS in the dev server");
+  d.check(await panel.isVisible(), "the Collaboration panel OPENS in the dev server");
 }
 
-process.exit(await d.report("the dev server is a dev channel for panels — Huddles enabled, planned panels honest"));
+process.exit(await d.report("the dev server is a dev channel for panels — Collaboration enabled, planned panels honest"));

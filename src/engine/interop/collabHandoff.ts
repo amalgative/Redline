@@ -1,43 +1,89 @@
 export interface CollabHandoffTarget {
-  kind: "planroom" | "huddle";
+  kind: "planroom" | "huddle" | "sign" | "punch";
   server: string;
   code: string;
   fileId?: string;
+  /** Optional 0-based page index carried by a deep link. */
+  page?: number;
+  /** Optional markup ID to focus and select after opening the target file. */
+  markupId?: string;
+  /** Optional 3D Issue Pin ID to focus in the 3D Model panel. */
+  pinId?: string;
+  /** Signature request ID for `/open/sign` multi-signer handoffs. */
+  reqId?: string;
+  /** Target signer email for `/open/sign` multi-signer handoffs. */
+  signer?: string;
+  /** Optional collaboration role hint (e.g. "view" | "markup") carried on shared web links. */
+  role?: "view" | "markup";
   /** How the handoff entered Redline when detected (`web` browser URL vs `app` protocol). */
   source?: "web" | "app";
 }
 
+const GUEST_NAME_KEY = "amed.collab.guestName.v1";
+
+export function readSavedGuestName(): string {
+  try {
+    return typeof sessionStorage !== "undefined" ? (sessionStorage.getItem(GUEST_NAME_KEY) ?? "") : "";
+  } catch {
+    return "";
+  }
+}
+
+export function saveGuestName(name: string): void {
+  try {
+    if (typeof sessionStorage === "undefined") return;
+    const clean = name.trim();
+    if (clean) sessionStorage.setItem(GUEST_NAME_KEY, clean);
+    else sessionStorage.removeItem(GUEST_NAME_KEY);
+  } catch {
+    /* ignore storage quota failures */
+  }
+}
+
 export const DEFAULT_REDLINE_WEB_ORIGIN = "https://redline.amalgative.com";
 
-/** Normalize URL path segments (handling `/open/planroom`, `/redline/open/huddle`, `/planroom/`, etc.). */
-function kindFromWebPath(pathname: string): "planroom" | "huddle" | null {
-  const clean = pathname.replace(/^\/+|\/+$/g, "").toLowerCase();
+/** Normalize URL path segments (handling `/open/planroom`, `/open/huddle/ABC-123`, `/open/punch/P-12`, `/redline/open/huddle/ABC-123`, etc.). */
+function parseWebPathParts(pathname: string): { kind: CollabHandoffTarget["kind"]; trailCode?: string } | null {
+  const clean = pathname.replace(/^\/+|\/+$/g, "");
   if (!clean) return null;
-  const parts = clean.split("/");
-  const last = parts[parts.length - 1] ?? "";
-  if (last !== "planroom" && last !== "huddle") return null;
-  if (
-    parts.length === 1 ||
-    (parts.length === 2 && (parts[0] === "open" || parts[0] === "redline")) ||
-    (parts.length === 3 && parts[0] === "redline" && parts[1] === "open")
-  ) {
-    return last;
+  const rawParts = clean.split("/").filter(Boolean);
+  const lower = rawParts.map((p) => p.toLowerCase());
+  const isKind = (s: string): s is CollabHandoffTarget["kind"] =>
+    s === "planroom" || s === "huddle" || s === "sign" || s === "punch";
+
+  // Match /planroom[/code], /open/planroom[/code], /redline/planroom[/code], /redline/open/planroom[/code]
+  if (lower.length >= 1 && lower.length <= 2 && isKind(lower[0]!)) {
+    return { kind: lower[0]!, trailCode: rawParts[1] ? decodeURIComponent(rawParts[1]!) : undefined };
+  }
+  if (lower.length >= 2 && lower.length <= 3 && (lower[0] === "open" || lower[0] === "redline") && isKind(lower[1]!)) {
+    return { kind: lower[1]!, trailCode: rawParts[2] ? decodeURIComponent(rawParts[2]!) : undefined };
+  }
+  if (lower.length >= 3 && lower.length <= 4 && lower[0] === "redline" && lower[1] === "open" && isKind(lower[2]!)) {
+    return { kind: lower[2]!, trailCode: rawParts[3] ? decodeURIComponent(rawParts[3]!) : undefined };
   }
   return null;
 }
 
 /**
  * Build both an HTTPS universal-link handoff URL (`https://redline.amalgative.com/open/...`)
- * and an OS custom-scheme URL (`amalgative-redline://...`) for joining a Plan Room or Huddle.
+ * and an OS custom-scheme URL (`amalgative-redline://...`) for joining a Plan Room, Huddle, or Signing Request.
  */
 export function buildCollabHandoffUrls(
-  target: Pick<CollabHandoffTarget, "kind" | "server" | "code" | "fileId">,
+  target: Pick<CollabHandoffTarget, "kind" | "server" | "code" | "fileId" | "page" | "markupId" | "pinId" | "reqId" | "signer" | "role">,
   webOrigin = DEFAULT_REDLINE_WEB_ORIGIN,
 ): { webUrl: string; appUrl: string } {
   const params = new URLSearchParams();
   if (target.server.trim()) params.set("server", target.server.trim());
   if (target.code.trim()) params.set("code", target.code.trim());
   if (target.fileId?.trim()) params.set("fileId", target.fileId.trim());
+  if (target.page !== undefined && Number.isInteger(target.page) && target.page >= 0) {
+    params.set("page", String(target.page + 1));
+  }
+  if (target.markupId?.trim()) params.set("markupId", target.markupId.trim());
+  if (target.pinId?.trim()) params.set("pinId", target.pinId.trim());
+  if (target.reqId?.trim()) params.set("reqId", target.reqId.trim());
+  if (target.signer?.trim()) params.set("signer", target.signer.trim());
+  if (target.role === "view" || target.role === "markup") params.set("role", target.role);
   const qs = params.toString();
   const base = webOrigin.replace(/\/+$/, "");
   return {
@@ -61,26 +107,64 @@ export function parseCollabHandoffUrl(rawUrl: string): CollabHandoffTarget | nul
     const server = params.get("server")?.trim() ?? "";
     const code = params.get("code")?.trim() ?? "";
     const fileId = params.get("fileId")?.trim() || undefined;
-    if (!code) return null;
+    const rawPage = params.get("page")?.trim();
+    const parsedPage = rawPage ? Number.parseInt(rawPage, 10) : NaN;
+    const page = Number.isFinite(parsedPage) && parsedPage >= 1 ? parsedPage - 1 : undefined;
+    const markupId = params.get("markupId")?.trim() || undefined;
+    const pinId = params.get("pinId")?.trim() || undefined;
+    const reqId = params.get("reqId")?.trim() || undefined;
+    const signer = params.get("signer")?.trim() || undefined;
+    const rawRole = params.get("role")?.trim().toLowerCase();
+    const role = rawRole === "view" || rawRole === "markup" ? rawRole : undefined;
 
-    let kind: "planroom" | "huddle" | null = null;
+    let kind: CollabHandoffTarget["kind"] | null = null;
+    let trailCode: string | undefined;
     if (u.protocol === "amalgative-redline:") {
       const hostOrPath = (u.hostname || u.pathname.replace(/^\/+/, "")).toLowerCase();
+      const seg = u.pathname.replace(/^\/+|\/+$/g, "");
       if (hostOrPath.startsWith("planroom")) kind = "planroom";
       else if (hostOrPath.startsWith("huddle")) kind = "huddle";
+      else if (hostOrPath.startsWith("sign")) kind = "sign";
+      else if (hostOrPath.startsWith("punch")) kind = "punch";
+      if (seg && seg.toLowerCase() !== kind) trailCode = decodeURIComponent(seg);
     } else {
+      const pathParsed = parseWebPathParts(u.pathname);
       const qKind = params.get("collab")?.toLowerCase();
       kind =
-        kindFromWebPath(u.pathname) ??
-        (qKind === "planroom" ? "planroom" : qKind === "huddle" ? "huddle" : null);
+        pathParsed?.kind ??
+        (qKind === "planroom"
+          ? "planroom"
+          : qKind === "huddle"
+            ? "huddle"
+            : qKind === "sign"
+              ? "sign"
+              : qKind === "punch"
+                ? "punch"
+                : null);
+      trailCode = pathParsed?.trailCode;
     }
     if (!kind) return null;
+    const finalCode = code || (kind !== "sign" ? trailCode ?? "" : "");
+    const finalReqId = reqId || (kind === "sign" ? trailCode : undefined);
+    if (kind === "sign") {
+      if (!finalReqId && !finalCode) return null;
+    } else if (kind === "punch") {
+      if (!finalCode && !markupId && page === undefined) return null;
+    } else if (!finalCode) {
+      return null;
+    }
 
     return {
       kind,
       server,
-      code,
+      code: finalCode,
       ...(fileId ? { fileId } : {}),
+      ...(page !== undefined ? { page } : {}),
+      ...(markupId ? { markupId } : {}),
+      ...(pinId ? { pinId } : {}),
+      ...(finalReqId ? { reqId: finalReqId } : {}),
+      ...(signer ? { signer } : {}),
+      ...(role ? { role } : {}),
     };
   } catch {
     return null;
@@ -101,8 +185,14 @@ export function consumeCollabHandoffFromWindow(): CollabHandoffTarget | null {
     u.searchParams.delete("server");
     u.searchParams.delete("code");
     u.searchParams.delete("fileId");
+    u.searchParams.delete("page");
+    u.searchParams.delete("markupId");
+    u.searchParams.delete("pinId");
+    u.searchParams.delete("reqId");
+    u.searchParams.delete("signer");
+    u.searchParams.delete("role");
     u.searchParams.delete("collab");
-    const isHandoffPath = kindFromWebPath(u.pathname) !== null;
+    const isHandoffPath = parseWebPathParts(u.pathname) !== null;
     const cleanPath = isHandoffPath ? "/" : u.pathname;
     const qs = u.searchParams.toString();
     window.history.replaceState(null, "", `${cleanPath}${qs ? `?${qs}` : ""}${u.hash}`);

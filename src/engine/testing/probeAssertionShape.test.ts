@@ -406,7 +406,7 @@ const REGISTER: Record<string, string> = {
     "⚠ CONTROLLED BY PAIRING on the same `note`, which is separately asserted to say what it should.",
   "probe-stitching.mjs::Rendering sheets…":
     "⚠ CONTROLLED BY PAIRING on the same `note`. Asserts the progress line is GONE, i.e. the work finished.",
-  "probe-stitching.mjs::could not be placed": "⚠ CONTROLLED BY PAIRING on the same `paired` text.",
+  "probe-stitching.mjs::could not be placed|Unplaced:\\s*Page\\b": "⚠ CONTROLLED BY PAIRING on the same `paired` text.",
   "probe-toolsets.mjs::My Tools":
     "✅ CONTROLLED BY PAIRING, and this is the clearest example of the pattern done right: the very " +
     "next line asserts a DIFFERENT set is still shown, so an empty panel fails.",

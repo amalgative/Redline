@@ -145,8 +145,8 @@ d.check(!/FILE NAME/.test(await textOf("[data-tagcopy-titlenote]")), "…and onc
 
 /* ⚠⚠⚠ The honest half, BEFORE anything is written. */
 const limits = await textOf("[data-tagcopy-limits]");
-d.check(/reads the sheet's description/.test(limits) && /not the notes, dimensions or labels/.test(limits), `⚠⚠⚠ the dialog says the text ON a sheet is not read (${JSON.stringify(limits.slice(0, 110))})`);
-d.check(/Headings, reading order and tables are not generated/.test(limits), "…and that headings, reading order and tables are NOT generated");
+d.check(/content-stream order/.test(limits) && /not a claim of visual reading order/.test(limits), `⚠⚠⚠ the dialog says content-stream order is not visual reading order (${JSON.stringify(limits.slice(0, 110))})`);
+d.check(/Headings, tables and lists are not generated/.test(limits), "…and that headings, tables and lists are NOT generated");
 d.check(/Nothing here looks at the drawing/.test(await textOf("[data-tagcopy-yours]")), "…and that a description is the user's — nothing looks at the drawing");
 
 /* A description against sheet 1 only. */
@@ -161,10 +161,10 @@ await langInput.fill("en-GB");
 await go.click();
 d.check(await waitState("done", 30000), `the copy is made (state: ${await state()})`);
 const report = await textOf("[data-tagcopy-report]");
-d.check(/10 sheets tagged, each as one figure/.test(report), `the report says what was tagged (${JSON.stringify(report.slice(0, 90))})`);
+d.check(/10 sheets tagged with \d+ text objects exposed as paragraphs in content-stream order/.test(report), `the report says what was tagged (${JSON.stringify(report.slice(0, 90))})`);
 d.check(/9 sheets say only “Drawing sheet” and its number/.test(report), "…how many sheets have no description of their own");
 d.check(/1 markup is in the reading structure/.test(report), "…and that the markup is in the reading structure");
-d.check(/reads the sheet's description/.test(report), "⚠⚠ …and repeats that the text on a sheet is not read");
+d.check(/not a claim of visual reading order/.test(report), "⚠⚠ …and repeats that content-stream order is not visual reading order");
 d.check(/NOT marked as PDF\/UA-1, because:/.test(report) && /[Ff]ont/.test(report), `⚠⚠⚠ this document's font is not embedded, so the copy is NOT marked as PDF/UA — and the report says why (${JSON.stringify((/NOT marked[^.]*\./.exec(report) ?? [""])[0].slice(0, 140))})`);
 d.check((await savedCount()) === 0, "nothing is written until Save… is pressed");
 
@@ -224,7 +224,7 @@ d.check(!/pdfuaid/.test(xmp), "⚠⚠⚠ and NO pdfuaid claim is in the file —
 
 await page.getByRole("button", { name: "File", exact: true }).click();
 await page.waitForTimeout(300);
-await page.getByRole("button", { name: /^Save As/ }).first().click();
+await page.getByRole("menuitem", { name: /^Save As/ }).first().click();
 await page.waitForTimeout(4000);
 const own = await savedAt(1);
 d.check(!!own, "Save As wrote the open document");

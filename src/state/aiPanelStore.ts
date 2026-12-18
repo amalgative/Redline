@@ -1,8 +1,14 @@
 import { create } from "zustand";
-import { MAX_HISTORY_TURNS, type HistoryTurn } from "../engine/ai/runtime";
+import { MAX_HISTORY_TURNS, type HistoryTurn, type ImageAttachment } from "../engine/ai/runtime";
 import { subscribeAiStream } from "../engine/ai/stream";
 import { conductor, type DispatchResult } from "../engine/conductor/conductor";
 import type { TurnEvent } from "../engine/ai/agent";
+import { docRegistry } from "../engine/documents/registry";
+import { pageSnapshotDataUrl } from "../engine/pages/pageSnapshot";
+import { base64Of } from "../engine/ocr/pipeline";
+import { extractSchedulesFromPage } from "../engine/schedule/extractSchedules";
+import { useDocumentsStore } from "./documentsStore";
+import { useModel3DStore } from "./model3dStore";
 
 /**
  * The AI panel's state (`spec_hard.md` §H1.5: *"replace the stub: transcript,
@@ -30,7 +36,7 @@ import type { TurnEvent } from "../engine/ai/agent";
 /** The composer's mode when the question goes to the model with no tools. */
 export const ASK_MODE = "ask";
 
-export type ContextScope = "none" | "page" | "selection" | "markups";
+export type ContextScope = "none" | "page" | "selection" | "markups" | "bim" | "schedules" | "visual";
 export type AiEffort = "low" | "medium" | "high";
 
 export const CONTEXT_SCOPES: readonly { value: ContextScope; label: string; title: string }[] = [
@@ -38,6 +44,9 @@ export const CONTEXT_SCOPES: readonly { value: ContextScope; label: string; titl
   { value: "page", label: "Page", title: "Attach extracted text from the active page" },
   { value: "selection", label: "Selection", title: "Attach the currently selected markups" },
   { value: "markups", label: "Markups", title: "Attach a summary of all markups in the document" },
+  { value: "bim", label: "BIM / Pins", title: "Attach 3D model issue pins, viewpoints, sheet links, and selected markups" },
+  { value: "schedules", label: "Schedules", title: "Attach extracted schedule tables from the active page" },
+  { value: "visual", label: "Sheet Image", title: "Attach rendered current sheet image for AI visual plan review" },
 ];
 
 export const AI_QUICK_PROMPTS: readonly {
@@ -69,6 +78,27 @@ export const AI_QUICK_PROMPTS: readonly {
     prompt: "Draft a concise RFI based on the selected markups and active sheet context, including question and suggested resolution.",
   },
   {
+    id: "draft-rfi-bim",
+    label: "Draft RFI (Markups & 3D Pins)",
+    mode: "docExplainer",
+    scope: "bim",
+    prompt: "Draft a coordinated RFI summarizing open 3D BIM issue pins, clash locations, and related 2D markups with recommended resolution steps.",
+  },
+  {
+    id: "group-punch-trade",
+    label: "Group Punch List by Trade",
+    mode: "markupAuditor",
+    scope: "markups",
+    prompt: "Group all open review markups into a punch list organized by construction trade (Architectural, Structural, Mechanical, Electrical, Plumbing, Fire Protection).",
+  },
+  {
+    id: "normalize-schedule",
+    label: "Normalize Schedule Table",
+    mode: "docExplainer",
+    scope: "schedules",
+    prompt: "Normalize the extracted schedule tables: standardize headers, flag missing values or wrapped cells, and summarize total quantities by mark or type.",
+  },
+  {
     id: "action-items",
     label: "Extract Action Items",
     mode: "docExplainer",
@@ -81,6 +111,13 @@ export const AI_QUICK_PROMPTS: readonly {
     mode: "docExplainer",
     scope: "page",
     prompt: "Identify drawing scale notes, units, codes, or spec references on the current page.",
+  },
+  {
+    id: "visual-plan-review",
+    label: "Visual Plan Review",
+    mode: "docExplainer",
+    scope: "visual",
+    prompt: "Inspect this rendered drawing sheet image for missing callouts, overlapping notes, revision cloud updates, or coordination conflicts.",
   },
 ];
 
@@ -149,10 +186,13 @@ interface AiPanelStore {
   running: boolean;
   contextScope: ContextScope;
   effort: AiEffort;
+  pendingImage: (ImageAttachment & { dataUrl: string }) | null;
   setMode: (mode: string) => void;
   setDraft: (draft: string) => void;
   setContextScope: (scope: ContextScope) => void;
   setEffort: (effort: AiEffort) => void;
+  setPendingImage: (img: (ImageAttachment & { dataUrl: string }) | null) => void;
+  captureSheetImage: () => Promise<boolean>;
   clear: () => void;
   /** ⚠ `dispatch` is injectable so a turn can be tested without a key. */
   send: (dispatch?: Dispatch) => Promise<void>;
@@ -292,12 +332,34 @@ export const useAiPanelStore = create<AiPanelStore>((set, get) => ({
   running: false,
   contextScope: "none",
   effort: "high",
+  pendingImage: null,
 
   setMode: (mode) => set({ mode }),
   setDraft: (draft) => set({ draft }),
   setContextScope: (contextScope) => set({ contextScope }),
   setEffort: (effort) => set({ effort }),
-  clear: () => set({ entries: [] }),
+  setPendingImage: (pendingImage) => set({ pendingImage }),
+  captureSheetImage: async () => {
+    const active = useDocumentsStore.getState().getActive();
+    if (!active) return false;
+    const page = active.currentPage ?? 0;
+    const dataUrl = await pageSnapshotDataUrl(active.id, page, { includeMarkups: true, scale: 1.25 });
+    if (!dataUrl) return false;
+    const b64 = base64Of(dataUrl);
+    if (!b64) return false;
+    const mimeMatch = /^data:(image\/(?:png|jpeg|webp));base64,/i.exec(dataUrl);
+    const mediaType = (mimeMatch?.[1]?.toLowerCase() ?? "image/png") as "image/png" | "image/jpeg" | "image/webp";
+    set({
+      pendingImage: {
+        mediaType,
+        data: b64,
+        dataUrl,
+        label: `${active.name} · Page ${page + 1}`,
+      },
+    });
+    return true;
+  },
+  clear: () => set({ entries: [], pendingImage: null }),
 
   /**
    * Ask the running turn to stop.
@@ -322,7 +384,7 @@ export const useAiPanelStore = create<AiPanelStore>((set, get) => ({
   },
 
   send: async (dispatch = defaultDispatch) => {
-    const { draft, mode, running, contextScope, effort } = get();
+    const { draft, mode, running, contextScope, effort, pendingImage } = get();
     const prompt = draft.trim();
     // ⚠ Both guards, and neither is cosmetic: an empty prompt fails `ai.ask`'s
     // `min(1)` at the schema and would render as an error the user caused by
@@ -331,38 +393,43 @@ export const useAiPanelStore = create<AiPanelStore>((set, get) => ({
 
     const append = (...items: TranscriptEntry[]) => set((s) => ({ entries: [...s.entries, ...items] }));
 
-    // ⚠ Echoed BEFORE the request, and the draft cleared with it. A turn can run
-    // for minutes (§H1.2a rule 4 — adaptive thinking is on by default), and a
-    // composer that still holds the text with nothing on screen reads as a
-    // button that did nothing.
-    // ⚠ Captured BEFORE this prompt is appended: including it would send the
-    // question twice — once as history and once as the prompt — and a model
-    // shown the same question twice tends to answer the first one.
     const history = historyFrom(get().entries);
     append({ id: id(), kind: "prompt", text: prompt, mode });
     set({ draft: "", running: true, streaming: "", runId: null });
-    // ⚠ Cleared BEFORE the dispatch, not after the previous turn: a listener
-    // that adopted a run and never saw its `end` would otherwise keep the last
-    // preview on screen under the next question.
     adopted = null;
 
     try {
+      let imageAttach = pendingImage;
+      if (!imageAttach && contextScope === "visual") {
+        await get().captureSheetImage();
+        imageAttach = get().pendingImage;
+      }
+      const imagesPart = imageAttach
+        ? {
+            images: [
+              {
+                mediaType: imageAttach.mediaType,
+                data: imageAttach.data,
+                ...(imageAttach.label ? { label: imageAttach.label } : {}),
+              },
+            ],
+          }
+        : {};
+      if (imageAttach) set({ pendingImage: null });
+
       const ctxBlock =
         contextScope === "none" ? "" : await buildAttachedContext(contextScope, dispatch);
       const wirePrompt = ctxBlock ? `${ctxBlock}\n\n${prompt}` : prompt;
       const effortPart = effort !== "high" ? { effort } : {};
       const res =
         mode === ASK_MODE
-          ? await dispatch("ai.ask", { prompt: wirePrompt, ...effortPart })
-          : // ⚠ The mode goes through UNCHANGED. Substituting a default profile
-            // for an unrecognised one would run the Auto-Drafter for someone who
-            // asked for the auditor — `runtime.ts`'s `profileById` refuses by
-            // name for exactly this reason, and that refusal must reach here.
-            await dispatch("ai.runProfile", {
+          ? await dispatch("ai.ask", { prompt: wirePrompt, ...effortPart, ...imagesPart })
+          : await dispatch("ai.runProfile", {
               profile: mode,
               prompt: wirePrompt,
               ...(history.length ? { history } : {}),
               ...effortPart,
+              ...imagesPart,
             });
 
       if (!res.ok) {
@@ -461,6 +528,73 @@ export async function buildAttachedContext(
         author: m.author,
       }));
       return `[Markups List (${list.length} total)]\n${JSON.stringify(compact, null, 2).slice(0, 6000)}`;
+    }
+    if (scope === "bim") {
+      const activeDocId = useDocumentsStore.getState().activeDocId;
+      const entries = activeDocId ? (useModel3DStore.getState().byDoc[activeDocId] ?? {}) : {};
+      const modelEntries = Object.entries(entries).map(([modelName, entry]) => ({
+        modelName,
+        pins: (entry.pins ?? []).map((p) => ({
+          id: p.id,
+          title: p.title,
+          status: p.status,
+          elementName: p.elementName,
+          notes: p.notes,
+          linkedPage: p.linkedPage !== undefined ? p.linkedPage + 1 : undefined,
+        })),
+        viewpoints: entry.viewpoints.map((v) => v.name),
+        sheetLinks: (entry.sheetLinks ?? []).map((s) => ({
+          label: s.label,
+          sheetLabel: s.sheetLabel,
+          page: s.page + 1,
+        })),
+      }));
+      const scRes = await dispatch("scene.get", {});
+      const sc = scRes.ok ? (scRes.result as { selection?: string[]; markups?: Record<string, unknown>[] }) : null;
+      const selSet = new Set(sc?.selection ?? []);
+      const selectedMarkups = (sc?.markups ?? [])
+        .filter((m) => selSet.has(String(m.id ?? "")))
+        .slice(0, 15)
+        .map((m) => ({
+          id: m.id,
+          type: m.type,
+          page: typeof m.page === "number" ? m.page + 1 : undefined,
+          subject: m.subject,
+          content: m.content,
+        }));
+      if (modelEntries.length === 0 && selectedMarkups.length === 0) {
+        return "[3D BIM Context: no 3D pins, viewpoints, or selected markups attached]";
+      }
+      return `[3D BIM Context]\n${JSON.stringify({ models: modelEntries, selectedMarkups }, null, 2).slice(0, 6000)}`;
+    }
+    if (scope === "schedules") {
+      const doc = useDocumentsStore.getState().getActive();
+      const rt = doc ? docRegistry.get(doc.id) : undefined;
+      const pageIdx = Math.max(0, doc?.currentPage ?? 0);
+      if (doc && rt) {
+        const runs = await rt.renderer.getPageTextRuns(pageIdx);
+        const subpathsRes = rt.renderer.getPageSubpaths ? await rt.renderer.getPageSubpaths(pageIdx) : { subpaths: [] };
+        const tables = extractSchedulesFromPage(runs, subpathsRes.subpaths, pageIdx);
+        if (tables.length > 0) {
+          const md = tables
+            .slice(0, 4)
+            .map((t) => {
+              const head = `| ${t.headers.join(" | ")} |`;
+              const sep = `| ${t.headers.map(() => "---").join(" | ")} |`;
+              const rows = t.rows.slice(0, 40).map((r) => `| ${r.join(" | ")} |`).join("\n");
+              return `### ${t.title} (Page ${pageIdx + 1})\n${head}\n${sep}\n${rows}`;
+            })
+            .join("\n\n");
+          return `[Extracted Page Schedules]\n${md.slice(0, 6000)}`;
+        }
+      }
+      const textRes = await dispatch("page.getText", {});
+      const text =
+        textRes.ok && typeof (textRes.result as { text?: string })?.text === "string"
+          ? (textRes.result as { text: string }).text.trim()
+          : "";
+      if (!text) return `[Extracted Page Schedules (Page ${pageIdx + 1}): no schedule tables or text found]`;
+      return `[Extracted Page Schedules (raw text fallback, Page ${pageIdx + 1})]\n${text.slice(0, 6000)}`;
     }
   } catch {
     return null;

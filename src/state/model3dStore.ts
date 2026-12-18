@@ -3,12 +3,15 @@ import {
   DEFAULT_SECTION_STATE,
   type Model3DEntry,
   type Model3DPersistedState,
+  type Model3DPin,
 } from "../engine/model3d/section";
 
 const EMPTY_ENTRY: Model3DEntry = {
   viewpoints: [],
   section: DEFAULT_SECTION_STATE,
   projection: "perspective",
+  sheetLinks: [],
+  pins: [],
 };
 
 interface Model3DStoreState {
@@ -17,6 +20,9 @@ interface Model3DStoreState {
   entryOf: (docId: string | null, modelKey: string) => Model3DEntry;
   setDoc: (docId: string, state: Model3DPersistedState) => void;
   setModelEntry: (docId: string, modelKey: string, entry: Model3DEntry) => void;
+  addPin: (docId: string, modelKey: string, pin: Model3DPin) => void;
+  updatePin: (docId: string, modelKey: string, pinId: string, patch: Partial<Model3DPin>) => void;
+  removePin: (docId: string, modelKey: string, pinId: string) => void;
   clearDoc: (docId: string) => void;
 }
 
@@ -29,7 +35,13 @@ function isEmptyEntry(entry: Model3DEntry): boolean {
     s.xPct !== 100 ||
     s.yPct !== 100 ||
     s.zPct !== 100;
-  return entry.viewpoints.length === 0 && !hasSection && entry.projection === "perspective";
+  return (
+    entry.viewpoints.length === 0 &&
+    (entry.sheetLinks?.length ?? 0) === 0 &&
+    (entry.pins?.length ?? 0) === 0 &&
+    !hasSection &&
+    entry.projection === "perspective"
+  );
 }
 
 export const useModel3DStore = create<Model3DStoreState>((set, get) => ({
@@ -57,6 +69,21 @@ export const useModel3DStore = create<Model3DStoreState>((set, get) => ({
       else nextByDoc[docId] = nextDoc;
       return { byDoc: nextByDoc };
     }),
+  addPin: (docId, modelKey, pin) => {
+    const cur = get().entryOf(docId, modelKey);
+    const pins = [...(cur.pins ?? []), pin];
+    get().setModelEntry(docId, modelKey, { ...cur, pins });
+  },
+  updatePin: (docId, modelKey, pinId, patch) => {
+    const cur = get().entryOf(docId, modelKey);
+    const pins = (cur.pins ?? []).map((p) => (p.id === pinId ? { ...p, ...patch } : p));
+    get().setModelEntry(docId, modelKey, { ...cur, pins });
+  },
+  removePin: (docId, modelKey, pinId) => {
+    const cur = get().entryOf(docId, modelKey);
+    const pins = (cur.pins ?? []).filter((p) => p.id !== pinId);
+    get().setModelEntry(docId, modelKey, { ...cur, pins });
+  },
   clearDoc: (docId) =>
     set((st) => {
       if (!st.byDoc[docId]) return st;

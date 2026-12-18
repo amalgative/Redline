@@ -421,6 +421,156 @@ export function paintEditableImages(
   ctx.restore();
 }
 
+export interface ReadingOrderDragState {
+  page: number;
+  fromIndex: number;
+  hoverIndex: number | null;
+}
+
+function readingBlockScreenBox(
+  blk: { index: number; rect: { x: number; y: number; width: number; height: number } },
+  page: number,
+  canonToScreen: (x: number, y: number, page?: number) => { x: number; y: number },
+) {
+  const a = canonToScreen(blk.rect.x, blk.rect.y, page);
+  const b = canonToScreen(blk.rect.x + blk.rect.width, blk.rect.y + blk.rect.height, page);
+  const x = Math.min(a.x, b.x);
+  const y = Math.min(a.y, b.y);
+  const w = Math.max(4, Math.abs(b.x - a.x));
+  const h = Math.max(4, Math.abs(b.y - a.y));
+  const label = String(blk.index);
+  const tw = Math.max(12, label.length * 6 + 8);
+  const badgeY = Math.max(0, y - 16);
+  return { x, y, w, h, label, tw, badgeY };
+}
+
+/**
+ * Hit-test the numbered reading-order badge in screen space for drag reordering.
+ */
+export function hitTestReadingBlockBadge(
+  docId: string,
+  page: number,
+  sx: number,
+  sy: number,
+  canonToScreen: (x: number, y: number, page?: number) => { x: number; y: number },
+): number | null {
+  const st = useReadAloudStore.getState();
+  if (!st.readingOrderVisible) return null;
+  const blocks = st.getPageBlocks(docId, page);
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const box = readingBlockScreenBox(blocks[i]!, page, canonToScreen);
+    if (
+      sx >= box.x - 2 &&
+      sx <= box.x + box.tw + 4 &&
+      sy >= box.badgeY - 2 &&
+      sy <= box.badgeY + 17
+    ) {
+      return i;
+    }
+  }
+  return null;
+}
+
+/**
+ * Hit-test the target reading block index under a screen pointer while dragging a badge.
+ */
+export function hitTestReadingBlockBody(
+  docId: string,
+  page: number,
+  sx: number,
+  sy: number,
+  canonToScreen: (x: number, y: number, page?: number) => { x: number; y: number },
+): number | null {
+  const st = useReadAloudStore.getState();
+  const blocks = st.getPageBlocks(docId, page);
+  if (!blocks.length) return null;
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const box = readingBlockScreenBox(blocks[i]!, page, canonToScreen);
+    if (sx >= box.x && sx <= box.x + box.w && sy >= box.y && sy <= box.y + box.h) {
+      return i;
+    }
+  }
+  let bestIdx: number | null = null;
+  let bestDist = Infinity;
+  for (let i = 0; i < blocks.length; i++) {
+    const box = readingBlockScreenBox(blocks[i]!, page, canonToScreen);
+    const cx = box.x + box.w / 2;
+    const cy = box.y + box.h / 2;
+    const d = Math.hypot(sx - cx, sy - cy);
+    if (d < bestDist) {
+      bestDist = d;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+const PUNCH_BADGE_COLOR: Record<string, string> = {
+  open: "#DC2626",
+  in_progress: "#D97706",
+  ready_for_review: "#2563EB",
+  verified: "#0D9488",
+  closed: "#16A34A",
+};
+
+/**
+ * Draw numbered status-colored circular badges (and photo dot indicators) on
+ * visible markups carrying `m.punch` in screen space on the interaction layer.
+ */
+export function paintPunchPinIndicators(
+  ctx: CanvasRenderingContext2D,
+  docId: string,
+  shownPages: Set<number>,
+  canonToScreen: (x: number, y: number, page?: number) => { x: number; y: number },
+): void {
+  const scene = useSceneStore.getState().scenes[docId];
+  if (!scene?.markups.length) return;
+  const sel = new Set(scene.selection);
+
+  ctx.save();
+  ctx.font = "700 10px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+
+  for (const m of scene.markups) {
+    if (m.hidden || !m.punch || !shownPages.has(m.page)) continue;
+    const b = markupBounds(m);
+    const anchor = canonToScreen(b.maxX, b.maxY, m.page);
+    const r = sel.has(m.id) ? 12 : 10;
+    const fill = PUNCH_BADGE_COLOR[m.punch.punchStatus ?? "open"] ?? "#DC2626";
+    const label = (m.punch.number || "P").slice(0, 5);
+
+    ctx.beginPath();
+    ctx.arc(anchor.x, anchor.y, r + 2, 0, Math.PI * 2);
+    ctx.fillStyle = sel.has(m.id) ? "#22C55E" : "#FFFFFF";
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(anchor.x, anchor.y, r, 0, Math.PI * 2);
+    ctx.fillStyle = fill;
+    ctx.fill();
+
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillText(label, anchor.x, anchor.y + 0.5);
+
+    const photosCount = m.photos?.length ?? 0;
+    if (photosCount > 0) {
+      ctx.beginPath();
+      ctx.arc(anchor.x + r - 1, anchor.y - r + 1, 5, 0, Math.PI * 2);
+      ctx.fillStyle = "#1E293B";
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = "#FFFFFF";
+      ctx.stroke();
+      ctx.fillStyle = "#FFFFFF";
+      ctx.font = "700 8px system-ui, sans-serif";
+      ctx.fillText(String(Math.min(9, photosCount)), anchor.x + r - 1, anchor.y - r + 1.5);
+      ctx.font = "700 10px system-ui, sans-serif";
+    }
+  }
+  ctx.restore();
+}
+
 /**
  * Draw visual reading-order numbered blocks and active Read Out Loud highlight in screen space.
  */
@@ -429,6 +579,7 @@ export function paintReadingOrder(
   docId: string,
   shownPages: Set<number>,
   canonToScreen: (x: number, y: number, page?: number) => { x: number; y: number },
+  dragState?: ReadingOrderDragState | null,
 ): void {
   const st = useReadAloudStore.getState();
   const showAll = st.readingOrderVisible;
@@ -443,15 +594,29 @@ export function paintReadingOrder(
       const blk = blocks[i]!;
       const isActive = st.docId === docId && st.page === page && i === st.blockIndex;
       if (!showAll && !isActive) continue;
+      const isDragged = Boolean(dragState && dragState.page === page && dragState.fromIndex === i);
+      const isDropTarget = Boolean(
+        dragState && dragState.page === page && dragState.hoverIndex === i && dragState.fromIndex !== i,
+      );
 
-      const a = canonToScreen(blk.rect.x, blk.rect.y, page);
-      const b = canonToScreen(blk.rect.x + blk.rect.width, blk.rect.y + blk.rect.height, page);
-      const x = Math.min(a.x, b.x);
-      const y = Math.min(a.y, b.y);
-      const w = Math.max(4, Math.abs(b.x - a.x));
-      const h = Math.max(4, Math.abs(b.y - a.y));
+      const box = readingBlockScreenBox(blk, page, canonToScreen);
+      const { x, y, w, h, label } = box;
 
-      if (isActive) {
+      if (isDropTarget) {
+        ctx.setLineDash([]);
+        ctx.fillStyle = "rgba(16, 185, 129, 0.16)";
+        ctx.strokeStyle = "#10b981";
+        ctx.lineWidth = 2;
+        ctx.fillRect(x, y, w, h);
+        ctx.strokeRect(x, y, w, h);
+      } else if (isDragged) {
+        ctx.setLineDash([4, 3]);
+        ctx.fillStyle = "rgba(217, 119, 6, 0.18)";
+        ctx.strokeStyle = "#d97706";
+        ctx.lineWidth = 2;
+        ctx.fillRect(x, y, w, h);
+        ctx.strokeRect(x, y, w, h);
+      } else if (isActive) {
         ctx.setLineDash([]);
         ctx.fillStyle = "rgba(239, 74, 74, 0.16)";
         ctx.strokeStyle = "#ef4a4a";
@@ -468,11 +633,10 @@ export function paintReadingOrder(
       }
 
       if (showAll || isActive) {
-        const label = String(blk.index);
         ctx.font = "600 10px system-ui, sans-serif";
-        const tw = Math.max(12, Math.ceil(ctx.measureText(label).width) + 8);
-        ctx.fillStyle = isActive ? "#ef4a4a" : "#2563eb";
-        ctx.fillRect(x, Math.max(0, y - 16), tw, 15);
+        const tw = Math.max(box.tw, Math.ceil(ctx.measureText(label).width) + 8);
+        ctx.fillStyle = isDragged ? "#d97706" : isDropTarget ? "#10b981" : isActive ? "#ef4a4a" : "#2563eb";
+        ctx.fillRect(x, box.badgeY, tw, 15);
         ctx.fillStyle = "#ffffff";
         ctx.textBaseline = "middle";
         ctx.fillText(label, x + 4, Math.max(8, y - 8));

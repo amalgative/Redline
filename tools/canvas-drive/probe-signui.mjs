@@ -94,43 +94,37 @@ await page.evaluate(() => {
 
 const invokes = () => page.evaluate(() => window.__probeInvokes.map((i) => ({ ...i })));
 
-d.check(await d.openPanel("Signatures"), "the Signatures panel opened");
-await page.waitForTimeout(1500);
+// Open Sign Document dialog (Document ▸ Signatures ▸ Sign Document…) after Tauri stub is installed.
+await page.getByRole("button", { name: "Document", exact: true }).click();
+await page.waitForTimeout(300);
+await page.locator(".menu-parent").filter({ has: page.locator(".menu-label", { hasText: /^Signatures$/ }) }).first().hover();
+await page.waitForTimeout(350);
+const signMenu = page.locator(".menu-submenu .menu-item").filter({ has: page.locator(".menu-label", { hasText: /^Sign Document…$/ }) }).first();
+d.check((await signMenu.count()) === 1, "Document ▸ Signatures ▸ Sign Document… is on the menu");
+await signMenu.click();
+await page.waitForTimeout(1200);
 
-/* ⚠ THE CONTROL: the panel asked for the ID list. Without this, every check
-   below could pass against a panel that never spoke to Rust at all. */
+/* ⚠ THE CONTROL: the dialog asked for the ID list. Without this, every check
+   below could pass against a dialog that never spoke to Rust at all. */
 const onMount = await invokes();
 d.check(
   onMount.some((i) => i.cmd === "id_list"),
-  `THE CONTROL — the panel asked Rust for the ID list (${onMount.map((i) => i.cmd).join(", ") || "nothing"})`,
+  `THE CONTROL — the dialog asked Rust for the ID list (${onMount.map((i) => i.cmd).join(", ") || "nothing"})`,
 );
 
-/* ── press Sign… on the ID ────────────────────────────────────────────────── */
+d.check(
+  (await page.locator(".modal option", { hasText: /CN=Probe Signer/ }).count()) > 0,
+  "the ID from Rust is listed in the Sign Document dialog",
+);
 
-const signBtn = page.locator("button", { hasText: /^Sign…$/ }).first();
-d.check((await signBtn.count()) > 0, "the ID from Rust is listed, with a Sign… button");
-await signBtn.click();
-await page.waitForTimeout(600);
-
-const passField = page.locator('input[aria-label="Passphrase for the digital ID"]').first();
-d.check((await passField.count()) > 0, "…and it opens a passphrase field");
+const passField = page.locator('input[aria-label="Digital ID passphrase"]').first();
+d.check((await passField.count()) > 0, "…and it shows a passphrase field");
 d.check(
   (await passField.getAttribute("type")) === "password",
   "…which is a PASSWORD field, so a passphrase is not shown on a shared screen",
 );
 
-/**
- * ⚠⚠ The Sign button must be REFUSED with no passphrase. A signing attempt with
- * an empty one reaches Rust, fails to open the PKCS#12, and reports a decryption
- * error — which reads as a broken digital ID rather than an empty box.
- */
-/**
- * ⚠ The button says **"Choose where to save…"**, not "Sign" — because the save
- * dialog comes FIRST and the signature happens after a path is picked. The
- * probe's first version looked for `/^Sign$/` and reported the button missing;
- * the label is the honest one and the probe was wrong about the flow.
- */
-const goBtn = page.locator(".pnl-toolbar button", { hasText: /^Choose where to save…$/ }).first();
+const goBtn = page.locator(".modal .modal-foot button", { hasText: /^Sign & Save…$/ }).first();
 d.check((await goBtn.count()) > 0, "there is a button to start the signing save");
 d.check(await goBtn.isDisabled(), "⚠⚠ …REFUSED while the passphrase is empty");
 
@@ -204,7 +198,7 @@ if (signCall) {
  * shared machine. Asserted rather than trusted.
  */
 const leftBehind = await page.evaluate(() => {
-  const el = document.querySelector('input[aria-label="Passphrase for the digital ID"]');
+  const el = document.querySelector('input[aria-label="Digital ID passphrase"]');
   return el ? el.value : "(the field is gone)";
 });
 d.check(

@@ -21,11 +21,15 @@ export function hitFormField(
   page: number,
   p: Point,
   includeSignature: boolean,
+  includeActionButtons = false,
 ): FormField | undefined {
   for (let i = fields.length - 1; i >= 0; i--) {
     const f = fields[i];
     if (f.page !== page || f.hidden) continue;
-    if (!includeSignature && (f.type === "signature" || f.type === "button")) continue;
+    if (!includeSignature) {
+      if (f.type === "signature") continue;
+      if (f.type === "button" && !(includeActionButtons && f.buttonJs)) continue;
+    }
     if (p.x >= f.x && p.x <= f.x + f.width && p.y >= f.y && p.y <= f.y + f.height) return f;
   }
   return undefined;

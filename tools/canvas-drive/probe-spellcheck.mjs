@@ -63,7 +63,7 @@ await d.page.waitForTimeout(800);
 
 await d.page.getByRole("button", { name: "Document", exact: true }).click();
 await d.page.waitForTimeout(400);
-const item = d.page.getByRole("button", { name: /Check Spelling/ });
+const item = d.page.getByRole("menuitem", { name: /Check Spelling/ });
 d.check((await item.count()) > 0, "§356 — the Document menu offers Check Spelling");
 await item.click();
 await d.page.waitForTimeout(1800); // the ~1 MB dictionary chunk loads on first use
@@ -339,7 +339,7 @@ if (fc) {
 
 await d.page.getByRole("button", { name: "Document", exact: true }).click();
 await d.page.waitForTimeout(400);
-await d.page.getByRole("button", { name: /Check Spelling/ }).click();
+await d.page.getByRole("menuitem", { name: /Check Spelling/ }).click();
 await d.page.waitForTimeout(2000);
 
 const dlg = d.page.getByRole("dialog", { name: /Check Spelling/ });

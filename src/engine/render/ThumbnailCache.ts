@@ -14,7 +14,7 @@ export type ThumbRenderFn = (index: number, targetWidthPx: number) => Promise<Bl
  */
 export class ThumbnailCache {
   private readonly render: ThumbRenderFn;
-  private readonly maxEntries: number;
+  private maxEntries: number;
   private readonly urls = new Map<number, string>();
   /** Pages queued or in-flight, mapped to their requested target width. */
   private readonly pending = new Map<number, number>();
@@ -38,6 +38,18 @@ export class ThumbnailCache {
       this.urls.set(index, url);
     }
     return url;
+  }
+
+  /** Resize the maximum number of cached thumbnails and evict oldest LRU entries cleanly. */
+  setMaxEntries(maxEntries: number): void {
+    this.maxEntries = Math.max(8, Math.floor(maxEntries));
+    while (this.urls.size > this.maxEntries) {
+      const oldestKey = this.urls.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldestUrl = this.urls.get(oldestKey);
+      this.urls.delete(oldestKey);
+      if (oldestUrl !== undefined) URL.revokeObjectURL(oldestUrl);
+    }
   }
 
   /**

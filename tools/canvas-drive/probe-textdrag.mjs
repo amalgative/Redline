@@ -114,7 +114,7 @@ const d = await open();
 async function runDrag(mode) {
   await d.page.getByRole("button", { name: "View", exact: true }).click();
   await d.page.waitForTimeout(300);
-  const item = d.page.getByRole("button", { name: /Scroll Through Pages/ }).first();
+  const item = d.page.getByRole("menuitem", { name: /Scroll Through Pages/ }).first();
   if (!(await item.count())) return null;
   await item.click();
   await d.page.waitForTimeout(5000);

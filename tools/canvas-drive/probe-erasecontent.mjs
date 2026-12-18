@@ -76,7 +76,7 @@ const activeTool = () =>
 async function menu(top, ...items) {
   await page.getByRole("button", { name: top, exact: true }).click();
   for (let i = 0; i < items.length; i++) {
-    const row = page.getByRole("button", { name: new RegExp(`^${items[i]}\\s*(▸)?(\\s+\\S+)?$`) }).first();
+    const row = page.getByRole("menuitem", { name: new RegExp(`^${items[i]}\\s*(▸)?(\\s+\\S+)?$`) }).first();
     if (i < items.length - 1) await row.hover();
     else await row.click();
   }
@@ -84,7 +84,7 @@ async function menu(top, ...items) {
 
 /** A row inside the open menu, without clicking it. */
 async function row(label) {
-  const el = page.getByRole("button", { name: new RegExp(`^${label}`) }).first();
+  const el = page.getByRole("menuitem", { name: new RegExp(`^${label}`) }).first();
   return (await el.count()) > 0 ? el : null;
 }
 
@@ -140,7 +140,7 @@ d.check(undoRow !== null && (await rowDisabled(undoRow)), "⚠ THE CONTROL — U
  * `run()` returns before `setOpen(null)` on a disabled row, so the menu staying
  * OPEN is itself the evidence that the click was refused.
  */
-if (undoRow) await undoRow.click();
+if (undoRow) await undoRow.click({ force: true });
 await page.waitForTimeout(300);
 d.check(
   (await page.evaluate(() => document.querySelector(".menubar-notice")?.textContent?.trim() ?? "")) === "",

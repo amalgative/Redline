@@ -67,7 +67,7 @@ d.check(
 );
 
 /* Give the tool a fill, through its own control. */
-await page.locator('[aria-label="Fill colour"]').first().click();
+await page.locator('[aria-label="Fill color"]').first().click();
 await page.waitForTimeout(400);
 const swatch = page.locator(".colorfield-sw").first();
 d.check(await swatch.isVisible(), "the Fill colour field offers swatches");

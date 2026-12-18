@@ -14,6 +14,8 @@ import { preflight, type PreflightFinding } from "../preflight/rules";
 import { pdfText, readPdfText } from "../pdfText";
 import { authorA11yMetadata } from "./authorMetadata";
 import { segmentPageStream, type StreamRect } from "./segmentPageStream";
+import { buildAutoTagPlan, segmentPageWithAutoTags } from "./autoTagStructure";
+import type { ReadingBlock } from "./readingOrder";
 
 /**
  * **Save a Tagged Copy** — `spec.md` §34.6, Phase 1: *the sheet as a described figure.*
@@ -101,6 +103,13 @@ export interface TagOptions {
    * label).
    */
   titleBlockTexts?: readonly (string | null | undefined)[];
+  /**
+   * Phase 4: heuristic document structure auto-tagging (`/H1`–`/H3`, `/P`, `/L`/`/LI`,
+   * `/Table`/`/TR`/`/TH`/`/TD`, `/Figure`, and repeating header/footer `/Artifact`).
+   */
+  autoTagStructure?: boolean;
+  /** Optional user-reordered Reading Order blocks by 0-based page index. */
+  customOrderByPage?: Record<number, readonly ReadingBlock[]>;
 }
 
 export interface TagReport {
@@ -125,6 +134,16 @@ export interface TagReport {
   titleBlockPages?: number;
   /** Total leading `/P` elements extracted from `titleBlockRect`. */
   titleBlockRuns?: number;
+  /** True when heuristic document structure auto-tagging ran. */
+  heuristicTagged?: boolean;
+  /** Total `/H1`–`/H3` headings generated under heuristic auto-tagging. */
+  headingsTagged?: number;
+  /** Total `/Table` elements generated under heuristic auto-tagging. */
+  tablesTagged?: number;
+  /** Total `/L` lists generated under heuristic auto-tagging. */
+  listsTagged?: number;
+  /** Total header/footer `/Artifact` runs marked under heuristic auto-tagging. */
+  artifactsTagged?: number;
 }
 
 export type TagOutcome =
@@ -355,12 +374,37 @@ export async function tagForAccessibility(bytes: ArrayBuffer, opts: TagOptions):
   const nums: PDFObject[] = [];
   let nextKey = 0;
   const report: TagReport = { pages: 0, annotations: 0, links: 0, widgets: 0, unlabelledWidgets: [], defaultDescriptions: [], artifactPages, notes: [...meta.refusals] };
-  const segmentText = Boolean(opts.exposeTextRuns || opts.titleBlockRect);
+  const segmentText = Boolean(opts.exposeTextRuns || opts.titleBlockRect || opts.autoTagStructure);
+  const autoTagEnabled = Boolean(opts.autoTagStructure && !opts.titleBlockRect);
   const remainingArtifacts = new Set(artifactPages);
   let textRuns = 0;
   let titleBlockPages = 0;
   let titleBlockRuns = 0;
+  let headingsTagged = 0;
+  let tablesTagged = 0;
+  let listsTagged = 0;
+  let artifactsTagged = 0;
   let anySegmented = false;
+  let anyHeuristic = false;
+
+  const autoPlans = autoTagEnabled
+    ? buildAutoTagPlan(
+        doc.getPages().map((pg) => {
+          const prev = pg.node.get(PDFName.of("Contents"));
+          const raw = contentBytes(doc, prev);
+          const { width, height } = pg.getSize();
+          const resFonts = pg.node.Resources()?.lookupMaybe(PDFName.of("Font"), PDFDict);
+          const isBoldFont = (fontResName: string) => {
+            const fRef = resFonts?.get(PDFName.of(fontResName));
+            const fDict = fRef ? ctx.lookupMaybe(fRef, PDFDict) : undefined;
+            const base = fDict?.get(PDFName.of("BaseFont"))?.toString() ?? "";
+            return /bold|black|heavy|demi|semibold/i.test(base);
+          };
+          return { raw, width, height, isBoldFont };
+        }),
+        opts.customOrderByPage,
+      )
+    : null;
 
   doc.getPages().forEach((page, i) => {
     const label = labelOf(i);
@@ -371,26 +415,110 @@ export async function tagForAccessibility(bytes: ArrayBuffer, opts: TagOptions):
     const typed = opts.sheetDescriptions?.[i]?.trim();
     const prev = page.node.get(PDFName.of("Contents"));
 
-    const addPara = (mcid: number, parentMap: PDFRef[]) => {
+    const addLeaf = (sTag: string, parent: PDFRef, mcid: number, parentMap: PDFRef[], targetKids: PDFRef[]): PDFRef => {
       const ref = ctx.register(
         ctx.obj({
           Type: PDFName.of("StructElem"),
-          S: PDFName.of("P"),
-          P: sect,
+          S: PDFName.of(sTag),
+          P: parent,
           Pg: page.ref,
           K: PDFNumber.of(mcid),
         }),
       );
-      kids.push(ref);
+      targetKids.push(ref);
       parentMap[mcid] = ref;
+      return ref;
     };
+    const addPara = (mcid: number, parentMap: PDFRef[]) => addLeaf("P", sect, mcid, parentMap, kids);
 
-    const seg = segmentText ? segmentPageStream(contentBytes(doc, prev), opts.titleBlockRect ?? null) : null;
-    if (seg && seg.fallback) {
+    const autoPlan = autoPlans?.[i] ?? null;
+    const autoSeg = autoPlan ? segmentPageWithAutoTags(contentBytes(doc, prev), autoPlan) : null;
+    const seg = !autoSeg && segmentText ? segmentPageStream(contentBytes(doc, prev), opts.titleBlockRect ?? null) : null;
+    if (autoSeg && autoSeg.fallback) {
+      report.notes.push(`Sheet ${label}: ${autoSeg.reason}`);
+    } else if (seg && seg.fallback) {
       report.notes.push(`Sheet ${label}: ${seg.reason}`);
     }
 
-    if (seg && !seg.fallback && seg.nextMcid > 0) {
+    if (autoPlan && autoSeg && !autoSeg.fallback && autoSeg.nextMcid > 0) {
+      anySegmented = true;
+      anyHeuristic = true;
+      if (!autoSeg.hasArtifactInsideFigure) remainingArtifacts.delete(i);
+      const streamRef = ctx.register(ctx.flateStream(autoSeg.bytes));
+      page.node.set(PDFName.of("Contents"), ctx.obj([streamRef]));
+
+      const pageParents: PDFRef[] = new Array(autoSeg.nextMcid);
+      for (const el of autoPlan.elements) {
+        if (el.kind === "heading") {
+          const mcid = autoSeg.mcidOfRun.get(el.runIndex);
+          if (mcid !== undefined) addLeaf(`H${el.level}`, sect, mcid, pageParents, kids);
+        } else if (el.kind === "paragraph") {
+          const mcid = autoSeg.mcidOfRun.get(el.runIndex);
+          if (mcid !== undefined) addLeaf("P", sect, mcid, pageParents, kids);
+        } else if (el.kind === "list") {
+          const listRef = ctx.nextRef();
+          const liRefs: PDFRef[] = [];
+          for (const li of el.items) {
+            const mcid = autoSeg.mcidOfRun.get(li.runIndex);
+            if (mcid !== undefined) addLeaf("LI", listRef, mcid, pageParents, liRefs);
+          }
+          if (liRefs.length > 0) {
+            ctx.assign(listRef, ctx.obj({ Type: PDFName.of("StructElem"), S: PDFName.of("L"), P: sect, K: liRefs }));
+            kids.push(listRef);
+          }
+        } else if (el.kind === "table") {
+          const tableRef = ctx.nextRef();
+          const trRefs: PDFRef[] = [];
+          for (const row of el.table.rows) {
+            const trRef = ctx.nextRef();
+            const cellRefs: PDFRef[] = [];
+            for (const cell of row) {
+              const mcid = autoSeg.mcidOfRun.get(cell.runIndex);
+              if (mcid !== undefined) addLeaf(cell.isHeader ? "TH" : "TD", trRef, mcid, pageParents, cellRefs);
+            }
+            if (cellRefs.length > 0) {
+              ctx.assign(trRef, ctx.obj({ Type: PDFName.of("StructElem"), S: PDFName.of("TR"), P: tableRef, K: cellRefs }));
+              trRefs.push(trRef);
+            }
+          }
+          if (trRefs.length > 0) {
+            ctx.assign(tableRef, ctx.obj({ Type: PDFName.of("StructElem"), S: PDFName.of("Table"), P: sect, K: trRefs }));
+            kids.push(tableRef);
+          }
+        } else if (el.kind === "figure" && autoSeg.figureMcids.length > 0) {
+          if (!typed) report.defaultDescriptions.push(i);
+          const figureK =
+            autoSeg.figureMcids.length === 1
+              ? PDFNumber.of(autoSeg.figureMcids[0])
+              : ctx.obj(autoSeg.figureMcids.map((m) => PDFNumber.of(m)));
+          const figure = ctx.register(
+            ctx.obj({
+              Type: PDFName.of("StructElem"),
+              S: PDFName.of("Figure"),
+              P: sect,
+              Pg: page.ref,
+              K: figureK,
+              Alt: text(typed || defaultSheetDescription(label)),
+            }),
+          );
+          kids.push(figure);
+          for (const m of autoSeg.figureMcids) pageParents[m] = figure;
+        }
+      }
+      for (let m = 0; m < autoSeg.nextMcid; m++) {
+        if (!pageParents[m]) addLeaf("P", sect, m, pageParents, kids);
+      }
+
+      textRuns += autoSeg.mcidOfRun.size;
+      headingsTagged += autoPlan.headings;
+      tablesTagged += autoPlan.tables;
+      listsTagged += autoPlan.lists;
+      artifactsTagged += autoPlan.artifacts;
+
+      page.node.set(PDFName.of("StructParents"), PDFNumber.of(nextKey));
+      nums.push(PDFNumber.of(nextKey), ctx.obj(pageParents));
+      nextKey++;
+    } else if (seg && !seg.fallback && seg.nextMcid > 0) {
       anySegmented = true;
       if (!seg.hasArtifactInsideFigure) remainingArtifacts.delete(i);
       const streamRef = ctx.register(ctx.flateStream(seg.bytes));
@@ -558,6 +686,13 @@ export async function tagForAccessibility(bytes: ArrayBuffer, opts: TagOptions):
     if (opts.titleBlockRect) {
       report.titleBlockPages = titleBlockPages;
       report.titleBlockRuns = titleBlockRuns;
+    }
+    if (anyHeuristic) {
+      report.heuristicTagged = true;
+      report.headingsTagged = headingsTagged;
+      report.tablesTagged = tablesTagged;
+      report.listsTagged = listsTagged;
+      report.artifactsTagged = artifactsTagged;
     }
   }
 

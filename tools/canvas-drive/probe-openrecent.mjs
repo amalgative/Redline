@@ -26,7 +26,7 @@ await page.waitForTimeout(1200);
 async function chooseMenu(top, label) {
   await page.getByRole("button", { name: top, exact: true }).click();
   await page.waitForTimeout(300);
-  const item = page.getByRole("button", { name: label }).first();
+  const item = page.getByRole("menuitem", { name: label }).first();
   if (!(await item.count())) {
     await page.keyboard.press("Escape");
     return false;
@@ -89,6 +89,18 @@ const copy = entry
   : null;
 d.check(!!copy?.hasPdf && !!copy?.hasDoc, `the save kept a PDF copy AND markups in browser storage — ${JSON.stringify(copy)}`);
 
+/* ── close first so Open Recent reopens rather than deduplicating the active tab ─ */
+if (entry) {
+  const tab = page.locator(".dv-default-tab").filter({ hasText: /\.pdf$/i }).first();
+  if (await tab.count()) await tab.locator(".dv-default-tab-action").first().click();
+  else await page.locator(".dv-default-tab-action").first().click();
+  await page.waitForTimeout(400);
+  const discard = page.locator(".modal button", { hasText: /^Discard$/ }).first();
+  if (await discard.isVisible().catch(() => false)) await discard.click();
+  await page.waitForTimeout(600);
+}
+const afterClose = await state();
+
 /* ── Open Recent ▸ that document ─────────────────────────────────────────── */
 
 if (entry) {
@@ -109,7 +121,7 @@ if (entry) {
 }
 const reopened = await state();
 d.check(reopened.error === null, `⚠⚠ no error — got ${JSON.stringify(reopened.error)}`);
-d.check(reopened.count === saved.count + 1, `⚠⚠⚠ Open Recent OPENED a document (${saved.count} → ${reopened.count})`);
+d.check(reopened.count === afterClose.count + 1, `⚠⚠⚠ Open Recent OPENED a document (${afterClose.count} → ${reopened.count})`);
 d.check(
   reopened.activeMarkups === before.activeMarkups,
   `⚠⚠⚠ …and it is the SAVED copy: its markups came back (${reopened.activeMarkups} of ${before.activeMarkups}) — the server never had this document`,

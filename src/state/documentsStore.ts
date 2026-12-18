@@ -18,12 +18,15 @@ export interface Document {
 interface DocumentsStore {
   documents: Document[];
   activeDocId: string | null;
+  /** Last active dockview document pane id (survives focusing chrome/tool side panels). */
+  activePaneId: string | null;
   addDocument: (doc: Document) => void;
   removeDocument: (id: string) => void;
   updateDocument: (id: string, patch: Partial<Document>) => void;
   /** Navigate a document to a page (clamped to its page range). */
   setCurrentPage: (id: string, page: number) => void;
   setActiveDoc: (id: string | null) => void;
+  setActivePane: (paneId: string | null) => void;
   getActive: () => Document | null;
 }
 
@@ -34,6 +37,7 @@ interface DocumentsStore {
 export const useDocumentsStore = create<DocumentsStore>((set, get) => ({
   documents: [],
   activeDocId: null,
+  activePaneId: null,
   addDocument: (doc) =>
     set((s) => ({
       documents: [...s.documents.filter((d) => d.id !== doc.id), doc],
@@ -53,7 +57,9 @@ export const useDocumentsStore = create<DocumentsStore>((set, get) => ({
         d.id === id ? { ...d, currentPage: Math.max(0, Math.min(d.pageCount - 1, page)) } : d,
       ),
     })),
-  setActiveDoc: (activeDocId) => set({ activeDocId }),
+  setActiveDoc: (activeDocId) =>
+    set((s) => ({ activeDocId, activePaneId: activeDocId ? s.activePaneId : null })),
+  setActivePane: (activePaneId) => set({ activePaneId }),
   getActive: () => {
     const { documents, activeDocId } = get();
     return documents.find((d) => d.id === activeDocId) ?? null;

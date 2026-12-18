@@ -1,6 +1,7 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useDocumentsStore } from "../../state/documentsStore";
 import {
+  currentPlanroomSession,
   jumpToPlanroomChatRef,
   loadOlderPlanroomChat,
   sendPlanroomChat,
@@ -26,6 +27,25 @@ export function PlanroomChatSection() {
   const chatError = usePlanroomStore((s) => s.chatError);
   const selfIdentity = usePlanroomStore((s) => s.selfIdentity);
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
+  const [invitees, setInvitees] = useState<{ email: string; role: string }[]>([]);
+
+  useEffect(() => {
+    if (!summary?.planroomId) {
+      setInvitees([]);
+      return;
+    }
+    const sess = currentPlanroomSession();
+    if (!sess) return;
+    let cancelled = false;
+    void sess.listInvites().then((res) => {
+      if (!cancelled && res.ok) {
+        setInvitees(res.value.invites.map((inv) => ({ email: inv.email, role: inv.role })));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [summary?.planroomId]);
 
   const currentUser = selfIdentity || null;
 
@@ -44,11 +64,14 @@ export function PlanroomChatSection() {
         if (v.author) out.push({ id: v.author, name: v.author });
       }
     }
+    for (const inv of invitees) {
+      if (inv.email) out.push({ id: inv.email, name: inv.email, role: inv.role });
+    }
     for (const m of chat) {
       out.push({ id: m.sender || m.senderName, name: m.senderName });
     }
     return out;
-  }, [summary, controlPeers, rooms, histories, chat]);
+  }, [summary, controlPeers, rooms, histories, invitees, chat]);
 
   if (!summary) return null;
 

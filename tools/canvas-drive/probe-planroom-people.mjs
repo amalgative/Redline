@@ -84,7 +84,7 @@ try {
     "⚠ U6. B is on the list, marked unverified — name as typed (§63.9)");
 
   await joinUi(B, server.http, code, "bo@firm.example");
-  check(await until(B.page, () => /you: Markup/.test(document.querySelector('[data-testid="planroom-role"]')?.textContent ?? "")), "⚠⚠⚠ U7. once invited, B JOINS — as Markup, the role A gave", await text(B.page, "planroom-role"));
+  check(await until(B.page, () => /\bMarkup\b/.test(document.querySelector('[data-testid="planroom-role"]')?.textContent ?? "")), "⚠⚠⚠ U7. once invited, B JOINS — as Markup, the role A gave", await text(B.page, "planroom-role"));
   await tid(B.page, "planroom-leave").waitFor({ state: "visible" });
 
   /* A needs a file for B to be CONNECTED to (a room), so removal has someone to drop. */

@@ -52,7 +52,7 @@ try {
   await openCollabPanel(A.page);
   await A.page.locator('[data-testid="huddle-mine-row"] .pnl-linkbtn').first().click();
   await tid(A.page, "huddle-join-go").click();
-  const aIn = await until(A.page, () => /you: Host/.test(document.querySelector('[data-testid="huddle-state"]')?.textContent ?? ""));
+  const aIn = await until(A.page, () => /\bHost\b/.test(document.querySelector('[data-testid="huddle-state"]')?.textContent ?? ""));
   check(aIn, "P0. the host rejoins from My Huddles, as host");
 
   B = await open();
@@ -62,13 +62,13 @@ try {
   await tid(B.page, "huddle-join-code").fill(h.body.code);
   await tid(B.page, "huddle-join-identity").fill("bo@firm.example");
   await tid(B.page, "huddle-join-go").click();
-  const bIn = await until(B.page, () => /you: Markup/.test(document.querySelector('[data-testid="huddle-state"]')?.textContent ?? ""));
+  const bIn = await until(B.page, () => /\bMarkup\b/.test(document.querySelector('[data-testid="huddle-state"]')?.textContent ?? ""));
   check(bIn, "P0b. a second person joins by code, as Markup");
 
   await until(B.page, () => document.querySelectorAll('[data-testid="huddle-doc-row"]').length === 2);
   const aOrder = await docOrder(A.page), bOrder = await docOrder(B.page);
   check(aOrder.length === 2 && JSON.stringify(aOrder) === JSON.stringify(bOrder), "P1. both see the same two documents, in the same order", `A ${JSON.stringify(aOrder)} B ${JSON.stringify(bOrder)}`);
-  check((await B.page.locator('[data-testid="huddle-doc-row"] [role="combobox"]').count()) === 0 && (await B.page.locator('[data-testid="huddle-doc-up"]').count()) === 0,
+  check((await B.page.locator('[data-testid="huddle-doc-row"] [role="combobox"]').count()) === 0 && (await B.page.locator('[data-testid="huddle-doc-actions"]').count()) === 0,
     "⚠ P2. the document manager is NOT offered to a Markup attendee");
 
   /*
@@ -94,7 +94,8 @@ try {
   check(/your open copy, not downloaded/.test(openNote), "P3b. …and the row SAYS so, with why", openNote);
 
   /* The host reorders: A-101 down. */
-  await A.page.locator('[data-testid="huddle-doc-row"][data-doc="A-101"] [data-testid="huddle-doc-down"]').click();
+  await A.page.locator('[data-testid="huddle-doc-row"][data-doc="A-101"] [data-testid="huddle-doc-actions"]').click();
+  await A.page.locator('[role="menu"].context-menu [role="menuitem"]', { hasText: /^Move down$/ }).first().click();
   const reordered = await until(B.page, () => [...document.querySelectorAll('[data-testid="huddle-doc-row"]')].map((e) => e.getAttribute("data-doc")).join() === "A-102,A-101");
   check(reordered, "⚠⚠ P4. the host's REORDER reaches the other client, live", JSON.stringify(await docOrder(B.page)));
 

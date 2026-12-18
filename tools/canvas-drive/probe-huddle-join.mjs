@@ -72,11 +72,11 @@ try {
   const title = (await tid(page, "huddle-title").textContent().catch(() => ""))?.trim();
   const state = (await tid(page, "huddle-state").textContent().catch(() => ""))?.trim();
   check(title === "Level 3 review", "J8. a right join lands on the Huddle — its title from the control room", `"${title}"`);
-  check(/you: Markup/.test(state ?? ""), "J9. …with the person's role", `"${state}"`);
+  check(/\bMarkup\b/.test(state ?? ""), "J9. …with the person's role", `"${state}"`);
   await page.waitForFunction(() => [...document.querySelectorAll('[data-testid="huddle-person"]')].some((e) => e.textContent?.includes("bo@firm.example")), null, { timeout: 8000 }).catch(() => {});
   const me = page.locator('[data-testid="huddle-person"]').filter({ hasText: "bo@firm.example" }).first();
   const badge = (await me.locator('[data-testid="huddle-person-verified"]').textContent().catch(() => ""))?.trim() ?? "";
-  check(/unverified/.test(badge), "⚠⚠ J10. §63.9 — a typed name is shown as UNVERIFIED, on screen", `"${badge}"`);
+  check(/unverified/i.test(badge), "⚠⚠ J10. §63.9 — a typed name is shown as UNVERIFIED, on screen", `"${badge}"`);
   check(await tid(page, "huddle-join").count() === 0, "J11. the dialog closed on success");
 } catch (e) {
   check(false, `the probe threw: ${e instanceof Error ? e.message : String(e)}`);

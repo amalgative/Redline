@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   evaluateCalculations,
   formatFieldValue,
+  orderCalculatedFields,
   parseCalcAction,
   parseFormatAction,
   parseNumericValue,
@@ -99,4 +100,18 @@ test("evaluateCalculations terminates safely on cyclic dependencies", () => {
   ]);
   const out = evaluateCalculations({ A: "1", B: "1", C: "1" }, specs);
   assert.ok(typeof out.A === "string" && out.A.length > 0);
+});
+
+test("orderCalculatedFields topologically sorts declarative + custom script dependencies and handles cycles", () => {
+  const specs = new Map<string, FieldActionSpec>([
+    ["Grand", { calculateJs: 'event.value = this.getField("SubTotal").value * 1.1;' }],
+    ["SubTotal", { calc: { op: "SUM", sources: ["LineA", "LineB"] } }],
+  ]);
+  assert.deepEqual(orderCalculatedFields(specs), ["SubTotal", "Grand"]);
+
+  const cyc = new Map<string, FieldActionSpec>([
+    ["X", { calculateJs: 'event.value = this.getField("Y").value;' }],
+    ["Y", { calculateJs: 'event.value = this.getField("X").value;' }],
+  ]);
+  assert.equal(orderCalculatedFields(cyc).length, 2);
 });

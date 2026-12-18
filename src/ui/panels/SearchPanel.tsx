@@ -50,46 +50,29 @@ import { addToMyTools } from "../../engine/toolbox/toolbox";
 import { boxFromHitRect, redactionFields } from "../../engine/redaction/redactionMark";
 import { currentAuthor } from "../../state/authorStore";
 import { useLinksStore } from "../../state/linksStore";
-import { matchRunsForPage, runSearch, searchRegex, type SearchHit, type SearchTarget } from "../../engine/search/textSearch";
+import { runSearch, searchRegex, type SearchHit, type SearchTarget } from "../../engine/search/textSearch";
+import {
+  FILE_DOC_PREFIX,
+  collectFolderFiles,
+  formatExternalSearchNote,
+  runExternalSearch,
+} from "../../engine/search/unopenedSearch";
+import { readUnopenedDocumentBytes, readUnopenedMarkups } from "../../ipc/readUnopenedDoc";
 import { searchTargetsForScope } from "../../engine/search/scope";
 import { resolvePageLabel } from "../../state/pageModelStore";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
 import { bus } from "../../ipc/bus";
-import { hasTauri, listDirectory, pickSaveDirectory, readPdfBytes } from "../../ipc/commands";
+import {
+  listDirectory,
+  pickFolder,
+} from "../../ipc/commands";
+import { browserDirDisplayPath } from "../../ipc/browserFiles";
 import { PdfJsRenderer } from "../../engine/render/PdfJsRenderer";
 import { useRecentFilesStore } from "../../state/recentFilesStore";
 import { useShell } from "../shell/ShellContext";
 import { useSetsStore } from "../../state/setsStore";
 import { Toggle } from "../common/Toggle";
 import { sortSetEntries } from "../../engine/sets/sets";
-
-const FILE_DOC_PREFIX = "file:";
-
-async function collectFolderPdfs(rootDir: string, recursive: boolean, limit = 500): Promise<string[]> {
-  const queue = [rootDir];
-  const seen = new Set<string>();
-  const pdfs: string[] = [];
-  while (queue.length > 0 && pdfs.length < limit) {
-    const dir = queue.shift()!;
-    if (seen.has(dir)) continue;
-    seen.add(dir);
-    let entries;
-    try {
-      entries = await listDirectory(dir);
-    } catch {
-      continue;
-    }
-    for (const entry of entries) {
-      if (entry.isDir) {
-        if (recursive && !seen.has(entry.path)) queue.push(entry.path);
-      } else if (/\.pdf$/i.test(entry.name)) {
-        pdfs.push(entry.path);
-        if (pdfs.length >= limit) break;
-      }
-    }
-  }
-  return pdfs;
-}
 
 /**
  * Search panel — Text and Visual search (Feature_list.md §1311-1420). Ctrl/Cmd+F
@@ -157,12 +140,14 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
     activeId,
     status,
     progress,
+    externalNote,
     setQuery,
     setScope,
     setFolderPath,
     setIncludeSubfolders,
     setOptions,
     setActive,
+    setExternalNote,
     begin,
     addHits,
     setProgress,
@@ -174,7 +159,6 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
   } = useSearchStore();
   const shell = useShell();
   const recentFiles = useRecentFilesStore((s) => s.recent);
-  const desktop = hasTauri();
 
   /**
    * The result-row menu. ⚠ Distinct from `menuOpen` (the Check Options
@@ -244,6 +228,42 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
   const [showTemplates, setShowTemplates] = useState(false);
   const [templateName, setTemplateName] = useState("");
   const [autoLinkLegend, setAutoLinkLegend] = useState(true);
+  const [visibleLimit, setVisibleLimit] = useState(200);
+  const pendingHitsRef = useRef<SearchHit[]>([]);
+  const flushTimerRef = useRef<number | null>(null);
+
+  const flushQueuedHits = () => {
+    if (flushTimerRef.current !== null) {
+      window.clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
+    if (pendingHitsRef.current.length > 0) {
+      addHits(pendingHitsRef.current.splice(0));
+    }
+  };
+
+  const queueHits = (hits: SearchHit[]) => {
+    if (!hits.length) return;
+    pendingHitsRef.current.push(...hits);
+    if (flushTimerRef.current === null) {
+      flushTimerRef.current = window.setTimeout(() => {
+        flushTimerRef.current = null;
+        if (pendingHitsRef.current.length > 0) {
+          addHits(pendingHitsRef.current.splice(0));
+        }
+      }, 60);
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (flushTimerRef.current !== null) {
+        window.clearTimeout(flushTimerRef.current);
+        flushTimerRef.current = null;
+      }
+      pendingHitsRef.current = [];
+    };
+  }, []);
   const activeTemplate = useMemo(
     () => templates.find((t) => t.id === activeTemplateId) ?? null,
     [templates, activeTemplateId],
@@ -682,114 +702,73 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
   const start = () => {
     if (!query.trim()) return;
     lastQueryRef.current = query;
+    pendingHitsRef.current = [];
+    if (flushTimerRef.current !== null) {
+      window.clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
+    setVisibleLimit(200);
     if (scope === "recents" || scope === "folder") {
-      if (!desktop) return;
-      const re = searchRegex(query, options);
-      if (!re) return;
+      if (!searchRegex(query, options)) return;
       let cancelled = false;
-      let openRun: { cancel: () => void } | null = null;
-      begin(
+      const staticPaths =
+        scope === "recents"
+          ? [...new Set(recentFiles.map((r) => r.path).filter((p) => /\.(pdf|amed)$/i.test(p)))]
+          : [];
+      const extRun = runExternalSearch(
+        query,
+        options,
+        staticPaths,
         {
-          cancel: () => {
-            cancelled = true;
-            openRun?.cancel();
+          openDocs: documents.map((d) => ({
+            id: d.id,
+            path: d.path,
+            amedPath: d.amedPath,
+            pageCount: d.pageCount,
+          })),
+          runOpenSearch: (openTargets, openCb) => runSearch(query, options, openTargets, openCb),
+          readPdfBytes: readUnopenedDocumentBytes,
+          loadMarkups: readUnopenedMarkups,
+          createRenderer: () => new PdfJsRenderer(),
+          ...(scope === "folder" && folderPath
+            ? {
+                resolveSources: () =>
+                  collectFolderFiles(folderPath, {
+                    recursive: includeSubfolders,
+                    isCancelled: () => cancelled,
+                    listDirectory,
+                  }),
+              }
+            : {}),
+        },
+        {
+          onHits: (hits) => queueHits(hits),
+          onProgress: (done, all) => setProgress(done, all),
+          onDone: (wasCancelled, summary) => {
+            flushQueuedHits();
+            setExternalNote(formatExternalSearchNote(summary));
+            finish(wasCancelled, extRun);
           },
         },
-        1,
       );
-      void (async () => {
-        try {
-          const paths =
-            scope === "recents"
-              ? [...new Set(recentFiles.map((r) => r.path).filter((p) => /\.pdf$/i.test(p)))]
-              : folderPath
-                ? await collectFolderPdfs(folderPath, includeSubfolders)
-                : [];
-          if (cancelled || paths.length === 0) {
-            finish(cancelled);
-            return;
-          }
-          const openByPath = new Map(documents.filter((d) => d.path).map((d) => [d.path!, d]));
-          const openTargets: SearchTarget[] = [];
-          const diskPaths: string[] = [];
-          for (const p of paths) {
-            const open = openByPath.get(p);
-            if (open) {
-              openTargets.push({ docId: open.id, pages: Array.from({ length: open.pageCount }, (_, i) => i) });
-            } else {
-              diskPaths.push(p);
-            }
-          }
-          let donePages = 0;
-          let totalPages = openTargets.reduce((n, t) => n + t.pages.length, 0) + diskPaths.length;
-          setProgress(0, Math.max(1, totalPages));
-
-          if (openTargets.length > 0 && !cancelled) {
-            await new Promise<void>((resolve) => {
-              const baseDone = donePages;
-              openRun = runSearch(query, options, openTargets, {
-                onHits: (hits) => addHits(hits),
-                onProgress: (d) => setProgress(baseDone + d, totalPages),
-                onDone: () => {
-                  donePages = baseDone + openTargets.reduce((n, t) => n + t.pages.length, 0);
-                  openRun = null;
-                  resolve();
-                },
-              });
-            });
-          }
-
-          for (const diskPath of diskPaths) {
-            if (cancelled) break;
-            const r = new PdfJsRenderer();
-            try {
-              const raw = await readPdfBytes(diskPath);
-              if (cancelled) break;
-              await r.load(raw.slice(0));
-              const count = r.pageCount();
-              totalPages += Math.max(0, count - 1);
-              setProgress(donePages, Math.max(1, totalPages));
-              const docKey = `${FILE_DOC_PREFIX}${diskPath}`;
-              for (let p = 0; p < count; p++) {
-                if (cancelled) break;
-                if (options.searchPages) {
-                  try {
-                    const runs = await r.getPageTextRuns(p);
-                    const pageHits = matchRunsForPage(
-                      docKey,
-                      p,
-                      runs,
-                      new RegExp(re.source, re.flags),
-                    );
-                    if (pageHits.length) addHits(pageHits);
-                  } catch {
-                    // malformed page stream must not abort folder/recent sweep
-                  }
-                }
-                donePages++;
-                setProgress(donePages, Math.max(1, totalPages));
-              }
-            } catch {
-              donePages++;
-              setProgress(donePages, Math.max(1, totalPages));
-            } finally {
-              r.destroy();
-            }
-          }
-          finish(cancelled);
-        } catch {
-          finish(cancelled);
-        }
-      })();
+      const origCancel = extRun.cancel;
+      extRun.cancel = () => {
+        cancelled = true;
+        origCancel();
+      };
+      begin(extRun, 1);
       return;
     }
 
     if (!targets.length) return;
     const total = targets.reduce((n, t) => n + t.pages.length, 0);
     const run = runSearch(query, options, targets, {
-      onHits: (hits) => addHits(hits),
+      onHits: (hits) => queueHits(hits),
       onProgress: (done, all) => setProgress(done, all),
-      onDone: (cancelled) => finish(cancelled),
+      onDone: (cancelled) => {
+        flushQueuedHits();
+        finish(cancelled, run);
+      },
     });
     begin(run, total);
   };
@@ -879,7 +858,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
   const goTo = (h: SearchHit) => {
     setActive(h.id);
     if (h.docId.startsWith(FILE_DOC_PREFIX)) {
-      shell.openRecent(h.docId.slice(FILE_DOC_PREFIX.length));
+      void shell.openRecent(h.docId.slice(FILE_DOC_PREFIX.length), h.page, h.bounds);
       return;
     }
     useDocumentsStore.getState().setActiveDoc(h.docId);
@@ -895,8 +874,9 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
     if (next) goTo(next);
   };
 
-  // Results are grouped by document, then page (§1362).
-  const groups = useMemo(() => groupResults(results, documents), [results, documents]);
+  // Results are grouped by document, then page (§1362), windowed to keep large bid sets responsive.
+  const visibleResults = useMemo(() => results.slice(0, visibleLimit), [results, visibleLimit]);
+  const groups = useMemo(() => groupResults(visibleResults, documents), [visibleResults, documents]);
   const multiDoc = groups.length > 1;
 
   return (
@@ -1366,27 +1346,21 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
               : "No Set is open. Create one in the Sets panel."}
           </p>
         )}
-        {scope === "recents" && !desktop && (
-          <p className="pnl-note">Searching Recent files requires the desktop app.</p>
+        {scope === "recents" && !recentFiles.some((r) => /\.(pdf|amed)$/i.test(r.path)) && (
+          <p className="pnl-note">No recent PDF or .amed files recorded yet.</p>
         )}
-        {scope === "recents" && desktop && !recentFiles.some((r) => /\.pdf$/i.test(r.path)) && (
-          <p className="pnl-note">No recent PDF files recorded yet.</p>
-        )}
-        {scope === "folder" && !desktop && (
-          <p className="pnl-note">Searching a folder requires the desktop app.</p>
-        )}
-        {scope === "folder" && desktop && (
+        {scope === "folder" && (
           <div className="pnl-toolbar">
             <button
               className="tool"
-              onClick={() => void pickSaveDirectory().then((dir) => dir && setFolderPath(dir))}
+              onClick={() => void pickFolder().then((dir) => dir && setFolderPath(dir))}
               title="Pick a folder of PDFs to search"
             >
               Choose Folder…
             </button>
             {folderPath && (
-              <span className="pnl-search-src" title={folderPath}>
-                {folderPath.split(/[\\/]/).pop() || folderPath}
+              <span className="pnl-search-src" title={browserDirDisplayPath(folderPath)}>
+                {browserDirDisplayPath(folderPath).split(/[\\/]/).pop() || browserDirDisplayPath(folderPath)}
               </span>
             )}
           </div>
@@ -1442,8 +1416,8 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
             label="Include Sub-Folders"
             checked={includeSubfolders}
             onChange={setIncludeSubfolders}
-            disabled={scope !== "folder" || !desktop}
-            note={scope === "folder" ? (desktop ? undefined : "desktop app") : "Folder scope"}
+            disabled={scope !== "folder"}
+            note={scope === "folder" ? undefined : "Folder scope"}
             title="Recurse into nested subfolders when searching a Folder"
           />
         </div>)}
@@ -1455,9 +1429,9 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
             disabled={
               !query.trim() ||
               (scope === "recents"
-                ? !desktop || !recentFiles.some((r) => /\.pdf$/i.test(r.path))
+                ? !recentFiles.some((r) => /\.(pdf|amed)$/i.test(r.path))
                 : scope === "folder"
-                  ? !desktop || !folderPath
+                  ? !folderPath
                   : !targets.length)
             }
           >
@@ -1665,16 +1639,27 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
               );
             })
           )
-        ) : !activeDoc ? (
+        ) : !activeDoc && scope !== "recents" && scope !== "folder" ? (
           <p className="pnl-note">Open a document to search it.</p>
         ) : status === "idle" ? (
-          <p className="pnl-note">Enter text to search. (Scanned pages need OCR.)</p>
+          <p className="pnl-note">
+            {scope === "folder" && !folderPath
+              ? "Choose a folder above, then enter text to search."
+              : "Enter text to search. (Scanned pages need OCR.)"}
+          </p>
         ) : results.length === 0 && status !== "running" ? (
-          <p className="pnl-note">No results for “{query}”.</p>
+          <>
+            <p className="pnl-note">No results for “{query}”.</p>
+            {externalNote && <p className="pnl-note">{externalNote}</p>}
+          </>
         ) : (
-          groups.map((g) => (
+          <>
+            {externalNote && status !== "running" && <p className="pnl-note">{externalNote}</p>}
+            {groups.map((g) => (
             <div key={g.docId} className="pnl-search-group">
-              {multiDoc && <div className="pnl-subhead">{g.name}</div>}
+              {(multiDoc || scope === "recents" || scope === "folder") && (
+                <div className="pnl-subhead">{g.name}</div>
+              )}
               <ul className="pnl-search-results" role="list">
                 {g.hits.map((h) => (
                   <li key={h.id} className="pnl-search-row">
@@ -1693,7 +1678,11 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                     ) : (
                       <span
                         className="pnl-search-check pnl-search-check--none"
-                        title="Bulk actions apply to page text only"
+                        title={
+                          h.docId.startsWith(FILE_DOC_PREFIX)
+                            ? "Open this file to run bulk actions on its hits"
+                            : "Bulk actions apply to page text only"
+                        }
                         aria-hidden="true"
                       />
                     )}
@@ -1727,7 +1716,20 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                 ))}
               </ul>
             </div>
-          ))
+            ))}
+            {results.length > visibleLimit && (
+              <div className="pnl-btnrow">
+                <button
+                  type="button"
+                  className="tool"
+                  data-testid="search-show-more"
+                  onClick={() => setVisibleLimit((n) => n + 200)}
+                >
+                  Show more results ({results.length - visibleLimit} remaining)
+                </button>
+              </div>
+            )}
+          </>
         )}
       </div>
       {rowMenu && (

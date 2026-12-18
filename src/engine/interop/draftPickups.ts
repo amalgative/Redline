@@ -13,6 +13,7 @@ const CLOSED_PICKUP_STATUSES = new Set([
 ]);
 
 export interface DraftPickupItem {
+  readonly id?: string;
   readonly kind: string;
   readonly author?: string;
   readonly subject?: string;
@@ -62,6 +63,7 @@ export function markupToDraftPickupItem(m: Markup): DraftPickupItem {
       : undefined;
 
   const base: DraftPickupItem = {
+    id: m.id,
     kind: m.type,
     ...(m.author ? { author: m.author } : {}),
     ...(m.subject ? { subject: m.subject } : {}),
@@ -123,6 +125,132 @@ export function carryOpenPickupsToRevision(
     });
 }
 
+/**
+ * Parse a `amalgative.redline.pickups.v1` JSON pickup envelope exported by
+ * Redline or updated by Amalgative Draft.
+ */
+export function parseDraftPickupPackage(raw: string): DraftPickupPackage {
+  const parsed = JSON.parse(raw) as Partial<DraftPickupPackage>;
+  if (!parsed || typeof parsed !== "object" || parsed.schema !== "amalgative.redline.pickups.v1" || !Array.isArray(parsed.markups)) {
+    throw new Error("File is not a valid Amalgative Draft pickups bundle (amalgative.redline.pickups.v1).");
+  }
+  return {
+    schema: "amalgative.redline.pickups.v1",
+    document: typeof parsed.document === "string" ? parsed.document : "",
+    exportedAt: typeof parsed.exportedAt === "string" ? parsed.exportedAt : "",
+    count: parsed.markups.length,
+    markups: parsed.markups,
+  };
+}
+
+function itemCentroid(item: DraftPickupItem): { x: number; y: number } | null {
+  if (item.rect && item.rect.length === 4) {
+    return { x: (item.rect[0] + item.rect[2]) / 2, y: (item.rect[1] + item.rect[3]) / 2 };
+  }
+  if (item.start && item.end) {
+    return { x: (item.start.x + item.end.x) / 2, y: (item.start.y + item.end.y) / 2 };
+  }
+  return null;
+}
+
+export interface DraftPickupReconcileResult {
+  matched: number;
+  unmatchedCount: number;
+  patches: { id: string; before: Partial<Markup>; after: Partial<Markup> }[];
+}
+
+/**
+ * Reconcile status updates from an imported `.pickups.json` file back onto live
+ * Redline markups (matching by `id` first, then `(page, normalized subject, centroid <= 24pt)`).
+ */
+export function reconcileDraftPickups(
+  existing: readonly Markup[],
+  pkg: DraftPickupPackage,
+): DraftPickupReconcileResult {
+  const byId = new Map(existing.map((m) => [m.id, m]));
+  const patches: { id: string; before: Partial<Markup>; after: Partial<Markup> }[] = [];
+  const touched = new Set<string>();
+  let matched = 0;
+  let unmatchedCount = 0;
+
+  for (const item of pkg.markups) {
+    let target = item.id ? byId.get(item.id) : undefined;
+    if (!target) {
+      const wantSub = (item.subject ?? "").trim().toLowerCase();
+      const ic = itemCentroid(item);
+      let bestDist = Infinity;
+      for (const m of existing) {
+        if (m.page !== item.page || touched.has(m.id)) continue;
+        const mSub = (m.subject ?? "").trim().toLowerCase();
+        if (wantSub && mSub && wantSub !== mSub) continue;
+        if (!ic) {
+          if (wantSub && wantSub === mSub) {
+            target = m;
+            break;
+          }
+          continue;
+        }
+        const b = markupBounds(m);
+        if (!b) continue;
+        const mx = (b.minX + b.maxX) / 2;
+        const my = (b.minY + b.maxY) / 2;
+        const d = Math.hypot(mx - ic.x, my - ic.y);
+        if (d <= 24 && d < bestDist) {
+          bestDist = d;
+          target = m;
+        }
+      }
+    }
+    if (!target || touched.has(target.id)) {
+      unmatchedCount++;
+      continue;
+    }
+    touched.add(target.id);
+    matched++;
+    const nextStatus = item.status?.trim();
+    if (nextStatus && nextStatus !== (target.status ?? "").trim()) {
+      const beforeComments = target.comments ?? "";
+      const noteTag = `[Draft sync: ${nextStatus}]`;
+      const afterComments = beforeComments.includes(noteTag)
+        ? beforeComments
+        : beforeComments.trim()
+          ? `${beforeComments.trim()} ${noteTag}`
+          : noteTag;
+      patches.push({
+        id: target.id,
+        before: { status: target.status, comments: target.comments },
+        after: { status: nextStatus, comments: afterComments },
+      });
+    }
+  }
+
+  return { matched, unmatchedCount, patches };
+}
+
+/**
+ * Filter carried-over open pickups against markups already present in a live
+ * Plan Room so running Back-Check Pickups twice never creates duplicates.
+ */
+export function dedupeCarriedPickups(
+  carried: readonly Markup[],
+  existing: readonly Markup[],
+): Markup[] {
+  return carried.filter((c) => {
+    const cb = markupBounds(c);
+    const cSub = (c.subject ?? "").trim().toLowerCase();
+    return !existing.some((e) => {
+      if (e.page !== c.page || e.type !== c.type) return false;
+      const eSub = (e.subject ?? "").trim().toLowerCase();
+      if (cSub !== eSub) return false;
+      const eb = markupBounds(e);
+      if (!cb || !eb) return cSub.length > 0;
+      const cx = (cb.minX + cb.maxX) / 2;
+      const cy = (cb.minY + cb.maxY) / 2;
+      return Math.hypot((eb.minX + eb.maxX) / 2 - cx, (eb.minY + eb.maxY) / 2 - cy) <= 4;
+    });
+  });
+}
+
 export interface DraftHandoffOptions {
   readonly server?: string;
   readonly code?: string;
@@ -133,6 +261,9 @@ export interface DraftHandoffOptions {
   readonly x?: number;
   readonly y?: number;
   readonly markupCount?: number;
+  readonly workspace?: "draft" | "bim";
+  readonly elementId?: string;
+  readonly pinId?: string;
 }
 
 /** Build desktop (`amalgative-draft://`) and web (`https://draft.amalgative.com/`) reverse-handoff URLs. */
@@ -146,6 +277,9 @@ export function buildDraftHandoffUrls(opts: DraftHandoffOptions): { desktopUrl: 
   if (opts.x !== undefined && Number.isFinite(opts.x)) params.set("x", String(Math.round(opts.x * 100) / 100));
   if (opts.y !== undefined && Number.isFinite(opts.y)) params.set("y", String(Math.round(opts.y * 100) / 100));
   if (opts.markupCount !== undefined && opts.markupCount >= 0) params.set("pickups", String(opts.markupCount));
+  if (opts.workspace) params.set("workspace", opts.workspace);
+  if (opts.elementId?.trim()) params.set("elementId", opts.elementId.trim());
+  if (opts.pinId?.trim()) params.set("pinId", opts.pinId.trim());
   const qs = params.toString();
   return {
     desktopUrl: `amalgative-draft://redline${qs ? `?${qs}` : ""}`,

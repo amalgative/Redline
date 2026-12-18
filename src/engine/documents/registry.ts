@@ -1,6 +1,7 @@
 import { PdfJsRenderer } from "../render/PdfJsRenderer";
 import type { OutlineNode, RenderedPage } from "../render/PdfRenderer";
 import type { ThumbnailCache } from "../render/ThumbnailCache";
+import type { PageRasterCache } from "./pageCache";
 import { bus } from "../../ipc/bus";
 import { notePdfBytesMutated } from "./unsaved";
 import type { PageEntry } from "../../state/pageModelStore";
@@ -17,7 +18,7 @@ export interface DocRuntime {
   renderer: PdfJsRenderer;
   pdfBytes: ArrayBuffer;
   /** Rendered page rasters by 0-based page index (lazy). */
-  pages: Map<number, RenderedPage>;
+  pages: PageRasterCache | Map<number, RenderedPage>;
   /** Page sizes (PDF points) by 0-based index (lazy) — for mixed-size thumbnail
    *  layout in the Pages panel. */
   pageSizes: Map<number, { width: number; height: number }>;

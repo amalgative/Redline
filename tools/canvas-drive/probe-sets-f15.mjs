@@ -35,6 +35,8 @@ d.check((await page.locator("button", { hasText: /^Sets ▾$/ }).count()) > 0, "
 
 await page.locator("button", { hasText: /^Add$/ }).first().click();
 await page.waitForTimeout(1200);
+await page.locator("button.pnl-disclosure").first().click().catch(() => {});
+await page.waitForTimeout(300);
 
 const sortBy = page.locator('[aria-label="Sort By"]').first();
 d.check((await sortBy.count()) > 0, "a Set exists, so the sorting form is on screen");

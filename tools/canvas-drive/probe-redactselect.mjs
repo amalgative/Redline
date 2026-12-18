@@ -115,8 +115,8 @@ d.check(
 const buttons = await page.evaluate(() =>
   [...document.querySelectorAll("button.tool")].map((b) => b.textContent.trim()),
 );
-d.check(buttons.includes("Rectangle Redact"), `the panel offers Rectangle Redact (${buttons.join(" · ")})`);
-d.check(buttons.includes("Select Redact"), "the panel offers Select Redact");
+d.check(buttons.includes("Rectangle"), `the panel offers Rectangle Redact (${buttons.join(" · ")})`);
+d.check(buttons.includes("Select Text"), "the panel offers Select Redact");
 
 /* ── the tool STAYS ARMED after a mark ─────────────────────────────────────
  * ⚠⚠ Reported by the owner: the redaction tool dropped back to the cursor after each

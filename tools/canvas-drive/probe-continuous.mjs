@@ -68,7 +68,7 @@ const ink = () =>
 /** The page the chrome says we are on, from the status bar's own label. */
 const shownPage = async () => {
   const t = await d.page.locator(".sb-pagelabel").first().innerText().catch(() => "");
-  const m = t.match(/Page\s+(\d+)\s*\/\s*(\d+)/);
+  const m = t.match(/(\d+)\s*\/\s*(\d+)/);
   return m ? Number(m[1]) : null;
 };
 
@@ -467,7 +467,7 @@ if (bands.length >= 2) {
   const y = (bandTop + bandBot) / 2;
   const x = surface.x + second.centre * surface.k;
   const dy = Math.min(15, (bandBot - bandTop) / 4);
-  const armed = await d.arm("Rectangle", { group: /^Markup/ });
+  const armed = await d.arm("Rectangle", { group: /^Draw/ });
   d.check(armed, "the Rectangle tool armed");
   if (armed) {
     await d.page.mouse.move(x - 40, y - dy);

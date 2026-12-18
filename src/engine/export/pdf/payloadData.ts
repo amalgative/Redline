@@ -9,6 +9,7 @@ import { EMPTY_STITCH, parseDocStitch, type DocStitch } from "../../pages/stitch
 import { type HeaderFooterConfig } from "../../headers/headers";
 import { type WatermarkConfig } from "../../watermark/watermark";
 import { sanitizeModel3DState, type Model3DPersistedState } from "../../model3d/section";
+import type { QuantitySnapshot } from "../../measure/quantityAudit";
 
 /** Embedded-file name carrying the editable markup data for round-trip re-edit. */
 export const MARKUPS_ATTACHMENT = "amalgative-markups.json";
@@ -49,6 +50,8 @@ export interface MarkupsPayload {
   model3d?: Model3DPersistedState;
   /** XFDF rule R5 passthrough vault: verbatim XML of unknown annotations. */
   xfdfVault: string[];
+  /** Historical quantity baselines captured manually or before slip-sheeting. */
+  quantitySnapshots?: QuantitySnapshot[];
 }
 
 function readOrigin(v: unknown): PageOrigin | null {
@@ -125,6 +128,9 @@ export function parseMarkupsPayload(raw: unknown): MarkupsPayload | null {
         xfdfVault: Array.isArray(o.xfdfVault)
           ? (o.xfdfVault as unknown[]).filter((v): v is string => typeof v === "string")
           : [],
+        ...(Array.isArray(o.quantitySnapshots) && o.quantitySnapshots.length
+          ? { quantitySnapshots: o.quantitySnapshots as QuantitySnapshot[] }
+          : {}),
       };
     }
   }

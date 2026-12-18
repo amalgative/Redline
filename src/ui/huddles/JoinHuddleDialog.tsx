@@ -12,7 +12,9 @@
 
 import { useState } from "react";
 import { useSettingsStore } from "../../state/settingsStore";
-import { sessionForServer } from "../../state/serverAuthStore";
+import { checkServerInfo, sessionForServer, tokenForServer, useServerAuthStore } from "../../state/serverAuthStore";
+import { describeCloudCapabilities } from "../../ipc/serverAuthClient";
+import { readSavedGuestName, saveGuestName } from "../../engine/interop/collabHandoff";
 import { HuddleSession, joinHuddle, serverBase } from "../../ipc/huddleClient";
 import type { JoinHuddleRequest } from "../../ipc/huddleProtocol";
 import { enterHuddle, useHuddleStore } from "../huddleSession";
@@ -33,7 +35,9 @@ export function JoinHuddleDialog({ onClose, servers, prefill = {} }: { onClose: 
   const [server, setServer] = useState(initialServer);
   const [code, setCode] = useState(prefill.code ?? "");
   const [password, setPassword] = useState("");
-  const [identity, setIdentity] = useState(() => prefill.identity ?? (initialServer ? sessionForServer(initialServer)?.identity ?? "" : ""));
+  const [identity, setIdentity] = useState(
+    () => prefill.identity ?? (initialServer ? sessionForServer(initialServer)?.identity ?? "" : "") ?? readSavedGuestName(),
+  );
   /* §A3.4 — the host key, typed: hosting from a second computer, or after the admin re-keyed
      the Huddle. Prefilled (and hidden) when My Huddles already holds it. */
   const [hostKey, setHostKey] = useState(prefill.hostKey ?? "");
@@ -44,6 +48,8 @@ export function JoinHuddleDialog({ onClose, servers, prefill = {} }: { onClose: 
   const [busy, setBusy] = useState(false);
   useModalEscape(!busy, onClose);
   const [message, setMessage] = useState<string | null>(null);
+  const serverInfo = useServerAuthStore((s) => (server.trim() ? s.infos[serverBase(server)] : undefined));
+  const cloudCaps = describeCloudCapabilities(serverInfo);
 
   const ready = server.trim() !== "" && code.trim() !== "" && identity.trim() !== "";
 
@@ -61,8 +67,10 @@ export function JoinHuddleDialog({ onClose, servers, prefill = {} }: { onClose: 
     setBusy(true);
     setMessage(null);
     const base = serverBase(server);
+    void checkServerInfo(base).catch(() => undefined);
     const req = creds(extra);
-    const r = await joinHuddle(base, req).catch((e: unknown) => ({
+    const authToken = tokenForServer(base) ?? undefined;
+    const r = await joinHuddle(base, req, undefined, authToken).catch((e: unknown) => ({
       ok: false as const, status: 0, reason: "network", message: `Could not reach ${base}: ${e instanceof Error ? e.message : String(e)}`,
     }));
     setBusy(false);
@@ -79,6 +87,7 @@ export function JoinHuddleDialog({ onClose, servers, prefill = {} }: { onClose: 
       return;
     }
     const join = r.value.join;
+    saveGuestName(identity.trim());
     update((st) => ({ ...st, collab: rememberHuddle(st.collab, {
       huddleId: join.huddleId, server: base, title: join.title, code: code.trim(), identity: identity.trim(),
       /* ⚠ A typed host key is kept only once the server has ACCEPTED it — a wrong one must
@@ -92,7 +101,7 @@ export function JoinHuddleDialog({ onClose, servers, prefill = {} }: { onClose: 
     }) }));
     /* The session renews its ticket with these — minus a spent one-time code. */
     const { verificationCode: _once, sendVerificationCode: _ask, ...renewable } = req;
-    enterHuddle(new HuddleSession(base, renewable, join), identity.trim());
+    enterHuddle(new HuddleSession(base, renewable, join, undefined, authToken), identity.trim());
     /* ⚠ The server does not refuse a wrong host key — it joins you as whoever the code makes
        you. Say so, or a person believes they are hosting. */
     if (hostKey.trim() && !prefill.hostKey && join.role !== "host") {
@@ -106,7 +115,9 @@ export function JoinHuddleDialog({ onClose, servers, prefill = {} }: { onClose: 
       <div className="modal modal--huddle" role="dialog" aria-modal="true" aria-label="Join a Huddle" data-testid="huddle-join" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head"><strong>Join a Huddle</strong></header>
         <div className="modal-body">
-          <p className="hint" data-testid="huddle-cloud-note">{CLOUD_NOT_AVAILABLE}</p>
+          <p className="hint" data-testid="huddle-cloud-note">
+            {cloudCaps.length > 0 ? `Cloud enabled: ${cloudCaps.join(" · ")}` : CLOUD_NOT_AVAILABLE}
+          </p>
           <label className="frow">
             <span>Server</span>
             <input className="pnl-input" data-testid="huddle-join-server" list="huddle-join-servers" value={server} placeholder="review.firm.example:8788" onChange={(e) => setServer(e.target.value)} />

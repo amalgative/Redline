@@ -30,7 +30,8 @@ const ink = () =>
     }
     return { red, blue, green, magenta };
   });
-const label = () => page.evaluate(() => document.body.innerText.match(/Page \d+\/\d+/)?.[0] ?? null);
+const label = () => page.evaluate(() => document.querySelector('[aria-label="Page number (click to edit)"]')?.textContent?.trim() ?? null);
+const hasPage = (lbl, n, total) => typeof lbl === "string" && new RegExp(`(?:^Page\\s+|\\()${n}/${total}(?:\\)|$)`).test(lbl);
 const mode = await page.evaluate(() => window.__amed.settings.getState().settings.behavior.pageViewMode);
 d.check(mode === "single", `the view is single-page — the default (${mode})`);
 
@@ -51,7 +52,7 @@ d.check(one.magenta > 2000 && one.green === 0, `…and page 1's markup, not page
 await page.getByRole("button", { name: "Next page" }).click();
 await page.waitForTimeout(3000);
 const two = await ink();
-d.check((await label()) === "Page 2/10", "the status bar says page 2");
+d.check(hasPage(await label(), 2, 10), "the status bar says page 2");
 d.check(two.blue > 2000 && two.red === 0, `⛔⛔ page 2 shows page 2's BLUE ink — for four releases it showed page 1's red (${two.blue} blue, ${two.red} red)`);
 d.check(two.green > 2000, `⛔ page 2's own markup is drawn (${two.green} green px)`);
 d.check(two.magenta === 0, `⛔ …and page 1's markup is NOT drawn on page 2 (${two.magenta} magenta px)`);
@@ -76,7 +77,7 @@ d.check(drawn && Math.abs(drawn.x - 100) <= 3 && Math.abs(drawn.y - 100) <= 3 &&
 await page.getByRole("button", { name: "Last page" }).click();
 await page.waitForTimeout(3000);
 const ten = await ink();
-d.check((await label()) === "Page 10/10", "the status bar says page 10");
+d.check(hasPage(await label(), 10, 10), "the status bar says page 10");
 // ⚠ Page 10 has some red of its own, so "no red" is the wrong question; "not page 1's picture"
 // is the right one — page 1 and page 10 are the same SIZE, so the defect drew page 1 there
 // pixel for pixel (9472 red px on both), which is also why it was the hardest page to notice.
@@ -126,7 +127,7 @@ await page.evaluate(() => {
 await page.getByRole("button", { name: "Zoom in" }).first().click();
 await page.waitForTimeout(400);
 const between = await ink();
-d.check((await label()) === "Page 3/10", "the page number has moved to 3 while page 3 is still rendering");
+d.check(hasPage(await label(), 3, 10), "the page number has moved to 3 while page 3 is still rendering");
 d.check(between.red > 2000 && between.magenta > 2000 && between.green === 0, `⚠⚠ …and the screen still shows page 1 WHOLE — its picture with its own markup — not page 1's picture under page 3's markups (${JSON.stringify(between)})`);
 await page.waitForTimeout(3500);
 const three = await ink();

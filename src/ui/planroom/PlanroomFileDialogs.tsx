@@ -235,8 +235,118 @@ export function CheckInDialog({ file, initialSlipSheet = false, onClose }: { fil
   const [progress, setProgress] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [result, setResult] = useState<string | null>(null);
+  const [slipQtyDeltas, setSlipQtyDeltas] = useState<import("../../engine/measure/quantityAudit").QuantityDeltaRow[] | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [previewMode, setPreviewMode] = useState<"overlay" | "sideBySide">("overlay");
+  const [previewPairs, setPreviewPairs] = useState<import("../../engine/compare/slipSheetPreview").SlipSheetPair[]>([]);
+  const [previewPairIdx, setPreviewPairIdx] = useState(0);
+  const [previewStats, setPreviewStats] = useState<string | null>(null);
+  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const previewCacheRef = useRef<{
+    fileId: string;
+    version: number;
+    incomingName: string;
+    curBytes: Uint8Array;
+    newBytes: Uint8Array;
+    curLabels: (string | null)[];
+    newLabels: (string | null)[];
+    curCount: number;
+    newCount: number;
+  } | null>(null);
   const one = src.sources.length === 1 ? src.sources[0]! : null;
   const whole = file.checkout?.mode === "document";
+
+  useEffect(() => {
+    setPreviewOpen(false);
+    setPreviewPairs([]);
+    setPreviewStats(null);
+    previewCacheRef.current = null;
+  }, [one?.name, matchByLabel, slipSheet]);
+
+  useEffect(() => {
+    if (!previewOpen || !slipSheet || !one || file.currentVersion < 1) return;
+    let cancelled = false;
+    setPreviewBusy(true);
+    setPreviewStats(null);
+    void (async () => {
+      let oldSrc: import("../../engine/compare/rasterSource").PageRasterSource | null = null;
+      let newSrc: import("../../engine/compare/rasterSource").PageRasterSource | null = null;
+      try {
+        let cached = previewCacheRef.current;
+        if (!cached || cached.fileId !== file.fileId || cached.version !== file.currentVersion || cached.incomingName !== one.name) {
+          const [cur, incomingBytes, { PDFDocument }, { readPdfPageLabels }] = await Promise.all([
+            fetchVersionBytes(file.fileId, file.currentVersion, file.pdfHash),
+            one.bytes(),
+            import("pdf-lib"),
+            import("../../engine/batch/batchSlipSheet"),
+          ]);
+          if (cancelled) return;
+          if (!cur.ok) {
+            setPreviewStats(`Could not load v${file.currentVersion}: ${cur.message}`);
+            return;
+          }
+          const [origDoc, revDoc] = await Promise.all([
+            PDFDocument.load(cur.bytes, { updateMetadata: false, ignoreEncryption: true }),
+            PDFDocument.load(incomingBytes, { updateMetadata: false, ignoreEncryption: true }),
+          ]);
+          if (cancelled) return;
+          cached = {
+            fileId: file.fileId,
+            version: file.currentVersion,
+            incomingName: one.name,
+            curBytes: cur.bytes,
+            newBytes: incomingBytes,
+            curLabels: readPdfPageLabels(origDoc),
+            newLabels: readPdfPageLabels(revDoc),
+            curCount: origDoc.getPageCount(),
+            newCount: revDoc.getPageCount(),
+          };
+          previewCacheRef.current = cached;
+        }
+        if (!cached) return;
+        const { planSlipSheetPairs, composeVisualDiffRgba } = await import("../../engine/compare/slipSheetPreview");
+        const plan = planSlipSheetPairs(cached.curLabels, cached.curCount, cached.newLabels, cached.newCount, matchByLabel);
+        if (cancelled) return;
+        setPreviewPairs(plan.pairs);
+        if (!plan.pairs.length) {
+          setPreviewStats("No matching pages found to preview.");
+          return;
+        }
+        const idx = Math.min(previewPairIdx, plan.pairs.length - 1);
+        const pair = plan.pairs[idx]!;
+        const { bytesSource } = await import("../../engine/compare/rasterSource");
+        oldSrc = await bytesSource(cached.curBytes);
+        newSrc = await bytesSource(cached.newBytes);
+        if (cancelled) return;
+        const [oldGray, newGray] = await Promise.all([
+          oldSrc.rasterPage(pair.curPage),
+          newSrc.rasterPage(pair.newPage),
+        ]);
+        if (cancelled || !oldGray || !newGray) return;
+        const diff = composeVisualDiffRgba(oldGray.gray, newGray.gray, { mode: previewMode, maxDim: 520, autoAlign: true });
+        const canvas = previewCanvasRef.current;
+        if (canvas) {
+          canvas.width = diff.width;
+          canvas.height = diff.height;
+          const ctx = canvas.getContext("2d");
+          ctx?.putImageData(new ImageData(diff.rgba, diff.width, diff.height), 0, 0);
+        }
+        setPreviewStats(
+          `${pair.curLabel} → ${pair.newLabel} (${pair.matchedBy}) · ${diff.changedPct.toFixed(1)}% ink delta (+${diff.addedPixels} / -${diff.removedPixels})`,
+        );
+      } catch (e) {
+        if (!cancelled) setPreviewStats(e instanceof Error ? e.message : String(e));
+      } finally {
+        oldSrc?.dispose();
+        newSrc?.dispose();
+        if (!cancelled) setPreviewBusy(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [previewOpen, slipSheet, one, file.fileId, file.currentVersion, file.pdfHash, matchByLabel, previewPairIdx, previewMode]);
 
   const go = async () => {
     const session = currentPlanroomSession();
@@ -260,9 +370,10 @@ export function CheckInDialog({ file, initialSlipSheet = false, onClose }: { fil
           setMessage(`Could not load current v${file.currentVersion} for slip-sheet: ${cur.message}`);
           return;
         }
-        const [{ PDFDocument }, { readPdfPageLabels, slipSheetDocument }] = await Promise.all([
+        const [{ PDFDocument }, { readPdfPageLabels, slipSheetDocument }, { planSlipSheetPairs }] = await Promise.all([
           import("pdf-lib"),
           import("../../engine/batch/batchSlipSheet"),
+          import("../../engine/compare/slipSheetPreview"),
         ]);
         const [origDoc, revDoc] = await Promise.all([
           PDFDocument.load(cur.bytes, { updateMetadata: false, ignoreEncryption: true }),
@@ -270,29 +381,26 @@ export function CheckInDialog({ file, initialSlipSheet = false, onClose }: { fil
         ]);
         const origLabels = readPdfPageLabels(origDoc);
         const revLabels = readPdfPageLabels(revDoc);
-        const origMap = new Map<string, number>();
-        origLabels.forEach((lbl, idx) => {
-          const norm = lbl?.trim().toLowerCase();
-          if (norm && !origMap.has(norm)) origMap.set(norm, idx);
-        });
         const replacement = { name: one.name, bytes: incomingBytes };
-        const plan: import("../../engine/batch/batchSlipSheet").PageReplacementPlan[] = [];
-        const usedTargets = new Set<number>();
-        for (let rIdx = 0; rIdx < revDoc.getPageCount(); rIdx++) {
-          const rLbl = revLabels[rIdx]?.trim().toLowerCase();
-          const mapped = matchByLabel && rLbl ? origMap.get(rLbl) : undefined;
-          const targetPage = mapped !== undefined ? mapped : (rIdx < origDoc.getPageCount() ? rIdx : -1);
-          if (targetPage >= 0 && !usedTargets.has(targetPage)) {
-            usedTargets.add(targetPage);
-            plan.push({ targetPage, replacement, replacementPage: rIdx });
-          }
-        }
+        const matched = planSlipSheetPairs(
+          origLabels,
+          origDoc.getPageCount(),
+          revLabels,
+          revDoc.getPageCount(),
+          matchByLabel,
+        );
+        const plan: import("../../engine/batch/batchSlipSheet").PageReplacementPlan[] = matched.pairs.map((p) => ({
+          targetPage: p.curPage,
+          replacement,
+          replacementPage: p.newPage,
+        }));
         if (plan.length > 0) {
           const out = await slipSheetDocument(cur.bytes, plan, {
             keepSuperseded,
             preserveMarkups: true,
           });
           bytes = out.bytes;
+          setSlipQtyDeltas(out.quantityDelta?.length ? out.quantityDelta : null);
           slipNote = `Slip-sheeted ${out.replaced} sheet${out.replaced === 1 ? "" : "s"} (${out.kept} kept${out.supersededAdded ? `, ${out.supersededAdded} SUPERSEDED` : ""}).`;
         }
       }
@@ -466,6 +574,57 @@ export function CheckInDialog({ file, initialSlipSheet = false, onClose }: { fil
                       />
                       Keep replaced sheets marked SUPERSEDED
                     </label>
+                    {one ? (
+                      <div className="slipsheet-preview-box">
+                        <div className="slipsheet-preview-head">
+                          <button
+                            type="button"
+                            className="tool"
+                            disabled={busy}
+                            data-testid="planroom-checkin-preview-diff"
+                            onClick={() => setPreviewOpen((v) => !v)}
+                          >
+                            {previewOpen ? "Hide Visual Diff" : "Preview Visual Diff…"}
+                          </button>
+                          {previewOpen && previewPairs.length > 0 && (
+                            <>
+                              <button
+                                type="button"
+                                className="tool"
+                                disabled={previewBusy || previewPairIdx <= 0}
+                                onClick={() => setPreviewPairIdx((i) => Math.max(0, i - 1))}
+                              >
+                                Prev
+                              </button>
+                              <span className="hint">{previewPairIdx + 1}/{previewPairs.length}</span>
+                              <button
+                                type="button"
+                                className="tool"
+                                disabled={previewBusy || previewPairIdx >= previewPairs.length - 1}
+                                onClick={() => setPreviewPairIdx((i) => Math.min(previewPairs.length - 1, i + 1))}
+                              >
+                                Next
+                              </button>
+                              <button
+                                type="button"
+                                className="tool"
+                                disabled={previewBusy}
+                                onClick={() => setPreviewMode((m) => (m === "overlay" ? "sideBySide" : "overlay"))}
+                              >
+                                {previewMode === "overlay" ? "Mode: Overlay" : "Mode: Side-by-Side"}
+                              </button>
+                            </>
+                          )}
+                        </div>
+                        {previewOpen && (
+                          <div className="slipsheet-preview-body">
+                            {previewBusy ? <p className="hint">Rendering sheet diff…</p> : null}
+                            {previewStats ? <p className="hint">{previewStats}</p> : null}
+                            <canvas ref={previewCanvasRef} className="slipsheet-preview-canvas" />
+                          </div>
+                        )}
+                      </div>
+                    ) : null}
                   </>
                 ) : null}
               </>
@@ -501,7 +660,21 @@ export function CheckInDialog({ file, initialSlipSheet = false, onClose }: { fil
             {message ? <p className="pnl-note pnl-note--warn" data-testid="planroom-checkin-message">{message}</p> : null}
           </div>
         ) : (
-          <div className="modal-body"><p data-testid="planroom-checkin-result">{result}</p></div>
+          <div className="modal-body">
+            <p data-testid="planroom-checkin-result">{result}</p>
+            {slipQtyDeltas && slipQtyDeltas.length > 0 ? (
+              <div className="pnl-section" data-testid="slipsheet-qty-delta">
+                <div className="pnl-subhead">Quantity Delta ({slipQtyDeltas.length})</div>
+                <ul className="pnl-list">
+                  {slipQtyDeltas.slice(0, 10).map((d) => (
+                    <li key={d.key}>
+                      {d.subject}: {d.beforeQty} → {d.afterQty} {d.unit} ({d.delta >= 0 ? "+" : ""}{d.delta}, {d.status})
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </div>
         )}
         <footer className="modal-foot">
           <span className="spacer" />

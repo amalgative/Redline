@@ -18,7 +18,7 @@ import { conductor } from "../../engine/conductor/conductor";
 import { PanelMenu, actionItem, usePanelMenu } from "./panelMenu";
 import { SPACE_STATUS_COLORS, matchSpacesToSequenceSnapshot, readSequenceSheet } from "../../ipc/sequenceClient";
 import {
-  defaultSequenceServerUrl, saveStoredSequenceTarget, tokenForSequenceServer,
+  defaultSequenceServerUrl, loadStoredSequenceTarget, saveStoredSequenceTarget, tokenForSequenceServer,
 } from "../SendToSequenceDialog";
 
 /**
@@ -52,9 +52,9 @@ export function SpacesPanel({ api }: { api: DockviewPanelApi }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
   const [seqOpen, setSeqOpen] = useState(false);
-  const [seqServer, setSeqServer] = useState(() => defaultSequenceServerUrl());
-  const [seqRoomId, setSeqRoomId] = useState("");
-  const [seqSheetId, setSeqSheetId] = useState("");
+  const [seqServer, setSeqServer] = useState(() => loadStoredSequenceTarget().serverUrl || defaultSequenceServerUrl());
+  const [seqRoomId, setSeqRoomId] = useState(() => loadStoredSequenceTarget().roomId);
+  const [seqSheetId, setSeqSheetId] = useState(() => loadStoredSequenceTarget().sheetId);
   const [seqBusy, setSeqBusy] = useState(false);
   const [savedColors, setSavedColors] = useState<Record<string, string> | null>(null);
   // ⚠ Carries the Space, not just its id: the row it was opened on is the thing

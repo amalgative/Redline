@@ -61,12 +61,19 @@ export interface RewrittenForm {
   content: Uint8Array;
 }
 
+export type ImageMaskResult = { masked: true; cloneName?: string } | { masked: false };
+export type ImageMasker = (name: string, ctm: Matrix, marks: readonly Rect[]) => ImageMaskResult;
+
 export type ImageRemovalResult =
   | {
       ok: true;
       bytes: Uint8Array;
-      /** ⚠ Whole images removed. Over-covering — a caller should report it. */
+      /** Whole images removed. Over-covering — a caller should report it. */
       imagesDropped: number;
+      /** Covered inline images (`BI…EI`) removed from the stream. */
+      inlineImagesRemoved?: number;
+      /** Images whose covered pixels were blanked in-place instead of dropping whole. */
+      imagesMasked: number;
       /**
        * §179 — the caller's identity for each image object whose `Do` was
        * dropped, in the order dropped.
@@ -164,9 +171,12 @@ export function removeCoveredImages(
    * resolve one simply gets no ids back.
    */
   idOf?: (name: string) => string | null,
+  maskImage?: ImageMasker,
 ): ImageRemovalResult {
   const pieces: Uint8Array[] = [];
   let imagesDropped = 0;
+  let inlineImagesRemoved = 0;
+  let imagesMasked = 0;
   const imagesDroppedIds: string[] = [];
   const formsRewritten: RewrittenForm[] = [];
 
@@ -196,6 +206,20 @@ export function removeCoveredImages(
 
   for (const o of ops) {
     const a = o.operands;
+    let opTokens = o.tokens;
+    if (opTokens.some((t) => t.kind === "inlineImage" && t.value !== "unterminated")) {
+      const quad = placement(ctm);
+      if (rects.some((r) => polygonMeetsRect(quad, r))) {
+        opTokens = opTokens.filter((t) => {
+          if (t.kind === "inlineImage" && t.value !== "unterminated") {
+            imagesDropped++;
+            inlineImagesRemoved++;
+            return false;
+          }
+          return true;
+        });
+      }
+    }
 
     if (o.op === "Do") {
       const nameTok = a[0];
@@ -244,9 +268,9 @@ export function removeCoveredImages(
           }
           formsRewritten.push(...inner.nested);
           if (inner.nestedImageIds) imagesDroppedIds.push(...inner.nestedImageIds);
-          if (at > 0) pieces.push(emit(o.tokens.slice(0, at), source));
+          if (at > 0) pieces.push(emit(opTokens.slice(0, at), source));
           pieces.push(new TextEncoder().encode(`/${inner.cloneName}`));
-          pieces.push(emit(o.tokens.slice(at + 1), source));
+          pieces.push(emit(opTokens.slice(at + 1), source));
           continue;
         }
         /* ⚠ Only a form whose bytes actually CHANGED is reported: an untouched
@@ -258,20 +282,36 @@ export function removeCoveredImages(
         /* ⚠ The `Do` is KEPT. The form still draws; what changed is its own
            stream. Dropping it here would erase everything the form wraps — the
            very thing the old refusal existed to prevent. */
-        pieces.push(emit(o.tokens, source));
+        pieces.push(emit(opTokens, source));
         continue;
       }
 
       const quad = placement(ctm);
       const meets = rects.some((r) => polygonMeetsRect(quad, r));
-      if (!meets) { pieces.push(emit(o.tokens, source)); continue; }
+      if (!meets) { pieces.push(emit(opTokens, source)); continue; }
 
       if (kind === "image") {
+        const masked = maskImage?.(name, ctm, rects);
+        if (masked?.masked) {
+          imagesMasked++;
+          if (masked.cloneName) {
+            const at = opTokens.findIndex((t) => t.kind === "name");
+            if (at < 0) {
+              return { ok: false, reason: `/${name}'s Do has no name token to repoint — this page cannot be redacted by this build` };
+            }
+            if (at > 0) pieces.push(emit(opTokens.slice(0, at), source));
+            pieces.push(new TextEncoder().encode(`/${masked.cloneName}`));
+            pieces.push(emit(opTokens.slice(at + 1), source));
+          } else {
+            pieces.push(emit(opTokens, source));
+          }
+          continue;
+        }
         /* ⚠ Only the `Do` is omitted. The `q`/`cm`/`Q` around it are graphics
            state that now draws nothing, and rewriting them would touch bytes
            this feature has no reason to touch — rule 3. */
-        const lead = o.tokens.findIndex((t) => t.kind !== "space");
-        if (lead > 0) pieces.push(emit(o.tokens.slice(0, lead), source));
+        const lead = opTokens.findIndex((t) => t.kind !== "space");
+        if (lead > 0) pieces.push(emit(opTokens.slice(0, lead), source));
         imagesDropped++;
         const id = idOf?.(name) ?? null;
         if (id !== null) imagesDroppedIds.push(id);
@@ -289,7 +329,7 @@ export function removeCoveredImages(
     if (o.op === "q") stack.push(ctm);
     else if (o.op === "Q") ctm = stack.pop() ?? IDENTITY;
     else if (o.op === "cm") ctm = multiply([numOf(a[0]), numOf(a[1]), numOf(a[2]), numOf(a[3]), numOf(a[4]), numOf(a[5])], ctm);
-    pieces.push(emit(o.tokens, source));
+    if (opTokens.length > 0) pieces.push(emit(opTokens, source));
   }
 
   let len = 0;
@@ -297,5 +337,13 @@ export function removeCoveredImages(
   const bytes = new Uint8Array(len);
   let at = 0;
   for (const p of pieces) { bytes.set(p, at); at += p.length; }
-  return { ok: true, bytes, imagesDropped, imagesDroppedIds, formsRewritten };
+  return {
+    ok: true,
+    bytes,
+    imagesDropped,
+    ...(inlineImagesRemoved > 0 ? { inlineImagesRemoved } : {}),
+    imagesMasked,
+    imagesDroppedIds,
+    formsRewritten,
+  };
 }

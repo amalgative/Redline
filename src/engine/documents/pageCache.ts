@@ -1,6 +1,14 @@
 import type { RenderedPage } from "../render/PdfRenderer";
 
 const DEFAULT_MAX_PAGES = 24;
+const DEFAULT_MAX_BYTES = 256 * 1024 * 1024;
+
+function estimateBytes(page: RenderedPage): number {
+  const bmp = page.bitmap as unknown as { width?: unknown; height?: unknown } | undefined;
+  const w = bmp && typeof bmp.width === "number" && bmp.width > 0 ? bmp.width : Math.ceil(page.width * (page.renderScale || 1));
+  const h = bmp && typeof bmp.height === "number" && bmp.height > 0 ? bmp.height : Math.ceil(page.height * (page.renderScale || 1));
+  return Math.max(0, w * h * 4);
+}
 
 function releaseBitmap(page: RenderedPage | undefined): void {
   const bmp = page?.bitmap as unknown as { width?: unknown; height?: unknown } | undefined;
@@ -19,12 +27,18 @@ function releaseBitmap(page: RenderedPage | undefined): void {
  * off-screen pages in large drawing sets are reclaimed cleanly.
  */
 export class PageRasterCache extends Map<number, RenderedPage> {
-  private readonly maxPages: number;
+  private maxPages: number;
+  private maxBytes: number;
   private readonly pins = new Map<string, Set<number>>();
 
-  constructor(entriesOrLimit?: Iterable<readonly [number, RenderedPage]> | number, maxPages = DEFAULT_MAX_PAGES) {
+  constructor(
+    entriesOrLimit?: Iterable<readonly [number, RenderedPage]> | number,
+    maxPages = DEFAULT_MAX_PAGES,
+    maxBytes = DEFAULT_MAX_BYTES,
+  ) {
     super();
     this.maxPages = typeof entriesOrLimit === "number" ? Math.max(1, entriesOrLimit) : Math.max(1, maxPages);
+    this.maxBytes = Math.max(1024, maxBytes);
     if (entriesOrLimit && typeof entriesOrLimit !== "number") {
       for (const [k, v] of entriesOrLimit) {
         this.set(k, v);
@@ -87,10 +101,24 @@ export class PageRasterCache extends Map<number, RenderedPage> {
     return false;
   }
 
+  totalBytes(): number {
+    let total = 0;
+    for (const val of super.values()) {
+      total += estimateBytes(val);
+    }
+    return total;
+  }
+
+  setBudget(maxPages: number, maxBytes: number): void {
+    this.maxPages = Math.max(1, Math.floor(maxPages));
+    this.maxBytes = Math.max(1024, Math.floor(maxBytes));
+    this.evictToBudget();
+  }
+
   private evictToBudget(justSet?: number): void {
-    if (this.size <= this.maxPages) return;
+    if (this.size <= this.maxPages && this.totalBytes() <= this.maxBytes) return;
     for (const key of Array.from(this.keys())) {
-      if (this.size <= this.maxPages) break;
+      if (this.size <= this.maxPages && this.totalBytes() <= this.maxBytes) break;
       if (key === justSet || this.isPinned(key)) continue;
       this.delete(key);
     }

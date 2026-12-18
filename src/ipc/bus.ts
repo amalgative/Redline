@@ -395,6 +395,12 @@ export type AppEvents = {
     page: number;
     rect: { minX: number; minY: number; maxX: number; maxY: number };
   };
+  /** User dragged a schedule table region for Schedule Extractor. */
+  "schedule:regionPicked": {
+    docId: string;
+    page: number;
+    rect: { minX: number; minY: number; maxX: number; maxY: number };
+  };
   /**
    * Erase Content (`Feature_list.md:340`) — a region was dragged; take the text,
    * vectors and images under it out of the page.
@@ -423,6 +429,11 @@ export type AppEvents = {
   };
   /** Prompt user to pick an image file and embed it on the current page. */
   "edit:insertImage": {
+    docId: string;
+    page: number;
+  };
+  /** Prompt user to pick a replacement image for the currently selected embedded image. */
+  "edit:replaceImage": {
     docId: string;
     page: number;
   };
@@ -472,6 +483,24 @@ export type AppEvents = {
     markupId?: string;
     page?: number;
   };
+  /** Focus and select a specific 3D Issue Pin inside the 3D Model panel. */
+  "model3d:focusPin": {
+    pinId: string;
+  };
+  /** Focus and highlight a specific 3D BIM element/node (and optional viewpoint) in the 3D Model panel. */
+  "model3d:focusElement": {
+    elementId: string;
+    viewpointId?: string;
+  };
+  /** Open the multi-signer Request Signatures workflow dialog. */
+  "sigreq:open": {
+    reqId?: string;
+    signerEmail?: string;
+  };
+  /** Open the Submittal Package Builder dialog. */
+  "submittal:open": void;
+  /** Open the Title-Block Auto-OCR Sheet Naming Wizard dialog. */
+  "titleblockWizard:open": void;
 };
 
 export const bus = new EventBus<AppEvents>();

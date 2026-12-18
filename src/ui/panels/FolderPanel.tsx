@@ -433,6 +433,18 @@ export function FolderPanel({ api }: { api: DockviewPanelApi }) {
             >
               Refresh
             </button>
+            <button
+              className="tool"
+              disabled={!dir || loading}
+              title={dir ? "Auto-link sheet numbers across this folder" : "Open a folder first"}
+              onClick={() => {
+                if (!dir) return;
+                useLinksStore.getState().setPendingAutoLink({ scope: "folder", folderPath: dir });
+                if (!shell.isPanelOpen("links")) shell.togglePanel("links");
+              }}
+            >
+              Auto-Link…
+            </button>
             {hasTauri() && (
               <button
                 className="tool"

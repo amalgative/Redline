@@ -53,7 +53,7 @@ async function pageOneText(bytes) {
 }
 
 const d = await open({ sample: "thumb.pdf" });
-const applyBtn = () => d.page.getByRole("button", { name: /^Apply Redactions/ }).first();
+const applyBtn = () => d.page.getByRole("button", { name: /^Apply(\s*\(\d+\))?…$/ }).first();
 
 d.check(await d.openPanel("Redaction"), "the Redaction panel opened");
 
@@ -124,7 +124,7 @@ if (hasWarn) {
   const t = await warn.innerText().catch(() => "");
   /* ⚠ The CONSEQUENCE first: a sentence read halfway must still say why the
      preview is gone, not merely that something happened. */
-  d.check(/picture of the whole page/i.test(t), `…and says WHY it had to go — ${JSON.stringify(t)}`);
+  d.check(/prevent leaks/i.test(t), `…and says WHY it had to go — ${JSON.stringify(t)}`);
   d.check(/regenerate/i.test(t), "…and that viewers regenerate it, so the loss is not permanent");
 
   /* ⚠⚠ Visible, sized and coloured — `ui/classNames.test.ts` proves a class

@@ -109,3 +109,16 @@ test("the emitted stream is still tokenizable, and round-trips", () => {
   const toks = tokenize(r.bytes);
   assert.deepEqual([...emit(toks, r.bytes)], [...r.bytes]);
 });
+
+test("inline images (BI…EI) covered by a mark are stripped while uncovered ones survive", () => {
+  const coveredStream = "q 50 0 0 50 100 100 cm BI\n/CS/G\n/W 2\n/H 1\n/BPC 8\nID \x01\x02\nEI Q";
+  const rCov = okOf(run(coveredStream, [{ x0: 110, y0: 110, x1: 120, y1: 120 }]));
+  assert.equal(rCov.inlineImagesRemoved, 1);
+  assert.equal(rCov.imagesDropped, 1);
+  assert.ok(!text(rCov.bytes).includes("BI"), "covered inline image must be removed");
+  assert.ok(text(rCov.bytes).includes("Q"), "balanced graphics state operator remains");
+
+  const rMiss = okOf(run(coveredStream, [{ x0: 0, y0: 0, x1: 10, y1: 10 }]));
+  assert.equal(rMiss.imagesDropped, 0);
+  assert.deepEqual([...rMiss.bytes], [...bytes(coveredStream)]);
+});

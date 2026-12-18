@@ -78,9 +78,9 @@ d.check(!(await dialogOpen()), "no dialog is open before the close (the control)
 // panel toggles. Guessed wrong once; the menu source is `MenuBar.tsx`.
 await d.page.getByRole("button", { name: "View", exact: true }).click();
 await d.page.waitForTimeout(400);
-await d.page.getByRole("button", { name: /^Layout/ }).first().hover();
+await d.page.getByRole("menuitem", { name: /^Layout/ }).first().hover();
 await d.page.waitForTimeout(400);
-const newView = d.page.getByRole("button", { name: /New View/ }).first();
+const newView = d.page.getByRole("menuitem", { name: /New View/ }).first();
 d.check((await newView.count()) > 0, "View ▸ Layout ▸ New View is reachable");
 await newView.click();
 await d.page.waitForTimeout(1800);

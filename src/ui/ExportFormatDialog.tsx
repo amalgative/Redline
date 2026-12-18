@@ -63,6 +63,8 @@ export function ExportFormatDialog({
   const [format, setFormat] = useState<ExportFormat>(initialFormat ?? "png");
   const [range, setRange] = useState("");
   const [includeMarkups, setIncludeMarkups] = useState(true);
+  const [includeDocxImages, setIncludeDocxImages] = useState(false);
+  const [includeDocxTables, setIncludeDocxTables] = useState(true);
   const [scale, setScale] = useState(2);
   const [quality, setQuality] = useState(0.9);
   const [busy, setBusy] = useState(false);
@@ -148,7 +150,12 @@ export function ExportFormatDialog({
         onDone(`Exported ${describeRasterExport(r)} to ${dir || "your downloads"}.`);
       } else if (format === "docx") {
         const { exportPagesAsDocx } = await import("../engine/export/exportOffice");
-        const r = await exportPagesAsDocx(docId, indices, { title: docName });
+        const r = await exportPagesAsDocx(docId, indices, {
+          title: docName,
+          includeImages: includeDocxImages,
+          includeTables: includeDocxTables,
+          includeMarkups,
+        });
         const target = await pickSaveAnyFile(`${stem}.docx`);
         if (!target) return;
         await writeFileBytes(
@@ -173,13 +180,20 @@ export function ExportFormatDialog({
         );
         onDone(`Saved ${target} — ${r.slideCount} slide${r.slideCount === 1 ? "" : "s"}${r.skippedCount ? `, ${r.skippedCount} skipped` : ""}.`);
       } else if (format === "xlsx") {
-        const { buildMarkupsXlsx } = await import("../engine/export/exportXlsx");
+        const [{ buildMarkupsXlsx }, { resolveAssemblies, rollupAssemblies }] = await Promise.all([
+          import("../engine/export/exportXlsx"),
+          import("../engine/measure/assemblies"),
+        ]);
         const scene = useSceneStore.getState().scenes[docId] ?? EMPTY_SCENE;
+        const calibration = useCalibrationStore.getState().ofDoc(docId);
+        const settings = useSettingsStore.getState().settings;
+        const assemblyRollup = rollupAssemblies(scene.markups, resolveAssemblies(settings.takeoffAssemblies), calibration);
         const bytes = buildMarkupsXlsx({
           markups: scene.markups,
-          calibration: useCalibrationStore.getState().ofDoc(docId),
+          calibration,
           spaces: useSpacesStore.getState().ofDoc(docId).spaces,
-          customColumns: useSettingsStore.getState().settings.markupCustomColumns,
+          customColumns: settings.markupCustomColumns,
+          assemblyRollup,
           title: docName,
         });
         const target = await pickSaveAnyFile(`${stem}-takeoff.xlsx`);
@@ -293,6 +307,27 @@ export function ExportFormatDialog({
                 onChange={setIncludeMarkups}
                 ariaLabel="Include markups"
               />
+            </>
+          )}
+
+          {format === "docx" && (
+            <>
+              <div data-testid="export-docx-images">
+                <Toggle
+                  label="Embed sheet images"
+                  checked={includeDocxImages}
+                  onChange={setIncludeDocxImages}
+                  ariaLabel="Embed sheet images"
+                />
+              </div>
+              <div data-testid="export-docx-tables">
+                <Toggle
+                  label="Include extracted tables"
+                  checked={includeDocxTables}
+                  onChange={setIncludeDocxTables}
+                  ariaLabel="Include extracted tables"
+                />
+              </div>
             </>
           )}
 

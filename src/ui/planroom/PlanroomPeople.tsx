@@ -21,6 +21,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { PlanroomSession } from "../../ipc/planroomClient";
 import { mayTakePlanroom, type LockMode, type PlanroomInviteRole, type PlanroomRole, type PlanroomSummary } from "../../ipc/planroomProtocol";
 import { confirmAction } from "../../state/confirmStore";
+import { useServerAuthStore } from "../../state/serverAuthStore";
 import { useSettingsStore } from "../../state/settingsStore";
 import { leavePlanroom, refreshPlanroom, usePlanroomStore } from "../planroomSession";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
@@ -46,6 +47,7 @@ type Invite = { email: string; role: string; invitedAt: number };
 export function PlanroomPeopleSection({ session, summary }: { session: PlanroomSession; summary: PlanroomSummary }) {
   const role = summary.role as PlanroomRole;
   const host = mayTakePlanroom(role, "grantManage");
+  const serverInfo = useServerAuthStore((s) => s.infos[session.base]);
   const [invites, setInvites] = useState<Invite[]>([]);
   const [mode, setMode] = useState<"invite" | "open">(summary.mode);
   const [openRole, setOpenRole] = useState<"view" | "markup">("markup");
@@ -81,7 +83,7 @@ export function PlanroomPeopleSection({ session, summary }: { session: PlanroomS
     if (!r.ok) { setMessage(r.message); return; }
     const mail = r.value.mail;
     if (mail && !mail.sent) {
-      setCopyable({ to: who, text: mail.text ?? textFor(newRole) });
+      setCopyable({ to: who, text: mail.text || textFor(newRole) });
     } else if (!mail) {
       setCopyable({ to: who, text: textFor(newRole) });
     } else {
@@ -178,7 +180,20 @@ export function PlanroomPeopleSection({ session, summary }: { session: PlanroomS
                 />
               ) : <span className="hint">{planroomRoleLabel(p.role)}</span>}
               {/* ⚠⚠ §63.9 — the badge IS the honesty. The host is proven by the host key. */}
-              <span className={p.role === "host" ? "hint" : "pnl-note--warn"} data-testid="planroom-person-proof">{p.role === "host" ? "proven by the host key" : "unverified — name as typed"}</span>
+              {(() => {
+                const isHost = p.role === "host";
+                const isOidcRole = p.roleSource === "oidc-group" || (!isHost && !!serverInfo?.capabilities?.cloud?.oidcRoleMapping);
+                const isOidcVerified = !!p.verified || (!isHost && !!serverInfo?.auth?.oidcEnabled);
+                const label = isHost
+                  ? "proven by the host key"
+                  : isOidcRole
+                    ? "OIDC Group Role"
+                    : isOidcVerified
+                      ? "OIDC Verified"
+                      : "unverified — name as typed";
+                const cls = isHost || isOidcRole || isOidcVerified ? "hint" : "pnl-note--warn";
+                return <span className={cls} data-testid="planroom-person-proof">{label}</span>;
+              })()}
               <span className="hint" data-testid="planroom-person-seen">{`${p.invited ? "on the list" : p.role === "host" ? "the host" : "not on the list"}${p.lastJoined ? ` · last joined ${formatDate(p.lastJoined)}` : " · not joined yet"}`}</span>
               {p.invited && !locked ? (
                 <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-person-remove" onClick={() => void remove(p.name)}>Remove</button>

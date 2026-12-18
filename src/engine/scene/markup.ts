@@ -297,9 +297,23 @@ export interface MarkupPhoto {
   /** JPEG/PNG data URL (compressed on attach so .amed files stay compact). */
   src: string;
   caption?: string;
+  /** Optional inspection lifecycle tag for side-by-side field verification. */
+  phase?: "before" | "after" | "progress";
   takenAt: number;
   width: number;
   height: number;
+}
+
+export type PunchStatus = "open" | "in_progress" | "ready_for_review" | "verified" | "closed";
+export type PunchPriority = "low" | "medium" | "high" | "critical";
+
+export interface PunchMeta {
+  number?: string;
+  trade?: string;
+  assignee?: string;
+  priority?: PunchPriority;
+  dueDate?: string;
+  punchStatus?: PunchStatus;
 }
 
 export interface MarkupAudio {
@@ -346,13 +360,18 @@ export interface MarkupMeta {
    * must not gain an empty array on every save.
    */
   replies?: Reply[];
-  /**
-   * Review status for the Markups List (document-control workflow — spec §1.0
-   * "Custom Statuses"). Optional so older saved markups load unchanged; an
-   * absent/empty value means "no status" (rendered as "—"). Values are free-form
-   * but MARKUP_STATUSES seeds the built-in set.
-   */
+  /** Review status for the Markups List (document-control workflow — spec §1.0 */
   status?: string;
+  /** Field inspection / punch-list tracking metadata (optional; schema-compatible). */
+  punch?: PunchMeta;
+  /** Linked parametric takeoff assembly ID (optional; schema-compatible). */
+  assemblyId?: string;
+  /** Linked 3D BIM element/node ID (optional; schema-compatible). */
+  bimElementId?: string;
+  /** Linked 3D Issue Pin ID (optional; schema-compatible). */
+  bimPinId?: string;
+  /** Linked 3D saved viewpoint ID (optional; schema-compatible). */
+  bimViewpointId?: string;
   /**
    * Values for user-defined custom Markups List columns, keyed by the column's
    * stable id (settings.markupCustomColumns[].id). Optional/serializable so older

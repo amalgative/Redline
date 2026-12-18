@@ -15,6 +15,10 @@ import { Tooltip } from "../common/Tooltip";
 import { rowMenuExtras, type RowMenuDeps } from "./markupRowMenu";
 import type { ScaleCalibration } from "../../engine/measure/calibration";
 import { computeMeasurement, measureAnchor } from "../../engine/measure/measurement";
+import { resolveAssemblies, rollupAssemblies } from "../../engine/measure/assemblies";
+import { useT } from "../useT";
+import { captureQuantitySnapshot, computeQuantityDelta } from "../../engine/measure/quantityAudit";
+import { useQuantityAuditStore } from "../../state/quantityAuditStore";
 import { displayLengthUnit, formatArea, formatLength, volumeUnitLabel } from "../../engine/measure/format";
 import { convertArea, convertLength } from "../../engine/measure/units";
 import { EMPTY_SCENE, useSceneStore } from "../../state/sceneStore";
@@ -36,8 +40,11 @@ import {
   PICKUP_STATUS_FOR_PICKUP,
   buildDraftHandoffUrls,
   buildDraftPickupPackage,
+  parseDraftPickupPackage,
+  reconcileDraftPickups,
 } from "../../engine/interop/draftPickups";
-import { hasTauri, openSuiteUrl, pickSaveAnyFile, writeFileBytes } from "../../ipc/commands";
+import { hasTauri, openSuiteUrl, pickBinaryFile, pickSaveAnyFile, readFileBytes, writeFileBytes } from "../../ipc/commands";
+import { requestFilePath } from "../common/fileDialogRequest";
 import { useAppStore } from "../../state/store";
 
 import {
@@ -54,6 +61,9 @@ import {
 } from "./markupsList/columns";
 import { ColumnsMenu, ViewsMenu } from "./markupsList/menus";
 import { addReply, canEditReply, deleteReply, editReply, replyRows, type Reply } from "../../engine/scene/replyThread";
+import { buildCollabHandoffUrls } from "../../engine/interop/collabHandoff";
+import { currentHuddleSession, useHuddleStore } from "../huddleSession";
+import { currentPlanroomSession, usePlanroomStore } from "../planroomSession";
 import { computeVirtualWindow } from "../../engine/ui/virtualWindow";
 export { addReply, canEditReply, deleteReply, editReply, replyRows };
 /**
@@ -65,6 +75,7 @@ export { addReply, canEditReply, deleteReply, editReply, replyRows };
  * custom-column values live on each markup (`markup.custom`).
  */
 export function MarkupsListPanel() {
+  const tr = useT();
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
   /**
    * ⚠⚠ Subscribed HERE, not only in the cell, and the reason is the SORT.
@@ -125,6 +136,8 @@ export function MarkupsListPanel() {
   const [foldedGroups, setFoldedGroups] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => setFoldedGroups(new Set()), [groupBy]);
   const [groupMenu, setGroupMenu] = useState<{ x: number; y: number } | null>(null);
+  const [bomOpen, setBomOpen] = useState(false);
+  const snapshots = useQuantityAuditStore((s) => s.ofDoc(activeDocId));
   // ⚠ A named handler rather than an inline one: `panelWiring.test.ts` reads the row menu's
   // handler as the text between the first context-menu attribute in this file and the next
   // closing double brace, and an inline arrow in the header (which is above the rows) ended
@@ -135,12 +148,42 @@ export function MarkupsListPanel() {
     const r = e.currentTarget.getBoundingClientRect();
     setGroupMenu({ x: r.left, y: r.bottom + 2 });
   };
+  const selFocus3d =
+    selection.length === 1 ? markups.find((m) => m.id === selection[0] && (m.bimPinId || m.bimElementId)) : undefined;
+  const focusLinked3D = (m: Markup) => {
+    bus.emit("panel:open", { id: "3d-model" });
+    window.setTimeout(() => {
+      if (m.bimPinId) bus.emit("model3d:focusPin", { pinId: m.bimPinId });
+      else if (m.bimElementId) {
+        bus.emit("model3d:focusElement", {
+          elementId: m.bimElementId,
+          ...(m.bimViewpointId ? { viewpointId: m.bimViewpointId } : {}),
+        });
+      }
+    }, 80);
+  };
 
   // Built-in + user-defined custom columns (custom values live on markup.custom),
   // arranged by the user's display order (unordered columns keep their natural
   // order after the ordered ones; the always-on # column stays pinned first).
   const customCols = useSettingsStore((s) => s.settings.markupCustomColumns);
+  const customAssemblies = useSettingsStore((s) => s.settings.takeoffAssemblies);
   const docCal = useCalibrationStore((s) => (activeDocId ? s.ofDoc(activeDocId) : null));
+  const bomRows = useMemo(
+    () => rollupAssemblies(markups, resolveAssemblies(customAssemblies), docCal),
+    [markups, customAssemblies, docCal],
+  );
+  const deltaRows = useMemo(() => {
+    if (!snapshots.length) return [];
+    const baseline = snapshots[snapshots.length - 1]!;
+    const live = captureQuantitySnapshot({
+      label: "Current",
+      reason: "manual",
+      markups,
+      calibration: docCal,
+    });
+    return computeQuantityDelta(baseline, live);
+  }, [snapshots, markups, docCal]);
   const allColumns = useMemo<ColumnDef[]>(() => {
     const custom: ColumnDef[] = customCols.map((cc) => {
       const colType = cc.type ?? "text";
@@ -593,6 +636,48 @@ export function MarkupsListPanel() {
     }
   };
 
+  const importPickupsJson = async () => {
+    if (!activeDocId) return;
+    try {
+      let raw = "";
+      if (hasTauri()) {
+        const picked = await requestFilePath({
+          mode: "open",
+          title: "Import Draft Pickups (.json)",
+          formats: [{ label: "JSON", extensions: ["json"] }],
+        });
+        if (!picked) return;
+        const buf = await readFileBytes(picked);
+        raw = new TextDecoder().decode(new Uint8Array(buf));
+      } else {
+        const buf = await pickBinaryFile(".json,application/json");
+        if (!buf) return;
+        raw = new TextDecoder().decode(new Uint8Array(buf));
+      }
+      const pkg = parseDraftPickupPackage(raw);
+      const res = reconcileDraftPickups(markups, pkg);
+      if (res.patches.length > 0) {
+        const byId = new Map(markups.map((m) => [m.id, m]));
+        const before: Markup[] = [];
+        const after: Markup[] = [];
+        for (const p of res.patches) {
+          const orig = byId.get(p.id);
+          if (!orig) continue;
+          before.push(orig);
+          after.push({ ...orig, ...(p.after as Partial<Markup>) } as Markup);
+        }
+        if (before.length > 0) {
+          history.execute(new ModifyMarkupsCommand(activeDocId, before, after));
+        }
+      }
+      useAppStore.getState().setNotice(
+        `Reconciled ${res.matched} Draft pickup${res.matched === 1 ? "" : "s"} (${res.patches.length} status update${res.patches.length === 1 ? "" : "s"}${res.unmatchedCount ? `, ${res.unmatchedCount} unmatched` : ""}).`,
+      );
+    } catch (e) {
+      useAppStore.getState().setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   const sendMarkupToSequence = (m: Markup) => {
     const textVal =
       ("text" in m && typeof m.text === "string" && m.text) ||
@@ -618,6 +703,47 @@ export function MarkupsListPanel() {
     });
     try {
       await openSuiteUrl(hasTauri() ? urls.desktopUrl : urls.webUrl);
+    } catch (e) {
+      useAppStore.getState().setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const copyMarkupDeepLink = async (m: Markup) => {
+    if (!activeDocId) return;
+    const pr = currentPlanroomSession();
+    const prRooms = usePlanroomStore.getState().rooms;
+    const prEntry = Object.entries(prRooms).find(([, r]) => r.localDocId === activeDocId);
+    const hu = currentHuddleSession();
+    const huRooms = useHuddleStore.getState().rooms;
+    const huEntry = Object.entries(huRooms).find(([, r]) => r.localDocId === activeDocId);
+    let url = `https://redline.amalgative.com/?page=${m.page + 1}&markupId=${encodeURIComponent(m.id)}`;
+    if (pr && prEntry) {
+      const saved = useSettingsStore.getState().settings.collab.planrooms.find((p) => p.planroomId === pr.planroomId);
+      if (saved?.code) {
+        url = buildCollabHandoffUrls({
+          kind: "planroom",
+          server: pr.base,
+          code: saved.code,
+          fileId: prEntry[0],
+          page: m.page,
+          markupId: m.id,
+        }).webUrl;
+      }
+    } else if (hu && huEntry) {
+      const saved = useSettingsStore.getState().settings.collab.huddles.find((h) => h.huddleId === hu.huddleId);
+      if (saved?.code) {
+        url = buildCollabHandoffUrls({
+          kind: "huddle",
+          server: hu.base,
+          code: saved.code,
+          fileId: huEntry[0],
+          page: m.page,
+          markupId: m.id,
+        }).webUrl;
+      }
+    }
+    try {
+      await navigator.clipboard?.writeText(url);
     } catch (e) {
       useAppStore.getState().setError(e instanceof Error ? e.message : String(e));
     }
@@ -715,6 +841,7 @@ export function MarkupsListPanel() {
       { label: `Mark “Back-Checked”${suffix}`, onClick: () => rowMenuDeps.setStatus(targets(), PICKUP_STATUS_BACK_CHECKED), disabled: anyLocked },
       { label: "Send to Sequence…", separatorBefore: true, onClick: () => sendMarkupToSequence(m), disabled: !activeDocId },
       { label: "Open in Draft…", onClick: () => void openMarkupInDraft(m), disabled: !activeDocId },
+      { label: "Copy Deep Link", onClick: () => void copyMarkupDeepLink(m), disabled: !activeDocId },
       { label: "Export Open Pickups for Draft (.json)…", onClick: () => void exportPickupsJson(true), disabled: !activeDocId || markups.length === 0 },
     ];
   };
@@ -1115,6 +1242,14 @@ export function MarkupsListPanel() {
         disabled: !activeDocId || markups.length === 0,
       },
     ),
+    uiItem(
+      "Import Draft Pickups (.json)…",
+      "interop import of updated pickup statuses from Amalgative Draft — panel import, not a conductor action",
+      () => void importPickupsJson(),
+      {
+        disabled: !activeDocId || markups.length === 0,
+      },
+    ),
   ];
 
   const topSpacerStyle = virtualWin.topSpacerPx > 0 ? { height: virtualWin.topSpacerPx } : undefined;
@@ -1268,6 +1403,28 @@ export function MarkupsListPanel() {
                     </svg>
                   </button>
                 </Tooltip>
+                <button
+                  type="button"
+                  className={`mk-search-btn${bomOpen ? " active" : ""}`}
+                  data-testid="markups-bom-toggle"
+                  aria-label="Assembly BOM and Quantity Delta"
+                  aria-pressed={bomOpen}
+                  title="Assembly BOM & Revision Quantity Delta"
+                  onClick={() => setBomOpen((o) => !o)}
+                >
+                  {tr("markups.bom")}
+                </button>
+                {selFocus3d && (
+                  <button
+                    type="button"
+                    className="mk-search-btn"
+                    data-testid="markup-focus-3d-btn"
+                    title="Focus linked element or pin in the 3D Model panel"
+                    onClick={() => focusLinked3D(selFocus3d)}
+                  >
+                    3D
+                  </button>
+                )}
               </div>
             </th>
             {visibleColumns.map((c) => {
@@ -1604,6 +1761,66 @@ export function MarkupsListPanel() {
           {subtotals.countTotal > 0 && <span>Count {subtotals.countTotal}</span>}
           {subtotals.customTotals.map((ct) => (
             <span key={ct.id}>{ct.name} {ct.text}</span>
+          ))}
+        </div>
+      )}
+      {bomOpen && (
+        <div
+          className="sigreq-card"
+          data-testid="markups-bom-drawer"
+          style={{ margin: "4px 8px", maxHeight: 170, overflowY: "auto" }}
+        >
+          <div className="sigreq-row">
+            <strong>{tr("markups.baselineHeader")} ({bomRows.length} · {snapshots.length})</strong>
+            <button
+              type="button"
+              className="pnl-btn pnl-btn--sm"
+              data-testid="markups-capture-baseline-btn"
+              disabled={!activeDocId}
+              onClick={() => {
+                if (!activeDocId) return;
+                useQuantityAuditStore.getState().appendSnapshot(
+                  activeDocId,
+                  captureQuantitySnapshot({
+                    label: `Baseline ${snapshots.length + 1}`,
+                    reason: "manual",
+                    markups,
+                    calibration: docCal,
+                  }),
+                );
+              }}
+            >
+              {tr("markups.captureBaseline")}
+            </button>
+          </div>
+          {bomRows.map((r) => (
+            <div className="sigreq-row" key={`${r.assemblyId}:${r.componentId}`}>
+              <button
+                type="button"
+                className="pnl-linkbtn"
+                onClick={() => activeDocId && setSelection(activeDocId, r.markupIds)}
+              >
+                {r.assemblyName} · {r.componentName}
+              </button>
+              <span>
+                {r.quantity} {r.unit} (${r.totalCost.toFixed(2)})
+              </span>
+            </div>
+          ))}
+          {deltaRows.map((d) => (
+            <div className="sigreq-row" key={d.key}>
+              <button
+                type="button"
+                className="pnl-linkbtn"
+                onClick={() => activeDocId && setSelection(activeDocId, d.markupIds)}
+              >
+                Δ {d.subject} ({d.metric})
+              </button>
+              <span>
+                {d.beforeQty} → {d.afterQty} {d.unit} ({d.delta >= 0 ? "+" : ""}
+                {d.delta}, {d.status})
+              </span>
+            </div>
           ))}
         </div>
       )}

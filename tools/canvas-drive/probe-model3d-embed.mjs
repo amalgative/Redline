@@ -210,9 +210,12 @@ d.check(rowsBefore === 0, `…and no 3D Model Window rows in the markups list �
 /* ── ⚠⚠ THE ADD ────────────────────────────────────────────────────────────── */
 
 await embedInput.setInputFiles(U3D);
+await page.waitForTimeout(500);
+const placeDefaultBtn = panel.getByRole("button", { name: /^Place at default size$/ }).first();
+if (await placeDefaultBtn.count()) await placeDefaultBtn.click();
 await page.waitForTimeout(2500);
 
-const note = await panel.locator('[data-testid="model3d-problem"]').first().innerText().catch(() => "");
+const note = await panel.locator('[data-testid="model3d-status"]').first().innerText().catch(() => "");
 console.log(`  [dom] panel note after add: ${JSON.stringify(note)}`);
 d.check(
   /Added/i.test(note) && /model-header\.u3d/.test(note),

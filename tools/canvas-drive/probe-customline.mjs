@@ -137,7 +137,7 @@ await page.evaluate(() => {
 });
 await page.getByRole("button", { name: "File", exact: true }).click();
 await page.waitForTimeout(300);
-await page.getByRole("button", { name: /^Save As/ }).first().click();
+await page.getByRole("menuitem", { name: /^Save As/ }).first().click();
 await page.waitForTimeout(4000);
 const bytes = await page.evaluate(async () => {
   const blob = window.__blobs.get(window.__saved[0]);
@@ -168,14 +168,19 @@ d.check(Math.abs((await ink()) - solid) <= Math.max(64, solid * 0.0005), "…and
 /* ── ⚠⚠ the control: NOT offered where it would not draw ── */
 await setPalette([BRICK]);
 await page.keyboard.press("Escape");
-d.check(await d.arm("Arrow", { group: /^Markup|^Draw|^Shapes|^Annotate/ }), "the Arrow tool armed");
-await d.dragCanonical(120, 420, 420, 420);
-await page.waitForTimeout(900);
+d.check(await d.arm("Callout", { group: /^Annotate|^Markup|^Draw/ }), "the Callout tool armed");
+await d.clickCanonical(120, 420);
+await d.doubleClickCanonical(320, 420);
+await page.waitForTimeout(500);
+await page.keyboard.press("Escape");
+await page.waitForTimeout(300);
+await d.arm("Callout", { group: /^Annotate|^Markup|^Draw/ });
+await page.waitForTimeout(400);
 await patternCtl().click();
 await page.waitForTimeout(400);
-const arrowOptions = await page.getByRole("option").allTextContents();
+const calloutOptions = await page.getByRole("option").allTextContents();
 await page.keyboard.press("Escape");
-d.check(arrowOptions.length >= 8 && !arrowOptions.some((o) => /Probe Rail/.test(o)), `⚠⚠ on an ARROW the custom style is NOT offered — it would not draw there (${arrowOptions.length} options)`);
+d.check(calloutOptions.length === 8 && !calloutOptions.some((o) => /Probe Rail/.test(o)), `⚠⚠ on a CALLOUT the custom style is NOT offered — it would not draw there (${calloutOptions.length} options)`);
 
 const banner = await d.error();
 d.check(!banner || /^Saved as a download/.test(banner), `no error banner other than Save As's own download notice (${banner})`);

@@ -272,6 +272,12 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
       () => bus.emit("digitalIds:manage", {}),
       {},
     ),
+    uiItem(
+      "Request Signatures…",
+      "Opens SignatureRequestDialog to configure multi-signer routing, generate universal signing links, and export a Signing Audit Certificate PDF.",
+      () => bus.emit("sigreq:open", {}),
+      { disabled: !activeDocId || busy },
+    ),
   ];
 
   const fillSignSection = (
@@ -356,6 +362,15 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
             DocuSign…
           </button>
         )}
+        <button
+          className="pnl-btn pnl-btn--sm"
+          data-testid="sig-request-btn"
+          disabled={busy || !activeDocId}
+          title="Assign multi-signer signature requests and generate a Completion Audit Certificate PDF"
+          onClick={() => bus.emit("sigreq:open", {})}
+        >
+          Request…
+        </button>
         <span className="pnl-grow" />
         <button className="pnl-btn pnl-btn--sm" onClick={() => void refresh()} disabled={busy || !activeDocId}>
           {busy ? "Reading…" : "Refresh"}

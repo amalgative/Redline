@@ -66,6 +66,13 @@ export function describeReport(r: PdfaReport): string[] {
   const already = new Set(r.fonts.filter((f) => f.kind === "already").map((f) => f.name));
   if (already.size) lines.push(`${already.size} font${already.size === 1 ? " was" : "s were"} already embedded.`);
   lines.push(r.outputIntent === "added" ? "Colours are defined as sRGB." : "The document's own colour profile was kept.");
+  if (r.standard === "PDF/A-2b") {
+    lines.push(
+      r.attachmentsStripped
+        ? `Written as PDF/A-2b (removed ${r.attachmentsStripped} embedded file${r.attachmentsStripped === 1 ? "" : "s"} per ISO 19005-2).`
+        : "Written as PDF/A-2b (ISO 19005-2).",
+    );
+  }
   for (const a of r.attachments) {
     lines.push(
       a.relationship === "Data"

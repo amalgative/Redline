@@ -16,6 +16,8 @@ export interface AutoLinkOptions {
   pageRefs: boolean;
   places: boolean;
   urls: boolean;
+  /** Also match detail/section callout syntax like `3/A-501`, `A4/S-201`, `DETAIL 4/A-301`. */
+  detailCallouts?: boolean;
 }
 
 export interface SheetTarget {
@@ -25,6 +27,13 @@ export interface SheetTarget {
   label: string;
   /** 0-based destination page index. */
   page: number;
+  /** Optional owning document path for cross-file auto-linking. */
+  docPath?: string;
+}
+
+export interface CrossDocLinkContext {
+  currentDocPath: string;
+  formatTargetPath?: (targetPath: string) => string;
 }
 
 export interface AutoLinkTargets {
@@ -53,6 +62,7 @@ export interface OutlineRefNode {
 const HAS_LETTER = /[A-Z]/i;
 const URL_START = /^(?:https?:\/\/|www\.)/i;
 const PAGE_REF = /^(?:Page|Sheet|Sht\.?)\s+(\d{1,4})$/i;
+const CALLOUT_REF = /^(?:(?:DETAIL|DET\.?|SEC\.?|SECTION)\s+)?([A-Z0-9]{1,5})\s*\/\s*([A-Z0-9-]{2,})$/i;
 
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -123,6 +133,26 @@ export function collectAutoLinkTargets(args: {
 }
 
 /**
+ * Extract normalized {@link SheetTarget} entries from per-page title-block strings
+ * when a PDF lacks `/PageLabels` or outline bookmarks.
+ */
+export function extractTitleBlockTargets(textsByPage: readonly string[]): SheetTarget[] {
+  const out: SheetTarget[] = [];
+  const seen = new Set<string>();
+  for (let p = 0; p < textsByPage.length; p++) {
+    const raw = (textsByPage[p] ?? "").trim();
+    if (!raw) continue;
+    const { number, title } = parseSheetLabel(raw);
+    if (!isValidSheetCode(number)) continue;
+    const key = number.toUpperCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ key, label: title ? `${key} — ${title}` : key, page: p });
+  }
+  return out;
+}
+
+/**
  * Build a combined case-insensitive regex matching all selected target kinds.
  * Returns `null` when nothing is enabled or there are no targets to match.
  */
@@ -138,7 +168,13 @@ export function buildAutoLinkRegex(targets: AutoLinkTargets, opts: AutoLinkOptio
     const sorted = [...targets.sheets]
       .sort((a, b) => b.key.length - a.key.length)
       .map((s) => escapeRegex(s.key));
-    parts.push(`(?<![A-Za-z0-9_-])(?:${sorted.join("|")})(?![A-Za-z0-9_-]|\\.[A-Za-z0-9])`);
+    const sheetUnion = `(?:${sorted.join("|")})`;
+    if (opts.detailCallouts !== false) {
+      parts.push(
+        `(?<![A-Za-z0-9_-])(?:(?:DETAIL|DET\\.?|SEC\\.?|SECTION)\\s+)?[A-Z0-9]{1,5}\\s*\\/\\s*${sheetUnion}(?![A-Za-z0-9_-]|\\.[A-Za-z0-9])`,
+      );
+    }
+    parts.push(`(?<![A-Za-z0-9_-])${sheetUnion}(?![A-Za-z0-9_-]|\\.[A-Za-z0-9])`);
   }
 
   if (opts.pageRefs) {
@@ -176,9 +212,20 @@ export function hyperlinksFromAutoHits(
   existing: readonly Hyperlink[],
   newId: () => string,
   opts: AutoLinkOptions,
+  crossDoc?: CrossDocLinkContext,
 ): AutoLinkResult {
   const sheetMap = new Map(targets.sheets.map((s) => [s.key.toUpperCase(), s]));
   const placeMap = new Map(targets.places.map((p) => [p.name.toLowerCase(), p]));
+
+  const resolveSheetAction = (target: SheetTarget, sourcePage: number): FlagAction | null => {
+    const isCrossFile = Boolean(crossDoc && target.docPath && target.docPath !== crossDoc.currentDocPath);
+    if (!isCrossFile && target.page === sourcePage) return null;
+    if (isCrossFile && target.docPath && crossDoc) {
+      const path = crossDoc.formatTargetPath ? crossDoc.formatTargetPath(target.docPath) : target.docPath;
+      return { kind: "openFile", path, page: target.page };
+    }
+    return { kind: "jumpPage", page: target.page, zoom: "inherit" };
+  };
 
   const links: Hyperlink[] = [];
   let duplicates = 0;
@@ -204,13 +251,29 @@ export function hyperlinksFromAutoHits(
     if (opts.urls && URL_START.test(raw)) {
       action = { kind: "hyperlink", url: normalizeUrl(raw) };
       category = "urls";
+    } else if (opts.sheets && opts.detailCallouts !== false && CALLOUT_REF.test(raw)) {
+      const m = CALLOUT_REF.exec(raw);
+      const detailId = m?.[1]?.toUpperCase();
+      const sheetKey = m?.[2]?.toUpperCase();
+      const target = sheetKey ? sheetMap.get(sheetKey) : undefined;
+      if (target) {
+        const resolved = resolveSheetAction(target, hit.page);
+        if (!resolved) {
+          skippedSelf++;
+          continue;
+        }
+        action = resolved;
+        title = detailId ? `Detail ${detailId} → ${target.key}` : target.label;
+        category = "sheets";
+      }
     } else if (opts.sheets && sheetMap.has(raw.toUpperCase())) {
       const target = sheetMap.get(raw.toUpperCase())!;
-      if (target.page === hit.page) {
+      const resolved = resolveSheetAction(target, hit.page);
+      if (!resolved) {
         skippedSelf++;
         continue;
       }
-      action = { kind: "jumpPage", page: target.page, zoom: "inherit" };
+      action = resolved;
       title = target.label;
       category = "sheets";
     } else if (opts.pageRefs && PAGE_REF.test(raw)) {

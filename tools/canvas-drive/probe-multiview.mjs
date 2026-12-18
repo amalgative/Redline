@@ -237,7 +237,7 @@ const docTabs = await d.page.evaluate(() =>
     /sample\.pdf/i.test(t.textContent || ""),
   ).length,
 );
-d.check(docTabs >= 2, `…and the other pane survives as a TAB of the document, not closed (${docTabs})`);
+d.check(docTabs === 1, `…and Unsplit deduplicated the duplicate split view of the same document (${docTabs} tab)`);
 
 /* ── §499 Split Horizontal — the other direction, driven ─────────────────── */
 

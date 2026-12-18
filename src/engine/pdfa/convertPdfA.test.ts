@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRawStream, PDFString, StandardFonts } from "pdf-lib";
-import { convertToPdfA3b } from "./convertPdfA.ts";
+import { convertToPdfA, convertToPdfA3b } from "./convertPdfA.ts";
 import type { PdfaFontSource } from "./pdfaFonts.ts";
 
 /** `spec.md` §58.1 — the conversion's three outcomes, and what a converted file carries. */
@@ -106,4 +106,26 @@ test("⚠⚠ Redline's own markup payload is kept, related as Data, with the PDF
     assert.ok(stream.dict.has(PDFName.of("Subtype")), "a MIME type");
     assert.ok(stream.dict.lookup(PDFName.of("Params"), PDFDict).has(PDFName.of("ModDate")));
   }
+});
+
+test("PDF/A-2b emits pdfaid:part=2 and strips non-PDF/A embedded attachments", async () => {
+  const bytes = await twoDictHelvetica(async (d) => {
+    await d.attach(new TextEncoder().encode("{}"), "amalgative-markups.json", { mimeType: "application/json" });
+    await d.attach(new TextEncoder().encode("hello"), "notes.txt", {});
+  });
+  const out = await convertToPdfA(bytes, { ...OPTS, standard: "PDF/A-2b", fonts: installed });
+  assert.equal(out.status, "converted");
+  if (out.status !== "converted") return;
+  assert.equal(out.report.standard, "PDF/A-2b");
+  assert.equal(out.report.attachments.length, 0);
+  assert.equal(out.report.attachmentsStripped, 2);
+
+  const doc = await PDFDocument.load(out.bytes, { updateMetadata: false });
+  const meta = doc.context.lookup(doc.catalog.get(PDFName.of("Metadata"))) as PDFRawStream;
+  const xmp = new TextDecoder().decode(meta.getContents());
+  assert.match(xmp, /<pdfaid:part>2<\/pdfaid:part>/);
+  assert.match(xmp, /<pdfaid:conformance>B<\/pdfaid:conformance>/);
+  assert.equal(doc.catalog.has(PDFName.of("AF")), false);
+  const names = doc.catalog.lookupMaybe(PDFName.of("Names"), PDFDict);
+  assert.equal(names?.has(PDFName.of("EmbeddedFiles")) ?? false, false);
 });

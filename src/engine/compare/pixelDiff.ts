@@ -175,16 +175,20 @@ export function dilate(mask: Mask, width: number, height: number, r: number): Ma
     }
   }
   const out = new Uint8Array(mask.length);
-  for (let x = 0; x < width; x++) {
-    let last = -1e9;
-    for (let y = 0; y < height; y++) {
-      if (horiz[y * width + x]) last = y;
-      out[y * width + x] = y - last <= r ? 1 : 0;
+  const lastRow = new Int32Array(width).fill(-1e9);
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      if (horiz[row + x]) lastRow[x] = y;
+      if (y - lastRow[x]! <= r) out[row + x] = 1;
     }
-    let next = 1e9;
-    for (let y = height - 1; y >= 0; y--) {
-      if (horiz[y * width + x]) next = y;
-      if (next - y <= r) out[y * width + x] = 1;
+  }
+  const nextRow = new Int32Array(width).fill(1e9);
+  for (let y = height - 1; y >= 0; y--) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      if (horiz[row + x]) nextRow[x] = y;
+      if (nextRow[x]! - y <= r) out[row + x] = 1;
     }
   }
   return out;
@@ -310,18 +314,20 @@ export function diffRasters(a: Gray, b: Gray, options: Partial<DiffOptions> = {}
   // ⚠ A registration REPLACES the offset search — see `DiffOptions.align`. The
   // reported offset is then zero, because the correspondence is the transform,
   // not a translation, and `regionsToClouds` is given the same transform.
+  const sameDims = b.width === width && b.height === height;
   const offset = opt.align
     ? { dx: 0, dy: 0 }
     : estimateOffset(
         inkA,
-        resampleInto(inkBRaw, b.width, b.height, width, height, 0, 0),
+        sameDims ? inkBRaw : resampleInto(inkBRaw, b.width, b.height, width, height, 0, 0),
         width,
         height,
         opt.maxShift,
       );
-  const inkB = resampleInto(
-    inkBRaw, b.width, b.height, width, height, offset.dx, offset.dy, opt.align,
-  );
+  const inkB =
+    !opt.align && sameDims && offset.dx === 0 && offset.dy === 0
+      ? inkBRaw
+      : resampleInto(inkBRaw, b.width, b.height, width, height, offset.dx, offset.dy, opt.align);
 
   const dilA = dilate(inkA, width, height, opt.tolerance);
   const dilB = dilate(inkB, width, height, opt.tolerance);

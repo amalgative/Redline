@@ -166,7 +166,7 @@ export const FLUSH_BEFORE_CHECKIN =
 /* ── people (§64.2 "joined like a Huddle"; §63.9) ─────────────────────────── */
 
 /** One row of the audit, as `GET /planrooms/:id/events` returns it. */
-export interface PlanroomEvent { at: number; who: string; what: string; detail?: string }
+export interface PlanroomEvent { at: number; who: string; what: string; detail?: string; verified?: boolean; roleSource?: string }
 
 /** Someone this Plan Room has seen: on the invite list, or recorded joining. */
 export interface PlanroomPerson {
@@ -176,6 +176,9 @@ export interface PlanroomPerson {
   invited: boolean;
   /** The last join the server recorded, if any. */
   lastJoined?: number;
+  /** Server-reported identity verification or role attribution (optional Cloud extension). */
+  verified?: boolean;
+  roleSource?: string;
 }
 
 /** A join event's role — the server writes it as the bare role string (or JSON of one). */
@@ -190,15 +193,34 @@ const joinRole = (detail: string | undefined): string => {
  * this client does not join it), so "who has joined" is read from the server's record of joins
  * — and says "last joined", never "here now". Newest join first; invitees who never joined last.
  */
-export function planroomPeople(invites: readonly { email: string; role: string }[], events: readonly PlanroomEvent[]): PlanroomPerson[] {
+export function planroomPeople(invites: readonly { email: string; role: string; verified?: boolean; roleSource?: string }[], events: readonly PlanroomEvent[]): PlanroomPerson[] {
   const byName = new Map<string, PlanroomPerson>();
-  for (const i of invites) byName.set(i.email.toLowerCase(), { name: i.email, role: i.role, invited: true });
+  for (const i of invites) {
+    byName.set(i.email.toLowerCase(), {
+      name: i.email,
+      role: i.role,
+      invited: true,
+      ...(i.verified !== undefined ? { verified: i.verified } : {}),
+      ...(i.roleSource !== undefined ? { roleSource: i.roleSource } : {}),
+    });
+  }
   for (const e of events) {
     if (e.what !== "join") continue;
     const k = e.who.toLowerCase();
     const prev = byName.get(k);
     const role = prev?.invited ? prev.role : joinRole(e.detail);
-    if (!prev || (prev.lastJoined ?? 0) < e.at) byName.set(k, { name: prev?.name ?? e.who, role, invited: !!prev?.invited, lastJoined: e.at });
+    if (!prev || (prev.lastJoined ?? 0) < e.at) {
+      const verified = e.verified ?? prev?.verified;
+      const roleSource = e.roleSource ?? prev?.roleSource;
+      byName.set(k, {
+        name: prev?.name ?? e.who,
+        role,
+        invited: !!prev?.invited,
+        lastJoined: e.at,
+        ...(verified !== undefined ? { verified } : {}),
+        ...(roleSource !== undefined ? { roleSource } : {}),
+      });
+    }
   }
   return [...byName.values()].sort((a, b) => (b.lastJoined ?? 0) - (a.lastJoined ?? 0) || a.name.localeCompare(b.name));
 }

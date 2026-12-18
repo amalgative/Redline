@@ -65,7 +65,7 @@ const closeViews = async () => {
 };
 async function saveAs(name) {
   await openViews();
-  await page.locator(".mk-views-menu .mk-cols-addbtn", { hasText: "Save this view as…" }).click();
+  await page.locator(".mk-views-menu .mk-cols-addbtn", { hasText: "Save view as…" }).click();
   await page.waitForTimeout(200);
   await page.locator('.mk-views-menu input[aria-label="New view name"]').fill(name);
   await page.keyboard.press("Enter");
@@ -100,7 +100,7 @@ const stored = () =>
 
 d.check((await viewsBtn.count()) === 1 && (await viewsBtn.isVisible()), "the list's header has a Saved views button");
 const empty = await openViews();
-d.check(empty.views.length === 0 && empty.none === "No saved views yet." && empty.footer.includes("Save this view as…"), `with none saved the menu says so and offers to save one (${JSON.stringify(empty)})`);
+d.check(empty.views.length === 0 && empty.none === "No saved views yet." && empty.footer.includes("Save view as…"), `with none saved the menu says so and offers to save one (${JSON.stringify(empty)})`);
 await closeViews();
 const start = await list();
 d.check(start.headers.includes("Author") && start.groups.length === 0 && start.subjects.length === 3, `the control: Author showing, no grouping, three rows (${JSON.stringify(start.headers)})`);
@@ -175,6 +175,8 @@ await closeViews();
 
 await page.reload();
 await page.waitForTimeout(2500);
+await d.setMarkupsOpen(true);
+await page.waitForTimeout(400);
 const reopened = await page.evaluate(() => {
   const text = (el) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
   return {
@@ -195,6 +197,8 @@ await toggleColumn("Fill");
 await page.waitForTimeout(1600); // settings are written to disk 800 ms after they last changed
 await page.reload();
 await page.waitForTimeout(2500);
+await d.setMarkupsOpen(true);
+await page.waitForTimeout(400);
 const unsaved = await page.evaluate(() => {
   const text = (el) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
   return {

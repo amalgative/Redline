@@ -20,10 +20,10 @@ await page.waitForTimeout(600);
 
 await page.getByRole("button", { name: "File", exact: true }).click();
 await page.waitForTimeout(300);
-await page.getByRole("button", { name: /^Settings/ }).first().click();
+await page.getByRole("menuitem", { name: /^Settings/ }).first().click();
 await page.waitForTimeout(800);
 
-const box = page.getByRole("searchbox", { name: "Search settings" });
+const box = page.locator('input.settings-search[aria-label="Search settings"]').first();
 d.check((await box.count()) === 1 && (await box.isVisible()), "Settings has a search box");
 d.check(await box.evaluate((el) => document.activeElement === el), "…and it has the keyboard when Settings opens");
 
@@ -71,15 +71,15 @@ d.check((await speed()) === was, "…and was put back");
 d.check(/zoom speed/i.test((await seen()).rows.join("|")), "changing it did not lose the results");
 
 /* ── a word that is only in a HINT ─────────────────────────────────────────── */
-await box.fill("comment thread");
+await box.fill("comment badge");
 await page.waitForTimeout(700);
 const hintOnly = await seen();
 d.check(hintOnly.rows.some((r) => /^Always show reply indicators/.test(r)), `a word found only in the explanation still finds the control (${JSON.stringify(hintOnly.rows)})`);
 
 /* ── a heading stands only over what stayed under it ──────────────────────── */
-// Seen in this probe's first screenshots: "snap" matched Profiles' intro ("a saved snapshot")
-// and left its two headings, SAVED PROFILES and SAVE CURRENT SETTINGS, over empty space.
-await box.fill("saved snapshot");
+// Seen in this probe's first screenshots: "workspace snapshot" matches Profiles' intro
+// and must leave its headings (SAVED PROFILES, SAVE CURRENT SETTINGS) hidden below it.
+await box.fill("workspace snapshot");
 await page.waitForTimeout(700);
 const prof = await seen();
 const h4s = await page.evaluate(() =>

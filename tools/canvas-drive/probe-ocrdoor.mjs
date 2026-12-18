@@ -101,7 +101,7 @@ await item.click();
  * IPC round trip and a pass over every page's size — so how long it takes is a
  * property of the document, not a number that can be guessed.
  */
-const modal = page.locator(".modal", { hasText: "Recognise Text (OCR)" }).first();
+const modal = page.locator(".modal", { hasText: /Recogni[sz]e Text \(OCR\)/ }).first();
 let opened = false;
 try {
   await modal.waitFor({ state: "visible", timeout: 20_000 });

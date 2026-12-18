@@ -113,3 +113,42 @@ test("extended AcroJS supports new Array, docScripts functions, util.printf/prin
   assert.equal(fields.Note, "");
   assert.equal(fields.A, "10");
 });
+
+test("AcroJS Round 2 supports color/display globals, util.scand, FieldUiPatch without value corruption, and app.alert objects", () => {
+  const fields: Record<string, string> = { Status: "Warning", Cost: "-1234.5" };
+  const res = executeAcroScript(
+    'var f = this.getField("Status"); f.fillColor = color.yellow; f.textColor = color.red; f.display = display.hidden; f.readonly = true; app.alert({ cTitle: "Check", cMsg: "Review status" }); var dt = util.scand("mm/dd/yyyy", "12/17/2026"); event.value = util.printd("yyyy-mm-dd", dt);',
+    { targetName: "DateBox", value: "" },
+    fields,
+  );
+  assert.equal(res.ok, true);
+  assert.equal(fields.Status, "Warning");
+  assert.equal(res.uiPatches?.Status?.fillColor, "#ffff00");
+  assert.equal(res.uiPatches?.Status?.textColor, "#ff0000");
+  assert.equal(res.uiPatches?.Status?.hidden, true);
+  assert.equal(res.uiPatches?.Status?.readonly, true);
+  assert.deepEqual(res.alerts, ["Check: Review status"]);
+  assert.equal(res.event.value, "2026-12-17");
+
+  const neg = executeAcroScript(
+    'AFNumber_Format(2, 0, 3, 0, "$", true);',
+    { targetName: "Cost", value: "-42.5" },
+    fields,
+  );
+  assert.equal(neg.ok, true);
+  assert.equal(neg.event.value, "($42.50)");
+  assert.equal(neg.uiPatches?.Cost?.textColor, "#cc0000");
+});
+
+test("AcroJS Round 3 supports util.printx, RegExp, calculateNow, and checkThisBox/isBoxChecked/setItems", () => {
+  const fields: Record<string, string> = { Ack: "Off", Trade: "Arch", Code: "abc1234" };
+  const res = executeAcroScript(
+    'var f = this.getField("Ack"); f.checkThisBox(0, true); var checked = f.isBoxChecked(0); var rx = new RegExp("^[a-z]{3}[0-9]{4}$"); var rxOk = rx.test(this.getField("Code").valueAsString); this.calculateNow(); this.getField("Trade").setItems(["MEP", "Struct"]); event.value = util.printx(">(999) 999-9999", "5035550199") + "|" + checked + "|" + rxOk;',
+    { targetName: "Out", value: "" },
+    fields,
+  );
+  assert.equal(res.ok, true);
+  assert.equal(fields.Ack, "Yes");
+  assert.equal(fields.Trade, "MEP");
+  assert.equal(res.event.value, "(503) 555-0199|true|true");
+});

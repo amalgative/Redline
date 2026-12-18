@@ -42,6 +42,7 @@ import { useDockOrientation } from "./useDockOrientation";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { useSetsStore } from "../../state/setsStore";
 import { useSearchStore } from "../../state/searchStore";
+import { useLinksStore } from "../../state/linksStore";
 import { resolvePageLabel } from "../../state/pageModelStore";
 import {
   entryLabel,
@@ -338,6 +339,14 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
       separatorBefore: true,
     },
     { label: "Search Set", onClick: searchSet, disabled: !set?.entries.length },
+    {
+      label: "Auto-Link Set…",
+      onClick: () => {
+        useLinksStore.getState().setPendingAutoLink({ scope: "set" });
+        if (!shell.isPanelOpen("links")) shell.togglePanel("links");
+      },
+      disabled: !set?.entries.length,
+    },
     {
       // §1182/§1184 define these as SELECTIONS, but the panel has a single
       // cursor and no multi-select — so they navigate, and are labelled as

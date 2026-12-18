@@ -7,7 +7,10 @@ import { conductor } from "../engine/conductor/conductor.ts";
 import { registerConductorActions } from "../engine/conductor/actions.ts";
 import type { DispatchResult } from "../engine/conductor/conductor.ts";
 import {
+  AI_QUICK_PROMPTS,
   ASK_MODE,
+  CONTEXT_SCOPES,
+  buildAttachedContext,
   entriesFromAsk,
   entriesFromTurn,
   formatTranscriptMarkdown,
@@ -16,6 +19,9 @@ import {
   useAiPanelStore,
   type Dispatch,
 } from "./aiPanelStore.ts";
+import { useDocumentsStore } from "./documentsStore.ts";
+import { useModel3DStore } from "./model3dStore.ts";
+import { DEFAULT_SECTION_STATE } from "../engine/model3d/section.ts";
 
 /**
  * The AI panel (§H1.5).
@@ -564,5 +570,54 @@ test("contextScope attaches page text and effort overrides pass cleanly, then re
     assert.match(md, /Hello!/);
   } finally {
     st.setState({ contextScope: "none", effort: "high", entries: [], draft: "", running: false });
+  }
+});
+
+test("bim & schedules scopes and AEC quick prompts build grounded context", async () => {
+  const scopeIds = CONTEXT_SCOPES.map((s) => s.value);
+  assert.ok(scopeIds.includes("bim"));
+  assert.ok(scopeIds.includes("schedules"));
+  const promptIds = AI_QUICK_PROMPTS.map((p) => p.id);
+  assert.ok(promptIds.includes("draft-rfi-bim"));
+  assert.ok(promptIds.includes("group-punch-trade"));
+  assert.ok(promptIds.includes("normalize-schedule"));
+
+  const prevDocs = useDocumentsStore.getState();
+  const prevModel = useModel3DStore.getState().byDoc;
+  try {
+    useDocumentsStore.setState({ activeDocId: "doc-ai-bim" });
+    useModel3DStore.getState().setModelEntry("doc-ai-bim", "clinic.ambd", {
+      viewpoints: [],
+      section: DEFAULT_SECTION_STATE,
+      projection: "perspective",
+      pins: [
+        {
+          id: "pin-9",
+          title: "Clash: Duct x Joist",
+          status: "open",
+          pos: [1, 2, 3],
+          elementName: "Supply Duct",
+          createdAt: 1,
+        },
+      ],
+    });
+    const fakeDispatch: Dispatch = async (name) => {
+      if (name === "scene.get") return { ok: true, result: { selection: ["m1"], markups: [{ id: "m1", type: "callout", page: 0, subject: "RFI" }] } };
+      if (name === "page.getText") return { ok: true, result: { text: "DOOR SCHEDULE\n101  3'-0\"  HM" } };
+      return { ok: true, result: {} };
+    };
+    const bimCtx = await buildAttachedContext("bim", fakeDispatch);
+    assert.ok(bimCtx);
+    assert.match(bimCtx, /\[3D BIM Context\]/);
+    assert.match(bimCtx, /Clash: Duct x Joist/);
+    assert.match(bimCtx, /clinic\.ambd/);
+
+    const schedCtx = await buildAttachedContext("schedules", fakeDispatch);
+    assert.ok(schedCtx);
+    assert.match(schedCtx, /\[Extracted Page Schedules/);
+    assert.match(schedCtx, /DOOR SCHEDULE/);
+  } finally {
+    useDocumentsStore.setState({ activeDocId: prevDocs.activeDocId });
+    useModel3DStore.setState({ byDoc: prevModel });
   }
 });

@@ -189,3 +189,53 @@ test("autoCloudDiffs writes revision cloud annotations and embeds them in the pa
   assert.equal(payload.markups.length, 1);
   assert.equal((payload.markups[0] as Markup).id, "cloud-diff-1");
 });
+
+test("resizeToReplacement scales preserved markups cleanly and reports quantityDelta when dropped", async () => {
+  const smallDoc = await PDFDocument.create();
+  smallDoc.addPage([600, 400]);
+  const baseBytes = new Uint8Array(await smallDoc.save());
+  const areaMarkup: Markup = {
+    id: "m-area",
+    type: "area",
+    page: 0,
+    layerId: null,
+    points: [
+      { x: 100, y: 100 },
+      { x: 200, y: 100 },
+      { x: 200, y: 180 },
+      { x: 100, y: 180 },
+    ],
+    strokeColor: "#16a34a",
+    strokeWidth: 2,
+    strokeOpacity: 1,
+    fillColor: "#16a34a",
+    fillOpacity: 0.2,
+    lineStyle: "solid",
+    author: "tester",
+    createdAt: 1,
+    subject: "Slab Area",
+  };
+  const exported = await exportAnnotatedPdf(
+    baseBytes.buffer.slice(baseBytes.byteOffset, baseBytes.byteOffset + baseBytes.byteLength) as ArrayBuffer,
+    [rectMarkup("m-scale", 0), areaMarkup],
+  );
+
+  const bigDoc = await PDFDocument.create();
+  bigDoc.addPage([1200, 800]);
+  const repBytes = new Uint8Array(await bigDoc.save());
+
+  const resized = await slipSheetFile(new Uint8Array(exported), repBytes, {
+    preserveMarkups: true,
+    resizeToReplacement: true,
+  });
+  const payload = await readMarkupsPayload(resized.bytes);
+  assert.ok(payload);
+  const scaledRect = payload.markups.find((m) => m.id === "m-scale") as RectangleMarkup;
+  assert.equal(scaledRect.width, 240);
+  assert.equal(scaledRect.height, 160);
+  assert.ok(resized.quantityDelta && resized.quantityDelta.length > 0, "proportional resize updates area quantity delta");
+
+  // preserveMarkups: false on annotated sheet drops markups -> reports quantityDelta removed!
+  const dropped = await slipSheetFile(new Uint8Array(exported), repBytes, { preserveMarkups: false });
+  assert.ok(dropped.quantityDelta?.some((d) => d.status === "removed" && d.beforeQty > 0 && d.afterQty === 0));
+});

@@ -66,7 +66,7 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('[data-testid="huddle-doc-row"]').length > 0, null, { timeout: 10000 }).catch(() => {});
   const listed = await page.locator('[data-testid="huddle-doc-row"]').count();
   check(listed === 1, "⚠⚠ S7. the Huddle LISTS the document — the server's control-room frame, not the dialog", `${listed} row(s)`);
-  check(/you: Host/.test(await text(page, "huddle-state")), "S8. the starter is the host", await text(page, "huddle-state"));
+  check(/\bHost\b/.test(await text(page, "huddle-state")), "S8. the starter is the host", await text(page, "huddle-state"));
 
   await tid(page, "huddle-leave").click();
   await tid(page, "huddles-mine").waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
@@ -78,8 +78,8 @@ try {
   await mine.first().locator(".pnl-linkbtn").click();
   await tid(page, "huddle-join").waitFor({ state: "visible", timeout: 5000 });
   await tid(page, "huddle-join-go").click();
-  await page.waitForFunction(() => /you: Host/.test(document.querySelector('[data-testid="huddle-state"]')?.textContent ?? ""), null, { timeout: 10000 }).catch(() => {});
-  check(/you: Host/.test(await text(page, "huddle-state")), "⚠⚠⚠ S17. rejoining from My Huddles makes this computer the HOST again — the key was kept", await text(page, "huddle-state"));
+  await page.waitForFunction(() => /\bHost\b/.test(document.querySelector('[data-testid="huddle-state"]')?.textContent ?? ""), null, { timeout: 10000 }).catch(() => {});
+  check(/\bHost\b/.test(await text(page, "huddle-state")), "⚠⚠⚠ S17. rejoining from My Huddles makes this computer the HOST again — the key was kept", await text(page, "huddle-state"));
   await tid(page, "huddle-leave").click();
   await tid(page, "huddles-mine").waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 

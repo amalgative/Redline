@@ -5,12 +5,15 @@
  */
 
 import { resolveCalibration, type DocCalibration } from "../measure/calibration";
+import { resolveAssemblies, rollupAssemblies, type TakeoffAssembly } from "../measure/assemblies";
 import { computeMeasurement, measureAnchor } from "../measure/measurement";
+import { evaluateCustomColumn } from "../scene/customColumns";
 import type { Markup } from "../scene/markup";
+import type { MarkupCustomColumn } from "../settings/schema";
 import { spaceForMarkup, type Space } from "../spaces/spaces";
 import { buildZip, readZip, type ZipEntry } from "./zipArchive";
 
-export type QuantityMetric = "count" | "length" | "area" | "volume";
+export type QuantityMetric = "count" | "length" | "area" | "volume" | "wallArea" | "custom" | "assembly";
 
 export interface QuantityBinding {
   id: string;
@@ -19,7 +22,13 @@ export interface QuantityBinding {
   subject: string;
   space?: string;
   metric: QuantityMetric;
+  customColumnId?: string;
+  assemblyComponentId?: string;
+  wastePct?: number;
   docName?: string;
+  sequenceServerUrl?: string;
+  sequenceRoomId?: string;
+  sequenceSheetId?: string;
   sequenceRowId?: string;
   sequenceColumnId?: string;
 }
@@ -29,6 +38,8 @@ export interface QuantitySourceDoc {
   markups: readonly Markup[];
   calibration?: DocCalibration | null;
   spaces?: readonly Space[];
+  customColumns?: readonly MarkupCustomColumn[];
+  assemblies?: readonly TakeoffAssembly[];
 }
 
 const enc = new TextEncoder();
@@ -100,11 +111,38 @@ export function computeQuantityValue(
   for (const doc of sources) {
     if (wantDoc && doc.docName !== wantDoc) continue;
     const spaces = doc.spaces ?? [];
+    const customCols = doc.customColumns ?? [];
+    const customCol =
+      binding.metric === "custom" && binding.customColumnId
+        ? customCols.find((c) => c.id === binding.customColumnId)
+        : undefined;
+    if (binding.metric === "assembly") {
+      if (!binding.assemblyComponentId) continue;
+      const matching = doc.markups.filter((m) => {
+        if (wantSubject && (m.subject ?? "").trim().toLowerCase() !== wantSubject) return false;
+        if (wantSpace) {
+          const sp = spaceForMarkup(spaces, m)?.name?.trim().toLowerCase() ?? "";
+          if (sp !== wantSpace) return false;
+        }
+        return true;
+      });
+      const rollup = rollupAssemblies(matching, resolveAssemblies(doc.assemblies), doc.calibration ?? null);
+      for (const r of rollup) {
+        if (r.componentId === binding.assemblyComponentId) total += r.quantity;
+      }
+      continue;
+    }
     for (const m of doc.markups) {
       if (wantSubject && (m.subject ?? "").trim().toLowerCase() !== wantSubject) continue;
       if (wantSpace) {
         const sp = spaceForMarkup(spaces, m)?.name?.trim().toLowerCase() ?? "";
         if (sp !== wantSpace) continue;
+      }
+      if (binding.metric === "custom") {
+        if (!customCol) continue;
+        const ev = evaluateCustomColumn(customCol, m, customCols, doc.calibration ?? null);
+        if (ev.num !== null && Number.isFinite(ev.num)) total += ev.num;
+        continue;
       }
       if (binding.metric === "count") {
         total += 1;
@@ -116,6 +154,8 @@ export function computeQuantityValue(
       if (!meas) continue;
       if (binding.metric === "length" && meas.kind === "length") {
         total += meas.value;
+      } else if (binding.metric === "wallArea" && meas.kind === "length" && typeof m.depth === "number" && m.depth > 0) {
+        total += meas.value * m.depth;
       } else if (binding.metric === "area" && meas.kind === "area") {
         total += meas.value;
       } else if (binding.metric === "volume" && meas.kind === "area" && typeof m.depth === "number" && m.depth > 0) {
@@ -123,7 +163,8 @@ export function computeQuantityValue(
       }
     }
   }
-  return Math.round(total * 1e6) / 1e6;
+  const waste = typeof binding.wastePct === "number" && Number.isFinite(binding.wastePct) && binding.wastePct > 0 ? 1 + binding.wastePct / 100 : 1;
+  return Math.round(total * waste * 1e6) / 1e6;
 }
 
 interface SheetRefEntry {

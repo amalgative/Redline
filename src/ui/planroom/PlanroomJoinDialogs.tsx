@@ -10,9 +10,10 @@
 
 import { useState } from "react";
 import { useSettingsStore } from "../../state/settingsStore";
-import { sessionForServer } from "../../state/serverAuthStore";
+import { checkServerInfo, sessionForServer, tokenForServer, useServerAuthStore } from "../../state/serverAuthStore";
+import { describeCloudCapabilities } from "../../ipc/serverAuthClient";
 import { serverBase } from "../../ipc/huddleClient";
-import { buildCollabHandoffUrls } from "../../engine/interop/collabHandoff";
+import { buildCollabHandoffUrls, readSavedGuestName, saveGuestName } from "../../engine/interop/collabHandoff";
 import { PlanroomSession, createPlanroom, joinPlanroom } from "../../ipc/planroomClient";
 import { DEFAULT_STALE_DAYS, type JoinPlanroomRequest, type LockMode } from "../../ipc/planroomProtocol";
 import { enterPlanroom, usePlanroomStore } from "../planroomSession";
@@ -49,6 +50,8 @@ export function CreatePlanroomDialog({ onClose, servers }: { onClose: () => void
   useModalEscape(!busy, onClose);
   const [error, setError] = useState<string | null>(null);
   const [made, setMade] = useState<{ code: string; hostKey: string; inviteOnly: boolean } | null>(null);
+  const createServerInfo = useServerAuthStore((s) => (server.trim() ? s.infos[serverBase(server)] : undefined));
+  const createCloudCaps = describeCloudCapabilities(createServerInfo);
 
   const problem =
     !server.trim() ? "Choose the server the Plan Room lives on — its drawings are stored there."
@@ -72,11 +75,12 @@ export function CreatePlanroomDialog({ onClose, servers }: { onClose: () => void
     /* ⚠ Saved NOW, before the join — the host key is the host role. */
     update((st) => ({ ...st, collab: rememberPlanroom(st.collab, { planroomId, server: base, title: title.trim(), code, identity: identity.trim(), hostKey, role: "host", lastJoinedAt: Date.now() }) }));
     const creds: JoinPlanroomRequest = { code, identity: identity.trim(), hostKey, ...(password ? { password } : {}) };
-    const j = await joinPlanroom(base, creds).catch(network(base));
+    const authToken = tokenForServer(base) ?? undefined;
+    const j = await joinPlanroom(base, creds, undefined, authToken).catch(network(base));
     setBusy(false);
     if (!j.ok) { setError(`The Plan Room was created, but joining it failed: ${j.message}`); return; }
     setMade({ code, hostKey, inviteOnly: mode === "invite" });
-    void enterPlanroom(new PlanroomSession(base, creds, j.value));
+    void enterPlanroom(new PlanroomSession(base, creds, j.value, undefined, authToken));
   };
 
   return (
@@ -85,7 +89,9 @@ export function CreatePlanroomDialog({ onClose, servers }: { onClose: () => void
         <header className="modal-head"><strong>Create a Plan Room</strong></header>
         {made === null ? (
           <div className="modal-body">
-            <p className="hint" data-testid="planroom-cloud-note">{PLANROOM_CLOUD_NOT_AVAILABLE}</p>
+            <p className="hint" data-testid="planroom-cloud-note">
+              {createCloudCaps.length > 0 ? `Cloud enabled: ${createCloudCaps.join(" · ")}` : PLANROOM_CLOUD_NOT_AVAILABLE}
+            </p>
             <label className="frow">
               <span>Server</span>
               <input className="pnl-input" data-testid="planroom-create-server" list="planroom-servers" value={server} placeholder="review.firm.example:8788" onChange={(e) => setServer(e.target.value)} />
@@ -212,12 +218,16 @@ export function JoinPlanroomDialog({ onClose, servers, prefill = {} }: { onClose
   const [server, setServer] = useState(initialServer);
   const [code, setCode] = useState(prefill.code ?? "");
   const [password, setPassword] = useState("");
-  const [identity, setIdentity] = useState(() => prefill.identity ?? (initialServer ? sessionForServer(initialServer)?.identity ?? "" : ""));
+  const [identity, setIdentity] = useState(
+    () => prefill.identity ?? (initialServer ? sessionForServer(initialServer)?.identity ?? "" : "") ?? readSavedGuestName(),
+  );
   const [hostKey, setHostKey] = useState(prefill.hostKey ?? "");
   const [asHost, setAsHost] = useState(false);
   const [busy, setBusy] = useState(false);
   useModalEscape(!busy, onClose);
   const [message, setMessage] = useState<string | null>(null);
+  const joinServerInfo = useServerAuthStore((s) => (server.trim() ? s.infos[serverBase(server)] : undefined));
+  const joinCloudCaps = describeCloudCapabilities(joinServerInfo);
   const ready = server.trim() !== "" && code.trim() !== "" && identity.trim() !== "";
 
   const join = async () => {
@@ -225,23 +235,26 @@ export function JoinPlanroomDialog({ onClose, servers, prefill = {} }: { onClose
     setBusy(true);
     setMessage(null);
     const base = serverBase(server);
+    void checkServerInfo(base).catch(() => undefined);
     const creds: JoinPlanroomRequest = {
       code: code.trim(), identity: identity.trim(),
       ...(password ? { password } : {}),
       ...(hostKey.trim() ? { hostKey: hostKey.trim() } : {}),
     };
-    const r = await joinPlanroom(base, creds).catch(network(base));
+    const authToken = tokenForServer(base) ?? undefined;
+    const r = await joinPlanroom(base, creds, undefined, authToken).catch(network(base));
     setBusy(false);
     /* ⚠ Shown, never retried. The person decides what to change. */
     if (!r.ok) { setMessage(r.message); return; }
     const j = r.value;
+    saveGuestName(identity.trim());
     update((st) => ({ ...st, collab: rememberPlanroom(st.collab, {
       planroomId: j.planroomId, server: base, title: j.title, code: code.trim(), identity: identity.trim(),
       /* ⚠ A typed host key is kept only once the server ACCEPTED it. */
       hostKey: j.role === "host" ? (hostKey.trim() || prefill.hostKey || "") : (prefill.hostKey ?? ""),
       role: j.role, lastJoinedAt: Date.now(),
     }) }));
-    void enterPlanroom(new PlanroomSession(base, creds, j));
+    void enterPlanroom(new PlanroomSession(base, creds, j, undefined, authToken));
     /* ⚠ The server does not refuse a wrong host key — it joins you as whoever the code makes you. Say so. */
     if (hostKey.trim() && !prefill.hostKey && j.role !== "host") {
       usePlanroomStore.setState({ problem: `That host key was not accepted — you joined as ${j.role}.` });
@@ -254,7 +267,9 @@ export function JoinPlanroomDialog({ onClose, servers, prefill = {} }: { onClose
       <div className="modal" role="dialog" aria-modal="true" aria-label="Join a Plan Room" data-testid="planroom-join" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head"><strong>Join a Plan Room</strong></header>
         <div className="modal-body">
-          <p className="hint" data-testid="planroom-cloud-note">{PLANROOM_CLOUD_NOT_AVAILABLE}</p>
+          <p className="hint" data-testid="planroom-cloud-note">
+            {joinCloudCaps.length > 0 ? `Cloud enabled: ${joinCloudCaps.join(" · ")}` : PLANROOM_CLOUD_NOT_AVAILABLE}
+          </p>
           <label className="frow">
             <span>Server</span>
             <input className="pnl-input" data-testid="planroom-join-server" list="planroom-join-servers" value={server} placeholder="review.firm.example:8788" onChange={(e) => setServer(e.target.value)} />

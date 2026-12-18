@@ -53,7 +53,7 @@ try {
   await openCollabPanel(A.page);
   await A.page.locator('[data-testid="huddle-mine-row"] .pnl-linkbtn').first().click();
   await tid(A.page, "huddle-join-go").click();
-  await until(A.page, () => /you: Host/.test(document.querySelector('[data-testid="huddle-state"]')?.textContent ?? ""));
+  await until(A.page, () => /\bHost\b/.test(document.querySelector('[data-testid="huddle-state"]')?.textContent ?? ""));
 
   B = await open();
   await openCollabPanel(B.page);
@@ -64,7 +64,7 @@ try {
   await tid(B.page, "huddle-join-go").click();
   await until(B.page, () => document.querySelectorAll('[data-testid="huddle-doc-row"]').length === 1);
 
-  check((await B.page.locator('[data-testid="huddle-add-open"], [data-testid="huddle-doc-rename"]').count()) === 0,
+  check((await B.page.locator('[data-testid="huddle-add-open"], [data-testid="huddle-doc-actions"]').count()) === 0,
     "M1. a Markup attendee is offered neither Add nor Rename", JSON.stringify(await docRows(B.page)));
 
   /* ── Add: the host's open sample.pdf, into a Huddle that already has a doc called "sample" ── */
@@ -88,13 +88,15 @@ try {
   /* ── Rename ── */
   const first = A.page.locator('[data-testid="huddle-doc-row"]').first();
   const docId = await first.getAttribute("data-doc");
-  await first.locator('[data-testid="huddle-doc-rename"]').click();
+  await first.locator('[data-testid="huddle-doc-actions"]').click();
+  await A.page.locator('[role="menu"].context-menu [role="menuitem"]', { hasText: /^Rename…$/ }).first().click();
   await tid(A.page, "huddle-doc-rename-input").fill("Level 2 plan.pdf");
   await A.page.keyboard.press("Escape");
   await A.page.waitForTimeout(800);
   const afterEsc = await docRows(B.page);
   check(afterEsc.some((r) => r === `${docId}=A-101.pdf`), "M4. Escape cancels a rename — nothing changes", JSON.stringify(afterEsc));
-  await first.locator('[data-testid="huddle-doc-rename"]').click();
+  await first.locator('[data-testid="huddle-doc-actions"]').click();
+  await A.page.locator('[role="menu"].context-menu [role="menuitem"]', { hasText: /^Rename…$/ }).first().click();
   await tid(A.page, "huddle-doc-rename-input").fill("Level 2 plan.pdf");
   await A.page.keyboard.press("Enter");
   const renamed = await until(B.page, (id) => document.querySelector(`[data-testid="huddle-doc-row"][data-doc="${id}"] [data-testid="huddle-doc-open"]`)?.textContent?.trim() === "Level 2 plan.pdf", docId);

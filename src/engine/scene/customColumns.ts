@@ -44,7 +44,7 @@ function normalizeVarName(s: string): string {
   return s.trim().toLowerCase().replace(/[\s_-]+/g, "");
 }
 
-function markupMetricValues(m: Markup, cal: DocCalibration | null): Record<string, number> {
+export function markupMetricValues(m: Markup, cal: DocCalibration | null): Record<string, number> {
   const anchor = measureAnchor(m);
   const resolved = cal ? resolveCalibration(cal, m.page ?? 0, anchor ?? undefined) : undefined;
   const meas = interpretedMeasurement(m, resolved) ?? computeMeasurement(m, resolved);
@@ -195,6 +195,8 @@ const SUPPORTED_FNS: Record<string, { min: number; max: number }> = {
   MIN: { min: 1, max: 32 },
   MAX: { min: 1, max: 32 },
   IF: { min: 3, max: 3 },
+  POW: { min: 2, max: 2 },
+  SQRT: { min: 1, max: 1 },
 };
 
 function parseFormula(expr: string): { node?: ExprNode; error?: string } {
@@ -446,10 +448,43 @@ function evalNode(node: ExprNode, resolveVar: (name: string) => number): number 
           return Math.max(...args);
         case "IF":
           return args[0]! !== 0 ? args[1]! : args[2]!;
+        case "POW":
+          return Math.pow(args[0]!, args[1]!);
+        case "SQRT":
+          return args[0]! < 0 ? NaN : Math.sqrt(args[0]!);
         default:
           return NaN;
       }
     }
+  }
+}
+
+/** Evaluate a standalone formula expression against an explicit numeric variable map. */
+export function evaluateFormulaExpression(
+  expr: string,
+  vars: Record<string, number>,
+): { num: number | null; error?: string } {
+  if (!expr.trim()) return { num: null, error: "Formula is empty" };
+  const parsed = parseFormula(expr);
+  if (parsed.error || !parsed.node) {
+    return { num: null, error: parsed.error ?? "Invalid formula" };
+  }
+  const normalizedVars: Record<string, number> = {};
+  for (const [k, v] of Object.entries(vars)) {
+    normalizedVars[normalizeVarName(k)] = v;
+  }
+  try {
+    const value = evalNode(parsed.node, (varName) => {
+      const norm = normalizeVarName(varName);
+      if (norm in normalizedVars) return normalizedVars[norm]!;
+      throw new Error(`Unknown field '${varName}'`);
+    });
+    if (!Number.isFinite(value)) {
+      return { num: null, error: "Division by zero or non-finite result" };
+    }
+    return { num: value };
+  } catch (err) {
+    return { num: null, error: err instanceof Error ? err.message : "Formula error" };
   }
 }
 
@@ -558,6 +593,7 @@ export function translateFormulaToXlsx(
         if (node.fn === "CEIL") return `ROUNDUP(${args[0]},0)`;
         if (node.fn === "FLOOR") return `ROUNDDOWN(${args[0]},0)`;
         if (node.fn === "ROUND" && args.length === 1) return `ROUND(${args[0]},0)`;
+        if (node.fn === "POW") return `POWER(${args[0]},${args[1]})`;
         return `${node.fn}(${args.join(",")})`;
       }
     }

@@ -40,6 +40,8 @@ d.check(await d.openPanel("Sets"), "the Sets panel opened");
 await page.waitForTimeout(800);
 await page.locator("button", { hasText: /^Add$/ }).first().click();
 await page.waitForTimeout(1200);
+await page.locator("button.pnl-disclosure").first().click().catch(() => {});
+await page.waitForTimeout(300);
 
 /* ── the empty state, which is the control for everything below ──────────── */
 d.check((await rows.count()) === 0, `a new Set starts with no tags (${await rows.count()})`);

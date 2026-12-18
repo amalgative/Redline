@@ -113,16 +113,31 @@ function toWireMessages(m: ChatMessage): Record<string, unknown>[] {
 
   const out: Record<string, unknown>[] = [];
   const text: string[] = [];
+  const images: Extract<ContentBlock, { type: "image" }>[] = [];
   for (const c of m.content) {
     if (c.type === "tool_result") {
       out.push({ role: "tool", tool_call_id: c.toolUseId, content: c.content });
     } else if (c.type === "text") {
       text.push(c.text);
+    } else if (c.type === "image") {
+      images.push(c);
     }
   }
   // ⚠ Tool results FIRST. A `tool` message must directly follow the assistant
   // message whose call it answers; a user turn wedged between them is rejected.
-  if (text.length) out.push({ role: "user", content: text.join("\n") });
+  if (images.length > 0) {
+    const parts: Record<string, unknown>[] = [];
+    if (text.length) parts.push({ type: "text", text: text.join("\n") });
+    for (const img of images) {
+      parts.push({
+        type: "image_url",
+        image_url: { url: `data:${img.mediaType};base64,${img.data}`, detail: "high" },
+      });
+    }
+    out.push({ role: "user", content: parts });
+  } else if (text.length) {
+    out.push({ role: "user", content: text.join("\n") });
+  }
   return out;
 }
 

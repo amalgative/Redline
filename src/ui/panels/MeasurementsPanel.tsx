@@ -26,6 +26,10 @@ import { markupBounds } from "../../engine/scene/markup";
 import { parsePageRange } from "../../engine/export/pageOps";
 import { Select } from "../common/Select";
 import { setDepth, setRiseDrop } from "../../engine/measure/riseDrop";
+import {
+  evaluateAssemblyForMarkup,
+  resolveAssemblies,
+} from "../../engine/measure/assemblies";
 import { PanelTitle } from "./PanelTitle";
 
 /**
@@ -72,6 +76,8 @@ export function MeasurementsPanel({ api }: { api: DockviewPanelApi }) {
   const page = useDocumentsStore((s) => s.documents.find((d) => d.id === s.activeDocId)?.currentPage ?? 0);
   const docCal = useCalibrationStore((s) => (activeDocId ? s.byDoc[activeDocId] : undefined));
   const units = useSettingsStore((s) => s.settings.units);
+  const customAssemblies = useSettingsStore((s) => s.settings.takeoffAssemblies);
+  const assemblies = resolveAssemblies(customAssemblies);
   const scalePresetCfg = useSettingsStore((s) => s.settings.scalePresets);
   const presets = visibleScalePresets(scalePresetCfg.hidden, scalePresetCfg.custom);
   const selection = useSceneStore((s) => (activeDocId ? s.scenes[activeDocId]?.selection : undefined));
@@ -549,6 +555,42 @@ export function MeasurementsPanel({ api }: { api: DockviewPanelApi }) {
                 <span>Scale</span>
                 <span>{selScope ? `from ${selScope}` : "Not calibrated"}</span>
               </div>
+              <label className="pnl-field">
+                <span>Takeoff Assembly</span>
+                <select
+                  className="pnl-inp"
+                  data-testid="measure-assembly-select"
+                  aria-label="Takeoff Assembly"
+                  value={selMarkup.assemblyId ?? ""}
+                  onChange={(e) => commit({ assemblyId: e.target.value || null })}
+                >
+                  <option value="">None</option>
+                  {assemblies.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {(() => {
+                const asm = assemblies.find((a) => a.id === selMarkup.assemblyId);
+                if (!asm) return null;
+                const lines = evaluateAssemblyForMarkup(asm, selMarkup, docCal ?? null);
+                return (
+                  <div className="pnl-section" data-testid="measure-assembly-bom">
+                    <div className="pnl-subhead">Assembly BOM</div>
+                    {lines.map((l) => (
+                      <div className="pnl-kv" key={l.componentId}>
+                        <span>{l.componentName}</span>
+                        <span>
+                          {l.quantity} {l.unit}
+                          {l.totalCost !== undefined ? ` ($${l.totalCost.toFixed(2)})` : ""}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
               <button
                 className="pnl-btn2 pnl-wide"
                 onClick={resetSelScale}

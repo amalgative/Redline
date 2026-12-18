@@ -246,11 +246,11 @@ d.check(JSON.stringify(await selected()) === "[2,3]", "…and it toggles back of
 d.check(await rightClickPage(12), "right-clicked page 12, outside the selection");
 let items = await menuItems();
 d.check(
-  items.some((i) => i.label === "Delete page"),
+  items.some((i) => i.label === "Delete Page…"),
   `the menu is scoped to ONE page (${items.find((i) => /^Delete/.test(i.label))?.label})`,
 );
 d.check(
-  !items.some((i) => /Delete \d+ pages/.test(i.label)),
+  !items.some((i) => /Delete \d+ Pages?/.test(i.label)),
   "…and does NOT offer to delete the selection",
 );
 // ⚠ Escape FIRST: `selected()` sweeps by scrolling, and scrolling closes the
@@ -273,15 +273,15 @@ items = await menuItems();
  * what these commands did before there was a selection to read.
  */
 d.check(
-  items.some((i) => i.label === "Copy 3 pages"),
+  items.some((i) => i.label === "Copy 3 Pages"),
   `the menu is scoped to the selection (${items.find((i) => /^Copy/.test(i.label))?.label})`,
 );
 d.check(
-  items.some((i) => i.label === "Delete 3 pages"),
+  items.some((i) => i.label === "Delete 3 Pages…"),
   `…and so is Delete (${items.find((i) => /^Delete/.test(i.label))?.label})`,
 );
 
-d.check(await choose("Delete 3 pages"), "Delete 3 pages was chosen");
+d.check(await choose("Delete 3 Pages…"), "Delete 3 Pages… was chosen");
 const after = await total();
 d.check(after === 13, `THREE sheets left the document, not one (16 → ${after})`);
 
@@ -308,7 +308,16 @@ await clickPage(7, ["Shift"]);
 d.check(JSON.stringify(await selected()) === "[5,6,7]", `selected pages 5-7 (${JSON.stringify(await selected())})`);
 
 d.check(await rightClickPage(6), "right-clicked page 6, inside the selection");
-d.check(await choose("Insert blank before"), "inserted a blank sheet above page 6");
+const insMenu = d.page.locator('[role="menu"].context-menu [role="menuitem"]', { hasText: /^Insert Blank Page\b/ }).first();
+await insMenu.hover();
+await d.page.waitForTimeout(300);
+const beforeItem = d.page.locator('[role="menu"].context-menu [role="menuitem"]', { hasText: /^Before Page$/ }).first();
+const choseInsert = (await beforeItem.count()) > 0;
+if (choseInsert) {
+  await beforeItem.click();
+  await d.page.waitForTimeout(1200);
+}
+d.check(choseInsert, "inserted a blank sheet above page 6");
 d.check((await total()) === 17, `the document gained a sheet (16 → ${await total()})`);
 d.check(
   JSON.stringify(await selected()) === "[5,7,8]",

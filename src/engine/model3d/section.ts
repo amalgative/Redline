@@ -19,6 +19,14 @@ export interface SectionState {
   yPct: number;
   zEnabled: boolean;
   zPct: number;
+  /** Optional 6-plane Section Box mode (`0..100` percentage bounds along X/Y/Z). */
+  boxEnabled?: boolean;
+  minXPct?: number;
+  maxXPct?: number;
+  minYPct?: number;
+  maxYPct?: number;
+  minZPct?: number;
+  maxZPct?: number;
 }
 
 export interface SavedViewpoint {
@@ -30,10 +38,38 @@ export interface SavedViewpoint {
   section?: SectionState;
 }
 
+export interface Model3DSheetLink {
+  id: string;
+  label: string;
+  page: number;
+  sheetLabel?: string;
+  nodeId?: string;
+  viewpointId?: string;
+  rect?: { x: number; y: number; width: number; height: number };
+}
+
+export interface Model3DPin {
+  id: string;
+  title: string;
+  notes?: string;
+  status: "open" | "resolved";
+  pos: Point3;
+  elementId?: string;
+  elementName?: string;
+  linkedMarkupId?: string;
+  linkedPage?: number;
+  viewpointId?: string;
+  snapshotDataUrl?: string;
+  createdAt: number;
+  author?: string;
+}
+
 export interface Model3DEntry {
   viewpoints: SavedViewpoint[];
   section: SectionState;
   projection: ProjectionMode;
+  sheetLinks?: Model3DSheetLink[];
+  pins?: Model3DPin[];
 }
 
 export type Model3DPersistedState = Record<string, Model3DEntry>;
@@ -57,6 +93,43 @@ export function sectionPlaneConstant(min: number, max: number, pct: number): num
   const span = Math.max(0.0001, max - min);
   const pos = min + (span * clamped) / 100;
   return clamped >= 99.9 ? pos + 1e-4 : pos;
+}
+
+/**
+ * Compute all active clipping planes (`normal` + `constant` in Three.js Plane convention
+ * `normal · p + constant >= 0` stays visible) from single-axis cuts and/or the 6-plane Section Box.
+ */
+export function sectionBoxPlanes(
+  box: Box3,
+  s: SectionState,
+): { normal: Point3; constant: number }[] {
+  const planes: { normal: Point3; constant: number }[] = [];
+  if (s.xEnabled) {
+    planes.push({ normal: [-1, 0, 0], constant: sectionPlaneConstant(box.min[0], box.max[0], s.xPct) });
+  }
+  if (s.yEnabled) {
+    planes.push({ normal: [0, -1, 0], constant: sectionPlaneConstant(box.min[1], box.max[1], s.yPct) });
+  }
+  if (s.zEnabled) {
+    planes.push({ normal: [0, 0, -1], constant: sectionPlaneConstant(box.min[2], box.max[2], s.zPct) });
+  }
+  if (s.boxEnabled) {
+    const pct = (v: number | undefined, def: number) => Math.max(0, Math.min(100, v ?? def));
+    const minX = pct(s.minXPct, 0);
+    const maxX = Math.max(minX + 1, pct(s.maxXPct, 100));
+    const minY = pct(s.minYPct, 0);
+    const maxY = Math.max(minY + 1, pct(s.maxYPct, 100));
+    const minZ = pct(s.minZPct, 0);
+    const maxZ = Math.max(minZ + 1, pct(s.maxZPct, 100));
+    const lerp = (a: number, b: number, p: number) => a + (Math.max(1e-4, b - a) * p) / 100;
+    if (minX > 0.1) planes.push({ normal: [1, 0, 0], constant: -lerp(box.min[0], box.max[0], minX) });
+    if (maxX < 99.9) planes.push({ normal: [-1, 0, 0], constant: lerp(box.min[0], box.max[0], maxX) });
+    if (minY > 0.1) planes.push({ normal: [0, 1, 0], constant: -lerp(box.min[1], box.max[1], minY) });
+    if (maxY < 99.9) planes.push({ normal: [0, -1, 0], constant: lerp(box.min[1], box.max[1], maxY) });
+    if (minZ > 0.1) planes.push({ normal: [0, 0, 1], constant: -lerp(box.min[2], box.max[2], minZ) });
+    if (maxZ < 99.9) planes.push({ normal: [0, 0, -1], constant: lerp(box.min[2], box.max[2], maxZ) });
+  }
+  return planes;
 }
 
 /** Format axis-aligned bounding-box dimensions (`W × H × D`) for display in the Model panel. */
@@ -89,8 +162,9 @@ export function measurePoints3D(a: Point3, b: Point3): Measurement3D {
 }
 
 /** Format a 3D point-to-point measurement readout. */
-export function formatDistance3D(m: Measurement3D): string {
-  return `${m.distance.toFixed(3)} (ΔX ${m.dx.toFixed(2)}, ΔY ${m.dy.toFixed(2)}, ΔZ ${m.dz.toFixed(2)})`;
+export function formatDistance3D(m: Measurement3D, unitLabel?: string): string {
+  const u = unitLabel?.trim() ? ` ${unitLabel.trim()}` : "";
+  return `${m.distance.toFixed(3)}${u} (ΔX ${m.dx.toFixed(2)}${u}, ΔY ${m.dy.toFixed(2)}${u}, ΔZ ${m.dz.toFixed(2)}${u})`;
 }
 
 function finiteNum(v: unknown): number | null {
@@ -119,6 +193,13 @@ function readSection(raw: unknown): SectionState | undefined {
     yPct: pct(o.yPct, 100),
     zEnabled: Boolean(o.zEnabled),
     zPct: pct(o.zPct, 100),
+    ...(o.boxEnabled !== undefined ? { boxEnabled: Boolean(o.boxEnabled) } : {}),
+    ...(finiteNum(o.minXPct) !== null ? { minXPct: pct(o.minXPct, 0) } : {}),
+    ...(finiteNum(o.maxXPct) !== null ? { maxXPct: pct(o.maxXPct, 100) } : {}),
+    ...(finiteNum(o.minYPct) !== null ? { minYPct: pct(o.minYPct, 0) } : {}),
+    ...(finiteNum(o.maxYPct) !== null ? { maxYPct: pct(o.maxYPct, 100) } : {}),
+    ...(finiteNum(o.minZPct) !== null ? { minZPct: pct(o.minZPct, 0) } : {}),
+    ...(finiteNum(o.maxZPct) !== null ? { maxZPct: pct(o.maxZPct, 100) } : {}),
   };
 }
 
@@ -163,6 +244,60 @@ export function sanitizeModel3DState(raw: unknown): Model3DPersistedState | unde
         });
       }
     }
+    const sheetLinks: Model3DSheetLink[] = [];
+    const rawLinks = Array.isArray(entry.sheetLinks) ? entry.sheetLinks : [];
+    for (const item of rawLinks) {
+      if (!item || typeof item !== "object") continue;
+      const sl = item as Record<string, unknown>;
+      const pageNum = finiteNum(sl.page);
+      if (typeof sl.id !== "string" || typeof sl.label !== "string" || pageNum === null || pageNum < 0) continue;
+      let rect: Model3DSheetLink["rect"];
+      if (sl.rect && typeof sl.rect === "object") {
+        const rr = sl.rect as Record<string, unknown>;
+        const x = finiteNum(rr.x);
+        const y = finiteNum(rr.y);
+        const w = finiteNum(rr.width);
+        const h = finiteNum(rr.height);
+        if (x !== null && y !== null && w !== null && h !== null && w > 0 && h > 0) {
+          rect = { x, y, width: w, height: h };
+        }
+      }
+      sheetLinks.push({
+        id: sl.id,
+        label: sl.label,
+        page: Math.floor(pageNum),
+        ...(typeof sl.sheetLabel === "string" && sl.sheetLabel ? { sheetLabel: sl.sheetLabel } : {}),
+        ...(typeof sl.nodeId === "string" && sl.nodeId ? { nodeId: sl.nodeId } : {}),
+        ...(typeof sl.viewpointId === "string" && sl.viewpointId ? { viewpointId: sl.viewpointId } : {}),
+        ...(rect ? { rect } : {}),
+      });
+    }
+    const pins: Model3DPin[] = [];
+    const rawPins = Array.isArray(entry.pins) ? entry.pins : [];
+    for (const item of rawPins) {
+      if (!item || typeof item !== "object") continue;
+      const p = item as Record<string, unknown>;
+      const pos = readPoint3(p.pos);
+      if (typeof p.id !== "string" || typeof p.title !== "string" || !p.title.trim() || !pos) continue;
+      const status: "open" | "resolved" = p.status === "resolved" ? "resolved" : "open";
+      const linkedPage = finiteNum(p.linkedPage);
+      const createdAt = finiteNum(p.createdAt) ?? Date.now();
+      pins.push({
+        id: p.id,
+        title: p.title,
+        status,
+        pos,
+        createdAt,
+        ...(typeof p.notes === "string" && p.notes ? { notes: p.notes } : {}),
+        ...(typeof p.elementId === "string" && p.elementId ? { elementId: p.elementId } : {}),
+        ...(typeof p.elementName === "string" && p.elementName ? { elementName: p.elementName } : {}),
+        ...(typeof p.linkedMarkupId === "string" && p.linkedMarkupId ? { linkedMarkupId: p.linkedMarkupId } : {}),
+        ...(linkedPage !== null && linkedPage >= 0 ? { linkedPage: Math.floor(linkedPage) } : {}),
+        ...(typeof p.viewpointId === "string" && p.viewpointId ? { viewpointId: p.viewpointId } : {}),
+        ...(typeof p.snapshotDataUrl === "string" && p.snapshotDataUrl.startsWith("data:image/") ? { snapshotDataUrl: p.snapshotDataUrl } : {}),
+        ...(typeof p.author === "string" && p.author ? { author: p.author } : {}),
+      });
+    }
     const section = readSection(entry.section) ?? DEFAULT_SECTION_STATE;
     const projection: ProjectionMode =
       entry.projection === "orthographic" ? "orthographic" : "perspective";
@@ -170,11 +305,18 @@ export function sanitizeModel3DState(raw: unknown): Model3DPersistedState | unde
       section.xEnabled ||
       section.yEnabled ||
       section.zEnabled ||
+      Boolean(section.boxEnabled) ||
       section.xPct !== 100 ||
       section.yPct !== 100 ||
       section.zPct !== 100;
-    if (viewpoints.length > 0 || hasCustomSection || projection !== "perspective") {
-      out[key] = { viewpoints, section, projection };
+    if (viewpoints.length > 0 || sheetLinks.length > 0 || pins.length > 0 || hasCustomSection || projection !== "perspective") {
+      out[key] = {
+        viewpoints,
+        section,
+        projection,
+        ...(sheetLinks.length > 0 ? { sheetLinks } : {}),
+        ...(pins.length > 0 ? { pins } : {}),
+      };
     }
   }
   return Object.keys(out).length > 0 ? out : undefined;

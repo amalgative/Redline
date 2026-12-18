@@ -139,8 +139,8 @@ const dialogHead = await d.page.evaluate(
   () => document.querySelector(".modal .modal-head")?.innerText.trim() ?? "",
 );
 d.check(
-  dialogHead === "Markups Summary",
-  `…and it opened the Markups Summary dialog (head: “${dialogHead}”)`,
+  dialogHead === "Markups & Takeoff Summary",
+  `…and it opened the Markups & Takeoff Summary dialog (head: “${dialogHead}”)`,
 );
 
 /**

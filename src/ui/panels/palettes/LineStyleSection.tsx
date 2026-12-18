@@ -29,7 +29,15 @@ import { Field, NewNameForm, SetHead, type SetEditor } from "./paletteParts";
  * restate the eight — a third table of dash arrays is the drift `dash.ts` was
  * written to end.
  */
-export function LineStyleSection({ sets, edit }: { sets: LineStyleSet[]; edit: SetEditor<LineStyleSet[]> }) {
+export function LineStyleSection({
+  sets,
+  edit,
+  onApply,
+}: {
+  sets: LineStyleSet[];
+  edit: SetEditor<LineStyleSet[]>;
+  onApply?: (style: CustomLineStyle) => void;
+}) {
   const [creatingSet, setCreatingSet] = useState(false);
   const [creatingIn, setCreatingIn] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
@@ -126,6 +134,17 @@ export function LineStyleSection({ sets, edit }: { sets: LineStyleSet[]; edit: S
                   <CustomLinePreview style={st} />
                   <span className="pal-invlabel">{st.name}</span>
                   <span className="pnl-grow" />
+                  {onApply && (
+                    <button
+                      type="button"
+                      className="pnl-btn pnl-btn--sm"
+                      data-testid={`pal-ls-apply-${st.id}`}
+                      title={`Apply “${st.name}” to selection or tool default`}
+                      onClick={() => onApply(st)}
+                    >
+                      Apply
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="pnl-btn pnl-btn--sm"

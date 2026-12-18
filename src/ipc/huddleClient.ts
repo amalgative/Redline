@@ -62,8 +62,8 @@ export interface HttpTransport {
     url: string;
     headers?: Record<string, string>;
     body?: string | Uint8Array;
-    /** Upload progress, 0..1. Only a transport that can report it calls this. */
-    onProgress?: (fraction: number) => void;
+    /** Transfer progress, 0..1 (upload via XHR; GET download when streaming). */
+    onProgress?: (fraction: number, loaded?: number, total?: number | null) => void;
   }): Promise<HttpReply>;
 }
 
@@ -101,7 +101,33 @@ export const defaultTransport: HttpTransport = {
       body: req.body as BodyInit | undefined,
       redirect: "follow",
     });
-    const bytes = new Uint8Array(await r.arrayBuffer());
+    let bytes: Uint8Array;
+    if (req.method === "GET" && req.onProgress && r.body) {
+      const lenHdr = r.headers.get("content-length");
+      const parsedLen = lenHdr ? Number.parseInt(lenHdr, 10) : Number.NaN;
+      const total = Number.isFinite(parsedLen) && parsedLen > 0 ? parsedLen : null;
+      const reader = r.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let loaded = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength > 0) {
+          chunks.push(value);
+          loaded += value.byteLength;
+          req.onProgress(total ? Math.min(1, loaded / total) : 0, loaded, total);
+        }
+      }
+      bytes = new Uint8Array(loaded);
+      let off = 0;
+      for (const c of chunks) {
+        bytes.set(c, off);
+        off += c.byteLength;
+      }
+      req.onProgress(1, loaded, total ?? loaded);
+    } else {
+      bytes = new Uint8Array(await r.arrayBuffer());
+    }
     return readReply(r.status, bytes, (n) => r.headers.get(n));
   },
 };
@@ -216,9 +242,23 @@ export async function createHuddle(base: string, req: CreateHuddleRequest, opts:
 export type JoinOutcome = { kind: "joined"; join: JoinHuddleResponse } | { kind: "codeSent" };
 
 /** Join (§63.3). A refusal carries the person-readable message; nothing is retried. */
-export async function joinHuddle(base: string, req: JoinHuddleRequest, http: HttpTransport = defaultTransport): Promise<Result<JoinOutcome>> {
+export async function joinHuddle(
+  base: string,
+  req: JoinHuddleRequest,
+  http: HttpTransport = defaultTransport,
+  token?: string,
+): Promise<Result<JoinOutcome>> {
   const body = JoinHuddleRequestSchema.parse(req);
-  const r = await http.send({ method: "POST", url: `${base}/huddles/join`, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const bearer = token?.trim();
+  const r = await http.send({
+    method: "POST",
+    url: `${base}/huddles/join`,
+    headers: {
+      "content-type": "application/json",
+      ...(bearer ? { authorization: `Bearer ${bearer}` } : {}),
+    },
+    body: JSON.stringify(body),
+  });
   if (r.status === 200) {
     const v = JoinHuddleResponseSchema.safeParse(r.json);
     if (v.success) return { ok: true, value: { kind: "joined", join: v.data } };
@@ -256,6 +296,7 @@ export class HuddleSession {
     private readonly credentials: JoinHuddleRequest,
     first: JoinHuddleResponse,
     http: HttpTransport = defaultTransport,
+    private readonly authToken?: string,
   ) {
     this.join = first;
     this.http = http;
@@ -275,7 +316,7 @@ export class HuddleSession {
        what proves the address from here on. */
     const { verificationCode: _spent, sendVerificationCode: _ask, ...again } = this.credentials;
     const creds: JoinHuddleRequest = this.join.deviceToken ? { ...again, verification: this.join.deviceToken } : again;
-    const r = await joinHuddle(this.base, creds, this.http);
+    const r = await joinHuddle(this.base, creds, this.http, this.authToken);
     if (!r.ok) return r;
     if (r.value.kind !== "joined") return { ok: false, status: 202, reason: "verification-required", message: joinRefusalMessage("verification-required") };
     this.join = { ...r.value.join, ...(this.join.deviceToken && !r.value.join.deviceToken ? { deviceToken: this.join.deviceToken } : {}) };
@@ -286,7 +327,7 @@ export class HuddleSession {
    * An authorised request. ⚠ On `401 … expired`, re-join ONCE and retry ONCE — never on
    * any other refusal, and never twice.
    */
-  async call(req: { method: "GET" | "POST" | "PUT"; path: string; json?: unknown; bytes?: Uint8Array; onProgress?: (f: number) => void; headers?: Record<string, string> }): Promise<HttpReply> {
+  async call(req: { method: "GET" | "POST" | "PUT"; path: string; json?: unknown; bytes?: Uint8Array; onProgress?: (f: number, loaded?: number, total?: number | null) => void; headers?: Record<string, string> }): Promise<HttpReply> {
     const send = () => this.http.send({
       method: req.method,
       url: `${this.base}${req.path}`,
@@ -339,8 +380,22 @@ export class HuddleSession {
    * with the server's `ETag` — a truncated or substituted file is refused here rather than
    * rendered as the drawing everyone else is marking up.
    */
-  async fetchDocument(docId: string, haveHash?: string): Promise<Result<{ status: "unchanged" } | { status: "downloaded"; pdf: Uint8Array; sha256: string }>> {
-    const r = await this.call({ method: "GET", path: this.h(`/documents/${encodeURIComponent(docId)}/pdf`), ...(haveHash ? { headers: { "if-none-match": `"${haveHash}"` } } : {}) });
+  async fetchDocument(
+    docId: string,
+    haveHash?: string,
+    onProgress?: (fraction: number, loaded?: number, total?: number | null) => void,
+  ): Promise<Result<{ status: "unchanged" } | { status: "downloaded"; pdf: Uint8Array; sha256: string }>> {
+    const req = {
+      method: "GET" as const,
+      path: this.h(`/documents/${encodeURIComponent(docId)}/pdf`),
+      ...(haveHash ? { headers: { "if-none-match": `"${haveHash}"` } } : {}),
+      ...(onProgress ? { onProgress } : {}),
+    };
+    let r = await this.call(req);
+    if (r.status === 0 || r.status === 502 || r.status === 503 || r.status === 504) {
+      await new Promise((res) => setTimeout(res, 25));
+      r = await this.call(req);
+    }
     if (r.status === 304) return { ok: true, value: { status: "unchanged" } };
     if (r.status !== 200) {
       const reason = reasonOf(r.json);

@@ -22,7 +22,7 @@ export function runFlagAction(
   docId: string,
   view: FlagView,
   markup: FlagMarkup | undefined,
-  deps: { openFile: (path: string) => void; openExternal?: (url: string) => void },
+  deps: { openFile: (path: string, page?: number) => void; openExternal?: (url: string) => void },
 ): string | null {
   return runAction(docId, view.action, { markup, fallbackPage: view.page, ...deps });
 }
@@ -39,7 +39,7 @@ export function runAction(
   docId: string,
   action: FlagAction,
   deps: {
-    openFile: (path: string) => void;
+    openFile: (path: string, page?: number) => void;
     /**
      * Open a URL outside the app.
      *
@@ -133,7 +133,7 @@ export function runAction(
     }
     case "openFile": {
       if (!action.path) return "This flag has no file set.";
-      deps.openFile(action.path);
+      deps.openFile(action.path, action.page);
       return null;
     }
     default:

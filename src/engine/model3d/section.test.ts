@@ -7,6 +7,7 @@ import {
   measurePoints3D,
   orthoFrustumForDistance,
   sanitizeModel3DState,
+  sectionBoxPlanes,
   sectionPlaneConstant,
 } from "./section.ts";
 
@@ -61,6 +62,25 @@ test("sanitizeModel3DState validates viewpoints, section cuts, and drops empty o
       ],
       section: { xEnabled: true, xPct: 40, yEnabled: false, yPct: 100, zEnabled: false, zPct: 100 },
       projection: "orthographic",
+      sheetLinks: [
+        { id: "sl-1", label: "Level 1 Wall", page: 2, sheetLabel: "A-101", nodeId: "node:1" },
+        { id: "sl-bad", label: "Bad", page: -1 },
+      ],
+      pins: [
+        {
+          id: "pin-1",
+          title: "Duct Clash",
+          status: "open",
+          pos: [1.5, 2.75, -0.5],
+          elementId: "ifc:99",
+          elementName: "Supply Duct #99",
+          linkedMarkupId: "m-1",
+          linkedPage: 1,
+          createdAt: 1700000000,
+          author: "Reviewer",
+        },
+        { id: "pin-bad", title: "", status: "open", pos: [0, 0, 0], createdAt: 1 },
+      ],
     },
     "empty.glb": {
       viewpoints: [],
@@ -72,6 +92,27 @@ test("sanitizeModel3DState validates viewpoints, section cuts, and drops empty o
   assert.equal(valid!["building.glb"].viewpoints.length, 1);
   assert.equal(valid!["building.glb"].projection, "orthographic");
   assert.equal(valid!["building.glb"].section.xPct, 40);
+  assert.equal(valid!["building.glb"].sheetLinks?.length, 1);
+  assert.equal(valid!["building.glb"].sheetLinks?.[0]?.sheetLabel, "A-101");
+  assert.equal(valid!["building.glb"].pins?.length, 1);
+  assert.equal(valid!["building.glb"].pins?.[0]?.title, "Duct Clash");
+  assert.deepEqual(valid!["building.glb"].pins?.[0]?.pos, [1.5, 2.75, -0.5]);
+  assert.match(formatDistance3D(measurePoints3D([0, 0, 0], [3, 4, 0]), "m"), /5\.000 m/);
   assert.equal(valid!["empty.glb"], undefined);
   assert.equal(sanitizeModel3DState(null), undefined);
+});
+
+test("sectionBoxPlanes computes 6-plane Section Box bounds alongside single-axis cuts", () => {
+  const box = { min: [0, 0, 0] as [number, number, number], max: [10, 20, 30] as [number, number, number] };
+  const planes = sectionBoxPlanes(box, {
+    ...DEFAULT_SECTION_STATE,
+    boxEnabled: true,
+    minXPct: 20,
+    maxXPct: 80,
+    minYPct: 0,
+    maxYPct: 50,
+    minZPct: 10,
+    maxZPct: 90,
+  });
+  assert.equal(planes.length, 5); // minX, maxX, maxY, minZ, maxZ (minY is 0 so omitted)
 });

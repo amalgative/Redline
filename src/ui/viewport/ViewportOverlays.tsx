@@ -1,4 +1,4 @@
-import { useEffect, useRef, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from "react";
+import { useEffect, useRef, useState, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
 import {
   decodeImageFileForPdf,
@@ -15,7 +15,13 @@ import { LOUPE_SIZE_PX } from "../../engine/render/loupe";
 import { replyPreview } from "../../engine/scene/replyIndicator";
 import type { ToolContext } from "../../engine/tools/Tool";
 import { getTool } from "../../engine/tools/tools";
-import type { ViewportState } from "../../engine/viewport/ViewportTransform";
+import { pdfToScreen, type ViewportState } from "../../engine/viewport/ViewportTransform";
+import { history } from "../../engine/commands/history";
+import { ModifyMarkupsCommand } from "../../engine/commands/markupCommands";
+import { pairBeforeAfterPhotos, PUNCH_STATUSES } from "../../engine/flags/punchList";
+import { markupBounds, type PunchPriority, type PunchStatus } from "../../engine/scene/markup";
+import { addPhotoToMarkup } from "../../engine/scene/markupPhotos";
+import { CameraCaptureButton } from "../MediaCaptureControls";
 import { bus } from "../../ipc/bus";
 import { docRegistry } from "../../engine/documents/registry";
 import { useCalibrationStore } from "../../state/calibrationStore";
@@ -113,12 +119,30 @@ export function ViewportOverlays({
   const editImageState = useEditImageStore();
   const insertInputRef = useRef<HTMLInputElement>(null);
   const replaceInputRef = useRef<HTMLInputElement>(null);
+  const [keepAspect, setKeepAspect] = useState(true);
+
+  const liveDocId = docIdRef.current;
+  const liveScene = useSceneStore((s) => (liveDocId ? s.scenes[liveDocId] : undefined));
+  const selectedPunch = (() => {
+    if (activeTool !== "select" || editor || formEditor || ctxMenu || !liveScene) return null;
+    if (liveScene.selection.length !== 1) return null;
+    const m = liveScene.markups.find((x) => x.id === liveScene.selection[0]);
+    return m && m.punch ? m : null;
+  })();
 
   useEffect(() => {
-    return bus.on("edit:insertImage", ({ docId }) => {
+    const offInsert = bus.on("edit:insertImage", ({ docId }) => {
       if (docId !== docIdRef.current) return;
       insertInputRef.current?.click();
     });
+    const offReplace = bus.on("edit:replaceImage", ({ docId }) => {
+      if (docId !== docIdRef.current) return;
+      replaceInputRef.current?.click();
+    });
+    return () => {
+      offInsert();
+      offReplace();
+    };
   }, [docIdRef]);
 
   const selImage =
@@ -163,7 +187,9 @@ export function ViewportOverlays({
     if (!file || !selImage) return;
     try {
       const encoded = await decodeImageFileForPdf(file);
-      const res = await runReplacePageImage(docIdRef.current, selImage, encoded.bytes, encoded.mime);
+      const res = await runReplacePageImage(docIdRef.current, selImage, encoded.bytes, encoded.mime, {
+        preserveAspect: keepAspect,
+      });
       if (!res.ok) useEditImageStore.getState().setError(res.message);
     } catch (e) {
       useEditImageStore.getState().setError(e instanceof Error ? e.message : String(e));
@@ -245,6 +271,15 @@ export function ViewportOverlays({
               >
                 Replace…
               </button>
+              <label className="pnl-check" title="Fit replacement image within the existing frame while keeping its aspect ratio">
+                <input
+                  type="checkbox"
+                  checked={keepAspect}
+                  disabled={editImageState.busy}
+                  onChange={(e) => setKeepAspect(e.target.checked)}
+                />
+                <span>Keep aspect</span>
+              </label>
               <button
                 type="button"
                 className="tool danger"
@@ -489,6 +524,118 @@ export function ViewportOverlays({
               </div>
             ))}
             <div style={{ opacity: 0.6, marginTop: "0.35em" }}>Click to open in the Markups List</div>
+          </div>
+        );
+      })()}
+      {selectedPunch && selectedPunch.punch && (() => {
+        const b = markupBounds(selectedPunch);
+        const sz = liveDocId ? docRegistry.get(liveDocId)?.pageSizes.get(selectedPunch.page) : undefined;
+        const screenPt = pdfToScreen(vpRef.current, sz?.height ?? 792, b.maxX, b.maxY);
+        const left = Math.max(12, Math.round(screenPt.x) + 14);
+        const top = Math.max(12, Math.round(screenPt.y) - 12);
+        const pm = selectedPunch.punch;
+        const pair = pairBeforeAfterPhotos(selectedPunch.photos);
+        const patchPunch = (patch: Partial<NonNullable<typeof selectedPunch.punch>>) => {
+          if (!liveDocId) return;
+          const next = { ...selectedPunch, punch: { ...pm, ...patch } };
+          history.execute(new ModifyMarkupsCommand(liveDocId, [selectedPunch], [next]));
+        };
+        return (
+          <div
+            className="punch-card"
+            data-testid="viewport-punch-card"
+            style={{ left, top }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <div className="punch-card-head">
+              <strong>{pm.number || "Punch Item"}</strong>
+              <span className="hint">{pm.trade || "General"}{pm.dueDate ? ` · Due ${pm.dueDate}` : ""}</span>
+              <button
+                type="button"
+                className="tool"
+                aria-label="Close punch card"
+                onClick={() => liveDocId && useSceneStore.getState().setSelection(liveDocId, [])}
+              >
+                ×
+              </button>
+            </div>
+            {selectedPunch.subject && <div className="hint">{selectedPunch.subject}</div>}
+            <div className="pnl-btnrow">
+              <select
+                className="pnl-inp"
+                data-testid="punch-card-status"
+                aria-label="Punch item status"
+                value={pm.punchStatus ?? "open"}
+                onChange={(e) => patchPunch({ punchStatus: e.target.value as PunchStatus })}
+              >
+                {PUNCH_STATUSES.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+              <select
+                className="pnl-inp"
+                data-testid="punch-card-priority"
+                aria-label="Punch item priority"
+                value={pm.priority ?? "medium"}
+                onChange={(e) => patchPunch({ priority: e.target.value as PunchPriority })}
+              >
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+                <option value="critical">Critical</option>
+              </select>
+            </div>
+            <input
+              className="pnl-inp"
+              type="text"
+              placeholder="Assignee"
+              aria-label="Punch item assignee"
+              value={pm.assignee ?? ""}
+              onChange={(e) => patchPunch({ assignee: e.target.value })}
+            />
+            {(pair.before || pair.after) && (
+              <div className="punch-card-photos">
+                {pair.before ? (
+                  <img src={pair.before.src} alt="Before inspection" className="punch-card-thumb" />
+                ) : (
+                  <span className="hint">No Before photo</span>
+                )}
+                {pair.after ? (
+                  <img src={pair.after.src} alt="After verification" className="punch-card-thumb" />
+                ) : (
+                  <span className="hint">No After photo</span>
+                )}
+              </div>
+            )}
+            <div className="pnl-btnrow">
+              <CameraCaptureButton
+                label={pair.before ? "📷 Before ✓" : "📷 Before"}
+                onCaptured={(ph) => {
+                  if (!liveDocId) return;
+                  const tagged = { ...ph, phase: "before" as const, caption: ph.caption || `${pm.number || "Punch"} before` };
+                  const next = addPhotoToMarkup(selectedPunch, tagged);
+                  history.execute(new ModifyMarkupsCommand(liveDocId, [selectedPunch], [next]));
+                }}
+              />
+              <CameraCaptureButton
+                label={pair.after ? "📷 After ✓" : "📷 After"}
+                onCaptured={(ph) => {
+                  if (!liveDocId) return;
+                  const tagged = { ...ph, phase: "after" as const, caption: ph.caption || `${pm.number || "Punch"} after` };
+                  const next = addPhotoToMarkup(selectedPunch, tagged);
+                  history.execute(new ModifyMarkupsCommand(liveDocId, [selectedPunch], [next]));
+                }}
+              />
+              <button
+                type="button"
+                className="tool"
+                onClick={() => bus.emit("panel:open", { id: "flags" })}
+              >
+                Flags Panel
+              </button>
+            </div>
           </div>
         );
       })()}

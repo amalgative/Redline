@@ -96,8 +96,8 @@ try {
 
   /* B goes to another page: its cursor must leave A's page 1. */
   await B.page.locator('[aria-label="Page number (click to edit)"]').first().click();
-  await B.page.locator('[aria-label="Page number"]').first().fill("4");
-  await B.page.locator('[aria-label="Page number"]').first().press("Enter");
+  await B.page.locator('[aria-label="Page number or sheet label"]').first().fill("4");
+  await B.page.locator('[aria-label="Page number or sheet label"]').first().press("Enter");
   await B.page.waitForTimeout(800);
   const p4 = await B.toClient(300, 300, PAGE);
   await B.page.mouse.move(p4.x, p4.y, { steps: 4 });

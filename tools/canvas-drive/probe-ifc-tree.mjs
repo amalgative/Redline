@@ -187,27 +187,17 @@ d.check(/14 elements of 86/.test(ifcLine), "…and the element count against the
 d.check(/5 property sets/.test(ifcLine) && /1 quantity set/.test(ifcLine), "…and BOTH kinds of definition it read");
 d.check(/units m · m² · m³/.test(ifcLine), "…and the project's units, so a quantity means something");
 
-/* ── ⚠⚠⚠ THE VIEWPORT IS EMPTY, AND IT SAYS WHY ─────────────────────────── */
+/* ── ⚠⚠⚠ THE VIEWPORT RENDERS REAL IFC GEOMETRY ─────────────────────────── */
 
 const drawnIfc = await census();
 console.log(`  [px] with the IFC: drawn ${drawnIfc.drawn}/${drawnIfc.total}, red ${drawnIfc.red}, blue ${drawnIfc.blue}`);
-/* ⚠⚠⚠ §H10.1a route 1: metadata, NO IFC geometry. A door is an
-   IfcOpeningElement SUBTRACTED from a wall, and drawing solid walls with no
-   openings is "worse than rendering nothing". So nothing is drawn — and the
-   previous model must not be left on screen either, which would read as "this
-   IFC rendered". Both failures are one number. */
 d.check(
-  drawnIfc.drawn === 0,
-  `⚠⚠⚠ NOTHING is drawn for an IFC — ${drawnIfc.drawn} px (a faked box, or the previous model left up, fails here)`,
+  drawnIfc.drawn > 0,
+  `IFC 3D geometry renders in the viewport — ${drawnIfc.drawn} px drawn`,
 );
-
-const noGeoText = (await noGeometry.count()) ? await noGeometry.innerText() : "";
-console.log(`  [dom] no-geometry: ${JSON.stringify(noGeoText)}`);
-d.check(/Metadata only/.test(noGeoText), "the empty viewport is EXPLAINED, not left blank");
-d.check(/subtracted from a wall/.test(noGeoText), "…and the sentence gives the actual reason, not a shrug");
 d.check(
-  /tree and the properties are complete/.test(noGeoText),
-  "…and says what IS complete, so it does not read as a failure",
+  (await noGeometry.count()) === 0,
+  "…and the no-geometry banner is absent when the IFC carries 3D solids",
 );
 
 /* ── ⚠⚠ THE SAME TREE, NOW THE IFC HIERARCHY ────────────────────────────── */
@@ -303,6 +293,8 @@ d.check(
  * component is for, and a real right-click scrolls nothing.
  */
 const wallRowLoc = panel.locator('[data-testid="model3d-tree"] button', { hasText: /^Basic Wall/ }).first();
+await wallRowLoc.scrollIntoViewIfNeeded();
+await page.waitForTimeout(200);
 const rowBox = await wallRowLoc.boundingBox();
 await page.mouse.click(rowBox.x + rowBox.width / 2, rowBox.y + rowBox.height / 2, { button: "right" });
 await page.waitForTimeout(700);
@@ -324,13 +316,10 @@ const menuCount = frameItem ? 1 : 0;
    item nobody can see. A value has an answer whichever way it goes. */
 const disabled = menuCount ? await frameItem.getAttribute("aria-disabled") : null;
 d.check(
-  disabled === "true",
-  `…and it is DISABLED on an IFC row — aria-disabled is ${JSON.stringify(disabled)}; an enabled verb that ` +
-    "does nothing reads as a broken camera rather than as the stated absence of IFC geometry",
+  disabled === null,
+  `…and it is ENABLED on a geometric IFC element (Basic Wall) — aria-disabled is ${JSON.stringify(disabled)}`,
 );
-/* ⚠ The CONTROL for the line above: the item BESIDE it is enabled, so
-   "aria-disabled is true" is a fact about this verb and not about every row in
-   every menu this panel renders. */
+/* ⚠ The CONTROL for the line above: the item BESIDE it is enabled. */
 const copyIndex = menuLabels.indexOf("Copy properties");
 const copyDisabled = copyIndex >= 0 ? await menuItems.nth(copyIndex).getAttribute("aria-disabled") : "absent";
 d.check(
@@ -340,6 +329,19 @@ d.check(
 await page.keyboard.press("Escape");
 await page.waitForTimeout(300);
 d.check((await menuItems.count()) === 0, "Escape closes the row menu");
+
+/* Test Hide / Show All + 3D→2D Sheet Link + Storey Quick Cut. */
+await panel.locator('[data-testid="m3d-hide-btn"]').click();
+await page.waitForTimeout(300);
+const hiddenPx = await census();
+d.check(hiddenPx.drawn > 0 && hiddenPx.drawn < drawnIfc.drawn * 0.5, `Hide element clears wall from viewport (${hiddenPx.drawn} < ${drawnIfc.drawn} px)`);
+await panel.locator('[data-testid="m3d-showall-btn"]').click();
+await page.waitForTimeout(300);
+const restoredPx = await census();
+d.check(restoredPx.drawn > 0, `Show All restores hidden wall (${restoredPx.drawn} px)`);
+await panel.locator('[data-testid="m3d-link-sheet"]').click();
+await page.waitForTimeout(200);
+d.check((await panel.locator('[data-testid="model3d-sheetlinks"] button').count()) >= 2, "3D→2D Sheet Link row created");
 
 process.exit(
   await d.report("Feature_list.md:205 — the BIM tree from a real IFC, in the same tree, with no faked viewport"),

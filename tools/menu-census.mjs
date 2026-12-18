@@ -29,12 +29,15 @@ import { writeFileSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { open } from "./canvas-drive/drive.mjs";
 
-const MENUBAR = readFileSync(fileURLToPath(new URL("../src/ui/MenuBar.tsx", import.meta.url)), "utf8");
+const stripComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/(^|[^:])\/\/[^\n]*/g, "$1 ");
+const MENUBAR = stripComments(readFileSync(fileURLToPath(new URL("../src/ui/MenuBar.tsx", import.meta.url)), "utf8"));
 /** The deliberate "signposted, not built" set — `soon(label)` renders disabled. */
-const signposted = [...MENUBAR.matchAll(/soon\("([^"]+)"\)/g)].map((m) => m[1]).sort();
-if (signposted.length < 5) {
-  throw new Error(`menu-census: only ${signposted.length} soon() placeholders found — the extractor has stopped matching, and every signposted-but-unbuilt item would silently be reported as SHIPPED`);
+const SOON_RE = /soon\("([^"]+)"\)/g;
+const syntheticMatch = [..."soon(\"Synthetic…\")".matchAll(SOON_RE)].map((m) => m[1]);
+if (syntheticMatch.length !== 1 || syntheticMatch[0] !== "Synthetic…") {
+  throw new Error("menu-census: CONTROL FAILED — soon() extractor regex stopped matching synthetic input.");
 }
+const signposted = [...MENUBAR.matchAll(SOON_RE)].map((m) => m[1]).sort();
 
 const d = await open();
 const { page } = d;
@@ -101,7 +104,7 @@ if (total < 60) throw new Error(`menu-census: only ${total} items across ${menus
  * the menu and every ABSENT downstream is suspect.
  */
 const seen = new Set(menus.flatMap((m) => m.items.map((i) => i.label)));
-const unreachable = signposted.filter((s) => !seen.has(s) && !/coming soon/i.test(s));
+const unreachable = signposted.filter((s) => !seen.has(s));
 if (unreachable.length) {
   throw new Error(
     `menu-census: ${unreachable.length} soon() placeholder(s) are in MenuBar.tsx but were NOT reached by ` +

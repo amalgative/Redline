@@ -309,3 +309,331 @@ export async function listAcc(
   }
   return sortCloudEntries(out);
 }
+
+export async function readProcore(
+  config: CloudConnectionConfig,
+  secret: CloudSecret | undefined,
+  remotePath: string,
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<{ bytes: ArrayBuffer }> {
+  const token = requireToken(config, secret);
+  const base = (config.baseUrl || "https://api.procore.com").replace(/\/+$/g, "");
+  const fileId = remotePath.replace(/^\/?(?:file:)?/, "");
+  const metaRes = await fetchImpl(
+    applyRelayUrl(
+      `${base}/rest/v1.0/files/${encodeURIComponent(fileId)}?project_id=${encodeURIComponent(config.projectId ?? "")}`,
+      config.corsRelayUrl,
+    ),
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  if (!metaRes.ok) throw new Error(`Procore file metadata failed (${metaRes.status})`);
+  const meta = (await metaRes.json()) as { file_versions?: { url?: string }[] };
+  const dl = meta.file_versions?.[0]?.url;
+  if (!dl) throw new Error("No downloadable file version URL returned by Procore.");
+  const bin = await fetchImpl(applyRelayUrl(dl, config.corsRelayUrl));
+  if (!bin.ok) throw new Error(`Procore file download failed (${bin.status})`);
+  return { bytes: await bin.arrayBuffer() };
+}
+
+export async function readAcc(
+  config: CloudConnectionConfig,
+  secret: CloudSecret | undefined,
+  remotePath: string,
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<{ bytes: ArrayBuffer }> {
+  const token = requireToken(config, secret);
+  const base = (config.baseUrl || "https://developer.api.autodesk.com").replace(/\/+$/g, "");
+  const itemId = remotePath.replace(/^\/+/, "");
+  const metaRes = await fetchImpl(
+    applyRelayUrl(
+      `${base}/data/v1/projects/${encodeURIComponent(config.projectId ?? "")}/items/${encodeURIComponent(itemId)}`,
+      config.corsRelayUrl,
+    ),
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  if (!metaRes.ok) throw new Error(`Autodesk ACC item metadata failed (${metaRes.status})`);
+  const meta = (await metaRes.json()) as {
+    included?: { relationships?: { storage?: { meta?: { link?: { href?: string } } } } }[];
+  };
+  const href = meta.included?.[0]?.relationships?.storage?.meta?.link?.href;
+  if (!href) throw new Error("No downloadable storage URL returned by Autodesk ACC.");
+  const bin = await fetchImpl(applyRelayUrl(href, config.corsRelayUrl), {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!bin.ok) throw new Error(`Autodesk ACC file download failed (${bin.status})`);
+  return { bytes: await bin.arrayBuffer() };
+}
+
+/* ── Box ────────────────────────────────────────────────────────────────────── */
+
+export async function listBox(
+  config: CloudConnectionConfig,
+  secret: CloudSecret | undefined,
+  remotePath: string,
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<CloudEntry[]> {
+  const token = requireToken(config, secret);
+  const base = (config.baseUrl || "https://api.box.com/2.0").replace(/\/+$/g, "");
+  const folderId =
+    remotePath === "/" || !remotePath
+      ? config.rootPath?.replace(/^\/+/g, "") || "0"
+      : remotePath.replace(/^\/?(?:folder:)?/, "");
+  const url = `${base}/folders/${encodeURIComponent(folderId)}/items?fields=id,name,type,size,etag,modified_at&limit=1000`;
+  const data = await apiJson<{
+    entries?: { id: string; name: string; type: string; size?: number; etag?: string; modified_at?: string }[];
+  }>(url, config, token, {}, fetchImpl);
+  const out: CloudEntry[] = [];
+  for (const e of data.entries ?? []) {
+    const isDir = e.type === "folder";
+    if (!isDir && !isOpenableCloudDoc(e.name)) continue;
+    out.push({
+      name: e.name,
+      path: isDir ? `/folder:${e.id}` : `/file:${e.id}`,
+      isDir,
+      size: isDir ? 0 : e.size ?? 0,
+      ...(e.etag ? { etag: e.etag } : {}),
+      ...(e.modified_at ? { modifiedAt: e.modified_at } : {}),
+    });
+  }
+  return sortCloudEntries(out);
+}
+
+export async function readBox(
+  config: CloudConnectionConfig,
+  secret: CloudSecret | undefined,
+  remotePath: string,
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<{ bytes: ArrayBuffer; etag?: string }> {
+  const token = requireToken(config, secret);
+  const base = (config.baseUrl || "https://api.box.com/2.0").replace(/\/+$/g, "");
+  const fileId = remotePath.replace(/^\/?(?:file:)?/, "");
+  const res = await fetchImpl(
+    applyRelayUrl(`${base}/files/${encodeURIComponent(fileId)}/content`, config.corsRelayUrl),
+    { headers: { Authorization: `Bearer ${token}` }, redirect: "follow" },
+  );
+  if (!res.ok) throw new Error(`Box download failed (${res.status})`);
+  const etag = res.headers.get("etag") ?? undefined;
+  return { bytes: await res.arrayBuffer(), ...(etag ? { etag } : {}) };
+}
+
+export async function writeBox(
+  config: CloudConnectionConfig,
+  secret: CloudSecret | undefined,
+  remotePath: string,
+  bytes: Uint8Array,
+  mime: string,
+  expectedEtag?: string,
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<{ etag?: string }> {
+  const token = requireToken(config, secret);
+  const uploadBase = config.baseUrl?.trim()
+    ? config.baseUrl.trim().replace(/\/+$/g, "")
+    : "https://upload.box.com/api/2.0";
+  const fileId = remotePath.replace(/^\/?(?:file:)?/, "");
+  const form = new FormData();
+  form.append("attributes", JSON.stringify({ name: "document.pdf" }));
+  form.append("file", new Blob([bytes.slice().buffer as ArrayBuffer], { type: mime || "application/pdf" }), "document.pdf");
+  const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+  if (expectedEtag) headers["If-Match"] = expectedEtag;
+  const res = await fetchImpl(
+    applyRelayUrl(`${uploadBase}/files/${encodeURIComponent(fileId)}/content`, config.corsRelayUrl),
+    { method: "POST", headers, body: form },
+  );
+  if (res.status === 412) {
+    throw new Error("ETag mismatch — remote file in Box was modified by someone else.");
+  }
+  if (!res.ok) throw new Error(`Box upload failed (${res.status})`);
+  const etag = res.headers.get("etag") ?? undefined;
+  return { ...(etag ? { etag } : {}) };
+}
+
+/* ── ProjectWise (WSG / iTwin Storage) ─────────────────────────────────────── */
+
+function encodeBasicBase64(value: string): string {
+  const bytes = new TextEncoder().encode(value);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]!);
+  return btoa(bin);
+}
+
+function projectWiseAuthHeader(config: CloudConnectionConfig, secret?: CloudSecret): string {
+  const tok = secret?.token?.trim();
+  if (tok) return `Bearer ${tok}`;
+  if (config.username && secret?.password !== undefined) {
+    return `Basic ${encodeBasicBase64(`${config.username}:${secret.password}`)}`;
+  }
+  throw new Error(`Enter a Bearer token or WSG username/password for "${config.name}" first.`);
+}
+
+function isITwinStorageBase(baseUrl: string): boolean {
+  return /api\.bentley\.com/i.test(baseUrl) || /\/storage(?:\/|$)/i.test(baseUrl);
+}
+
+export async function listProjectWise(
+  config: CloudConnectionConfig,
+  secret: CloudSecret | undefined,
+  remotePath: string,
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<CloudEntry[]> {
+  const base = config.baseUrl?.trim().replace(/\/+$/g, "");
+  if (!base) throw new Error(`ProjectWise connection "${config.name}" requires a Base URL.`);
+  const projectId = config.projectId?.trim();
+  if (!projectId) {
+    throw new Error(`ProjectWise connection "${config.name}" requires a Datasource / Project ID.`);
+  }
+  const auth = projectWiseAuthHeader(config, secret);
+
+  if (isITwinStorageBase(base)) {
+    const folderId =
+      remotePath === "/" || !remotePath
+        ? config.rootPath?.replace(/^\/+/g, "") || ""
+        : remotePath.replace(/^\/?(?:folder:)?/, "");
+    const url = folderId
+      ? `${base}/folders/${encodeURIComponent(folderId)}/list`
+      : `${base}/top-level?iTwinId=${encodeURIComponent(projectId)}`;
+    const res = await fetchImpl(applyRelayUrl(url, config.corsRelayUrl), {
+      headers: { Authorization: auth, Accept: "application/vnd.bentley.itwin-platform.v1+json" },
+    });
+    if (!res.ok) throw new Error(`ProjectWise iTwin API error (${res.status} ${res.statusText})`);
+    const data = (await res.json()) as {
+      items?: { id: string; type: string; displayName?: string; size?: number; lastModifiedDateTime?: string }[];
+    };
+    const out: CloudEntry[] = [];
+    for (const item of data.items ?? []) {
+      const isDir = item.type === "folder";
+      const name = item.displayName ?? item.id;
+      if (!isDir && !isOpenableCloudDoc(name)) continue;
+      out.push({
+        name,
+        path: isDir ? `/folder:${item.id}` : `/file:${item.id}`,
+        isDir,
+        size: isDir ? 0 : item.size ?? 0,
+        ...(item.lastModifiedDateTime ? { modifiedAt: item.lastModifiedDateTime } : {}),
+      });
+    }
+    return sortCloudEntries(out);
+  }
+
+  // ProjectWise Web Services Gateway (WSG) REST endpoint
+  const repo = encodeURIComponent(projectId);
+  const folderId =
+    remotePath === "/" || !remotePath
+      ? config.rootPath?.replace(/^\/+/g, "") || ""
+      : remotePath.replace(/^\/?(?:folder:)?/, "");
+  const filter = folderId
+    ? `ParentGuid+eq+'${encodeURIComponent(folderId)}'`
+    : `IsRoot+eq+true`;
+  const [foldersRes, docsRes] = await Promise.all([
+    fetchImpl(applyRelayUrl(`${base}/Repositories/${repo}/PW_WSG/Project?$filter=${filter}`, config.corsRelayUrl), {
+      headers: { Authorization: auth, Accept: "application/json" },
+    }),
+    fetchImpl(applyRelayUrl(`${base}/Repositories/${repo}/PW_WSG/Document?$filter=${filter}`, config.corsRelayUrl), {
+      headers: { Authorization: auth, Accept: "application/json" },
+    }),
+  ]);
+  if (!foldersRes.ok) throw new Error(`ProjectWise WSG folder error (${foldersRes.status})`);
+  if (!docsRes.ok) throw new Error(`ProjectWise WSG document error (${docsRes.status})`);
+  const foldersJson = (await foldersRes.json()) as {
+    instances?: { instanceId: string; properties?: { Name?: string } }[];
+  };
+  const docsJson = (await docsRes.json()) as {
+    instances?: { instanceId: string; properties?: { FileName?: string; Name?: string; FileSize?: number } }[];
+  };
+  const out: CloudEntry[] = [];
+  for (const f of foldersJson.instances ?? []) {
+    out.push({
+      name: f.properties?.Name || f.instanceId,
+      path: `/folder:${f.instanceId}`,
+      isDir: true,
+      size: 0,
+    });
+  }
+  for (const d of docsJson.instances ?? []) {
+    const name = d.properties?.FileName || d.properties?.Name || `${d.instanceId}.pdf`;
+    if (!isOpenableCloudDoc(name)) continue;
+    out.push({
+      name,
+      path: `/file:${d.instanceId}`,
+      isDir: false,
+      size: d.properties?.FileSize ?? 0,
+    });
+  }
+  return sortCloudEntries(out);
+}
+
+export async function readProjectWise(
+  config: CloudConnectionConfig,
+  secret: CloudSecret | undefined,
+  remotePath: string,
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<{ bytes: ArrayBuffer; etag?: string }> {
+  const base = config.baseUrl?.trim().replace(/\/+$/g, "");
+  if (!base) throw new Error(`ProjectWise connection "${config.name}" requires a Base URL.`);
+  const projectId = config.projectId?.trim();
+  if (!projectId) throw new Error(`ProjectWise connection "${config.name}" requires a Datasource / Project ID.`);
+  const auth = projectWiseAuthHeader(config, secret);
+  const fileId = remotePath.replace(/^\/?(?:file:)?/, "");
+
+  if (isITwinStorageBase(base)) {
+    const metaRes = await fetchImpl(applyRelayUrl(`${base}/files/${encodeURIComponent(fileId)}`, config.corsRelayUrl), {
+      headers: { Authorization: auth, Accept: "application/vnd.bentley.itwin-platform.v1+json" },
+    });
+    if (!metaRes.ok) throw new Error(`ProjectWise iTwin file metadata failed (${metaRes.status})`);
+    const meta = (await metaRes.json()) as { _links?: { downloadUrl?: { href?: string } }; file?: { _links?: { downloadUrl?: { href?: string } } } };
+    const dl = meta._links?.downloadUrl?.href ?? meta.file?._links?.downloadUrl?.href;
+    if (!dl) throw new Error("No downloadable file URL returned by iTwin Storage.");
+    const bin = await fetchImpl(applyRelayUrl(dl, config.corsRelayUrl), { redirect: "follow" });
+    if (!bin.ok) throw new Error(`ProjectWise iTwin download failed (${bin.status})`);
+    const etag = bin.headers.get("etag") ?? undefined;
+    return { bytes: await bin.arrayBuffer(), ...(etag ? { etag } : {}) };
+  }
+
+  const repo = encodeURIComponent(projectId);
+  const res = await fetchImpl(
+    applyRelayUrl(`${base}/Repositories/${repo}/PW_WSG/Document/${encodeURIComponent(fileId)}/$file`, config.corsRelayUrl),
+    { headers: { Authorization: auth }, redirect: "follow" },
+  );
+  if (!res.ok) throw new Error(`ProjectWise WSG download failed (${res.status})`);
+  const etag = res.headers.get("etag") ?? undefined;
+  return { bytes: await res.arrayBuffer(), ...(etag ? { etag } : {}) };
+}
+
+export async function writeProjectWise(
+  config: CloudConnectionConfig,
+  secret: CloudSecret | undefined,
+  remotePath: string,
+  bytes: Uint8Array,
+  mime: string,
+  expectedEtag?: string,
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<{ etag?: string }> {
+  const base = config.baseUrl?.trim().replace(/\/+$/g, "");
+  if (!base) throw new Error(`ProjectWise connection "${config.name}" requires a Base URL.`);
+  if (isITwinStorageBase(base)) {
+    throw new Error("Direct overwrite is not supported for iTwin Storage — use Save As or export a revision.");
+  }
+  const projectId = config.projectId?.trim();
+  if (!projectId) throw new Error(`ProjectWise connection "${config.name}" requires a Datasource / Project ID.`);
+  const auth = projectWiseAuthHeader(config, secret);
+  const fileId = remotePath.replace(/^\/?(?:file:)?/, "");
+  const headers: Record<string, string> = {
+    Authorization: auth,
+    "Content-Type": mime || "application/pdf",
+  };
+  if (expectedEtag) headers["If-Match"] = expectedEtag;
+  const repo = encodeURIComponent(projectId);
+  const res = await fetchImpl(
+    applyRelayUrl(`${base}/Repositories/${repo}/PW_WSG/Document/${encodeURIComponent(fileId)}/$file`, config.corsRelayUrl),
+    {
+      method: "PUT",
+      headers,
+      body: bytes.slice().buffer as ArrayBuffer,
+    },
+  );
+  if (res.status === 412) {
+    throw new Error("ETag mismatch — ProjectWise document was modified remotely.");
+  }
+  if (!res.ok) throw new Error(`ProjectWise WSG upload failed (${res.status})`);
+  const etag = res.headers.get("etag") ?? undefined;
+  return { ...(etag ? { etag } : {}) };
+}

@@ -72,11 +72,15 @@ export function PreflightDialog({ open, documentName, bytes, onApplyFixup, onOpe
   const [boxes, setBoxes] = useState<PageBoxReport | null>(null);
   const [fixNotice, setFixNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [progressText, setProgressText] = useState("");
+  const abortRef = useRef<AbortController | null>(null);
 
   const started = useRef(false);
   useEffect(() => {
     if (!open) {
       started.current = false;
+      abortRef.current?.abort();
+      abortRef.current = null;
       return;
     }
     if (started.current) return;
@@ -85,26 +89,46 @@ export function PreflightDialog({ open, documentName, bytes, onApplyFixup, onOpe
     setBoxes(null);
     setFixNotice(null);
     setError(null);
+    setProgressText("");
   }, [open]);
 
-  useModalEscape(open && !busy, onClose);
+  const handleClose = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    onClose();
+  };
+
+  useModalEscape(open && !busy, handleClose);
 
   if (!open) return null;
 
   const runWithBytes = async (target: ArrayBuffer) => {
+    abortRef.current?.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
     setBusy(true);
     setError(null);
+    setProgressText("Checking…");
     try {
       const [rep, boxInfo] = await Promise.all([
-        preflight(target.slice(0), standard),
+        preflight(target.slice(0), standard, {
+          signal: ac.signal,
+          onProgress: (done, total, phase) => {
+            setProgressText(total > 0 ? `${phase ?? "Checking"}… (${done}/${total} pages)` : `${phase ?? "Checking"}…`);
+          },
+        }),
         inspectPageBoxes(target.slice(0), 0),
       ]);
+      if (ac.signal.aborted) return;
       setReport(rep);
       setBoxes(boxInfo);
     } catch (e) {
+      if (e instanceof DOMException && e.name === "AbortError") return;
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      if (abortRef.current === ac) abortRef.current = null;
       setBusy(false);
+      setProgressText("");
     }
   };
 
@@ -149,7 +173,7 @@ export function PreflightDialog({ open, documentName, bytes, onApplyFixup, onOpe
   const hasAutoFix = [...fails, ...warns].some((f) => fixupForRule(f.rule)?.kind === "apply");
 
   return (
-    <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
+    <div className="modal-backdrop" onClick={busy ? undefined : handleClose}>
       <div className="modal" role="dialog" aria-modal="true" aria-label="Preflight" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
           <strong>Preflight</strong>
@@ -179,7 +203,7 @@ export function PreflightDialog({ open, documentName, bytes, onApplyFixup, onOpe
           </p>
 
           {error && <p className="hint warn">{error}</p>}
-          {busy && <p className="hint">Checking…</p>}
+          {busy && <p className="hint">{progressText || "Checking…"}</p>}
 
           {report && (
             <div className="compare-result">
@@ -311,8 +335,8 @@ export function PreflightDialog({ open, documentName, bytes, onApplyFixup, onOpe
         </div>
         <footer className="modal-foot">
           <span className="spacer" />
-          <button className="tool" onClick={onClose}>
-            {report ? "Close" : "Cancel"}
+          <button className="tool" onClick={handleClose}>
+            {report && !busy ? "Close" : "Cancel"}
           </button>
           <button
             className="btn"

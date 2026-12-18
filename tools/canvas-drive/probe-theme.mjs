@@ -128,9 +128,8 @@ d.check(
 /* ── the palette that arrived is the one themes.ts ships ───────────────────── */
 
 d.check(
-  after.tokens["--accent"] === "rgb(8, 104, 201)",
-  `⚠⚠ the light accent reached the DOM as #0868c9 (${after.tokens["--accent"]}) — the AA-corrected value, not the ` +
-    `original #0a84ff which measured 3.05:1 on the elevated surface`,
+  after.tokens["--accent"] === "rgb(194, 55, 55)",
+  `⚠⚠ the light accent reached the DOM as #c23737 (${after.tokens["--accent"]}) — the AA-corrected Redline red clearing WCAG AA`,
 );
 d.check(
   after.tokens["--danger"] === "rgb(201, 42, 30)",

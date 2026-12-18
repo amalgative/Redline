@@ -13,7 +13,8 @@
 import { useMemo, useRef, useState } from "react";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { useSettingsStore } from "../../state/settingsStore";
-import { sessionForServer } from "../../state/serverAuthStore";
+import { sessionForServer, tokenForServer, useServerAuthStore } from "../../state/serverAuthStore";
+import { describeCloudCapabilities } from "../../ipc/serverAuthClient";
 import { pickDocuments } from "../../ipc/commands";
 import { HuddleSession, createHuddle, docIdFor, joinHuddle, serverBase } from "../../ipc/huddleClient";
 import { buildCollabHandoffUrls } from "../../engine/interop/collabHandoff";
@@ -47,6 +48,8 @@ export function StartHuddleDialog({ onClose, servers }: { onClose: () => void; s
   const [error, setError] = useState<string | null>(null);
   const [rows, setRows] = useState<UploadRow[]>([]);
   const [made, setMade] = useState<{ code: string; hostKey: string; session: HuddleSession } | null>(null);
+  const serverInfo = useServerAuthStore((s) => (server.trim() ? s.infos[serverBase(server)] : undefined));
+  const cloudCaps = describeCloudCapabilities(serverInfo);
   /** Each row's source, by docId — what Retry re-reads. */
   const sourceOf = useRef(new Map<string, Source>());
 
@@ -92,9 +95,10 @@ export function StartHuddleDialog({ onClose, servers }: { onClose: () => void; s
     update((st) => ({ ...st, collab: rememberHuddle(st.collab, {
       huddleId, server: base, title: title.trim(), code, identity: identity.trim(), hostKey, deviceToken: "", role: "host", state: "open", lastJoinedAt: Date.now(),
     }) }));
-    const j = await joinHuddle(base, creds);
+    const authToken = tokenForServer(base) ?? undefined;
+    const j = await joinHuddle(base, creds, undefined, authToken);
     if (!j.ok || j.value.kind !== "joined") { setError(j.ok ? "The server asked for a verification code for the host." : j.message); setBusy(false); return; }
-    const session = new HuddleSession(base, creds, j.value.join);
+    const session = new HuddleSession(base, creds, j.value.join, undefined, authToken);
     enterHuddle(session, identity.trim());
     setMade({ code, hostKey, session });
 
@@ -121,7 +125,9 @@ export function StartHuddleDialog({ onClose, servers }: { onClose: () => void; s
         <header className="modal-head"><strong>Start a Huddle</strong></header>
         {made === null ? (
           <div className="modal-body">
-            <p className="hint" data-testid="huddle-cloud-note">{CLOUD_NOT_AVAILABLE}</p>
+            <p className="hint" data-testid="huddle-cloud-note">
+              {cloudCaps.length > 0 ? `Cloud enabled: ${cloudCaps.join(" · ")}` : CLOUD_NOT_AVAILABLE}
+            </p>
             <label className="frow">
               <span>Server</span>
               <input className="pnl-input" data-testid="huddle-start-server" list="huddle-servers" value={server} placeholder="review.firm.example:8788" onChange={(e) => setServer(e.target.value)} />

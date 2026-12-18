@@ -157,10 +157,10 @@ await installSink();
 
 d.check(await d.openPanel("Forms"), "the Forms panel opened");
 d.check(await openPanelMenu(), "the Forms panel menu opened");
-/** ⚠ Dead with no fields — checked before anything exists. */
+/** ⚠ Export is dead with no fields — checked before anything exists. */
 d.check(
-  (await menuRows()).find((r) => /Migrate Typewritten/.test(r.label))?.off === true,
-  "Migrate Typewritten Text is DISABLED with no form fields (THE CONTROL)",
+  (await menuRows()).find((r) => /Export Data \(FDF\)/.test(r.label))?.off === true,
+  "Export Data (FDF) is DISABLED with no form fields (THE CONTROL)",
 );
 d.check(await chooseRow("Place a new"), "Place a new field was chosen");
 await d.dragCanonical(FIELD[0], FIELD[1], FIELD[2], FIELD[3], { size: PAGE });

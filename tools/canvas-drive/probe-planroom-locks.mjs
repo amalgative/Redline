@@ -115,7 +115,7 @@ try {
   check(/rectangle/i.test(armed) && !/rectangle/i.test(await A.armedTool()), "L6. …and A's armed Rectangle fell back to Select", `${armed} → ${await A.armedTool()}`);
   await A.page.getByRole("button", { name: "Tools", exact: true }).click();
   await A.page.waitForTimeout(300);
-  const g = A.page.getByRole("button", { name: /^Shapes|^Draw|^Markup/ }).first();
+  const g = A.page.getByRole("menuitem", { name: /^Shapes|^Draw|^Markup/ }).first();
   if (await g.count()) { await g.hover(); await A.page.waitForTimeout(300); }
   const row = A.page.locator(".menu-submenu .menu-item").filter({ has: A.page.locator(".menu-label", { hasText: /^Rectangle$/ }) }).first();
   const rowDisabled = (await row.count()) ? await menuRowDisabled(row) : false;

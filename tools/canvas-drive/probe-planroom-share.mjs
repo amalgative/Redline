@@ -58,7 +58,7 @@ try {
   await tid(A.page, "planroom-join-ashost").click();
   await tid(A.page, "planroom-join-hostkey").fill(pr.hostKey);
   await tid(A.page, "planroom-join-go").click();
-  check(await until(A.page, () => /you: Host/.test(document.querySelector('[data-testid="planroom-role"]')?.textContent ?? "")), "S2. joined as Host with the host key", await text(A.page, "planroom-role"));
+  check(await until(A.page, () => /\bHost\b/.test(document.querySelector('[data-testid="planroom-role"]')?.textContent ?? "")), "S2. joined as Host with the host key", await text(A.page, "planroom-role"));
   await until(A.page, () => document.querySelectorAll('[data-testid="planroom-file"]').length === 1);
 
   /* ── share the current version ─────────────────────────────────────────── */

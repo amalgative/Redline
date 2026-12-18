@@ -50,9 +50,9 @@ async function rectangleRow(d) {
   const page = d.page;
   await page.getByRole("button", { name: "Tools", exact: true }).click();
   await page.waitForTimeout(300);
-  const g = page.getByRole("button", { name: /^Shapes|^Draw|^Markup/ }).first();
+  const g = page.getByRole("menuitem", { name: /^Shapes|^Draw|^Markup/ }).first();
   if (await g.count()) { await g.hover(); await page.waitForTimeout(300); }
-  return page.getByRole("button", { name: "Rectangle", exact: true }).first();
+  return page.locator(".menu-dropdown, .menu-submenu").getByRole("menuitem", { name: "Rectangle", exact: true }).first();
 }
 
 const server = await bootHuddleServer();

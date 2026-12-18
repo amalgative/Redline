@@ -59,16 +59,17 @@ const stepRows = () =>
     [...document.querySelectorAll(".modal .pnl-list li")].map((li) => (li.textContent ?? "").trim()),
   );
 
-/** Automate ▸ <label>, by the row's own TEXT — a row renders its shortcut into the name. */
+/** Automate ▸ <label>, matching MenuBar menuitems cleanly. */
 async function automate(label) {
   await page.getByRole("button", { name: "Automate", exact: true }).click();
-  await page.waitForTimeout(300);
+  await page.locator(".menu-dropdown").waitFor({ state: "visible", timeout: 5000 });
   const item = page
-    .locator("button", { hasText: new RegExp("^" + label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) })
+    .locator(".menu-dropdown")
+    .getByRole("menuitem", { name: new RegExp("^" + label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) })
     .first();
   if (!(await item.isVisible().catch(() => false))) return false;
   await item.click();
-  await page.waitForTimeout(900);
+  await page.waitForTimeout(700);
   return true;
 }
 
@@ -80,25 +81,17 @@ async function paste(macro) {
 
 /* ══ 1. The door exists and opens onto the runner ═════════════════════════ */
 
-/**
- * ⚠ This row was `soon("Script…")` — a signposted door that opened a "coming
- * soon" dialog — until §39.0's runner landed. `registerHonesty.test.ts` records
- * why that distinction is load-bearing: a register row can read `present` on a
- * door that opens onto nothing.
- */
 d.check(await automate("Script…"), "Automate ▸ Script… exists and was clicked");
 d.check(await modalOpen(), "the dialog opened");
 
 const title = await modalText();
 d.check(/Run a Macro over Many PDFs/i.test(title), `…titled for the operation (${title.split("\n")[0]})`);
 
-/* ══ 2. The FILES half degrades, and explains itself ══════════════════════ */
+/* ══ 2. The file picker and macro field render in browser builds ═══════════ */
 
-d.check(/desktop app/i.test(title), "the files half says it needs the desktop app");
-d.check(
-  /no filesystem|read from or write to/i.test(title),
-  "…and says WHY — a batch reads and writes a group of files, and this build has nowhere to do it",
-);
+const pickEnabled = await page.locator(".modal button", { hasText: /^Choose PDFs…$/ }).isEnabled().catch(() => false);
+d.check(pickEnabled, "Choose PDFs… picker button is enabled in browser builds");
+d.check(/No files chosen yet\./i.test(title), "empty file selection state says No files chosen yet.");
 /**
  * ⚠⚠ THE CONTROL that separates this dialog from `BatchDialog`'s all-or-nothing
  * degrade: the macro field must be PRESENT here, because reading a macro needs

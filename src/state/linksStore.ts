@@ -1,7 +1,12 @@
 import { create } from "zustand";
 import { EMPTY_DOC_LINKS, type DocLinks, type Hyperlink, type Place } from "../engine/links/links";
 
-export type { DocLinks };
+export type AutoLinkScopeKind = "document" | "open" | "set" | "folder";
+
+export interface PendingAutoLinkRequest {
+  scope: Exclude<AutoLinkScopeKind, "document">;
+  folderPath?: string;
+}
 
 /**
  * Places and Hyperlinks, per document (Feature_list.md §1709-1740).
@@ -13,6 +18,8 @@ export type { DocLinks };
  *
  * Mutations go through the link COMMANDS so they land on the shared undo stack.
  */
+export type { DocLinks };
+
 interface LinksStore {
   byDoc: Record<string, DocLinks>;
   ofDoc: (docId: string | null) => DocLinks;
@@ -38,6 +45,8 @@ interface LinksStore {
    */
   pendingLinkFile: { path: string; name: string } | null;
   setPendingLinkFile: (t: { path: string; name: string } | null) => void;
+  pendingAutoLink: PendingAutoLinkRequest | null;
+  setPendingAutoLink: (req: PendingAutoLinkRequest | null) => void;
 }
 
 const patch = (
@@ -89,6 +98,8 @@ export const useLinksStore = create<LinksStore>((set, get) => ({
 
   pendingLinkFile: null,
   setPendingLinkFile: (pendingLinkFile) => set({ pendingLinkFile }),
+  pendingAutoLink: null,
+  setPendingAutoLink: (pendingAutoLink) => set({ pendingAutoLink }),
 
   mergePdfPlaces: (docId, places) =>
     set((s) => ({

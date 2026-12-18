@@ -122,9 +122,23 @@ export async function createPlanroom(base: string, req: CreatePlanroomRequest, o
 }
 
 /** Join (§64.2). A refusal carries the person-readable message; nothing is retried. */
-export async function joinPlanroom(base: string, req: JoinPlanroomRequest, http: HttpTransport = defaultTransport): Promise<Result<JoinPlanroomResponse>> {
+export async function joinPlanroom(
+  base: string,
+  req: JoinPlanroomRequest,
+  http: HttpTransport = defaultTransport,
+  token?: string,
+): Promise<Result<JoinPlanroomResponse>> {
   const body = JoinPlanroomRequestSchema.parse(req);
-  const r = await http.send({ method: "POST", url: `${base}/planrooms/join`, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const bearer = token?.trim();
+  const r = await http.send({
+    method: "POST",
+    url: `${base}/planrooms/join`,
+    headers: {
+      "content-type": "application/json",
+      ...(bearer ? { authorization: `Bearer ${bearer}` } : {}),
+    },
+    body: JSON.stringify(body),
+  });
   if (r.status === 200) {
     const v = JoinPlanroomResponseSchema.safeParse(r.json);
     if (v.success) return { ok: true, value: v.data };
@@ -175,6 +189,7 @@ export class PlanroomSession {
     private readonly credentials: JoinPlanroomRequest,
     first: JoinPlanroomResponse,
     http: HttpTransport = defaultTransport,
+    private readonly authToken?: string,
   ) {
     this.join = first;
     this.http = http;
@@ -189,13 +204,13 @@ export class PlanroomSession {
 
   /** Join again with the same credentials — a fresh ticket, and the role as it is now. */
   async rejoin(): Promise<Result<JoinPlanroomResponse>> {
-    const r = await joinPlanroom(this.base, this.credentials, this.http);
+    const r = await joinPlanroom(this.base, this.credentials, this.http, this.authToken);
     if (r.ok) this.join = r.value;
     return r;
   }
 
   /** An authorised request. ⚠ On `401 … expired`, re-join ONCE and retry ONCE — never otherwise. */
-  async call(req: { method: "GET" | "POST" | "PUT"; path: string; json?: unknown; bytes?: Uint8Array; onProgress?: (f: number) => void; headers?: Record<string, string> }): Promise<HttpReply> {
+  async call(req: { method: "GET" | "POST" | "PUT"; path: string; json?: unknown; bytes?: Uint8Array; onProgress?: (f: number, loaded?: number, total?: number | null) => void; headers?: Record<string, string> }): Promise<HttpReply> {
     const send = () => this.http.send({
       method: req.method,
       url: `${this.base}${req.path}`,
@@ -275,9 +290,22 @@ export class PlanroomSession {
    * refused here rather than rendered as the drawing everyone else is marking up.
    * ⚠ A version retention removed answers 410 with the DATE — said, never a bare "not found".
    */
-  async fetchPdf(fileId: string, opts: { version?: number; haveHash?: string } = {}): Promise<Result<{ status: "unchanged"; version: number | null } | { status: "downloaded"; pdf: Uint8Array; sha256: string; version: number | null }>> {
+  async fetchPdf(
+    fileId: string,
+    opts: { version?: number; haveHash?: string; onProgress?: (fraction: number, loaded?: number, total?: number | null) => void } = {},
+  ): Promise<Result<{ status: "unchanged"; version: number | null } | { status: "downloaded"; pdf: Uint8Array; sha256: string; version: number | null }>> {
     const q = opts.version !== undefined ? `?version=${opts.version}` : "";
-    const r = await this.call({ method: "GET", path: this.f(fileId, `/pdf${q}`), ...(opts.haveHash ? { headers: { "if-none-match": `"${opts.haveHash}"` } } : {}) });
+    const req = {
+      method: "GET" as const,
+      path: this.f(fileId, `/pdf${q}`),
+      ...(opts.haveHash ? { headers: { "if-none-match": `"${opts.haveHash}"` } } : {}),
+      ...(opts.onProgress ? { onProgress: opts.onProgress } : {}),
+    };
+    let r = await this.call(req);
+    if (r.status === 0 || r.status === 502 || r.status === 503 || r.status === 504) {
+      await new Promise((res) => setTimeout(res, 25));
+      r = await this.call(req);
+    }
     const v = Number.parseInt(r.header("x-planroom-version") ?? "", 10);
     const version = Number.isFinite(v) ? v : (opts.version ?? null);
     if (r.status === 304) return { ok: true, value: { status: "unchanged", version } };

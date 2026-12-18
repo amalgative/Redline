@@ -7,6 +7,7 @@ import { LINE_STYLE_OPTS } from "./lineStyles";
 import { HATCHABLE, HATCH_IDS, HATCH_LABEL, type HatchId } from "../engine/scene/hatch";
 import { type ArrowHead, type DimEnd, type LineStyle, type TickStyle } from "../engine/scene/markup";
 import { MEASURE_TOOL_IDS, type CustomTool } from "../engine/settings/schema";
+import { ESTIMATING_COL_IDS } from "../engine/scene/estimating";
 import { useSettingsStore } from "../state/settingsStore";
 import {
   addMyToolsSection,
@@ -118,6 +119,10 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
   const [subject, setSubject] = useState("");
   const [label, setLabel] = useState("");
   const [depthStr, setDepthStr] = useState("");
+  const [unitCostStr, setUnitCostStr] = useState("");
+  const [wastePctStr, setWastePctStr] = useState("");
+  const [laborHrsStr, setLaborHrsStr] = useState("");
+  const [laborRateStr, setLaborRateStr] = useState("");
 
   const [strokeColor, setStrokeColor] = useState("#2563eb");
   const [strokeWidth, setStrokeWidth] = useState(2);
@@ -157,6 +162,10 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
       setSubject(editing.subject ?? "");
       setLabel(editing.label ?? "");
       setDepthStr(editing.depth != null ? String(editing.depth) : "");
+      setUnitCostStr(editing.customDefaults?.[ESTIMATING_COL_IDS.unitCost] ?? "");
+      setWastePctStr(editing.customDefaults?.[ESTIMATING_COL_IDS.wastePct] ?? "");
+      setLaborHrsStr(editing.customDefaults?.[ESTIMATING_COL_IDS.laborHrs] ?? "");
+      setLaborRateStr(editing.customDefaults?.[ESTIMATING_COL_IDS.laborRate] ?? "");
       setStrokeColor(st.strokeColor ?? "#2563eb");
       setStrokeWidth(st.strokeWidth ?? 2);
       setStrokeOpacityPct(Math.round((st.strokeOpacity ?? 1) * 100));
@@ -184,6 +193,10 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
       setSubject("");
       setLabel("");
       setDepthStr("");
+      setUnitCostStr("");
+      setWastePctStr("");
+      setLaborHrsStr("");
+      setLaborRateStr("");
       setStrokeColor("#2563eb");
       setStrokeWidth(2);
       setStrokeOpacityPct(100);
@@ -240,6 +253,13 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
     };
     const parsedDepth = Number(depthStr);
     const hasDepth = supportsDepth && depthStr.trim() !== "" && Number.isFinite(parsedDepth) && parsedDepth > 0;
+    const customDefaults: Record<string, string> = {};
+    if (isMeasure) {
+      if (unitCostStr.trim()) customDefaults[ESTIMATING_COL_IDS.unitCost] = unitCostStr.trim();
+      if (wastePctStr.trim()) customDefaults[ESTIMATING_COL_IDS.wastePct] = wastePctStr.trim();
+      if (laborHrsStr.trim()) customDefaults[ESTIMATING_COL_IDS.laborHrs] = laborHrsStr.trim();
+      if (laborRateStr.trim()) customDefaults[ESTIMATING_COL_IDS.laborRate] = laborRateStr.trim();
+    }
     const out: CustomTool = {
       id: editing?.id ?? "draft",
       name: resolvedName,
@@ -249,6 +269,7 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
       ...(subject.trim() ? { subject: subject.trim() } : {}),
       ...(label.trim() ? { label: label.trim() } : {}),
       ...(hasDepth ? { depth: parsedDepth } : {}),
+      ...(Object.keys(customDefaults).length ? { customDefaults } : {}),
       ...(baseTool === "text"
         ? {
             text: {
@@ -289,6 +310,10 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
     hatchScale,
     supportsDepth,
     depthStr,
+    unitCostStr,
+    wastePctStr,
+    laborHrsStr,
+    laborRateStr,
     subject,
     label,
     fontFamily,
@@ -316,6 +341,7 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
           subject: payload.subject,
           label: payload.label,
           depth: payload.depth,
+          customDefaults: payload.customDefaults,
           section: payload.section,
         })
       : addToMyTools(payload);
@@ -438,6 +464,54 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
                 onChange={(e) => setDepthStr(e.target.value)}
               />
             </label>
+          )}
+
+          {isMeasure && (
+            <div className="frow">
+              <span>Estimating defaults</span>
+              <div className="pnl-actions" style={{ flexWrap: "wrap" }}>
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={unitCostStr}
+                  placeholder="Unit $"
+                  aria-label="Default Unit Cost ($)"
+                  style={{ width: 78 }}
+                  onChange={(e) => setUnitCostStr(e.target.value)}
+                />
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={wastePctStr}
+                  placeholder="Waste %"
+                  aria-label="Default Waste %"
+                  style={{ width: 74 }}
+                  onChange={(e) => setWastePctStr(e.target.value)}
+                />
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={laborHrsStr}
+                  placeholder="Lab hrs"
+                  aria-label="Default Labor Hrs/Unit"
+                  style={{ width: 74 }}
+                  onChange={(e) => setLaborHrsStr(e.target.value)}
+                />
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={laborRateStr}
+                  placeholder="Lab $/hr"
+                  aria-label="Default Labor Rate ($)"
+                  style={{ width: 78 }}
+                  onChange={(e) => setLaborRateStr(e.target.value)}
+                />
+              </div>
+            </div>
           )}
 
           <div className="frow">

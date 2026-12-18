@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  loadReadingOrderForPage,
   pauseOrResumeReadAloud,
   setReadAloudRate,
   setReadAloudScope,
@@ -190,6 +191,55 @@ export function ReadAloudBar() {
         >
           Reading Order
         </button>
+
+        {st.readingOrderVisible && targetDocId && blocks.length > 1 && (
+          <div role="group" aria-label="Reading order adjustment" className="read-aloud-group">
+            <button
+              type="button"
+              className="tool"
+              aria-label="Move reading block up"
+              title="Move selected reading block earlier in reading order"
+              disabled={(st.blockIndex >= 0 ? st.blockIndex : 0) <= 0}
+              onClick={() => {
+                const idx = st.blockIndex >= 0 ? st.blockIndex : 0;
+                if (idx <= 0) return;
+                st.reorderPageBlock(targetDocId, targetPage, idx, idx - 1);
+                setLiveStatus(`Moved reading block ${idx + 1} up to ${idx}`);
+              }}
+            >
+              ↑
+            </button>
+            <button
+              type="button"
+              className="tool"
+              aria-label="Move reading block down"
+              title="Move selected reading block later in reading order"
+              disabled={(st.blockIndex >= 0 ? st.blockIndex : 0) >= blocks.length - 1}
+              onClick={() => {
+                const idx = st.blockIndex >= 0 ? st.blockIndex : 0;
+                if (idx >= blocks.length - 1) return;
+                st.reorderPageBlock(targetDocId, targetPage, idx, idx + 1);
+                setLiveStatus(`Moved reading block ${idx + 1} down to ${idx + 2}`);
+              }}
+            >
+              ↓
+            </button>
+            <button
+              type="button"
+              className="tool"
+              aria-label="Reset reading order"
+              title="Reset reading order to document layout"
+              disabled={!st.customOrderPages[`${targetDocId}:${targetPage}`]}
+              onClick={() => {
+                st.resetPageOrder(targetDocId, targetPage);
+                void loadReadingOrderForPage(targetDocId, targetPage);
+                setLiveStatus("Reading order reset to automatic layout");
+              }}
+            >
+              Reset
+            </button>
+          </div>
+        )}
 
         <span className="read-aloud-meta">{blockLabel}</span>
         {st.error && <span className="read-aloud-err">{st.error}</span>}

@@ -74,6 +74,10 @@ export function common(ctx: ToolContext, subject: string, tool: string) {
     subject: takeoff?.subject ?? (pending || subject),
     ...(takeoff?.label ? { label: takeoff.label } : {}),
     ...(takeoff?.depth != null ? { depth: takeoff.depth } : {}),
+    ...(takeoff?.customDefaults && Object.keys(takeoff.customDefaults).length
+      ? { custom: { ...takeoff.customDefaults } }
+      : {}),
+    ...(takeoff?.assemblyId ? { assemblyId: takeoff.assemblyId } : {}),
   };
 }
 

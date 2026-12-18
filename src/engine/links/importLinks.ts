@@ -199,6 +199,43 @@ export async function importPageLinks(input: LinkPageInput, newId: () => string)
 }
 
 /**
+ * Parse a pdf.js `/GoToR` remote goto target exposed on `a.unsafeUrl`.
+ *
+ * pdf.js encodes `/GoToR` annotations into `unsafeUrl` as `<path>` or
+ * `<path>#[<pageIndex>,...]`. Non-file URI schemes (`https:`, `mailto:`,
+ * `MULTICORELINK:`, `javascript:`) return `null`.
+ */
+function parseGoToRUrl(unsafeUrl: string | undefined): { path: string; page?: number } | null {
+  if (!unsafeUrl) return null;
+  const trimmed = unsafeUrl.trim();
+  if (!trimmed) return null;
+  // Windows drive letters (`C:\...`) are valid paths; other schemes are URIs.
+  if (/^[A-Za-z][A-Za-z0-9+.-]{1,}:/.test(trimmed)) return null;
+
+  const hashIdx = trimmed.indexOf("#");
+  const pathPart = (hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed).trim();
+  if (!pathPart) return null;
+  const frag = hashIdx >= 0 ? trimmed.slice(hashIdx + 1).trim() : "";
+
+  let page: number | undefined;
+  let hasExplicitDest = false;
+  if (frag.startsWith("[")) {
+    try {
+      const dest = JSON.parse(frag);
+      if (Array.isArray(dest) && typeof dest[0] === "number" && Number.isInteger(dest[0]) && dest[0] >= 0) {
+        page = dest[0];
+        hasExplicitDest = true;
+      }
+    } catch {
+      // Ignore malformed fragment JSON; only treat as file link if extension matches.
+    }
+  }
+
+  if (!hasExplicitDest && !/\.(pdf|amed)$/i.test(pathPart)) return null;
+  return page !== undefined ? { path: pathPart, page } : { path: pathPart };
+}
+
+/**
  * The action a `/Link` performs, or `null` when we cannot follow it.
  *
  * ⚠ A URL is checked BEFORE a destination: a link can carry both, and the
@@ -216,6 +253,14 @@ async function linkAction(
   // like every other imported link from here on. Only an UNAMBIGUOUS one — an
   // ambiguous or unmatched target falls through to be reported, never guessed.
   if (sheet?.kind === "page") return { kind: "jumpPage", page: sheet.page };
+  const goToR = parseGoToRUrl(a.unsafeUrl);
+  if (goToR) {
+    return {
+      kind: "openFile",
+      path: goToR.path,
+      ...(goToR.page !== undefined ? { page: goToR.page } : {}),
+    };
+  }
   if (a.dest !== undefined && a.dest !== null) {
     const page = await resolveDest(a.dest as string | unknown[]).catch(() => null);
     // ⚠ `page` may legitimately be 0, so this is an explicit null check.
@@ -229,6 +274,10 @@ function titleFor(action: FlagAction): string {
   if (action.kind === "hyperlink") {
     const url = action.url ?? "";
     return url.length > 48 ? `${url.slice(0, 45)}…` : url;
+  }
+  if (action.kind === "openFile") {
+    const base = (action.path ?? "").split(/[\\/]/).pop() || action.path || "File";
+    return action.page !== undefined ? `${base} (p. ${action.page + 1})` : base;
   }
   // ⚠ 1-based for display; `action.page` stays 0-based logical.
   return `Go to page ${(action.page ?? 0) + 1}`;

@@ -162,5 +162,14 @@ test("translateFormulaToXlsx rewrites fields and spreadsheet functions accuratel
   const refMap = { area: "L", unitcost: "Q" };
   const xl = translateFormulaToXlsx("ROUND(Area * [Unit Cost] * IF(Area >= 20, 1.1, 1), 2)", 4, refMap);
   assert.equal(xl, "ROUND(((N(L4)*N(Q4))*IF((N(L4)>=20),1.1,1)),2)");
+  assert.equal(translateFormulaToXlsx("POW(Area, 2) + SQRT(Area)", 4, refMap), "(POW(N(L4),2)+SQRT(N(L4)))".replace("POW(", "POWER("));
   assert.equal(translateFormulaToXlsx("Unknown * 2", 4, refMap), null);
+});
+
+test("evaluateCustomColumn supports POW and SQRT math functions", () => {
+  const cols: MarkupCustomColumn[] = [
+    { id: "c_hyp", name: "Hyp", type: "formula", formula: "ROUND(SQRT(POW(Length, 2)), 2)" },
+  ];
+  const ev = evaluateCustomColumn(cols[0]!, makeLength("l_pow"), cols, cal1to1Pt());
+  assert.equal(ev.num, 10);
 });

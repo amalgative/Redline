@@ -335,3 +335,19 @@ export function mergeReportSentence(r: { downMs: number; merged: number; lost: r
   if (r.lost.length === 0) return `${head} ${parts[0]}`;
   return `${head} ${parts.join("; ")} — listed below.`;
 }
+
+function fmtDownloadBytes(n: number): string {
+  if (n >= 1_048_576) return `${(n / 1_048_576).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(n / 1024))} KB`;
+}
+
+export function formatDownloadProgress(p: { fraction?: number; loaded?: number; total?: number | null }): string {
+  const loaded = p.loaded ?? 0;
+  const total = p.total ?? null;
+  if (total !== null && total > 0 && p.fraction !== undefined) {
+    const pct = Math.max(0, Math.min(100, Math.round(p.fraction * 100)));
+    return `downloading ${pct}% (${fmtDownloadBytes(loaded)} / ${fmtDownloadBytes(total)})`;
+  }
+  if (loaded > 0) return `downloading ${fmtDownloadBytes(loaded)}…`;
+  return "downloading…";
+}

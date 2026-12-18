@@ -5,6 +5,13 @@ import { sceneOf, useSceneStore } from "../../state/sceneStore";
 import type { Markup } from "../scene/markup";
 import { markupBounds } from "../scene/markup";
 import { bus } from "../../ipc/bus";
+import {
+  buildRunIndex,
+  makeMatchSnippet,
+  matchIndexedPage,
+  type PageIndex,
+} from "./textMatch";
+import { matchPagesBatchAsync } from "./textSearchWorker";
 
 /**
  * Text search (Feature_list.md §1311-1375).
@@ -73,16 +80,19 @@ export interface SearchHit {
   bounds: SearchRect;
 }
 
-/** A page's flat search text plus the mapping back to positioned runs. */
-interface PageIndex {
-  text: string;
-  runs: TextRun[];
-  /** `starts[i]` = offset of `runs[i].str` within `text`. */
-  starts: number[];
-}
-
+const MAX_SEARCH_PAGE_CACHE = 1024;
 const pageCache = new Map<string, PageIndex>();
 const key = (docId: string, page: number) => `${docId}:${page}`;
+
+function cacheIndexedPage(cacheKey: string, idx: PageIndex): void {
+  if (pageCache.has(cacheKey)) pageCache.delete(cacheKey);
+  pageCache.set(cacheKey, idx);
+  while (pageCache.size > MAX_SEARCH_PAGE_CACHE) {
+    const oldest = pageCache.keys().next().value;
+    if (oldest === undefined) break;
+    pageCache.delete(oldest);
+  }
+}
 
 let wired = false;
 /** Drop cached page text when a document's page model changes (a logical page
@@ -110,8 +120,13 @@ export function clearSearchIndex(docId?: string): void {
  */
 async function indexPage(docId: string, page: number): Promise<PageIndex | null> {
   wireInvalidation();
-  const hit = pageCache.get(key(docId, page));
-  if (hit) return hit;
+  const k = key(docId, page);
+  const hit = pageCache.get(k);
+  if (hit) {
+    pageCache.delete(k);
+    pageCache.set(k, hit);
+    return hit;
+  }
 
   const rt = docRegistry.get(docId);
   if (!rt) return null;
@@ -120,7 +135,7 @@ async function indexPage(docId: string, page: number): Promise<PageIndex | null>
   const entry = resolvePageEntry(docId, page);
   if (entry?.blank) {
     const empty: PageIndex = { text: "", runs: [], starts: [] };
-    pageCache.set(key(docId, page), empty);
+    cacheIndexedPage(k, empty);
     return empty;
   }
   const renderer = (entry && sourceRendererFor(rt, entry)) || rt.renderer;
@@ -132,15 +147,8 @@ async function indexPage(docId: string, page: number): Promise<PageIndex | null>
     runs = [];
   }
 
-  let text = "";
-  const starts: number[] = [];
-  for (const r of runs) {
-    if (text && !/\s$/.test(text) && !/^\s/.test(r.str)) text += " ";
-    starts.push(text.length);
-    text += r.str;
-  }
-  const idx: PageIndex = { text, runs, starts };
-  pageCache.set(key(docId, page), idx);
+  const idx = buildRunIndex(runs);
+  cacheIndexedPage(k, idx);
   return idx;
 }
 
@@ -161,54 +169,8 @@ export function searchRegex(query: string, opts: SearchOptions): RegExp | null {
   }
 }
 
-const SNIPPET_PAD = 44;
-
-/** A window of `text` around [start, end) with the match's span inside it. */
-function makeSnippet(text: string, start: number, end: number) {
-  const from = Math.max(0, start - SNIPPET_PAD);
-  const to = Math.min(text.length, end + SNIPPET_PAD);
-  const lead = from > 0 ? "…" : "";
-  const tail = to < text.length ? "…" : "";
-  const snippet = lead + text.slice(from, to).replace(/\s+/g, " ") + tail;
-  // The whitespace collapse can shift offsets, so re-find the match inside the
-  // (short) snippet rather than doing offset arithmetic on it.
-  const raw = text.slice(start, end);
-  const at = snippet.indexOf(raw, Math.max(0, start - from - 2));
-  const s = at >= 0 ? at : lead.length;
-  return { snippet, snippetStart: s, snippetEnd: s + raw.length };
-}
-
-/** The canonical rectangles a [start, end) span of a page's text occupies. */
-function rectsForSpan(idx: PageIndex, start: number, end: number): SearchRect[] {
-  const out: SearchRect[] = [];
-  for (let i = 0; i < idx.runs.length; i++) {
-    const run = idx.runs[i];
-    const rs = idx.starts[i];
-    const re = rs + run.str.length;
-    if (re <= start || rs >= end) continue;
-    // Portion of THIS run covered by the match, as character indices into it.
-    const from = Math.max(0, start - rs);
-    const to = Math.min(run.str.length, end - rs);
-    const len = run.str.length || 1;
-    // Runs carry no per-glyph metrics, so the span is interpolated across the
-    // run's width. Exact for the common case (the whole run matches) and within
-    // a glyph or two otherwise — plenty for a highlight.
-    const x0 = run.x + (run.width * from) / len;
-    const x1 = run.x + (run.width * to) / len;
-    out.push({ minX: x0, minY: run.y, maxX: Math.max(x1, x0 + 1), maxY: run.y + run.height });
-  }
-  return out;
-}
-
-const unionRect = (rects: SearchRect[]): SearchRect =>
-  rects.length
-    ? {
-        minX: Math.min(...rects.map((r) => r.minX)),
-        minY: Math.min(...rects.map((r) => r.minY)),
-        maxX: Math.max(...rects.map((r) => r.maxX)),
-        maxY: Math.max(...rects.map((r) => r.maxY)),
-      }
-    : { minX: 0, minY: 0, maxX: 0, maxY: 0 };
+const nowMs = (): number =>
+  typeof performance !== "undefined" ? performance.now() : Date.now();
 
 /** Every piece of user-visible text a markup carries (§1356). */
 function markupText(m: Markup): string {
@@ -222,18 +184,6 @@ function markupText(m: Markup): string {
   return parts.filter(Boolean).join(" · ");
 }
 
-/** Build a flat text + start-offset index from positioned `TextRun`s. */
-function buildRunIndex(runs: TextRun[]): PageIndex {
-  let text = "";
-  const starts: number[] = [];
-  for (const r of runs) {
-    if (text && !/\s$/.test(text) && !/^\s/.test(r.str)) text += " ";
-    starts.push(text.length);
-    text += r.str;
-  }
-  return { text, runs, starts };
-}
-
 /** Match a compiled search regex against positioned text runs on a page. */
 export function matchRunsForPage(
   docId: string,
@@ -242,86 +192,39 @@ export function matchRunsForPage(
   re: RegExp,
 ): SearchHit[] {
   const idx = buildRunIndex(runs);
-  if (!idx.text) return [];
-  const hits: SearchHit[] = [];
-  re.lastIndex = 0;
-  for (let m = re.exec(idx.text); m; m = re.exec(idx.text)) {
-    const start = m.index;
-    const end = start + m[0].length;
-    const rects = rectsForSpan(idx, start, end);
-    hits.push({
-      id: `${docId}:${page}:p${start}`,
-      docId,
-      page,
-      source: "page",
-      match: m[0],
-      ...makeSnippet(idx.text, start, end),
-      rects,
-      bounds: unionRect(rects),
-    });
-    if (m[0].length === 0) re.lastIndex++;
-  }
-  return hits;
+  return matchIndexedPage(docId, page, idx, re);
 }
 
-/** Search one page of one document. */
-async function searchPage(
+/** Match `re` against all markups (or a single page's markups) for one document. */
+export function matchMarkups(
   docId: string,
-  page: number,
+  markups: readonly Markup[],
   re: RegExp,
-  opts: SearchOptions,
-): Promise<SearchHit[]> {
+  pageFilter?: number,
+): SearchHit[] {
   const hits: SearchHit[] = [];
-
-  if (opts.searchPages) {
-    const idx = await indexPage(docId, page);
-    if (idx?.text) {
-      re.lastIndex = 0;
-      for (let m = re.exec(idx.text); m; m = re.exec(idx.text)) {
-        const start = m.index;
-        const end = start + m[0].length;
-        const rects = rectsForSpan(idx, start, end);
-        hits.push({
-          id: `${docId}:${page}:p${start}`,
-          docId,
-          page,
-          source: "page",
-          match: m[0],
-          ...makeSnippet(idx.text, start, end),
-          rects,
-          bounds: unionRect(rects),
-        });
-        if (m[0].length === 0) re.lastIndex++; // guard a zero-width match
-      }
-    }
+  for (const m of markups) {
+    if (pageFilter !== undefined && m.page !== pageFilter) continue;
+    const text = markupText(m);
+    if (!text) continue;
+    re.lastIndex = 0;
+    const found = re.exec(text);
+    if (!found) continue;
+    const start = found.index;
+    const end = start + found[0].length;
+    const b = markupBounds(m);
+    hits.push({
+      id: `${docId}:${m.page}:m${m.id}`,
+      docId,
+      page: m.page,
+      source: "markup",
+      markupId: m.id,
+      match: found[0],
+      ...makeMatchSnippet(text, start, end),
+      rects: [b],
+      bounds: b,
+    });
   }
-
-  if (opts.searchMarkups) {
-    const scene = sceneOf(useSceneStore.getState(), docId);
-    for (const m of scene.markups) {
-      if (m.page !== page) continue;
-      const text = markupText(m);
-      if (!text) continue;
-      re.lastIndex = 0;
-      const found = re.exec(text);
-      if (!found) continue;
-      const start = found.index;
-      const end = start + found[0].length;
-      const b = markupBounds(m);
-      hits.push({
-        id: `${docId}:${page}:m${m.id}`,
-        docId,
-        page,
-        source: "markup",
-        markupId: m.id,
-        match: found[0],
-        ...makeSnippet(text, start, end),
-        rects: [b],
-        bounds: b,
-      });
-    }
-  }
-
   return hits;
 }
 
@@ -336,17 +239,15 @@ export interface SearchTarget {
   pages: number[];
 }
 
+const SEARCH_BATCH_SIZE = 16;
+
 /**
- * Run a search across `targets`, reporting hits page-by-page so the results list
- * fills in as it goes (§1337's progress behaviour). Yields to the event loop
- * between pages so a long search never freezes the UI, and stops early when
- * cancelled — a fresh query supersedes the one in flight.
+ * Run a search across `targets`, reporting hits incrementally so large bid sets
+ * (500–2,000+ sheets) stream results without blocking the UI thread. Offloads
+ * indexed regex matching in batches to the search Worker and yields via
+ * 16 ms time-slicing instead of per-page timers.
  */
 export function runSearch(
-  /** A literal term (built into a regex via {@link searchRegex}) or a ready-made
-   *  pattern. The pattern form is what lets a caller scan for a SHAPE of text
-   *  rather than a term — Create Hyperlinks from URLs is the first — while
-   *  reusing this runner's page index, rects, progress and cancellation. */
   query: string | RegExp,
   opts: SearchOptions,
   targets: SearchTarget[],
@@ -366,22 +267,65 @@ export function runSearch(
       return;
     }
     let done = 0;
+    let lastYield = nowMs();
+    const pageBatch: { docId: string; page: number; index: PageIndex }[] = [];
+    const markupHitsBatch: SearchHit[] = [];
+
+    const flushBatch = async (): Promise<boolean> => {
+      if (cancelled) return false;
+      const pageHits =
+        pageBatch.length > 0 ? await matchPagesBatchAsync(pageBatch, re.source, re.flags) : [];
+      pageBatch.length = 0;
+      if (cancelled) return false;
+      if (markupHitsBatch.length > 0) {
+        pageHits.push(...markupHitsBatch);
+        markupHitsBatch.length = 0;
+      }
+      if (pageHits.length) cb.onHits(pageHits);
+      cb.onProgress(done, total);
+      if (nowMs() - lastYield >= 16) {
+        await new Promise((r) => setTimeout(r, 0));
+        lastYield = nowMs();
+      }
+      return !cancelled;
+    };
+
     for (const t of targets) {
+      const scene = opts.searchMarkups ? sceneOf(useSceneStore.getState(), t.docId) : null;
       for (const page of t.pages) {
         if (cancelled) {
           cb.onDone(true);
           return;
         }
-        const hits = await searchPage(t.docId, page, re, opts);
-        if (cancelled) {
-          cb.onDone(true);
-          return;
+        if (opts.searchPages) {
+          const idx = await indexPage(t.docId, page);
+          if (cancelled) {
+            cb.onDone(true);
+            return;
+          }
+          if (idx?.text) {
+            pageBatch.push({ docId: t.docId, page, index: idx });
+          }
         }
-        if (hits.length) cb.onHits(hits);
-        cb.onProgress(++done, total);
-        // Breathe between pages; extraction is the slow part and it already
-        // happens off the main thread inside pdf.js.
-        await new Promise((r) => setTimeout(r, 0));
+        if (scene) {
+          markupHitsBatch.push(...matchMarkups(t.docId, scene.markups, re, page));
+        }
+        done++;
+        if (pageBatch.length >= SEARCH_BATCH_SIZE || nowMs() - lastYield >= 16) {
+          const ok = await flushBatch();
+          if (!ok) {
+            cb.onDone(true);
+            return;
+          }
+        }
+      }
+    }
+
+    if (pageBatch.length > 0 || markupHitsBatch.length > 0 || done === total) {
+      const ok = await flushBatch();
+      if (!ok) {
+        cb.onDone(true);
+        return;
       }
     }
     cb.onDone(false);

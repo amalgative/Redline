@@ -109,11 +109,14 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
   const runId = useAiPanelStore((s) => s.runId);
   const contextScope = useAiPanelStore((s) => s.contextScope);
   const effort = useAiPanelStore((s) => s.effort);
+  const pendingImage = useAiPanelStore((s) => s.pendingImage);
   const cancel = useAiPanelStore((s) => s.cancel);
   const setMode = useAiPanelStore((s) => s.setMode);
   const setDraft = useAiPanelStore((s) => s.setDraft);
   const setContextScope = useAiPanelStore((s) => s.setContextScope);
   const setEffort = useAiPanelStore((s) => s.setEffort);
+  const setPendingImage = useAiPanelStore((s) => s.setPendingImage);
+  const captureSheetImage = useAiPanelStore((s) => s.captureSheetImage);
   const clear = useAiPanelStore((s) => s.clear);
   const send = useAiPanelStore((s) => s.send);
   const sendQuickPrompt = useAiPanelStore((s) => s.sendQuickPrompt);
@@ -217,7 +220,34 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
               Context: {sc.label}
             </button>
           ))}
+          <button
+            type="button"
+            className="ai-chip"
+            data-testid="ai-attach-sheet-image"
+            disabled={!hasDoc || running}
+            title="Capture a snapshot of the active sheet to attach with your prompt"
+            onClick={() => void captureSheetImage()}
+          >
+            Capture Sheet Image
+          </button>
         </div>
+        {pendingImage && (
+          <div className="sigreq-row" data-testid="ai-visual-preview">
+            <img
+              src={pendingImage.dataUrl}
+              alt={pendingImage.label}
+              style={{ maxWidth: 64, maxHeight: 42, borderRadius: 4, objectFit: "cover" }}
+            />
+            <span className="hint">{pendingImage.label}</span>
+            <button
+              type="button"
+              className="pnl-head-btn"
+              onClick={() => setPendingImage(null)}
+            >
+              Remove Image
+            </button>
+          </div>
+        )}
 
         {/* ⚠ The ONLY scrolling region, and the reasons live inside it with the
             transcript. `.pnl-body` is itself `overflow-y: auto`, so leaving a

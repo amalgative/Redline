@@ -7,6 +7,7 @@ import { MAX_PATTERNS_PER_SET, normalizePattern } from "../palettes/hatchSets";
 import {
   AiSchema,
   AppSchema,
+  BatchPresetSchema,
   BehaviorSchema,
   BookmarkStructureSchema,
   CloudConnectionSchema,
@@ -21,6 +22,7 @@ import {
   SignatureSchema,
   SketchToScaleSchema,
   survivors,
+  TakeoffAssemblySchema,
   TextDefaultsSchema,
   ThemeSchema,
   ToolDefaultsSchema,
@@ -33,6 +35,7 @@ export {
   AiProviderSchema,
   AiSchema,
   AppSchema,
+  BatchPresetSchema,
   BehaviorSchema,
   CloudConnectionSchema,
   CollabSchema,
@@ -59,6 +62,7 @@ export {
   type AiConfig,
   type AiProvider,
   type AppSettings,
+  type BatchPreset,
   type CloudConnection,
   type CollabConfig,
   type CollabRoom,
@@ -90,6 +94,34 @@ export const MarkupCustomColumnTypeSchema = z.enum([
   "formula",
 ]);
 export type MarkupCustomColumnType = z.infer<typeof MarkupCustomColumnTypeSchema>;
+
+export const SummaryFormatSchema = z.enum(["pdf", "csv", "xlsx"]);
+export const SummaryGroupBySchema = z.enum(["page", "subject", "author", "space", "layer", "none"]);
+export const SummaryColumnIdSchema = z.enum([
+  "index",
+  "type",
+  "subject",
+  "author",
+  "date",
+  "page",
+  "space",
+  "layer",
+  "status",
+  "measurement",
+  "comments",
+]);
+export const SummaryReportTemplateSchema = z.object({
+  id: z.string(),
+  name: z.string().catch(""),
+  format: SummaryFormatSchema.catch("pdf"),
+  groupBy: SummaryGroupBySchema.catch("page"),
+  columns: z.array(SummaryColumnIdSchema).catch(["index", "type", "subject", "author", "date", "page", "measurement", "comments"]),
+  onlyWithComments: z.boolean().catch(false),
+  includePhotos: z.boolean().catch(true),
+  includeCoverTotals: z.boolean().catch(true),
+  wasteFactorPct: z.number().min(0).max(500).catch(0).optional(),
+});
+export type SummaryReportTemplateSetting = z.infer<typeof SummaryReportTemplateSchema>;
 
 const UserSettingsObject = z.object({
   version: z.number().int().catch(1),
@@ -301,6 +333,8 @@ const UserSettingsObject = z.object({
   )
     .catch([])
     .default([]),
+  /** User-saved Markup & Takeoff Summary report presets. */
+  summaryReportTemplates: survivors(SummaryReportTemplateSchema).catch([]).default([]),
   /**
    * Saved views of the Markups List (`ui/panels/markupViews.ts`): named arrangements of its
    * columns, sort, grouping and search. Column ids are kept as written — a view naming a
@@ -592,8 +626,12 @@ const UserSettingsObject = z.object({
   /** Saved automation scripts / recorded macros (§39) and hot folder configs (§55.0). */
   savedMacros: survivors(SavedMacroSchema).catch([]).default([]),
   hotFolders: survivors(SavedHotFolderSchema).catch([]).default([]),
+  /** Saved Compare, Overlay, and Slip-Sheet batch automation presets. */
+  batchPresets: survivors(BatchPresetSchema).catch([]).default([]),
   /** Non-secret cloud storage & CDE connector profiles (`cloud:` URIs). */
   cloudConnections: survivors(CloudConnectionSchema).catch([]).default([]),
+  /** Custom or overridden Parametric Takeoff Assemblies + unit cost library. */
+  takeoffAssemblies: survivors(TakeoffAssemblySchema).catch([]).default([]),
 });
 export type CustomScalePreset = z.infer<typeof UserSettingsObject>["scalePresets"]["custom"][number];
 export type MarkupCustomColumn = z.infer<typeof UserSettingsObject>["markupCustomColumns"][number];

@@ -13,9 +13,12 @@ import { useCalibrationStore } from "../state/calibrationStore";
 import { useDocumentsStore } from "../state/documentsStore";
 import { useQuantityLinkStore } from "../state/quantityLinkStore";
 import { EMPTY_SCENE, useSceneStore } from "../state/sceneStore";
+import { useSettingsStore } from "../state/settingsStore";
 import { useSpacesStore } from "../state/spacesStore";
 import { Select } from "./common/Select";
+import { resolveAssemblies } from "../engine/measure/assemblies";
 import { useModalEscape } from "./useModalEscape";
+import { parseDraftQuantityLinks } from "../engine/interop/draftBimInterop";
 import {
   readSequenceSheet,
   writeSequenceCells,
@@ -35,8 +38,11 @@ interface Props {
 const METRICS: { value: QuantityMetric; label: string }[] = [
   { value: "count", label: "Count" },
   { value: "length", label: "Length" },
+  { value: "wallArea", label: "Wall Area" },
   { value: "area", label: "Area" },
   { value: "volume", label: "Volume" },
+  { value: "custom", label: "Custom / Cost Col" },
+  { value: "assembly", label: "Assembly BOM" },
 ];
 
 export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
@@ -51,6 +57,20 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
   const scenes = useSceneStore((s) => s.scenes);
   const calByDoc = useCalibrationStore((s) => s.byDoc);
   const spacesByDoc = useSpacesStore((s) => s.byDoc);
+  const customCols = useSettingsStore((s) => s.settings.markupCustomColumns);
+  const customAssemblies = useSettingsStore((s) => s.settings.takeoffAssemblies);
+  const resolvedAssemblies = useMemo(() => resolveAssemblies(customAssemblies), [customAssemblies]);
+  const assemblyComponents = useMemo(
+    () =>
+      resolvedAssemblies.flatMap((a) =>
+        a.components.map((c) => ({ id: c.id, label: `${a.name}: ${c.name} (${c.unit})` })),
+      ),
+    [resolvedAssemblies],
+  );
+  const numericCustomCols = useMemo(
+    () => customCols.filter((c) => c.type === "number" || c.type === "formula"),
+    [customCols],
+  );
 
   const sources = useMemo<QuantitySourceDoc[]>(
     () =>
@@ -59,8 +79,10 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
         markups: (scenes[d.id] ?? EMPTY_SCENE).markups,
         calibration: calByDoc[d.id] ?? null,
         spaces: spacesByDoc[d.id]?.spaces ?? [],
+        customColumns: customCols,
+        assemblies: resolvedAssemblies,
       })),
-    [documents, scenes, calByDoc, spacesByDoc],
+    [documents, scenes, calByDoc, spacesByDoc, customCols, resolvedAssemblies],
   );
 
   const availableSubjects = useMemo(() => {
@@ -80,6 +102,9 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
   const [subject, setSubject] = useState("");
   const [space, setSpace] = useState("");
   const [metric, setMetric] = useState<QuantityMetric>("count");
+  const [customColumnId, setCustomColumnId] = useState("");
+  const [assemblyComponentId, setAssemblyComponentId] = useState("");
+  const [wastePctStr, setWastePctStr] = useState("");
   const [docName, setDocName] = useState("");
   const [sheetName, setSheetName] = useState("Takeoff");
   const [cellRef, setCellRef] = useState("B2");
@@ -170,10 +195,22 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
                 : defaultColId;
             nextCols[b.id] = nextCol;
           }
-          const patch: { sequenceRowId?: string; sequenceColumnId?: string } = {};
-          if (nextRow && nextRow !== b.sequenceRowId) patch.sequenceRowId = nextRow;
-          if (nextCol && nextCol !== b.sequenceColumnId) patch.sequenceColumnId = nextCol;
-          if (patch.sequenceRowId || patch.sequenceColumnId) updateBinding(b.id, patch);
+          const patch: {
+            sequenceServerUrl?: string;
+            sequenceRoomId?: string;
+            sequenceSheetId?: string;
+            sequenceRowId?: string;
+            sequenceColumnId?: string;
+          } = {};
+          const sameTarget = !b.sequenceSheetId || (b.sequenceRoomId === roomId && b.sequenceSheetId === sheetId);
+          if (sameTarget) {
+            if (!b.sequenceRoomId && roomId) patch.sequenceRoomId = roomId;
+            if (!b.sequenceSheetId && sheetId) patch.sequenceSheetId = sheetId;
+            if (!b.sequenceServerUrl && srv) patch.sequenceServerUrl = srv;
+            if (nextRow && nextRow !== b.sequenceRowId) patch.sequenceRowId = nextRow;
+            if (nextCol && nextCol !== b.sequenceColumnId) patch.sequenceColumnId = nextCol;
+            if (Object.keys(patch).length > 0) updateBinding(b.id, patch);
+          }
         }
         setSeqRowByBinding(nextRows);
         setSeqColByBinding(nextCols);
@@ -187,29 +224,53 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
   };
 
   const syncSequenceSheet = async () => {
-    if (!seqSnapshot) return;
-    const srv = seqServerUrl.trim() || defaultSequenceServerUrl();
-    const roomId = seqRoomId.trim();
-    const sheetId = seqSheetId.trim();
-    const fallbackRowId = seqSnapshot.rows[0]?.id ?? "";
-    const fallbackColId = seqSnapshot.columns[Math.min(1, seqSnapshot.columns.length - 1)]?.id ?? "";
-    const writes = bindings
-      .map((b) => ({
-        rowId: seqRowByBinding[b.id] || fallbackRowId,
-        columnId: seqColByBinding[b.id] || fallbackColId,
-        value: computeQuantityValue(b, sources),
-      }))
-      .filter((w) => !!w.rowId && !!w.columnId);
-    if (writes.length === 0) {
-      onError("Select at least one Sequence row and column.");
+    const srvDefault = seqServerUrl.trim() || defaultSequenceServerUrl();
+    const roomDefault = seqRoomId.trim();
+    const sheetDefault = seqSheetId.trim();
+    const fallbackRowId = seqSnapshot?.rows[0]?.id ?? "";
+    const fallbackColId = seqSnapshot?.columns[Math.min(1, (seqSnapshot?.columns.length ?? 1) - 1)]?.id ?? "";
+
+    const byTarget = new Map<
+      string,
+      { srv: string; roomId: string; sheetId: string; writes: { rowId: string; columnId: string; value: number }[] }
+    >();
+    for (const b of bindings) {
+      const targetSrv = (b.sequenceServerUrl || srvDefault).trim();
+      const targetRoom = (b.sequenceRoomId || roomDefault).trim();
+      const targetSheet = (b.sequenceSheetId || sheetDefault).trim();
+      const rowId = (b.sequenceRowId || seqRowByBinding[b.id] || (targetSheet === sheetDefault ? fallbackRowId : "")).trim();
+      const columnId = (b.sequenceColumnId || seqColByBinding[b.id] || (targetSheet === sheetDefault ? fallbackColId : "")).trim();
+      if (!targetRoom || !targetSheet || !rowId || !columnId) continue;
+      const key = `${targetSrv}\0${targetRoom}\0${targetSheet}`;
+      let group = byTarget.get(key);
+      if (!group) {
+        group = { srv: targetSrv, roomId: targetRoom, sheetId: targetSheet, writes: [] };
+        byTarget.set(key, group);
+      }
+      group.writes.push({ rowId, columnId, value: computeQuantityValue(b, sources) });
+    }
+    if (byTarget.size === 0) {
+      onError("Load a Sequence sheet and assign rows/columns for your bindings first.");
       return;
     }
     setBusy(true);
     try {
-      const token = tokenForSequenceServer(srv);
-      const res = await writeSequenceCells(srv, token, { roomId, sheetId, writes });
-      saveStoredSequenceTarget({ serverUrl: srv, roomId, sheetId });
-      onDone(`Pushed ${res.written} live quantit${res.written === 1 ? "y" : "ies"} to Amalgative Sequence.`);
+      let totalWritten = 0;
+      for (const group of byTarget.values()) {
+        const token = tokenForSequenceServer(group.srv);
+        const res = await writeSequenceCells(group.srv, token, {
+          roomId: group.roomId,
+          sheetId: group.sheetId,
+          writes: group.writes,
+        });
+        totalWritten += res.written;
+      }
+      if (roomDefault && sheetDefault) {
+        saveStoredSequenceTarget({ serverUrl: srvDefault, roomId: roomDefault, sheetId: sheetDefault });
+      }
+      onDone(
+        `Pushed ${totalWritten} live quantit${totalWritten === 1 ? "y" : "ies"} across ${byTarget.size} Sequence sheet${byTarget.size === 1 ? "" : "s"}.`,
+      );
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -245,6 +306,50 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
         setSheets(names);
         setSheetName((cur) => (names.includes(cur) ? cur : names[0]!));
       }
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const importDraftQuantities = async () => {
+    setBusy(true);
+    try {
+      let u8: Uint8Array;
+      if (hasTauri()) {
+        const picked = await requestFilePath({
+          mode: "open",
+          title: "Import Draft QuantityLink JSON",
+          formats: [{ label: "Draft QuantityLink (.json)", extensions: ["json"] }],
+        });
+        if (!picked) return;
+        const buf = await readFileBytes(picked);
+        u8 = new Uint8Array(buf);
+      } else {
+        const buf = await pickBinaryFile(".json,application/json");
+        if (!buf) return;
+        u8 = new Uint8Array(buf);
+      }
+      const parsed = parseDraftQuantityLinks(u8);
+      if (parsed.links.length === 0) {
+        onError("No quantity links found in the selected Draft file.");
+        return;
+      }
+      let nextRowIdx = bindings.length + 2;
+      for (const link of parsed.links) {
+        const mappedMetric: QuantityMetric =
+          link.measure === "length" || link.measure === "area" || link.measure === "volume"
+            ? link.measure
+            : "count";
+        addBinding({
+          subject: link.name,
+          metric: mappedMetric,
+          sheetName: sheetName.trim() || "Takeoff",
+          cellRef: `B${nextRowIdx++}`,
+        });
+      }
+      onDone(`Imported ${parsed.links.length} Draft BIM quantity link${parsed.links.length === 1 ? "" : "s"} from ${parsed.project.name}.`);
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -291,16 +396,33 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
   };
 
   const handleAdd = () => {
-    if (!subject.trim() || !/^[A-Za-z]{1,3}\d+$/.test(cellRef.trim())) return;
+    if (!subject.trim()) return;
+    const cleanCell = cellRef.trim().toUpperCase();
+    if (targetMode === "xlsx" && !/^[A-Za-z]{1,3}\d+$/.test(cleanCell)) return;
+    const resolvedColId = customColumnId || numericCustomCols[0]?.id;
+    const resolvedCompId = assemblyComponentId || assemblyComponents[0]?.id;
+    if (metric === "custom" && !resolvedColId) return;
+    if (metric === "assembly" && !resolvedCompId) return;
+    const wasteNum = Number(wastePctStr);
     addBinding({
       subject: subject.trim(),
       space: space.trim() || undefined,
       metric,
+      ...(metric === "custom" && resolvedColId ? { customColumnId: resolvedColId } : {}),
+      ...(metric === "assembly" && resolvedCompId ? { assemblyComponentId: resolvedCompId } : {}),
+      ...(Number.isFinite(wasteNum) && wasteNum > 0 ? { wastePct: wasteNum } : {}),
       docName: docName.trim() || undefined,
       sheetName: sheetName.trim() || "Takeoff",
-      cellRef: cellRef.trim().toUpperCase(),
+      cellRef: /^[A-Za-z]{1,3}\d+$/.test(cleanCell) ? cleanCell : "B2",
+      ...(targetMode === "sequence" && seqRoomId.trim() && seqSheetId.trim()
+        ? {
+            sequenceServerUrl: seqServerUrl.trim() || defaultSequenceServerUrl(),
+            sequenceRoomId: seqRoomId.trim(),
+            sequenceSheetId: seqSheetId.trim(),
+          }
+        : {}),
     });
-    const m = /^([A-Za-z]+)(\d+)$/.exec(cellRef.trim().toUpperCase());
+    const m = /^([A-Za-z]+)(\d+)$/.exec(cleanCell);
     if (m) setCellRef(`${m[1]}${Number(m[2]) + 1}`);
   };
 
@@ -356,6 +478,15 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
             <div className="frow">
               <button type="button" className="tool" disabled={busy} onClick={() => void loadWorkbook()}>
                 Load Existing .xlsx…
+              </button>
+              <button
+                type="button"
+                className="tool"
+                data-testid="qlink-import-draft"
+                disabled={busy}
+                onClick={() => void importDraftQuantities()}
+              >
+                Import Draft Quantities (.json)…
               </button>
               <span className="hint">
                 {workbookBytes
@@ -441,13 +572,19 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
               <button
                 type="button"
                 className="tool"
-                disabled={busy || !subject.trim() || !/^[A-Za-z]{1,3}\d+$/.test(cellRef.trim())}
+                disabled={
+                  busy ||
+                  !subject.trim() ||
+                  (metric === "custom" && numericCustomCols.length === 0) ||
+                  (metric === "assembly" && assemblyComponents.length === 0) ||
+                  (targetMode === "xlsx" && !/^[A-Za-z]{1,3}\d+$/.test(cellRef.trim()))
+                }
                 onClick={handleAdd}
               >
                 Add
               </button>
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginTop: 6 }}>
+            <div style={{ display: "grid", gridTemplateColumns: metric === "custom" || metric === "assembly" ? "1fr 1fr 1fr 90px" : "1fr 1fr 90px", gap: 6, marginTop: 6 }}>
               <input
                 type="text"
                 placeholder="Space filter (optional)"
@@ -462,6 +599,40 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
                   { value: "", label: "All open documents" },
                   ...documents.map((d) => ({ value: d.name, label: d.name })),
                 ]}
+              />
+              {metric === "custom" && (
+                <Select<string>
+                  value={customColumnId || numericCustomCols[0]?.id || ""}
+                  ariaLabel="Custom column"
+                  onChange={setCustomColumnId}
+                  options={
+                    numericCustomCols.length > 0
+                      ? numericCustomCols.map((c) => ({ value: c.id, label: c.name || c.id }))
+                      : [{ value: "", label: "No numeric columns" }]
+                  }
+                />
+              )}
+              {metric === "assembly" && (
+                <Select<string>
+                  value={assemblyComponentId || assemblyComponents[0]?.id || ""}
+                  ariaLabel="Assembly component"
+                  onChange={setAssemblyComponentId}
+                  options={
+                    assemblyComponents.length > 0
+                      ? assemblyComponents.map((c) => ({ value: c.id, label: c.label }))
+                      : [{ value: "", label: "No assembly components" }]
+                  }
+                />
+              )}
+              <input
+                type="number"
+                min={0}
+                max={500}
+                step="any"
+                placeholder="Waste %"
+                aria-label="Binding waste percentage"
+                value={wastePctStr}
+                onChange={(e) => setWastePctStr(e.target.value)}
               />
             </div>
             <datalist id="amed-qlink-subjects">
@@ -511,7 +682,12 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
                           {b.space ? ` · Space: ${b.space}` : ""}
                           {b.docName ? ` · ${b.docName}` : ""}
                         </td>
-                        <td style={{ padding: "5px 8px" }}>{b.metric}</td>
+                        <td style={{ padding: "5px 8px" }}>
+                          {b.metric === "custom"
+                            ? customCols.find((c) => c.id === b.customColumnId)?.name || "Custom"
+                            : b.metric}
+                          {b.wastePct ? ` (+${b.wastePct}%)` : ""}
+                        </td>
                         <td style={{ padding: "5px 8px", fontVariantNumeric: "tabular-nums" }}>{val}</td>
                         {targetMode === "sequence" ? (
                           <>
@@ -522,7 +698,12 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
                                   ariaLabel="Sequence row"
                                   onChange={(v) => {
                                     setSeqRowByBinding((p) => ({ ...p, [b.id]: v }));
-                                    updateBinding(b.id, { sequenceRowId: v });
+                                    updateBinding(b.id, {
+                                      sequenceRowId: v,
+                                      ...(seqServerUrl.trim() ? { sequenceServerUrl: seqServerUrl.trim() } : {}),
+                                      ...(seqRoomId.trim() ? { sequenceRoomId: seqRoomId.trim() } : {}),
+                                      ...(seqSheetId.trim() ? { sequenceSheetId: seqSheetId.trim() } : {}),
+                                    });
                                   }}
                                   options={rowOptions}
                                 />
@@ -537,7 +718,12 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
                                   ariaLabel="Sequence column"
                                   onChange={(v) => {
                                     setSeqColByBinding((p) => ({ ...p, [b.id]: v }));
-                                    updateBinding(b.id, { sequenceColumnId: v });
+                                    updateBinding(b.id, {
+                                      sequenceColumnId: v,
+                                      ...(seqServerUrl.trim() ? { sequenceServerUrl: seqServerUrl.trim() } : {}),
+                                      ...(seqRoomId.trim() ? { sequenceRoomId: seqRoomId.trim() } : {}),
+                                      ...(seqSheetId.trim() ? { sequenceSheetId: seqSheetId.trim() } : {}),
+                                    });
                                   }}
                                   options={colOptions}
                                 />

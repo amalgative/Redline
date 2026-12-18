@@ -14,9 +14,10 @@ import type {
   TextRun,
 } from "./PdfRenderer";
 import { componentsToHex } from "../bookmarks/outlineColor";
-import { parseMarkupsPayload, type MarkupsPayload } from "../export/pdf/payloadData";
+import { MARKUPS_ATTACHMENT, parseMarkupsPayload, type MarkupsPayload } from "../export/pdf/payloadData";
 import { markupsAttachmentContent, type PdfJsAttachments } from "../documents/markupsAttachment";
 import { ALL_ALLOWED, permissionsFromPdfJs, type Permissions } from "../security/permissions";
+import { decryptPdfBytes } from "../security/decryptPdf";
 import { isEncryptedPdf } from "../documents/encryption";
 import {
   pointsFromOperatorList,
@@ -158,12 +159,11 @@ export class PdfJsRenderer implements PdfRenderer {
   private doc: PDFDocumentProxy | null = null;
   /** Annotations that must NOT be baked into the raster — see `hideAnnotations`. */
   private hidden = new Set<string>();
-  /** Extracted vector anchor points per page index (snap-to-content), built on
-   *  demand and kept for the document's lifetime. */
+  /** Extracted vector anchor points per page index (bounded LRU so 500-page sets stay lean). */
   private vectorPoints = new Map<number, ContentPoints>();
-  /** Positioned text runs per page — the text-search index's raw material.
-   *  Extraction is the expensive half of a search, so it is cached per page. */
+  /** Positioned text runs per page (bounded LRU). */
   private textRuns = new Map<number, TextRun[]>();
+  private static readonly MAX_EXTRACTED_PAGES = 64;
   /** ONE shared OCG config so visibility toggles persist across page renders. */
   private ocgConfig: Promise<OcgConfig> | null = null;
 
@@ -210,6 +210,8 @@ export class PdfJsRenderer implements PdfRenderer {
 
   /** The bytes as loaded, for the name-tree reads pdf.js 6 cannot do. */
   private raw: ArrayBuffer | null = null;
+  /** Transient open password kept in memory only so encrypted markup streams can decrypt on read. */
+  private openPassword: string | null = null;
   /** Concurrent render count per 0-based page so cleanup() only runs when idle. */
   private activePageRenders = new Map<number, number>();
 
@@ -231,6 +233,7 @@ export class PdfJsRenderer implements PdfRenderer {
     this.destroy();
     this.passwordProtected = false;
     this.encrypted = false;
+    this.openPassword = null;
     /*
      * ⚠ Kept because pdf.js 6 cannot enumerate a name tree — see
      * `documents/nameTree.ts`. This is a REFERENCE, not a copy: the caller
@@ -255,6 +258,7 @@ export class PdfJsRenderer implements PdfRenderer {
     // which was unwired. Without it an encrypted file simply fails to open,
     // and a batch reports it as a corrupt input.
     let attempts = 0;
+    let lastPassword: string | null = null;
     // ⚠⚠ **The ONLY way out of pdf.js's password loop is to hand
     // `updatePassword` an Error.** It rejects on an Error and retries on
     // anything else — so answering with a "cancel" sentinel string just gets
@@ -273,16 +277,24 @@ export class PdfJsRenderer implements PdfRenderer {
       if (attempts > PASSWORD_ATTEMPTS) return giveUp(updatePassword);
       const first = reason === pdfjs.PasswordResponses.NEED_PASSWORD;
       // The password supplied up front counts as the first attempt.
-      if (first && opts.password != null) return updatePassword(opts.password);
+      if (first && opts.password != null) {
+        lastPassword = opts.password;
+        return updatePassword(opts.password);
+      }
       if (!opts.requestPassword) return giveUp(updatePassword);
       void opts
         .requestPassword({ reason: first ? "needed" : "incorrect", attempt: attempts })
-        .then((pw) => (pw == null ? giveUp(updatePassword) : updatePassword(pw)))
+        .then((pw) => {
+          if (pw == null) return giveUp(updatePassword);
+          lastPassword = pw;
+          return updatePassword(pw);
+        })
         .catch(() => giveUp(updatePassword));
     };
 
     try {
       this.doc = await task.promise;
+      this.openPassword = lastPassword;
       if (this.hidden.size > 0 && this.doc.annotationStorage) {
         for (const id of this.hidden) this.doc.annotationStorage.setValue(id, { noView: true });
       }
@@ -442,40 +454,44 @@ export class PdfJsRenderer implements PdfRenderer {
     crop?: PageCrop | null,
   ): Promise<Blob> {
     if (!this.doc) throw new Error("PdfJsRenderer: no document loaded");
+    this.beginPageRender(index);
     const page = await this.doc.getPage(index + 1); // pdf.js is 1-based
-    const rotation = totalRotation(page, rotate);
-    const base = page.getViewport({ scale: 1, rotation });
-    // A thumbnail of a cropped sheet must show the crop — otherwise the Pages
-    // panel shows content the page no longer has.
-    let region = { x: 0, y: 0, w: base.width, h: base.height };
-    if (crop) {
-      const intrinsic = page.getViewport({ scale: 1, rotation: totalRotation(page, 0) });
-      region = cropRegion(crop, intrinsic.width, intrinsic.height, quarter(rotate));
+    try {
+      const rotation = totalRotation(page, rotate);
+      const base = page.getViewport({ scale: 1, rotation });
+      // A thumbnail of a cropped sheet must show the crop — otherwise the Pages
+      // panel shows content the page no longer has.
+      let region = { x: 0, y: 0, w: base.width, h: base.height };
+      if (crop) {
+        const intrinsic = page.getViewport({ scale: 1, rotation: totalRotation(page, 0) });
+        region = cropRegion(crop, intrinsic.width, intrinsic.height, quarter(rotate));
+      }
+      const scale = region.w > 0 ? targetWidthPx / region.w : 1;
+      const viewport = page.getViewport({ scale, rotation });
+
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.ceil(region.w * scale));
+      canvas.height = Math.max(1, Math.ceil(region.h * scale));
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("PdfJsRenderer: 2D context unavailable");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // A thumbnail shows the sheet as it will look, so it hides the same
+      // annotations the page does.
+      const transform =
+        region.x || region.y ? [1, 0, 0, 1, -region.x * scale, -region.y * scale] : undefined;
+      await page.render({ canvas: ctx.canvas, canvasContext: ctx, viewport, transform, ...this.renderExtras() }).promise;
+
+      return await new Promise<Blob>((resolve, reject) =>
+        canvas.toBlob(
+          (blob) => (blob ? resolve(blob) : reject(new Error("thumbnail toBlob failed"))),
+          "image/png",
+        ),
+      );
+    } finally {
+      this.endPageRender(index, page, true);
     }
-    const scale = region.w > 0 ? targetWidthPx / region.w : 1;
-    const viewport = page.getViewport({ scale, rotation });
-
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.ceil(region.w * scale));
-    canvas.height = Math.max(1, Math.ceil(region.h * scale));
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("PdfJsRenderer: 2D context unavailable");
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    // A thumbnail shows the sheet as it will look, so it hides the same
-    // annotations the page does.
-    const transform =
-      region.x || region.y ? [1, 0, 0, 1, -region.x * scale, -region.y * scale] : undefined;
-    await page.render({ canvas: ctx.canvas, canvasContext: ctx, viewport, transform, ...this.renderExtras() }).promise;
-    page.cleanup();
-
-    return await new Promise<Blob>((resolve, reject) =>
-      canvas.toBlob(
-        (blob) => (blob ? resolve(blob) : reject(new Error("thumbnail toBlob failed"))),
-        "image/png",
-      ),
-    );
   }
 
   async pageSize(
@@ -657,11 +673,20 @@ export class PdfJsRenderer implements PdfRenderer {
      * ⚠ **A REJECTION FROM HERE REACHES `App.tsx`'s open path**, which reports
      * it and opens the document anyway. Checked at the caller, not assumed.
      */
-    const content = await markupsAttachmentContent(
+    let content = await markupsAttachmentContent(
       this.raw ? new Uint8Array(this.raw) : null,
       readEmbeddedFiles,
       async () => (await this.doc!.getAttachments()) as PdfJsAttachments,
     );
+    if (!content && this.raw && this.encrypted) {
+      try {
+        const dec = await decryptPdfBytes(this.raw, this.openPassword ?? "");
+        const files = await readEmbeddedFiles(dec.bytes);
+        content = files?.get(MARKUPS_ATTACHMENT);
+      } catch {
+        // Leave content undefined when password/encryption handler cannot decrypt the embedded payload.
+      }
+    }
     if (!content) return null;
     try {
       const parsed = JSON.parse(new TextDecoder().decode(content));
@@ -725,7 +750,11 @@ export class PdfJsRenderer implements PdfRenderer {
   async getPageVectorPoints(index: number): Promise<ContentPoints> {
     if (!this.doc) return { points: [], truncated: false };
     const hit = this.vectorPoints.get(index);
-    if (hit) return hit;
+    if (hit) {
+      this.vectorPoints.delete(index);
+      this.vectorPoints.set(index, hit);
+      return hit;
+    }
     const page = await this.doc.getPage(index + 1); // pdf.js is 1-based
     try {
       const opList = await page.getOperatorList();
@@ -745,6 +774,11 @@ export class PdfJsRenderer implements PdfRenderer {
         ? raw
         : { points: raw.points.map((p) => applyMatrix(m, p.x, p.y)), truncated: raw.truncated };
       this.vectorPoints.set(index, res);
+      while (this.vectorPoints.size > PdfJsRenderer.MAX_EXTRACTED_PAGES) {
+        const oldest = this.vectorPoints.keys().next().value;
+        if (oldest === undefined) break;
+        this.vectorPoints.delete(oldest);
+      }
       return res;
     } catch (e) {
       /**
@@ -870,7 +904,11 @@ export class PdfJsRenderer implements PdfRenderer {
   async getPageTextRuns(index: number): Promise<TextRun[]> {
     if (!this.doc) return [];
     const cached = this.textRuns.get(index);
-    if (cached) return cached;
+    if (cached) {
+      this.textRuns.delete(index);
+      this.textRuns.set(index, cached);
+      return cached;
+    }
     const page = await this.doc.getPage(index + 1); // pdf.js is 1-based
     const content = await page.getTextContent();
     const runs: TextRun[] = [];
@@ -885,6 +923,11 @@ export class PdfJsRenderer implements PdfRenderer {
     }
     page.cleanup();
     this.textRuns.set(index, runs);
+    while (this.textRuns.size > PdfJsRenderer.MAX_EXTRACTED_PAGES) {
+      const oldest = this.textRuns.keys().next().value;
+      if (oldest === undefined) break;
+      this.textRuns.delete(oldest);
+    }
     return runs;
   }
 
@@ -925,6 +968,7 @@ export class PdfJsRenderer implements PdfRenderer {
     void this.doc?.loadingTask.destroy();
     this.doc = null;
     this.raw = null;
+    this.openPassword = null;
     this.ocgConfig = null;
     this.vectorPoints.clear();
     this.textRuns.clear();

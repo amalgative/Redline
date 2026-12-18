@@ -84,7 +84,9 @@ function toContent(m: ChatMessage): Record<string, unknown> {
   const parts: Record<string, unknown>[] = [];
   for (const c of m.content) {
     if (c.type === "text") parts.push({ text: c.text });
-    else if (c.type === "tool_use") {
+    else if (c.type === "image") {
+      parts.push({ inlineData: { mimeType: c.mediaType, data: c.data } });
+    } else if (c.type === "tool_use") {
       // ⚠⚠ `thoughtSignature` is a SIBLING of `functionCall` on the part, and
       // it must come back verbatim. Without it the next request is rejected
       // 400: "Function call is missing a thought_signature in functionCall

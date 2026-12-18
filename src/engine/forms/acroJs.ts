@@ -38,12 +38,26 @@ const BLOCKED_METHODS = new Set([
   "execDialog",
 ]);
 
+export interface FieldUiPatch {
+  hidden?: boolean;
+  readonly?: boolean;
+  required?: boolean;
+  display?: number;
+  fillColor?: string | null;
+  textColor?: string | null;
+  strokeColor?: string | null;
+}
+
 export interface AcroEvent {
   value: string | number | boolean;
   rc: boolean;
   change: string;
   willCommit: boolean;
   targetName: string;
+  selStart?: number;
+  selEnd?: number;
+  keyDown?: boolean;
+  source?: unknown;
   target?: unknown;
 }
 
@@ -52,6 +66,7 @@ export interface AcroRunOptions {
   docScripts?: readonly string[];
   numPages?: number;
   pageNum?: number;
+  initialUiPatches?: Readonly<Record<string, FieldUiPatch>>;
 }
 
 export interface AcroRunResult {
@@ -60,6 +75,8 @@ export interface AcroRunResult {
   error?: string;
   event: AcroEvent;
   warnings: string[];
+  alerts?: string[];
+  uiPatches?: Record<string, FieldUiPatch>;
 }
 
 /* ── Tokenizer ─────────────────────────────────────────────────────────── */
@@ -628,13 +645,107 @@ class Parser {
 
 /* ── Helpers ───────────────────────────────────────────────────────────── */
 
+function clampByte(n: number): number {
+  return Math.max(0, Math.min(255, Math.round(n * 255)));
+}
+
+/** Convert an Acrobat color array (`["RGB", r, g, b]`, `["G", g]`, `["CMYK", ...]`, `["T"]`) or CSS string to `#rrggbb` / `"transparent"`. */
+export function acroColorToCss(v: unknown): string | null {
+  if (typeof v === "string") {
+    const s = v.trim();
+    if (!s || /^transparent$/i.test(s)) return "transparent";
+    return s;
+  }
+  if (!Array.isArray(v) || v.length === 0) return null;
+  const space = String(v[0] ?? "").toUpperCase();
+  if (space === "T") return "transparent";
+  if (space === "G" && v.length >= 2) {
+    const g = clampByte(Number(v[1]) || 0);
+    const hex = g.toString(16).padStart(2, "0");
+    return `#${hex}${hex}${hex}`;
+  }
+  if (space === "RGB" && v.length >= 4) {
+    const r = clampByte(Number(v[1]) || 0).toString(16).padStart(2, "0");
+    const g = clampByte(Number(v[2]) || 0).toString(16).padStart(2, "0");
+    const b = clampByte(Number(v[3]) || 0).toString(16).padStart(2, "0");
+    return `#${r}${g}${b}`;
+  }
+  if (space === "CMYK" && v.length >= 5) {
+    const c = Math.max(0, Math.min(1, Number(v[1]) || 0));
+    const m = Math.max(0, Math.min(1, Number(v[2]) || 0));
+    const y = Math.max(0, Math.min(1, Number(v[3]) || 0));
+    const k = Math.max(0, Math.min(1, Number(v[4]) || 0));
+    const r = clampByte((1 - c) * (1 - k)).toString(16).padStart(2, "0");
+    const g = clampByte((1 - m) * (1 - k)).toString(16).padStart(2, "0");
+    const b = clampByte((1 - y) * (1 - k)).toString(16).padStart(2, "0");
+    return `#${r}${g}${b}`;
+  }
+  return null;
+}
+
+const MONTH_NAMES: Record<string, number> = {
+  jan: 0, january: 0, feb: 1, february: 1, mar: 2, march: 2,
+  apr: 3, april: 3, may: 4, jun: 5, june: 5, jul: 6, july: 6,
+  aug: 7, august: 7, sep: 8, sept: 8, september: 8, oct: 9, october: 9,
+  nov: 10, november: 10, dec: 11, december: 11,
+};
+
+function parseDateWithFormat(raw: string, fmt: string): Date | null {
+  const s = raw.trim();
+  if (!s) return null;
+  const f = fmt.trim().toLowerCase();
+  const buildDate = (y: number, m1: number, d: number, hh = 0, mm = 0, ss = 0): Date | null => {
+    if (y < 100) y += y >= 70 ? 1900 : 2000;
+    const dt = new Date(y, m1 - 1, d, hh, mm, ss);
+    if (dt.getFullYear() !== y || dt.getMonth() !== m1 - 1 || dt.getDate() !== d) return null;
+    return dt;
+  };
+
+  const timeTail = /\s+(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(s);
+  const hh = timeTail ? Number(timeTail[1]) : 0;
+  const min = timeTail ? Number(timeTail[2]) : 0;
+  const sec = timeTail && timeTail[3] ? Number(timeTail[3]) : 0;
+  const datePart = timeTail ? s.slice(0, timeTail.index).trim() : s;
+
+  let m = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(datePart);
+  if (m) return buildDate(Number(m[1]), Number(m[2]), Number(m[3]), hh, min, sec);
+
+  m = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})$/.exec(datePart);
+  if (m) {
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    const y = Number(m[3]);
+    const isDayFirst = f.startsWith("d") || (!f.startsWith("m") && a > 12);
+    return isDayFirst ? buildDate(y, b, a, hh, min, sec) : buildDate(y, a, b, hh, min, sec);
+  }
+
+  m = /^([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{2,4})$/.exec(datePart);
+  if (m) {
+    const mon = MONTH_NAMES[m[1]!.toLowerCase()];
+    if (mon !== undefined) return buildDate(Number(m[3]), mon + 1, Number(m[2]), hh, min, sec);
+  }
+
+  m = /^(\d{1,2})[- ]([A-Za-z]+)[- ](\d{2,4})$/.exec(datePart);
+  if (m) {
+    const mon = MONTH_NAMES[m[2]!.toLowerCase()];
+    if (mon !== undefined) return buildDate(Number(m[3]), mon + 1, Number(m[1]), hh, min, sec);
+  }
+
+  const fallback = new Date(s);
+  return Number.isNaN(fallback.getTime()) ? null : fallback;
+}
+
 function toNum(v: unknown): number {
   if (typeof v === "number") return v;
   if (typeof v === "boolean") return v ? 1 : 0;
-  const s = String(v ?? "").trim().replace(/[$,%\s,]/g, "");
+  let s = String(v ?? "").trim();
+  const parenNeg = s.startsWith("(") && s.endsWith(")");
+  if (parenNeg) s = s.slice(1, -1);
+  s = s.replace(/[$€£¥%\s,]/g, "");
   if (!s) return 0;
   const n = Number(s);
-  return Number.isFinite(n) ? n : NaN;
+  if (!Number.isFinite(n)) return NaN;
+  return parenNeg ? -n : n;
 }
 
 function formatWithSep(n: number, dec: number, sepStyle: number): string {
@@ -651,8 +762,8 @@ function formatWithSep(n: number, dec: number, sepStyle: number): string {
 function formatDateByPattern(raw: string, pattern: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return "";
-  const d = new Date(trimmed);
-  if (Number.isNaN(d.getTime())) return raw;
+  const d = parseDateWithFormat(trimmed, pattern);
+  if (!d) return raw;
   return formatJsDate(d, pattern);
 }
 
@@ -762,19 +873,77 @@ export function executeAcroScript(
   options?: AcroRunOptions,
 ): AcroRunResult {
   const warnings: string[] = [];
+  const alerts: string[] = [];
+  const uiPatches: Record<string, FieldUiPatch> = {};
+  if (options?.initialUiPatches) {
+    for (const [k, v] of Object.entries(options.initialUiPatches)) {
+      uiPatches[k] = { ...v };
+    }
+  }
   const docScripts = options?.docScripts ?? [];
   const numPages = options?.numPages ?? 1;
   const pageNum = options?.pageNum ?? 0;
+
+  const ensurePatch = (name: string): FieldUiPatch => {
+    if (!uiPatches[name]) uiPatches[name] = {};
+    return uiPatches[name]!;
+  };
+
+  const ACRO_DISPLAY = {
+    visible: 0,
+    hidden: 1,
+    noPrint: 2,
+    noView: 3,
+  };
+
+  const ACRO_COLOR = {
+    transparent: ["T"],
+    black: ["G", 0],
+    white: ["G", 1],
+    red: ["RGB", 1, 0, 0],
+    green: ["RGB", 0, 1, 0],
+    blue: ["RGB", 0, 0, 1],
+    cyan: ["CMYK", 1, 0, 0, 0],
+    magenta: ["CMYK", 0, 1, 0, 0],
+    yellow: ["CMYK", 0, 0, 1, 0],
+    dkGray: ["G", 0.25],
+    gray: ["G", 0.5],
+    ltGray: ["G", 0.75],
+    equal: (a: unknown, b: unknown) => acroColorToCss(a) === acroColorToCss(b),
+  };
 
   const getFieldProxy = (nameArg: unknown) => {
     const key = String(nameArg ?? "");
     const raw = fieldsMap[key] ?? "";
     const num = toNum(raw);
+    const patch = uiPatches[key];
     return {
       __isFieldProxy: true,
       name: key,
-      value: raw === "" ? "" : Number.isFinite(num) && /^[\s$+-]*[\d,.]+%?$/.test(raw) ? num : raw,
+      value: raw === "" ? "" : Number.isFinite(num) && /^[\s$+\-()]*[\d,.]+%?$/.test(raw) ? num : raw,
       valueAsString: raw,
+      display: patch?.display ?? (patch?.hidden ? ACRO_DISPLAY.hidden : ACRO_DISPLAY.visible),
+      hidden: patch?.hidden ?? false,
+      readonly: patch?.readonly ?? false,
+      required: patch?.required ?? false,
+      fillColor: patch?.fillColor ?? "transparent",
+      textColor: patch?.textColor ?? "#000000",
+      strokeColor: patch?.strokeColor ?? null,
+      borderColor: patch?.strokeColor ?? null,
+      checkThisBox: (_widgetIdx = 0, bCheck = true) => {
+        const next = bCheck ? "Yes" : "Off";
+        fieldsMap[key] = next;
+      },
+      isBoxChecked: (_widgetIdx = 0) => {
+        const cur = String(fieldsMap[key] ?? "").trim().toLowerCase();
+        return cur !== "" && cur !== "off" && cur !== "no" && cur !== "false" && cur !== "0";
+      },
+      setItems: (items: unknown) => {
+        if (Array.isArray(items)) {
+          fieldsMap[key] = items.length > 0 ? String(Array.isArray(items[0]) ? items[0][0] : items[0]) : "";
+        }
+      },
+      getArray: () => [getFieldProxy(key)],
     };
   };
 
@@ -784,6 +953,10 @@ export function executeAcroScript(
     change: initialEvent.change ?? "",
     willCommit: initialEvent.willCommit ?? true,
     targetName: initialEvent.targetName ?? "",
+    selStart: initialEvent.selStart ?? 0,
+    selEnd: initialEvent.selEnd ?? 0,
+    keyDown: initialEvent.keyDown ?? false,
+    ...(initialEvent.source !== undefined ? { source: initialEvent.source } : {}),
     get target() {
       return getFieldProxy(this.targetName);
     },
@@ -799,11 +972,11 @@ export function executeAcroScript(
       stmts = new Parser(tokenize(script)).parseProgram();
     }
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e), event, warnings };
+    return { ok: false, error: e instanceof Error ? e.message : String(e), event, warnings, alerts, uiPatches };
   }
 
   if (parsedDocPrograms.length === 0 && stmts.length === 0) {
-    return { ok: true, event, warnings };
+    return { ok: true, event, warnings, alerts, uiPatches };
   }
 
   let steps = 0;
@@ -838,9 +1011,55 @@ export function executeAcroScript(
   const utilObj = {
     printf: (fmt: unknown, ...args: unknown[]) => utilPrintf(String(fmt ?? ""), args),
     printd: (fmt: unknown, d?: unknown) => {
-      const dt = d instanceof Date ? d : d ? new Date(String(d)) : new Date();
+      const dt = d instanceof Date ? d : d ? parseDateWithFormat(String(d), String(fmt ?? "mm/dd/yyyy")) ?? new Date(String(d)) : new Date();
       return Number.isNaN(dt.getTime()) ? "" : formatJsDate(dt, String(fmt ?? "mm/dd/yyyy"));
     },
+    scand: (fmt: unknown, dateStr: unknown) => parseDateWithFormat(String(dateStr ?? ""), String(fmt ?? "mm/dd/yyyy")),
+    printx: (fmtArg: unknown, srcArg: unknown) => {
+      const fmt = String(fmtArg ?? "");
+      const src = String(srcArg ?? "");
+      let si = 0;
+      let forceCase: "upper" | "lower" | null = null;
+      let out = "";
+      for (let fi = 0; fi < fmt.length; fi++) {
+        const fc = fmt[fi]!;
+        if (fc === ">") { forceCase = "upper"; continue; }
+        if (fc === "<") { forceCase = "lower"; continue; }
+        if (fc === "=") { forceCase = null; continue; }
+        if (fc === "\\" && fi + 1 < fmt.length) {
+          out += fmt[++fi]!;
+          continue;
+        }
+        if (fc === "9" || fc === "A" || fc === "X" || fc === "*" || fc === "?") {
+          let ch = "";
+          while (si < src.length) {
+            const c = src[si++]!;
+            const isDigit = c >= "0" && c <= "9";
+            const isAlpha = (c >= "a" && c <= "z") || (c >= "A" && c <= "Z");
+            if (fc === "9" && isDigit) { ch = c; break; }
+            if (fc === "A" && isAlpha) { ch = c; break; }
+            if (fc === "X" && (isDigit || isAlpha)) { ch = c; break; }
+            if (fc === "*" || fc === "?") { ch = c; break; }
+          }
+          if (!ch) break;
+          if (forceCase === "upper") ch = ch.toUpperCase();
+          else if (forceCase === "lower") ch = ch.toLowerCase();
+          out += ch;
+        } else {
+          out += fc;
+        }
+      }
+      return out;
+    },
+  };
+
+  const mergedCandidate = (): string => {
+    if (event.willCommit) return String(event.value ?? "");
+    const base = String(event.value ?? "");
+    if (event.selEnd !== undefined && event.selStart !== undefined && event.selEnd >= event.selStart && event.selEnd <= base.length && event.change.length <= 2) {
+      return `${base.slice(0, event.selStart)}${event.change}${base.slice(event.selEnd)}`;
+    }
+    return event.change.length >= base.length && !base.endsWith(event.change) ? event.change : `${base}${event.change}`;
   };
 
   const afBuiltins: Record<string, (...args: unknown[]) => unknown> = {
@@ -849,18 +1068,29 @@ export function executeAcroScript(
       return ev.willCommit ? String(ev.value ?? "") : `${String(ev.value ?? "")}${String(ev.change ?? "")}`;
     },
     AFMakeNumber: (v: unknown) => toNum(v),
-    AFNumber_Format: (nDec = 2, sepStyle = 0, _neg = 0, _curr = 0, sym = "", prepend = true) => {
+    AFNumber_Format: (nDec = 2, sepStyle = 0, negStyle = 0, _curr = 0, sym = "", prepend = true) => {
       const s = String(event.value ?? "").trim();
       if (!s) return;
       const n = toNum(s);
       if (!Number.isFinite(n)) return;
-      const formatted = formatWithSep(n, Number(nDec) || 0, Number(sepStyle) || 0);
+      const formattedAbs = formatWithSep(Math.abs(n), Number(nDec) || 0, Number(sepStyle) || 0);
       const currency = String(sym ?? "");
-      event.value = currency ? (prepend ? `${currency}${formatted}` : `${formatted}${currency}`) : formatted;
+      const body = currency ? (prepend ? `${currency}${formattedAbs}` : `${formattedAbs}${currency}`) : formattedAbs;
+      const ns = Number(negStyle) || 0;
+      if (n < 0) {
+        event.value = ns === 2 || ns === 3 ? `(${body})` : `-${body}`;
+        if ((ns === 1 || ns === 3) && event.targetName) {
+          ensurePatch(event.targetName).textColor = "#cc0000";
+        }
+      } else {
+        event.value = body;
+      }
     },
-    AFNumber_Keystroke: () => {
-      const cand = event.willCommit ? String(event.value ?? "") : event.change;
-      if (cand && !/^[0-9.,+\-$€£¥\s]*$/.test(cand)) {
+    AFNumber_Keystroke: (_nDec = 2, _sepStyle = 0) => {
+      const cand = mergedCandidate();
+      if (cand && !/^[0-9.,+\-$€£¥()\s]*$/.test(cand)) {
+        event.rc = false;
+      } else if (cand && event.willCommit && Number.isNaN(toNum(cand))) {
         event.rc = false;
       }
     },
@@ -869,11 +1099,11 @@ export function executeAcroScript(
       if (!s) return;
       const n = toNum(s);
       if (!Number.isFinite(n)) return;
-      const scaled = Math.abs(n) <= 1 ? n * 100 : n;
+      const scaled = s.includes("%") ? n : Math.abs(n) <= 1 ? n * 100 : n;
       event.value = `${formatWithSep(scaled, Number(nDec) || 0, Number(sepStyle) || 0)}%`;
     },
     AFPercent_Keystroke: () => {
-      const cand = event.willCommit ? String(event.value ?? "") : event.change;
+      const cand = mergedCandidate();
       if (cand && !/^[0-9.,+\-%\s]*$/.test(cand)) {
         event.rc = false;
       }
@@ -881,10 +1111,13 @@ export function executeAcroScript(
     AFDate_FormatEx: (fmt = "mm/dd/yyyy") => {
       event.value = formatDateByPattern(String(event.value ?? ""), String(fmt || "mm/dd/yyyy"));
     },
-    AFDate_KeystrokeEx: () => {
-      const cand = event.willCommit ? String(event.value ?? "") : event.change;
-      if (cand && !/^[0-9/\-.\s]*$/.test(cand)) {
+    AFDate_KeystrokeEx: (fmt = "mm/dd/yyyy") => {
+      const cand = mergedCandidate();
+      if (cand && !/^[0-9/\-.,\sa-zA-Z:]*$/.test(cand)) {
         event.rc = false;
+      } else if (event.willCommit && cand.trim() && !parseDateWithFormat(cand, String(fmt || "mm/dd/yyyy"))) {
+        event.rc = false;
+        warnings.push(`Invalid date for format ${String(fmt || "mm/dd/yyyy")}`);
       }
     },
     AFTime_Format: (ptf = 0) => {
@@ -962,6 +1195,7 @@ export function executeAcroScript(
     __isThisProxy: true,
     getField: getFieldProxy,
     resetForm,
+    calculateNow: () => {},
     numPages,
     pageNum,
     get numFields() {
@@ -972,13 +1206,28 @@ export function executeAcroScript(
 
   const appObj = {
     alert: (msg: unknown) => {
-      warnings.push(String(msg ?? ""));
+      let text = "";
+      if (msg && typeof msg === "object") {
+        const o = msg as Record<string, unknown>;
+        const cMsg = String(o.cMsg ?? "");
+        const cTitle = typeof o.cTitle === "string" && o.cTitle.trim() ? o.cTitle.trim() : "";
+        text = cTitle ? `${cTitle}: ${cMsg}` : cMsg;
+      } else {
+        text = String(msg ?? "");
+      }
+      if (text) {
+        alerts.push(text);
+        warnings.push(text);
+      }
+      return 1;
     },
   };
 
   const globals: Record<string, unknown> = {
     Math: mathNs,
     util: utilObj,
+    color: ACRO_COLOR,
+    display: ACRO_DISPLAY,
     Number: (v: unknown) => toNum(v),
     String: (v: unknown) => String(v ?? ""),
     Boolean: (v: unknown) => Boolean(v),
@@ -988,6 +1237,12 @@ export function executeAcroScript(
     parseFloat: (v: unknown) => Number.parseFloat(String(v ?? "")),
     parseInt: (v: unknown, r?: unknown) => Number.parseInt(String(v ?? ""), r !== undefined ? Number(r) : 10),
     isNaN: (v: unknown) => Number.isNaN(Number(v)),
+    RegExp: (pattern: unknown, flags?: unknown) => {
+      const pat = String(pattern ?? "");
+      if (pat.length > 256) throw new ScriptLimitError("RegExp pattern exceeds maximum length");
+      const fl = flags !== undefined ? String(flags).replace(/[^gimsuy]/g, "").slice(0, 6) : undefined;
+      return new RegExp(pat, fl);
+    },
     ...afBuiltins,
   };
 
@@ -1036,8 +1291,18 @@ export function executeAcroScript(
       if (prop === "indexOf") return (s: unknown) => obj.indexOf(String(s ?? ""));
       if (prop === "startsWith") return (s: unknown) => obj.startsWith(String(s ?? ""));
       if (prop === "endsWith") return (s: unknown) => obj.endsWith(String(s ?? ""));
-      if (prop === "replace") return (a: unknown, b: unknown) => obj.replace(String(a ?? ""), String(b ?? ""));
+      if (prop === "replace") return (a: unknown, b: unknown) =>
+        obj.replace(a instanceof RegExp ? a : String(a ?? ""), String(b ?? ""));
+      if (prop === "match") return (a: unknown) =>
+        a instanceof RegExp ? obj.match(a) : obj.match(String(a ?? ""));
       throw new BlockedApiError(`Unsupported string property '${prop}'`);
+    }
+    if (obj instanceof RegExp) {
+      if (prop === "test") return (s: unknown) => obj.test(String(s ?? ""));
+      if (prop === "exec") return (s: unknown) => obj.exec(String(s ?? ""));
+      if (prop === "source") return obj.source;
+      if (prop === "flags") return obj.flags;
+      throw new BlockedApiError(`Unsupported RegExp property '${prop}'`);
     }
     if (Array.isArray(obj)) {
       if (prop === "length") return obj.length;
@@ -1065,6 +1330,7 @@ export function executeAcroScript(
       if (rec.__isThisProxy) {
         if (prop === "getField") return getFieldProxy;
         if (prop === "resetForm") return resetForm;
+        if (prop === "calculateNow") return thisObj.calculateNow;
         if (prop === "numPages") return numPages;
         if (prop === "pageNum") return pageNum;
         if (prop === "numFields") return Object.keys(fieldsMap).length;
@@ -1109,12 +1375,13 @@ export function executeAcroScript(
         return fn;
       }
       case "new": {
-        if (e.callee.t !== "id" || (e.callee.name !== "Array" && e.callee.name !== "Date")) {
+        if (e.callee.t !== "id" || (e.callee.name !== "Array" && e.callee.name !== "Date" && e.callee.name !== "RegExp")) {
           const nm = e.callee.t === "id" ? e.callee.name : "expression";
           throw new BlockedApiError(`Unsupported constructor 'new ${nm}'`);
         }
         const args = e.args.map((a) => evalExpr(a, scope, depth + 1));
         if (e.callee.name === "Array") return args;
+        if (e.callee.name === "RegExp") return (globals.RegExp as (...xs: unknown[]) => unknown)(...args);
         return (globals.Date as (...xs: unknown[]) => unknown)(...args);
       }
       case "member": {
@@ -1249,7 +1516,57 @@ export function executeAcroScript(
         return value;
       }
       if (obj && typeof obj === "object" && (obj as Record<string, unknown>).__isFieldProxy) {
-        const rec = obj as { name: string; value: unknown; valueAsString: string };
+        const rec = obj as Record<string, unknown> & { name: string; value: unknown; valueAsString: string };
+        const p = target.prop;
+        if (p === "display") {
+          const d = Number(value);
+          const patch = ensurePatch(rec.name);
+          patch.display = d;
+          patch.hidden = d === ACRO_DISPLAY.hidden || d === ACRO_DISPLAY.noView;
+          rec.display = d;
+          rec.hidden = patch.hidden;
+          return value;
+        }
+        if (p === "hidden") {
+          const h = Boolean(value);
+          const patch = ensurePatch(rec.name);
+          patch.hidden = h;
+          patch.display = h ? ACRO_DISPLAY.hidden : ACRO_DISPLAY.visible;
+          rec.hidden = h;
+          rec.display = patch.display;
+          return value;
+        }
+        if (p === "readonly") {
+          const ro = Boolean(value);
+          ensurePatch(rec.name).readonly = ro;
+          rec.readonly = ro;
+          return value;
+        }
+        if (p === "required") {
+          const req = Boolean(value);
+          ensurePatch(rec.name).required = req;
+          rec.required = req;
+          return value;
+        }
+        if (p === "fillColor") {
+          const css = acroColorToCss(value);
+          ensurePatch(rec.name).fillColor = css;
+          rec.fillColor = css;
+          return value;
+        }
+        if (p === "textColor") {
+          const css = acroColorToCss(value);
+          ensurePatch(rec.name).textColor = css;
+          rec.textColor = css;
+          return value;
+        }
+        if (p === "strokeColor" || p === "borderColor") {
+          const css = acroColorToCss(value);
+          ensurePatch(rec.name).strokeColor = css;
+          rec.strokeColor = css;
+          rec.borderColor = css;
+          return value;
+        }
         const str = String(value ?? "");
         rec.value = value;
         rec.valueAsString = str;
@@ -1399,10 +1716,10 @@ export function executeAcroScript(
       for (const st of ds) execStmt(st, rootScope, 0);
     }
     for (const st of stmts) execStmt(st, rootScope, 0);
-    return { ok: true, event, warnings };
+    return { ok: true, event, warnings, alerts, uiPatches };
   } catch (e) {
     if (e instanceof ReturnSignal) {
-      return { ok: true, event, warnings };
+      return { ok: true, event, warnings, alerts, uiPatches };
     }
     return {
       ok: false,
@@ -1410,6 +1727,8 @@ export function executeAcroScript(
       error: e instanceof UserThrowSignal ? String(e.value) : (e instanceof Error ? e.message : String(e)),
       event,
       warnings,
+      alerts,
+      uiPatches,
     };
   }
 }

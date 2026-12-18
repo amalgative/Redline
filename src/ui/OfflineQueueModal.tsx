@@ -1,5 +1,16 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { describeQueuedOp } from "../ipc/collabSync";
+import {
+  deleteOfflineFieldPack,
+  listOfflineFieldPacks,
+  loadOfflineFieldPackBytes,
+  loadOfflineFieldPackMarkups,
+  type OfflineFieldPack,
+} from "../engine/pwa/offlineFieldPack";
+import { useSceneStore } from "../state/sceneStore";
+import type { Markup } from "../engine/scene/markup";
+import { formatBytes } from "../engine/pwa/storageManager";
+import { bus } from "../ipc/bus";
 import { useDocumentsStore } from "../state/documentsStore";
 import { usePwaStore } from "../state/pwaStore";
 import {
@@ -24,6 +35,11 @@ interface Props {
 
 export function OfflineQueueModal({ open, onClose }: Props) {
   useModalEscape(open, onClose);
+  const [packs, setPacks] = useState<OfflineFieldPack[]>([]);
+  useEffect(() => {
+    if (!open) return;
+    void listOfflineFieldPacks().then(setPacks).catch(() => setPacks([]));
+  }, [open]);
   const t = useT();
   const isOffline = usePwaStore((s) => s.isOffline);
   const planroomSummary = usePlanroomStore((s) => s.summary);
@@ -142,6 +158,69 @@ export function OfflineQueueModal({ open, onClose }: Props) {
               </section>
             ))
           )}
+          <section className="oq-group" data-testid="offline-packs-list">
+            <div className="oq-group-head">
+              <strong>Saved Offline Field Packs ({packs.length})</strong>
+            </div>
+            {packs.length === 0 ? (
+              <p className="hint">No offline field packs pinned yet. Use Save Offline in Field Mode.</p>
+            ) : (
+              <ul className="oq-list">
+                {packs.map((p) => (
+                  <li key={p.id} className="oq-row">
+                    <span>
+                      {p.name} ({p.pageCount} p · {formatBytes(p.byteLength)}
+                      {p.punchCount ? ` · ${p.punchCount} punch` : ""})
+                    </span>
+                    <span className="pnl-btnrow">
+                      <button
+                        type="button"
+                        className="pnl-btn pnl-btn--sm"
+                        onClick={() => {
+                          void Promise.all([
+                            loadOfflineFieldPackBytes(p.id),
+                            loadOfflineFieldPackMarkups(p.id),
+                          ]).then(([ab, markupsJson]) => {
+                            if (ab) {
+                              bus.emit("document:openBytes", {
+                                name: p.name,
+                                bytes: ab,
+                                onOpened: (docId) => {
+                                  if (!docId || !markupsJson) return;
+                                  try {
+                                    const parsed = JSON.parse(markupsJson) as Markup[];
+                                    if (Array.isArray(parsed) && parsed.length > 0) {
+                                      useSceneStore.getState().setMarkups(docId, parsed);
+                                    }
+                                  } catch {
+                                    /* ignore malformed saved offline markup snapshot */
+                                  }
+                                },
+                              });
+                              onClose();
+                            }
+                          });
+                        }}
+                      >
+                        Open
+                      </button>
+                      <button
+                        type="button"
+                        className="pnl-btn pnl-btn--sm"
+                        onClick={() => {
+                          void deleteOfflineFieldPack(p.id).then(() =>
+                            setPacks((prev) => prev.filter((x) => x.id !== p.id)),
+                          );
+                        }}
+                      >
+                        Remove
+                      </button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
         </div>
         <footer className="modal-foot">
           {totalOps > 0 ? (

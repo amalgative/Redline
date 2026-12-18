@@ -21,7 +21,9 @@ import {
   slipSheetDocument,
   type BatchSlipOptions,
   type SlipDiffPageArgs,
+  type SlipSheetResult,
 } from "./batchSlipSheet";
+import type { QuantityDeltaRow } from "../measure/quantityAudit";
 import {
   cropNote,
   cropPagesInPlace,
@@ -117,6 +119,7 @@ export interface BatchFileResult {
 export interface BatchResult {
   files: BatchOutput[];
   results: BatchFileResult[];
+  quantityDeltas?: QuantityDeltaRow[];
 }
 
 /**
@@ -743,7 +746,7 @@ export async function slipSheetFile(
   targetBytes: Uint8Array,
   replacementBytes: Uint8Array,
   opts: BatchSlipOptions = {},
-): Promise<{ bytes: Uint8Array; replaced: number; kept: number; supersededAdded: number; cloudsAdded: number }> {
+): Promise<SlipSheetResult> {
   const doc = await PDFDocument.load(targetBytes, { updateMetadata: false });
   const src = await PDFDocument.load(replacementBytes, { updateMetadata: false });
   const available = Math.min(doc.getPageCount(), src.getPageCount());
@@ -776,6 +779,7 @@ export async function runSlipSheet(
   const { pairs, unmatchedTargets, unusedReplacements } = matchSlipSheets(targets, replacements);
   const files: BatchOutput[] = [];
   const results: BatchFileResult[] = [];
+  const quantityDeltas: QuantityDeltaRow[] = [];
 
   for (let i = 0; i < pairs.length; i++) {
     const { target, replacement } = pairs[i];
@@ -791,6 +795,10 @@ export async function runSlipSheet(
       if (r.kept) notes.push(`${r.replaced} page(s) replaced, ${r.kept} left as they were`);
       if (r.supersededAdded) notes.push(`${r.supersededAdded} superseded kept`);
       if (r.cloudsAdded) notes.push(`${r.cloudsAdded} diff cloud(s) added`);
+      if (r.quantityDelta?.length) {
+        quantityDeltas.push(...r.quantityDelta);
+        notes.push(`${r.quantityDelta.length} quantity delta(s)`);
+      }
       results.push({
         input: target.name,
         outputs: [`${stem(target.name)}.pdf`],
@@ -808,5 +816,5 @@ export async function runSlipSheet(
   for (const name of unusedReplacements) {
     results.push({ input: name, outputs: [], error: "this revision matched no sheet in the set" });
   }
-  return { files, results };
+  return { files, results, ...(quantityDeltas.length ? { quantityDeltas } : {}) };
 }

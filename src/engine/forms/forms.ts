@@ -70,6 +70,11 @@ export interface FormField {
   validateJs?: string;
   /** Raw `/AA /C` calculation script. */
   calculateJs?: string;
+  /** Live background/text UI overrides or parsed widget appearance colors. */
+  fillColor?: string;
+  textColor?: string;
+  /** Push button `/AA /U` (or `/A`) JavaScript source. */
+  buttonJs?: string;
 }
 
 /**

@@ -3,6 +3,7 @@ import {
   PDFCheckBox,
   PDFDict,
   PDFName,
+  PDFNumber,
   PDFDocument,
   PDFDropdown,
   PDFHexString,
@@ -12,9 +13,24 @@ import {
   PDFString,
   PDFTextField,
 } from "pdf-lib";
-import { evaluateCalculations, formatFieldValue, readCalcOrder, readDocFieldActions } from "./formCalc";
-import { runAcroCalculate, runAcroFormat, runAcroKeystroke, runAcroValidate } from "./acroJs";
-import { readDocumentScriptsFromDoc } from "./docScripts";
+import { pdfAscii } from "../pdfText";
+import {
+  evaluateCalculations,
+  formatFieldValue,
+  orderCalculatedFields,
+  parseNumericValue,
+  readCalcOrder,
+  readDocFieldActions,
+} from "./formCalc";
+import {
+  executeAcroScript,
+  runAcroCalculate,
+  runAcroFormat,
+  runAcroKeystroke,
+  runAcroValidate,
+  type FieldUiPatch,
+} from "./acroJs";
+import { readButtonActionJsFromDoc, readDocumentScriptsFromDoc } from "./docScripts";
 
 /**
  * Writing values into an AcroForm (Feature_list.md §1050-1070).
@@ -187,6 +203,7 @@ export interface SetValuesResult {
    * fill that quietly skipped a field looks exactly like one that worked.
    */
   skipped: { name: string; reason: string }[];
+  alerts?: string[];
 }
 
 /**
@@ -225,6 +242,14 @@ export async function setFieldValues(
 
   const applied: string[] = [];
   const skipped: { name: string; reason: string }[] = [];
+  const alerts: string[] = [];
+  const scriptPatches: Record<string, FieldUiPatch> = {};
+  const collectPatches = (patches?: Readonly<Record<string, FieldUiPatch>>) => {
+    if (!patches) return;
+    for (const [k, p] of Object.entries(patches)) {
+      scriptPatches[k] = { ...scriptPatches[k], ...p };
+    }
+  };
 
   for (const [name, raw] of Object.entries(values)) {
     let field;
@@ -244,6 +269,8 @@ export async function setFieldValues(
           currentFieldsMap,
           acroOpts,
         );
+        if (k.alerts?.length) alerts.push(...k.alerts);
+        collectPatches(k.uiPatches);
         if (!k.ok || !k.event.rc) {
           skipped.push({ name, reason: k.error ?? k.warnings[0] ?? "rejected by keystroke script" });
           continue;
@@ -257,6 +284,8 @@ export async function setFieldValues(
           currentFieldsMap,
           acroOpts,
         );
+        if (v.alerts?.length) alerts.push(...v.alerts);
+        collectPatches(v.uiPatches);
         if (!v.ok || !v.event.rc) {
           skipped.push({ name, reason: v.error ?? v.warnings[0] ?? "rejected by validation script" });
           continue;
@@ -328,17 +357,141 @@ export async function setFieldValues(
     }
   }
 
-  applyFormattingAndCalculations(doc, new Set(applied));
+  const post = applyFormattingAndCalculations(doc, new Set(applied), scriptPatches);
+  if (post.alerts.length) alerts.push(...post.alerts);
 
-  return { bytes: await doc.save(), applied, skipped };
+  return {
+    bytes: await doc.save(),
+    applied,
+    skipped,
+    ...(alerts.length > 0 ? { alerts } : {}),
+  };
 }
 
-function applyFormattingAndCalculations(doc: PDFDocument, editedNames: ReadonlySet<string>): void {
+function parseHexRgb01(css: string | null | undefined): [number, number, number] | null {
+  if (!css) return null;
+  const m = /^#([0-9a-f]{6})$/i.exec(css.trim());
+  if (!m) return null;
+  const n = Number.parseInt(m[1]!, 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+
+function applyUiPatchToField(doc: PDFDocument, field: ReturnType<ReturnType<PDFDocument["getForm"]>["getField"]>, patch: FieldUiPatch): void {
+  if (patch.readonly === true) field.enableReadOnly();
+  else if (patch.readonly === false) field.disableReadOnly();
+  if (patch.required === true) field.enableRequired();
+  else if (patch.required === false) field.disableRequired();
+
+  const acroField = field.acroField;
+  const widgets = acroField.getWidgets();
+  const targets = widgets.length > 0 ? widgets.map((w) => w.dict) : [acroField.dict];
+
+  for (const dict of targets) {
+    if (patch.hidden !== undefined || patch.display !== undefined) {
+      const fVal = dict.lookupMaybe(PDFName.of("F"), PDFNumber)?.asNumber() ?? 4;
+      let nextF = fVal;
+      if (patch.display !== undefined) {
+        // 0=visible, 1=hidden, 2=noPrint, 3=noView
+        nextF &= ~(0x02 | 0x04 | 0x20);
+        if (patch.display === 0) nextF |= 0x04;
+        else if (patch.display === 1) nextF |= 0x02;
+        else if (patch.display === 2) nextF |= 0x00;
+        else if (patch.display === 3) nextF |= 0x04 | 0x20;
+      } else if (patch.hidden !== undefined) {
+        if (patch.hidden) {
+          nextF = (nextF | 0x02) & ~0x04;
+        } else {
+          nextF = (nextF & ~(0x02 | 0x20)) | 0x04;
+        }
+      }
+      dict.set(PDFName.of("F"), PDFNumber.of(nextF));
+    }
+
+    if (patch.fillColor !== undefined) {
+      let mk = doc.context.lookupMaybe(dict.get(PDFName.of("MK")), PDFDict);
+      if (patch.fillColor === "transparent" || patch.fillColor === null) {
+        if (mk) mk.delete(PDFName.of("BG"));
+      } else {
+        const rgb = parseHexRgb01(patch.fillColor);
+        if (rgb) {
+          if (!mk) {
+            mk = doc.context.obj({}) as PDFDict;
+            dict.set(PDFName.of("MK"), mk);
+          }
+          mk.set(PDFName.of("BG"), doc.context.obj(rgb));
+        }
+      }
+    }
+
+    if (patch.textColor) {
+      const rgb = parseHexRgb01(patch.textColor);
+      if (rgb) {
+        const daObj = dict.lookup(PDFName.of("DA")) ?? acroField.dict.lookup(PDFName.of("DA"));
+        const curDa =
+          (daObj instanceof PDFString || daObj instanceof PDFHexString ? daObj.decodeText() : undefined) ??
+          "/Helv 0 Tf 0 g";
+        const nextColorOp = `${rgb[0].toFixed(3)} ${rgb[1].toFixed(3)} ${rgb[2].toFixed(3)} rg`;
+        const updatedDa = /(?:\d*\.?\d+\s+){1,4}(?:g|rg|k)\b/.test(curDa)
+          ? curDa.replace(/(?:\d*\.?\d+\s+){1,4}(?:g|rg|k)\b/, nextColorOp)
+          : `${curDa.trim()} ${nextColorOp}`;
+        acroField.dict.set(PDFName.of("DA"), pdfAscii(updatedDa));
+      }
+    }
+  }
+}
+
+function evalDeclarativeCalc(name: string, next: Readonly<Record<string, string>>, specs: ReadonlyMap<string, ReturnType<typeof readDocFieldActions> extends Map<string, infer V> ? V : never>): string {
+  const spec = specs.get(name)!;
+  const calc = spec.calc!;
+  const nums: number[] = [];
+  for (const src of calc.sources) {
+    if (src === name) continue;
+    const parsed = parseNumericValue(next[src] ?? "");
+    if (parsed !== null) nums.push(parsed);
+  }
+  if (nums.length === 0) return "";
+  let val = 0;
+  switch (calc.op) {
+    case "SUM":
+      val = nums.reduce((a, b) => a + b, 0);
+      break;
+    case "AVG":
+      val = nums.reduce((a, b) => a + b, 0) / nums.length;
+      break;
+    case "PRD":
+      val = nums.reduce((a, b) => a * b, 1);
+      break;
+    case "MIN":
+      val = Math.min(...nums);
+      break;
+    case "MAX":
+      val = Math.max(...nums);
+      break;
+  }
+  const fixed = Number(val.toFixed(6));
+  const raw = Object.is(fixed, -0) ? "0" : String(fixed);
+  return spec.format ? formatFieldValue(raw, spec.format) : raw;
+}
+
+function applyFormattingAndCalculations(
+  doc: PDFDocument,
+  editedNames: ReadonlySet<string>,
+  initialPatches?: Readonly<Record<string, FieldUiPatch>>,
+): { alerts: string[]; uiPatches: Record<string, FieldUiPatch> } {
   const specs = readDocFieldActions(doc);
-  if (specs.size === 0) return;
-  const docScripts = readDocumentScriptsFromDoc(doc).map((d) => d.script);
-  const acroOpts = { docScripts, numPages: doc.getPageCount() };
+  const alerts: string[] = [];
+  const uiPatches: Record<string, FieldUiPatch> = {};
+  const mergePatches = (p?: Readonly<Record<string, FieldUiPatch>>) => {
+    if (!p) return;
+    for (const [k, patch] of Object.entries(p)) {
+      uiPatches[k] = { ...uiPatches[k], ...patch };
+    }
+  };
+  mergePatches(initialPatches);
+
   const form = doc.getForm();
+  const docScripts = readDocumentScriptsFromDoc(doc).map((d) => d.script);
+  const acroOpts = { docScripts, numPages: doc.getPageCount(), initialUiPatches: uiPatches };
   const current: Record<string, string> = {};
 
   for (const field of form.getFields()) {
@@ -350,32 +503,50 @@ function applyFormattingAndCalculations(doc: PDFDocument, editedNames: ReadonlyS
     }
   }
 
-  let next = evaluateCalculations(current, specs);
+  let next: Record<string, string> = { ...current };
+  if (specs.size > 0) {
+    const coOrder = readCalcOrder(doc);
+    const orderedNames = orderCalculatedFields(specs, coOrder);
 
-  const coOrder = readCalcOrder(doc);
-  const customCalcNames = [
-    ...coOrder.filter((n) => specs.get(n)?.calculateJs && !specs.get(n)?.calc),
-    ...[...specs.keys()].filter((n) => !coOrder.includes(n) && specs.get(n)?.calculateJs && !specs.get(n)?.calc),
-  ];
-  for (let pass = 0; pass < 4 && customCalcNames.length > 0; pass++) {
-    let anyChanged = false;
-    for (const name of customCalcNames) {
-      const js = specs.get(name)?.calculateJs;
-      if (!js) continue;
-      const beforeSideEffects = { ...next };
-      const res = runAcroCalculate(js, { value: next[name] ?? "", targetName: name }, next, acroOpts);
-      if (res.ok) {
-        const val = String(res.event.value ?? "");
-        if (val !== (next[name] ?? "")) {
-          next[name] = val;
-          anyChanged = true;
-        }
-        for (const k of Object.keys(next)) {
-          if (next[k] !== beforeSideEffects[k]) anyChanged = true;
+    for (let pass = 0; pass < 6 && orderedNames.length > 0; pass++) {
+      let anyChanged = false;
+      for (const name of orderedNames) {
+        const spec = specs.get(name);
+        if (!spec) continue;
+        if (spec.calc && spec.calc.sources.length > 0) {
+          const out = evalDeclarativeCalc(name, next, specs);
+          if (next[name] !== out) {
+            next[name] = out;
+            anyChanged = true;
+          }
+        } else if (spec.calculateJs) {
+          const before = { ...next };
+          const res = runAcroCalculate(
+            spec.calculateJs,
+            { value: next[name] ?? "", targetName: name },
+            next,
+            { ...acroOpts, initialUiPatches: uiPatches },
+          );
+          if (res.alerts?.length) alerts.push(...res.alerts);
+          mergePatches(res.uiPatches);
+          if (res.ok) {
+            const val = String(res.event.value ?? "");
+            if (val !== (next[name] ?? "")) {
+              next[name] = val;
+              anyChanged = true;
+            }
+            for (const k of Object.keys(next)) {
+              if (next[k] !== before[k]) anyChanged = true;
+            }
+          }
         }
       }
+      if (!anyChanged) break;
     }
-    if (!anyChanged) break;
+    // Keep declarative-only callers guaranteed consistent if orderedNames hit no custom scripts
+    if (orderedNames.length > 0 && orderedNames.every((n) => specs.get(n)?.calc)) {
+      next = evaluateCalculations(next, specs);
+    }
   }
 
   for (const field of form.getFields()) {
@@ -389,32 +560,43 @@ function applyFormattingAndCalculations(doc: PDFDocument, editedNames: ReadonlyS
           else field.uncheck();
         }
       }
-      continue;
-    }
-    if (field instanceof PDFDropdown) {
+    } else if (field instanceof PDFDropdown) {
       const desired = next[name];
       if (desired !== undefined && desired !== "") {
         const match = field.getOptions().find((o) => o.toLowerCase() === desired.trim().toLowerCase());
         if (match) field.select(match);
       }
-      continue;
-    }
-    if (!(field instanceof PDFTextField)) continue;
-    const spec = specs.get(name);
-    let val = next[name] ?? field.getText() ?? "";
-    const calculatedChanged = val !== (field.getText() ?? "");
-    if (spec && (editedNames.has(name) || editedNames.size === 0 || calculatedChanged)) {
-      if (spec.format) {
-        val = formatFieldValue(val, spec.format);
-      } else if (spec.formatJs) {
-        const fr = runAcroFormat(spec.formatJs, { value: val, targetName: name }, next, acroOpts);
-        if (fr.ok) val = String(fr.event.value ?? val);
+    } else if (field instanceof PDFTextField) {
+      const spec = specs.get(name);
+      let val = next[name] ?? field.getText() ?? "";
+      const calculatedChanged = val !== (field.getText() ?? "");
+      if (spec && (editedNames.has(name) || editedNames.size === 0 || calculatedChanged)) {
+        if (spec.format) {
+          val = formatFieldValue(val, spec.format);
+        } else if (spec.formatJs) {
+          const fr = runAcroFormat(
+            spec.formatJs,
+            { value: val, targetName: name },
+            next,
+            { ...acroOpts, initialUiPatches: uiPatches },
+          );
+          if (fr.alerts?.length) alerts.push(...fr.alerts);
+          mergePatches(fr.uiPatches);
+          if (fr.ok) val = String(fr.event.value ?? val);
+        }
+      }
+      if (val !== (field.getText() ?? "")) {
+        field.setText(val);
       }
     }
-    if (val !== (field.getText() ?? "")) {
-      field.setText(val);
+
+    const patch = uiPatches[name];
+    if (patch) {
+      applyUiPatchToField(doc, field, patch);
     }
   }
+
+  return { alerts: [...new Set(alerts)], uiPatches };
 }
 
 /**
@@ -426,4 +608,73 @@ export async function recalculateFormFields(pdf: ArrayBuffer): Promise<Uint8Arra
   const doc = await PDFDocument.load(pdf, { updateMetadata: false, throwOnInvalidObject: false });
   applyFormattingAndCalculations(doc, new Set());
   return doc.save();
+}
+
+/**
+ * Execute a push-button's `/AA /U` (or `/A`) AcroJS action against live form fields,
+ * persist modified field values & UI patches, run dependent calculations, and return alerts.
+ */
+export async function executeButtonAction(
+  pdf: ArrayBuffer,
+  fieldName: string,
+): Promise<{ bytes: Uint8Array; changed: boolean; alerts: string[]; error?: string }> {
+  const doc = await PDFDocument.load(pdf, { updateMetadata: false, throwOnInvalidObject: false });
+  const buttonJsMap = readButtonActionJsFromDoc(doc);
+  const script = buttonJsMap[fieldName];
+  if (!script) {
+    return { bytes: new Uint8Array(pdf), changed: false, alerts: [] };
+  }
+
+  const form = doc.getForm();
+  const fieldsMap: Record<string, string> = {};
+  for (const f of form.getFields()) {
+    if (f instanceof PDFTextField) fieldsMap[f.getName()] = f.getText() ?? "";
+    else if (f instanceof PDFCheckBox) fieldsMap[f.getName()] = f.isChecked() ? "Yes" : "Off";
+    else if (f instanceof PDFRadioGroup || f instanceof PDFDropdown) {
+      const sel = f.getSelected();
+      fieldsMap[f.getName()] = Array.isArray(sel) ? (sel[0] ?? "") : (sel ?? "");
+    }
+  }
+  const before = { ...fieldsMap };
+  const docScripts = readDocumentScriptsFromDoc(doc).map((d) => d.script);
+  const res = executeAcroScript(
+    script,
+    { value: "", rc: true, change: "", willCommit: true, targetName: fieldName },
+    fieldsMap,
+    { docScripts, numPages: doc.getPageCount() },
+  );
+
+  const alerts = [...(res.alerts ?? [])];
+  if (!res.ok) {
+    return { bytes: new Uint8Array(pdf), changed: false, alerts, error: res.error ?? "Button script failed" };
+  }
+
+  const edited = new Set<string>();
+  for (const f of form.getFields()) {
+    const name = f.getName();
+    if (!(name in fieldsMap) || fieldsMap[name] === before[name]) continue;
+    const raw = fieldsMap[name]!;
+    edited.add(name);
+    if (f instanceof PDFTextField) f.setText(raw);
+    else if (f instanceof PDFCheckBox) {
+      if (/^(true|yes|on|1|checked)$/i.test(raw.trim())) f.check();
+      else f.uncheck();
+    } else if (f instanceof PDFRadioGroup || f instanceof PDFDropdown) {
+      if (!raw.trim()) f.clear();
+      else {
+        const match = f.getOptions().find((o) => o.toLowerCase() === raw.trim().toLowerCase());
+        if (match) f.select(match);
+      }
+    }
+  }
+
+  const hasPatches = Boolean(res.uiPatches && Object.keys(res.uiPatches).length > 0);
+  if (edited.size === 0 && !hasPatches) {
+    return { bytes: new Uint8Array(pdf), changed: false, alerts };
+  }
+
+  await assertNotSigned(pdf, `Running button action on '${fieldName}'`);
+  const post = applyFormattingAndCalculations(doc, edited, res.uiPatches);
+  if (post.alerts.length) alerts.push(...post.alerts);
+  return { bytes: await doc.save(), changed: true, alerts: [...new Set(alerts)] };
 }

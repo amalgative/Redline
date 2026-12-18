@@ -691,6 +691,10 @@ export function registerMarkupActions(): void {
     textStyle: z.enum(["highlight", "underline", "strikeout", "squiggly"]).optional(),
     rotation: z.number().optional(),
     angle: z.number().optional(),
+    assemblyId: z.string().nullable().optional(),
+    bimElementId: z.string().nullable().optional(),
+    bimPinId: z.string().nullable().optional(),
+    bimViewpointId: z.string().nullable().optional(),
     ...styleShape,
   });
 
@@ -705,6 +709,10 @@ export function registerMarkupActions(): void {
       const before = sceneOf(useSceneStore.getState(), dId).markups.find((m) => m.id === id);
       if (!before) throw new Error(`No markup ${id}`);
       const after = { ...before, ...patch } as Markup;
+      if (patch.assemblyId === null) delete (after as { assemblyId?: string }).assemblyId;
+      if (patch.bimElementId === null) delete (after as { bimElementId?: string }).bimElementId;
+      if (patch.bimPinId === null) delete (after as { bimPinId?: string }).bimPinId;
+      if (patch.bimViewpointId === null) delete (after as { bimViewpointId?: string }).bimViewpointId;
       history.execute(new ModifyMarkupsCommand(dId, [before], [after]));
       return { id };
     },

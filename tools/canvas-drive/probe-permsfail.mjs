@@ -29,6 +29,14 @@ import { open } from "./drive.mjs";
 const d = await open();
 const { page } = d;
 
+// If Properties is already open in the workspace, close it BEFORE injecting the fault so
+// mounting Properties AFTER the fault runs the hook's effect against the failing renderer.
+const propsAlreadyOpen = await page.evaluate(() => /File Properties/i.test(document.body.innerText) && /Producer/i.test(document.body.innerText));
+if (propsAlreadyOpen) {
+  await d.openPanel("Properties");
+  await page.waitForTimeout(400);
+}
+
 /**
  * ⚠ Fault injected at the RENDERER, not at the hook — the hook is the thing
  * under test. Patching `getPermissions` to reject is exactly what a damaged or
@@ -63,7 +71,7 @@ const seen = await page.evaluate(() => {
     claimsNone: /placed no restrictions/i.test(t),
     claimsRestricted: /author restricted this document/i.test(t),
     // proof the panel actually rendered, so an absent sentence is not an absent panel
-    panelUp: /Creator, Producer and the dates/i.test(t),
+    panelUp: /File Properties/i.test(t) && /Creator/i.test(t) && /Producer/i.test(t),
   };
 });
 console.log(`   [diag] ${JSON.stringify(seen)}`);

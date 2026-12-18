@@ -46,7 +46,7 @@ async function menu(top, ...items) {
     /* ⚠ Accessible names carry a chevron on parents, a shortcut on leaves that
        have one, and a leading ✓ when checked — all three cost this harness a
        first-contact failure earlier today. */
-    const row = page.getByRole("button", { name: new RegExp(`^✓?\\s*${items[i]}\\s*(▸)?(\\s+\\S+)?$`) }).first();
+    const row = page.getByRole("menuitem", { name: new RegExp(`^✓?\\s*${items[i]}\\s*(▸)?(\\s+\\S+)?$`) }).first();
     if (i < items.length - 1) await row.hover();
     else await row.click();
   }
@@ -121,6 +121,7 @@ async function protect({ owner, user, deny = [] }) {
 /* ── 1 · the door, and the permissions-only shape ─────────────────────────── */
 
 await menu("Automate", "Security…");
+await page.getByRole("button", { name: /^Protect$/ }).first().waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 d.check(
   (await page.getByRole("button", { name: /^Protect$/ }).count()) > 0,
   "Automate ▸ Security… opens a dialog with Protect",

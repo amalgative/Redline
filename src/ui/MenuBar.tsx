@@ -651,15 +651,8 @@ export function MenuBar() {
   }));
 
   /**
-   * One item per TOOL GROUP, in the user's toolbar order — Window ▸ Toolbars.
-   *
-   * ⚠⚠ **This replaced a `soon("Toolbar options — coming soon")` stub, and the
-   * state it drives has shipped the whole time.** `layout.toolGroups` is read by
-   * `panels/ToolsPanel.tsx` (`toolGroups[g.id] !== false`) and edited by
-   * `SettingsPanel`'s Toolbar section. The capability was reachable from
-   * Settings and from nowhere else — a menu that said "coming soon" about
-   * something already built, which is the inverse of the register's usual
-   * failure and just as misleading.
+   * One item per TOOL GROUP, in the user's toolbar order — Window ▸ Toolbars,
+   * followed by column width choices and a direct door to Interface ▸ Toolbar.
    *
    * ⚠ Absent id → VISIBLE. Only hidden groups are recorded (the schema says so),
    * so the check is `!== false` and never `=== true`.
@@ -689,6 +682,11 @@ export function MenuBar() {
     },
     { label: "2 Columns", checked: toolbarColumns === 2, action: () => setToolbarColumns(2) },
     { label: "3 Columns", checked: toolbarColumns === 3, action: () => setToolbarColumns(3) },
+    {
+      label: "Toolbar Options…",
+      separatorBefore: true,
+      action: () => shell.openSettings({ group: "Interface", sub: "Toolbar" }),
+    },
   ];
 
   // File ▸ Open Recent — the recent list (most-recent first) + Clear. Disabled
@@ -707,6 +705,7 @@ export function MenuBar() {
         { label: "New PDF…", shortcut: `${MOD}+N`, action: shell.newPdf },
         { label: "New from Template…", action: shell.newFromTemplate },
         { label: "Create PDF from Files…", action: shell.createFromFiles },
+        { label: "Create PDF from Scanner/Camera…", action: shell.fromScannerCamera },
         { label: "Open…", shortcut: `${MOD}+O`, action: shell.openDocument, separatorBefore: true },
         { label: "Open Recent", children: recentChildren },
         {
@@ -744,6 +743,7 @@ export function MenuBar() {
             { label: "Document (.docx)…", action: () => shell.exportAs("docx"), disabled: !hasDoc },
             { label: "Presentation (.pptx)…", action: () => shell.exportAs("pptx"), disabled: !hasDoc },
             { label: "Spreadsheet (.xlsx)…", action: () => shell.exportAs("xlsx"), disabled: !hasDoc },
+            { label: "Extract Schedule / Table…", action: shell.extractSchedules, disabled: !hasDoc },
             { label: "Text / HTML…", action: () => shell.exportAs("txt"), disabled: !hasDoc },
           ],
         },
@@ -997,6 +997,11 @@ export function MenuBar() {
         { label: "Number Pages…", separatorBefore: true, action: shell.numberPages, disabled: !hasDoc },
         { label: "Create Page Labels…", action: shell.createPageLabels, disabled: !hasDoc },
         {
+          label: "Title-Block Sheet Naming Wizard…",
+          action: () => bus.emit("titleblockWizard:open", undefined),
+          disabled: !hasDoc,
+        },
+        {
           // §269-271 — Add and Edit are the same dialog; which one you mean is
           // just whether the document already has one, so both open it and it
           // shows what is there. Remove is the dialog's own button.
@@ -1231,6 +1236,7 @@ export function MenuBar() {
          * against separately and registered in `sourceHygiene`'s UNBUILT.
          */
         { label: "Check Spelling…", action: shell.checkSpelling, disabled: !hasDoc },
+        { label: "Extract Schedule / Table…", action: shell.extractSchedules, disabled: !hasDoc },
         {
           label: "Flatten Markups…",
           separatorBefore: true,
@@ -1287,6 +1293,14 @@ export function MenuBar() {
                 : !hasDoc
                   ? "Open a document first"
                   : "Send signature fields via DocuSign",
+            },
+            {
+              label: "Request Signatures…",
+              action: () => bus.emit("sigreq:open", {}),
+              disabled: !hasDoc,
+              title: hasDoc
+                ? "Assign multi-signer signature requests and track completion"
+                : "Open a document first",
             },
             {
               label: "Manage Digital IDs…",
@@ -1678,6 +1692,7 @@ export function MenuBar() {
         { label: "Flatten Markups…", action: () => shell.batch("flatten") },
         { label: "Summary Report…", action: () => shell.batch("summary"), separatorBefore: true },
         { label: "Collect Form Data…", action: shell.collectFormData },
+        { label: "Build Submittal Package…", action: () => bus.emit("submittal:open", undefined) },
         { label: "Print…", action: () => shell.batch("print") },
       ],
     },

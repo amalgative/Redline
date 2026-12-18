@@ -171,11 +171,18 @@ export function parseChatMentions(body: string): ChatBodySegment[] {
 export function messageMentionsUser(body: string, currentUser?: string | null): boolean {
   const me = currentUser?.trim().toLowerCase();
   if (!me) return false;
-  const meToken = mentionTokenFor({ id: me, name: me }).toLowerCase();
+  const aliases = new Set<string>([me, mentionTokenFor({ id: me, name: me }).toLowerCase()]);
+  if (me.includes("@")) {
+    const local = me.split("@")[0]?.trim();
+    if (local && local.length >= 2) aliases.add(local);
+  }
+  for (const part of me.split(/[\s._-]+/)) {
+    if (part.length >= 2) aliases.add(part);
+  }
   for (const seg of parseChatMentions(body)) {
     if (seg.type !== "mention" || !seg.token) continue;
     const tok = seg.token.toLowerCase();
-    if (tok === me || tok === meToken) return true;
+    if (aliases.has(tok)) return true;
   }
   return false;
 }

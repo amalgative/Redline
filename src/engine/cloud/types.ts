@@ -5,7 +5,9 @@ export type CloudProviderKind =
   | "onedrive"
   | "dropbox"
   | "procore"
-  | "acc";
+  | "acc"
+  | "box"
+  | "projectwise";
 
 export const CLOUD_PROVIDER_LABELS: Record<CloudProviderKind, string> = {
   webdav: "WebDAV / Nextcloud / SharePoint DAV",
@@ -15,6 +17,8 @@ export const CLOUD_PROVIDER_LABELS: Record<CloudProviderKind, string> = {
   dropbox: "Dropbox",
   procore: "Procore Documents",
   acc: "Autodesk Construction Cloud (ACC)",
+  box: "Box",
+  projectwise: "ProjectWise (WSG / iTwin)",
 };
 
 /**

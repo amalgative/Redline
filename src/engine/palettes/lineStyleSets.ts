@@ -29,8 +29,7 @@
  * *"it will appear in the Style lists in the linestyles menu"*: a markup carries
  * `customLine`, a SNAPSHOT of the style (the owner's decision that a style is copied into each markup),
  * drawn by `lineStylePath.ts` — one walk for the canvas and the PDF writer. On
- * lines, polylines, polygons, rectangles and ellipses; measurements and arrows
- * keep the built-in styles.
+ * lines, polylines, polygons, rectangles, ellipses, arrows, and measurement markups.
  *
  * ⚠⚠ Why it waited, kept because the reason still governs how it was built. `MarkupStyle.lineStyle`
  * is a closed union of eight names (`scene/markup.ts`), and the one escape hatch

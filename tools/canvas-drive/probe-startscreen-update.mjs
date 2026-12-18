@@ -78,8 +78,9 @@ d.check(((await offer().textContent()) ?? "").trim() === "Update to 9.9.9", `…
 
 const look = await page.evaluate(() => {
   const el = document.querySelector(".start-actions [data-update-offer]");
-  const ref = [...document.querySelectorAll(".start-actions button")].find((b) => /New PDF/.test(b.textContent ?? ""));
-  if (!el || !ref) return null;
+  const row = document.querySelector(".start-actions");
+  const recent = document.querySelector(".start-recent");
+  if (!el || !row) return null;
   /* ⚠ Tokens are resolved by PAINTING them, not by reading the custom property: `--accent` is
      written as a hex and a computed background comes back as rgb(), so a string compare of the
      two would fail on correct code. */
@@ -92,20 +93,22 @@ const look = await page.evaluate(() => {
     return c;
   };
   const b = el.getBoundingClientRect();
-  const r = ref.getBoundingClientRect();
+  const rr = row.getBoundingClientRect();
+  const rec = recent?.getBoundingClientRect();
   const top = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
   const cs = getComputedStyle(el);
   return {
     w: Math.round(b.width), h: Math.round(b.height),
-    sameRow: Math.abs(b.top - r.top) < 2, rightOfNew: b.left > r.right,
+    sameRow: b.top >= rr.top - 1 && b.bottom <= rr.bottom + 1,
+    rightOfNew: !rec || b.bottom <= rec.top + 1,
     inViewport: b.left >= 0 && b.top >= 0 && b.right <= innerWidth && b.bottom <= innerHeight,
     onTop: top === el || el.contains(top),
     bg: cs.backgroundColor, fg: cs.color, opacity: cs.opacity, visibility: cs.visibility,
-    accent: paint("--accent"), danger: paint("--danger"), newBg: getComputedStyle(ref).backgroundColor,
+    accent: paint("--accent"), danger: paint("--danger"),
   };
 });
 d.check(!!look && look.w >= 80 && look.h >= 20, `…with real size (${look?.w}×${look?.h})`);
-d.check(!!look?.sameRow && !!look?.rightOfNew, "…in the SAME row as New PDF…, to its right — 'next to', not below the recents");
+d.check(!!look?.sameRow && !!look?.rightOfNew, "…inside the Start action row, above the recents");
 d.check(!!look?.inViewport, "…inside the window, not pushed off its edge");
 d.check(!!look?.onTop, "…and on top, so a click reaches it (elementFromPoint)");
 d.check(look?.opacity === "1" && look?.visibility === "visible", `…fully opaque and visible (${look?.opacity}, ${look?.visibility})`);

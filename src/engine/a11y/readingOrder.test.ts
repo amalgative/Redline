@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { TextRun } from "../render/PdfRenderer";
 import { buildReadingOrder } from "./readingOrder";
+import { useReadAloudStore } from "../../state/readAloudStore";
 
 test("buildReadingOrder groups adjacent lines into paragraphs and separates spaced headings", () => {
   const runs: TextRun[] = [
@@ -48,4 +49,33 @@ test("buildReadingOrder reads spanning title first, then left column top-to-bott
 test("buildReadingOrder returns empty array for empty or whitespace-only runs", () => {
   assert.deepEqual(buildReadingOrder([], 0), []);
   assert.deepEqual(buildReadingOrder([{ str: "   ", x: 10, y: 10, width: 10, height: 10 }], 0), []);
+});
+
+test("useReadAloudStore reorderPageBlock and resetPageOrder update indices and track active block", () => {
+  const blocks = buildReadingOrder(
+    [
+      { str: "First heading", x: 72, y: 740, width: 120, height: 18 },
+      { str: "Second paragraph", x: 72, y: 690, width: 140, height: 10 },
+      { str: "Third note", x: 72, y: 650, width: 110, height: 10 },
+    ],
+    0,
+  );
+  assert.equal(blocks.length, 3);
+  const st = useReadAloudStore.getState();
+  st.clearDocBlocks("doc-test");
+  st.setPageBlocks("doc-test", 0, blocks);
+  useReadAloudStore.setState({ docId: "doc-test", page: 0, blockIndex: 0 });
+
+  st.reorderPageBlock("doc-test", 0, 0, 2);
+  const reordered = useReadAloudStore.getState().getPageBlocks("doc-test", 0);
+  assert.equal(reordered[0]!.text, "Second paragraph");
+  assert.equal(reordered[0]!.index, 1);
+  assert.equal(reordered[2]!.text, "First heading");
+  assert.equal(reordered[2]!.index, 3);
+  assert.equal(useReadAloudStore.getState().blockIndex, 2);
+
+  st.resetPageOrder("doc-test", 0);
+  const reset = useReadAloudStore.getState().getPageBlocks("doc-test", 0);
+  assert.equal(reset.length, 0);
+  assert.equal(useReadAloudStore.getState().customOrderPages["doc-test:0"], undefined);
 });

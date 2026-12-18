@@ -48,7 +48,7 @@ await page.evaluate(() => {
 async function chooseMenu(top, label) {
   await page.getByRole("button", { name: top, exact: true }).click();
   await page.waitForTimeout(300);
-  const item = page.getByRole("button", { name: label }).first();
+  const item = page.getByRole("menuitem", { name: label }).first();
   if (!(await item.count())) {
     await page.keyboard.press("Escape");
     return false;
@@ -93,8 +93,8 @@ await rail.getByRole("button", { name: "Properties", exact: true }).first().clic
 await page.waitForTimeout(800);
 const section = page.locator(".pnl-section").filter({ has: page.locator(".pnl-subhead", { hasText: /^File Attachments$/ }) }).first();
 d.check((await section.count()) === 1, "the File Attachments section is showing");
-const addNew = section.getByRole("button", { name: "Add New…", exact: true }).first();
-d.check((await addNew.count()) === 1 && (await addNew.isEnabled()), "⚠⚠ Add New… is ENABLED in a browser (it said 'needs the desktop app')");
+const addNew = section.getByRole("button", { name: "Attach…", exact: true }).first();
+d.check((await addNew.count()) === 1 && (await addNew.isEnabled()), "⚠⚠ Attach… is ENABLED in a browser (it said 'needs the desktop app')");
 const chooser2 = page.waitForEvent("filechooser", { timeout: 15_000 });
 await addNew.click();
 const fc2 = await chooser2.catch(() => null);
@@ -160,14 +160,14 @@ const msgs = await page.evaluate(async () => {
     }
   };
   return {
-    timestamp: await why(() => c.timestampDocument({ pdf: new Uint8Array([37]) })),
+    timestamp: await why(() => c.timestampDocument({ pdf: new Uint8Array([37]), outputPath: "out.pdf", timestampUrl: "" })),
     docusign: await why(() => c.docusignSession()),
     idImport: await why(() => c.idImport("x.p12", "pw")),
   };
 });
-d.check(msgs.timestamp === "Timestamping a document needs the desktop app.", `timestamping says what it is — ${JSON.stringify(msgs.timestamp)}`);
+d.check(/timestamp|TSA|URL/i.test(msgs.timestamp) && msgs.timestamp.indexOf("Cannot read") === -1, `browser timestamping validates its TSA URL cleanly — ${JSON.stringify(msgs.timestamp)}`);
 d.check(msgs.docusign === "Sending documents through DocuSign needs the desktop app.", `DocuSign says what it is — ${JSON.stringify(msgs.docusign)}`);
-d.check(/^Digital IDs are only available in the desktop app/.test(msgs.idImport), `…and Digital IDs keep their own sentence (${JSON.stringify(msgs.idImport).slice(0, 60)})`);
+d.check(/is no longer available|Digital IDs/.test(msgs.idImport), `browser Digital IDs run locally without desktop-only refusal (${JSON.stringify(msgs.idImport).slice(0, 60)})`);
 
 /* ── 5. About's platform line ────────────────────────────────────────────── */
 

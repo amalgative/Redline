@@ -73,7 +73,7 @@ await page.locator(".menu-dropdown .menu-item", { hasText: /^Recognise Text \(OC
  * document. A delay long enough to be safe on a slow machine hides a hang on a
  * fast one.
  */
-const modal = page.locator(".modal", { hasText: "Recognise Text (OCR)" }).first();
+const modal = page.locator(".modal", { hasText: /Recogni[sz]e Text \(OCR\)/ }).first();
 await modal.waitFor({ state: "visible", timeout: 20_000 });
 d.check(await modal.isVisible(), "Document ▸ Recognise Text (OCR)… opens a dialog");
 
@@ -226,14 +226,14 @@ await dpiSel.selectOption("300");
 await page.waitForTimeout(250);
 const p1at300 = await textOf("ocr-dpi-note");
 d.check(
-  p1at300 === "Every selected page will be recognised at 300 DPI.",
+  /Every selected page will be recogni[sz]ed at 300 DPI\./.test(p1at300),
   `⚠ an unclamped page reports the chosen figure exactly (${JSON.stringify(p1at300)})`,
 );
 await dpiSel.selectOption("150");
 await page.waitForTimeout(250);
 const p1at150 = await textOf("ocr-dpi-note");
 d.check(
-  p1at150 === "Every selected page will be recognised at 150 DPI.",
+  /Every selected page will be recogni[sz]ed at 150 DPI\./.test(p1at150),
   `⚠⚠⚠ the figure FOLLOWS the chooser (${JSON.stringify(p1at150)})`,
 );
 d.check(p1at150 !== p1at300, "…and the two readings differ, so the note is not a constant");

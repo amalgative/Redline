@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AddMarkupCommand, ModifyMarkupsCommand } from "../engine/commands/markupCommands";
 import { history } from "../engine/commands/history";
 import { redoActive, undoActive } from "../engine/commands/undoRouting";
@@ -12,15 +12,17 @@ import {
 } from "../engine/scene/markupAudio";
 import { addPhotoToMarkup } from "../engine/scene/markupPhotos";
 import { addVideoToMarkup } from "../engine/scene/markupVideo";
+import { saveOfflineFieldPack } from "../engine/pwa/offlineFieldPack";
 import { currentAuthor } from "../state/authorStore";
 import { useDocumentsStore } from "../state/documentsStore";
+import { useLayoutStore } from "../state/layoutStore";
 import { usePwaStore } from "../state/pwaStore";
 import { sceneOf, useSceneStore } from "../state/sceneStore";
 import { useSettingsStore } from "../state/settingsStore";
 import { hasTauri } from "../ipc/commands";
 import { bus } from "../ipc/bus";
-import { useHuddleStore } from "./huddleSession";
-import { usePlanroomStore } from "./planroomSession";
+import { retryHuddleSync, useHuddleStore } from "./huddleSession";
+import { retryPlanroomSync, usePlanroomStore } from "./planroomSession";
 import { CameraCaptureButton, VideoCaptureButton, useVoiceRecorder } from "./MediaCaptureControls";
 
 const FIELD_TOOLS = [
@@ -44,6 +46,8 @@ export function FieldQuickBar({
   onError: (msg: string) => void;
 }) {
   const activeTool = useSceneStore((s) => s.activeTool);
+  const activeDoc = useDocumentsStore((s) => s.documents.find((d) => d.id === s.activeDocId) ?? null);
+  const markupsCollapsed = useLayoutStore((s) => s.markupsCollapsed);
   const stylusOnlyDraw = useSettingsStore((s) => s.settings.behavior.stylusOnlyDraw);
   const pwaOffline = usePwaStore((s) => s.isOffline);
   const pwaCanInstall = usePwaStore((s) => s.canInstall);
@@ -53,6 +57,20 @@ export function FieldQuickBar({
     Object.values(planroomRooms).reduce((n, r) => n + (r.queuedCount ?? 0), 0) +
     Object.values(huddleRooms).reduce((n, r) => n + (r.queuedCount ?? 0), 0);
   const [liveStatus, setLiveStatus] = useState("");
+  const [collapsed, setCollapsed] = useState(false);
+
+  useEffect(() => {
+    const onOnline = () => {
+      if (queuedTotal <= 0) return;
+      retryPlanroomSync();
+      retryHuddleSync();
+      const msg = `Back online — syncing ${queuedTotal} queued field edit${queuedTotal === 1 ? "" : "s"}.`;
+      setLiveStatus(msg);
+      onNotice(msg);
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [queuedTotal, onNotice]);
 
   const attachMediaToTarget = async (
     kind: "photo" | "voice" | "video",
@@ -112,72 +130,173 @@ export function FieldQuickBar({
     void attachMediaToTarget("voice", (m) => addAudioToMarkup(m, clip));
   });
 
+  const currentPage = activeDoc?.currentPage ?? 0;
+  const pageCount = activeDoc?.pageCount ?? 0;
+
   return (
     <>
-      <div className="field-bar" role="toolbar" aria-label="Field quick actions" data-testid="field-quick-bar">
-        {FIELD_TOOLS.map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            className={`tool${activeTool === id ? " sel" : ""}`}
-            aria-pressed={activeTool === id}
-            onClick={() => useSceneStore.getState().setActiveTool(id)}
-          >
-            {label}
-          </button>
-        ))}
-        <CameraCaptureButton
-          label="📷 Photo"
-          title="Capture photo onto selected markup (or drop a field flag)"
-          onCaptured={(ph) => void attachMediaToTarget("photo", (m) => addPhotoToMarkup(m, ph))}
-          onError={(msg) => onError(msg)}
-        />
+      <div
+        className={collapsed ? "field-bar field-bar--collapsed" : "field-bar"}
+        role="toolbar"
+        aria-label="Field quick actions"
+        data-testid="field-quick-bar"
+      >
         <button
           type="button"
-          className={`tool${voice.recording ? " sel" : ""}`}
-          aria-pressed={voice.recording}
-          disabled={voice.busy}
-          title={
-            voice.recording
-              ? "Stop recording voice note"
-              : "Record voice note onto selected markup (or drop a field flag)"
-          }
-          onClick={() => {
-            if (voice.recording) voice.stop();
-            else void voice.start();
-          }}
+          className="tool"
+          data-testid="field-quickbar-toggle"
+          title={collapsed ? "Expand field toolbar" : "Collapse field toolbar"}
+          onClick={() => setCollapsed((v) => !v)}
         >
-          {voice.recording
-            ? `■ ${formatAudioDuration(voice.elapsedSec)}/${formatAudioDuration(MAX_VOICE_NOTE_SECONDS)}`
-            : voice.busy
-              ? "Saving…"
-              : "🎙 Voice"}
+          {collapsed ? "Field Bar ▸" : "▾ Hide"}
         </button>
-        <VideoCaptureButton
-          label="🎥 Video"
-          title="Capture or attach video clip onto selected markup (or drop a field flag)"
-          onCaptured={(clip) => void attachMediaToTarget("video", (m) => addVideoToMarkup(m, clip))}
-          onError={(msg) => onError(msg)}
-        />
-        <button type="button" className="tool" onClick={() => undoActive()}>
-          Undo
-        </button>
-        <button type="button" className="tool" onClick={() => redoActive()}>
-          Redo
-        </button>
-        <button
-          type="button"
-          className={`tool${stylusOnlyDraw ? " sel" : ""}`}
-          aria-pressed={stylusOnlyDraw}
-          title="Stylus-only drawing (finger pans)"
-          onClick={() =>
-            useSettingsStore
-              .getState()
-              .update((s) => ({ ...s, behavior: { ...s.behavior, stylusOnlyDraw: !s.behavior.stylusOnlyDraw } }))
-          }
-        >
-          {stylusOnlyDraw ? "Stylus Lock: On" : "Stylus Lock"}
-        </button>
+        {!collapsed && activeDoc && pageCount > 0 && (
+          <span className="field-bar-page">
+            <button
+              type="button"
+              className="tool"
+              aria-label="Previous page"
+              disabled={currentPage <= 0}
+              onClick={() => useDocumentsStore.getState().setCurrentPage(activeDoc.id, Math.max(0, currentPage - 1))}
+            >
+              ‹
+            </button>
+            <span className="hint">
+              {currentPage + 1}/{pageCount}
+            </span>
+            <button
+              type="button"
+              className="tool"
+              aria-label="Next page"
+              disabled={currentPage >= pageCount - 1}
+              onClick={() =>
+                useDocumentsStore.getState().setCurrentPage(activeDoc.id, Math.min(pageCount - 1, currentPage + 1))
+              }
+            >
+              ›
+            </button>
+          </span>
+        )}
+        {!collapsed && (
+          <>
+            {FIELD_TOOLS.map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className={`tool${activeTool === id ? " sel" : ""}`}
+                aria-pressed={activeTool === id}
+                onClick={() => useSceneStore.getState().setActiveTool(id)}
+              >
+                {label}
+              </button>
+            ))}
+            <CameraCaptureButton
+              label="📷 Photo"
+              title="Capture photo onto selected markup (or drop a field flag)"
+              onCaptured={(ph) => void attachMediaToTarget("photo", (m) => addPhotoToMarkup(m, ph))}
+              onError={(msg) => onError(msg)}
+            />
+            <button
+              type="button"
+              className={`tool${voice.recording ? " sel" : ""}`}
+              aria-pressed={voice.recording}
+              disabled={voice.busy}
+              title={
+                voice.recording
+                  ? "Stop recording voice note"
+                  : "Record voice note onto selected markup (or drop a field flag)"
+              }
+              onClick={() => {
+                if (voice.recording) voice.stop();
+                else void voice.start();
+              }}
+            >
+              {voice.recording
+                ? `■ ${formatAudioDuration(voice.elapsedSec)}/${formatAudioDuration(MAX_VOICE_NOTE_SECONDS)}`
+                : voice.busy
+                  ? "Saving…"
+                  : "🎙 Voice"}
+            </button>
+            <VideoCaptureButton
+              label="🎥 Video"
+              title="Capture or attach video clip onto selected markup (or drop a field flag)"
+              onCaptured={(clip) => void attachMediaToTarget("video", (m) => addVideoToMarkup(m, clip))}
+              onError={(msg) => onError(msg)}
+            />
+            <button type="button" className="tool" onClick={() => undoActive()}>
+              Undo
+            </button>
+            <button type="button" className="tool" onClick={() => redoActive()}>
+              Redo
+            </button>
+            <button
+              type="button"
+              className={`tool${stylusOnlyDraw ? " sel" : ""}`}
+              aria-pressed={stylusOnlyDraw}
+              title="Stylus-only drawing (finger pans)"
+              onClick={() =>
+                useSettingsStore
+                  .getState()
+                  .update((s) => ({ ...s, behavior: { ...s.behavior, stylusOnlyDraw: !s.behavior.stylusOnlyDraw } }))
+              }
+            >
+              {stylusOnlyDraw ? "Stylus Lock: On" : "Stylus Lock"}
+            </button>
+            <button
+              type="button"
+              className={`tool${!markupsCollapsed ? " sel" : ""}`}
+              aria-pressed={!markupsCollapsed}
+              title="Toggle Markups List bottom sheet"
+              onClick={() => useLayoutStore.getState().setMarkupsCollapsed(!markupsCollapsed)}
+            >
+              Markups
+            </button>
+            <button
+              type="button"
+              className="tool"
+              title="Open Pages sidebar panel"
+              onClick={() => bus.emit("panel:open", { id: "pages" })}
+            >
+              Panels
+            </button>
+            <button
+              type="button"
+              className="tool"
+              data-testid="field-save-offline-btn"
+              disabled={!activeDoc}
+              title="Pin the active drawing set to IndexedDB for offline field walk use"
+              onClick={() => {
+                void (async () => {
+                  const d = useDocumentsStore.getState().getActive();
+                  const rt = d ? docRegistry.get(d.id) : undefined;
+                  if (!d || !rt) {
+                    onError("Open a document first.");
+                    return;
+                  }
+                  try {
+                    const markups = sceneOf(useSceneStore.getState(), d.id).markups;
+                    const punchCount = markups.filter((m) => !!m.punch).length;
+                    const pack = await saveOfflineFieldPack({
+                      id: d.path || d.id,
+                      name: d.name,
+                      pageCount: d.pageCount,
+                      bytes: rt.pdfBytes,
+                      markupsJson: JSON.stringify(markups),
+                      punchCount,
+                    });
+                    const msg = `Pinned ${pack.name} (${pack.pageCount} pages${punchCount ? `, ${punchCount} punch` : ""}) for offline field use.`;
+                    setLiveStatus(msg);
+                    onNotice(msg);
+                  } catch (e) {
+                    onError(e instanceof Error ? e.message : String(e));
+                  }
+                })();
+              }}
+            >
+              Save Offline
+            </button>
+          </>
+        )}
         {voice.error && (
           <span style={{ color: "var(--danger)", fontSize: 11 }}>{voice.error}</span>
         )}

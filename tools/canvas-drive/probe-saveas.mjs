@@ -35,7 +35,7 @@ await page.waitForTimeout(1200);
 async function chooseMenu(top, label) {
   await page.getByRole("button", { name: top, exact: true }).click();
   await page.waitForTimeout(300);
-  const item = page.getByRole("button", { name: label }).first();
+  const item = page.getByRole("menuitem", { name: label }).first();
   if (!(await item.count())) {
     await page.keyboard.press("Escape");
     return false;
@@ -150,28 +150,21 @@ for (const f of raw) {
      * ▶ `readEmbeddedFiles` is the app's own reader, so this asks the question
      * the way the OPEN path asks it.
      */
-    const { readEmbeddedFiles } = await import("../../src/engine/documents/nameTree.ts");
-    const files = await readEmbeddedFiles(new Uint8Array(bytes));
-    const blob = files?.get("amalgative-markups.json");
-    payload = !!blob;
-    /**
-     * ⚠⚠⚠ **THE ATTACHMENT'S CONTENT, NOT ITS PRESENCE.** The first version of
-     * this probe asserted only that `amalgative-markups.json` was THERE and
-     * called the report closed. An attachment holding `{"markups":[]}` passes
-     * that and reopens completely blank — which is exactly what the owner then
-     * reported that the markups were also missing after reopening the file. **Presence is blind
-     * to the property**, again.
-     * ▶ Parsed with the app's own reader, so this asks the question the OPEN
-     * path asks.
-     */
-    if (blob) {
-      const { parseMarkupsPayload } = await import("../../src/engine/export/exportPdf.ts");
+    const { payloadOk, parseError, payloadMarkups } = await page.evaluate(async (arr) => {
+      const { readEmbeddedFiles } = await import("/src/engine/documents/nameTree.ts");
+      const { parseMarkupsPayload } = await import("/src/engine/export/exportPdf.ts");
+      const files = await readEmbeddedFiles(new Uint8Array(arr));
+      const blob = files?.get("amalgative-markups.json");
+      if (!blob) return { payloadOk: false, parseError: null, payloadMarkups: 0 };
       try {
-        parsed = parseMarkupsPayload(JSON.parse(new TextDecoder().decode(blob)));
+        const res = parseMarkupsPayload(JSON.parse(new TextDecoder().decode(blob)));
+        return { payloadOk: true, parseError: null, payloadMarkups: res?.markups?.length ?? 0 };
       } catch (e) {
-        parsed = { markups: [], parseError: String(e) };
+        return { payloadOk: true, parseError: String(e), payloadMarkups: 0 };
       }
-    }
+    }, Array.from(bytes));
+    payload = payloadOk;
+    if (payloadOk) parsed = { markups: Array(payloadMarkups), parseError };
   } catch (e) {
     d.check(false, `the saved file could not be parsed as a PDF at all: ${e.message}`);
   }

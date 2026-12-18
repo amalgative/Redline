@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { defaultSheetDescription, describeTagRefusal, readTagFacts, saveTaggedCopy, type TagFacts, type TaggedCopy } from "../engine/a11y/tagDocument";
+import { defaultSheetDescription, describeTagRefusal, readTagFacts, type TagFacts, type TaggedCopy } from "../engine/a11y/tagDocument";
+import { saveTaggedCopyAsync } from "../engine/a11y/autoTagWorker";
 import type { StreamRect } from "../engine/a11y/segmentPageStream";
-import { DESCRIPTION_IS_YOURS, FIGURE_COST, STREAM_ORDER_NOTE, describeTaggedCopy, someOf } from "../engine/a11y/tagText";
+import { DESCRIPTION_IS_YOURS, FIGURE_COST, HEURISTIC_TAG_NOTE, STREAM_ORDER_NOTE, describeTaggedCopy, someOf } from "../engine/a11y/tagText";
+import { useDocumentsStore } from "../state/documentsStore";
+import { useReadAloudStore } from "../state/readAloudStore";
+import { loadReadingOrderForPage } from "../engine/a11y/speechController";
+import type { ReadingBlock } from "../engine/a11y/readingOrder";
 import { useModalEscape } from "./useModalEscape";
 
 /**
@@ -34,7 +39,7 @@ interface Props {
   titleBlockRect?: StreamRect | null;
   onPickTitleBlock?: () => void;
   onClearTitleBlock?: () => void;
-  readTitleBlockTexts?: (rect: StreamRect) => Promise<string[]>;
+  readTitleBlockTexts?: (rect: StreamRect, limit?: number) => Promise<string[]>;
   onSave: (bytes: Uint8Array, suggestedName: string) => void;
   onClose: () => void;
 }
@@ -68,7 +73,11 @@ export function TaggedCopyDialog({
   const [titleIsFileName, setTitleIsFileName] = useState(false);
   const [descriptions, setDescriptions] = useState<Record<number, string>>({});
   const [exposeTextRuns, setExposeTextRuns] = useState(true);
+  const [autoTagStructure, setAutoTagStructure] = useState(false);
   const [titleBlockSample, setTitleBlockSample] = useState<string>("");
+  const [sheetFilter, setSheetFilter] = useState("");
+  const [sheetPage, setSheetPage] = useState(0);
+  const [fillingTitleBlock, setFillingTitleBlock] = useState(false);
   const started = useRef(false);
   const stem = documentName.replace(/\.pdf$/i, "");
 
@@ -78,7 +87,7 @@ export function TaggedCopyDialog({
       return;
     }
     let cancelled = false;
-    void readTitleBlockTexts(titleBlockRect).then((texts) => {
+    void readTitleBlockTexts(titleBlockRect, 3).then((texts) => {
       if (cancelled) return;
       const sample = texts.find((t) => t.trim())?.trim() ?? "";
       setTitleBlockSample(sample);
@@ -99,6 +108,8 @@ export function TaggedCopyDialog({
     setPhase({ kind: "reading" });
     setLang("");
     setDescriptions({});
+    setSheetFilter("");
+    setSheetPage(0);
     void (async () => {
       try {
         const input = await bake();
@@ -128,14 +139,29 @@ export function TaggedCopyDialog({
     const { input, facts, labels } = phase;
     setPhase({ kind: "tagging", input, facts, labels });
     try {
+      const customOrderByPage: Record<number, readonly ReadingBlock[]> = {};
+      if (autoTagStructure) {
+        const activeId = useDocumentsStore.getState().activeDocId;
+        if (activeId) {
+          const ra = useReadAloudStore.getState();
+          for (let i = 0; i < labels.length; i++) {
+            const key = `${activeId}:${i}`;
+            if (ra.customOrderPages[key] && ra.blocksByPage[key]?.length) {
+              customOrderByPage[i] = ra.blocksByPage[key]!;
+            }
+          }
+        }
+      }
       const titleBlockTexts =
         titleBlockRect && readTitleBlockTexts ? await readTitleBlockTexts(titleBlockRect) : undefined;
-      const r = await saveTaggedCopy(exact(input), {
+      const r = await saveTaggedCopyAsync(exact(input), {
         lang,
         title,
         pageLabels: labels,
         sheetDescriptions: labels.map((_, i) => descriptions[i] ?? ""),
-        exposeTextRuns: exposeTextRuns || Boolean(titleBlockRect),
+        exposeTextRuns: exposeTextRuns || autoTagStructure || Boolean(titleBlockRect),
+        autoTagStructure: autoTagStructure && !titleBlockRect,
+        ...(Object.keys(customOrderByPage).length > 0 ? { customOrderByPage } : {}),
         ...(titleBlockRect ? { titleBlockRect, titleBlockTexts } : {}),
       });
       if (r.ok) setPhase({ kind: "done", copy: r.copy, labels });
@@ -204,23 +230,137 @@ export function TaggedCopyDialog({
                   : "Announced instead of the file name."}
               </p>
 
+              <div className="pnl-note" data-testid="tagcopy-preflight-summary">
+                <strong>Pre-Check:</strong> {form.labels.length} sheet{form.labels.length === 1 ? "" : "s"} ·{" "}
+                {lang.trim() ? `Lang: ${lang.trim()}` : "Language missing"} ·{" "}
+                {title.trim() ? "Title set" : "Title missing"} ·{" "}
+                {Object.keys(useReadAloudStore.getState().customOrderPages).length} custom reading-order page
+                {Object.keys(useReadAloudStore.getState().customOrderPages).length === 1 ? "" : "s"}
+              </div>
               <p className="hint" data-tagcopy-yours>
                 <strong>Sheet descriptions</strong> — {DESCRIPTION_IS_YOURS}
               </p>
-              <div className="opt-list" data-tagcopy-sheets>
-                {form.labels.map((label, i) => (
-                  <label className="frow" key={i}>
-                    <span>{label}</span>
-                    <input
-                      value={descriptions[i] ?? ""}
-                      disabled={busy}
-                      placeholder={defaultSheetDescription(label)}
-                      aria-label={`Description of sheet ${label}`}
-                      onChange={(e) => setDescriptions((d) => ({ ...d, [i]: e.target.value }))}
-                    />
-                  </label>
-                ))}
+              <div className="pnl-toolbar" style={{ flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
+                <button
+                  type="button"
+                  className="tool"
+                  data-testid="tagcopy-edit-reading-order"
+                  disabled={busy}
+                  onClick={() => {
+                    const active = useDocumentsStore.getState().getActive();
+                    if (active) {
+                      void loadReadingOrderForPage(active.id, Math.max(0, active.currentPage ?? 0));
+                      useReadAloudStore.getState().setReadingOrderVisible(true);
+                    }
+                    onClose();
+                  }}
+                >
+                  Edit Reading Order on Sheet…
+                </button>
+                <button
+                  type="button"
+                  className="tool"
+                  disabled={busy || undescribed === 0}
+                  data-tagcopy-fill-labels
+                  onClick={() => {
+                    setDescriptions((prev) => {
+                      const next = { ...prev };
+                      for (let i = 0; i < form.labels.length; i++) {
+                        if (!(next[i] ?? "").trim()) {
+                          next[i] = defaultSheetDescription(form.labels[i]!);
+                        }
+                      }
+                      return next;
+                    });
+                  }}
+                >
+                  Fill Empty from Sheet Labels
+                </button>
+                {titleBlockRect && readTitleBlockTexts && (
+                  <button
+                    type="button"
+                    className="tool"
+                    disabled={busy || fillingTitleBlock || undescribed === 0}
+                    data-tagcopy-fill-titleblock
+                    onClick={() => {
+                      if (!readTitleBlockTexts || !titleBlockRect) return;
+                      setFillingTitleBlock(true);
+                      void readTitleBlockTexts(titleBlockRect)
+                        .then((texts) => {
+                          setDescriptions((prev) => {
+                            const next = { ...prev };
+                            for (let i = 0; i < form.labels.length; i++) {
+                              if ((next[i] ?? "").trim()) continue;
+                              const tb = (texts[i] ?? "").replace(/\s+/g, " ").trim();
+                              if (tb) next[i] = tb.slice(0, 140);
+                            }
+                            return next;
+                          });
+                        })
+                        .finally(() => setFillingTitleBlock(false));
+                    }}
+                  >
+                    {fillingTitleBlock ? "Reading Title Blocks…" : "Fill Empty from Title Block"}
+                  </button>
+                )}
+                {form.labels.length > 25 && (
+                  <input
+                    type="search"
+                    value={sheetFilter}
+                    disabled={busy}
+                    placeholder="Filter sheets…"
+                    aria-label="Filter sheet list"
+                    onChange={(e) => {
+                      setSheetFilter(e.target.value);
+                      setSheetPage(0);
+                    }}
+                    style={{ marginLeft: "auto", minWidth: 140 }}
+                  />
+                )}
               </div>
+              {(() => {
+                const PER_PAGE = 25;
+                const q = sheetFilter.trim().toLowerCase();
+                const indexed = form.labels
+                  .map((label, index) => ({ label, index }))
+                  .filter((item) => !q || item.label.toLowerCase().includes(q) || (descriptions[item.index] ?? "").toLowerCase().includes(q));
+                const totalPages = Math.max(1, Math.ceil(indexed.length / PER_PAGE));
+                const curPage = Math.min(sheetPage, totalPages - 1);
+                const slice = indexed.slice(curPage * PER_PAGE, (curPage + 1) * PER_PAGE);
+                return (
+                  <>
+                    <div className="opt-list" data-tagcopy-sheets>
+                      {slice.map(({ label, index }) => (
+                        <label className="frow" key={index}>
+                          <span>{label}</span>
+                          <input
+                            value={descriptions[index] ?? ""}
+                            disabled={busy}
+                            placeholder={defaultSheetDescription(label)}
+                            aria-label={`Description of sheet ${label}`}
+                            onChange={(e) => setDescriptions((d) => ({ ...d, [index]: e.target.value }))}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                    {indexed.length > PER_PAGE && (
+                      <div className="pnl-toolbar" style={{ justifyContent: "space-between", marginTop: 4 }}>
+                        <span className="hint">
+                          Showing {curPage * PER_PAGE + 1}–{Math.min((curPage + 1) * PER_PAGE, indexed.length)} of {indexed.length}
+                        </span>
+                        <div className="pnl-toolbar" style={{ gap: 4 }}>
+                          <button type="button" className="tool" disabled={busy || curPage <= 0} onClick={() => setSheetPage(curPage - 1)}>
+                            Prev
+                          </button>
+                          <button type="button" className="tool" disabled={busy || curPage >= totalPages - 1} onClick={() => setSheetPage(curPage + 1)}>
+                            Next
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
               <p className="hint" data-tagcopy-undescribed>
                 {undescribed === 0
                   ? "Every sheet has a description."
@@ -276,9 +416,27 @@ export function TaggedCopyDialog({
                 </div>
               )}
 
+              <label className="frow">
+                <span>Auto-Tag Structure</span>
+                <label className="pnl-check">
+                  <input
+                    type="checkbox"
+                    data-tagcopy-autotag
+                    checked={autoTagStructure && !titleBlockRect}
+                    disabled={busy || Boolean(titleBlockRect)}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setAutoTagStructure(checked);
+                      if (checked) setExposeTextRuns(true);
+                    }}
+                  />
+                  <span>Infer headings (/H1–/H3), lists, tables, reading order &amp; header/footer /Artifact</span>
+                </label>
+              </label>
+
               {/* ⚠⚠ THE HONEST HALF, before anything is written: what tagging does and does not do. */}
               <p className="hint" data-tagcopy-limits>
-                ⚠ {exposeTextRuns || titleBlockRect ? STREAM_ORDER_NOTE : `${FIGURE_COST} Headings, reading order and tables are not generated: they say what a document MEANS, and a guessed one is read aloud as fact.`}
+                ⚠ {autoTagStructure && !titleBlockRect ? HEURISTIC_TAG_NOTE : exposeTextRuns || titleBlockRect ? STREAM_ORDER_NOTE : `${FIGURE_COST} Headings, reading order and tables are not generated: they say what a document MEANS, and a guessed one is read aloud as fact.`}
               </p>
               {phase.kind === "tagging" && <p className="hint">Tagging…</p>}
             </div>

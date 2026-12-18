@@ -7,12 +7,14 @@ import { COLOR_FIELD_TEXT } from "./colorFieldText";
 import {
   allMarkups,
   pairByIndex,
+  pairByLabel,
   runCompare,
   summarize,
   type CompareRun,
   type CompareSummary,
   type PagePair,
 } from "../engine/compare/compareRun";
+import { docRegistry, ensurePageLabels } from "../engine/documents/registry";
 import { openDocSource } from "../engine/compare/rasterSource";
 import { useRegistrationStore, TOTAL_POINTS } from "../state/registrationStore";
 import { alignmentTolerance, isNearIdentity } from "../engine/compare/registration";
@@ -102,6 +104,8 @@ export function CompareDocumentsDialog({
   const [scope, setScope] = useState<Scope>("current");
   const [sensitivity, setSensitivity] = useState<Sensitivity>("normal");
   const [autoAlign, setAutoAlign] = useState(true);
+  const [matchByLabel, setMatchByLabel] = useState(false);
+  const [labelsTick, setLabelsTick] = useState(0);
   const [style, setStyle] = useState<CloudStyle>(DEFAULT_CLOUD_STYLE);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [summary, setSummary] = useState<CompareSummary | null>(null);
@@ -155,11 +159,30 @@ export function CompareDocumentsDialog({
   const oPage = Math.min(Math.max(1, originalPage), original?.pageCount ?? 1);
   const rPage = Math.min(Math.max(1, revisedPage), revised?.pageCount ?? 1);
 
+  useEffect(() => {
+    if (!open || !matchByLabel || !originalId || !revisedId) return;
+    let alive = true;
+    void Promise.all([ensurePageLabels(originalId), ensurePageLabels(revisedId)]).then(() => {
+      if (alive) setLabelsTick((n) => n + 1);
+    });
+    return () => { alive = false; };
+  }, [open, matchByLabel, originalId, revisedId]);
+
   const pairing = useMemo((): { pairs: PagePair[]; unpaired: number } => {
     if (!original || !revised) return { pairs: [], unpaired: 0 };
-    if (scope === "all") return pairByIndex(original.pageCount, revised.pageCount);
+    if (scope === "all") {
+      if (matchByLabel) {
+        return pairByLabel(
+          docRegistry.get(original.id)?.pageLabels,
+          original.pageCount,
+          docRegistry.get(revised.id)?.pageLabels,
+          revised.pageCount,
+        );
+      }
+      return pairByIndex(original.pageCount, revised.pageCount);
+    }
     return { pairs: [{ original: oPage - 1, revised: rPage - 1 }], unpaired: 0 };
-  }, [original, revised, scope, oPage, rPage]);
+  }, [original, revised, scope, oPage, rPage, matchByLabel, labelsTick]);
 
   // Comparing a page with itself is the one combination that cannot mean
   // anything, and it is easy to arrive at by accident with one document open.
@@ -220,6 +243,7 @@ export function CompareDocumentsDialog({
         revised: openDocSource(revised.id, revised.pageCount),
         pages: pairing.pairs,
         diff: { ...SENSITIVITY[sensitivity], maxShift: autoAlign ? 24 : 0 },
+        autoAlign,
         style,
         // §171 — the user's stated correspondence. `runCompare` inverts it and
         // carries it into raster pixels itself.
@@ -335,12 +359,25 @@ export function CompareDocumentsDialog({
               ]}
             />
           </label>
-          <Toggle
-            label="Align pages automatically"
-            checked={autoAlign}
-            onChange={setAutoAlign}
-            note="Corrects a small offset between the two plots before comparing."
-          />
+          <div data-testid="compare-auto-align">
+            <Toggle
+              label="Align pages automatically"
+              checked={autoAlign}
+              onChange={setAutoAlign}
+              note="Corrects a small offset between the two plots before comparing."
+            />
+          </div>
+          <div data-testid="compare-match-labels">
+            <Toggle
+              label="Match sheets by page label"
+              checked={matchByLabel}
+              onChange={(next) => {
+                setMatchByLabel(next);
+                if (next) setScope("all");
+              }}
+              note="Pairs shifted sheet revisions across documents using embedded PDF page labels."
+            />
+          </div>
 
           <div className="frow">
             <span>Cloud colors</span>

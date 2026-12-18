@@ -5,8 +5,10 @@ import { EMPTY_DOC_LINKS } from "../links/links";
 import { EMPTY_DOC_SPACES } from "../spaces/spaces";
 import { EMPTY_STITCH } from "../pages/stitchDoc";
 import { remapCalibration } from "../measure/calibration";
+import { captureQuantitySnapshot, computeQuantityDelta, type QuantityDeltaRow } from "../measure/quantityAudit";
 import { remapToPageSubset } from "../pages/pageSubset";
-import type { RectangleMarkup } from "../scene/markup";
+import { scaleMarkupsAbout } from "../scene/transform";
+import type { Markup, RectangleMarkup } from "../scene/markup";
 import { addMarkupAnnotations } from "../export/pdfAnnots";
 import { bakePageLabels, drawWatermark, matrixForPage } from "../export/pdf/decorations";
 import { attachPayload, EMPTY_CALIBRATION, readMarkupsPayload, type MarkupsPayload } from "../export/pdf/payload";
@@ -30,6 +32,8 @@ export interface BatchSlipOptions {
   keepSuperseded?: boolean;
   /** Keep existing PDF annotations & editable markup payload on replaced sheets (default true). */
   preserveMarkups?: boolean;
+  /** Resize replaced sheet to the replacement's page dimensions and scale preserved markups proportionally. */
+  resizeToReplacement?: boolean;
   /** Automatically cloud detected visual differences on replaced pages (requires diffPage). */
   autoCloudDiffs?: boolean;
   /** Optional host-supplied page diff callback returning clouds in canonical points on `outPage`. */
@@ -40,6 +44,44 @@ export interface PageReplacementPlan {
   targetPage: number;
   replacement: BatchInput;
   replacementPage: number;
+}
+
+export interface SlipPageResize {
+  oldWidth: number;
+  oldHeight: number;
+  newWidth: number;
+  newHeight: number;
+}
+
+export interface SlipSheetResult {
+  bytes: Uint8Array;
+  replaced: number;
+  kept: number;
+  supersededAdded: number;
+  cloudsAdded: number;
+  quantityDelta?: QuantityDeltaRow[];
+  quantityBaselineLabel?: string;
+}
+
+/**
+ * Proportionally scale preserved markups on pages whose replacement sheets changed
+ * dimensions so markups stay registered cleanly after slip-sheeting.
+ */
+export function transformMarkupsForPageResize(
+  markups: readonly Markup[],
+  resizes: ReadonlyMap<number, SlipPageResize>,
+): Markup[] {
+  if (resizes.size === 0 || markups.length === 0) return [...markups];
+  return markups.map((m) => {
+    const r = resizes.get(m.page);
+    if (!r || r.oldWidth <= 0 || r.oldHeight <= 0) return m;
+    const sx = r.newWidth / r.oldWidth;
+    const sy = r.newHeight / r.oldHeight;
+    if (!Number.isFinite(sx) || !Number.isFinite(sy) || (Math.abs(sx - 1) < 1e-4 && Math.abs(sy - 1) < 1e-4)) {
+      return m;
+    }
+    return scaleMarkupsAbout([m], { x: 0, y: 0 }, sx, sy)[0] ?? m;
+  });
 }
 
 function decodePdfText(val: unknown): string {
@@ -171,7 +213,7 @@ export async function slipSheetDocument(
   targetBytes: Uint8Array,
   plan: readonly PageReplacementPlan[],
   opts: BatchSlipOptions = {},
-): Promise<{ bytes: Uint8Array; replaced: number; kept: number; supersededAdded: number; cloudsAdded: number }> {
+): Promise<SlipSheetResult> {
   const preserveMarkups = opts.preserveMarkups ?? true;
   const keepSuperseded = opts.keepSuperseded ?? false;
 
@@ -215,6 +257,7 @@ export async function slipSheetDocument(
 
   // Replace content on matched target pages (preserving or clearing existing /Annots).
   const pagesBeforeInsert = doc.getPages();
+  const pageResizes = new Map<number, SlipPageResize>();
   for (const item of orderedPlan) {
     const page = pagesBeforeInsert[item.targetPage]!;
     const emb = embeddedBySource.get(item.replacement.bytes)?.get(item.replacementPage);
@@ -224,7 +267,19 @@ export async function slipSheetDocument(
       page.node.delete(PDFName.of("Annots"));
     }
     const box = page.getCropBox();
-    page.drawPage(emb, { x: box.x, y: box.y, width: box.width, height: box.height });
+    if (opts.resizeToReplacement && (Math.abs(emb.width - box.width) > 0.5 || Math.abs(emb.height - box.height) > 0.5)) {
+      pageResizes.set(item.targetPage, {
+        oldWidth: box.width,
+        oldHeight: box.height,
+        newWidth: emb.width,
+        newHeight: emb.height,
+      });
+      page.setMediaBox(0, 0, emb.width, emb.height);
+      page.setCropBox(0, 0, emb.width, emb.height);
+      page.drawPage(emb, { x: 0, y: 0, width: emb.width, height: emb.height });
+    } else {
+      page.drawPage(emb, { x: box.x, y: box.y, width: box.width, height: box.height });
+    }
   }
 
   // Track where every original page ends up (`subsetIndices[outIdx] = origIdx`, `-1` for superseded archival slot).
@@ -269,6 +324,8 @@ export async function slipSheetDocument(
   });
 
   const replacedSet = new Set(orderedPlan.map((p) => p.targetPage));
+  let quantityDelta: QuantityDeltaRow[] | undefined;
+  let quantityBaselineLabel: string | undefined;
   let nextPayload: MarkupsPayload | null = existingPayload
     ? (() => {
         const filteredMarkups = preserveMarkups
@@ -284,14 +341,45 @@ export async function slipSheetDocument(
           },
           subsetIndices,
         );
+        const remappedResizes = new Map<number, SlipPageResize>();
+        for (const [origIdx, resize] of pageResizes) {
+          const outIdx = origToOut.get(origIdx);
+          if (outIdx !== undefined) remappedResizes.set(outIdx, resize);
+        }
+        const transformedMarkups = transformMarkupsForPageResize(data.markups ?? [], remappedResizes);
+        const remappedCalibration = remapCalibration(existingPayload.calibration, (old) => origToOut.get(old) ?? null);
+        const preSlipSnap =
+          existingPayload.markups.length > 0
+            ? captureQuantitySnapshot({
+                label: `Pre Slip-Sheet (${orderedPlan.length} sheet${orderedPlan.length === 1 ? "" : "s"})`,
+                reason: "slip-sheet",
+                markups: existingPayload.markups,
+                calibration: existingPayload.calibration,
+              })
+            : null;
+        if (preSlipSnap) {
+          const postSlipSnap = captureQuantitySnapshot({
+            label: `Post Slip-Sheet (${orderedPlan.length} sheet${orderedPlan.length === 1 ? "" : "s"})`,
+            reason: "slip-sheet",
+            markups: transformedMarkups,
+            calibration: remappedCalibration,
+          });
+          quantityDelta = computeQuantityDelta(preSlipSnap, postSlipSnap).filter((d) => d.status !== "unchanged");
+          quantityBaselineLabel = preSlipSnap.label;
+        }
+        const nextSnapshots = [
+          ...(existingPayload.quantitySnapshots ?? []),
+          ...(preSlipSnap && preserveMarkups ? [preSlipSnap] : []),
+        ];
         return {
           ...existingPayload,
-          markups: [...(data.markups ?? [])],
+          markups: transformedMarkups,
           flags: data.flags ?? EMPTY_DOC_FLAGS,
           links: data.links ?? EMPTY_DOC_LINKS,
           spaces: data.spaces ?? EMPTY_DOC_SPACES,
           stitch: data.stitch ?? EMPTY_STITCH,
-          calibration: remapCalibration(existingPayload.calibration, (old) => origToOut.get(old) ?? null),
+          calibration: remappedCalibration,
+          ...(nextSnapshots.length ? { quantitySnapshots: nextSnapshots } : {}),
         };
       })()
     : null;
@@ -353,6 +441,8 @@ export async function slipSheetDocument(
     kept: origPageCount - orderedPlan.length,
     supersededAdded,
     cloudsAdded,
+    ...(quantityDelta ? { quantityDelta } : {}),
+    ...(quantityBaselineLabel ? { quantityBaselineLabel } : {}),
   };
 }
 
@@ -389,6 +479,7 @@ export async function runSlipSheetByPageLabel(
 
   const files: BatchOutput[] = [];
   const results: BatchFileResult[] = [];
+  const quantityDeltas: QuantityDeltaRow[] = [];
 
   for (let i = 0; i < targets.length; i++) {
     const target = targets[i]!;
@@ -418,6 +509,10 @@ export async function runSlipSheetByPageLabel(
       if (r.kept) notes.push(`${r.replaced} page(s) replaced, ${r.kept} left as they were`);
       if (r.supersededAdded) notes.push(`${r.supersededAdded} superseded kept`);
       if (r.cloudsAdded) notes.push(`${r.cloudsAdded} diff cloud(s) added`);
+      if (r.quantityDelta?.length) {
+        quantityDeltas.push(...r.quantityDelta);
+        notes.push(`${r.quantityDelta.length} quantity delta(s)`);
+      }
       results.push({
         input: target.name,
         outputs: [outName],
@@ -435,5 +530,5 @@ export async function runSlipSheetByPageLabel(
     }
   }
 
-  return { files, results };
+  return { files, results, ...(quantityDeltas.length ? { quantityDeltas } : {}) };
 }

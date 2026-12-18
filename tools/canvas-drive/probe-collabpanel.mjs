@@ -86,10 +86,10 @@ const until = (fn, arg, ms = 10_000) => page.waitForFunction(fn, arg, { timeout:
 /** ⚠ The menu row TOGGLES the panel, so open it only when it is not already open. */
 const menuRow = async () => {
   await page.getByRole("button", { name: "Window", exact: true }).click();
-  await page.waitForTimeout(400);
-  await page.locator(".menu-parent").filter({ has: page.locator(".menu-label", { hasText: /^Panels$/ }) }).first().hover();
+  await page.locator(".menu-dropdown").waitFor({ state: "visible", timeout: 5000 });
+  await page.locator(".menu-dropdown").getByRole("menuitem", { name: /^Panels\b/ }).first().hover();
   await page.waitForTimeout(350);
-  return page.locator(".menu-submenu .menu-item").filter({ has: page.locator(".menu-label", { hasText: /^Huddles$/ }) }).first();
+  return page.locator(".menu-submenu .menu-item").filter({ has: page.locator(".menu-label", { hasText: /^Collaboration$/ }) }).first();
 };
 const ensurePanel = async () => {
   if (await tid("huddles-panel").isVisible().catch(() => false)) return;
@@ -119,17 +119,17 @@ try {
    */
   d.check(!(await tid("huddles-panel").isVisible().catch(() => false)), "before the click, the Huddles panel is not open (so the click is what opens it)");
   const row = await menuRow();
-  d.check((await row.count()) === 1, "Window ▸ Panels lists Huddles");
+  d.check((await row.count()) === 1, "Window ▸ Panels lists Collaboration");
   d.check(!(await menuRowDisabled(row)), "…and it is not a greyed-out stub");
   await row.click();
   const opened = await tid("huddles-panel").waitFor({ state: "visible", timeout: 15_000 }).then(() => true, () => false);
-  d.check(opened && (await tid("collab-panel").isVisible()), "the Huddles panel OPENS from the menu row");
+  d.check(opened && (await tid("collab-panel").isVisible()), "the Collaboration panel (Huddles tab) OPENS from the menu row");
 
   /* ── the empty state says what to do ────────────────────────────────────── */
 
   const empty = await textOf("huddles-empty");
   d.check(empty.length > 0, `an empty My Huddles says so — "${empty}"`);
-  d.check(/Start one/.test(empty) && /join one/.test(empty) && /server and code/.test(empty), "…and says what to DO, including what joining needs");
+  d.check(/Start one/.test(empty) && /join/.test(empty) && /server and code/.test(empty), "…and says what to DO, including what joining needs");
   d.check((await tid("huddle-open-start").isVisible()) && (await tid("huddle-open-join").isVisible()), "…with Start and Join beside it");
 
   /* ── the switch is a real switch, and it persists ───────────────────────── */
@@ -219,7 +219,7 @@ try {
   await tid("huddle-join-server").fill(server.http);
   await tid("huddle-join-hostkey").fill("not-the-host-key-0000");
   await tid("huddle-join-go").click();
-  const inAsMarkup = await until(() => /you: Markup/.test(document.querySelector('[data-testid="huddle-state"]')?.textContent ?? ""));
+  const inAsMarkup = await until(() => /\bMarkup\b/.test(document.querySelector('[data-testid="huddle-state"]')?.textContent ?? ""));
   d.check(inAsMarkup, `a wrong host key JOINS (the server does not refuse it) — as ${await textOf("huddle-state")}`);
   const wrongKey = await textOf("huddle-problem");
   d.check(/host key was not accepted/.test(wrongKey) && /joined as markup/.test(wrongKey),
@@ -227,15 +227,17 @@ try {
 
   /* ── §63.9 in the open Huddle: where it is, and what a name is worth ────── */
 
-  const where = await textOf("huddle-server");
-  d.check(where === `Stored on ${hostPort}`, `⚠⚠ the open Huddle names its server — "${where}"`);
+  const stateTitle = (await tid("huddle-state").getAttribute("title").catch(() => "")) ?? "";
+  d.check(stateTitle === `Stored on ${hostPort}` || (await textOf("huddle-state")).includes(hostPort), `⚠⚠ the open Huddle names its server — "${stateTitle || await textOf("huddle-state")}"`);
   await until(() => document.querySelectorAll('[data-testid="huddle-person"]').length > 0);
   const people = await page.locator('[data-testid="huddle-person"]').count();
-  const unverified = await page.locator('[data-testid="huddle-person-verified"]').filter({ hasText: /unverified/ }).count();
+  const unverified = await page.locator('[data-testid="huddle-person-verified"]').filter({ hasText: /unverified/i }).count();
   /* Size first: the not-proof line is conditional on an unverified attendee existing. */
   d.check(people > 0 && unverified > 0, `the people list has an UNVERIFIED attendee to be honest about — ${unverified} of ${people}`);
-  const notProof = await textOf("huddle-not-proof");
-  d.check(/a name is not proof/.test(notProof) && /under any name/.test(notProof), `⚠⚠⚠ …and says a name is not proof, beside the list — "${notProof.slice(0, 60)}…"`);
+  const notProofText = await textOf("huddle-not-proof");
+  const notProofTitle = (await tid("huddle-not-proof").getAttribute("title").catch(() => "")) ?? "";
+  const notProof = `${notProofText} ${notProofTitle}`;
+  d.check(/a name is not proof/i.test(notProof) && (/under any name/i.test(notProof) || /Names are unverified/i.test(notProofText)), `⚠⚠⚠ …and says a name is not proof, beside the list — "${notProofText.slice(0, 60)}…"`);
 
   await tid("huddle-leave").click();
   d.check(await until(() => !document.querySelector('[data-testid="huddle-open"]')), "Leave closes the open Huddle");
@@ -272,7 +274,7 @@ try {
   await tid("huddle-join-ashost").click();
   await tid("huddle-join-hostkey").fill(h.body.hostKey);
   await tid("huddle-join-go").click();
-  const inAsHost = await until(() => /you: Host/.test(document.querySelector('[data-testid="huddle-state"]')?.textContent ?? ""));
+  const inAsHost = await until(() => /\bHost\b/.test(document.querySelector('[data-testid="huddle-state"]')?.textContent ?? ""));
   d.check(inAsHost, `⚠⚠ the host key from the create response joins as HOST — ${await textOf("huddle-state")}`);
   d.check((await tid("huddle-problem").count()) === 0, "…with no not-accepted problem shown");
   d.check(await tid("huddle-host-controls").isVisible(), "…and the host's controls are offered");
@@ -315,7 +317,7 @@ try {
    * sentence now names the NEXT attempt, and none on the first retry.
    */
   const seen = await page.evaluate(() => { window.__huddleConnObs?.disconnect(); return window.__huddleConnSeen ?? []; });
-  const retries = seen.filter((s) => /Trying again in/.test(s));
+  const retries = seen.filter((s) => /Trying again in|Reconnecting in/.test(s));
   const numbers = retries.map((s) => /\(attempt (\d+)\)/.exec(s)?.[1]).filter(Boolean).map(Number);
   d.check(retries.length >= 2, `the connection line was read through the outage — ${retries.length} retry sentence(s): ${JSON.stringify(seen)}`);
   d.check(!/\(attempt/.test(retries[0] ?? "(attempt") && numbers.length > 0 && numbers.every((n) => n >= 2),

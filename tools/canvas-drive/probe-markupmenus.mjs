@@ -159,7 +159,7 @@ await openRowMenu("Two");
 const row = await menu();
 d.check(
   JSON.stringify(labels(row)) ===
-    JSON.stringify(["Go to markup", "Properties", "Reply…", "Rename", "Edit Label", "Set Status", "Check", "Copy", "Duplicate", "Delete", "Move to Layer", "Group", "Ungroup", "Order", "Select All Like This", "Hide", "Lock"]),
+    JSON.stringify(["Go to markup", "Properties", "Reply…", "Rename", "Edit Label", "Set Status", "Check", "Copy", "Duplicate", "Delete", "Move to Layer", "Group", "Ungroup", "Order", "Select All Like This", "Hide", "Lock", "Mark “For Pickup”", "Mark “Back-Checked”", "Send to Sequence…", "Open in Draft…", "Export Open Pickups for Draft (.json)…"]),
   `⛔ a row's menu, in order (${JSON.stringify(labels(row))})`,
 );
 d.check(
@@ -282,8 +282,8 @@ const openHeaderMenu = async (name) => {
 await openHeaderMenu("Subject");
 const head = await menu();
 d.check(
-  JSON.stringify(labels(head)) === JSON.stringify(["Sort Ascending", "Sort Descending", "Clear Sort", "Group by This Column", "Hide This Column"]) &&
-    JSON.stringify(labels(head.filter((i) => i.off))) === '["Clear Sort"]' &&
+  JSON.stringify(labels(head)) === JSON.stringify(["Sort Ascending", "Sort Descending", "Clear Sort", "Group by This Column", "Hide This Column", "Reset Column Widths"]) &&
+    JSON.stringify(labels(head.filter((i) => i.off))) === '["Clear Sort","Reset Column Widths"]' &&
     (await page.locator(".context-menu").count()) === 1,
   `⛔ a column header has its own menu — and only that menu opens (${JSON.stringify(labels(head))})`,
 );

@@ -65,3 +65,26 @@ test("PageRasterCache respects multi-pane pins and clears canvas backing stores 
   assert.equal(p1.disposed(), true);
   assert.equal(p2.disposed(), true);
 });
+
+test("PageRasterCache also evicts oldest unpinned entries when exceeding maxBytes pixel budget", () => {
+  // Each 100x100 bitmap estimates to 40,000 RGBA bytes; maxBytes = 90,000 allows 2 pages.
+  const cache = new PageRasterCache(10, 10, 90_000);
+  const big = (n: number) => {
+    const bmp = { width: 100, height: 100 };
+    return {
+      page: { bitmap: bmp as unknown as ImageBitmap, width: 100, height: 100, renderScale: 1, __id: n } as unknown as RenderedPage,
+      disposed: () => bmp.width === 0 && bmp.height === 0,
+    };
+  };
+  const b0 = big(0);
+  const b1 = big(1);
+  const b2 = big(2);
+  cache.set(0, b0.page);
+  cache.set(1, b1.page);
+  assert.equal(cache.size, 2);
+  cache.set(2, b2.page);
+  assert.equal(cache.has(0), false);
+  assert.equal(b0.disposed(), true);
+  assert.equal(cache.has(1), true);
+  assert.equal(cache.has(2), true);
+});

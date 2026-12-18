@@ -23,9 +23,11 @@
  * | case | treatment | why |
  * |---|---|---|
  * | stroked straight segments (`m` `l` `h` `re`) | **clipped exactly** | tractable, and preserves the drawing |
- * | a subpath containing a curve (`c` `v` `y`) that meets a mark | **dropped whole** | subdividing a bézier against a rectangle is a separate piece of work; dropping over-covers, which is rule 2's safe direction |
- * | a FILLED subpath that meets a mark | **dropped whole** | removing part of a fill's boundary changes the shape it fills — a clipped fill is not a smaller fill, it is a different one |
+ * | stroked cubic Bézier curves (`c` `v` `y`) | **subdivided & clipped** | De Casteljau flattening detects bulges into marks and clips only covered spans |
+ * | pure-fill axis-aligned rectangles (`re f`/`F`/`f*`) | **clipped by rect difference** | partially covered fills split into exterior `re` strips; wholly covered drop |
+ * | non-rect or rotated filled subpaths meeting a mark | **dropped whole** | removing part of an arbitrary filled polygon/curve changes the filled shape |
  * | a path used as a CLIP (`W`/`W*`) | **untouched** | it paints nothing, and altering it changes what every later operation is clipped to |
+ * | untouched sibling subpaths in a mixed path | **verbatim tokens** | original curve/line operators and formatting stay intact |
  * | anything not meeting a mark | **byte-identical** | rule 3 |
  *
  * ⚠ Every drop is COUNTED and returned, because over-covering is safe but not
@@ -70,9 +72,16 @@ const PAINT: Record<string, { fills: boolean; paints: boolean }> = {
 
 const CONSTRUCT = new Set(["m", "l", "c", "v", "y", "re", "h"]);
 
-/** One subpath, as points in the space its own numbers are written in. */
+type Segment =
+  | { kind: "line"; from: [number, number]; to: [number, number] }
+  | { kind: "cubic"; p0: [number, number]; p1: [number, number]; p2: [number, number]; p3: [number, number] };
+
+/** One subpath, as points/segments in the space its own numbers are written in. */
 interface Subpath {
   points: [number, number][];
+  segments: Segment[];
+  rawOps: Operation[];
+  rect?: { x: number; y: number; w: number; h: number };
   closed: boolean;
   hasCurve: boolean;
 }
@@ -90,42 +99,157 @@ function buildSubpaths(ops: readonly Operation[]): Subpath[] | null {
       case "m":
         if (a.length < 2) return null;
         at = [numOf(a[0]), numOf(a[1])];
-        cur = { points: [at], closed: false, hasCurve: false };
+        cur = { points: [at], segments: [], rawOps: [o], closed: false, hasCurve: false };
         subs.push(cur);
         break;
-      case "l":
+      case "l": {
         if (!cur || a.length < 2) return null;
-        at = [numOf(a[0]), numOf(a[1])];
-        cur.points.push(at);
+        const to: [number, number] = [numOf(a[0]), numOf(a[1])];
+        cur.segments.push({ kind: "line", from: at, to });
+        cur.points.push(to);
+        cur.rawOps.push(o);
+        at = to;
         break;
-      case "c": case "v": case "y": {
-        if (!cur) return null;
-        /* ⚠ The control points are NOT recorded as geometry — a bézier does not
-           pass through them. Only the endpoint is a point on the curve, and the
-           subpath is marked so it is dropped rather than clipped. */
-        const n = a.length;
-        if (n < 2) return null;
-        at = [numOf(a[n - 2]), numOf(a[n - 1])];
-        cur.points.push(at);
+      }
+      case "c": {
+        if (!cur || a.length < 6) return null;
+        const p1: [number, number] = [numOf(a[0]), numOf(a[1])];
+        const p2: [number, number] = [numOf(a[2]), numOf(a[3])];
+        const p3: [number, number] = [numOf(a[4]), numOf(a[5])];
+        cur.segments.push({ kind: "cubic", p0: at, p1, p2, p3 });
+        cur.points.push(p3);
+        cur.rawOps.push(o);
         cur.hasCurve = true;
+        at = p3;
+        break;
+      }
+      case "v": {
+        if (!cur || a.length < 4) return null;
+        const p2: [number, number] = [numOf(a[0]), numOf(a[1])];
+        const p3: [number, number] = [numOf(a[2]), numOf(a[3])];
+        cur.segments.push({ kind: "cubic", p0: at, p1: at, p2, p3 });
+        cur.points.push(p3);
+        cur.rawOps.push(o);
+        cur.hasCurve = true;
+        at = p3;
+        break;
+      }
+      case "y": {
+        if (!cur || a.length < 4) return null;
+        const p1: [number, number] = [numOf(a[0]), numOf(a[1])];
+        const p3: [number, number] = [numOf(a[2]), numOf(a[3])];
+        cur.segments.push({ kind: "cubic", p0: at, p1, p2: p3, p3 });
+        cur.points.push(p3);
+        cur.rawOps.push(o);
+        cur.hasCurve = true;
+        at = p3;
         break;
       }
       case "re": {
         if (a.length < 4) return null;
         const [x, y, w, h] = [numOf(a[0]), numOf(a[1]), numOf(a[2]), numOf(a[3])];
-        subs.push({ points: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]], closed: true, hasCurve: false });
+        const p0: [number, number] = [x, y];
+        const p1: [number, number] = [x + w, y];
+        const p2: [number, number] = [x + w, y + h];
+        const p3: [number, number] = [x, y + h];
+        subs.push({
+          points: [p0, p1, p2, p3],
+          segments: [
+            { kind: "line", from: p0, to: p1 },
+            { kind: "line", from: p1, to: p2 },
+            { kind: "line", from: p2, to: p3 },
+            { kind: "line", from: p3, to: p0 },
+          ],
+          rawOps: [o],
+          rect: { x, y, w, h },
+          closed: true,
+          hasCurve: false,
+        });
         cur = undefined;
         at = [x, y];
         break;
       }
       case "h":
-        if (cur) cur.closed = true;
+        if (cur) {
+          cur.closed = true;
+          cur.rawOps.push(o);
+          const start = cur.points[0];
+          if (start && (Math.abs(at[0] - start[0]) > 1e-12 || Math.abs(at[1] - start[1]) > 1e-12)) {
+            cur.segments.push({ kind: "line", from: at, to: start });
+            at = start;
+          }
+        }
         break;
       default:
         return null;
     }
   }
   return subs;
+}
+
+const CUBIC_FLATNESS_PT = 0.5;
+const CUBIC_MAX_DEPTH = 6;
+
+/** Max perpendicular distance (or chord-relative spread) of control points in page space. */
+function cubicDeviation(
+  p0: [number, number],
+  p1: [number, number],
+  p2: [number, number],
+  p3: [number, number],
+): number {
+  const dx = p3[0] - p0[0];
+  const dy = p3[1] - p0[1];
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-6) {
+    return Math.max(Math.hypot(p1[0] - p0[0], p1[1] - p0[1]), Math.hypot(p2[0] - p0[0], p2[1] - p0[1]));
+  }
+  const d1 = Math.abs((p1[0] - p0[0]) * dy - (p1[1] - p0[1]) * dx) / len;
+  const d2 = Math.abs((p2[0] - p0[0]) * dy - (p2[1] - p0[1]) * dx) / len;
+  return Math.max(d1, d2);
+}
+
+/** Adaptive De Casteljau flattening of a page-space cubic Bézier into polyline segments. */
+function flattenCubicPage(
+  p0: [number, number],
+  p1: [number, number],
+  p2: [number, number],
+  p3: [number, number],
+  depth = 0,
+  out: [[number, number], [number, number]][] = [],
+): [[number, number], [number, number]][] {
+  if (depth >= CUBIC_MAX_DEPTH || cubicDeviation(p0, p1, p2, p3) <= CUBIC_FLATNESS_PT) {
+    out.push([p0, p3]);
+    return out;
+  }
+  const m01: [number, number] = [(p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2];
+  const m12: [number, number] = [(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2];
+  const m23: [number, number] = [(p2[0] + p3[0]) / 2, (p2[1] + p3[1]) / 2];
+  const q01: [number, number] = [(m01[0] + m12[0]) / 2, (m01[1] + m12[1]) / 2];
+  const q12: [number, number] = [(m12[0] + m23[0]) / 2, (m12[1] + m23[1]) / 2];
+  const mid: [number, number] = [(q01[0] + q12[0]) / 2, (q01[1] + q12[1]) / 2];
+  flattenCubicPage(p0, m01, q01, mid, depth + 1, out);
+  flattenCubicPage(mid, q12, m23, p3, depth + 1, out);
+  return out;
+}
+
+/** Flatten a subpath's edges into PAGE space (expanding cubic Béziers accurately). */
+function subpathPageEdges(sub: Subpath, ctm: Matrix): [[number, number], [number, number]][] {
+  const edges: [[number, number], [number, number]][] = [];
+  for (const seg of sub.segments) {
+    if (seg.kind === "line") {
+      edges.push([apply(ctm, seg.from[0], seg.from[1]), apply(ctm, seg.to[0], seg.to[1])]);
+    } else {
+      flattenCubicPage(
+        apply(ctm, seg.p0[0], seg.p0[1]),
+        apply(ctm, seg.p1[0], seg.p1[1]),
+        apply(ctm, seg.p2[0], seg.p2[1]),
+        apply(ctm, seg.p3[0], seg.p3[1]),
+        0,
+        edges,
+      );
+    }
+  }
+  return edges;
 }
 
 /**
@@ -137,23 +261,26 @@ function buildSubpaths(ops: readonly Operation[]): Subpath[] | null {
  * though it touches no edge.
  */
 function meetsMark(sub: Subpath, ctm: Matrix, rects: readonly Rect[], fills: boolean): boolean {
-  const pts = sub.points.map(([x, y]) => apply(ctm, x, y));
-  const edges = sub.closed && pts.length > 1 ? [...pts, pts[0]!] : pts;
-  for (let i = 0; i + 1 < edges.length; i++) {
-    for (const r of rects) if (insideInterval(edges[i]![0], edges[i]![1], edges[i + 1]![0], edges[i + 1]![1], r)) return true;
+  const edges = subpathPageEdges(sub, ctm);
+  if (fills && !sub.closed && edges.length >= 2) {
+    edges.push([edges[edges.length - 1]![1], edges[0]![0]]);
+  }
+  for (const [a, b] of edges) {
+    for (const r of rects) if (insideInterval(a[0], a[1], b[0], b[1], r)) return true;
   }
   /* ⚠ A single `m` with no segment still marks a point; a subpath entirely
      inside a mark is caught by the edge test above, so this is the degenerate
      one-point case only. */
-  if (edges.length === 1) {
-    const [x, y] = edges[0]!;
+  if (edges.length === 0 && sub.points.length === 1) {
+    const [x, y] = apply(ctm, sub.points[0]![0], sub.points[0]![1]);
     for (const r of rects) if (x > r.x0 && x < r.x1 && y > r.y0 && y < r.y1) return true;
   }
   /* A mark entirely within a filled shape — see `polygonContains`. */
-  if (fills && pts.length >= 3) {
+  if (fills && edges.length >= 3) {
+    const poly = edges.map(([a]) => a);
     for (const r of rects) {
       for (const [cx, cy] of [[r.x0, r.y0], [r.x1, r.y0], [r.x1, r.y1], [r.x0, r.y1], [(r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2]] as const) {
-        if (polygonContains(pts, cx, cy)) return true;
+        if (polygonContains(poly, cx, cy)) return true;
       }
     }
   }
@@ -162,8 +289,47 @@ function meetsMark(sub: Subpath, ctm: Matrix, rects: readonly Rect[], fills: boo
 
 const ascii = (s: string): number[] => [...s].map((c) => c.charCodeAt(0));
 
+function clipPageEdge(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  inv: Matrix,
+  rects: readonly Rect[],
+  penRef: { pen: [number, number] | null },
+  out: number[],
+): { ok: boolean; clipped: boolean } {
+  let spans: [number, number][] = [[0, 1]];
+  for (const r of rects) {
+    const hit = insideInterval(ax, ay, bx, by, r);
+    if (hit) spans = subtract(spans, hit[0], hit[1]);
+  }
+  const clipped = spans.length !== 1 || spans[0]![0] !== 0 || spans[0]![1] !== 1;
+  for (const [s, e] of spans) {
+    /* Interpolate in PAGE space, then bring the endpoints back down so the
+       numbers written mean what they did before the CTM. */
+    const p0 = apply(inv, ax + (bx - ax) * s, ay + (by - ay) * s);
+    const p1 = apply(inv, ax + (bx - ax) * e, ay + (by - ay) * e);
+    const n0 = [num(p0[0]), num(p0[1])];
+    const n1 = [num(p1[0]), num(p1[1])];
+    if (n0.includes(null) || n1.includes(null)) return { ok: false, clipped };
+    /* ⚠ Only start a new subpath when the pen is not already there — an
+       unnecessary `m` is harmless but this keeps the output readable and
+       small, which matters when a page has thousands of segments. */
+    const needMove =
+      !penRef.pen ||
+      Math.abs(penRef.pen[0] - p0[0]) > 1e-9 ||
+      Math.abs(penRef.pen[1] - p0[1]) > 1e-9;
+    if (needMove) out.push(...ascii(`${n0[0]} ${n0[1]} m\n`));
+    out.push(...ascii(`${n1[0]} ${n1[1]} l\n`));
+    penRef.pen = p1;
+  }
+  return { ok: true, clipped };
+}
+
 /**
- * Re-emit a stroked subpath with the parts under a mark removed.
+ * Re-emit a stroked subpath (lines and/or cubic Béziers) with the parts under
+ * a mark removed.
  *
  * Returns the bytes, and how many segments lost length. `null` if a coordinate
  * could not be written safely.
@@ -174,42 +340,102 @@ function clipStroked(
   inv: Matrix,
   rects: readonly Rect[],
 ): { bytes: number[]; clipped: number } | null {
-  const local = sub.closed && sub.points.length > 1 ? [...sub.points, sub.points[0]!] : sub.points;
   const out: number[] = [];
   let clipped = 0;
-  let penAt: [number, number] | null = null;
+  const penRef: { pen: [number, number] | null } = { pen: null };
 
-  for (let i = 0; i + 1 < local.length; i++) {
-    const A = local[i]!;
-    const B = local[i + 1]!;
-    const [ax, ay] = apply(ctm, A[0], A[1]);
-    const [bx, by] = apply(ctm, B[0], B[1]);
-
-    let spans: [number, number][] = [[0, 1]];
-    for (const r of rects) {
-      const hit = insideInterval(ax, ay, bx, by, r);
-      if (hit) spans = subtract(spans, hit[0], hit[1]);
+  for (const seg of sub.segments) {
+    if (seg.kind === "line") {
+      const [ax, ay] = apply(ctm, seg.from[0], seg.from[1]);
+      const [bx, by] = apply(ctm, seg.to[0], seg.to[1]);
+      const res = clipPageEdge(ax, ay, bx, by, inv, rects, penRef, out);
+      if (!res.ok) return null;
+      if (res.clipped) clipped++;
+      continue;
     }
-    if (spans.length !== 1 || spans[0]![0] !== 0 || spans[0]![1] !== 1) clipped++;
 
-    for (const [s, e] of spans) {
-      /* Interpolate in PAGE space, then bring the endpoints back down so the
-         numbers written mean what they did before the CTM. */
-      const p0 = apply(inv, ax + (bx - ax) * s, ay + (by - ay) * s);
-      const p1 = apply(inv, ax + (bx - ax) * e, ay + (by - ay) * e);
-      const n0 = [num(p0[0]), num(p0[1])];
-      const n1 = [num(p1[0]), num(p1[1])];
-      if (n0.includes(null) || n1.includes(null)) return null;
-      /* ⚠ Only start a new subpath when the pen is not already there — an
-         unnecessary `m` is harmless but this keeps the output readable and
-         small, which matters when a page has thousands of segments. */
-      const needMove = !penAt || Math.abs(penAt[0] - p0[0]) > 1e-9 || Math.abs(penAt[1] - p0[1]) > 1e-9;
+    const q0 = apply(ctm, seg.p0[0], seg.p0[1]);
+    const q1 = apply(ctm, seg.p1[0], seg.p1[1]);
+    const q2 = apply(ctm, seg.p2[0], seg.p2[1]);
+    const q3 = apply(ctm, seg.p3[0], seg.p3[1]);
+    const edges = flattenCubicPage(q0, q1, q2, q3);
+    const hitsAny = edges.some(([ea, eb]) => rects.some((r) => insideInterval(ea[0], ea[1], eb[0], eb[1], r) !== null));
+
+    if (!hitsAny) {
+      const n0 = [num(seg.p0[0]), num(seg.p0[1])];
+      const n1 = [num(seg.p1[0]), num(seg.p1[1])];
+      const n2 = [num(seg.p2[0]), num(seg.p2[1])];
+      const n3 = [num(seg.p3[0]), num(seg.p3[1])];
+      if (n0.includes(null) || n1.includes(null) || n2.includes(null) || n3.includes(null)) return null;
+      const needMove =
+        !penRef.pen ||
+        Math.abs(penRef.pen[0] - seg.p0[0]) > 1e-9 ||
+        Math.abs(penRef.pen[1] - seg.p0[1]) > 1e-9;
       if (needMove) out.push(...ascii(`${n0[0]} ${n0[1]} m\n`));
-      out.push(...ascii(`${n1[0]} ${n1[1]} l\n`));
-      penAt = p1;
+      out.push(...ascii(`${n1[0]} ${n1[1]} ${n2[0]} ${n2[1]} ${n3[0]} ${n3[1]} c\n`));
+      penRef.pen = seg.p3;
+      continue;
     }
+
+    let curveClipped = false;
+    for (const [ea, eb] of edges) {
+      const res = clipPageEdge(ea[0], ea[1], eb[0], eb[1], inv, rects, penRef, out);
+      if (!res.ok) return null;
+      if (res.clipped) curveClipped = true;
+    }
+    if (curveClipped) clipped++;
   }
   return { bytes: out, clipped };
+}
+
+const isAxisAligned = (m: Matrix): boolean =>
+  (Math.abs(m[1]) < 1e-9 && Math.abs(m[2]) < 1e-9) || (Math.abs(m[0]) < 1e-9 && Math.abs(m[3]) < 1e-9);
+
+/** Subtract rectangle `m` from `r`, yielding up to 4 non-overlapping exterior strips. */
+function subtractRectFromRect(r: Rect, m: Rect): Rect[] {
+  if (r.x1 <= m.x0 || r.x0 >= m.x1 || r.y1 <= m.y0 || r.y0 >= m.y1) return [r];
+  const ix0 = Math.max(r.x0, m.x0);
+  const ix1 = Math.min(r.x1, m.x1);
+  const iy0 = Math.max(r.y0, m.y0);
+  const iy1 = Math.min(r.y1, m.y1);
+  const out: Rect[] = [];
+  if (ix0 > r.x0 + 1e-9) out.push({ x0: r.x0, y0: r.y0, x1: ix0, y1: r.y1 });
+  if (r.x1 > ix1 + 1e-9) out.push({ x0: ix1, y0: r.y0, x1: r.x1, y1: r.y1 });
+  if (iy0 > r.y0 + 1e-9 && ix1 > ix0 + 1e-9) out.push({ x0: ix0, y0: r.y0, x1: ix1, y1: iy0 });
+  if (r.y1 > iy1 + 1e-9 && ix1 > ix0 + 1e-9) out.push({ x0: ix0, y0: iy1, x1: ix1, y1: r.y1 });
+  return out;
+}
+
+/** Clip an axis-aligned pure-fill `re` against marks; returns exterior `re` bytes, or `[]` if wholly covered. */
+function clipFilledRect(
+  subRect: { x: number; y: number; w: number; h: number },
+  ctm: Matrix,
+  inv: Matrix,
+  rects: readonly Rect[],
+): { bytes: number[]; survivingCount: number } | null {
+  const c0 = apply(ctm, subRect.x, subRect.y);
+  const c1 = apply(ctm, subRect.x + subRect.w, subRect.y + subRect.h);
+  let strips: Rect[] = [{
+    x0: Math.min(c0[0], c1[0]),
+    y0: Math.min(c0[1], c1[1]),
+    x1: Math.max(c0[0], c1[0]),
+    y1: Math.max(c0[1], c1[1]),
+  }];
+  for (const m of rects) {
+    strips = strips.flatMap((s) => subtractRectFromRect(s, m));
+  }
+  const bytes: number[] = [];
+  for (const s of strips) {
+    const q0 = apply(inv, s.x0, s.y0);
+    const q1 = apply(inv, s.x1, s.y1);
+    const lx = num(Math.min(q0[0], q1[0]));
+    const ly = num(Math.min(q0[1], q1[1]));
+    const lw = num(Math.abs(q1[0] - q0[0]));
+    const lh = num(Math.abs(q1[1] - q0[1]));
+    if (lx === null || ly === null || lw === null || lh === null) return null;
+    bytes.push(...ascii(`${lx} ${ly} ${lw} ${lh} re\n`));
+  }
+  return { bytes, survivingCount: strips.length };
 }
 
 /**
@@ -270,37 +496,61 @@ export function removeCoveredPaths(
       if (!touched) { flushVerbatim(); pieces.push(emit(o.tokens, source)); continue; }
 
       /* Something is under a mark. Rebuild the whole path operation. */
+      const first = pending[0]!;
+      const lead = first.tokens.findIndex((t) => t.kind !== "space");
       const body: number[] = [];
+      const pushSep = (nextFirstByte?: number) => {
+        if (!body.length) return;
+        const last = body[body.length - 1]!;
+        if (last === 0x0a || last === 0x0d || last === 0x20 || last === 0x09) return;
+        if (nextFirstByte === 0x0a || nextFirstByte === 0x0d || nextFirstByte === 0x20 || nextFirstByte === 0x09) return;
+        body.push(0x0a);
+      };
       for (const sub of subs) {
         if (!meetsMark(sub, ctm, rects, paint.fills)) {
-          /* ⚠ Re-emitted from its own numbers rather than its bytes: the
-             operation is being rebuilt, and interleaving original slices with
-             generated ones would depend on subpath order in the source. */
-          const local = sub.closed && sub.points.length > 1 ? [...sub.points, sub.points[0]!] : sub.points;
-          for (const [i, pt] of local.entries()) {
-            const x = num(pt[0]);
-            const y = num(pt[1]);
-            if (x === null || y === null) return { ok: false, reason: "a path coordinate could not be written safely — this page cannot be redacted by this build" };
-            body.push(...ascii(`${x} ${y} ${i === 0 ? "m" : "l"}\n`));
+          /* Emit untouched sibling subpaths verbatim so curves/numbers stay intact. */
+          for (const rawOp of sub.rawOps) {
+            const toks = rawOp === first && lead > 0 ? rawOp.tokens.slice(lead) : rawOp.tokens;
+            const rawBytes = emit(toks, source);
+            if (!rawBytes.length) continue;
+            pushSep(rawBytes[0]);
+            for (const b of rawBytes) body.push(b);
           }
           continue;
         }
-        /* ⚠ A curve or a fill cannot be clipped here — drop it whole and count
-           it. Over-covering, per rule 2, and never silently. */
-        if (sub.hasCurve || paint.fills) { subpathsDropped++; continue; }
+        if (paint.fills) {
+          /* Pure-fill axis-aligned rectangles split cleanly by rectangular set difference. */
+          const isPureFill = o.op === "f" || o.op === "F" || o.op === "f*";
+          if (isPureFill && sub.rect && isAxisAligned(ctm)) {
+            const clippedRect = clipFilledRect(sub.rect, ctm, inv, rects);
+            if (!clippedRect) return { ok: false, reason: "a clipped rectangle coordinate could not be written safely — this page cannot be redacted by this build" };
+            if (clippedRect.survivingCount === 0) {
+              subpathsDropped++;
+            } else {
+              pushSep(clippedRect.bytes[0]);
+              body.push(...clippedRect.bytes);
+              segmentsClipped++;
+            }
+            continue;
+          }
+          subpathsDropped++;
+          continue;
+        }
         const clip = clipStroked(sub, ctm, inv, rects);
         if (!clip) return { ok: false, reason: "a clipped path coordinate could not be written safely — this page cannot be redacted by this build" };
-        body.push(...clip.bytes);
+        if (clip.bytes.length) {
+          pushSep(clip.bytes[0]);
+          body.push(...clip.bytes);
+        }
         segmentsClipped += clip.clipped;
       }
 
       /* ⚠ Leading whitespace belongs to the operation that follows it, so the
          first pending operation's is preserved and the layout is not disturbed. */
-      const first = pending[0]!;
-      const lead = first.tokens.findIndex((t) => t.kind !== "space");
       if (lead > 0) pieces.push(emit(first.tokens.slice(0, lead), source));
 
       if (body.length) {
+        pushSep(0x53);
         pieces.push(Uint8Array.from(body));
         pieces.push(Uint8Array.from(ascii(`${o.op}\n`)));
       }

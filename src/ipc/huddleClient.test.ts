@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import {
   HuddleSession,
   createHuddle,
+  defaultTransport,
   docIdFor,
   joinHuddle,
   joinRefusalMessage,
@@ -166,6 +167,16 @@ test("⚠⚠⚠ a downloaded drawing is HASHED against the server's ETag — and
   const s3Redirect = fake(() => reply(200, undefined, { bytes: pdf, headers: { etag: '"d41d8cd98f00b204e9800998ecf8427e-2"' } }));
   const fromS3 = await new HuddleSession("http://s", { code: "c", identity: "bo@x" }, joined("t"), s3Redirect.http).fetchDocument("a-101");
   assert.ok(fromS3.ok && fromS3.value.status === "downloaded" && fromS3.value.sha256 === hash);
+
+  let attempt = 0;
+  const flaky = fake(() => {
+    attempt++;
+    return attempt === 1
+      ? reply(503, { reason: "edge-unavailable" })
+      : reply(200, undefined, { bytes: pdf, headers: { etag: `"${hash}"` } });
+  });
+  const recovered = await new HuddleSession("http://s", { code: "c", identity: "bo@x" }, joined("t"), flaky.http).fetchDocument("a-101");
+  assert.ok(recovered.ok && recovered.value.status === "downloaded" && attempt === 2);
 });
 
 test("an upload goes to the document's own path, reports progress, and a failure NAMES the document", async () => {
@@ -197,4 +208,53 @@ test("every authorised call carries the ticket, and a mode switch passes the ser
   const done = await s.setMode({ mode: "invite", confirm: true });
   assert.ok(done.ok);
   assert.ok(f.sent.every((x) => x.headers.authorization === "Bearer tk"));
+});
+
+test("joinHuddle and HuddleSession.rejoin forward bearer auth token and fetchDocument reports GET download progress", async () => {
+  const f = fake((r) => {
+    if (r.url.endsWith("/huddles/join")) return reply(200, joined("tk-fresh"));
+    if (r.url.includes("/documents/A-101/pdf")) return reply(200, undefined, { bytes: new Uint8Array([1, 2, 3, 4]), headers: { etag: `"${"a".repeat(64)}"` } });
+    return reply(200, {});
+  });
+  const j = await joinHuddle("http://s", { code: "c", identity: "ann@x" }, f.http, "ams_tok_1");
+  assert.ok(j.ok && j.value.kind === "joined");
+  assert.equal(f.sent[0]!.headers.authorization, "Bearer ams_tok_1");
+
+  const s = new HuddleSession("http://s", { code: "c", identity: "ann@x" }, j.value.join, f.http, "ams_tok_1");
+  await s.rejoin();
+  assert.equal(f.sent[1]!.headers.authorization, "Bearer ams_tok_1");
+
+  const doc = await s.fetchDocument("A-101", undefined, () => {});
+  assert.equal(f.sent[2]!.progress, true);
+  assert.equal(doc.ok, false); // sha256 intentionally mismatched here, verifies progress wiring
+});
+
+test("defaultTransport streams GET response chunks to onProgress with content-length", async () => {
+  const prevFetch = globalThis.fetch;
+  const events: Array<{ f: number; loaded?: number; total?: number | null }> = [];
+  globalThis.fetch = (async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(ctrl) {
+        ctrl.enqueue(new Uint8Array([10, 20]));
+        ctrl.enqueue(new Uint8Array([30, 40, 50]));
+        ctrl.close();
+      },
+    });
+    return new Response(stream, { status: 200, headers: { "content-length": "5" } });
+  }) as typeof fetch;
+  try {
+    const r = await defaultTransport.send({
+      method: "GET",
+      url: "http://example.invalid/file.pdf",
+      onProgress: (f, loaded, total) => events.push({ f, loaded, total }),
+    });
+    assert.equal(r.status, 200);
+    assert.deepEqual([...r.bytes], [10, 20, 30, 40, 50]);
+    assert.ok(events.length >= 2);
+    assert.equal(events[events.length - 1]!.f, 1);
+    assert.equal(events[events.length - 1]!.loaded, 5);
+    assert.equal(events[events.length - 1]!.total, 5);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
 });

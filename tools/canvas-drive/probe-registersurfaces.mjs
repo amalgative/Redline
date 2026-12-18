@@ -257,6 +257,8 @@ d.check(await d.openPanel("Sets"), "the Sets panel opened");
 await page.waitForTimeout(800);
 await page.locator("button", { hasText: /^Add$/ }).first().click();
 await page.waitForTimeout(1200);
+await page.locator("button.pnl-disclosure").first().click().catch(() => {});
+await page.waitForTimeout(300);
 d.check(
   (await page.locator('[aria-label="Sort By"]').count()) > 0,
   "…and a Set now exists, made from the open document",

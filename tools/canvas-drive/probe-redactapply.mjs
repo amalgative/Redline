@@ -68,16 +68,16 @@ const liveBytes = (page) =>
 const d = await open();
 
 /** The Apply button, wherever the panel puts it. */
-const applyBtn = () => d.page.getByRole("button", { name: /^Apply Redactions/ }).first();
+const applyBtn = () => d.page.getByRole("button", { name: /^Apply(\s*\(\d+\))?…$/ }).first();
 
 d.check(await d.openPanel("Redaction"), "the Redaction panel opened");
 
 /* ── the permanent warning, actually on screen ───────────────────────────── */
 
-const note = d.page.locator("p.pnl-note.err").first();
+const note = d.page.locator("p.pnl-note").filter({ hasText: /Apply/ }).first();
 d.check((await note.count()) > 0, "the panel carries its warning paragraph");
 const noteText = await note.innerText().catch(() => "");
-d.check(/does not remove it/i.test(noteText), `the warning says a mark does not remove content — got ${JSON.stringify(noteText)}`);
+d.check(/stays in the file|does not remove it/i.test(noteText), `the warning says a mark does not remove content — got ${JSON.stringify(noteText)}`);
 d.check(/Apply/.test(noteText), "…and names Apply as the thing that does");
 /*
  * ⚠⚠ It used to end "applying … isn't built yet". If that sentence is still
@@ -138,7 +138,7 @@ d.check(onTop, "the Apply button is what a click at its own centre would reach")
 await applyBtn().click();
 await d.page.waitForTimeout(500);
 
-const warn = d.page.locator("p.pnl-note--warn").first();
+const warn = d.page.locator(".pnl-note--warn").first();
 d.check((await warn.count()) > 0, "pressing Apply asks for confirmation rather than acting");
 const warnText = await warn.innerText().catch(() => "");
 d.check(/cannot be undone/i.test(warnText), `the confirmation says it cannot be undone — got ${JSON.stringify(warnText)}`);
@@ -165,7 +165,7 @@ if (hasCancel) {
  */
 const afterCancel = await d.page.locator("span.pnl-count").first().innerText().catch(() => "");
 d.check(afterCancel.trim() === "1", `Cancel changed nothing — the mark is still queued (${afterCancel.trim()})`);
-d.check((await d.page.locator("p.pnl-note--warn").count()) === 0, "…and the confirmation closed");
+d.check((await d.page.locator(".pnl-note--warn").count()) === 0, "…and the confirmation closed");
 
 /* ── apply for real ──────────────────────────────────────────────────────── */
 
@@ -238,7 +238,7 @@ d.check(
 /* ⚠ The warning must SURVIVE the apply — it is about marks in general, not about
    this document's state, and a panel that dropped it after one apply would tell
    the next user a mark removes content. */
-d.check((await d.page.locator("p.pnl-note.err").count()) > 0, "the permanent warning is still on screen after applying");
+d.check((await d.page.locator("p.pnl-note").filter({ hasText: /Apply/ }).count()) > 0, "the permanent warning is still on screen after applying");
 
 /* ── the Menu Bar path ───────────────────────────────────────────────────── */
 
@@ -268,7 +268,7 @@ d.check(
 async function chooseMenu(top, label) {
   await d.page.getByRole("button", { name: top, exact: true }).click();
   await d.page.waitForTimeout(300);
-  const item = d.page.getByRole("button", { name: label }).first();
+  const item = d.page.getByRole("menuitem", { name: label }).first();
   if (!(await item.count())) {
     await d.page.keyboard.press("Escape");
     return false;
@@ -282,7 +282,7 @@ const chose = await chooseMenu("Document", /^Apply Redactions/);
 d.check(chose, "Document ▸ Apply Redactions resolved in the Menu Bar");
 await d.page.waitForTimeout(900);
 
-const warn2 = d.page.locator("p.pnl-note--warn").first();
+const warn2 = d.page.locator(".pnl-note--warn").first();
 d.check((await warn2.count()) > 0, "…and it ASKS through the panel rather than applying");
 /* ⚠ THE CONTROL: it must not have applied. The mark is still queued. */
 d.check(

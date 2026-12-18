@@ -52,7 +52,7 @@ const whereIs = (d) => d.page.evaluate(async () => {
 });
 const goToPage = async (d, n) => {
   await d.page.locator('[aria-label="Page number (click to edit)"]').first().click();
-  const box = d.page.locator('[aria-label="Page number"]').first();
+  const box = d.page.locator('[aria-label="Page number or sheet label"]').first();
   await box.fill(String(n));
   await box.press("Enter");
   await d.page.waitForTimeout(600);
@@ -109,7 +109,7 @@ try {
   await openCollabPanel(A.page);
   await A.page.locator('[data-testid="huddle-mine-row"] .pnl-linkbtn').first().click();
   await tid(A.page, "huddle-join-go").click();
-  await until(A.page, () => /you: Host/.test(document.querySelector('[data-testid="huddle-state"]')?.textContent ?? ""));
+  await until(A.page, () => /\bHost\b/.test(document.querySelector('[data-testid="huddle-state"]')?.textContent ?? ""));
 
   await tid(A.page, "huddle-add-open").click();
   await tid(A.page, "huddle-add").waitFor({ state: "visible", timeout: 5000 });

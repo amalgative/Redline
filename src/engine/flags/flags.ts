@@ -267,7 +267,11 @@ export function describeFlagAction(a: FlagAction): string {
     case "hyperlink":
       return a.url ? `Opens ${a.url}` : "Opens a URL (none set)";
     case "openFile":
-      return a.path ? `Opens ${a.path}` : "Opens a file (none set)";
+      return a.path
+        ? a.page !== undefined
+          ? `Opens ${a.path} (page ${a.page + 1})`
+          : `Opens ${a.path}`
+        : "Opens a file (none set)";
     default:
       return FLAG_ACTION_LABELS[a.kind];
   }

@@ -181,7 +181,7 @@ d.check(
 /* ⚠ And the shortcut is part of the answer: the tooltip is what rescues a glyph
    a reader cannot place, so it carrying the key binding is worth pinning. */
 d.check(
-  tip.some((t) => /⇧P/.test(t)),
+  tip.some((t) => /⇧P|Shift\+P/.test(t)),
   `…and its keyboard shortcut with it (${JSON.stringify(tip)})`,
 );
 

@@ -420,7 +420,7 @@ export async function menuRowDisabled(row) {
   return ((await row.getAttribute("class")) ?? "").split(/\s+/).includes("disabled");
 }
 
-export async function open({ measurementColumn = false, sample = "sample.pdf", fakeCamera = false, expectSheet = true } = {}) {
+export async function open({ measurementColumn = false, sample = "sample.pdf", fakeCamera = false, expectSheet = true, expandMarkups = true } = {}) {
   const { chromium } = await loadPlaywright();
   /**
    * ⚠ `localhost`, not `127.0.0.1`. Vite binds `[::1]` only, so a probe aimed at
@@ -767,6 +767,22 @@ export async function open({ measurementColumn = false, sample = "sample.pdf", f
       return m ? Number(m[1].replace(/,/g, "")) : null;
     },
 
+    async setMarkupsOpen(want = true) {
+      const btn = page.locator('button[aria-label="Markups list"]').first();
+      if (!(await btn.count())) return false;
+      const pressed = (await btn.getAttribute("aria-pressed")) === "true";
+      if (pressed !== Boolean(want)) {
+        await btn.click();
+        await page.waitForTimeout(350);
+        const fit = page.locator('button[aria-label="Fit page"]').first();
+        if (await fit.count()) {
+          await fit.click().catch(() => {});
+          await page.waitForTimeout(450);
+        }
+      }
+      return true;
+    },
+
     /**
      * Arm a tool from the Tools menu. Returns whether the menu path resolved —
      * ⚠ `getTool(id)` falls back to Select SILENTLY (HANDOFF trap 12), so a probe
@@ -775,41 +791,53 @@ export async function open({ measurementColumn = false, sample = "sample.pdf", f
      */
     async arm(label, { group = /^Measure/ } = {}) {
       await page.getByRole("button", { name: "Tools", exact: true }).click();
-      await page.waitForTimeout(300);
-      const g = page.getByRole("button", { name: group }).first();
+      await page.locator(".menu-dropdown").waitFor({ state: "visible", timeout: 5000 });
+      const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const g = page.locator(".menu-dropdown .menu-parent").filter({
+        has: page.locator(".menu-label", { hasText: group }),
+      }).first();
       if (await g.count()) {
         await g.hover();
-        await page.waitForTimeout(300);
+        await page.waitForTimeout(250);
       }
       /**
-       * ⚠⚠⚠ **EXACT FIRST, AND SUBSTRING MATCHING IS WHAT MADE FOUR PROBES
-       * REPORT PRODUCT DEFECTS THAT DID NOT EXIST.**
-       *
-       * This used to be `new RegExp(label)` + `.first()`. Measured 2026-09-09,
-       * the buttons matching `/Rectangle|Flag/` in DOM order are:
-       *
-       *   ["Flags", "Flag", "Rectangle Redact", "Flag", "Rectangle"]
-       *
-       * so `arm("Rectangle")` armed **Rectangle Redact**, and `arm("Flag")`
-       * clicked the **Flags** panel launcher and armed nothing at all — while
-       * RETURNING TRUE, because something was found and clicked. The probe then
-       * drew with the wrong tool and reported the product broken.
-       *
-       * ⚠ Nothing changed in the product to cause it: `Rectangle Redact` and
-       * `Flags` have both existed. The trap was always there and only fired when
-       * a probe happened to ask for a label that is a PREFIX of another, or that
-       * a panel launcher shadows. **A probe's selector is an instrument, and an
-       * instrument that matches too much reports a failure that is its own.**
-       *
-       * ⚠ The regex fallback is kept for labels a caller deliberately shortens,
-       * but it is now reached only when NO button carries the exact name — so it
-       * can no longer silently outrank one that does.
+       * Match against `.menu-label` text rather than the full button accessible
+       * name, because items with keyboard shortcuts include the shortcut badge
+       * (e.g. `Rectangle R`), which broke `exact: true` and fell through to
+       * matching `Rectangle Redact` in an earlier submenu.
        */
-      const exact = page.getByRole("button", { name: label, exact: true });
-      const item = (await exact.count())
-        ? exact.first()
-        : page.getByRole("button", { name: new RegExp(label) }).first();
-      if (!(await item.count())) {
+      const menuItems = page.locator(".menu-dropdown .menu-item:not(.menu-parent), .menu-submenu .menu-item:not(.menu-parent)");
+      const pickExact = async () => {
+        const exact = menuItems.filter({
+          has: page.locator(".menu-label", { hasText: new RegExp(`^${esc(label)}$`) }),
+        });
+        return (await exact.count()) ? exact.first() : null;
+      };
+      const pickRegex = async () => {
+        const rx = menuItems.filter({
+          has: page.locator(".menu-label", { hasText: new RegExp(label) }),
+        });
+        return (await rx.count()) ? rx.first() : null;
+      };
+      let item = await pickExact();
+      if (!item) {
+        const parents = page.locator(".menu-dropdown .menu-parent");
+        const count = await parents.count();
+        for (let i = 0; i < count; i++) {
+          await parents.nth(i).hover();
+          await page.waitForTimeout(220);
+          item = await pickExact();
+          if (item) break;
+        }
+      }
+      if (!item) {
+        if (await g.count()) {
+          await g.hover();
+          await page.waitForTimeout(220);
+        }
+        item = await pickRegex();
+      }
+      if (!item) {
         await page.keyboard.press("Escape");
         return false;
       }
@@ -1060,11 +1088,21 @@ export async function open({ measurementColumn = false, sample = "sample.pdf", f
 
     /** Open an activity-bar panel. ⚠ Do this AFTER every click — it moves the page. */
     async openPanel(name) {
-      const b = page.getByRole("button", { name: new RegExp(`^${name}$`) }).first();
-      if (!(await b.count())) return false;
-      await b.click();
-      await page.waitForTimeout(1500);
-      return true;
+      const aliases = {
+        AI: "AI Assistant",
+        Huddles: "Collaboration",
+        Toolbox: "Takeoff Hanger",
+      };
+      const names = aliases[name] ? [name, aliases[name]] : [name];
+      for (const candidate of names) {
+        const b = page.getByRole("button", { name: new RegExp(`^${candidate}$`) }).first();
+        if (await b.count()) {
+          await b.click();
+          await page.waitForTimeout(1500);
+          return true;
+        }
+      }
+      return false;
     },
 
     /** Open the bundled sample again — a second tab, for probes that need two. */
@@ -1189,6 +1227,10 @@ export async function open({ measurementColumn = false, sample = "sample.pdf", f
     if (!painted) {
       throw new Error(`the document did not PAINT within 20 s of opening (after the usual 6 s settle) — ${JSON.stringify(await d.sheetDiagnostics())}`);
     }
+  }
+
+  if (expandMarkups) {
+    await d.setMarkupsOpen(true);
   }
 
   if (measurementColumn) {

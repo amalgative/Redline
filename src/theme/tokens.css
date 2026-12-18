@@ -6417,6 +6417,7 @@ body {
  */
 .m3d-stage {
   position: relative;
+  flex-shrink: 0;
   /* ⚠ A FIXED height, not `flex: 1`. The renderer resizes from the element's
      own client box; in a flex column that is still settling it measures 0 for a
      frame and the first render is thrown away against a 1 × 1 viewport. */
@@ -6455,6 +6456,7 @@ body {
   padding: 0 6px 6px;
 }
 .m3d-tree {
+  flex-shrink: 0;
   list-style: none;
   margin: 0;
   padding: 0 6px 6px;
@@ -7814,9 +7816,9 @@ body {
 
 .collab-handoff-banner {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: calc(8px * var(--ui-scale));
+  flex-direction: column;
+  align-items: stretch;
+  gap: calc(6px * var(--ui-scale));
   padding: calc(6px * var(--ui-scale)) calc(8px * var(--ui-scale));
   margin-bottom: calc(8px * var(--ui-scale));
   border: 1px solid var(--border);
@@ -8009,6 +8011,458 @@ body {
   margin-right: 0;
   margin-left: 4px;
 }
+
+/* ── Track 2: Summary Templates & Slip-Sheet Visual Diff Preview ─────────── */
+.sum-modal {
+  min-width: 480px;
+}
+.sum-template-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+}
+.sum-save-row {
+  background: var(--bg-panel);
+  padding: 6px;
+  border: 1px solid var(--border);
+}
+.sum-cols {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.sum-col-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.9em;
+  cursor: pointer;
+}
+.pnl-autolink-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  max-height: 180px;
+  overflow-y: auto;
+}
+.pnl-autolink-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85em;
+  cursor: pointer;
+}
+.slipsheet-preview-box {
+  margin-top: 6px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.slipsheet-preview-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.slipsheet-preview-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.slipsheet-preview-canvas {
+  max-width: 100%;
+  max-height: 220px;
+  object-fit: contain;
+  border: 1px solid var(--border);
+  background: #ffffff;
+}
+
+/* ── Track 3: Web Guest Banner & Cloud Mentions Inbox ─────────────────── */
+.collab-guest-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+}
+.collab-guest-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 2px 6px;
+  background: var(--bg-elev);
+  color: var(--text);
+  border: 1px solid var(--border);
+  font: inherit;
+}
+.collab-cloud-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+}
+.collab-mention-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  max-height: 180px;
+  overflow-y: auto;
+}
+.collab-mention-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.collab-mention-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  text-align: start;
+  cursor: pointer;
+}
+.collab-mention-row:hover {
+  background: var(--bg-hover);
+}
+.collab-mention-row.unread {
+  border-inline-start: 2px solid var(--accent);
+}
+
+/* AEC Schedule Extractor dialog */
+.sched-scope-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.sched-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.sched-tab {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+.sched-tab.active {
+  border-color: var(--accent);
+  background: var(--accent-soft, var(--bg-hover));
+  font-weight: 600;
+}
+.sched-grid-wrap {
+  max-height: 290px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  margin: 8px 0;
+}
+.sched-cell-inp {
+  width: 100%;
+  min-width: 72px;
+  box-sizing: border-box;
+  padding: 3px 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+}
+.sched-cell-inp:focus {
+  border-color: var(--accent);
+  background: var(--bg-input, var(--bg-elev));
+  outline: none;
+}
+.sched-seq-box {
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+}
+.sched-map-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+.sched-map-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* Track 3: 3D Issue Pins */
+.m3d-pin-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.m3d-pin-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+}
+.m3d-pin-item.selected {
+  border-color: var(--accent);
+}
+.m3d-pin-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.m3d-pin-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 600;
+  font-size: 12px;
+}
+.m3d-pin-badge {
+  padding: 1px 6px;
+  font-size: 10px;
+  border: 1px solid var(--border);
+  text-transform: uppercase;
+}
+.m3d-pin-badge.open {
+  border-color: #dc2626;
+  color: #f87171;
+}
+.m3d-pin-badge.resolved {
+  border-color: #10b981;
+  color: #34d399;
+}
+
+/* Track 5: Storage Manager & Tablet/Mobile PWA Ergonomics */
+.storage-meter-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.storage-meter-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+}
+.storage-meter {
+  height: 8px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.storage-meter-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 150ms ease;
+}
+.storage-buckets {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+.storage-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+}
+.field-bar--collapsed {
+  left: 12px;
+  transform: none;
+  padding: 4px 8px;
+}
+.field-bar-page {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.m3d-4d-scrub {
+  display: grid;
+  gap: 4px;
+  padding: 6px 8px;
+  margin-top: 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-elev);
+}
+.m3d-4d-range {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.pg-peer-badges {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: flex;
+  gap: 2px;
+  pointer-events: none;
+}
+.pg-peer-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.signoff-card {
+  display: grid;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-elev);
+}
+.signoff-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+}
+.signoff-status {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.signoff-status--approved {
+  background: rgba(22, 163, 74, 0.16);
+  color: #16a34a;
+}
+.signoff-status--revise {
+  background: rgba(220, 38, 38, 0.16);
+  color: #dc2626;
+}
+.signoff-status--pending {
+  background: rgba(100, 116, 139, 0.16);
+  color: var(--text-dim);
+}
+
+.sigreq-card {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-elev);
+}
+.sigreq-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sigreq-signer-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr 120px auto;
+  gap: 6px;
+  align-items: center;
+}
+
+@media (max-width: 900px) {
+  .bottomsheet {
+    max-height: 46dvh;
+  }
+  .field-bar .tool,
+  .field-bar .btn {
+    min-height: 44px;
+    padding-inline: 10px;
+  }
+  .modal,
+  .modal-wide {
+    max-width: 96vw;
+    max-height: 92dvh;
+  }
+}
+
+@media (max-width: 640px) {
+  .storage-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+.punch-card {
+  position: absolute;
+  z-index: 9;
+  width: 296px;
+  padding: 10px;
+  border-radius: 6px;
+  background: var(--bg-elev, #222);
+  color: var(--text, #eee);
+  border: 1px solid var(--border, #444);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  display: grid;
+  gap: 8px;
+  pointer-events: auto;
+  font-size: 12px;
+}
+
+.punch-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.punch-card-photos {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.punch-card-thumb {
+  width: 100%;
+  height: 54px;
+  object-fit: cover;
+  border-radius: 4px;
+  border: 1px solid var(--border, #444);
+  background: var(--bg-subtle, #161616);
+}
+
+
+
 
 
 
