@@ -2,11 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { PDFDocument } from "pdf-lib";
 import {
+  buildFormResponsesXlsx,
   collectFormResponses,
   formatFormResponsesCsv,
   formatFormResponsesJson,
   formatFormResponsesXfdf,
+  parseXfdfFormFields,
+  summarizeFormResponses,
 } from "./formResponseExport.ts";
+import { readZip } from "../export/zipArchive.ts";
 
 function toBuf(u8: Uint8Array): ArrayBuffer {
   const c = new Uint8Array(u8.byteLength);
@@ -56,4 +60,34 @@ test("collectFormResponses aggregates multiple PDFs and guards CSV formula injec
   const xfdf = formatFormResponsesXfdf(col);
   assert.ok(xfdf.includes('<field name="Submittal-01.pdf">'));
   assert.ok(xfdf.includes('<field name="Inspector"><value>Alice</value></field>'));
+});
+
+test("collectFormResponses ingests XFDF/FDF, summarizes completion, and builds .xlsx workbook", async () => {
+  const xfdf = `<?xml version="1.0" encoding="UTF-8"?>
+    <xfdf xmlns="http://ns.adobe.com/xfdf/">
+      <fields>
+        <field name="Inspector"><value>Carol</value></field>
+        <field name="Address"><field name="City"><value>Portland</value></field></field>
+      </fields>
+    </xfdf>`;
+  const parsed = parseXfdfFormFields(xfdf);
+  assert.deepEqual(parsed, { Inspector: "Carol", "Address.City": "Portland" });
+
+  const enc = new TextEncoder();
+  const xfdfBuf = toBuf(enc.encode(xfdf));
+  const pdfBuf = await makeFilledPdf("Alice", "12");
+  const col = await collectFormResponses([
+    { name: "r1.pdf", bytes: pdfBuf },
+    { name: "r2.xfdf", bytes: xfdfBuf },
+  ]);
+  const summary = summarizeFormResponses(col);
+  assert.equal(summary.documentCount, 2);
+  assert.equal(summary.fieldCount, 3);
+  assert.equal(summary.fields.find((f) => f.name === "Inspector")?.completionPct, 100);
+  assert.equal(summary.fields.find((f) => f.name === "Count")?.completionPct, 50);
+
+  const xlsxBytes = buildFormResponsesXlsx(col);
+  const zip = await readZip(xlsxBytes);
+  assert.ok(zip.has("xl/worksheets/sheet1.xml"));
+  assert.ok(zip.has("xl/worksheets/sheet2.xml"));
 });

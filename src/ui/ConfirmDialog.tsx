@@ -1,7 +1,7 @@
-import { useEffect } from "react";
 import { useConfirmStore } from "../state/confirmStore";
 import { usePromptStore } from "../state/promptStore";
 import { useT } from "./useT";
+import { useModalEscape } from "./useModalEscape";
 
 /**
  * The app's confirmation dialog — what `window.confirm` was supposed to be.
@@ -38,19 +38,11 @@ export function ConfirmDialog() {
   // independent asks overlapped, and stacking them would let one click answer
   // the wrong question.
   const pending = queue[0];
+  const promptOpen = usePromptStore((s) => s.queue.length > 0);
 
-  useEffect(() => {
-    if (!pending) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && usePromptStore.getState().queue.length === 0) {
-        e.preventDefault();
-        e.stopPropagation();
-        answer(pending.id, "cancel");
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [pending?.id, answer]);
+  useModalEscape(Boolean(pending) && !promptOpen, () => {
+    if (pending) answer(pending.id, "cancel");
+  }, { ignoreOverlayCheck: true });
 
   if (!pending) return null;
 

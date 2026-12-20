@@ -23,11 +23,28 @@ import { resolvePageLabel } from "../../state/pageModelStore";
  */
 
 const TOKEN_RE =
-  /\{(date|time|datetime|user|title|initials|filestem|file|pages|page|sheet|rev|bates|count|alpha)\}/;
+  /\{(date|time|datetime|user|title|initials|filestem|file|pages|page|sheet|rev|bates|count|alpha)\}|\{field:[^}]+\}|\{prompt:[^}]+\}/;
 
-/** Whether a label embeds any dynamic token. */
+/** Whether a label embeds any dynamic token or prompted field placeholder. */
 export function hasStampTokens(text: string | undefined | null): boolean {
   return !!text && TOKEN_RE.test(text);
+}
+
+/** Map of prompted field values keyed by field `id` or human `label`. */
+export type StampFieldValues = Readonly<Record<string, string>>;
+
+function replaceFieldTokens(text: string, fieldValues?: StampFieldValues, fallback?: (key: string) => string): string {
+  return text
+    .replace(/\{field:([^}]+)\}/g, (_m, rawId: string) => {
+      const id = rawId.trim();
+      if (fieldValues && Object.prototype.hasOwnProperty.call(fieldValues, id)) return fieldValues[id] ?? "";
+      return fallback ? fallback(id) : `{field:${id}}`;
+    })
+    .replace(/\{prompt:([^}]+)\}/g, (_m, rawLabel: string) => {
+      const label = rawLabel.trim();
+      if (fieldValues && Object.prototype.hasOwnProperty.call(fieldValues, label)) return fieldValues[label] ?? "";
+      return fallback ? fallback(label) : `{prompt:${label}}`;
+    });
 }
 
 /** Whether a label embeds the Bates token specifically (needs a commit-time advance). */
@@ -128,13 +145,18 @@ export interface StampCtx {
  * Substitute the dynamic tokens in `text`. `batesValue` overrides the Bates token
  * (pass {@link consumeBates}'s result on commit; omit to peek for a preview).
  */
-export function substituteStampTokens(text: string, ctx: StampCtx, batesValue?: string): string {
+export function substituteStampTokens(
+  text: string,
+  ctx: StampCtx,
+  batesValue?: string,
+  fieldValues?: StampFieldValues,
+): string {
   const now = new Date();
   const s = useSettingsStore.getState().settings;
   const user = s.signature.name || "user";
   const doc = ctx.docId ? useDocumentsStore.getState().documents.find((d) => d.id === ctx.docId) : null;
   const file = doc?.name ?? "";
-  return text
+  const replaced = text
     .replace(/\{datetime\}/g, `${fmtDate(now)} ${fmtTime(now)}`)
     .replace(/\{date\}/g, fmtDate(now))
     .replace(/\{time\}/g, fmtTime(now))
@@ -150,18 +172,19 @@ export function substituteStampTokens(text: string, ctx: StampCtx, batesValue?: 
     .replace(/\{bates\}/g, batesValue ?? peekBates())
     .replace(/\{count\}/g, peekCount())
     .replace(/\{alpha\}/g, peekAlpha());
+  return replaceFieldTokens(replaced, fieldValues);
 }
 
 /**
  * A doc-less preview substitution for swatches / library previews — shows sample
  * values so a dynamic stamp reads as real text rather than raw `{tokens}`.
  */
-export function previewStampLabel(text: string | undefined): string | undefined {
+export function previewStampLabel(text: string | undefined, fieldValues?: StampFieldValues): string | undefined {
   if (!hasStampTokens(text)) return text ?? undefined;
   const now = new Date();
   const s = useSettingsStore.getState().settings;
   const user = s.signature.name || "User";
-  return text!
+  const replaced = text!
     .replace(/\{datetime\}/g, `${fmtDate(now)} ${fmtTime(now)}`)
     .replace(/\{date\}/g, fmtDate(now))
     .replace(/\{time\}/g, fmtTime(now))
@@ -177,6 +200,7 @@ export function previewStampLabel(text: string | undefined): string | undefined 
     .replace(/\{bates\}/g, peekBates())
     .replace(/\{count\}/g, peekCount())
     .replace(/\{alpha\}/g, peekAlpha());
+  return replaceFieldTokens(replaced, fieldValues, (k) => `[${k}]`);
 }
 
 function incrementSegment(seg: string): string {

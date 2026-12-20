@@ -51,6 +51,7 @@ export {
   SavedHotFolderSchema,
   SavedMacroSchema,
   SignatureSchema,
+  StampPromptFieldSchema,
   StyleDefaultsSchema,
   TextDefaultsSchema,
   ThemePresetSchema,
@@ -77,6 +78,7 @@ export {
   type SavedHotFolder,
   type SavedMacro,
   type SignatureSettings,
+  type StampPromptField,
   type StyleDefaults,
   type TextDefaults,
   type ThemeSettings,
@@ -350,6 +352,9 @@ const UserSettingsObject = z.object({
       sortDir: z.union([z.literal(1), z.literal(-1)]).catch(1),
       groupBy: z.string().nullable().catch(null),
       search: z.string().catch(""),
+      statusFilter: z.string().optional(),
+      uncheckedOnly: z.boolean().optional(),
+      measurementsOnly: z.boolean().optional(),
     }),
   )
     .catch([])

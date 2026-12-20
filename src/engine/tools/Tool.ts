@@ -73,6 +73,8 @@ export interface ToolContext {
    *  text editor to type the callout's content (created on commit). `leader` is
    *  ≥1 canonical points ending at the arrow tip. */
   beginCallout?: (opts: { boxAnchor: Point; leader: Point[] }) => void;
+  /** Composite stamp carries `promptFields` — collect user values before placing. */
+  beginPromptedStamp?: (opts: { at: Point; tool: import("../settings/schema").CustomTool }) => void;
   /** Set Scale tool finished measuring a known distance (two canonical points) —
    *  open the calibration dialog. `regionRect` (canonical bounds) present →
    *  calibrating a per-region Viewport rather than the page/set. */
@@ -145,6 +147,8 @@ export interface ToolContext {
   beginEditText?: (p: Point) => void;
   /** §45.2 — a click on a LINE of the page's text; `shift` adds or removes it. Canonical page space. */
   beginEditParagraph?: (p: Point, shift: boolean) => void;
+  /** Click-to-place target for `Edit ▸ PDF Content ▸ Insert Text Block…`. Canonical page space. */
+  beginInsertText?: (p: Point) => void;
   /** Drag finished for the `formfield` tool — place a form field there (§587-599). */
   beginFormField?: (rect: { minX: number; minY: number; maxX: number; maxY: number }) => void;
   /** Visual Search picked the region holding the symbol to look for (§1376). */

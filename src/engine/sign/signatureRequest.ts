@@ -42,6 +42,11 @@ export interface SignatureRequestEnvelope {
   fieldAssignments: SigReqFieldAssignment[];
   events: SigReqAuditEvent[];
   status: "draft" | "sent" | "completed";
+  server?: string;
+  planroomCode?: string;
+  fileId?: string;
+  shareUrl?: string;
+  signedSha256?: string;
 }
 
 const SIGREQ_CHAT_PREFIX = "[SIGREQ:v1]";
@@ -56,6 +61,10 @@ export async function createSignatureRequest(opts: {
   signers: readonly { name: string; email: string; role?: string }[];
   fieldAssignments?: readonly SigReqFieldAssignment[];
   createdAt?: number;
+  server?: string;
+  planroomCode?: string;
+  fileId?: string;
+  shareUrl?: string;
 }): Promise<SignatureRequestEnvelope> {
   const now = opts.createdAt ?? Date.now();
   const digest = await sha256Hex(opts.pdfBytes);
@@ -91,6 +100,10 @@ export async function createSignatureRequest(opts: {
       },
     ],
     status: signers.length > 0 ? "sent" : "draft",
+    ...(opts.server ? { server: opts.server } : {}),
+    ...(opts.planroomCode ? { planroomCode: opts.planroomCode } : {}),
+    ...(opts.fileId ? { fileId: opts.fileId } : {}),
+    ...(opts.shareUrl ? { shareUrl: opts.shareUrl } : {}),
   };
 }
 
@@ -157,15 +170,123 @@ export function parseSigReqFromChatMessages(
     const body = m.body?.trim() ?? "";
     if (!body.startsWith(SIGREQ_CHAT_PREFIX)) continue;
     try {
-      const parsed = JSON.parse(body.slice(SIGREQ_CHAT_PREFIX.length).trim()) as Partial<SignatureRequestEnvelope>;
-      if (parsed && parsed.schemaVersion === 1 && typeof parsed.id === "string" && Array.isArray(parsed.signers)) {
-        byId.set(parsed.id, parsed as SignatureRequestEnvelope);
+      const parsed = parseSignatureRequestJson(body.slice(SIGREQ_CHAT_PREFIX.length).trim());
+      if (parsed) {
+        const prev = byId.get(parsed.id);
+        byId.set(parsed.id, prev ? mergeSignatureRequestEnvelopes(prev, parsed) : parsed);
       }
     } catch {
       /* ignore malformed chat record */
     }
   }
   return [...byId.values()];
+}
+
+const STATUS_RANK: Record<SignerStatus, number> = {
+  pending: 0,
+  viewed: 1,
+  signed: 2,
+  declined: 2,
+};
+
+/** Validate and parse a JSON string (e.g. `.amsigreq.json`) into a `SignatureRequestEnvelope`. */
+export function parseSignatureRequestJson(raw: string): SignatureRequestEnvelope | null {
+  try {
+    const obj = JSON.parse(raw) as Partial<SignatureRequestEnvelope>;
+    if (!obj || typeof obj !== "object") return null;
+    if (obj.schemaVersion !== 1) return null;
+    if (typeof obj.id !== "string" || !obj.id.trim()) return null;
+    if (typeof obj.title !== "string") return null;
+    if (typeof obj.documentName !== "string") return null;
+    if (typeof obj.documentSha256 !== "string") return null;
+    if (obj.routingOrder !== "sequential" && obj.routingOrder !== "parallel") return null;
+    if (!Array.isArray(obj.signers) || !Array.isArray(obj.events)) return null;
+    return obj as SignatureRequestEnvelope;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Conflict-safe monotonic merge of two versions of the same signature request envelope.
+ * Unions audit events, advances signer statuses forward, preserves transport metadata,
+ * and recomputes completion state.
+ */
+export function mergeSignatureRequestEnvelopes(
+  local: SignatureRequestEnvelope,
+  incoming: SignatureRequestEnvelope,
+): SignatureRequestEnvelope {
+  if (local.id !== incoming.id) return local;
+  const eventMap = new Map<string, SigReqAuditEvent>();
+  for (const ev of [...local.events, ...incoming.events]) {
+    const key = `${ev.signerId}|${ev.action}|${ev.at}`;
+    if (!eventMap.has(key)) eventMap.set(key, ev);
+  }
+  const events = [...eventMap.values()].sort((a, b) => a.at - b.at);
+
+  const signerMap = new Map<string, SigReqSigner>();
+  for (const s of local.signers) signerMap.set(s.id, { ...s });
+  for (const s of incoming.signers) {
+    const cur = signerMap.get(s.id);
+    if (!cur) {
+      signerMap.set(s.id, { ...s });
+      continue;
+    }
+    const curRank = STATUS_RANK[cur.status] ?? 0;
+    const incRank = STATUS_RANK[s.status] ?? 0;
+    if (incRank > curRank || (incRank === curRank && (s.updatedAt ?? 0) > (cur.updatedAt ?? 0))) {
+      signerMap.set(s.id, { ...cur, ...s });
+    }
+  }
+  const signers = [...signerMap.values()].sort((a, b) => a.order - b.order);
+  const allSigned = signers.length > 0 && signers.every((s) => s.status === "signed");
+  const server = local.server || incoming.server;
+  const planroomCode = local.planroomCode || incoming.planroomCode;
+  const fileId = local.fileId || incoming.fileId;
+  const shareUrl = local.shareUrl || incoming.shareUrl;
+  const signedSha256 = incoming.signedSha256 || local.signedSha256;
+
+  return {
+    ...local,
+    ...incoming,
+    signers,
+    events,
+    fieldAssignments: local.fieldAssignments.length >= incoming.fieldAssignments.length ? local.fieldAssignments : incoming.fieldAssignments,
+    status: allSigned ? "completed" : signers.length > 0 ? "sent" : "draft",
+    ...(server ? { server } : {}),
+    ...(planroomCode ? { planroomCode } : {}),
+    ...(fileId ? { fileId } : {}),
+    ...(shareUrl ? { shareUrl } : {}),
+    ...(signedSha256 ? { signedSha256 } : {}),
+  };
+}
+
+/** Encode a compact envelope into a URL-safe base64url fragment for zero-server link sharing. */
+export function encodeSigningPacketFragment(env: SignatureRequestEnvelope): string {
+  const json = JSON.stringify(env);
+  const bytes = new TextEncoder().encode(json);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]!);
+  const b64 = typeof btoa === "function" ? btoa(bin) : Buffer.from(bytes).toString("base64");
+  return b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/** Decode a URL-safe base64url `#sigpkt=...` fragment back into a validated envelope. */
+export function decodeSigningPacketFragment(fragment: string): SignatureRequestEnvelope | null {
+  try {
+    const clean = fragment.trim().replace(/^#?sigpkt=/, "");
+    if (!clean) return null;
+    const pad = clean.length % 4 === 0 ? "" : "=".repeat(4 - (clean.length % 4));
+    const b64 = clean.replace(/-/g, "+").replace(/_/g, "/") + pad;
+    const bytes =
+      typeof atob === "function"
+        ? Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
+        : new Uint8Array(Buffer.from(b64, "base64"));
+    const json = new TextDecoder().decode(bytes);
+    return parseSignatureRequestJson(json);
+  } catch {
+    return null;
+  }
 }
 
 /** Build a tamper-evident Completion & Signing Audit Certificate page (appending to `basePdfBytes` when supplied). */

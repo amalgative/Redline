@@ -27,6 +27,7 @@ import type { HatchId } from "../engine/scene/hatch";
 import { customHatchOf, type CustomHatchPattern } from "../engine/palettes/hatchSets";
 import { hatchChoices, hatchChoiceValue } from "./hatchChoices";
 import { lineStyleChoices, lineStyleChoiceValue } from "./lineStyleChoices";
+import { HatchPatternSwatch, LineStyleSwatch } from "./panels/palettes/swatchPreviews";
 import type { CustomLineStyle } from "../engine/palettes/lineStyleSets";
 
 const FONT_SIZES = [6, 8, 9, 10, 11, 12, 14, 16, 18, 24, 36, 48, 72];
@@ -588,7 +589,15 @@ export function PropertiesBar() {
                 if (!choice || choice.value === "custom:kept") return;
                 edit(choice.patch, () => setToolShape(choice.patch), true);
               }}
-              options={lineStyleChoices(shape, styleTypes, lineStyleSets).map(({ value, label }) => ({ value, label }))}
+              options={lineStyleChoices(shape, styleTypes, lineStyleSets).map((c) => ({
+                value: c.value,
+                label: (
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                    <LineStyleSwatch lineStyle={c.patch.lineStyle} customLine={c.patch.customLine} />
+                    <span>{c.label}</span>
+                  </span>
+                ),
+              }))}
             />
             {shape.lineStyle !== "solid" && !activeLineChoice.startsWith("custom:") && (
               <Tooltip placement={tip} content="Line pattern scale (dash / cloud size)">
@@ -709,7 +718,15 @@ export function PropertiesBar() {
                 const patch = { hatch: choice.hatch, customHatch: choice.customHatch };
                 edit(patch, () => setToolShape(patch), true);
               }}
-              options={hatchChoices(shape, hatchSets).map(({ value, label }) => ({ value, label }))}
+              options={hatchChoices(shape, hatchSets).map((c) => ({
+                value: c.value,
+                label: (
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                    <HatchPatternSwatch hatch={c.hatch} customHatch={c.customHatch} />
+                    <span>{c.label}</span>
+                  </span>
+                ),
+              }))}
             />
           )}
           {/*

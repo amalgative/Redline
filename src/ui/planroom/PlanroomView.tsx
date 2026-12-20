@@ -20,12 +20,15 @@ import { useDocumentsStore } from "../../state/documentsStore";
 import { confirmAction } from "../../state/confirmStore";
 import { hasTauri, openSuiteUrl, pickSaveAnyFile, pickSavePdf, writeFileBytes } from "../../ipc/commands";
 import { saveOfflineFieldPack } from "../../engine/pwa/offlineFieldPack";
+import { saveJobsiteOfflinePack } from "../../engine/pwa/jobsiteOfflinePack";
 import {
   buildDraftHandoffUrls,
   buildDraftPickupPackage,
   carryOpenPickupsToRevision,
   dedupeCarriedPickups,
+  formatDraftPickupsChatRecord,
   isOpenPickupMarkup,
+  parseDraftPickupsFromChatMessages,
 } from "../../engine/interop/draftPickups";
 import { readMarkupsPayload } from "../../engine/export/exportPdf";
 import { buildCollabHandoffUrls } from "../../engine/interop/collabHandoff";
@@ -103,7 +106,7 @@ export function PlanroomView() {
   const dialog = usePlanroomDialog((s) => s.dialog);
   const [mineMenu, setMineMenu] = useState<{ x: number; y: number; id: string } | null>(null);
   const authSessions = useServerAuthStore((s) => s.sessions);
-  const servers = [...new Set([...collab.planrooms.map((p) => p.server), ...collab.huddles.map((h) => h.server), ...Object.keys(authSessions)].filter(Boolean))];
+  const servers = [...new Set([...collab.planrooms.map((p) => p.server), ...collab.huddles.map((h) => h.server), ...(collab.pairedServers ?? []), ...Object.keys(authSessions)].filter(Boolean))];
   const signedInCount = Object.keys(authSessions).length;
   const prefillOf = (id: string): PlanroomJoinPrefill | null => {
     const p = collab.planrooms.find((x) => x.planroomId === id);
@@ -248,6 +251,7 @@ function Dialogs({ dialog, servers }: { dialog: NonNullable<PlanroomDialog>; ser
 function OpenPlanroom() {
   const summary = usePlanroomStore((s) => s.summary);
   const rooms = usePlanroomStore((s) => s.rooms);
+  const controlPeers = usePlanroomStore((s) => s.controlPeers);
   const chat = usePlanroomStore((s) => s.chat);
   const chatSupported = usePlanroomStore((s) => s.chatSupported);
   const problem = usePlanroomStore((s) => s.problem);
@@ -385,6 +389,7 @@ function OpenPlanroom() {
       { label: "History", onClick: () => { setHistory(f.fileId); void loadHistory(f.fileId); } },
       ...(f.currentVersion >= 2 ? [{ label: "Back-Check Pickups vs Previous Version", onClick: () => void backCheckPickups(f) }] : []),
       ...(rooms[f.fileId] ? [{ label: "Export Pickups for Draft (.json)…", onClick: () => void exportFilePickups(f) }] : []),
+      ...(rooms[f.fileId] && chatSupported ? [{ label: "Push Pickups to Draft", onClick: () => void pushPickupsToDraft(f) }] : []),
       ...(rooms[f.fileId] && chatSupported ? [{ label: "Post Pickup Summary to Chat", onClick: () => void postFilePickupSummary(f) }] : []),
       { label: "Open in Amalgative Draft…", onClick: () => void openFileInDraft(f) },
       { label: "Download a copy…", onClick: () => void download(f.fileId, f.name).then(setNote) },
@@ -508,6 +513,34 @@ function OpenPlanroom() {
     }
   };
 
+  const pushPickupsToDraft = async (f: PlanroomFileSummary) => {
+    const docId = usePlanroomStore.getState().rooms[f.fileId]?.localDocId;
+    if (!docId) return;
+    const markups = useSceneStore.getState().scenes[docId]?.markups ?? [];
+    const pkg = buildDraftPickupPackage(markups, f.name, { onlyOpen: true });
+    const postRes = await session.postChat({ body: formatDraftPickupsChatRecord(pkg) });
+    if (!postRes.ok) {
+      setNote(postRes.message);
+      return;
+    }
+    const saved = useSettingsStore.getState().settings.collab.planrooms.find((p) => p.planroomId === summary.planroomId);
+    const urls = buildDraftHandoffUrls({
+      server: session.base,
+      ...(saved?.code ? { code: saved.code } : {}),
+      fileId: f.fileId,
+      docName: f.name,
+      markupCount: pkg.count,
+    });
+    const url = hasTauri() ? urls.desktopUrl : urls.webUrl;
+    await navigator.clipboard?.writeText(urls.webUrl).catch(() => {});
+    try {
+      await openSuiteUrl(url);
+    } catch {
+      /* Link copied to clipboard even if Draft handler is unavailable. */
+    }
+    setNote(`Pushed ${pkg.count} open pickup${pkg.count === 1 ? "" : "s"} to Plan Room chat & Draft link copied.`);
+  };
+
   const postFilePickupSummary = async (f: PlanroomFileSummary) => {
     const docId = usePlanroomStore.getState().rooms[f.fileId]?.localDocId;
     if (!docId) return;
@@ -536,8 +569,9 @@ function OpenPlanroom() {
 
   const serverHost = session.base.replace(/^https?:\/\//, "");
   const serverInfo = useServerAuthStore((s) => s.infos[session.base]);
-  const identityBadge = serverInfo?.capabilities?.cloud?.oidcRoleMapping
-    ? "OIDC Group Roles"
+  const identityBadge =
+    serverInfo?.capabilities?.cloud?.oidcGroupMapping || serverInfo?.capabilities?.cloud?.oidcRoleMapping
+      ? "OIDC Group Roles"
     : serverInfo?.auth?.oidcEnabled
       ? "OIDC Identity"
       : "names unverified";
@@ -562,6 +596,67 @@ function OpenPlanroom() {
         {may("addFile") ? <button type="button" className="pnl-btn pnl-btn--sm" data-testid="planroom-add-open" onClick={() => openPlanroomDialog({ kind: "add", folder: "/" })}>Add files…</button> : null}
         {may("editFolders") ? <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="planroom-newfolder-open" onClick={() => openPlanroomDialog({ kind: "newFolder", parent: "/" })}>New folder…</button> : null}
         {may("startHuddle") && summary.files.length ? <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="planroom-huddle-open" onClick={() => openPlanroomDialog({ kind: "huddle" })}>Start a Huddle…</button> : null}
+        {chatSupported && summary.files.some((f) => rooms[f.fileId]) ? (
+          <button
+            type="button"
+            className="pnl-btn2 pnl-btn2--sm"
+            data-testid="planroom-push-pickups-draft"
+            onClick={() => {
+              const target = summary.files.find((f) => rooms[f.fileId]);
+              if (target) void pushPickupsToDraft(target);
+            }}
+          >
+            Push Pickups to Draft
+          </button>
+        ) : null}
+        {(() => {
+          const synced = parseDraftPickupsFromChatMessages(usePlanroomStore.getState().chat);
+          if (synced.length === 0) return null;
+          const total = synced[synced.length - 1]!.count;
+          return <span className="hint" data-testid="planroom-pickups-synced">{total} pickup{total === 1 ? "" : "s"} synced</span>;
+        })()}
+        <button
+          type="button"
+          className="pnl-btn2 pnl-btn2--sm"
+          data-testid="planroom-jobsite-pack-btn"
+          disabled={summary.files.length === 0 || !!syncingFolder}
+          title="Download and pin all Plan Room files locally for offline field access"
+          onClick={() => {
+            void (async () => {
+              setSyncingFolder("jobsite-pack");
+              let saved = 0;
+              try {
+                const { PDFDocument } = await import("pdf-lib");
+                for (const f of summary.files) {
+                  const got = await fetchVersionBytes(f.fileId, f.currentVersion);
+                  if (!got.ok) continue;
+                  let pageCount = 1;
+                  try {
+                    const loaded = await PDFDocument.load(got.bytes, { ignoreEncryption: true });
+                    pageCount = Math.max(1, loaded.getPageCount());
+                  } catch {
+                    pageCount = 1;
+                  }
+                  const localDocId = rooms[f.fileId]?.localDocId;
+                  const markups = localDocId ? useSceneStore.getState().scenes[localDocId]?.markups : undefined;
+                  await saveJobsiteOfflinePack({
+                    id: `planroom:${summary.planroomId}:${f.fileId}`,
+                    name: f.name,
+                    pageCount,
+                    pdfBytes: got.bytes,
+                    ...(markups ? { markupsJson: JSON.stringify(markups) } : {}),
+                  });
+                  saved++;
+                }
+                setNote(`Saved Jobsite Offline Pack (${saved}/${summary.files.length} file${summary.files.length === 1 ? "" : "s"}).`);
+              } finally {
+                setSyncingFolder(null);
+              }
+            })();
+          }}
+        >
+          Jobsite Offline Pack
+        </button>
         <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="planroom-refresh" onClick={() => void refreshPlanroom()}>Refresh</button>
       </div>
 
@@ -671,6 +766,24 @@ function OpenPlanroom() {
       })()}
       {note ? <p className="pnl-note pnl-note--warn" data-testid="planroom-note">{note}</p> : null}
       {problem ? <p className="pnl-note pnl-note--warn" data-testid="planroom-problem">{problem}</p> : null}
+      {(() => {
+        const names = new Set<string>();
+        for (const p of controlPeers ?? []) if (p.name) names.add(p.name);
+        for (const rm of Object.values(rooms)) {
+          for (const p of rm.peers) if (p.name) names.add(p.name);
+        }
+        if (names.size === 0) return null;
+        return (
+          <div className="pnl-row-wrap" data-testid="planroom-presence-bar">
+            <span className="pnl-ctx-label">Online</span>
+            {[...names].map((n) => (
+              <span key={n} className="huddle-badge-guest">
+                {n}
+              </span>
+            ))}
+          </div>
+        );
+      })()}
       {/* §64.2 — who may join; Manage and the host. ⚠ Without it a default (invitation-only)
           Plan Room can be joined by nobody but its host. */}
       {may("invite") ? <PlanroomPeopleSection session={session} summary={summary} /> : null}
@@ -788,7 +901,22 @@ function FileRow({ file, me, mayCheckOut, mayBreak, onMenu, showHistory, onHisto
       {opening?.phase === "downloading" ? <p className="hint" data-testid="planroom-file-note">{formatDownloadProgress(opening)}</p>
         : opening?.phase === "failed" ? <p className="pnl-note pnl-note--warn" data-testid="planroom-file-note">{opening.message}</p>
         : room && room.state.phase === "refused" ? <p className="pnl-note pnl-note--warn" data-testid="planroom-file-note">{`closed by the server: ${room.state.message ?? room.state.code}`}</p>
-        : room ? <p className="hint" data-testid="planroom-file-note">{`open${room.readOnly ? " — read-only" : ""} · ${room.peers.length + 1} here`}</p> : null}
+        : room ? (
+          <>
+            <p className="hint" data-testid="planroom-file-note">{`open${room.readOnly ? " — read-only" : ""} · ${room.peers.length + 1} here`}</p>
+            {room.peers.length > 0 && (
+              <div className="pnl-row-wrap" data-testid="planroom-peer-badges">
+                {room.peers.map((peer) => (
+                  <span key={peer.clientId} className="pr-peer-chip">
+                    <span className="pr-peer-dot" style={{ background: peer.color }} />
+                    <span>{peer.name}</span>
+                    {peer.page !== undefined && <span className="hint">p.{peer.page + 1}</span>}
+                  </span>
+                ))}
+              </div>
+            )}
+          </>
+        ) : null}
       {room && room.version < file.currentVersion ? (
         <p className="pnl-note pnl-note--warn" data-testid="planroom-file-stale">
           {`The copy open here is v${room.version}; the current version is v${file.currentVersion}. `}

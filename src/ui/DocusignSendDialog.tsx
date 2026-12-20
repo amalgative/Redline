@@ -210,9 +210,9 @@ export function DocusignSendDialog({
         aria-label="Send for signature"
         onClick={(e) => e.stopPropagation()}
       >
-        <header className="modal-head" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <header className="modal-head">
           <strong>Send for signature</strong>
-          <div style={{ display: "flex", gap: 4 }}>
+          <div className="dlg-row-inline">
             <button
               type="button"
               className={`tool${tab === "send" ? " active" : ""}`}
@@ -230,7 +230,7 @@ export function DocusignSendDialog({
           </div>
         </header>
 
-        <div className="modal-body">
+        <div className="modal-body dlg-body">
           {!desktop ? (
             <p className="hint">
               Sending documents through DocuSign requires the Amalgative Redline desktop app.
@@ -246,8 +246,8 @@ export function DocusignSendDialog({
               <p className="hint">No sent DocuSign envelopes recorded on this device yet.</p>
             ) : (
               envelopes.map((env) => (
-                <div key={env.envelopeId} className="pnl-section" style={{ marginBottom: 10 }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                <div key={env.envelopeId} className="dlg-card">
+                  <div className="dlg-toolbar">
                     <strong>{env.fileName}</strong>
                     <span className="hint">
                       {env.environment === "production" ? "Production" : "Demo"} · {new Date(env.sentAt).toLocaleString()}
@@ -264,7 +264,7 @@ export function DocusignSendDialog({
                       Status: <strong>{env.lastStatus}</strong>
                     </div>
                   )}
-                  <div className="btn-row" style={{ marginTop: 6, flexWrap: "wrap" }}>
+                  <div className="dlg-row-inline--wrap">
                     <button
                       type="button"
                       className="tool"
@@ -488,7 +488,8 @@ export function DocusignSendDialog({
           {error && <p className="hint warn">{error}</p>}
         </div>
 
-        <div className="btn-row">
+        <footer className="modal-foot">
+          <span className="spacer" />
           {/* ⚠ Cancel first, matching every other dialog here: a stray Return
               landing where the previous button was must not send. */}
           <button type="button" className="tool" onClick={onClose} disabled={busy}>
@@ -497,13 +498,13 @@ export function DocusignSendDialog({
           {tab === "send" &&
             !sent &&
             (confirming ? (
-              <button type="button" className="tool" disabled={busy} onClick={() => void send()}>
+              <button type="button" className="btn" disabled={busy} onClick={() => void send()}>
                 {production ? "Send to recipients" : "Send to demo"}
               </button>
             ) : (
               <button
                 type="button"
-                className="tool"
+                className="btn"
                 disabled={!ready || busy}
                 title={
                   session?.connected
@@ -517,7 +518,7 @@ export function DocusignSendDialog({
                 Review…
               </button>
             ))}
-        </div>
+        </footer>
       </div>
     </div>
   );

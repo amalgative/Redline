@@ -65,7 +65,7 @@ const textOf = async (name) => ((await tid(name).count()) ? (await tid(name).tex
 
 await page.getByRole("button", { name: "Document", exact: true }).click();
 await page.waitForTimeout(400);
-await page.locator(".menu-dropdown .menu-item", { hasText: /^Recognise Text \(OCR\)…$/ }).first().click();
+await page.locator(".menu-dropdown .menu-item", { hasText: /^Recogni[sz]e Text \(OCR\)…$/ }).first().click();
 
 /**
  * ⚠ Waited for by CONTENT, never by a fixed delay — the door awaits an IPC
@@ -304,7 +304,7 @@ d.check(!(await modal.isVisible()), "Cancel closes it");
  */
 await page.getByRole("button", { name: "Document", exact: true }).click();
 await page.waitForTimeout(400);
-await page.locator(".menu-dropdown .menu-item", { hasText: /^Recognise Text \(OCR\)…$/ }).first().click();
+await page.locator(".menu-dropdown .menu-item", { hasText: /^Recogni[sz]e Text \(OCR\)…$/ }).first().click();
 await modal.waitFor({ state: "visible", timeout: 20_000 });
 d.check((await textOf("ocr-confirm")) === whole, "re-opening resets the range — the count is the whole document again");
 d.check(await tid("ocr-deskew").isChecked(), "…and deskew-first is back on");

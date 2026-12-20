@@ -7,6 +7,16 @@ import { docRegistry } from "../engine/documents/registry";
 import { pageSnapshotDataUrl } from "../engine/pages/pageSnapshot";
 import { base64Of } from "../engine/ocr/pipeline";
 import { extractSchedulesFromPage } from "../engine/schedule/extractSchedules";
+import {
+  buildSpecCrossCheckPrompt,
+  buildSubmittalVsSpecPrompt,
+  deterministicSubmittalVsSpecCheck,
+  parseSpecCrossCheckFindings,
+  runMultiSheetSpecPreCheck,
+  type SpecFinding,
+} from "../engine/ai/specCrossCheck";
+import { runSheetQaAudit } from "../engine/ai/sheetQaAudit";
+import { getMultiSheetTextsForCrossCheck, getSheetsForQaAudit } from "./aiSpecActions";
 import { useDocumentsStore } from "./documentsStore";
 import { useModel3DStore } from "./model3dStore";
 
@@ -38,6 +48,49 @@ export const ASK_MODE = "ask";
 
 export type ContextScope = "none" | "page" | "selection" | "markups" | "bim" | "schedules" | "visual";
 export type AiEffort = "low" | "medium" | "high";
+export type SpecAuditMode = "drawing" | "submittal" | "qa";
+
+export interface CustomAiPromptPreset {
+  id: string;
+  label: string;
+  prompt: string;
+  scope: ContextScope;
+  mode: string;
+}
+
+const CUSTOM_PROMPTS_KEY = "amalgative-redline:ai-prompts-v1";
+
+function loadCustomPrompts(): CustomAiPromptPreset[] {
+  try {
+    if (typeof localStorage === "undefined") return [];
+    const raw = localStorage.getItem(CUSTOM_PROMPTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (x): x is CustomAiPromptPreset =>
+          Boolean(x) &&
+          typeof x.id === "string" &&
+          typeof x.label === "string" &&
+          typeof x.prompt === "string" &&
+          typeof x.scope === "string" &&
+          typeof x.mode === "string",
+      )
+      .slice(0, 30);
+  } catch {
+    return [];
+  }
+}
+
+function saveCustomPrompts(presets: readonly CustomAiPromptPreset[]): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    localStorage.setItem(CUSTOM_PROMPTS_KEY, JSON.stringify(presets.slice(0, 30)));
+  } catch {
+    // Storage quota or unavailable in headless tests.
+  }
+}
 
 export const CONTEXT_SCOPES: readonly { value: ContextScope; label: string; title: string }[] = [
   { value: "none", label: "None", title: "Send prompt only (let profile tools fetch context if needed)" },
@@ -202,6 +255,26 @@ interface AiPanelStore {
     dispatch?: Dispatch,
   ) => Promise<void>;
   placeAsNote: (text: string, dispatch?: Dispatch) => Promise<DispatchResult>;
+  specMode: SpecAuditMode;
+  specLabel: string;
+  specText: string;
+  submittalLabel: string;
+  submittalText: string;
+  specScope: "sheet" | "openDocs" | "set";
+  specSheets: { sheetLabel: string; docId: string; page: number }[];
+  specFindings: SpecFinding[];
+  specBusy: boolean;
+  specError: string | null;
+  customPrompts: CustomAiPromptPreset[];
+  setSpecMode: (mode: SpecAuditMode) => void;
+  setSpecInput: (label: string, text: string) => void;
+  setSubmittalInput: (label: string, text: string) => void;
+  setSpecScope: (scope: "sheet" | "openDocs" | "set") => void;
+  clearSpecInput: () => void;
+  clearSubmittalInput: () => void;
+  addCustomPrompt: (preset: Omit<CustomAiPromptPreset, "id">) => void;
+  removeCustomPrompt: (id: string) => void;
+  runSpecCrossCheck: (dispatch?: Dispatch) => Promise<void>;
 }
 
 export type Dispatch = (name: string, params: unknown) => Promise<DispatchResult>;
@@ -333,6 +406,17 @@ export const useAiPanelStore = create<AiPanelStore>((set, get) => ({
   contextScope: "none",
   effort: "high",
   pendingImage: null,
+  specMode: "drawing",
+  specLabel: "",
+  specText: "",
+  submittalLabel: "",
+  submittalText: "",
+  specScope: "sheet",
+  specSheets: [],
+  specFindings: [],
+  specBusy: false,
+  specError: null,
+  customPrompts: loadCustomPrompts(),
 
   setMode: (mode) => set({ mode }),
   setDraft: (draft) => set({ draft }),
@@ -478,6 +562,126 @@ export const useAiPanelStore = create<AiPanelStore>((set, get) => ({
       tipY: 54,
       content: clean,
     });
+  },
+
+  setSpecMode: (specMode) => set({ specMode, specError: null }),
+  setSpecInput: (specLabel, specText) => set({ specLabel, specText, specError: null }),
+  setSubmittalInput: (submittalLabel, submittalText) => set({ submittalLabel, submittalText, specError: null }),
+  setSpecScope: (specScope) => set({ specScope }),
+  clearSpecInput: () =>
+    set({
+      specLabel: "",
+      specText: "",
+      submittalLabel: "",
+      submittalText: "",
+      specSheets: [],
+      specFindings: [],
+      specError: null,
+    }),
+  clearSubmittalInput: () => set({ submittalLabel: "", submittalText: "", specError: null }),
+  addCustomPrompt: (preset) => {
+    const label = preset.label.trim();
+    const prompt = preset.prompt.trim();
+    if (!label || !prompt) return;
+    const item: CustomAiPromptPreset = {
+      id: `cp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      label: label.slice(0, 60),
+      prompt: prompt.slice(0, 4000),
+      scope: preset.scope,
+      mode: preset.mode,
+    };
+    const next = [item, ...get().customPrompts].slice(0, 30);
+    saveCustomPrompts(next);
+    set({ customPrompts: next });
+  },
+  removeCustomPrompt: (presetId) => {
+    const next = get().customPrompts.filter((p) => p.id !== presetId);
+    saveCustomPrompts(next);
+    set({ customPrompts: next });
+  },
+  runSpecCrossCheck: async (dispatch = defaultDispatch) => {
+    const { specMode, specText, specLabel, submittalText, submittalLabel, specScope, specBusy } = get();
+    if (specBusy) return;
+    if (specMode === "qa") {
+      set({ specBusy: true, specError: null });
+      try {
+        const sheets = await getSheetsForQaAudit(specScope);
+        if (sheets.length === 0) {
+          set({ specError: "Open a PDF document or set before running Sheet QA.", specFindings: [], specSheets: [] });
+          return;
+        }
+        const sheetMeta = sheets.map((s) => ({ sheetLabel: s.sheetLabel, docId: s.docId, page: s.page }));
+        const findings = runSheetQaAudit(sheets);
+        set({ specFindings: findings, specSheets: sheetMeta });
+      } catch (e) {
+        set({ specError: e instanceof Error ? e.message : String(e) });
+      } finally {
+        set({ specBusy: false });
+      }
+      return;
+    }
+
+    if (specMode === "submittal") {
+      if (!specText.trim() || !submittalText.trim()) {
+        set({ specError: "Provide both specification text and submittal text to compare." });
+        return;
+      }
+      set({ specBusy: true, specError: null });
+      try {
+        const subLbl = submittalLabel || "Submittal";
+        const baseline = deterministicSubmittalVsSpecCheck(specText, submittalText, subLbl);
+        set({
+          specFindings: baseline,
+          specSheets: [{ sheetLabel: subLbl, docId: "", page: 0 }],
+        });
+        const res = await dispatch("ai.ask", {
+          prompt: buildSubmittalVsSpecPrompt(specText, submittalText, specLabel || "Specification", subLbl),
+        });
+        if (res.ok) {
+          const text = typeof (res.result as { text?: unknown } | undefined)?.text === "string"
+            ? (res.result as { text: string }).text
+            : "";
+          const aiFindings = parseSpecCrossCheckFindings(text).map((f) => ({ ...f, sheetLabel: subLbl }));
+          if (aiFindings.length > 0) set({ specFindings: [...aiFindings, ...baseline] });
+        }
+      } catch (e) {
+        set({ specError: e instanceof Error ? e.message : String(e) });
+      } finally {
+        set({ specBusy: false });
+      }
+      return;
+    }
+
+    if (!specText.trim()) {
+      set({ specError: "Attach a spec PDF/TXT or paste a specification section first." });
+      return;
+    }
+    set({ specBusy: true, specError: null });
+    try {
+      const sheets = await getMultiSheetTextsForCrossCheck(specScope);
+      const sheetMeta = sheets.map((s) => ({ sheetLabel: s.sheetLabel, docId: s.docId, page: s.page }));
+      const baseline = runMultiSheetSpecPreCheck(specText, sheets);
+      set({ specFindings: baseline, specSheets: sheetMeta });
+      const combinedText = sheets
+        .map((s) => `=== ${s.sheetLabel} ===\n${s.sheetText}`)
+        .join("\n\n")
+        .slice(0, 8000);
+      const res = await dispatch("ai.ask", {
+        prompt: buildSpecCrossCheckPrompt(specText, combinedText, specLabel || "Specification"),
+      });
+      if (res.ok) {
+        const text = typeof (res.result as { text?: unknown } | undefined)?.text === "string"
+          ? (res.result as { text: string }).text
+          : "";
+        const aiFindings = parseSpecCrossCheckFindings(text);
+        if (aiFindings.length > 0) set({ specFindings: aiFindings });
+      }
+    } catch (e) {
+      // Keep deterministic baseline findings even when AI is unconfigured/offline.
+      set({ specError: e instanceof Error ? e.message : String(e) });
+    } finally {
+      set({ specBusy: false });
+    }
   },
 }));
 

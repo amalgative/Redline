@@ -100,6 +100,17 @@ export const WAVE_EN_MESSAGES = {
   "batch.minimize": "Minimize",
   "batch.close": "Close",
   "batch.cancel": "Cancel",
+
+  "preflight.profiles": "Preflight Profiles",
+  "batch.pdfa": "Batch PDF/A",
+  "storage.title": "Offline & Browser Storage",
+  "storage.offlineModels": "Offline 3D Models",
+  "storage.evictLru": "Evict Oldest (Keep 50%)",
+  "fieldbar.title": "Field Bar ▸",
+  "fieldbar.hide": "▾ Hide",
+  "sigreq.import": "Import .amsigreq.json…",
+  "sigreq.signNow": "Sign Field Now…",
+  "sigreq.decline": "Decline",
 } as const;
 
 export type WaveMessageKey = keyof typeof WAVE_EN_MESSAGES;
@@ -1287,11 +1298,45 @@ const WAVE_EXT_MESSAGES: Record<Exclude<SupportedLocale, "en">, Record<WaveExtKe
   },
 };
 
+type PhaseCKey =
+  | "preflight.profiles"
+  | "batch.pdfa"
+  | "storage.title"
+  | "storage.offlineModels"
+  | "storage.evictLru"
+  | "fieldbar.title"
+  | "fieldbar.hide"
+  | "sigreq.import"
+  | "sigreq.signNow"
+  | "sigreq.decline";
+
+const PHASE_C_MESSAGES: Record<Exclude<SupportedLocale, "en">, Record<PhaseCKey, string>> = {
+  es: { "preflight.profiles": "Perfiles de verificación", "batch.pdfa": "PDF/A por lotes", "storage.title": "Almacenamiento sin conexión", "storage.offlineModels": "Modelos 3D sin conexión", "storage.evictLru": "Liberar más antiguos (50%)", "fieldbar.title": "Barra de campo ▸", "fieldbar.hide": "▾ Ocultar", "sigreq.import": "Importar .amsigreq.json…", "sigreq.signNow": "Firmar campo ahora…", "sigreq.decline": "Rechazar" },
+  fr: { "preflight.profiles": "Profils de contrôle", "batch.pdfa": "PDF/A par lots", "storage.title": "Stockage hors ligne", "storage.offlineModels": "Modèles 3D hors ligne", "storage.evictLru": "Purger anciens (garder 50%)", "fieldbar.title": "Barre terrain ▸", "fieldbar.hide": "▾ Masquer", "sigreq.import": "Importer .amsigreq.json…", "sigreq.signNow": "Signer le champ…", "sigreq.decline": "Refuser" },
+  de: { "preflight.profiles": "Preflight-Profile", "batch.pdfa": "Stapel-PDF/A", "storage.title": "Offline-Speicher", "storage.offlineModels": "Offline-3D-Modelle", "storage.evictLru": "Älteste leeren (50% behalten)", "fieldbar.title": "Feldleiste ▸", "fieldbar.hide": "▾ Ausblenden", "sigreq.import": ".amsigreq.json importieren…", "sigreq.signNow": "Feld jetzt signieren…", "sigreq.decline": "Ablehnen" },
+  ja: { "preflight.profiles": "プリフライトプロファイル", "batch.pdfa": "一括 PDF/A", "storage.title": "オフラインストレージ", "storage.offlineModels": "オフライン 3D モデル", "storage.evictLru": "古い項目を削除 (50%保持)", "fieldbar.title": "現場バー ▸", "fieldbar.hide": "▾ 非表示", "sigreq.import": ".amsigreq.json を読込…", "sigreq.signNow": "今すぐ署名…", "sigreq.decline": "辞退" },
+  pt: { "preflight.profiles": "Perfis de pré-verificação", "batch.pdfa": "PDF/A em lote", "storage.title": "Armazenamento offline", "storage.offlineModels": "Modelos 3D offline", "storage.evictLru": "Limpar antigos (manter 50%)", "fieldbar.title": "Barra de campo ▸", "fieldbar.hide": "▾ Ocultar", "sigreq.import": "Importar .amsigreq.json…", "sigreq.signNow": "Assinar campo…", "sigreq.decline": "Recusar" },
+  "zh-CN": { "preflight.profiles": "预检配置文件", "batch.pdfa": "批量 PDF/A", "storage.title": "离线存储", "storage.offlineModels": "离线 3D 模型", "storage.evictLru": "清理最早项 (保留 50%)", "fieldbar.title": "现场栏 ▸", "fieldbar.hide": "▾ 隐藏", "sigreq.import": "导入 .amsigreq.json…", "sigreq.signNow": "立即签署字段…", "sigreq.decline": "拒绝" },
+  "zh-TW": { "preflight.profiles": "預檢設定檔", "batch.pdfa": "批次 PDF/A", "storage.title": "離線儲存", "storage.offlineModels": "離線 3D 模型", "storage.evictLru": "清除最舊項目 (保留 50%)", "fieldbar.title": "現場列 ▸", "fieldbar.hide": "▾ 隱藏", "sigreq.import": "匯入 .amsigreq.json…", "sigreq.signNow": "立即簽署欄位…", "sigreq.decline": "拒絕" },
+  ko: { "preflight.profiles": "프리플라이트 프로필", "batch.pdfa": "일괄 PDF/A", "storage.title": "오프라인 저장소", "storage.offlineModels": "오프라인 3D 모델", "storage.evictLru": "오래된 항목 삭제 (50% 유지)", "fieldbar.title": "현장 바 ▸", "fieldbar.hide": "▾ 숨기기", "sigreq.import": ".amsigreq.json 가져오기…", "sigreq.signNow": "지금 서명…", "sigreq.decline": "거절" },
+  it: { "preflight.profiles": "Profili di verifica", "batch.pdfa": "PDF/A in batch", "storage.title": "Archiviazione offline", "storage.offlineModels": "Modelli 3D offline", "storage.evictLru": "Rimuovi più vecchi (50%)", "fieldbar.title": "Barra cantiere ▸", "fieldbar.hide": "▾ Nascondi", "sigreq.import": "Importa .amsigreq.json…", "sigreq.signNow": "Firma campo…", "sigreq.decline": "Rifiuta" },
+  nl: { "preflight.profiles": "Preflight-profielen", "batch.pdfa": "Batch PDF/A", "storage.title": "Offline opslag", "storage.offlineModels": "Offline 3D-modellen", "storage.evictLru": "Oudste verwijderen (50%)", "fieldbar.title": "Veldbalk ▸", "fieldbar.hide": "▾ Verbergen", "sigreq.import": ".amsigreq.json importeren…", "sigreq.signNow": "Veld nu tekenen…", "sigreq.decline": "Weigeren" },
+  pl: { "preflight.profiles": "Profile kontroli", "batch.pdfa": "Wsadowy PDF/A", "storage.title": "Pamięć offline", "storage.offlineModels": "Modele 3D offline", "storage.evictLru": "Usuń najstarsze (50%)", "fieldbar.title": "Pasek pola ▸", "fieldbar.hide": "▾ Ukryj", "sigreq.import": "Importuj .amsigreq.json…", "sigreq.signNow": "Podpisz teraz…", "sigreq.decline": "Odrzuć" },
+  ar: { "preflight.profiles": "ملفات الفحص المسبق", "batch.pdfa": "PDF/A دفعي", "storage.title": "التخزين دون اتصال", "storage.offlineModels": "نماذج 3D دون اتصال", "storage.evictLru": "إزالة الأقدم (إبقاء 50%)", "fieldbar.title": "شريط الميدان ▸", "fieldbar.hide": "▾ إخفاء", "sigreq.import": "استيراد .amsigreq.json…", "sigreq.signNow": "توقيع الحقل الآن…", "sigreq.decline": "رفض" },
+  sv: { "preflight.profiles": "Preflight-profiler", "batch.pdfa": "Batch PDF/A", "storage.title": "Offlinelagring", "storage.offlineModels": "Offline 3D-modeller", "storage.evictLru": "Rensa äldsta (behåll 50%)", "fieldbar.title": "Fältlist ▸", "fieldbar.hide": "▾ Dölj", "sigreq.import": "Importera .amsigreq.json…", "sigreq.signNow": "Signera fält…", "sigreq.decline": "Avböj" },
+  no: { "preflight.profiles": "Preflight-profiler", "batch.pdfa": "Batch PDF/A", "storage.title": "Frakoblet lagring", "storage.offlineModels": "Frakoblede 3D-modeller", "storage.evictLru": "Fjern eldste (behold 50%)", "fieldbar.title": "Feltlinje ▸", "fieldbar.hide": "▾ Skjul", "sigreq.import": "Importer .amsigreq.json…", "sigreq.signNow": "Signer felt…", "sigreq.decline": "Avslå" },
+  da: { "preflight.profiles": "Preflight-profiler", "batch.pdfa": "Batch PDF/A", "storage.title": "Offline-lager", "storage.offlineModels": "Offline 3D-modeller", "storage.evictLru": "Fjern ældste (behold 50%)", "fieldbar.title": "Feltlinje ▸", "fieldbar.hide": "▾ Skjul", "sigreq.import": "Importer .amsigreq.json…", "sigreq.signNow": "Signer felt…", "sigreq.decline": "Afvis" },
+  tr: { "preflight.profiles": "Ön Kontrol Profilleri", "batch.pdfa": "Toplu PDF/A", "storage.title": "Çevrimdışı Depolama", "storage.offlineModels": "Çevrimdışı 3B Modeller", "storage.evictLru": "En Eskileri Temizle (%50)", "fieldbar.title": "Saha Çubuğu ▸", "fieldbar.hide": "▾ Gizle", "sigreq.import": ".amsigreq.json İçe Aktar…", "sigreq.signNow": "Şimdi İmzala…", "sigreq.decline": "Reddet" },
+  vi: { "preflight.profiles": "Cấu hình kiểm tra", "batch.pdfa": "PDF/A hàng loạt", "storage.title": "Bộ nhớ ngoại tuyến", "storage.offlineModels": "Mô hình 3D ngoại tuyến", "storage.evictLru": "Xóa cũ nhất (giữ 50%)", "fieldbar.title": "Thanh hiện trường ▸", "fieldbar.hide": "▾ Ẩn", "sigreq.import": "Nhập .amsigreq.json…", "sigreq.signNow": "Ký ngay…", "sigreq.decline": "Từ chối" },
+  hi: { "preflight.profiles": "प्रीफ़्लाइट प्रोफ़ाइल", "batch.pdfa": "बैच PDF/A", "storage.title": "ऑफ़लाइन संग्रहण", "storage.offlineModels": "ऑफ़लाइन 3D मॉडल", "storage.evictLru": "पुराने हटाएँ (50% रखें)", "fieldbar.title": "फ़ील्ड बार ▸", "fieldbar.hide": "▾ छुपाएँ", "sigreq.import": ".amsigreq.json आयात करें…", "sigreq.signNow": "अभी हस्ताक्षर करें…", "sigreq.decline": "अस्वीकार करें" },
+  he: { "preflight.profiles": "פרופילי בדיקה מוקדמת", "batch.pdfa": "PDF/A באצווה", "storage.title": "אחסון לא מקוון", "storage.offlineModels": "מודלי 3D לא מקוונים", "storage.evictLru": "נקה ישנים (שמור 50%)", "fieldbar.title": "סרגל שטח ▸", "fieldbar.hide": "▾ הסתר", "sigreq.import": "ייבא .amsigreq.json…", "sigreq.signNow": "חתום כעת…", "sigreq.decline": "דחה" },
+};
+
 function mergeLocale(
   loc: Exclude<SupportedLocale, "en">,
-  base: Record<Exclude<WaveMessageKey, WaveExtKey>, string>,
+  base: Record<Exclude<WaveMessageKey, WaveExtKey | PhaseCKey>, string>,
 ): Record<WaveMessageKey, string> {
-  return { ...base, ...WAVE_EXT_MESSAGES[loc] };
+  return { ...base, ...WAVE_EXT_MESSAGES[loc], ...PHASE_C_MESSAGES[loc] };
 }
 
 export const WAVE_MESSAGES: Record<SupportedLocale, Record<WaveMessageKey, string>> = {

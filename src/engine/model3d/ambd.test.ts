@@ -82,4 +82,110 @@ describe("Amalgative Draft .ambd BIM reader", () => {
     assert.ok(slabGroup);
     assert.ok(Math.abs(slabGroup.totalArea - 24) < 0.01);
   });
+
+  it("supports Draft 0.9.10 type.values, HostRef wall openings, pitched roofs, grid columns, and material colors", () => {
+    const draft0910 = {
+      version: 2,
+      name: "Canal Library Extension",
+      levels: [{ id: "lvl-0", name: "Ground", elevation: 0 }],
+      grids: [
+        { id: "g-a", name: "Grid A", start: { x: 2000, y: -1000 }, end: { x: 2000, y: 5000 } },
+        { id: "g-1", name: "Grid 1", start: { x: -1000, y: 3000 }, end: { x: 7000, y: 3000 } },
+      ],
+      types: [
+        {
+          id: "t-wall",
+          name: "Brick Cavity 250",
+          category: "wall",
+          parameters: [{ name: "thickness" }],
+          values: { thickness: 250, height: 3200, material: "Brick Masonry" },
+        },
+        {
+          id: "t-roof",
+          name: "Standing Seam Slate Roof",
+          category: "roof",
+          parameters: [],
+          values: { thickness: 200, slope: 0.5, material: "slate" },
+        },
+      ],
+      elements: [
+        {
+          id: "wall-ext",
+          name: "South Entry Wall",
+          category: "wall",
+          typeId: "t-wall",
+          level: "lvl-0",
+          location: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } },
+        },
+        {
+          id: "win-1",
+          name: "Reading Window",
+          category: "window",
+          host: { kind: "element", id: "wall-ext" },
+          parameters: { distance: 3000, width: 1200, height: 1200, sillHeight: 900, material: "glass" },
+        },
+        {
+          id: "col-a1",
+          name: "Col A-1",
+          category: "column",
+          level: "lvl-0",
+          parameters: { gridA: "g-a", gridB: "g-1", sectionWidth: 300, sectionDepth: 300, material: "steel" },
+        },
+        {
+          id: "roof-1",
+          name: "Main Pitched Roof",
+          category: "roof",
+          typeId: "t-roof",
+          level: "lvl-0",
+          parameters: { baseOffset: 3200 },
+          location: {
+            kind: "boundary",
+            points: [
+              { x: 0, y: 0 },
+              { x: 6000, y: 0 },
+              { x: 6000, y: 4000 },
+              { x: 0, y: 4000 },
+            ],
+          },
+        },
+      ],
+    };
+
+    const res = readAmbd(new TextEncoder().encode(JSON.stringify(draft0910)));
+    assert.equal(res.ok, true);
+    if (!res.ok) return;
+
+    const wallPart = res.parts.find((p) => p.nodeId === "wall-ext");
+    assert.ok(wallPart);
+    // Split wall around window creates left/right jambs + sill + lintel (> 24 tris)
+    assert.ok(wallPart.indices.length >= 36);
+    // Brick material color resolved
+    assert.ok(wallPart.color[0] > 0.65 && wallPart.color[1] < 0.5);
+
+    const winPart = res.parts.find((p) => p.nodeId === "win-1");
+    assert.ok(winPart);
+    assert.ok(winPart.opacity < 0.6);
+
+    const colPart = res.parts.find((p) => p.nodeId === "col-a1");
+    assert.ok(colPart);
+    // Grid A (x=2m) & Grid 1 (y=3m => z=-3m)
+    let sumX = 0;
+    let sumZ = 0;
+    const count = colPart.positions.length / 3;
+    for (let i = 0; i < count; i++) {
+      sumX += colPart.positions[i * 3]!;
+      sumZ += colPart.positions[i * 3 + 2]!;
+    }
+    assert.ok(Math.abs(sumX / count - 2) < 0.05);
+    assert.ok(Math.abs(sumZ / count + 3) < 0.05);
+
+    const roofPart = res.parts.find((p) => p.nodeId === "roof-1");
+    assert.ok(roofPart);
+    let maxRoofY = -Infinity;
+    for (let i = 1; i < roofPart.positions.length; i += 3) {
+      if (roofPart.positions[i]! > maxRoofY) maxRoofY = roofPart.positions[i]!;
+    }
+    // Pitched ridge rises above 3.2m + 0.2m thickness
+    assert.ok(maxRoofY > 3.8);
+  });
 });

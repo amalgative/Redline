@@ -1,8 +1,9 @@
-import { Fragment, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { revealOnPage } from "../../engine/viewport/revealOnPage";
 import { markupBounds, type Markup } from "../../engine/scene/markup";
 import { DeleteMarkupsCommand, ModifyMarkupsCommand, ReorderMarkupsCommand } from "../../engine/commands/markupCommands";
 import { AssignMarkupsToLayerCommand } from "../../engine/commands/layerCommands";
+import { effectiveLocked, layerMap } from "../../engine/scene/layer";
 import { conductor } from "../../engine/conductor/conductor";
 import { copySelection } from "../../engine/clipboard";
 import { confirmAction } from "../../state/confirmStore";
@@ -15,9 +16,22 @@ import { Tooltip } from "../common/Tooltip";
 import { rowMenuExtras, type RowMenuDeps } from "./markupRowMenu";
 import type { ScaleCalibration } from "../../engine/measure/calibration";
 import { computeMeasurement, measureAnchor } from "../../engine/measure/measurement";
+import { computeBidRollup, exportBidRollupCsv, type BidRollupGroupBy } from "../../engine/measure/bidRollup";
+import { buildConflictResolvePatch, isSlipConflictMarkup } from "../../engine/batch/slipConflictQueue";
+import { useSpacesStore } from "../../state/spacesStore";
+import { EMPTY_DOC_SPACES } from "../../engine/spaces/spaces";
+import { saveTextViaPicker } from "../../ipc/commands";
 import { resolveAssemblies, rollupAssemblies } from "../../engine/measure/assemblies";
 import { useT } from "../useT";
-import { captureQuantitySnapshot, computeQuantityDelta } from "../../engine/measure/quantityAudit";
+import {
+  buildRevisionVarianceXlsxSheets,
+  captureQuantitySnapshot,
+  computeQuantityDelta,
+  computeRevisionCostVariance,
+  exportRevisionVarianceCsv,
+} from "../../engine/measure/quantityAudit";
+import { applyUnitRatesToAssemblies, parseUnitRatesJson } from "../../engine/measure/unitRates";
+import { buildTablesXlsx } from "../../engine/export/exportXlsx";
 import { useQuantityAuditStore } from "../../state/quantityAuditStore";
 import { displayLengthUnit, formatArea, formatLength, volumeUnitLabel } from "../../engine/measure/format";
 import { convertArea, convertLength } from "../../engine/measure/units";
@@ -41,7 +55,8 @@ import {
   buildDraftHandoffUrls,
   buildDraftPickupPackage,
   parseDraftPickupPackage,
-  reconcileDraftPickups,
+  previewDraftPickupReconcile,
+  type DraftPickupPreview,
 } from "../../engine/interop/draftPickups";
 import { hasTauri, openSuiteUrl, pickBinaryFile, pickSaveAnyFile, readFileBytes, writeFileBytes } from "../../ipc/commands";
 import { requestFilePath } from "../common/fileDialogRequest";
@@ -137,6 +152,10 @@ export function MarkupsListPanel() {
   useEffect(() => setFoldedGroups(new Set()), [groupBy]);
   const [groupMenu, setGroupMenu] = useState<{ x: number; y: number } | null>(null);
   const [bomOpen, setBomOpen] = useState(false);
+  const [pendingPickupPreview, setPendingPickupPreview] = useState<{
+    preview: DraftPickupPreview;
+    selectedKeys: ReadonlySet<string>;
+  } | null>(null);
   const snapshots = useQuantityAuditStore((s) => s.ofDoc(activeDocId));
   // ⚠ A named handler rather than an inline one: `panelWiring.test.ts` reads the row menu's
   // handler as the text between the first context-menu attribute in this file and the next
@@ -169,21 +188,63 @@ export function MarkupsListPanel() {
   const customCols = useSettingsStore((s) => s.settings.markupCustomColumns);
   const customAssemblies = useSettingsStore((s) => s.settings.takeoffAssemblies);
   const docCal = useCalibrationStore((s) => (activeDocId ? s.ofDoc(activeDocId) : null));
+  const [bidGroupBy, setBidGroupBy] = useState<BidRollupGroupBy>("assembly");
+  const [bidOverheadPct, setBidOverheadPct] = useState(10);
+  const [bidProfitPct, setBidProfitPct] = useState(10);
+  const [bidTaxPct, setBidTaxPct] = useState(0);
+  const [snapshotPhase, setSnapshotPhase] = useState("Bid");
+  const [compareFromId, setCompareFromId] = useState("");
+  const [compareToId, setCompareToId] = useState("__live__");
+  const bomRatesInputRef = useRef<HTMLInputElement>(null);
+  const docSpaces = useSpacesStore((s) => (activeDocId ? s.ofDoc(activeDocId).spaces : EMPTY_DOC_SPACES.spaces));
   const bomRows = useMemo(
-    () => rollupAssemblies(markups, resolveAssemblies(customAssemblies), docCal),
-    [markups, customAssemblies, docCal],
+    () => (bomOpen ? rollupAssemblies(markups, resolveAssemblies(customAssemblies), docCal) : []),
+    [bomOpen, markups, customAssemblies, docCal],
   );
+  const bidSummary = useMemo(
+    () =>
+      bomOpen
+        ? computeBidRollup(bomRows, markups, {
+            groupBy: bidGroupBy,
+            overheadPct: bidOverheadPct,
+            profitPct: bidProfitPct,
+            taxPct: bidTaxPct,
+            spaces: docSpaces,
+          })
+        : null,
+    [bomOpen, bomRows, markups, bidGroupBy, bidOverheadPct, bidProfitPct, bidTaxPct, docSpaces],
+  );
+  const liveSnapshot = useMemo(
+    () =>
+      bomOpen
+        ? captureQuantitySnapshot({
+            label: "Live",
+            phase: "Live",
+            reason: "manual",
+            markups,
+            calibration: docCal,
+            bidSummary,
+          })
+        : null,
+    [bomOpen, markups, docCal, bidSummary],
+  );
+  const resolvedFromSnap = useMemo(() => {
+    if (!snapshots.length) return null;
+    return snapshots.find((s) => s.id === compareFromId) ?? snapshots[snapshots.length - 1]!;
+  }, [snapshots, compareFromId]);
+  const resolvedToSnap = useMemo(() => {
+    if (!liveSnapshot) return null;
+    if (compareToId === "__live__") return liveSnapshot;
+    return snapshots.find((s) => s.id === compareToId) ?? liveSnapshot;
+  }, [snapshots, compareToId, liveSnapshot]);
   const deltaRows = useMemo(() => {
-    if (!snapshots.length) return [];
-    const baseline = snapshots[snapshots.length - 1]!;
-    const live = captureQuantitySnapshot({
-      label: "Current",
-      reason: "manual",
-      markups,
-      calibration: docCal,
-    });
-    return computeQuantityDelta(baseline, live);
-  }, [snapshots, markups, docCal]);
+    if (!bomOpen || !resolvedFromSnap || !resolvedToSnap) return [];
+    return computeQuantityDelta(resolvedFromSnap, resolvedToSnap);
+  }, [bomOpen, resolvedFromSnap, resolvedToSnap]);
+  const costVariance = useMemo(() => {
+    if (!bomOpen || !resolvedFromSnap || !resolvedToSnap) return null;
+    return computeRevisionCostVariance(resolvedFromSnap, resolvedToSnap);
+  }, [bomOpen, resolvedFromSnap, resolvedToSnap]);
   const allColumns = useMemo<ColumnDef[]>(() => {
     const custom: ColumnDef[] = customCols.map((cc) => {
       const colType = cc.type ?? "text";
@@ -313,7 +374,18 @@ export function MarkupsListPanel() {
 
   // Text search over the markups (transient — resets when the sheet collapses).
   const [searchOpen, setSearchOpen] = useState(false);
+  const [statusFilter, setStatusFilter] = useState("");
+  const [uncheckedOnly, setUncheckedOnly] = useState(false);
+  const [measurementsOnly, setMeasurementsOnly] = useState(false);
+  const [batchSubject, setBatchSubject] = useState("");
+  const [batchCostCode, setBatchCostCode] = useState("");
+  const [batchAssignee, setBatchAssignee] = useState("");
   const [search, setSearch] = useState("");
+  const [conflictsOnly, setConflictsOnly] = useState(false);
+  const conflictMarkups = useMemo(() => markups.filter(isSlipConflictMarkup), [markups]);
+  useEffect(() => {
+    if (conflictsOnly && conflictMarkups.length === 0) setConflictsOnly(false);
+  }, [conflictsOnly, conflictMarkups.length]);
   const bgMenu = usePanelMenu();
   const searchRef = useRef<HTMLInputElement>(null);
   const q = search.trim().toLowerCase();
@@ -322,7 +394,17 @@ export function MarkupsListPanel() {
   // layout store's columns, sort and grouping, plus the search text; a view is a named copy.
   const listViews = useSettingsStore((st) => st.settings.markupListViews);
   const activeViewId = useSettingsStore((st) => st.settings.markupListActiveView);
-  const liveArrangement: ListArrangement = { colVis, colOrder, sortCol, sortDir, groupBy, search };
+  const liveArrangement: ListArrangement = {
+    colVis,
+    colOrder,
+    sortCol,
+    sortDir,
+    groupBy,
+    search,
+    ...(statusFilter ? { statusFilter } : {}),
+    ...(uncheckedOnly ? { uncheckedOnly: true } : {}),
+    ...(measurementsOnly ? { measurementsOnly: true } : {}),
+  };
   const writeViews = (views: MarkupListView[], active: string | null) =>
     useSettingsStore.getState().update((st) => ({ ...st, markupListViews: views, markupListActiveView: active }));
   const applyView = (v: MarkupListView) => {
@@ -330,6 +412,9 @@ export function MarkupsListPanel() {
     useLayoutStore.getState().applyMarkupArrangement(a);
     setSearch(a.search);
     setSearchOpen(a.search !== "");
+    setStatusFilter(a.statusFilter ?? "");
+    setUncheckedOnly(Boolean(a.uncheckedOnly));
+    setMeasurementsOnly(Boolean(a.measurementsOnly));
     if (activeViewId !== v.id) writeViews(listViews, v.id);
   };
   const saveViewAs = (name: string) => {
@@ -429,7 +514,7 @@ export function MarkupsListPanel() {
     };
   }, [pageLabelVisible, rt, activeDocId]);
 
-  const bookmarkMap = useMemo(() => bookmarkTitlesByPage(rt?.outline), [rt?.outline, markups]);
+  const bookmarkMap = useMemo(() => bookmarkTitlesByPage(rt?.outline), [rt?.outline]);
   const bookmarkOf = (page: number) => bookmarkMap.get(page) ?? "—";
   const pageLabelOf = (page: number) => resolvePageLabel(activeDocId, page, rt?.pageLabels);
   const layerNames = useMemo(() => {
@@ -441,11 +526,14 @@ export function MarkupsListPanel() {
 
   // Resolve a markup's effective scale at its measurement anchor (region-aware).
   const units = useSettingsStore((s) => s.settings.units);
-  const calOf = (m: Markup): ScaleCalibration | undefined => {
-    if (!activeDocId) return undefined;
-    const anchor = measureAnchor(m);
-    return useCalibrationStore.getState().resolve(activeDocId, m.page, anchor ?? undefined);
-  };
+  const calOf = useCallback(
+    (m: Markup): ScaleCalibration | undefined => {
+      if (!activeDocId) return undefined;
+      const anchor = measureAnchor(m);
+      return useCalibrationStore.getState().resolve(activeDocId, m.page, anchor ?? undefined);
+    },
+    [activeDocId],
+  );
 
   // Status dropdown values from settings: a leading "" (none) then the user's
   // customized statuses (blanks dropped, de-duplicated).
@@ -636,6 +724,28 @@ export function MarkupsListPanel() {
     }
   };
 
+  const applyPendingPickups = () => {
+    if (!activeDocId || !pendingPickupPreview) return;
+    const { preview, selectedKeys } = pendingPickupPreview;
+    const byId = new Map(markups.map((m) => [m.id, m]));
+    const before: Markup[] = [];
+    const after: Markup[] = [];
+    for (const r of preview.rows) {
+      if (!r.changed || !r.markupId || !r.after || !selectedKeys.has(r.key)) continue;
+      const orig = byId.get(r.markupId);
+      if (!orig) continue;
+      before.push(orig);
+      after.push({ ...orig, ...(r.after as Partial<Markup>) } as Markup);
+    }
+    if (before.length > 0) {
+      history.execute(new ModifyMarkupsCommand(activeDocId, before, after));
+    }
+    setPendingPickupPreview(null);
+    useAppStore.getState().setNotice(
+      `Reconciled ${preview.matched} Draft pickup${preview.matched === 1 ? "" : "s"} (${before.length} status update${before.length === 1 ? "" : "s"}${preview.unmatchedCount ? `, ${preview.unmatchedCount} unmatched` : ""}).`,
+    );
+  };
+
   const importPickupsJson = async () => {
     if (!activeDocId) return;
     try {
@@ -655,24 +765,11 @@ export function MarkupsListPanel() {
         raw = new TextDecoder().decode(new Uint8Array(buf));
       }
       const pkg = parseDraftPickupPackage(raw);
-      const res = reconcileDraftPickups(markups, pkg);
-      if (res.patches.length > 0) {
-        const byId = new Map(markups.map((m) => [m.id, m]));
-        const before: Markup[] = [];
-        const after: Markup[] = [];
-        for (const p of res.patches) {
-          const orig = byId.get(p.id);
-          if (!orig) continue;
-          before.push(orig);
-          after.push({ ...orig, ...(p.after as Partial<Markup>) } as Markup);
-        }
-        if (before.length > 0) {
-          history.execute(new ModifyMarkupsCommand(activeDocId, before, after));
-        }
-      }
-      useAppStore.getState().setNotice(
-        `Reconciled ${res.matched} Draft pickup${res.matched === 1 ? "" : "s"} (${res.patches.length} status update${res.patches.length === 1 ? "" : "s"}${res.unmatchedCount ? `, ${res.unmatchedCount} unmatched` : ""}).`,
+      const preview = previewDraftPickupReconcile(markups, pkg);
+      const selectedKeys = new Set(
+        preview.rows.filter((r) => r.changed && r.markupId).map((r) => r.key),
       );
+      setPendingPickupPreview({ preview, selectedKeys });
     } catch (e) {
       useAppStore.getState().setError(e instanceof Error ? e.message : String(e));
     }
@@ -942,13 +1039,28 @@ export function MarkupsListPanel() {
 
   // Text search: case-insensitive substring over each markup's shown fields.
   const filteredMarkups = useMemo(() => {
-    if (!q) return markups;
+    let base = conflictsOnly ? markups.filter(isSlipConflictMarkup) : markups;
+    if (statusFilter === "__open__") {
+      base = base.filter((m) => !/^(completed|accepted|cancelled|closed|resolved)$/i.test((m.status ?? "").trim()));
+    } else if (statusFilter) {
+      base = base.filter((m) => (m.status ?? "") === statusFilter);
+    }
+    if (uncheckedOnly) {
+      base = base.filter((m) => !m.checked);
+    }
+    if (measurementsOnly) {
+      base = base.filter((m) =>
+        m.type === "length" || m.type === "polylength" || m.type === "area" || m.type === "count" || m.type === "lengthdim" || m.type === "arc",
+      );
+    }
+    if (!q) return base;
     const labelOf = (p: number) => resolvePageLabel(activeDocId, p, rt?.pageLabels);
-    return markups.filter((m) =>
+    return base.filter((m) =>
       [
         typeLabel(m),
         m.subject,
         m.author,
+        m.costCode ?? "",
         formatDate(m.createdAt),
         String(m.page + 1),
         labelOf(m.page),
@@ -964,7 +1076,7 @@ export function MarkupsListPanel() {
         .includes(q),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [markups, q, bookmarkMap, rt?.pageLabels, customCols, docCal]);
+  }, [markups, conflictsOnly, statusFilter, uncheckedOnly, measurementsOnly, q, bookmarkMap, rt?.pageLabels, customCols, docCal]);
 
   // View-only sort (never mutates scene order). Stable: ties keep insertion
   // order. The row number (#) then reflects the sorted position.
@@ -1243,6 +1355,14 @@ export function MarkupsListPanel() {
       },
     ),
     uiItem(
+      "Draft Revision Round-Trip…",
+      "opens Draft Revision Round-Trip swipe diff & back-check queue dialog",
+      () => bus.emit("draft:revisionRoundTrip", undefined),
+      {
+        disabled: !activeDocId,
+      },
+    ),
+    uiItem(
       "Import Draft Pickups (.json)…",
       "interop import of updated pickup statuses from Amalgative Draft — panel import, not a conductor action",
       () => void importPickupsJson(),
@@ -1290,7 +1410,27 @@ export function MarkupsListPanel() {
   };
 
   return (
-    <div className="mk-list">
+    <div
+      className="mk-list"
+      tabIndex={-1}
+      onKeyDown={(e) => {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target as HTMLElement | null)?.isContentEditable) return;
+        if (selection.length === 0) return;
+        if (e.key >= "1" && e.key <= "5") {
+          const idx = Number(e.key);
+          const nextStatus = idx === 5 ? "" : (statusValues[idx] ?? null);
+          if (nextStatus === null) return;
+          const lm = layerMap(scene.layers);
+          const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
+          if (unlocked.length > 0) {
+            e.preventDefault();
+            setStatusFor(unlocked, nextStatus);
+          }
+        }
+      }}
+    >
       {searchOpen && (
         <div className="mk-searchbar">
           <input
@@ -1339,6 +1479,297 @@ export function MarkupsListPanel() {
           </button>
         </p>
       ) : null}
+      {pendingPickupPreview ? (
+        <div className="mk-pickup-preview" data-testid="draft-pickup-preview">
+          <div className="mk-pickup-preview-head">
+            <span>
+              <strong>Draft Pickups Preview:</strong> {pendingPickupPreview.preview.matched} matched ·{" "}
+              {pendingPickupPreview.preview.changedCount} changed
+              {pendingPickupPreview.preview.unmatchedCount ? ` · ${pendingPickupPreview.preview.unmatchedCount} unmatched` : ""}
+            </span>
+            <span className="mk-pickup-preview-actions">
+              <button
+                type="button"
+                className="pnl-btn pnl-btn--sm"
+                data-testid="draft-pickup-apply"
+                disabled={pendingPickupPreview.selectedKeys.size === 0}
+                onClick={applyPendingPickups}
+              >
+                Apply Selected ({pendingPickupPreview.selectedKeys.size})
+              </button>
+              <button
+                type="button"
+                className="tool"
+                data-testid="draft-pickup-cancel"
+                onClick={() => setPendingPickupPreview(null)}
+              >
+                Cancel
+              </button>
+            </span>
+          </div>
+          <div className="mk-pickup-preview-list">
+            {pendingPickupPreview.preview.rows.map((r) => (
+              <label key={r.key} className="mk-pickup-preview-row">
+                <input
+                  type="checkbox"
+                  disabled={!r.changed || !r.markupId}
+                  checked={pendingPickupPreview.selectedKeys.has(r.key)}
+                  onChange={(e) => {
+                    const next = new Set(pendingPickupPreview.selectedKeys);
+                    if (e.target.checked) next.add(r.key);
+                    else next.delete(r.key);
+                    setPendingPickupPreview({ ...pendingPickupPreview, selectedKeys: next });
+                  }}
+                />
+                <span>p.{r.page + 1}</span>
+                <span className={`mk-pickup-badge mk-pickup-badge--${r.matchBy}`}>
+                  {r.matchBy === "id" ? "ID" : r.matchBy === "spatial" ? "Spatial" : "Unmatched"}
+                </span>
+                <span>{r.subject}</span>
+                <span className="pnl-sub">
+                  {r.currentStatus || "None"} → {r.incomingStatus || "—"}
+                </span>
+              </label>
+            ))}
+          </div>
+        </div>
+      ) : null}
+      {conflictMarkups.length > 0 && (() => {
+        const curIdx = Math.max(0, conflictMarkups.findIndex((m) => selection.includes(m.id)));
+        const activeConflict = conflictMarkups[curIdx]!;
+        const jumpConflict = (nextIdx: number) => {
+          if (!activeDocId) return;
+          const m = conflictMarkups[(nextIdx + conflictMarkups.length) % conflictMarkups.length]!;
+          useSceneStore.getState().setSelection(activeDocId, [m.id]);
+          useDocumentsStore.getState().setCurrentPage(activeDocId, m.page);
+          revealOnPage({ docId: activeDocId, page: m.page, rect: markupBounds(m), mode: "center" });
+        };
+        return (
+          <div className="mk-conflict-bar" data-testid="mk-slip-conflict-bar">
+            <span className="mk-conflict-bar-label">
+              {conflictMarkups.length} slip-sheet conflict{conflictMarkups.length === 1 ? "" : "s"}
+            </span>
+            <div className="mk-conflict-bar-actions">
+              <button
+                type="button"
+                className={`pnl-btn2 pnl-btn2--sm${conflictsOnly ? " active" : ""}`}
+                data-testid="mk-conflict-filter-btn"
+                onClick={() => setConflictsOnly((v) => !v)}
+              >
+                {conflictsOnly ? "Show All" : "Filter"}
+              </button>
+              <button
+                type="button"
+                className="pnl-btn2 pnl-btn2--sm"
+                data-testid="mk-conflict-prev"
+                onClick={() => jumpConflict(curIdx - 1)}
+              >
+                Prev
+              </button>
+              <button
+                type="button"
+                className="pnl-btn2 pnl-btn2--sm"
+                data-testid="mk-conflict-next"
+                onClick={() => jumpConflict(curIdx + 1)}
+              >
+                Next
+              </button>
+              <button
+                type="button"
+                className="pnl-btn pnl-btn--sm"
+                data-testid="mk-conflict-accept"
+                onClick={() => {
+                  if (!activeDocId) return;
+                  const after = { ...activeConflict, ...buildConflictResolvePatch(activeConflict, "accept") } as Markup;
+                  history.execute(new ModifyMarkupsCommand(activeDocId, [activeConflict], [after]));
+                }}
+              >
+                Accept
+              </button>
+              <button
+                type="button"
+                className="pnl-btn2 pnl-btn2--sm"
+                data-testid="mk-conflict-reviewed"
+                onClick={() => {
+                  if (!activeDocId) return;
+                  const after = { ...activeConflict, ...buildConflictResolvePatch(activeConflict, "reviewed") } as Markup;
+                  history.execute(new ModifyMarkupsCommand(activeDocId, [activeConflict], [after]));
+                }}
+              >
+                Reviewed
+              </button>
+              <button
+                type="button"
+                className="pnl-btn2 pnl-btn2--sm danger"
+                data-testid="mk-conflict-delete"
+                onClick={() => {
+                  if (!activeDocId) return;
+                  history.execute(new DeleteMarkupsCommand(activeDocId, [activeConflict.id]));
+                }}
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+      {selection.length > 1 && (
+        <div className="pnl-toolbar" data-testid="mk-batch-edit-bar">
+          <span className="hint"><strong>{selection.length} selected</strong></span>
+          {(statusFilter || uncheckedOnly || measurementsOnly) && (
+            <button
+              type="button"
+              className="pnl-linkbtn"
+              onClick={() => {
+                setStatusFilter("");
+                setUncheckedOnly(false);
+                setMeasurementsOnly(false);
+              }}
+            >
+              Clear View Filter
+            </button>
+          )}
+          <input
+            type="text"
+            className="pnl-inp"
+            placeholder="Subject…"
+            aria-label="Batch subject"
+            value={batchSubject}
+            onChange={(e) => setBatchSubject(e.target.value)}
+          />
+          <input
+            type="text"
+            className="pnl-inp"
+            placeholder="Cost Code…"
+            aria-label="Batch cost code"
+            value={batchCostCode}
+            onChange={(e) => setBatchCostCode(e.target.value)}
+          />
+          <input
+            type="text"
+            className="pnl-inp"
+            data-testid="mk-batch-assignee"
+            placeholder="@Assignee…"
+            aria-label="Batch punch assignee"
+            value={batchAssignee}
+            onChange={(e) => setBatchAssignee(e.target.value)}
+          />
+          <select
+            className="pnl-select"
+            aria-label="Batch status"
+            defaultValue="__keep__"
+            onChange={(e) => {
+              const val = e.target.value;
+              if (val === "__keep__") return;
+              const lm = layerMap(scene.layers);
+              const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
+              setStatusFor(unlocked, val);
+              e.target.value = "__keep__";
+            }}
+          >
+            <option value="__keep__">Status…</option>
+            {statusValues.map((s) => (
+              <option key={s || "__none__"} value={s}>{s || "(Clear)"}</option>
+            ))}
+          </select>
+          <select
+            className="pnl-select"
+            aria-label="Batch layer"
+            defaultValue="__keep__"
+            onChange={(e) => {
+              const val = e.target.value;
+              if (val === "__keep__" || !activeDocId) return;
+              const targetLayerId = val === "__none__" ? null : val;
+              const lm = layerMap(scene.layers);
+              const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
+              if (unlocked.length > 0) {
+                history.execute(new AssignMarkupsToLayerCommand(activeDocId, unlocked.map((m) => m.id), targetLayerId));
+              }
+              e.target.value = "__keep__";
+            }}
+          >
+            <option value="__keep__">Layer…</option>
+            <option value="__none__">(None)</option>
+            {scene.layers.map((l) => (
+              <option key={l.id} value={l.id}>{l.name}</option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="tool"
+            data-testid="mk-batch-apply"
+            disabled={!batchSubject.trim() && !batchCostCode.trim() && !batchAssignee.trim()}
+            onClick={() => {
+              const lm = layerMap(scene.layers);
+              const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
+              if (!unlocked.length) return;
+              const subj = batchSubject.trim();
+              const cc = batchCostCode.trim();
+              const assignee = batchAssignee.trim().replace(/^@+/, "");
+              modifyMany(unlocked, (m) => ({
+                ...m,
+                ...(subj ? { subject: subj } : {}),
+                ...(cc ? { costCode: cc } : {}),
+                ...(assignee
+                  ? {
+                      punch: {
+                        ...(m.punch ?? { status: "open" as const }),
+                        assignee,
+                      },
+                    }
+                  : {}),
+              }));
+              setBatchSubject("");
+              setBatchCostCode("");
+              setBatchAssignee("");
+            }}
+          >
+            Apply Batch
+          </button>
+          <span className="pnl-row-wrap" data-testid="mk-suite-jumps">
+            <button
+              type="button"
+              className="tool"
+              disabled={!activeDocId || selection.length === 0}
+              onClick={() => {
+                const first = markups.find((m) => selected.has(m.id));
+                if (first) void openMarkupInDraft(first);
+              }}
+            >
+              Draft
+            </button>
+            <button
+              type="button"
+              className="tool"
+              disabled={!activeDocId || selection.length === 0}
+              onClick={() => {
+                const first = markups.find((m) => selected.has(m.id));
+                if (first) sendMarkupToSequence(first);
+              }}
+            >
+              Sequence
+            </button>
+          </span>
+        </div>
+      )}
+      {selection.length <= 1 && (statusFilter || uncheckedOnly || measurementsOnly) && (
+        <div className="pnl-toolbar" data-testid="mk-active-view-filter">
+          <span className="hint">
+            Filtered: {[statusFilter === "__open__" ? "Open Issues" : statusFilter, uncheckedOnly ? "Unchecked" : "", measurementsOnly ? "Takeoff Quantities" : ""].filter(Boolean).join(" · ")}
+          </span>
+          <button
+            type="button"
+            className="pnl-linkbtn"
+            onClick={() => {
+              setStatusFilter("");
+              setUncheckedOnly(false);
+              setMeasurementsOnly(false);
+            }}
+          >
+            Clear Filter
+          </button>
+        </div>
+      )}
       <div
         className="mk-scroll"
         ref={scrollRef}
@@ -1690,7 +2121,7 @@ export function MarkupsListPanel() {
               <tr className="mk-row mk-reply">
                 <td className="mk-gutter" />
                 <td colSpan={visibleColumns.length}>
-                  <div style={{ display: "flex", flexDirection: "column", gap: "0.35em", padding: "0.4em 0" }}>
+                  <div className="pnl-reply-composer">
                     <span style={{ opacity: 0.75, fontSize: "0.9em" }}>
                       {composer.editing
                         ? "Editing your reply"
@@ -1702,6 +2133,7 @@ export function MarkupsListPanel() {
                     </span>
                     <textarea
                       autoFocus
+                      className="pnl-inp pnl-textarea"
                       aria-label="Reply"
                       value={composer.text}
                       rows={3}
@@ -1711,17 +2143,21 @@ export function MarkupsListPanel() {
                         if (ev.key === "Escape") { ev.preventDefault(); setComposer(null); }
                         else if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); commitComposer(); }
                       }}
-                      style={{ width: "100%", resize: "vertical", font: "inherit" }}
                     />
-                    <div style={{ display: "flex", gap: "0.4em" }}>
+                    <div className="pnl-btnrow">
                       <button
                         type="button"
+                        className="pnl-btn pnl-btn--sm"
                         onClick={(ev) => { ev.stopPropagation(); commitComposer(); }}
                         disabled={!composer.text.trim()}
                       >
                         {composer.editing ? "Save" : "Reply"}
                       </button>
-                      <button type="button" onClick={(ev) => { ev.stopPropagation(); setComposer(null); }}>
+                      <button
+                        type="button"
+                        className="pnl-btn2 pnl-btn2--sm"
+                        onClick={(ev) => { ev.stopPropagation(); setComposer(null); }}
+                      >
                         Cancel
                       </button>
                     </div>
@@ -1743,16 +2179,7 @@ export function MarkupsListPanel() {
       {subtotals && (
         <div
           data-testid="mk-subtotals"
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            gap: 12,
-            padding: "4px 10px",
-            borderTop: "1px solid var(--border)",
-            fontSize: "11px",
-            color: "var(--text-dim)",
-            flexShrink: 0,
-          }}
+          className="pnl-subtotals-bar"
         >
           <span>{subtotals.isSelection ? "Selected:" : "Totals:"}</span>
           {subtotals.lengthText && <span>Length {subtotals.lengthText}</span>}
@@ -1766,57 +2193,264 @@ export function MarkupsListPanel() {
       )}
       {bomOpen && (
         <div
-          className="sigreq-card"
+          className="sigreq-card pnl-bom-drawer"
           data-testid="markups-bom-drawer"
-          style={{ margin: "4px 8px", maxHeight: 170, overflowY: "auto" }}
         >
           <div className="sigreq-row">
-            <strong>{tr("markups.baselineHeader")} ({bomRows.length} · {snapshots.length})</strong>
-            <button
-              type="button"
-              className="pnl-btn pnl-btn--sm"
-              data-testid="markups-capture-baseline-btn"
-              disabled={!activeDocId}
-              onClick={() => {
-                if (!activeDocId) return;
-                useQuantityAuditStore.getState().appendSnapshot(
-                  activeDocId,
-                  captureQuantitySnapshot({
-                    label: `Baseline ${snapshots.length + 1}`,
-                    reason: "manual",
-                    markups,
-                    calibration: docCal,
-                  }),
-                );
-              }}
-            >
-              {tr("markups.captureBaseline")}
-            </button>
+            <strong>{tr("markups.baselineHeader")} ({bomRows.length} BOM · {snapshots.length} snap)</strong>
+            <div className="pnl-row-wrap">
+              <select
+                className="pnl-inp"
+                aria-label="Bid rollup group by"
+                data-testid="bid-rollup-groupby"
+                value={bidGroupBy}
+                onChange={(e) => setBidGroupBy(e.target.value as BidRollupGroupBy)}
+              >
+                <option value="assembly">By Assembly</option>
+                <option value="space">By Space</option>
+                <option value="subject">By Subject</option>
+                <option value="csi">By CSI Division</option>
+              </select>
+              <button
+                type="button"
+                className="pnl-btn2 pnl-btn2--sm"
+                data-testid="bid-export-csv-btn"
+                disabled={!bidSummary || bidSummary.lines.length === 0}
+                onClick={() => {
+                  if (!bidSummary) return;
+                  void saveTextViaPicker("bid-rollup.csv", "csv", exportBidRollupCsv(bidSummary), "text/csv");
+                }}
+              >
+                Export Bid CSV
+              </button>
+              <select
+                className="pnl-inp"
+                aria-label="Revision snapshot phase"
+                data-testid="bom-snapshot-phase"
+                value={snapshotPhase}
+                onChange={(e) => setSnapshotPhase(e.target.value)}
+              >
+                <option value="Bid">Bid</option>
+                <option value="Addendum 1">Addendum 1</option>
+                <option value="Addendum 2">Addendum 2</option>
+                <option value="IFC">IFC</option>
+              </select>
+              <input
+                ref={bomRatesInputRef}
+                type="file"
+                accept=".json,.amrates.json"
+                className="pnl-hidden-file"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!f) return;
+                  void f.text().then((txt) => {
+                    const pack = parseUnitRatesJson(txt);
+                    if (!pack) {
+                      useAppStore.getState().setError("Invalid .amrates.json unit-rate library.");
+                      return;
+                    }
+                    const current = resolveAssemblies(customAssemblies);
+                    const applied = applyUnitRatesToAssemblies(current, pack);
+                    useSettingsStore.getState().update((st) => ({
+                      ...st,
+                      takeoffAssemblies: applied.assemblies.map((a) => ({ ...a, components: [...a.components] })),
+                    }));
+                    useAppStore.getState().setNotice(`Applied "${pack.name}" (${applied.matchedCount} unit rates updated).`);
+                  });
+                }}
+              />
+              <button
+                type="button"
+                className="pnl-btn2 pnl-btn2--sm"
+                data-testid="bom-rates-import"
+                onClick={() => bomRatesInputRef.current?.click()}
+              >
+                Load .amrates
+              </button>
+              <button
+                type="button"
+                className="pnl-btn pnl-btn--sm"
+                data-testid="markups-capture-baseline-btn"
+                disabled={!activeDocId}
+                onClick={() => {
+                  if (!activeDocId) return;
+                  useQuantityAuditStore.getState().appendSnapshot(
+                    activeDocId,
+                    captureQuantitySnapshot({
+                      label: `Baseline ${snapshots.length + 1}`,
+                      phase: snapshotPhase,
+                      reason: "manual",
+                      markups,
+                      calibration: docCal,
+                      bidSummary,
+                    }),
+                  );
+                }}
+              >
+                {tr("markups.captureBaseline")}
+              </button>
+            </div>
           </div>
-          {bomRows.map((r) => (
-            <div className="sigreq-row" key={`${r.assemblyId}:${r.componentId}`}>
+          {bidSummary && (
+            <div className="pnl-row-wrap" data-testid="bid-rollup-totals">
+              <label className="pnl-check">
+                OH%
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="0.5"
+                  className="pnl-inp dlg-num-xs"
+                  aria-label="Overhead percentage"
+                  value={bidOverheadPct}
+                  onChange={(e) => setBidOverheadPct(Number(e.target.value) || 0)}
+                />
+              </label>
+              <label className="pnl-check">
+                Profit%
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="0.5"
+                  className="pnl-inp dlg-num-xs"
+                  aria-label="Profit percentage"
+                  value={bidProfitPct}
+                  onChange={(e) => setBidProfitPct(Number(e.target.value) || 0)}
+                />
+              </label>
+              <label className="pnl-check">
+                Tax%
+                <input
+                  type="number"
+                  min={0}
+                  max={50}
+                  step="0.25"
+                  className="pnl-inp dlg-num-xs"
+                  aria-label="Tax percentage"
+                  value={bidTaxPct}
+                  onChange={(e) => setBidTaxPct(Number(e.target.value) || 0)}
+                />
+              </label>
+              <span className="pnl-grow" />
+              <span className="hint">Direct ${bidSummary.directSubtotal.toFixed(2)}</span>
+              <strong>Grand Total ${bidSummary.grandTotal.toFixed(2)}</strong>
+            </div>
+          )}
+          {(bidSummary?.lines ?? []).map((l) => (
+            <div className="sigreq-row" key={l.key}>
               <button
                 type="button"
                 className="pnl-linkbtn"
-                onClick={() => activeDocId && setSelection(activeDocId, r.markupIds)}
+                onClick={() => activeDocId && setSelection(activeDocId, l.markupIds)}
               >
-                {r.assemblyName} · {r.componentName}
+                {l.label}
               </button>
+              {l.bimAreaSqM !== undefined && (
+                <button
+                  type="button"
+                  className="space-bim-badge"
+                  data-testid="bid-line-bim-badge"
+                  title={l.bimRoomName ? `Focus 3D room: ${l.bimRoomName}` : "Focus linked 3D room"}
+                  onClick={() => {
+                    bus.emit("panel:open", { id: "3d-model" });
+                    if (l.bimRoomId) {
+                      window.setTimeout(() => bus.emit("model3d:focusElement", { elementId: l.bimRoomId! }), 80);
+                    }
+                  }}
+                >
+                  {l.bimRoomName ?? "3D"} · {l.bimAreaSqM.toFixed(1)} m²
+                  {l.bimVolumeCuM !== undefined ? ` / ${l.bimVolumeCuM.toFixed(1)} m³` : ""}
+                </button>
+              )}
               <span>
-                {r.quantity} {r.unit} (${r.totalCost.toFixed(2)})
+                {l.quantity} {l.unit} (${l.directCost.toFixed(2)})
               </span>
             </div>
           ))}
+          {snapshots.length > 0 && (
+            <div className="pnl-row-wrap" data-testid="bom-variance-bar">
+              <select
+                className="pnl-inp"
+                aria-label="Compare variance from snapshot"
+                data-testid="bom-compare-from"
+                value={resolvedFromSnap?.id ?? ""}
+                onChange={(e) => setCompareFromId(e.target.value)}
+              >
+                {snapshots.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.phase ? `${s.phase} · ${s.label}` : s.label}
+                  </option>
+                ))}
+              </select>
+              <span className="hint">→</span>
+              <select
+                className="pnl-inp"
+                aria-label="Compare variance to snapshot"
+                data-testid="bom-compare-to"
+                value={compareToId}
+                onChange={(e) => setCompareToId(e.target.value)}
+              >
+                <option value="__live__">Live</option>
+                {snapshots.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.phase ? `${s.phase} · ${s.label}` : s.label}
+                  </option>
+                ))}
+              </select>
+              {costVariance && (
+                <>
+                  <span className="hint">
+                    Δ ${costVariance.grandTotalDelta >= 0 ? "+" : ""}
+                    {costVariance.grandTotalDelta.toFixed(2)}
+                    {costVariance.grandTotalPctDelta !== null
+                      ? ` (${costVariance.grandTotalPctDelta >= 0 ? "+" : ""}${costVariance.grandTotalPctDelta.toFixed(1)}%)`
+                      : ""}
+                  </span>
+                  <button
+                    type="button"
+                    className="pnl-btn2 pnl-btn2--sm"
+                    data-testid="bom-variance-csv"
+                    onClick={() =>
+                      void saveTextViaPicker("estimating-variance.csv", "csv", exportRevisionVarianceCsv(costVariance), "text/csv")
+                    }
+                  >
+                    Variance CSV
+                  </button>
+                  <button
+                    type="button"
+                    className="pnl-btn2 pnl-btn2--sm"
+                    data-testid="bom-variance-xlsx"
+                    onClick={() => {
+                      void (async () => {
+                        const out = await pickSaveAnyFile("estimating-variance.xlsx");
+                        if (!out) return;
+                        const bytes = buildTablesXlsx(buildRevisionVarianceXlsxSheets(costVariance));
+                        await writeFileBytes(
+                          out,
+                          bytes,
+                          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        );
+                      })();
+                    }}
+                  >
+                    Variance XLSX
+                  </button>
+                </>
+              )}
+            </div>
+          )}
           {deltaRows.map((d) => (
             <div className="sigreq-row" key={d.key}>
               <button
                 type="button"
-                className="pnl-linkbtn"
+                className={d.status === "unchanged" ? "pnl-linkbtn pnl-bom-delta--unchanged" : "pnl-linkbtn"}
                 onClick={() => activeDocId && setSelection(activeDocId, d.markupIds)}
               >
                 Δ {d.subject} ({d.metric})
               </button>
-              <span>
+              <span className={d.status === "unchanged" ? "hint" : undefined}>
                 {d.beforeQty} → {d.afterQty} {d.unit} ({d.delta >= 0 ? "+" : ""}
                 {d.delta}, {d.status})
               </span>

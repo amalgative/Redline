@@ -25,7 +25,7 @@ import {
   type PunchPriority,
   type PunchStatus,
 } from "../../engine/scene/markup";
-import { addPhotoToMarkup, removePhotoFromMarkup } from "../../engine/scene/markupPhotos";
+import { addPhotoToMarkup, removePhotoFromMarkup, updatePhotoInMarkup } from "../../engine/scene/markupPhotos";
 import {
   addAudioToMarkup,
   MAX_VOICE_NOTE_SECONDS,
@@ -39,6 +39,8 @@ import {
   updateVideoLabel,
 } from "../../engine/scene/markupVideo";
 import { CameraCaptureButton, useVoiceRecorder } from "../MediaCaptureControls";
+import { PhotoAnnotatorDialog } from "../PhotoAnnotatorDialog";
+import { VoicePunchDialog } from "../VoicePunchDialog";
 import {
   describeFlagAction,
   FLAG_DEFAULT_COLOR,
@@ -60,19 +62,27 @@ import {
   type PunchItem,
 } from "../../engine/flags/punchList";
 import { buildRfiPdf } from "../../engine/flags/rfiBuilder";
+import { buildDailyLogPdf } from "../../engine/flags/dailyLogReport";
 import { buildRfiCloseoutPackagePdf, buildRfiLogPdf, exportRfiLogCsv, RFI_STATUSES, type RfiAttachmentInput, type RfiStatus } from "../../engine/flags/rfiLog";
 import { useRfiLogStore } from "../../state/rfiLogStore";
-import { pickSaveAnyFile, pickSavePdf, writeFileBytes } from "../../ipc/commands";
+import { hasTauri, openSuiteUrl, pickSaveAnyFile, pickSavePdf, writeFileBytes } from "../../ipc/commands";
 import { runFlagAction } from "../../engine/flags/runFlagAction";
 import { FlagPropertiesDialog, type FlagProps } from "../FlagPropertiesDialog";
 import { FlagActionDialog } from "../FlagActionDialog";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
 import { useShell } from "../shell/ShellContext";
 import { openLinkedFile } from "../shell/openLinkedFile";
+import { buildDraftHandoffUrls } from "../../engine/interop/draftPickups";
 import { redlineHost } from "../../licensing/redlineHost";
 import { useAppStore } from "../../state/store";
 import { launchExternal } from "../launchExternal";
 import { bus } from "../../ipc/bus";
+import {
+  computeSequenceProgressUpdates,
+  sequenceSnapshotTo4DStatusDoc,
+} from "../../engine/interop/sequencePunchSync";
+import { readSequenceSheet, writeSequenceCells } from "../../ipc/sequenceClient";
+import { loadStoredSequenceTarget, tokenForSequenceServer } from "../SendToSequenceDialog";
 import { conductor } from "../../engine/conductor/conductor";
 import { PanelMenu, actionItem, usePanelMenu } from "./panelMenu";
 import { useT } from "../useT";
@@ -137,6 +147,8 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
   const [punchStatusFilter, setPunchStatusFilter] = useState<PunchStatus | "all">("all");
   const [punchTradeFilter, setPunchTradeFilter] = useState<string>("all");
   const [exportingPunch, setExportingPunch] = useState(false);
+  const [voicePunchOpen, setVoicePunchOpen] = useState(false);
+  const [annotatingPhoto, setAnnotatingPhoto] = useState<{ markupId: string; photo: MarkupPhoto } | null>(null);
   const punchCsvInputRef = useRef<HTMLInputElement | null>(null);
   const rfiAttachInputRef = useRef<HTMLInputElement | null>(null);
   const attachTargetIdRef = useRef<string | null>(null);
@@ -251,6 +263,25 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
       });
       const ab = res.bytes.buffer.slice(res.bytes.byteOffset, res.bytes.byteOffset + res.bytes.byteLength) as ArrayBuffer;
       bus.emit("document:openBytes", { name: "punch-list-report.pdf", bytes: ab });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setExportingPunch(false);
+    }
+  };
+
+  const exportDailyLog = async () => {
+    if (!activeDocId || exportingPunch) return;
+    setExportingPunch(true);
+    try {
+      const flagRecs = useFlagsStore.getState().ofDoc(activeDocId).unlinked;
+      const bytes = await buildDailyLogPdf(scene.markups, flagRecs, {
+        project: doc?.name ?? "Project",
+        date: new Date().toISOString().slice(0, 10),
+        inspector: currentAuthor(),
+        pageLabel: (p) => resolvePageLabel(activeDocId, p, null),
+      });
+      bus.emit("document:openBytes", { name: "daily-log-report.pdf", bytes: new Uint8Array(bytes).buffer });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -650,6 +681,16 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
             </button>
             <button
               type="button"
+              className="pnl-btn2 pnl-btn2--sm"
+              data-testid="flags-voice-punch-btn"
+              disabled={!activeDocId}
+              title="Dictate or type a punch item to drop a pin"
+              onClick={() => setVoicePunchOpen(true)}
+            >
+              Voice Punch
+            </button>
+            <button
+              type="button"
               className="tool"
               data-testid="punch-export-pdf"
               disabled={!activeDocId || punchItems.length === 0 || exportingPunch}
@@ -660,12 +701,96 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
             <button
               type="button"
               className="tool"
+              data-testid="flags-daily-log-pdf"
+              disabled={!activeDocId || exportingPunch}
+              title="Compile punch items, site photos, and inspection notes into a dated Daily Log PDF"
+              onClick={() => void exportDailyLog()}
+            >
+              Daily Log PDF
+            </button>
+            <button
+              type="button"
+              className="tool"
               data-testid="punch-export-csv"
               disabled={!activeDocId || punchItems.length === 0}
               onClick={() => void exportPunchCsv()}
               title="Export punch items to CSV for external tracking"
             >
               Export CSV
+            </button>
+            <span className="pnl-row-wrap" data-testid="flags-suite-jumps">
+              <button
+                type="button"
+                className="tool"
+                disabled={!activeDocId}
+                title="Open current sheet in Amalgative Draft"
+                onClick={() => {
+                  if (!activeDocId) return;
+                  const urls = buildDraftHandoffUrls({
+                    docName: doc?.name ?? "Sheet.pdf",
+                    markupCount: punchItems.length,
+                  });
+                  void openSuiteUrl(hasTauri() ? urls.desktopUrl : urls.webUrl);
+                }}
+              >
+                Open in Draft
+              </button>
+              <button
+                type="button"
+                className="tool"
+                disabled={!activeDocId}
+                title="Jump to Amalgative Sequence schedule"
+                onClick={() => {
+                  const target = loadStoredSequenceTarget();
+                  const url = hasTauri()
+                    ? `amalgative-sequence://open?label=${encodeURIComponent(doc?.name ?? "Sheet")}`
+                    : target.serverUrl || "https://sequence.amalgative.com";
+                  void openSuiteUrl(url);
+                }}
+              >
+                Open in Sequence
+              </button>
+            </span>
+            <button
+              type="button"
+              className="tool"
+              data-testid="flags-sync-sequence"
+              disabled={!activeDocId || punchItems.length === 0}
+              title="Push Field Punch % Complete updates to the linked Sequence sheet and update 4D BIM"
+              onClick={() => {
+                void (async () => {
+                  const target = loadStoredSequenceTarget();
+                  if (!target?.serverUrl || !target.roomId || !target.sheetId) {
+                    setError("No Sequence sheet linked yet. Use Send to Sequence once to link a schedule sheet.");
+                    return;
+                  }
+                  try {
+                    const token = tokenForSequenceServer(target.serverUrl);
+                    const snap = await readSequenceSheet(target.serverUrl, token, {
+                      roomId: target.roomId,
+                      sheetId: target.sheetId,
+                    });
+                    const upd = computeSequenceProgressUpdates(punchItems, snap);
+                    if (upd.writes.length > 0) {
+                      await writeSequenceCells(target.serverUrl, token, {
+                        roomId: target.roomId,
+                        sheetId: target.sheetId,
+                        writes: upd.writes,
+                      });
+                    }
+                    const doc4d = sequenceSnapshotTo4DStatusDoc(snap, punchItems);
+                    bus.emit("model3d:apply4dSchedule", {
+                      doc: doc4d,
+                      sourceLabel: `Sequence (${snap.title || snap.sheetId})`,
+                    });
+                    setError(null);
+                  } catch (e) {
+                    setError(`Sequence sync failed: ${e instanceof Error ? e.message : String(e)}`);
+                  }
+                })();
+              }}
+            >
+              Sync % to Sequence
             </button>
             <button
               type="button"
@@ -786,18 +911,20 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
                     <div className="punch-fields">
                       <input
                         type="text"
+                        className="pnl-inp"
                         placeholder="Assignee"
                         value={item.assignee}
                         onChange={(e) => patchPunchMeta(item.id, { assignee: e.target.value })}
                       />
                       <input
                         type="date"
+                        className="pnl-inp"
                         aria-label={`${item.number} due date`}
                         value={item.dueDate}
                         onChange={(e) => patchPunchMeta(item.id, { dueDate: e.target.value })}
                       />
                     </div>
-                    <div className="pnl-btnrow">
+                    <div className="pnl-btnrow pnl-btnrow--wrap">
                       <CameraCaptureButton
                         label={pair.before ? "📷 Before ✓" : "📷 Before"}
                         title="Capture or attach Before inspection photo"
@@ -810,6 +937,28 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
                         onCaptured={(ph) => addPunchPhoto(item.id, ph, "after")}
                         onError={(msg) => setError(msg)}
                       />
+                      {pair.before && (
+                        <button
+                          type="button"
+                          className="tool"
+                          data-testid="punch-annotate-photo"
+                          title="Draw arrows/callouts directly onto Before photo"
+                          onClick={() => setAnnotatingPhoto({ markupId: item.id, photo: pair.before! })}
+                        >
+                          Annotate Before
+                        </button>
+                      )}
+                      {pair.after && (
+                        <button
+                          type="button"
+                          className="tool"
+                          data-testid="punch-annotate-after"
+                          title="Draw arrows/callouts directly onto After photo"
+                          onClick={() => setAnnotatingPhoto({ markupId: item.id, photo: pair.after! })}
+                        >
+                          Annotate After
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="tool"
@@ -1200,6 +1349,26 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
         onGetRectangle={() => actionFor && getRectangle(actionFor)}
         onClose={() => { setActionFor(null); setPickedRect(null); }}
         onApply={(a) => actionFor && applyAction(actionFor, a)}
+      />
+      <VoicePunchDialog
+        open={voicePunchOpen}
+        defaultTrade={punchTradeFilter === "all" ? "General" : punchTradeFilter}
+        onCreated={() => setError(null)}
+        onError={(msg) => setError(msg)}
+        onClose={() => setVoicePunchOpen(false)}
+      />
+      <PhotoAnnotatorDialog
+        open={annotatingPhoto !== null}
+        photoSrc={annotatingPhoto?.photo.src ?? ""}
+        photoLabel={annotatingPhoto?.photo.caption || "Punch Photo"}
+        onSave={(dataUrl, width, height) => {
+          if (!activeDocId || !annotatingPhoto) return;
+          const m = scene.markups.find((x) => x.id === annotatingPhoto.markupId);
+          if (!m) return;
+          const next = updatePhotoInMarkup(m, annotatingPhoto.photo.id, { src: dataUrl, width, height });
+          history.execute(new ModifyMarkupsCommand(activeDocId, [m], [next]));
+        }}
+        onClose={() => setAnnotatingPhoto(null)}
       />
     </div>
   );

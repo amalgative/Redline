@@ -120,6 +120,34 @@ export function toGray(rgba: Uint8ClampedArray | Uint8Array, width: number, heig
   return { data, width, height };
 }
 
+/**
+ * Partition a large sheet raster into overlapping tiles so visual template matching
+ * stays responsive and memory-bounded on oversized engineering drawings.
+ */
+export function tileGridForImage(
+  width: number,
+  height: number,
+  tileSize = 1536,
+  overlap = 128,
+): { x: number; y: number; w: number; h: number }[] {
+  const W = Math.max(1, Math.floor(width));
+  const H = Math.max(1, Math.floor(height));
+  const T = Math.max(64, Math.floor(tileSize));
+  const O = Math.max(0, Math.min(T - 1, Math.floor(overlap)));
+  const step = Math.max(1, T - O);
+  const tiles: { x: number; y: number; w: number; h: number }[] = [];
+  for (let y = 0; y < H; y += step) {
+    const h = Math.min(T, H - y);
+    for (let x = 0; x < W; x += step) {
+      const w = Math.min(T, W - x);
+      tiles.push({ x, y, w, h });
+      if (x + w >= W) break;
+    }
+    if (y + h >= H) break;
+  }
+  return tiles;
+}
+
 /** Box-average downsample by an integer factor (≥1). */
 export function downsample(img: Gray, factor: number): Gray {
   if (factor <= 1) return img;
@@ -464,4 +492,77 @@ function overlaps(a: Match, b: Match): number {
   const h = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
   if (w <= 0 || h <= 0) return 0;
   return (w * h) / Math.min(a.width * a.height, b.width * b.height);
+}
+
+/**
+ * Compute ZNCC similarity in `[-1, 1]` between two grayscale patches using
+ * nearest-neighbor resampling when dimensions differ.
+ */
+export function scorePatchZncc(a: Gray, b: Gray): number {
+  const w = Math.max(1, Math.min(a.width, b.width));
+  const h = Math.max(1, Math.min(a.height, b.height));
+  const n = w * h;
+  let sumA = 0;
+  let sumB = 0;
+  const sa = new Float32Array(n);
+  const sb = new Float32Array(n);
+  for (let y = 0; y < h; y++) {
+    const ay = Math.min(a.height - 1, Math.floor((y * a.height) / h));
+    const by = Math.min(b.height - 1, Math.floor((y * b.height) / h));
+    for (let x = 0; x < w; x++) {
+      const ax = Math.min(a.width - 1, Math.floor((x * a.width) / w));
+      const bx = Math.min(b.width - 1, Math.floor((x * b.width) / w));
+      const va = a.data[ay * a.width + ax] ?? 0;
+      const vb = b.data[by * b.width + bx] ?? 0;
+      const idx = y * w + x;
+      sa[idx] = va;
+      sb[idx] = vb;
+      sumA += va;
+      sumB += vb;
+    }
+  }
+  const meanA = sumA / n;
+  const meanB = sumB / n;
+  let num = 0;
+  let denA = 0;
+  let denB = 0;
+  for (let i = 0; i < n; i++) {
+    const da = sa[i]! - meanA;
+    const db = sb[i]! - meanB;
+    num += da * db;
+    denA += da * da;
+    denB += db * db;
+  }
+  const den = Math.sqrt(denA * denB);
+  return den < 1e-6 ? 0 : num / den;
+}
+
+/**
+ * Reject candidate visual hits whose patch resembles any user-marked negative
+ * example closely enough (within `margin` of or exceeding the positive score).
+ */
+export function rejectNegativeMatches<T extends { score: number; patch?: Gray }>(
+  hits: readonly T[],
+  negatives: readonly Gray[],
+  margin = 0.04,
+): { kept: T[]; rejectedCount: number } {
+  if (!negatives.length) return { kept: [...hits], rejectedCount: 0 };
+  const kept: T[] = [];
+  let rejectedCount = 0;
+  for (const hit of hits) {
+    if (!hit.patch) {
+      kept.push(hit);
+      continue;
+    }
+    let bad = false;
+    for (const neg of negatives) {
+      if (scorePatchZncc(hit.patch, neg) >= hit.score - margin) {
+        bad = true;
+        break;
+      }
+    }
+    if (bad) rejectedCount++;
+    else kept.push(hit);
+  }
+  return { kept, rejectedCount };
 }

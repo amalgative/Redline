@@ -93,7 +93,8 @@ export function PasswordDialog() {
           </label>
         </div>
 
-        <div className="btn-row">
+        <footer className="modal-foot">
+          <span className="spacer" />
           {/* ⚠ Cancel first, matching `ConfirmDialog`: a stray Return landing
               where the previous dialog's button was gives up rather than
               submitting an empty password and spending an attempt. */}
@@ -107,10 +108,10 @@ export function PasswordDialog() {
           {/* ⚠ Not always “Open”. A macro replay is not opening anything, and a
               button that says it is describes the wrong consequence — the next
               thing that happens is a step running. */}
-          <button type="button" className="tool" onClick={() => give(value)}>
+          <button type="button" className="btn" onClick={() => give(value)}>
             {pending.reason === "macro" ? "Continue" : "Open"}
           </button>
-        </div>
+        </footer>
       </div>
     </div>
   );

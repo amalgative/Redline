@@ -85,8 +85,13 @@ export interface ShellApi {
   editImages: () => void;
   /** Prompt user to embed a new image into the current page content stream. */
   insertPdfImage: () => void;
+  insertTextBlock: () => void;
   /** Put back the last embedded-image content edit on this document. */
   undoEditImage: () => void;
+  /** Select, move, recolor, or delete existing PDF vector paths on the page. */
+  editVectors: () => void;
+  /** Put back the last PDF vector content edit on this document. */
+  undoEditVectors: () => void;
   extractPages: () => void;
   /** §1873 Page Setup — size + rotation over a page range. */
   pageSetup: () => void;

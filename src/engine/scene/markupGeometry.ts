@@ -639,6 +639,9 @@ export function groupSiblingIds(markups: readonly Markup[], id: string): string[
  * attached, which is the case for all but a handful of markups on a real sheet.
  */
 export function resolveConnectors(markups: readonly Markup[]): Markup[] {
+  if (!markups.some((m) => m.endAttach && (m.type === "line" || m.type === "arrow"))) {
+    return markups as Markup[];
+  }
   let touched = false;
   const byId = new Map(markups.map((m) => [m.id, m]));
   const out = markups.map((m) => {

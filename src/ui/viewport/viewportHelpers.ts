@@ -36,7 +36,7 @@ export const MAX_REGION_DIM = 4096;
 export const TOOL_HINTS: Record<string, string> = {
   callout: "Click the arrow target · click to add bends · double-click or Enter to place the text box",
   arrow: "Click the arrowhead target · click to add bends · double-click or Enter for the tail · or drag from the head",
-  zoom: "Click to zoom in · Ctrl/Alt-click to zoom out · drag a box to zoom to it",
+  zoom: "Click to zoom in · Hold Alt, Ctrl, or Shift to zoom out · drag a box to zoom",
   // §45.2 — three gestures, none of them guessable.
   editparagraph: "Click a line of the drawing's text to pick its paragraph · Shift-click adds or removes a line · click the paragraph again, or press Enter, to edit it",
   editimage: "Click an embedded image to select · drag to move or resize · use Replace… or right-click to swap · Delete removes · Esc finishes",
@@ -84,12 +84,34 @@ export const isNavTool = (t: ToolId): t is NavTool =>
 export const TEXT_DRAG_PENDING = { pending: true } as const;
 export type TextDragAnchor = { node: Node; offset: number } | typeof TEXT_DRAG_PENDING;
 
+/** Whether a zoom-out modifier key is held (includes Shift for Linux WMs that capture Alt). */
+export const isZoomOutModifier = (e: {
+  altKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  shiftKey: boolean;
+}): boolean => e.altKey || e.ctrlKey || e.metaKey || e.shiftKey;
+
+/** Compute zoom multiplier for a Zoom-tool drag rectangle. */
+export const computeZoomBoxFactor = (
+  boxW: number,
+  boxH: number,
+  contW: number,
+  contH: number,
+  zoomOut: boolean,
+): number => {
+  if (!zoomOut) return Math.min(contW / Math.max(1, boxW), contH / Math.max(1, boxH));
+  return Math.min(1 / ZOOM_TOOL_STEP, Math.max(boxW / Math.max(1, contW), boxH / Math.max(1, contH)));
+};
+
 /** CSS cursor for the active tool over the page (nav tools get affordances). */
-export const cursorForTool = (t: ToolId, isTextMark: (tool: string) => boolean): string =>
+export const cursorForTool = (t: ToolId, isTextMark: (tool: string) => boolean, zoomOut = false): string =>
   t === "pan"
     ? "grab"
     : t === "zoom"
-      ? "zoom-in"
+      ? zoomOut
+        ? "zoom-out"
+        : "zoom-in"
       : t === "textselect" || isTextMark(t)
         ? "text"
         : t === "labelregion" || t === "titleblockregion" || t === "scheduleregion" || t === "regionscale" || t === "setscale" || t === "formfield"

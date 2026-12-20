@@ -71,6 +71,10 @@ export type ToolId =
   // Click, move, resize, replace, delete, or insert embedded raster images directly
   // in the PDF content stream (`engine/edit/pageImages.ts`).
   | "editimage"
+  // Click on the sheet to pick (x, y) coordinates for `Edit ▸ PDF Content ▸ Insert Text Block…`.
+  | "inserttext"
+  // Click, drag, recolor, or delete existing PDF vector paths directly in the content stream.
+  | "editvectors"
   | "formfield"
   // Drag a rectangle to define a clickable hyperlink area (Feature_list §1736).
   // Creates no markup — hyperlinks live in linksStore, not the scene.

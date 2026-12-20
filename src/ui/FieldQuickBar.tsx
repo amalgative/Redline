@@ -21,10 +21,13 @@ import { sceneOf, useSceneStore } from "../state/sceneStore";
 import { useSettingsStore } from "../state/settingsStore";
 import { hasTauri } from "../ipc/commands";
 import { bus } from "../ipc/bus";
+import { useT } from "./useT";
 import { revealOnPage } from "../engine/viewport/revealOnPage";
+import { nextFieldDockPosition, type FieldDockPosition } from "../engine/viewport/touchGestures";
 import { retryHuddleSync, useHuddleStore } from "./huddleSession";
 import { retryPlanroomSync, usePlanroomStore } from "./planroomSession";
 import { CameraCaptureButton, VideoCaptureButton, useVoiceRecorder } from "./MediaCaptureControls";
+import { VoicePunchDialog } from "./VoicePunchDialog";
 
 const FIELD_TOOLS = [
   ["select", "Select"],
@@ -46,6 +49,7 @@ export function FieldQuickBar({
   onNotice: (msg: string) => void;
   onError: (msg: string) => void;
 }) {
+  const tr = useT();
   const activeTool = useSceneStore((s) => s.activeTool);
   const activeDoc = useDocumentsStore((s) => s.documents.find((d) => d.id === s.activeDocId) ?? null);
   const markupsCollapsed = useLayoutStore((s) => s.markupsCollapsed);
@@ -60,6 +64,8 @@ export function FieldQuickBar({
     Object.values(huddleRooms).reduce((n, r) => n + (r.queuedCount ?? 0), 0);
   const [liveStatus, setLiveStatus] = useState("");
   const [collapsed, setCollapsed] = useState(false);
+  const [dockPos, setDockPos] = useState<FieldDockPosition>("bottom");
+  const [voicePunchOpen, setVoicePunchOpen] = useState(false);
 
   useEffect(() => {
     const onOnline = () => {
@@ -135,22 +141,42 @@ export function FieldQuickBar({
   const currentPage = activeDoc?.currentPage ?? 0;
   const pageCount = activeDoc?.pageCount ?? 0;
 
+  const barClass = [
+    "field-bar",
+    collapsed ? "field-bar--collapsed" : "",
+    dockPos === "left" ? "field-bar--left" : dockPos === "right" ? "field-bar--right" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   return (
     <>
       <div
-        className={collapsed ? "field-bar field-bar--collapsed" : "field-bar"}
+        className={barClass}
         role="toolbar"
         aria-label="Field quick actions"
         data-testid="field-quick-bar"
+        data-dock={dockPos}
       >
         <button
           type="button"
           className="tool"
           data-testid="field-quickbar-toggle"
+          aria-expanded={!collapsed}
           title={collapsed ? "Expand field toolbar" : "Collapse field toolbar"}
           onClick={() => setCollapsed((v) => !v)}
         >
-          {collapsed ? "Field Bar ▸" : "▾ Hide"}
+          {collapsed ? tr("fieldbar.title") : tr("fieldbar.hide")}
+        </button>
+        <button
+          type="button"
+          className="tool"
+          data-testid="field-bar-dock-btn"
+          title={`Move field bar (currently ${dockPos})`}
+          aria-label={`Dock position: ${dockPos}. Click to move.`}
+          onClick={() => setDockPos((cur) => nextFieldDockPosition(cur))}
+        >
+          Dock: {dockPos}
         </button>
         {!collapsed && activeDoc && pageCount > 0 && (
           <span className="field-bar-page">
@@ -218,6 +244,16 @@ export function FieldQuickBar({
                 : voice.busy
                   ? "Saving…"
                   : "🎙 Voice"}
+            </button>
+            <button
+              type="button"
+              className="tool"
+              data-testid="field-voice-punch-btn"
+              disabled={!activeDoc}
+              title="Dictate or type a punch item to drop a pin"
+              onClick={() => setVoicePunchOpen(true)}
+            >
+              Voice Punch
             </button>
             <VideoCaptureButton
               label="🎥 Video"
@@ -352,6 +388,15 @@ export function FieldQuickBar({
       <span role="status" className="sr-only">
         {liveStatus}
       </span>
+      <VoicePunchDialog
+        open={voicePunchOpen}
+        onCreated={(msg) => {
+          setLiveStatus(msg);
+          onNotice(msg);
+        }}
+        onError={onError}
+        onClose={() => setVoicePunchOpen(false)}
+      />
     </>
   );
 }

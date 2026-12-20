@@ -7,11 +7,14 @@ import {
   authorA11yMetadata,
   describeA11yWrite,
   readA11yFields,
+  readDocumentA11yMetadata,
   type A11yFieldState,
 } from "../engine/a11y/authorMetadata";
 import {
   applyStructTagEdits,
+  auditMissingAltText,
   readStructTagTree,
+  readStructTagTreeInfo,
   syncReadingOrderToTagTree,
   STRUCT_TAG_ROLES,
   type StructTagMove,
@@ -72,6 +75,8 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
   const [newTagRole, setNewTagRole] = useState<string>("P");
   const [newTagTitle, setNewTagTitle] = useState("");
   const [tagStatus, setTagStatus] = useState<string | null>(null);
+  const [treeTruncated, setTreeTruncated] = useState(false);
+  const [missingOnly, setMissingOnly] = useState(false);
   const [precheckReport, setPrecheckReport] = useState<PreflightReport | null>(null);
   const readingOrderVisible = useReadAloudStore((s) => s.readingOrderVisible);
   const activeDoc = useDocumentsStore((s) => s.documents.find((d) => d.id === s.activeDocId) ?? null);
@@ -106,15 +111,19 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
     if (!bytes) return;
     void (async () => {
       try {
-        const [found, tree, uaReport] = await Promise.all([
+        const [meta, found, treeInfo, uaReport] = await Promise.all([
+          readDocumentA11yMetadata(bytes.slice(0)),
           readA11yFields(bytes.slice(0)),
-          readStructTagTree(bytes.slice(0)),
+          readStructTagTreeInfo(bytes.slice(0)),
           preflight(bytes.slice(0), "pdfua1").catch(() => null),
         ]);
+        setLang(meta.lang);
+        setTitle(meta.title);
         setFields(found);
         /* ⚠ Pre-filled from the EXISTING /TU only. A field with no label starts empty. */
         setLabels(Object.fromEntries(found.map((f) => [f.name, f.label ?? ""])));
-        setTagNodes(tree.map((node) => ({ origPath: node.path, curPath: node.path, node })));
+        setTagNodes(treeInfo.nodes.map((node) => ({ origPath: node.path, curPath: node.path, node })));
+        setTreeTruncated(treeInfo.truncated);
         setPrecheckReport(uaReport);
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
@@ -132,12 +141,25 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
     setBusy(true);
     setError(null);
     try {
-      const r = await authorA11yMetadata(src.slice(0), {
+      let working: Uint8Array = new Uint8Array(src);
+      let msg = "";
+      const r = await authorA11yMetadata(new Uint8Array(working).buffer, {
         lang,
         title,
         fields: fields.map((f) => ({ name: f.name, label: labels[f.name] ?? "" })),
       });
-      commitBytes(r.bytes, describeA11yWrite(r));
+      working = r.bytes;
+      msg = describeA11yWrite(r);
+      if (Object.keys(tagEdits).length > 0 || Object.keys(altEdits).length > 0 || pendingMoves.length > 0) {
+        const tagOut = await applyStructTagEdits(new Uint8Array(working).buffer, {
+          roleEdits: tagEdits,
+          altEdits,
+          moves: pendingMoves,
+        });
+        working = tagOut.bytes;
+        msg = `${msg} · Applied ${tagOut.updatedCount} tag edit(s).`;
+      }
+      commitBytes(working, msg);
       onClose();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -290,12 +312,12 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
 
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label="Accessibility" data-a11y-dialog onClick={(e) => e.stopPropagation()}>
+      <div className="modal dlg-modal--md" role="dialog" aria-modal="true" aria-label="Accessibility" data-a11y-dialog onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
           <strong>Accessibility</strong>
           <span className="hint">{documentName}</span>
         </header>
-        <div className="modal-body">
+        <div className="modal-body dlg-body dlg-form">
           <label className="frow">
             <span>Document language</span>
             <input
@@ -327,11 +349,20 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
 
           {fields.length > 0 && (
             <>
-              <div className="pnl-toolbar" style={{ justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+              <div className="dlg-toolbar">
                 <span>
                   <strong>Form field labels</strong> — what a reader speaks for each field. Leave one
                   empty to remove its label.
                 </span>
+                <label className="dlg-check">
+                  <input
+                    type="checkbox"
+                    data-testid="a11y-missing-only"
+                    checked={missingOnly}
+                    onChange={(e) => setMissingOnly(e.target.checked)}
+                  />
+                  Missing /Alt &amp; /TU only ({auditMissingAltText(tagNodes.map((r) => r.node)).length + fields.filter((f) => !(labels[f.name] ?? "").trim()).length})
+                </label>
                 <button
                   type="button"
                   className="tool"
@@ -350,10 +381,24 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
                 </button>
               </div>
               <div className="opt-list" data-a11y-fields>
-                {fields.map((f) => (
+                {fields
+                  .filter((f) => !missingOnly || !(labels[f.name] ?? "").trim())
+                  .map((f) => (
                   <label className="frow" key={f.name}>
                     <span>
-                      {f.name} <span className="hint">page {f.page}</span>
+                      {f.name} <span className="hint">page {f.page}</span>{" "}
+                      {activeDoc && (
+                        <button
+                          type="button"
+                          className="pnl-linkbtn"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            useDocumentsStore.getState().setCurrentPage(activeDoc.id, Math.max(0, f.page - 1));
+                          }}
+                        >
+                          Jump
+                        </button>
+                      )}
                     </span>
                     <input
                       value={labels[f.name] ?? ""}
@@ -381,7 +426,7 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
           </p>
 
           <div data-testid="a11y-pdfua-precheck" className="opt-list">
-            <div className="pnl-toolbar" style={{ justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+            <div className="dlg-toolbar">
               <strong>PDF/UA Pre-Check</strong>
               <button
                 type="button"
@@ -407,8 +452,8 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
                 {precheckReport.findings
                   .filter((f) => f.severity === "fail")
                   .slice(0, 4)
-                  .map((f) => (
-                    <p className="hint warn" key={f.rule}>
+                  .map((f, idx) => (
+                    <p className="hint warn" key={`${f.rule}-${idx}`}>
                       {f.label}
                       {f.detail ? ` — ${f.detail}` : ""}
                     </p>
@@ -420,9 +465,9 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
           </div>
 
           <div data-testid="a11y-tag-tree" className="opt-list">
-            <div className="pnl-toolbar" style={{ justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <div className="dlg-toolbar">
               <strong>Structure Tag Tree ({tagNodes.length})</strong>
-              <div className="pnl-btnrow">
+              <div className="dlg-row-inline--wrap">
                 <button
                   type="button"
                   className="tool"
@@ -443,9 +488,9 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
                 </button>
               </div>
             </div>
-            <div className="pnl-toolbar" style={{ gap: 6, flexWrap: "wrap" }}>
+            <div className="dlg-row-inline--wrap">
               <select
-                className="pnl-select"
+                className="pnl-inp"
                 data-testid="a11y-tag-add-role"
                 aria-label="New tag role"
                 value={newTagRole}
@@ -460,6 +505,7 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
               </select>
               <input
                 type="text"
+                className="pnl-inp dlg-grow"
                 data-testid="a11y-tag-add-title"
                 aria-label="New tag title"
                 placeholder="New tag title…"
@@ -487,7 +533,15 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
             {tagNodes.length === 0 ? (
               <p className="hint">No <code>/StructTreeRoot</code> tags present in this PDF yet. Use Document ▸ Save a Tagged Copy… to generate structure tags.</p>
             ) : (
-              tagNodes.map((row, i) => {
+              <>
+              {treeTruncated && (
+                <p className="hint warn">
+                  Tag tree truncated at 250 nodes for responsiveness.
+                </p>
+              )}
+              {tagNodes
+                .filter(({ origPath, node }) => !missingOnly || ((node.role === "Figure" || node.role === "Formula" || node.role === "Form") && !(altEdits[origPath] ?? node.alt).trim()))
+                .map((row, i) => {
                 const { node, origPath, curPath } = row;
                 const currentRole = tagEdits[origPath] ?? node.role;
                 const currentAlt = altEdits[origPath] ?? node.alt;
@@ -586,7 +640,7 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
                     </div>
                   </div>
                 );
-              })
+              })}</>
             )}
             {tagStatus && <p className="hint">{tagStatus}</p>}
           </div>
@@ -597,7 +651,7 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
         <footer className="modal-foot">
           <button
             type="button"
-            className={`tool${readingOrderVisible ? " sel" : ""}`}
+            className={`tool${readingOrderVisible ? " active" : ""}`}
             disabled={!activeDoc}
             onClick={() => activeDoc && toggleReadingOrderOverlay(activeDoc.id, activeDoc.currentPage)}
             title="Show visual reading-order block boxes on the current page"
@@ -617,6 +671,7 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
           >
             Read Out Loud
           </button>
+          <span className="spacer" />
           {/* ⚠ `tool` and `btn`, which are what every other dialog's footer uses. An
               earlier draft wrote `className="primary"` — a name defined NOWHERE in
               `tokens.css` and used nowhere else, which would have rendered an unstyled

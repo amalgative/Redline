@@ -19,6 +19,186 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.24 R — 2026-12-19
+### Added
+
+- **Phase F — Deep Amalgative Suite & Cloud Project Hub**:
+  - Shared `.amproj` project workspace (`amalgative.project.v1`) linking Redline Sets, PDFs, Draft `.ambd`/`.amdr`, Sequence `.amsq`, Record/Build packages, and Cloud Plan Room / Huddle links with cross-app jump URLs and drag-and-drop import.
+  - Automated **Draft Revision Round-Trip** dialog with Swipe visual diff preview, Draft plot metadata inspection, resize-aware markup migration, conflict flagging, and idempotent Back-Check pickup queueing.
+  - Configurable **Submittal Review** composite stamps, **Transmittal Cover Sheet** (with review action checkboxes & clickable item links), and **O&M Turnover Binder** mode (category-grouped TOC, nested outline bookmarks, and Return-to-TOC links).
+  - **Cloud Enterprise Hardening**: Resumable upload transfer diagnostics (chunks, MB/s, retries, S3/R2 offload hint), shared OIDC Group→Role lock policy across Plan Rooms & Huddles, and SHA-256 hash-chained **Organization Audit Log** exports (`JSON`, `CSV`, `PDF`).
+- **Phase G — Pro PDF Authoring, Forms, Security & AI Copilot v3**:
+  - **PDF Vector Editor v4** anchor node listing/editing, De Casteljau segment splitting, and grid/guide snapping (`Nodes` / `Snap` controls in the vector bar).
+  - Live WYSIWYG **Headers & Footers** `<canvas>` preview with quick token chips, page range, margin guides, and page stepper.
+  - **Visual Form Designer** alignment/distribution/size-matching/snapping/tab-order engine, `/Annots`-order tab badges, reusable **PE Seal Templates**, and desktop **PKCS#11 / Smart-Card** token discovery bridge (`pkcs11-tool` probe).
+  - **Prepress Pro & Batch Preflight Dashboard**: per-plate C/M/Y/K mean/peak ink breakdown bars, `PDF/X-4` preflight & export (preserving live transparency), Custom Preflight Rules builder, and multi-document **Batch Dashboard** with CSV & `.xlsx` exports.
+  - **AI Copilot v3**: CSI MasterFormat & sheet-reference RFI enrichment, **Submittal Compliance Matrix** `.xlsx`/`.pdf` exports, and offline **Ollama / LM Studio** health/backoff/discovery (`Detect Local Models`).
+- **Phase H — Field & Tablet Experience v2 + Next-Gen Performance**:
+  - **Field Mode Gestures v2**: Quick 2-finger tap Undo, 3-finger tap Redo, and side-dockable Field Quick Bar (`bottom` / `left` / `right`).
+  - **Offline Photo Markup Annotator**: Draw arrows, boxes, circles, freehand ink, and text callouts directly onto site photos (from **Field Media** or **Flags ▸ Punch List** Before/After thumbnails) and save offline back onto the markup/flag with full Undo/Redo.
+  - **Voice-to-Punch Capture**: Dictate (via Web Speech API) or type field notes with live parsing of Trade, Priority, Room/Grid Location, and Assignee into an undoable Punch Pin.
+  - **Background Set Pre-Indexing**: Idle-sliced `Pre-Index` button and live status badge in **Sets** and **Search** backed by an expanded 4,096-sheet search worker cache for instant repeat search across 1,000+ sheet sets.
+  - **OffscreenCanvas / WebGPU Tile Rendering**: Runtime capability pills (`OffscreenCanvas`, `WebGL2`, `WebGPU`), ARCH-D center-first tile planner, and opt-in `OffscreenCanvas` deep-zoom region rendering with seamless `HTMLCanvasElement` fallback in **Settings ▸ Storage**.
+  - **Visual Regression & Screen-Reader Audit**: Multi-theme Playwright visual probe (`probe-0934-phase-h-visual.mjs`), expanded live-region guard tests, and repeatable NVDA/VoiceOver/Orca script (`docs/SCREEN_READER_AUDIT.md`).
+- **Phase I — Authoring Craft, Prepress & UI Polish**:
+  - **Starter AEC Line Style & Hatch Pattern Sets**: One-click `Load AEC Starters` buttons in **Palettes** for standard utility/property line styles (`--G--`, `--W--`, `--SAN--`, `--E--`, `--X--`) and architectural hatch patterns (Concrete, Earth, CMU, Steel, Insulation, Gravel).
+  - **Floating Viewport Overlay Stacking**: Floating punch-card and reply-preview popovers automatically hide while any modal dialog is open, and punch cards clamp cleanly inside viewport bounds.
+  - **Booklet Imposition, Tile Scale % & CMYK Prepress**: Added 2-up saddle-stitch booklet imposition and tile scale `%` in **Print**, plus GCR/UCR TAC-clamped RGB→CMYK and `/Separation`→`/DeviceCMYK` conversion in **Print Production**.
+  - **Interactive Role Tour**: Guided role-based onboarding dialog (`Help ▸ Interactive Role Tour…`) covering *Takeoff*, *Field Walk*, *QA/QC & Prepress*, and *General Review*.
+- **Phase J — Automated Revision & Estimating Intelligence**:
+  - **ASI/Addendum Revision Tagging & Change Logs**: Optional revision tags (`ASI-01`, `Add. 2`) and sequential delta IDs (`Δ1`, `Δ2`, …) on Compare revision clouds in both **Compare Documents** and **Compare** panel, with `Log CSV`, `Log MD`, and `Log PDF` exports.
+  - **Batch Title-Block Auto-Tagging**: One-click `Auto-Tag Sheets` inside **Sets** extracting sheet number, title, discipline, revision, and issue date across open sheets.
+  - **Visual Auto-Count v2 & Bid Formulas v2**: Negative-example patch rejection (`Mark Not This`) in **Search ▸ Visual** to suppress recurring false-positive lookalikes, expanded custom column formulas (`ROUNDUP`, `ROUNDDOWN`, `CLAMP`, `MOD`, `AND`, `OR`, `NOT`, `IFERROR`, `RATE()`, string literals & equality), and **By CSI Division** grouping in **Markups List ▸ BOM**.
+- **Phase K — Field Daily Reports, Offline Conflict Merge & Desktop Scanner**:
+  - **Field Daily Log / Inspection Report PDF**: Added `Daily Log PDF` export in **Flags ▸ Punch List** and **Field Media**, compiling status summaries, punch findings, embedded site photos, audio/video counts, and sign-off signature lines into a dated PDF.
+  - **Offline Conflict Resolution Drawer**: Extended **Offline Queue** with a conflict resolution section displaying local vs. remote diffs, Plan Room refusal banners, and `Restore Mine`, `Keep Both`, and `Keep Remote` actions across Huddles and Plan Rooms.
+  - **Desktop Scanner Bridge v2**: Added `Flatbed` / `ADF` / `ADF Duplex` source selection with multi-page batch scanning, macOS `scanimage` / USB discovery fallback, and post-scan deskew/filter processing on hardware-acquired pages.
+- **Phase L — Pro Forms Canvas & Visual Accessibility Editor**:
+  - **Live On-Canvas Form Designer**: Added Shift+click multi-selection, live alignment snap guides, a floating on-canvas Form Designer bar (`Align`, `Distribute`, `Match Size`, `Snap`, `Done`), atomic batch widget geometry (`moveResizeFormFields`), and real `/Annots` tab-order reordering (`reorderPageFormTabOrder`). Fixed **Forms** panel design actions using object IDs instead of field names.
+  - **Expanded AcroJS & `/TU` Tooltips**: Added regex literal support (`/pattern/flags`), `FieldProxy` metadata (`userName`, `type`, `page`, `rect`), `String.replaceAll`, `Array.isArray`, `Object.values`/`entries`, `AFNumber_Format` black text reset on non-negative values, `event.change` handling in inline editing, and a **Tooltip (`/TU`)** input in **Form Field Properties**.
+  - **Interactive Accessibility Alt-Text & `/TU` Editor**: **Accessibility** dialog now pre-fills existing `/Lang` and Title (with XMP fallback), falls back to `/Parent` `/TU`, reports truncated tag trees, adds a **Missing `/Alt` & `/TU` only** filter with **Jump** links, and unifies tag edits into footer **Apply**.
+- **Zoom Tool Modifier-Key Zoom-Out & Polish**: Hold `Alt`, `Ctrl`/`Cmd`, or `Shift` in the **Zoom (`Z`)** tool to zoom out on click or box-drag with live `zoom-out` cursor and red marquee feedback. Onboarding tour workspace layout toggle now defaults unchecked, and disabled `.tool` button contrast is raised for Light theme.
+- **Phase T — Narrow-Sidebar & OCR Dialog Polish**: Refined `.pnl-disclosure`, `.pp-mode-grid`, `.pnl-sig-grid`, and `.pnl-sig-actions .btn` wrapping for narrow sidebars; shortened Print Production preview mode labels (`Normal`, `Grayscale`, `CMYK Proof`, `High Contrast`) and My Signatures button label (`Save & Place`); added `"Unavailable"` fallback inside the OCR language `<select>` when no engine is detected; standardized **Document ▸ Recognize Text (OCR)…** spelling.
+- **Phase S — Cross-App Jump Buttons, Standalone Sign-Off Matrix, Batch `@assign` & Jobsite Offline Pack**: Added compact Draft/Sequence jump buttons across `FlagsPanel`, `SpacesPanel`, and `MarkupsListPanel`; added a standalone per-document **Discipline Sign-Off Matrix** (with `Approval Cover PDF` export) in `Collaboration ▸ Plan Room` and batch `@Assignee` editing in `Markups List`; added one-click **Jobsite Offline Pack** bundling PDFs, markups, and optional 3D models inside `Field Media` and `Plan Room`.
+- **Phase R — Interactive Crop & Normalize, Prompted Dynamic Stamps & Live Ortho/Polar CAD Tracking**: Added rotation-safe `inverseRotateCropRect` and interactive `vp-crop-bar` confirmation (with matched sheet size, All-pages toggle, and Remove Crop), `normalizePdfSheets` (`pdf-lib` enlarge/shrink/pad with blank-page safety) and **Normalize & Scale (pdf-lib)** mode in `PageSetupDialog`; fixed `buildSubmittalReviewStampTool` to produce valid `RectangleMarkup` + `TextMarkup` markups, added `promptFields` + `{field:<id>}`/`{prompt:<Label>}` tokens, `PromptedStampDialog`, and prompt presets/editor in `CustomStampDialog`; added `snapPolarOrOrtho`, live `F8` Ortho / `F10` Polar tracking rays in `Viewport`, and Status Bar `ORTHO` / `POLAR` controls with `15°`/`30°`/`45°`/`90°` increments.
+- **Phase Q — Deep Takeoff, Estimating & Schedule Intelligence**: Applied declared slope multipliers to `polylength` per-segment labels, added inline slope validation, roof-pitch preset chips (`Flat`/`4:12`/`6:12`/`8:12`/`12:12`), and Area Cutouts breakdown/removal in `MeasurementsPanel`, and displayed declared `formatSlope` in Markups List; fixed proportional `perMarkup` quantity/cost allocation in `assemblies.ts`/`bidRollup.ts` and added **Takeoff by Space** + CSV export in `SpacesPanel`; added Schedule Extractor v2 transforms (`+ Column`, `Strip Empty Cols`, `Promote Row 1 → Header`, `Merge Checked Rows`, column delete), live numeric sum row, and `.xlsx` `includeTotals` `=SUM(...)` footer rows.
+- **Amalgative Server `v0.2.13` & Cloud `v0.1.0` Adoption**: Added `deepLinks` parsing on `GET /info` (`Cross-App Deep Links` capability badge), `buildServerResourceOpenUrl` & `/open/resource` / `amalgative://open` / `amalgative-redline://open` parsing (`collabHandoff.ts`, `openwith.rs`), Project Hub `openUrl`/`webOpenUrl` clickable links, `Copy Deep Link` in `CollabPanel`, Cloud org-owner self-serve API (`updateCloudOrg`, `createCloudProject`, `deleteCloudProject`, `addCloudProjectLink`, `removeCloudProjectLink`, `openCloudBillingSession` for checkout/portal, `isCloudOrgOwner`), and typed `ServerWebhookEvent` union (`draft.push`, `draft.branch`, `signrequest.created/updated/completed/deleted`, `upload.aborted`).
+- **Phase P — Security, Signatures & Prepress Polish**: Added post-burn redaction content-stream verification (`verifyRedaction.ts`, `RedactionPanel` verification badge) and post-sanitize re-analysis diff table (`buildSanitizeDiff`, `SanitizeDialog`); added certificate validity/expiry/chain diagnostics (`certDiagnostics.ts`, `DigitalId`/`CryptoFindings` `notBefore`/`notAfter`/`chain`, `SignaturesPanel`) and upgraded `SignDocumentDialog` PE Seal Studio (`circular`/`rectangular`, color, discipline, expiry, apply-as-graphic, delete); added live viewport TAC heatmap overlay (`renderTacHeatmapOverlayRgba`, `PrintProductionPanel` toggle synced to `useAppStore.tacOverlay`) and N-up grid + built-in/saved imposition presets in `PrintDialog` (preserving 1:1 `Actual size` default).
+- **Phase O — Set-to-Set Revision Comparison & Review Workflows**: Added sheet-label-matched Set-vs-Set Revision Matrix (`setRevisionMatrix.ts`, `ComparePanel` **Matrix** tab with CSV & combined Change Log PDF export); added unified filterable Review & `@mention` stream (`reviewStream.ts`, `CollabPanel` **Review** tab with `All` / `@Me` / `Unresolved`, search, jump-to-pin, inline quick-reply & 1-click status toggle); added optional `isolate` flag on `model3d:focusPin` / `model3d:focusElement` and combined 2D+3D Coordination Issue Report PDF export (`coordinationReport.ts`, `Model3DPanel` `Coord Report PDF`).
+- **Phase N — Batch Sheet Automation & OCR Pipeline**: Added discipline-grouped title-block auto-bookmarking (`buildDisciplineBookmarkTree` + `editOutline`), `BookmarksPanel` `Auto…` launcher, and `SplitDocumentDialog` Sheet/Discipline named splitting (`splitByNamedGroups`, filename sanitization/deduplication, live preview); added incremental chunked OCR queue (`ocrQueue.ts`, `ocrQueueStore.ts`) with Pause/Resume/Stop-keeping-completed `StatusBar` pill, `TXT` page badges in `PagesPanel`, and optional PDF/A-2b export copy in `OcrDialog`; upgraded `ScriptManagerDialog` & `MacroRunnerDialog` with `+ New Blank Script`, starter templates, step enable/disable (`disabled?`), drag-and-drop reorder, `Export .json`, and dry-run batch preview (`dryRunMacroBatch`).
+- **Phase M — Everyday Viewport, Takeoff & Markups Ergonomics**:
+  - **Markups List Power Tools**: Added built-in view presets (*Open Issues*, *Takeoff Quantities*, *Unchecked*, *By Page*, *By Author*), optional `Cost Code` column, multi-selection batch inline edit bar (`Subject`, `Cost Code`, `Status`, `Layer`), and quick-status hotkeys (`1`–`5`).
+  - **Vector Intersection Snap & Live Measure HUD**: Added computed CAD `×` segment intersection snapping (above guides/grid) and a 60fps cursor-adjacent measurement HUD pill while drawing or measuring.
+  - **Multi-Select Pages & Inline Sync Offset Pill**: Added inline batch actions (`Rotate`, `Renumber`, `Extract`, `Delete`) on multi-selected page thumbnails, pre-filled **Number Pages** / **Extract Pages** ranges, and an inline cover-page offset pill (`−` / `±N` / `+` / `Match`) on the Status Bar during Document Sync.
+
+### Changed
+
+### Fixed
+
+- **UI Polish Tweaks**: Widened **Batch Print** (`.modal--batch`) and **Preflight** (`.modal--preflight`) dialogs so option labels and profile toolbar buttons fit cleanly without clipping; replaced native `<select>` controls in **Settings ▸ Tools ▸ Assemblies** with custom `<Select>` and balanced component row widths; improved disabled `.pnl-btn:disabled` legibility and collapsed **Pull Live Sequence Schedule (MCP)** by default in **Collaboration ▸ Server**.
+- Fixed **Print Production** cursor ink inspector multiplying `rgbToCmyk` percentage outputs by `100` a second time.
+- Fixed **Submittal / O&M Turnover Binder** dialog keeping the `"Build Submittal Package"` heading in O&M mode, syncing `initialMode` on reopen, and strengthening active tab contrast.
+
+### Removed
+
+---
+
+## 0.9.23 R — 2026-12-19
+### Added
+
+- **Visual Auto-Count Trade Packs (`.amvc.json`)**: Added 4 built-in trade starter packs (**Electrical Fixtures**, **Fire Alarm & Life Safety**, **Plumbing Fixtures**, **Doors & Hardware**) with `.amvc.json` import/export and Assembly linking inside **Search ▸ Visual** (auto-attaching `assemblyId` so counted symbols flow directly into BOM rollups and Dynamic Legends).
+- **Multi-Revision Estimating Variance & `.amrates.json` Unit-Rate Libraries**: Extended Quantity Baselines with revision phases (`Bid`, `Addendum 1`, `Addendum 2`, `IFC`) and captured cost summaries; added a **Compare From → To** variance bar in **Markups List** with `$` / `%` deltas and CSV / `.xlsx` exports, plus shareable `.amrates.json` unit-rate libraries and built-in rate presets in **Settings ▸ Tools ▸ Assemblies**.
+- **Spec-Book Auto-Cross-Linking & Broken Callout Audit**: Added CSI 6-digit specification indexing and one-click cross-linking (`jumpPage` or `openFile`), plus a deterministic **Callout Audit** report in **Links** flagging missing sheets, missing spec sections, and broken hyperlink targets with click-to-jump and CSV export.
+- **Saved OCG Layer Presets (`.amlayers.json`) & Batch Plot Set Builder**: Added discipline starter presets (*All Layers On*, *Architectural Base*, *MEP Coordination*, *Clean Background*) and save/export/import `.amlayers.json` presets in **Layers**, plus paper-size-aware **Paper routing** (`Auto-detect`, `Half-size check set`, `Fit all to Letter`) and **Issue stamp** watermarks (`FOR CONSTRUCTION`, `BID SET`, `PRELIMINARY`, `RECORD SET`) in **Automate ▸ Print…**.
+- **Amalgative Server `v0.2.12` & Cloud Client API**: Added self-hosted `/sign-requests` multi-signer envelopes (server publish, SMTP `sendInvites`, live fetch/refresh, `POST /events` with sequential-turn and monotonicity conflict handling, `DELETE` via `X-Manage-Key`, and `/open/sign` signer token links), resumable chunked `/uploads` (`X-Upload-Offset`, `409 expectedOffset` recovery, SHA-256 commit, automatic fallback on older servers, and `413 AMED_MAX_STORAGE_MB` quota guidance), `amalgative://connect?url=...` pairing (`connectUri` copy & capability badges), and live Cloud `/cloud/me` projects/links with fetch-SSE `/cloud/notifications/stream` pushing `@mention` notifications straight into the Activity Bar badge and Collaboration inbox.
+- **Screen-Reader ARIA Landmarks & Live Regions**: Added workspace landmarks (`main.stage`, `footer.statusbar`), a quiet polite live region in the Status Bar announcing document/page/zoom/tool changes (without cursor coordinate spam), live announcements on MenuBar notices/errors (`role="status"` / `role="alert"`), Preflight progress/results/notices, Print Production Batch PDF/A summaries/notes, and Search hit counts.
+- **1,000-Page & 1,000-Markup Scale Regression Verification**: Extended the scale benchmark suite (`textSearchScale.test.ts`) to cover repeat 1,000-page worker-cached search queries, 1,000-page `PageRasterCache` scroll sweeps with pinned pages, and 2,000-markup virtual window bounds, plus a live Playwright stabilization probe (`probe-0931-phase-d.mjs`).
+
+### Changed
+
+### Fixed
+
+- **Browser Usability & UI Polish**: Fixed Collaboration **Check** button overflowing narrow `280px` sidebars in `ServerAccountSection`, replaced native `<select>` controls with custom `<Select>` in **Automate ▸ Print…** (`Paper routing`, `Issue stamp`) and **Document ▸ Preflight…** (removing double dropdown arrows and wrapped-text clipping), improved **Preflight** checkbox spacing, fixed **Markups List ▸ BOM** drawer scrolling/labels and dimmed unchanged delta rows, stabilized **Search ▸ Visual** `Assembly` dropdown width, synced open **Assemblies** inline editors after applying `.amrates.json` / rate presets, and aligned disabled `.btn:disabled` styling to neutral muted contrast.
+- Demoted **Run Batch PDF/A** in **Print Production** to a secondary control (`.pnl-btn2`) to preserve the single primary action hierarchy enforced by the panel UI audit.
+
+### Removed
+
+---
+
+## 0.9.22 R — 2026-12-19
+### Added
+
+- **Preflight Profiles & Batch PDF/A Summary Reports**: Added built-in and custom shareable `.ampreflight.json` Preflight profiles (`Press Ready PDF/X-1a`, `Archival PDF/A-1b`, `Engineering PDF/E-1`, `Accessible PDF/UA-1`) with TrimBox/BleedBox/Overprint toggles and CSV report export in **Document ▸ Preflight…**. Added **Batch PDF/A Conversion** (`PDF/A-2b` / `PDF/A-3b`) with per-file status and PDF/CSV compliance summary reports plus a live cursor `C/M/Y/K/TAC%` ink inspector in **Print Production**.
+- **20-Locale, Tablet & Keyboard Accessibility Polish**: Added 10 new UI strings across all 20 locales with automated placeholder and coverage checks, expanded `MenuBar` keyboard navigation (`ArrowLeft`/`ArrowRight`/`ArrowDown`, `aria-haspopup`/`aria-expanded`), added Tab focus trapping to all remaining dialogs (`ConfirmDialog`, `PromptDialog`, `ApprovalDialog`, `OcrDialog`, `SettingsPanel`, `FileChooser`), added global `:focus-visible` focus rings, 40px touch targets for coarse pointers, and narrow/tablet responsive layout rules (`≤ 900 px`).
+- **Self-Hosted Multi-Signer Links**: Signature request envelopes now embed Amalgative Server Plan Room codes, file IDs, and optional share links; signers can import `.amsigreq.json` packages, open `#sigpkt=` zero-server links, sign directly (`Sign Field Now…`), decline, and merge concurrent signer updates safely via Plan Room chat.
+- **Deep Draft & Sequence Round-Trip**: Added **Watch .ambd** live file reload (desktop & Chromium) with automatic revision diff counts, one-click **Push Pickups to Draft** from Plan Room, and bi-directional **Sync % to Sequence** / **Sync 4D Sequence** tying Field Punch statuses directly into Sequence schedules and 4D BIM playback.
+- **Cloud / Server `v0.2.5+` Readiness**: Added an **Amalgative Cloud** capability banner in Collaboration when connected to Cloud-enabled servers, a shared `@mention` read-state store with a distinct `@N` badge on the Activity Bar, and `doc` naming support on `/open/sign` and `/open/planroom` universal links.
+- **1,000-Page Search & Offline 3D Model Cache**: Search now keeps indexed pages cached inside the Web Worker across repeat queries and tiles oversized sheets (`> 2048 px`) during visual search. Added **Save Offline** for 3D `.ambd`/`.glb`/`.ifc` models, per-item cache removal, and **Evict Oldest (Keep 50%)** LRU management in **Settings ▸ Advanced ▸ Storage**.
+- **Forms & AcroJS Authoring Studio**: Added an on-sheet **Tab #** order overlay toggle in Forms panel, once-per-document `OpenAction` script execution on load, `/AA` script authoring across all fillable field types (dropdown, listbox, checkbox, radio, text), and an upgraded AcroJS **Dry-Run Tester** surfacing return value, `rc`, alerts, warnings, and UI patches.
+- **PDF Vector Editor v3 & Pure-TS `.pptx` Intake**: `Edit Vectors` now supports Shift/Ctrl multi-select, marquee box selection, group drag/nudge/duplicate/delete, 6 **Align** actions, and 2 **Distribute** actions. `Create PDF from Files…` now converts `.pptx` decks directly in TypeScript (no LibreOffice required) with one slide per page across web and desktop.
+- **3D BIM Coordination Polish**: Added configurable discipline-pair clash rules (`MEP × Structural`, `MEP × Architectural`, `Structural × Architectural`) and signed clearance tolerance (`Tol (mm)`). Added multi-comment BCF 2.1/3.0 round-trip import/export with status & comment merging on re-import, X/Z-axis section cut projection aligned to the full model box (replacing prior projected cuts cleanly), and comment count badges on 3D Issue Pins.
+- **AI Construction QA v2**: Added **Spec vs. Submittal** comparison (detecting missing certifications and conflicting numeric ratings) and **Set Sheet QA** auditing up to 40 sheets for blank/unscanned pages, duplicate sheet labels, missing scale notes, and unreferenced cross-sheet callouts. Added a persistent **Saved Prompts** drawer inside the AI panel.
+
+### Changed
+
+### Fixed
+
+- Fixed `.m3d-pin-badge` stylesheet collision between 3D viewport pin markers and sidebar pin status pills, and prevented horizontal overflow on 3D Issue Pin cards and BIM diff filter rows.
+- Fixed nested BCF `<Comment>` XML parsing leaking raw `<Date>`/`<Author>`/`<Comment>` tags into pin notes.
+- Fixed `Ctrl/Cmd+D` duplicate shortcut returning early before reaching `Edit Vectors`.
+
+### Removed
+
+---
+
+## 0.9.21 R — 2026-12-19
+### Added
+
+- **Create PDF from Files Expansion**: Added pure-TS `.docx` and `.xlsx` conversion (web & desktop without requiring LibreOffice), multi-page `.tif`/`.tiff` decoding (uncompressed & PackBits), and optional **Cover Sheet** (table of contents) plus per-file **PDF Bookmarks**.
+- **Form Response Tracker & AcroJS Depth**: `Collect Form Data…` now ingests `.pdf`, `.xfdf`, and `.fdf` responses, displays live completion summary pills, and exports two-sheet Excel `.xlsx` workbooks (Responses + Summary). `Forms ▸ Import Data (FDF / XFDF)…` now imports XFDF directly. Expanded sandboxed AcroJS with `Field` list/dropdown APIs (`setItems`/`clearItems`/`insertItemAt`/`deleteItemAt`/`getItemAt`/`numItems`/`currentValueIndices`/`setFocus`), `AFSpecial_Format` validation, `do..while`, `for..in`/`for..of`, `Math` trig/log helpers, `Object.keys`, `isFinite`, and safe `String`/`Array` helpers.
+- **PDF Vector Editor v2**: `Edit Vectors` now descends into Form XObjects (with shared-form read-only safety), supports corner resize handles (Shift aspect lock), Arrow nudge (`1pt` / `Shift 10pt`), `Ctrl/Cmd+D` duplicate, opacity (`/ExtGState`), and dash patterns (`Solid`/`Dashed`/`Dotted`).
+- **AI Multi-Sheet Spec Audit & Visual Auto-Count Disambiguation**: `Spec vs. Drawing Cross-Check` supports `Active Sheet`, `All Open Docs`, and `Current Set` scopes with clickable pass/warn/fail compliance chips and bulk **Create All RFIs** / **Add All Punches** actions. Visual Auto-Count adds High/Med/Low confidence tier counts, **AI Verify Borderline** (with offline `≥75%` fallback), and a **High Only** filter in the floating review bar.
+- **Two-Way 2D Spaces ↔ 3D Rooms, Clash Groups & BOM Room Badges**: Picking a 3D room/space or clicking **Show 2D Space** highlights and fits the linked 2D Space. 3D Clash Check now renders collapsible discipline-pair clash groups with persisted `Open`/`Approved`/`Resolved` status filters synced to 3D pins. Markups List BOM rows show clickable 3D room area/volume badges to jump directly to the linked 3D room.
+
+### Changed
+
+- **Native-First Office Conversion**: `Create PDF from Files…` prefers built-in `.docx`/`.xlsx`/`.tif` conversion across both web and desktop, falling back to the desktop Office CLI bridge if needed.
+
+### Fixed
+
+### Removed
+
+---
+
+## 0.9.20 R — 2026-12-18
+### Added
+
+- **Click-to-Place Text Block & PDF Vector Editing**: `Edit ▸ PDF Content ▸ Insert Text Block…` now includes **Pick on Sheet…** to click exact placement coordinates directly on the PDF canvas; `Edit Text` and `Edit Paragraph` expose inline **Size (pt)** and **Override color** controls (valid inside PDF `BT..ET` streams). Added **Edit Vectors** (`Edit ▸ PDF Content ▸ Edit Vectors`) to select, drag-move, restyle stroke/fill/line width, or delete existing top-level PDF vector paths with byte-recovery undo (`Undo Edit Vector`).
+- **On-Canvas Visual Auto-Count Preview & AI Spec Cross-Check**: Visual Auto-Count candidate boxes now draw directly on the sheet as clickable green (`✓ %`) / grey (`× %`) overlays with a floating review bar (`All`, `Clear`, `Commit Counts`, `Dismiss`). Added a collapsible **Spec vs. Drawing Cross-Check** workflow inside the AI panel (attach a spec PDF/TXT or paste a section) returning structured CSI/standard/rating findings — including offline local pre-check — with 1-click **Create RFI** and **Add Punch** actions.
+- **Local Batch Slip-Sheet Visual Swipe Preview & Conflict Review Queue**: Extracted a shared Overlay / Side-by-Side / Swipe diff preview canvas used in both Plan Room Check-In and local `Automate ▸ Slip Sheet…`. Added a `[Slip-sheet conflict]` quick-resolve queue bar in Markups List with `Filter`, `Prev`, `Next`, `Accept`, `Reviewed`, and `Delete`.
+- **2D Spaces ↔ 3D BIM Room Link & 3D Clash-to-2D Punch Report**: Linked 2D Spaces to loaded 3D BIM rooms (`IfcSpace` / `.ambd` rooms / storeys) with clickable `3D` focus badges, inline room linking, and room area/volume columns carried into the Bid Rollup CSV. Added **Project to 2D Punch** and **Clash/Punch PDF** export directly from 3D Clash Check.
+- **Workspace Profiles, Smart Auto-Detect, Discipline Packs & Bid Rollup**: Added 5 starter workspace presets (`Review`, `Takeoff`, `Field`, `BIM`, `QA/QC`) with Tauri pop-out window bounds persistence, Smart Open-Sheet Scale & Title-Block Auto-Detection banner, 6 built-in AEC Discipline Tool Chest packs (`.amtc` export), live Bid/Cost Rollup (`OH%`, `Profit%`, `Tax%`, CSV export), BCF 2.1/3.0 + Punch bridge, expanded AEC spell-check dictionary with `Change All`, inline SVG Line-Style & Hatch swatches, and live Plan Room presence strip + `@mention` chat message highlighting and `#markup:<id>` deep-jump.
+
+### Changed
+
+- **Shared `SlipSheetVisualPreview` Caching**: Rasterized grayscale page pairs are cached per sheet pair so switching diff modes or dragging the swipe curtain repaints synchronously without lag.
+- **Unified Presence & Deep-Jump Navigation**: Clicking a `@mention` in the Collaboration inbox now opens the target document/page, jumps to any referenced `#markup:<id>`, and scrolls/highlights the exact chat message.
+
+### Fixed
+
+- Fixed Plan Room Check-In visual diff swipe slider not repainting when dragged.
+- Fixed missing `usePlanroomStore` subscription in the viewport ghost layer so incoming Plan Room peer cursors and selections repaint immediately.
+- Fixed Plan Room pointer moves overwriting active selection presence and ensured tab/page switches push updated Plan Room page presence.
+- Fixed Visual Auto-Count review summary excluding hits by raw `id` instead of composite `visualHitKey`.
+
+### Removed
+
+---
+
+## 0.9.19 R — 2026-12-18
+### Added
+
+- **Draft `0.9.10` `.ambd` BIM Parity & 3D ViewCube**: Expanded the `.ambd` BIM reader to support `HostRef` wall cutouts, grid-intersection columns, pitched hip/gable roofs, curtain wall mullions, pipe/duct extrusions, and resolved materials/opacity; added an interactive top-right ViewCube triad with Home reset, smooth camera transitions, multi-part selection grouping, and clickable projected 2D HTML pin badges.
+- **Sequence `0.9.25` Snapshots & Kanban/Mood Board Push**: `Send to Sequence…` now supports sheet snapshots (`media.attach`) and pushing markups into Kanban or Mood Board views.
+- **Draft `.pickups.json` Inline Diff Preview**: Preview incoming Draft pickup reconciliations inline in the Markups List and selectively apply matches as a single undoable step.
+- **Plan Room Upload Progress & Failure Diagnostics**: Added byte-level upload progress bars, `Retry All Failed`, and clearer quota (`413`), conflict, and network failure classifications.
+
+### Changed
+
+- **Full Dialogs, Panels & Settings UI Polish**: Unified native dropdown chevrons, compact `14×14` checkboxes, modal width tiers, and consistent primary/secondary button hierarchy across dialogs, workspace panels, and Settings tabs; redesigned `Markups & Takeoff Summary` and `Quantity Link` layouts for cleaner alignment across Dark and Light themes.
+- **Keyboard Accessibility & Contrast Guards**: Added Tab/Shift+Tab focus trapping and focus restoration in modals, roving Arrow/Home/End keyboard navigation in the Activity Bar and Drawing Toolbar, improved danger-button/punch-card contrast, and automated accent contrast verification.
+- **Large Bid-Set Performance**: Eliminated scroll-frame recalculation and $O(N^2)$ hit-test/sort bottlenecks across Markups List, Forms, and Bookmarks for smooth interaction on 500–2,000+ markups.
+
+### Fixed
+
+- Fixed `Quantity Link` input wrapping and `Waste %` placeholder clipping in the Add Cell Binding card.
+- Prevented `AI Assistant` from auto-scrolling past the `"AI not configured"` guidance heading on initial open.
+- Fixed `Markups & Takeoff Summary` column-chip selection styling across WebKit and Chromium webviews.
+
+### Removed
+
+---
+
 ## 0.9.18 R — 2026-12-18
 ### Added
 

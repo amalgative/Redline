@@ -66,6 +66,9 @@ export function FormFieldProperties({
   const [scriptsOpen, setScriptsOpen] = useState(
     () => !!(f.keystrokeJs || f.validateJs || (!f.format && f.formatJs) || (!f.calc && f.calculateJs)),
   );
+  const [testTrigger, setTestTrigger] = useState<"C" | "F" | "V" | "K">("C");
+  const [testInput, setTestInput] = useState(f.value ?? "");
+  const [testOut, setTestOut] = useState<string | null>(null);
   const fmt = f.format ?? { kind: "none" as const };
   const fmtMode =
     fmt.kind === "none"
@@ -184,6 +187,26 @@ export function FormFieldProperties({
           onBlur={(e) => {
             if (e.target.value.trim() && e.target.value.trim() !== f.name) {
               void onRename(f, e.target.value);
+            }
+          }}
+        />
+      </label>
+
+      <label className="pnl-ctl">
+        Tooltip (/TU)
+        <input
+          key={`${f.id}-tu-${f.tooltip ?? ""}`}
+          className="pnl-inp"
+          data-testid="form-prop-tooltip"
+          defaultValue={f.tooltip ?? ""}
+          placeholder="Accessible label for screen readers"
+          disabled={dis || !f.name}
+          title={dis ? disReason : "Accessible tooltip spoken by screen readers (/TU)"}
+          onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+          onBlur={(e) => {
+            const next = e.target.value.trim();
+            if (next !== (f.tooltip ?? "")) {
+              void onApplyProps(f, { tooltip: next || null }, next ? "Tooltip updated" : "Tooltip cleared");
             }
           }}
         />
@@ -389,108 +412,163 @@ export function FormFieldProperties({
               )}
             </div>
           )}
-          <div className="pnl-ctl">
-            <button
-              type="button"
-              className="tool"
-              onClick={() => setScriptsOpen((v) => !v)}
-              title="Edit sandboxed PDF /AA scripts (/K Keystroke, /V Validate, /F Format, /C Calculate)"
-            >
-              {scriptsOpen ? "▾ Scripts (/AA)" : "▸ Scripts (/AA)"}
-            </button>
-            {scriptsOpen && (
-              <>
-                <label className="pnl-ctl">
-                  Keystroke (/K)
-                  <textarea
-                    key={`${f.id}-k-${f.keystrokeJs ?? ""}`}
-                    rows={2}
-                    className="pnl-inp"
-                    placeholder='e.g. AFNumber_Keystroke(2,0,0,0,"",true);'
-                    defaultValue={f.keystrokeJs ?? ""}
-                    disabled={dis || !f.name}
-                    onBlur={(e) => {
-                      const next = e.target.value.trim();
-                      if (next !== (f.keystrokeJs ?? "")) {
-                        void onApplyProps(f, { keystrokeJs: next || null }, next ? "Keystroke script set" : "Keystroke script cleared");
-                      }
-                    }}
-                  />
-                </label>
-                <label className="pnl-ctl">
-                  Custom Format (/F)
-                  <textarea
-                    key={`${f.id}-f-${f.formatJs ?? ""}`}
-                    rows={2}
-                    className="pnl-inp"
-                    placeholder='e.g. event.value = util.printf("$%,.2f", event.value);'
-                    defaultValue={f.formatJs ?? ""}
-                    disabled={dis || !f.name}
-                    onBlur={(e) => {
-                      const next = e.target.value.trim();
-                      if (next !== (f.formatJs ?? "")) {
-                        void onApplyProps(f, { formatJs: next || null }, next ? "Format script set" : "Format script cleared");
-                      }
-                    }}
-                  />
-                </label>
-                <label className="pnl-ctl">
-                  Validate (/V)
-                  <textarea
-                    key={`${f.id}-v-${f.validateJs ?? ""}`}
-                    rows={2}
-                    className="pnl-inp"
-                    placeholder="e.g. AFRange_Validate(true, 0, true, 100);"
-                    defaultValue={f.validateJs ?? ""}
-                    disabled={dis || !f.name}
-                    onBlur={(e) => {
-                      const next = e.target.value.trim();
-                      if (next !== (f.validateJs ?? "")) {
-                        void onApplyProps(f, { validateJs: next || null }, next ? "Validation script set" : "Validation script cleared");
-                      }
-                    }}
-                  />
-                </label>
-                <label className="pnl-ctl">
-                  Custom Calculate (/C)
-                  <textarea
-                    key={`${f.id}-c-${f.calculateJs ?? ""}`}
-                    rows={2}
-                    className="pnl-inp"
-                    placeholder="e.g. event.value = this.getField('Qty').value * 10;"
-                    defaultValue={f.calculateJs ?? ""}
-                    disabled={dis || !f.name}
-                    onBlur={(e) => {
-                      const next = e.target.value.trim();
-                      if (next !== (f.calculateJs ?? "")) {
-                        void onApplyProps(f, { calculateJs: next || null }, next ? "Calculation script set" : "Calculation script cleared");
-                      }
-                    }}
-                  />
-                </label>
-                {(f.calculateJs || f.validateJs || f.formatJs || f.keystrokeJs) && (
-                  <button
-                    type="button"
-                    className="tool"
-                    onClick={() => {
-                      const scriptToTest = f.calculateJs || f.formatJs || f.validateJs || f.keystrokeJs || "";
-                      const fieldsMap = Object.fromEntries(allFields.map((it) => [it.name, it.value ?? ""]));
-                      const res = executeAcroScript(scriptToTest, { value: f.value ?? "", targetName: f.name }, fieldsMap, { docScripts });
-                      if (!res.ok) {
-                        onNote(`Script error: ${res.error}`);
-                      } else {
-                        const warn = res.warnings.length ? ` · alert: ${res.warnings.join("; ")}` : "";
-                        onNote(`Script ok → value="${String(res.event.value)}", rc=${String(res.event.rc)}${warn}`);
-                      }
-                    }}
-                  >
-                    Test Script
-                  </button>
-                )}
-              </>
-            )}
-          </div>
         </>
+      )}
+      {!isSig && !isButton && (
+        <div className="pnl-ctl" data-testid="form-aa-scripts">
+          <button
+            type="button"
+            className="tool"
+            onClick={() => setScriptsOpen((v) => !v)}
+            title="Edit sandboxed PDF /AA scripts (/K Keystroke, /V Validate, /F Format, /C Calculate)"
+          >
+            {scriptsOpen ? "▾ Scripts (/AA)" : "▸ Scripts (/AA)"}
+          </button>
+          {scriptsOpen && (
+            <>
+              <label className="pnl-ctl">
+                Keystroke (/K)
+                <textarea
+                  key={`${f.id}-k-${f.keystrokeJs ?? ""}`}
+                  rows={2}
+                  className="pnl-inp"
+                  placeholder='e.g. AFNumber_Keystroke(2,0,0,0,"",true);'
+                  defaultValue={f.keystrokeJs ?? ""}
+                  disabled={dis || !f.name}
+                  onBlur={(e) => {
+                    const next = e.target.value.trim();
+                    if (next !== (f.keystrokeJs ?? "")) {
+                      void onApplyProps(f, { keystrokeJs: next || null }, next ? "Keystroke script set" : "Keystroke script cleared");
+                    }
+                  }}
+                />
+              </label>
+              <label className="pnl-ctl">
+                Custom Format (/F)
+                <textarea
+                  key={`${f.id}-f-${f.formatJs ?? ""}`}
+                  rows={2}
+                  className="pnl-inp"
+                  placeholder='e.g. event.value = util.printf("$%,.2f", event.value);'
+                  defaultValue={f.formatJs ?? ""}
+                  disabled={dis || !f.name}
+                  onBlur={(e) => {
+                    const next = e.target.value.trim();
+                    if (next !== (f.formatJs ?? "")) {
+                      void onApplyProps(f, { formatJs: next || null }, next ? "Format script set" : "Format script cleared");
+                    }
+                  }}
+                />
+              </label>
+              <label className="pnl-ctl">
+                Validate (/V)
+                <textarea
+                  key={`${f.id}-v-${f.validateJs ?? ""}`}
+                  rows={2}
+                  className="pnl-inp"
+                  placeholder="e.g. AFRange_Validate(true, 0, true, 100);"
+                  defaultValue={f.validateJs ?? ""}
+                  disabled={dis || !f.name}
+                  onBlur={(e) => {
+                    const next = e.target.value.trim();
+                    if (next !== (f.validateJs ?? "")) {
+                      void onApplyProps(f, { validateJs: next || null }, next ? "Validation script set" : "Validation script cleared");
+                    }
+                  }}
+                />
+              </label>
+              <label className="pnl-ctl">
+                Custom Calculate (/C)
+                <textarea
+                  key={`${f.id}-c-${f.calculateJs ?? ""}`}
+                  rows={2}
+                  className="pnl-inp"
+                  placeholder="e.g. event.value = this.getField('Qty').value * 10;"
+                  defaultValue={f.calculateJs ?? ""}
+                  disabled={dis || !f.name}
+                  onBlur={(e) => {
+                    const next = e.target.value.trim();
+                    if (next !== (f.calculateJs ?? "")) {
+                      void onApplyProps(f, { calculateJs: next || null }, next ? "Calculation script set" : "Calculation script cleared");
+                    }
+                  }}
+                />
+              </label>
+              <div className="pnl-row-wrap">
+                <select
+                  className="pnl-inp"
+                  data-testid="form-js-test-trigger"
+                  aria-label="Test trigger"
+                  value={testTrigger}
+                  onChange={(e) => setTestTrigger(e.target.value as "C" | "F" | "V" | "K")}
+                >
+                  <option value="C">Test /C Calculate</option>
+                  <option value="F">Test /F Format</option>
+                  <option value="V">Test /V Validate</option>
+                  <option value="K">Test /K Keystroke</option>
+                </select>
+                <input
+                  type="text"
+                  className="pnl-inp"
+                  data-testid="form-js-test-input"
+                  aria-label="Sample input for dry-run"
+                  placeholder="Sample input…"
+                  value={testInput}
+                  onChange={(e) => setTestInput(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="pnl-btn2 pnl-btn2--sm"
+                  data-testid="form-js-test-run"
+                  onClick={() => {
+                    const byTrig: Record<"C" | "F" | "V" | "K", string> = {
+                      C: f.calculateJs ?? "",
+                      F: f.formatJs ?? "",
+                      V: f.validateJs ?? "",
+                      K: f.keystrokeJs ?? "",
+                    };
+                    const scriptToTest = byTrig[testTrigger] || f.calculateJs || f.formatJs || f.validateJs || f.keystrokeJs || "";
+                    if (!scriptToTest.trim()) {
+                      setTestOut("No script entered on this trigger yet.");
+                      return;
+                    }
+                    const fieldsMap = Object.fromEntries(allFields.map((it) => [it.name, it.value ?? ""]));
+                    const res = executeAcroScript(
+                      scriptToTest,
+                      { value: testInput, change: testInput, willCommit: true, targetName: f.name },
+                      fieldsMap,
+                      { docScripts },
+                    );
+                    if (!res.ok) {
+                      const msg = `Error: ${res.error}`;
+                      setTestOut(msg);
+                      onNote(msg);
+                    } else {
+                      const patches = res.uiPatches ? Object.keys(res.uiPatches) : [];
+                      const parts = [
+                        `value="${String(res.event.value)}"`,
+                        `rc=${String(res.event.rc)}`,
+                      ];
+                      if (res.alerts?.length) parts.push(`alerts=[${res.alerts.join("; ")}]`);
+                      if (res.warnings.length) parts.push(`warnings=[${res.warnings.join("; ")}]`);
+                      if (patches.length) parts.push(`uiPatches=[${patches.join(", ")}]`);
+                      const msg = parts.join(" · ");
+                      setTestOut(msg);
+                      onNote(`Dry-run ok → ${msg}`);
+                    }
+                  }}
+                >
+                  Dry-Run Test
+                </button>
+              </div>
+              {testOut && (
+                <p className="pnl-note" data-testid="form-js-test-out">
+                  {testOut}
+                </p>
+              )}
+            </>
+          )}
+        </div>
       )}
       {isButton && onApplyButtonScript && (
         <div className="pnl-section">

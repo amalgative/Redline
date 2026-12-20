@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { HATCH_IDS, HATCH_LABEL } from "../../../engine/scene/hatch";
+import { mergeStarterHatchSets } from "../../../engine/palettes/starterPresets";
 import { addFamily, addHatchPattern, addImportedPatterns, allCustomHatchPatterns, createHatchSet, deleteHatchPattern, deleteHatchSet, editFamily, normalizeFamily, patternSegments, removeFamily, renameHatchPattern, renameHatchSet, type CustomHatchPattern, type HatchFamily, type HatchPatternSet } from "../../../engine/palettes/hatchSets";
 import { parsePatFile, patSummary, type PatParse } from "../../../engine/palettes/patFile";
 import { parseNumberList, strictNumber } from "../../../engine/palettes/setRules";
@@ -77,11 +78,20 @@ export function HatchSection({
         <button type="button" className="pnl-btn pnl-btn--sm" data-testid="pal-new-hatch-set" onClick={() => setCreatingSet(true)}>
           New set
         </button>
+        <button
+          type="button"
+          className="pnl-btn2 pnl-btn2--sm"
+          data-testid="palettes-load-aec-hatches"
+          title="Load built-in AEC material hatch patterns (Concrete, Earth, CMU, Steel, Insulation, Gravel)"
+          onClick={() => edit("Load AEC starter hatches", (list) => mergeStarterHatchSets(list), "AEC Materials")}
+        >
+          Load AEC Starters
+        </button>
         {/* ⚠ Disabled WITH its reason when there is nowhere to import INTO, per
             the house rule the Folder panel sets and `pal-capture` follows. */}
         <button
           type="button"
-          className="pnl-btn pnl-btn--sm"
+          className="pnl-btn2 pnl-btn2--sm"
           data-testid="pal-import-pat"
           disabled={!destination}
           title={
@@ -153,7 +163,7 @@ export function HatchSection({
           >
             <button
               type="button"
-              className="pnl-btn pnl-btn--sm"
+              className="pnl-btn2 pnl-btn2--sm"
               title={`Import .pat into “${set.name}”`}
               onClick={() => {
                 setImportTargetId(set.id);
@@ -209,7 +219,7 @@ export function HatchSection({
                   )}
                   <button
                     type="button"
-                    className="pnl-btn pnl-btn--sm"
+                    className="pnl-btn2 pnl-btn2--sm"
                     aria-expanded={open === pt.id}
                     data-testid={`pal-hp-edit-${pt.id}`}
                     onClick={() => setOpen(open === pt.id ? null : pt.id)}
@@ -218,7 +228,7 @@ export function HatchSection({
                   </button>
                   <button
                     type="button"
-                    className="pnl-btn pnl-btn--sm"
+                    className="pnl-btn2 pnl-btn2--sm danger"
                     onClick={() => edit("Delete hatch pattern", (list) => deleteHatchPattern(list, set.id, pt.id), pt.name)}
                   >
                     Delete
@@ -330,7 +340,7 @@ function FamilyRow({
       />
       <button
         type="button"
-        className="pnl-btn pnl-btn--sm"
+        className="pnl-btn2 pnl-btn2--sm pnl-icon-x"
         disabled={last}
         aria-label={`Remove line family ${index + 1}`}
         title={last ? "At least one line family is required" : "Remove this family"}

@@ -3,6 +3,13 @@ import { Select } from "./common/Select";
 import { Toggle } from "./common/Toggle";
 import { PdfJsRenderer } from "../engine/render/PdfJsRenderer";
 import { MEDIA, LETTER, defaultPrintJob, type MediaSize, type PrintJob } from "../engine/print/job";
+import type { BookletBinding } from "../engine/print/booklet";
+import {
+  BUILTIN_IMPOSITION_PRESETS,
+  loadUserImpositionPresets,
+  saveUserImpositionPresets,
+  type ImpositionPreset,
+} from "../engine/print/impositionPresets";
 import { printHost, unsupportedSpoolOptions, type PrinterInfo } from "../engine/print/spool";
 import { composeDocumentForPrint, describeExcluded, type PrintComposeResult } from "../engine/print/printRun";
 import { useModalEscape } from "./useModalEscape";
@@ -120,7 +127,15 @@ export function PrintDialog({
   const [media, setMedia] = useState<MediaSize>(LETTER);
   const [percent, setPercent] = useState(100);
   const [overlapPt, setOverlapPt] = useState(18);
+  const [tileScalePct, setTileScalePct] = useState(100);
   const [marks, setMarks] = useState(true);
+  const [bookletBinding, setBookletBinding] = useState<BookletBinding>("left");
+  const [bookletFoldMarks, setBookletFoldMarks] = useState(true);
+  const [nupCols, setNupCols] = useState(2);
+  const [nupRows, setNupRows] = useState(2);
+  const [userPresets, setUserPresets] = useState<ImpositionPreset[]>(() => loadUserImpositionPresets());
+  const [selectedPresetId, setSelectedPresetId] = useState("");
+  const [presetName, setPresetName] = useState("");
   const [orientation, setOrientation] = useState<PrintJob["orientation"]>("auto");
   const [centerOnSheet, setCenterOnSheet] = useState(true);
   const [markups, setMarkups] = useState(true);
@@ -158,7 +173,9 @@ export function PrintDialog({
       scaling:
         scaleMode === "fit" ? { mode: "fit", media }
         : scaleMode === "custom" ? { mode: "custom", percent }
-        : scaleMode === "tile" ? { mode: "tile", media, overlapPt, marks }
+        : scaleMode === "tile" ? { mode: "tile", media, overlapPt, marks, tileScalePct }
+        : scaleMode === "booklet" ? { mode: "booklet", media, binding: bookletBinding, foldMarks: bookletFoldMarks }
+        : scaleMode === "nup" ? { mode: "nup", media, cols: nupCols, rows: nupRows }
         : { mode: "actual" },
       content: {
         markups,
@@ -178,7 +195,7 @@ export function PrintDialog({
       target: printer ? { printer, ...(tray ? { inputSlot: tray } : {}) } : { savePdf: "" },
     };
   }, [docId, effectiveMode, ranges, copies, collate, duplex, orientation, centerOnSheet,
-      grayscale, scaleMode, media, percent, overlapPt, marks, markups, formFields,
+      grayscale, scaleMode, media, percent, overlapPt, tileScalePct, marks, bookletBinding, bookletFoldMarks, nupCols, nupRows, markups, formFields,
       appendix, bannerText, printer, tray]);
 
   // Printer enumeration, once per opening. ⚠ Never throws — see `listPrinters`.
@@ -431,6 +448,79 @@ export function PrintDialog({
               </label>
             )}
 
+            <div className="frow" data-testid="print-imposition-preset">
+              <span>Preset</span>
+              <div className="dlg-row-inline--wrap">
+                <Select<string>
+                  value={selectedPresetId}
+                  ariaLabel="Imposition preset"
+                  onChange={(id) => {
+                    setSelectedPresetId(id);
+                    const found = [...BUILTIN_IMPOSITION_PRESETS, ...userPresets].find((p) => p.id === id);
+                    if (!found) return;
+                    setScaleMode(found.mode);
+                    if (found.cols) setNupCols(found.cols);
+                    if (found.rows) setNupRows(found.rows);
+                    if (found.binding) setBookletBinding(found.binding);
+                    if (found.mediaName) {
+                      const m = MEDIA.find((x) => x.name === found.mediaName);
+                      if (m) setMedia(m);
+                    }
+                  }}
+                  options={[
+                    { value: "", label: "(None — manual)" },
+                    ...BUILTIN_IMPOSITION_PRESETS.map((p) => ({ value: p.id, label: p.name })),
+                    ...userPresets.map((p) => ({ value: p.id, label: `${p.name} (saved)` })),
+                  ]}
+                />
+                <input
+                  type="text"
+                  className="pnl-inp"
+                  placeholder="Preset name…"
+                  aria-label="New imposition preset name"
+                  value={presetName}
+                  onChange={(e) => setPresetName(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="tool"
+                  disabled={!presetName.trim()}
+                  onClick={() => {
+                    const next: ImpositionPreset = {
+                      id: `usr-${Date.now().toString(36)}`,
+                      name: presetName.trim(),
+                      mode: scaleMode === "custom" ? "fit" : scaleMode,
+                      cols: nupCols,
+                      rows: nupRows,
+                      binding: bookletBinding,
+                      mediaName: media.name,
+                    };
+                    const updated = [...userPresets, next];
+                    setUserPresets(updated);
+                    saveUserImpositionPresets(updated);
+                    setSelectedPresetId(next.id);
+                    setPresetName("");
+                  }}
+                >
+                  Save
+                </button>
+                {userPresets.some((p) => p.id === selectedPresetId) && (
+                  <button
+                    type="button"
+                    className="tool"
+                    onClick={() => {
+                      const updated = userPresets.filter((p) => p.id !== selectedPresetId);
+                      setUserPresets(updated);
+                      saveUserImpositionPresets(updated);
+                      setSelectedPresetId("");
+                    }}
+                  >
+                    Delete
+                  </button>
+                )}
+              </div>
+            </div>
+
             <label className="frow">
               <span>Scaling</span>
               <Select<ScaleMode>
@@ -442,6 +532,8 @@ export function PrintDialog({
                   { value: "fit", label: "Fit to sheet" },
                   { value: "custom", label: "Custom %" },
                   { value: "tile", label: "Tile large sheet" },
+                  { value: "booklet", label: "Booklet (2-up Saddle Stitch)" },
+                  { value: "nup", label: "N-up Grid" },
                 ]}
               />
             </label>
@@ -450,7 +542,7 @@ export function PrintDialog({
               // and the reason a user should think before changing it.
               <p className="hint">Prints at true scale — a scale bar or dimension measures correctly.</p>
             )}
-            {(scaleMode === "fit" || scaleMode === "tile") && (
+            {(scaleMode === "fit" || scaleMode === "tile" || scaleMode === "booklet" || scaleMode === "nup") && (
               <label className="frow">
                 <span>Sheet</span>
                 <Select<string>
@@ -474,6 +566,15 @@ export function PrintDialog({
             {scaleMode === "tile" && (
               <>
                 <label className="frow">
+                  <span>Tile scale (%)</span>
+                  <input
+                    type="number" min={25} max={400} value={tileScalePct}
+                    aria-label="Tile scale percent"
+                    data-testid="print-tile-scale"
+                    onChange={(e) => setTileScalePct(Math.max(25, Math.min(400, Number(e.target.value) || 100)))}
+                  />
+                </label>
+                <label className="frow">
                   <span>Overlap (pt)</span>
                   <input
                     type="number" min={0} max={144} value={overlapPt}
@@ -482,7 +583,52 @@ export function PrintDialog({
                   />
                 </label>
                 <Toggle label="Cut marks" checked={marks} onChange={setMarks} />
-                <p className="hint">Tiles print at 1:1 and overlap so the seams can be trimmed and taped.</p>
+                <p className="hint">Tiles default to 100% (1:1) and overlap so seams can be trimmed and taped.</p>
+              </>
+            )}
+            {scaleMode === "booklet" && (
+              <>
+                <label className="frow">
+                  <span>Binding</span>
+                  <Select<BookletBinding>
+                    value={bookletBinding}
+                    ariaLabel="Booklet binding edge"
+                    onChange={setBookletBinding}
+                    options={[
+                      { value: "left", label: "Left edge (LTR)" },
+                      { value: "right", label: "Right edge (RTL)" },
+                    ]}
+                  />
+                </label>
+                <Toggle label="Fold marks" checked={bookletFoldMarks} onChange={setBookletFoldMarks} />
+                <p className="hint">Imposes pages as 2-up landscape saddle-stitch spreads padded to a multiple of 4.</p>
+              </>
+            )}
+            {scaleMode === "nup" && (
+              <>
+                <label className="frow">
+                  <span>Columns</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={4}
+                    aria-label="N-up columns"
+                    value={nupCols}
+                    onChange={(e) => setNupCols(Math.max(1, Math.min(4, Number(e.target.value) || 2)))}
+                  />
+                </label>
+                <label className="frow">
+                  <span>Rows</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={4}
+                    aria-label="N-up rows"
+                    value={nupRows}
+                    onChange={(e) => setNupRows(Math.max(1, Math.min(4, Number(e.target.value) || 2)))}
+                  />
+                </label>
+                <p className="hint">Arranges {nupCols * nupRows} pages per sheet in a {nupCols}×{nupRows} grid.</p>
               </>
             )}
 

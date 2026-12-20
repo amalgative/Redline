@@ -432,6 +432,7 @@ test("⚠⚠ every MarkupMeta field is swept, or exempted by name", () => {
     bimElementId: "linked 3D BIM element ID lives in amalgative-markups.json and .amed rather than ISO XFDF annotation XML",
     bimPinId: "linked 3D Issue Pin ID lives in amalgative-markups.json and .amed rather than ISO XFDF annotation XML",
     bimViewpointId: "linked 3D BCF Viewpoint ID lives in amalgative-markups.json and .amed rather than ISO XFDF annotation XML",
+    costCode: "estimating cost code / CSI identifier lives in amalgative-markups.json and .amed rather than ISO XFDF annotation XML",
     /**
      * ⚠⚠ **NOT COVERED, AND NOT CARRIED — `xfdf.ts` mentions `custom` zero
      * times.** A user's own Markups List column values are dropped silently on

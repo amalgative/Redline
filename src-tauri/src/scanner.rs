@@ -1,17 +1,17 @@
 //! Track 7C — Native hardware scanner bridge (Linux SANE, macOS Image Capture, Windows WIA).
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use std::path::PathBuf;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use std::process::Command;
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use std::sync::atomic::{AtomicU64, Ordering};
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use base64::Engine;
 use serde::Serialize;
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 static SCAN_SEQ: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Serialize)]
@@ -35,6 +35,8 @@ pub struct ScannerListResult {
 #[serde(rename_all = "camelCase")]
 pub struct ScannerAcquireResult {
     pub png_base64: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pages: Option<Vec<String>>,
     pub dpi: u32,
     pub device_id: String,
 }
@@ -58,7 +60,20 @@ fn normalize_color_mode(mode: &str) -> &'static str {
     }
 }
 
-#[cfg(any(target_os = "linux", test))]
+fn normalize_source(source: Option<&str>) -> Option<&'static str> {
+    let raw = source?.trim().to_ascii_lowercase();
+    if raw.is_empty() {
+        return None;
+    }
+    match raw.as_str() {
+        "flatbed" => Some("Flatbed"),
+        "adf" | "feeder" | "automatic document feeder" => Some("ADF"),
+        "adf duplex" | "duplex" => Some("ADF Duplex"),
+        _ => None,
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 fn parse_scanimage_list(stdout: &str) -> Vec<ScannerDevice> {
     let mut devices = Vec::new();
     for line in stdout.lines() {
@@ -82,19 +97,53 @@ fn parse_scanimage_list(stdout: &str) -> Vec<ScannerDevice> {
     devices
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn parse_macos_usb_scanners(stdout: &str) -> Vec<ScannerDevice> {
+    let mut devices = Vec::new();
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if let Some(name) = trimmed.strip_suffix(':') {
+            let lower = name.to_ascii_lowercase();
+            if lower.contains("scanner")
+                || lower.contains("scansnap")
+                || lower.contains("imagecapture")
+                || lower.contains("mfc-")
+                || lower.contains("laserjet")
+            {
+                devices.push(ScannerDevice {
+                    id: format!("ica-usb:{}", name.trim()),
+                    name: name.trim().to_string(),
+                    backend: "ica".to_string(),
+                });
+            }
+        }
+    }
+    devices
+}
+
 #[cfg(target_os = "windows")]
 fn temp_scan_png() -> PathBuf {
     let seq = SCAN_SEQ.fetch_add(1, Ordering::Relaxed);
     std::env::temp_dir().join(format!("amalgative-scan-{}-{seq}.png", std::process::id()))
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn temp_scan_dir() -> PathBuf {
+    let seq = SCAN_SEQ.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("amalgative-scan-batch-{}-{seq}", std::process::id()))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 struct FileCleanupGuard(PathBuf);
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 impl Drop for FileCleanupGuard {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        if self.0.is_dir() {
+            let _ = std::fs::remove_dir_all(&self.0);
+        } else {
+            let _ = std::fs::remove_file(&self.0);
+        }
     }
 }
 
@@ -127,11 +176,36 @@ fn platform_scanner_list() -> ScannerListResult {
 
 #[cfg(target_os = "macos")]
 fn platform_scanner_list() -> ScannerListResult {
+    if let Ok(out) = Command::new("scanimage").arg("-L").output() {
+        let devices = parse_scanimage_list(&String::from_utf8_lossy(&out.stdout));
+        if !devices.is_empty() {
+            return ScannerListResult {
+                backend: "sane".to_string(),
+                available: true,
+                message: format!("Detected {} SANE scanner(s) on macOS.", devices.len()),
+                devices,
+            };
+        }
+    }
+    if let Ok(out) = Command::new("system_profiler").arg("SPUSBDataType").output() {
+        let devices = parse_macos_usb_scanners(&String::from_utf8_lossy(&out.stdout));
+        if !devices.is_empty() {
+            return ScannerListResult {
+                backend: "ica".to_string(),
+                available: true,
+                message: format!(
+                    "Detected {} USB scanner(s). Install sane-backends for direct ADF capture or click Open OS Scan App….",
+                    devices.len()
+                ),
+                devices,
+            };
+        }
+    }
     ScannerListResult {
         backend: "ica".to_string(),
         available: true,
         devices: Vec::new(),
-        message: "Use Open Image Capture… to acquire sheets on macOS, or use Camera mode.".to_string(),
+        message: "Use Open OS Scan App… (Image Capture) or install `sane-backends` for direct macOS scanning.".to_string(),
     }
 }
 
@@ -192,40 +266,109 @@ pub fn scanner_list() -> ScannerListResult {
     platform_scanner_list()
 }
 
-#[tauri::command]
-pub fn scanner_acquire(device_id: String, dpi: u32, color_mode: String) -> Result<ScannerAcquireResult, String> {
-    let dev = validate_device_id(&device_id)?;
-    let clamped_dpi = dpi.clamp(75, 1200);
-    let mode = normalize_color_mode(&color_mode);
-
-    #[cfg(target_os = "linux")]
-    {
-        let out = Command::new("scanimage")
-            .arg("-d")
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn acquire_with_scanimage(
+    dev: &str,
+    clamped_dpi: u32,
+    mode: &str,
+    src: Option<&str>,
+) -> Result<ScannerAcquireResult, String> {
+    let is_batch = matches!(src, Some("ADF" | "ADF Duplex"));
+    if is_batch {
+        let dir = temp_scan_dir();
+        std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to create scan temp dir: {e}"))?;
+        let _guard = FileCleanupGuard(dir.clone());
+        let batch_pattern = dir.join("page-%04d.png");
+        let mut cmd = Command::new("scanimage");
+        cmd.arg("-d")
             .arg(dev)
             .arg("--resolution")
             .arg(clamped_dpi.to_string())
             .arg("--mode")
             .arg(mode)
             .arg("--format=png")
-            .output()
-            .map_err(|e| format!("Failed to invoke scanimage: {e}"))?;
-        if !out.status.success() {
+            .arg(format!("--batch={}", batch_pattern.to_string_lossy()));
+        if let Some(s) = src {
+            cmd.arg("--source").arg(s);
+        }
+        let out = cmd.output().map_err(|e| format!("Failed to invoke scanimage: {e}"))?;
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .map_err(|e| format!("Failed to read scan output dir: {e}"))?
+            .filter_map(|e| e.ok().map(|x| x.path()))
+            .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("png"))
+            .collect();
+        files.sort();
+        if files.is_empty() {
             let err = String::from_utf8_lossy(&out.stderr);
-            return Err(format!("scanimage failed: {}", err.trim()));
+            return Err(format!("scanimage ADF returned no pages: {}", err.trim()));
         }
-        if !out.stdout.starts_with(b"\x89PNG") {
-            return Err("scanimage did not return valid PNG image data.".to_string());
+        let mut encoded_pages = Vec::with_capacity(files.len());
+        for f in files {
+            let bytes = std::fs::read(&f).map_err(|e| format!("Failed to read scanned page: {e}"))?;
+            if bytes.starts_with(b"\x89PNG") {
+                encoded_pages.push(base64::engine::general_purpose::STANDARD.encode(&bytes));
+            }
         }
+        if encoded_pages.is_empty() {
+            return Err("scanimage ADF did not produce valid PNG page data.".to_string());
+        }
+        let first = encoded_pages[0].clone();
         return Ok(ScannerAcquireResult {
-            png_base64: base64::engine::general_purpose::STANDARD.encode(&out.stdout),
+            png_base64: first,
+            pages: Some(encoded_pages),
             dpi: clamped_dpi,
             device_id: dev.to_string(),
         });
     }
 
+    let mut cmd = Command::new("scanimage");
+    cmd.arg("-d")
+        .arg(dev)
+        .arg("--resolution")
+        .arg(clamped_dpi.to_string())
+        .arg("--mode")
+        .arg(mode)
+        .arg("--format=png");
+    if let Some(s) = src {
+        cmd.arg("--source").arg(s);
+    }
+    let out = cmd.output().map_err(|e| format!("Failed to invoke scanimage: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("scanimage failed: {}", err.trim()));
+    }
+    if !out.stdout.starts_with(b"\x89PNG") {
+        return Err("scanimage did not return valid PNG image data.".to_string());
+    }
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&out.stdout);
+    Ok(ScannerAcquireResult {
+        png_base64: b64,
+        pages: None,
+        dpi: clamped_dpi,
+        device_id: dev.to_string(),
+    })
+}
+
+#[tauri::command]
+pub fn scanner_acquire(
+    device_id: String,
+    dpi: u32,
+    color_mode: String,
+    source: Option<String>,
+) -> Result<ScannerAcquireResult, String> {
+    let dev = validate_device_id(&device_id)?;
+    let clamped_dpi = dpi.clamp(75, 1200);
+    let mode = normalize_color_mode(&color_mode);
+    let src = normalize_source(source.as_deref());
+
+    #[cfg(target_os = "linux")]
+    {
+        return acquire_with_scanimage(dev, clamped_dpi, mode, src);
+    }
+
     #[cfg(target_os = "windows")]
     {
+        let _ = src;
         let tmp = temp_scan_png();
         let _guard = FileCleanupGuard(tmp.clone());
         let ps_path = tmp.to_string_lossy().replace('\'', "''");
@@ -245,6 +388,7 @@ pub fn scanner_acquire(device_id: String, dpi: u32, color_mode: String) -> Resul
         let bytes = std::fs::read(&tmp).map_err(|e| format!("Failed to read scanned PNG: {e}"))?;
         return Ok(ScannerAcquireResult {
             png_base64: base64::engine::general_purpose::STANDARD.encode(&bytes),
+            pages: None,
             dpi: clamped_dpi,
             device_id: dev.to_string(),
         });
@@ -252,13 +396,17 @@ pub fn scanner_acquire(device_id: String, dpi: u32, color_mode: String) -> Resul
 
     #[cfg(target_os = "macos")]
     {
-        let _ = (dev, clamped_dpi, mode);
-        Err("macOS direct capture uses Image Capture. Click Open OS Scan App… and import the PDF or image.".to_string())
+        if !dev.starts_with("ica-usb:") {
+            if let Ok(res) = acquire_with_scanimage(dev, clamped_dpi, mode, src) {
+                return Ok(res);
+            }
+        }
+        Err("macOS direct capture requires `sane-backends` (`scanimage`). Otherwise click Open OS Scan App… (Image Capture) and import the PDF or image.".to_string())
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
-        let _ = (dev, clamped_dpi, mode);
+        let _ = (dev, clamped_dpi, mode, src);
         Err("Hardware scanning is unavailable on this platform.".to_string())
     }
 }
@@ -317,5 +465,18 @@ mod tests {
         assert_eq!(normalize_color_mode("gray"), "Gray");
         assert_eq!(normalize_color_mode("bw"), "Lineart");
         assert_eq!(normalize_color_mode("color"), "Color");
+        assert_eq!(normalize_source(Some("ADF")), Some("ADF"));
+        assert_eq!(normalize_source(Some("duplex")), Some("ADF Duplex"));
+        assert_eq!(normalize_source(Some("flatbed")), Some("Flatbed"));
+        assert_eq!(normalize_source(None), None);
+    }
+
+    #[test]
+    fn parse_macos_usb_scanners_detects_supported_names() {
+        let sample = "USB:\n    ScanSnap iX1600:\n      Vendor ID: 0x04c5\n    Keyboard:\n      Vendor ID: 0x05ac\n";
+        let devs = parse_macos_usb_scanners(sample);
+        assert_eq!(devs.len(), 1);
+        assert_eq!(devs[0].name, "ScanSnap iX1600");
+        assert_eq!(devs[0].backend, "ica");
     }
 }

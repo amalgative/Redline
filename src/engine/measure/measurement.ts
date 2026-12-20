@@ -267,11 +267,12 @@ export function segmentLabels(
 ): string[] | null {
   if (m.type !== "polylength") return null;
   const pts = pathPoints(m.points, m.closed);
+  const mult = slopeMultiplier(m.slope);
   const out: string[] = [];
   for (let i = 1; i < pts.length; i++) {
     const a = pts[i - 1];
     const b = pts[i];
-    const v = cal ? calibratedDistance(a, b, cal) : Math.hypot(b.x - a.x, b.y - a.y);
+    const v = (cal ? calibratedDistance(a, b, cal) : Math.hypot(b.x - a.x, b.y - a.y)) * mult;
     out.push(cal ? formatLength(v, cal, units) : `${v.toFixed(1)} pt`);
   }
   return out;

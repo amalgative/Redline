@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   DEFAULT_TITLEBLOCK_FORMAT,
+  buildDisciplineBookmarkTree,
   defaultTitleBlockZones,
   extractTitleBlockRows,
   type TitleBlockFieldKind,
@@ -8,6 +9,7 @@ import {
   type TitleBlockRow,
   type TitleBlockZone,
 } from "../engine/pages/titleBlockWizard";
+import { editOutline } from "../engine/bookmarks/outlineState";
 import { pageSnapshotDataUrl } from "../engine/pages/pageSnapshot";
 import { base64Of } from "../engine/ocr/pipeline";
 import { docRegistry, sourceRendererFor } from "../engine/documents/registry";
@@ -16,7 +18,6 @@ import { useSceneStore } from "../state/sceneStore";
 import { conductor } from "../engine/conductor/conductor";
 import { ocrEngine, ocrPage } from "../ipc/commands";
 import { bus } from "../ipc/bus";
-import type { OutlineNode } from "../engine/render/PdfRenderer";
 import { useModalEscape } from "./useModalEscape";
 import { useT } from "./useT";
 
@@ -69,6 +70,7 @@ export function TitleBlockWizardDialog({ open, docId, pageCount, onDone, onError
   const [ocrAvailable, setOcrAvailable] = useState(false);
   const [useOcrFallback, setUseOcrFallback] = useState(true);
   const [alsoBookmarks, setAlsoBookmarks] = useState(true);
+  const [groupByDiscipline, setGroupByDiscipline] = useState(true);
   const [pickingKind, setPickingKind] = useState<TitleBlockFieldKind | null>(null);
   const [rows, setRows] = useState<TitleBlockRow[]>([]);
   const [scanning, setScanning] = useState(false);
@@ -162,24 +164,20 @@ export function TitleBlockWizardDialog({ open, docId, pageCount, onDone, onError
     setApplying(true);
     try {
       const labels: Record<number, string> = {};
-      const outline: OutlineNode[] = [];
       for (const r of rows) {
         const val = r.computedLabel.trim();
         if (!val) continue;
         labels[r.page] = val;
-        outline.push({ title: val, pageIndex: r.page, bold: false, italic: false, children: [] });
       }
       const res = await conductor.dispatch("page.setLabels", { docId, labels });
       if (!res.ok) {
         onError(res.error);
         return;
       }
-      if (alsoBookmarks && outline.length > 0) {
-        const rt = docRegistry.get(docId);
-        if (rt) {
-          rt.outline = outline;
-          rt.outlineEdited = true;
-          bus.emit("bookmarks:changed", { docId });
+      if (alsoBookmarks) {
+        const tree = buildDisciplineBookmarkTree(rows, { groupByDiscipline });
+        if (tree.length > 0) {
+          await editOutline(docId, () => tree);
         }
       }
       const count = Object.keys(labels).length;
@@ -195,7 +193,7 @@ export function TitleBlockWizardDialog({ open, docId, pageCount, onDone, onError
   return (
     <div className="modal-backdrop" onClick={() => !scanning && !applying && onClose()}>
       <div
-        className="modal modal-wide"
+        className="modal modal-wide modal-wide--auto"
         data-testid="titleblock-wizard-dialog"
         role="dialog"
         aria-modal="true"
@@ -204,9 +202,8 @@ export function TitleBlockWizardDialog({ open, docId, pageCount, onDone, onError
       >
         <header className="modal-head">
           <strong>{tr("tbw.title")}</strong>
-          <span className="hint">{pageCount} sheet(s)</span>
         </header>
-        <div className="modal-body" style={{ display: "grid", gap: 10 }}>
+        <div className="modal-body dlg-body dlg-form">
           <label className="frow">
             <span>Label Format</span>
             <input
@@ -253,39 +250,52 @@ export function TitleBlockWizardDialog({ open, docId, pageCount, onDone, onError
             </p>
           )}
 
-          <div className="pnl-btnrow">
-            <label className="frow">
-              <input
-                type="checkbox"
-                data-testid="tbw-ocr-toggle"
-                checked={useOcrFallback}
-                onChange={(e) => setUseOcrFallback(e.target.checked)}
-              />
-              <span>OCR fallback when zone has no vector text ({ocrAvailable ? "OCR ready" : "Desktop OCR required for scans"})</span>
-            </label>
-            <label className="frow">
-              <input
-                type="checkbox"
-                checked={alsoBookmarks}
-                onChange={(e) => setAlsoBookmarks(e.target.checked)}
-              />
-              <span>Also generate PDF Bookmarks</span>
-            </label>
+          <div className="dlg-section">
+            <div className="dlg-check-grid">
+              <label className="dlg-check">
+                <input
+                  type="checkbox"
+                  data-testid="tbw-ocr-toggle"
+                  checked={useOcrFallback}
+                  onChange={(e) => setUseOcrFallback(e.target.checked)}
+                />
+                <span>OCR fallback when zone has no vector text ({ocrAvailable ? "OCR ready" : "Desktop OCR required for scans"})</span>
+              </label>
+              <label className="dlg-check">
+                <input
+                  type="checkbox"
+                  checked={alsoBookmarks}
+                  onChange={(e) => setAlsoBookmarks(e.target.checked)}
+                />
+                <span>Also generate PDF Bookmarks</span>
+              </label>
+              <label className="dlg-check">
+                <input
+                  type="checkbox"
+                  data-testid="tbw-group-discipline"
+                  checked={groupByDiscipline}
+                  disabled={!alsoBookmarks}
+                  onChange={(e) => setGroupByDiscipline(e.target.checked)}
+                />
+                <span>Group bookmarks by discipline</span>
+              </label>
+            </div>
           </div>
 
-          <div className="sigreq-card" style={{ maxHeight: 280, overflowY: "auto" }}>
-            <div className="sigreq-row">
-              <strong>Detected Sheet Names ({rows.length})</strong>
-              <button
-                type="button"
-                className="btn"
-                data-testid="tbw-scan-btn"
-                disabled={scanning || pageCount === 0}
-                onClick={() => void scanSheets()}
-              >
-                {scanning ? tr("tbw.scanning") : tr("tbw.scan")}
-              </button>
-            </div>
+          <div className="dlg-scroll">
+            <div className="dlg-card">
+              <div className="sigreq-row">
+                <strong>Detected Sheet Names ({rows.length})</strong>
+                <button
+                  type="button"
+                  className="tool"
+                  data-testid="tbw-scan-btn"
+                  disabled={scanning || pageCount === 0}
+                  onClick={() => void scanSheets()}
+                >
+                  {scanning ? tr("tbw.scanning") : tr("tbw.scan")}
+                </button>
+              </div>
             {rows.length === 0 ? (
               <p className="hint">Click &ldquo;Scan All Sheets&rdquo; to extract sheet numbers, titles, and disciplines.</p>
             ) : (
@@ -305,13 +315,15 @@ export function TitleBlockWizardDialog({ open, docId, pageCount, onDone, onError
                 </div>
               ))
             )}
+            </div>
           </div>
         </div>
         <footer className="modal-foot">
+          <span className="dlg-foot-meta">{pageCount} sheet(s) in document</span>
+          <span className="spacer" />
           <button type="button" className="tool" disabled={scanning || applying} onClick={onClose}>
             {tr("submittal.cancel")}
           </button>
-          <span className="spacer" />
           <button
             type="button"
             className="btn"

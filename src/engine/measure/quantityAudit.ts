@@ -1,5 +1,7 @@
 import { resolveCalibration, type DocCalibration } from "./calibration";
 import { computeMeasurement, measureAnchor } from "./measurement";
+import type { BidRollupSummary } from "./bidRollup";
+import type { TableXlsxSheet } from "../export/exportXlsx";
 import type { Markup } from "../scene/markup";
 
 export type QuantityMetricKind = "length" | "area" | "volume" | "wallArea" | "count";
@@ -16,9 +18,11 @@ export interface QuantitySnapshotLine {
 export interface QuantitySnapshot {
   id: string;
   label: string;
+  phase?: string;
   reason: "manual" | "slip-sheet";
   createdAt: number;
   lines: QuantitySnapshotLine[];
+  bidSummary?: BidRollupSummary;
 }
 
 export interface QuantityDeltaRow {
@@ -41,9 +45,11 @@ export interface QuantityDeltaRow {
 export function captureQuantitySnapshot(opts: {
   id?: string;
   label: string;
+  phase?: string;
   reason: "manual" | "slip-sheet";
   markups: readonly Markup[];
   calibration: DocCalibration | null;
+  bidSummary?: BidRollupSummary | null;
 }): QuantitySnapshot {
   const buckets = new Map<string, QuantitySnapshotLine>();
 
@@ -98,9 +104,11 @@ export function captureQuantitySnapshot(opts: {
   return {
     id: opts.id ?? `qsnap-${Date.now().toString(36)}`,
     label: opts.label.trim() || "Quantity Baseline",
+    ...(opts.phase ? { phase: opts.phase } : {}),
     reason: opts.reason,
     createdAt: Date.now(),
     lines: [...buckets.values()].sort((a, b) => a.subject.localeCompare(b.subject) || a.metric.localeCompare(b.metric)),
+    ...(opts.bidSummary ? { bidSummary: opts.bidSummary } : {}),
   };
 }
 
@@ -147,4 +155,235 @@ export function computeQuantityDelta(
   }
 
   return rows.sort((a, b) => a.subject.localeCompare(b.subject) || a.metric.localeCompare(b.metric));
+}
+
+export interface BidVarianceRow {
+  key: string;
+  label: string;
+  unit: string;
+  beforeQty: number;
+  afterQty: number;
+  qtyDelta: number;
+  beforeCost: number;
+  afterCost: number;
+  costDelta: number;
+  pctDelta: number | null;
+  status: "added" | "removed" | "increased" | "decreased" | "unchanged";
+  markupIds: string[];
+}
+
+export interface BidVarianceReport {
+  fromLabel: string;
+  toLabel: string;
+  beforeDirect: number;
+  afterDirect: number;
+  directDelta: number;
+  beforeGrandTotal: number;
+  afterGrandTotal: number;
+  grandTotalDelta: number;
+  grandTotalPctDelta: number | null;
+  rows: BidVarianceRow[];
+}
+
+/** Compare two revision snapshots (or a baseline vs live) for estimating `$` and `%` deltas. */
+export function computeRevisionCostVariance(
+  before: QuantitySnapshot,
+  after: QuantitySnapshot,
+): BidVarianceReport {
+  const bBid = before.bidSummary;
+  const aBid = after.bidSummary;
+  const rows: BidVarianceRow[] = [];
+
+  if (bBid || aBid) {
+    const bMap = new Map((bBid?.lines ?? []).map((l) => [l.key, l]));
+    const aMap = new Map((aBid?.lines ?? []).map((l) => [l.key, l]));
+    const allKeys = new Set([...bMap.keys(), ...aMap.keys()]);
+    for (const key of allKeys) {
+      const b = bMap.get(key);
+      const a = aMap.get(key);
+      const beforeQty = b?.quantity ?? 0;
+      const afterQty = a?.quantity ?? 0;
+      const beforeCost = b?.directCost ?? 0;
+      const afterCost = a?.directCost ?? 0;
+      const costDelta = Number((afterCost - beforeCost).toFixed(2));
+      const qtyDelta = Number((afterQty - beforeQty).toFixed(4));
+      const pctDelta = beforeCost > 0 ? Number(((costDelta / beforeCost) * 100).toFixed(1)) : null;
+      const status: BidVarianceRow["status"] =
+        !b && a
+          ? "added"
+          : b && !a
+            ? "removed"
+            : costDelta > 0.005 || qtyDelta > 0.0001
+              ? "increased"
+              : costDelta < -0.005 || qtyDelta < -0.0001
+                ? "decreased"
+                : "unchanged";
+      const sample = a ?? b!;
+      rows.push({
+        key,
+        label: sample.label,
+        unit: sample.unit,
+        beforeQty,
+        afterQty,
+        qtyDelta,
+        beforeCost,
+        afterCost,
+        costDelta,
+        pctDelta,
+        status,
+        markupIds: [...new Set([...(a?.markupIds ?? []), ...(b?.markupIds ?? [])])],
+      });
+    }
+  }
+
+  rows.sort((a, b) => a.label.localeCompare(b.label));
+  const beforeDirect = bBid?.directSubtotal ?? 0;
+  const afterDirect = aBid?.directSubtotal ?? 0;
+  const beforeGrandTotal = bBid?.grandTotal ?? 0;
+  const afterGrandTotal = aBid?.grandTotal ?? 0;
+  const directDelta = Number((afterDirect - beforeDirect).toFixed(2));
+  const grandTotalDelta = Number((afterGrandTotal - beforeGrandTotal).toFixed(2));
+  const grandTotalPctDelta =
+    beforeGrandTotal > 0 ? Number(((grandTotalDelta / beforeGrandTotal) * 100).toFixed(1)) : null;
+
+  return {
+    fromLabel: before.phase ? `${before.phase} (${before.label})` : before.label,
+    toLabel: after.phase ? `${after.phase} (${after.label})` : after.label,
+    beforeDirect,
+    afterDirect,
+    directDelta,
+    beforeGrandTotal,
+    afterGrandTotal,
+    grandTotalDelta,
+    grandTotalPctDelta,
+    rows,
+  };
+}
+
+const csvEsc = (v: string | number): string => {
+  const s = String(v);
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+
+export function exportRevisionVarianceCsv(report: BidVarianceReport): string {
+  const lines = [
+    ["From", report.fromLabel, "To", report.toLabel].map(csvEsc).join(","),
+    [
+      "Line Item",
+      "Unit",
+      "Before Qty",
+      "After Qty",
+      "Qty Delta",
+      "Before Cost ($)",
+      "After Cost ($)",
+      "Cost Delta ($)",
+      "Cost Delta (%)",
+      "Status",
+    ]
+      .map(csvEsc)
+      .join(","),
+  ];
+  for (const r of report.rows) {
+    lines.push(
+      [
+        r.label,
+        r.unit,
+        r.beforeQty,
+        r.afterQty,
+        r.qtyDelta,
+        r.beforeCost.toFixed(2),
+        r.afterCost.toFixed(2),
+        r.costDelta.toFixed(2),
+        r.pctDelta === null ? "" : `${r.pctDelta.toFixed(1)}%`,
+        r.status,
+      ]
+        .map(csvEsc)
+        .join(","),
+    );
+  }
+  lines.push(
+    [
+      "Direct Subtotal",
+      "",
+      "",
+      "",
+      "",
+      report.beforeDirect.toFixed(2),
+      report.afterDirect.toFixed(2),
+      report.directDelta.toFixed(2),
+      "",
+      "",
+    ]
+      .map(csvEsc)
+      .join(","),
+  );
+  lines.push(
+    [
+      "Grand Total",
+      "",
+      "",
+      "",
+      "",
+      report.beforeGrandTotal.toFixed(2),
+      report.afterGrandTotal.toFixed(2),
+      report.grandTotalDelta.toFixed(2),
+      report.grandTotalPctDelta === null ? "" : `${report.grandTotalPctDelta.toFixed(1)}%`,
+      "",
+    ]
+      .map(csvEsc)
+      .join(","),
+  );
+  return lines.join("\r\n");
+}
+
+export function buildRevisionVarianceXlsxSheets(report: BidVarianceReport): TableXlsxSheet[] {
+  return [
+    {
+      name: "Variance Summary",
+      headers: ["Metric", report.fromLabel, report.toLabel, "Delta ($)", "Delta (%)"],
+      rows: [
+        [
+          "Direct Subtotal",
+          Number(report.beforeDirect.toFixed(2)),
+          Number(report.afterDirect.toFixed(2)),
+          report.directDelta,
+          report.beforeDirect > 0 ? `${((report.directDelta / report.beforeDirect) * 100).toFixed(1)}%` : "",
+        ],
+        [
+          "Grand Total",
+          Number(report.beforeGrandTotal.toFixed(2)),
+          Number(report.afterGrandTotal.toFixed(2)),
+          report.grandTotalDelta,
+          report.grandTotalPctDelta === null ? "" : `${report.grandTotalPctDelta.toFixed(1)}%`,
+        ],
+      ],
+    },
+    {
+      name: "Variance Lines",
+      headers: [
+        "Line Item",
+        "Unit",
+        "Before Qty",
+        "After Qty",
+        "Qty Delta",
+        "Before Cost",
+        "After Cost",
+        "Cost Delta",
+        "Delta %",
+        "Status",
+      ],
+      rows: report.rows.map((r) => [
+        r.label,
+        r.unit,
+        r.beforeQty,
+        r.afterQty,
+        r.qtyDelta,
+        r.beforeCost,
+        r.afterCost,
+        r.costDelta,
+        r.pctDelta === null ? "" : `${r.pctDelta.toFixed(1)}%`,
+        r.status,
+      ]),
+    },
+  ];
 }

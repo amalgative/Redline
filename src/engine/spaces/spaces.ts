@@ -43,6 +43,13 @@ export interface Space {
   points: Point[];
   /** Fill used to shade the zone on the sheet. */
   color: string;
+  /** Optional link to a 3D BIM room/space element (`IfcSpace` / `.ambd` room). */
+  bimRoomId?: string;
+  bimRoomName?: string;
+  bimStorey?: string;
+  bimAreaSqM?: number;
+  bimVolumeCuM?: number;
+  bimHeightM?: number;
 }
 
 export interface DocSpaces {

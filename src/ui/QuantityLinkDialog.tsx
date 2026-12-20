@@ -430,8 +430,7 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
       <div
         ref={dialogRef}
-        className="modal"
-        style={{ width: 680, maxWidth: "95vw" }}
+        className="modal dlg-modal--md"
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
@@ -450,8 +449,8 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
                 : "Spreadsheet (.xlsx)"}
           </span>
         </header>
-        <div className="modal-body" style={{ display: "grid", gap: 10 }}>
-          <div style={{ display: "flex", gap: 6 }} role="tablist" aria-label="Quantity link target">
+        <div className="modal-body dlg-body">
+          <div className="dlg-tabs" role="tablist" aria-label="Quantity link target">
             <button
               type="button"
               role="tab"
@@ -475,7 +474,7 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
           </div>
 
           {targetMode === "xlsx" ? (
-            <div className="frow">
+            <div className="dlg-row-inline--wrap">
               <button type="button" className="tool" disabled={busy} onClick={() => void loadWorkbook()}>
                 Load Existing .xlsx…
               </button>
@@ -488,15 +487,15 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
               >
                 Import Draft Quantities (.json)…
               </button>
-              <span className="hint">
+              <span className="hint dlg-grow">
                 {workbookBytes
                   ? `Loaded (${sheets.length} sheet${sheets.length === 1 ? "" : "s"}: ${sheets.join(", ")})`
                   : "Load a bid/estimate workbook to update cells directly while preserving formulas and styling."}
               </span>
             </div>
           ) : (
-            <div style={{ display: "grid", gap: 6 }}>
-              <div className="frow">
+            <div className="dlg-form">
+              <label className="frow">
                 <span>Server URL</span>
                 <input
                   type="url"
@@ -505,32 +504,35 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
                   onChange={(e) => setSeqServerUrl(e.target.value)}
                   placeholder="https://server.example.com"
                 />
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr auto", gap: 6, alignItems: "center" }}>
-                <input
-                  type="text"
-                  className="pnl-inp"
-                  value={seqRoomId}
-                  onChange={(e) => setSeqRoomId(e.target.value)}
-                  placeholder="Room ID"
-                  aria-label="Sequence room ID"
-                />
-                <input
-                  type="text"
-                  className="pnl-inp"
-                  value={seqSheetId}
-                  onChange={(e) => setSeqSheetId(e.target.value)}
-                  placeholder="Sheet ID"
-                  aria-label="Sequence sheet ID"
-                />
-                <button
-                  type="button"
-                  className="tool"
-                  disabled={busy || !seqRoomId.trim() || !seqSheetId.trim()}
-                  onClick={() => void loadSequenceSheet()}
-                >
-                  Load Sheet
-                </button>
+              </label>
+              <div className="frow">
+                <span>Sheet target</span>
+                <div className="dlg-row-inline">
+                  <input
+                    type="text"
+                    className="pnl-inp dlg-grow"
+                    value={seqRoomId}
+                    onChange={(e) => setSeqRoomId(e.target.value)}
+                    placeholder="Room ID"
+                    aria-label="Sequence room ID"
+                  />
+                  <input
+                    type="text"
+                    className="pnl-inp dlg-grow"
+                    value={seqSheetId}
+                    onChange={(e) => setSeqSheetId(e.target.value)}
+                    placeholder="Sheet ID"
+                    aria-label="Sequence sheet ID"
+                  />
+                  <button
+                    type="button"
+                    className="tool"
+                    disabled={busy || !seqRoomId.trim() || !seqSheetId.trim()}
+                    onClick={() => void loadSequenceSheet()}
+                  >
+                    Load Sheet
+                  </button>
+                </div>
               </div>
               <span className="hint">
                 {seqSnapshot
@@ -540,11 +542,12 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
             </div>
           )}
 
-          <fieldset style={{ border: "1px solid var(--border-subtle)", borderRadius: 6, padding: 10 }}>
-            <legend className="hint">Add cell binding</legend>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 110px 110px 80px auto", gap: 6, alignItems: "center" }}>
+          <div className="dlg-card">
+            <span className="pnl-sub">Add cell binding</span>
+            <div className="dlg-row-inline--wrap">
               <input
                 type="text"
+                className="pnl-inp dlg-grow"
                 list="amed-qlink-subjects"
                 placeholder="Subject (e.g. Duplex Receptacle)"
                 value={subject}
@@ -558,6 +561,7 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
               />
               <input
                 type="text"
+                className="pnl-inp dlg-num-sm"
                 list="amed-qlink-sheets"
                 placeholder="Sheet"
                 value={sheetName}
@@ -565,13 +569,14 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
               />
               <input
                 type="text"
+                className="pnl-inp dlg-num-xs"
                 placeholder="B2"
                 value={cellRef}
                 onChange={(e) => setCellRef(e.target.value)}
               />
               <button
                 type="button"
-                className="tool"
+                className="btn"
                 disabled={
                   busy ||
                   !subject.trim() ||
@@ -584,9 +589,10 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
                 Add
               </button>
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: metric === "custom" || metric === "assembly" ? "1fr 1fr 1fr 90px" : "1fr 1fr 90px", gap: 6, marginTop: 6 }}>
+            <div className="dlg-row-inline--wrap">
               <input
                 type="text"
+                className="pnl-inp dlg-grow"
                 placeholder="Space filter (optional)"
                 value={space}
                 onChange={(e) => setSpace(e.target.value)}
@@ -626,6 +632,7 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
               )}
               <input
                 type="number"
+                className="pnl-inp dlg-num-sm"
                 min={0}
                 max={500}
                 step="any"
@@ -645,23 +652,23 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
                 <option key={s} value={s} />
               ))}
             </datalist>
-          </fieldset>
+          </div>
 
-          <div style={{ maxHeight: 220, overflow: "auto", border: "1px solid var(--border-subtle)", borderRadius: 6 }}>
+          <div className="dlg-scroll">
             {bindings.length === 0 ? (
-              <p className="hint" style={{ padding: 12 }}>
+              <p className="pnl-note">
                 No Quantity Link bindings yet. Add a binding above to sync live counts, lengths, areas, or volumes into spreadsheet cells.
               </p>
             ) : (
-              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+              <table className="dlg-table">
                 <thead>
-                  <tr style={{ textAlign: "left", borderBottom: "1px solid var(--border-subtle)" }}>
-                    <th style={{ padding: "6px 8px" }}>Subject / Filter</th>
-                    <th style={{ padding: "6px 8px" }}>Metric</th>
-                    <th style={{ padding: "6px 8px" }}>Live Total</th>
-                    <th style={{ padding: "6px 8px" }}>{targetMode === "sequence" ? "Sequence Row" : "Sheet"}</th>
-                    <th style={{ padding: "6px 8px" }}>{targetMode === "sequence" ? "Sequence Column" : "Cell"}</th>
-                    <th style={{ padding: "6px 8px" }} />
+                  <tr>
+                    <th>Subject / Filter</th>
+                    <th>Metric</th>
+                    <th>Live Total</th>
+                    <th>{targetMode === "sequence" ? "Sequence Row" : "Sheet"}</th>
+                    <th>{targetMode === "sequence" ? "Sequence Column" : "Cell"}</th>
+                    <th />
                   </tr>
                 </thead>
                 <tbody>
@@ -676,22 +683,22 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
                       label: c.name,
                     }));
                     return (
-                      <tr key={b.id} style={{ borderBottom: "1px solid var(--border-subtle)" }}>
-                        <td style={{ padding: "5px 8px" }}>
+                      <tr key={b.id}>
+                        <td>
                           <strong>{b.subject}</strong>
                           {b.space ? ` · Space: ${b.space}` : ""}
                           {b.docName ? ` · ${b.docName}` : ""}
                         </td>
-                        <td style={{ padding: "5px 8px" }}>
+                        <td>
                           {b.metric === "custom"
                             ? customCols.find((c) => c.id === b.customColumnId)?.name || "Custom"
                             : b.metric}
                           {b.wastePct ? ` (+${b.wastePct}%)` : ""}
                         </td>
-                        <td style={{ padding: "5px 8px", fontVariantNumeric: "tabular-nums" }}>{val}</td>
+                        <td>{val}</td>
                         {targetMode === "sequence" ? (
                           <>
-                            <td style={{ padding: "5px 8px" }}>
+                            <td>
                               {seqSnapshot && rowOptions.length > 0 ? (
                                 <Select<string>
                                   value={seqRowByBinding[b.id] || b.sequenceRowId || rowOptions[0]!.value}
@@ -711,7 +718,7 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
                                 <span className="hint">{b.sequenceRowId ? "Load sheet to confirm" : "Load sheet"}</span>
                               )}
                             </td>
-                            <td style={{ padding: "5px 8px" }}>
+                            <td>
                               {seqSnapshot && colOptions.length > 0 ? (
                                 <Select<string>
                                   value={seqColByBinding[b.id] || b.sequenceColumnId || colOptions[0]!.value}
@@ -734,25 +741,25 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
                           </>
                         ) : (
                           <>
-                            <td style={{ padding: "5px 8px" }}>
+                            <td>
                               <input
                                 type="text"
-                                style={{ width: 96 }}
+                                className="pnl-inp pnl-num"
                                 value={b.sheetName}
                                 onChange={(e) => updateBinding(b.id, { sheetName: e.target.value })}
                               />
                             </td>
-                            <td style={{ padding: "5px 8px" }}>
+                            <td>
                               <input
                                 type="text"
-                                style={{ width: 64 }}
+                                className="pnl-inp pnl-num"
                                 value={b.cellRef}
                                 onChange={(e) => updateBinding(b.id, { cellRef: e.target.value.toUpperCase() })}
                               />
                             </td>
                           </>
                         )}
-                        <td style={{ padding: "5px 8px", textAlign: "right" }}>
+                        <td>
                           <button type="button" className="tool" onClick={() => removeBinding(b.id)}>
                             Remove
                           </button>

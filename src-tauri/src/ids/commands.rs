@@ -793,3 +793,9 @@ async fn sign_one(
     std::fs::write(&out, signed).map_err(|e| format!("could not be written: {e}"))?;
     Ok(out.to_string_lossy().into_owned())
 }
+
+/// Probe installed PKCS#11 modules and connected smart-card / USB signing tokens.
+#[tauri::command]
+pub fn pkcs11_probe(module_path: Option<String>) -> super::pkcs11::Pkcs11ProbeResult {
+    super::pkcs11::probe_pkcs11(module_path.as_deref())
+}

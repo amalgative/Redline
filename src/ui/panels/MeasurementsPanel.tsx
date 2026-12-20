@@ -4,9 +4,11 @@ import {
   formatSlope,
   hasSlope,
   isValidSlope,
+  slopeError,
   slopeMultiplier,
   type SlopeUnit,
 } from "../../engine/measure/slope";
+import { ringArea, validCutouts } from "../../engine/measure/cutouts";
 import { useEffect, useRef, useState } from "react";
 import type { DockviewPanelApi } from "dockview-react";
 import { useDockOrientation } from "./useDockOrientation";
@@ -83,6 +85,7 @@ export function MeasurementsPanel({ api }: { api: DockviewPanelApi }) {
   const selection = useSceneStore((s) => (activeDocId ? s.scenes[activeDocId]?.selection : undefined));
   const markups = useSceneStore((s) => (activeDocId ? s.scenes[activeDocId]?.markups : undefined));
 
+  const [slopeErr, setSlopeErr] = useState<string | null>(null);
   const pageCal = docCal?.pages[page];
   const cal = pageCal ?? docCal?.default;
   const scope = pageCal ? "page" : docCal?.default ? "set" : null;
@@ -513,7 +516,11 @@ export function MeasurementsPanel({ api }: { api: DockviewPanelApi }) {
                         if (e.target.value === "")
                           return commit({ slope: { unit, value: 0 } });
                         const next = { unit, value: Number(e.target.value) };
-                        if (!isValidSlope(next)) return;
+                        if (!isValidSlope(next)) {
+                          setSlopeErr(slopeError(next) ?? "Invalid slope value.");
+                          return;
+                        }
+                        setSlopeErr(null);
                         commit({ slope: next });
                       }}
                       onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
@@ -521,6 +528,77 @@ export function MeasurementsPanel({ api }: { api: DockviewPanelApi }) {
                   </span>
                 </label>
               )}
+              {DEPTH_TYPES.has(selMarkup.type) && (
+                <>
+                  {slopeErr && <p className="hint warn">{slopeErr}</p>}
+                  <div className="ai-chip-row" data-testid="meas-pitch-presets">
+                    {(
+                      [
+                        ["Flat", 0],
+                        ["4:12", 4],
+                        ["6:12", 6],
+                        ["8:12", 8],
+                        ["12:12", 12],
+                      ] as const
+                    ).map(([lbl, val]) => (
+                      <button
+                        key={lbl}
+                        type="button"
+                        className="ai-chip"
+                        onClick={() => {
+                          setSlopeErr(null);
+                          commit({ slope: { unit: "pitch", value: val } });
+                        }}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+              {selMarkup.type === "area" && selMarkup.cutouts && selMarkup.cutouts.length > 0 && (() => {
+                const gross = ringArea(selMarkup.points);
+                const valid = validCutouts(selMarkup.points, selMarkup.cutouts);
+                const cutSum = valid.reduce((acc, r) => acc + ringArea(r), 0);
+                const net = Math.max(0, gross - cutSum);
+                const pct = gross > 0 ? ((cutSum / gross) * 100).toFixed(1) : "0.0";
+                return (
+                  <div className="pnl-section" data-testid="meas-cutouts-breakdown">
+                    <div className="pnl-subhead">Cutouts ({selMarkup.cutouts.length})</div>
+                    <div className="pnl-kv">
+                      <span>Gross / Deducted</span>
+                      <span>100% / −{pct}%</span>
+                    </div>
+                    <div className="pnl-kv">
+                      <span>Net ratio</span>
+                      <span>{gross > 0 ? ((net / gross) * 100).toFixed(1) : "0.0"}%</span>
+                    </div>
+                    <div className="pnl-btnrow pnl-btnrow--wrap">
+                      {selMarkup.cutouts.map((_, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          className="tool"
+                          aria-label={`Remove cutout ${idx + 1}`}
+                          onClick={() => {
+                            const next = selMarkup.cutouts!.filter((__, i) => i !== idx);
+                            commit({ cutouts: next.length ? next : undefined });
+                          }}
+                        >
+                          Remove #{idx + 1}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        className="tool"
+                        onClick={() => commit({ cutouts: undefined })}
+                      >
+                        Clear All
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
               {hasSlope(selMarkup.slope) && (
                 <div className="pnl-kv">
                   <span>Slope factor</span>
@@ -638,7 +716,7 @@ export function MeasurementsPanel({ api }: { api: DockviewPanelApi }) {
               <div className={`pnl-scale${pageOrigin ? "" : " pnl-scale-off"}`}>
                 {pageOrigin ? originText(pageOrigin) : "No origin on this page"}
               </div>
-              <div className="pnl-btnrow">
+              <div className="pnl-btnrow pnl-btnrow--wrap">
                 <button className="pnl-btn2" onClick={() => setTool("setorigin")}>
                   Set Origin…
                 </button>
@@ -672,7 +750,7 @@ export function MeasurementsPanel({ api }: { api: DockviewPanelApi }) {
                       <div className={`pnl-scale${r.origin ? "" : " pnl-scale-off"}`}>
                         {r.origin ? originText(r.origin) : "No origin in this Viewport"}
                       </div>
-                      <div className="pnl-btnrow">
+                      <div className="pnl-btnrow pnl-btnrow--wrap">
                         <button
                           className="pnl-btn2"
                           title="Set 0,0 at viewport's lower-left"

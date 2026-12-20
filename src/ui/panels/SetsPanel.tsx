@@ -85,6 +85,15 @@ import { Toggle } from "../common/Toggle";
 import { useShell } from "../shell/ShellContext";
 import { confirmAction } from "../../state/confirmStore";
 import { describeSupersedeRun, planSupersedeStamps, runSupersedeTargets, stampSupersededPages } from "../../engine/sets/supersede";
+import {
+  formatPreindexStatus,
+  startBackgroundSetPreindex,
+  type SetPreindexHandle,
+  type SetPreindexProgress,
+} from "../../engine/search/setPreindex";
+import { autoTagOpenSetEntries } from "../../engine/sets/batchAutoTag";
+import type { SearchTarget } from "../../engine/search/textSearch";
+import { useEffect } from "react";
 
 /**
  * Sets panel (Feature_list.md §1155-1309) — **phase 1**.
@@ -150,6 +159,26 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
   /** §1281-1301 — the custom tag being composed, before it is added. */
   const [newTagName, setNewTagName] = useState("");
   const [newTagType, setNewTagType] = useState<TagType>("text");
+  const [preindexState, setPreindexState] = useState<SetPreindexProgress>({
+    status: "idle",
+    indexed: 0,
+    total: 0,
+    newlyIndexed: 0,
+    elapsedMs: 0,
+  });
+  const preindexHandleRef = useRef<SetPreindexHandle | null>(null);
+
+  useEffect(() => {
+    return () => {
+      preindexHandleRef.current?.cancel();
+    };
+  }, []);
+
+  useEffect(() => {
+    preindexHandleRef.current?.cancel();
+    preindexHandleRef.current = null;
+    setPreindexState({ status: "idle", indexed: 0, total: 0, newlyIndexed: 0, elapsedMs: 0 });
+  }, [set?.name]);
 
   /** The Set in its sorted order — the FULL list, before revision filtering.
    *  Select Previous still has to reach a sheet that Hide took off the list. */
@@ -794,7 +823,46 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
         >
           Search
         </button>
+        <button
+          type="button"
+          className="tool"
+          data-testid="sets-preindex-btn"
+          disabled={!sorted.some((e) => Boolean(e.docId))}
+          title="Pre-index open sheets in this Set in the background for instant repeat search"
+          onClick={() => {
+            if (preindexState.status === "indexing") {
+              preindexHandleRef.current?.cancel();
+              return;
+            }
+            const byDoc = new Map<string, Set<number>>();
+            for (const e of sorted) {
+              if (!e.docId) continue;
+              let pages = byDoc.get(e.docId);
+              if (!pages) {
+                pages = new Set<number>();
+                byDoc.set(e.docId, pages);
+              }
+              pages.add(e.pageIndex);
+            }
+            const targets: SearchTarget[] = [...byDoc.entries()].map(([docId, pages]) => ({
+              docId,
+              pages: [...pages].sort((a, b) => a - b),
+            }));
+            if (targets.length === 0) return;
+            preindexHandleRef.current?.cancel();
+            preindexHandleRef.current = startBackgroundSetPreindex(targets, (p) => setPreindexState(p));
+          }}
+        >
+          {preindexState.status === "indexing" ? "Stop" : "Pre-Index"}
+        </button>
       </div>
+      {preindexState.status !== "idle" && (
+        <div className="pnl-toolbar">
+          <span className="hint" role="status" aria-live="polite" data-testid="sets-preindex-status">
+            {formatPreindexStatus(preindexState)}
+          </span>
+        </div>
+      )}
 
       {set && entries.length >= 4 && (
         <div className="pnl-toolbar">
@@ -1019,6 +1087,26 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
             }
           />
           <div className="pnl-subhead">Tags</div>
+          <div className="pnl-toolbar">
+            <button
+              type="button"
+              className="tool"
+              data-testid="sets-autotag-btn"
+              disabled={!sorted.some((e) => Boolean(e.docId))}
+              title="Extract sheet numbers, titles, disciplines, and revisions from open title blocks"
+              onClick={() => {
+                void (async () => {
+                  const res = await autoTagOpenSetEntries(sorted, set.options.tags);
+                  store.getState().setOptions({ tags: res.nextTags });
+                  setNotice(
+                    `Auto-tagged ${res.taggedCount} sheet(s)${res.skippedCount ? ` (${res.skippedCount} unopened skipped)` : ""}.`,
+                  );
+                })();
+              }}
+            >
+              Auto-Tag Sheets
+            </button>
+          </div>
           {(["revision", "discipline", "sheetType"] as const).map((which) => (
             <Toggle
               key={which}

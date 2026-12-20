@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { PageTextRun } from "../engine/edit/pageText";
+import type { PageTextRun, TextRunStyleOverride } from "../engine/edit/pageText";
 import { FontPicker } from "./FontPicker";
 import { useModalEscape } from "./useModalEscape";
 
@@ -28,12 +28,15 @@ export function EditTextDialog({
   /** Installed families to offer, best first. */
   suggestions: string[];
   busy: boolean;
-  onApply: (text: string) => void;
-  onApplyInFont: (text: string, family: string) => void;
+  onApply: (text: string, style?: TextRunStyleOverride) => void;
+  onApplyInFont: (text: string, family: string, style?: TextRunStyleOverride) => void;
   onClose: () => void;
 }) {
   const [text, setText] = useState("");
   const [family, setFamily] = useState("");
+  const [fontSize, setFontSize] = useState<number>(12);
+  const [overrideColor, setOverrideColor] = useState(false);
+  const [colorHex, setColorHex] = useState("#111111");
   useEffect(() => {
     if (missing && !family) setFamily(suggestions[0] ?? "Helvetica");
   }, [missing, suggestions, family]);
@@ -42,9 +45,18 @@ export function EditTextDialog({
   useEffect(() => {
     if (!run) return;
     setText(run.text ?? "");
+    setFontSize(Math.round(run.size * 10) / 10);
+    setOverrideColor(false);
     setTimeout(() => input.current?.select(), 0);
   }, [run]);
   if (!run) return null;
+  const origRounded = Math.round(run.size * 10) / 10;
+  const buildStyle = (): TextRunStyleOverride | undefined => {
+    const style: TextRunStyleOverride = {};
+    if (Math.abs(fontSize - origRounded) > 0.05) style.fontSize = fontSize;
+    if (overrideColor) style.colorHex = colorHex;
+    return style.fontSize !== undefined || style.colorHex !== undefined ? style : undefined;
+  };
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
       <div
@@ -60,7 +72,7 @@ export function EditTextDialog({
         </header>
         <div className="modal-body">
           <p className="hint">
-            Changes this text in the drawing itself, in its own font ({run.fontName}, {Math.round(run.size * 10) / 10} pt). Text that
+            Changes this text in the drawing itself, in its own font ({run.fontName}, {origRounded} pt). Text that
             follows it on the line stays where it is.
           </p>
           <label className="frow">
@@ -72,10 +84,44 @@ export function EditTextDialog({
               disabled={busy}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") onApply(text);
+                if (e.key === "Enter") onApply(text, buildStyle());
               }}
             />
           </label>
+          <div className="dlg-row-inline--wrap" data-testid="edit-text-style-row">
+            <label className="pnl-check">
+              Size (pt)
+              <input
+                type="number"
+                min={4}
+                max={144}
+                step={0.5}
+                className="pnl-inp dlg-num-xs"
+                aria-label="Font size (pt)"
+                value={fontSize}
+                disabled={busy}
+                onChange={(e) => setFontSize(Math.max(4, Math.min(144, Number(e.target.value) || origRounded)))}
+              />
+            </label>
+            <label className="pnl-check">
+              <input
+                type="checkbox"
+                checked={overrideColor}
+                disabled={busy}
+                onChange={(e) => setOverrideColor(e.target.checked)}
+              />
+              Override color
+            </label>
+            {overrideColor && (
+              <input
+                type="color"
+                aria-label="Text color"
+                value={colorHex}
+                disabled={busy}
+                onChange={(e) => setColorHex(e.target.value)}
+              />
+            )}
+          </div>
           {error && (
             <p className="error" data-edit-text-error>
               {error}
@@ -100,11 +146,11 @@ export function EditTextDialog({
             Cancel
           </button>
           {missing ? (
-            <button className="btn" onClick={() => onApplyInFont(text, family)} disabled={busy || !family}>
+            <button className="btn" onClick={() => onApplyInFont(text, family, buildStyle())} disabled={busy || !family}>
               Replace in {family || "this font"}
             </button>
           ) : (
-            <button className="btn" onClick={() => onApply(text)} disabled={busy}>
+            <button className="btn" onClick={() => onApply(text, buildStyle())} disabled={busy}>
               Replace
             </button>
           )}

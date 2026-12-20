@@ -25,7 +25,7 @@ test("a self-sent reopen notice names the round and carries the server and code"
 test("⚠ noteHuddle updates a REMEMBERED Huddle only; a later join keeps the documents seen", () => {
   const sha = "c".repeat(64);
   const base = { huddleId: "h-abcdefghijklmnop", server: "http://s", title: "L3", code: "c", identity: "bo@x", hostKey: "", deviceToken: "", role: "markup", state: "open", lastJoinedAt: 1 };
-  let c = rememberHuddle({ enabled: false, backgroundCheck: false, rooms: [], huddles: [], planrooms: [], lastRoomId: "" }, base);
+  let c = rememberHuddle({ enabled: false, backgroundCheck: false, rooms: [], huddles: [], planrooms: [], pairedServers: [], lastRoomId: "" }, base);
   assert.deepEqual(noteHuddle(c, "h-zzzzzzzzzzzzzzzz", { state: "finished" }), c, "a Huddle never remembered was added behind the person's back");
   c = noteHuddle(c, base.huddleId, { state: "finished", round: 1, doc: { docId: "A-101", name: "A-101.pdf", sha256: sha } });
   assert.equal(c.huddles[0]!.state, "finished");
@@ -84,7 +84,7 @@ test("⚠⚠ §63.5 counts in words — a count from the past is SAID to be one,
 
 test("§63.5 the remembered count survives a re-join that does not repeat it, and a note moves it", () => {
   const base = { huddleId: "h-abcdefghijklmnop", server: "http://s", title: "L3", code: "c", identity: "bo@x", hostKey: "", deviceToken: "", role: "markup", state: "open", lastJoinedAt: 1 };
-  let c = rememberHuddle({ enabled: false, backgroundCheck: false, rooms: [], huddles: [], planrooms: [], lastRoomId: "" }, { ...base, here: 2, hereAt: 100 });
+  let c = rememberHuddle({ enabled: false, backgroundCheck: false, rooms: [], huddles: [], planrooms: [], pairedServers: [], lastRoomId: "" }, { ...base, here: 2, hereAt: 100 });
   c = rememberHuddle(c, base);
   assert.equal(c.huddles[0]!.here, 2, "a re-join without a count forgot the one remembered");
   c = noteHuddle(c, base.huddleId, { here: { count: 0, at: 200 } });
@@ -95,7 +95,7 @@ test("§63.5 the remembered count survives a re-join that does not repeat it, an
 /* ── §63.5 "the host" in My Huddles ─────────────────────────────────────────── */
 
 const HOSTED = { huddleId: "h-abcdefghijklmnop", server: "http://s", title: "L3", code: "c", identity: "bo@x.example", hostKey: "", deviceToken: "", role: "markup", state: "open", lastJoinedAt: 1 };
-const EMPTY = { enabled: false, backgroundCheck: false, rooms: [], huddles: [], planrooms: [], lastRoomId: "" };
+const EMPTY = { enabled: false, backgroundCheck: false, rooms: [], huddles: [], planrooms: [], pairedServers: [], lastRoomId: "" };
 
 test("⛔ hostOf: the server's own word first, then the CONNECTED Host on an older server, else unknown", () => {
   assert.equal(hostOf({ host: "ann@x.example", attendees: [] }), "ann@x.example");

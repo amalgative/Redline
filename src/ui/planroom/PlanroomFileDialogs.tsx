@@ -7,12 +7,14 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { SlipSheetVisualPreview } from "../SlipSheetVisualPreview";
 import { useModalEscape } from "../useModalEscape";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { sceneOf, useSceneStore } from "../../state/sceneStore";
 import { replaceDocumentBytes } from "../../engine/documents/registry";
 import type { Markup } from "../../engine/scene/markup";
 import { pickDocuments } from "../../ipc/commands";
+import { classifyUploadFailure, formatUploadBytes, type UploadFailureKind } from "../../ipc/planroomClient";
 import { lockModeAllowed, type LockMode, type PlanroomFileSummary } from "../../ipc/planroomProtocol";
 import {
   currentPlanroomSession,
@@ -27,7 +29,18 @@ import { Select } from "../common/Select";
 import { Toggle } from "../common/Toggle";
 import { FLUSH_BEFORE_CHECKIN, LOCK_EXPLAINED, checkoutLine } from "./planroomModel";
 
-type Row = { key: string; name: string; phase: "waiting" | "uploading" | "done" | "failed"; progress: number; message?: string };
+type Row = {
+  key: string;
+  name: string;
+  phase: "waiting" | "uploading" | "done" | "failed";
+  progress: number;
+  loaded?: number;
+  total?: number | null;
+  message?: string;
+  failureKind?: UploadFailureKind;
+  hint?: string;
+  diagSummary?: string;
+};
 
 /** Sources from the open documents (as toggles) and from disk. */
 function useSources() {
@@ -63,13 +76,30 @@ export function AddFilesDialog({ folder, onClose }: { folder: string; onClose: (
     const session = currentPlanroomSession();
     const set = (patch: Partial<Row>) => setRows((rs) => rs.map((r) => (r.key === row.key ? { ...r, ...patch } : r)));
     if (!session) { set({ phase: "failed", message: "Not in a Plan Room." }); return; }
-    set({ phase: "uploading", progress: 0, message: undefined });
+    set({ phase: "uploading", progress: 0, loaded: 0, total: null, message: undefined, failureKind: undefined, hint: undefined });
     try {
       const bytes = await s.bytes();
-      const r = await session.addFile(folder, row.name, bytes, { ...(note.trim() ? { note: note.trim() } : {}), onProgress: (f) => set({ progress: f }) });
-      set(r.ok ? { phase: "done", progress: 1 } : { phase: "failed", message: r.message });
+      let diagSummary: string | undefined;
+      const r = await session.addFile(folder, row.name, bytes, {
+        ...(note.trim() ? { note: note.trim() } : {}),
+        onProgress: (f, loaded, total) => set({ progress: f, loaded, total }),
+        onDiagnostics: (d) => {
+          const mbps = (d.throughputBps / (1024 * 1024)).toFixed(1);
+          const offload = d.presignedOffloadDetected ? " · S3/R2" : "";
+          const retry = d.retryCount > 0 ? ` · ${d.retryCount} retry` : "";
+          diagSummary = `${d.chunkCount} ch · ${mbps} MB/s${retry}${offload}`;
+        },
+      });
+      if (r.ok) {
+        set({ phase: "done", progress: 1, diagSummary });
+      } else {
+        const info = classifyUploadFailure(r.status, r.message);
+        set({ phase: "failed", message: r.message, failureKind: info.kind, hint: info.hint, diagSummary });
+      }
     } catch (e) {
-      set({ phase: "failed", message: `${row.name}: ${e instanceof Error ? e.message : String(e)}` });
+      const msg = `${row.name}: ${e instanceof Error ? e.message : String(e)}`;
+      const info = classifyUploadFailure(0, msg);
+      set({ phase: "failed", message: msg, failureKind: info.kind, hint: info.hint });
     }
   };
 
@@ -79,6 +109,18 @@ export function AddFilesDialog({ folder, onClose }: { folder: string; onClose: (
     for (const p of planned) sourceOf.set(p.row.key, p.s);
     setRows(planned.map((p) => p.row));
     for (const p of planned) await uploadOne(p.row, p.s);
+    setBusy(false);
+    void refreshPlanroom();
+  };
+
+  const retryAllFailed = async () => {
+    const failedRows = rows.filter((r) => r.phase === "failed" && sourceOf.has(r.key));
+    if (!failedRows.length || busy) return;
+    setBusy(true);
+    for (const r of failedRows) {
+      const s = sourceOf.get(r.key);
+      if (s) await uploadOne(r, s);
+    }
     setBusy(false);
     void refreshPlanroom();
   };
@@ -116,15 +158,36 @@ export function AddFilesDialog({ folder, onClose }: { folder: string; onClose: (
           ) : (
             <>
               <ul className="pnl-list" data-testid="planroom-add-uploads">
-                {rows.map((r) => (
-                  <li key={r.key} className="huddle-row" data-testid="planroom-add-upload" data-phase={r.phase}>
-                    <span>{r.name}</span>
-                    <span className="hint">{r.phase === "uploading" ? `${Math.round(r.progress * 100)}%` : r.phase === "done" ? "added as v1" : r.phase === "failed" ? r.message : "waiting"}</span>
-                    {r.phase === "failed" && sourceOf.get(r.key) ? (
-                      <button type="button" className="tool" data-testid="planroom-add-retry" onClick={() => void uploadOne(r, sourceOf.get(r.key)!).then(() => refreshPlanroom())}>Retry</button>
-                    ) : null}
-                  </li>
-                ))}
+                {rows.map((r) => {
+                  const byteText = r.phase === "uploading" ? formatUploadBytes(r.loaded, r.total) : "";
+                  return (
+                    <li key={r.key} className="huddle-row" data-testid="planroom-add-upload" data-phase={r.phase}>
+                      <div className="planroom-upload-col">
+                        <span>{r.name}</span>
+                        {r.phase === "uploading" ? (
+                          <div className="planroom-progress" aria-label={`Upload progress for ${r.name}`}>
+                            <div className="planroom-progress-bar" style={{ width: `${Math.round(r.progress * 100)}%` }} />
+                          </div>
+                        ) : null}
+                        {r.phase === "failed" && r.hint ? (
+                          <span className="pnl-note err" data-testid="planroom-upload-error-hint">{r.hint}</span>
+                        ) : null}
+                      </div>
+                      <span className="hint">
+                        {r.phase === "uploading"
+                          ? `${Math.round(r.progress * 100)}%${byteText ? ` · ${byteText}` : ""}`
+                          : r.phase === "done"
+                            ? `added as v1${r.diagSummary ? ` (${r.diagSummary})` : ""}`
+                            : r.phase === "failed"
+                              ? r.message
+                              : "waiting"}
+                      </span>
+                      {r.phase === "failed" && sourceOf.get(r.key) ? (
+                        <button type="button" className="tool" data-testid="planroom-add-retry" onClick={() => void uploadOne(r, sourceOf.get(r.key)!).then(() => refreshPlanroom())}>Retry</button>
+                      ) : null}
+                    </li>
+                  );
+                })}
               </ul>
               <p className="hint" data-testid="planroom-add-summary">
                 {failed ? `${done} of ${rows.length} added — ${failed} failed.` : done === rows.length ? `All ${rows.length} added.` : `Uploading ${done + 1} of ${rows.length}…`}
@@ -140,7 +203,14 @@ export function AddFilesDialog({ folder, onClose }: { folder: string; onClose: (
               <button className="btn" data-testid="planroom-add-go" disabled={src.sources.length === 0} onClick={() => void go()}>Add</button>
             </>
           ) : (
-            <button className="btn" data-testid="planroom-add-done" disabled={busy} onClick={onClose}>Done</button>
+            <>
+              {failed > 0 && !busy ? (
+                <button type="button" className="tool" data-testid="planroom-add-retry-all" onClick={() => void retryAllFailed()}>
+                  Retry All Failed
+                </button>
+              ) : null}
+              <button className="btn" data-testid="planroom-add-done" disabled={busy} onClick={onClose}>Done</button>
+            </>
           )}
         </footer>
       </div>
@@ -233,16 +303,17 @@ export function CheckInDialog({ file, initialSlipSheet = false, onClose }: { fil
     return () => window.clearTimeout(id);
   }, []);
   const [progress, setProgress] = useState<string | null>(null);
+  const [uploadPct, setUploadPct] = useState<number | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [errorHint, setErrorHint] = useState<string | null>(null);
   const [result, setResult] = useState<string | null>(null);
   const [slipQtyDeltas, setSlipQtyDeltas] = useState<import("../../engine/measure/quantityAudit").QuantityDeltaRow[] | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewBusy, setPreviewBusy] = useState(false);
-  const [previewMode, setPreviewMode] = useState<"overlay" | "sideBySide">("overlay");
   const [previewPairs, setPreviewPairs] = useState<import("../../engine/compare/slipSheetPreview").SlipSheetPair[]>([]);
   const [previewPairIdx, setPreviewPairIdx] = useState(0);
   const [previewStats, setPreviewStats] = useState<string | null>(null);
-  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [previewBytes, setPreviewBytes] = useState<{ oldBytes: Uint8Array; newBytes: Uint8Array } | null>(null);
   const previewCacheRef = useRef<{
     fileId: string;
     version: number;
@@ -261,6 +332,7 @@ export function CheckInDialog({ file, initialSlipSheet = false, onClose }: { fil
     setPreviewOpen(false);
     setPreviewPairs([]);
     setPreviewStats(null);
+    setPreviewBytes(null);
     previewCacheRef.current = null;
   }, [one?.name, matchByLabel, slipSheet]);
 
@@ -270,8 +342,6 @@ export function CheckInDialog({ file, initialSlipSheet = false, onClose }: { fil
     setPreviewBusy(true);
     setPreviewStats(null);
     void (async () => {
-      let oldSrc: import("../../engine/compare/rasterSource").PageRasterSource | null = null;
-      let newSrc: import("../../engine/compare/rasterSource").PageRasterSource | null = null;
       try {
         let cached = previewCacheRef.current;
         if (!cached || cached.fileId !== file.fileId || cached.version !== file.currentVersion || cached.incomingName !== one.name) {
@@ -305,48 +375,26 @@ export function CheckInDialog({ file, initialSlipSheet = false, onClose }: { fil
           previewCacheRef.current = cached;
         }
         if (!cached) return;
-        const { planSlipSheetPairs, composeVisualDiffRgba } = await import("../../engine/compare/slipSheetPreview");
+        const { planSlipSheetPairs } = await import("../../engine/compare/slipSheetPreview");
         const plan = planSlipSheetPairs(cached.curLabels, cached.curCount, cached.newLabels, cached.newCount, matchByLabel);
         if (cancelled) return;
         setPreviewPairs(plan.pairs);
         if (!plan.pairs.length) {
           setPreviewStats("No matching pages found to preview.");
+          setPreviewBytes(null);
           return;
         }
-        const idx = Math.min(previewPairIdx, plan.pairs.length - 1);
-        const pair = plan.pairs[idx]!;
-        const { bytesSource } = await import("../../engine/compare/rasterSource");
-        oldSrc = await bytesSource(cached.curBytes);
-        newSrc = await bytesSource(cached.newBytes);
-        if (cancelled) return;
-        const [oldGray, newGray] = await Promise.all([
-          oldSrc.rasterPage(pair.curPage),
-          newSrc.rasterPage(pair.newPage),
-        ]);
-        if (cancelled || !oldGray || !newGray) return;
-        const diff = composeVisualDiffRgba(oldGray.gray, newGray.gray, { mode: previewMode, maxDim: 520, autoAlign: true });
-        const canvas = previewCanvasRef.current;
-        if (canvas) {
-          canvas.width = diff.width;
-          canvas.height = diff.height;
-          const ctx = canvas.getContext("2d");
-          ctx?.putImageData(new ImageData(diff.rgba, diff.width, diff.height), 0, 0);
-        }
-        setPreviewStats(
-          `${pair.curLabel} → ${pair.newLabel} (${pair.matchedBy}) · ${diff.changedPct.toFixed(1)}% ink delta (+${diff.addedPixels} / -${diff.removedPixels})`,
-        );
+        setPreviewBytes({ oldBytes: cached.curBytes, newBytes: cached.newBytes });
       } catch (e) {
         if (!cancelled) setPreviewStats(e instanceof Error ? e.message : String(e));
       } finally {
-        oldSrc?.dispose();
-        newSrc?.dispose();
         if (!cancelled) setPreviewBusy(false);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [previewOpen, slipSheet, one, file.fileId, file.currentVersion, file.pdfHash, matchByLabel, previewPairIdx, previewMode]);
+  }, [previewOpen, slipSheet, one, file.fileId, file.currentVersion, file.pdfHash, matchByLabel]);
 
   const go = async () => {
     const session = currentPlanroomSession();
@@ -405,11 +453,22 @@ export function CheckInDialog({ file, initialSlipSheet = false, onClose }: { fil
         }
       }
       const combinedNote = [note.trim(), slipNote].filter(Boolean).join(" · ");
+      setErrorHint(null);
+      setUploadPct(0);
       setProgress("Uploading 0%");
-      const r = await session.checkin(file.fileId, bytes, { ...(combinedNote ? { note: combinedNote } : {}), onProgress: (f) => setProgress(`Uploading ${Math.round(f * 100)}%`) });
+      const r = await session.checkin(file.fileId, bytes, {
+        ...(combinedNote ? { note: combinedNote } : {}),
+        onProgress: (f, loaded, total) => {
+          setUploadPct(f);
+          const byteText = formatUploadBytes(loaded, total);
+          setProgress(`Uploading ${Math.round(f * 100)}%${byteText ? ` (${byteText})` : ""}`);
+        },
+      });
+      setUploadPct(null);
       if (!r.ok) {
         setProgress(null);
         setMessage(r.message);
+        setErrorHint(classifyUploadFailure(r.status, r.message).hint);
         return;
       }
       if (r.value.unchanged) {
@@ -605,23 +664,28 @@ export function CheckInDialog({ file, initialSlipSheet = false, onClose }: { fil
                               >
                                 Next
                               </button>
-                              <button
-                                type="button"
-                                className="tool"
-                                disabled={previewBusy}
-                                onClick={() => setPreviewMode((m) => (m === "overlay" ? "sideBySide" : "overlay"))}
-                              >
-                                {previewMode === "overlay" ? "Mode: Overlay" : "Mode: Side-by-Side"}
-                              </button>
                             </>
                           )}
                         </div>
                         {previewOpen && (
-                          <div className="slipsheet-preview-body">
-                            {previewBusy ? <p className="hint">Rendering sheet diff…</p> : null}
-                            {previewStats ? <p className="hint">{previewStats}</p> : null}
-                            <canvas ref={previewCanvasRef} className="slipsheet-preview-canvas" />
-                          </div>
+                          previewBusy ? (
+                            <p className="hint">Loading sheets…</p>
+                          ) : previewStats ? (
+                            <p className="hint">{previewStats}</p>
+                          ) : previewBytes && previewPairs.length > 0 ? (() => {
+                            const pair = previewPairs[Math.min(previewPairIdx, previewPairs.length - 1)]!;
+                            return (
+                              <SlipSheetVisualPreview
+                                oldBytes={previewBytes.oldBytes}
+                                newBytes={previewBytes.newBytes}
+                                oldPage={pair.curPage}
+                                newPage={pair.newPage}
+                                oldLabel={pair.curLabel}
+                                newLabel={pair.newLabel}
+                                testIdPrefix="slipsheet"
+                              />
+                            );
+                          })() : null
                         )}
                       </div>
                     ) : null}
@@ -656,8 +720,18 @@ export function CheckInDialog({ file, initialSlipSheet = false, onClose }: { fil
               </>
             ) : null}
             {whole ? <p className="hint" data-testid="planroom-checkin-flush-note">{FLUSH_BEFORE_CHECKIN}</p> : null}
-            {progress ? <p className="hint" data-testid="planroom-checkin-progress">{progress}</p> : null}
+            {progress ? (
+              <div className="planroom-upload-col">
+                <p className="hint" data-testid="planroom-checkin-progress">{progress}</p>
+                {uploadPct !== null ? (
+                  <div className="planroom-progress">
+                    <div className="planroom-progress-bar" style={{ width: `${Math.round(uploadPct * 100)}%` }} />
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             {message ? <p className="pnl-note pnl-note--warn" data-testid="planroom-checkin-message">{message}</p> : null}
+            {errorHint ? <p className="pnl-note err" data-testid="planroom-upload-error-hint">{errorHint}</p> : null}
           </div>
         ) : (
           <div className="modal-body">

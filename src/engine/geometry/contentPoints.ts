@@ -47,8 +47,14 @@ const apply = (m: Matrix, x: number, y: number): Point => ({
  */
 export const MAX_CONTENT_POINTS = 60_000;
 
+export interface ContentSegment {
+  a: Point;
+  b: Point;
+}
+
 export interface ContentPoints {
   points: Point[];
+  segments?: ContentSegment[];
   /** True when extraction stopped at MAX_CONTENT_POINTS. */
   truncated: boolean;
 }
@@ -453,5 +459,79 @@ export class PointIndex {
     let n = 0;
     for (const b of this.cells.values()) n += b.length;
     return n;
+  }
+}
+
+/** Exact crossing point between two finite line segments, or null if parallel / non-overlapping. */
+export function segmentIntersection(s1: ContentSegment, s2: ContentSegment): Point | null {
+  const x1 = s1.a.x, y1 = s1.a.y, x2 = s1.b.x, y2 = s1.b.y;
+  const x3 = s2.a.x, y3 = s2.a.y, x4 = s2.b.x, y4 = s2.b.y;
+  const den = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4);
+  if (Math.abs(den) < 1e-6) return null;
+  const t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / den;
+  const u = -((x1 - x2) * (y1 - y3) - (y1 - y2) * (x1 - x3)) / den;
+  if (t < 0 || t > 1 || u < 0 || u > 1) return null;
+  return { x: x1 + t * (x2 - x1), y: y1 + t * (y2 - y1) };
+}
+
+/** Extract bounded straight segments from extracted subpaths for intersection snapping. */
+export function segmentsFromSubpaths(subpaths: readonly SubpathBounds[], maxSegments = 20_000): ContentSegment[] {
+  const out: ContentSegment[] = [];
+  for (const sp of subpaths) {
+    const pts = sp.points ?? [];
+    for (let i = 0; i + 1 < pts.length; i++) {
+      if (out.length >= maxSegments) return out;
+      const a = pts[i]!;
+      const b = pts[i + 1]!;
+      if (Math.hypot(b.x - a.x, b.y - a.y) < 0.1) continue;
+      out.push({ a, b });
+    }
+  }
+  return out;
+}
+
+/** Spatial grid bucket index over line segments for fast near-cursor intersection queries. */
+export class SegmentIndex {
+  private readonly cells = new Map<string, ContentSegment[]>();
+  private readonly cell: number;
+
+  constructor(segments: readonly ContentSegment[], cellSize = 48) {
+    this.cell = Math.max(4, cellSize);
+    for (const seg of segments) {
+      const minX = Math.floor(Math.min(seg.a.x, seg.b.x) / this.cell);
+      const maxX = Math.floor(Math.max(seg.a.x, seg.b.x) / this.cell);
+      const minY = Math.floor(Math.min(seg.a.y, seg.b.y) / this.cell);
+      const maxY = Math.floor(Math.max(seg.a.y, seg.b.y) / this.cell);
+      if ((maxX - minX + 1) * (maxY - minY + 1) > 64) continue;
+      for (let gx = minX; gx <= maxX; gx++) {
+        for (let gy = minY; gy <= maxY; gy++) {
+          const k = `${gx},${gy}`;
+          const b = this.cells.get(k);
+          if (b) b.push(seg);
+          else this.cells.set(k, [seg]);
+        }
+      }
+    }
+  }
+
+  near(p: Point, radius: number, maxOut = 32): ContentSegment[] {
+    const span = Math.max(1, Math.ceil(radius / this.cell));
+    const cx = Math.floor(p.x / this.cell);
+    const cy = Math.floor(p.y / this.cell);
+    const seen = new Set<ContentSegment>();
+    const out: ContentSegment[] = [];
+    for (let gx = cx - span; gx <= cx + span; gx++) {
+      for (let gy = cy - span; gy <= cy + span; gy++) {
+        const bucket = this.cells.get(`${gx},${gy}`);
+        if (!bucket) continue;
+        for (const s of bucket) {
+          if (seen.has(s)) continue;
+          seen.add(s);
+          out.push(s);
+          if (out.length >= maxOut) return out;
+        }
+      }
+    }
+    return out;
   }
 }

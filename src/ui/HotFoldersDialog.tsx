@@ -209,20 +209,20 @@ export function HotFoldersDialog({ open, onClose, onOpenScriptManager }: Props) 
 
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal modal-wide" role="dialog" aria-modal="true" aria-label="Hot Folders" onClick={(e) => e.stopPropagation()}>
+      <div className="modal modal-wide modal-wide--auto" role="dialog" aria-modal="true" aria-label="Hot Folders" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
           <strong>Hot Folders</strong>
         </header>
-        <div className="modal-body">
+        <div className="modal-body dlg-body">
           {!desktop && (
             <p className="hint warn">
               Hot Folders continuously watch local folders and move processed PDFs without overwriting — this requires the desktop app. Saved configurations are read-only on the web.
             </p>
           )}
           <div className="combine-layout">
-            <div>
-              <div className="frow">
-                <span><strong>Configurations ({hotFolders.length})</strong></span>
+            <div className="dlg-body">
+              <div className="dlg-toolbar">
+                <strong>Configurations ({hotFolders.length})</strong>
                 <button className="tool" onClick={createNew} disabled={busy}>+ New</button>
               </div>
               {hotFolders.length === 0 ? (
@@ -241,7 +241,7 @@ export function HotFoldersDialog({ open, onClose, onOpenScriptManager }: Props) 
                         <span className="combine-name">
                           {item.name}
                         </span>
-                        <span className="hint" style={{ margin: 0, fontSize: 11 }}>
+                        <span className="dlg-foot-meta">
                           {st?.running ? `● Watching (${st.processed} ok)` : "Stopped"}
                         </span>
                       </li>
@@ -249,18 +249,18 @@ export function HotFoldersDialog({ open, onClose, onOpenScriptManager }: Props) 
                   })}
                 </ol>
               )}
-              <div style={{ marginTop: 8 }}>
+              <div className="dlg-row-inline">
                 <button className="tool" onClick={() => { onClose(); onOpenScriptManager(); }}>
                   Open Script Manager…
                 </button>
               </div>
             </div>
 
-            <div className="combine-preview" style={{ alignItems: "stretch", textAlign: "left" }}>
+            <div className="dlg-card">
               {!draft ? (
                 <p className="hint">Select or create a Hot Folder configuration.</p>
               ) : (
-                <div style={{ width: "100%" }}>
+                <div className="dlg-body dlg-form">
                   <label className="frow">
                     <span>Name</span>
                     <input
@@ -292,13 +292,13 @@ export function HotFoldersDialog({ open, onClose, onOpenScriptManager }: Props) 
                   ).map(([field, label]) => (
                     <label className="frow" key={field}>
                       <span>{label}</span>
-                      <span style={{ display: "flex", flex: 1, gap: 6 }}>
+                      <span className="dlg-row-inline">
                         <input
                           type="text"
+                          className="dlg-grow"
                           value={draft[field]}
                           placeholder="Absolute path…"
                           onChange={(e) => setDraft({ ...draft, [field]: e.target.value })}
-                          style={{ flex: 1 }}
                         />
                         {desktop && (
                           <button type="button" className="tool" onClick={() => void browseFolder(field)}>
@@ -311,13 +311,13 @@ export function HotFoldersDialog({ open, onClose, onOpenScriptManager }: Props) 
 
                   <label className="frow">
                     <span>Audit log (.jsonl)</span>
-                    <span style={{ display: "flex", flex: 1, gap: 6 }}>
+                    <span className="dlg-row-inline">
                       <input
                         type="text"
+                        className="dlg-grow"
                         value={draft.logPath}
                         placeholder="Absolute path to audit .jsonl…"
                         onChange={(e) => setDraft({ ...draft, logPath: e.target.value })}
-                        style={{ flex: 1 }}
                       />
                       {desktop && (
                         <button
@@ -335,6 +335,7 @@ export function HotFoldersDialog({ open, onClose, onOpenScriptManager }: Props) 
                     <span>Sweep interval (sec)</span>
                     <input
                       type="number"
+                      className="dlg-num-sm"
                       min={1}
                       max={3600}
                       value={Math.round((draft.sweepMs || 10_000) / 1000)}
@@ -356,7 +357,7 @@ export function HotFoldersDialog({ open, onClose, onOpenScriptManager }: Props) 
                   )}
                   {notice && <p className={`hint${notice.kind === "warn" ? " warn" : ""}`}>{notice.text}</p>}
 
-                  <div className="pnl-btnrow" style={{ marginTop: 10, flexWrap: "wrap" }}>
+                  <div className="dlg-row-inline--wrap">
                     <button className="tool" onClick={saveDraft} disabled={busy}>Save Config</button>
                     {desktop &&
                       (liveState?.running ? (
@@ -372,16 +373,17 @@ export function HotFoldersDialog({ open, onClose, onOpenScriptManager }: Props) 
                     {desktop && draft.logPath && (
                       <button className="tool" onClick={() => void loadLog()} disabled={busy}>View Log</button>
                     )}
-                    <button className="tool" onClick={() => void removeCurrent()} disabled={busy}>Delete</button>
+                    <button className="tool danger" onClick={() => void removeCurrent()} disabled={busy}>Delete</button>
                   </div>
 
                   {logEntries && (
-                    <div style={{ marginTop: 10 }}>
+                    <div className="dlg-section">
                       <p className="hint"><strong>Recent Audit Log ({logEntries.length})</strong></p>
                       {logEntries.length === 0 ? (
                         <p className="hint">Log is empty or unreadable.</p>
                       ) : (
-                        <ul className="pnl-list" style={{ maxHeight: 150, overflowY: "auto" }}>
+                        <div className="dlg-scroll">
+                          <ul className="pnl-list">
                           {logEntries.map((e, i) => (
                             <li key={`${e.at}-${i}`}>
                               [{e.at.slice(11, 19)}] <strong>{e.event}</strong>
@@ -390,7 +392,8 @@ export function HotFoldersDialog({ open, onClose, onOpenScriptManager }: Props) 
                               {e.error ? ` — ${e.error}` : e.message ? ` — ${e.message}` : ""}
                             </li>
                           ))}
-                        </ul>
+                          </ul>
+                        </div>
                       )}
                     </div>
                   )}

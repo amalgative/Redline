@@ -1,4 +1,4 @@
-import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, type PDFPage, PDFRef, PDFString } from "pdf-lib";
+import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, type PDFObject, type PDFPage, PDFRef, PDFString } from "pdf-lib";
 import { canonicalToUser, type PdfBox, type Quarter } from "../export/pageTransform";
 import { assertNotSigned } from "./formValues";
 import { sweepOrphans, transitiveClosure } from "../documents/objectGraph";
@@ -252,25 +252,77 @@ export async function moveResizeFormField(
   name: string,
   place: { page: number; x: number; y: number; width: number; height: number; widgetIndex?: number },
 ): Promise<Uint8Array> {
-  await assertNotSigned(pdf, "Moving or resizing a field");
+  return moveResizeFormFields(pdf, [{ name, ...place }]);
+}
+
+/** Atomically move or resize multiple form field widgets in a single load/save round-trip. */
+export async function moveResizeFormFields(
+  pdf: ArrayBuffer,
+  updates: readonly { name: string; page: number; x: number; y: number; width: number; height: number; widgetIndex?: number }[],
+): Promise<Uint8Array> {
+  if (updates.length === 0) return new Uint8Array(pdf);
+  await assertNotSigned(pdf, "Moving or resizing fields");
   const doc = await PDFDocument.load(pdf, { updateMetadata: false, throwOnInvalidObject: false });
-  const field = findFieldDict(doc, name);
-  if (!field) throw new Error(`No field called “${name}” in this document.`);
-  const page = doc.getPages()[place.page];
-  if (!page) throw new Error(`No page ${place.page + 1} in this document`);
-  const rect = canonicalRectToUser(page, place);
-  const widgets = widgetsOf(doc, field);
-  const onPage = (page.node.Annots()?.asArray() ?? [])
-    .map((ref) => doc.context.lookup(ref))
-    .filter((d): d is PDFDict => d instanceof PDFDict && widgets.includes(d));
-  const candidates = onPage.length ? onPage : widgets;
-  const idx = Math.max(0, Math.min(candidates.length - 1, place.widgetIndex ?? 0));
-  const target = candidates[idx];
-  if (!target) throw new Error(`No widget found for “${name}”.`);
-  target.set(
-    PDFName.of("Rect"),
-    doc.context.obj([rect.x, rect.y, rect.x + rect.width, rect.y + rect.height]),
-  );
+  for (const place of updates) {
+    const field = findFieldDict(doc, place.name);
+    if (!field) throw new Error(`No field called “${place.name}” in this document.`);
+    const page = doc.getPages()[place.page];
+    if (!page) throw new Error(`No page ${place.page + 1} in this document`);
+    const rect = canonicalRectToUser(page, place);
+    const widgets = widgetsOf(doc, field);
+    const onPage = (page.node.Annots()?.asArray() ?? [])
+      .map((ref) => doc.context.lookup(ref))
+      .filter((d): d is PDFDict => d instanceof PDFDict && widgets.includes(d));
+    const candidates = onPage.length ? onPage : widgets;
+    const idx = Math.max(0, Math.min(candidates.length - 1, place.widgetIndex ?? 0));
+    const target = candidates[idx];
+    if (!target) throw new Error(`No widget found for “${place.name}”.`);
+    target.set(
+      PDFName.of("Rect"),
+      doc.context.obj([rect.x, rect.y, rect.x + rect.width, rect.y + rect.height]),
+    );
+  }
+  return doc.save();
+}
+
+/** Reorder widget annotation refs in a page's `/Annots` array to match `orderedFieldNames`, leaving non-widget annotations untouched. */
+export async function reorderPageFormTabOrder(
+  pdf: ArrayBuffer,
+  pageIndex: number,
+  orderedFieldNames: readonly string[],
+): Promise<Uint8Array> {
+  await assertNotSigned(pdf, "Reordering form tab order");
+  const doc = await PDFDocument.load(pdf, { updateMetadata: false, throwOnInvalidObject: false });
+  const page = doc.getPages()[pageIndex];
+  if (!page) return doc.save();
+  const annots = page.node.Annots();
+  if (!annots) return doc.save();
+  const items = annots.asArray();
+  const rank = new Map<string, number>();
+  orderedFieldNames.forEach((n, i) => {
+    if (!rank.has(n)) rank.set(n, i);
+  });
+
+  const widgetSlots: number[] = [];
+  const widgetRefs: { ref: PDFObject; order: number; orig: number }[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const ref = items[i]!;
+    const d = doc.context.lookup(ref);
+    if (d instanceof PDFDict && d.get(PDFName.of("Subtype"))?.toString() === "/Widget") {
+      const qn = qualifiedNameOf(d) ?? "";
+      widgetSlots.push(i);
+      widgetRefs.push({ ref, order: rank.get(qn) ?? Number.MAX_SAFE_INTEGER, orig: i });
+    }
+  }
+  if (widgetRefs.length > 1) {
+    widgetRefs.sort((a, b) => a.order - b.order || a.orig - b.orig);
+    const nextArr = [...items];
+    widgetSlots.forEach((slotIdx, k) => {
+      nextArr[slotIdx] = widgetRefs[k]!.ref;
+    });
+    page.node.set(PDFName.of("Annots"), doc.context.obj(nextArr as never));
+  }
+  page.node.set(PDFName.of("Tabs"), PDFName.of("A"));
   return doc.save();
 }
 
@@ -469,6 +521,8 @@ export interface FieldProperties {
   multiSelect?: boolean;
   /** `/DV`, the value a Reset returns to. ⚠ `null` removes it. */
   defaultValue?: string | null;
+  /** `/TU`, the accessible tooltip / screen-reader label. ⚠ `null` or `""` removes it. */
+  tooltip?: string | null;
   /** Widget `/F` bit 2. ⚠ Applied to every widget the field owns. */
   hidden?: boolean;
   /** Declarative `/AA /F` display format. ⚠ `null` or `{ kind: "none" }` removes it. */
@@ -550,6 +604,18 @@ export async function setFieldProperties(
   if (props.maxLength !== undefined) {
     if (props.maxLength === null) field.delete(PDFName.of("MaxLen"));
     else field.set(PDFName.of("MaxLen"), PDFNumber.of(Math.max(0, Math.floor(props.maxLength))));
+  }
+
+  if (props.tooltip !== undefined) {
+    const clean = props.tooltip?.trim() ?? "";
+    const targets = widgetsOf(doc, field);
+    if (!clean) {
+      field.delete(PDFName.of("TU"));
+      for (const w of targets) w.delete(PDFName.of("TU"));
+    } else {
+      field.set(PDFName.of("TU"), pdfText(clean));
+      for (const w of targets) w.set(PDFName.of("TU"), pdfText(clean));
+    }
   }
 
   if (props.options !== undefined) {

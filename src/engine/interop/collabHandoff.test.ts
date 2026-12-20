@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildCollabHandoffUrls, parseCollabHandoffUrl } from "./collabHandoff.ts";
+import {
+  buildCollabHandoffUrls,
+  buildServerResourceOpenUrl,
+  parseCollabHandoffUrl,
+} from "./collabHandoff.ts";
 
 test("parseCollabHandoffUrl parses Plan Room and Huddle web, universal /open, and desktop protocol URLs", () => {
   const prWeb = parseCollabHandoffUrl(
@@ -100,6 +104,19 @@ test("buildCollabHandoffUrls produces reversible web universal links and desktop
     role: "view",
   });
 
+  const withDoc = buildCollabHandoffUrls({
+    kind: "sign",
+    server: "https://collab.example.com",
+    code: "PR-42",
+    fileId: "f-1",
+    reqId: "sr-1",
+    doc: "Contract-Rev3.pdf",
+  });
+  const parsedDoc = parseCollabHandoffUrl(withDoc.webUrl);
+  assert.equal(parsedDoc?.doc, "Contract-Rev3.pdf");
+  assert.equal(parsedDoc?.reqId, "sr-1");
+  assert.equal(parsedDoc?.fileId, "f-1");
+
   const deep = buildCollabHandoffUrls({
     kind: "planroom",
     server: "https://collab.example.com",
@@ -130,4 +147,63 @@ test("buildCollabHandoffUrls produces reversible web universal links and desktop
       markupId: "mk-88",
     },
   );
+
+  // Server v0.2.12 connect URI and /open/sign signer token
+  assert.deepEqual(
+    parseCollabHandoffUrl("amalgative://connect?url=https%3A%2F%2Fcollab.firm.example&pki=%2Fpki"),
+    {
+      kind: "connect",
+      server: "https://collab.firm.example",
+      code: "",
+      pki: "/pki",
+    },
+  );
+  const signTok = parseCollabHandoffUrl("https://redline.amalgative.com/open/sign?reqId=sr-9&signer=ada%40x.com&code=PR1&fileId=f2&token=srs_abc");
+  assert.equal(signTok?.kind, "sign");
+  assert.equal(signTok?.reqId, "sr-9");
+  assert.equal(signTok?.token, "srs_abc");
+});
+
+test("Server v0.2.13 cross-app resource deep links (/open/resource, amalgative://open, amalgative-redline://open)", () => {
+  const built = buildServerResourceOpenUrl(
+    "https://collab.firm.example/",
+    { kind: "planroom", id: "pr-101", code: "ABC-123", label: "IFC Set" },
+    { openPath: "/open/resource", scheme: "amalgative://open" },
+  );
+  assert.equal(
+    built.webOpenUrl,
+    "https://collab.firm.example/open/resource?kind=planroom&id=pr-101&code=ABC-123&label=IFC+Set",
+  );
+  assert.equal(
+    built.appOpenUrl,
+    "amalgative://open?kind=planroom&id=pr-101&code=ABC-123&label=IFC+Set",
+  );
+
+  assert.deepEqual(parseCollabHandoffUrl(built.webOpenUrl), {
+    kind: "planroom",
+    server: "https://collab.firm.example",
+    code: "ABC-123",
+    resourceId: "pr-101",
+    doc: "IFC Set",
+  });
+  assert.deepEqual(parseCollabHandoffUrl(built.appOpenUrl), {
+    kind: "planroom",
+    server: "",
+    code: "ABC-123",
+    resourceId: "pr-101",
+    doc: "IFC Set",
+  });
+  assert.deepEqual(
+    parseCollabHandoffUrl("amalgative-redline://open?kind=huddle&id=hu-9&label=Coordination"),
+    {
+      kind: "huddle",
+      server: "",
+      code: "hu-9",
+      resourceId: "hu-9",
+      doc: "Coordination",
+    },
+  );
+  // Draft & Sequence resources are ignored by Redline's handoff parser.
+  assert.equal(parseCollabHandoffUrl("https://collab.firm.example/open/resource?kind=draft_space&id=ds-1"), null);
+  assert.equal(parseCollabHandoffUrl("amalgative://open?kind=sequence_room&id=sq-1"), null);
 });

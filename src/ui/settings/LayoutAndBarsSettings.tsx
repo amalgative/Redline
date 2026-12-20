@@ -169,10 +169,10 @@ export function ToolbarSettingsTab() {
           ]}
         /></label>
       <div className="btn-row" style={{ marginBottom: 10 }}>
-        <button type="button" className="pnl-btn" disabled={!hasHidden} onClick={showAllTools}>
+        <button type="button" className="tool" disabled={!hasHidden} onClick={showAllTools}>
           Show All Tools
         </button>
-        <button type="button" className="pnl-btn" onClick={resetToolbar}>
+        <button type="button" className="tool" onClick={resetToolbar}>
           Reset Toolbar Layout
         </button>
       </div>

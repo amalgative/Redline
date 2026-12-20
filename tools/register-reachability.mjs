@@ -400,7 +400,7 @@ const STOPWORDS = new Set([
  *
  *   src/ui/common/PlotInkControls.tsx:10   " * The preflight report has always read …"
  *   src/ui/common/PlotSheetsControl.tsx:62 " … checking is the whole point of a preflight."
- *   src/ui/panels/AiPanel.tsx:155          "{/* Not a greyed button …  `preflight` returns"
+ *   src/ui/panels/AiPanel.tsx:309          "{/* Not a greyed button …  `preflight` returns"
  *
  * **All three are comments.** Not one is a control. A false CLEAR is the
  * dangerous direction here — it hides a real finding instead of adding noise —

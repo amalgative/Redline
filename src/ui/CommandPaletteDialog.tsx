@@ -232,6 +232,7 @@ export function CommandPaletteDialog({ open, onClose }: { open: boolean; onClose
       { id: "edit:edit-text", label: "Edit PDF Text", category: "Edit", keywords: ["pdf content", "text"], disabled: !hasDoc, disabledReason: noDocReason, run: shell.editText },
       { id: "edit:edit-paragraph", label: "Edit PDF Paragraph", category: "Edit", keywords: ["pdf content", "reflow"], disabled: !hasDoc, disabledReason: noDocReason, run: shell.editParagraph },
       { id: "edit:edit-images", label: "Edit PDF Images", category: "Edit", keywords: ["pdf content", "image", "raster", "picture", "replace", "resize"], disabled: !hasDoc, disabledReason: noDocReason, run: shell.editImages },
+      { id: "edit:edit-vectors", label: "Edit PDF Vectors", category: "Edit", keywords: ["pdf content", "vector", "path", "stroke", "fill", "line"], disabled: !hasDoc, disabledReason: noDocReason, run: shell.editVectors },
       { id: "edit:insert-image", label: "Insert PDF Image…", category: "Edit", keywords: ["pdf content", "image", "embed", "photo", "logo"], disabled: !hasDoc, disabledReason: noDocReason, run: shell.insertPdfImage },
       { id: "edit:settings", label: "Settings…", category: "Edit", shortcut: `${MOD}+,`, keywords: ["preferences", "shortcuts", "theme"], run: shell.openSettings },
     );

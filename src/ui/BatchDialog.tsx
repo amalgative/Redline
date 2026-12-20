@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { SlipSheetVisualPreview } from "./SlipSheetVisualPreview";
 import { Select } from "./common/Select";
 import { Toggle } from "./common/Toggle";
 import { describeOp, matchSlipSheets, pageScopeProblem, RUN_SUMMARY, scopedPages, type BatchFileResult, type BatchOp, type BatchSecurityOptions, type BatchSlipOptions, type Quarter90 } from "../engine/batch/batch";
@@ -11,6 +12,7 @@ import { DEFAULT_HEADER_FOOTER, isEmptyHeaderFooter, type HeaderFooterConfig } f
 import { SYMBOLS } from "../engine/symbols/symbols";
 import type { StampAnchor } from "../engine/batch/batch";
 import { LETTER, MEDIA, defaultPrintJob, type MediaSize, type PrintScaling } from "../engine/print/job";
+import type { PlotRoutingMode, PlotStampProfile } from "../engine/batch/plotSet";
 import { listPrinters, type PrinterInfo } from "../engine/print/spool";
 import { PdfJsRenderer } from "../engine/render/PdfJsRenderer";
 import { DEFAULT_OPTIMIZE_OPTIONS, type OptimizeOptions } from "../engine/documents/optimize";
@@ -91,6 +93,8 @@ interface Props {
    * implementation of the op, free to disagree with the one that writes files.
    */
   previewOp?: (op: BatchOp, path: string) => Promise<{ before: Uint8Array; after: Uint8Array }>;
+  /** Optional local PDF reader for the Slip-Sheet visual diff preview (desktop host). */
+  readBytes?: (path: string) => Promise<Uint8Array>;
   /** Set while a run is in flight, cleared when it finishes. */
   running: { index: number; total: number; name: string } | null;
   /** Cancel an in-flight batch run. */
@@ -142,7 +146,7 @@ const TITLE: Record<BatchKind, string> = {
 export function BatchDialog({
   open, kind, available, files, onPickFiles, onClose, onRun, running, onCancelRun, results, summary, headerSeed,
   slipQuantityDeltas = null,
-  replacements = [], onPickReplacements, onRunSlip, onRunLink, onRunCompare, onRunOverlay, onRunOcr, onRunSign, onRunSecurity, previewOp,
+  replacements = [], onPickReplacements, onRunSlip, onRunLink, onRunCompare, onRunOverlay, onRunOcr, onRunSign, onRunSecurity, previewOp, readBytes,
 }: Props) {
   const tr = useT();
   const titleText = tr(`batch.${kind}` as MessageKey);
@@ -205,6 +209,8 @@ export function BatchDialog({
   const [printScale, setPrintScale] = useState<PrintScaling["mode"]>("actual");
   const [printMedia, setPrintMedia] = useState<MediaSize>(LETTER);
   const [printRanges, setPrintRanges] = useState("");
+  const [plotRouting, setPlotRouting] = useState<PlotRoutingMode>("auto-size");
+  const [plotStampProfile, setPlotStampProfile] = useState<PlotStampProfile>("none");
   // §404 is "printing of multiple PDFs", so paper is the point — but a folder of
   // print-ready PDFs is the honest degrade and stays available.
   const [printers, setPrinters] = useState<PrinterInfo[]>([]);
@@ -235,6 +241,10 @@ export function BatchDialog({
   const [slipKeepSuperseded, setSlipKeepSuperseded] = useState(false);
   const [slipPreserveMarkups, setSlipPreserveMarkups] = useState(true);
   const [slipAutoCloud, setSlipAutoCloud] = useState(false);
+  const [slipFlagConflicts, setSlipFlagConflicts] = useState(true);
+  const [slipPreviewOpen, setSlipPreviewOpen] = useState(false);
+  const [slipPreviewIdx, setSlipPreviewIdx] = useState(0);
+  const [slipPreviewBytes, setSlipPreviewBytes] = useState<{ oldBytes: Uint8Array; newBytes: Uint8Array; key: string } | null>(null);
   const [compareSensitivity, setCompareSensitivity] = useState<"low" | "normal" | "high">("normal");
   const [compareAutoAlign, setCompareAutoAlign] = useState(true);
   const [compareSuffix, setCompareSuffix] = useState("_compared");
@@ -380,6 +390,8 @@ export function BatchDialog({
       : kind === "print"
         ? {
             kind: "print",
+            plotRouting,
+            plotStampProfile,
             job: {
               ...defaultPrintJob(""),
               ...(printRanges.trim() ? { pages: { ranges: printRanges.trim() } } : {}),
@@ -791,7 +803,7 @@ export function BatchDialog({
 
   return (
     <div className="modal-backdrop" onClick={running ? undefined : onClose}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label={titleText} onClick={(e) => e.stopPropagation()}>
+      <div className="modal modal--batch" role="dialog" aria-modal="true" aria-label={titleText} onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
           <strong>{titleText}</strong>
         </header>
@@ -997,17 +1009,89 @@ export function BatchDialog({
                     checked={slipAutoCloud}
                     onChange={setSlipAutoCloud}
                   />
-                  {slipPairPreview && (
-                    <p className="hint" data-testid="slip-pair-preview">
-                      Preview match: <strong>{slipPairPreview.pairs.length}</strong> paired
-                      {slipPairPreview.unmatchedTargets.length
-                        ? ` · ${slipPairPreview.unmatchedTargets.length} unmatched`
-                        : ""}
-                      {slipPairPreview.unusedReplacements.length
-                        ? ` · ${slipPairPreview.unusedReplacements.length} unused`
-                        : ""}
-                    </p>
+                  {slipAutoCloud && (
+                    <label className="dlg-check" data-testid="batch-slip-flag-conflicts">
+                      <input
+                        type="checkbox"
+                        checked={slipFlagConflicts}
+                        onChange={(e) => setSlipFlagConflicts(e.target.checked)}
+                      />
+                      Flag carried-forward markups overlapping diff clouds as Review
+                    </label>
                   )}
+                  {slipPairPreview && (() => {
+                    const targetPathByName = new Map(files.map((f) => [nameOf(f), f]));
+                    const replPathByName = new Map(replacements.map((r) => [nameOf(r), r]));
+                    const loadPair = (idx: number) => {
+                      const pair = slipPairPreview.pairs[Math.min(idx, slipPairPreview.pairs.length - 1)];
+                      if (!pair || !readBytes) return;
+                      const oldP = targetPathByName.get(pair.target.name) ?? pair.target.name;
+                      const newP = replPathByName.get(pair.replacement.name) ?? pair.replacement.name;
+                      const key = `${oldP}|${newP}`;
+                      if (slipPreviewBytes?.key === key) return;
+                      void Promise.all([readBytes(oldP), readBytes(newP)])
+                        .then(([oldBytes, newBytes]) => setSlipPreviewBytes({ oldBytes, newBytes, key }))
+                        .catch(() => setSlipPreviewBytes(null));
+                    };
+                    return (
+                      <div className="slipsheet-preview-box" data-testid="slip-pair-preview">
+                        <div className="slipsheet-preview-head">
+                          <span className="hint">
+                            Preview match: <strong>{slipPairPreview.pairs.length}</strong> paired
+                            {slipPairPreview.unmatchedTargets.length
+                              ? ` · ${slipPairPreview.unmatchedTargets.length} unmatched`
+                              : ""}
+                            {slipPairPreview.unusedReplacements.length
+                              ? ` · ${slipPairPreview.unusedReplacements.length} unused`
+                              : ""}
+                          </span>
+                          {readBytes && slipPairPreview.pairs.length > 0 && (
+                            <button
+                              type="button"
+                              className="tool"
+                              data-testid="batch-slip-preview-toggle"
+                              onClick={() => {
+                                const next = !slipPreviewOpen;
+                                setSlipPreviewOpen(next);
+                                if (next) loadPair(slipPreviewIdx);
+                              }}
+                            >
+                              {slipPreviewOpen ? "Hide Visual Diff" : "Visual Diff Preview…"}
+                            </button>
+                          )}
+                        </div>
+                        {slipPreviewOpen && slipPairPreview.pairs.length > 0 && (
+                          <>
+                            {slipPairPreview.pairs.length > 1 && (
+                              <select
+                                className="pnl-inp"
+                                aria-label="Slip-sheet preview pair"
+                                value={slipPreviewIdx}
+                                onChange={(e) => {
+                                  const idx = Number(e.target.value) || 0;
+                                  setSlipPreviewIdx(idx);
+                                  loadPair(idx);
+                                }}
+                              >
+                                {slipPairPreview.pairs.map((p, i) => (
+                                  <option key={`${p.target.name}-${p.replacement.name}`} value={i}>
+                                    {p.target.name} → {p.replacement.name}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                            <SlipSheetVisualPreview
+                              oldBytes={slipPreviewBytes?.oldBytes ?? null}
+                              newBytes={slipPreviewBytes?.newBytes ?? null}
+                              oldLabel={slipPairPreview.pairs[slipPreviewIdx]?.target.name ?? "Current"}
+                              newLabel={slipPairPreview.pairs[slipPreviewIdx]?.replacement.name ?? "Revised"}
+                              testIdPrefix="batch-slipsheet"
+                            />
+                          </>
+                        )}
+                      </div>
+                    );
+                  })()}
                   <p className="hint">
                     Pairs current sheets with revised PDFs and swaps the sheet content cleanly.
                     Unmatched sheets and unused revisions are reported in the results below.
@@ -1287,6 +1371,35 @@ export function BatchDialog({
                   {printerError && (
                     <p className="hint">{printerError} The batch can still write print-ready PDFs.</p>
                   )}
+                  <label className="frow">
+                    <span>Paper routing</span>
+                    <Select<PlotRoutingMode>
+                      value={plotRouting}
+                      ariaLabel="Paper routing"
+                      onChange={setPlotRouting}
+                      options={[
+                        { value: "auto-size", label: "Auto-detect sheet size" },
+                        { value: "half-size", label: "Half-size check set" },
+                        { value: "fit-letter", label: "Fit all to Letter" },
+                        { value: "actual", label: "Actual size (1:1)" },
+                      ]}
+                    />
+                  </label>
+                  <label className="frow">
+                    <span>Issue stamp</span>
+                    <Select<PlotStampProfile>
+                      value={plotStampProfile}
+                      ariaLabel="Issue stamp profile"
+                      onChange={setPlotStampProfile}
+                      options={[
+                        { value: "none", label: "None" },
+                        { value: "for-construction", label: "FOR CONSTRUCTION" },
+                        { value: "bid-set", label: "BID SET" },
+                        { value: "preliminary", label: "PRELIMINARY" },
+                        { value: "record-set", label: "RECORD SET" },
+                      ]}
+                    />
+                  </label>
                   <label className="frow">
                     <span>Scaling</span>
                     <Select<PrintScaling["mode"]>
@@ -1809,6 +1922,7 @@ export function BatchDialog({
                     keepSuperseded: slipKeepSuperseded,
                     preserveMarkups: slipPreserveMarkups,
                     autoCloudDiffs: slipAutoCloud,
+                    flagOverlappingMarkups: slipAutoCloud && slipFlagConflicts,
                   })
                 : kind === "link"
                   ? onRunLink?.()

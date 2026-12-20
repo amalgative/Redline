@@ -173,7 +173,7 @@ export function ColumnsSettings() {
                     }}
                   />
                 </label>
-                <label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11 }}>
+                <label className="pnl-check">
                   <input
                     type="checkbox"
                     checked={col.includeInTotal !== false}

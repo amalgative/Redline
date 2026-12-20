@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { describeQueuedOp } from "../ipc/collabSync";
+import { describeQueuedOp, type LostEdit } from "../ipc/collabSync";
 import {
   deleteOfflineFieldPack,
   listOfflineFieldPacks,
@@ -16,12 +16,14 @@ import { usePwaStore } from "../state/pwaStore";
 import {
   clearHuddleQueuedOps,
   discardHuddleQueuedOp,
+  resolveLostEdit,
   retryHuddleSync,
   useHuddleStore,
 } from "./huddleSession";
 import {
   clearPlanroomQueuedOps,
   discardPlanroomQueuedOp,
+  resolvePlanroomLostEdit,
   retryPlanroomSync,
   usePlanroomStore,
 } from "./planroomSession";
@@ -58,13 +60,17 @@ export function OfflineQueueModal({ open, onClose }: Props) {
       title: string;
       phase: string;
       readOnly: boolean;
+      refused: string | null;
       staleWarning: string | null;
       items: ReturnType<typeof describeQueuedOp>[];
+      conflicts: LostEdit[];
     }[] = [];
 
     for (const [fileId, room] of Object.entries(planroomRooms)) {
       const ops = room.queuedOps ?? [];
-      if (ops.length === 0 && (room.queuedCount ?? 0) === 0) continue;
+      const conflicts = room.merge?.lost ?? [];
+      const refused = room.refused ?? null;
+      if (ops.length === 0 && (room.queuedCount ?? 0) === 0 && conflicts.length === 0 && !refused) continue;
       const summaryFile = planroomSummary?.files.find((f) => f.fileId === fileId);
       const stale =
         summaryFile && summaryFile.currentVersion > room.version
@@ -76,14 +82,17 @@ export function OfflineQueueModal({ open, onClose }: Props) {
         title: summaryFile?.name ?? docName(room.localDocId),
         phase: room.state.phase,
         readOnly: room.readOnly,
+        refused,
         staleWarning: stale,
         items: ops.map(describeQueuedOp),
+        conflicts,
       });
     }
 
     for (const [docId, room] of Object.entries(huddleRooms)) {
       const ops = room.queuedOps ?? [];
-      if (ops.length === 0 && (room.queuedCount ?? 0) === 0) continue;
+      const conflicts = room.merge?.lost ?? [];
+      if (ops.length === 0 && (room.queuedCount ?? 0) === 0 && conflicts.length === 0) continue;
       const hDoc = huddle?.documents.find((d) => d.docId === docId);
       list.push({
         scope: "huddle",
@@ -91,8 +100,10 @@ export function OfflineQueueModal({ open, onClose }: Props) {
         title: hDoc?.name ?? docName(room.localDocId),
         phase: room.state.phase,
         readOnly: room.readOnly,
+        refused: null,
         staleWarning: null,
         items: ops.map(describeQueuedOp),
+        conflicts,
       });
     }
 
@@ -131,30 +142,89 @@ export function OfflineQueueModal({ open, onClose }: Props) {
                     {g.readOnly ? " · read-only" : ""}
                   </span>
                 </div>
+                {g.refused ? (
+                  <p className="pnl-note pnl-note--warn" data-testid="oq-refused-banner">
+                    Server refused queued edits: {g.refused}
+                  </p>
+                ) : null}
                 {g.staleWarning || g.readOnly ? (
                   <p className="pnl-note pnl-note--warn">
                     {g.staleWarning ??
                       "Room is read-only — queued edits may be rejected when flushed."}
                   </p>
                 ) : null}
-                <ul className="oq-list">
-                  {g.items.map((item) => (
-                    <li key={`${item.entityKey}:${item.ts}`} className="oq-row">
-                      <span>{item.summary}</span>
-                      <button
-                        type="button"
-                        className="pnl-btn pnl-btn--sm"
-                        onClick={() =>
+                {g.conflicts.length > 0 ? (
+                  <div data-testid="oq-conflicts-section">
+                    <p className="hint"><strong>Conflicts ({g.conflicts.length})</strong></p>
+                    <ul className="oq-list">
+                      {g.conflicts.map((c) => {
+                        const mineDesc = describeQueuedOp(c.mine).summary;
+                        const theirsDesc = c.theirs ? describeQueuedOp(c.theirs).summary : `Remote change by ${c.by ?? "another user"}`;
+                        const act = (action: "restore" | "keepBoth" | "dismiss") =>
                           g.scope === "planroom"
-                            ? discardPlanroomQueuedOp(g.key, item.entityKey)
-                            : discardHuddleQueuedOp(g.key, item.entityKey)
-                        }
-                      >
-                        Discard
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+                            ? resolvePlanroomLostEdit(g.key, c.key, action)
+                            : resolveLostEdit(g.key, c.key, action);
+                        return (
+                          <li key={c.key} className="oq-row">
+                            <span>
+                              <strong>Local:</strong> {mineDesc}
+                              {" · "}
+                              <strong>Remote:</strong> {theirsDesc}
+                            </span>
+                            <span className="pnl-btnrow">
+                              <button
+                                type="button"
+                                className="pnl-btn pnl-btn--sm"
+                                data-testid="conflict-restore"
+                                onClick={() => act("restore")}
+                              >
+                                Restore Mine
+                              </button>
+                              {c.mine.kind === "put" ? (
+                                <button
+                                  type="button"
+                                  className="pnl-btn2 pnl-btn2--sm"
+                                  data-testid="conflict-keep-both"
+                                  onClick={() => act("keepBoth")}
+                                >
+                                  Keep Both
+                                </button>
+                              ) : null}
+                              <button
+                                type="button"
+                                className="pnl-btn2 pnl-btn2--sm"
+                                data-testid="conflict-dismiss"
+                                onClick={() => act("dismiss")}
+                              >
+                                Keep Remote
+                              </button>
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ) : null}
+                {g.items.length > 0 ? (
+                  <ul className="oq-list">
+                    {g.items.map((item) => (
+                      <li key={`${item.entityKey}:${item.ts}`} className="oq-row">
+                        <span>{item.summary}</span>
+                        <button
+                          type="button"
+                          className="pnl-btn pnl-btn--sm"
+                          onClick={() =>
+                            g.scope === "planroom"
+                              ? discardPlanroomQueuedOp(g.key, item.entityKey)
+                              : discardHuddleQueuedOp(g.key, item.entityKey)
+                          }
+                        >
+                          Discard
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
               </section>
             ))
           )}

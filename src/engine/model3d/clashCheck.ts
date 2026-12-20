@@ -2,6 +2,34 @@ import type { IfcMeshPart } from "./ifcGeometry";
 import type { Model3DPin, Point3 } from "./section";
 
 export type ClashDiscipline = "Architectural" | "Structural" | "MEP" | "Other";
+export type ClashStatus = "open" | "approved" | "resolved";
+export type ClashPairKey = "MEP:Structural" | "MEP:Architectural" | "Structural:Architectural";
+
+export const ALL_CLASH_PAIRS: readonly ClashPairKey[] = [
+  "MEP:Structural",
+  "MEP:Architectural",
+  "Structural:Architectural",
+];
+
+/** Canonical sorted key for a cross-discipline clash pair. */
+export function clashPairKey(a: ClashDiscipline, b: ClashDiscipline): ClashPairKey | null {
+  if (a === "Other" || b === "Other" || a === b) return null;
+  const [d1, d2] = [a, b].sort();
+  if (d1 === "MEP" && d2 === "Structural") return "MEP:Structural";
+  if (d1 === "Architectural" && d2 === "MEP") return "MEP:Architectural";
+  if (d1 === "Architectural" && d2 === "Structural") return "Structural:Architectural";
+  return null;
+}
+
+export interface ClashGroup {
+  key: string;
+  label: string;
+  pair: string;
+  items: BimClash[];
+  openCount: number;
+  approvedCount: number;
+  resolvedCount: number;
+}
 
 export interface BimClash {
   id: string;
@@ -98,11 +126,17 @@ function computePartAabb(part: IfcMeshPart): { min: Point3; max: Point3 } | null
  */
 export function runBimClashCheck(
   parts: readonly IfcMeshPart[],
-  opts: { clearance?: number; maxClashes?: number; minOverlapVolume?: number } = {},
+  opts: {
+    clearance?: number;
+    maxClashes?: number;
+    minOverlapVolume?: number;
+    allowedPairs?: readonly ClashPairKey[];
+  } = {},
 ): BimClash[] {
   const clearance = opts.clearance ?? -0.005;
   const maxClashes = opts.maxClashes ?? 100;
   const minVol = opts.minOverlapVolume ?? 1e-6;
+  const allowedSet = opts.allowedPairs ? new Set<ClashPairKey>(opts.allowedPairs) : null;
 
   const boxes: AabbPart[] = [];
   for (const part of parts) {
@@ -122,6 +156,10 @@ export function runBimClashCheck(
       const b = boxes[j]!;
       if (a.part.nodeId === b.part.nodeId) continue;
       if (a.discipline === b.discipline) continue;
+      if (allowedSet) {
+        const pk = clashPairKey(a.discipline, b.discipline);
+        if (!pk || !allowedSet.has(pk)) continue;
+      }
 
       const ox = Math.min(a.max[0], b.max[0]) + clearance - (Math.max(a.min[0], b.min[0]) - clearance);
       const oy = Math.min(a.max[1], b.max[1]) + clearance - (Math.max(a.min[1], b.min[1]) - clearance);
@@ -186,4 +224,27 @@ export function clashesToPins(
     });
   }
   return out;
+}
+
+/** Group clashes by sorted discipline pair with live Open / Approved / Resolved counts. */
+export function groupBimClashes(
+  clashes: readonly BimClash[],
+  statuses?: Readonly<Record<string, ClashStatus>>,
+): ClashGroup[] {
+  const map = new Map<string, ClashGroup>();
+  for (const c of clashes) {
+    const [d1, d2] = [c.aDiscipline, c.bDiscipline].sort();
+    const pair = `${d1} vs ${d2}`;
+    let g = map.get(pair);
+    if (!g) {
+      g = { key: pair, label: pair, pair, items: [], openCount: 0, approvedCount: 0, resolvedCount: 0 };
+      map.set(pair, g);
+    }
+    g.items.push(c);
+    const st = statuses?.[c.id] ?? "open";
+    if (st === "resolved") g.resolvedCount++;
+    else if (st === "approved") g.approvedCount++;
+    else g.openCount++;
+  }
+  return [...map.values()].sort((a, b) => b.openCount - a.openCount || a.pair.localeCompare(b.pair));
 }

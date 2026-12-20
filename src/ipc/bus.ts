@@ -437,6 +437,19 @@ export type AppEvents = {
     docId: string;
     page: number;
   };
+  /** Click-to-place point picked on sheet for Insert Text Block dialog (canonical Y-up page space). */
+  "edit:insertTextPicked": {
+    docId: string;
+    page: number;
+    point: { x: number; y: number };
+  };
+  /** Triggered by the on-canvas Visual Auto-Count review bar to commit checked hits. */
+  "search:applyAutoCount": undefined;
+  /** Scroll to and temporarily highlight a chat message in Huddles or Plan Room. */
+  "collab:highlightMessage": {
+    roomKind: "huddle" | "planroom";
+    messageId: string;
+  };
   /**
    * Navigate the view within `page` — flag actions and search-hit jumps.
    *
@@ -470,6 +483,8 @@ export type AppEvents = {
   };
   /** Open the Keyboard Shortcuts Reference modal dialog. */
   "ui:openShortcuts": void;
+  /** Open the Role-Based Interactive Onboarding Tour modal. */
+  "onboarding:open": void;
   /** Open the Offline Sync Queue conflict-preview modal. */
   "offlineQueue:open": void;
   /** Open the Quick Sheet-Number / Label Jump bar. */
@@ -486,19 +501,47 @@ export type AppEvents = {
   /** Focus and select a specific 3D Issue Pin inside the 3D Model panel. */
   "model3d:focusPin": {
     pinId: string;
+    isolate?: boolean;
   };
   /** Focus and highlight a specific 3D BIM element/node (and optional viewpoint) in the 3D Model panel. */
   "model3d:focusElement": {
     elementId: string;
     viewpointId?: string;
+    isolate?: boolean;
+  };
+  /** Notify 2D Spaces panel when a 3D BIM room/space node is selected or requested. */
+  "model3d:roomSelected": {
+    roomName: string;
+    roomId?: string;
+    docId?: string;
+  };
+  /** Synchronize a clicked 2D sheet coordinate to the 3D BIM camera & storey cut plane. */
+  "model3d:syncFrom2D": {
+    xPt: number;
+    yPt: number;
+    pageW: number;
+    pageH: number;
+    sheetLabel?: string;
+    spaceName?: string;
   };
   /** Open the multi-signer Request Signatures workflow dialog. */
   "sigreq:open": {
     reqId?: string;
     signerEmail?: string;
+    signerToken?: string;
+    server?: string;
+    code?: string;
+    fileId?: string;
   };
-  /** Open the Submittal Package Builder dialog. */
-  "submittal:open": void;
+  /** Push a live 4D ScheduleStatusDocument (e.g. from Sequence Punch sync) into the 3D Model panel. */
+  "model3d:apply4dSchedule": {
+    doc: import("../engine/interop/draftBimInterop").ScheduleStatusDocument;
+    sourceLabel: string;
+  };
+  /** Open the Submittal Package / O&M Turnover Binder dialog. */
+  "submittal:open": { mode?: "submittal" | "om-turnover" } | void;
+  /** Open the Automated Draft Revision Round-Trip dialog. */
+  "draft:revisionRoundTrip": { bytes?: Uint8Array; name?: string } | void;
   /** Open the Title-Block Auto-OCR Sheet Naming Wizard dialog. */
   "titleblockWizard:open": void;
 };

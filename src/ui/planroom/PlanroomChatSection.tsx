@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
+import { bus } from "../../ipc/bus";
+import { revealOnPage } from "../../engine/viewport/revealOnPage";
+import { markupBounds } from "../../engine/scene/markup";
 import { useDocumentsStore } from "../../state/documentsStore";
+import { useSceneStore } from "../../state/sceneStore";
 import {
   currentPlanroomSession,
   jumpToPlanroomChatRef,
@@ -27,7 +31,20 @@ export function PlanroomChatSection() {
   const chatError = usePlanroomStore((s) => s.chatError);
   const selfIdentity = usePlanroomStore((s) => s.selfIdentity);
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
+  const selectedMarkupId = useSceneStore((s) =>
+    activeDocId && s.scenes[activeDocId]?.selection.length === 1
+      ? s.scenes[activeDocId].selection[0]
+      : null,
+  );
   const [invitees, setInvitees] = useState<{ email: string; role: string }[]>([]);
+  const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
+  useEffect(
+    () =>
+      bus.on("collab:highlightMessage", ({ roomKind, messageId }) => {
+        if (roomKind === "planroom") setHighlightedMessageId(messageId);
+      }),
+    [],
+  );
 
   useEffect(() => {
     if (!summary?.planroomId) {
@@ -113,6 +130,17 @@ export function PlanroomChatSection() {
       onSend={sendPlanroomChat}
       onLoadMore={loadOlderPlanroomChat}
       onJumpRef={jumpToPlanroomChatRef}
+      highlightedMessageId={highlightedMessageId}
+      selectedMarkupId={selectedMarkupId}
+      onJumpMarkup={(mkId) => {
+        const docId = useDocumentsStore.getState().activeDocId;
+        if (!docId) return;
+        const target = useSceneStore.getState().scenes[docId]?.markups.find((m) => m.id === mkId);
+        if (!target) return;
+        useSceneStore.getState().setSelection(docId, [mkId]);
+        useDocumentsStore.getState().setCurrentPage(docId, target.page);
+        revealOnPage({ docId, page: target.page, rect: markupBounds(target), mode: "center" });
+      }}
       onVisibleChange={setPlanroomChatVisible}
       testIdPrefix="planroom-chat"
       participants={participants}

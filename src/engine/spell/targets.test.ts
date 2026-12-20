@@ -89,6 +89,7 @@ test("⚠⚠ no string field on the markup model is missing from FIELDS by accid
     "bimElementId", // linked 3D BIM element identifier
     "bimPinId", // linked 3D issue pin identifier
     "bimViewpointId", // linked 3D BCF viewpoint identifier
+    "costCode", // estimating cost code / CSI identifier (not prose)
     // ⚠⚠ `coveredText` is PROSE, and is still excluded: it is the page text a
     // redaction covers, captured from the content layer (§350). It is not
     // authored here and cannot be corrected here — flagging a typo in the

@@ -533,22 +533,51 @@ export function storeStream(doc: PDFDocument, page: PDFPage, form: PDFRef | null
   return true;
 }
 
+/** Optional font size / color override for in-place PDF text edits (valid inside BT..ET). */
+export interface TextRunStyleOverride {
+  fontSize?: number;
+  colorHex?: string;
+}
+
+function hexToPdfRgbOp(hex: string | undefined): string | null {
+  if (!hex) return null;
+  const clean = hex.trim().replace(/^#/, "");
+  if (!/^[0-9a-f]{6}$/i.test(clean)) return null;
+  const r = (parseInt(clean.slice(0, 2), 16) / 255).toFixed(3).replace(/\.?0+$/, "") || "0";
+  const g = (parseInt(clean.slice(2, 4), 16) / 255).toFixed(3).replace(/\.?0+$/, "") || "0";
+  const b = (parseInt(clean.slice(4, 6), 16) / 255).toFixed(3).replace(/\.?0+$/, "") || "0";
+  return `${r} ${g} ${b} rg`;
+}
+
 /** A TJ number n moves the pen by −n/1000 × size: this one puts it back where it was. */
 const adjustFor = (newAdvance: number, oldAdvance: number, size: number) => Math.round(((newAdvance - oldAdvance) * 1000 * 1000) / size) / 1000;
 
 /** Path 1 — the new text in the run's OWN font, or a refusal naming what it lacks. */
-export function replaceTextRun(doc: PDFDocument, ref: TextRunRef, text: string): ReplaceTextResult {
+export function replaceTextRun(doc: PDFDocument, ref: TextRunRef, text: string, style?: TextRunStyleOverride): ReplaceTextResult {
   const at = locate(doc, ref);
   if ("ok" in at) return at;
   const enc = at.codec.encode(text);
   if (!enc.ok) return { ok: false, reason: "the font has no glyph for some characters", missing: enc.missing };
   const { show, codec } = at;
+  const wantSize =
+    style?.fontSize !== undefined && Number.isFinite(style.fontSize)
+      ? Math.max(4, Math.min(144, style.fontSize))
+      : show.size;
+  const sizeChanged = Math.abs(wantSize - show.size) > 0.05;
+  const rgbOp = hexToPdfRgbOp(style?.colorHex);
   const newAdvance = enc.codes.reduce(
-    (a, c) => a + (codec.metrics.widthOf(c) / 1000) * show.size + show.charSpacing + (c === 32 && codec.codeBytes === 1 ? show.wordSpacing : 0),
+    (a, c) => a + (codec.metrics.widthOf(c) / 1000) * wantSize + show.charSpacing + (c === 32 && codec.codeBytes === 1 ? show.wordSpacing : 0),
     0,
   );
-  const adjust = adjustFor(newAdvance, at.oldAdvance, show.size);
-  rewrite(doc, at, adjust === 0 ? hex(enc.codes, codec.codeBytes) : `${hex(enc.codes, codec.codeBytes)} ${adjust}`, false);
+  const adjust = adjustFor(newAdvance, at.oldAdvance, wantSize);
+  const runBody = adjust === 0 ? hex(enc.codes, codec.codeBytes) : `${hex(enc.codes, codec.codeBytes)} ${adjust}`;
+  if (sizeChanged || rgbOp) {
+    const pre = `${rgbOp ? `${rgbOp} ` : ""}${sizeChanged ? `/${at.fontName} ${Math.round(wantSize * 100) / 100} Tf ` : ""}`;
+    const post = `${sizeChanged ? ` /${at.fontName} ${Math.round(show.size * 100) / 100} Tf` : ""}${rgbOp ? " 0 0 0 rg" : ""}`;
+    rewrite(doc, at, `${pre}[${runBody}] TJ${post}`, true);
+  } else {
+    rewrite(doc, at, runBody, false);
+  }
   return { ok: true, before: at.before, after: text };
 }
 
@@ -561,7 +590,13 @@ export function replaceTextRun(doc: PDFDocument, ref: TextRunRef, text: string):
  * ⚠ The pen still ends where the original ended: the replacement's advance in the NEW
  * font, character spacing included, is compensated exactly as in path 1.
  */
-export async function replaceTextRunInFont(doc: PDFDocument, ref: TextRunRef, text: string, program: Uint8Array): Promise<ReplaceTextResult> {
+export async function replaceTextRunInFont(
+  doc: PDFDocument,
+  ref: TextRunRef,
+  text: string,
+  program: Uint8Array,
+  style?: TextRunStyleOverride,
+): Promise<ReplaceTextResult> {
   const at = locate(doc, ref);
   if ("ok" in at) return at;
   doc.registerFontkit(fontkit);
@@ -588,10 +623,15 @@ export async function replaceTextRunInFont(doc: PDFDocument, ref: TextRunRef, te
   fontsDict.set(PDFName.of(name), font.ref);
   const encoded = font.encodeText(text).toString(); // "<…>", two bytes a glyph
   const glyphs = (encoded.length - 2) / 4;
-  const size = at.show.size;
+  const origSize = at.show.size;
+  const size =
+    style?.fontSize !== undefined && Number.isFinite(style.fontSize)
+      ? Math.max(4, Math.min(144, style.fontSize))
+      : origSize;
+  const rgbOp = hexToPdfRgbOp(style?.colorHex);
   const newAdvance = font.widthOfTextAtSize(text, size) + at.show.charSpacing * glyphs;
   const adjust = adjustFor(newAdvance, at.oldAdvance, size);
-  const piece = `/${name} ${size} Tf [${encoded}${adjust === 0 ? "" : ` ${adjust}`}] TJ /${at.fontName} ${size} Tf`;
+  const piece = `${rgbOp ? `${rgbOp} ` : ""}/${name} ${Math.round(size * 100) / 100} Tf [${encoded}${adjust === 0 ? "" : ` ${adjust}`}] TJ /${at.fontName} ${Math.round(origSize * 100) / 100} Tf${rgbOp ? " 0 0 0 rg" : ""}`;
   rewrite(doc, at, piece, true);
   return { ok: true, before: at.before, after: text };
 }

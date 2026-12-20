@@ -48,11 +48,12 @@ export function ServerAccountSection() {
             ...collab.huddles.map((h) => h.server),
             ...collab.planrooms.map((p) => p.server),
             ...collab.rooms.map((r) => r.url.replace(/^ws/i, "http")),
+            ...(collab.pairedServers ?? []),
             ...Object.keys(sessions),
           ].filter(Boolean),
         ),
       ],
-    [collab.huddles, collab.planrooms, collab.rooms, sessions],
+    [collab.huddles, collab.planrooms, collab.rooms, collab.pairedServers, sessions],
   );
 
   const [server, setServer] = useState(knownServers[0] ?? "");
@@ -286,9 +287,12 @@ export function ServerAccountSection() {
         Server capabilities, Web PKI CORS relay, and optional verified identity for Amalgative Server v0.2.1+.
       </p>
       <div className="frow">
-        <span>Server URL</span>
+        <span style={{ whiteSpace: "nowrap" }}>Server</span>
+      </div>
+      <div className="pnl-toolbar">
         <input
           type="url"
+          className="pnl-search-input"
           list="amed-known-collab-servers"
           placeholder="https://collab.firm.example"
           data-testid="server-auth-url"
@@ -313,6 +317,33 @@ export function ServerAccountSection() {
           <option key={s} value={s} />
         ))}
       </datalist>
+
+      {info && (
+        <div className="pnl-note" data-testid="server-v0212-capabilities">
+          <span>
+            {info.version ? `v${info.version}` : "Connected"}
+            {info.signRequests?.enabled ? " · Sign Requests" : ""}
+            {info.resumableUploads?.enabled
+              ? ` · Resumable Uploads (${Math.round((info.resumableUploads.maxChunkBytes ?? 4 * 1024 * 1024) / (1024 * 1024))} MB chunks)`
+              : ""}
+            {info.mdns?.enabled ? " · LAN mDNS" : ""}
+          </span>
+          {info.connectUri && (
+            <button
+              type="button"
+              className="pnl-btn2 pnl-btn2--sm"
+              data-testid="server-copy-connect-uri"
+              style={{ marginLeft: 8 }}
+              onClick={() => {
+                void navigator.clipboard?.writeText(info.connectUri!);
+                setStatusMsg("Copied pairing URI.");
+              }}
+            >
+              Copy Connect URI
+            </button>
+          )}
+        </div>
+      )}
 
       {pendingCallbackToken && normalized ? (
         <div className="pnl-note" data-testid="server-auth-pending-token">

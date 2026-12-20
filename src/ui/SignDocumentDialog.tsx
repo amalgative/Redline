@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useModalEscape } from "./useModalEscape";
+import { Select } from "./common/Select";
 import { bus, type AppEvents } from "../ipc/bus";
-import { hasTauri, idList, pickSavePdf, type DigitalId } from "../ipc/commands";
+import { hasTauri, idList, pickSavePdf, pkcs11Probe, type DigitalId, type Pkcs11ProbeResult } from "../ipc/commands";
+import { loadPeStampTemplates, peStampSvgDataUrl, savePeStampTemplates, type PeSealStyle, type PeStampTemplate } from "../engine/sign/peStampTemplates";
+import { diagnoseCertificate } from "../engine/sign/certDiagnostics";
 import { docRegistry } from "../engine/documents/registry";
 import { readSignatures, type SignatureInfo } from "../engine/sign/signatures";
 import {
@@ -80,6 +83,16 @@ export function SignDocumentDialog({
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [peTemplates, setPeTemplates] = useState<PeStampTemplate[]>(() => loadPeStampTemplates());
+  const [peState, setPeState] = useState("WA");
+  const [peLicense, setPeLicense] = useState("");
+  const [peRegistrant, setPeRegistrant] = useState("");
+  const [peDiscipline, setPeDiscipline] = useState("Professional Engineer");
+  const [peExpiry, setPeExpiry] = useState("");
+  const [peStyle, setPeStyle] = useState<PeSealStyle>("circular");
+  const [peColor, setPeColor] = useState("#1e3a8a");
+  const [pkResult, setPkResult] = useState<Pkcs11ProbeResult | null>(null);
+  const [pkBusy, setPkBusy] = useState(false);
 
   const previewRef = useRef<HTMLCanvasElement | null>(null);
   const graphicImgRef = useRef<HTMLImageElement | null>(null);
@@ -675,8 +688,8 @@ export function SignDocumentDialog({
                 </label>
               )}
 
-              <div className="pnl-toolbar">
-                <label className="frow check">
+              <div className="dlg-card dlg-check-grid--3">
+                <label className="dlg-check">
                   <input
                     type="checkbox"
                     checked={draft.showName}
@@ -684,7 +697,7 @@ export function SignDocumentDialog({
                   />
                   <span>Name</span>
                 </label>
-                <label className="frow check">
+                <label className="dlg-check">
                   <input
                     type="checkbox"
                     checked={draft.showDn}
@@ -692,7 +705,7 @@ export function SignDocumentDialog({
                   />
                   <span>Distinguished Name</span>
                 </label>
-                <label className="frow check">
+                <label className="dlg-check">
                   <input
                     type="checkbox"
                     checked={draft.showDate}
@@ -700,7 +713,7 @@ export function SignDocumentDialog({
                   />
                   <span>Date &amp; time</span>
                 </label>
-                <label className="frow check">
+                <label className="dlg-check">
                   <input
                     type="checkbox"
                     checked={draft.showReason}
@@ -708,7 +721,7 @@ export function SignDocumentDialog({
                   />
                   <span>Reason</span>
                 </label>
-                <label className="frow check">
+                <label className="dlg-check">
                   <input
                     type="checkbox"
                     checked={draft.showLocation}
@@ -716,7 +729,7 @@ export function SignDocumentDialog({
                   />
                   <span>Location</span>
                 </label>
-                <label className="frow check">
+                <label className="dlg-check">
                   <input
                     type="checkbox"
                     checked={draft.showLabels}
@@ -724,7 +737,7 @@ export function SignDocumentDialog({
                   />
                   <span>Field labels</span>
                 </label>
-                <label className="frow check">
+                <label className="dlg-check">
                   <input
                     type="checkbox"
                     checked={draft.showBorder}
@@ -745,24 +758,142 @@ export function SignDocumentDialog({
               </div>
             </section>
           )}
+
+          <details className="pnl-collapsible" data-testid="sign-appearance-studio">
+            <summary className="pnl-subhead">Signature Appearance Studio &amp; PE Seals ({peTemplates.length})</summary>
+            {(() => {
+              const activeIdObj = ids.find((x) => x.id === selectedId);
+              if (!activeIdObj) return null;
+              const diag = diagnoseCertificate({
+                notBefore: activeIdObj.notBefore,
+                notAfter: activeIdObj.notAfter,
+                chain: activeIdObj.chain,
+                selfSigned: activeIdObj.selfSigned,
+                issuer: activeIdObj.issuer,
+                subject: activeIdObj.subject,
+              });
+              return (
+                <p className="hint" data-testid="sign-id-diagnostics">
+                  <strong>Certificate status:</strong> {diag.status} — {diag.summary}
+                </p>
+              );
+            })()}
+            <div className="pnl-btnrow pnl-btnrow--wrap">
+              <input type="text" className="asm-comp-unit" placeholder="State" value={peState} onChange={(e) => setPeState(e.target.value)} />
+              <input type="text" className="asm-comp-name" placeholder="Discipline" value={peDiscipline} onChange={(e) => setPeDiscipline(e.target.value)} />
+              <input type="text" className="asm-comp-name" placeholder="License # (e.g. PE-45102)" value={peLicense} onChange={(e) => setPeLicense(e.target.value)} />
+              <input type="text" className="asm-comp-name" placeholder="Registrant name" value={peRegistrant} onChange={(e) => setPeRegistrant(e.target.value)} />
+              <input type="text" className="asm-comp-unit" placeholder="Exp. (MM/YY)" value={peExpiry} onChange={(e) => setPeExpiry(e.target.value)} />
+              <Select<PeSealStyle>
+                value={peStyle}
+                ariaLabel="PE seal style"
+                onChange={setPeStyle}
+                options={[
+                  { value: "circular", label: "Circular" },
+                  { value: "rectangular", label: "Rectangular" },
+                ]}
+              />
+              <input type="color" aria-label="PE seal color" value={peColor} onChange={(e) => setPeColor(e.target.value)} />
+              <button
+                type="button"
+                className="pnl-btn2 pnl-btn2--sm"
+                disabled={!peLicense.trim() || !peRegistrant.trim()}
+                onClick={() => {
+                  const tpl: PeStampTemplate = {
+                    id: `pe-${Date.now().toString(36)}`,
+                    name: `${peState.toUpperCase()} ${peLicense.trim()}`,
+                    state: peState.trim() || "STATE",
+                    discipline: peDiscipline.trim() || "Professional Engineer",
+                    licenseNumber: peLicense.trim(),
+                    registrantName: peRegistrant.trim(),
+                    ...(peExpiry.trim() ? { expirationDate: peExpiry.trim() } : {}),
+                    sealStyle: peStyle,
+                    borderColor: peColor,
+                    includeDateLine: true,
+                  };
+                  const next = [tpl, ...peTemplates].slice(0, 20);
+                  setPeTemplates(next);
+                  savePeStampTemplates(next);
+                }}
+              >
+                Save Seal
+              </button>
+            </div>
+            {peTemplates.length > 0 && (
+              <div className="pnl-btnrow pnl-btnrow--wrap">
+                {peTemplates.map((tpl) => {
+                  const url = peStampSvgDataUrl(tpl);
+                  return (
+                    <div key={tpl.id} className="dlg-row-inline" style={{ gap: 4 }}>
+                      <button
+                        type="button"
+                        className="tool"
+                        title={`Use ${tpl.name} as signature graphic`}
+                        onClick={() => setDraft((d) => ({ ...d, graphicDataUrl: url }))}
+                      >
+                        <img src={url} alt={tpl.name} width={40} height={40} />
+                      </button>
+                      <button
+                        type="button"
+                        className="tool"
+                        aria-label={`Delete seal ${tpl.name}`}
+                        onClick={() => {
+                          const next = peTemplates.filter((x) => x.id !== tpl.id);
+                          setPeTemplates(next);
+                          savePeStampTemplates(next);
+                        }}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </details>
+
+          <details className="pnl-collapsible" data-testid="sign-pkcs11-tab">
+            <summary className="pnl-subhead">Hardware Token (PKCS#11 / Smart Card)</summary>
+            <div className="pnl-btnrow pnl-btnrow--wrap">
+              <button
+                type="button"
+                className="pnl-btn2 pnl-btn2--sm"
+                disabled={pkBusy}
+                onClick={() => {
+                  setPkBusy(true);
+                  void pkcs11Probe()
+                    .then((res) => setPkResult(res))
+                    .finally(() => setPkBusy(false));
+                }}
+              >
+                {pkBusy ? "Scanning…" : "Probe Hardware Tokens"}
+              </button>
+            </div>
+            {pkResult && (
+              <p className="hint">
+                {pkResult.tokens.length > 0
+                  ? `Detected ${pkResult.tokens.length} token(s): ${pkResult.tokens.map((t) => `${t.label} (${t.slot})`).join(", ")}`
+                  : pkResult.reason || `No tokens inserted (${pkResult.discoveredModules.length} PKCS#11 module(s) found).`}
+              </p>
+            )}
+          </details>
         </div>
 
-        <div className="modal-foot">
-          <span className="hint">Writes a signed copy and opens it immediately.</span>
-          <div className="btn-row">
-            <button type="button" className="tool" onClick={onClose} disabled={busy}>
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="tool active"
-              disabled={busy || !canSign}
-              onClick={() => void submit()}
-            >
-              {busy ? "Signing…" : certify ? "Certify & Save…" : "Sign & Save…"}
-            </button>
-          </div>
-        </div>
+        <footer className="modal-foot">
+          <span className="dlg-foot-meta">Writes a signed copy and opens it immediately.</span>
+          <span className="spacer" />
+          <button type="button" className="tool" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn"
+            disabled={busy || !canSign}
+            onClick={() => void submit()}
+          >
+            {busy ? "Signing…" : certify ? "Certify & Save…" : "Sign & Save…"}
+          </button>
+        </footer>
       </div>
     </div>
   );

@@ -242,6 +242,16 @@ const SignatureObject = z.object({
 export const SignatureSchema = SignatureObject.default({});
 export type SignatureSettings = z.infer<typeof SignatureObject>;
 
+export const StampPromptFieldSchema = z.object({
+  id: z.string(),
+  label: z.string().catch("Field"),
+  kind: z.enum(["text", "select", "date", "checkbox"]).catch("text"),
+  defaultValue: z.string().optional(),
+  options: z.array(z.string()).optional(),
+  required: z.boolean().optional(),
+});
+export type StampPromptField = z.infer<typeof StampPromptFieldSchema>;
+
 export const CustomToolSchema = z.object({
   id: z.string(),
   name: z.string().catch("Tool"),
@@ -280,6 +290,8 @@ export const CustomToolSchema = z.object({
   /** Name of the user-created My Tools section this tool lives in (absent =
    *  ungrouped, shown directly under My Tools). */
   section: z.string().optional(),
+  /** Optional fields prompted at placement time for composite stamps (`{field:<id>}` / `{prompt:<Label>}`). */
+  promptFields: z.array(StampPromptFieldSchema).optional(),
 });
 export type CustomTool = z.infer<typeof CustomToolSchema>;
 
@@ -578,6 +590,12 @@ const BehaviorObject = z.object({
   rasterCacheMb: z.number().int().min(64).max(1024).catch(256).default(256),
   /** Maximum cached page thumbnail object URLs per document. */
   thumbnailCacheEntries: z.number().int().min(60).max(1000).catch(240).default(240),
+  /** Prefer OffscreenCanvas for deep-zoom region/tile rasterization when supported. */
+  offscreenTileRender: z.boolean().catch(true).default(true),
+  /** Whether the user has completed the role-based interactive onboarding tour. */
+  onboardingCompleted: z.boolean().catch(false).default(false),
+  /** Last selected onboarding tour track ID. */
+  onboardingRole: z.string().nullable().catch(null).default(null),
 });
 export const BehaviorSchema = BehaviorObject.default({});
 
@@ -600,6 +618,10 @@ export const SketchToScaleSchema = z
      * or the mode becomes a trap you have to visit Settings to escape.
      */
     ortho: z.boolean().catch(false),
+    /** Live polar tracking guide rays & angle snapping (F10). */
+    polarTracking: z.boolean().catch(false),
+    /** Angular increment (degrees) for live polar tracking. */
+    polarIncrementDeg: z.union([z.literal(15), z.literal(30), z.literal(45), z.literal(90)]).catch(45),
   })
   .default({});
 
@@ -865,6 +887,8 @@ const CollabObject = z.object({
   huddles: survivors(HuddleEntryObject).catch([]).default([]),
   /** §64 — every Plan Room this computer has joined or created. */
   planrooms: survivors(PlanroomEntryObject).catch([]).default([]),
+  /** Paired Amalgative Server base URLs (via `amalgative://connect?url=...` or manual add). */
+  pairedServers: z.array(z.string()).catch([]).default([]),
   /** The entry the panel last had selected. ⚠ May name a deleted room. */
   lastRoomId: z.string().catch(""),
 });
@@ -934,6 +958,7 @@ export const SavedMacroSchema = z.object({
       z.object({
         name: z.string().min(1),
         params: z.unknown().optional(),
+        disabled: z.boolean().optional(),
       }),
     )
     .catch([])

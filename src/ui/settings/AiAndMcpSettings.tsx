@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { type AiConfig } from "../../engine/settings/schema";
-import { SECRETS_UNAVAILABLE_IN_BROWSER, hasTauri } from "../../ipc/commands";
+import { SECRETS_UNAVAILABLE_IN_BROWSER, aiListLocalModels, hasTauri } from "../../ipc/commands";
+import { probeLocalModels } from "../../engine/ai/localModelHealth";
 import { useSecretsStore } from "../../state/secretsStore";
 import { useSettingsStore } from "../../state/settingsStore";
 import { Select } from "../common/Select";
@@ -17,6 +18,9 @@ export function AiSettingsTab({ open }: { open: boolean }) {
   const clearKey = useSecretsStore((s) => s.clearKey);
   const [keyDraft, setKeyDraft] = useState("");
   const [keyStatus, setKeyStatus] = useState<string | null>(null);
+  const [localModels, setLocalModels] = useState<string[]>([]);
+  const [localProbeMsg, setLocalProbeMsg] = useState<string | null>(null);
+  const [localProbing, setLocalProbing] = useState(false);
   const hasSavedKey = secretsLoaded && keyedProviders.includes(ai.provider);
 
   useEffect(() => {
@@ -45,6 +49,54 @@ export function AiSettingsTab({ open }: { open: boolean }) {
         <input type="text" value={ai.model} onChange={(e) => setAi({ model: e.target.value })} placeholder="e.g. claude-sonnet-5" /></label>
       <label className="frow"><span>Base URL</span>
         <input type="text" value={ai.baseUrl} onChange={(e) => setAi({ baseUrl: e.target.value })} placeholder="local/custom endpoints, e.g. http://localhost:11434" /></label>
+      {(ai.provider === "ollama" || ai.provider === "lmstudio") && (
+        <div className="frow">
+          <span className="hint">{localProbeMsg ?? "Detect models running locally"}</span>
+          <span className="btn-row">
+            <button
+              type="button"
+              className="tool"
+              data-testid="ai-detect-local-models"
+              disabled={localProbing}
+              onClick={() => {
+                const prov = ai.provider as "ollama" | "lmstudio";
+                const base = ai.baseUrl.trim() || (prov === "ollama" ? "http://localhost:11434" : "http://localhost:1234");
+                setLocalProbing(true);
+                setLocalProbeMsg(null);
+                const task = hasTauri()
+                  ? aiListLocalModels(prov, base).then((models) => ({ ok: true as const, models, error: undefined }))
+                  : probeLocalModels(prov, base);
+                void task
+                  .then((res) => {
+                    if (res.ok) {
+                      setLocalModels(res.models);
+                      setLocalProbeMsg(res.models.length ? `Found ${res.models.length} model(s).` : "Server reachable — 0 models loaded.");
+                      if (!ai.model && res.models[0]) setAi({ model: res.models[0] });
+                    } else {
+                      setLocalModels([]);
+                      setLocalProbeMsg(res.error ?? "Local server unreachable.");
+                    }
+                  })
+                  .catch((e) => setLocalProbeMsg(e instanceof Error ? e.message : String(e)))
+                  .finally(() => setLocalProbing(false));
+              }}
+            >
+              {localProbing ? "Probing…" : "Detect Local Models"}
+            </button>
+          </span>
+        </div>
+      )}
+      {localModels.length > 0 && (ai.provider === "ollama" || ai.provider === "lmstudio") && (
+        <label className="frow">
+          <span>Detected models</span>
+          <Select<string>
+            value={localModels.includes(ai.model) ? ai.model : localModels[0]!}
+            ariaLabel="Detected local models"
+            onChange={(m) => setAi({ model: m })}
+            options={localModels.map((m) => ({ value: m, label: m }))}
+          />
+        </label>
+      )}
       <label className="frow"><span>API key</span>
         <input
           type="password"

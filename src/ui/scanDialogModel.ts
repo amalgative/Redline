@@ -64,6 +64,7 @@ export const DEFAULT_SHEET = "a4";
 export type ScanSourceMode = "camera" | "scanner";
 export const SCANNER_DPI_CHOICES = [150, 300, 600] as const;
 export const SCANNER_COLOR_MODES = ["Color", "Gray", "Lineart"] as const;
+export const SCANNER_SOURCES = ["Flatbed", "ADF", "ADF Duplex"] as const;
 
 /** One captured page, awaiting insertion. */
 export interface Shot {
@@ -286,7 +287,7 @@ export const quadIsMoved = (quad: Quad | null, frame: { width: number; height: n
  * That is a real path a user can complete today, which a button that has never
  * been run is not.
  *
- * ▶ Note: Phase 2 (SANE on Linux) and Phase 3 (WIA / Image Capture handoff) ship in Track 7C.
+ * ▶ Note: Hardware scanning (SANE/ADF on Linux, WIA on Windows, SANE/Image Capture on macOS) ships via `src-tauri/src/scanner.rs`.
  */
 export function scannerStatus(platform: string, desktop = false): string {
   const app =
@@ -295,16 +296,16 @@ export function scannerStatus(platform: string, desktop = false): string {
     : "your scanning application";
   if (desktop) {
     if (/mac/i.test(platform)) {
-      return "macOS hardware scanning launches Image Capture or accepts scanned PDFs via Document ▸ Insert ▸ Pages from PDF…";
+      return "macOS uses `sane-backends` (`scanimage`) when installed for direct/ADF scans, or launches Image Capture.";
     }
     if (/win/i.test(platform)) {
       return "Windows hardware scanning uses WIA directly or launches Windows Fax and Scan.";
     }
-    return "Linux hardware scanning uses SANE (`scanimage`) directly or opens your desktop scan utility.";
+    return "Linux hardware scanning uses SANE (`scanimage`) directly (including ADF batch) or opens your desktop scan utility.";
   }
   return (
-    `This build cannot drive a scanner — the camera above is what it can acquire from. ` +
-    `To bring in a scanned sheet: scan it to a PDF with ${app}, then use ` +
+    `This browser build cannot drive a scanner directly — use the camera or imported images above. ` +
+    `To bring in a hardware-scanned sheet: use the desktop app, or scan to PDF with ${app} and use ` +
     `Document ▸ Insert ▸ Pages from PDF…`
   );
 }

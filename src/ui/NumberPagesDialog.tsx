@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Select } from "./common/Select";
 import { parsePageRange } from "../engine/export/pageOps";
 import { LABEL_STYLES, buildLabel, type LabelStyle } from "../engine/pages/labelScheme";
@@ -13,13 +13,17 @@ import { useModalEscape } from "./useModalEscape";
 interface Props {
   open: boolean;
   pageCount: number;
+  initialRange?: string;
   onClose: () => void;
   /** Apply labels: array of {page (0-based), label}. */
   onApply: (labels: { page: number; label: string }[]) => void;
 }
 
-export function NumberPagesDialog({ open, pageCount, onClose, onApply }: Props) {
-  const [range, setRange] = useState("");
+export function NumberPagesDialog({ open, pageCount, initialRange, onClose, onApply }: Props) {
+  const [range, setRange] = useState(initialRange ?? "");
+  useEffect(() => {
+    if (open) setRange(initialRange ?? "");
+  }, [open, initialRange]);
   const [style, setStyle] = useState<LabelStyle>("decimal");
   const [prefix, setPrefix] = useState("");
   const [start, setStart] = useState("1");

@@ -378,6 +378,7 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
     const focusAt = (i: number) => {
       const clamped = Math.max(0, Math.min(rows.length - 1, i));
       setFocusedKey(rows[clamped].key);
+      rowVirtualizer.scrollToIndex(clamped, { align: "auto" });
     };
     switch (e.key) {
       case "ArrowDown":
@@ -480,7 +481,7 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
   const openStructure = structures.find((s) => s.id === openStructureId) ?? null;
 
   /** Flattened rows of the open structure, with the name each WILL create. */
-  const structureRows = (() => {
+  const structureRows = useMemo(() => {
     if (!openStructure) return [];
     const titles = allTitles(outline ?? []);
     const out: { node: StructureNode; depth: number; willBe: string }[] = [];
@@ -499,7 +500,7 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
     };
     walk(openStructure.nodes, 0);
     return out;
-  })();
+  }, [openStructure, outline]);
 
   const structuresSection = openStructure && (
     <div className="bmk-structure" role="tree" aria-label={`Structure: ${openStructure.title}`}>
@@ -551,6 +552,15 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
         <button className="tool" onClick={() => void deleteBookmark()} disabled={!hasSel} title="Delete selected">Delete</button>
         <button className="tool" onClick={setDestination} disabled={!hasSel} title="Point at current page">Target</button>
         <button className="tool" onClick={saveCollapseState} disabled={!outline?.length} title="Save expand/collapse state into document">Save State</button>
+        <button
+          className="tool"
+          data-testid="bm-auto-titleblock"
+          disabled={!activeDocId}
+          title="Auto-generate bookmarks from sheet title blocks"
+          onClick={() => bus.emit("titleblockWizard:open", undefined)}
+        >
+          Auto…
+        </button>
       </div>
       <div className="pnl-toolbar">
         <button className="tool" onClick={() => nudge(-1)} disabled={!hasSel} title="Move up">↑</button>

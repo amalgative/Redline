@@ -5,6 +5,7 @@ import { useDocumentsStore } from "../state/documentsStore";
 import { docRegistry } from "../engine/documents/registry";
 import { resolvePageLabel, usePageModelStore } from "../state/pageModelStore";
 import { useAppStore } from "../state/store";
+import { useOcrQueueStore } from "../state/ocrQueueStore";
 import { useSettingsStore } from "../state/settingsStore";
 import { useCalibrationStore } from "../state/calibrationStore";
 import { resolveCalibration, resolveOrigin } from "../engine/measure/calibration";
@@ -103,6 +104,7 @@ export function StatusBar() {
 
   // Per-element visibility (Settings ▸ Interface ▸ Status Bar).
   const sb = useSettingsStore((s) => s.settings.layout.statusBar);
+  const ocrJob = useOcrQueueStore((s) => s.job);
 
   const footerRef = useRef<HTMLElement>(null);
 
@@ -185,7 +187,11 @@ export function StatusBar() {
   const writeSnap = (f: (b: SnapBehavior) => SnapBehavior) =>
     useSettingsStore.getState().update((s) => ({ ...s, behavior: { ...s.behavior, ...f(s.behavior) } }));
   const [snapMenu, setSnapMenu] = useState<{ x: number; y: number } | null>(null);
+  const [polarMenu, setPolarMenu] = useState<{ x: number; y: number } | null>(null);
   const [zoomMenu, setZoomMenu] = useState<{ x: number; y: number } | null>(null);
+  const orthoOn = useSettingsStore((s) => s.settings.sketchToScale.ortho);
+  const polarOn = useSettingsStore((s) => s.settings.sketchToScale.polarTracking);
+  const polarInc = useSettingsStore((s) => s.settings.sketchToScale.polarIncrementDeg);
   const t = useT();
   const snapItem = (kind: keyof SnapKinds, label: string) => ({
     label: (
@@ -244,7 +250,18 @@ export function StatusBar() {
   }, [hasDoc, pageCount, page, calibration, inheritedFromSet, fileName, sb]);
 
   return (
-    <footer className="statusbar" ref={footerRef}>
+    <footer className="statusbar" aria-label="Status bar" ref={footerRef}>
+      <span
+        className="sr-only"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        data-testid="status-sr-live"
+      >
+        {hasDoc
+          ? `${fileName ?? "Document"}, Page ${sheetLabel && sheetLabel !== String(page + 1) ? `${sheetLabel} (${page + 1} of ${pageCount})` : `${page + 1} of ${pageCount}`}, ${Math.round(scale * 100)}%, tool ${activeTool}`
+          : "No document open"}
+      </span>
       {/* LEFT: markups toggle · layout · view controls */}
       <div className="sb-left">
       {/* markups toggle */}
@@ -360,6 +377,54 @@ export function StatusBar() {
             </span>
           </button>
         </Tooltip>
+        {hasDoc && activeDocId && viewSync === "document" && !syncAlignByLabel && (
+          <span className="sb-group" data-testid="sb-sync-offset-pill">
+            <button
+              type="button"
+              className="sb-btn"
+              title="Decrease cover-page offset by 1"
+              onClick={() => {
+                useViewSyncStore.getState().nudgeOffset(activeDocId, -1);
+                saveCurrentPairOffsets();
+              }}
+            >
+              −
+            </button>
+            <button
+              type="button"
+              className="sb-btn"
+              title="Reset cover-page offset to 0"
+              onClick={() => {
+                useViewSyncStore.getState().resetOffsets();
+                saveCurrentPairOffsets();
+              }}
+            >
+              {activeSyncOffset > 0 ? `+${activeSyncOffset}` : activeSyncOffset}
+            </button>
+            <button
+              type="button"
+              className="sb-btn"
+              title="Increase cover-page offset by 1"
+              onClick={() => {
+                useViewSyncStore.getState().nudgeOffset(activeDocId, 1);
+                saveCurrentPairOffsets();
+              }}
+            >
+              +
+            </button>
+            <button
+              type="button"
+              className="sb-btn"
+              title="Match current pages across split views"
+              onClick={() => {
+                useViewSyncStore.getState().alignFromCurrentPages(useDocumentsStore.getState().documents, activeDocId);
+                saveCurrentPairOffsets();
+              }}
+            >
+              Match
+            </button>
+          </span>
+        )}
         <Tooltip content="View Sync options & cover-page offset" placement="top">
           <button
             type="button"
@@ -505,7 +570,7 @@ export function StatusBar() {
             ["pan", "Pan / Hand (H)"],
             ["textselect", "Text Select (K)"],
             ["lasso", "Lasso Select"],
-            ["zoom", "Zoom (Z)"],
+            ["zoom", "Zoom (Z) — hold Alt, Ctrl, or Shift to zoom out"],
           ] as const
         ).map(([id, tip]) => (
           <Tooltip key={id} content={tip} placement="top">
@@ -730,6 +795,103 @@ export function StatusBar() {
       </div>
       )}
 
+      <div className="sb-group" data-sbcollapse="3.5">
+        <Tooltip content="Ortho lock (F8) — constrain to 90° angles (Shift inverts)" placement="top">
+          <button
+            type="button"
+            className={`sb-btn${orthoOn ? " active" : ""}`}
+            data-testid="sb-ortho-toggle"
+            aria-label="Ortho mode"
+            aria-pressed={orthoOn}
+            onClick={() =>
+              useSettingsStore.getState().update((s) => ({
+                ...s,
+                sketchToScale: { ...s.sketchToScale, ortho: !s.sketchToScale.ortho },
+              }))
+            }
+          >
+            ORTHO
+          </button>
+        </Tooltip>
+        <Tooltip content={`Polar tracking (F10) — guide rays every ${polarInc}°`} placement="top">
+          <button
+            type="button"
+            className={`sb-btn${polarOn ? " active" : ""}`}
+            data-testid="sb-polar-toggle"
+            aria-label="Polar tracking"
+            aria-pressed={polarOn}
+            onClick={() =>
+              useSettingsStore.getState().update((s) => ({
+                ...s,
+                sketchToScale: { ...s.sketchToScale, polarTracking: !s.sketchToScale.polarTracking },
+              }))
+            }
+          >
+            POLAR {polarInc}°
+          </button>
+        </Tooltip>
+        <Tooltip content="Polar angle increment" placement="top">
+          <button
+            type="button"
+            className="sb-btn sb-caret"
+            aria-label="Polar increment…"
+            aria-haspopup="menu"
+            aria-expanded={!!polarMenu}
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              setPolarMenu({ x: r.left, y: r.top });
+            }}
+          >
+            ▾
+          </button>
+        </Tooltip>
+        {polarMenu && (
+          <ContextMenu
+            x={polarMenu.x}
+            y={polarMenu.y}
+            items={([15, 30, 45, 90] as const).map((deg) => ({
+              label: (
+                <>
+                  <span className="sb-snap-check">{polarInc === deg ? "✓" : ""}</span>
+                  {deg}°
+                </>
+              ),
+              onClick: () =>
+                useSettingsStore.getState().update((s) => ({
+                  ...s,
+                  sketchToScale: { ...s.sketchToScale, polarTracking: true, polarIncrementDeg: deg },
+                })),
+            }))}
+            onClose={() => setPolarMenu(null)}
+          />
+        )}
+      </div>
+
+      {ocrJob && (
+        <span className="sb-item" data-testid="sb-ocr-queue-pill" style={{ gap: 4 }}>
+          <span>OCR {ocrJob.done}/{ocrJob.total}{ocrJob.status === "paused" ? " (paused)" : ""}</span>
+          <button
+            type="button"
+            className="sb-toggle"
+            aria-label={ocrJob.status === "paused" ? "Resume OCR" : "Pause OCR"}
+            onClick={() =>
+              ocrJob.status === "paused"
+                ? useOcrQueueStore.getState().resume()
+                : useOcrQueueStore.getState().pause()
+            }
+          >
+            {ocrJob.status === "paused" ? "▶" : "⏸"}
+          </button>
+          <button
+            type="button"
+            className="sb-toggle"
+            aria-label="Stop OCR keeping completed pages"
+            onClick={() => useOcrQueueStore.getState().cancelKeepingCompleted()}
+          >
+            ■
+          </button>
+        </span>
+      )}
       {/* scale */}
       {hasDoc && sb.scale && (
         <button

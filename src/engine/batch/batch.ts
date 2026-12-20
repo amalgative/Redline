@@ -3,6 +3,7 @@ import { splitByFileSize, splitByPageCount } from "../export/pageOps";
 import { finishPageSubset, readMarkupsPayload } from "../export/exportPdf";
 import { describeSubsetLosses, remapToPageSubset, subsetLostAnything } from "../pages/pageSubset";
 import { composePrint } from "../print/compose";
+import { planPlotSetRouting, watermarkConfigForPlotProfile, type PlotRoutingMode, type PlotStampProfile } from "./plotSet";
 import { describeScaling, type PrintJob } from "../print/job";
 import { describeWriteFailure, ENCRYPTED_SKIP_REASON, isEncryptedPdf } from "../documents/encryption";
 import { encryptPdfBytes } from "../security/encryptPdf";
@@ -187,7 +188,7 @@ export type BatchOp =
    * every other batch op follows, and it is why this is not simply
    * `print.batch` over paths.
    */
-  | { kind: "print"; job: PrintJob }
+  | { kind: "print"; job: PrintJob; plotRouting?: PlotRoutingMode; plotStampProfile?: PlotStampProfile }
   | { kind: "reduce"; options: OptimizeOptions }
   | { kind: "repair" }
   | { kind: "flatten"; allowRecovery?: boolean; units?: Units }
@@ -385,7 +386,26 @@ export async function runBatch(
         // ⚠ `current: 0` and no selection: a file that was never opened has no
         // current page and nothing selected, so "current"/"selected" would
         // resolve to page 1 / nothing. The dialog only offers All and a range.
-        const composed = await composePrint({ bytes: input.bytes, job: op.job, ctx: { current: 0, selected: [] } });
+        let srcBytes = input.bytes;
+        const stampWm = op.plotStampProfile ? watermarkConfigForPlotProfile(op.plotStampProfile) : null;
+        if (stampWm) {
+          const wmRes = await watermarkPages(srcBytes, stampWm);
+          srcBytes = wmRes.bytes;
+        }
+        let job = op.job;
+        let routeNote = "";
+        if (op.plotRouting && op.plotRouting !== "actual") {
+          const { PDFDocument } = await import("pdf-lib");
+          const pdfDoc = await PDFDocument.load(srcBytes, { ignoreEncryption: true });
+          const first = pdfDoc.getPages()[0];
+          if (first) {
+            const sz = first.getSize();
+            const plan = planPlotSetRouting(sz, op.plotRouting);
+            job = { ...job, scaling: plan.scaling };
+            routeNote = ` · ${plan.detectedSizeName} → ${plan.targetMedia.name}`;
+          }
+        }
+        const composed = await composePrint({ bytes: srcBytes, job, ctx: { current: 0, selected: [] } });
         const name = `${base}-print.pdf`;
         files.push({ name, bytes: composed.bytes });
         results.push({
@@ -394,7 +414,7 @@ export async function runBatch(
           // ⚠ A NOTE, not an error — the file composed. Sheet counts differ
           // from page counts whenever tiling, and a 90-sheet set that quietly
           // became 900 tiles is something to see before it reaches paper.
-          note: `${composed.sheets} sheet(s)${composed.tiled ? ` from ${composed.sourcePages} page(s)` : ""}`,
+          note: `${composed.sheets} sheet(s)${composed.tiled ? ` from ${composed.sourcePages} page(s)` : ""}${routeNote}`,
         });
         continue;
       }

@@ -11,7 +11,12 @@ import {
   matchIndexedPage,
   type PageIndex,
 } from "./textMatch";
-import { matchPagesBatchAsync } from "./textSearchWorker";
+import {
+  cachePagesInSearchWorker,
+  evictDocFromSearchWorker,
+  matchCachedPagesAsync,
+  matchPagesBatchAsync,
+} from "./textSearchWorker";
 
 /**
  * Text search (Feature_list.md §1311-1375).
@@ -80,8 +85,9 @@ export interface SearchHit {
   bounds: SearchRect;
 }
 
-const MAX_SEARCH_PAGE_CACHE = 1024;
+const MAX_SEARCH_PAGE_CACHE = 4096;
 const pageCache = new Map<string, PageIndex>();
+const workerCachedKeys = new Set<string>();
 const key = (docId: string, page: number) => `${docId}:${page}`;
 
 function cacheIndexedPage(cacheKey: string, idx: PageIndex): void {
@@ -91,6 +97,7 @@ function cacheIndexedPage(cacheKey: string, idx: PageIndex): void {
     const oldest = pageCache.keys().next().value;
     if (oldest === undefined) break;
     pageCache.delete(oldest);
+    workerCachedKeys.delete(oldest);
   }
 }
 
@@ -103,13 +110,36 @@ function wireInvalidation(): void {
   bus.on("pages:changed", ({ docId }) => clearSearchIndex(docId));
 }
 
+/** Return true if a page is already warm in both main-thread and worker caches. */
+export function isPagePreindexed(docId: string, page: number): boolean {
+  const k = key(docId, page);
+  return workerCachedKeys.has(k) && pageCache.has(k);
+}
+
+/** Lazily index a single page and push it into the persistent search worker cache. */
+export async function preindexPageForSearch(docId: string, page: number): Promise<boolean> {
+  const k = key(docId, page);
+  if (workerCachedKeys.has(k) && pageCache.has(k)) return false;
+  const idx = await indexPage(docId, page);
+  if (!idx) return false;
+  if (idx.text) {
+    await cachePagesInSearchWorker([{ docId, page, index: idx }]);
+  }
+  workerCachedKeys.add(k);
+  return true;
+}
+
 /** Forget a document's cached page text (all of it when no id is given). */
 export function clearSearchIndex(docId?: string): void {
   if (!docId) {
     pageCache.clear();
+    workerCachedKeys.clear();
+    evictDocFromSearchWorker();
     return;
   }
   for (const k of [...pageCache.keys()]) if (k.startsWith(`${docId}:`)) pageCache.delete(k);
+  for (const k of [...workerCachedKeys]) if (k.startsWith(`${docId}:`)) workerCachedKeys.delete(k);
+  evictDocFromSearchWorker(docId);
 }
 
 /**
@@ -269,13 +299,28 @@ export function runSearch(
     let done = 0;
     let lastYield = nowMs();
     const pageBatch: { docId: string; page: number; index: PageIndex }[] = [];
+    const cachedBatchByDoc = new Map<string, number[]>();
     const markupHitsBatch: SearchHit[] = [];
 
     const flushBatch = async (): Promise<boolean> => {
       if (cancelled) return false;
-      const pageHits =
-        pageBatch.length > 0 ? await matchPagesBatchAsync(pageBatch, re.source, re.flags) : [];
-      pageBatch.length = 0;
+      const pageHits: SearchHit[] = [];
+      if (cachedBatchByDoc.size > 0) {
+        for (const [docId, pages] of cachedBatchByDoc.entries()) {
+          if (cancelled) return false;
+          const hits = await matchCachedPagesAsync(docId, pages, re.source, re.flags);
+          pageHits.push(...hits);
+        }
+        cachedBatchByDoc.clear();
+      }
+      if (pageBatch.length > 0) {
+        const toCache = [...pageBatch];
+        await cachePagesInSearchWorker(toCache);
+        for (const p of toCache) workerCachedKeys.add(key(p.docId, p.page));
+        const hits = await matchPagesBatchAsync(pageBatch, re.source, re.flags);
+        pageHits.push(...hits);
+        pageBatch.length = 0;
+      }
       if (cancelled) return false;
       if (markupHitsBatch.length > 0) {
         pageHits.push(...markupHitsBatch);
@@ -298,20 +343,28 @@ export function runSearch(
           return;
         }
         if (opts.searchPages) {
-          const idx = await indexPage(t.docId, page);
-          if (cancelled) {
-            cb.onDone(true);
-            return;
-          }
-          if (idx?.text) {
-            pageBatch.push({ docId: t.docId, page, index: idx });
+          const k = key(t.docId, page);
+          if (workerCachedKeys.has(k) && pageCache.has(k)) {
+            const list = cachedBatchByDoc.get(t.docId) ?? [];
+            list.push(page);
+            cachedBatchByDoc.set(t.docId, list);
+          } else {
+            const idx = await indexPage(t.docId, page);
+            if (cancelled) {
+              cb.onDone(true);
+              return;
+            }
+            if (idx?.text) {
+              pageBatch.push({ docId: t.docId, page, index: idx });
+            }
           }
         }
         if (scene) {
           markupHitsBatch.push(...matchMarkups(t.docId, scene.markups, re, page));
         }
         done++;
-        if (pageBatch.length >= SEARCH_BATCH_SIZE || nowMs() - lastYield >= 16) {
+        const pendingPages = pageBatch.length + [...cachedBatchByDoc.values()].reduce((s, a) => s + a.length, 0);
+        if (pendingPages >= SEARCH_BATCH_SIZE || nowMs() - lastYield >= 16) {
           const ok = await flushBatch();
           if (!ok) {
             cb.onDone(true);
@@ -321,7 +374,7 @@ export function runSearch(
       }
     }
 
-    if (pageBatch.length > 0 || markupHitsBatch.length > 0 || done === total) {
+    if (pageBatch.length > 0 || cachedBatchByDoc.size > 0 || markupHitsBatch.length > 0 || done === total) {
       const ok = await flushBatch();
       if (!ok) {
         cb.onDone(true);

@@ -922,8 +922,8 @@ export function DigitalIds() {
                       </select>
                     </label>
                   )}
-                  <div className="pnl-toolbar">
-                    <label className="frow check">
+                  <div className="pnl-row-wrap">
+                    <label className="pnl-check">
                       <input
                         type="checkbox"
                         checked={tplDraft.showName}
@@ -931,7 +931,7 @@ export function DigitalIds() {
                       />
                       <span>Name</span>
                     </label>
-                    <label className="frow check">
+                    <label className="pnl-check">
                       <input
                         type="checkbox"
                         checked={tplDraft.showDn}
@@ -939,7 +939,7 @@ export function DigitalIds() {
                       />
                       <span>Distinguished Name (DN)</span>
                     </label>
-                    <label className="frow check">
+                    <label className="pnl-check">
                       <input
                         type="checkbox"
                         checked={tplDraft.showDate}
@@ -947,7 +947,7 @@ export function DigitalIds() {
                       />
                       <span>Date</span>
                     </label>
-                    <label className="frow check">
+                    <label className="pnl-check">
                       <input
                         type="checkbox"
                         checked={tplDraft.showReason}
@@ -955,7 +955,7 @@ export function DigitalIds() {
                       />
                       <span>Reason</span>
                     </label>
-                    <label className="frow check">
+                    <label className="pnl-check">
                       <input
                         type="checkbox"
                         checked={tplDraft.showLocation}
@@ -963,7 +963,7 @@ export function DigitalIds() {
                       />
                       <span>Location</span>
                     </label>
-                    <label className="frow check">
+                    <label className="pnl-check">
                       <input
                         type="checkbox"
                         checked={tplDraft.showBorder}

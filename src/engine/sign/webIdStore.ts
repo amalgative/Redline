@@ -89,11 +89,16 @@ function toDigitalId(r: {
   certBase64?: string;
 }): DigitalId {
   let dn = r.dn;
-  if (!dn && r.certBase64) {
+  let notBefore: number | undefined;
+  let notAfter: number | undefined;
+  if (r.certBase64) {
     try {
-      dn = parseX509Cert(base64ToBytes(r.certBase64)).subjectDn;
+      const parsed = parseX509Cert(base64ToBytes(r.certBase64));
+      if (!dn) dn = parsed.subjectDn;
+      if (parsed.notBefore > 0) notBefore = parsed.notBefore;
+      if (parsed.notAfter > 0) notAfter = parsed.notAfter;
     } catch {
-      // Leave dn undefined for unparseable legacy entries
+      // Leave dn / validity dates undefined for unparseable legacy entries
     }
   }
   return {
@@ -104,6 +109,8 @@ function toDigitalId(r: {
     issuer: r.issuer,
     fingerprint: r.fingerprint,
     selfSigned: r.selfSigned,
+    ...(notBefore !== undefined ? { notBefore } : {}),
+    ...(notAfter !== undefined ? { notAfter } : {}),
   };
 }
 

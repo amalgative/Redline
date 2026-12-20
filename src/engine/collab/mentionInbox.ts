@@ -8,16 +8,30 @@ export interface MentionSource {
 
 export interface MentionInboxItem {
   id: string;
-  sourceKind: "huddle" | "planroom";
+  sourceKind: "huddle" | "planroom" | "cloud";
   roomName: string;
   sender: string;
   text: string;
   ts: number;
   refDocId?: string;
   refPage?: number;
+  messageId?: string;
+  markupId?: string;
+  cloudNotificationId?: string;
+  cloudServer?: string;
+  projectId?: string;
+  resourceKind?: string;
+  resourceId?: string;
 }
 
 const MENTION_RX = /(?:^|[\s(,;])@([A-Za-z0-9._+-]+(?:@[A-Za-z0-9.-]+)?)/g;
+const MARKUP_REF_RX = /#markup:([A-Za-z0-9_:-]+)/;
+
+/** Extract an explicit `#markup:<id>` reference from a chat message body. */
+function extractMarkupRefFromText(text: string): string | undefined {
+  const m = MARKUP_REF_RX.exec(text);
+  return m?.[1];
+}
 
 /** Normalize a handle or display identity into comparable lowercase tokens. */
 function selfTokens(selfIdentity: string): Set<string> {
@@ -63,6 +77,7 @@ export function collectMentionsForUser(
       if (meLower && (msg.sender.trim().toLowerCase() === meLower || msg.senderName.trim().toLowerCase() === meLower)) {
         continue;
       }
+      const msgMarkupId = (msg as { markupId?: string }).markupId ?? extractMarkupRefFromText(msg.body);
       out.push({
         id: `${src.sourceKind}:${msg.id}`,
         sourceKind: src.sourceKind,
@@ -70,8 +85,10 @@ export function collectMentionsForUser(
         sender: authorName,
         text: msg.body,
         ts: msg.at,
+        messageId: msg.id,
         ...(msg.docId ? { refDocId: msg.docId } : {}),
         ...(typeof msg.page === "number" ? { refPage: msg.page } : {}),
+        ...(msgMarkupId ? { markupId: msgMarkupId } : {}),
       });
     }
   }

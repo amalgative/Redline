@@ -21,6 +21,37 @@ pub struct PopoutTransfer {
     pub pdf_base64: String,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PopoutBounds {
+    pub x: Option<f64>,
+    pub y: Option<f64>,
+    pub width: Option<f64>,
+    pub height: Option<f64>,
+}
+
+/// Sanitize persisted pop-out window bounds to safe minimum dimensions.
+pub fn clamp_popout_bounds(bounds: Option<PopoutBounds>) -> (f64, f64, Option<(f64, f64)>) {
+    let Some(b) = bounds else {
+        return (1200.0, 820.0, None);
+    };
+    let w = b
+        .width
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .map(|v| v.max(640.0).min(7680.0))
+        .unwrap_or(1200.0);
+    let h = b
+        .height
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .map(|v| v.max(480.0).min(4320.0))
+        .unwrap_or(820.0);
+    let pos = match (b.x, b.y) {
+        (Some(x), Some(y)) if x.is_finite() && y.is_finite() => Some((x, y)),
+        _ => None,
+    };
+    (w, h, pos)
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct PopoutWindowInfo {
@@ -87,6 +118,7 @@ pub fn window_open_popout(
     app: AppHandle,
     meta: PopoutMeta,
     pdf_base64: String,
+    bounds: Option<PopoutBounds>,
 ) -> Result<String, String> {
     validate_pdf_base64(&pdf_base64)?;
     let title = format!("{} — Amalgative Redline", meta.name);
@@ -95,17 +127,21 @@ pub fn window_open_popout(
         let mut st = store.0.lock().map_err(|e| e.to_string())?;
         st.queue_popout(PopoutTransfer { meta, pdf_base64 })
     };
-    let build = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html".into()))
+    let (width, height, pos) = clamp_popout_bounds(bounds);
+    let mut builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html".into()))
         .title(&title)
-        .inner_size(1200.0, 820.0)
-        .min_inner_size(800.0, 600.0)
+        .inner_size(width, height)
+        .min_inner_size(640.0, 480.0)
         .on_web_resource_request(|_req, resp| {
             resp.headers_mut().insert(
                 tauri::http::header::CACHE_CONTROL,
                 tauri::http::HeaderValue::from_static("no-store"),
             );
-        })
-        .build();
+        });
+    if let Some((x, y)) = pos {
+        builder = builder.position(x, y);
+    }
+    let build = builder.build();
     if let Err(err) = build {
         if let Ok(mut st) = app.state::<PopoutStore>().0.lock() {
             st.take_popout(&label);
@@ -194,6 +230,19 @@ pub fn window_list_popouts(app: AppHandle) -> Vec<PopoutWindowInfo> {
 }
 
 #[tauri::command]
+pub fn window_get_bounds(window: WebviewWindow) -> Result<PopoutBounds, String> {
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let size = window.inner_size().map_err(|e| e.to_string())?;
+    let pos = window.outer_position().ok();
+    Ok(PopoutBounds {
+        x: pos.map(|p| p.x as f64 / scale),
+        y: pos.map(|p| p.y as f64 / scale),
+        width: Some(size.width as f64 / scale),
+        height: Some(size.height as f64 / scale),
+    })
+}
+
+#[tauri::command]
 pub fn window_focus(app: AppHandle, label: String) -> Result<(), String> {
     if !is_focusable_label(&label) {
         return Err(format!("Window `{label}` is not focusable"));
@@ -247,5 +296,21 @@ mod tests {
         assert_eq!(token, "reattach-2");
         assert_eq!(st.take_reattach(&token).unwrap().meta.current_page, 2);
         assert!(st.take_reattach(&token).is_none());
+    }
+
+    #[test]
+    fn clamp_popout_bounds_enforces_minimums_and_position() {
+        let (w, h, pos) = clamp_popout_bounds(None);
+        assert_eq!((w, h, pos), (1200.0, 820.0, None));
+
+        let (w2, h2, pos2) = clamp_popout_bounds(Some(PopoutBounds {
+            x: Some(1920.0),
+            y: Some(80.0),
+            width: Some(300.0),
+            height: Some(200.0),
+        }));
+        assert_eq!(w2, 640.0);
+        assert_eq!(h2, 480.0);
+        assert_eq!(pos2, Some((1920.0, 80.0)));
     }
 }

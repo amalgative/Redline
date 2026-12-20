@@ -30,6 +30,7 @@ import {
   toolSetLegendSubjects,
   importToolSet,
 } from "../../engine/toolbox/toolbox";
+import { buildDisciplinePackBundle, DISCIPLINE_PACKS, installDisciplinePack } from "../../engine/toolbox/disciplinePacks";
 import { parseToolChestBundle, serializeToolChestBundle, serializeToolSet } from "../../engine/toolbox/toolsetFormat";
 import { saveTextViaPicker } from "../../ipc/commands";
 import { bus } from "../../ipc/bus";
@@ -94,6 +95,7 @@ export function TakeoffHangerPanel({ api }: { api: DockviewPanelApi }) {
   const [createOpen, setCreateOpen] = useState(false);
   const [editingTool, setEditingTool] = useState<CustomTool | null>(null);
   const [importNotice, setImportNotice] = useState<{ kind: "ok" | "warn"; text: string } | null>(null);
+  const [packId, setPackId] = useState<string>(DISCIPLINE_PACKS[0]!.id);
   const importFileRef = useRef<HTMLInputElement>(null);
 
   const exportSet = async (title: string, tools: readonly CustomTool[]) => {
@@ -568,8 +570,64 @@ export function TakeoffHangerPanel({ api }: { api: DockviewPanelApi }) {
             </button>
           )}
         </div>
+        <div className="pnl-section" data-testid="tko-discipline-pack-bar">
+          <div className="pnl-row-wrap">
+            <select
+              className="pnl-inp dlg-grow"
+              aria-label="AEC discipline tool pack"
+              data-testid="tko-discipline-pack-select"
+              value={packId}
+              onChange={(e) => setPackId(e.target.value)}
+            >
+              {DISCIPLINE_PACKS.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="pnl-btn2 pnl-btn2--sm"
+              data-testid="tko-install-pack-btn"
+              onClick={() => {
+                const cur = useSettingsStore.getState().settings.customTools;
+                const res = installDisciplinePack(packId, cur);
+                if (!res) return;
+                if (res.added.length === 0) {
+                  setImportNotice({ kind: "ok", text: `“${res.packName}” is already installed (${res.skipped} tools present).` });
+                  return;
+                }
+                useSettingsStore.getState().update((s) => ({ ...s, customTools: res.nextTools }));
+                setImportNotice({
+                  kind: "ok",
+                  text: `Installed ${res.added.length} tool${res.added.length === 1 ? "" : "s"} from “${res.packName}”${res.skipped ? ` (${res.skipped} already present)` : ""}.`,
+                });
+              }}
+            >
+              Install Pack
+            </button>
+            <button
+              type="button"
+              className="pnl-btn2 pnl-btn2--sm"
+              title="Download this discipline pack as a portable .amtc bundle"
+              onClick={() => {
+                const bundle = buildDisciplinePackBundle(packId);
+                if (!bundle) return;
+                const blob = new Blob([JSON.stringify(bundle, null, 2) + "\n"], { type: "application/json" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = `${packId}-pack.amtc`;
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+            >
+              .amtc
+            </button>
+          </div>
+        </div>
         {importNotice && (
-          <div className="pnl-section" style={{ display: "flex", alignItems: "flex-start", gap: 6 }}>
+          <div className="pnl-row-wrap">
             <p className={`pnl-note${importNotice.kind === "warn" ? " pnl-note--warn" : ""}`} style={{ flex: 1, margin: 0 }}>
               {importNotice.text}
             </p>

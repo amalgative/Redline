@@ -36,6 +36,8 @@ export interface BatchSlipOptions {
   resizeToReplacement?: boolean;
   /** Automatically cloud detected visual differences on replaced pages (requires diffPage). */
   autoCloudDiffs?: boolean;
+  /** Flag carried-forward markups overlapping detected diff clouds with status `Review`. */
+  flagOverlappingMarkups?: boolean;
   /** Optional host-supplied page diff callback returning clouds in canonical points on `outPage`. */
   diffPage?: (args: SlipDiffPageArgs) => Promise<RectangleMarkup[]>;
 }
@@ -413,7 +415,36 @@ export async function slipSheetDocument(
     }
     if (addedClouds.length) {
       if (nextPayload) {
-        nextPayload = { ...nextPayload, markups: [...nextPayload.markups, ...addedClouds] };
+        let baseMarkups = nextPayload.markups;
+        if (opts.flagOverlappingMarkups) {
+          baseMarkups = baseMarkups.map((m) => {
+            if ("x" in m && "width" in m && "y" in m && "height" in m) {
+              const mx0 = (m as RectangleMarkup).x;
+              const my0 = (m as RectangleMarkup).y;
+              const mx1 = mx0 + (m as RectangleMarkup).width;
+              const my1 = my0 + (m as RectangleMarkup).height;
+              const hits = addedClouds.some(
+                (c) =>
+                  c.page === m.page &&
+                  mx0 < c.x + c.width + 6 &&
+                  mx1 > c.x - 6 &&
+                  my0 < c.y + c.height + 6 &&
+                  my1 > c.y - 6,
+              );
+              if (hits) {
+                const tag = "[Slip-sheet conflict]";
+                const prev = m.comments ?? "";
+                return {
+                  ...m,
+                  status: "Review",
+                  comments: prev.includes(tag) ? prev : prev ? `${prev}\n${tag}` : tag,
+                } as Markup;
+              }
+            }
+            return m;
+          });
+        }
+        nextPayload = { ...nextPayload, markups: [...baseMarkups, ...addedClouds] };
       } else {
         nextPayload = {
           markups: addedClouds,

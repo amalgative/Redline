@@ -460,3 +460,55 @@ test("registerProfileDockBridge cleanup clears active bridge without clobbering 
   const p2 = P().saveCurrent("WithoutBridge");
   assert.deepEqual(p2.workspace?.openPanels, []);
 });
+
+test("workspace profile captures and restores markupColWidths, drawerWidths, and activePanels", () => {
+  type DockSnap = {
+    openPanels: string[];
+    drawerWidth?: number;
+    drawerWidths?: Record<string, number>;
+    activePanels?: Partial<Record<"left" | "right", string>>;
+  };
+  const captured: DockSnap[] = [];
+  const unreg = registerProfileDockBridge({
+    capture: () => ({
+      openPanels: ["pages", "3d-model"],
+      drawerWidth: 280,
+      drawerWidths: { pages: 240, "3d-model": 360 },
+      activePanels: { left: "pages", right: "3d-model" },
+    }),
+    apply: (dock) => {
+      captured.push(dock);
+    },
+  });
+  useLayoutStore.getState().setMarkupColWidth("subject", 210);
+  const saved = P().saveCurrent("FullLayout");
+  assert.deepEqual(saved.workspace?.markupColWidths, { subject: 210 });
+  assert.deepEqual(saved.workspace?.drawerWidths, { pages: 240, "3d-model": 360 });
+  assert.deepEqual(saved.workspace?.activePanels, { left: "pages", right: "3d-model" });
+
+  useLayoutStore.getState().resetMarkupColWidths();
+  P().apply(saved.id);
+  const appliedDock = captured[captured.length - 1];
+  assert.deepEqual(useLayoutStore.getState().markupColWidths, { subject: 210 });
+  assert.deepEqual(appliedDock?.drawerWidths, { pages: 240, "3d-model": 360 });
+  assert.deepEqual(appliedDock?.activePanels, { left: "pages", right: "3d-model" });
+  unreg();
+});
+
+test("saveStarterPreset creates and applies a starter workspace profile preset", () => {
+  let appliedPanels: string[] = [];
+  const unreg = registerProfileDockBridge({
+    capture: () => ({ openPanels: [] }),
+    apply: (dock) => {
+      appliedPanels = dock.openPanels;
+    },
+  });
+  const created = P().saveStarterPreset("takeoff");
+  assert.ok(created);
+  assert.equal(created.name, "Takeoff");
+  assert.equal(P().activeProfileId, created.id);
+  assert.deepEqual(appliedPanels, ["takeoff-hanger", "measurements"]);
+  assert.equal(useLayoutStore.getState().markupsCollapsed, false);
+  assert.equal(P().saveStarterPreset("does-not-exist"), null);
+  unreg();
+});

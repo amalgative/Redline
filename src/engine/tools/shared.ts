@@ -8,7 +8,7 @@ import { useSettingsStore } from "../../state/settingsStore";
 import { useCalibrationStore } from "../../state/calibrationStore";
 import { useSceneStore } from "../../state/sceneStore";
 import { getSymbol, symbolSize, SYMBOLS } from "../symbols/symbols";
-import { hasStampTokens, substituteStampTokens } from "../symbols/stampVars";
+import { hasStampTokens, substituteStampTokens, type StampFieldValues } from "../symbols/stampVars";
 import { measureAnchor, measurementLabel } from "../measure/measurement";
 import type { Point, ToolContext } from "./Tool";
 import { currentAuthor } from "../../state/authorStore";
@@ -211,7 +211,12 @@ export function symbolMarkup(a: Point, b: Point, ctx: ToolContext): Markup | nul
 /** Build a composite stamp's markups placed (centred) at `at`: copies of the
  *  stored group with a fresh shared groupId + new ids, on the current page/layer,
  *  with any dynamic text tokens resolved. */
-export function groupStampMarkups(ctx: ToolContext, at: Point, tool: CustomTool): Markup[] {
+export function groupStampMarkups(
+  ctx: ToolContext,
+  at: Point,
+  tool: CustomTool,
+  fieldValues?: StampFieldValues,
+): Markup[] {
   const stored = (tool.markups ?? []) as Markup[];
   if (!stored.length) return [];
   const b = groupBounds(stored);
@@ -231,7 +236,7 @@ export function groupStampMarkups(ctx: ToolContext, at: Point, tool: CustomTool)
       createdAt: Date.now(),
     } as Markup & { content?: string };
     if ((mk.type === "text" || mk.type === "callout") && hasStampTokens(mk.content)) {
-      mk.content = substituteStampTokens(mk.content!, { docId: ctx.docId, page: ctx.page });
+      mk.content = substituteStampTokens(mk.content!, { docId: ctx.docId, page: ctx.page }, undefined, fieldValues);
     }
     return mk;
   });

@@ -1,5 +1,5 @@
 import { buildZip, readZip } from "../export/zipArchive";
-import { sectionBoxPlanes, type Model3DPin, type SavedViewpoint, type SectionState } from "./section";
+import { sectionBoxPlanes, type Model3DPin, type Model3DPinComment, type SavedViewpoint, type SectionState } from "./section";
 import type { Box3 } from "./camera";
 
 const utf8Enc = new TextEncoder();
@@ -28,6 +28,32 @@ function tagText(xml: string, tag: string): string | undefined {
   return m ? decodeXml(m[1]!.trim()) : undefined;
 }
 
+function parseBcfComments(markupXml: string): Model3DPinComment[] {
+  const comments: Model3DPinComment[] = [];
+  const blockRe = /<Comment\b([^>]*)>([\s\S]*?)<\/Comment>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = blockRe.exec(markupXml)) !== null) {
+    const attrs = m[1] ?? "";
+    let body = m[2] ?? "";
+    // BCF nests <Comment>text</Comment> inside <Comment Guid="...">...</Comment>.
+    // When the outer regex stopped at the inner </Comment>, extend to the next closing tag.
+    if (/<Comment(?:\s[^>]*)?>/i.test(body)) {
+      const closeAfter = markupXml.indexOf("</Comment>", blockRe.lastIndex);
+      if (closeAfter !== -1) {
+        body = markupXml.slice(m.index + m[0].indexOf(">") + 1, closeAfter);
+        blockRe.lastIndex = closeAfter + "</Comment>".length;
+      }
+    }
+    const id = /Guid="([^"]+)"/i.exec(attrs)?.[1] ?? `bcf-cmt-${comments.length + 1}`;
+    const author = tagText(body, "Author") ?? "Reviewer";
+    const date = tagText(body, "Date") ?? "";
+    const innerText = tagText(body, "Comment") ?? decodeXml(body.replace(/<[^>]+>/g, "").trim());
+    if (!innerText) continue;
+    comments.push({ id, author, date, text: innerText });
+  }
+  return comments;
+}
+
 function makeGuid(seed: string, idx: number): string {
   const clean = seed.replace(/[^a-zA-Z0-9]/g, "").toLowerCase().padEnd(12, "0").slice(0, 12);
   const hexIdx = (idx + 1).toString(16).padStart(8, "0");
@@ -46,16 +72,17 @@ function decodePngDataUrl(src: string | undefined): Uint8Array | null {
   return bytes;
 }
 
-/** Export Redline 3D Issue Pins into a BCF 2.1 `.bcfzip` archive readable by Revit/Solibri/Navisworks/Draft. */
+/** Export Redline 3D Issue Pins into a BCF 2.1 or 3.0 `.bcfzip` archive readable by Revit/Solibri/Navisworks/Draft. */
 export function exportPinsToBcfZip(
   pins: readonly Model3DPin[],
-  opts: { modelName?: string; viewpoints?: readonly SavedViewpoint[]; section?: SectionState; modelBox?: Box3 } = {},
+  opts: { modelName?: string; viewpoints?: readonly SavedViewpoint[]; section?: SectionState; modelBox?: Box3; version?: "2.1" | "3.0" } = {},
 ): Uint8Array {
+  const bcfVer = opts.version === "3.0" ? "3.0" : "2.1";
   const entries: { name: string; data: Uint8Array }[] = [
     {
       name: "bcf.version",
       data: utf8Enc.encode(
-        '<?xml version="1.0" encoding="UTF-8"?>\n<Version VersionId="2.1" xsi:noNamespaceSchemaLocation="version.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\n  <DetailedVersion>2.1</DetailedVersion>\n</Version>\n',
+        `<?xml version="1.0" encoding="UTF-8"?>\n<Version VersionId="${bcfVer}" xsi:noNamespaceSchemaLocation="version.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\n  <DetailedVersion>${bcfVer}</DetailedVersion>\n</Version>\n`,
       ),
     },
   ];
@@ -75,16 +102,32 @@ export function exportPinsToBcfZip(
       opts.modelName ? `Model: ${opts.modelName}` : "",
     ].filter(Boolean);
 
-    const commentXml = pin.notes
-      ? [
-          `  <Comment Guid="${escapeXml(makeGuid(`cmt-${pin.id}`, idx))}">`,
-          `    <Date>${escapeXml(createdIso)}</Date>`,
-          `    <Author>${escapeXml(pin.author || "Redline")}</Author>`,
-          `    <Comment>${escapeXml(pin.notes)}</Comment>`,
+    const commentItems: Model3DPinComment[] =
+      pin.comments && pin.comments.length > 0
+        ? pin.comments
+        : pin.notes
+          ? [
+              {
+                id: makeGuid(`cmt-${pin.id}`, idx),
+                author: pin.author || "Redline",
+                date: createdIso,
+                text: pin.notes,
+              },
+            ]
+          : [];
+    const commentXml = commentItems
+      .map((cmt, cIdx) => {
+        const cGuid = cmt.id.includes("-") && cmt.id.length >= 16 ? cmt.id : makeGuid(`cmt-${pin.id}-${cIdx}`, idx);
+        return [
+          `  <Comment Guid="${escapeXml(cGuid)}">`,
+          `    <Date>${escapeXml(cmt.date || createdIso)}</Date>`,
+          `    <Author>${escapeXml(cmt.author || pin.author || "Redline")}</Author>`,
+          `    <Comment>${escapeXml(cmt.text)}</Comment>`,
           `    <Viewpoint Guid="${escapeXml(vpGuid)}" />`,
           "  </Comment>",
-        ].join("\n")
-      : "";
+        ].join("\n");
+      })
+      .join("\n");
 
     const markupXml = [
       '<?xml version="1.0" encoding="UTF-8"?>',
@@ -95,6 +138,7 @@ export function exportPinsToBcfZip(
       `    <CreationDate>${escapeXml(createdIso)}</CreationDate>`,
       `    <CreationAuthor>${escapeXml(pin.author || "Redline")}</CreationAuthor>`,
       `    <Description>${escapeXml(descParts.join(" | "))}</Description>`,
+      ...(bcfVer === "3.0" ? [`    <Priority>Normal</Priority>`, `    <AssignedTo>${escapeXml(pin.author || "Unassigned")}</AssignedTo>`] : []),
       "  </Topic>",
       ...(commentXml ? [commentXml] : []),
       `  <Viewpoints Guid="${escapeXml(vpGuid)}">`,
@@ -182,7 +226,8 @@ export async function importPinsFromBcfZip(bytes: Uint8Array): Promise<Model3DPi
     const statusRaw = /TopicStatus="([^"]+)"/i.exec(attrs)?.[1] ?? "Open";
     const guid = /Guid="([^"]+)"/i.exec(attrs)?.[1] ?? folder;
     const title = tagText(rec.markup, "Title") || `BCF Issue ${out.length + 1}`;
-    const desc = tagText(rec.markup, "Description") || tagText(rec.markup, "Comment");
+    const comments = parseBcfComments(rec.markup);
+    const desc = tagText(rec.markup, "Description") || comments[0]?.text;
     const author = tagText(rec.markup, "CreationAuthor");
     const refLink = tagText(rec.markup, "ReferenceLink");
     const createdStr = tagText(rec.markup, "CreationDate");
@@ -209,6 +254,7 @@ export async function importPinsFromBcfZip(bytes: Uint8Array): Promise<Model3DPi
       pos,
       ...(elementId ? { elementId } : {}),
       ...(author ? { author } : {}),
+      ...(comments.length > 0 ? { comments } : {}),
       createdAt,
     });
   }

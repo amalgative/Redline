@@ -381,7 +381,7 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
         <header className="modal-head">
           <strong>{editing ? "Edit Custom Tool" : "Create Custom Tool"}</strong>
         </header>
-        <div className="modal-body">
+        <div className="modal-body dlg-body dlg-form">
           <div className="stp-preview-box">
             <ToolSwatch tool={builtDraft} size={96} />
           </div>
@@ -469,45 +469,45 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
           {isMeasure && (
             <div className="frow">
               <span>Estimating defaults</span>
-              <div className="pnl-actions" style={{ flexWrap: "wrap" }}>
+              <div className="dlg-row-inline--wrap">
                 <input
                   type="number"
+                  className="dlg-num-xs"
                   min={0}
                   step="any"
                   value={unitCostStr}
                   placeholder="Unit $"
                   aria-label="Default Unit Cost ($)"
-                  style={{ width: 78 }}
                   onChange={(e) => setUnitCostStr(e.target.value)}
                 />
                 <input
                   type="number"
+                  className="dlg-num-xs"
                   min={0}
                   step="any"
                   value={wastePctStr}
                   placeholder="Waste %"
                   aria-label="Default Waste %"
-                  style={{ width: 74 }}
                   onChange={(e) => setWastePctStr(e.target.value)}
                 />
                 <input
                   type="number"
+                  className="dlg-num-xs"
                   min={0}
                   step="any"
                   value={laborHrsStr}
                   placeholder="Lab hrs"
                   aria-label="Default Labor Hrs/Unit"
-                  style={{ width: 74 }}
                   onChange={(e) => setLaborHrsStr(e.target.value)}
                 />
                 <input
                   type="number"
+                  className="dlg-num-xs"
                   min={0}
                   step="any"
                   value={laborRateStr}
                   placeholder="Lab $/hr"
                   aria-label="Default Labor Rate ($)"
-                  style={{ width: 78 }}
                   onChange={(e) => setLaborRateStr(e.target.value)}
                 />
               </div>
@@ -516,7 +516,7 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
 
           <div className="frow">
             <span>{baseTool === "text" ? "Text / Border color" : "Stroke color"}</span>
-            <div className="pnl-actions">
+            <div className="dlg-row-inline--wrap">
               {PALETTE_SWATCHES.map((c) => (
                 <button
                   key={c}
@@ -534,13 +534,13 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
                 onChange={(e) => setStrokeColor(e.target.value)}
               />
               {supportsNoStroke && (
-                <label className="pnl-actions">
+                <label className="dlg-check">
                   <input
                     type="checkbox"
                     checked={noStroke}
                     onChange={(e) => setNoStroke(e.target.checked)}
                   />
-                  <span className="hint">No outline</span>
+                  <span>No outline</span>
                 </label>
               )}
             </div>
@@ -549,9 +549,10 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
           {!noStroke && (
             <label className="frow">
               <span>Stroke width &amp; opacity</span>
-              <div className="pnl-actions">
+              <div className="dlg-row-inline">
                 <input
                   type="number"
+                  className="dlg-num-sm"
                   min={0.5}
                   max={24}
                   step={0.5}
@@ -562,6 +563,7 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
                 <span className="hint">pt</span>
                 <input
                   type="number"
+                  className="dlg-num-sm"
                   min={10}
                   max={100}
                   step={5}
@@ -621,14 +623,14 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
           {supportsFill && (
             <div className="frow">
               <span>Fill</span>
-              <div className="pnl-actions">
-                <label className="pnl-actions">
+              <div className="dlg-row-inline--wrap">
+                <label className="dlg-check">
                   <input
                     type="checkbox"
                     checked={hasFill}
                     onChange={(e) => setHasFill(e.target.checked)}
                   />
-                  <span className="hint">Enabled</span>
+                  <span>Enabled</span>
                 </label>
                 {hasFill && (
                   <>
@@ -650,6 +652,7 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
                     />
                     <input
                       type="number"
+                      className="dlg-num-sm"
                       min={5}
                       max={100}
                       step={5}
@@ -667,7 +670,7 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
           {supportsHatch && (
             <label className="frow">
               <span>Hatch pattern</span>
-              <div className="pnl-actions">
+              <div className="dlg-row-inline">
                 <Select<string>
                   value={hatch}
                   ariaLabel="Hatch pattern"
@@ -678,6 +681,7 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
                   <>
                     <input
                       type="number"
+                      className="dlg-num-sm"
                       min={0.25}
                       max={4}
                       step={0.25}
@@ -700,9 +704,10 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
               </label>
               <div className="frow">
                 <span>Text size &amp; style</span>
-                <div className="pnl-actions">
+                <div className="dlg-row-inline">
                   <input
                     type="number"
+                    className="dlg-num-xs"
                     min={6}
                     max={96}
                     step={1}

@@ -1,6 +1,7 @@
+import { useState } from "react";
 import { Toggle } from "./common/Toggle";
 import { Select } from "./common/Select";
-import { hasTauri, pickSaveAnyFile, writeTextFile } from "../ipc/commands";
+import { hasTauri, pickSaveAnyFile, saveTextViaPicker, writeTextFile } from "../ipc/commands";
 import { nativeSaveDirectoryAvailable } from "../ipc/browserFiles";
 import { useSettingsStore } from "../state/settingsStore";
 import { useSetsStore } from "../state/setsStore";
@@ -9,8 +10,10 @@ import { conductor } from "../engine/conductor/conductor";
 import {
   buildMacroBatchReportCsv,
   buildMacroBatchReportJson,
+  dryRunMacroBatch,
   effectStepNote,
   macroBatchProblem,
+  type MacroBatchDryRunReport,
   type MacroBatchFileResult,
 } from "../engine/batch/batchMacro";
 import { parseMacro } from "../engine/macro/macro";
@@ -95,6 +98,7 @@ export function MacroRunnerDialog({
 }: Props) {
   const savedMacros = useSettingsStore((s) => s.settings.savedMacros);
   const openSet = useSetsStore((s) => s.set);
+  const [dryRun, setDryRun] = useState<MacroBatchDryRunReport | null>(null);
   const openSetDocCount = openSet
     ? new Set(openSet.entries.map((e) => e.path || e.docId || e.fileName)).size
     : 0;
@@ -120,14 +124,14 @@ export function MacroRunnerDialog({
 
   return (
     <div className="modal-backdrop" onClick={running ? undefined : onClose}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label="Run a Macro over Many PDFs" onClick={(e) => e.stopPropagation()}>
+      <div className="modal dlg-modal--sm" role="dialog" aria-modal="true" aria-label="Run a Macro over Many PDFs" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
           <strong>Run a Macro over Many PDFs</strong>
         </header>
-        <div className="modal-body">
-          <label className="frow">
+        <div className="modal-body dlg-body dlg-form">
+          <div className="frow">
             <span>Files</span>
-            <span className="pnl-btnrow" style={{ flexWrap: "wrap" }}>
+            <span className="dlg-row-inline--wrap">
               <button className="tool" onClick={onPickFiles} disabled={!available || !!running}>
                 Choose PDFs…
               </button>
@@ -154,7 +158,7 @@ export function MacroRunnerDialog({
                 </button>
               )}
             </span>
-          </label>
+          </div>
           {/* ⚠ The degrade is scoped to the half that needs a filesystem, and it
               says WHY rather than merely that something is unavailable — an
               empty dialog and one with dead controls both satisfy "it opened",
@@ -189,9 +193,9 @@ export function MacroRunnerDialog({
             </label>
           )}
 
-          <label className="frow">
+          <div className="frow">
             <span>Macro</span>
-            <span style={{ display: "inline-flex", gap: 6 }}>
+            <span className="dlg-row-inline--wrap">
               {onOpenScriptManager && (
                 <button className="tool" onClick={() => { onClose(); onOpenScriptManager(); }} disabled={!!running}>
                   Manage Scripts…
@@ -202,8 +206,22 @@ export function MacroRunnerDialog({
                   Load…
                 </button>
               )}
+              {macro && (
+                <button
+                  type="button"
+                  className="tool"
+                  data-testid="macro-export-json-btn"
+                  disabled={!!running}
+                  onClick={() => {
+                    const slug = macro.name.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-|-$/g, "") || "script";
+                    void saveTextViaPicker(`${slug}.macro.json`, "json", JSON.stringify(macro, null, 2) + "\n", "application/json");
+                  }}
+                >
+                  Export .json
+                </button>
+              )}
             </span>
-          </label>
+          </div>
           <textarea
             className="pnl-textarea"
             rows={6}
@@ -231,12 +249,63 @@ export function MacroRunnerDialog({
                   would throw away the property the format was chosen for. */}
               <ul className="pnl-list">
                 {macro.steps.map((s, i) => (
-                  <li key={`${i}-${s.name}`}>
-                    {i + 1}. {s.name}
-                    {conductor.has(s.name) ? "" : " — this build has no such action"}
+                  <li key={`${i}-${s.name}`} style={s.disabled ? { opacity: 0.55 } : undefined}>
+                    <span className="dlg-row-inline">
+                      <input
+                        type="checkbox"
+                        checked={!s.disabled}
+                        disabled={!!running}
+                        aria-label={`Enable step ${i + 1}`}
+                        onChange={() => {
+                          const nextSteps = macro.steps.map((st, idx) =>
+                            idx === i ? { ...st, ...(st.disabled ? { disabled: undefined } : { disabled: true }) } : st,
+                          );
+                          onMacroText(JSON.stringify({ ...macro, steps: nextSteps }, null, 2));
+                        }}
+                      />
+                      <span className="dlg-grow">
+                        {i + 1}. {s.name}
+                        {s.disabled ? " (skipped)" : ""}
+                        {conductor.has(s.name) ? "" : " — this build has no such action"}
+                      </span>
+                      <button
+                        type="button"
+                        className="tool"
+                        disabled={!!running || i === 0}
+                        aria-label={`Move step ${i + 1} up`}
+                        onClick={() => {
+                          const nextSteps = [...macro.steps];
+                          [nextSteps[i - 1], nextSteps[i]] = [nextSteps[i]!, nextSteps[i - 1]!];
+                          onMacroText(JSON.stringify({ ...macro, steps: nextSteps }, null, 2));
+                        }}
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        className="tool"
+                        disabled={!!running || i === macro.steps.length - 1}
+                        aria-label={`Move step ${i + 1} down`}
+                        onClick={() => {
+                          const nextSteps = [...macro.steps];
+                          [nextSteps[i], nextSteps[i + 1]] = [nextSteps[i + 1]!, nextSteps[i]!];
+                          onMacroText(JSON.stringify({ ...macro, steps: nextSteps }, null, 2));
+                        }}
+                      >
+                        ↓
+                      </button>
+                    </span>
                   </li>
                 ))}
               </ul>
+              {dryRun && (
+                <div className="dlg-card" data-testid="macro-dry-run-report">
+                  <p className="hint" style={{ margin: 0 }}>
+                    <strong>Dry Run:</strong> {dryRun.activeSteps.length} active, {dryRun.skippedSteps.length} skipped across{" "}
+                    {dryRun.targetCount} target(s).
+                  </p>
+                </div>
+              )}
             </>
           )}
 
@@ -296,10 +365,10 @@ export function MacroRunnerDialog({
 
           {results && (
             <div data-testid="macro-batch-report" className="opt-list">
-              <div className="pnl-toolbar" style={{ justifyContent: "space-between", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+              <div className="dlg-toolbar">
                 <strong>{summary}</strong>
                 {macro && (
-                  <div className="pnl-btnrow">
+                  <div className="dlg-row-inline">
                     <button
                       type="button"
                       className="tool"
@@ -338,7 +407,7 @@ export function MacroRunnerDialog({
                     {r.durationMs !== undefined ? ` (${r.durationMs} ms)` : ""}
                     {r.error ? ` — ${r.error}` : r.note ? ` — ${r.note}` : ""}
                     {r.steps.length > 0 && (
-                      <div className="hint" style={{ marginTop: 2 }}>
+                      <div className="dlg-foot-meta">
                         {r.steps.map((s) => `${s.ok ? "✓" : "✕"} ${s.index + 1}.${s.name}`).join(" · ")}
                       </div>
                     )}
@@ -359,6 +428,18 @@ export function MacroRunnerDialog({
               {results ? "Close" : "Cancel"}
             </button>
           )}
+          <button
+            type="button"
+            className="tool"
+            data-testid="macro-dry-run-btn"
+            disabled={!macro || !!running}
+            onClick={() => {
+              if (!macro) return;
+              setDryRun(dryRunMacroBatch(macro, files.length ? files : ["Active document"], (n) => conductor.has(n)));
+            }}
+          >
+            Dry Run
+          </button>
           <button
             className="btn"
             onClick={onRun}

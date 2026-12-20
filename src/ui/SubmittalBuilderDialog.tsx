@@ -1,5 +1,15 @@
-import { useRef, useState } from "react";
-import { buildSubmittalPackage, type SubmittalItem } from "../engine/documents/submittalPackage";
+import { useEffect, useRef, useState } from "react";
+import {
+  OM_CATEGORY_LABELS,
+  buildSubmittalPackage,
+  type OmBinderCategory,
+  type SubmittalItem,
+} from "../engine/documents/submittalPackage";
+import {
+  SUBMITTAL_REVIEW_PRESETS,
+  type SubmittalReviewAction,
+} from "../engine/symbols/submittalStamps";
+import { Select } from "./common/Select";
 import { currentAuthor } from "../state/authorStore";
 import { pickSavePdf, writeFileBytes } from "../ipc/commands";
 import { bus } from "../ipc/bus";
@@ -8,13 +18,19 @@ import { useT } from "./useT";
 
 interface Props {
   open: boolean;
+  initialMode?: "submittal" | "om-turnover";
   onDone: (msg: string) => void;
   onError: (msg: string) => void;
   onClose: () => void;
 }
 
-export function SubmittalBuilderDialog({ open, onDone, onError, onClose }: Props) {
+const OM_CATEGORY_OPTIONS: { value: OmBinderCategory; label: string }[] = (
+  Object.entries(OM_CATEGORY_LABELS) as [OmBinderCategory, string][]
+).map(([value, label]) => ({ value, label }));
+
+export function SubmittalBuilderDialog({ open, initialMode = "submittal", onDone, onError, onClose }: Props) {
   const tr = useT();
+  const [binderMode, setBinderMode] = useState<"submittal" | "om-turnover">(initialMode);
   const [projectTitle, setProjectTitle] = useState("Project Submittal Package");
   const [submittalNumber, setSubmittalNumber] = useState("01");
   const [preparedBy, setPreparedBy] = useState(() => currentAuthor() || "");
@@ -22,13 +38,27 @@ export function SubmittalBuilderDialog({ open, onDone, onError, onClose }: Props
   const [includeToc, setIncludeToc] = useState(true);
   const [includeFooters, setIncludeFooters] = useState(true);
   const [includeBookmarks, setIncludeBookmarks] = useState(true);
+  const [includeTransmittal, setIncludeTransmittal] = useState(false);
+  const [txTo, setTxTo] = useState("");
+  const [txContract, setTxContract] = useState("");
+  const [txAction, setTxAction] = useState<SubmittalReviewAction>("approved-as-noted");
+  const [txComments, setTxComments] = useState("");
+  const [buildingName, setBuildingName] = useState("");
+  const [ownerName, setOwnerName] = useState("");
+  const [includeReturnToToc, setIncludeReturnToToc] = useState(true);
   const [items, setItems] = useState<SubmittalItem[]>([]);
   const [busy, setBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useModalEscape(open && !busy, onClose);
 
+  useEffect(() => {
+    if (open) setBinderMode(initialMode);
+  }, [open, initialMode]);
+
   if (!open) return null;
+
+  const dialogTitle = binderMode === "om-turnover" ? "Build O&M Turnover Binder" : tr("submittal.title");
 
   const handleFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -73,10 +103,33 @@ export function SubmittalBuilderDialog({ open, onDone, onError, onClose }: Props
         projectTitle,
         submittalNumber,
         preparedBy,
+        binderMode,
         includeCover,
         includeToc,
         includeFooters,
         includeBookmarks,
+        ...(includeTransmittal
+          ? {
+              transmittal: {
+                includeTransmittalCover: true,
+                to: txTo,
+                from: preparedBy,
+                contractNo: txContract,
+                reviewAction: txAction,
+                reviewerName: preparedBy,
+                reviewerComments: txComments,
+              },
+            }
+          : {}),
+        ...(binderMode === "om-turnover"
+          ? {
+              omMetadata: {
+                buildingName,
+                ownerName,
+                includeReturnToTocLinks: includeReturnToToc,
+              },
+            }
+          : {}),
         items,
       });
       const safeName = `${(projectTitle || "submittal").replace(/[^a-zA-Z0-9._-]+/g, "_")}.pdf`;
@@ -107,18 +160,39 @@ export function SubmittalBuilderDialog({ open, onDone, onError, onClose }: Props
   return (
     <div className="modal-backdrop" onClick={() => !busy && onClose()}>
       <div
-        className="modal modal-wide"
+        className="modal modal-wide modal-wide--auto"
         data-testid="submittal-builder-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label={tr("submittal.title")}
+        aria-label={dialogTitle}
         onClick={(e) => e.stopPropagation()}
       >
         <header className="modal-head">
-          <strong>{tr("submittal.title")}</strong>
-          <span className="hint">{items.length} file(s) queued</span>
+          <strong>{dialogTitle}</strong>
         </header>
-        <div className="modal-body" style={{ display: "grid", gap: 10 }}>
+        <div className="modal-body dlg-body dlg-form">
+          <div className="pnl-sig-tabs" role="tablist" aria-label="Binder mode">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={binderMode === "submittal"}
+              className={`tool${binderMode === "submittal" ? " sel" : ""}`}
+              data-testid="binder-mode-submittal"
+              onClick={() => setBinderMode("submittal")}
+            >
+              Submittal Package
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={binderMode === "om-turnover"}
+              className={`tool${binderMode === "om-turnover" ? " sel" : ""}`}
+              data-testid="binder-mode-om"
+              onClick={() => setBinderMode("om-turnover")}
+            >
+              O&amp;M Turnover Binder
+            </button>
+          </div>
           <label className="frow">
             <span>Project Title</span>
             <input
@@ -147,35 +221,95 @@ export function SubmittalBuilderDialog({ open, onDone, onError, onClose }: Props
             />
           </label>
 
-          <div className="pnl-btnrow">
-            <label className="frow">
-              <input type="checkbox" checked={includeCover} onChange={(e) => setIncludeCover(e.target.checked)} />
-              <span>Cover Sheet</span>
-            </label>
-            <label className="frow">
-              <input type="checkbox" checked={includeToc} onChange={(e) => setIncludeToc(e.target.checked)} />
-              <span>Clickable TOC</span>
-            </label>
-            <label className="frow">
-              <input type="checkbox" checked={includeFooters} onChange={(e) => setIncludeFooters(e.target.checked)} />
-              <span>Page Footers</span>
-            </label>
-            <label className="frow">
-              <input
-                type="checkbox"
-                checked={includeBookmarks}
-                onChange={(e) => setIncludeBookmarks(e.target.checked)}
-              />
-              <span>Outline Bookmarks</span>
-            </label>
+          <div className="dlg-section">
+            <div className="dlg-check-grid">
+              <label className="dlg-check">
+                <input type="checkbox" checked={includeCover} onChange={(e) => setIncludeCover(e.target.checked)} />
+                <span>Cover Sheet</span>
+              </label>
+              <label className="dlg-check">
+                <input type="checkbox" checked={includeToc} onChange={(e) => setIncludeToc(e.target.checked)} />
+                <span>Clickable TOC</span>
+              </label>
+              <label className="dlg-check">
+                <input type="checkbox" checked={includeFooters} onChange={(e) => setIncludeFooters(e.target.checked)} />
+                <span>Page Footers</span>
+              </label>
+              <label className="dlg-check">
+                <input
+                  type="checkbox"
+                  checked={includeBookmarks}
+                  onChange={(e) => setIncludeBookmarks(e.target.checked)}
+                />
+                <span>Outline Bookmarks</span>
+              </label>
+              <label className="dlg-check">
+                <input
+                  type="checkbox"
+                  data-testid="submittal-transmittal-toggle"
+                  checked={includeTransmittal}
+                  onChange={(e) => setIncludeTransmittal(e.target.checked)}
+                />
+                <span>Transmittal Cover Sheet</span>
+              </label>
+              {binderMode === "om-turnover" && (
+                <label className="dlg-check">
+                  <input
+                    type="checkbox"
+                    checked={includeReturnToToc}
+                    onChange={(e) => setIncludeReturnToToc(e.target.checked)}
+                  />
+                  <span>Return-to-TOC Links</span>
+                </label>
+              )}
+            </div>
           </div>
 
-          <div className="sigreq-card">
+          {includeTransmittal && (
+            <div className="dlg-card" data-testid="submittal-transmittal-card">
+              <label className="frow">
+                <span>To</span>
+                <input type="text" value={txTo} placeholder="Architect / Owner / GC" onChange={(e) => setTxTo(e.target.value)} />
+              </label>
+              <label className="frow">
+                <span>Contract No.</span>
+                <input type="text" value={txContract} placeholder="Optional contract ID" onChange={(e) => setTxContract(e.target.value)} />
+              </label>
+              <label className="frow">
+                <span>Review Action</span>
+                <Select<SubmittalReviewAction>
+                  value={txAction}
+                  ariaLabel="Review Action"
+                  onChange={setTxAction}
+                  options={SUBMITTAL_REVIEW_PRESETS.map((p) => ({ value: p.action, label: p.label }))}
+                />
+              </label>
+              <label className="frow">
+                <span>Comments</span>
+                <input type="text" value={txComments} placeholder="Optional reviewer note" onChange={(e) => setTxComments(e.target.value)} />
+              </label>
+            </div>
+          )}
+
+          {binderMode === "om-turnover" && (
+            <div className="dlg-card" data-testid="om-metadata-card">
+              <label className="frow">
+                <span>Building / Facility</span>
+                <input type="text" value={buildingName} placeholder="Facility name" onChange={(e) => setBuildingName(e.target.value)} />
+              </label>
+              <label className="frow">
+                <span>Owner</span>
+                <input type="text" value={ownerName} placeholder="Owner organization" onChange={(e) => setOwnerName(e.target.value)} />
+              </label>
+            </div>
+          )}
+
+          <div className="dlg-card">
             <div className="sigreq-row">
               <strong>Submittal Sections ({items.length})</strong>
               <button
                 type="button"
-                className="pnl-btn pnl-btn--sm"
+                className="tool"
                 data-testid="submittal-add-files"
                 onClick={() => fileInputRef.current?.click()}
               >
@@ -186,7 +320,7 @@ export function SubmittalBuilderDialog({ open, onDone, onError, onClose }: Props
                 type="file"
                 multiple
                 accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.md,.html,.csv,.dxf,.svg"
-                style={{ display: "none" }}
+                className="pnl-hidden-file"
                 onChange={(e) => {
                   void handleFiles(e.target.files);
                   e.target.value = "";
@@ -211,6 +345,14 @@ export function SubmittalBuilderDialog({ open, onDone, onError, onClose }: Props
                     value={it.title}
                     onChange={(e) => updateItem(idx, { title: e.target.value })}
                   />
+                  {binderMode === "om-turnover" && (
+                    <Select<OmBinderCategory>
+                      value={it.category ?? "om-manual"}
+                      ariaLabel="O&M Category"
+                      onChange={(cat) => updateItem(idx, { category: cat })}
+                      options={OM_CATEGORY_OPTIONS}
+                    />
+                  )}
                   <button
                     type="button"
                     className="tool"
@@ -238,10 +380,11 @@ export function SubmittalBuilderDialog({ open, onDone, onError, onClose }: Props
           </div>
         </div>
         <footer className="modal-foot">
+          <span className="dlg-foot-meta">{items.length} file(s) queued</span>
+          <span className="spacer" />
           <button type="button" className="tool" disabled={busy} onClick={onClose}>
             {tr("submittal.cancel")}
           </button>
-          <span className="spacer" />
           <button
             type="button"
             className="tool"

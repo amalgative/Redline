@@ -4,6 +4,8 @@ import { pageSnapshotDataUrl } from "../../engine/pages/pageSnapshot";
 import { ocrEngine, ocrPage, type OcrEngineReport } from "../../ipc/commands";
 import { useConfirmStore } from "../../state/confirmStore";
 import { useDocumentsStore } from "../../state/documentsStore";
+import { pdfaFontSourceNow } from "../../state/fontStore";
+import { useOcrQueueStore } from "../../state/ocrQueueStore";
 import { useAppStore } from "../../state/store";
 import type { OcrPreviewResult, SheetSize } from "../ocrDialogModel";
 
@@ -104,20 +106,26 @@ export function useOcrActions({ setError, setNotice }: OcrActionsDeps) {
   }, [setError, setNotice]);
 
   const runOcrJob = useCallback(
-    async (o: { pages: number[]; lang: string; dpi: number; deskew: boolean }) => {
-      const docId = useDocumentsStore.getState().activeDocId;
+    async (o: { pages: number[]; lang: string; dpi: number; deskew: boolean; exportPdfA?: boolean }) => {
+      const activeDoc = useDocumentsStore.getState().getActive();
+      const docId = activeDoc?.id ?? null;
       const rt = docId ? docRegistry.get(docId) : null;
-      if (!docId || !rt) {
+      if (!docId || !rt || !activeDoc) {
         setError("Open a document before recognising its text.");
         return;
       }
-      const ac = new AbortController();
       try {
-        const [{ runOcr, describeOcr }, { appendTextLayer }] = await Promise.all([
+        const [{ describeOcr }, { createOcrQueueController, runOcrQueue }, { appendTextLayer }] = await Promise.all([
           import("../../engine/ocr/pipeline"),
+          import("../../engine/ocr/ocrQueue"),
           import("../../engine/ocr/textLayer"),
         ]);
-        const result = await runOcr(
+        const controller = createOcrQueueController();
+        useOcrQueueStore.getState().setJob(
+          { docId, docName: activeDoc.name, done: 0, total: o.pages.length, status: "running" },
+          controller,
+        );
+        const result = await runOcrQueue(
           o.pages,
           o.lang,
           {
@@ -144,17 +152,57 @@ export function useOcrActions({ setError, setNotice }: OcrActionsDeps) {
                 current: curPage,
                 total,
                 detail: `Page ${curPage} of ${total}`,
-                cancel: () => ac.abort(),
+                cancel: () => controller.cancelKeepingCompleted(),
               });
             },
             deskew: deskewDataUrl,
           },
-          { targetDpi: o.dpi, deskew: o.deskew, signal: ac.signal },
+          controller,
+          {
+            targetDpi: o.dpi,
+            deskew: o.deskew,
+            chunkSize: 5,
+            onChunkCommit: (completedPages) => {
+              useOcrQueueStore.getState().markPagesCompleted(docId, completedPages);
+            },
+            onStateChange: (prog) => {
+              useOcrQueueStore.getState().updateProgress(docId, prog.done, prog.total, prog.paused, prog.completedPages);
+            },
+          },
         );
-        setNotice(ac.signal.aborted ? "OCR cancelled — document left unchanged." : describeOcr(result));
+        let suffix = "";
+        if (o.exportPdfA && result.status === "done") {
+          const { convertToPdfA } = await import("../../engine/pdfa/convertPdfA");
+          const fonts = await pdfaFontSourceNow();
+          const pdfa = await convertToPdfA(new Uint8Array(rt.pdfBytes.slice(0)), {
+            producer: "Amalgative Redline",
+            nowMs: Date.now(),
+            fonts,
+            standard: "PDF/A-2b",
+          });
+          if (pdfa.status === "converted") {
+            const { pickSavePdf, writeFileBytes } = await import("../../ipc/commands");
+            const suggested = activeDoc.name.replace(/\.pdf$/i, "") + "-ocr-pdfa2b.pdf";
+            const dest = await pickSavePdf(suggested);
+            if (dest !== null) {
+              await writeFileBytes(dest || suggested, pdfa.bytes);
+              suffix = " Saved PDF/A-2b copy.";
+            }
+          } else if (pdfa.status === "refused") {
+            suffix = ` PDF/A-2b refused (${pdfa.document.join(", ") || "font issue"}).`;
+          } else {
+            suffix = " PDF/A-2b needs font substitution approval — use Save a Copy as PDF/A…";
+          }
+        }
+        setNotice(
+          result.status === "cancelled"
+            ? `OCR stopped — kept ${result.completedPages.length} completed page${result.completedPages.length === 1 ? "" : "s"}.`
+            : describeOcr(result) + suffix,
+        );
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
       } finally {
+        useOcrQueueStore.getState().setJob(null, null);
         const cur = useAppStore.getState().jobProgress;
         if (cur?.id === "ocr") useAppStore.getState().setJobProgress(null);
       }

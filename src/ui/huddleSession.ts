@@ -40,8 +40,9 @@ import { docRegistry } from "../engine/documents/registry";
 import { revealOnPage } from "../engine/viewport/revealOnPage";
 import { findLocalCopy, heldCopies, type OpenCandidate } from "./huddles/localCopy";
 import { diskCopies } from "./huddles/diskCopies";
-import type { Markup } from "../engine/scene/markup";
+import { markupBounds, newId, type Markup } from "../engine/scene/markup";
 import type { Layer } from "../engine/scene/layer";
+import { useSceneStore } from "../state/sceneStore";
 import { useSettingsStore } from "../state/settingsStore";
 import { useDocumentsStore } from "../state/documentsStore";
 import { useAppStore } from "../state/store";
@@ -665,20 +666,29 @@ export const currentHuddleSession = (): HuddleSession | null => session;
  * new stamp and wins — the person asserting intent, like "Add to room"), or just drop it
  * from the list. The report goes when its list is empty and the person dismisses it.
  */
-export function resolveLostEdit(docId: string, key: string, action: "restore" | "dismiss"): void {
+export function resolveLostEdit(docId: string, key: string, action: "restore" | "dismiss" | "keepBoth"): void {
   const room = useHuddleStore.getState().rooms[docId];
   const item = room?.merge?.lost.find((l) => l.key === key);
   if (!room?.merge || !item) return;
-  if (action === "restore" && rt) {
+  if ((action === "restore" || action === "keepBoth") && rt) {
     const scene = rt.bridge.read(room.localDocId);
     const op = item.mine;
     if (op.kind === "put") {
       const m = op.markup as unknown as Markup;
-      const at = scene.markups.findIndex((x) => x.id === m.id);
-      rt.bridge.setMarkups(room.localDocId, at === -1 ? [...scene.markups, m] : scene.markups.map((x, i) => (i === at ? m : x)));
-    } else if (op.kind === "delete") {
+      if (action === "keepBoth") {
+        const copy: Markup = {
+          ...m,
+          id: newId(),
+          comments: `${m.comments ? `${m.comments}\n` : ""}[Conflict copy]`,
+        };
+        rt.bridge.setMarkups(room.localDocId, [...scene.markups, copy]);
+      } else {
+        const at = scene.markups.findIndex((x) => x.id === m.id);
+        rt.bridge.setMarkups(room.localDocId, at === -1 ? [...scene.markups, m] : scene.markups.map((x, i) => (i === at ? m : x)));
+      }
+    } else if (op.kind === "delete" && action === "restore") {
       rt.bridge.setMarkups(room.localDocId, scene.markups.filter((x) => x.id !== op.id));
-    } else if (op.kind === "layers") {
+    } else if (op.kind === "layers" && action === "restore") {
       rt.bridge.setLayers(room.localDocId, op.layers as unknown as Layer[]);
     }
   }
@@ -870,8 +880,8 @@ export async function sendHuddleChat(
   return null;
 }
 
-/** Open and focus the Huddle document/page referenced by a chat message. */
-export async function jumpToHuddleChatRef(docId: string, page?: number): Promise<void> {
+/** Open and focus the Huddle document/page (and optional markup) referenced by a chat message. */
+export async function jumpToHuddleChatRef(docId: string, page?: number, markupId?: string): Promise<void> {
   const st = useHuddleStore.getState();
   let room = st.rooms[docId];
   if (!room) {
@@ -884,6 +894,14 @@ export async function jumpToHuddleChatRef(docId: string, page?: number): Promise
   if (ds.activeDocId !== room.localDocId) ds.setActiveDoc(room.localDocId);
   if (page !== undefined && Number.isInteger(page) && page >= 0) {
     useDocumentsStore.getState().setCurrentPage(room.localDocId, page);
+  }
+  if (markupId) {
+    const target = useSceneStore.getState().scenes[room.localDocId]?.markups.find((m) => m.id === markupId);
+    if (target) {
+      useSceneStore.getState().setSelection(room.localDocId, [markupId]);
+      useDocumentsStore.getState().setCurrentPage(room.localDocId, target.page);
+      revealOnPage({ docId: room.localDocId, page: target.page, rect: markupBounds(target), mode: "center" });
+    }
   }
 }
 

@@ -570,8 +570,25 @@ export function FileChooser({
         className="modal modal-wide filedlg"
         onClick={(ev) => ev.stopPropagation()}
         role="dialog"
+        aria-modal="true"
         aria-label={req.title}
         onKeyDown={(ev) => {
+          if (ev.key === "Tab") {
+            const nodes = [
+              ...ev.currentTarget.querySelectorAll<HTMLElement>(
+                'button:not(:disabled), a[href], input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+              ),
+            ].filter((el) => el.offsetParent !== null);
+            if (nodes.length > 0) {
+              const cur = nodes.indexOf(document.activeElement as HTMLElement);
+              const next = ev.shiftKey
+                ? cur <= 0 ? nodes.length - 1 : cur - 1
+                : cur < 0 || cur >= nodes.length - 1 ? 0 : cur + 1;
+              ev.preventDefault();
+              nodes[next]!.focus();
+            }
+            return;
+          }
           if (ev.key === "Escape") {
             /**
              * ⚠⚠ **Escape closes the INNERMOST thing open, not the dialog.**

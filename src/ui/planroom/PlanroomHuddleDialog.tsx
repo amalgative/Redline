@@ -75,7 +75,7 @@ export function PlanroomHuddleDialog({ files, pinned, onClose }: { files: Planro
 
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label="Start a Huddle from these drawings" data-testid="planroom-huddle" onClick={(e) => e.stopPropagation()}>
+      <div className="modal modal--huddle" role="dialog" aria-modal="true" aria-label="Start a Huddle from these drawings" data-testid="planroom-huddle" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head"><strong>Start a Huddle from these drawings</strong></header>
         {made === null ? (
           <div className="modal-body">

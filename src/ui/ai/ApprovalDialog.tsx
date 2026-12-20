@@ -1,5 +1,5 @@
-import { useEffect } from "react";
 import { useAiApprovalStore } from "../../state/aiApprovalStore";
+import { useModalEscape } from "../useModalEscape";
 
 /**
  * The approval gate's dialog (`spec_hard.md` §H1.3).
@@ -34,25 +34,19 @@ export function ApprovalDialog() {
   // turns — showing them stacked would let a click answer the wrong request.
   const pending = queue[0];
 
-  useEffect(() => {
-    if (!pending) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        decline(pending.id);
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [pending?.id, decline]);
+  useModalEscape(Boolean(pending), () => {
+    if (pending) decline(pending.id);
+  }, { ignoreOverlayCheck: true });
 
   if (!pending) return null;
 
   return (
     <div className="modal-backdrop">
       <div className="modal" role="dialog" aria-modal="true" aria-label="Action approval">
-        <div className="modal-body">
+        <header className="modal-head">
+          <strong>Action approval</strong>
+        </header>
+        <div className="modal-body dlg-body">
           <h4>The assistant wants to run an action</h4>
           <p className="hint">
             This is what it will run, with the values it chose — not what it said it would do.
@@ -98,7 +92,8 @@ export function ApprovalDialog() {
           )}
         </div>
 
-        <div className="btn-row">
+        <footer className="modal-foot">
+          <span className="spacer" />
           <button type="button" className="tool" onClick={() => decline(pending.id)}>
             Decline
           </button>
@@ -115,10 +110,10 @@ export function ApprovalDialog() {
           >
             Approve for this session
           </button>
-          <button type="button" className="tool" onClick={() => approve(pending.id)}>
+          <button type="button" className="btn" onClick={() => approve(pending.id)}>
             Approve once
           </button>
-        </div>
+        </footer>
       </div>
     </div>
   );

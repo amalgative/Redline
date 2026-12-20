@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer, useRef } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { DockviewPanelApi } from "dockview-react";
 import { useShell, type PanelId } from "../shell/ShellContext";
 import type { Edge } from "../../engine/settings/schema";
@@ -12,6 +12,7 @@ import { useSettingsStore } from "../../state/settingsStore";
 import { bus } from "../../ipc/bus";
 import { useHuddleStore } from "../huddleSession";
 import { usePlanroomStore } from "../planroomSession";
+import { getUnreadMentionsForRooms, useMentionInboxStore } from "../../state/mentionInboxStore";
 import { translatePanelTitle } from "../../engine/i18n/i18n";
 import { useLocale, useT } from "../useT";
 
@@ -47,6 +48,19 @@ export function ActivityBar({ api }: { api: DockviewPanelApi }) {
   const bgMenu = usePanelMenu();
   const huddleUnread = useHuddleStore((s) => s.chatUnread);
   const planroomUnread = usePlanroomStore((s) => s.chatUnread);
+  const huddleChat = useHuddleStore((s) => s.chat);
+  const planroomChat = usePlanroomStore((s) => s.chat);
+  const huddleSelf = useHuddleStore((s) => s.selfIdentity);
+  const planroomSelf = usePlanroomStore((s) => s.selfIdentity);
+  const seenMentionIds = useMentionInboxStore((s) => s.seenIds);
+  const cloudMentions = useMentionInboxStore((s) => s.cloudMentions);
+  const unreadMentions = useMemo(
+    () =>
+      getUnreadMentionsForRooms(huddleChat, planroomChat, huddleSelf, planroomSelf, seenMentionIds, {
+        cloudMentions,
+      }).unreadCount,
+    [huddleChat, planroomChat, huddleSelf, planroomSelf, seenMentionIds, cloudMentions],
+  );
 
   const ordered = useMemo(() => orderActivityPanels(order), [order]);
   const items = useMemo(
@@ -162,6 +176,27 @@ export function ActivityBar({ api }: { api: DockviewPanelApi }) {
     .filter(Boolean)
     .join(" ");
 
+  const [rovingIdx, setRovingIdx] = useState(0);
+
+  const onToolbarKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const buttons = [...(ref.current?.querySelectorAll<HTMLButtonElement>("button.tool-btn") ?? [])];
+    if (!buttons.length) return;
+    const prevKeys = orientation === "horizontal" ? ["ArrowLeft"] : ["ArrowUp"];
+    const nextKeys = orientation === "horizontal" ? ["ArrowRight"] : ["ArrowDown"];
+    const cur = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const activeIdx = cur >= 0 ? cur : Math.min(rovingIdx, buttons.length - 1);
+    let next = -1;
+    if (nextKeys.includes(e.key)) next = (activeIdx + 1) % buttons.length;
+    else if (prevKeys.includes(e.key)) next = (activeIdx - 1 + buttons.length) % buttons.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = buttons.length - 1;
+    if (next >= 0 && buttons[next]) {
+      e.preventDefault();
+      setRovingIdx(next);
+      buttons[next]!.focus();
+    }
+  };
+
   return (
     <div
       ref={ref}
@@ -170,26 +205,39 @@ export function ActivityBar({ api }: { api: DockviewPanelApi }) {
       role="toolbar"
       aria-label={t("bar.panels")}
       aria-orientation={orientation}
+      onKeyDown={onToolbarKeyDown}
       onContextMenu={bgMenu.open}
     >
-      {items.map((it) => {
+      {items.map((it, idx) => {
         // Only enabled items have a working drawer, so their id is a PanelId.
         const open = isPanelEnabled(it) && shell.isPanelOpen(it.id as PanelId);
         const unread = it.id === "collaboration" ? huddleUnread + planroomUnread : 0;
+        const mentionCount = it.id === "collaboration" ? unreadMentions : 0;
         const showBadge = !open && unread > 0;
+        const showMentionBadge = !open && mentionCount > 0;
         const label = translatePanelTitle(locale, it.id, it.label);
-        const ariaLabel = showBadge ? `${label} (${unread} unread)` : label;
+        const ariaLabel = showMentionBadge
+          ? `${label} (${mentionCount} mentions, ${unread} unread)`
+          : showBadge
+            ? `${label} (${unread} unread)`
+            : label;
         return (
           <Tooltip key={it.id} content={isPanelEnabled(it) ? label : `${label} — ${it.reason}`}>
             <button
               className={`tool-btn${open ? " active" : ""}`}
+              tabIndex={idx === Math.min(rovingIdx, items.length - 1) ? 0 : -1}
+              onFocus={() => setRovingIdx(idx)}
               onClick={() => isPanelEnabled(it) && shell.togglePanel(it.id as PanelId)}
               aria-disabled={!isPanelEnabled(it)}
               aria-pressed={open}
               aria-label={ariaLabel}
             >
               <PanelIcon id={it.id} />
-              {showBadge ? (
+              {showMentionBadge ? (
+                <span className="tool-btn-badge tool-btn-badge--mention" data-testid={`${it.id}-mention-badge`}>
+                  @{mentionCount > 99 ? "99+" : mentionCount}
+                </span>
+              ) : showBadge ? (
                 <span className="tool-btn-badge" data-testid={`${it.id}-unread-badge`}>
                   {unread > 99 ? "99+" : unread}
                 </span>

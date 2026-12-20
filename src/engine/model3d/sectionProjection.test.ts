@@ -71,3 +71,64 @@ test("projectSectionCutTo2D returns empty result cleanly when cut plane misses g
   assert.equal(missed.segmentsCount, 0);
   assert.equal(missed.markups.length, 0);
 });
+
+test("projectSectionCutTo2D supports X and Z cut axes and alignToModelBox registration", () => {
+  const part = makeBoxPart();
+  const box = { min: [0, 0, -10] as [number, number, number], max: [20, 4, 0] as [number, number, number] };
+
+  const xCut = projectSectionCutTo2D({
+    parts: [part],
+    box,
+    section: { ...DEFAULT_SECTION_STATE, xEnabled: true, xPct: 25 },
+    axis: "x",
+    page: 0,
+    pageSize: { width: 612, height: 792 },
+    layerId: null,
+    author: "Reviewer",
+  });
+  assert.equal(xCut.axis, "x");
+  assert.equal(xCut.cutElevation, 5);
+  assert.ok(xCut.segmentsCount >= 2);
+  assert.match(xCut.markups[0]!.comments ?? "", /X=5\.00/);
+
+  const zCut = projectSectionCutTo2D({
+    parts: [part],
+    box,
+    section: { ...DEFAULT_SECTION_STATE, zEnabled: true, zPct: 75 },
+    axis: "z",
+    page: 0,
+    pageSize: { width: 612, height: 792 },
+    layerId: null,
+    author: "Reviewer",
+  });
+  assert.equal(zCut.axis, "z");
+  assert.equal(zCut.cutElevation, -2.5);
+  assert.ok(zCut.segmentsCount >= 2);
+  assert.match(zCut.markups[0]!.comments ?? "", /Z=-2\.50/);
+
+  const aligned = projectSectionCutTo2D({
+    parts: [part],
+    box,
+    section: { ...DEFAULT_SECTION_STATE, yEnabled: true, yPct: 50 },
+    axis: "y",
+    alignToModelBox: true,
+    page: 0,
+    pageSize: { width: 612, height: 792 },
+    layerId: null,
+    author: "Reviewer",
+  });
+  const unaligned = projectSectionCutTo2D({
+    parts: [part],
+    box,
+    section: { ...DEFAULT_SECTION_STATE, yEnabled: true, yPct: 50 },
+    axis: "y",
+    alignToModelBox: false,
+    page: 0,
+    pageSize: { width: 612, height: 792 },
+    layerId: null,
+    author: "Reviewer",
+  });
+  const maxXAligned = Math.max(...aligned.markups.map((m) => (m.type === "line" ? Math.max(m.x1, m.x2) : 0)));
+  const maxXUnaligned = Math.max(...unaligned.markups.map((m) => (m.type === "line" ? Math.max(m.x1, m.x2) : 0)));
+  assert.ok(maxXAligned < maxXUnaligned - 50, "alignToModelBox should keep part in left half of full model box");
+});

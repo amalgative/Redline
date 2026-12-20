@@ -160,9 +160,9 @@ export function FlagPropertiesDialog({
             </label>
           )}
           {(onAddPhoto || onAddAudio || onAddVideo) && (
-            <div style={{ marginTop: 8, paddingTop: 8, borderTop: "1px solid var(--border)" }}>
+            <div className="dlg-section">
               {onAddPhoto && (
-                <div style={{ marginBottom: 8 }}>
+                <div className="dlg-body">
                   <div className="pnl-subhead">
                     <span>Site Photos</span>
                     {(flag.photos?.length ?? 0) > 0 && <span className="pnl-count">{flag.photos!.length}</span>}
@@ -172,7 +172,7 @@ export function FlagPropertiesDialog({
                     onCaptured={(ph) => onAddPhoto(flag, ph)}
                   />
                   {(flag.photos?.length ?? 0) > 0 && (
-                    <div className="pnl-photo-grid" style={{ marginTop: 6 }}>
+                    <div className="pnl-photo-grid">
                       {flag.photos!.map((ph) => (
                         <div key={ph.id} className="pnl-photo-card">
                           <img src={ph.src} alt={ph.caption || "Flag photo"} className="pnl-photo-thumb" />

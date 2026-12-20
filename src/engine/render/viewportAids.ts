@@ -248,7 +248,7 @@ export function drawSnapIndicator(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
-  kind: "grid" | "end" | "mid" | "center" | "corner" | "content" | "guide",
+  kind: "grid" | "end" | "mid" | "center" | "corner" | "content" | "guide" | "intersection",
   color: string,
 ): void {
   const r = 5;
@@ -268,6 +268,12 @@ export function drawSnapIndicator(
     ctx.closePath();
   } else if (kind === "center") {
     ctx.arc(x, y, r, 0, Math.PI * 2);
+  } else if (kind === "intersection") {
+    // Diagonal X cross for computed vector/markup intersections.
+    ctx.moveTo(x - r, y - r);
+    ctx.lineTo(x + r, y + r);
+    ctx.moveTo(x + r, y - r);
+    ctx.lineTo(x - r, y + r);
   } else if (kind === "guide") {
     // ⚠ A small cross, not a diamond: a guide snap is a point on a LINE, and the
     // line itself is drawn by `drawSnapGuide`. Reusing the corner diamond here

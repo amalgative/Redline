@@ -2,6 +2,12 @@ import { hasTauri } from "../../ipc/commands";
 import { KEYLESS_PROVIDERS, type ChatResponse, type ProviderId } from "./gateway";
 import { adapterFor } from "./providers/registry";
 import { setAiHost, type AiHost, type ChatSend } from "./runtime";
+import {
+  LOCAL_MODEL_DEFAULTS,
+  computeLocalRetryDelayMs,
+  isRetryableLocalError,
+  trimContextForLocalModel,
+} from "./localModelHealth";
 
 /**
  * The browser transport (§H1.2, browser half).
@@ -222,34 +228,48 @@ export function makeSend(deps: BrowserHostDeps): ChatSend {
 
     const adapter = adapterFor(ctx.provider);
     const url = joinUrl(ctx.baseUrl, adapter.path(req));
-    let res: Response;
-    try {
-      res = await deps.fetch(url, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(adapter.buildRequest(req)),
-      });
-    } catch (e) {
-      // ⚠⚠ THIS IS THE FAILURE THIS TRANSPORT ACTUALLY HITS, and the browser
-      // gives it the least useful message in the platform: `TypeError: Failed
-      // to fetch`, with no status, no body and nothing in it naming CORS.
-      //
-      // Verified against LM Studio on 2026-08-19: it answers a POST happily but
-      // sends no `Access-Control-Allow-Origin`, and 400s the OPTIONS preflight
-      // — and a preflight is compulsory here, because `content-type:
-      // application/json` is not a CORS-safelisted value. A page therefore
-      // cannot read the response even though the server produced one, which is
-      // why the Node-side test passed while the browser build could not work.
-      //
-      // The fix is the provider's own setting, not ours: LM Studio has a CORS
-      // toggle in its server panel, and Ollama takes `OLLAMA_ORIGINS`. Saying
-      // so is the difference between a one-line setting and an afternoon.
-      throw new Error(
-        `Could not reach ${ctx.provider} at ${url}. ${corsHint(ctx.provider)} ` +
-          `The underlying error carries no detail — a browser reports a blocked cross-origin ` +
-          `request and a genuinely unreachable server identically (${String(e)}).`,
-      );
+    const trimmedReq =
+      req.system.length > 0
+        ? {
+            ...req,
+            system: req.system.map((blk) =>
+              blk.text.length > LOCAL_MODEL_DEFAULTS.maxContextChars
+                ? { ...blk, text: trimContextForLocalModel(blk.text) }
+                : blk,
+            ),
+          }
+        : req;
+    const payload = JSON.stringify(adapter.buildRequest(trimmedReq));
+    let res: Response | null = null;
+    for (let attempt = 0; attempt <= LOCAL_MODEL_DEFAULTS.maxRetries; attempt++) {
+      try {
+        res = await deps.fetch(url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: payload,
+        });
+        if (!res.ok && attempt < LOCAL_MODEL_DEFAULTS.maxRetries && isRetryableLocalError(res.status, "")) {
+          await new Promise((r) => setTimeout(r, computeLocalRetryDelayMs(attempt)));
+          continue;
+        }
+        break;
+      } catch (e) {
+        const msg = String(e);
+        if (attempt < LOCAL_MODEL_DEFAULTS.maxRetries && isRetryableLocalError(0, msg)) {
+          await new Promise((r) => setTimeout(r, computeLocalRetryDelayMs(attempt)));
+          continue;
+        }
+        // ⚠⚠ THIS IS THE FAILURE THIS TRANSPORT ACTUALLY HITS, and the browser
+        // gives it the least useful message in the platform: `TypeError: Failed
+        // to fetch`, with no status, no body and nothing in it naming CORS.
+        throw new Error(
+          `Could not reach ${ctx.provider} at ${url}. ${corsHint(ctx.provider)} ` +
+            `The underlying error carries no detail — a browser reports a blocked cross-origin ` +
+            `request and a genuinely unreachable server identically (${msg}).`,
+        );
+      }
     }
+    if (!res) throw new Error(`Could not reach ${ctx.provider} at ${url}.`);
 
     if (!res.ok) {
       // ⚠ The body is included: a local provider's most common failure is

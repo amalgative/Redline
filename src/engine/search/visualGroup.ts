@@ -25,6 +25,8 @@ export interface AutoCountConfig {
   /** Markup author (e.g. from `currentAuthor()`). */
   author?: string;
   strokeWidth?: number;
+  /** Optional Takeoff Assembly ID linked to generated Count markups. */
+  assemblyId?: string;
 }
 
 /** Return visual hits whose ZNCC score is at or above `minScore` (0..1). */
@@ -114,6 +116,7 @@ function createCountMarkup(
     subject,
     ...(config.countStyle ? { countStyle: config.countStyle } : {}),
     ...(sharedGroupId ? { groupId: sharedGroupId } : {}),
+    ...(config.assemblyId ? { assemblyId: config.assemblyId } : {}),
     ...(label ? { custom: { [LABEL_KEY]: label } } : {}),
   };
 }

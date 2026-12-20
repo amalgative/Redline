@@ -34,7 +34,11 @@ import type { Presence } from "../ipc/collabProtocol";
 import type { ChatMessage } from "../ipc/huddleProtocol";
 import type { PlanroomHistory, PlanroomSession } from "../ipc/planroomClient";
 import { planroomControlRoom, planroomFileRoom, type PlanroomRole, type PlanroomStateFrame, type PlanroomSummary } from "../ipc/planroomProtocol";
+import { revealOnPage } from "../engine/viewport/revealOnPage";
+import { markupBounds, newId, type Markup } from "../engine/scene/markup";
+import type { Layer } from "../engine/scene/layer";
 import { useDocumentsStore } from "../state/documentsStore";
+import { useSceneStore } from "../state/sceneStore";
 import { colorForClient } from "./useCollabSession";
 import { setReadOnly } from "../state/readOnlyStore";
 import { setDocumentAuthor } from "../state/authorStore";
@@ -161,6 +165,8 @@ interface Binding {
   sync: CollabSync;
   stopSync: () => void;
   presence: PresenceSender;
+  /** Last reported page/cursor/selection so pointer moves never wipe selection and vice versa. */
+  last?: Partial<Presence>;
   queueKey: string;
   /** Resolved by the next `pong` — {@link flushFileRoom}'s proof the server read what went before it. */
   pongWaiters: (() => void)[];
@@ -427,6 +433,27 @@ export async function openPlanroomFile(fileId: string, version?: number): Promis
   return true;
 }
 
+function lookingPage(localDocId: string): number | undefined {
+  const ds = useDocumentsStore.getState();
+  if (ds.activeDocId !== localDocId) return undefined;
+  return ds.documents.find((d) => d.id === localDocId)?.currentPage;
+}
+
+function docPresence(clientId: string, localDocId: string, last?: Partial<Presence>, pointer = false): Presence {
+  const page = lookingPage(localDocId);
+  if (page === undefined) return presenceFor(clientId);
+  if (pointer && last) return { ...presenceFor(clientId), ...last, page: last.page ?? page } as Presence;
+  return { ...presenceFor(clientId), ...(last?.selection ? { selection: last.selection } : {}), page } as Presence;
+}
+
+function reportPlanroomLooking(): void {
+  const rooms = usePlanroomStore.getState().rooms;
+  for (const [fileId, b] of bindings) {
+    const local = rooms[fileId]?.localDocId;
+    if (local) b.presence.update(docPresence(b.clientId, local, b.last));
+  }
+}
+
 function bindRoom(fileId: string, localDocId: string, version: number): void {
   const r = rt!;
   const s = session!;
@@ -483,7 +510,8 @@ function bindRoom(fileId: string, localDocId: string, version: number): void {
       clientId,
       token: s.ticket,
       tokenFor: () => session?.ticket ?? "",
-      presence: presenceFor(clientId),
+      presence: docPresence(clientId, localDocId),
+      presenceFor: () => docPresence(clientId, localDocId, binding.last),
       ...(identity() ? { identity: identity() } : {}),
       pingMs: 20_000,
     },
@@ -504,7 +532,7 @@ function bindRoom(fileId: string, localDocId: string, version: number): void {
         if (frame.t === "welcome") {
           const rep = sync.applyWelcome(frame, everJoined || sync.queued() > 0 ? { keepQueue: true } : {});
           pendingLost.push(...rep.unresolved);
-          setRoom({ peers: rosterFrom(frame, clientId), queuedCount: sync.queued() });
+          setRoom({ peers: rosterFrom(frame, clientId), queuedCount: sync.queued(), queuedOps: sync.queuedOps() });
         } else if (frame.t === "op") {
           const rep = sync.applyOps(frame);
           if (downSince !== null) pendingLost.push(...rep.lost);
@@ -534,10 +562,10 @@ function bindRoom(fileId: string, localDocId: string, version: number): void {
     if (!persisted?.ops.length) return;
     if (bindings.get(fileId)?.sync !== sync) return;
     sync.hydrateQueue(persisted.ops, persisted.lamport);
-    setRoom({ queuedCount: sync.queued() });
+    setRoom({ queuedCount: sync.queued(), queuedOps: sync.queuedOps() });
     if (client.state().phase === "joined" && !flushAfterFirstFrame) {
       if (sync.flush()) void clearCollabQueue(queueKey);
-      setRoom({ queuedCount: sync.queued() });
+      setRoom({ queuedCount: sync.queued(), queuedOps: sync.queuedOps() });
     }
   });
   /* Markups are by the person's Plan Room identity, not their app's signature. */
@@ -649,7 +677,11 @@ export function leavePlanroom(): void {
 /** Where the pointer is, in one Plan Room file — for its presence channel. */
 export function reportPlanroomPresence(fileId: string, p: Partial<Presence>): void {
   const b = bindings.get(fileId);
-  b?.presence.update({ ...presenceFor(b.clientId), ...p } as Presence);
+  if (!b) return;
+  const local = usePlanroomStore.getState().rooms[fileId]?.localDocId;
+  b.last = { ...b.last, ...p };
+  if (local) b.presence.update(docPresence(b.clientId, local, b.last, p.cursor !== undefined));
+  else b.presence.update({ ...presenceFor(b.clientId), ...b.last } as Presence);
 }
 
 /** Peers in the Plan Room file bound to `localDocId`, for the canvas cursor layer. */
@@ -708,6 +740,50 @@ export function updatePlanroomRoomVersion(fileId: string, version: number): void
     const cur = st.rooms[fileId];
     if (!cur || cur.version === version) return st;
     return { rooms: { ...st.rooms, [fileId]: { ...cur, version } } };
+  });
+}
+
+/** Resolve one Plan Room merge conflict: restore mine, keep both copies, or dismiss. */
+export function resolvePlanroomLostEdit(fileId: string, key: string, action: "restore" | "dismiss" | "keepBoth"): void {
+  const room = usePlanroomStore.getState().rooms[fileId];
+  const item = room?.merge?.lost.find((l) => l.key === key);
+  if (!room?.merge || !item) return;
+  const b = bindings.get(fileId);
+  if ((action === "restore" || action === "keepBoth") && b) {
+    const scene = useSceneStore.getState().scenes[room.localDocId];
+    if (scene) {
+      const op = item.mine;
+      if (op.kind === "put") {
+        const m = op.markup as unknown as Markup;
+        if (action === "keepBoth") {
+          const copy: Markup = {
+            ...m,
+            id: newId(),
+            comments: `${m.comments ? `${m.comments}\n` : ""}[Conflict copy]`,
+          };
+          useSceneStore.getState().setMarkups(room.localDocId, [...scene.markups, copy]);
+        } else {
+          const at = scene.markups.findIndex((x) => x.id === m.id);
+          useSceneStore
+            .getState()
+            .setMarkups(room.localDocId, at === -1 ? [...scene.markups, m] : scene.markups.map((x, i) => (i === at ? m : x)));
+        }
+      } else if (op.kind === "delete" && action === "restore") {
+        useSceneStore.getState().setMarkups(room.localDocId, scene.markups.filter((x) => x.id !== op.id));
+      } else if (op.kind === "layers" && action === "restore") {
+        useSceneStore.getState().setLayers(room.localDocId, op.layers as unknown as Layer[]);
+      }
+    }
+  }
+  usePlanroomStore.setState((st) => {
+    const cur = st.rooms[fileId];
+    if (!cur?.merge) return st;
+    return {
+      rooms: {
+        ...st.rooms,
+        [fileId]: { ...cur, merge: { ...cur.merge, lost: cur.merge.lost.filter((l) => l.key !== key) } },
+      },
+    };
   });
 }
 
@@ -795,7 +871,7 @@ export async function loadOlderPlanroomChat(): Promise<void> {
   }));
 }
 
-export async function jumpToPlanroomChatRef(fileId: string, page?: number): Promise<void> {
+export async function jumpToPlanroomChatRef(fileId: string, page?: number, markupId?: string): Promise<void> {
   const st = usePlanroomStore.getState();
   let room = st.rooms[fileId];
   if (!room) {
@@ -808,4 +884,22 @@ export async function jumpToPlanroomChatRef(fileId: string, page?: number): Prom
   if (page !== undefined && Number.isInteger(page) && page >= 0) {
     useDocumentsStore.getState().setCurrentPage(room.localDocId, page);
   }
+  if (markupId) {
+    const target = useSceneStore.getState().scenes[room.localDocId]?.markups.find((m) => m.id === markupId);
+    if (target) {
+      useSceneStore.getState().setSelection(room.localDocId, [markupId]);
+      useDocumentsStore.getState().setCurrentPage(room.localDocId, target.page);
+      revealOnPage({ docId: room.localDocId, page: target.page, rect: markupBounds(target), mode: "center" });
+    }
+  }
 }
+
+/* Push updated active page presence whenever the user switches tabs or sheets in a Plan Room. */
+useDocumentsStore.subscribe((ds, prev) => {
+  const active = ds.activeDocId;
+  const page = ds.documents.find((d) => d.id === active)?.currentPage;
+  const prevPage = prev.documents.find((d) => d.id === prev.activeDocId)?.currentPage;
+  if (active === prev.activeDocId && page === prevPage) return;
+  if (usePlanroomStore.getState().phase !== "in") return;
+  reportPlanroomLooking();
+});

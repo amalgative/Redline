@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { parsePageRange } from "../engine/export/pageOps";
 import { useModalEscape } from "./useModalEscape";
 
@@ -13,14 +13,18 @@ interface Props {
   pageCount: number;
   /** Current page (0-based) — seeds the default range. */
   currentPage: number;
+  initialRange?: string;
   onClose: () => void;
   /** Extract the given 0-based logical page indices; if `deleteAfter`, also remove them. */
   onExtract: (indices: number[], deleteAfter: boolean) => void;
 }
 
-export function ExtractPagesDialog({ open, pageCount, currentPage, onClose, onExtract }: Props) {
-  const [range, setRange] = useState("");
+export function ExtractPagesDialog({ open, pageCount, currentPage, initialRange, onClose, onExtract }: Props) {
+  const [range, setRange] = useState(initialRange ?? "");
   const [deleteAfter, setDeleteAfter] = useState(false);
+  useEffect(() => {
+    if (open) setRange(initialRange ?? "");
+  }, [open, initialRange]);
 
   // Blank range defaults to the current page; otherwise parse the entry.
   const indices = useMemo(() => {

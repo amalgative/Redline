@@ -23,7 +23,9 @@ import { useSceneStore } from "../../state/sceneStore";
 import { useSearchStore } from "../../state/searchStore";
 import { useSettingsStore } from "../../state/settingsStore";
 import { useEditImageStore } from "../../state/editImageStore";
+import { useEditVectorStore } from "../../state/editVectorStore";
 import { useReadAloudStore } from "../../state/readAloudStore";
+import type { VisualHit } from "../../engine/search/visualSearch";
 import { formHandlePositions } from "./formFieldInteraction";
 
 export interface OverlaySigField {
@@ -305,7 +307,7 @@ export function paintSearchHits(
   shownPages: Set<number>,
   canonToScreen: (x: number, y: number, page?: number) => { x: number; y: number },
 ): void {
-  const { results, visualResults, template, checked, activeId, mode } = useSearchStore.getState();
+  const { results, visualResults, template, checked, activeId, mode, visualMinScore, hoveredVisualId } = useSearchStore.getState();
   const hasText = results.length > 0;
   const hasVisual = visualResults.length > 0 || (mode === "visual" && template !== null);
   if (!hasText && !hasVisual) return;
@@ -322,6 +324,7 @@ export function paintSearchHits(
     const h = Math.max(2, Math.abs(b.y - a.y));
     ctx.fillRect(x, y, w, h);
     ctx.strokeRect(x, y, w, h);
+    return { x, y, w, h };
   };
 
   ctx.save();
@@ -348,22 +351,182 @@ export function paintSearchHits(
 
   for (const hit of visualResults) {
     if (hit.docId !== docId || !shownPages.has(hit.page)) continue;
+    if (hit.score < visualMinScore) continue;
     const active = hit.id === activeId;
+    const hovered = hit.id === hoveredVisualId;
     const isChecked = checked.has(hit.id);
-    if (active) {
-      ctx.fillStyle = "rgba(255,149,0,0.32)";
-      ctx.strokeStyle = "#ff8a00";
-      ctx.lineWidth = 2;
-    } else if (isChecked) {
-      ctx.fillStyle = "rgba(34,197,94,0.22)";
-      ctx.strokeStyle = "#16a34a";
-      ctx.lineWidth = 1.5;
+    ctx.save();
+    if (isChecked) {
+      ctx.setLineDash([]);
+      ctx.fillStyle = active || hovered ? "rgba(22,163,74,0.28)" : "rgba(22,163,74,0.16)";
+      ctx.strokeStyle = active ? "#ff8a00" : "#16a34a";
+      ctx.lineWidth = active || hovered ? 2.5 : 1.75;
     } else {
-      ctx.fillStyle = "rgba(59,130,246,0.14)";
-      ctx.strokeStyle = "rgba(59,130,246,0.75)";
-      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 3]);
+      ctx.fillStyle = active || hovered ? "rgba(100,116,139,0.22)" : "rgba(100,116,139,0.10)";
+      ctx.strokeStyle = active ? "#ff8a00" : "#64748b";
+      ctx.lineWidth = active || hovered ? 2.25 : 1.25;
     }
-    drawCanonRect(hit.page, hit.bounds);
+    const box = drawCanonRect(hit.page, hit.bounds);
+    ctx.setLineDash([]);
+    // Clickable candidate pill badge at top-right corner (`✓ 92%` / `× 76%`).
+    const pct = Math.round(hit.score * 100);
+    const label = `${isChecked ? "✓" : "×"} ${pct}%`;
+    ctx.font = "600 10px ui-sans-serif, system-ui, sans-serif";
+    const tw = Math.ceil(ctx.measureText(label).width);
+    const pw = tw + 8;
+    const ph = 14;
+    const px = box.x + box.w - pw;
+    const py = Math.max(0, box.y - ph - 2);
+    ctx.fillStyle = isChecked ? "#16a34a" : "#64748b";
+    ctx.fillRect(px, py, pw, ph);
+    ctx.fillStyle = "#ffffff";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, px + 4, py + ph / 2);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+/**
+ * Hit-test clickable visual Auto-Count candidate boxes (and their corner pill badge)
+ * in screen coordinates relative to the viewport container.
+ */
+export function hitTestVisualSearchHit(
+  docId: string,
+  shownPages: Set<number>,
+  screenX: number,
+  screenY: number,
+  canonToScreen: (x: number, y: number, page?: number) => { x: number; y: number },
+): VisualHit | null {
+  const { mode, visualResults, visualMinScore } = useSearchStore.getState();
+  if (mode !== "visual" || visualResults.length === 0) return null;
+  let best: VisualHit | null = null;
+  let bestArea = Infinity;
+  for (const hit of visualResults) {
+    if (hit.docId !== docId || !shownPages.has(hit.page)) continue;
+    if (hit.score < visualMinScore) continue;
+    const a = canonToScreen(hit.bounds.minX, hit.bounds.minY, hit.page);
+    const b = canonToScreen(hit.bounds.maxX, hit.bounds.maxY, hit.page);
+    const x = Math.min(a.x, b.x);
+    const y = Math.min(a.y, b.y);
+    const w = Math.max(2, Math.abs(b.x - a.x));
+    const h = Math.max(2, Math.abs(b.y - a.y));
+    const insideBox = screenX >= x - 2 && screenX <= x + w + 2 && screenY >= y - 16 && screenY <= y + h + 2;
+    if (insideBox) {
+      const area = w * h;
+      if (area < bestArea) {
+        bestArea = area;
+        best = hit;
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * Draw outlines around top-level PDF vector paths when the `editvectors` tool is active.
+ */
+export function paintEditableVectors(
+  ctx: CanvasRenderingContext2D,
+  docId: string,
+  shownPages: Set<number>,
+  canonToScreen: (x: number, y: number, page?: number) => { x: number; y: number },
+): void {
+  if (useSceneStore.getState().activeTool !== "editvectors") return;
+  const st = useEditVectorStore.getState();
+  if (st.docId !== docId || !shownPages.has(st.page) || st.vectors.length === 0) return;
+
+  ctx.save();
+  const selSet = new Set(st.selectedIds);
+  const singleSel = st.selectedIds.length === 1;
+  let grpMinX = Infinity;
+  let grpMinY = Infinity;
+  let grpMaxX = -Infinity;
+  let grpMaxY = -Infinity;
+  let grpPage = st.page;
+
+  for (const v of st.vectors) {
+    const isSel = selSet.has(v.id);
+    const drawBox =
+      isSel && singleSel && st.previewBox
+        ? st.previewBox
+        : isSel && st.previewDelta
+          ? {
+              minX: v.box.minX + st.previewDelta.dx,
+              minY: v.box.minY + st.previewDelta.dy,
+              maxX: v.box.maxX + st.previewDelta.dx,
+              maxY: v.box.maxY + st.previewDelta.dy,
+            }
+          : v.box;
+    if (isSel) {
+      if (drawBox.minX < grpMinX) grpMinX = drawBox.minX;
+      if (drawBox.minY < grpMinY) grpMinY = drawBox.minY;
+      if (drawBox.maxX > grpMaxX) grpMaxX = drawBox.maxX;
+      if (drawBox.maxY > grpMaxY) grpMaxY = drawBox.maxY;
+      grpPage = v.page;
+    }
+    const a = canonToScreen(drawBox.minX, drawBox.minY, v.page);
+    const b = canonToScreen(drawBox.maxX, drawBox.maxY, v.page);
+    const x = Math.min(a.x, b.x);
+    const y = Math.min(a.y, b.y);
+    const w = Math.max(4, Math.abs(b.x - a.x));
+    const h = Math.max(4, Math.abs(b.y - a.y));
+    if (isSel) {
+      ctx.setLineDash([]);
+      ctx.fillStyle = "rgba(14, 165, 233, 0.16)";
+      ctx.strokeStyle = "#0ea5e9";
+      ctx.lineWidth = 2;
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeRect(x, y, w, h);
+      if (singleSel && !v.shared) {
+        const hs = 8;
+        const rect = {
+          x: drawBox.minX,
+          y: drawBox.minY,
+          width: Math.max(1, drawBox.maxX - drawBox.minX),
+          height: Math.max(1, drawBox.maxY - drawBox.minY),
+        };
+        const handles = formHandlePositions(rect);
+        ctx.fillStyle = "#ffffff";
+        ctx.strokeStyle = "#0ea5e9";
+        ctx.lineWidth = 1.5;
+        for (const hPos of Object.values(handles)) {
+          const sp = canonToScreen(hPos.x, hPos.y, v.page);
+          ctx.fillRect(sp.x - hs / 2, sp.y - hs / 2, hs, hs);
+          ctx.strokeRect(sp.x - hs / 2, sp.y - hs / 2, hs, hs);
+        }
+      }
+    } else {
+      ctx.setLineDash(v.form ? [2, 2] : [4, 3]);
+      ctx.fillStyle = "rgba(14, 165, 233, 0.04)";
+      ctx.strokeStyle = v.form ? "rgba(168, 85, 247, 0.65)" : "rgba(14, 165, 233, 0.65)";
+      ctx.lineWidth = 1;
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeRect(x, y, w, h);
+    }
+  }
+  if (st.selectedIds.length > 1 && grpMinX < grpMaxX) {
+    const ga = canonToScreen(grpMinX, grpMinY, grpPage);
+    const gb = canonToScreen(grpMaxX, grpMaxY, grpPage);
+    ctx.setLineDash([6, 4]);
+    ctx.strokeStyle = "#0284c7";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(Math.min(ga.x, gb.x) - 3, Math.min(ga.y, gb.y) - 3, Math.abs(gb.x - ga.x) + 6, Math.abs(gb.y - ga.y) + 6);
+  }
+  if (st.marqueeBox) {
+    const ma = canonToScreen(st.marqueeBox.minX, st.marqueeBox.minY, st.page);
+    const mb = canonToScreen(st.marqueeBox.maxX, st.marqueeBox.maxY, st.page);
+    const mx = Math.min(ma.x, mb.x);
+    const my = Math.min(ma.y, mb.y);
+    const mw = Math.abs(mb.x - ma.x);
+    const mh = Math.abs(mb.y - ma.y);
+    ctx.setLineDash([4, 3]);
+    ctx.fillStyle = "rgba(14, 165, 233, 0.14)";
+    ctx.strokeStyle = "#0ea5e9";
+    ctx.lineWidth = 1.25;
+    ctx.fillRect(mx, my, mw, mh);
+    ctx.strokeRect(mx, my, mw, mh);
   }
   ctx.restore();
 }

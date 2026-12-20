@@ -193,3 +193,23 @@ export async function clearOfflineFieldPacks(): Promise<void> {
     db.close();
   }
 }
+
+/** Evict oldest cached offline field packs (LRU by `savedAt`) until total bytes <= `maxBytes`. */
+export async function evictOfflinePacksToBudget(
+  maxBytes: number,
+): Promise<{ removed: number; freedBytes: number }> {
+  const list = await listOfflineFieldPacks();
+  let total = list.reduce((sum, item) => sum + item.byteLength, 0);
+  if (total <= maxBytes) return { removed: 0, freedBytes: 0 };
+  const oldestFirst = [...list].sort((a, b) => a.savedAt - b.savedAt);
+  let removed = 0;
+  let freedBytes = 0;
+  for (const item of oldestFirst) {
+    if (total <= maxBytes) break;
+    await deleteOfflineFieldPack(item.id);
+    total -= item.byteLength;
+    freedBytes += item.byteLength;
+    removed++;
+  }
+  return { removed, freedBytes };
+}

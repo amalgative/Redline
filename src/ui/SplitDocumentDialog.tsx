@@ -1,24 +1,48 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Select } from "./common/Select";
 import { useModalEscape } from "./useModalEscape";
+import { inferDisciplineFromSheet } from "../engine/pages/titleBlockWizard";
+import { dedupeSplitFilenames } from "../engine/export/pageOps";
 
 /**
- * Document ▸ Split Document dialog (Feature_list "Split Document": split into
- * separate files by Page Count or File Size). Produces N new PDFs saved into a
- * chosen folder (desktop) or downloaded one-by-one (web).
+ * Document ▸ Split Document dialog: split into separate PDFs by Page Count,
+ * File Size, Sheet Name (one PDF per page label), or Discipline group.
  */
 
-export type SplitMode = "count" | "size";
+export type SplitMode = "count" | "size" | "sheet" | "discipline";
+
+export function buildSplitGroups(
+  mode: "sheet" | "discipline",
+  pageCount: number,
+  pageLabels?: readonly string[],
+): { label: string; pages: number[] }[] {
+  if (mode === "sheet") {
+    return Array.from({ length: pageCount }, (_, i) => {
+      const raw = (pageLabels?.[i] ?? "").trim();
+      return { label: raw || `Page ${i + 1}`, pages: [i] };
+    });
+  }
+  const byDisc = new Map<string, number[]>();
+  for (let i = 0; i < pageCount; i++) {
+    const raw = (pageLabels?.[i] ?? "").trim();
+    const disc = inferDisciplineFromSheet(raw) || "General";
+    const list = byDisc.get(disc) ?? [];
+    list.push(i);
+    byDisc.set(disc, list);
+  }
+  return [...byDisc.entries()].map(([label, pages]) => ({ label, pages }));
+}
 
 interface Props {
   open: boolean;
   pageCount: number;
+  pageLabels?: readonly string[];
   onClose: () => void;
   /** Split by `mode`: `value` is pages-per-file (count) or max MB per file (size). */
   onSplit: (mode: SplitMode, value: number) => void;
 }
 
-export function SplitDocumentDialog({ open, pageCount, onClose, onSplit }: Props) {
+export function SplitDocumentDialog({ open, pageCount, pageLabels, onClose, onSplit }: Props) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const [mode, setMode] = useState<SplitMode>("count");
   const [pagesPer, setPagesPer] = useState("1");
@@ -26,12 +50,24 @@ export function SplitDocumentDialog({ open, pageCount, onClose, onSplit }: Props
 
   const per = Math.max(1, Math.floor(Number(pagesPer) || 0));
   const mb = Number(maxMb);
-  const valid = mode === "count" ? per >= 1 : mb > 0 && Number.isFinite(mb);
+  const namedPreview = useMemo(() => {
+    if (mode !== "sheet" && mode !== "discipline") return [];
+    const groups = buildSplitGroups(mode, pageCount, pageLabels);
+    const names = dedupeSplitFilenames(groups.map((g) => g.label));
+    return groups.map((g, i) => ({ filename: `${names[i]!}.pdf`, pages: g.pages }));
+  }, [mode, pageCount, pageLabels]);
+
+  const valid =
+    mode === "count"
+      ? per >= 1
+      : mode === "size"
+        ? mb > 0 && Number.isFinite(mb)
+        : namedPreview.length > 0;
 
   // For page-count mode, preview how many files result.
   const fileEstimate = useMemo(
-    () => (mode === "count" ? Math.ceil(pageCount / per) : null),
-    [mode, pageCount, per],
+    () => (mode === "count" ? Math.ceil(pageCount / per) : mode === "size" ? null : namedPreview.length),
+    [mode, pageCount, per, namedPreview.length],
   );
 
   useModalEscape(open, onClose, { capture: true });
@@ -82,6 +118,8 @@ export function SplitDocumentDialog({ open, pageCount, onClose, onSplit }: Props
               options={[
                 { value: "count", label: "Page count" },
                 { value: "size", label: "File size" },
+                { value: "sheet", label: "By sheet name" },
+                { value: "discipline", label: "By discipline" },
               ]}
             />
           </label>
@@ -97,7 +135,7 @@ export function SplitDocumentDialog({ open, pageCount, onClose, onSplit }: Props
                 onChange={(e) => setPagesPer(e.target.value)}
               />
             </label>
-          ) : (
+          ) : mode === "size" ? (
             <label className="frow">
               <span>Max size per file (MB)</span>
               <input
@@ -109,11 +147,26 @@ export function SplitDocumentDialog({ open, pageCount, onClose, onSplit }: Props
                 onChange={(e) => setMaxMb(e.target.value)}
               />
             </label>
+          ) : (
+            <div className="dlg-scroll" data-testid="split-preview-list" style={{ maxHeight: 160 }}>
+              <ul className="pnl-list">
+                {namedPreview.slice(0, 50).map((item, i) => (
+                  <li key={`${i}-${item.filename}`}>
+                    {item.filename} ({item.pages.length === 1 ? `p.${item.pages[0]! + 1}` : `${item.pages.length} pages`})
+                  </li>
+                ))}
+                {namedPreview.length > 50 && (
+                  <li className="hint">…and {namedPreview.length - 50} more files</li>
+                )}
+              </ul>
+            </div>
           )}
           <p className="hint">
             {mode === "count"
               ? `Creates ${fileEstimate} ${fileEstimate === 1 ? "file" : "files"}.`
-              : "Each file grows page-by-page up to the size limit (a single oversized page becomes its own file)."}
+              : mode === "size"
+                ? "Each file grows page-by-page up to the size limit (a single oversized page becomes its own file)."
+                : `Creates ${fileEstimate} ${fileEstimate === 1 ? "file" : "files"} named from sheet labels${mode === "discipline" ? " and inferred disciplines" : ""}.`}
           </p>
         </div>
         <footer className="modal-foot">

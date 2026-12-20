@@ -153,29 +153,52 @@ function itemCentroid(item: DraftPickupItem): { x: number; y: number } | null {
   return null;
 }
 
-export interface DraftPickupReconcileResult {
-  matched: number;
-  unmatchedCount: number;
-  patches: { id: string; before: Partial<Markup>; after: Partial<Markup> }[];
+export interface DraftPickupPreviewRow {
+  readonly key: string;
+  readonly matchBy: "id" | "spatial" | "unmatched";
+  readonly markupId: string | null;
+  readonly page: number;
+  readonly subject: string;
+  readonly currentStatus: string;
+  readonly incomingStatus: string;
+  readonly changed: boolean;
+  readonly before: Partial<Markup> | null;
+  readonly after: Partial<Markup> | null;
+}
+
+export interface DraftPickupPreview {
+  readonly document: string;
+  readonly exportedAt: string;
+  readonly matched: number;
+  readonly changedCount: number;
+  readonly unchangedCount: number;
+  readonly unmatchedCount: number;
+  readonly rows: readonly DraftPickupPreviewRow[];
+  readonly patches: readonly { id: string; before: Partial<Markup>; after: Partial<Markup> }[];
 }
 
 /**
- * Reconcile status updates from an imported `.pickups.json` file back onto live
- * Redline markups (matching by `id` first, then `(page, normalized subject, centroid <= 24pt)`).
+ * Preview per-markup status reconciliation from a Draft `.pickups.json` bundle
+ * before applying undoable commands onto live Redline markups.
  */
-export function reconcileDraftPickups(
+export function previewDraftPickupReconcile(
   existing: readonly Markup[],
   pkg: DraftPickupPackage,
-): DraftPickupReconcileResult {
+): DraftPickupPreview {
   const byId = new Map(existing.map((m) => [m.id, m]));
-  const patches: { id: string; before: Partial<Markup>; after: Partial<Markup> }[] = [];
+  const rows: DraftPickupPreviewRow[] = [];
   const touched = new Set<string>();
   let matched = 0;
+  let changedCount = 0;
+  let unchangedCount = 0;
   let unmatchedCount = 0;
 
-  for (const item of pkg.markups) {
+  pkg.markups.forEach((item, index) => {
+    let matchBy: "id" | "spatial" | "unmatched" = "unmatched";
     let target = item.id ? byId.get(item.id) : undefined;
-    if (!target) {
+    if (target) {
+      matchBy = "id";
+    } else {
       const wantSub = (item.subject ?? "").trim().toLowerCase();
       const ic = itemCentroid(item);
       let bestDist = Infinity;
@@ -200,31 +223,81 @@ export function reconcileDraftPickups(
           target = m;
         }
       }
+      if (target) matchBy = "spatial";
     }
+
+    const subj = (item.subject ?? target?.subject ?? "").trim() || item.kind || "Pickup";
+    const incomingStatus = (item.status ?? "").trim();
+
     if (!target || touched.has(target.id)) {
       unmatchedCount++;
-      continue;
+      rows.push({
+        key: `pickup-${index}-${item.id ?? "u"}`,
+        matchBy: "unmatched",
+        markupId: null,
+        page: item.page ?? 0,
+        subject: subj,
+        currentStatus: "",
+        incomingStatus,
+        changed: false,
+        before: null,
+        after: null,
+      });
+      return;
     }
+
     touched.add(target.id);
     matched++;
-    const nextStatus = item.status?.trim();
-    if (nextStatus && nextStatus !== (target.status ?? "").trim()) {
+    const currentStatus = (target.status ?? "").trim();
+    const changed = Boolean(incomingStatus && incomingStatus !== currentStatus);
+    let before: Partial<Markup> | null = null;
+    let after: Partial<Markup> | null = null;
+
+    if (changed) {
+      changedCount++;
       const beforeComments = target.comments ?? "";
-      const noteTag = `[Draft sync: ${nextStatus}]`;
+      const noteTag = `[Draft sync: ${incomingStatus}]`;
       const afterComments = beforeComments.includes(noteTag)
         ? beforeComments
         : beforeComments.trim()
           ? `${beforeComments.trim()} ${noteTag}`
           : noteTag;
-      patches.push({
-        id: target.id,
-        before: { status: target.status, comments: target.comments },
-        after: { status: nextStatus, comments: afterComments },
-      });
+      before = { status: target.status, comments: target.comments };
+      after = { status: incomingStatus, comments: afterComments };
+    } else {
+      unchangedCount++;
     }
-  }
 
-  return { matched, unmatchedCount, patches };
+    rows.push({
+      key: `pickup-${index}-${target.id}`,
+      matchBy,
+      markupId: target.id,
+      page: target.page,
+      subject: (target.subject ?? "").trim() || subj,
+      currentStatus,
+      incomingStatus: incomingStatus || currentStatus,
+      changed,
+      before,
+      after,
+    });
+  });
+
+  const patches = rows
+    .filter((r): r is DraftPickupPreviewRow & { markupId: string; before: Partial<Markup>; after: Partial<Markup> } =>
+      Boolean(r.changed && r.markupId && r.before && r.after),
+    )
+    .map((r) => ({ id: r.markupId, before: r.before, after: r.after }));
+
+  return {
+    document: pkg.document,
+    exportedAt: pkg.exportedAt,
+    matched,
+    changedCount,
+    unchangedCount,
+    unmatchedCount,
+    rows,
+    patches,
+  };
 }
 
 /**
@@ -285,4 +358,29 @@ export function buildDraftHandoffUrls(opts: DraftHandoffOptions): { desktopUrl: 
     desktopUrl: `amalgative-draft://redline${qs ? `?${qs}` : ""}`,
     webUrl: `https://draft.amalgative.com/?redline=1${qs ? `&${qs}` : ""}`,
   };
+}
+
+export const DRAFT_PICKUP_CHAT_PREFIX = "[PICKUPS:v1]";
+
+/** Serialize a Draft pickup bundle for structured Plan Room chat exchange (`[PICKUPS:v1] {...}`). */
+export function formatDraftPickupsChatRecord(pkg: DraftPickupPackage): string {
+  return `${DRAFT_PICKUP_CHAT_PREFIX} ${JSON.stringify(pkg)}`;
+}
+
+/** Parse structured Draft pickup packages from Plan Room chat history. */
+export function parseDraftPickupsFromChatMessages(
+  messages: readonly { body: string }[],
+): DraftPickupPackage[] {
+  const out: DraftPickupPackage[] = [];
+  for (const m of messages) {
+    const body = m.body?.trim() ?? "";
+    if (!body.startsWith(DRAFT_PICKUP_CHAT_PREFIX)) continue;
+    try {
+      const parsed = parseDraftPickupPackage(body.slice(DRAFT_PICKUP_CHAT_PREFIX.length).trim());
+      if (parsed) out.push(parsed);
+    } catch {
+      /* ignore malformed pickup chat message */
+    }
+  }
+  return out;
 }

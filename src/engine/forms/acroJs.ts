@@ -46,12 +46,16 @@ export interface FieldUiPatch {
   fillColor?: string | null;
   textColor?: string | null;
   strokeColor?: string | null;
+  items?: string[];
+  focus?: boolean;
 }
 
 export interface AcroEvent {
   value: string | number | boolean;
   rc: boolean;
   change: string;
+  changeEx?: string;
+  commitKey?: number;
   willCommit: boolean;
   targetName: string;
   selStart?: number;
@@ -67,6 +71,7 @@ export interface AcroRunOptions {
   numPages?: number;
   pageNum?: number;
   initialUiPatches?: Readonly<Record<string, FieldUiPatch>>;
+  fieldMeta?: Readonly<Record<string, { userName?: string; type?: string; page?: number; rect?: [number, number, number, number] }>>;
 }
 
 export interface AcroRunResult {
@@ -82,10 +87,11 @@ export interface AcroRunResult {
 
 /* ── Tokenizer ─────────────────────────────────────────────────────────── */
 
-type TokKind = "num" | "str" | "id" | "op" | "punc" | "eof";
+type TokKind = "num" | "str" | "regex" | "id" | "op" | "punc" | "eof";
 interface Tok {
   kind: TokKind;
   val: string;
+  flags?: string;
 }
 
 const MULTI_OPS = ["===", "!==", "==", "!=", "<=", ">=", "&&", "||", "++", "--", "+=", "-=", "*=", "/="];
@@ -110,6 +116,43 @@ function tokenize(src: string): Tok[] {
       while (i < n && !(src[i] === "*" && src[i + 1] === "/")) i++;
       i += 2;
       continue;
+    }
+    if (c === "/") {
+      const prev = toks[toks.length - 1];
+      const canRegex =
+        !prev ||
+        prev.kind === "op" ||
+        (prev.kind === "punc" && "([{,;:?".includes(prev.val)) ||
+        (prev.kind === "id" && ["return", "typeof", "in", "case", "throw", "new"].includes(prev.val));
+      if (canRegex) {
+        let j = i + 1;
+        let inClass = false;
+        let closed = false;
+        while (j < n && src[j] !== "\n") {
+          const ch = src[j]!;
+          if (ch === "\\" && j + 1 < n) {
+            j += 2;
+            continue;
+          }
+          if (ch === "[") inClass = true;
+          else if (ch === "]") inClass = false;
+          else if (ch === "/" && !inClass) {
+            closed = true;
+            break;
+          }
+          j++;
+        }
+        if (closed && j > i + 1) {
+          const pat = src.slice(i + 1, j);
+          if (pat.length > 256) throw new Error("RegExp literal exceeds maximum length");
+          let fEnd = j + 1;
+          while (fEnd < n && /[gimsuy]/.test(src[fEnd]!)) fEnd++;
+          const flags = src.slice(j + 1, fEnd);
+          toks.push({ kind: "regex", val: pat, flags });
+          i = fEnd;
+          continue;
+        }
+      }
     }
     if (c === "'" || c === "\"") {
       const q = c;
@@ -171,7 +214,7 @@ function tokenize(src: string): Tok[] {
 /* ── AST ───────────────────────────────────────────────────────────────── */
 
 type Expr =
-  | { t: "lit"; v: string | number | boolean | null | undefined }
+  | { t: "lit"; v: string | number | boolean | null | undefined | RegExp }
   | { t: "id"; name: string }
   | { t: "arr"; items: Expr[] }
   | { t: "obj"; entries: { key: string; val: Expr }[] }
@@ -199,7 +242,9 @@ type Stmt =
   | { t: "expr"; expr: Expr }
   | { t: "if"; test: Expr; cons: Stmt; alt: Stmt | null }
   | { t: "while"; test: Expr; body: Stmt }
+  | { t: "do"; body: Stmt; test: Expr }
   | { t: "for"; init: Stmt | null; test: Expr | null; update: Expr | null; body: Stmt }
+  | { t: "forin"; mode: "in" | "of"; targetName: string; iter: Expr; body: Stmt }
   | { t: "switch"; disc: Expr; cases: SwitchCase[] }
   | { t: "try"; block: Stmt[]; catchParam: string | null; handler: Stmt[] | null; finalizer: Stmt[] | null }
   | { t: "throw"; arg: Expr }
@@ -340,12 +385,37 @@ class Parser {
         const body = this.parseStmt();
         return { t: "while", test, body };
       }
+      if (t.kind === "id" && t.val === "do") {
+        this.next();
+        const body = this.parseStmt();
+        const kw = this.expect("id");
+        if (kw.val !== "while") throw new Error("Expected 'while' after 'do' body");
+        this.expect("punc", "(");
+        const test = this.parseExpr();
+        this.expect("punc", ")");
+        this.match("punc", ";");
+        return { t: "do", body, test };
+      }
       if (t.kind === "id" && t.val === "for") {
         this.next();
         this.expect("punc", "(");
+        // Check for..in / for..of
+        const p0 = this.peek(0);
+        const isDecl = p0.kind === "id" && (p0.val === "var" || p0.val === "let" || p0.val === "const");
+        const pName = isDecl ? this.peek(1) : p0;
+        const pMode = isDecl ? this.peek(2) : this.peek(1);
+        if (pName.kind === "id" && pMode.kind === "id" && (pMode.val === "in" || pMode.val === "of")) {
+          if (isDecl) this.next();
+          const targetName = this.expect("id").val;
+          const mode = this.expect("id").val as "in" | "of";
+          const iter = this.parseExpr();
+          this.expect("punc", ")");
+          const body = this.parseStmt();
+          return { t: "forin", mode, targetName, iter, body };
+        }
         let init: Stmt | null = null;
         if (!this.match("punc", ";")) {
-          if (this.peek().kind === "id" && (this.peek().val === "var" || this.peek().val === "let")) {
+          if (this.peek().kind === "id" && (this.peek().val === "var" || this.peek().val === "let" || this.peek().val === "const")) {
             this.next();
             const id = this.expect("id").val;
             const e = this.match("op", "=") ? this.parseExpr() : null;
@@ -581,6 +651,10 @@ class Parser {
       if (t.kind === "str") {
         this.next();
         return { t: "lit", v: t.val };
+      }
+      if (t.kind === "regex") {
+        this.next();
+        return { t: "lit", v: new RegExp(t.val, t.flags ?? "") };
       }
       if (t.kind === "id") {
         if (t.val === "new") {
@@ -945,16 +1019,36 @@ export function executeAcroScript(
     equal: (a: unknown, b: unknown) => acroColorToCss(a) === acroColorToCss(b),
   };
 
+  const fieldItemsMap = new Map<string, { label: string; exportVal: string }[]>();
+  const getItemsForField = (key: string): { label: string; exportVal: string }[] => {
+    const existing = fieldItemsMap.get(key);
+    if (existing) return existing;
+    const patchItems = uiPatches[key]?.items;
+    const seeded = patchItems ? patchItems.map((s) => ({ label: s, exportVal: s })) : [];
+    fieldItemsMap.set(key, seeded);
+    return seeded;
+  };
+  const syncItemsPatch = (key: string, items: { label: string; exportVal: string }[]) => {
+    ensurePatch(key).items = items.map((it) => it.label);
+  };
+
   const getFieldProxy = (nameArg: unknown) => {
     const key = String(nameArg ?? "");
     const raw = fieldsMap[key] ?? "";
     const num = toNum(raw);
     const patch = uiPatches[key];
+    const items = getItemsForField(key);
+    const meta = options?.fieldMeta?.[key];
     return {
       __isFieldProxy: true,
       name: key,
+      userName: meta?.userName ?? "",
+      type: meta?.type ?? "text",
+      page: meta?.page ?? 0,
+      rect: meta?.rect ? [...meta.rect] : [0, 0, 0, 0],
       value: raw === "" ? "" : Number.isFinite(num) && /^[\s$+\-()]*[\d,.]+%?$/.test(raw) ? num : raw,
       valueAsString: raw,
+      defaultValue: "",
       display: patch?.display ?? (patch?.hidden ? ACRO_DISPLAY.hidden : ACRO_DISPLAY.visible),
       hidden: patch?.hidden ?? false,
       readonly: patch?.readonly ?? false,
@@ -963,6 +1057,21 @@ export function executeAcroScript(
       textColor: patch?.textColor ?? "#000000",
       strokeColor: patch?.strokeColor ?? null,
       borderColor: patch?.strokeColor ?? null,
+      get numItems() {
+        return getItemsForField(key).length;
+      },
+      get currentValueIndices() {
+        const cur = String(fieldsMap[key] ?? "");
+        const idx = getItemsForField(key).findIndex((it) => it.exportVal === cur || it.label === cur);
+        return idx;
+      },
+      getItemAt: (nIdx: unknown, bExportValue = true) => {
+        const list = getItemsForField(key);
+        const idx = Number(nIdx);
+        const item = list[Number.isFinite(idx) ? idx : list.length - 1];
+        if (!item) return "";
+        return bExportValue ? item.exportVal : item.label;
+      },
       checkThisBox: (_widgetIdx = 0, bCheck = true) => {
         const next = bCheck ? "Yes" : "Off";
         fieldsMap[key] = next;
@@ -971,11 +1080,49 @@ export function executeAcroScript(
         const cur = String(fieldsMap[key] ?? "").trim().toLowerCase();
         return cur !== "" && cur !== "off" && cur !== "no" && cur !== "false" && cur !== "0";
       },
-      setItems: (items: unknown) => {
-        if (Array.isArray(items)) {
-          fieldsMap[key] = items.length > 0 ? String(Array.isArray(items[0]) ? items[0][0] : items[0]) : "";
+      setItems: (rawItems: unknown) => {
+        if (!Array.isArray(rawItems)) return;
+        const parsed = rawItems.map((entry) =>
+          Array.isArray(entry)
+            ? { label: String(entry[0] ?? ""), exportVal: String(entry[1] ?? entry[0] ?? "") }
+            : { label: String(entry ?? ""), exportVal: String(entry ?? "") },
+        );
+        fieldItemsMap.set(key, parsed);
+        syncItemsPatch(key, parsed);
+        fieldsMap[key] = parsed.length > 0 ? parsed[0]!.exportVal : "";
+      },
+      clearItems: () => {
+        fieldItemsMap.set(key, []);
+        syncItemsPatch(key, []);
+        fieldsMap[key] = "";
+      },
+      insertItemAt: (cName: unknown, cExport?: unknown, nIdx?: unknown) => {
+        const list = getItemsForField(key);
+        const item = {
+          label: String(cName ?? ""),
+          exportVal: cExport !== undefined ? String(cExport) : String(cName ?? ""),
+        };
+        const idx = nIdx !== undefined && Number.isFinite(Number(nIdx))
+          ? Math.max(0, Math.min(list.length, Number(nIdx)))
+          : list.length;
+        list.splice(idx, 0, item);
+        syncItemsPatch(key, list);
+      },
+      deleteItemAt: (nIdx?: unknown) => {
+        const list = getItemsForField(key);
+        if (list.length === 0) return;
+        const idx = nIdx !== undefined && Number.isFinite(Number(nIdx))
+          ? Number(nIdx)
+          : list.length - 1;
+        if (idx >= 0 && idx < list.length) {
+          list.splice(idx, 1);
+          syncItemsPatch(key, list);
         }
       },
+      setFocus: () => {
+        ensurePatch(key).focus = true;
+      },
+      items: items.map((it) => it.label),
       getArray: () => [getFieldProxy(key)],
     };
   };
@@ -1039,6 +1186,18 @@ export function executeAcroScript(
     pow: Math.pow,
     sqrt: Math.sqrt,
     trunc: Math.trunc,
+    log: Math.log,
+    exp: Math.exp,
+    sin: Math.sin,
+    cos: Math.cos,
+    tan: Math.tan,
+    atan: Math.atan,
+    atan2: Math.atan2,
+    sign: Math.sign,
+    cbrt: Math.cbrt,
+    hypot: Math.hypot,
+    PI: Math.PI,
+    E: Math.E,
   };
 
   const utilObj = {
@@ -1159,6 +1318,9 @@ export function executeAcroScript(
         }
       } else {
         event.value = body;
+        if ((ns === 1 || ns === 3) && event.targetName) {
+          ensurePatch(event.targetName).textColor = "#000000";
+        }
       }
     },
     AFNumber_Keystroke: (nDecArg = 2, sepStyleArg = 0) => {
@@ -1274,7 +1436,18 @@ export function executeAcroScript(
       }
     },
     AFSpecial_Format: (psf = 0) => {
-      event.value = formatSpecial(String(event.value ?? ""), Number(psf) || 0);
+      const code = Number(psf) || 0;
+      const raw = String(event.value ?? "").trim();
+      if (!raw) return;
+      const digits = raw.replace(/\D/g, "");
+      const expectedLen = code === 0 ? 5 : code === 1 || code === 3 ? 9 : code === 2 ? 10 : 0;
+      if (expectedLen > 0 && digits.length !== expectedLen) {
+        event.rc = false;
+        const label = code === 0 ? "5-digit ZIP" : code === 1 ? "9-digit ZIP+4" : code === 2 ? "10-digit phone number" : "9-digit SSN";
+        warnings.push(`Invalid value: expected ${label}.`);
+        return;
+      }
+      event.value = formatSpecial(raw, code);
     },
     AFSpecial_FormatEx: (mask = "") => {
       const m = String(mask ?? "");
@@ -1353,20 +1526,45 @@ export function executeAcroScript(
     },
   };
 
+  const objectNs = {
+    keys: (o: unknown) => {
+      if (!o || typeof o !== "object") return [];
+      return Object.keys(o as Record<string, unknown>).filter((k) => !BLOCKED_IDENTS.has(k));
+    },
+    values: (o: unknown) => {
+      if (!o || typeof o !== "object") return [];
+      return Object.keys(o as Record<string, unknown>)
+        .filter((k) => !BLOCKED_IDENTS.has(k))
+        .map((k) => (o as Record<string, unknown>)[k]);
+    },
+    entries: (o: unknown) => {
+      if (!o || typeof o !== "object") return [];
+      return Object.keys(o as Record<string, unknown>)
+        .filter((k) => !BLOCKED_IDENTS.has(k))
+        .map((k) => [k, (o as Record<string, unknown>)[k]]);
+    },
+  };
+
+  const arrayNs = Object.assign((...items: unknown[]) => items, {
+    isArray: (v: unknown) => Array.isArray(v),
+  });
+
   const globals: Record<string, unknown> = {
     Math: mathNs,
+    Object: objectNs,
     util: utilObj,
     color: ACRO_COLOR,
     display: ACRO_DISPLAY,
     Number: (v: unknown) => toNum(v),
     String: (v: unknown) => String(v ?? ""),
     Boolean: (v: unknown) => Boolean(v),
-    Array: (...items: unknown[]) => items,
+    Array: arrayNs,
     Date: (...args: unknown[]) =>
       args.length === 0 ? new Date() : args.length === 1 ? new Date(args[0] as string | number) : new Date(Number(args[0]), Number(args[1]), Number(args[2] ?? 1)),
     parseFloat: (v: unknown) => Number.parseFloat(String(v ?? "")),
     parseInt: (v: unknown, r?: unknown) => Number.parseInt(String(v ?? ""), r !== undefined ? Number(r) : 10),
     isNaN: (v: unknown) => Number.isNaN(Number(v)),
+    isFinite: (v: unknown) => Number.isFinite(Number(v)),
     RegExp: (pattern: unknown, flags?: unknown) => {
       const pat = String(pattern ?? "");
       if (pat.length > 256) throw new ScriptLimitError("RegExp pattern exceeds maximum length");
@@ -1403,9 +1601,12 @@ export function executeAcroScript(
     }
     if (obj === appObj) return (appObj as Record<string, unknown>)[prop];
     if (obj === mathNs) return (mathNs as Record<string, unknown>)[prop];
+    if (obj === objectNs) return (objectNs as Record<string, unknown>)[prop];
+    if (obj === arrayNs && prop === "isArray") return arrayNs.isArray;
     if (obj === utilObj) return (utilObj as Record<string, unknown>)[prop];
     if (typeof obj === "number") {
       if (prop === "toFixed") return (d?: unknown) => obj.toFixed(Math.max(0, Math.min(20, Number(d ?? 0) || 0)));
+      if (prop === "toString") return (radix?: unknown) => obj.toString(radix === undefined ? 10 : Math.max(2, Math.min(36, Number(radix) || 10)));
       throw new BlockedApiError(`Unsupported number property '${prop}'`);
     }
     if (typeof obj === "string") {
@@ -1413,16 +1614,29 @@ export function executeAcroScript(
       if (prop === "trim") return () => obj.trim();
       if (prop === "toUpperCase") return () => obj.toUpperCase();
       if (prop === "toLowerCase") return () => obj.toLowerCase();
+      if (prop === "toString") return () => obj;
       if (prop === "charAt") return (idx?: unknown) => obj.charAt(Number(idx ?? 0));
+      if (prop === "charCodeAt") return (idx?: unknown) => obj.charCodeAt(Number(idx ?? 0));
       if (prop === "includes") return (s: unknown) => obj.includes(String(s ?? ""));
       if (prop === "split") return (sep: unknown) => obj.split(String(sep ?? ""));
       if (prop === "slice") return (a?: unknown, b?: unknown) => obj.slice(Number(a ?? 0), b === undefined ? undefined : Number(b));
       if (prop === "substring") return (a?: unknown, b?: unknown) => obj.substring(Number(a ?? 0), b === undefined ? undefined : Number(b));
       if (prop === "indexOf") return (s: unknown) => obj.indexOf(String(s ?? ""));
+      if (prop === "lastIndexOf") return (s: unknown) => obj.lastIndexOf(String(s ?? ""));
+      if (prop === "padStart") return (len: unknown, fill?: unknown) => obj.padStart(Math.min(1000, Number(len) || 0), fill === undefined ? " " : String(fill));
+      if (prop === "padEnd") return (len: unknown, fill?: unknown) => obj.padEnd(Math.min(1000, Number(len) || 0), fill === undefined ? " " : String(fill));
+      if (prop === "repeat") return (n: unknown) => obj.repeat(Math.max(0, Math.min(1000, Math.trunc(Number(n) || 0))));
       if (prop === "startsWith") return (s: unknown) => obj.startsWith(String(s ?? ""));
       if (prop === "endsWith") return (s: unknown) => obj.endsWith(String(s ?? ""));
       if (prop === "replace") return (a: unknown, b: unknown) =>
         obj.replace(a instanceof RegExp ? a : String(a ?? ""), String(b ?? ""));
+      if (prop === "replaceAll") return (a: unknown, b: unknown) => {
+        if (a instanceof RegExp) {
+          const fl = a.flags.includes("g") ? a.flags : `${a.flags}g`;
+          return obj.replace(new RegExp(a.source, fl), String(b ?? ""));
+        }
+        return obj.split(String(a ?? "")).join(String(b ?? ""));
+      };
       if (prop === "match") return (a: unknown) =>
         a instanceof RegExp ? obj.match(a) : obj.match(String(a ?? ""));
       throw new BlockedApiError(`Unsupported string property '${prop}'`);
@@ -1439,9 +1653,61 @@ export function executeAcroScript(
       if (prop === "join") return (sep?: unknown) => obj.join(sep === undefined ? "," : String(sep));
       if (prop === "push") return (...vals: unknown[]) => obj.push(...vals);
       if (prop === "pop") return () => obj.pop();
+      if (prop === "shift") return () => obj.shift();
+      if (prop === "unshift") return (...vals: unknown[]) => obj.unshift(...vals);
+      if (prop === "reverse") return () => obj.reverse();
+      if (prop === "concat") return (...vals: unknown[]) => obj.concat(...vals);
+      if (prop === "splice") return (start: unknown, deleteCount?: unknown, ...items: unknown[]) =>
+        deleteCount === undefined ? obj.splice(Number(start) || 0) : obj.splice(Number(start) || 0, Number(deleteCount) || 0, ...items);
       if (prop === "includes") return (v: unknown) => obj.includes(v);
       if (prop === "indexOf") return (v: unknown) => obj.indexOf(v);
+      if (prop === "lastIndexOf") return (v: unknown) => obj.lastIndexOf(v);
       if (prop === "slice") return (a?: unknown, b?: unknown) => obj.slice(Number(a ?? 0), b === undefined ? undefined : Number(b));
+      if (prop === "forEach") return (fn: unknown) => {
+        if (typeof fn !== "function") throw new Error("forEach callback must be a function");
+        for (let i = 0; i < obj.length; i++) { tick(); (fn as (...xs: unknown[]) => unknown)(obj[i], i, obj); }
+      };
+      if (prop === "map") return (fn: unknown) => {
+        if (typeof fn !== "function") throw new Error("map callback must be a function");
+        const out: unknown[] = [];
+        for (let i = 0; i < obj.length; i++) { tick(); out.push((fn as (...xs: unknown[]) => unknown)(obj[i], i, obj)); }
+        return out;
+      };
+      if (prop === "filter") return (fn: unknown) => {
+        if (typeof fn !== "function") throw new Error("filter callback must be a function");
+        const out: unknown[] = [];
+        for (let i = 0; i < obj.length; i++) { tick(); if ((fn as (...xs: unknown[]) => unknown)(obj[i], i, obj)) out.push(obj[i]); }
+        return out;
+      };
+      if (prop === "reduce") return (...args: unknown[]) => {
+        const fn = args[0];
+        if (typeof fn !== "function") throw new Error("reduce callback must be a function");
+        const hasInit = args.length >= 2;
+        let acc = hasInit ? args[1] : obj[0];
+        const start = hasInit ? 0 : 1;
+        for (let i = start; i < obj.length; i++) { tick(); acc = (fn as (...xs: unknown[]) => unknown)(acc, obj[i], i, obj); }
+        return acc;
+      };
+      if (prop === "some") return (fn: unknown) => {
+        if (typeof fn !== "function") throw new Error("some callback must be a function");
+        for (let i = 0; i < obj.length; i++) { tick(); if ((fn as (...xs: unknown[]) => unknown)(obj[i], i, obj)) return true; }
+        return false;
+      };
+      if (prop === "every") return (fn: unknown) => {
+        if (typeof fn !== "function") throw new Error("every callback must be a function");
+        for (let i = 0; i < obj.length; i++) { tick(); if (!(fn as (...xs: unknown[]) => unknown)(obj[i], i, obj)) return false; }
+        return true;
+      };
+      if (prop === "find") return (fn: unknown) => {
+        if (typeof fn !== "function") throw new Error("find callback must be a function");
+        for (let i = 0; i < obj.length; i++) { tick(); if ((fn as (...xs: unknown[]) => unknown)(obj[i], i, obj)) return obj[i]; }
+        return undefined;
+      };
+      if (prop === "findIndex") return (fn: unknown) => {
+        if (typeof fn !== "function") throw new Error("findIndex callback must be a function");
+        for (let i = 0; i < obj.length; i++) { tick(); if ((fn as (...xs: unknown[]) => unknown)(obj[i], i, obj)) return i; }
+        return -1;
+      };
       throw new BlockedApiError(`Unsupported array property '${prop}'`);
     }
     if (obj instanceof Date) {
@@ -1751,6 +2017,7 @@ export function executeAcroScript(
         return;
       case "while":
         while (evalExpr(s.test, scope, depth + 1)) {
+          tick();
           try {
             execStmt(s.body, scope, depth + 1);
           } catch (sig) {
@@ -1760,9 +2027,52 @@ export function executeAcroScript(
           }
         }
         return;
+      case "do":
+        do {
+          tick();
+          try {
+            execStmt(s.body, scope, depth + 1);
+          } catch (sig) {
+            if (sig instanceof ContinueSignal) continue;
+            if (sig instanceof BreakSignal) break;
+            throw sig;
+          }
+        } while (evalExpr(s.test, scope, depth + 1));
+        return;
+      case "forin": {
+        const iterable = evalExpr(s.iter, scope, depth + 1);
+        const items: unknown[] = [];
+        if (s.mode === "in") {
+          if (Array.isArray(iterable)) {
+            for (let i = 0; i < iterable.length; i++) items.push(String(i));
+          } else if (iterable && typeof iterable === "object") {
+            for (const k of Object.keys(iterable as Record<string, unknown>)) {
+              if (!BLOCKED_IDENTS.has(k)) items.push(k);
+            }
+          }
+        } else {
+          if (Array.isArray(iterable)) items.push(...iterable);
+          else if (typeof iterable === "string") {
+            for (const ch of iterable) items.push(ch);
+          }
+        }
+        for (const item of items) {
+          tick();
+          scope.vars[s.targetName] = item;
+          try {
+            execStmt(s.body, scope, depth + 1);
+          } catch (sig) {
+            if (sig instanceof ContinueSignal) continue;
+            if (sig instanceof BreakSignal) break;
+            throw sig;
+          }
+        }
+        return;
+      }
       case "for":
         if (s.init) execStmt(s.init, scope, depth + 1);
         while (!s.test || evalExpr(s.test, scope, depth + 1)) {
+          tick();
           try {
             execStmt(s.body, scope, depth + 1);
           } catch (sig) {

@@ -366,6 +366,8 @@ export interface MarkupMeta {
   punch?: PunchMeta;
   /** Linked parametric takeoff assembly ID (optional; schema-compatible). */
   assemblyId?: string;
+  /** Estimating cost code / CSI code (optional; schema-compatible). */
+  costCode?: string;
   /** Linked 3D BIM element/node ID (optional; schema-compatible). */
   bimElementId?: string;
   /** Linked 3D Issue Pin ID (optional; schema-compatible). */

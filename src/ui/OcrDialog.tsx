@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useModalEscape } from "./useModalEscape";
 import { estimateOcr } from "../engine/ocr/pipeline";
 import {
   DEFAULT_OCR_DPI,
@@ -67,7 +68,7 @@ export interface OcrDialogProps {
    */
   textChars: ReadonlyMap<number, number>;
   onClose: () => void;
-  onRun: (o: { pages: number[]; lang: string; dpi: number; deskew: boolean }) => void;
+  onRun: (o: { pages: number[]; lang: string; dpi: number; deskew: boolean; exportPdfA?: boolean }) => void;
   onPreview?: (o: { page: number; lang: string; dpi: number; deskew: boolean }) => Promise<OcrPreviewResult>;
 }
 
@@ -88,6 +89,7 @@ export function OcrDialog({
   const [lang, setLang] = useState("");
   const [dpi, setDpi] = useState<number>(DEFAULT_OCR_DPI);
   const [deskew, setDeskew] = useState(true);
+  const [exportPdfA, setExportPdfA] = useState(false);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewResult, setPreviewResult] = useState<OcrPreviewResult | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
@@ -108,6 +110,7 @@ export function OcrDialog({
     setRange("");
     setDpi(DEFAULT_OCR_DPI);
     setDeskew(true);
+    setExportPdfA(false);
     setLang(defaultOcrLanguage(languages));
     // ⚠ `languages` is a fresh array each render; keyed on its CONTENT so a
     // re-render does not wipe a language the user just chose.
@@ -143,7 +146,7 @@ export function OcrDialog({
 
   const submit = () => {
     if (blocked) return;
-    onRun({ pages, lang, dpi, deskew });
+    onRun({ pages, lang, dpi, deskew, exportPdfA });
     onClose();
   };
 
@@ -162,9 +165,10 @@ export function OcrDialog({
     }
   };
 
+  useModalEscape(open, onClose);
+
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "Enter") submit();
-    else if (e.key === "Escape") onClose();
   };
 
   return (
@@ -199,11 +203,15 @@ export function OcrDialog({
               disabled={languages.length === 0}
               onChange={(e) => setLang(e.target.value)}
             >
-              {languages.map((l) => (
-                <option key={l} value={l}>
-                  {l}
-                </option>
-              ))}
+              {languages.length === 0 ? (
+                <option value="">Unavailable</option>
+              ) : (
+                languages.map((l) => (
+                  <option key={l} value={l}>
+                    {l}
+                  </option>
+                ))
+              )}
             </select>
           </label>
 
@@ -240,6 +248,15 @@ export function OcrDialog({
               data-testid="ocr-deskew"
               checked={deskew}
               onChange={(e) => setDeskew(e.target.checked)}
+            />
+          </label>
+          <label className="frow">
+            <span>Also save PDF/A-2b archival copy</span>
+            <input
+              type="checkbox"
+              data-testid="ocr-export-pdfa"
+              checked={exportPdfA}
+              onChange={(e) => setExportPdfA(e.target.checked)}
             />
           </label>
           {/* ⚠ Says what it does NOT do. §H4a's report writes nothing on
@@ -285,7 +302,7 @@ export function OcrDialog({
                       maxHeight: 120,
                       overflowY: "auto",
                       whiteSpace: "pre-wrap",
-                      background: "var(--surface-2)",
+                      background: "var(--bg-elev)",
                       borderRadius: 4,
                       fontSize: "12px",
                     }}

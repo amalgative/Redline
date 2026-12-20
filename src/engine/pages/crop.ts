@@ -114,3 +114,64 @@ export const cropOffset = (crop: PageCrop): { dx: number; dy: number } => ({
   dx: -crop.x0,
   dy: -crop.y0,
 });
+
+/**
+ * Inverse of {@link cropRegion} in Y-up canonical space: map a rectangle picked
+ * on the displayed (extra-rotated) sheet back to the source page's unrotated
+ * Y-up display space where {@link PageCrop} values are stored.
+ */
+export function inverseRotateCropRect(
+  rect: PageCrop,
+  pageW: number,
+  pageH: number,
+  rotate: PageRotation,
+): PageCrop {
+  const x0 = Math.min(rect.x0, rect.x1);
+  const x1 = Math.max(rect.x0, rect.x1);
+  const y0 = Math.min(rect.y0, rect.y1);
+  const y1 = Math.max(rect.y0, rect.y1);
+  const dh = rotate === 90 || rotate === 270 ? pageW : pageH;
+  // Displayed Y-up → displayed top-down.
+  const rx = x0;
+  const ry = dh - y1;
+  const rw = x1 - x0;
+  const rh = y1 - y0;
+
+  let tx: number;
+  let ty: number;
+  let tw: number;
+  let th: number;
+  switch (rotate) {
+    case 90:
+      tx = ry;
+      tw = rh;
+      th = rw;
+      ty = pageH - rx - th;
+      break;
+    case 180:
+      tx = pageW - rx - rw;
+      ty = pageH - ry - rh;
+      tw = rw;
+      th = rh;
+      break;
+    case 270:
+      ty = rx;
+      th = rw;
+      tw = rh;
+      tx = pageW - ry - tw;
+      break;
+    default:
+      tx = rx;
+      ty = ry;
+      tw = rw;
+      th = rh;
+      break;
+  }
+
+  return {
+    x0: tx,
+    y0: pageH - ty - th,
+    x1: tx + tw,
+    y1: pageH - ty,
+  };
+}

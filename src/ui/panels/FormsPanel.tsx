@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PanelTitle } from "./PanelTitle";
 import { revealOnPage } from "../../engine/viewport/revealOnPage";
+import { computeVirtualWindow } from "../../engine/ui/virtualWindow";
 import type { DockviewPanelApi } from "dockview-react";
 import { useDockOrientation } from "./useDockOrientation";
 import { useDocumentsStore } from "../../state/documentsStore";
@@ -21,6 +22,8 @@ import {
   addFormFields,
   deleteFormField,
   moveResizeFormField,
+  moveResizeFormFields,
+  reorderPageFormTabOrder,
   renameFormField,
   setCalculationOrder,
   setFieldProperties,
@@ -28,6 +31,13 @@ import {
   type FieldProperties,
 } from "../../engine/forms/formWrite";
 import { detectFormFields, type DetectedField } from "../../engine/forms/formDetect";
+import {
+  computeFormAlignRects,
+  computeFormDistributeRects,
+  computeFormMatchSizeRects,
+  reorderTabOrder,
+  snapFormRectToGuides,
+} from "../../engine/forms/formDesign";
 import { armFieldPlacement, armRadioOptionPlacement } from "../../engine/forms/fieldPlacement";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
 import { PanelMenu, uiItem, usePanelMenu } from "./panelMenu";
@@ -105,6 +115,8 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
   const fieldWarnings = useFormsUiStore(
     (s) => (activeDocId ? s.fieldWarnings[activeDocId] : undefined) ?? EMPTY_FIELD_WARNINGS,
   );
+  const showTabOrder = useFormsUiStore((s) => s.showTabOrder);
+  const setShowTabOrder = useFormsUiStore((s) => s.setShowTabOrder);
   const warningEntries = useMemo(() => Object.entries(fieldWarnings), [fieldWarnings]);
 
   const [showAllPages, setShowAllPages] = useState(false);
@@ -585,11 +597,16 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
     if (!activeDocId) return;
     const rt = docRegistry.get(activeDocId);
     if (!rt) return;
-    const text = await pickTextFile(".fdf,application/vnd.fdf");
+    const text = await pickTextFile(".fdf,.xfdf,application/vnd.fdf,application/vnd.adobe.xfdf");
     if (text == null) return;
-    const parsed = parseFdf(text);
+    const isXfdf = /^\s*(<\?xml|<xfdf\b)/i.test(text) || /<fields\b/i.test(text);
+    const parsed = isXfdf
+      ? await import("../../engine/forms/formResponseExport").then(({ parseXfdfFormFields }) =>
+          Object.entries(parseXfdfFormFields(text)).map(([name, value]) => ({ name, value, valueIsName: false })),
+        )
+      : parseFdf(text);
     if (parsed.length === 0) {
-      setNote("No form data found. Choose a valid FDF file.");
+      setNote("No form data found. Choose a valid FDF or XFDF file.");
       return;
     }
     const docFields = await allDocFields();
@@ -599,7 +616,7 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
     }
     const { values, unknown } = fdfToFieldValues(parsed, docFields);
     if (Object.keys(values).length === 0) {
-      setNote(`None of the ${parsed.length} field(s) in that FDF are in this document.`);
+      setNote(`None of the ${parsed.length} field(s) in that ${isXfdf ? "XFDF" : "FDF"} are in this document.`);
       return;
     }
     setBusy(true);
@@ -923,14 +940,14 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
     {
       label: "Collect Form Responses…",
       separatorBefore: true,
-      title: "Collect form values across one or more PDFs into CSV, JSON, or XFDF",
+      title: "Collect form values across PDF, XFDF, or FDF files into CSV, XLSX, JSON, or XFDF",
       onClick: () => shell.collectFormData(),
     },
     {
-      label: "Import Data (FDF)…",
+      label: "Import Data (FDF / XFDF)…",
       separatorBefore: true,
       disabled: !!formsDenied,
-      title: formsDenied ?? "Read an FDF and fill this form from it",
+      title: formsDenied ?? "Read an FDF or XFDF file and fill this form from it",
       onClick: () => void importFdf(),
     },
     {
@@ -955,6 +972,64 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
   ];
 
   const selectedField = shown.find((x) => x.id === selected) ?? null;
+
+  const listScrollRef = useRef<HTMLDivElement>(null);
+  const [listScrollTop, setListScrollTop] = useState(0);
+  const [listViewportHeight, setListViewportHeight] = useState(420);
+  const listScrollRafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const el = listScrollRef.current;
+    if (!el) return;
+    const updateH = () => {
+      if (el.clientHeight > 0) setListViewportHeight(el.clientHeight);
+    };
+    updateH();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(updateH);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (listScrollRafRef.current !== null) cancelAnimationFrame(listScrollRafRef.current);
+    },
+    [],
+  );
+
+  const selectedFieldIndex = useMemo(
+    () => (selected ? shown.findIndex((f) => f.id === selected) : -1),
+    [selected, shown],
+  );
+
+  const fieldsWin = useMemo(
+    () =>
+      computeVirtualWindow({
+        totalCount: shown.length,
+        scrollTop: listScrollTop,
+        viewportHeight: listViewportHeight,
+        rowHeight: 28,
+        overscan: 16,
+        threshold: 120,
+        pinnedIndices: selectedFieldIndex >= 0 ? [selectedFieldIndex] : [],
+      }),
+    [shown.length, listScrollTop, listViewportHeight, selectedFieldIndex],
+  );
+
+  const fieldsOrderIndices = useMemo(
+    () => [...fieldsWin.pinnedBefore, ...fieldsWin.indices, ...fieldsWin.pinnedAfter],
+    [fieldsWin.pinnedBefore, fieldsWin.indices, fieldsWin.pinnedAfter],
+  );
+
+  const handleFieldsScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const top = e.currentTarget.scrollTop;
+    if (listScrollRafRef.current !== null) cancelAnimationFrame(listScrollRafRef.current);
+    listScrollRafRef.current = requestAnimationFrame(() => {
+      listScrollRafRef.current = null;
+      setListScrollTop(top);
+    });
+  };
 
   return (
     <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`}>
@@ -1062,9 +1137,147 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
           <option value="row">Order: By Row (/Tabs /R)</option>
           <option value="column">Order: By Column (/Tabs /C)</option>
         </select>
+        <button
+          type="button"
+          className={`pnl-btn2 pnl-btn2--sm${showTabOrder ? " active on" : ""}`}
+          data-testid="forms-tab-order-overlay"
+          aria-pressed={showTabOrder}
+          onClick={() => setShowTabOrder(!showTabOrder)}
+          title="Show numbered tab-order badges on form fields"
+        >
+          Tab #
+        </button>
       </div>
 
-      <div className="pnl-body pnl-scroll" onContextMenu={bgMenu.open}>
+      {editFieldsMode && activeDocId && !formsDenied && (
+        <div className="pnl-toolbar" data-testid="forms-design-bar">
+          <button
+            type="button"
+            className="pnl-btn2 pnl-btn2--sm"
+            onClick={() => {
+              const selIds = useFormsUiStore.getState().selectedIds;
+              const pageFields = (fields ?? []).filter((f) => f.page === currentPage && !f.hidden);
+              const targets = selIds.length >= 2 ? pageFields.filter((f) => selIds.includes(f.id)) : pageFields;
+              const rt = docRegistry.get(activeDocId);
+              if (!rt || targets.length < 2) return;
+              const aligned = computeFormAlignRects(targets, "left");
+              const updates = [...aligned.entries()].flatMap(([fid, box]) => {
+                const match = targets.find((f) => f.id === fid);
+                return match?.name
+                  ? [{ name: match.name, page: currentPage, x: box.x, y: box.y, width: box.width, height: box.height, widgetIndex: match.widgetIndex }]
+                  : [];
+              });
+              if (!updates.length) return;
+              void (async () => {
+                const out = await moveResizeFormFields(new Uint8Array(rt.pdfBytes).buffer, updates);
+                await replaceDocumentBytes(activeDocId, new Uint8Array(out).buffer);
+              })();
+            }}
+          >
+            Align L
+          </button>
+          <button
+            type="button"
+            className="pnl-btn2 pnl-btn2--sm"
+            onClick={() => {
+              const selIds = useFormsUiStore.getState().selectedIds;
+              const pageFields = (fields ?? []).filter((f) => f.page === currentPage && !f.hidden);
+              const targets = selIds.length >= 3 ? pageFields.filter((f) => selIds.includes(f.id)) : pageFields;
+              const rt = docRegistry.get(activeDocId);
+              if (!rt || targets.length < 3) return;
+              const dist = computeFormDistributeRects(targets, "v");
+              const updates = [...dist.entries()].flatMap(([fid, box]) => {
+                const match = targets.find((f) => f.id === fid);
+                return match?.name
+                  ? [{ name: match.name, page: currentPage, x: box.x, y: box.y, width: box.width, height: box.height, widgetIndex: match.widgetIndex }]
+                  : [];
+              });
+              if (!updates.length) return;
+              void (async () => {
+                const out = await moveResizeFormFields(new Uint8Array(rt.pdfBytes).buffer, updates);
+                await replaceDocumentBytes(activeDocId, new Uint8Array(out).buffer);
+              })();
+            }}
+          >
+            Dist V
+          </button>
+          <button
+            type="button"
+            className="pnl-btn2 pnl-btn2--sm"
+            onClick={() => {
+              const selIds = useFormsUiStore.getState().selectedIds;
+              const pageFields = (fields ?? []).filter((f) => f.page === currentPage && !f.hidden);
+              const targets = selIds.length >= 2 ? pageFields.filter((f) => selIds.includes(f.id)) : pageFields;
+              const rt = docRegistry.get(activeDocId);
+              if (!rt || targets.length < 2) return;
+              const matched = computeFormMatchSizeRects(targets, "both");
+              const updates = [...matched.entries()].flatMap(([fid, box]) => {
+                const match = targets.find((f) => f.id === fid);
+                return match?.name
+                  ? [{ name: match.name, page: currentPage, x: box.x, y: box.y, width: box.width, height: box.height, widgetIndex: match.widgetIndex }]
+                  : [];
+              });
+              if (!updates.length) return;
+              void (async () => {
+                const out = await moveResizeFormFields(new Uint8Array(rt.pdfBytes).buffer, updates);
+                await replaceDocumentBytes(activeDocId, new Uint8Array(out).buffer);
+              })();
+            }}
+          >
+            Match Size
+          </button>
+          <button
+            type="button"
+            className="pnl-btn2 pnl-btn2--sm"
+            onClick={() => {
+              const pageFields = (fields ?? []).filter((f) => f.page === currentPage && !f.hidden);
+              const rt = docRegistry.get(activeDocId);
+              if (!rt || pageFields.length === 0) return;
+              const updates = pageFields.flatMap((f) => {
+                if (!f.name) return [];
+                const snapped = snapFormRectToGuides(f, pageFields, { gridPt: 6 });
+                return [{
+                  name: f.name,
+                  page: currentPage,
+                  x: snapped.rect.x,
+                  y: snapped.rect.y,
+                  width: snapped.rect.width,
+                  height: snapped.rect.height,
+                  widgetIndex: f.widgetIndex,
+                }];
+              });
+              if (!updates.length) return;
+              void (async () => {
+                const out = await moveResizeFormFields(new Uint8Array(rt.pdfBytes).buffer, updates);
+                await replaceDocumentBytes(activeDocId, new Uint8Array(out).buffer);
+              })();
+            }}
+          >
+            Snap Grid
+          </button>
+          <button
+            type="button"
+            className="pnl-btn2 pnl-btn2--sm"
+            onClick={() => {
+              const pageFields = (fields ?? []).filter((f) => f.page === currentPage && !f.hidden);
+              const reorderedIds = reorderTabOrder(pageFields.map((f) => f.id), pageFields.length - 1, 0);
+              const orderedNames = reorderedIds
+                .map((id) => pageFields.find((f) => f.id === id)?.name ?? "")
+                .filter(Boolean);
+              const rt = docRegistry.get(activeDocId);
+              if (orderedNames.length > 0 && rt) {
+                void reorderPageFormTabOrder(new Uint8Array(rt.pdfBytes).buffer, currentPage, orderedNames).then((nextBytes) =>
+                  replaceDocumentBytes(activeDocId, new Uint8Array(nextBytes).buffer),
+                );
+              }
+            }}
+          >
+            Cycle Tab
+          </button>
+        </div>
+      )}
+
+      <div ref={listScrollRef} className="pnl-body pnl-scroll" onContextMenu={bgMenu.open} onScroll={handleFieldsScroll}>
         {detected.length > 0 && (
           <div className="pnl-detect-box">
             <div className="pnl-detect-head">
@@ -1175,7 +1388,12 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
           </p>
         ) : (
           <ul className="pnl-flags" role="list">
-            {shown.map((f, i) => (
+            {fieldsWin.virtualized && fieldsWin.topSpacerPx > 0 && (
+              <li aria-hidden="true" style={{ height: fieldsWin.topSpacerPx }} />
+            )}
+            {fieldsOrderIndices.map((i) => {
+              const f = shown[i]!;
+              return (
               <li key={f.id}>
                 <button
                   className={`pnl-flag-row${selected === f.id ? " sel" : ""}`}
@@ -1208,7 +1426,7 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
                   </span>
                 </button>
                 <button
-                  className="tool"
+                  className="tool pnl-icon-x"
                   disabled={busy || !!formsDenied}
                   title={formsDenied ?? "Delete this field and its widget"}
                   onClick={() => void removeField(f)}
@@ -1216,24 +1434,16 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
                   ✕
                 </button>
               </li>
-            ))}
+              );
+            })}
+            {fieldsWin.virtualized && fieldsWin.bottomSpacerPx > 0 && (
+              <li aria-hidden="true" style={{ height: fieldsWin.bottomSpacerPx }} />
+            )}
           </ul>
-        )}
-        {!!shown.length && order !== "unspecified" && (
-          <p className="pnl-note">
-            Display order only (does not change PDF tab order).
-          </p>
         )}
         {/* ⚠ The tooltip alone is not enough: a user who never hovers sees only
             dead buttons. The reason is stated in the panel as well. */}
         {formsDenied && <p className="pnl-note err">{formsDenied}</p>}
-        {warningEntries.length > 0 && (
-          <div className="pnl-note err" data-testid="forms-warning-summary">
-            <strong>{warningEntries.length} validation warning{warningEntries.length === 1 ? "" : "s"}:</strong>{" "}
-            {warningEntries.map(([fname, w]) => `${fname}: ${w.message}`).join(" · ")}
-          </div>
-        )}
-        {note && <p className="pnl-note" onClick={() => setNote(null)}>{note}</p>}
 
         {activeDocId && (
           <div className="pnl-section" data-testid="forms-calc-order">
@@ -1385,7 +1595,7 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
                 />
                 <button
                   type="button"
-                  className="pnl-btn pnl-btn--sm"
+                  className="pnl-btn2 pnl-btn2--sm"
                   disabled={busy || !!formsDenied || !newScriptName.trim() || !newScriptBody.trim()}
                   onClick={async () => {
                     const rt = docRegistry.get(activeDocId);
@@ -1437,7 +1647,7 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
                 />
                 <button
                   type="button"
-                  className="pnl-btn pnl-btn--sm"
+                  className="pnl-btn2 pnl-btn2--sm"
                   disabled={busy || !!formsDenied}
                   onClick={async () => {
                     const rt = docRegistry.get(activeDocId);

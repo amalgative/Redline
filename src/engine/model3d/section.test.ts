@@ -81,6 +81,11 @@ test("sanitizeModel3DState validates viewpoints, section cuts, and drops empty o
         },
         { id: "pin-bad", title: "", status: "open", pos: [0, 0, 0], createdAt: 1 },
       ],
+      clashStatuses: {
+        "c-1": "approved",
+        "c-2": "resolved",
+        "c-bad": "invalid" as unknown as "open",
+      },
     },
     "empty.glb": {
       viewpoints: [],
@@ -97,6 +102,7 @@ test("sanitizeModel3DState validates viewpoints, section cuts, and drops empty o
   assert.equal(valid!["building.glb"].pins?.length, 1);
   assert.equal(valid!["building.glb"].pins?.[0]?.title, "Duct Clash");
   assert.deepEqual(valid!["building.glb"].pins?.[0]?.pos, [1.5, 2.75, -0.5]);
+  assert.deepEqual(valid!["building.glb"].clashStatuses, { "c-1": "approved", "c-2": "resolved" });
   assert.match(formatDistance3D(measurePoints3D([0, 0, 0], [3, 4, 0]), "m"), /5\.000 m/);
   assert.equal(valid!["empty.glb"], undefined);
   assert.equal(sanitizeModel3DState(null), undefined);
@@ -115,4 +121,31 @@ test("sectionBoxPlanes computes 6-plane Section Box bounds alongside single-axis
     maxZPct: 90,
   });
   assert.equal(planes.length, 5); // minX, maxX, maxY, minZ, maxZ (minY is 0 so omitted)
+});
+
+test("sanitizeModel3DState preserves valid pin comments and strips malformed ones", () => {
+  const valid = sanitizeModel3DState({
+    "coord.ambd": {
+      viewpoints: [],
+      section: { ...DEFAULT_SECTION_STATE },
+      projection: "perspective",
+      pins: [
+        {
+          id: "pin-c",
+          title: "Sleeve check",
+          status: "open",
+          pos: [0, 1, 2],
+          createdAt: 1000,
+          comments: [
+            { id: "c1", author: "Alice", date: "2026-12-18T00:00:00Z", text: "Confirmed size" },
+            { id: "c-bad", author: "Bob", text: "   " },
+          ],
+        },
+      ],
+    },
+  });
+  const comments = valid?.["coord.ambd"]?.pins?.[0]?.comments;
+  assert.equal(comments?.length, 1);
+  assert.equal(comments?.[0]?.author, "Alice");
+  assert.equal(comments?.[0]?.text, "Confirmed size");
 });

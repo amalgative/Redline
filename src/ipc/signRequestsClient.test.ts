@@ -1,0 +1,79 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  createServerSignRequest,
+  deleteServerSignRequest,
+  fetchServerSignRequest,
+  postServerSignRequestEvent,
+} from "./signRequestsClient.ts";
+import type { HttpReply, HttpTransport } from "./huddleClient.ts";
+
+function jsonReply(status: number, body: unknown): HttpReply {
+  return {
+    status,
+    json: body,
+    bytes: new TextEncoder().encode(JSON.stringify(body)),
+    header: (n) => (n.toLowerCase() === "content-type" ? "application/json" : null),
+  };
+}
+
+test("signRequestsClient handles create/fetch/delete and 409 conflicts cleanly", async () => {
+  const seen: { method: string; url: string; headers?: Record<string, string> }[] = [];
+  const transport: HttpTransport = {
+    async send(req) {
+      seen.push({ method: req.method, url: req.url, headers: req.headers });
+      if (req.method === "POST" && req.url.endsWith("/sign-requests")) {
+        return jsonReply(201, {
+          envelope: { id: "sr-1", title: "Permit Set", status: "pending", signers: [] },
+          manageKey: "srm_secret",
+          shareUrl: "https://s.example/open/sign?reqId=sr-1",
+          signerTokens: { "1": "srs_tok" },
+          signerUrls: { "1": "https://s.example/open/sign?reqId=sr-1&token=srs_tok" },
+        });
+      }
+      if (req.method === "GET") {
+        return jsonReply(200, { envelope: { id: "sr-1", title: "Permit Set" }, nextEligibleSignerIds: ["1"] });
+      }
+      if (req.method === "POST" && req.url.endsWith("/events")) {
+        return jsonReply(409, { error: "not_current_signer", nextEligibleSignerIds: ["1"] });
+      }
+      if (req.method === "DELETE") {
+        return jsonReply(200, { ok: true });
+      }
+      return jsonReply(404, {});
+    },
+  };
+
+  const created = await createServerSignRequest(
+    {
+      server: "https://s.example",
+      title: "Permit Set",
+      documentName: "a.pdf",
+      documentSha256: "a".repeat(64),
+      createdBy: "Host",
+      routingOrder: "sequential",
+      signers: [{ name: "Ada", email: "ada@example.com" }],
+      sendInvites: true,
+    },
+    transport,
+  );
+  assert.equal(created.ok, true);
+  if (created.ok) assert.equal(created.value.manageKey, "srm_secret");
+
+  const fetched = await fetchServerSignRequest("https://s.example", "sr-1", transport);
+  assert.equal(fetched.ok, true);
+
+  const conflict = await postServerSignRequestEvent(
+    { server: "https://s.example", reqId: "sr-1", signerId: "2", action: "signed", token: "srs_tok" },
+    transport,
+  );
+  assert.equal(conflict.ok, false);
+  if (!conflict.ok) {
+    assert.equal(conflict.code, "not_current_signer");
+    assert.deepEqual(conflict.nextEligibleSignerIds, ["1"]);
+  }
+
+  const deleted = await deleteServerSignRequest({ server: "https://s.example", reqId: "sr-1", manageKey: "srm_secret" }, transport);
+  assert.equal(deleted.ok, true);
+  assert.equal(seen[3]?.headers?.["x-manage-key"], "srm_secret");
+});

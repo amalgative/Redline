@@ -3,6 +3,12 @@
  * Used by Print Production / Output Preview to flag rich-black / over-saturated areas.
  */
 
+export interface PlateChannelMetrics {
+  meanPct: number;
+  peakPct: number;
+  coveredAreaPct: number;
+}
+
 export interface InkCoverageReport {
   avgC: number;
   avgM: number;
@@ -12,6 +18,7 @@ export interface InkCoverageReport {
   overLimitPct: number;
   limitPct: number;
   sampleCount: number;
+  plateBreakdown?: Record<"c" | "m" | "y" | "k", PlateChannelMetrics>;
 }
 
 /** Convert an opaque sRGB byte triple `(r, g, b)` to device-agnostic CMYK + TAC percentages (`0..100`, `tac` `0..400`). */
@@ -52,6 +59,14 @@ export function analyzeInkCoverage(
   let sumM = 0;
   let sumY = 0;
   let sumK = 0;
+  let peakC = 0;
+  let peakM = 0;
+  let peakY = 0;
+  let peakK = 0;
+  let covC = 0;
+  let covM = 0;
+  let covY = 0;
+  let covK = 0;
   let maxTac = 0;
   let over = 0;
   let samples = 0;
@@ -68,6 +83,14 @@ export function analyzeInkCoverage(
     sumM += m;
     sumY += y;
     sumK += k;
+    if (c > peakC) peakC = c;
+    if (m > peakM) peakM = m;
+    if (y > peakY) peakY = y;
+    if (k > peakK) peakK = k;
+    if (c > 1) covC++;
+    if (m > 1) covM++;
+    if (y > 1) covY++;
+    if (k > 1) covK++;
     if (tac > maxTac) maxTac = tac;
     if (tac > limitPct) over++;
     samples++;
@@ -83,6 +106,12 @@ export function analyzeInkCoverage(
     overLimitPct: r1((over / samples) * 100),
     limitPct,
     sampleCount: samples,
+    plateBreakdown: {
+      c: { meanPct: r1(sumC / samples), peakPct: r1(peakC), coveredAreaPct: r1((covC / samples) * 100) },
+      m: { meanPct: r1(sumM / samples), peakPct: r1(peakM), coveredAreaPct: r1((covM / samples) * 100) },
+      y: { meanPct: r1(sumY / samples), peakPct: r1(peakY), coveredAreaPct: r1((covY / samples) * 100) },
+      k: { meanPct: r1(sumK / samples), peakPct: r1(peakK), coveredAreaPct: r1((covK / samples) * 100) },
+    },
   };
 }
 
@@ -140,6 +169,40 @@ export function renderPlatePreviewRgba(
     out[off + 1] = Math.round(255 * (1 - mn) * kFactor);
     out[off + 2] = Math.round(255 * (1 - yn) * kFactor);
     out[off + 3] = 255;
+  }
+  return out;
+}
+
+/**
+ * Generate a transparent RGBA overlay highlighting pixels whose Total Area Coverage
+ * (C+M+Y+K %) exceeds `limitPct` with a translucent magenta/red heatmap.
+ * Pixels at or below `limitPct` remain fully transparent (`alpha = 0`).
+ */
+export function renderTacHeatmapOverlayRgba(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  limitPct: number,
+): Uint8ClampedArray {
+  const total = Math.max(0, Math.floor(width) * Math.floor(height));
+  const len = Math.min(total * 4, rgba.length - (rgba.length % 4));
+  const out = new Uint8ClampedArray(len);
+  const limit = Math.max(1, limitPct);
+
+  for (let off = 0; off < len; off += 4) {
+    const a = (rgba[off + 3] ?? 255) / 255;
+    if (a <= 0.01) continue;
+    const rIn = Math.round((rgba[off] ?? 255) * a + 255 * (1 - a));
+    const gIn = Math.round((rgba[off + 1] ?? 255) * a + 255 * (1 - a));
+    const bIn = Math.round((rgba[off + 2] ?? 255) * a + 255 * (1 - a));
+    const { tac } = rgbToCmyk(rIn, gIn, bIn);
+    if (tac > limit) {
+      const overRatio = Math.min(1, (tac - limit) / Math.max(1, 400 - limit));
+      out[off] = 255;
+      out[off + 1] = Math.round(40 * (1 - overRatio));
+      out[off + 2] = Math.round(210 * (1 - overRatio * 0.6));
+      out[off + 3] = Math.round(110 + 95 * overRatio);
+    }
   }
   return out;
 }

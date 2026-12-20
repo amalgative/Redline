@@ -1,7 +1,11 @@
+export type SuiteResourceKind = "planroom" | "huddle" | "draft_space" | "sequence_room";
+
 export interface CollabHandoffTarget {
-  kind: "planroom" | "huddle" | "sign" | "punch";
+  kind: "planroom" | "huddle" | "sign" | "punch" | "connect";
   server: string;
   code: string;
+  /** Optional resource ID carried by Server v0.2.13 `/open/resource` & `amalgative://open`. */
+  resourceId?: string;
   fileId?: string;
   /** Optional 0-based page index carried by a deep link. */
   page?: number;
@@ -13,8 +17,14 @@ export interface CollabHandoffTarget {
   reqId?: string;
   /** Target signer email for `/open/sign` multi-signer handoffs. */
   signer?: string;
+  /** Optional per-signer token (`srs_...`) carried on `/open/sign` server links. */
+  token?: string;
+  /** Optional PKI relay path/hint carried by `amalgative://connect?url=...&pki=/pki`. */
+  pki?: string;
   /** Optional collaboration role hint (e.g. "view" | "markup") carried on shared web links. */
   role?: "view" | "markup";
+  /** Optional human-readable document name hint for universal links. */
+  doc?: string;
   /** How the handoff entered Redline when detected (`web` browser URL vs `app` protocol). */
   source?: "web" | "app";
 }
@@ -49,7 +59,7 @@ function parseWebPathParts(pathname: string): { kind: CollabHandoffTarget["kind"
   const rawParts = clean.split("/").filter(Boolean);
   const lower = rawParts.map((p) => p.toLowerCase());
   const isKind = (s: string): s is CollabHandoffTarget["kind"] =>
-    s === "planroom" || s === "huddle" || s === "sign" || s === "punch";
+    s === "planroom" || s === "huddle" || s === "sign" || s === "punch" || s === "connect";
 
   // Match /planroom[/code], /open/planroom[/code], /redline/planroom[/code], /redline/open/planroom[/code]
   if (lower.length >= 1 && lower.length <= 2 && isKind(lower[0]!)) {
@@ -64,12 +74,32 @@ function parseWebPathParts(pathname: string): { kind: CollabHandoffTarget["kind"
   return null;
 }
 
+export function buildServerResourceOpenUrl(
+  server: string,
+  target: { kind: SuiteResourceKind; id: string; code?: string; label?: string },
+  deepLinks?: { openPath?: string; scheme?: string },
+): { webOpenUrl: string; appOpenUrl: string } {
+  const params = new URLSearchParams();
+  params.set("kind", target.kind);
+  params.set("id", target.id.trim());
+  if (target.code?.trim()) params.set("code", target.code.trim());
+  if (target.label?.trim()) params.set("label", target.label.trim());
+  const qs = params.toString();
+  const base = server.trim().replace(/\/+$/, "");
+  const openPath = (deepLinks?.openPath || "/open/resource").replace(/^\/?/, "/");
+  const scheme = (deepLinks?.scheme || "amalgative://open").replace(/\?.*$/, "");
+  return {
+    webOpenUrl: base ? `${base}${openPath}?${qs}` : "",
+    appOpenUrl: `${scheme}?${qs}`,
+  };
+}
+
 /**
  * Build both an HTTPS universal-link handoff URL (`https://redline.amalgative.com/open/...`)
  * and an OS custom-scheme URL (`amalgative-redline://...`) for joining a Plan Room, Huddle, or Signing Request.
  */
 export function buildCollabHandoffUrls(
-  target: Pick<CollabHandoffTarget, "kind" | "server" | "code" | "fileId" | "page" | "markupId" | "pinId" | "reqId" | "signer" | "role">,
+  target: Pick<CollabHandoffTarget, "kind" | "server" | "code" | "fileId" | "page" | "markupId" | "pinId" | "reqId" | "signer" | "role" | "doc">,
   webOrigin = DEFAULT_REDLINE_WEB_ORIGIN,
 ): { webUrl: string; appUrl: string } {
   const params = new URLSearchParams();
@@ -84,6 +114,7 @@ export function buildCollabHandoffUrls(
   if (target.reqId?.trim()) params.set("reqId", target.reqId.trim());
   if (target.signer?.trim()) params.set("signer", target.signer.trim());
   if (target.role === "view" || target.role === "markup") params.set("role", target.role);
+  if (target.doc?.trim()) params.set("doc", target.doc.trim());
   const qs = params.toString();
   const base = webOrigin.replace(/\/+$/, "");
   return {
@@ -110,19 +141,71 @@ export function parseCollabHandoffUrl(rawUrl: string): CollabHandoffTarget | nul
     const rawPage = params.get("page")?.trim();
     const parsedPage = rawPage ? Number.parseInt(rawPage, 10) : NaN;
     const page = Number.isFinite(parsedPage) && parsedPage >= 1 ? parsedPage - 1 : undefined;
-    const markupId = (params.get("markupId") || params.get("id"))?.trim() || undefined;
+    const isResourcePath = u.pathname.replace(/\/+$/, "").toLowerCase().endsWith("/open/resource");
+    const markupId = (params.get("markupId") || (isResourcePath ? null : params.get("id")))?.trim() || undefined;
     const pinId = params.get("pinId")?.trim() || undefined;
     const reqId = params.get("reqId")?.trim() || undefined;
     const signer = params.get("signer")?.trim() || undefined;
+    const token = params.get("token")?.trim() || undefined;
+    const pki = params.get("pki")?.trim() || undefined;
+    const doc = params.get("doc")?.trim() || undefined;
     const rawRole = params.get("role")?.trim().toLowerCase();
     const role = rawRole === "view" || rawRole === "markup" ? rawRole : undefined;
 
     let kind: CollabHandoffTarget["kind"] | null = null;
     let trailCode: string | undefined;
-    if (u.protocol === "amalgative-redline:") {
+    let resourceId: string | undefined;
+    const rawKindParam = params.get("kind")?.trim().toLowerCase() ?? "";
+    const rawIdParam = params.get("id")?.trim() || undefined;
+    const rawLabelParam = params.get("label")?.trim() || undefined;
+
+    if (u.protocol === "amalgative:") {
+      if (u.hostname.toLowerCase() === "connect") {
+        const targetUrl = params.get("url")?.trim() || server;
+        if (!targetUrl) return null;
+        return {
+          kind: "connect",
+          server: targetUrl,
+          code: "",
+          ...(pki ? { pki } : {}),
+        };
+      }
+      if (u.hostname.toLowerCase() === "open") {
+        if (rawKindParam === "planroom" || rawKindParam === "huddle") {
+          const resolvedCode = code || rawIdParam || "";
+          if (!resolvedCode) return null;
+          return {
+            kind: rawKindParam,
+            server,
+            code: resolvedCode,
+            ...(rawIdParam ? { resourceId: rawIdParam } : {}),
+            ...(fileId ? { fileId } : {}),
+            ...(page !== undefined ? { page } : {}),
+            ...(pinId ? { pinId } : {}),
+            ...(doc || rawLabelParam ? { doc: doc || rawLabelParam } : {}),
+          };
+        }
+        return null;
+      }
+      return null;
+    } else if (u.protocol === "amalgative-redline:") {
       const hostPart = u.hostname ? [u.hostname] : [];
       const pathParts = u.pathname.replace(/^\/+|\/+$/g, "").split("/").filter(Boolean);
       const combined = [...hostPart, ...pathParts].join("/");
+      if (combined.toLowerCase() === "open" && (rawKindParam === "planroom" || rawKindParam === "huddle")) {
+        const resolvedCode = code || rawIdParam || "";
+        if (!resolvedCode) return null;
+        return {
+          kind: rawKindParam,
+          server,
+          code: resolvedCode,
+          ...(rawIdParam ? { resourceId: rawIdParam } : {}),
+          ...(fileId ? { fileId } : {}),
+          ...(page !== undefined ? { page } : {}),
+          ...(pinId ? { pinId } : {}),
+          ...(doc || rawLabelParam ? { doc: doc || rawLabelParam } : {}),
+        };
+      }
       const appPathParsed = parseWebPathParts(`/${combined}`);
       if (appPathParsed) {
         kind = appPathParsed.kind;
@@ -134,8 +217,13 @@ export function parseCollabHandoffUrl(rawUrl: string): CollabHandoffTarget | nul
         else if (hostOrPath.startsWith("huddle")) kind = "huddle";
         else if (hostOrPath.startsWith("sign")) kind = "sign";
         else if (hostOrPath.startsWith("punch")) kind = "punch";
+        else if (hostOrPath.startsWith("connect")) kind = "connect";
         if (seg && seg.toLowerCase() !== kind) trailCode = decodeURIComponent(seg);
       }
+    } else if (isResourcePath) {
+      if (rawKindParam !== "planroom" && rawKindParam !== "huddle") return null;
+      kind = rawKindParam;
+      resourceId = rawIdParam;
     } else {
       const pathParsed = parseWebPathParts(u.pathname);
       const qKind = params.get("collab")?.toLowerCase();
@@ -149,13 +237,23 @@ export function parseCollabHandoffUrl(rawUrl: string): CollabHandoffTarget | nul
               ? "sign"
               : qKind === "punch"
                 ? "punch"
-                : null);
+                : qKind === "connect"
+                  ? "connect"
+                  : null);
       trailCode = pathParsed?.trailCode;
     }
     if (!kind) return null;
-    const finalCode = code || (kind !== "sign" ? trailCode ?? "" : "");
+    const isHttpOrigin = (u.protocol === "http:" || u.protocol === "https:") && u.origin !== "null";
+    const finalServer =
+      kind === "connect"
+        ? params.get("url")?.trim() || server
+        : server || (isResourcePath && isHttpOrigin ? u.origin : "");
+    const finalCode = code || (isResourcePath ? resourceId ?? "" : kind !== "sign" && kind !== "connect" ? trailCode ?? "" : "");
     const finalReqId = reqId || (kind === "sign" ? trailCode : undefined);
-    if (kind === "sign") {
+    const finalDoc = doc || (isResourcePath ? rawLabelParam : undefined);
+    if (kind === "connect") {
+      if (!finalServer) return null;
+    } else if (kind === "sign") {
       if (!finalReqId && !finalCode) return null;
     } else if (kind === "punch") {
       if (!finalCode && !markupId && page === undefined) return null;
@@ -165,15 +263,19 @@ export function parseCollabHandoffUrl(rawUrl: string): CollabHandoffTarget | nul
 
     return {
       kind,
-      server,
+      server: finalServer,
       code: finalCode,
+      ...(resourceId ? { resourceId } : {}),
       ...(fileId ? { fileId } : {}),
       ...(page !== undefined ? { page } : {}),
       ...(markupId ? { markupId } : {}),
       ...(pinId ? { pinId } : {}),
       ...(finalReqId ? { reqId: finalReqId } : {}),
       ...(signer ? { signer } : {}),
+      ...(token ? { token } : {}),
+      ...(pki ? { pki } : {}),
       ...(role ? { role } : {}),
+      ...(finalDoc ? { doc: finalDoc } : {}),
     };
   } catch {
     return null;
@@ -188,10 +290,13 @@ export function consumeCollabHandoffFromWindow(): CollabHandoffTarget | null {
   if (typeof window === "undefined" || !window.location?.href) return null;
   const target = parseCollabHandoffUrl(window.location.href);
   if (!target) return null;
-  const source: "web" | "app" = window.location.protocol === "amalgative-redline:" ? "app" : "web";
+  const source: "web" | "app" =
+    window.location.protocol === "amalgative-redline:" || window.location.protocol === "amalgative:" ? "app" : "web";
   if (typeof window.history?.replaceState === "function") {
     const u = new URL(window.location.href);
     u.searchParams.delete("server");
+    u.searchParams.delete("url");
+    u.searchParams.delete("pki");
     u.searchParams.delete("code");
     u.searchParams.delete("fileId");
     u.searchParams.delete("page");
@@ -199,9 +304,15 @@ export function consumeCollabHandoffFromWindow(): CollabHandoffTarget | null {
     u.searchParams.delete("pinId");
     u.searchParams.delete("reqId");
     u.searchParams.delete("signer");
+    u.searchParams.delete("token");
     u.searchParams.delete("role");
     u.searchParams.delete("collab");
-    const isHandoffPath = parseWebPathParts(u.pathname) !== null;
+    u.searchParams.delete("kind");
+    u.searchParams.delete("id");
+    u.searchParams.delete("label");
+    const isHandoffPath =
+      parseWebPathParts(u.pathname) !== null ||
+      u.pathname.replace(/\/+$/, "").toLowerCase().endsWith("/open/resource");
     const cleanPath = isHandoffPath ? "/" : u.pathname;
     const qs = u.searchParams.toString();
     window.history.replaceState(null, "", `${cleanPath}${qs ? `?${qs}` : ""}${u.hash}`);

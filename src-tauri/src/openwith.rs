@@ -73,7 +73,7 @@ fn is_allowed_collab_path(rest: &str) -> bool {
     let Some(kind) = parts.next() else {
         return false;
     };
-    if !matches!(kind, "planroom" | "huddle" | "sign" | "punch") {
+    if !matches!(kind, "planroom" | "huddle" | "sign" | "punch" | "resource") {
         return false;
     }
     match (parts.next(), parts.next()) {
@@ -88,7 +88,10 @@ fn is_allowed_collab_path(rest: &str) -> bool {
 pub fn collab_handoff_from_url(url: &str) -> Option<String> {
     let trimmed = url.trim();
     let lower = trimmed.to_ascii_lowercase();
-    if lower.starts_with("amalgative-redline://") {
+    if lower.starts_with("amalgative-redline://")
+        || lower.starts_with("amalgative://connect")
+        || lower.starts_with("amalgative://open")
+    {
         return Some(trimmed.to_string());
     }
     let parsed = url::Url::parse(trimmed).ok()?;
@@ -107,9 +110,10 @@ pub fn collab_handoff_from_url(url: &str) -> Option<String> {
                 let rel = after_redline.strip_prefix("open/").unwrap_or(after_redline);
                 is_allowed_collab_path(rel)
             } else {
-                false
+                path == "open/resource"
             }
         }
+        "cloud.amalgative.com" => path == "open/resource",
         _ => false,
     };
     if allowed_path {
@@ -121,9 +125,17 @@ pub fn collab_handoff_from_url(url: &str) -> Option<String> {
 
 fn is_allowed_suite_url(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
-    ["amalgative-draft://", "amalgative-sequence://", "https://"]
-        .iter()
-        .any(|prefix| lower.starts_with(prefix))
+    [
+        "amalgative-draft://",
+        "amalgative-sequence://",
+        "amalgative-record://",
+        "amalgative-build://",
+        "amalgative-redline://",
+        "amalgative://",
+        "https://",
+    ]
+    .iter()
+    .any(|prefix| lower.starts_with(prefix))
 }
 
 /// Launch a validated companion suite deep-link or HTTPS URL outside Redline.
@@ -201,6 +213,22 @@ mod tests {
             Some("amalgative-redline://planroom?code=ABC-123")
         );
         assert_eq!(
+            collab_handoff_from_url("amalgative://connect?url=https%3A%2F%2Fserver.example.com&pki=%2Fpki").as_deref(),
+            Some("amalgative://connect?url=https%3A%2F%2Fserver.example.com&pki=%2Fpki")
+        );
+        assert_eq!(
+            collab_handoff_from_url("amalgative://open?kind=planroom&id=pr-1&code=ABC-123").as_deref(),
+            Some("amalgative://open?kind=planroom&id=pr-1&code=ABC-123")
+        );
+        assert_eq!(
+            collab_handoff_from_url("amalgative-redline://open?kind=huddle&id=h-1&code=HUD-9").as_deref(),
+            Some("amalgative-redline://open?kind=huddle&id=h-1&code=HUD-9")
+        );
+        assert_eq!(
+            collab_handoff_from_url("https://cloud.amalgative.com/open/resource?kind=planroom&id=pr-1&code=ABC-123").as_deref(),
+            Some("https://cloud.amalgative.com/open/resource?kind=planroom&id=pr-1&code=ABC-123")
+        );
+        assert_eq!(
             collab_handoff_from_url("https://redline.amalgative.com/open/planroom?code=ABC-123").as_deref(),
             Some("https://redline.amalgative.com/open/planroom?code=ABC-123")
         );
@@ -237,6 +265,10 @@ mod tests {
     fn allowed_suite_url_restricts_to_companion_schemes_and_https() {
         assert!(is_allowed_suite_url("amalgative-draft://redline?page=2"));
         assert!(is_allowed_suite_url("amalgative-sequence://room?sheet=1"));
+        assert!(is_allowed_suite_url("amalgative-record://open?roomId=r1"));
+        assert!(is_allowed_suite_url("amalgative-build://open?roomId=b1"));
+        assert!(is_allowed_suite_url("amalgative-redline://planroom?code=ABC"));
+        assert!(is_allowed_suite_url("amalgative://connect?url=https%3A%2F%2Fexample.com"));
         assert!(is_allowed_suite_url("https://draft.amalgative.com/?redline=1"));
         assert!(!is_allowed_suite_url("http://draft.amalgative.com"));
         assert!(!is_allowed_suite_url("file:///etc/passwd"));

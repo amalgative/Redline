@@ -141,10 +141,10 @@ export function SetHead({
       )}
       <span className="pnl-count">{count}</span>
       {children}
-      <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => setRenaming(true)}>
+      <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => setRenaming(true)}>
         Rename
       </button>
-      <button type="button" className="pnl-btn pnl-btn--sm" onClick={onDelete}>
+      <button type="button" className="pnl-btn2 pnl-btn2--sm danger" onClick={onDelete}>
         Delete
       </button>
     </div>

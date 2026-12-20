@@ -6,6 +6,7 @@ import { newId } from "../../scene/markup";
 import { arrayBufferToBase64, hasTauri, readTextFile, writeFileBytes } from "../../../ipc/commands";
 import { MEDIA, defaultPrintJob, type MediaSize, type PrintJob } from "../../print/job";
 import { useSetsStore } from "../../../state/setsStore";
+import { useProjectWorkspaceStore } from "../../../state/projectWorkspaceStore";
 import { DEFAULT_SET_OPTIONS, parseSet, sortSetEntries, type SetEntry } from "../../sets/sets";
 import { resolvePageLabel } from "../../../state/pageModelStore";
 import { currentAuthor } from "../../../state/authorStore";
@@ -621,6 +622,76 @@ export function registerSetsAndBatchActions(): void {
         loaded,
         /** ⚠ Sheets whose file is not open. Anything Set-scoped skips these. */
         unloaded: parsed.entries.length - loaded,
+      };
+    },
+  });
+
+  conductor.register({
+    name: "project.getManifest",
+    title: "Get active .amproj project workspace",
+    description:
+      "Return the active `.amproj` shared project workspace manifest linking Redline Sets, PDFs, Draft `.ambd`/`.amdr`, Sequence `.amsq`, Record/Build packages, and Cloud Plan Room / Huddle links. Call this when checking what files or Cloud rooms belong to the current project.",
+    kind: "read",
+    params: z.object({}),
+    handler: () => {
+      const st = useProjectWorkspaceStore.getState();
+      if (!st.manifest) {
+        return { open: false, filePath: null, dirty: false, manifest: null };
+      }
+      return {
+        open: true,
+        filePath: st.filePath,
+        dirty: st.dirty,
+        manifest: JSON.parse(JSON.stringify(st.manifest)),
+      };
+    },
+  });
+
+  conductor.register({
+    name: "project.linkAsset",
+    title: "Link an asset into the .amproj workspace",
+    description:
+      "Add or update an asset link inside the active `.amproj` workspace manifest (creating a new workspace if none is open). Call this when associating a PDF, Set, Draft model, Sequence schedule, or Cloud room with the project.",
+    kind: "effect",
+    params: z.object({
+      kind: z.enum([
+        "redline-set",
+        "redline-pdf",
+        "draft-bim",
+        "draft-cad",
+        "sequence-schedule",
+        "record-doc",
+        "build-package",
+        "cloud-planroom",
+        "cloud-huddle",
+      ]),
+      name: z.string().min(1),
+      path: z.string().optional(),
+      url: z.string().optional(),
+      roomId: z.string().optional(),
+      code: z.string().optional(),
+      serverUrl: z.string().optional(),
+      projectName: z.string().optional(),
+    }),
+    handler: ({ kind, name, path, url, roomId, code, serverUrl, projectName }) => {
+      const st = useProjectWorkspaceStore.getState();
+      if (!st.manifest) {
+        st.newProject({ name: projectName?.trim() || "Project Workspace", serverUrl });
+      }
+      st.addAsset({
+        kind,
+        name,
+        ...(path ? { path } : {}),
+        ...(url ? { url } : {}),
+        ...(roomId ? { roomId } : {}),
+        ...(code ? { code } : {}),
+        ...(serverUrl ? { serverUrl } : {}),
+      });
+      const updated = useProjectWorkspaceStore.getState().manifest!;
+      return {
+        projectName: updated.name,
+        assetCount: updated.assets.length,
+        updatedAt: updated.updatedAt,
       };
     },
   });

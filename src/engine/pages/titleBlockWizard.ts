@@ -1,4 +1,5 @@
 import { parseSheetLabel } from "../links/sheetLinks";
+import type { OutlineNode } from "../render/PdfRenderer";
 
 export type TitleBlockFieldKind =
   | "sheetNumber"
@@ -218,4 +219,53 @@ export async function extractTitleBlockRows(opts: {
   }
 
   return out;
+}
+
+/**
+ * Build an `OutlineNode[]` bookmark tree from extracted title-block rows.
+ * When `groupByDiscipline` is true (default), sheets are nested under discipline
+ * parent nodes pointing at the first sheet in each group.
+ */
+export function buildDisciplineBookmarkTree(
+  rows: readonly TitleBlockRow[],
+  opts?: { groupByDiscipline?: boolean },
+): OutlineNode[] {
+  const groupByDiscipline = opts?.groupByDiscipline ?? true;
+  const usable = rows
+    .map((r) => ({ row: r, label: r.computedLabel.trim() }))
+    .filter((x) => x.label.length > 0);
+  if (!groupByDiscipline) {
+    return usable.map(({ row, label }) => ({
+      title: label,
+      pageIndex: row.page,
+      bold: false,
+      italic: false,
+      children: [],
+    }));
+  }
+
+  const groups = new Map<string, { firstPage: number; children: OutlineNode[] }>();
+  for (const { row, label } of usable) {
+    const disc = row.discipline.trim() || inferDisciplineFromSheet(row.sheetNumber) || "General";
+    let g = groups.get(disc);
+    if (!g) {
+      g = { firstPage: row.page, children: [] };
+      groups.set(disc, g);
+    }
+    g.children.push({
+      title: label,
+      pageIndex: row.page,
+      bold: false,
+      italic: false,
+      children: [],
+    });
+  }
+
+  return [...groups.entries()].map(([disc, g]) => ({
+    title: disc,
+    pageIndex: g.firstPage,
+    bold: true,
+    italic: false,
+    children: g.children,
+  }));
 }

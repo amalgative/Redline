@@ -538,7 +538,7 @@ const NOT_A_CLAIM: readonly string[] = [
   "publish.ts:19", // corrected-history — the §952/§537 naming gap, about a PAST mis-filing
   "sets.ts:23", // corrected-history — what the docstring used to list as unbuilt
   "sets.ts:26", // corrected-history — same note, naming the shape
-  "SpacesPanel.tsx:39", // corrected-history — "used to say … a separate unbuilt feature. Both were wrong."
+  "SpacesPanel.tsx:51", // corrected-history — "used to say … a separate unbuilt feature. Both were wrong."
   // ⚠ Five in one file, where a single bare "PagesPanel.tsx" used to sit. That
   // is the honest price of `file:line`, and it is the right price: the bare
   // form was hiding a false claim among exactly these.

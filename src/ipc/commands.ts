@@ -6,7 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { requestFilePath, requestFilePaths } from "../ui/common/fileDialogRequest";
 import { browserSidecar } from "./browserSidecar";
-import { CONVERTIBLE_FILES, isBrowserDirPath, isBrowserFilePath, isHandlePath, JSON_FILES, listBrowserDirectory, nativeFilesAvailable, parentBrowserDirectory, PDF_FILES, pickBrowserFiles, pickBrowserFolder, pickBrowserSaveDirectory, pickOpenNative, pickSaveNative, readBrowserFileBytes, writeBrowserDirFile, writeHandleBytes } from "./browserFiles";
+import { CONVERTIBLE_FILES, isBrowserDirPath, isBrowserFilePath, isHandlePath, JSON_FILES, listBrowserDirectory, nativeFilesAvailable, parentBrowserDirectory, PDF_FILES, pickBrowserFiles, pickBrowserFolder, pickBrowserSaveDirectory, pickOpenNative, pickSaveNative, readBrowserFileBytes, statHandle, writeBrowserDirFile, writeHandleBytes } from "./browserFiles";
 import { resolveWebPkiRelayUrl } from "../state/serverAuthStore";
 import { useSettingsStore } from "../state/settingsStore";
 
@@ -94,6 +94,8 @@ export async function pickConvertibleFiles(): Promise<string[]> {
           "jpg",
           "jpeg",
           "webp",
+          "tif",
+          "tiff",
           "txt",
           "md",
           "html",
@@ -1004,6 +1006,15 @@ export async function readFileBytes(path: string): Promise<ArrayBuffer> {
   return await invoke<ArrayBuffer>("read_pdf_bytes", { path });
 }
 
+/** Stat a local file (Tauri `list_dir` via `hotFolderFs.stat`) or browser `fsa:` handle. */
+export async function statFile(path: string): Promise<{ size: number; modified: number } | null> {
+  if (!hasTauri()) return await statHandle(path);
+  const { hotFolderFs } = await import("./hotFolderFs");
+  const st = await hotFolderFs.stat(path);
+  if (!st) return null;
+  return { size: st.size, modified: st.mtimeMs ?? 0 };
+}
+
 export async function pickSaveAnyFile(defaultName: string): Promise<string | null> {
   /**
    * ⚠⚠ **Returns the default NAME in a browser build, as `pickSavePdf` already
@@ -1143,6 +1154,9 @@ export interface DigitalId {
   issuer: string;
   fingerprint: string;
   selfSigned: boolean;
+  notBefore?: number;
+  notAfter?: number;
+  chain?: string[];
 }
 
 export interface DigitalIdDetails {
@@ -1684,6 +1698,9 @@ export interface CryptoFindings {
   expired: boolean;
   notYetValid: boolean;
   timestamped: boolean;
+  notBefore?: number;
+  notAfter?: number;
+  chain?: string[];
   /** ⚠ Set when a question could not be ASKED. Everything else is then
    *  meaningless and this must be reported rather than a verdict. */
   unsupported: string | null;
@@ -2030,9 +2047,18 @@ export async function fontFileBytes(path: string): Promise<Uint8Array> {
 
 /* ── Desktop multi-window pop-out tabs ────────────────────────────────────── */
 
-export async function windowOpenPopout(meta: PopoutMeta, pdfBase64: string): Promise<string> {
+export async function windowOpenPopout(
+  meta: PopoutMeta,
+  pdfBase64: string,
+  bounds?: { x?: number; y?: number; width?: number; height?: number } | null,
+): Promise<string> {
   if (!hasTauri()) throw desktopOnly("Opening a detached document window");
-  return await invoke<string>("window_open_popout", { meta, pdfBase64 });
+  return await invoke<string>("window_open_popout", { meta, pdfBase64, bounds: bounds ?? null });
+}
+
+export async function windowGetBounds(): Promise<{ x?: number; y?: number; width?: number; height?: number } | null> {
+  if (!hasTauri()) return null;
+  return await invoke<{ x?: number; y?: number; width?: number; height?: number }>("window_get_bounds");
 }
 
 export async function windowTakePopoutInit(): Promise<PopoutTransfer | null> {
@@ -2132,6 +2158,7 @@ export interface ScannerListResult {
 
 export interface ScannerAcquireResult {
   pngBase64: string;
+  pages?: string[];
   dpi: number;
   deviceId: string;
 }
@@ -2152,11 +2179,17 @@ export async function acquireFromScanner(
   deviceId: string,
   dpi: number,
   colorMode: string,
+  source?: string,
 ): Promise<ScannerAcquireResult> {
   if (!hasTauri()) {
     throw desktopOnly("Direct hardware scanning");
   }
-  return await invoke<ScannerAcquireResult>("scanner_acquire", { deviceId, dpi, colorMode });
+  return await invoke<ScannerAcquireResult>("scanner_acquire", {
+    deviceId,
+    dpi,
+    colorMode,
+    source: source ?? null,
+  });
 }
 
 export async function openScanApp(): Promise<string> {
@@ -2164,4 +2197,41 @@ export async function openScanApp(): Promise<string> {
     throw desktopOnly("Launching the OS scanning application");
   }
   return await invoke<string>("scanner_open_app");
+}
+
+/* ── Track G2: PKCS#11 / Smart-card probe bridge ─────────────────────────── */
+
+export interface Pkcs11TokenInfo {
+  slot: string;
+  label: string;
+}
+
+export interface Pkcs11ProbeResult {
+  available: boolean;
+  toolPath: string | null;
+  discoveredModules: string[];
+  tokens: Pkcs11TokenInfo[];
+  reason: string | null;
+}
+
+export async function pkcs11Probe(modulePath?: string): Promise<Pkcs11ProbeResult> {
+  if (!hasTauri()) {
+    return {
+      available: false,
+      toolPath: null,
+      discoveredModules: [],
+      tokens: [],
+      reason: "Hardware PKCS#11 smart-card tokens require the desktop app.",
+    };
+  }
+  return await invoke<Pkcs11ProbeResult>("pkcs11_probe", { modulePath: modulePath ?? null });
+}
+
+/* ── Track G4: Local AI model discovery (Ollama / LM Studio) ─────────────── */
+
+export async function aiListLocalModels(provider: "ollama" | "lmstudio", baseUrl?: string): Promise<string[]> {
+  if (!hasTauri()) {
+    throw desktopOnly("Desktop local model discovery");
+  }
+  return await invoke<string[]>("ai_list_local_models", { provider, baseUrl: baseUrl ?? null });
 }

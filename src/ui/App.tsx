@@ -70,6 +70,7 @@ const SanitizeDialog = lazy(() => import("./SanitizeDialog").then((m) => ({ defa
 const PreflightDialog = lazy(() => import("./PreflightDialog").then((m) => ({ default: m.PreflightDialog })));
 const PdfaDialog = lazy(() => import("./PdfaDialog").then((m) => ({ default: m.PdfaDialog })));
 const EditTextDialog = lazy(() => import("./EditTextDialog").then((m) => ({ default: m.EditTextDialog })));
+const InsertTextBlockDialog = lazy(() => import("./InsertTextBlockDialog").then((m) => ({ default: m.InsertTextBlockDialog })));
 const EditParagraphDialog = lazy(() => import("./EditParagraphDialog").then((m) => ({ default: m.EditParagraphDialog })));
 import { VERSION } from "../version";
 const AccessibilityDialog = lazy(() => import("./AccessibilityDialog").then((m) => ({ default: m.AccessibilityDialog })));
@@ -144,6 +145,7 @@ import {
   signDocument,
   timestampDocument,
   addLtv,
+  windowGetBounds,
   windowOpenPopout,
   windowTakePopoutInit,
   windowClosePopout,
@@ -201,6 +203,7 @@ import { applyTheme, resolveTheme } from "../theme/themes";
 import { applyDocumentLocale } from "../engine/i18n/i18n";
 import { setGrip, setSelectionColor } from "../engine/render/renderStyle";
 import { sceneOf, useSceneStore } from "../state/sceneStore";
+import { useEditTextStore } from "../state/editTextStore";
 import { useDocumentsStore } from "../state/documentsStore";
 import { isPdfStale, isUnsaved, noteSaved, notePdfSaved } from "../engine/documents/unsaved";
 import { useSaveHealthStore, saveFailureMessage, saveFailureTooltip } from "../state/saveHealthStore";
@@ -209,7 +212,8 @@ import { discardQuestion, type StrandedDoc } from "../engine/documents/discardQu
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { usePageModelStore, identityModel, resolvePageEntry, resolvePageLabel } from "../state/pageModelStore";
-import { normalizeCrop } from "../engine/pages/crop";
+import { inverseRotateCropRect, normalizeCrop, type PageCrop } from "../engine/pages/crop";
+import { SHEET_SIZES } from "../engine/pages/sheetSizes";
 import { makeBlankThumb } from "../engine/render/blankPage";
 import { useSettingsStore } from "../state/settingsStore";
 import { registerProfileDockBridge, useProfilesStore, type ProfilesFile } from "../state/profilesStore";
@@ -259,6 +263,7 @@ import { PasswordDialog } from "./PasswordDialog";
 const DocusignSendDialog = lazy(() => import("./DocusignSendDialog").then((m) => ({ default: m.DocusignSendDialog })));
 const SignatureRequestDialog = lazy(() => import("./SignatureRequestDialog").then((m) => ({ default: m.SignatureRequestDialog })));
 const SubmittalBuilderDialog = lazy(() => import("./SubmittalBuilderDialog").then((m) => ({ default: m.SubmittalBuilderDialog })));
+const DraftRevisionDialog = lazy(() => import("./DraftRevisionDialog").then((m) => ({ default: m.DraftRevisionDialog })));
 const TitleBlockWizardDialog = lazy(() => import("./TitleBlockWizardDialog").then((m) => ({ default: m.TitleBlockWizardDialog })));
 const SignDocumentDialog = lazy(() => import("./SignDocumentDialog").then((m) => ({ default: m.SignDocumentDialog })));
 const ManageDigitalIdsDialog = lazy(() => import("./ManageDigitalIdsDialog").then((m) => ({ default: m.ManageDigitalIdsDialog })));
@@ -280,8 +285,16 @@ import { usePrintActions } from "./shell/usePrintActions";
 import { useShell } from "./shell/ShellContext";
 import { ContextMenu, type ContextMenuItem } from "./common/ContextMenu";
 import { FieldQuickBar } from "./FieldQuickBar";
+import { OnboardingTourDialog } from "./OnboardingTourDialog";
 import { ReadAloudBar } from "./ReadAloudBar";
-import { base64ToBytes, bytesToBase64, isPopoutWindow, popoutWindowTitle } from "./shell/popout";
+import {
+  base64ToBytes,
+  bytesToBase64,
+  isPopoutWindow,
+  loadPopoutBounds,
+  popoutWindowTitle,
+  savePopoutBounds,
+} from "./shell/popout";
 import { useBatchOperations } from "./shell/useBatchOperations";
 import { usePageLabelActions } from "./shell/usePageLabelActions";
 import { useOcrActions } from "./shell/useOcrActions";
@@ -842,6 +855,22 @@ export default function App() {
   });
   const { editText, setEditText, editPara, setEditPara, measureParagraph, exportMarkups, importMarkups } =
     useTextEditAndMarkupsIo({ setError, setNotice });
+  const [insertTextOpen, setInsertTextOpen] = useState(false);
+  const [insertTextPos, setInsertTextPos] = useState<{ xPt: number; yPt: number } | null>(null);
+  useEffect(
+    () =>
+      bus.on("edit:insertTextPicked", ({ docId, point }) => {
+        const doc = useDocumentsStore.getState().documents.find((d) => d.id === docId);
+        if (!doc) return;
+        const pageSize = docRegistry.get(docId)?.pageSizes.get(doc.currentPage);
+        const xPt = Math.max(0, Math.min(pageSize?.width ?? 10000, Math.round(point.x * 10) / 10));
+        const yPt = Math.max(0, Math.min(pageSize?.height ?? 10000, Math.round(point.y * 10) / 10));
+        setInsertTextPos({ xPt, yPt });
+        useSceneStore.getState().setActiveTool("select");
+        setInsertTextOpen(true);
+      }),
+    [],
+  );
 
   const [scriptManagerOpen, setScriptManagerOpen] = useState(false);
   const [hotFoldersOpen, setHotFoldersOpen] = useState(false);
@@ -894,8 +923,17 @@ export default function App() {
   const [docusignOpen, setDocusignOpen] = useState(false);
   const [docusignPdf, setDocusignPdf] = useState<ArrayBuffer | null>(null);
   const [docusignName, setDocusignName] = useState("document.pdf");
-  const [sigReqOpen, setSigReqOpen] = useState<{ reqId?: string; signerEmail?: string } | null>(null);
+  const [sigReqOpen, setSigReqOpen] = useState<{
+    reqId?: string;
+    signerEmail?: string;
+    signerToken?: string;
+    server?: string;
+    code?: string;
+    fileId?: string;
+  } | null>(null);
   const [submittalOpen, setSubmittalOpen] = useState(false);
+  const [submittalMode, setSubmittalMode] = useState<"submittal" | "om-turnover">("submittal");
+  const [draftRevOpen, setDraftRevOpen] = useState<{ bytes?: Uint8Array; name?: string } | null>(null);
   const [titleBlockWizardOpen, setTitleBlockWizardOpen] = useState(false);
   const [signReq, setSignReq] = useState<AppEvents["sign:open"] | null>(null);
   const [manageIdsOpen, setManageIdsOpen] = useState(false);
@@ -930,6 +968,8 @@ export default function App() {
   const [comparePrefill, setComparePrefill] = useState<ComparePrefill | null>(null);
   const [offlineQueueOpen, setOfflineQueueOpen] = useState(false);
   useEffect(() => bus.on("offlineQueue:open", () => setOfflineQueueOpen(true)), []);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  useEffect(() => bus.on("onboarding:open", () => setOnboardingOpen(true)), []);
   const [sheetJumpOpen, setSheetJumpOpen] = useState(false);
   useEffect(() => bus.on("sheetJump:open", () => {
     if (useDocumentsStore.getState().getActive()) setSheetJumpOpen(true);
@@ -2556,7 +2596,17 @@ export default function App() {
 
   // (Text editing & markups export/import live in ./shell/useTextEditAndMarkupsIo.ts.)
 
-  // The crop tool dragged a rectangle — crop that page and revert to Select.
+  const [cropDraft, setCropDraft] = useState<{
+    docId: string;
+    page: number;
+    pageCount: number;
+    crop: PageCrop;
+    hasExisting: boolean;
+    scopeAll: boolean;
+    matchedLabel: string | null;
+  } | null>(null);
+
+  // The crop tool dragged a rectangle — stage an interactive confirmation bar.
   useEffect(
     () =>
       bus.on("pages:cropPicked", ({ docId, page, rect }) => {
@@ -2567,19 +2617,22 @@ export default function App() {
         // page's own space, since that is where a crop is stored (and where a
         // later rotation has to be able to turn it).
         const entry = usePageModelStore.getState().entryOf(docId, page);
-        const base = entry?.crop ? { x: entry.crop.x0, y: entry.crop.y0 } : { x: 0, y: 0 };
-        // Clamp to whatever the drag could legitimately cover. On an
-        // already-cropped page that is the existing crop (you can only drag
-        // within what is displayed); otherwise it is the page itself.
         const shown = docRegistry.get(docId)?.pageSizes.get(page);
-        const limitW = entry?.crop ? entry.crop.x1 : shown?.width ?? Number.MAX_SAFE_INTEGER;
-        const limitH = entry?.crop ? entry.crop.y1 : shown?.height ?? Number.MAX_SAFE_INTEGER;
+        const pageW = shown?.width ?? Number.MAX_SAFE_INTEGER;
+        const pageH = shown?.height ?? Number.MAX_SAFE_INTEGER;
+        const rawRect: PageCrop = { x0: rect.minX, y0: rect.minY, x1: rect.maxX, y1: rect.maxY };
+        const unrotated = entry?.rotate && shown
+          ? inverseRotateCropRect(rawRect, pageW, pageH, entry.rotate)
+          : rawRect;
+        const base = entry?.crop ? { x: entry.crop.x0, y: entry.crop.y0 } : { x: 0, y: 0 };
+        const limitW = entry?.crop ? entry.crop.x1 : pageW;
+        const limitH = entry?.crop ? entry.crop.y1 : pageH;
         const crop = normalizeCrop(
           {
-            x0: rect.minX + base.x,
-            y0: rect.minY + base.y,
-            x1: rect.maxX + base.x,
-            y1: rect.maxY + base.y,
+            x0: unrotated.x0 + base.x,
+            y0: unrotated.y0 + base.y,
+            x1: unrotated.x1 + base.x,
+            y1: unrotated.y1 + base.y,
           },
           limitW,
           limitH,
@@ -2588,9 +2641,21 @@ export default function App() {
           setError("That crop is too small — drag a larger area.");
           return;
         }
-        // Through the conductor, like every other page op, so the menu, a script
-        // and the AI panel all take the same path.
-        void conductor.dispatch("page.crop", { docId, pages: [page], rect: crop });
+        const cw = crop.x1 - crop.x0;
+        const ch = crop.y1 - crop.y0;
+        const lo = Math.min(cw, ch);
+        const hi = Math.max(cw, ch);
+        const match = SHEET_SIZES.find((s) => Math.abs(s.width - lo) < 6 && Math.abs(s.height - hi) < 6);
+        const docPages = useDocumentsStore.getState().documents.find((d) => d.id === docId)?.pageCount ?? 1;
+        setCropDraft({
+          docId,
+          page,
+          pageCount: docPages,
+          crop,
+          hasExisting: !!entry?.crop,
+          scopeAll: false,
+          matchedLabel: match ? match.name : null,
+        });
       }),
     [setError],
   );
@@ -3253,8 +3318,33 @@ export default function App() {
         if (cancelled) continue;
         const handoff = parseCollabHandoffUrl(p);
         if (handoff) {
-          if (handoff.kind === "sign") {
-            bus.emit("sigreq:open", { reqId: handoff.reqId, signerEmail: handoff.signer });
+          if (handoff.kind === "connect") {
+            const normalized = handoff.server.trim().replace(/\/+$/, "");
+            if (normalized) {
+              useSettingsStore.getState().update((s) => ({
+                ...s,
+                collab: {
+                  ...s.collab,
+                  pairedServers: [...new Set([normalized, ...(s.collab.pairedServers ?? [])])],
+                },
+              }));
+              void import("../state/serverAuthStore").then(({ checkServerInfo }) => checkServerInfo(normalized));
+              setNotice(`Paired Amalgative Server: ${normalized}`);
+            }
+            handoffRef.current = { ...handoff, server: normalized };
+            setPendingCollabHandoff({ ...handoff, server: normalized });
+            bus.emit("panel:open", { id: "collaboration" });
+            bus.emit("collab:handoff", { ...handoff, server: normalized });
+          } else if (handoff.kind === "sign") {
+            if (handoff.server && handoff.code) setPendingCollabHandoff(handoff);
+            bus.emit("sigreq:open", {
+              reqId: handoff.reqId,
+              signerEmail: handoff.signer,
+              signerToken: handoff.token,
+              server: handoff.server || undefined,
+              code: handoff.code || undefined,
+              fileId: handoff.fileId,
+            });
           } else if (handoff.kind === "punch" && (!handoff.server || !handoff.code)) {
             bus.emit("panel:open", { id: "flags" });
             const active = useDocumentsStore.getState().activeDocId;
@@ -3364,6 +3454,17 @@ export default function App() {
       const desktop = hasTauri();
       const convertible: { name: string; bytes: Uint8Array; preExtractedJson?: string }[] = [];
       for (const entry of entries) {
+        if (/\.amproj$/i.test(entry.name)) {
+          const { parseAmproj } = await import("../engine/interop/amproj");
+          const { useProjectWorkspaceStore } = await import("../state/projectWorkspaceStore");
+          const parsed = parseAmproj(new TextDecoder().decode(entry.bytes));
+          if (parsed) {
+            useProjectWorkspaceStore.getState().loadManifest(parsed, entry.path ?? null);
+            bus.emit("panel:open", { id: "collaboration" });
+            setNotice(`Opened project workspace "${parsed.name}" (${parsed.assets.length} linked assets).`);
+          }
+          continue;
+        }
         const kind = classifyDropOrInputFile(entry.name);
         if (kind === "pdf" || kind === "amed") {
           if (entry.path) {
@@ -3779,7 +3880,25 @@ export default function App() {
             pageLabels: await resolveExportLabels(active.id),
           },
         );
-        const { splitByPageCount, splitByFileSize } = await import("../engine/export/pageOps");
+        const { splitByPageCount, splitByFileSize, splitByNamedGroups } = await import("../engine/export/pageOps");
+        const resolvedLabels = await resolveExportLabels(active.id);
+        if (mode === "sheet" || mode === "discipline") {
+          const { buildSplitGroups } = await import("./SplitDocumentDialog");
+          const labelArr = Array.from({ length: active.pageCount }, (_, i) => resolvedLabels?.[i] ?? "");
+          const groups = buildSplitGroups(mode, active.pageCount, labelArr);
+          const named = await splitByNamedGroups(baked, groups);
+          if (named.length <= 1) {
+            setError("Split produced a single file — add sheet labels or choose another split mode.");
+            return;
+          }
+          const dir = await pickSaveDirectory();
+          if (dir === null) return;
+          for (const part of named) {
+            const name = `${part.filename}.pdf`;
+            await writeFileBytes(dir ? `${dir}/${name}` : name, part.bytes);
+          }
+          return;
+        }
         const parts =
           mode === "count"
             ? await splitByPageCount(baked, value)
@@ -4069,7 +4188,11 @@ export default function App() {
   );
 
   useEffect(() => bus.on("sigreq:open", (payload) => setSigReqOpen(payload ?? {})), []);
-  useEffect(() => bus.on("submittal:open", () => setSubmittalOpen(true)), []);
+  useEffect(() => bus.on("submittal:open", (payload) => {
+    setSubmittalMode(payload?.mode ?? "submittal");
+    setSubmittalOpen(true);
+  }), []);
+  useEffect(() => bus.on("draft:revisionRoundTrip", (payload) => setDraftRevOpen(payload ?? {})), []);
   useEffect(() => bus.on("titleblockWizard:open", () => setTitleBlockWizardOpen(true)), []);
   useEffect(() => bus.on("sign:open", (req) => setSignReq(req)), []);
   useEffect(() => bus.on("digitalIds:manage", () => setManageIdsOpen(true)), []);
@@ -4187,17 +4310,30 @@ export default function App() {
         const api = dockApiRef.current;
         if (!api) return { openPanels: [] };
         const openPanels: PanelId[] = [];
+        const drawerWidths: Record<string, number> = {};
+        const activePanels: Partial<Record<"left" | "right", string>> = {};
         let drawerWidth: number | undefined;
         for (const id of DRAWER_IDS) {
           const panel = api.getPanel(id);
           if (panel) {
             openPanels.push(id);
-            if (drawerWidth === undefined && typeof panel.api.width === "number" && panel.api.width > 0) {
-              drawerWidth = Math.round(panel.api.width);
+            if (typeof panel.api.width === "number" && panel.api.width > 0) {
+              const w = Math.round(panel.api.width);
+              drawerWidths[id] = w;
+              if (drawerWidth === undefined) drawerWidth = w;
+            }
+            if (panel.api.isActive) {
+              const edge = panel.id === "3d-model" || panel.id === "properties" || panel.id === "measurements" ? "right" : "left";
+              activePanels[edge] = id;
             }
           }
         }
-        return drawerWidth !== undefined ? { openPanels, drawerWidth } : { openPanels };
+        return {
+          openPanels,
+          ...(drawerWidth !== undefined ? { drawerWidth } : {}),
+          ...(Object.keys(drawerWidths).length > 0 ? { drawerWidths } : {}),
+          ...(activePanels.left || activePanels.right ? { activePanels } : {}),
+        };
       },
       apply: (dock) => {
         const api = dockApiRef.current;
@@ -4215,13 +4351,24 @@ export default function App() {
         }
         const s = useSettingsStore.getState().settings;
         const uiScale = s.theme.scale ?? 1;
-        const width =
+        const fallbackWidth =
           typeof dock.drawerWidth === "number" && Number.isFinite(dock.drawerWidth)
             ? Math.max(120, Math.min(720, Math.round(dock.drawerWidth)))
             : undefined;
         for (const id of wanted) {
           if (!api.getPanel(id)) addDrawerPanel(api, id, s.layout, uiScale);
-          if (width !== undefined) api.getPanel(id)?.api.setSize({ width });
+          const perPanel = dock.drawerWidths?.[id];
+          const w =
+            typeof perPanel === "number" && Number.isFinite(perPanel)
+              ? Math.max(120, Math.min(720, Math.round(perPanel)))
+              : fallbackWidth;
+          if (w !== undefined) api.getPanel(id)?.api.setSize({ width: w });
+        }
+        for (const edge of ["left", "right"] as const) {
+          const activeId = dock.activePanels?.[edge];
+          if (activeId && wanted.has(activeId as PanelId)) {
+            api.getPanel(activeId)?.api.setActive();
+          }
         }
       },
     });
@@ -4489,7 +4636,7 @@ export default function App() {
         try {
           const payload = await buildPopoutPayload(targetDocId);
           if (!payload) return;
-          await windowOpenPopout(payload.meta, payload.pdfBase64);
+          await windowOpenPopout(payload.meta, payload.pdfBase64, loadPopoutBounds());
           detachDocPanels(payload.id);
         } catch (e) {
           setError(e instanceof Error ? e.message : String(e));
@@ -4506,6 +4653,8 @@ export default function App() {
         try {
           const payload = await buildPopoutPayload(targetDocId);
           if (!payload) return;
+          const b = await windowGetBounds().catch(() => null);
+          if (b) savePopoutBounds(b);
           await windowReattachToMain(payload.meta, payload.pdfBase64);
           detachDocPanels(payload.id);
           if (useDocumentsStore.getState().documents.length === 0) {
@@ -4587,12 +4736,26 @@ export default function App() {
         if (!doc) return;
         bus.emit("edit:insertImage", { docId: doc.id, page: doc.currentPage });
       },
+      insertTextBlock: () => {
+        const doc = useDocumentsStore.getState().getActive();
+        if (!doc) return;
+        setInsertTextOpen(true);
+      },
       undoEditImage: () => {
         const doc = useDocumentsStore.getState().getActive();
         if (!doc) return;
         void import("../engine/edit/editImageRun")
           .then(({ undoImageEdit }) => undoImageEdit(doc.id, doc.currentPage))
           .then((what) => setNotice(what ? `Undid the image edit: ${what}` : "There is no image edit to undo."))
+          .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+      },
+      editVectors: () => useSceneStore.getState().setActiveTool("editvectors"),
+      undoEditVectors: () => {
+        const doc = useDocumentsStore.getState().getActive();
+        if (!doc) return;
+        void import("../engine/edit/editVectorRun")
+          .then(({ undoVectorEdit }) => undoVectorEdit(doc.id))
+          .then((what) => setNotice(what ? `Undid the vector edit: ${what}` : "There is no vector edit to undo."))
           .catch((e) => setError(e instanceof Error ? e.message : String(e)));
       },
       undoEditText: () => {
@@ -4822,8 +4985,34 @@ export default function App() {
     tryOpenStartupPanel();
     const handoff = handoffRef.current ?? consumeCollabHandoffFromWindow();
     if (handoff) {
-      if (handoff.kind === "sign") {
-        bus.emit("sigreq:open", { reqId: handoff.reqId, signerEmail: handoff.signer });
+      if (handoff.kind === "connect") {
+        const normalized = handoff.server.trim().replace(/\/+$/, "");
+        if (normalized) {
+          useSettingsStore.getState().update((s) => ({
+            ...s,
+            collab: {
+              ...s.collab,
+              pairedServers: [...new Set([normalized, ...(s.collab.pairedServers ?? [])])],
+            },
+          }));
+          void import("../state/serverAuthStore").then(({ checkServerInfo }) => checkServerInfo(normalized));
+        }
+        const nextHandoff = { ...handoff, server: normalized };
+        handoffRef.current = nextHandoff;
+        setPendingCollabHandoff(nextHandoff);
+        if (!api.getPanel("collaboration")) togglePanel("collaboration");
+        else api.getPanel("collaboration")!.api.setActive();
+        bus.emit("collab:handoff", nextHandoff);
+      } else if (handoff.kind === "sign") {
+        if (handoff.server && handoff.code) setPendingCollabHandoff(handoff);
+        bus.emit("sigreq:open", {
+          reqId: handoff.reqId,
+          signerEmail: handoff.signer,
+          signerToken: handoff.token,
+          server: handoff.server || undefined,
+          code: handoff.code || undefined,
+          fileId: handoff.fileId,
+        });
       } else if (handoff.kind === "punch" && (!handoff.server || !handoff.code)) {
         if (!api.getPanel("flags")) togglePanel("flags");
         else api.getPanel("flags")!.api.setActive();
@@ -4931,7 +5120,7 @@ export default function App() {
 
         <div className="stage-row">
           {quickSettingsEdge === "left" && <PropertiesBar />}
-          <main className="stage">
+          <main className="stage" aria-label="Document workspace">
             <DockviewReact
               className="dockroot"
               theme={themeAbyss}
@@ -5029,9 +5218,21 @@ export default function App() {
           {submittalOpen && (
             <SubmittalBuilderDialog
               open
+              initialMode={submittalMode}
               onDone={(msg) => setNotice(msg)}
               onError={(msg) => setError(msg)}
               onClose={() => setSubmittalOpen(false)}
+            />
+          )}
+        </Suspense>
+        <Suspense fallback={null}>
+          {draftRevOpen !== null && (
+            <DraftRevisionDialog
+              open
+              initialBytes={draftRevOpen.bytes ?? null}
+              initialName={draftRevOpen.name ?? null}
+              onDone={(msg) => setNotice(msg)}
+              onClose={() => setDraftRevOpen(null)}
             />
           )}
         </Suspense>
@@ -5047,6 +5248,10 @@ export default function App() {
               documentName={useDocumentsStore.getState().getActive()?.name ?? "document.pdf"}
               initialReqId={sigReqOpen.reqId}
               initialSignerEmail={sigReqOpen.signerEmail}
+              initialSignerToken={sigReqOpen.signerToken}
+              initialServer={sigReqOpen.server}
+              initialCode={sigReqOpen.code}
+              initialFileId={sigReqOpen.fileId}
               onDone={(m) => setNotice(m)}
               onError={(m) => setError(m)}
               onClose={() => setSigReqOpen(null)}
@@ -5364,6 +5569,17 @@ export default function App() {
               open
               pageCount={activePageCount}
               currentPage={activeCurrentPage}
+              initialRange={
+                activeDocIdReactive
+                  ? (() => {
+                      const sel = selectedIndices(
+                        usePageSelectionStore.getState().of(activeDocIdReactive),
+                        usePageModelStore.getState().modelOf(activeDocIdReactive),
+                      );
+                      return sel.length > 0 ? sel.map((i) => i + 1).join(",") : undefined;
+                    })()
+                  : undefined
+              }
               onClose={() => setExtractOpen(false)}
               onExtract={(indices, del) => void extractDocPages(indices, del)}
             />
@@ -5384,6 +5600,12 @@ export default function App() {
             <SplitDocumentDialog
               open
               pageCount={activePageCount}
+              pageLabels={(() => {
+                const a = useDocumentsStore.getState().getActive();
+                const rt = a ? docRegistry.get(a.id) : undefined;
+                if (!a || !rt) return undefined;
+                return Array.from({ length: a.pageCount }, (_, i) => rt.pageLabels?.[i] ?? "");
+              })()}
               onClose={() => setSplitOpen(false)}
               onSplit={(mode, value) => void splitDoc(mode, value)}
             />
@@ -5483,11 +5705,11 @@ export default function App() {
               busy={editPara.busy}
               measure={measureParagraph}
               onClose={() => setEditPara(null)}
-              onApply={(text) => {
+              onApply={(text, style) => {
                 const state = editPara;
                 setEditPara({ ...state, busy: true, error: null });
                 void import("../engine/edit/editParagraphRun")
-                  .then(({ applyParagraphEdit }) => applyParagraphEdit(state.selection, state.shown, text))
+                  .then(({ applyParagraphEdit }) => applyParagraphEdit(state.selection, state.shown, text, style))
                   .then(async (r) => {
                     if (r.ok) {
                       setEditPara(null);
@@ -5500,11 +5722,11 @@ export default function App() {
                   })
                   .catch((e) => setEditPara({ ...state, busy: false, error: e instanceof Error ? e.message : String(e) }));
               }}
-              onApplyInFont={(text, family) => {
+              onApplyInFont={(text, family, style) => {
                 const state = editPara;
                 setEditPara({ ...state, busy: true });
                 void import("../engine/edit/editParagraphRun")
-                  .then(({ applyParagraphEditInFont }) => applyParagraphEditInFont(state.selection, state.shown, text, family))
+                  .then(({ applyParagraphEditInFont }) => applyParagraphEditInFont(state.selection, state.shown, text, family, style))
                   .then((r) => {
                     if (r.ok) {
                       setEditPara(null);
@@ -5523,11 +5745,11 @@ export default function App() {
               suggestions={editText.suggestions}
               busy={editText.busy}
               onClose={() => setEditText(null)}
-              onApply={(text) => {
+              onApply={(text, style) => {
                 const state = editText;
                 setEditText({ ...state, busy: true, error: null });
                 void import("../engine/edit/editTextRun")
-                  .then(({ applyTextEdit }) => applyTextEdit(state.docId, state.run, text))
+                  .then(({ applyTextEdit }) => applyTextEdit(state.docId, state.run, text, style))
                   .then(async (r) => {
                     if (r.ok) {
                       setEditText(null);
@@ -5541,11 +5763,11 @@ export default function App() {
                   })
                   .catch((e) => setEditText({ ...state, busy: false, error: e instanceof Error ? e.message : String(e) }));
               }}
-              onApplyInFont={(text, family) => {
+              onApplyInFont={(text, family, style) => {
                 const state = editText;
                 setEditText({ ...state, busy: true });
                 void import("../engine/edit/editTextRun")
-                  .then(({ applyTextEditInFont }) => applyTextEditInFont(state.docId, state.run, text, family))
+                  .then(({ applyTextEditInFont }) => applyTextEditInFont(state.docId, state.run, text, family, style))
                   .then((r) => {
                     if (r.ok) {
                       setEditText(null);
@@ -5553,6 +5775,53 @@ export default function App() {
                     } else setEditText({ ...state, busy: false, error: r.message });
                   })
                   .catch((e) => setEditText({ ...state, busy: false, error: e instanceof Error ? e.message : String(e) }));
+              }}
+            />
+          )}
+          {insertTextOpen && (
+            <InsertTextBlockDialog
+              open={insertTextOpen}
+              pageNumber={(useDocumentsStore.getState().getActive()?.currentPage ?? 0) + 1}
+              defaultX={insertTextPos?.xPt ?? 72}
+              defaultY={insertTextPos?.yPt ?? 700}
+              onPickOnSheet={() => {
+                setInsertTextOpen(false);
+                useSceneStore.getState().setActiveTool("inserttext");
+                setNotice("Click anywhere on the sheet to place the text block (Esc to cancel).");
+              }}
+              onCancel={() => {
+                setInsertTextOpen(false);
+                setInsertTextPos(null);
+              }}
+              onInsert={async (params) => {
+                const doc = useDocumentsStore.getState().getActive();
+                if (!doc) return;
+                const rt = docRegistry.get(doc.id);
+                if (!rt) return;
+                try {
+                  const prevBuf = rt.pdfBytes.slice(0);
+                  const { insertTextBlockIntoPage } = await import("../engine/edit/insertTextBlock");
+                  const next = await insertTextBlockIntoPage(new Uint8Array(rt.pdfBytes.slice(0)), {
+                    page: doc.currentPage,
+                    xPt: params.xPt,
+                    yPt: params.yPt,
+                    text: params.text,
+                    fontSize: params.fontSize,
+                    colorHex: params.colorHex,
+                    fontFamily: params.fontFamily,
+                  });
+                  useEditTextStore.getState().setDoc(doc.id, {
+                    bytes: prevBuf,
+                    what: `insert “${params.text.trim().slice(0, 24)}”`,
+                  });
+                  await replaceDocumentBytes(
+                    doc.id,
+                    next.buffer.slice(next.byteOffset, next.byteOffset + next.byteLength) as ArrayBuffer,
+                  );
+                  setNotice("Inserted text block onto the PDF page.");
+                } catch (e) {
+                  setError(e instanceof Error ? e.message : String(e));
+                }
               }}
             />
           )}
@@ -5990,6 +6259,7 @@ export default function App() {
           {offlineQueueOpen && (
             <LazyOfflineQueueModal open onClose={() => setOfflineQueueOpen(false)} />
           )}
+          <OnboardingTourDialog open={onboardingOpen} onClose={() => setOnboardingOpen(false)} />
           {sheetJumpOpen && (
             <SheetJumpDialog open onClose={() => setSheetJumpOpen(false)} />
           )}
@@ -6255,6 +6525,7 @@ export default function App() {
               available
               files={batchFiles}
               previewOp={previewBatchOp}
+              readBytes={async (p) => new Uint8Array(await readPdfBytes(p))}
               onPickFiles={() => void pickDocuments().then((picked) => { if (picked.length) setBatchFiles(picked); })}
               replacements={slipFiles}
               onPickReplacements={() => void pickDocuments().then((picked) => { if (picked.length) setSlipFiles(picked); })}
@@ -6360,6 +6631,17 @@ export default function App() {
             <NumberPagesDialog
               open
               pageCount={activePageCount}
+              initialRange={
+                activeDocIdReactive
+                  ? (() => {
+                      const sel = selectedIndices(
+                        usePageSelectionStore.getState().of(activeDocIdReactive),
+                        usePageModelStore.getState().modelOf(activeDocIdReactive),
+                      );
+                      return sel.length > 0 ? sel.map((i) => i + 1).join(",") : undefined;
+                    })()
+                  : undefined
+              }
               onClose={() => setNumberOpen(false)}
               onApply={numberPages}
             />
@@ -6473,6 +6755,51 @@ export default function App() {
         <ConfirmDialog />
         <PromptDialog />
         <PasswordDialog />
+        {cropDraft && (
+          <div className="vp-autocount-bar" data-testid="vp-crop-bar" role="region" aria-label="Apply page crop">
+            <span>
+              Crop {Math.round(cropDraft.crop.x1 - cropDraft.crop.x0)}×{Math.round(cropDraft.crop.y1 - cropDraft.crop.y0)} pt
+              {cropDraft.matchedLabel ? ` (${cropDraft.matchedLabel})` : ""}
+            </span>
+            <label className="pnl-check">
+              <input
+                type="checkbox"
+                checked={cropDraft.scopeAll}
+                onChange={(e) => setCropDraft((d) => (d ? { ...d, scopeAll: e.target.checked } : d))}
+              />
+              All {cropDraft.pageCount} pages
+            </label>
+            {cropDraft.hasExisting && (
+              <button
+                type="button"
+                className="tool"
+                onClick={() => {
+                  const { docId, page, pageCount, scopeAll } = cropDraft;
+                  const pages = scopeAll ? Array.from({ length: pageCount }, (_, i) => i) : [page];
+                  void conductor.dispatch("page.crop", { docId, pages, rect: null });
+                  setCropDraft(null);
+                }}
+              >
+                Remove Crop
+              </button>
+            )}
+            <button type="button" className="tool" onClick={() => setCropDraft(null)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                const { docId, page, pageCount, scopeAll, crop } = cropDraft;
+                const pages = scopeAll ? Array.from({ length: pageCount }, (_, i) => i) : [page];
+                void conductor.dispatch("page.crop", { docId, pages, rect: crop });
+                setCropDraft(null);
+              }}
+            >
+              Apply Crop
+            </button>
+          </div>
+        )}
       </div>
     </ShellContext.Provider>
   );

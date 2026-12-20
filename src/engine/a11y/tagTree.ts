@@ -103,17 +103,29 @@ function pageIndexByRefMap(doc: PDFDocument): Map<PDFRef, number> {
  * Inspect `/StructTreeRoot` elements in pre-order depth-first sequence without
  * fabricating roles, descriptions, or conformance metadata.
  */
-export async function readStructTagTree(pdfBytes: Uint8Array | ArrayBuffer): Promise<StructTagNode[]> {
+/** Return Figure / Formula / Form structure nodes that lack a non-empty `/Alt` description. */
+export function auditMissingAltText(nodes: readonly StructTagNode[]): StructTagNode[] {
+  return nodes.filter((n) => (n.role === "Figure" || n.role === "Formula" || n.role === "Form") && !n.alt.trim());
+}
+
+/** Read structure tag nodes plus a flag indicating whether traversal hit `MAX_TAG_NODES`. */
+export async function readStructTagTreeInfo(
+  pdfBytes: Uint8Array | ArrayBuffer,
+): Promise<{ nodes: StructTagNode[]; truncated: boolean }> {
   const doc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
   const root = doc.catalog.lookupMaybe(PDFName.of("StructTreeRoot"), PDFDict);
-  if (!root) return [];
+  if (!root) return { nodes: [], truncated: false };
 
   const pageRefs = pageIndexByRefMap(doc);
   const nodes: StructTagNode[] = [];
   const visited = new Set<PDFRef>();
+  let truncated = false;
 
   const walk = (dict: PDFDict, path: string, depth: number) => {
-    if (nodes.length >= MAX_TAG_NODES) return;
+    if (nodes.length >= MAX_TAG_NODES) {
+      truncated = true;
+      return;
+    }
     const ref = doc.context.getObjectRef(dict);
     if (ref) {
       if (visited.has(ref)) return;
@@ -146,7 +158,11 @@ export async function readStructTagTree(pdfBytes: Uint8Array | ArrayBuffer): Pro
 
   const topChildren = resolveStructChildren(doc.context, root);
   topChildren.forEach((child, ci) => walk(child, String(ci), 0));
-  return nodes;
+  return { nodes, truncated };
+}
+
+export async function readStructTagTree(pdfBytes: Uint8Array | ArrayBuffer): Promise<StructTagNode[]> {
+  return (await readStructTagTreeInfo(pdfBytes)).nodes;
 }
 
 /**

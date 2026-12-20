@@ -48,6 +48,13 @@ export interface Model3DSheetLink {
   rect?: { x: number; y: number; width: number; height: number };
 }
 
+export interface Model3DPinComment {
+  id: string;
+  author: string;
+  date: string;
+  text: string;
+}
+
 export interface Model3DPin {
   id: string;
   title: string;
@@ -62,7 +69,10 @@ export interface Model3DPin {
   snapshotDataUrl?: string;
   createdAt: number;
   author?: string;
+  comments?: Model3DPinComment[];
 }
+
+export type PersistedClashStatus = "open" | "approved" | "resolved";
 
 export interface Model3DEntry {
   viewpoints: SavedViewpoint[];
@@ -70,6 +80,7 @@ export interface Model3DEntry {
   projection: ProjectionMode;
   sheetLinks?: Model3DSheetLink[];
   pins?: Model3DPin[];
+  clashStatuses?: Record<string, PersistedClashStatus>;
 }
 
 export type Model3DPersistedState = Record<string, Model3DEntry>;
@@ -282,6 +293,20 @@ export function sanitizeModel3DState(raw: unknown): Model3DPersistedState | unde
       const status: "open" | "resolved" = p.status === "resolved" ? "resolved" : "open";
       const linkedPage = finiteNum(p.linkedPage);
       const createdAt = finiteNum(p.createdAt) ?? Date.now();
+      const comments: Model3DPinComment[] = [];
+      if (Array.isArray(p.comments)) {
+        for (const rc of p.comments) {
+          if (!rc || typeof rc !== "object") continue;
+          const co = rc as Record<string, unknown>;
+          if (typeof co.text !== "string" || !co.text.trim()) continue;
+          comments.push({
+            id: typeof co.id === "string" && co.id ? co.id : `c-${comments.length + 1}`,
+            author: typeof co.author === "string" && co.author ? co.author : "Reviewer",
+            date: typeof co.date === "string" && co.date ? co.date : new Date(createdAt).toISOString(),
+            text: co.text,
+          });
+        }
+      }
       pins.push({
         id: p.id,
         title: p.title,
@@ -296,8 +321,18 @@ export function sanitizeModel3DState(raw: unknown): Model3DPersistedState | unde
         ...(typeof p.viewpointId === "string" && p.viewpointId ? { viewpointId: p.viewpointId } : {}),
         ...(typeof p.snapshotDataUrl === "string" && p.snapshotDataUrl.startsWith("data:image/") ? { snapshotDataUrl: p.snapshotDataUrl } : {}),
         ...(typeof p.author === "string" && p.author ? { author: p.author } : {}),
+        ...(comments.length > 0 ? { comments } : {}),
       });
     }
+    const clashStatuses: Record<string, PersistedClashStatus> = {};
+    if (entry.clashStatuses && typeof entry.clashStatuses === "object") {
+      for (const [ck, cv] of Object.entries(entry.clashStatuses as Record<string, unknown>)) {
+        if (ck && (cv === "open" || cv === "approved" || cv === "resolved")) {
+          clashStatuses[ck] = cv;
+        }
+      }
+    }
+    const hasClashStatuses = Object.keys(clashStatuses).length > 0;
     const section = readSection(entry.section) ?? DEFAULT_SECTION_STATE;
     const projection: ProjectionMode =
       entry.projection === "orthographic" ? "orthographic" : "perspective";
@@ -309,13 +344,14 @@ export function sanitizeModel3DState(raw: unknown): Model3DPersistedState | unde
       section.xPct !== 100 ||
       section.yPct !== 100 ||
       section.zPct !== 100;
-    if (viewpoints.length > 0 || sheetLinks.length > 0 || pins.length > 0 || hasCustomSection || projection !== "perspective") {
+    if (viewpoints.length > 0 || sheetLinks.length > 0 || pins.length > 0 || hasClashStatuses || hasCustomSection || projection !== "perspective") {
       out[key] = {
         viewpoints,
         section,
         projection,
         ...(sheetLinks.length > 0 ? { sheetLinks } : {}),
         ...(pins.length > 0 ? { pins } : {}),
+        ...(hasClashStatuses ? { clashStatuses } : {}),
       };
     }
   }

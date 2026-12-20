@@ -566,9 +566,10 @@ export function MySignatures() {
               type="button"
               className="btn"
               disabled={!preview}
+              title="Save & Place on Sheet"
               onClick={() => handleSave(true)}
             >
-              Save &amp; Place on Sheet
+              Save &amp; Place
             </button>
             <button
               type="button"

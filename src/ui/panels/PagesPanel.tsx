@@ -18,6 +18,7 @@ import {
   selectionAfterClick,
 } from "../../engine/pages/pageSelection";
 import { usePageModelStore } from "../../state/pageModelStore";
+import { EMPTY_OCR_PAGES, useOcrQueueStore } from "../../state/ocrQueueStore";
 import { bus } from "../../ipc/bus";
 import { conductor } from "../../engine/conductor/conductor";
 import { PanelMenu, usePanelMenu } from "./panelMenu";
@@ -111,6 +112,8 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
   const setCurrentPage = useDocumentsStore((s) => s.setCurrentPage);
   const pageCount = doc?.pageCount ?? 0;
   const currentPage = doc?.currentPage ?? 0;
+  const ocrCompleted = useOcrQueueStore((s) => (activeDocId ? s.completedPagesByDoc[activeDocId] : undefined) ?? EMPTY_OCR_PAGES);
+  const ocrCompletedSet = useMemo(() => new Set(ocrCompleted), [ocrCompleted]);
 
   const thumbW = useLayoutStore((s) => s.pagesThumbSize);
   const setThumbSize = useLayoutStore((s) => s.setPagesThumbSize);
@@ -787,8 +790,20 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
         </Tooltip>
       </div>
       {selIdx.length > 1 && (
-        <div className="pnl-toolbar">
+        <div className="pnl-toolbar" data-testid="pages-batch-bar">
           <span className="pnl-count">{selIdx.length} selected</span>
+          <button type="button" className="tool" onClick={rotatePage} title="Rotate selected pages 90° clockwise">
+            Rotate
+          </button>
+          <button type="button" className="tool" onClick={() => shell.numberPages()} title="Renumber selected pages">
+            Renumber
+          </button>
+          <button type="button" className="tool" onClick={() => shell.extractPages()} title="Extract selected pages">
+            Extract
+          </button>
+          <button type="button" className="tool" disabled={!canDelete} onClick={deletePage} title={canDelete ? "Delete selected pages" : "Document must keep at least 1 page"}>
+            Delete
+          </button>
           <span className="pnl-grow" />
           <button
             className="pnl-linkbtn"
@@ -960,6 +975,15 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
                           />
                         ) : null;
                       })()}
+                      {ocrCompletedSet.has(index) && (
+                        <span
+                          className="pg-ocr-badge"
+                          data-testid={`page-txt-badge-${index}`}
+                          title="Searchable OCR text layer added"
+                        >
+                          TXT
+                        </span>
+                      )}
                       {peerBadgesByPage.get(index)?.length ? (
                         <span className="pg-peer-badges" data-testid={`page-peer-badges-${index}`}>
                           {peerBadgesByPage.get(index)!.slice(0, 3).map((b) => (

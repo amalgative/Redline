@@ -100,6 +100,10 @@ export interface CloudContext {
    * as a bug.
    */
   align?: Affine;
+  /** Optional ASI / Addendum / Revision tag stamped onto each cloud markup. */
+  revisionTag?: string;
+  /** Optional 1-based starting sequence number for `ΔN` delta labels. */
+  startIndex?: number;
 }
 
 /** What {@link regionsToClouds} produced, and what it could not. */
@@ -142,6 +146,8 @@ export function regionsToClouds(
   let offPage = 0;
   const ox = ctx.offset?.dx ?? 0;
   const oy = ctx.offset?.dy ?? 0;
+  let seq = Math.max(1, Math.floor(ctx.startIndex ?? 1));
+  const revTag = ctx.revisionTag?.trim() ?? "";
   for (const r of regions) {
     // ⚠ All FOUR corners through the registration, not just the origin: a
     // rotated or scaled alignment moves them by different amounts, and the
@@ -187,7 +193,18 @@ export function regionsToClouds(
       offPage++;
       continue;
     }
-    out.push(cloud);
+    const deltaId = `Δ${seq++}`;
+    const stamped: RectangleMarkup = revTag
+      ? {
+          ...cloud,
+          custom: { ...cloud.custom, Revision: revTag, Delta: deltaId },
+          comments: `[${revTag} · ${deltaId}] ${r.kind === "added" ? "Added" : r.kind === "removed" ? "Deleted" : "Modified"} region`,
+        }
+      : {
+          ...cloud,
+          custom: { ...cloud.custom, Delta: deltaId },
+        };
+    out.push(stamped);
   }
   return { clouds: out, offPage };
 }

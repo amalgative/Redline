@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { PDFDocument } from "pdf-lib";
 import {
   appendSequenceTaskRow,
+  attachSequenceMedia,
+  importRedlineMarkupsToSequence,
   matchSpacesToSequenceSnapshot,
   normalizeSequenceSnapshot,
   readSequenceSheet,
@@ -112,4 +114,45 @@ test("sequenceSnapshotToScheduleModel & matchSpacesToSequenceSnapshot power PDF 
   assert.equal(SPACE_STATUS_COLORS[matches[0]!.status], "#10b981");
   assert.equal(matches[1]?.status, "delayed");
   assert.equal(matches[2]?.status, "not-started");
+});
+
+test("attachSequenceMedia and importRedlineMarkupsToSequence invoke 0.9.25 MCP tools and explain -32601", async () => {
+  const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+  const okFetch: typeof fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    const parsed = JSON.parse(String(init?.body ?? "{}")) as { params: { name: string; arguments: Record<string, unknown> } };
+    calls.push({ name: parsed.params.name, args: parsed.params.arguments });
+    return new Response(
+      JSON.stringify({ jsonrpc: "2.0", id: "1", result: { structuredContent: { ok: true, imported: 3, id: "med-1" } } }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  }) as typeof fetch;
+
+  const mediaRes = await attachSequenceMedia(
+    "https://seq.example.com",
+    "tok",
+    { rowId: "r1", src: "data:image/png;base64,AAA", page: 2, name: "A-101 p.2.png" },
+    okFetch,
+  );
+  assert.equal(mediaRes.id, "med-1");
+  assert.equal(calls[0]?.name, "media.attach");
+
+  const impRes = await importRedlineMarkupsToSequence(
+    "https://seq.example.com",
+    "tok",
+    { payload: "{\"schema\":\"amalgative.redline.pickups.v1\"}", target: "moodboard", sheetName: "Punch Board" },
+    okFetch,
+  );
+  assert.equal(impRes.imported, 3);
+  assert.equal(calls[1]?.name, "interop.importRedlineMarkups");
+  assert.equal(calls[1]?.args.target, "moodboard");
+
+  const missingFetch: typeof fetch = (async () =>
+    new Response(
+      JSON.stringify({ jsonrpc: "2.0", id: "2", error: { code: -32601, message: "Method not found" } }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    )) as typeof fetch;
+  await assert.rejects(
+    attachSequenceMedia("https://seq.example.com", "tok", { src: "data:image/png;base64,AA" }, missingFetch),
+    /Sequence desktop MCP session/,
+  );
 });

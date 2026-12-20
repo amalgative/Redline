@@ -533,5 +533,8 @@ export async function verifyCmsSignature(opts: {
     timestamped,
     unsupported: null,
     trustedVia: trusted ? "explicit" : "",
+    ...(signerCert.notBefore > 0 ? { notBefore: signerCert.notBefore } : {}),
+    ...(signerCert.notAfter > 0 ? { notAfter: signerCert.notAfter } : {}),
+    ...(certs.length > 0 ? { chain: certs.map((c) => c.subjectCn || c.issuerCn || "Cert") } : {}),
   };
 }

@@ -14,6 +14,7 @@ export function savedMacroToMacro(s: SavedMacro): Macro {
     steps: s.steps.map((st) => ({
       name: st.name,
       ...(st.params !== undefined ? { params: st.params } : {}),
+      ...(st.disabled ? { disabled: true } : {}),
     })),
   };
 }
@@ -56,6 +57,7 @@ export function saveMacroToLibrary(
     steps: macro.steps.map((st) => ({
       name: st.name,
       ...(st.params !== undefined ? { params: st.params } : {}),
+      ...(st.disabled ? { disabled: true } : {}),
     })),
     continueOnError: opts?.continueOnError ?? false,
   };
@@ -121,6 +123,62 @@ export function moveMacroStep(id: string, index: number, dir: -1 | 1): void {
   updateSavedMacro(id, { steps: nextSteps });
 }
 
+export function reorderMacroStep(id: string, fromIdx: number, toIdx: number): void {
+  const target = useSettingsStore.getState().settings.savedMacros.find((m) => m.id === id);
+  if (!target) return;
+  if (
+    fromIdx === toIdx ||
+    fromIdx < 0 ||
+    toIdx < 0 ||
+    fromIdx >= target.steps.length ||
+    toIdx >= target.steps.length
+  ) {
+    return;
+  }
+  const nextSteps = [...target.steps];
+  const [moved] = nextSteps.splice(fromIdx, 1);
+  nextSteps.splice(toIdx, 0, moved);
+  updateSavedMacro(id, { steps: nextSteps });
+}
+
+export function toggleMacroStep(id: string, index: number): void {
+  const target = useSettingsStore.getState().settings.savedMacros.find((m) => m.id === id);
+  if (!target || index < 0 || index >= target.steps.length) return;
+  const nextSteps = target.steps.map((st, i) =>
+    i === index
+      ? {
+          name: st.name,
+          ...(st.params !== undefined ? { params: st.params } : {}),
+          ...(st.disabled ? {} : { disabled: true }),
+        }
+      : st,
+  );
+  updateSavedMacro(id, { steps: nextSteps });
+}
+
+export const BUILTIN_MACRO_STARTERS: readonly Macro[] = [
+  {
+    version: MACRO_VERSION,
+    name: "Rotate & Flatten Sheet Set",
+    steps: [
+      { name: "page.rotate", params: { angle: 90 } },
+      { name: "flatten.apply", params: {} },
+    ],
+  },
+  {
+    version: MACRO_VERSION,
+    name: "Label Cover Sheet",
+    steps: [
+      { name: "page.setLabels", params: { labels: { 0: "A-101" } } },
+    ],
+  },
+  {
+    version: MACRO_VERSION,
+    name: "Blank Script",
+    steps: [],
+  },
+];
+
 export function deleteMacroStep(id: string, index: number): void {
   const target = useSettingsStore.getState().settings.savedMacros.find((m) => m.id === id);
   if (!target || index < 0 || index >= target.steps.length) return;
@@ -158,6 +216,7 @@ export function updateMacroStepParams(
       ? {
           name: st.name,
           ...(params !== undefined ? { params } : {}),
+          ...(st.disabled ? { disabled: true } : {}),
         }
       : st,
   );

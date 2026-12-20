@@ -88,11 +88,12 @@ export const PDF_FILES: FileKind = { type: { description: "PDF", accept: { "appl
 export const JSON_FILES: FileKind = { type: { description: "JSON", accept: { "application/json": [".json"] } }, inputAccept: ".json,application/json" };
 export const CONVERTIBLE_FILES: FileKind = {
   type: {
-    description: "Images, Text, Markdown, HTML, CSV, Draft/CAD, Sequence Schedules",
+    description: "Images, TIFF, DOCX, XLSX, PPTX, Text, Markdown, HTML, CSV, Draft/CAD, Sequence Schedules",
     accept: {
       "image/png": [".png"],
       "image/jpeg": [".jpg", ".jpeg"],
       "image/webp": [".webp"],
+      "image/tiff": [".tif", ".tiff"],
       "image/svg+xml": [".svg"],
       "text/plain": [".txt", ".dxf", ".xer", ".stl", ".obj", ".ply", ".ifc", ".step", ".stp", ".igs", ".iges"],
       "text/markdown": [".md"],
@@ -101,10 +102,13 @@ export const CONVERTIBLE_FILES: FileKind = {
       "text/calendar": [".ics"],
       "application/xml": [".xml"],
       "application/json": [".amdr", ".amdt", ".amsys", ".amsq", ".gltf"],
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"],
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"],
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation": [".pptx"],
     },
   },
   inputAccept:
-    ".png,.jpg,.jpeg,.webp,.txt,.md,.html,.htm,.csv,.amdr,.amdt,.amsys,.dxf,.svg,.ai,.stl,.obj,.ply,.ifc,.step,.stp,.igs,.iges,.3dm,.glb,.gltf,.3mf,.amsq,.xer,.xml,.ics",
+    ".png,.jpg,.jpeg,.webp,.tif,.tiff,.txt,.md,.html,.htm,.csv,.docx,.xlsx,.pptx,.amdr,.amdt,.amsys,.dxf,.svg,.ai,.stl,.obj,.ply,.ifc,.step,.stp,.igs,.iges,.3dm,.glb,.gltf,.3mf,.amsq,.xer,.xml,.ics",
 };
 
 const PDF_TYPE: PickerType = PDF_FILES.type;
@@ -193,6 +197,48 @@ export async function readHandleBytes(path: string): Promise<ArrayBuffer> {
   if (!handle) throw new Error(`"${parseHandlePath(path)?.name ?? path}" is no longer available to this browser. Use File ▸ Open… to choose it.`);
   await ensurePermission(handle, "read");
   return await (await handle.getFile()).arrayBuffer();
+}
+
+/** Stat a `fsa:` file handle without re-prompting when session read permission is held. */
+export async function statHandle(path: string): Promise<{ size: number; modified: number } | null> {
+  if (!isHandlePath(path)) return null;
+  try {
+    const handle = await handleOf(path);
+    if (!handle) return null;
+    const f = await handle.getFile();
+    return { size: f.size, modified: f.lastModified };
+  } catch {
+    return null;
+  }
+}
+
+/** Open a file via File System Access API, retaining its handle for live polling/hot-reload. */
+export async function pickOpenFileWithHandle(
+  accept?: string,
+): Promise<{ path: string; name: string; bytes: Uint8Array; modified: number } | null> {
+  if (!nativeFilesAvailable()) return null;
+  const exts = accept
+    ? accept.split(",").map((s) => s.trim()).filter((s) => s.startsWith("."))
+    : [];
+  const types = exts.length
+    ? [{ description: "Files", accept: { "application/octet-stream": exts } }]
+    : undefined;
+  try {
+    const handles = await pickers().showOpenFilePicker!({ multiple: false, ...(types ? { types } : {}) });
+    const handle = handles?.[0];
+    if (!handle) return null;
+    const path = await remember(handle);
+    const f = await handle.getFile();
+    return {
+      path,
+      name: f.name,
+      bytes: new Uint8Array(await f.arrayBuffer()),
+      modified: f.lastModified,
+    };
+  } catch (e) {
+    if (isAbort(e)) return null;
+    throw e;
+  }
 }
 
 /**

@@ -4,6 +4,12 @@ import { Select } from "./common/Select";
 import { GroupSwatch } from "./panels/toolboxParts";
 import { addToMyTools } from "../engine/toolbox/toolbox";
 import { useSceneStore } from "../state/sceneStore";
+import type { StampPromptField } from "../engine/settings/schema";
+import {
+  SUBMITTAL_REVIEW_PRESETS,
+  buildSubmittalReviewStampTool,
+  type SubmittalReviewAction,
+} from "../engine/symbols/submittalStamps";
 import {
   STAMP_SHAPES,
   buildImageStampTool,
@@ -72,7 +78,15 @@ async function importStampFile(file: File): Promise<{ src: string; width: number
  * stamp, saves it to My Stamps, and immediately arms it for placement.
  */
 export function CustomStampDialog({ open, onClose }: Props) {
-  const [tab, setTab] = useState<"text" | "image">("text");
+  const [tab, setTab] = useState<"text" | "image" | "review">("text");
+  const [revCompany, setRevCompany] = useState("Reviewing Firm");
+  const [revAction, setRevAction] = useState<SubmittalReviewAction>("approved-as-noted");
+  const [revSpec, setRevSpec] = useState("");
+  const [revSubNo, setRevSubNo] = useState("");
+  const [revName, setRevName] = useState("");
+  const [promptFields, setPromptFields] = useState<StampPromptField[]>([]);
+  const [newFieldLabel, setNewFieldLabel] = useState("");
+  const [newFieldKind, setNewFieldKind] = useState<StampPromptField["kind"]>("text");
   const [name, setName] = useState("Approved Stamp");
   const [caption, setCaption] = useState("APPROVED");
   const [body, setBody] = useState("{user} · {date}");
@@ -114,6 +128,18 @@ export function CustomStampDialog({ open, onClose }: Props) {
   );
   const previewTextTool = useMemo(() => resolveStampPreviewTool(builtTextTool), [builtTextTool]);
 
+  const builtReviewTool = useMemo(
+    () =>
+      buildSubmittalReviewStampTool({
+        name: revName.trim() || undefined,
+        companyName: revCompany,
+        action: revAction,
+        specSection: revSpec,
+        submittalNo: revSubNo,
+      }),
+    [revName, revCompany, revAction, revSpec, revSubNo],
+  );
+
   if (!open) return null;
 
   const insertToken = (tok: string) => {
@@ -138,23 +164,66 @@ export function CustomStampDialog({ open, onClose }: Props) {
   const canSave =
     tab === "text"
       ? !!(caption.trim() || body.trim())
-      : !busy && !!imgData;
+      : tab === "review"
+        ? !!revCompany.trim()
+        : !busy && !!imgData;
 
   const saveAndPlace = () => {
     if (!canSave) return;
-    const tool =
+    const baseTool =
       tab === "text"
         ? builtTextTool
-        : buildImageStampTool({
-            name: imgName,
-            src: imgData!.src,
-            naturalWidth: imgData!.width,
-            naturalHeight: imgData!.height,
-            placedWidthPt,
-          });
+        : tab === "review"
+          ? builtReviewTool
+          : buildImageStampTool({
+              name: imgName,
+              src: imgData!.src,
+              naturalWidth: imgData!.width,
+              naturalHeight: imgData!.height,
+              placedWidthPt,
+            });
+    const tool =
+      tab !== "image" && promptFields.length > 0
+        ? { ...baseTool, promptFields }
+        : baseTool;
     const saved = addToMyTools(tool);
     useSceneStore.getState().setActiveStampGroup(saved);
     onClose();
+  };
+
+  const addPromptField = () => {
+    const label = newFieldLabel.trim();
+    if (!label) return;
+    const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || `field_${promptFields.length + 1}`;
+    const id = promptFields.some((f) => f.id === slug) ? `${slug}_${promptFields.length + 1}` : slug;
+    const next: StampPromptField = {
+      id,
+      label,
+      kind: newFieldKind,
+      ...(newFieldKind === "select" ? { options: ["Approved", "Revise", "Rejected"] } : {}),
+    };
+    setPromptFields((cur) => [...cur, next]);
+    setNewFieldLabel("");
+    if (tab === "text") insertToken(`{field:${id}}`);
+    else if (tab === "review") setRevSubNo((cur) => (cur ? `${cur} {field:${id}}` : `{field:${id}}`));
+  };
+
+  const applyPromptPreset = (preset: "submittal" | "rfi") => {
+    if (preset === "submittal") {
+      setPromptFields([
+        { id: "submittal_no", label: "Submittal No", kind: "text", required: true },
+        { id: "spec_section", label: "Spec Section", kind: "text" },
+        { id: "review_date", label: "Review Date", kind: "date" },
+      ]);
+      setRevSubNo("{field:submittal_no}");
+      setRevSpec("{field:spec_section}");
+    } else {
+      setPromptFields([
+        { id: "rfi_no", label: "RFI #", kind: "text", required: true },
+        { id: "status", label: "Status", kind: "select", options: ["Open", "Answered", "Closed"] },
+      ]);
+      if (tab === "text") setBody((cur) => `${cur ? cur + " · " : ""}{field:rfi_no} ({field:status})`);
+    }
   };
 
   return (
@@ -169,7 +238,7 @@ export function CustomStampDialog({ open, onClose }: Props) {
         <header className="modal-head">
           <strong>Create Custom Stamp</strong>
         </header>
-        <div className="modal-body">
+        <div className="modal-body dlg-body dlg-form">
           <div className="pnl-sig-tabs" role="tablist" aria-label="Custom stamp type">
             <button
               type="button"
@@ -189,9 +258,48 @@ export function CustomStampDialog({ open, onClose }: Props) {
             >
               Image / PDF
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "review"}
+              className={`tool${tab === "review" ? " sel" : ""}`}
+              data-testid="stamp-tab-review"
+              onClick={() => { setTab("review"); setError(null); }}
+            >
+              Review Stamp
+            </button>
           </div>
 
-          {tab === "text" ? (
+          {tab === "review" ? (
+            <>
+              <label className="frow">
+                <span>Stamp name</span>
+                <input type="text" value={revName} placeholder="Submittal Review Block" onChange={(e) => setRevName(e.target.value)} />
+              </label>
+              <label className="frow">
+                <span>Company / Firm</span>
+                <input type="text" value={revCompany} placeholder="Reviewing Firm" onChange={(e) => setRevCompany(e.target.value)} />
+              </label>
+              <label className="frow">
+                <span>Review Action</span>
+                <Select<SubmittalReviewAction>
+                  value={revAction}
+                  ariaLabel="Review Action"
+                  onChange={setRevAction}
+                  options={SUBMITTAL_REVIEW_PRESETS.map((p) => ({ value: p.action, label: p.label }))}
+                />
+              </label>
+              <label className="frow">
+                <span>Spec Section</span>
+                <input type="text" value={revSpec} placeholder="e.g. 23 05 00" onChange={(e) => setRevSpec(e.target.value)} />
+              </label>
+              <label className="frow">
+                <span>Submittal No.</span>
+                <input type="text" value={revSubNo} placeholder="e.g. S-01" onChange={(e) => setRevSubNo(e.target.value)} />
+              </label>
+              <p className="hint">Builds a bordered AEC submittal review block stamp with checkboxes and dynamic reviewer/date tokens.</p>
+            </>
+          ) : tab === "text" ? (
             <>
               <div className="stp-preview-box">
                 <GroupSwatch tool={previewTextTool} size={128} />
@@ -277,7 +385,7 @@ export function CustomStampDialog({ open, onClose }: Props) {
 
               <div className="frow">
                 <span>Background</span>
-                <div className="pnl-actions">
+                <div className="dlg-row-inline--wrap">
                   <button
                     type="button"
                     className={`tool${bgMode === "none" ? " sel" : ""}`}
@@ -377,7 +485,7 @@ export function CustomStampDialog({ open, onClose }: Props) {
                 ref={fileRef}
                 type="file"
                 accept="image/*,.pdf,application/pdf"
-                style={{ display: "none" }}
+                className="pnl-hidden-file"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
                   e.target.value = "";
@@ -428,6 +536,60 @@ export function CustomStampDialog({ open, onClose }: Props) {
                 />
               </label>
             </>
+          )}
+
+          {tab !== "image" && (
+            <div className="pnl-section" data-testid="custom-stamp-prompts">
+              <div className="pnl-subhead">Prompted Fields (filled on placement)</div>
+              <div className="pnl-row-wrap">
+                <button type="button" className="tool" onClick={() => applyPromptPreset("submittal")}>
+                  + Submittal preset
+                </button>
+                <button type="button" className="tool" onClick={() => applyPromptPreset("rfi")}>
+                  + RFI preset
+                </button>
+              </div>
+              {promptFields.map((f) => (
+                <div className="pp-box-row" key={f.id}>
+                  <span>
+                    {f.label} <code className="hint">{`{field:${f.id}}`}</code>
+                  </span>
+                  <span className="pnl-actions">
+                    <span className="hint">{f.kind}</span>
+                    <button
+                      type="button"
+                      className="tool"
+                      aria-label={`Remove ${f.label}`}
+                      onClick={() => setPromptFields((cur) => cur.filter((x) => x.id !== f.id))}
+                    >
+                      ×
+                    </button>
+                  </span>
+                </div>
+              ))}
+              <div className="pnl-row-wrap">
+                <input
+                  type="text"
+                  placeholder="Field label (e.g. Reviewer)"
+                  value={newFieldLabel}
+                  onChange={(e) => setNewFieldLabel(e.target.value)}
+                />
+                <Select<StampPromptField["kind"]>
+                  value={newFieldKind}
+                  ariaLabel="Prompt field type"
+                  onChange={setNewFieldKind}
+                  options={[
+                    { value: "text", label: "Text" },
+                    { value: "date", label: "Date" },
+                    { value: "select", label: "Dropdown" },
+                    { value: "checkbox", label: "Checkbox" },
+                  ]}
+                />
+                <button type="button" className="tool" disabled={!newFieldLabel.trim()} onClick={addPromptField}>
+                  + Add Field
+                </button>
+              </div>
+            </div>
           )}
 
           {error && <p className="hint warn">{error}</p>}

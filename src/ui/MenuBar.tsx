@@ -94,6 +94,7 @@ import { unflattenable } from "../engine/flatten/flatten";
 import { useEraseStore } from "../state/eraseStore";
 import { useEditTextStore } from "../state/editTextStore";
 import { useEditImageStore } from "../state/editImageStore";
+import { useEditVectorStore } from "../state/editVectorStore";
 import { useReadAloudStore } from "../state/readAloudStore";
 import { startReadAloud, stopReadAloud, toggleReadingOrderOverlay } from "../engine/a11y/speechController";
 import { canCaptureTool, saveMarkupAsTool, canCaptureStamp, saveMarkupAsStamp, activateHangerTool } from "../engine/toolbox/toolbox";
@@ -496,6 +497,7 @@ export function MenuBar() {
   const eraseRecovery = useEraseStore((st) => st.ofDoc(activeDocId));
   const editTextRecovery = useEditTextStore((st) => st.ofDoc(activeDocId));
   const editImageRecovery = useEditImageStore((st) => st.recoveryOf(activeDocId));
+  const editVectorRecovery = useEditVectorStore((st) => st.recoveryOf(activeDocId));
   const readingOrderVisible = useReadAloudStore((st) => st.readingOrderVisible);
   const readAloudStatus = useReadAloudStore((st) => st.status);
   // §269-271 — Add is for a document with none, Edit for one that has one.
@@ -903,6 +905,12 @@ export function MenuBar() {
               title: hasDoc ? "Select, move, resize, replace, or delete embedded PDF images" : "Open a document first",
             },
             {
+              label: "Insert Text Block…",
+              action: shell.insertTextBlock,
+              disabled: !hasDoc,
+              title: hasDoc ? "Write a new styled text block directly onto the PDF page" : "Open a document first",
+            },
+            {
               label: "Insert Image…",
               action: shell.insertPdfImage,
               disabled: !hasDoc,
@@ -913,6 +921,19 @@ export function MenuBar() {
               action: shell.undoEditImage,
               disabled: !editImageRecovery,
               title: editImageRecovery ? "Restore the document to just before the last image edit" : "No embedded images have been edited in this document",
+            },
+            {
+              label: "Edit Vectors",
+              action: shell.editVectors,
+              disabled: !hasDoc,
+              separatorBefore: true,
+              title: hasDoc ? "Select, move, recolor, or delete existing PDF vector paths on the sheet" : "Open a document first",
+            },
+            {
+              label: editVectorRecovery ? `Undo Edit Vector: ${editVectorRecovery.what}` : "Undo Edit Vector",
+              action: shell.undoEditVectors,
+              disabled: !editVectorRecovery,
+              title: editVectorRecovery ? "Restore the document to just before the last vector edit" : "No vector paths have been edited in this document",
             },
           ],
         },
@@ -1140,7 +1161,7 @@ export function MenuBar() {
            * an invisible text layer is appended — so it carries an ellipsis and
            * its own progress notice, unlike the report above it.
            */
-          label: "Recognise Text (OCR)…",
+          label: "Recognize Text (OCR)…",
           action: () => shell.recogniseText(),
           disabled: !hasDoc,
           title: hasDoc
@@ -1692,7 +1713,9 @@ export function MenuBar() {
         { label: "Flatten Markups…", action: () => shell.batch("flatten") },
         { label: "Summary Report…", action: () => shell.batch("summary"), separatorBefore: true },
         { label: "Collect Form Data…", action: shell.collectFormData },
-        { label: "Build Submittal Package…", action: () => bus.emit("submittal:open", undefined) },
+        { label: "Build Submittal Package…", action: () => bus.emit("submittal:open", { mode: "submittal" }) },
+        { label: "Build O&M Turnover Binder…", action: () => bus.emit("submittal:open", { mode: "om-turnover" }) },
+        { label: "Draft Revision Round-Trip…", action: () => bus.emit("draft:revisionRoundTrip", undefined) },
         { label: "Print…", action: () => shell.batch("print") },
       ],
     },
@@ -1797,6 +1820,7 @@ export function MenuBar() {
       label: "Help",
       items: [
         { label: "Documentation…", action: () => launchOne("the documentation", () => redlineHost.openExternal(redlineHost.docsUrl)) },
+        { label: "Interactive Role Tour…", action: () => bus.emit("onboarding:open", undefined) },
         { label: "Keyboard Shortcuts…", action: () => setShortcutsOpen(true) },
         ...(!hasTauri()
           ? [
@@ -2002,12 +2026,27 @@ export function MenuBar() {
           ⚠ The condition is the platform, not a setting — see `isMac()`.
         */}
         {!nativeMenuBar &&
-          menus.map((menu) => (
+          menus.map((menu, menuIdx) => (
           <div key={menu.label} className="menu">
             <button
               className={`menu-title${open === menu.label ? " open" : ""}`}
+              aria-haspopup="menu"
+              aria-expanded={open === menu.label}
               onClick={() => setOpen((o) => (o === menu.label ? null : menu.label))}
               onMouseEnter={() => open && setOpen(menu.label)}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+                  e.preventDefault();
+                  const dir = e.key === "ArrowRight" ? 1 : -1;
+                  const target = menus[(menuIdx + dir + menus.length) % menus.length]!;
+                  if (open) setOpen(target.label);
+                  const btns = [...(e.currentTarget.closest(".menubar")?.querySelectorAll<HTMLButtonElement>(".menu-title") ?? [])];
+                  btns[(menuIdx + dir + btns.length) % btns.length]?.focus();
+                } else if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setOpen(menu.label);
+                }
+              }}
             >
               {TOP_MENU_KEYS[menu.label] ? t(TOP_MENU_KEYS[menu.label]!) : menu.label}
             </button>
@@ -2076,7 +2115,15 @@ export function MenuBar() {
       </div>
       {/* ⚠ Outside `barRef` on purpose: clicking the message also closes an open
           menu, which is what a click anywhere else in the app already does. */}
-      {banner && <div className="menubar-msgrow">{banner}</div>}
+      {banner && (
+        <div
+          className="menubar-msgrow"
+          role={error ? "alert" : "status"}
+          aria-live={error ? "assertive" : "polite"}
+        >
+          {banner}
+        </div>
+      )}
       {jobProgress && (
         <div className="menubar-msgrow">
           <div className="job-progress-banner" data-testid="job-progress-banner" role="status">
@@ -2107,7 +2154,7 @@ export function MenuBar() {
       {/* §63.6 — a read-only Huddle document says so for as long as it is one: its OWN row,
           never the dismissible notice, which a click or the next message would clear. */}
       {readOnly && (
-        <div className="menubar-msgrow">
+        <div className="menubar-msgrow" role="status" aria-live="polite">
           <span className="menubar-error menubar-notice" data-testid="huddle-readonly" data-reason={readOnly.reason} title={readOnly.message}>
             {readOnly.message}
           </span>

@@ -4,9 +4,13 @@ import { PDFDocument } from "pdf-lib";
 import {
   buildSigningAuditCertificatePdf,
   createSignatureRequest,
+  decodeSigningPacketFragment,
+  encodeSigningPacketFragment,
   formatSigReqChatRecord,
+  mergeSignatureRequestEnvelopes,
   nextEligibleSigners,
   parseSigReqFromChatMessages,
+  parseSignatureRequestJson,
   recordSignerEvent,
 } from "./signatureRequest.ts";
 
@@ -57,5 +61,49 @@ describe("Multi-Signer E-Signature Requests", () => {
     const certBytes = await buildSigningAuditCertificatePdf(step2, pdfBytes);
     const certDoc = await PDFDocument.load(certBytes);
     assert.equal(certDoc.getPageCount(), 2);
+  });
+
+  it("merges concurrent signer events, parses JSON packages, and round-trips URL packet fragments", async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage([612, 792]);
+    const pdfBytes = await doc.save();
+
+    const base = await createSignatureRequest({
+      title: "Change Order #4",
+      documentName: "CO-4.pdf",
+      pdfBytes,
+      createdBy: "GC",
+      routingOrder: "parallel",
+      signers: [
+        { name: "Sub A", email: "a@example.com", role: "Sub" },
+        { name: "Owner B", email: "b@example.com", role: "Owner" },
+      ],
+      server: "https://server.example.com",
+      planroomCode: "PR-404",
+      fileId: "file-9",
+    });
+    assert.equal(base.server, "https://server.example.com");
+    assert.equal(base.planroomCode, "PR-404");
+    assert.equal(base.fileId, "file-9");
+
+    const branchA = recordSignerEvent(base, base.signers[0]!.id, "signed", "OK", 2000);
+    const branchB = recordSignerEvent(base, base.signers[1]!.id, "declined", "Revise fee", 2500);
+    const merged = mergeSignatureRequestEnvelopes(branchA, branchB);
+    assert.equal(merged.signers[0]!.status, "signed");
+    assert.equal(merged.signers[1]!.status, "declined");
+    assert.equal(merged.status, "sent");
+    assert.equal(merged.events.length, 3);
+    assert.equal(merged.planroomCode, "PR-404");
+
+    const parsedJson = parseSignatureRequestJson(JSON.stringify(merged));
+    assert.ok(parsedJson);
+    assert.equal(parsedJson.id, merged.id);
+    assert.equal(parseSignatureRequestJson("not-json"), null);
+
+    const frag = encodeSigningPacketFragment(merged);
+    const decoded = decodeSigningPacketFragment(`#sigpkt=${frag}`);
+    assert.ok(decoded);
+    assert.equal(decoded.id, merged.id);
+    assert.equal(decoded.fileId, "file-9");
   });
 });

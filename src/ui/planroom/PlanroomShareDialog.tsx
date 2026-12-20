@@ -91,7 +91,7 @@ export function PlanroomShareDialog({ file, version, onClose }: { file: Planroom
 
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label={`Share v${v} of ${file.name}`} data-testid="planroom-share" onClick={(e) => e.stopPropagation()}>
+      <div className="modal modal--huddle" role="dialog" aria-modal="true" aria-label={`Share v${v} of ${file.name}`} data-testid="planroom-share" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head"><strong>{`Share v${v} of ${file.name}`}</strong></header>
         <div className="modal-body">
           {/* ⚠⚠ Said first, before anything is made (§63.9). */}

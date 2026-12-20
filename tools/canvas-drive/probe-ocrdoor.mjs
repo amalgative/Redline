@@ -58,7 +58,7 @@ await page.waitForTimeout(400);
 const menu = await page.evaluate(() =>
   [...document.querySelectorAll(".menu-dropdown .menu-item")].map((e) => e.textContent?.trim() ?? ""),
 );
-const ocrAt = menu.findIndex((t) => /Recognise Text \(OCR\)/.test(t));
+const ocrAt = menu.findIndex((t) => /Recogni[sz]e Text \(OCR\)/.test(t));
 const skewAt = menu.findIndex((t) => /Check Scan Skew/.test(t));
 d.check(ocrAt >= 0, `Document offers Recognise Text (OCR)… (${menu.length} items)`);
 /**
@@ -77,7 +77,7 @@ d.check(
  */
 d.check(/…$/.test(menu[ocrAt] ?? ""), `it carries an ellipsis — it changes the document (${JSON.stringify(menu[ocrAt])})`);
 
-const item = page.locator(".menu-dropdown .menu-item", { hasText: /^Recognise Text \(OCR\)…$/ }).first();
+const item = page.locator(".menu-dropdown .menu-item", { hasText: /^Recogni[sz]e Text \(OCR\)…$/ }).first();
 d.check((await item.count()) > 0, "the row is addressable by its exact label");
 
 /* ⚠ Reachability, not just presence: a control can resolve every class, have a

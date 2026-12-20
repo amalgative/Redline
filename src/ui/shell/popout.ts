@@ -19,6 +19,41 @@ export interface PopoutWindowInfo {
   title: string;
 }
 
+export interface PopoutBounds {
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+}
+
+const POPOUT_BOUNDS_KEY = "amalgative-popout-bounds-v1";
+
+/** Load remembered multi-monitor pop-out window bounds from localStorage. */
+export function loadPopoutBounds(): PopoutBounds | null {
+  try {
+    const raw = localStorage.getItem(POPOUT_BOUNDS_KEY);
+    if (!raw) return null;
+    const p = JSON.parse(raw) as Record<string, unknown>;
+    const width = typeof p.width === "number" && Number.isFinite(p.width) ? Math.max(640, p.width) : undefined;
+    const height = typeof p.height === "number" && Number.isFinite(p.height) ? Math.max(480, p.height) : undefined;
+    const x = typeof p.x === "number" && Number.isFinite(p.x) ? p.x : undefined;
+    const y = typeof p.y === "number" && Number.isFinite(p.y) ? p.y : undefined;
+    if (width === undefined && height === undefined && x === undefined && y === undefined) return null;
+    return { x, y, width, height };
+  } catch {
+    return null;
+  }
+}
+
+/** Persist pop-out window bounds for future detached document windows. */
+export function savePopoutBounds(bounds: PopoutBounds): void {
+  try {
+    localStorage.setItem(POPOUT_BOUNDS_KEY, JSON.stringify(bounds));
+  } catch {
+    // ignore quota errors
+  }
+}
+
 export function isPopoutWindowLabel(label: string | null | undefined): boolean {
   return typeof label === "string" && label.startsWith("popout-") && label.length > 7;
 }

@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import type { MarkupCustomColumnType } from "../../../engine/settings/schema";
 import { Tooltip } from "../../common/Tooltip";
 import type { ColumnDef } from "./columns";
-import { viewState, type ListArrangement, type MarkupListView } from "../markupViews";
+import { BUILTIN_MARKUP_VIEWS, viewState, type ListArrangement, type MarkupListView } from "../markupViews";
 /**
  * A trigger button and a menu portaled to <body>, placed edge-aware (it flips ABOVE the
  * trigger when there is no room below — the norm here, at the bottom of the screen) and
@@ -276,6 +276,22 @@ export function ViewsMenu({
               visibility: pos ? "visible" : "hidden",
             }}
           >
+            {BUILTIN_MARKUP_VIEWS.map((v) => {
+              const st = viewState(v, activeId, live);
+              return (
+                <div key={v.id} className="mk-views-item" data-view-state={st} data-testid={`mk-builtin-view-${v.id}`}>
+                  <button
+                    type="button"
+                    className="mk-views-apply"
+                    title="Apply built-in view preset"
+                    onClick={() => onApply(v)}
+                  >
+                    <span className="mk-group-tick">{st === "active" ? "✓" : ""}</span>
+                    {v.name}
+                  </button>
+                </div>
+              );
+            })}
             {views.length === 0 && <p className="mk-views-none">No saved views yet.</p>}
             {views.map((v) => {
               const st = viewState(v, activeId, live);

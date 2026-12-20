@@ -106,6 +106,7 @@ export function CompareDocumentsDialog({
   const [autoAlign, setAutoAlign] = useState(true);
   const [matchByLabel, setMatchByLabel] = useState(false);
   const [labelsTick, setLabelsTick] = useState(0);
+  const [revisionTag, setRevisionTag] = useState("");
   const [style, setStyle] = useState<CloudStyle>(DEFAULT_CLOUD_STYLE);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [summary, setSummary] = useState<CompareSummary | null>(null);
@@ -245,6 +246,7 @@ export function CompareDocumentsDialog({
         diff: { ...SENSITIVITY[sensitivity], maxShift: autoAlign ? 24 : 0 },
         autoAlign,
         style,
+        ...(revisionTag.trim() ? { revisionTag: revisionTag.trim() } : {}),
         // §171 — the user's stated correspondence. `runCompare` inverts it and
         // carries it into raster pixels itself.
         ...(registration ? { align: registration.transform } : {}),
@@ -357,6 +359,16 @@ export function CompareDocumentsDialog({
                 { value: "normal", label: "Normal" },
                 { value: "high", label: "High — catch hairlines" },
               ]}
+            />
+          </label>
+          <label className="frow">
+            <span>Revision tag</span>
+            <input
+              type="text"
+              data-testid="compare-rev-tag"
+              placeholder="Optional (e.g. ASI-01, Add. 2)"
+              value={revisionTag}
+              onChange={(e) => setRevisionTag(e.target.value)}
             />
           </label>
           <div data-testid="compare-auto-align">

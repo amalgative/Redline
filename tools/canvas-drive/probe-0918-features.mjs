@@ -24,10 +24,11 @@ await settingsDlg.getByRole("button", { name: "Tools", exact: true }).click();
 await page.waitForTimeout(200);
 await settingsDlg.getByRole("tab", { name: "Assemblies", exact: true }).click();
 
-const csiSelect = settingsDlg.locator('[data-testid="asm-csi-pack-select"]').first();
+const csiSelect = settingsDlg.locator('[data-testid="asm-csi-pack-select"] button').first();
 const csiBtn = settingsDlg.locator('[data-testid="asm-load-csi-btn"]').first();
 await csiSelect.waitFor({ state: "visible", timeout: 5000 });
-await csiSelect.selectOption("div-03-concrete");
+await csiSelect.click();
+await page.locator(".uisel-popup .uisel-option", { hasText: /Div 03/i }).first().click();
 await csiBtn.click();
 await page.waitForTimeout(250);
 const settingsTextAfterCsi = await settingsDlg.innerText();

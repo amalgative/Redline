@@ -13,8 +13,15 @@ import {
   type CsiPackId,
   type TakeoffAssembly,
 } from "../../engine/measure/assemblies";
+import {
+  BUILTIN_UNIT_RATE_PRESETS,
+  applyUnitRatesToAssemblies,
+  exportUnitRatesJson,
+  parseUnitRatesJson,
+} from "../../engine/measure/unitRates";
 import { pickSaveAnyFile, writeFileBytes } from "../../ipc/commands";
 import { useSettingsStore } from "../../state/settingsStore";
+import { Select } from "../common/Select";
 import { useT } from "../useT";
 
 const BUILTIN_IDS = new Set(BUILTIN_TAKEOFF_ASSEMBLIES.map((a) => a.id));
@@ -161,6 +168,38 @@ export function AssembliesSettings() {
     setStatusMsg(`Exported ${resolved.length} assemblies to JSON.`);
   };
 
+  const exportRates = async () => {
+    const json = exportUnitRatesJson(resolved, { name: "Project Unit Rates", currency: "USD" });
+    const target = await pickSaveAnyFile("project-unit-rates.amrates.json");
+    if (!target) return;
+    await writeFileBytes(target, new TextEncoder().encode(json), "application/json");
+    setErrMsg(null);
+    setStatusMsg(`Exported unit rates for ${resolved.length} assemblies.`);
+  };
+
+  const handleImportRatesFile = async (file: File) => {
+    setErrMsg(null);
+    setStatusMsg(null);
+    try {
+      const pack = parseUnitRatesJson(await file.text());
+      if (!pack) {
+        setErrMsg("Invalid .amrates.json unit-rate library.");
+        return;
+      }
+      const applied = applyUnitRatesToAssemblies(resolved, pack);
+      saveCustom(applied.assemblies);
+      setEditing((cur) => {
+        if (!cur) return cur;
+        const updated = applied.assemblies.find((a) => a.id === cur.id);
+        return updated ? { ...updated, components: updated.components.map((c) => ({ ...c })) } : cur;
+      });
+      setStatusMsg(`Applied "${pack.name}" (${applied.matchedCount} unit rates updated).`);
+    } catch (e) {
+      setErrMsg(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const ratesInputRef = useRef<HTMLInputElement>(null);
+
   const handleImportFile = async (file: File) => {
     setErrMsg(null);
     setStatusMsg(null);
@@ -205,7 +244,7 @@ export function AssembliesSettings() {
         <code>Count</code>, and functions <code>ROUND</code>, <code>CEIL</code>, <code>IF</code>.
       </p>
 
-      <div className="pnl-btnrow">
+      <div className="pnl-btnrow pnl-btnrow--wrap">
         <button type="button" className="btn" data-testid="asm-new-btn" onClick={startNew}>
           {tr("assemblies.new")}
         </button>
@@ -223,12 +262,54 @@ export function AssembliesSettings() {
         <button type="button" className="tool" data-testid="asm-export-json-btn" onClick={() => void exportJson()}>
           {tr("assemblies.exportJson")}
         </button>
+        <button type="button" className="tool" data-testid="assemblies-rates-export" onClick={() => void exportRates()}>
+          Export .amrates.json
+        </button>
+        <button
+          type="button"
+          className="tool"
+          data-testid="assemblies-rates-import"
+          onClick={() => ratesInputRef.current?.click()}
+        >
+          Import .amrates.json
+        </button>
+        <Select<string>
+          value=""
+          placeholder="Rate preset…"
+          ariaLabel="Apply unit-rate preset"
+          onChange={(presetName) => {
+            const preset = BUILTIN_UNIT_RATE_PRESETS.find((p) => p.name === presetName);
+            if (!preset) return;
+            const applied = applyUnitRatesToAssemblies(resolved, preset);
+            saveCustom(applied.assemblies);
+            setEditing((cur) => {
+              if (!cur) return cur;
+              const updated = applied.assemblies.find((a) => a.id === cur.id);
+              return updated ? { ...updated, components: updated.components.map((c) => ({ ...c })) } : cur;
+            });
+            setErrMsg(null);
+            setStatusMsg(`Applied "${preset.name}" (${applied.matchedCount} unit rates updated).`);
+          }}
+          options={BUILTIN_UNIT_RATE_PRESETS.map((p) => ({ value: p.name, label: p.name }))}
+        />
+        <input
+          ref={ratesInputRef}
+          type="file"
+          accept=".json,.amrates.json,application/json"
+          aria-label="Import unit rates library file"
+          className="pnl-hidden-file"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = "";
+            if (f) void handleImportRatesFile(f);
+          }}
+        />
         <input
           ref={fileInputRef}
           type="file"
           accept=".csv,.json,text/csv,application/json"
           aria-label="Import assembly library file"
-          style={{ display: "none" }}
+          className="pnl-hidden-file"
           onChange={(e) => {
             const f = e.target.files?.[0];
             e.target.value = "";
@@ -237,20 +318,16 @@ export function AssembliesSettings() {
         />
       </div>
 
-      <div className="pnl-btnrow">
-        <select
-          className="pnl-select"
-          data-testid="asm-csi-pack-select"
-          aria-label="CSI MasterFormat assembly pack"
-          value={csiPackId}
-          onChange={(e) => setCsiPackId(e.target.value as CsiPackId)}
-        >
-          {CSI_MASTERFORMAT_PACKS.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.label}
-            </option>
-          ))}
-        </select>
+      <div className="pnl-btnrow pnl-btnrow--wrap">
+        <div className="dlg-grow" data-testid="asm-csi-pack-select">
+          <Select<CsiPackId>
+            className="asm-csi-select"
+            value={csiPackId}
+            ariaLabel="CSI MasterFormat assembly pack"
+            onChange={(val) => setCsiPackId(val)}
+            options={CSI_MASTERFORMAT_PACKS.map((p) => ({ value: p.id, label: p.label }))}
+          />
+        </div>
         <button
           type="button"
           className="tool"
@@ -336,7 +413,7 @@ export function AssembliesSettings() {
               <div key={`${comp.id}-${ci}`} className="sigreq-card">
                 <div className="sigreq-row">
                   <input
-                    className="profile-name"
+                    className="profile-name asm-comp-name"
                     type="text"
                     aria-label={`Component ${ci + 1} name`}
                     placeholder="Component name"
@@ -349,10 +426,10 @@ export function AssembliesSettings() {
                     }
                   />
                   <input
+                    className="asm-comp-unit"
                     type="text"
                     aria-label={`Component ${ci + 1} unit`}
                     placeholder="Unit"
-                    style={{ width: 70 }}
                     value={comp.unit}
                     onChange={(e) =>
                       setEditing({
@@ -362,12 +439,12 @@ export function AssembliesSettings() {
                     }
                   />
                   <input
+                    className="asm-comp-cost"
                     type="number"
                     min={0}
                     step="0.01"
                     aria-label={`Component ${ci + 1} unit cost`}
                     placeholder="$/unit"
-                    style={{ width: 88 }}
                     value={comp.unitCost ?? ""}
                     onChange={(e) => {
                       const val = e.target.value === "" ? undefined : Number(e.target.value);
@@ -426,7 +503,7 @@ export function AssembliesSettings() {
                   {asm.components.length} line{asm.components.length === 1 ? "" : "s"}
                 </span>
               </div>
-              <div className="pnl-btnrow">
+              <div className="pnl-btnrow pnl-btnrow--wrap">
                 <button
                   type="button"
                   className="tool"

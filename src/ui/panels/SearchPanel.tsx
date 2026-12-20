@@ -21,7 +21,17 @@ import {
   type VisualHit,
   type VisualSearchTarget,
 } from "../../engine/search/visualSearch";
+import type { Gray } from "../../engine/search/visualMatch";
 import { AddMarkupsCommand, ModifyMarkupsCommand } from "../../engine/commands/markupCommands";
+import {
+  bucketAutoCountByConfidence,
+  buildAutoCountVerifyPrompt,
+  filterAndSelectAutoCountHits,
+  parseAutoCountVerifyDecisions,
+  summarizeAutoCountProposal,
+  visualHitKey,
+} from "../../engine/ai/autoCountProposal";
+import { conductor } from "../../engine/conductor/conductor";
 import { history } from "../../engine/commands/history";
 import { LinksCommand } from "../../engine/commands/linkCommands";
 import { hyperlinksForCheckedHits } from "../../engine/search/hyperlinkChecked";
@@ -37,20 +47,32 @@ import {
   type VisualSortMode,
 } from "../../engine/search/visualGroup";
 import {
+  BUILTIN_TRADE_VISUAL_PACKS,
   decodeGrayPatch,
   deleteVisualTemplate,
   encodeGrayPatch,
+  importVisualTemplatePack,
+  loadTradeVisualPack,
   removeSymbolFromVisualTemplate,
   saveSymbolToVisualTemplate,
+  serializeVisualTemplatePack,
   setActiveVisualTemplate,
   useVisualTemplateStore,
 } from "../../state/visualTemplateStore";
+import { resolveAssemblies } from "../../engine/measure/assemblies";
+import { useSettingsStore } from "../../state/settingsStore";
 import { TAKEOFF_TOOLS } from "../../engine/toolbox/takeoffCatalog";
 import { addToMyTools } from "../../engine/toolbox/toolbox";
 import { boxFromHitRect, redactionFields } from "../../engine/redaction/redactionMark";
 import { currentAuthor } from "../../state/authorStore";
 import { useLinksStore } from "../../state/linksStore";
 import { runSearch, searchRegex, type SearchHit, type SearchTarget } from "../../engine/search/textSearch";
+import {
+  formatPreindexStatus,
+  startBackgroundSetPreindex,
+  type SetPreindexHandle,
+  type SetPreindexProgress,
+} from "../../engine/search/setPreindex";
 import {
   FILE_DOC_PREFIX,
   collectFolderFiles,
@@ -65,6 +87,8 @@ import { bus } from "../../ipc/bus";
 import {
   listDirectory,
   pickFolder,
+  pickSaveAnyFile,
+  writeFileBytes,
 } from "../../ipc/commands";
 import { browserDirDisplayPath } from "../../ipc/browserFiles";
 import { PdfJsRenderer } from "../../engine/render/PdfJsRenderer";
@@ -123,6 +147,20 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const lastQueryRef = useRef("");
   const checkMenuRef = useRef<HTMLDivElement>(null);
+  const preindexHandleRef = useRef<SetPreindexHandle | null>(null);
+  const [preindexState, setPreindexState] = useState<SetPreindexProgress>({
+    status: "idle",
+    indexed: 0,
+    total: 0,
+    newlyIndexed: 0,
+    elapsedMs: 0,
+  });
+
+  useEffect(() => {
+    return () => {
+      preindexHandleRef.current?.cancel();
+    };
+  }, []);
 
   const documents = useDocumentsStore((s) => s.documents);
   // The open Set's pages, for the Current Set scope.
@@ -205,6 +243,8 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
   const setTemplatePreview = useSearchStore((s) => s.setTemplatePreview);
   /** Whether the colour swatch + tolerance are showing — §1394's "Refine Colors". */
   const [showColors, setShowColors] = useState(false);
+  /** User-marked negative example patches ("Not This") to suppress false positives. */
+  const [negativePatches, setNegativePatches] = useState<Gray[]>([]);
   /** §1394 — what Limit by Selection did on the last run, shown beside the
    *  toggle. A scan has no vector objects to filter, and an option that
    *  silently did nothing looks exactly like one that worked. */
@@ -219,8 +259,16 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
   const [countColor, setCountColor] = useState("#e5484d");
   const [countStyle, setCountStyle] = useState<CountStyle>("dot");
   const [groupAsOne, setGroupAsOne] = useState(false);
-  /** Visual results filtering & grouping. */
-  const [minScorePct, setMinScorePct] = useState(0);
+  const [countAssemblyId, setCountAssemblyId] = useState("");
+  const takeoffAssemblies = useSettingsStore((s) => s.settings.takeoffAssemblies);
+  const availableAssemblies = useMemo(() => resolveAssemblies(takeoffAssemblies), [takeoffAssemblies]);
+  const [selectedTradePack, setSelectedTradePack] = useState(BUILTIN_TRADE_VISUAL_PACKS[0]?.id ?? "");
+  const visualPackImportRef = useRef<HTMLInputElement>(null);
+  /** Visual results filtering & grouping (synced with `useSearchStore.visualMinScore`). */
+  const visualMinScore = useSearchStore((s) => s.visualMinScore);
+  const setVisualMinScore = useSearchStore((s) => s.setVisualMinScore);
+  const minScorePct = Math.round(visualMinScore * 100);
+  const setMinScorePct = (pct: number) => setVisualMinScore(pct / 100);
   const [visualSort, setVisualSort] = useState<VisualSortMode>("page");
   /** Saved multi-symbol Count Templates + Dynamic Legend linking. */
   const templates = useVisualTemplateStore((s) => s.templates);
@@ -326,21 +374,28 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
     const totalPages = visualTargets.reduce((n, t) => n + t.pages.length, 0);
     if (!totalPages) return;
     setLimitNote(null);
-    const run = runVisualSearch(activeDocId, template.page, template.rect, visualTargets, visual, {
-      onHits: (hits) => addVisualHits(hits),
-      onProgress: (done, all) => setProgress(done, all),
-      onDone: (cancelled) => finish(cancelled),
-      // §1394 — say what it actually did. A scanned sheet has no vector objects
-      // to filter, and a silent no-op is indistinguishable from a working option.
-      onLimit: ({ vector, erased }) =>
-        setLimitNote(
-          !vector
-            ? "no vector content on this page"
-            : erased
-              ? `${erased} object${erased === 1 ? "" : "s"} ignored`
-              : "nothing crossed the selection",
-        ),
-    });
+    const run = runVisualSearch(
+      activeDocId,
+      template.page,
+      template.rect,
+      visualTargets,
+      { ...visual, ...(negativePatches.length ? { negatives: negativePatches } : {}) },
+      {
+        onHits: (hits) => addVisualHits(hits),
+        onProgress: (done, all) => setProgress(done, all),
+        onDone: (cancelled) => finish(cancelled),
+        // §1394 — say what it actually did. A scanned sheet has no vector objects
+        // to filter, and a silent no-op is indistinguishable from a working option.
+        onLimit: ({ vector, erased }) =>
+          setLimitNote(
+            !vector
+              ? "no vector content on this page"
+              : erased
+                ? `${erased} object${erased === 1 ? "" : "s"} ignored`
+                : "nothing crossed the selection",
+          ),
+      },
+    );
     beginVisual(run, totalPages);
   };
 
@@ -355,10 +410,82 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
     () => filterVisualHitsByMinScore(visualResults, minScorePct / 100),
     [visualResults, minScorePct],
   );
+  const [visualVerifyNote, setVisualVerifyNote] = useState<string | null>(null);
+  const [visualVerifying, setVisualVerifying] = useState(false);
+  const verifyBorderlineVisualHits = async () => {
+    const buckets = bucketAutoCountByConfidence(visibleVisualResults);
+    if (buckets.medium.length === 0) {
+      setVisualVerifyNote("No borderline (65–84%) hits to verify.");
+      return;
+    }
+    setVisualVerifying(true);
+    setVisualVerifyNote(null);
+    const applyOfflineCutoff = () => {
+      const next = new Set(checked);
+      let rejected = 0;
+      for (const h of buckets.medium) {
+        if (h.score < 0.75) {
+          next.delete(h.id);
+          rejected++;
+        }
+      }
+      useSearchStore.getState().setCheckedIds(next);
+      setVisualVerifyNote(`Local cutoff (≥75%) applied; unchecked ${rejected} borderline hit(s).`);
+    };
+    try {
+      const validIds = new Set(buckets.medium.map((h) => h.id));
+      const res = await conductor.dispatch("ai.ask", {
+        prompt: buildAutoCountVerifyPrompt(buckets.medium, "matched symbol"),
+      });
+      if (res.ok) {
+        const text =
+          typeof (res.result as { text?: unknown } | undefined)?.text === "string"
+            ? (res.result as { text: string }).text
+            : "";
+        const decisions = parseAutoCountVerifyDecisions(text, validIds);
+        if (decisions.size > 0) {
+          const next = new Set(checked);
+          let rejected = 0;
+          for (const [id, keep] of decisions) {
+            if (!keep) {
+              next.delete(id);
+              rejected++;
+            }
+          }
+          useSearchStore.getState().setCheckedIds(next);
+          setVisualVerifyNote(`AI reviewed ${decisions.size} borderline hit(s); unchecked ${rejected}.`);
+          return;
+        }
+      }
+      applyOfflineCutoff();
+    } catch {
+      applyOfflineCutoff();
+    } finally {
+      setVisualVerifying(false);
+    }
+  };
   const visualGroups = useMemo(
     () => groupVisualHits(visibleVisualResults, visualSort),
     [visibleVisualResults, visualSort],
   );
+
+  const markHitAsNegative = async (hit: VisualHit) => {
+    const captured = await captureVisualTemplatePatch(hit.docId, hit.page, hit.bounds, {
+      searchMarkups: visual.searchMarkups,
+      color: visual.color,
+    });
+    if (!captured) {
+      setReport("Could not capture negative example patch.");
+      return;
+    }
+    setNegativePatches((prev) => [...prev, captured.gray]);
+    if (checked.has(hit.id)) {
+      const next = new Set(checked);
+      next.delete(hit.id);
+      useSearchStore.getState().setCheckedIds(next);
+    }
+    setReport("Added negative example — re-run Search to reject similar lookalikes.");
+  };
 
   const applyTakeoffPreset = (presetId: string) => {
     setCountPresetId(presetId);
@@ -406,6 +533,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
         patchWidth: enc.width,
         patchHeight: enc.height,
         patchGrayBase64: enc.base64,
+        ...(countAssemblyId ? { assemblyId: countAssemblyId } : {}),
       },
       !templateName.trim() && activeTemplate ? activeTemplate.id : undefined,
     );
@@ -423,11 +551,17 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
       id: s.id,
       gray: decodeGrayPatch(s),
     }));
-    const run = runMultiSymbolVisualSearch(visualTargets, decoded, [], visual, {
-      onHits: (hits) => addVisualHits(hits),
-      onProgress: (done, all) => setProgress(done, all),
-      onDone: (cancelled) => finish(cancelled),
-    });
+    const run = runMultiSymbolVisualSearch(
+      visualTargets,
+      decoded,
+      [],
+      { ...visual, ...(negativePatches.length ? { negatives: negativePatches } : {}) },
+      {
+        onHits: (hits) => addVisualHits(hits),
+        onProgress: (done, all) => setProgress(done, all),
+        onDone: (cancelled) => finish(cancelled),
+      },
+    );
     beginVisual(run, totalPages);
   };
 
@@ -470,6 +604,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
       countStyle,
       groupAsOne,
       author: currentAuthor(),
+      ...(countAssemblyId ? { assemblyId: countAssemblyId } : {}),
     };
     const bySymbol = new Map<string, AutoCountConfig>();
     for (const t of templates) {
@@ -481,6 +616,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
           countStyle: s.countStyle,
           groupAsOne: s.groupAsOne,
           author: currentAuthor(),
+          ...(s.assemblyId ? { assemblyId: s.assemblyId } : countAssemblyId ? { assemblyId: countAssemblyId } : {}),
         });
       }
     }
@@ -515,6 +651,9 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
     const docNote = byDoc.size > 1 ? ` across ${byDoc.size} documents` : "";
     setReport(`${totalApplied} count measurement${totalApplied === 1 ? "" : "s"} applied${docNote}.`);
   };
+  const applyCountRef = useRef(applyCountToChecked);
+  applyCountRef.current = applyCountToChecked;
+  useEffect(() => bus.on("search:applyAutoCount", () => applyCountRef.current()), []);
 
   /** What's on, for the collapsed Options row — hiding a setting must not hide
    *  that it's active, or a search behaves oddly with no visible reason. */
@@ -823,6 +962,14 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
     });
     items.push({ label: "Uncheck all", onClick: () => checkEverything(false) });
     if (m.visual) {
+      const visualHit = visualResults.find((h) => h.id === m.id);
+      if (visualHit) {
+        items.push({
+          label: "Mark Not This (Reject Similar)",
+          separatorBefore: true,
+          onClick: () => void markHitAsNegative(visualHit),
+        });
+      }
       items.push({
         label: `Apply Count Measurement to Checked (${checkedActionCount})`,
         separatorBefore: true,
@@ -883,7 +1030,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
     <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`}>
       <div className="pnl-head">
         <span className="pnl-title"><PanelTitle id="panel.search" /></span>
-        <span className="pnl-count">
+        <span className="pnl-count" role="status" aria-live="polite">
           {mode === "visual"
             ? minScorePct > 0 && visibleVisualResults.length !== visualResults.length
               ? `${visibleVisualResults.length}/${visualResults.length}`
@@ -1127,6 +1274,23 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                   onChange={(e) => setCountColor(e.target.value)}
                 />
               </label>
+              <label title="Link generated count markups to a Takeoff Assembly for BOM rollups" style={{ flex: "1 1 100%", minWidth: 0 }}>
+                <span>Assembly</span>
+                <select
+                  className="pnl-search-scope"
+                  data-testid="visual-autocount-assembly"
+                  style={{ flex: 1, minWidth: 0 }}
+                  value={countAssemblyId}
+                  onChange={(e) => setCountAssemblyId(e.target.value)}
+                >
+                  <option value="">None</option>
+                  {availableAssemblies.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <label title="Link applied count markers in one shared markup group">
                 <input
                   type="checkbox"
@@ -1214,6 +1378,78 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                 onChange={(e) => setTemplateName(e.target.value)}
                 placeholder={activeTemplate ? `Rename or new template (${activeTemplate.name})` : "Template name (e.g. Electrical)"}
               />
+              <div className="pnl-toolbar">
+                <select
+                  className="pnl-search-scope"
+                  data-testid="visual-trade-pack-select"
+                  value={selectedTradePack}
+                  onChange={(e) => setSelectedTradePack(e.target.value)}
+                  aria-label="Trade starter pack"
+                >
+                  {BUILTIN_TRADE_VISUAL_PACKS.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="pnl-btn2 pnl-btn2--sm"
+                  data-testid="visual-trade-pack-load"
+                  onClick={() => {
+                    const loaded = loadTradeVisualPack(selectedTradePack);
+                    if (loaded) setReport(`Loaded "${loaded.name}" (${loaded.symbols.length} symbols).`);
+                  }}
+                >
+                  Load Pack
+                </button>
+              </div>
+              <div className="pnl-toolbar">
+                <input
+                  ref={visualPackImportRef}
+                  type="file"
+                  accept=".json,.amvc.json"
+                  className="pnl-hidden-file"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    if (!file) return;
+                    void file.text().then((txt) => {
+                      const imported = importVisualTemplatePack(txt);
+                      setReport(
+                        imported
+                          ? `Imported ${imported.length} template${imported.length === 1 ? "" : "s"} from ${file.name}.`
+                          : "Invalid .amvc.json visual template pack.",
+                      );
+                    });
+                  }}
+                />
+                <button
+                  type="button"
+                  className="pnl-btn2 pnl-btn2--sm"
+                  data-testid="visual-pack-import"
+                  onClick={() => visualPackImportRef.current?.click()}
+                >
+                  Import .amvc…
+                </button>
+                <button
+                  type="button"
+                  className="pnl-btn2 pnl-btn2--sm"
+                  data-testid="visual-pack-export"
+                  disabled={templates.length === 0}
+                  onClick={() => {
+                    void (async () => {
+                      const list = activeTemplate ? [activeTemplate] : templates;
+                      const out = await pickSaveAnyFile(`${(activeTemplate?.name || "visual-templates").replace(/\W+/g, "-").toLowerCase()}.amvc.json`);
+                      if (!out) return;
+                      await writeFileBytes(out, new TextEncoder().encode(serializeVisualTemplatePack(list)), "application/json");
+                      setReport(`Exported ${list.length} template${list.length === 1 ? "" : "s"} to ${out}.`);
+                    })();
+                  }}
+                >
+                  Export .amvc…
+                </button>
+              </div>
               {activeTemplate && activeTemplate.symbols.length > 0 && (
                 <>
                   <div className="pnl-visual-chips">
@@ -1291,7 +1527,67 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                 >
                   Check ≥ {minScorePct || 80}%
                 </button>
+                <span className="pnl-search-page" data-testid="visual-review-summary">
+                  {(() => {
+                    const excluded = new Set(
+                      visibleVisualResults.filter((h) => !checked.has(h.id)).map(visualHitKey),
+                    );
+                    const { candidates, selected } = filterAndSelectAutoCountHits(visibleVisualResults, {
+                      minScore: minScorePct / 100,
+                      excludedKeys: excluded,
+                    });
+                    const summary = summarizeAutoCountProposal(candidates, selected);
+                    return `${summary.selected}/${summary.total}`;
+                  })()}
+                </span>
               </div>
+              {(() => {
+                const buckets = bucketAutoCountByConfidence(visibleVisualResults);
+                return (
+                  <div className="pnl-toolbar" data-testid="visual-confidence-tiers">
+                    <span className="form-resp-pill" title="Score ≥ 85%">High: {buckets.high.length}</span>
+                    <span className="form-resp-pill" title="Score 65–84%">Med: {buckets.medium.length}</span>
+                    <span className="form-resp-pill" title="Score < 65%">Low: {buckets.low.length}</span>
+                    {buckets.medium.length > 0 && (
+                      <button
+                        type="button"
+                        className="tool"
+                        data-testid="visual-verify-borderline"
+                        disabled={visualVerifying}
+                        onClick={() => void verifyBorderlineVisualHits()}
+                        title="Use AI (or 75% cutoff offline) to filter borderline hits"
+                      >
+                        {visualVerifying ? "Verifying…" : "AI Verify Borderline"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="tool"
+                      data-testid="visual-add-negative"
+                      disabled={!visibleVisualResults.some((h) => h.id === activeId)}
+                      onClick={() => {
+                        const hit = visibleVisualResults.find((h) => h.id === activeId);
+                        if (hit) void markHitAsNegative(hit);
+                      }}
+                      title="Mark the selected hit as a false positive so future searches reject similar shapes"
+                    >
+                      Mark Not This
+                    </button>
+                    {negativePatches.length > 0 && (
+                      <button
+                        type="button"
+                        className="pnl-linkbtn"
+                        data-testid="visual-clear-negatives"
+                        onClick={() => setNegativePatches([])}
+                        title="Clear saved negative examples"
+                      >
+                        {negativePatches.length} excluded ×
+                      </button>
+                    )}
+                    {visualVerifyNote && <span className="pnl-note">{visualVerifyNote}</span>}
+                  </div>
+                );
+              })()}
             </div>
           )}
 
@@ -1339,6 +1635,31 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
             </option>
           ))}
         </select>
+        {scope !== "recents" && scope !== "folder" && targets.length > 0 && (
+          <div className="pnl-toolbar">
+            <button
+              type="button"
+              className="tool"
+              data-testid="search-preindex-btn"
+              title="Pre-index sheets in the background worker for instant repeat search"
+              onClick={() => {
+                if (preindexState.status === "indexing") {
+                  preindexHandleRef.current?.cancel();
+                  return;
+                }
+                preindexHandleRef.current?.cancel();
+                preindexHandleRef.current = startBackgroundSetPreindex(targets, (p) => setPreindexState(p));
+              }}
+            >
+              {preindexState.status === "indexing" ? "Stop Index" : "Pre-Index"}
+            </button>
+            {preindexState.status !== "idle" && (
+              <span className="hint" role="status" aria-live="polite" data-testid="search-preindex-badge">
+                {formatPreindexStatus(preindexState)}
+              </span>
+            )}
+          </div>
+        )}
         {scope === "set" && !targets.length && (
           <p className="pnl-note">
             {openSet
@@ -1485,7 +1806,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
             />
             <span>All</span>
           </label>
-          <span className="pnl-count">{checkedActionCount} checked</span>
+          <span className="pnl-count" role="status" aria-live="polite">{checkedActionCount} checked</span>
           {mode === "visual" && (
             <button
               className="btn"

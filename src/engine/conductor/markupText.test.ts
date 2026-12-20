@@ -72,6 +72,7 @@ const DELIBERATE = new Map([
   ["audioNotes", "attached voice-note audio binaries recorded via microphone; edited in PropertiesPanel/FlagsPanel/FieldQuickBar, not via scalar MCP patch"],
   ["videos", "attached field video clip binaries recorded/uploaded via MediaCaptureControls; edited in PropertiesPanel/FlagsPanel/FieldQuickBar, not via scalar MCP patch"],
   ["punch", "structured field punch metadata (status/trade/priority/assignee/dueDate) is managed through the Punch List workflow rather than scalar style patches"],
+  ["costCode", "estimating cost code / CSI identifier edited via Markups List batch bar; stays in scene/sidecar payload rather than scalar style patch"],
 ]);
 
 const DOC = "doc-markup-text";

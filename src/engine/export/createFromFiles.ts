@@ -1,6 +1,11 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import { orientedSize, PAGE_TEMPLATES } from "./newPdf";
 import { winAnsiSafe } from "./winAnsi";
+import { encodePng } from "../scan/scanToPdf";
+import { bakeOutlines } from "./pdf/decorations";
+import type { OutlineNode } from "../render/PdfRenderer";
+import { parseDocxToBlocks, parsePptxToSlides, parseXlsxToSheets } from "./officeToBlocks";
+import { decodeTiffPagesToRgba, isTiffBytes } from "./tiffDecode";
 import {
   parseDraftDto,
   renderAiToPdf,
@@ -19,10 +24,14 @@ import {
 
 export type ConvertibleInputKind =
   | "image"
+  | "tiff"
   | "text"
   | "markdown"
   | "html"
   | "csv"
+  | "docx"
+  | "xlsx"
+  | "pptx"
   | "draft"
   | "dxf"
   | "svg"
@@ -44,6 +53,18 @@ export interface CreateFromFilesOptions {
   marginPt?: number;
   /** Optional browser decoder for WebP images into PNG bytes. */
   transcodeImageToPng?: (bytes: Uint8Array, mime: string) => Promise<Uint8Array>;
+  /** Insert a generated Cover Sheet summarizing all included files and page starts. */
+  includeCoverSheet?: boolean;
+  /** Optional title printed on the generated Cover Sheet. */
+  coverTitle?: string;
+  /** Write PDF `/Outlines` bookmarks pointing to the start page of each included file. */
+  addBookmarks?: boolean;
+}
+
+export interface CreateFromFilesBookmarkEntry {
+  title: string;
+  pageIndex: number;
+  pageCount: number;
 }
 
 export interface CreateFromFilesResult {
@@ -83,11 +104,16 @@ export const CONVERTIBLE_EXTENSIONS = [
   "jpg",
   "jpeg",
   "webp",
+  "tif",
+  "tiff",
   "txt",
   "md",
   "html",
   "htm",
   "csv",
+  "docx",
+  "xlsx",
+  "pptx",
   ...DRAFT_NATIVE_EXTENSIONS,
   ...DRAFT_CAD_NATIVE_EXTENSIONS,
   ...SEQUENCE_EXTENSIONS,
@@ -125,10 +151,14 @@ export function classifyDropOrInputFile(name: string): "pdf" | "amed" | Converti
   if (ext === "pdf") return "pdf";
   if (ext === "amed") return "amed";
   if (ext === "png" || ext === "jpg" || ext === "jpeg" || ext === "webp") return "image";
+  if (ext === "tif" || ext === "tiff") return "tiff";
   if (ext === "txt") return "text";
   if (ext === "md") return "markdown";
   if (ext === "html" || ext === "htm") return "html";
   if (ext === "csv") return "csv";
+  if (ext === "docx") return "docx";
+  if (ext === "xlsx") return "xlsx";
+  if (ext === "pptx") return "pptx";
   if (ext === "amdr" || ext === "amdt" || ext === "amsys") return "draft";
   if (ext === "dxf") return "dxf";
   if (ext === "svg") return "svg";
@@ -613,7 +643,108 @@ function drawTableRows(cur: LayoutCursor, rows: readonly string[][], headerTitle
   }
 }
 
-/** Build a PDF document from one or more non-PDF files (images, Markdown, plain text, HTML, CSV). */
+/** Insert an optional Cover Sheet at page 0 and bake `/Outlines` bookmarks for included files. */
+export async function applyCoverSheetAndBookmarks(
+  doc: PDFDocument,
+  entries: readonly CreateFromFilesBookmarkEntry[],
+  opts: {
+    includeCoverSheet?: boolean;
+    coverTitle?: string;
+    addBookmarks?: boolean;
+    pageSize?: string;
+    orientation?: "portrait" | "landscape" | "auto";
+    marginPt?: number;
+  },
+): Promise<void> {
+  let pageOffset = 0;
+  if (opts.includeCoverSheet && entries.length > 0) {
+    const regular = await doc.embedFont(StandardFonts.Helvetica);
+    const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+    const dims = resolvePageDims(
+      opts.pageSize && opts.pageSize !== "fit-image" ? opts.pageSize : "letter",
+      opts.orientation ?? "portrait",
+    );
+    const margin = Math.max(24, Math.min(108, opts.marginPt ?? 48));
+    const cover = doc.insertPage(0, [dims.width, dims.height]);
+    pageOffset = 1;
+
+    let y = dims.height - margin;
+    const title = winAnsiSafe((opts.coverTitle ?? "").trim() || "Combined Document Package");
+    cover.drawRectangle({
+      x: margin,
+      y: y - 4,
+      width: Math.max(100, dims.width - margin * 2),
+      height: 3,
+      color: rgb(0.75, 0.16, 0.16),
+    });
+    y -= 28;
+    cover.drawText(title, { x: margin, y: y - 20, size: 22, font: bold, color: rgb(0.1, 0.11, 0.13) });
+    y -= 34;
+    const totalPages = doc.getPageCount() - 1;
+    cover.drawText(
+      winAnsiSafe(`${entries.length} file${entries.length === 1 ? "" : "s"} · ${totalPages} content page${totalPages === 1 ? "" : "s"} · Generated ${new Date().toISOString().slice(0, 10)}`),
+      { x: margin, y: y - 10, size: 10, font: regular, color: rgb(0.4, 0.42, 0.46) },
+    );
+    y -= 28;
+
+    cover.drawText("CONTENTS", { x: margin, y: y - 9, size: 9, font: bold, color: rgb(0.35, 0.37, 0.42) });
+    y -= 16;
+    const maxW = Math.max(160, dims.width - margin * 2);
+    const pageColX = dims.width - margin - 52;
+    for (let i = 0; i < entries.length; i++) {
+      if (y < margin + 18) {
+        cover.drawText(winAnsiSafe(`… and ${entries.length - i} more file${entries.length - i === 1 ? "" : "s"}`), {
+          x: margin,
+          y: y - 9,
+          size: 9,
+          font: regular,
+          color: rgb(0.45, 0.47, 0.52),
+        });
+        break;
+      }
+      const entry = entries[i]!;
+      if (i % 2 === 0) {
+        cover.drawRectangle({
+          x: margin,
+          y: y - 16,
+          width: maxW,
+          height: 17,
+          color: rgb(0.955, 0.96, 0.97),
+        });
+      }
+      const label = winAnsiSafe(entry.title).slice(0, 82);
+      cover.drawText(label, { x: margin + 6, y: y - 12, size: 9.5, font: regular, color: rgb(0.12, 0.13, 0.16) });
+      const pageLabel = `p. ${entry.pageIndex + pageOffset + 1}`;
+      cover.drawText(pageLabel, { x: pageColX, y: y - 12, size: 9.5, font: bold, color: rgb(0.28, 0.3, 0.35) });
+      y -= 18;
+    }
+  }
+
+  if (opts.addBookmarks && entries.length > 0) {
+    const nodes: OutlineNode[] = [];
+    if (opts.includeCoverSheet) {
+      nodes.push({
+        title: (opts.coverTitle ?? "").trim() || "Cover Sheet",
+        pageIndex: 0,
+        bold: true,
+        italic: false,
+        children: [],
+      });
+    }
+    for (const entry of entries) {
+      nodes.push({
+        title: entry.title,
+        pageIndex: entry.pageIndex + pageOffset,
+        bold: false,
+        italic: false,
+        children: [],
+      });
+    }
+    bakeOutlines(doc, nodes);
+  }
+}
+
+/** Build a PDF document from one or more non-PDF files (images, TIFF, DOCX, XLSX, Markdown, plain text, HTML, CSV, Draft, Sequence). */
 export async function createPdfFromInputs(
   inputs: readonly ConvertibleFileInput[],
   opts: CreateFromFilesOptions = {},
@@ -628,6 +759,7 @@ export async function createPdfFromInputs(
   const decoder = new TextDecoder();
 
   const skipped: string[] = [];
+  const entries: CreateFromFilesBookmarkEntry[] = [];
   let convertedCount = 0;
 
   for (const input of inputs) {
@@ -636,6 +768,50 @@ export async function createPdfFromInputs(
       skipped.push(input.name);
       continue;
     }
+    const startPage = doc.getPageCount();
+    const recordEntry = () => {
+      const added = doc.getPageCount() - startPage;
+      if (added > 0) {
+        entries.push({
+          title: input.name.replace(/\.[^.]+$/, "") || input.name,
+          pageIndex: startPage,
+          pageCount: added,
+        });
+      }
+    };
+
+    if (kind === "tiff") {
+      if (!isTiffBytes(input.bytes)) {
+        skipped.push(input.name);
+        continue;
+      }
+      const tiffPages = decodeTiffPagesToRgba(input.bytes);
+      for (const tp of tiffPages) {
+        const pngBytes = await encodePng({ width: tp.width, height: tp.height, data: tp.data });
+        const embedded = await doc.embedPng(pngBytes);
+        const dims = resolvePageDims(pageSize, orientation, embedded.width, embedded.height);
+        const page = doc.addPage([dims.width, dims.height]);
+        if (pageSize === "fit-image") {
+          page.drawImage(embedded, { x: 0, y: 0, width: dims.width, height: dims.height });
+        } else {
+          const availW = Math.max(10, dims.width - margin * 2);
+          const availH = Math.max(10, dims.height - margin * 2);
+          const fitScale = Math.min(availW / embedded.width, availH / embedded.height);
+          const drawW = embedded.width * fitScale;
+          const drawH = embedded.height * fitScale;
+          page.drawImage(embedded, {
+            x: (dims.width - drawW) / 2,
+            y: (dims.height - drawH) / 2,
+            width: drawW,
+            height: drawH,
+          });
+        }
+      }
+      convertedCount++;
+      recordEntry();
+      continue;
+    }
+
     if (kind === "image") {
       const fmt = sniffImageFormat(input.bytes, input.name);
       if (!fmt) {
@@ -671,6 +847,71 @@ export async function createPdfFromInputs(
         });
       }
       convertedCount++;
+      recordEntry();
+      continue;
+    }
+
+    if (kind === "docx") {
+      const blocks = await parseDocxToBlocks(input.bytes);
+      const dims = resolvePageDims(pageSize === "fit-image" ? "letter" : pageSize, orientation);
+      const cur = addFormattedPage(doc, dims.width, dims.height, margin, regular, bold, mono, input.name);
+      if (blocks.length === 0) {
+        cur.page.drawText("(empty document)", { x: margin, y: cur.y - 11, size: 11, font: regular, color: rgb(0.4, 0.4, 0.45) });
+      } else {
+        drawBlocks(cur, blocks, input.name);
+      }
+      convertedCount++;
+      recordEntry();
+      continue;
+    }
+
+    if (kind === "xlsx") {
+      const sheets = await parseXlsxToSheets(input.bytes);
+      for (const sheet of sheets) {
+        const colCount = Math.max(1, ...sheet.rows.map((r) => r.length));
+        const dims = resolvePageDims(
+          pageSize === "fit-image" ? "letter" : pageSize,
+          orientation,
+          undefined,
+          undefined,
+          colCount > 6,
+        );
+        const headerTitle = `${input.name} — ${sheet.name}`;
+        const cur = addFormattedPage(doc, dims.width, dims.height, margin, regular, bold, mono, headerTitle);
+        if (sheet.rows.length === 0) {
+          cur.page.drawText("(empty worksheet)", { x: margin, y: cur.y - 11, size: 11, font: regular, color: rgb(0.4, 0.4, 0.45) });
+        } else {
+          drawTableRows(cur, sheet.rows, headerTitle);
+        }
+      }
+      convertedCount++;
+      recordEntry();
+      continue;
+    }
+
+    if (kind === "pptx") {
+      const slides = await parsePptxToSlides(input.bytes);
+      for (const slide of slides) {
+        const dims =
+          slide.widthPt && slide.heightPt && pageSize === "fit-image"
+            ? { width: slide.widthPt, height: slide.heightPt }
+            : resolvePageDims(
+                pageSize === "fit-image" ? "letter" : pageSize,
+                orientation === "auto" ? "landscape" : orientation,
+                undefined,
+                undefined,
+                true,
+              );
+        const headerTitle = `${input.name} — Slide ${slide.index + 1}${slide.title ? `: ${slide.title}` : ""}`;
+        const cur = addFormattedPage(doc, dims.width, dims.height, margin, regular, bold, mono, headerTitle);
+        if (slide.blocks.length === 0) {
+          cur.page.drawText("(blank slide)", { x: margin, y: cur.y - 11, size: 11, font: regular, color: rgb(0.4, 0.4, 0.45) });
+        } else {
+          drawBlocks(cur, slide.blocks, headerTitle);
+        }
+      }
+      convertedCount++;
+      recordEntry();
       continue;
     }
 
@@ -688,6 +929,7 @@ export async function createPdfFromInputs(
       const copied = await doc.copyPages(sub, sub.getPageIndices());
       for (const p of copied) doc.addPage(p);
       convertedCount++;
+      recordEntry();
     };
 
     if (kind === "draft") {
@@ -793,6 +1035,7 @@ export async function createPdfFromInputs(
         drawTableRows(cur, rows, input.name);
       }
       convertedCount++;
+      recordEntry();
       continue;
     }
 
@@ -820,11 +1063,21 @@ export async function createPdfFromInputs(
       }
     }
     convertedCount++;
+    recordEntry();
   }
 
   if (convertedCount === 0 || doc.getPageCount() === 0) {
     throw new Error("None of the selected files could be converted to PDF.");
   }
+
+  await applyCoverSheetAndBookmarks(doc, entries, {
+    includeCoverSheet: opts.includeCoverSheet,
+    coverTitle: opts.coverTitle,
+    addBookmarks: opts.addBookmarks,
+    pageSize,
+    orientation,
+    marginPt: margin,
+  });
 
   const firstBase = inputs[0]?.name.replace(/\.[^.]+$/, "") || "Converted";
   const suggestedName = inputs.length === 1 ? `${firstBase}.pdf` : `${firstBase} (${inputs.length} files).pdf`;

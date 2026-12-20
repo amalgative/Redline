@@ -652,3 +652,87 @@ export function buildMarkupsFromSchedule(
       return item;
     });
 }
+
+/** Promote row `rowIdx` to become the schedule's column headers, dropping rows up to and including it. */
+export function promoteRowToHeader(sched: ExtractedSchedule, rowIdx: number): ExtractedSchedule {
+  if (rowIdx < 0 || rowIdx >= sched.rows.length) return sched;
+  const target = sched.rows[rowIdx]!;
+  const colCount = Math.max(sched.headers.length, target.length);
+  const headers = Array.from({ length: colCount }, (_, i) => {
+    const v = String(target[i] ?? "").trim();
+    return v || `Column ${i + 1}`;
+  });
+  return { ...sched, headers, rows: sched.rows.slice(rowIdx + 1) };
+}
+
+/** Merge multiple row indices into the first index (joining non-empty cells with spaces). */
+export function mergeScheduleRows(sched: ExtractedSchedule, rowIndices: readonly number[]): ExtractedSchedule {
+  const unique = [...new Set(rowIndices.filter((i) => i >= 0 && i < sched.rows.length))].sort((a, b) => a - b);
+  if (unique.length < 2) return sched;
+  const keepIdx = unique[0]!;
+  const dropSet = new Set(unique.slice(1));
+  const colCount = Math.max(sched.headers.length, ...unique.map((i) => sched.rows[i]!.length));
+  const merged = Array.from({ length: colCount }, (_, c) =>
+    unique
+      .map((ri) => String(sched.rows[ri]?.[c] ?? "").trim())
+      .filter(Boolean)
+      .join(" "),
+  );
+  const rows = sched.rows.flatMap((r, i) => (i === keepIdx ? [merged] : dropSet.has(i) ? [] : [r]));
+  return { ...sched, rows };
+}
+
+/** Remove columns whose cells are empty across every row. */
+export function stripEmptyColumns(sched: ExtractedSchedule): ExtractedSchedule {
+  const keepCols: number[] = [];
+  for (let c = 0; c < sched.headers.length; c++) {
+    if (sched.rows.some((r) => String(r[c] ?? "").trim().length > 0)) keepCols.push(c);
+  }
+  if (keepCols.length === 0 || keepCols.length === sched.headers.length) return sched;
+  return {
+    ...sched,
+    headers: keepCols.map((c) => sched.headers[c]!),
+    rows: sched.rows.map((r) => keepCols.map((c) => r[c] ?? "")),
+  };
+}
+
+/** Append a new empty column to a schedule. */
+export function addScheduleColumn(sched: ExtractedSchedule, name?: string): ExtractedSchedule {
+  const label = (name ?? "").trim() || `Column ${sched.headers.length + 1}`;
+  return {
+    ...sched,
+    headers: [...sched.headers, label],
+    rows: sched.rows.map((r) => [...r, ""]),
+  };
+}
+
+/** Delete column `colIdx` from a schedule (keeps at least 1 column). */
+export function deleteScheduleColumn(sched: ExtractedSchedule, colIdx: number): ExtractedSchedule {
+  if (sched.headers.length <= 1 || colIdx < 0 || colIdx >= sched.headers.length) return sched;
+  return {
+    ...sched,
+    headers: sched.headers.filter((_, i) => i !== colIdx),
+    rows: sched.rows.map((r) => r.filter((_, i) => i !== colIdx)),
+  };
+}
+
+/** Sum columns where at least one cell parses cleanly as a plain number. Returns `null` for non-numeric columns. */
+export function computeNumericColumnTotals(sched: Pick<ExtractedSchedule, "headers" | "rows">): (number | null)[] {
+  return sched.headers.map((_, c) => {
+    let count = 0;
+    let sum = 0;
+    let bad = false;
+    for (const r of sched.rows) {
+      const raw = String(r[c] ?? "").replace(/[,$\s]/g, "").trim();
+      if (!raw) continue;
+      if (!/^-?\d+(\.\d+)?$/.test(raw)) {
+        bad = true;
+        break;
+      }
+      sum += Number(raw);
+      count++;
+    }
+    if (bad || count === 0) return null;
+    return Math.round(sum * 1000) / 1000;
+  });
+}

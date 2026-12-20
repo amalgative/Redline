@@ -1,7 +1,8 @@
-import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRef, PDFStream, PDFString, decodePDFRawStream } from "pdf-lib";
+import { PDFArray, PDFCheckBox, PDFDict, PDFDocument, PDFDropdown, PDFHexString, PDFName, PDFRadioGroup, PDFRef, PDFStream, PDFString, PDFTextField, decodePDFRawStream } from "pdf-lib";
 import { nameTreePairs } from "../documents/nameTree";
 import { pdfText } from "../pdfText";
-import { assertNotSigned } from "./formValues";
+import { executeAcroScript } from "./acroJs";
+import { assertNotSigned, setFieldValues } from "./formValues";
 
 export interface DocumentScript {
   name: string;
@@ -233,4 +234,99 @@ export async function writeDocTriggerJs(
   );
   aa.set(key, actionRef);
   return doc.save();
+}
+
+/**
+ * Execute a document lifecycle JavaScript trigger (`OpenAction`, `WillSave`, `WillPrint`,
+ * `DidSave`, `DidPrint`) in the bounded AcroJS sandbox and persist any changed field values.
+ */
+export async function runDocTriggerJs(
+  pdf: ArrayBuffer,
+  kind: DocTriggerKind,
+): Promise<{
+  bytes: ArrayBuffer;
+  ran: boolean;
+  applied: string[];
+  warnings: string[];
+  alerts: string[];
+  focusField?: string;
+  error?: string;
+}> {
+  const script = await readDocTriggerJs(pdf, kind);
+  if (!script.trim()) {
+    return { bytes: pdf, ran: false, applied: [], warnings: [], alerts: [] };
+  }
+  const doc = await PDFDocument.load(pdf, { updateMetadata: false, throwOnInvalidObject: false });
+  const form = doc.getForm();
+  const fieldsMap: Record<string, string> = {};
+  for (const f of form.getFields()) {
+    if (f instanceof PDFTextField) fieldsMap[f.getName()] = f.getText() ?? "";
+    else if (f instanceof PDFCheckBox) fieldsMap[f.getName()] = f.isChecked() ? "Yes" : "Off";
+    else if (f instanceof PDFRadioGroup || f instanceof PDFDropdown) {
+      const sel = f.getSelected();
+      fieldsMap[f.getName()] = Array.isArray(sel) ? (sel[0] ?? "") : (sel ?? "");
+    }
+  }
+  const before = { ...fieldsMap };
+  const docScripts = readDocumentScriptsFromDoc(doc).map((d) => d.script);
+  const res = executeAcroScript(
+    script,
+    { value: "", rc: true, change: "", willCommit: true, targetName: "" },
+    fieldsMap,
+    { docScripts, numPages: doc.getPageCount() },
+  );
+  if (!res.ok) {
+    return {
+      bytes: pdf,
+      ran: true,
+      applied: [],
+      warnings: res.warnings,
+      alerts: res.alerts ?? [],
+      error: res.error ?? "Trigger script failed",
+    };
+  }
+  const changed: Record<string, string> = {};
+  for (const [k, v] of Object.entries(fieldsMap)) {
+    if (before[k] !== v) changed[k] = v;
+  }
+  let focusField: string | undefined;
+  if (res.uiPatches) {
+    for (const [k, p] of Object.entries(res.uiPatches)) {
+      if (p.focus) focusField = k;
+    }
+  }
+  if (Object.keys(changed).length === 0) {
+    return {
+      bytes: pdf,
+      ran: true,
+      applied: [],
+      warnings: res.warnings,
+      alerts: res.alerts ?? [],
+      ...(focusField ? { focusField } : {}),
+    };
+  }
+  try {
+    const appliedRes = await setFieldValues(pdf, changed);
+    const outBuf = appliedRes.bytes.buffer.slice(
+      appliedRes.bytes.byteOffset,
+      appliedRes.bytes.byteOffset + appliedRes.bytes.byteLength,
+    ) as ArrayBuffer;
+    return {
+      bytes: outBuf,
+      ran: true,
+      applied: appliedRes.applied,
+      warnings: res.warnings,
+      alerts: [...(res.alerts ?? []), ...(appliedRes.alerts ?? [])],
+      ...(focusField ?? appliedRes.focusField ? { focusField: focusField ?? appliedRes.focusField } : {}),
+    };
+  } catch (e) {
+    return {
+      bytes: pdf,
+      ran: true,
+      applied: [],
+      warnings: res.warnings,
+      alerts: res.alerts ?? [],
+      error: e instanceof Error ? e.message : String(e),
+    };
+  }
 }

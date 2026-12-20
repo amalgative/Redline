@@ -245,6 +245,65 @@ pub fn ai_key_present(app: AppHandle) -> Result<bool, String> {
         .unwrap_or(false))
 }
 
+/// Discover available models from a local Ollama or LM Studio endpoint (`Track G4`).
+/// Strictly refuses non-local cloud providers and returns no credentials.
+#[tauri::command]
+pub async fn ai_list_local_models(provider: String, base_url: Option<String>) -> Result<Vec<String>, String> {
+    let prov = Provider::parse(&provider)?;
+    if !matches!(prov, Provider::Ollama | Provider::LmStudio) {
+        return Err("Local model discovery is only supported for Ollama and LM Studio.".to_string());
+    }
+    let clean_base = base_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| prov.default_base_url())
+        .trim_end_matches('/');
+    let url = match prov {
+        Provider::Ollama => format!("{clean_base}/api/tags"),
+        Provider::LmStudio => format!("{clean_base}/v1/models"),
+        _ => unreachable!(),
+    };
+    let resp = client()?
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach {provider} at {clean_base}: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("{provider} returned HTTP {}", resp.status()));
+    }
+    let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    match prov {
+        Provider::Ollama => {
+            if let Some(arr) = json.get("models").and_then(|v| v.as_array()) {
+                for item in arr {
+                    if let Some(s) = item
+                        .get("name")
+                        .or_else(|| item.get("model"))
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        out.push(s.to_string());
+                    }
+                }
+            }
+        }
+        Provider::LmStudio => {
+            if let Some(arr) = json.get("data").and_then(|v| v.as_array()) {
+                for item in arr {
+                    if let Some(s) = item.get("id").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
+                        out.push(s.to_string());
+                    }
+                }
+            }
+        }
+        _ => unreachable!(),
+    }
+    Ok(out)
+}
+
 fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         // ⚠ No global timeout: §H1.2a rule 4 puts adaptive thinking on by

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { LINE_STYLES } from "../../../engine/scene/markup";
+import { mergeStarterLineStyleSets } from "../../../engine/palettes/starterPresets";
 import { namedDash } from "../../../engine/render/dash";
 import { LINE_STYLE_OPTS } from "../../lineStyles";
 import { addElement, addLineStyle, allCustomLineStyles, createLineStyleSet, deleteLineStyle, deleteLineStyleSet, editElement, lineStylePreview, normalizeElement, removeElement, renameLineStyle, renameLineStyleSet, type CustomLineStyle, type LineStyleElement, type LineStyleSet } from "../../../engine/palettes/lineStyleSets";
@@ -55,6 +56,15 @@ export function LineStyleSection({
         </span>
         <button type="button" className="pnl-btn pnl-btn--sm" data-testid="pal-new-linestyle-set" onClick={() => setCreatingSet(true)}>
           New set
+        </button>
+        <button
+          type="button"
+          className="tool"
+          data-testid="palettes-load-aec-lines"
+          title="Load built-in AEC utility and site line styles (Gas, Water, Sanitary, Electric, Fence, Property)"
+          onClick={() => edit("Load AEC starter line styles", (list) => mergeStarterLineStyleSets(list), "AEC Utilities & Site")}
+        >
+          Load AEC Starters
         </button>
       </div>
 
@@ -147,7 +157,7 @@ export function LineStyleSection({
                   )}
                   <button
                     type="button"
-                    className="pnl-btn pnl-btn--sm"
+                    className="pnl-btn2 pnl-btn2--sm"
                     aria-expanded={open === st.id}
                     data-testid={`pal-ls-edit-${st.id}`}
                     onClick={() => setOpen(open === st.id ? null : st.id)}
@@ -156,7 +166,7 @@ export function LineStyleSection({
                   </button>
                   <button
                     type="button"
-                    className="pnl-btn pnl-btn--sm"
+                    className="pnl-btn2 pnl-btn2--sm danger"
                     onClick={() => edit("Delete line style", (list) => deleteLineStyle(list, set.id, st.id), st.name)}
                   >
                     Delete

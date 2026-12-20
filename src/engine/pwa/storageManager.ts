@@ -1,5 +1,16 @@
 import { diskCopies } from "../../ui/huddles/diskCopies";
-import { clearOfflineFieldPacks, listOfflineFieldPacks } from "./offlineFieldPack";
+import {
+  clearOfflineFieldPacks,
+  evictOfflinePacksToBudget,
+  listOfflineFieldPacks,
+  type OfflineFieldPack,
+} from "./offlineFieldPack";
+import {
+  clearOfflineModels,
+  evictOfflineModelsToBudget,
+  listOfflineModels,
+  type OfflineModelEntry,
+} from "./offlineModelCache";
 
 /** LocalStorage keys required for licensing and digital signing identity — never cleared automatically. */
 export const CRITICAL_LOCAL_KEYS = [
@@ -17,6 +28,10 @@ export interface StorageBreakdown {
   huddleCopiesBytes: number;
   offlinePacksCount: number;
   offlinePacksBytes: number;
+  offlinePackItems: OfflineFieldPack[];
+  offlineModelsCount: number;
+  offlineModelsBytes: number;
+  offlineModelItems: OfflineModelEntry[];
   sidecarEntryCount: number;
   sidecarApproxBytes: number;
   collabQueueCount: number;
@@ -35,6 +50,8 @@ export interface StorageEnvOverrides {
   huddleClear?: () => Promise<void>;
   offlinePacksUsage?: () => Promise<{ count: number; bytes: number }>;
   offlinePacksClear?: () => Promise<void>;
+  offlineModelsUsage?: () => Promise<{ count: number; bytes: number }>;
+  offlineModelsClear?: () => Promise<void>;
 }
 
 const CRITICAL_SET = new Set<string>(CRITICAL_LOCAL_KEYS);
@@ -146,12 +163,20 @@ export async function inspectStorageUsage(env?: StorageEnvOverrides): Promise<St
   }
 
   const huddle = env?.huddleUsage ? await env.huddleUsage() : await diskCopies.usage();
+  const offlinePackItems = env?.offlinePacksUsage ? [] : await listOfflineFieldPacks();
   const offlinePacks = env?.offlinePacksUsage
     ? await env.offlinePacksUsage()
-    : await listOfflineFieldPacks().then((rows) => ({
-        count: rows.length,
-        bytes: rows.reduce((sum, r) => sum + r.byteLength, 0),
-      }));
+    : {
+        count: offlinePackItems.length,
+        bytes: offlinePackItems.reduce((sum, r) => sum + r.byteLength, 0),
+      };
+  const offlineModelItems = env?.offlineModelsUsage ? [] : await listOfflineModels();
+  const offlineModels = env?.offlineModelsUsage
+    ? await env.offlineModelsUsage()
+    : {
+        count: offlineModelItems.length,
+        bytes: offlineModelItems.reduce((sum, r) => sum + r.byteLength, 0),
+      };
   const sidecarStats = await readIdbStats(idb, "amalgative-redline", "sidecar");
   const queueStats = await readIdbStats(idb, "amalgative-collab-queues", "queues");
 
@@ -191,6 +216,10 @@ export async function inspectStorageUsage(env?: StorageEnvOverrides): Promise<St
     huddleCopiesBytes: huddle.bytes,
     offlinePacksCount: offlinePacks.count,
     offlinePacksBytes: offlinePacks.bytes,
+    offlinePackItems,
+    offlineModelsCount: offlineModels.count,
+    offlineModelsBytes: offlineModels.bytes,
+    offlineModelItems,
     sidecarEntryCount: sidecarStats.count,
     sidecarApproxBytes: sidecarStats.approxBytes,
     collabQueueCount: queueStats.count,
@@ -227,6 +256,33 @@ export async function clearOfflinePacksCache(env?: StorageEnvOverrides): Promise
     return;
   }
   await clearOfflineFieldPacks();
+}
+
+export async function clearOfflineModelsCache(env?: StorageEnvOverrides): Promise<void> {
+  if (env?.offlineModelsClear) {
+    await env.offlineModelsClear();
+    return;
+  }
+  await clearOfflineModels();
+}
+
+/** Evict oldest cached offline field packs and 3D models down to `keepFraction` of current usage. */
+export async function evictOldestOfflineItems(
+  keepFraction = 0.5,
+): Promise<{ removedPacks: number; removedModels: number; freedBytes: number }> {
+  const frac = Math.max(0, Math.min(1, keepFraction));
+  const [packs, models] = await Promise.all([listOfflineFieldPacks(), listOfflineModels()]);
+  const packBudget = Math.floor(packs.reduce((s, x) => s + x.byteLength, 0) * frac);
+  const modelBudget = Math.floor(models.reduce((s, x) => s + x.byteLength, 0) * frac);
+  const [pRes, mRes] = await Promise.all([
+    evictOfflinePacksToBudget(packBudget),
+    evictOfflineModelsToBudget(modelBudget),
+  ]);
+  return {
+    removedPacks: pRes.removed,
+    removedModels: mRes.removed,
+    freedBytes: pRes.freedBytes + mRes.freedBytes,
+  };
 }
 
 export async function clearShellCache(

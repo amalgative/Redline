@@ -23,13 +23,270 @@ export interface VisualTemplateSymbol {
   patchWidth: number;
   patchHeight: number;
   patchGrayBase64: string;
+  /** Optional Takeoff Assembly ID attached when Auto-Count commits this symbol. */
+  assemblyId?: string;
 }
 
 export interface VisualCountTemplate {
   id: string;
   name: string;
   updatedAt: number;
+  trade?: string;
   symbols: VisualTemplateSymbol[];
+}
+
+export interface VisualTemplatePack {
+  format: "amalgative-visual-templates";
+  version: 1;
+  templates: VisualCountTemplate[];
+}
+
+function makeSyntheticIconPatch(draw: (x: number, y: number, w: number, h: number) => number): {
+  width: number;
+  height: number;
+  base64: string;
+} {
+  const size = 24;
+  const data = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      data[y * size + x] = Math.max(0, Math.min(255, draw(x, y, size, size)));
+    }
+  }
+  return encodeGrayPatch({ width: size, height: size, data });
+}
+
+const CIRCLE_PATCH = makeSyntheticIconPatch((x, y, w) => {
+  const d = Math.hypot(x - (w - 1) / 2, y - (w - 1) / 2);
+  return Math.abs(d - 8) <= 1.5 ? 20 : 255;
+});
+const SQUARE_PATCH = makeSyntheticIconPatch((x, y, w) => {
+  const onEdge = x >= 4 && x <= w - 5 && y >= 4 && y <= w - 5 && (x <= 5 || x >= w - 6 || y <= 5 || y >= w - 6);
+  return onEdge ? 20 : 255;
+});
+const TRIANGLE_PATCH = makeSyntheticIconPatch((x, y, w) => {
+  const cx = (w - 1) / 2;
+  const base = y >= 18 && y <= 19 && x >= 4 && x <= 19;
+  const left = Math.abs((x - cx) + (y - 4) * 0.54) < 1.2 && y >= 4 && y <= 19;
+  const right = Math.abs((x - cx) - (y - 4) * 0.54) < 1.2 && y >= 4 && y <= 19;
+  return base || left || right ? 20 : 255;
+});
+const CROSS_PATCH = makeSyntheticIconPatch((x, y, w) => {
+  const d = Math.hypot(x - (w - 1) / 2, y - (w - 1) / 2);
+  const ring = Math.abs(d - 8) <= 1.3;
+  const cross = (Math.abs(x - 11.5) <= 0.9 || Math.abs(y - 11.5) <= 0.9) && d <= 8.5;
+  return ring || cross ? 20 : 255;
+});
+
+/** Built-in trade-specific Visual Auto-Count starter packs (`.amvc.json` compatible). */
+export const BUILTIN_TRADE_VISUAL_PACKS: readonly VisualCountTemplate[] = [
+  {
+    id: "trade-electrical",
+    name: "Electrical Fixtures",
+    trade: "Electrical",
+    updatedAt: 0,
+    symbols: [
+      {
+        id: "pack-elec-duplex",
+        subject: "Duplex Receptacle",
+        label: "E-DR",
+        color: "#0ea5e9",
+        countStyle: "dot",
+        groupAsOne: false,
+        previewDataUrl: null,
+        patchWidth: CIRCLE_PATCH.width,
+        patchHeight: CIRCLE_PATCH.height,
+        patchGrayBase64: CIRCLE_PATCH.base64,
+        assemblyId: "wall-interior-metal",
+      },
+      {
+        id: "pack-elec-troffer",
+        subject: "2x4 LED Troffer",
+        label: "E-LT",
+        color: "#eab308",
+        countStyle: "square",
+        groupAsOne: false,
+        previewDataUrl: null,
+        patchWidth: SQUARE_PATCH.width,
+        patchHeight: SQUARE_PATCH.height,
+        patchGrayBase64: SQUARE_PATCH.base64,
+        assemblyId: "act-ceiling",
+      },
+    ],
+  },
+  {
+    id: "trade-fire-alarm",
+    name: "Fire Alarm & Life Safety",
+    trade: "Fire Alarm",
+    updatedAt: 0,
+    symbols: [
+      {
+        id: "pack-fa-smoke",
+        subject: "Smoke Detector",
+        label: "FA-SD",
+        color: "#ef4444",
+        countStyle: "cross",
+        groupAsOne: false,
+        previewDataUrl: null,
+        patchWidth: CROSS_PATCH.width,
+        patchHeight: CROSS_PATCH.height,
+        patchGrayBase64: CROSS_PATCH.base64,
+        assemblyId: "act-ceiling",
+      },
+      {
+        id: "pack-fa-horn",
+        subject: "Horn / Strobe",
+        label: "FA-HS",
+        color: "#f97316",
+        countStyle: "triangle",
+        groupAsOne: false,
+        previewDataUrl: null,
+        patchWidth: TRIANGLE_PATCH.width,
+        patchHeight: TRIANGLE_PATCH.height,
+        patchGrayBase64: TRIANGLE_PATCH.base64,
+        assemblyId: "wall-interior-metal",
+      },
+    ],
+  },
+  {
+    id: "trade-plumbing",
+    name: "Plumbing Fixtures",
+    trade: "Plumbing",
+    updatedAt: 0,
+    symbols: [
+      {
+        id: "pack-pl-wc",
+        subject: "Water Closet",
+        label: "P-WC",
+        color: "#14b8a6",
+        countStyle: "dot",
+        groupAsOne: false,
+        previewDataUrl: null,
+        patchWidth: CIRCLE_PATCH.width,
+        patchHeight: CIRCLE_PATCH.height,
+        patchGrayBase64: CIRCLE_PATCH.base64,
+        assemblyId: "concrete-slab",
+      },
+      {
+        id: "pack-pl-drain",
+        subject: "Floor Drain",
+        label: "P-FD",
+        color: "#06b6d4",
+        countStyle: "cross",
+        groupAsOne: false,
+        previewDataUrl: null,
+        patchWidth: CROSS_PATCH.width,
+        patchHeight: CROSS_PATCH.height,
+        patchGrayBase64: CROSS_PATCH.base64,
+        assemblyId: "concrete-slab",
+      },
+    ],
+  },
+  {
+    id: "trade-doors",
+    name: "Doors & Hardware",
+    trade: "Doors",
+    updatedAt: 0,
+    symbols: [
+      {
+        id: "pack-dr-single",
+        subject: "Single Door",
+        label: "D-SGL",
+        color: "#8b5cf6",
+        countStyle: "square",
+        groupAsOne: false,
+        previewDataUrl: null,
+        patchWidth: SQUARE_PATCH.width,
+        patchHeight: SQUARE_PATCH.height,
+        patchGrayBase64: SQUARE_PATCH.base64,
+        assemblyId: "wall-interior-metal",
+      },
+      {
+        id: "pack-dr-exit",
+        subject: "Exit Sign",
+        label: "D-EX",
+        color: "#10b981",
+        countStyle: "triangle",
+        groupAsOne: false,
+        previewDataUrl: null,
+        patchWidth: TRIANGLE_PATCH.width,
+        patchHeight: TRIANGLE_PATCH.height,
+        patchGrayBase64: TRIANGLE_PATCH.base64,
+        assemblyId: "wall-interior-metal",
+      },
+    ],
+  },
+];
+
+export function serializeVisualTemplatePack(templates: readonly VisualCountTemplate[]): string {
+  const pack: VisualTemplatePack = {
+    format: "amalgative-visual-templates",
+    version: 1,
+    templates: templates.map((t) => ({
+      ...t,
+      symbols: t.symbols.map((s) => ({ ...s })),
+    })),
+  };
+  return JSON.stringify(pack, null, 2);
+}
+
+export function parseVisualTemplatePackJson(raw: string): VisualCountTemplate[] | null {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    const list = Array.isArray(parsed)
+      ? parsed
+      : parsed &&
+          typeof parsed === "object" &&
+          (parsed as { format?: string }).format === "amalgative-visual-templates" &&
+          Array.isArray((parsed as { templates?: unknown }).templates)
+        ? (parsed as { templates: unknown[] }).templates
+        : null;
+    if (!list) return null;
+    const valid: VisualCountTemplate[] = [];
+    for (const item of list) {
+      if (!item || typeof item !== "object") continue;
+      const t = item as Partial<VisualCountTemplate>;
+      if (typeof t.name !== "string" || !t.name.trim() || !Array.isArray(t.symbols)) continue;
+      const symbols: VisualTemplateSymbol[] = [];
+      for (const sym of t.symbols.slice(0, MAX_SYMBOLS_PER_TEMPLATE)) {
+        if (!sym || typeof sym !== "object") continue;
+        const s = sym as Partial<VisualTemplateSymbol>;
+        if (
+          typeof s.subject !== "string" ||
+          typeof s.patchWidth !== "number" ||
+          typeof s.patchHeight !== "number" ||
+          typeof s.patchGrayBase64 !== "string"
+        ) {
+          continue;
+        }
+        symbols.push({
+          id: typeof s.id === "string" && s.id ? s.id : newId(),
+          subject: s.subject,
+          label: typeof s.label === "string" ? s.label : "",
+          color: typeof s.color === "string" ? s.color : "#e5484d",
+          countStyle: (s.countStyle as CountStyle) || "dot",
+          groupAsOne: Boolean(s.groupAsOne),
+          previewDataUrl: typeof s.previewDataUrl === "string" ? s.previewDataUrl : null,
+          patchWidth: s.patchWidth,
+          patchHeight: s.patchHeight,
+          patchGrayBase64: s.patchGrayBase64,
+          ...(typeof s.assemblyId === "string" && s.assemblyId ? { assemblyId: s.assemblyId } : {}),
+        });
+      }
+      if (symbols.length > 0) {
+        valid.push({
+          id: typeof t.id === "string" && t.id ? t.id : newId(),
+          name: t.name.trim(),
+          updatedAt: typeof t.updatedAt === "number" ? t.updatedAt : Date.now(),
+          ...(typeof t.trade === "string" && t.trade ? { trade: t.trade } : {}),
+          symbols,
+        });
+      }
+    }
+    return valid.length > 0 ? valid : null;
+  } catch {
+    return null;
+  }
 }
 
 export interface VisualTemplateState {
@@ -170,4 +427,46 @@ export function deleteVisualTemplate(templateId: string): void {
     const activeTemplateId = st.activeTemplateId === templateId ? (nextTemplates[0]?.id ?? "") : st.activeTemplateId;
     return { templates: nextTemplates, activeTemplateId };
   });
+}
+
+function mergeTemplates(
+  existing: VisualCountTemplate[],
+  incoming: readonly VisualCountTemplate[],
+): { templates: VisualCountTemplate[]; activeId: string } {
+  const next = [...existing];
+  let activeId = existing[0]?.id ?? "";
+  for (const tpl of incoming) {
+    const clone: VisualCountTemplate = {
+      ...tpl,
+      updatedAt: Date.now(),
+      symbols: tpl.symbols.map((s) => ({ ...s })),
+    };
+    const idx = next.findIndex((t) => t.id === clone.id || t.name.toLowerCase() === clone.name.toLowerCase());
+    if (idx >= 0) next[idx] = { ...clone, id: next[idx]!.id };
+    else next.unshift(clone);
+    activeId = idx >= 0 ? next[idx]!.id : clone.id;
+  }
+  return { templates: next.slice(0, MAX_TEMPLATES), activeId };
+}
+
+export function importVisualTemplatePack(rawJson: string): VisualCountTemplate[] | null {
+  const parsed = parseVisualTemplatePackJson(rawJson);
+  if (!parsed) return null;
+  useVisualTemplateStore.setState((st) => {
+    const merged = mergeTemplates(st.templates, parsed);
+    writeStored(merged.templates);
+    return { templates: merged.templates, activeTemplateId: merged.activeId };
+  });
+  return parsed;
+}
+
+export function loadTradeVisualPack(packId: string): VisualCountTemplate | null {
+  const pack = BUILTIN_TRADE_VISUAL_PACKS.find((p) => p.id === packId);
+  if (!pack) return null;
+  useVisualTemplateStore.setState((st) => {
+    const merged = mergeTemplates(st.templates, [pack]);
+    writeStored(merged.templates);
+    return { templates: merged.templates, activeTemplateId: merged.activeId };
+  });
+  return pack;
 }

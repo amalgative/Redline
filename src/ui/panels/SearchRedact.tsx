@@ -258,7 +258,7 @@ export function SearchRedact({ activeDocId }: { activeDocId: string | null }) {
         </button>
       </div>
 
-      <div className="pnl-btnrow" style={{ flexWrap: "wrap", alignItems: "center", marginTop: 4 }}>
+      <div className="pnl-btnrow pnl-btnrow--wrap" style={{ marginTop: 4 }}>
         <label className="pnl-check">
           <input type="checkbox" checked={caseSensitive} onChange={(e) => setCaseSensitive(e.target.checked)} />
           Case
@@ -335,7 +335,7 @@ export function SearchRedact({ activeDocId }: { activeDocId: string | null }) {
             </button>
             {unmarked.length > 1 && (
               <>
-                <span style={{ flex: 1 }} />
+                <span className="pnl-grow" />
                 <button
                   type="button"
                   className="tool"

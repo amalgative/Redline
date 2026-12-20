@@ -63,6 +63,19 @@ function InnerFormFieldEditor({
         if (docId) useFormsUiStore.getState().setFieldWarning(docId, field.name, { kind: "keystroke", message: msg });
         return;
       }
+      if (typeof k.event.change === "string" && k.event.change !== inserted) {
+        const start = selStart ?? draft.length;
+        const end = selEnd ?? draft.length;
+        nextVal = draft.slice(0, start) + k.event.change + draft.slice(end);
+      }
+      if (docId && k.uiPatches) {
+        for (const [kName, patch] of Object.entries(k.uiPatches)) {
+          if (patch.required !== undefined || patch.readonly !== undefined || patch.hidden !== undefined) {
+            // UI patches surface validation/read-only state immediately without blocking input
+            if (patch.hidden) useFormsUiStore.getState().setFieldWarning(docId, kName, null);
+          }
+        }
+      }
     }
     setWarnMsg(null);
     if (docId) useFormsUiStore.getState().setFieldWarning(docId, field.name, null);

@@ -14,6 +14,7 @@ import { PanelMenu, actionItem, usePanelMenu } from "./panelMenu";
 import { docRegistry, replaceDocumentBytes } from "../../engine/documents/registry";
 import { bus } from "../../ipc/bus";
 import { applyRedactions, type ApplyRedactionsResult, type DocumentMark } from "../../engine/redaction/applyRedactions";
+import { verifyRedactionBurn, type RedactionVerificationReport } from "../../engine/redaction/verifyRedaction";
 import { summarizeRedactionQueue } from "../../engine/redaction/redactPresets";
 import type { RasterDecoder } from "../../engine/redaction/maskImagePixels";
 
@@ -140,6 +141,7 @@ export function RedactionPanel({ api }: { api: DockviewPanelApi }) {
   const ownWrite = useRef(false);
   const [busy, setBusy] = useState(false);
   const [report, setReport] = useState<ApplyRedactionsResult | null>(null);
+  const [verifyReport, setVerifyReport] = useState<RedactionVerificationReport | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [excludedIds, setExcludedIds] = useState<ReadonlySet<string>>(new Set());
 
@@ -180,6 +182,7 @@ export function RedactionPanel({ api }: { api: DockviewPanelApi }) {
         if (e.docId !== activeDocId) return;
         if (ownWrite.current) { ownWrite.current = false; return; }
         setReport(null);
+        setVerifyReport(null);
         setFailure(null);
       }),
     [activeDocId],
@@ -222,6 +225,13 @@ export function RedactionPanel({ api }: { api: DockviewPanelApi }) {
         setConfirming(false);
         return;
       }
+      const expectations = burnMarks
+        .filter((m) => (m.coveredText ?? "").trim().length >= 2)
+        .map((m) => ({
+          page: m.page,
+          coveredText: [(m.coveredText ?? "").trim()],
+          rect: { x: m.x, y: m.y, width: m.width, height: m.height },
+        }));
       const result = await applyRedactions(new Uint8Array(source), docMarks, {
         decodeRasterImage: decodeBrowserRasterImage,
       });
@@ -237,6 +247,8 @@ export function RedactionPanel({ api }: { api: DockviewPanelApi }) {
       if (spent.length) history.execute(new DeleteMarkupsCommand(activeDocId, spent));
 
       setReport(result);
+      const vr = await verifyRedactionBurn(out, expectations.filter((e) => done.has(e.page)));
+      setVerifyReport(vr);
     } catch (e) {
       setFailure(e instanceof Error ? e.message : String(e));
     } finally {
@@ -376,6 +388,18 @@ export function RedactionPanel({ api }: { api: DockviewPanelApi }) {
         Marks only preview redactions — content stays in the file until you click{" "}
         <strong>Apply</strong>.
       </p>
+      {verifyReport && (
+        <p
+          className={verifyReport.passed ? "pnl-note" : "pnl-note err"}
+          data-testid="redact-verify-badge"
+        >
+          {verifyReport.passed
+            ? verifyReport.checkedCount > 0
+              ? `Verified burn: 0 residual strings across ${verifyReport.checkedCount} checked.`
+              : "Burn complete (no captured text strings to re-check)."
+            : `Warning: ${verifyReport.residualCount} residual string(s) still detected in content stream.`}
+        </p>
+      )}
 
       {confirming && (
         <div className="pnl-note--warn">

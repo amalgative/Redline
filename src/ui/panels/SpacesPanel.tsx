@@ -1,11 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PanelTitle } from "./PanelTitle";
 import { revealOnPage } from "../../engine/viewport/revealOnPage";
+import { buildDraftHandoffUrls } from "../../engine/interop/draftPickups";
+import { hasTauri, openSuiteUrl } from "../../ipc/commands";
 import type { DockviewPanelApi } from "dockview-react";
 import { useDockOrientation } from "./useDockOrientation";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { EMPTY_SCENE, useSceneStore } from "../../state/sceneStore";
+import { useCalibrationStore } from "../../state/calibrationStore";
+import { useSettingsStore } from "../../state/settingsStore";
+import { resolveAssemblies, rollupAssemblies } from "../../engine/measure/assemblies";
+import { computeBidRollup, exportBidRollupCsv } from "../../engine/measure/bidRollup";
+import { saveTextViaPicker } from "../../ipc/commands";
 import { useSpacesStore } from "../../state/spacesStore";
+import { useModel3DStore } from "../../state/model3dStore";
+import { matchSpaceToBimRoom, type BimRoomInfo } from "../../engine/model3d/roomLink";
+import { bus } from "../../ipc/bus";
+
+const EMPTY_BIM_ROOMS: BimRoomInfo[] = [];
 import { history } from "../../engine/commands/history";
 import { DeleteSpaceCommand, SpacesCommand } from "../../engine/commands/spaceCommands";
 import { useFlagsStore } from "../../state/flagsStore";
@@ -81,6 +93,22 @@ export function SpacesPanel({ api }: { api: DockviewPanelApi }) {
     setMenu(null);
   }, [activeDocId]);
 
+  const docCal = useCalibrationStore((s) => (activeDocId ? s.byDoc[activeDocId] : undefined));
+  const customAssemblies = useSettingsStore((s) => s.settings.takeoffAssemblies);
+  const spaceTakeoff = useMemo(() => {
+    if (!spaces.length || !scene.markups.length) return null;
+    const asms = resolveAssemblies(customAssemblies);
+    const bom = rollupAssemblies(scene.markups, asms, docCal ?? null);
+    if (!bom.length) return null;
+    return computeBidRollup(bom, scene.markups, {
+      groupBy: "space",
+      spaces,
+      overheadPct: 0,
+      profitPct: 0,
+      taxPct: 0,
+    });
+  }, [spaces, scene.markups, customAssemblies, docCal]);
+
   /** The live tag counts — recomputed, never cached (see the module comment). */
   const counts = useMemo(() => {
     const by = new Map<string, number>();
@@ -102,6 +130,22 @@ export function SpacesPanel({ api }: { api: DockviewPanelApi }) {
     setSel(s.id);
     revealOnPage({ docId: activeDocId, page: s.page, rect: spaceBounds(s), mode: "fit" });
   };
+
+  useEffect(() => {
+    return bus.on("model3d:roomSelected", ({ roomName, roomId, docId }) => {
+      if (!activeDocId || (docId && docId !== activeDocId)) return;
+      const list = useSpacesStore.getState().ofDoc(activeDocId).spaces;
+      const norm = roomName.trim().toLowerCase();
+      const matched =
+        (roomId ? list.find((sp) => sp.bimRoomId === roomId) : undefined) ??
+        list.find((sp) => (sp.bimRoomName ?? "").trim().toLowerCase() === norm) ??
+        list.find((sp) => sp.name.trim().toLowerCase() === norm);
+      if (matched) {
+        setSel(matched.id);
+        revealOnPage({ docId: activeDocId, page: matched.page, rect: spaceBounds(matched), mode: "fit" });
+      }
+    });
+  }, [activeDocId]);
 
   const rename = async (s: Space) => {
     if (!activeDocId) return;
@@ -159,8 +203,62 @@ export function SpacesPanel({ api }: { api: DockviewPanelApi }) {
    * convention's rule 6 in miniature, and the reason Delete keeps §1634's
    * action-conversion behaviour instead of quietly removing the zone.
    */
+  const bimRooms = useModel3DStore((st) =>
+    activeDocId ? (st.activeRoomsByDoc[activeDocId] ?? EMPTY_BIM_ROOMS) : EMPTY_BIM_ROOMS,
+  );
+  const linkSpaceToRoom = (s: Space, room: BimRoomInfo | null) => {
+    if (!activeDocId) return;
+    history.execute(
+      new SpacesCommand(activeDocId, room ? "Link space to 3D room" : "Unlink 3D room", () => {
+        const next: Space = { ...s };
+        if (room) {
+          next.bimRoomId = room.nodeId;
+          next.bimRoomName = room.name;
+          if (room.storey) next.bimStorey = room.storey;
+          next.bimAreaSqM = room.areaSqM;
+          next.bimVolumeCuM = room.volumeCuM;
+          next.bimHeightM = room.heightM;
+        } else {
+          delete next.bimRoomId;
+          delete next.bimRoomName;
+          delete next.bimStorey;
+          delete next.bimAreaSqM;
+          delete next.bimVolumeCuM;
+          delete next.bimHeightM;
+        }
+        useSpacesStore.getState().replace(activeDocId, next);
+      }),
+    );
+  };
+
   const rowMenuItems = (s: Space): ContextMenuItem[] => [
     { label: "Go to space", onClick: () => goTo(s) },
+    ...(s.bimRoomId
+      ? [
+          {
+            label: "Show Linked 3D Room",
+            onClick: () => {
+              bus.emit("panel:open", { id: "3d-model" });
+              window.setTimeout(() => bus.emit("model3d:focusElement", { elementId: s.bimRoomId! }), 80);
+            },
+          },
+          {
+            label: "Unlink 3D Room",
+            onClick: () => linkSpaceToRoom(s, null),
+          },
+        ]
+      : bimRooms.length > 0
+        ? [
+            {
+              label: "Auto-Link Matching 3D Room",
+              onClick: () => {
+                const match = matchSpaceToBimRoom(s.name, bimRooms);
+                if (match) linkSpaceToRoom(s, match);
+                else setNotice(`No matching 3D room found for “${s.name}”.`);
+              },
+            },
+          ]
+        : []),
     { label: "Rename…", separatorBefore: true, onClick: () => void rename(s) },
     { label: "Delete", onClick: () => remove(s) },
     // Panel-specific verbs last. Drawing is not row-scoped, but a menu that can
@@ -246,6 +344,69 @@ export function SpacesPanel({ api }: { api: DockviewPanelApi }) {
           4D Sync
         </button>
       </div>
+      <div className="pnl-row-wrap" data-testid="spaces-suite-jumps">
+        <button
+          type="button"
+          className="tool"
+          disabled={!activeDocId}
+          title="Open current space or sheet in Amalgative Draft"
+          onClick={() => {
+            if (!activeDocId) return;
+            const picked = spaces.find((s) => s.id === sel);
+            const docName = useDocumentsStore.getState().documents.find((d) => d.id === activeDocId)?.name ?? "Sheet.pdf";
+            const urls = buildDraftHandoffUrls({
+              docName,
+              markupCount: picked ? (counts.get(picked.id) ?? 0) : spaces.length,
+            });
+            void openSuiteUrl(hasTauri() ? urls.desktopUrl : urls.webUrl);
+          }}
+        >
+          Open in Draft
+        </button>
+        <button
+          type="button"
+          className="tool"
+          disabled={!activeDocId}
+          title="Open current space or sheet in Amalgative Sequence"
+          onClick={() => {
+            const picked = spaces.find((s) => s.id === sel);
+            const target = loadStoredSequenceTarget();
+            const label = picked ? picked.name : (useDocumentsStore.getState().documents.find((d) => d.id === activeDocId)?.name ?? "Sheet");
+            const url = hasTauri()
+              ? `amalgative-sequence://open?label=${encodeURIComponent(label)}`
+              : target.serverUrl || "https://sequence.amalgative.com";
+            void openSuiteUrl(url);
+          }}
+        >
+          Open in Sequence
+        </button>
+      </div>
+
+      {spaceTakeoff && spaceTakeoff.lines.length > 0 && (
+        <div className="pnl-section" data-testid="spaces-takeoff-summary">
+          <div className="pnl-subhead">
+            <span>Takeoff by Space</span>
+            <button
+              type="button"
+              className="tool"
+              onClick={() => {
+                void saveTextViaPicker("space-takeoff.csv", "csv", exportBidRollupCsv(spaceTakeoff), "text/csv;charset=utf-8");
+              }}
+            >
+              Export CSV
+            </button>
+          </div>
+          {spaceTakeoff.lines.slice(0, 8).map((line) => (
+            <div key={`${line.key}:${line.unit}`} className="pnl-kv">
+              <span>{line.label}</span>
+              <span>
+                {line.quantity} {line.unit}
+                {line.directCost > 0 ? ` · $${line.directCost.toFixed(0)}` : ""}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
 
       {seqOpen && (
         <div className="pnl-section" data-testid="spaces-sequence-sync">
@@ -397,7 +558,7 @@ export function SpacesPanel({ api }: { api: DockviewPanelApi }) {
           return (
             <ul className="pnl-flags" role="list">
               {shownSpaces.map((s) => (
-                <li key={s.id}>
+                <li key={s.id} className="space-list-item">
                   <button
                     className={`pnl-flag-row${s.id === sel ? " sel" : ""}`}
                     onClick={() => goTo(s)}
@@ -411,10 +572,49 @@ export function SpacesPanel({ api }: { api: DockviewPanelApi }) {
                   >
                     <span className="pnl-flag-chip" style={{ background: s.color }} aria-hidden="true" />
                     <span className="pnl-flag-label">{s.name}</span>
+                    {s.bimRoomId && (
+                      <span
+                        className="space-bim-badge"
+                        data-testid="space-bim-badge"
+                        title={`${s.bimRoomName ?? "3D Room"}${s.bimAreaSqM ? ` · ${s.bimAreaSqM} m²` : ""}${s.bimVolumeCuM ? ` · ${s.bimVolumeCuM} m³` : ""} — click to focus in 3D`}
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          bus.emit("panel:open", { id: "3d-model" });
+                          window.setTimeout(
+                            () => bus.emit("model3d:focusElement", { elementId: s.bimRoomId! }),
+                            80,
+                          );
+                        }}
+                      >
+                        3D
+                      </span>
+                    )}
                     <span className="pnl-flag-page">
                       {counts.get(s.id) ?? 0} · p. {resolvePageLabel(activeDocId, s.page, null)}
                     </span>
                   </button>
+                  {s.id === sel && bimRooms.length > 0 && (
+                    <div className="pnl-row-wrap">
+                      <select
+                        className="pnl-inp"
+                        aria-label="Link to 3D BIM room"
+                        data-testid="space-bim-room-select"
+                        value={s.bimRoomId ?? ""}
+                        onChange={(ev) => {
+                          const target = bimRooms.find((r) => r.nodeId === ev.target.value) ?? null;
+                          linkSpaceToRoom(s, target);
+                        }}
+                      >
+                        <option value="">Link to 3D room…</option>
+                        {bimRooms.map((r) => (
+                          <option key={r.nodeId} value={r.nodeId}>
+                            {r.name}
+                            {r.areaSqM > 0 ? ` (${r.areaSqM} m²)` : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>

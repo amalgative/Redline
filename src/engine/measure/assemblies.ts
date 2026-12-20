@@ -37,6 +37,8 @@ export interface AssemblyRollupRow {
   quantity: number;
   totalCost: number;
   markupIds: string[];
+  /** Exact per-markup contribution so space/subject/CSI rollups allocate proportionally. */
+  perMarkup?: Record<string, { quantity: number; totalCost: number }>;
 }
 
 export const BUILTIN_TAKEOFF_ASSEMBLIES: readonly TakeoffAssembly[] = [
@@ -150,11 +152,18 @@ export function rollupAssemblies(
           quantity: line.quantity,
           totalCost: line.totalCost ?? 0,
           markupIds: [m.id],
+          perMarkup: { [m.id]: { quantity: line.quantity, totalCost: line.totalCost ?? 0 } },
         });
       } else {
         existing.quantity = Number((existing.quantity + line.quantity).toFixed(4));
         existing.totalCost = Number((existing.totalCost + (line.totalCost ?? 0)).toFixed(2));
         if (!existing.markupIds.includes(m.id)) existing.markupIds.push(m.id);
+        const pm = (existing.perMarkup ??= {});
+        const prev = pm[m.id];
+        pm[m.id] = {
+          quantity: Number(((prev?.quantity ?? 0) + line.quantity).toFixed(4)),
+          totalCost: Number(((prev?.totalCost ?? 0) + (line.totalCost ?? 0)).toFixed(2)),
+        };
       }
     }
   }

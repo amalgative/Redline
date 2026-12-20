@@ -37,6 +37,17 @@ export function updatePhotoCaption<T extends PhotoOwner>(markup: T, photoId: str
   return { ...markup, photos: next };
 }
 
+export function updatePhotoInMarkup<T extends PhotoOwner>(
+  markup: T,
+  photoId: string,
+  patch: Partial<Pick<MarkupPhoto, "src" | "caption" | "width" | "height">>,
+): T {
+  const prev = markup.photos;
+  if (!prev?.length) return markup;
+  const next = prev.map((p) => (p.id === photoId ? { ...p, ...patch } : p));
+  return { ...markup, photos: next };
+}
+
 /** Downscale and JPEG-compress a photo blob/file before attaching to a markup. */
 export async function compressPhotoBlob(
   blob: Blob,

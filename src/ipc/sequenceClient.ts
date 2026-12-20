@@ -94,14 +94,20 @@ async function callMcpTool<T>(
     throw new SequenceClientError(msg, res.status);
   }
   const rpc = (await res.json()) as {
-    error?: { message?: string };
+    error?: { code?: number; message?: string };
     result?: {
       structuredContent?: T;
       content?: { type?: string; text?: string }[];
       isError?: boolean;
     };
   };
-  if (rpc.error?.message) throw new SequenceClientError(rpc.error.message);
+  if (rpc.error?.message) {
+    const isMissingTool = rpc.error.code === -32601 || /unknown tool|method not found|not registered/i.test(rpc.error.message);
+    const msg = isMissingTool
+      ? `${rpc.error.message} — ${toolName} requires a Sequence desktop MCP session (remote Server /mcp exposes sheet.* tools only).`
+      : rpc.error.message;
+    throw new SequenceClientError(msg, rpc.error.code ?? 0);
+  }
   if (rpc.result?.isError) {
     const firstText = rpc.result.content?.find((c) => typeof c.text === "string")?.text;
     throw new SequenceClientError(firstText || `MCP tool ${toolName} returned an error`);
@@ -238,6 +244,54 @@ export async function appendSequenceTaskRow(
       roomId: params.roomId.trim(),
       sheetId: params.sheetId.trim(),
       cells: params.cells,
+    },
+    fetchImpl,
+  );
+}
+
+/** Attach a PNG/snapshot asset to a Sequence sheet row or mood board via `media.attach`. */
+export async function attachSequenceMedia(
+  serverUrl: string,
+  token: string,
+  params: { rowId?: string; src: string; page?: number; name?: string; caption?: string },
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok?: boolean; id?: string }> {
+  return await callMcpTool<{ ok?: boolean; id?: string }>(
+    serverUrl,
+    token,
+    "media.attach",
+    {
+      ...(params.rowId?.trim() ? { rowId: params.rowId.trim() } : {}),
+      src: params.src,
+      ...(params.page !== undefined ? { page: params.page } : {}),
+      ...(params.name?.trim() ? { name: params.name.trim() } : {}),
+      ...(params.caption?.trim() ? { caption: params.caption.trim() } : {}),
+    },
+    fetchImpl,
+  );
+}
+
+/** Import serialized Redline pickups JSON into Sequence as a new Kanban sheet or Mood Board (`interop.importRedlineMarkups`). */
+export async function importRedlineMarkupsToSequence(
+  serverUrl: string,
+  token: string,
+  params: {
+    payload: string;
+    sourceDoc?: string;
+    target?: "newKanbanSheet" | "active" | "moodboard";
+    sheetName?: string;
+  },
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok?: boolean; imported?: number; sheetId?: string; created?: number }> {
+  return await callMcpTool<{ ok?: boolean; imported?: number; sheetId?: string; created?: number }>(
+    serverUrl,
+    token,
+    "interop.importRedlineMarkups",
+    {
+      payload: params.payload,
+      ...(params.sourceDoc?.trim() ? { sourceDoc: params.sourceDoc.trim() } : {}),
+      ...(params.target ? { target: params.target } : {}),
+      ...(params.sheetName?.trim() ? { sheetName: params.sheetName.trim() } : {}),
     },
     fetchImpl,
   );

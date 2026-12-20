@@ -54,6 +54,8 @@ export interface FormField {
   comb?: boolean;
   multiSelect?: boolean;
   defaultValue?: string;
+  /** Accessible tooltip / screen-reader label (`/TU`). */
+  tooltip?: string;
   /** Radio button widget's export state name (`buttonValue` in pdf.js). */
   buttonValue?: string;
   /** 0-based widget index among widgets sharing `name` on this page. */
@@ -172,6 +174,10 @@ export function readFormFields(
       ...(a.comb ? { comb: true } : {}),
       ...(a.multiSelect ? { multiSelect: true } : {}),
       ...(defaultValue ? { defaultValue } : {}),
+      ...(typeof (a as { alternativeText?: unknown }).alternativeText === "string" &&
+      (a as { alternativeText: string }).alternativeText.trim()
+        ? { tooltip: (a as { alternativeText: string }).alternativeText.trim() }
+        : {}),
       ...(typeof a.buttonValue === "string" && a.buttonValue ? { buttonValue: a.buttonValue } : {}),
       ...(options && options.length ? { options } : {}),
     });

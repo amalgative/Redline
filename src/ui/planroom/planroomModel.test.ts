@@ -79,7 +79,7 @@ test("the tree: root first, depth-first and alphabetical, files by position — 
 });
 
 test("My Plan Rooms — newest first, one per Plan Room, and a host key is never forgotten by a later join", () => {
-  const c: CollabConfig = { enabled: false, backgroundCheck: false, rooms: [], huddles: [], planrooms: [], lastRoomId: "" };
+  const c: CollabConfig = { enabled: false, backgroundCheck: false, rooms: [], huddles: [], planrooms: [], pairedServers: [], lastRoomId: "" };
   const e = { planroomId: "pr-aaaaaaaaaaaaaaaa", server: "http://s", title: "T", code: "C", identity: "a", hostKey: "HK", role: "host", lastJoinedAt: 1 };
   const once = rememberPlanroom(c, e);
   const again = rememberPlanroom(once, { ...e, hostKey: "", role: "markup", lastJoinedAt: 2 });

@@ -84,3 +84,41 @@ test("buildSubmittalPackage respects cover/TOC/bookmark opt-outs", async () => {
   const outDoc = await PDFDocument.load(res.bytes);
   assert.equal(readOutline(outDoc).length, 0);
 });
+
+test("buildSubmittalPackage supports transmittal cover and O&M turnover binder with return-to-TOC links", async () => {
+  const p1 = await makePdf(1);
+  const p2 = await makePdf(2);
+  const res = await buildSubmittalPackage({
+    projectTitle: "Harbor Clinic O&M",
+    submittalNumber: "OM-01",
+    preparedBy: "Mechanical Sub",
+    binderMode: "om-turnover",
+    transmittal: {
+      includeTransmittalCover: true,
+      to: "Owner Facilities",
+      contractNo: "C-2026-04",
+      reviewAction: "approved-as-noted",
+      reviewerComments: "Verify warranty start date",
+    },
+    omMetadata: {
+      buildingName: "Main Wing",
+      ownerName: "Harbor Health",
+      warrantyStartDate: "2026-12-19",
+      includeReturnToTocLinks: true,
+    },
+    items: [
+      { name: "ahu.pdf", title: "AHU-1 Manual", category: "om-manual", equipmentTag: "AHU-1", bytes: p1 },
+      { name: "warranty.pdf", title: "Chiller Warranty", category: "warranty", equipmentTag: "CH-1", bytes: p2 },
+    ],
+  });
+
+  // 1 cover + 1 transmittal + 1 TOC + (1 + 2) body pages = 6 pages
+  assert.equal(res.pageCount, 6);
+  // 2 transmittal links + 2 TOC links + 2 return-to-TOC links = 6 links
+  assert.equal(res.linksCreated, 6);
+  const outDoc = await PDFDocument.load(res.bytes);
+  const outline = readOutline(outDoc);
+  assert.ok(outline.some((o) => o.title === "Transmittal Cover"));
+  assert.ok(outline.some((o) => o.title === "O&M Manuals"));
+  assert.ok(outline.some((o) => o.title === "Warranties"));
+});

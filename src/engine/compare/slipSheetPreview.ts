@@ -63,7 +63,7 @@ export function planSlipSheetPairs(
   };
 }
 
-export type SlipSheetDiffMode = "overlay" | "sideBySide";
+export type SlipSheetDiffMode = "overlay" | "sideBySide" | "swipe";
 
 export interface VisualDiffImage {
   width: number;
@@ -254,5 +254,68 @@ export function composeVisualDiffRgba(
     unchangedPixels,
     changedPct: inkUnion > 0 ? ((addedPixels + removedPixels) / inkUnion) * 100 : 0,
     offset,
+  };
+}
+
+/**
+ * Render an interactive before/after swipe curtain comparing `oldGray` (left of
+ * `splitFraction`) against `newGray` (right of `splitFraction`) with a crisp divider line.
+ */
+export function composeSwipeDiffRgba(
+  oldGray: Gray,
+  newGray: Gray,
+  splitFraction: number,
+  opts?: { maxDim?: number },
+): VisualDiffImage {
+  const maxDim = opts?.maxDim ?? 900;
+  const gOld = downsampleGray(oldGray, maxDim);
+  const gNew = downsampleGray(newGray, maxDim);
+  const w = Math.max(gOld.width, gNew.width);
+  const h = Math.max(gOld.height, gNew.height);
+  const split = Math.max(0, Math.min(1, Number.isFinite(splitFraction) ? splitFraction : 0.5));
+  const cutX = Math.max(0, Math.min(w - 1, Math.round(w * split)));
+
+  const buf = new ArrayBuffer(w * h * 4);
+  const rgba = new Uint8ClampedArray(buf);
+  let addedPixels = 0;
+  let removedPixels = 0;
+  let unchangedPixels = 0;
+  const threshold = 210;
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const oldVal = x < gOld.width && y < gOld.height ? gOld.data[y * gOld.width + x]! : 255;
+      const newVal = x < gNew.width && y < gNew.height ? gNew.data[y * gNew.width + x]! : 255;
+      const oldInk = oldVal < threshold;
+      const newInk = newVal < threshold;
+      if (oldInk && !newInk) removedPixels++;
+      else if (newInk && !oldInk) addedPixels++;
+      else if (oldInk && newInk) unchangedPixels++;
+
+      const off = (y * w + x) * 4;
+      if (x === cutX) {
+        rgba[off] = 229;
+        rgba[off + 1] = 72;
+        rgba[off + 2] = 77;
+        rgba[off + 3] = 255;
+      } else {
+        const v = x < cutX ? oldVal : newVal;
+        rgba[off] = v;
+        rgba[off + 1] = v;
+        rgba[off + 2] = v;
+        rgba[off + 3] = 255;
+      }
+    }
+  }
+  const inkUnion = addedPixels + removedPixels + unchangedPixels;
+  return {
+    width: w,
+    height: h,
+    rgba,
+    addedPixels,
+    removedPixels,
+    unchangedPixels,
+    changedPct: inkUnion > 0 ? ((addedPixels + removedPixels) / inkUnion) * 100 : 0,
+    offset: { dx: 0, dy: 0 },
   };
 }

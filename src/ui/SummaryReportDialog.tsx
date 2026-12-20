@@ -78,6 +78,14 @@ export function SummaryReportDialog({ open, documentName, markupCount, onClose, 
     setOpts((prev) => ({ ...prev, columns: next }));
   };
 
+  const selectAllColumns = () => {
+    setOpts((prev) => ({ ...prev, columns: ALL_SUMMARY_COLUMNS.map((c) => c.id) }));
+  };
+
+  const resetDefaultColumns = () => {
+    setOpts((prev) => ({ ...prev, columns: [...resolveSummaryColumns(DEFAULT_SUMMARY_OPTIONS.columns)] }));
+  };
+
   const commitSaveTemplate = () => {
     const name = (savingName ?? "").trim();
     if (!name) return;
@@ -215,76 +223,102 @@ export function SummaryReportDialog({ open, documentName, markupCount, onClose, 
             />
           </label>
 
-          <div className="frow">
+          <div className="frow sum-frow--top">
             <span>Columns</span>
-            <div className="sum-cols">
-              {ALL_SUMMARY_COLUMNS.map((c) => {
-                const checked = activeCols.includes(c.id);
-                return (
-                  <label key={c.id} className="sum-col-chip">
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => toggleColumn(c.id)}
-                    />
-                    <span>{c.label}</span>
-                  </label>
-                );
-              })}
+            <div className="sum-cols-card">
+              <div className="sum-cols-head">
+                <span className="hint">{activeCols.length} of {ALL_SUMMARY_COLUMNS.length} selected</span>
+                <div className="sum-cols-actions">
+                  <button
+                    type="button"
+                    className="pnl-linkbtn"
+                    onClick={selectAllColumns}
+                    disabled={activeCols.length === ALL_SUMMARY_COLUMNS.length}
+                  >
+                    All
+                  </button>
+                  <button
+                    type="button"
+                    className="pnl-linkbtn"
+                    onClick={resetDefaultColumns}
+                  >
+                    Defaults
+                  </button>
+                </div>
+              </div>
+              <div className="sum-cols">
+                {ALL_SUMMARY_COLUMNS.map((c) => {
+                  const checked = activeCols.includes(c.id);
+                  return (
+                    <label key={c.id} className={`sum-col-chip${checked ? " is-checked" : ""}`}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleColumn(c.id)}
+                      />
+                      <span>{c.label}</span>
+                    </label>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
           <label className="frow">
             <span>Waste %</span>
-            <input
-              type="number"
-              min={0}
-              max={500}
-              step={1}
-              value={opts.wasteFactorPct ?? 0}
-              onChange={(e) => {
-                const n = Number(e.target.value);
-                setOpts({ ...opts, wasteFactorPct: Number.isFinite(n) ? Math.max(0, Math.min(500, n)) : 0 });
-              }}
-            />
+            <div className="sum-waste-row">
+              <input
+                type="number"
+                className="sum-waste-input"
+                min={0}
+                max={500}
+                step={1}
+                value={opts.wasteFactorPct ?? 0}
+                onChange={(e) => {
+                  const n = Number(e.target.value);
+                  setOpts({ ...opts, wasteFactorPct: Number.isFinite(n) ? Math.max(0, Math.min(500, n)) : 0 });
+                }}
+              />
+              <span className="hint">% added to takeoff quantities</span>
+            </div>
           </label>
 
           {showEstimating && format === "xlsx" && (
             <div className="frow">
               <span>Estimating (%)</span>
-              <div className="pnl-actions" style={{ flexWrap: "wrap" }}>
+              <div className="sum-est-row">
                 <input
                   type="number"
+                  className="sum-est-input"
                   min={0}
                   max={200}
                   step="any"
                   aria-label="Overhead %"
                   placeholder="OH %"
-                  style={{ width: 68 }}
                   value={estimating.overheadPct}
                   onChange={(e) => setEstimating((p) => ({ ...p, overheadPct: Math.max(0, Number(e.target.value) || 0) }))}
                 />
                 <span className="hint">OH</span>
                 <input
                   type="number"
+                  className="sum-est-input"
                   min={0}
                   max={200}
                   step="any"
                   aria-label="Profit %"
                   placeholder="Profit %"
-                  style={{ width: 68 }}
                   value={estimating.profitPct}
                   onChange={(e) => setEstimating((p) => ({ ...p, profitPct: Math.max(0, Number(e.target.value) || 0) }))}
                 />
                 <span className="hint">Profit</span>
                 <input
                   type="number"
+                  className="sum-est-input"
                   min={0}
                   max={50}
                   step="any"
                   aria-label="Material Tax %"
                   placeholder="Tax %"
-                  style={{ width: 68 }}
                   value={estimating.taxPct}
                   onChange={(e) => setEstimating((p) => ({ ...p, taxPct: Math.max(0, Number(e.target.value) || 0) }))}
                 />
@@ -293,40 +327,41 @@ export function SummaryReportDialog({ open, documentName, markupCount, onClose, 
             </div>
           )}
 
-          <label className="frow check">
-            <input
-              type="checkbox"
-              checked={opts.onlyWithComments}
-              onChange={(e) => setOpts({ ...opts, onlyWithComments: e.target.checked })}
-            />
-            <span>Only markups with a comment</span>
-          </label>
-
-          <label className="frow check">
-            <input
-              type="checkbox"
-              checked={opts.includeCoverTotals !== false}
-              onChange={(e) => setOpts({ ...opts, includeCoverTotals: e.target.checked })}
-            />
-            <span>Include cover totals / takeoff rollup</span>
-          </label>
-
-          {format === "pdf" && (
-            <label className="frow check">
+          <div className="sum-options">
+            <label className="sum-opt-row">
               <input
                 type="checkbox"
-                checked={opts.includePhotos !== false}
-                onChange={(e) => setOpts({ ...opts, includePhotos: e.target.checked })}
+                checked={opts.onlyWithComments}
+                onChange={(e) => setOpts({ ...opts, onlyWithComments: e.target.checked })}
               />
-              <span>Include attached site photos</span>
+              <span>Only markups with a comment</span>
             </label>
-          )}
 
-          <p className="hint">
-            {markupCount} markup{markupCount === 1 ? "" : "s"} in this document.
-          </p>
+            <label className="sum-opt-row">
+              <input
+                type="checkbox"
+                checked={opts.includeCoverTotals !== false}
+                onChange={(e) => setOpts({ ...opts, includeCoverTotals: e.target.checked })}
+              />
+              <span>Include cover totals / takeoff rollup</span>
+            </label>
+
+            {format === "pdf" && (
+              <label className="sum-opt-row">
+                <input
+                  type="checkbox"
+                  checked={opts.includePhotos !== false}
+                  onChange={(e) => setOpts({ ...opts, includePhotos: e.target.checked })}
+                />
+                <span>Include attached site photos</span>
+              </label>
+            )}
+          </div>
         </div>
         <footer className="modal-foot">
+          <span className="sum-foot-count">
+            {markupCount} markup{markupCount === 1 ? "" : "s"} in this document
+          </span>
           <span className="spacer" />
           <button className="tool" onClick={onClose}>Cancel</button>
           <button

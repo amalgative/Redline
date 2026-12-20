@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  ServerInfoSchema,
   buildServerLoginUrl,
   describeCloudCapabilities,
   fetchServerAuthConfig,
@@ -335,4 +336,45 @@ test("Server v0.2.4 email challenge timing, buildServerLoginUrl, /auth/sessions,
   assert.ok(afterOut.ok && afterOut.value.length === 1 && afterOut.value[0]!.current);
 
   useServerAuthStore.setState({ infos: {}, configs: {}, sessions: {}, pendingCallbackToken: null });
+});
+
+test("ServerInfoSchema and describeCloudCapabilities accept v0.2.12 & Cloud keys", async () => {
+  const { ServerInfoSchema, describeCloudCapabilities } = await import("./serverAuthClient.ts");
+  const parsed = ServerInfoSchema.parse({
+    version: "0.2.12",
+    connectUri: "amalgative://connect?url=https%3A%2F%2Fs.example&pki=%2Fpki",
+    mdns: { enabled: true, service: "_amalgative._tcp.local" },
+    resumableUploads: { enabled: true, endpoint: "/uploads", maxChunkBytes: 8388608 },
+    signRequests: { enabled: true },
+    capabilities: {
+      cloud: {
+        orgId: "org-1",
+        projectHub: true,
+        mentions: true,
+        oidcGroupMapping: true,
+        directBlobDownload: true,
+        clientApi: true,
+        notificationStream: true,
+      },
+    },
+  });
+  assert.equal(parsed.signRequests?.enabled, true);
+  assert.equal(parsed.resumableUploads?.maxChunkBytes, 8388608);
+  const badges = describeCloudCapabilities(parsed);
+  assert.ok(badges.includes("OIDC Role Mapping"));
+  assert.ok(badges.includes("Presigned Blob Offload"));
+  assert.ok(badges.includes("@Mention Notifications"));
+  assert.ok(badges.includes("Cloud Client API"));
+  assert.ok(badges.includes("Live Notifications"));
+});
+
+test("Server v0.2.13 deepLinks advertises Cross-App Deep Links even without cloud capabilities", () => {
+  const parsed = ServerInfoSchema.parse({
+    version: "0.2.13",
+    deepLinks: { enabled: true, openPath: "/open/resource", scheme: "amalgative://open" },
+  });
+  assert.equal(parsed.deepLinks?.enabled, true);
+  assert.equal(parsed.deepLinks?.openPath, "/open/resource");
+  assert.equal(parsed.deepLinks?.scheme, "amalgative://open");
+  assert.deepEqual(describeCloudCapabilities(parsed), ["Cross-App Deep Links"]);
 });

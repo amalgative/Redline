@@ -136,3 +136,78 @@ export function detectDoubleTap(
   if (nowMs - prev.at > maxMs || nowMs < prev.at) return false;
   return Math.hypot(x - prev.x, y - prev.y) <= maxDist;
 }
+
+export type MultiFingerTapAction = "undo" | "redo";
+
+export interface MultiTouchSession {
+  maxFingers: number;
+  startedAt: number;
+  maxDriftPx: number;
+  origins: Map<number, { x: number; y: number }>;
+}
+
+export function recordMultiTouchStart(
+  session: MultiTouchSession,
+  id: number,
+  x: number,
+  y: number,
+  activeCount: number,
+  nowMs: number,
+): void {
+  if (activeCount <= 1 && session.origins.size === 0) {
+    session.startedAt = nowMs;
+    session.maxFingers = 0;
+    session.maxDriftPx = 0;
+  }
+  if (!session.origins.has(id)) {
+    session.origins.set(id, { x, y });
+  }
+  if (activeCount > session.maxFingers) {
+    session.maxFingers = activeCount;
+  }
+}
+
+export function recordMultiTouchMove(
+  session: MultiTouchSession,
+  id: number,
+  x: number,
+  y: number,
+): void {
+  const origin = session.origins.get(id);
+  if (!origin) return;
+  const drift = Math.hypot(x - origin.x, y - origin.y);
+  if (drift > session.maxDriftPx) {
+    session.maxDriftPx = drift;
+  }
+}
+
+/**
+ * Resolve a completed touch sequence into a quick multi-finger tap action:
+ * 2-finger tap → `"undo"`, 3-finger tap → `"redo"`. Always resets session state.
+ */
+export function resolveMultiFingerTap(
+  session: MultiTouchSession,
+  nowMs: number,
+  maxMs = 260,
+  maxDriftPx = 18,
+): MultiFingerTapAction | null {
+  const { maxFingers, startedAt, maxDriftPx: drift } = session;
+  session.maxFingers = 0;
+  session.startedAt = 0;
+  session.maxDriftPx = 0;
+  session.origins.clear();
+
+  if (maxFingers !== 2 && maxFingers !== 3) return null;
+  const elapsed = nowMs - startedAt;
+  if (elapsed < 0 || elapsed > maxMs) return null;
+  if (drift > maxDriftPx) return null;
+  return maxFingers === 2 ? "undo" : "redo";
+}
+
+export type FieldDockPosition = "bottom" | "left" | "right";
+
+export function nextFieldDockPosition(cur: FieldDockPosition): FieldDockPosition {
+  if (cur === "bottom") return "left";
+  if (cur === "left") return "right";
+  return "bottom";
+}

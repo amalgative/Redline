@@ -33,15 +33,25 @@ interface AmbdType {
   id: string;
   name?: string;
   category?: string;
-  parameters?: Record<string, unknown>;
+  parameters?: Record<string, unknown> | unknown[];
+  values?: Record<string, unknown>;
 }
+
+interface AmbdGrid {
+  id: string;
+  name?: string;
+  start?: AmbdPoint2;
+  end?: AmbdPoint2;
+}
+
+export type AmbdHostRef = string | { kind?: string; id?: string };
 
 export interface AmbdElement {
   id: string;
   name?: string;
   category: string;
   typeId?: string;
-  host?: string;
+  host?: AmbdHostRef;
   level?: string;
   location?: AmbdLocation;
   parameters?: Record<string, unknown>;
@@ -55,6 +65,7 @@ export interface AmbdRawDocument {
   name?: string;
   project?: { name?: string; number?: string };
   levels?: AmbdLevel[];
+  grids?: AmbdGrid[];
   types?: AmbdType[];
   elements?: AmbdElement[];
   phases?: { id?: string; name?: string }[];
@@ -129,11 +140,97 @@ function categoryIfcType(cat: string): string {
   return CATEGORY_TO_IFC[k] || "IfcBuildingElementProxy";
 }
 
-function categoryColor(cat: string): { color: [number, number, number]; opacity: number } {
+function hostIdOf(host?: AmbdHostRef): string | undefined {
+  if (!host) return undefined;
+  if (typeof host === "string") return host || undefined;
+  if (typeof host === "object" && typeof host.id === "string" && host.id) {
+    if (!host.kind || host.kind === "element") return host.id;
+  }
+  return undefined;
+}
+
+function typeValueMap(type?: AmbdType): Record<string, unknown> | undefined {
+  if (!type) return undefined;
+  const legacy =
+    type.parameters && !Array.isArray(type.parameters) && typeof type.parameters === "object"
+      ? type.parameters
+      : undefined;
+  const vals = type.values && typeof type.values === "object" ? type.values : undefined;
+  if (legacy && vals) return { ...legacy, ...vals };
+  return vals ?? legacy;
+}
+
+interface AmbdLayerSpec {
+  material?: string;
+  thickness?: number;
+}
+
+function parseLayers(raw: unknown): AmbdLayerSpec[] {
+  let list: unknown = raw;
+  if (typeof raw === "string") {
+    try {
+      list = JSON.parse(raw);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(list)) return [];
+  const out: AmbdLayerSpec[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    out.push({
+      material: typeof rec.material === "string" ? rec.material : undefined,
+      thickness: typeof rec.thickness === "number" && Number.isFinite(rec.thickness) ? rec.thickness : undefined,
+    });
+  }
+  return out;
+}
+
+function parseHexColor(val: unknown): [number, number, number] | null {
+  if (typeof val !== "string") return null;
+  const m = val.trim().match(/^#([0-9a-f]{6})$/i);
+  if (!m) return null;
+  const n = parseInt(m[1]!, 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+
+function materialColorForKeyword(hint: string): { color: [number, number, number]; opacity?: number } | null {
+  const s = hint.toLowerCase();
+  if (/glass|glaz|curtain/.test(s)) return { color: [0.56, 0.80, 0.94], opacity: 0.42 };
+  if (/wood|timber|oak|cedar|pine|mahogany|door/.test(s)) return { color: [0.65, 0.47, 0.30] };
+  if (/steel|metal|iron|alum|chrom/.test(s)) return { color: [0.58, 0.63, 0.69] };
+  if (/brick|masonry|terracotta/.test(s)) return { color: [0.72, 0.38, 0.30] };
+  if (/concrete|cmu|slab|footing|stone/.test(s)) return { color: [0.68, 0.70, 0.72] };
+  if (/gypsum|drywall|plaster|gwb|stucco/.test(s)) return { color: [0.92, 0.91, 0.87] };
+  if (/roof|slate|shingle/.test(s)) return { color: [0.34, 0.37, 0.41] };
+  return null;
+}
+
+function categoryColor(
+  cat: string,
+  elParams?: Record<string, unknown>,
+  typeVals?: Record<string, unknown>,
+  typeName?: string,
+  layers?: readonly AmbdLayerSpec[],
+): { color: [number, number, number]; opacity: number } {
   const k = cat.trim().toLowerCase();
+  const baseOpacity = k === "window" || k === "curtainwall" || k === "room" || k === "mass" ? 0.48 : 1;
+  const hex = parseHexColor(elParams?.color) ?? parseHexColor(typeVals?.color);
+  if (hex) return { color: hex, opacity: baseOpacity };
+
+  const matStr =
+    (typeof elParams?.material === "string" && elParams.material) ||
+    (typeof typeVals?.material === "string" && typeVals.material) ||
+    layers?.find((l) => l.material)?.material ||
+    typeName ||
+    "";
+  const matMatch = matStr ? materialColorForKeyword(matStr) : null;
+  if (matMatch) {
+    return { color: matMatch.color, opacity: matMatch.opacity ?? baseOpacity };
+  }
   const color = CATEGORY_COLOR[k] ?? [0.76, 0.78, 0.82];
-  const opacity = k === "window" || k === "curtainwall" || k === "room" || k === "mass" ? 0.52 : 1;
-  return { color, opacity };
+  return { color, opacity: k === "mass" ? 0.45 : baseOpacity };
 }
 
 /** Detect an Amalgative Draft native `.ambd` BIM document by filename or JSON structure. */
@@ -392,6 +489,131 @@ function polygonAreaMeters2(ptsMm: readonly AmbdPoint2[]): number {
   return Math.abs(s) / 2;
 }
 
+function intersectGridLines(gA?: AmbdGrid, gB?: AmbdGrid): { x: number; y: number } | null {
+  if (!gA?.start || !gA?.end || !gB?.start || !gB?.end) return null;
+  const x1 = gA.start.x ?? 0;
+  const y1 = gA.start.y ?? 0;
+  const x2 = gA.end.x ?? 0;
+  const y2 = gA.end.y ?? 0;
+  const x3 = gB.start.x ?? 0;
+  const y3 = gB.start.y ?? 0;
+  const x4 = gB.end.x ?? 0;
+  const y4 = gB.end.y ?? 0;
+  const denom = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4);
+  if (Math.abs(denom) < 1e-6) return null;
+  const px = ((x1 * y2 - y1 * x2) * (x3 - x4) - (x1 - x2) * (x3 * y4 - y3 * x4)) / denom;
+  const py = ((x1 * y2 - y1 * x2) * (y3 - y4) - (y1 - y2) * (x3 * y4 - y3 * x4)) / denom;
+  return { x: px, y: py };
+}
+
+function buildTubeMesh(
+  axMm: number,
+  ayMm: number,
+  bxMm: number,
+  byMm: number,
+  diameterMm: number,
+  centerY: number,
+  sides = 10,
+): { positions: Float32Array; normals: Float32Array; indices: Uint32Array } | null {
+  const ax = axMm / 1000;
+  const az = -ayMm / 1000;
+  const bx = bxMm / 1000;
+  const bz = -byMm / 1000;
+  const dx = bx - ax;
+  const dz = bz - az;
+  const len = Math.hypot(dx, dz);
+  if (len < 1e-5) return null;
+  const r = Math.max(0.02, diameterMm / 2000);
+  const px = -dz / len;
+  const pz = dx / len;
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const indices: number[] = [];
+  const ringA: [number, number, number][] = [];
+  const ringB: [number, number, number][] = [];
+  for (let i = 0; i < sides; i++) {
+    const ang = (i * 2 * Math.PI) / sides;
+    const u = Math.cos(ang) * r;
+    const v = Math.sin(ang) * r;
+    ringA.push([ax + px * u, centerY + v, az + pz * u]);
+    ringB.push([bx + px * u, centerY + v, bz + pz * u]);
+  }
+  for (let i = 0; i < sides; i++) {
+    const j = (i + 1) % sides;
+    appendQuad(positions, normals, indices, ringA[i]!, ringB[i]!, ringB[j]!, ringA[j]!);
+  }
+  const cA: [number, number, number] = [ax, centerY, az];
+  const cB: [number, number, number] = [bx, centerY, bz];
+  for (let i = 0; i < sides; i++) {
+    const j = (i + 1) % sides;
+    appendTri(positions, normals, indices, cA, ringA[j]!, ringA[i]!);
+    appendTri(positions, normals, indices, cB, ringB[i]!, ringB[j]!);
+  }
+  return { positions: new Float32Array(positions), normals: new Float32Array(normals), indices: new Uint32Array(indices) };
+}
+
+function buildPitchedRoofMesh(
+  ptsMm: readonly AmbdPoint2[],
+  baseY: number,
+  thicknessM: number,
+  riseM: number,
+): { positions: Float32Array; normals: Float32Array; indices: Uint32Array } | null {
+  const clean: [number, number][] = [];
+  for (const p of ptsMm) {
+    if (typeof p.x !== "number" || typeof p.y !== "number") continue;
+    const xm = p.x / 1000;
+    const zm = -p.y / 1000;
+    const prev = clean[clean.length - 1];
+    if (!prev || Math.hypot(prev[0] - xm, prev[1] - zm) > 1e-5) clean.push([xm, zm]);
+  }
+  if (clean.length >= 2) {
+    const f = clean[0]!;
+    const l = clean[clean.length - 1]!;
+    if (Math.hypot(f[0] - l[0], f[1] - l[1]) < 1e-5) clean.pop();
+  }
+  if (clean.length < 3) return null;
+  let area2 = 0;
+  for (let i = 0; i < clean.length; i++) {
+    const a = clean[i]!;
+    const b = clean[(i + 1) % clean.length]!;
+    area2 += a[0] * b[1] - b[0] * a[1];
+  }
+  if (area2 < 0) clean.reverse();
+
+  let cx = 0;
+  let cz = 0;
+  for (const [x, z] of clean) {
+    cx += x;
+    cz += z;
+  }
+  cx /= clean.length;
+  cz /= clean.length;
+
+  const eaveTopY = baseY + Math.max(0.05, thicknessM);
+  const apexY = eaveTopY + Math.max(0.15, riseM);
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i < clean.length; i++) {
+    const a = clean[i]!;
+    const b = clean[(i + 1) % clean.length]!;
+    appendQuad(positions, normals, indices, [a[0], baseY, a[1]], [b[0], baseY, b[1]], [b[0], eaveTopY, b[1]], [a[0], eaveTopY, a[1]]);
+    appendTri(positions, normals, indices, [a[0], eaveTopY, a[1]], [b[0], eaveTopY, b[1]], [cx, apexY, cz]);
+    appendTri(positions, normals, indices, [cx, baseY, cz], [b[0], baseY, b[1]], [a[0], baseY, a[1]]);
+  }
+  return positions.length > 0
+    ? { positions: new Float32Array(positions), normals: new Float32Array(normals), indices: new Uint32Array(indices) }
+    : null;
+}
+
+interface WallOpeningSpan {
+  startMm: number;
+  endMm: number;
+  openBaseY: number;
+  openTopY: number;
+}
+
 /** Parse and tessellate an Amalgative Draft `.ambd` BIM document into a spatial tree and 3D meshes. */
 export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
   let raw: AmbdRawDocument;
@@ -421,13 +643,69 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
   }
   storeys.sort((a, b) => a.elevation - b.elevation);
 
+  const gridByKey = new Map<string, AmbdGrid>();
+  const gridsList: AmbdGrid[] = Array.isArray(raw.grids)
+    ? raw.grids
+    : raw.grids && typeof raw.grids === "object"
+      ? Object.values(raw.grids as Record<string, AmbdGrid>)
+      : [];
+  for (const g of gridsList) {
+    if (!g) continue;
+    if (g.id) gridByKey.set(String(g.id), g);
+    if (g.name) gridByKey.set(String(g.name), g);
+  }
+
   const typeMap = new Map<string, AmbdType>();
-  for (const t of raw.types ?? []) {
+  const typesList: AmbdType[] = Array.isArray(raw.types)
+    ? raw.types
+    : raw.types && typeof raw.types === "object"
+      ? Object.values(raw.types as Record<string, AmbdType>)
+      : [];
+  for (const t of typesList) {
     if (t && t.id) typeMap.set(String(t.id), t);
   }
   const elById = new Map<string, AmbdElement>();
   for (const el of raw.elements) {
     if (el && el.id) elById.set(String(el.id), el);
+  }
+
+  // Pre-index hosted doors/windows/openings against straight host walls so we can punch wall voids cleanly.
+  const wallOpenings = new Map<string, WallOpeningSpan[]>();
+  for (const el of raw.elements) {
+    if (!el || typeof el.id !== "string") continue;
+    const k = String(el.category || "").trim().toLowerCase();
+    if (k !== "door" && k !== "window" && k !== "opening") continue;
+    const hId = hostIdOf(el.host);
+    if (!hId) continue;
+    const hostWall = elById.get(hId);
+    if (!hostWall?.location?.start || !hostWall?.location?.end) continue;
+    const wallLenMm = Math.hypot(
+      (hostWall.location.end.x ?? 0) - (hostWall.location.start.x ?? 0),
+      (hostWall.location.end.y ?? 0) - (hostWall.location.start.y ?? 0),
+    );
+    if (wallLenMm < 20) continue;
+    const tVals = typeValueMap(el.typeId ? typeMap.get(el.typeId) : undefined);
+    const widthMm = numParam(el.parameters, tVals, ["width", "length"], k === "window" ? 1200 : 900);
+    const heightMm = numParam(el.parameters, tVals, ["height", "unconnectedHeight"], k === "window" ? 1200 : 2100);
+    const sillMm = numParam(el.parameters, tVals, ["sillHeight", "baseOffset", "offset"], k === "window" ? 900 : 0);
+    const distMm =
+      typeof el.parameters?.distance === "number" && Number.isFinite(el.parameters.distance)
+        ? el.parameters.distance
+        : wallLenMm / 2;
+    const hostLvlId = el.level || hostWall.level;
+    const hostElevM = (hostLvlId ? levelById.get(hostLvlId)?.elevM : undefined) ?? 0;
+    const startMm = Math.max(0, Math.min(wallLenMm, distMm - widthMm / 2));
+    const endMm = Math.max(startMm, Math.min(wallLenMm, distMm + widthMm / 2));
+    if (endMm - startMm > 10) {
+      const list = wallOpenings.get(hostWall.id) ?? [];
+      list.push({
+        startMm,
+        endMm,
+        openBaseY: hostElevM + Math.max(0, sillMm) / 1000,
+        openTopY: hostElevM + (Math.max(0, sillMm) + heightMm) / 1000,
+      });
+      wallOpenings.set(hostWall.id, list);
+    }
   }
 
   const levelNodes = new Map<string, BimNode>();
@@ -455,46 +733,167 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
     const cat = String(el.category || "genericModel");
     const catKey = cat.trim().toLowerCase();
     const type = el.typeId ? typeMap.get(el.typeId) : undefined;
-    const host = el.host ? elById.get(el.host) : undefined;
+    const typeVals = typeValueMap(type);
+    const layers = parseLayers(el.parameters?.layers ?? typeVals?.layers);
+    const layerSumMm = layers.reduce((acc, l) => acc + (l.thickness && l.thickness > 0 ? l.thickness : 0), 0);
+    const hId = hostIdOf(el.host);
+    const host = hId ? elById.get(hId) : undefined;
     const lvlId = el.level || host?.level;
     const levelInfo = lvlId ? levelById.get(lvlId) : undefined;
-    const baseOffsetMm = numParam(el.parameters, undefined, ["baseOffset", "sillHeight", "offset"], catKey === "window" ? 900 : 0);
+    const defaultOffset = catKey === "window" ? 900 : catKey === "ceiling" ? 2400 : catKey === "beam" || catKey === "duct" || catKey === "pipe" ? 2600 : 0;
+    const baseOffsetMm = numParam(el.parameters, typeVals, ["baseOffset", "sillHeight", "elevation", "offset"], defaultOffset);
     const heightMm = numParam(
       el.parameters,
-      type?.parameters,
-      ["height", "unconnectedHeight", "depth"],
-      catKey === "floor" || catKey === "ceiling" || catKey === "roof"
-        ? 250
-        : catKey === "window"
-          ? 1200
-          : catKey === "door"
-            ? 2100
-            : catKey === "railing"
-              ? 1050
-              : 3000,
+      typeVals,
+      ["height", "unconnectedHeight", "depth", "ceilingThickness", "sectionDepth"],
+      catKey === "floor" || catKey === "roof"
+        ? layerSumMm > 0 ? layerSumMm : 250
+        : catKey === "ceiling"
+          ? 100
+          : catKey === "foundation"
+            ? 400
+            : catKey === "beam"
+              ? 250
+              : catKey === "window"
+                ? 1200
+                : catKey === "door" || catKey === "opening"
+                  ? 2100
+                  : catKey === "railing"
+                    ? 1050
+                    : 3000,
     );
-    const thicknessMm = numParam(el.parameters, type?.parameters, ["thickness", "width"], catKey === "wall" ? 200 : 350);
-    const baseY = (levelInfo?.elevM ?? 0) + (baseOffsetMm >= 0 ? baseOffsetMm : 0) / 1000;
-    const topY = baseY + Math.max(0.05, heightMm / 1000);
+    const rawThickFallback = catKey === "wall" ? (layerSumMm > 0 ? layerSumMm : 200) : catKey === "beam" ? 150 : catKey === "curtainwall" ? 45 : 350;
+    const thicknessMm = numParam(el.parameters, typeVals, ["thickness", "width", "sectionWidth", "diameter"], rawThickFallback);
+    const levelElev = levelInfo?.elevM ?? 0;
+    let baseY = levelElev + (baseOffsetMm >= 0 ? baseOffsetMm : 0) / 1000;
+    let topY = baseY + Math.max(0.05, heightMm / 1000);
+    if (catKey === "floor" && String(el.parameters?.slabAlignment ?? typeVals?.slabAlignment ?? "") === "top") {
+      topY = levelElev + (baseOffsetMm >= 0 ? baseOffsetMm : 0) / 1000;
+      baseY = topY - Math.max(0.05, heightMm / 1000);
+    } else if (catKey === "foundation") {
+      topY = levelElev;
+      baseY = levelElev - Math.max(0.1, heightMm / 1000);
+    }
 
     const loc = el.location;
     const chunks: { positions: Float32Array; normals: Float32Array; indices: Uint32Array }[] = [];
+    const extraParts: { chunks: { positions: Float32Array; normals: Float32Array; indices: Uint32Array }[]; color: [number, number, number]; opacity: number; suffix: string }[] = [];
     let lengthM = 0;
     let areaM2 = 0;
 
-    if (loc?.start && loc?.end) {
-      const m = buildSegmentMesh(
-        loc.start.x ?? 0,
-        loc.start.y ?? 0,
-        loc.end.x ?? 0,
-        loc.end.y ?? 0,
-        thicknessMm,
-        baseY,
-        topY,
-      );
-      if (m) chunks.push(m);
-      lengthM = Math.hypot((loc.end.x ?? 0) - (loc.start.x ?? 0), (loc.end.y ?? 0) - (loc.start.y ?? 0)) / 1000;
+    if (catKey === "opening" && host) {
+      // Bare architectural opening punches its host wall without rendering an opaque solid box.
+      areaM2 = (numParam(el.parameters, typeVals, ["width", "length"], 900) / 1000) * (heightMm / 1000);
+    } else if ((catKey === "door" || catKey === "window") && host?.location?.start && host?.location?.end) {
+      const hsx = host.location.start.x ?? 0;
+      const hsy = host.location.start.y ?? 0;
+      const hex = host.location.end.x ?? 0;
+      const hey = host.location.end.y ?? 0;
+      const hdx = hex - hsx;
+      const hdy = hey - hsy;
+      const wallLenMm = Math.hypot(hdx, hdy);
+      if (wallLenMm > 20) {
+        const ux = hdx / wallLenMm;
+        const uy = hdy / wallLenMm;
+        const distMm =
+          typeof el.parameters?.distance === "number" && Number.isFinite(el.parameters.distance)
+            ? el.parameters.distance
+            : wallLenMm / 2;
+        const wMm = numParam(el.parameters, typeVals, ["width", "length"], catKey === "window" ? 1200 : 900);
+        const leafMm = Math.max(45, thicknessMm * 0.35);
+        const cx = hsx + ux * distMm;
+        const cy = hsy + uy * distMm;
+        const m = buildSegmentMesh(cx - ux * (wMm / 2), cy - uy * (wMm / 2), cx + ux * (wMm / 2), cy + uy * (wMm / 2), leafMm, baseY, topY);
+        if (m) chunks.push(m);
+        areaM2 = (wMm / 1000) * (heightMm / 1000);
+      }
+    } else if (loc?.start && loc?.end) {
+      const sx = loc.start.x ?? 0;
+      const sy = loc.start.y ?? 0;
+      const ex = loc.end.x ?? 0;
+      const ey = loc.end.y ?? 0;
+      const segDx = ex - sx;
+      const segDy = ey - sy;
+      const segLenMm = Math.hypot(segDx, segDy);
+      lengthM = segLenMm / 1000;
       areaM2 = lengthM * (heightMm / 1000);
+
+      const openings = catKey === "wall" ? wallOpenings.get(el.id) : undefined;
+      if (openings && openings.length > 0 && segLenMm > 20) {
+        const ux = segDx / segLenMm;
+        const uy = segDy / segLenMm;
+        const sorted = [...openings].sort((a, b) => a.startMm - b.startMm);
+        let cursor = 0;
+        for (const op of sorted) {
+          const s = Math.max(cursor, op.startMm);
+          const e = Math.max(s, op.endMm);
+          if (s - cursor > 5) {
+            const m = buildSegmentMesh(sx + ux * cursor, sy + uy * cursor, sx + ux * s, sy + uy * s, thicknessMm, baseY, topY);
+            if (m) chunks.push(m);
+          }
+          if (e - s > 5) {
+            if (op.openBaseY > baseY + 0.01) {
+              const sill = buildSegmentMesh(sx + ux * s, sy + uy * s, sx + ux * e, sy + uy * e, thicknessMm, baseY, Math.min(topY, op.openBaseY));
+              if (sill) chunks.push(sill);
+            }
+            if (topY > op.openTopY + 0.01) {
+              const header = buildSegmentMesh(sx + ux * s, sy + uy * s, sx + ux * e, sy + uy * e, thicknessMm, Math.max(baseY, op.openTopY), topY);
+              if (header) chunks.push(header);
+            }
+          }
+          cursor = Math.max(cursor, e);
+        }
+        if (segLenMm - cursor > 5) {
+          const m = buildSegmentMesh(sx + ux * cursor, sy + uy * cursor, ex, ey, thicknessMm, baseY, topY);
+          if (m) chunks.push(m);
+        }
+      } else if (catKey === "pipe" || (catKey === "duct" && (el.parameters?.diameter || typeVals?.diameter))) {
+        const diamMm = numParam(el.parameters, typeVals, ["diameter", "width"], catKey === "pipe" ? 120 : 350);
+        const m = buildTubeMesh(sx, sy, ex, ey, diamMm, (baseY + topY) / 2);
+        if (m) chunks.push(m);
+      } else if (catKey === "stair" && segLenMm > 100) {
+        const wMm = numParam(el.parameters, typeVals, ["width", "thickness"], 1200);
+        const steps = Math.max(3, Math.min(18, Math.round(numParam(el.parameters, typeVals, ["riserCount", "steps"], 8))));
+        const riseStep = (topY - baseY) / steps;
+        for (let i = 0; i < steps; i++) {
+          const t0 = i / steps;
+          const t1 = (i + 1) / steps;
+          const stepM = buildSegmentMesh(sx + segDx * t0, sy + segDy * t0, sx + segDx * t1, sy + segDy * t1, wMm, baseY, baseY + riseStep * (i + 1));
+          if (stepM) chunks.push(stepM);
+        }
+      } else if (catKey === "railing" && segLenMm > 20) {
+        const rail = buildSegmentMesh(sx, sy, ex, ey, 50, Math.max(baseY, topY - 0.06), topY);
+        if (rail) chunks.push(rail);
+        const postCount = Math.max(2, Math.min(20, Math.round(segLenMm / 1200) + 1));
+        for (let i = 0; i < postCount; i++) {
+          const t = i / (postCount - 1);
+          const px = sx + segDx * t;
+          const py = sy + segDy * t;
+          const post = buildSegmentMesh(px - 25, py, px + 25, py, 50, baseY, topY - 0.05);
+          if (post) chunks.push(post);
+        }
+      } else if (catKey === "curtainwall" && segLenMm > 50) {
+        const panel = buildSegmentMesh(sx, sy, ex, ey, 35, baseY, topY);
+        if (panel) chunks.push(panel);
+        const mulChunks: { positions: Float32Array; normals: Float32Array; indices: Uint32Array }[] = [];
+        const gridUMm = numParam(el.parameters, typeVals, ["gridU", "mullionSpacing"], 1500);
+        const panels = Math.max(2, Math.min(24, Math.round(segLenMm / gridUMm)));
+        for (let i = 0; i <= panels; i++) {
+          const t = i / panels;
+          const px = sx + segDx * t;
+          const py = sy + segDy * t;
+          const mul = buildSegmentMesh(px - 30, py, px + 30, py, 75, baseY, topY);
+          if (mul) mulChunks.push(mul);
+        }
+        const transom = buildSegmentMesh(sx, sy, ex, ey, 75, topY - 0.06, topY);
+        if (transom) mulChunks.push(transom);
+        if (mulChunks.length) {
+          extraParts.push({ chunks: mulChunks, color: [0.32, 0.36, 0.42], opacity: 1, suffix: "Mullions" });
+        }
+      } else {
+        const m = buildSegmentMesh(sx, sy, ex, ey, thicknessMm, baseY, topY);
+        if (m) chunks.push(m);
+      }
     } else if (loc?.kind === "arc" && loc.center && typeof loc.radius === "number") {
       const steps = 12;
       const a0 = loc.startAngle ?? 0;
@@ -516,14 +915,28 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
       areaM2 = lengthM * (heightMm / 1000);
     } else if (loc?.kind === "boundary" || (Array.isArray(loc?.outer) && loc.outer.length >= 3) || Array.isArray(loc?.loops)) {
       const pts = loc?.points ?? loc?.outer ?? loc?.loops?.[0] ?? [];
-      const m = buildPolygonMesh(pts, baseY, topY);
-      if (m) chunks.push(m);
+      const rawSlope = typeof el.parameters?.slope === "number" ? el.parameters.slope : typeof typeVals?.slope === "number" ? typeVals.slope : 0;
+      const rawRiseMm = typeof el.parameters?.rise === "number" ? el.parameters.rise : typeof typeVals?.rise === "number" ? typeVals.rise : 0;
+      if (catKey === "roof" && (rawSlope > 0 || rawRiseMm > 0)) {
+        const xs = pts.map((p) => (p.x ?? 0) / 1000);
+        const ys = pts.map((p) => (p.y ?? 0) / 1000);
+        const halfSpan = Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) / 2;
+        const riseM = rawRiseMm > 0 ? rawRiseMm / 1000 : Math.max(0.4, halfSpan * Math.tan(Math.min(1.1, rawSlope)));
+        const m = buildPitchedRoofMesh(pts, baseY, topY - baseY, riseM);
+        if (m) chunks.push(m);
+      } else {
+        const m = buildPolygonMesh(pts, baseY, topY);
+        if (m) chunks.push(m);
+      }
       areaM2 = polygonAreaMeters2(pts);
     } else if (Array.isArray(loc?.points) && loc.points.length >= 2) {
       for (let i = 0; i < loc.points.length - 1; i++) {
         const a = loc.points[i]!;
         const b = loc.points[i + 1]!;
-        const m = buildSegmentMesh(a.x ?? 0, a.y ?? 0, b.x ?? 0, b.y ?? 0, thicknessMm, baseY, topY);
+        const m =
+          catKey === "pipe"
+            ? buildTubeMesh(a.x ?? 0, a.y ?? 0, b.x ?? 0, b.y ?? 0, numParam(el.parameters, typeVals, ["diameter", "width"], 120), (baseY + topY) / 2)
+            : buildSegmentMesh(a.x ?? 0, a.y ?? 0, b.x ?? 0, b.y ?? 0, thicknessMm, baseY, topY);
         if (m) chunks.push(m);
         lengthM += Math.hypot((b.x ?? 0) - (a.x ?? 0), (b.y ?? 0) - (a.y ?? 0)) / 1000;
       }
@@ -536,12 +949,17 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
       }
       areaM2 = lengthM * (heightMm / 1000);
     } else {
-      // Point / hosted / generic element box fallback
-      const pt = loc?.position ?? (typeof loc?.x === "number" ? { x: loc.x, y: loc.y ?? 0 } : host?.location?.start) ?? { x: 0, y: 0 };
+      // Point / grid-intersection column / fallback box
+      const gridPt =
+        catKey === "column" && typeof el.parameters?.gridA === "string" && typeof el.parameters?.gridB === "string"
+          ? intersectGridLines(gridByKey.get(el.parameters.gridA), gridByKey.get(el.parameters.gridB))
+          : null;
+      const pt = loc?.position ?? (typeof loc?.x === "number" ? { x: loc.x, y: loc.y ?? 0 } : gridPt ?? host?.location?.start) ?? { x: 0, y: 0 };
       const px = pt.x ?? 0;
       const py = pt.y ?? 0;
-      const wMm = numParam(el.parameters, type?.parameters, ["width", "length"], 900);
-      const m = buildSegmentMesh(px - wMm / 2, py, px + wMm / 2, py, thicknessMm, baseY, topY);
+      const wMm = numParam(el.parameters, typeVals, ["width", "sectionWidth", "length"], catKey === "column" ? 300 : 900);
+      const dMm = catKey === "column" ? numParam(el.parameters, typeVals, ["sectionDepth", "depth", "thickness"], wMm) : thicknessMm;
+      const m = buildSegmentMesh(px - wMm / 2, py, px + wMm / 2, py, dMm, baseY, topY);
       if (m) chunks.push(m);
       areaM2 = (wMm / 1000) * (heightMm / 1000);
     }
@@ -549,7 +967,7 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
     const merged = mergeMeshBuffers(chunks);
     const ifcType = categoryIfcType(cat);
     const label = el.name || type?.name || `${cat} (${el.id})`;
-    const { color, opacity } = categoryColor(cat);
+    const { color, opacity } = categoryColor(cat, el.parameters, typeVals, type?.name, layers);
     const phase = el.phase || el.phaseCreated || (typeof el.parameters?.phase === "string" ? el.parameters.phase : "");
 
     const props: Record<string, string | number | boolean> = {
@@ -588,6 +1006,21 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
         color,
         opacity,
       });
+    }
+    for (const ep of extraParts) {
+      const m = mergeMeshBuffers(ep.chunks);
+      if (m) {
+        parts.push({
+          nodeId: el.id,
+          ifcType,
+          name: `${label} — ${ep.suffix}`,
+          positions: m.positions,
+          normals: m.normals,
+          indices: m.indices,
+          color: ep.color,
+          opacity: ep.opacity,
+        });
+      }
     }
   }
 

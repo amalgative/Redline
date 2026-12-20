@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { usePromptStore } from "../state/promptStore";
 import { useT } from "./useT";
+import { useModalEscape } from "./useModalEscape";
 
 /**
  * Themer-consistent text prompt dialog replacing `window.prompt`.
@@ -31,18 +32,9 @@ export function PromptDialog() {
     return () => clearTimeout(t);
   }, [pending?.id, pending?.initial]);
 
-  useEffect(() => {
-    if (!pending) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        cancel(pending.id);
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [pending?.id, cancel]);
+  useModalEscape(Boolean(pending), () => {
+    if (pending) cancel(pending.id);
+  }, { ignoreOverlayCheck: true });
 
   if (!pending) return null;
 

@@ -49,7 +49,15 @@ import { conductor } from "../../engine/conductor/conductor";
 import { PdfJsRenderer } from "../../engine/render/PdfJsRenderer";
 import { collectFolderFiles } from "../../engine/search/unopenedSearch";
 import { readUnopenedDocumentBytes } from "../../ipc/readUnopenedDoc";
-import { listDirectory, pickFolder, writeFileBytes } from "../../ipc/commands";
+import { listDirectory, pickFolder, saveTextViaPicker, writeFileBytes } from "../../ipc/commands";
+import {
+  auditBrokenCallouts,
+  buildSpecBookCrossLinks,
+  exportCalloutAuditCsv,
+  indexSpecBookSections,
+  type CalloutAuditReport,
+  type SpecSectionTarget,
+} from "../../engine/links/calloutAudit";
 import { browserDirDisplayPath } from "../../ipc/browserFiles";
 import { openLinkedFile } from "../shell/openLinkedFile";
 import { sortSetEntries } from "../../engine/sets/sets";
@@ -127,6 +135,87 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
   const [autoInPlace, setAutoInPlace] = useState(false);
   const [autoOutputDir, setAutoOutputDir] = useState<string | null>(null);
   const [scanPhase, setScanPhase] = useState<"index" | "match">("match");
+  const allDocs = useDocumentsStore((s) => s.documents);
+  const [specBookDocId, setSpecBookDocId] = useState("");
+  const [calloutBusy, setCalloutBusy] = useState(false);
+  const [auditReport, setAuditReport] = useState<CalloutAuditReport | null>(null);
+
+  const readDocPageRuns = async (id: string, maxPages = 60) => {
+    const rt = docRegistry.get(id);
+    const meta = allDocs.find((d) => d.id === id);
+    if (!rt) return [];
+    const total = Math.min(meta?.pageCount ?? rt.pageLabels?.length ?? 0, maxPages);
+    const out = [];
+    for (let p = 0; p < total; p++) {
+      const runs = await rt.renderer.getPageTextRuns(p).catch(() => []);
+      out.push({ page: p, runs });
+    }
+    return out;
+  };
+
+  const runSpecCrossLink = async () => {
+    if (!activeDocId || !doc) return;
+    setCalloutBusy(true);
+    try {
+      const targetId = specBookDocId || activeDocId;
+      const targetDoc = allDocs.find((d) => d.id === targetId);
+      const specPages = await readDocPageRuns(targetId, 120);
+      const targets: SpecSectionTarget[] = indexSpecBookSections(
+        specPages,
+        targetId !== activeDocId ? (targetDoc?.path ?? targetDoc?.name) : undefined,
+      );
+      if (!targets.length) {
+        setUrlReport("No CSI specification sections (e.g. 09 29 00) found in the selected Spec Book.");
+        return;
+      }
+      const drawingPages = targetId === activeDocId ? specPages : await readDocPageRuns(activeDocId, 120);
+      const created = buildSpecBookCrossLinks({
+        pageRuns: drawingPages,
+        targets,
+        sourceDocPath: doc.path,
+        existingLinks: links.hyperlinks,
+      });
+      if (created.length > 0) {
+        const cur = useLinksStore.getState().ofDoc(activeDocId);
+        history.execute(
+          new LinksCommand(activeDocId, "Spec-Book Cross-Link", () => {
+            useLinksStore.getState().setDoc(activeDocId, {
+              places: cur.places,
+              hyperlinks: [...cur.hyperlinks, ...created],
+            });
+          }),
+        );
+      }
+      setUrlReport(`Spec-Book Cross-Link: indexed ${targets.length} sections, created ${created.length} link${created.length === 1 ? "" : "s"}.`);
+    } finally {
+      setCalloutBusy(false);
+    }
+  };
+
+  const runCalloutAudit = async () => {
+    if (!activeDocId || !doc) return;
+    setCalloutBusy(true);
+    try {
+      const labels = (await ensurePageLabels(activeDocId).catch(() => null)) ?? [];
+      const pageRuns = await readDocPageRuns(activeDocId, 120);
+      let specTargets: SpecSectionTarget[] | undefined;
+      if (specBookDocId && specBookDocId !== activeDocId) {
+        const spPages = await readDocPageRuns(specBookDocId, 120);
+        specTargets = indexSpecBookSections(spPages);
+      }
+      const report = auditBrokenCallouts({
+        pageRuns,
+        pageLabels: labels.map((l, i) => l || String(i + 1)),
+        pageCount: doc.pageCount,
+        existingLinks: links.hyperlinks,
+        places: links.places,
+        specTargets,
+      });
+      setAuditReport(report);
+    } finally {
+      setCalloutBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (!pendingAutoLink) return;
@@ -1197,6 +1286,87 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
               </button>
             </div>
             {autoOpen && autoLinkDrawer}
+            <div className="pnl-search-opts" data-testid="links-spec-audit-section">
+              <div className="pnl-toolbar">
+                <select
+                  className="pnl-inp"
+                  data-testid="links-spec-book-select"
+                  aria-label="Spec Book document"
+                  value={specBookDocId}
+                  onChange={(e) => setSpecBookDocId(e.target.value)}
+                >
+                  <option value="">Same doc (Spec Book)</option>
+                  {allDocs
+                    .filter((d) => d.id !== activeDocId)
+                    .map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name}
+                      </option>
+                    ))}
+                </select>
+                <button
+                  type="button"
+                  className="pnl-btn2 pnl-btn2--sm"
+                  data-testid="links-spec-book-run"
+                  disabled={calloutBusy || !activeDocId}
+                  onClick={() => void runSpecCrossLink()}
+                >
+                  Cross-Link Specs
+                </button>
+              </div>
+              <div className="pnl-toolbar">
+                <button
+                  type="button"
+                  className="pnl-btn2 pnl-btn2--sm"
+                  data-testid="links-callout-audit-run"
+                  disabled={calloutBusy || !activeDocId}
+                  onClick={() => void runCalloutAudit()}
+                >
+                  Callout Audit
+                </button>
+                {auditReport && (
+                  <button
+                    type="button"
+                    className="pnl-btn2 pnl-btn2--sm"
+                    data-testid="links-callout-audit-csv"
+                    onClick={() =>
+                      void saveTextViaPicker("callout-audit.csv", "csv", exportCalloutAuditCsv(auditReport), "text/csv")
+                    }
+                  >
+                    Audit CSV
+                  </button>
+                )}
+              </div>
+              {auditReport && (
+                <div data-testid="links-callout-audit-results">
+                  <div className="pnl-note" role="status" aria-live="polite">
+                    {auditReport.findings.length === 0
+                      ? `Clean: ${auditReport.checkedPages} pages, ${auditReport.checkedLinks} links checked.`
+                      : `${auditReport.missingSheetCount} missing sheet · ${auditReport.missingSpecCount} missing spec · ${auditReport.brokenLinkCount} broken link`}
+                  </div>
+                  {auditReport.findings.slice(0, 40).map((f) => (
+                    <button
+                      type="button"
+                      key={f.id}
+                      className="pnl-flag-row"
+                      title={f.detail}
+                      onClick={() => {
+                        if (!activeDocId) return;
+                        revealOnPage({
+                          docId: activeDocId,
+                          page: f.page,
+                          mode: f.rect ? "fit" : "fitPage",
+                          ...(f.rect ? { rect: { minX: f.rect.x, minY: f.rect.y, maxX: f.rect.x + f.rect.width, maxY: f.rect.y + f.rect.height } } : {}),
+                        });
+                      }}
+                    >
+                      <span className="pnl-flag-label">{f.label}</span>
+                      <span className="pnl-flag-page">p.{f.page + 1}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
             {urlReport && <div className="pnl-note" onClick={() => setUrlReport(null)}>{urlReport}</div>}
 
             {visibleLinks.length === 0 ? (

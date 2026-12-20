@@ -336,6 +336,7 @@ const NOT_SWEPT: Record<string, string> = {
   bimElementId: "linked 3D BIM element ID lives in the embedded amalgative-markups.json payload and .amed sidecar rather than standard PDF annotation dictionaries",
   bimPinId: "linked 3D Issue Pin ID lives in the embedded amalgative-markups.json payload and .amed sidecar rather than standard PDF annotation dictionaries",
   bimViewpointId: "linked 3D BCF Viewpoint ID lives in the embedded amalgative-markups.json payload and .amed sidecar rather than standard PDF annotation dictionaries",
+  costCode: "estimating cost code / CSI identifier lives in the embedded amalgative-markups.json payload and .amed sidecar rather than standard PDF annotation dictionaries",
 };
 
 for (const iface of ["MarkupStyle", "MarkupMeta"] as const) {

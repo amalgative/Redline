@@ -28,8 +28,10 @@ import { markupBounds, type Markup, type Point } from "../scene/markup";
  * rejected and the original point is returned untouched.
  */
 
+import { segmentIntersection, type ContentSegment } from "./contentPoints";
+
 /** What a snap latched onto — drives the on-canvas indicator. */
-export type SnapKind = "grid" | "end" | "mid" | "center" | "corner" | "content" | "guide";
+export type SnapKind = "grid" | "end" | "mid" | "center" | "corner" | "content" | "guide" | "intersection";
 
 /**
  * A GUIDELINE — §533's second stated behaviour, and the half that was missing:
@@ -299,6 +301,7 @@ export function snapPoint(
   cfg: SnapConfig,
   candidates: readonly Markup[] = [],
   contentPoints: readonly Point[] = [],
+  contentSegments: readonly ContentSegment[] = [],
 ): SnapResult {
   if (!cfg.grid && !cfg.markup && !cfg.content) return NO_SNAP(p);
   const tol2 = cfg.tolerance * cfg.tolerance;
@@ -317,6 +320,28 @@ export function snapPoint(
   if (best) {
     const b = best as { p: Point; kind: SnapKind };
     return { point: b.p, kind: b.kind, snapped: true };
+  }
+
+  // Computed vector & markup segment intersections (strictly below exact vertices, above guides/grid).
+  const segs: ContentSegment[] = [];
+  if (cfg.markup) {
+    for (const m of candidates) for (const g of guideLinesOf(m)) segs.push(g);
+  }
+  if (cfg.content && contentSegments.length > 0) {
+    for (const s of contentSegments) segs.push(s);
+  }
+  if (segs.length >= 2) {
+    const cap = Math.min(segs.length, 40);
+    for (let i = 0; i < cap; i++) {
+      for (let j = i + 1; j < cap; j++) {
+        const hit = segmentIntersection(segs[i]!, segs[j]!);
+        if (hit) consider(hit, "intersection");
+      }
+    }
+    if (best) {
+      const b = best as { p: Point; kind: SnapKind };
+      return { point: b.p, kind: b.kind, snapped: true };
+    }
   }
 
   /**
@@ -357,4 +382,74 @@ export function snapPoint(
   }
 
   return NO_SNAP(p);
+}
+
+export interface PolarOrOrthoOptions {
+  /** Strictly constrain to 0° / 90° / 180° / 270° (takes precedence over polar). */
+  ortho: boolean;
+  /** Snap cursor ray to multiples of `incrementDeg` when within `snapToleranceDeg`. */
+  polar: boolean;
+  /** Polar angle increment in degrees (typically 15, 30, 45, or 90). */
+  incrementDeg: number;
+  /** Catch half-angle around each polar ray in degrees (default 6°). */
+  snapToleranceDeg?: number;
+}
+
+export interface PolarOrOrthoResult {
+  point: Point;
+  snapped: boolean;
+  angleDeg?: number;
+  guide?: SnapGuide;
+}
+
+/**
+ * Constrain a drawn point relative to an `anchor` using Ortho (90° hard lock)
+ * or Polar Tracking (soft snap to multiples of `incrementDeg` with a guide ray).
+ */
+export function snapPolarOrOrtho(
+  p: Point,
+  anchor: Point,
+  opts: PolarOrOrthoOptions,
+): PolarOrOrthoResult {
+  const dx = p.x - anchor.x;
+  const dy = p.y - anchor.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 1e-6) return { point: p, snapped: false };
+
+  const rawRad = Math.atan2(dy, dx);
+  const rawDeg = ((rawRad * 180) / Math.PI + 360) % 360;
+
+  if (opts.ortho) {
+    const snappedDeg = (Math.round(rawDeg / 90) * 90) % 360;
+    const rad = (snappedDeg * Math.PI) / 180;
+    const point = { x: anchor.x + Math.cos(rad) * dist, y: anchor.y + Math.sin(rad) * dist };
+    const ext = Math.max(dist, 200);
+    return {
+      point,
+      snapped: true,
+      angleDeg: snappedDeg,
+      guide: { a: anchor, b: { x: anchor.x + Math.cos(rad) * ext, y: anchor.y + Math.sin(rad) * ext } },
+    };
+  }
+
+  if (opts.polar && opts.incrementDeg > 0) {
+    const inc = opts.incrementDeg;
+    const tol = opts.snapToleranceDeg ?? 6;
+    const nearest = Math.round(rawDeg / inc) * inc;
+    const diff = Math.abs(rawDeg - nearest);
+    if (diff <= tol || Math.abs(diff - 360) <= tol) {
+      const snappedDeg = ((nearest % 360) + 360) % 360;
+      const rad = (snappedDeg * Math.PI) / 180;
+      const point = { x: anchor.x + Math.cos(rad) * dist, y: anchor.y + Math.sin(rad) * dist };
+      const ext = Math.max(dist, 200);
+      return {
+        point,
+        snapped: true,
+        angleDeg: snappedDeg,
+        guide: { a: anchor, b: { x: anchor.x + Math.cos(rad) * ext, y: anchor.y + Math.sin(rad) * ext } },
+      };
+    }
+  }
+
+  return { point: p, snapped: false };
 }

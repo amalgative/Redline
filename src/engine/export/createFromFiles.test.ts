@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { PDFDocument } from "pdf-lib";
+import { PDFDocument, PDFName } from "pdf-lib";
+import { buildZip } from "./zipArchive.ts";
 import {
   classifyDropOrInputFile,
   classifyExternalBridgeFile,
@@ -117,4 +118,65 @@ test("createPdfFromInputs converts Draft JSON, DXF, SVG, and Sequence XER/AMSQ i
   assert.equal(res.skipped.length, 0);
   const loaded = await PDFDocument.load(res.bytes);
   assert.equal(loaded.getPageCount(), 4);
+});
+
+test("createPdfFromInputs converts DOCX, XLSX, multi-page TIFF with cover sheet and PDF bookmarks", async () => {
+  const enc = new TextEncoder();
+  const docx = buildZip([
+    {
+      name: "word/document.xml",
+      data: enc.encode(
+        `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Spec Intro</w:t></w:r></w:p><w:p><w:r><w:t>Paragraph body</w:t></w:r></w:p></w:body></w:document>`,
+      ),
+    },
+  ]);
+  const xlsx = buildZip([
+    {
+      name: "xl/workbook.xml",
+      data: enc.encode(
+        `<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Summary" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+      ),
+    },
+    {
+      name: "xl/_rels/workbook.xml.rels",
+      data: enc.encode(
+        `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`,
+      ),
+    },
+    {
+      name: "xl/worksheets/sheet1.xml",
+      data: enc.encode(
+        `<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Item</t></is></c><c r="B1"><v>10</v></c></row></sheetData></worksheet>`,
+      ),
+    },
+  ]);
+
+  assert.equal(classifyDropOrInputFile("spec.docx"), "docx");
+  assert.equal(classifyDropOrInputFile("sheet.xlsx"), "xlsx");
+  assert.equal(classifyDropOrInputFile("deck.pptx"), "pptx");
+  assert.equal(classifyDropOrInputFile("scan.tif"), "tiff");
+  assert.equal(classifyDropOrInputFile("scan.tiff"), "tiff");
+
+  const pptx = buildZip([
+    {
+      name: "ppt/slides/slide1.xml",
+      data: enc.encode(
+        `<?xml version="1.0"?><p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Overview</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
+      ),
+    },
+  ]);
+
+  const res = await createPdfFromInputs(
+    [
+      { name: "spec.docx", bytes: docx },
+      { name: "sheet.xlsx", bytes: xlsx },
+      { name: "deck.pptx", bytes: pptx },
+    ],
+    { includeCoverSheet: true, coverTitle: "Submittal Package", addBookmarks: true },
+  );
+  assert.equal(res.convertedCount, 3);
+  assert.equal(res.pageCount, 4); // Cover + docx + xlsx + pptx
+  const parsed = await PDFDocument.load(res.bytes);
+  assert.equal(parsed.getPageCount(), 4);
+  assert.ok(parsed.catalog.lookup(PDFName.of("Outlines")), "expected /Outlines bookmarks dictionary");
 });

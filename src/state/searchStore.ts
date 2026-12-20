@@ -131,6 +131,13 @@ interface SearchStore {
    *  snippet, and nothing text-shaped should ever read them by accident. */
   visualResults: VisualHit[];
   addVisualHits: (hits: VisualHit[]) => void;
+  /** Minimum similarity score (0..1) shown on canvas and in the review summary. */
+  visualMinScore: number;
+  setVisualMinScore: (minScore: number) => void;
+  /** Visual hit currently hovered on the PDF canvas. */
+  hoveredVisualId: string | null;
+  setHoveredVisualId: (id: string | null) => void;
+  setCheckedIds: (ids: Set<string>) => void;
   visualRun: VisualRun | null;
   beginVisual: (run: VisualRun, total: number) => void;
   /** Informational note for external (Recents/Folder) runs (e.g. skipped/truncated). */
@@ -172,6 +179,8 @@ export const useSearchStore = create<SearchStore>((set, get) => ({
   template: null,
   templatePreview: null,
   visualResults: [],
+  visualMinScore: 0,
+  hoveredVisualId: null,
   visualRun: null,
   externalNote: null,
 
@@ -181,6 +190,9 @@ export const useSearchStore = create<SearchStore>((set, get) => ({
   setTemplate: (template) => set({ template }),
   setTemplatePreview: (templatePreview) => set({ templatePreview }),
   addVisualHits: (hits) => set((s) => ({ visualResults: [...s.visualResults, ...hits] })),
+  setVisualMinScore: (visualMinScore) => set({ visualMinScore: Math.max(0, Math.min(0.99, visualMinScore)) }),
+  setHoveredVisualId: (hoveredVisualId) => set({ hoveredVisualId }),
+  setCheckedIds: (checked) => set({ checked: new Set(checked) }),
 
   beginVisual: (run, total) => {
     get().visualRun?.cancel();

@@ -155,6 +155,84 @@ export interface SplitPart {
   bytes: Uint8Array;
 }
 
+export interface NamedSplitGroup {
+  /** Desired base name (without `.pdf`). Sanitized and deduplicated before writing. */
+  label: string;
+  /** 0-based page indices belonging to this output PDF. */
+  pages: number[];
+}
+
+export interface NamedSplitPart {
+  /** Sanitized, deduplicated base filename (without `.pdf`). */
+  filename: string;
+  /** 1-based inclusive range spanning the group's first and last pages. */
+  from: number;
+  to: number;
+  pages: number[];
+  bytes: Uint8Array;
+}
+
+/** Sanitize a split output filename so it is safe on Windows, macOS, and Linux. */
+export function sanitizeSplitFilename(raw: string, fallback = "sheet"): string {
+  const cleaned = raw
+    .replace(/\.pdf$/i, "")
+    .replace(/[<>:"/\\|?*\u0000-\u001f]+/g, "-")
+    .replace(/\s+/g, " ")
+    .replace(/^[.\s-]+|[.\s-]+$/g, "")
+    .slice(0, 120)
+    .trim();
+  return cleaned || fallback;
+}
+
+/** Deduplicate base filenames case-insensitively by appending ` (2)`, ` (3)`, etc. */
+export function dedupeSplitFilenames(names: readonly string[]): string[] {
+  const seen = new Map<string, number>();
+  return names.map((raw, i) => {
+    const base = sanitizeSplitFilename(raw, `part-${i + 1}`);
+    const key = base.toLowerCase();
+    const count = seen.get(key) ?? 0;
+    seen.set(key, count + 1);
+    return count === 0 ? base : `${base} (${count + 1})`;
+  });
+}
+
+/**
+ * Split `srcBytes` into named PDFs according to `groups` (each carrying a label
+ * and 0-based page indices), preserving valid pages and deduplicating filenames.
+ */
+export async function splitByNamedGroups(
+  srcBytes: Uint8Array,
+  groups: readonly NamedSplitGroup[],
+): Promise<NamedSplitPart[]> {
+  const src = await PDFDocument.load(srcBytes);
+  const total = src.getPageCount();
+  const validGroups = groups
+    .map((g) => ({
+      label: g.label,
+      pages: g.pages.filter((i) => i >= 0 && i < total),
+    }))
+    .filter((g) => g.pages.length > 0);
+  if (validGroups.length === 0) return [];
+  const filenames = dedupeSplitFilenames(validGroups.map((g) => g.label));
+  const outParts: NamedSplitPart[] = [];
+  for (let i = 0; i < validGroups.length; i++) {
+    const g = validGroups[i]!;
+    const out = await PDFDocument.create();
+    const copied = await out.copyPages(src, g.pages);
+    for (const p of copied) out.addPage(p);
+    const min = Math.min(...g.pages);
+    const max = Math.max(...g.pages);
+    outParts.push({
+      filename: filenames[i]!,
+      from: min + 1,
+      to: max + 1,
+      pages: g.pages,
+      bytes: await out.save(),
+    });
+  }
+  return outParts;
+}
+
 /**
  * Split `srcBytes` into consecutive parts of at most `pagesPerFile` pages each.
  * Returns one {from,to,bytes} per part (1-based ranges for filename building).
@@ -213,4 +291,63 @@ export async function splitByFileSize(srcBytes: Uint8Array, maxBytes: number): P
     start = end;
   }
   return parts;
+}
+
+export interface NormalizePdfSheetsOptions {
+  targetWidthPt: number;
+  targetHeightPt: number;
+  /** `"fit"` scales proportionally to fill within the target sheet; `"pad"` keeps 1:1 when smaller and centers. */
+  mode: "fit" | "pad";
+  /** Swap target dimensions to landscape when `targetWidthPt < targetHeightPt`. */
+  forceLandscape?: boolean;
+  /** Optional 0-based page indices to normalize; omitted normalizes all pages. */
+  pages?: number[];
+}
+
+/**
+ * Normalize PDF sheets to a uniform target page size using `pdf-lib` `embedPage`.
+ * Supports both enlarging and shrinking content while leaving non-selected pages
+ * copied verbatim when `pages` is provided.
+ */
+export async function normalizePdfSheets(
+  srcBytes: Uint8Array,
+  opts: NormalizePdfSheetsOptions,
+): Promise<Uint8Array> {
+  const src = await PDFDocument.load(srcBytes);
+  const out = await PDFDocument.create();
+  const total = src.getPageCount();
+  const want = opts.pages ? new Set(opts.pages.filter((i) => i >= 0 && i < total)) : null;
+
+  let tw = Math.max(8, opts.targetWidthPt);
+  let th = Math.max(8, opts.targetHeightPt);
+  if (opts.forceLandscape && tw < th) {
+    [tw, th] = [th, tw];
+  }
+
+  for (let i = 0; i < total; i++) {
+    if (want && !want.has(i)) {
+      const [copied] = await out.copyPages(src, [i]);
+      out.addPage(copied);
+      continue;
+    }
+    const srcPage = src.getPage(i);
+    const { width: sw, height: sh } = srcPage.getSize();
+    const dest = out.addPage([tw, th]);
+    if (!srcPage.node.Contents()) {
+      continue;
+    }
+    const embedded = await out.embedPage(srcPage);
+    const scaleFit = Math.min(tw / Math.max(1, sw), th / Math.max(1, sh));
+    const scale = opts.mode === "pad" ? Math.min(1, scaleFit) : scaleFit;
+    const drawW = sw * scale;
+    const drawH = sh * scale;
+    dest.drawPage(embedded, {
+      x: (tw - drawW) / 2,
+      y: (th - drawH) / 2,
+      width: drawW,
+      height: drawH,
+    });
+  }
+
+  return await out.save();
 }

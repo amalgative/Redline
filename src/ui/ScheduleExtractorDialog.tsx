@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { TextRun } from "../engine/render/PdfRenderer";
 import {
+  addScheduleColumn,
   buildMarkupsFromSchedule,
+  computeNumericColumnTotals,
+  deleteScheduleColumn,
+  mergeScheduleRows,
+  promoteRowToHeader,
   scheduleToCsv,
   scheduleToTsv,
+  stripEmptyColumns,
   type ExtractedSchedule,
   type ScheduleBBox,
 } from "../engine/schedule/extractSchedules";
@@ -78,6 +84,7 @@ export function ScheduleExtractorDialog({
   onError,
 }: Props) {
   const [scope, setScope] = useState<"current" | "all">("current");
+  const [includeXlsxTotals, setIncludeXlsxTotals] = useState(true);
   const [scanning, setScanning] = useState(false);
   const [schedules, setSchedules] = useState<EditableSchedule[]>([]);
   const [selectedId, setSelectedId] = useState<string>("");
@@ -192,6 +199,7 @@ export function ScheduleExtractorDialog({
         name: s.title,
         headers: s.headers,
         rows: activeRowsFor(s),
+        includeTotals: includeXlsxTotals,
       }));
       const bytes = buildTablesXlsx(sheets);
       const defaultFile =
@@ -358,7 +366,7 @@ export function ScheduleExtractorDialog({
             </label>
             <button
               type="button"
-              className="pnl-btn pnl-btn--sm"
+              className="tool"
               disabled={scanning}
               onClick={() => void runScan(scope)}
             >
@@ -367,7 +375,7 @@ export function ScheduleExtractorDialog({
             {onPickRegion && (
               <button
                 type="button"
-                className="pnl-btn pnl-btn--sm"
+                className="tool"
                 data-testid="sched-pick-region"
                 disabled={scanning}
                 onClick={onPickRegion}
@@ -379,7 +387,7 @@ export function ScheduleExtractorDialog({
             {region && onClearRegion && (
               <button
                 type="button"
-                className="pnl-btn pnl-btn--sm"
+                className="tool"
                 data-testid="sched-clear-region"
                 disabled={scanning}
                 onClick={() => {
@@ -545,6 +553,70 @@ export function ScheduleExtractorDialog({
                     </button>
                   </div>
 
+                  <div className="dlg-row-inline--wrap" data-testid="sched-v2-tools">
+                    <button
+                      type="button"
+                      className="tool"
+                      onClick={() =>
+                        updateSelected((cur) => ({
+                          ...toEditable(addScheduleColumn(cur)),
+                          includedRows: cur.includedRows,
+                        }))
+                      }
+                    >
+                      + Column
+                    </button>
+                    <button
+                      type="button"
+                      className="tool"
+                      onClick={() =>
+                        updateSelected((cur) => ({
+                          ...toEditable(stripEmptyColumns(cur)),
+                          includedRows: cur.includedRows,
+                        }))
+                      }
+                    >
+                      Strip Empty Cols
+                    </button>
+                    <button
+                      type="button"
+                      className="tool"
+                      disabled={selected.rows.length === 0}
+                      onClick={() =>
+                        updateSelected((cur) => {
+                          const next = promoteRowToHeader(cur, 0);
+                          return { ...next, includedRows: cur.includedRows.slice(1) };
+                        })
+                      }
+                    >
+                      Promote Row 1 → Header
+                    </button>
+                    <button
+                      type="button"
+                      className="tool"
+                      disabled={selected.includedRows.filter(Boolean).length < 2}
+                      onClick={() =>
+                        updateSelected((cur) => {
+                          const checked = cur.includedRows
+                            .map((ok, idx) => (ok ? idx : -1))
+                            .filter((i) => i >= 0);
+                          const next = mergeScheduleRows(cur, checked);
+                          return { ...next, includedRows: next.rows.map(() => true) };
+                        })
+                      }
+                    >
+                      Merge Checked Rows
+                    </button>
+                    <label className="dlg-check">
+                      <input
+                        type="checkbox"
+                        checked={includeXlsxTotals}
+                        onChange={(e) => setIncludeXlsxTotals(e.target.checked)}
+                      />
+                      <span>Include =SUM totals</span>
+                    </label>
+                  </div>
+
                   <div className="sched-grid-wrap">
                     <table className="pnl-table">
                       <thead>
@@ -552,19 +624,37 @@ export function ScheduleExtractorDialog({
                           <th>Use</th>
                           {selected.headers.map((hdr, cIdx) => (
                             <th key={cIdx}>
-                              <input
-                                type="text"
-                                className="sched-cell-inp"
-                                aria-label={`Header column ${cIdx + 1}`}
-                                value={hdr}
-                                onChange={(e) => {
-                                  const val = e.target.value;
-                                  updateSelected((cur) => ({
-                                    ...cur,
-                                    headers: cur.headers.map((h, i) => (i === cIdx ? val : h)),
-                                  }));
-                                }}
-                              />
+                              <div className="dlg-row-inline">
+                                <input
+                                  type="text"
+                                  className="sched-cell-inp"
+                                  aria-label={`Header column ${cIdx + 1}`}
+                                  value={hdr}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    updateSelected((cur) => ({
+                                      ...cur,
+                                      headers: cur.headers.map((h, i) => (i === cIdx ? val : h)),
+                                    }));
+                                  }}
+                                />
+                                {selected.headers.length > 1 && (
+                                  <button
+                                    type="button"
+                                    className="pnl-flag-del"
+                                    title={`Delete column ${cIdx + 1}`}
+                                    aria-label={`Delete column ${cIdx + 1}`}
+                                    onClick={() =>
+                                      updateSelected((cur) => ({
+                                        ...toEditable(deleteScheduleColumn(cur, cIdx)),
+                                        includedRows: cur.includedRows,
+                                      }))
+                                    }
+                                  >
+                                    ×
+                                  </button>
+                                )}
+                              </div>
                             </th>
                           ))}
                           <th />
@@ -624,6 +714,24 @@ export function ScheduleExtractorDialog({
                             </td>
                           </tr>
                         ))}
+                        {(() => {
+                          const totals = computeNumericColumnTotals({
+                            headers: selected.headers,
+                            rows: activeRowsFor(selected),
+                          });
+                          if (!totals.some((t) => t !== null)) return null;
+                          return (
+                            <tr data-testid="sched-totals-row">
+                              <td><strong>Sum</strong></td>
+                              {totals.map((t, ti) => (
+                                <td key={ti}>
+                                  <strong>{t !== null ? t : ""}</strong>
+                                </td>
+                              ))}
+                              <td />
+                            </tr>
+                          );
+                        })()}
                       </tbody>
                     </table>
                   </div>
@@ -656,7 +764,7 @@ export function ScheduleExtractorDialog({
                         />
                         <button
                           type="button"
-                          className="pnl-btn pnl-btn--sm"
+                          className="tool"
                           disabled={seqBusy || !seqRoomId.trim() || !seqSheetId.trim()}
                           onClick={() => void handleLoadSequenceColumns()}
                         >
@@ -703,6 +811,10 @@ export function ScheduleExtractorDialog({
         </div>
 
         <div className="modal-foot">
+          <button type="button" className="tool" onClick={onClose}>
+            Close
+          </button>
+          <span className="spacer" />
           <button
             type="button"
             className="tool"
@@ -726,10 +838,6 @@ export function ScheduleExtractorDialog({
             onClick={() => void handleExportXlsx()}
           >
             Export .xlsx…
-          </button>
-          <span className="spacer" />
-          <button type="button" className="tool" onClick={onClose}>
-            Close
           </button>
         </div>
       </div>

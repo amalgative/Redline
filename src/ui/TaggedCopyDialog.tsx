@@ -181,7 +181,7 @@ export function TaggedCopyDialog({
           <strong>Save a Tagged Copy</strong>
           <span className="hint">{documentName}</span>
         </header>
-        <div className="modal-body">
+        <div className="modal-body dlg-body dlg-form">
           <p className="hint">
             Writes a copy of <strong>{documentName}</strong> with accessibility tags: each sheet becomes a figure
             with a description, and markups, links and form fields join the reading structure. The open document
@@ -240,7 +240,7 @@ export function TaggedCopyDialog({
               <p className="hint" data-tagcopy-yours>
                 <strong>Sheet descriptions</strong> — {DESCRIPTION_IS_YOURS}
               </p>
-              <div className="pnl-toolbar" style={{ flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
+              <div className="dlg-toolbar">
                 <button
                   type="button"
                   className="tool"
@@ -344,11 +344,11 @@ export function TaggedCopyDialog({
                       ))}
                     </div>
                     {indexed.length > PER_PAGE && (
-                      <div className="pnl-toolbar" style={{ justifyContent: "space-between", marginTop: 4 }}>
+                      <div className="dlg-toolbar">
                         <span className="hint">
                           Showing {curPage * PER_PAGE + 1}–{Math.min((curPage + 1) * PER_PAGE, indexed.length)} of {indexed.length}
                         </span>
-                        <div className="pnl-toolbar" style={{ gap: 4 }}>
+                        <div className="dlg-row-inline">
                           <button type="button" className="tool" disabled={busy || curPage <= 0} onClick={() => setSheetPage(curPage - 1)}>
                             Prev
                           </button>
@@ -375,9 +375,9 @@ export function TaggedCopyDialog({
                 </p>
               )}
 
-              <label className="frow">
+              <div className="frow">
                 <span>Expose sheet text</span>
-                <label className="pnl-check">
+                <label className="dlg-check">
                   <input
                     type="checkbox"
                     checked={exposeTextRuns || Boolean(titleBlockRect)}
@@ -386,7 +386,7 @@ export function TaggedCopyDialog({
                   />
                   <span>Tag text objects as paragraphs (/P) in content-stream order</span>
                 </label>
-              </label>
+              </div>
 
               {onPickTitleBlock && (
                 <div className="frow">
@@ -416,9 +416,9 @@ export function TaggedCopyDialog({
                 </div>
               )}
 
-              <label className="frow">
+              <div className="frow">
                 <span>Auto-Tag Structure</span>
-                <label className="pnl-check">
+                <label className="dlg-check">
                   <input
                     type="checkbox"
                     data-tagcopy-autotag
@@ -432,7 +432,7 @@ export function TaggedCopyDialog({
                   />
                   <span>Infer headings (/H1–/H3), lists, tables, reading order &amp; header/footer /Artifact</span>
                 </label>
-              </label>
+              </div>
 
               {/* ⚠⚠ THE HONEST HALF, before anything is written: what tagging does and does not do. */}
               <p className="hint" data-tagcopy-limits>

@@ -51,6 +51,8 @@ export const MacroStepSchema = z.object({
   name: z.string().min(1),
   /** ⚠ `unknown`, not a per-action schema: the conductor re-validates on replay. */
   params: z.unknown().optional(),
+  /** When true, replay and batch runs skip this step without removing it. */
+  disabled: z.boolean().optional(),
 });
 
 export const MacroSchema = z.object({
@@ -223,6 +225,8 @@ export interface StepOutcome {
   index: number;
   name: string;
   ok: boolean;
+  /** True when the step was disabled and skipped cleanly. */
+  skipped?: boolean;
   /** Present when `ok` is false. */
   error?: string;
 }
@@ -294,6 +298,10 @@ export async function replayMacro(macro: Macro, opts: ReplayOptions = {}): Promi
       for (let i = 0; i < macro.steps.length; i++) {
         const step = macro.steps[i];
         opts.onStep?.(i, step);
+        if (step.disabled) {
+          outcomes.push({ index: i, name: step.name, ok: true, skipped: true });
+          continue;
+        }
 
         // ⚠⚠⚠ BEFORE the dispatch, and this ordering is the whole point. The
         // sentinel is a legal string that passes every schema, so a step that

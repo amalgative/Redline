@@ -4,6 +4,7 @@ import { useEditTextStore } from "../../state/editTextStore";
 import { useEditParagraphStore, type ParagraphSelection } from "../../state/editParagraphStore";
 import { measureReflow, pageTextLines, paragraphText, proposeParagraph, reflowParagraphBytes, reflowParagraphBytesInFont, type PageTextLine } from "./paragraph";
 import { prepareInstalledFace, suggestFamiliesForFontName } from "./editTextRun";
+import type { TextRunStyleOverride } from "./pageText";
 
 /**
  * §45.2 — Edit Paragraph as operations on an OPEN document (`editTextRun.ts`'s split: the
@@ -114,8 +115,8 @@ export async function suggestParagraphFamilies(s: ParagraphSelection): Promise<s
  * ⚠⚠ The lines are read AGAIN from the current bytes and must still say what the dialog
  * showed — `applyTextEdit`'s rule: anything else means the document changed underneath.
  */
-export async function applyParagraphEdit(s: ParagraphSelection, shown: string, text: string): Promise<ParagraphApply> {
-  return applyParagraph(s, shown, text, null);
+export async function applyParagraphEdit(s: ParagraphSelection, shown: string, text: string, style?: TextRunStyleOverride): Promise<ParagraphApply> {
+  return applyParagraph(s, shown, text, null, style);
 }
 
 /** Path 2 — re-wrap the paragraph in an installed fallback `family` when its own font lacks glyphs. */
@@ -124,8 +125,9 @@ export async function applyParagraphEditInFont(
   shown: string,
   text: string,
   family: string,
+  style?: TextRunStyleOverride,
 ): Promise<ParagraphApply> {
-  return applyParagraph(s, shown, text, family);
+  return applyParagraph(s, shown, text, family, style);
 }
 
 async function applyParagraph(
@@ -133,10 +135,12 @@ async function applyParagraph(
   shown: string,
   text: string,
   family: string | null,
+  style?: TextRunStyleOverride,
 ): Promise<ParagraphApply> {
   const rt = docRegistry.get(s.docId);
   if (!rt) return { ok: false, message: "That document is not open." };
-  if (text === shown) return { ok: false, message: "The text is unchanged." };
+  const hasStyle = style?.fontSize !== undefined || style?.colorHex !== undefined;
+  if (text === shown && !hasStyle) return { ok: false, message: "The text is unchanged." };
   if (!text.trim().length) return { ok: false, message: "Type the new text. To remove text, use Erase Content." };
   const got = await linesOf(s.docId, s.page);
   if (!got.ok) return got;
@@ -148,11 +152,11 @@ async function applyParagraph(
   const lineIds = s.lines.map((l) => l.id);
   let r;
   if (family === null) {
-    r = await reflowParagraphBytes(new Uint8Array(before), s.page, lineIds, text);
+    r = await reflowParagraphBytes(new Uint8Array(before), s.page, lineIds, text, style);
   } else {
     const prep = await prepareInstalledFace(family, s.lines[0]?.fontName ?? "");
     if (!prep.ok) return { ok: false, message: prep.message };
-    r = await reflowParagraphBytesInFont(new Uint8Array(before), s.page, lineIds, text, prep.bytes);
+    r = await reflowParagraphBytesInFont(new Uint8Array(before), s.page, lineIds, text, prep.bytes, style);
   }
   if (!r.ok) {
     if (r.missing && family) {

@@ -191,12 +191,32 @@ export function ToolsPanel({ api }: { api: DockviewPanelApi }) {
     .filter(Boolean)
     .join(" ");
 
+  const onToolbarKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const buttons = [...(ref.current?.querySelectorAll<HTMLButtonElement>("button.tool-btn") ?? [])];
+    if (!buttons.length) return;
+    const prevKeys = orientation === "horizontal" ? ["ArrowLeft"] : ["ArrowUp"];
+    const nextKeys = orientation === "horizontal" ? ["ArrowRight"] : ["ArrowDown"];
+    const cur = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const activeIdx = cur >= 0 ? cur : 0;
+    let next = -1;
+    if (nextKeys.includes(e.key)) next = (activeIdx + 1) % buttons.length;
+    else if (prevKeys.includes(e.key)) next = (activeIdx - 1 + buttons.length) % buttons.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = buttons.length - 1;
+    if (next >= 0 && buttons[next]) {
+      e.preventDefault();
+      buttons[next]!.focus();
+    }
+  };
+
   return (
     <div
       ref={ref}
       className={panelClasses}
       role="toolbar"
       aria-label="Tools"
+      aria-orientation={orientation}
+      onKeyDown={onToolbarKeyDown}
       onContextMenu={bgMenu.open}
     >
       {groups.map((group, gi) => (

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { confirmAction } from "../../state/confirmStore";
-import { useProfilesStore, type Profile } from "../../state/profilesStore";
+import { STARTER_WORKSPACE_PRESETS, useProfilesStore, type Profile } from "../../state/profilesStore";
 import type { PanelId } from "../shell/ShellContext";
 import { TOGGLEABLE } from "../shell/dockLayout";
 import { ProfileCreator } from "../ProfileCreator";
@@ -68,6 +68,25 @@ export function ProfilesSettings() {
           </span>
         </div>
       ))}
+
+      <h4>Starter workspace presets</h4>
+      <p className="hint">
+        Save and apply a ready-made multi-panel layout tailored to your workflow.
+      </p>
+      <div className="pnl-btnrow pnl-btnrow--wrap" data-testid="starter-workspace-presets">
+        {STARTER_WORKSPACE_PRESETS.map((preset) => (
+          <button
+            key={preset.id}
+            type="button"
+            className="tool"
+            data-testid={`starter-profile-${preset.id}`}
+            title={preset.description}
+            onClick={() => useProfilesStore.getState().saveStarterPreset(preset.id)}
+          >
+            + {preset.name}
+          </button>
+        ))}
+      </div>
 
       <h4>Save current workspace</h4>
       <div className="frow">

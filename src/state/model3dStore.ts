@@ -1,9 +1,11 @@
 import { create } from "zustand";
+import type { BimRoomInfo } from "../engine/model3d/roomLink";
 import {
   DEFAULT_SECTION_STATE,
   type Model3DEntry,
   type Model3DPersistedState,
   type Model3DPin,
+  type PersistedClashStatus,
 } from "../engine/model3d/section";
 
 const EMPTY_ENTRY: Model3DEntry = {
@@ -16,6 +18,9 @@ const EMPTY_ENTRY: Model3DEntry = {
 
 interface Model3DStoreState {
   byDoc: Record<string, Model3DPersistedState>;
+  /** Transient loaded 3D BIM rooms (`IfcSpace` / `.ambd` rooms / storeys) per document. */
+  activeRoomsByDoc: Record<string, BimRoomInfo[]>;
+  setActiveRooms: (docId: string, rooms: BimRoomInfo[]) => void;
   ofDoc: (docId: string | null) => Model3DPersistedState | undefined;
   entryOf: (docId: string | null, modelKey: string) => Model3DEntry;
   setDoc: (docId: string, state: Model3DPersistedState) => void;
@@ -23,6 +28,7 @@ interface Model3DStoreState {
   addPin: (docId: string, modelKey: string, pin: Model3DPin) => void;
   updatePin: (docId: string, modelKey: string, pinId: string, patch: Partial<Model3DPin>) => void;
   removePin: (docId: string, modelKey: string, pinId: string) => void;
+  setClashStatus: (docId: string, modelKey: string, clashId: string, status: PersistedClashStatus) => void;
   clearDoc: (docId: string) => void;
 }
 
@@ -39,6 +45,7 @@ function isEmptyEntry(entry: Model3DEntry): boolean {
     entry.viewpoints.length === 0 &&
     (entry.sheetLinks?.length ?? 0) === 0 &&
     (entry.pins?.length ?? 0) === 0 &&
+    Object.keys(entry.clashStatuses ?? {}).length === 0 &&
     !hasSection &&
     entry.projection === "perspective"
   );
@@ -46,6 +53,9 @@ function isEmptyEntry(entry: Model3DEntry): boolean {
 
 export const useModel3DStore = create<Model3DStoreState>((set, get) => ({
   byDoc: {},
+  activeRoomsByDoc: {},
+  setActiveRooms: (docId, rooms) =>
+    set((st) => ({ activeRoomsByDoc: { ...st.activeRoomsByDoc, [docId]: rooms } })),
   ofDoc: (docId) => (docId ? get().byDoc[docId] : undefined),
   entryOf: (docId, modelKey) =>
     (docId && modelKey ? get().byDoc[docId]?.[modelKey] : undefined) ?? EMPTY_ENTRY,
@@ -83,6 +93,13 @@ export const useModel3DStore = create<Model3DStoreState>((set, get) => ({
     const cur = get().entryOf(docId, modelKey);
     const pins = (cur.pins ?? []).filter((p) => p.id !== pinId);
     get().setModelEntry(docId, modelKey, { ...cur, pins });
+  },
+  setClashStatus: (docId, modelKey, clashId, status) => {
+    const cur = get().entryOf(docId, modelKey);
+    get().setModelEntry(docId, modelKey, {
+      ...cur,
+      clashStatuses: { ...(cur.clashStatuses ?? {}), [clashId]: status },
+    });
   },
   clearDoc: (docId) =>
     set((st) => {

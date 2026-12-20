@@ -1,7 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSettingsStore } from "../../state/settingsStore";
-import { checkServerInfo, useServerAuthStore } from "../../state/serverAuthStore";
+import { checkServerInfo, tokenForServer, useServerAuthStore } from "../../state/serverAuthStore";
 import { describeCloudCapabilities } from "../../ipc/serverAuthClient";
+import {
+  addCloudProjectLink,
+  createCloudProject,
+  deleteCloudProject,
+  fetchCloudAuditEvents,
+  fetchCloudMe,
+  fetchCloudNotifications,
+  fetchCloudProjectLinks,
+  fetchCloudProjects,
+  isCloudOrgOwner,
+  markCloudNotificationRead,
+  openCloudBillingSession,
+  removeCloudProjectLink,
+  subscribeCloudNotificationStream,
+  updateCloudOrg,
+  type CloudMeResponse,
+  type CloudOrg,
+  type CloudProject,
+} from "../../ipc/cloudClient";
 import { serverBase } from "../../ipc/huddleClient";
 import { Toggle } from "../common/Toggle";
 import { PanelMenu, usePanelMenu } from "./panelMenu";
@@ -30,8 +49,40 @@ import {
 } from "../../engine/collab/projectHubInbox";
 import { defaultSequenceServerUrl, loadStoredSequenceTarget, saveStoredSequenceTarget, tokenForSequenceServer } from "../SendToSequenceDialog";
 import { collectMentionsForUser, countUnreadMentions, type MentionInboxItem } from "../../engine/collab/mentionInbox";
+import { useMentionInboxStore } from "../../state/mentionInboxStore";
+import { useProjectWorkspaceStore } from "../../state/projectWorkspaceStore";
+import { useSetsStore } from "../../state/setsStore";
+import {
+  amprojAppBadge,
+  buildAmprojJumpUrl,
+  parseAmproj,
+  serializeAmproj,
+} from "../../engine/interop/amproj";
+import {
+  buildSignedAuditBundle,
+  buildSignedAuditReportPdf,
+  exportSignedAuditCsv,
+  exportSignedAuditJson,
+  verifyAuditBundleHashChain,
+  type OrgAuditRecord,
+} from "../../engine/collab/auditLogExport";
+import { openSuiteUrl, pickSaveAnyFile, writeFileBytes } from "../../ipc/commands";
+import { buildReviewStream, filterReviewStream, type ReviewStreamScope } from "../../engine/collab/reviewStream";
+import { addReply } from "../../engine/scene/replyThread";
+import { ModifyMarkupsCommand } from "../../engine/commands/markupCommands";
+import { history } from "../../engine/commands/history";
+import { newId } from "../../engine/scene/markup";
+import {
+  DISCIPLINES,
+  buildSignoffCoverPdf,
+  type DisciplineSignoffRecord,
+  type SignoffDiscipline,
+  type SignoffStatus,
+} from "../../engine/interop/disciplineSignoff";
 import {
   buildCollabHandoffUrls,
+  buildServerResourceOpenUrl,
+  parseCollabHandoffUrl,
   readSavedGuestName,
   saveGuestName,
   takePendingCollabHandoff,
@@ -39,7 +90,7 @@ import {
   type CollabHandoffTarget,
 } from "../../engine/interop/collabHandoff";
 
-type CollabTab = "huddles" | "planroom" | "server";
+type CollabTab = "huddles" | "planroom" | "review" | "server";
 
 /**
  * The Collaboration panel host — unifies Huddles, Plan Room, and Server Account
@@ -74,36 +125,110 @@ export function CollabPanel() {
   const [mentionsOpen, setMentionsOpen] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
   const [hubOpen, setHubOpen] = useState(true);
+  const [cloudOrg, setCloudOrg] = useState<CloudOrg | null>(null);
+  const [cloudActor, setCloudActor] = useState<CloudMeResponse["actor"] | null>(null);
+  const [cloudProjects, setCloudProjects] = useState<CloudProject[]>([]);
+  const [cloudSseState, setCloudSseState] = useState<"off" | "connecting" | "live" | "error">("off");
+  const [orgDisplayDraft, setOrgDisplayDraft] = useState("");
+  const [newProjectName, setNewProjectName] = useState("");
+  const [cloudOwnerStatus, setCloudOwnerStatus] = useState<string | null>(null);
+  const [cloudOwnerBusy, setCloudOwnerBusy] = useState(false);
+  const cloudMentions = useMentionInboxStore((s) => s.cloudMentions);
+  const upsertCloudMention = useMentionInboxStore((s) => s.upsertCloudMention);
+  const setCloudMentions = useMentionInboxStore((s) => s.setCloudMentions);
+  const clearCloudMentions = useMentionInboxStore((s) => s.clearCloudMentions);
+  const authSessions = useServerAuthStore((s) => s.sessions);
   const [hubFilter, setHubFilter] = useState<ProjectHubInboxFilter>("all");
+  const [reviewScope, setReviewScope] = useState<ReviewStreamScope>("all");
+  const [reviewQuery, setReviewQuery] = useState("");
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const shell = useShell();
   const signatureEnvelopes = useSignatureRequestStore((s) => s.envelopes);
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
-  const activeMarkups = useSceneStore((s) => (activeDocId ? s.scenes[activeDocId]?.markups : undefined) ?? EMPTY_SCENE.markups);
-  const [seenMentionIds, setSeenMentionIds] = useState<string[]>(() => {
-    try {
-      const raw = typeof localStorage !== "undefined" ? localStorage.getItem("amalgative-seen-mentions-v1") : null;
-      if (!raw) return [];
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string").slice(-500) : [];
-    } catch {
-      return [];
-    }
+  const signoffStorageKey = activeDocId ? `redline.signoff.v1:${activeDocId}` : null;
+  const [signoffRecords, setSignoffRecords] = useState<Record<SignoffDiscipline, DisciplineSignoffRecord>>(() => {
+    const base = {} as Record<SignoffDiscipline, DisciplineSignoffRecord>;
+    for (const d of DISCIPLINES) base[d] = { discipline: d, status: "pending", by: "", at: 0 };
+    return base;
   });
+  const [signoffNote, setSignoffNote] = useState<string | null>(null);
   useEffect(() => {
-    try {
-      if (typeof localStorage !== "undefined") {
-        localStorage.setItem("amalgative-seen-mentions-v1", JSON.stringify(seenMentionIds.slice(-500)));
+    const base = {} as Record<SignoffDiscipline, DisciplineSignoffRecord>;
+    for (const d of DISCIPLINES) base[d] = { discipline: d, status: "pending", by: "", at: 0 };
+    if (signoffStorageKey) {
+      try {
+        const raw = localStorage.getItem(signoffStorageKey);
+        if (raw) {
+          const parsed = JSON.parse(raw) as Partial<Record<SignoffDiscipline, DisciplineSignoffRecord>>;
+          for (const d of DISCIPLINES) {
+            if (parsed[d] && typeof parsed[d] === "object") {
+              base[d] = { ...base[d], ...parsed[d], discipline: d };
+            }
+          }
+        }
+      } catch {
+        /* ignore malformed localStorage */
       }
-    } catch {
-      /* ignore storage quota failures */
     }
-  }, [seenMentionIds]);
+    setSignoffRecords(base);
+  }, [signoffStorageKey]);
+  const updateSignoff = (d: SignoffDiscipline, status: SignoffStatus) => {
+    const next = {
+      ...signoffRecords,
+      [d]: {
+        discipline: d,
+        status,
+        by: guestName.trim() || "Reviewer",
+        at: status === "pending" ? 0 : Date.now(),
+      },
+    };
+    setSignoffRecords(next);
+    if (signoffStorageKey) {
+      try {
+        localStorage.setItem(signoffStorageKey, JSON.stringify(next));
+      } catch {
+        /* ignore quota */
+      }
+    }
+  };
+  const exportStandaloneSignoffPdf = async () => {
+    const docName = useDocumentsStore.getState().documents.find((d) => d.id === activeDocId)?.name ?? "Sheet Set";
+    const bytes = await buildSignoffCoverPdf({
+      projectTitle: docName,
+      fileName: docName,
+      records: signoffRecords,
+    });
+    const fileName = `${docName.replace(/\.pdf$/i, "")}-signoff-cover.pdf`;
+    if (hasTauri()) {
+      const outPath = await pickSaveAnyFile(fileName);
+      if (!outPath) return;
+      await writeFileBytes(outPath, bytes);
+    } else {
+      const blob = new Blob([new Uint8Array(bytes)], { type: "application/pdf" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+    setSignoffNote("Exported Approval Cover Sheet PDF.");
+  };
+  const activeMarkups = useSceneStore((s) => (activeDocId ? s.scenes[activeDocId]?.markups : undefined) ?? EMPTY_SCENE.markups);
+  const seenMentionIds = useMentionInboxStore((s) => s.seenIds);
+  const markMentionSeen = useMentionInboxStore((s) => s.markSeen);
+  const markAllMentionsSeen = useMentionInboxStore((s) => s.markAllSeen);
   const [seqServer, setSeqServer] = useState(() => loadStoredSequenceTarget().serverUrl || defaultSequenceServerUrl());
   const [seqRoomId, setSeqRoomId] = useState(() => loadStoredSequenceTarget().roomId);
   const [seqSheetId, setSeqSheetId] = useState(() => loadStoredSequenceTarget().sheetId);
   const [seqBusy, setSeqBusy] = useState(false);
   const [seqStatus, setSeqStatus] = useState<string | null>(null);
   const [seqError, setSeqError] = useState<string | null>(null);
+  const projManifest = useProjectWorkspaceStore((s) => s.manifest);
+  const projDirty = useProjectWorkspaceStore((s) => s.dirty);
+  const projInputRef = useRef<HTMLInputElement | null>(null);
+  const [auditStatus, setAuditStatus] = useState<string | null>(null);
+  const [auditBusy, setAuditBusy] = useState(false);
 
   // Auto-focus the tab whose session just entered "in" state.
   useEffect(() => {
@@ -132,6 +257,11 @@ export function CollabPanel() {
           ...(target.markupId ? { markupId: target.markupId } : {}),
           ...(target.pinId ? { pinId: target.pinId } : {}),
         });
+      }
+      if (target.kind === "connect") {
+        setTab("server");
+        if (target.server) void checkServerInfo(serverBase(target.server));
+        return;
       }
       if (target.kind === "planroom" || target.kind === "punch") {
         setTab("planroom");
@@ -245,8 +375,99 @@ export function CollabPanel() {
     if (planroomPhase === "in" && planroomChat.length > 0 && planroomMe) {
       sources.push({ sourceKind: "planroom", roomName: planroomSummary?.title || "Plan Room", messages: planroomChat });
     }
-    return collectMentionsForUser(sources, me);
-  }, [huddlePhase, huddleChat, huddleMe, huddleState, planroomPhase, planroomChat, planroomMe, planroomSummary]);
+    const local = collectMentionsForUser(sources, me);
+    const byId = new Map<string, MentionInboxItem>();
+    for (const item of local) byId.set(item.id, item);
+    for (const item of cloudMentions) byId.set(item.id, item);
+    return [...byId.values()].sort((a, b) => b.ts - a.ts);
+  }, [huddlePhase, huddleChat, huddleMe, huddleState, planroomPhase, planroomChat, planroomMe, planroomSummary, cloudMentions]);
+
+  const activeCloudServer = useMemo(() => {
+    const candidates = [...new Set([
+      currentHuddleSession()?.base,
+      currentPlanroomSession()?.base,
+      ...Object.keys(authSessions),
+    ].filter((u): u is string => !!u).map(serverBase))];
+    return (
+      candidates.find((u) => serverInfos[u]?.capabilities?.cloud?.clientApi === true && !!authSessions[u]?.token) ??
+      null
+    );
+  }, [serverInfos, authSessions, huddlePhase, planroomPhase]);
+
+  useEffect(() => {
+    if (!activeCloudServer) {
+      setCloudOrg(null);
+      setCloudActor(null);
+      setCloudProjects([]);
+      setCloudSseState("off");
+      clearCloudMentions();
+      return;
+    }
+    const token = tokenForServer(activeCloudServer);
+    if (!token) return;
+    const ctrl = new AbortController();
+    let cancelled = false;
+    setCloudSseState("connecting");
+
+    void (async () => {
+      const me = await fetchCloudMe(activeCloudServer, token);
+      if (cancelled) return;
+      if (me) {
+        setCloudOrg(me.org);
+        setCloudActor(me.actor);
+        setOrgDisplayDraft(me.org.displayName);
+        const projects = me.projects?.length ? me.projects : await fetchCloudProjects(activeCloudServer, token, me.org.orgId);
+        if (!cancelled) setCloudProjects(projects);
+        const notes = await fetchCloudNotifications(activeCloudServer, token, { unreadOnly: true, orgId: me.org.orgId });
+        if (!cancelled) {
+          setCloudMentions(
+            notes.map((n) => ({
+              id: `cloud:${n.id}`,
+              sourceKind: "cloud",
+              roomName: n.resourceKind,
+              sender: n.actor,
+              text: n.excerpt,
+              ts: n.at,
+              cloudNotificationId: n.id,
+              cloudServer: activeCloudServer,
+              projectId: n.projectId,
+              resourceKind: n.resourceKind,
+              resourceId: n.resourceId,
+            })),
+          );
+        }
+        void subscribeCloudNotificationStream({
+          server: activeCloudServer,
+          token,
+          orgId: me.org.orgId,
+          signal: ctrl.signal,
+          onConnected: () => !cancelled && setCloudSseState("live"),
+          onError: () => !cancelled && setCloudSseState("error"),
+          onMention: (n) => {
+            if (cancelled) return;
+            upsertCloudMention({
+              id: `cloud:${n.id}`,
+              sourceKind: "cloud",
+              roomName: n.resourceKind,
+              sender: n.actor,
+              text: n.excerpt,
+              ts: n.at,
+              cloudNotificationId: n.id,
+              cloudServer: activeCloudServer,
+              projectId: n.projectId,
+              resourceKind: n.resourceKind,
+              resourceId: n.resourceId,
+            });
+          },
+        });
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      ctrl.abort();
+    };
+  }, [activeCloudServer, clearCloudMentions, setCloudMentions, upsertCloudMention]);
 
   const unreadMentionCount = useMemo(
     () => countUnreadMentions(mentionItems, seenMentionIds),
@@ -357,18 +578,36 @@ export function CollabPanel() {
   };
 
   const handleMentionJump = (item: MentionInboxItem) => {
-    setSeenMentionIds((prev) => (prev.includes(item.id) ? prev : [...prev, item.id]));
+    markMentionSeen(item.id);
+    if (item.sourceKind === "cloud") {
+      if (item.cloudServer && item.cloudNotificationId) {
+        const tok = tokenForServer(item.cloudServer);
+        if (tok) void markCloudNotificationRead(item.cloudServer, tok, item.cloudNotificationId, cloudOrg?.orgId);
+      }
+      if (item.resourceKind === "huddle") setTab("huddles");
+      else if (item.resourceKind === "planroom") setTab("planroom");
+      return;
+    }
+    const msgId = item.messageId ?? item.id;
     if (item.sourceKind === "huddle") {
       setTab("huddles");
-      if (item.refDocId) void jumpToHuddleChatRef(item.refDocId, item.refPage);
+      if (item.refDocId) void jumpToHuddleChatRef(item.refDocId, item.refPage, item.markupId);
     } else {
       setTab("planroom");
-      if (item.refDocId) void jumpToPlanroomChatRef(item.refDocId, item.refPage);
+      if (item.refDocId) void jumpToPlanroomChatRef(item.refDocId, item.refPage, item.markupId);
     }
+    window.setTimeout(() => {
+      bus.emit("collab:highlightMessage", { roomKind: item.sourceKind === "huddle" ? "huddle" : "planroom", messageId: msgId });
+    }, 60);
   };
 
   const handlePullSequencePdf = async () => {
-    const srv = seqServer.trim() || defaultSequenceServerUrl();
+    const pairedFallback =
+      currentPlanroomSession()?.base ||
+      currentHuddleSession()?.base ||
+      Object.keys(authSessions)[0] ||
+      defaultSequenceServerUrl();
+    const srv = seqServer.trim() || pairedFallback;
     const roomId = seqRoomId.trim();
     const sheetId = seqSheetId.trim();
     if (!roomId || !sheetId) {
@@ -391,6 +630,13 @@ export function CollabPanel() {
       const docTitle = `${(model.title || "Sequence Schedule").replace(/[^\w.-]+/g, "_")}.pdf`;
       saveStoredSequenceTarget({ serverUrl: srv, roomId, sheetId });
       bus.emit("document:openBytes", { name: docTitle, bytes: ab });
+      const wsSt = useProjectWorkspaceStore.getState();
+      if (wsSt.manifest) {
+        wsSt.logActivity({
+          app: "sequence",
+          summary: `Pulled ${model.tasks.length} schedule tasks into ${docTitle}`,
+        });
+      }
       setSeqStatus(`Opened ${model.tasks.length} schedule tasks as ${docTitle}.`);
     } catch (e) {
       setSeqError(e instanceof Error ? e.message : String(e));
@@ -480,11 +726,535 @@ export function CollabPanel() {
           )}
         </div>
       ) : null}
+      {activeCloudBadges.length > 0 && (
+        <div className="collab-cloud-banner" data-testid="collab-cloud-banner">
+          <strong>Amalgative Cloud</strong>
+          <span className="hint">{activeCloudBadges.join(" · ")}</span>
+        </div>
+      )}
+      <details className="pnl-collapsible" data-testid="collab-amproj-workspace">
+        <summary className="pnl-subhead">
+          Project Workspace (.amproj){projManifest ? ` · ${projManifest.name}${projDirty ? "*" : ""}` : ""}
+        </summary>
+        <div className="pnl-btnrow pnl-btnrow--wrap">
+          <button
+            type="button"
+            className="pnl-btn2 pnl-btn2--sm"
+            data-testid="amproj-new-btn"
+            onClick={() => {
+              const activeDoc = useDocumentsStore.getState().getActive();
+              useProjectWorkspaceStore.getState().newProject({
+                name: activeDoc ? activeDoc.name.replace(/\.[^.]+$/, "") : "New Project",
+                ...(activeCloudServer ? { serverUrl: activeCloudServer } : {}),
+              });
+            }}
+          >
+            New
+          </button>
+          <button
+            type="button"
+            className="pnl-btn2 pnl-btn2--sm"
+            data-testid="amproj-open-btn"
+            onClick={() => projInputRef.current?.click()}
+          >
+            Open…
+          </button>
+          <input
+            ref={projInputRef}
+            type="file"
+            accept=".amproj,.json,application/json"
+            className="pnl-hidden-file"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (!file) return;
+              void file.text().then((txt) => {
+                const parsed = parseAmproj(txt);
+                if (parsed) useProjectWorkspaceStore.getState().loadManifest(parsed, null);
+              });
+            }}
+          />
+          {projManifest && (
+            <>
+              <button
+                type="button"
+                className="pnl-btn2 pnl-btn2--sm"
+                data-testid="amproj-save-btn"
+                onClick={() => {
+                  void (async () => {
+                    const name = `${projManifest.name.replace(/[^a-zA-Z0-9._-]+/g, "_")}.amproj`;
+                    const target = await pickSaveAnyFile(name);
+                    if (!target) return;
+                    await writeFileBytes(target, new TextEncoder().encode(serializeAmproj(projManifest)), "application/json");
+                    useProjectWorkspaceStore.getState().markSaved(target);
+                  })();
+                }}
+              >
+                Save…
+              </button>
+              <button
+                type="button"
+                className="pnl-btn2 pnl-btn2--sm"
+                data-testid="amproj-link-doc-btn"
+                onClick={() => {
+                  const doc = useDocumentsStore.getState().getActive();
+                  if (!doc) return;
+                  useProjectWorkspaceStore.getState().addAsset({
+                    kind: "redline-pdf",
+                    name: doc.name,
+                    ...(doc.path ? { path: doc.path } : {}),
+                  });
+                }}
+              >
+                + Doc
+              </button>
+              <button
+                type="button"
+                className="pnl-btn2 pnl-btn2--sm"
+                onClick={() => {
+                  const openSet = useSetsStore.getState().set;
+                  if (!openSet) return;
+                  useProjectWorkspaceStore.getState().addAsset({
+                    kind: "redline-set",
+                    name: `${openSet.name}.amset`,
+                    ...(openSet.path ? { path: openSet.path } : {}),
+                  });
+                }}
+              >
+                + Set
+              </button>
+            </>
+          )}
+        </div>
+        {projManifest && projManifest.assets.length > 0 ? (
+          <div className="pnl-list">
+            {projManifest.assets.map((asset) => {
+              const jumpUrl = buildAmprojJumpUrl(asset, projManifest);
+              return (
+                <div key={asset.id} className="sigreq-row">
+                  <button
+                    type="button"
+                    className="collab-mention-row"
+                    onClick={() => {
+                      if (jumpUrl) {
+                        if (hasTauri()) void openSuiteUrl(jumpUrl);
+                        else window.open(jumpUrl, "_blank", "noopener");
+                      } else if (asset.kind === "redline-pdf") {
+                        const match = useDocumentsStore.getState().documents.find((d) => d.path === asset.path || d.name === asset.name);
+                        if (match) bus.emit("document:focus", { docId: match.id });
+                      }
+                    }}
+                  >
+                    <span><strong>[{amprojAppBadge(asset.kind)}]</strong> {asset.name}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="pnl-btn2 pnl-btn2--sm"
+                    aria-label={`Remove ${asset.name}`}
+                    onClick={() => useProjectWorkspaceStore.getState().removeAsset(asset.id)}
+                  >
+                    ×
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="hint">Link Redline Sets, Draft CAD/BIM, Sequence schedules, and Cloud rooms into one manifest.</p>
+        )}
+      </details>
+
+      <details className="pnl-collapsible" data-testid="collab-audit-export">
+        <summary className="pnl-subhead">Organization Audit Log</summary>
+        <div className="pnl-btnrow pnl-btnrow--wrap">
+          {(["json", "csv", "pdf"] as const).map((fmt) => (
+            <button
+              key={fmt}
+              type="button"
+              className="pnl-btn2 pnl-btn2--sm"
+              disabled={auditBusy}
+              data-testid={`collab-audit-export-${fmt}`}
+              onClick={() => {
+                void (async () => {
+                  setAuditBusy(true);
+                  setAuditStatus(null);
+                  try {
+                    const records: Omit<OrgAuditRecord, "entryHash">[] = [
+                      ...huddleChat.map((m) => ({
+                        ts: m.at,
+                        source: "huddle" as const,
+                        actor: m.senderName || m.sender,
+                        action: "chat",
+                        detail: m.body,
+                      })),
+                      ...planroomChat.map((m) => ({
+                        ts: m.at,
+                        source: "planroom" as const,
+                        actor: m.senderName || m.sender,
+                        action: "chat",
+                        detail: m.body,
+                      })),
+                      ...(projManifest?.activity ?? []).map((a) => ({
+                        ts: a.ts,
+                        source: (a.app === "cloud" ? "cloud" : "workspace") as OrgAuditRecord["source"],
+                        actor: a.actor || "local",
+                        action: a.app,
+                        detail: a.summary,
+                      })),
+                    ];
+                    if (activeCloudServer) {
+                      const tok = tokenForServer(activeCloudServer);
+                      if (tok) {
+                        const cloud = await fetchCloudAuditEvents(activeCloudServer, tok, { orgId: cloudOrg?.orgId });
+                        for (const ev of cloud.events) {
+                          records.push({ ts: ev.ts, source: "cloud", actor: ev.actor, action: ev.action, detail: ev.detail });
+                        }
+                      }
+                    }
+                    const bundle = await buildSignedAuditBundle(cloudOrg?.displayName ?? projManifest?.name ?? "Amalgative Workspace", records);
+                    const verified = await verifyAuditBundleHashChain(bundle);
+                    const baseName = `audit-log-${new Date().toISOString().slice(0, 10)}.${fmt}`;
+                    const target = await pickSaveAnyFile(baseName);
+                    if (!target) return;
+                    if (fmt === "json") {
+                      await writeFileBytes(target, new TextEncoder().encode(exportSignedAuditJson(bundle)), "application/json");
+                    } else if (fmt === "csv") {
+                      await writeFileBytes(target, new TextEncoder().encode(exportSignedAuditCsv(bundle)), "text/csv");
+                    } else {
+                      const pdfBytes = await buildSignedAuditReportPdf(bundle);
+                      await writeFileBytes(target, pdfBytes, "application/pdf");
+                    }
+                    setAuditStatus(`Exported ${bundle.entryCount} entries${verified ? " · ✓ chain verified" : ""} (root ${bundle.chainRootSha256.slice(0, 10)}…).`);
+                  } catch (e) {
+                    setAuditStatus(e instanceof Error ? e.message : String(e));
+                  } finally {
+                    setAuditBusy(false);
+                  }
+                })();
+              }}
+            >
+              Export {fmt.toUpperCase()}
+            </button>
+          ))}
+        </div>
+        {auditStatus ? <p className="hint">{auditStatus}</p> : null}
+      </details>
+
+      {cloudOrg && (() => {
+        const isOwner = isCloudOrgOwner(cloudOrg, cloudActor);
+        const prSess = currentPlanroomSession();
+        const huSess = currentHuddleSession();
+        const activeRoomInfo = prSess
+          ? {
+              kind: "planroom" as const,
+              server: prSess.base,
+              id: prSess.planroomId,
+              code: useSettingsStore.getState().settings.collab.planrooms.find((p) => p.planroomId === prSess.planroomId)?.code ?? "",
+              label: planroomSummary?.title || "Plan Room",
+            }
+          : huSess
+            ? {
+                kind: "huddle" as const,
+                server: huSess.base,
+                id: huSess.huddleId,
+                code: useSettingsStore.getState().settings.collab.huddles.find((h) => h.huddleId === huSess.huddleId)?.code ?? "",
+                label: huddleState?.title || "Huddle",
+              }
+            : null;
+        const activeDeepLinkCap = activeRoomInfo ? serverInfos[serverBase(activeRoomInfo.server)]?.deepLinks : undefined;
+        return (
+          <div className="collab-mention-box" data-testid="collab-cloud-projects">
+            <div className="collab-mention-head">
+              <strong>
+                {cloudOrg.displayName}
+                {cloudOrg.planTier ? ` (${cloudOrg.planTier})` : ""}
+              </strong>
+              <span className="hint" data-testid="collab-sse-status">
+                SSE: {cloudSseState}
+              </span>
+            </div>
+            {activeRoomInfo && activeDeepLinkCap?.enabled && (
+              <div className="pnl-btnrow pnl-btnrow--wrap">
+                <button
+                  type="button"
+                  className="pnl-btn2 pnl-btn2--sm"
+                  data-testid="collab-copy-deeplink"
+                  onClick={() => {
+                    const { webOpenUrl, appOpenUrl } = buildServerResourceOpenUrl(
+                      activeRoomInfo.server,
+                      {
+                        kind: activeRoomInfo.kind,
+                        id: activeRoomInfo.id,
+                        code: activeRoomInfo.code || undefined,
+                        label: activeRoomInfo.label,
+                      },
+                      activeDeepLinkCap,
+                    );
+                    const copyText = webOpenUrl || appOpenUrl;
+                    void navigator.clipboard?.writeText(copyText).catch(() => {});
+                    setCloudOwnerStatus(`Copied deep link for ${activeRoomInfo.label}.`);
+                  }}
+                >
+                  Copy Deep Link
+                </button>
+              </div>
+            )}
+            {cloudProjects.map((proj) => (
+              <div key={proj.id} className="pnl-section">
+                <div className="sigreq-row">
+                  <span>
+                    <strong>{proj.name}</strong> ({proj.links?.length ?? 0} links)
+                  </span>
+                  <span className="dlg-row-inline">
+                    {activeCloudServer && (
+                      <button
+                        type="button"
+                        className="pnl-btn2 pnl-btn2--sm"
+                        onClick={() => {
+                          const tok = tokenForServer(activeCloudServer);
+                          if (!tok) return;
+                          void fetchCloudProjectLinks(activeCloudServer, tok, proj.id, cloudOrg.orgId).then((links) => {
+                            setCloudProjects((prev) => prev.map((p) => (p.id === proj.id ? { ...p, links } : p)));
+                          });
+                        }}
+                      >
+                        Sync Links
+                      </button>
+                    )}
+                    {isOwner && activeCloudServer && activeRoomInfo && (
+                      <button
+                        type="button"
+                        className="tool"
+                        disabled={cloudOwnerBusy}
+                        title={`Link active ${activeRoomInfo.kind} to ${proj.name}`}
+                        onClick={() => {
+                          const tok = tokenForServer(activeCloudServer);
+                          if (!tok) return;
+                          setCloudOwnerBusy(true);
+                          void addCloudProjectLink(
+                            activeCloudServer,
+                            tok,
+                            proj.id,
+                            { kind: activeRoomInfo.kind, resourceId: activeRoomInfo.id, label: activeRoomInfo.label },
+                            cloudOrg.orgId,
+                          )
+                            .then((created) => {
+                              if (created) {
+                                setCloudProjects((prev) =>
+                                  prev.map((p) => (p.id === proj.id ? { ...p, links: [...(p.links ?? []), created] } : p)),
+                                );
+                                setCloudOwnerStatus(`Linked "${activeRoomInfo.label}" to ${proj.name}.`);
+                              }
+                            })
+                            .finally(() => setCloudOwnerBusy(false));
+                        }}
+                      >
+                        Link Active
+                      </button>
+                    )}
+                    {isOwner && activeCloudServer && (
+                      <button
+                        type="button"
+                        className="tool"
+                        disabled={cloudOwnerBusy}
+                        aria-label={`Delete project ${proj.name}`}
+                        onClick={() => {
+                          const tok = tokenForServer(activeCloudServer);
+                          if (!tok) return;
+                          setCloudOwnerBusy(true);
+                          void deleteCloudProject(activeCloudServer, tok, proj.id, cloudOrg.orgId)
+                            .then((ok) => {
+                              if (ok) {
+                                setCloudProjects((prev) => prev.filter((p) => p.id !== proj.id));
+                                setCloudOwnerStatus(`Deleted project "${proj.name}".`);
+                              }
+                            })
+                            .finally(() => setCloudOwnerBusy(false));
+                        }}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </span>
+                </div>
+                {proj.links && proj.links.length > 0 && (
+                  <ul className="pnl-list">
+                    {proj.links.map((lk) => {
+                      const targetUrl = lk.openUrl || lk.webOpenUrl || "";
+                      return (
+                        <li key={`${lk.kind}:${lk.resourceId}`} className="dlg-row-inline">
+                          <button
+                            type="button"
+                            className="collab-mention-row dlg-grow"
+                            data-testid="collab-cloud-link"
+                            disabled={!targetUrl}
+                            onClick={() => {
+                              if (!targetUrl) return;
+                              if (lk.kind === "planroom" || lk.kind === "huddle") {
+                                const parsed = parseCollabHandoffUrl(targetUrl) ?? (lk.webOpenUrl ? parseCollabHandoffUrl(lk.webOpenUrl) : null);
+                                if (parsed) {
+                                  bus.emit("collab:handoff", parsed);
+                                  return;
+                                }
+                              }
+                              const openTarget = hasTauri() ? lk.openUrl || lk.webOpenUrl : lk.webOpenUrl || lk.openUrl;
+                              if (!openTarget) return;
+                              if (hasTauri()) void openSuiteUrl(openTarget);
+                              else window.open(openTarget, "_blank", "noopener");
+                            }}
+                          >
+                            {lk.label || lk.resourceId} ({lk.kind})
+                          </button>
+                          {isOwner && activeCloudServer && (
+                            <button
+                              type="button"
+                              className="tool"
+                              aria-label={`Remove link ${lk.label || lk.resourceId}`}
+                              onClick={() => {
+                                const tok = tokenForServer(activeCloudServer);
+                                if (!tok) return;
+                                void removeCloudProjectLink(activeCloudServer, tok, proj.id, lk.kind, lk.resourceId, cloudOrg.orgId).then(
+                                  (ok) => {
+                                    if (ok) {
+                                      setCloudProjects((prev) =>
+                                        prev.map((p) =>
+                                          p.id === proj.id
+                                            ? { ...p, links: (p.links ?? []).filter((x) => !(x.kind === lk.kind && x.resourceId === lk.resourceId)) }
+                                            : p,
+                                        ),
+                                      );
+                                    }
+                                  },
+                                );
+                              }}
+                            >
+                              ×
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            ))}
+            {isOwner && activeCloudServer && (
+              <details className="pnl-collapsible" data-testid="collab-cloud-owner-controls">
+                <summary className="pnl-subhead">Org Owner &amp; Billing</summary>
+                <div className="dlg-row-inline">
+                  <input
+                    type="text"
+                    className="pnl-inp dlg-grow"
+                    aria-label="Organization display name"
+                    value={orgDisplayDraft}
+                    onChange={(e) => setOrgDisplayDraft(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="tool"
+                    disabled={cloudOwnerBusy || !orgDisplayDraft.trim()}
+                    onClick={() => {
+                      const tok = tokenForServer(activeCloudServer);
+                      if (!tok) return;
+                      setCloudOwnerBusy(true);
+                      void updateCloudOrg(activeCloudServer, tok, { displayName: orgDisplayDraft.trim() }, cloudOrg.orgId)
+                        .then((updated) => {
+                          if (updated) {
+                            setCloudOrg(updated);
+                            setCloudOwnerStatus(`Updated org name to "${updated.displayName}".`);
+                          }
+                        })
+                        .finally(() => setCloudOwnerBusy(false));
+                    }}
+                  >
+                    Save Org
+                  </button>
+                </div>
+                <div className="dlg-row-inline">
+                  <input
+                    type="text"
+                    className="pnl-inp dlg-grow"
+                    placeholder="New project name…"
+                    aria-label="New project name"
+                    value={newProjectName}
+                    onChange={(e) => setNewProjectName(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="tool"
+                    disabled={cloudOwnerBusy || !newProjectName.trim()}
+                    onClick={() => {
+                      const tok = tokenForServer(activeCloudServer);
+                      if (!tok) return;
+                      setCloudOwnerBusy(true);
+                      void createCloudProject(activeCloudServer, tok, newProjectName.trim(), cloudOrg.orgId)
+                        .then((created) => {
+                          if (created) {
+                            setCloudProjects((prev) => [...prev, created]);
+                            setNewProjectName("");
+                            setCloudOwnerStatus(`Created project "${created.name}".`);
+                          }
+                        })
+                        .finally(() => setCloudOwnerBusy(false));
+                    }}
+                  >
+                    + Project
+                  </button>
+                </div>
+                <div className="pnl-btnrow pnl-btnrow--wrap">
+                  <button
+                    type="button"
+                    className="pnl-btn2 pnl-btn2--sm"
+                    disabled={cloudOwnerBusy}
+                    onClick={() => {
+                      const tok = tokenForServer(activeCloudServer);
+                      if (!tok) return;
+                      setCloudOwnerBusy(true);
+                      void openCloudBillingSession(activeCloudServer, tok, "portal", undefined, cloudOrg.orgId)
+                        .then((res) => {
+                          if (!res.ok) {
+                            setCloudOwnerStatus(res.error);
+                            return;
+                          }
+                          if (hasTauri()) void openSuiteUrl(res.url);
+                          else window.open(res.url, "_blank", "noopener");
+                        })
+                        .finally(() => setCloudOwnerBusy(false));
+                    }}
+                  >
+                    Billing Portal…
+                  </button>
+                  <button
+                    type="button"
+                    className="pnl-btn2 pnl-btn2--sm"
+                    disabled={cloudOwnerBusy}
+                    onClick={() => {
+                      const tok = tokenForServer(activeCloudServer);
+                      if (!tok) return;
+                      setCloudOwnerBusy(true);
+                      void openCloudBillingSession(activeCloudServer, tok, "checkout", undefined, cloudOrg.orgId)
+                        .then((res) => {
+                          if (!res.ok) {
+                            setCloudOwnerStatus(res.error);
+                            return;
+                          }
+                          if (hasTauri()) void openSuiteUrl(res.url);
+                          else window.open(res.url, "_blank", "noopener");
+                        })
+                        .finally(() => setCloudOwnerBusy(false));
+                    }}
+                  >
+                    Upgrade…
+                  </button>
+                </div>
+              </details>
+            )}
+            {cloudOwnerStatus ? <p className="hint">{cloudOwnerStatus}</p> : null}
+          </div>
+        );
+      })()}
       {(activeCloudBadges.length > 0 || mentionItems.length > 0 || activityItems.length > 0) && (
         <div className="collab-cloud-bar" data-testid="collab-cloud-inbox-bar">
-          {activeCloudBadges.length > 0 && (
-            <span className="hint">Cloud: {activeCloudBadges.join(" · ")}</span>
-          )}
           {mentionItems.length > 0 && (
             <button
               type="button"
@@ -538,7 +1308,7 @@ export function CollabPanel() {
             <button
               type="button"
               className="pnl-btn2 pnl-btn2--sm"
-              onClick={() => setSeenMentionIds(mentionItems.map((m) => m.id))}
+              onClick={() => markAllMentionsSeen(mentionItems.map((m) => m.id))}
             >
               Mark all read
             </button>
@@ -617,7 +1387,9 @@ export function CollabPanel() {
                             mode: "fitPage",
                           });
                         } else if (item.kind === "signature") {
+                          const reqId = item.id.replace(/^sig:/, "");
                           if (!shell.isPanelOpen("signatures")) shell.togglePanel("signatures");
+                          bus.emit("sigreq:open", { reqId });
                         }
                       }}
                     >
@@ -657,6 +1429,16 @@ export function CollabPanel() {
         <button
           type="button"
           role="tab"
+          aria-selected={tab === "review"}
+          className={tab === "review" ? "tool active" : "tool"}
+          data-testid="collab-tab-review"
+          onClick={() => setTab("review")}
+        >
+          Review
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={tab === "server"}
           className={tab === "server" ? "tool active" : "tool"}
           data-testid="collab-tab-server"
@@ -687,6 +1469,184 @@ export function CollabPanel() {
       {tab === "planroom" ? (
         <div data-testid="planroom-host">
           <PlanroomView />
+          <details className="pnl-collapsible" data-testid="collab-signoff-matrix">
+            <summary className="pnl-subhead">Discipline Sign-Off Matrix (Local / Standalone)</summary>
+            <p className="hint">Track discipline approvals on the active sheet set even without an active Plan Room.</p>
+            <div className="pp-box-table">
+              {DISCIPLINES.map((d) => {
+                const rec = signoffRecords[d];
+                return (
+                  <div className="pp-box-row" key={d}>
+                    <span>{d}</span>
+                    <span className="pnl-actions">
+                      {(["pending", "approved", "revise"] as const).map((st) => (
+                        <button
+                          key={st}
+                          type="button"
+                          className={`tool${rec.status === st ? " active" : ""}`}
+                          aria-label={`${d} ${st}`}
+                          onClick={() => updateSignoff(d, st)}
+                        >
+                          {st === "pending" ? "Pending" : st === "approved" ? "OK" : "Rev"}
+                        </button>
+                      ))}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="pnl-btnrow">
+              <button
+                type="button"
+                className="pnl-btn2 pnl-btn2--sm"
+                data-testid="collab-signoff-export-pdf"
+                onClick={() => void exportStandaloneSignoffPdf()}
+              >
+                Export Approval Cover PDF
+              </button>
+            </div>
+            {signoffNote ? <p className="hint">{signoffNote}</p> : null}
+          </details>
+        </div>
+      ) : null}
+
+      {tab === "review" ? (
+        <div className="pnl-section" data-testid="collab-review-stream">
+          <div className="pnl-subhead">Unified Review &amp; @mentions</div>
+          <div className="ai-chip-row">
+            {(
+              [
+                ["all", "All"],
+                ["mentions", "@Me"],
+                ["unresolved", "Unresolved"],
+              ] as const
+            ).map(([k, lbl]) => (
+              <button
+                key={k}
+                type="button"
+                className={`ai-chip${reviewScope === k ? " ai-chip--active" : ""}`}
+                onClick={() => setReviewScope(k)}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+          <input
+            type="search"
+            className="pnl-inp"
+            aria-label="Filter review stream"
+            placeholder="Search comments, authors…"
+            value={reviewQuery}
+            onChange={(e) => setReviewQuery(e.target.value)}
+          />
+          {(() => {
+            const selfHandle = huddleMe || planroomMe || guestName || "";
+            const stream = buildReviewStream({
+              markups: activeMarkups,
+              mentions: mentionItems,
+              selfHandle,
+              docId: activeDocId,
+            });
+            const filtered = filterReviewStream(stream, {
+              scope: reviewScope,
+              query: reviewQuery,
+            });
+            if (filtered.length === 0) {
+              return <p className="hint">No review items match the current filter.</p>;
+            }
+            return (
+              <ul className="pnl-list">
+                {filtered.map((item) => {
+                  const draft = replyDrafts[item.id] ?? "";
+                  return (
+                    <li key={item.id} className="signoff-card">
+                      <div className="dlg-row-inline">
+                        <strong className="dlg-grow pnl-text-ellipsis">{item.subject}</strong>
+                        <span className="dlg-foot-meta">{item.sourceLabel}</span>
+                      </div>
+                      <p className="hint" style={{ margin: "2px 0" }}>
+                        {item.author}: {item.body}
+                      </p>
+                      {item.replies.map((rep) => (
+                        <p key={rep.id} className="dlg-foot-meta" style={{ margin: "2px 0 2px 10px" }}>
+                          ↳ {rep.author}: {rep.text}
+                        </p>
+                      ))}
+                      <div className="pnl-btnrow pnl-btnrow--wrap" style={{ marginTop: 4 }}>
+                        {item.page !== undefined && (
+                          <button
+                            type="button"
+                            className="tool"
+                            onClick={() => {
+                              if (!item.docId) return;
+                              const target = activeMarkups.find((m) => m.id === item.markupId);
+                              if (target) {
+                                useSceneStore.getState().setSelection(item.docId, [target.id]);
+                                revealOnPage({ docId: item.docId, page: target.page, rect: markupBounds(target), mode: "inherit" });
+                              } else {
+                                useDocumentsStore.getState().setCurrentPage(item.docId, item.page!);
+                              }
+                            }}
+                          >
+                            Jump
+                          </button>
+                        )}
+                        {item.kind === "markup" && item.markupId && activeDocId && (
+                          <>
+                            <button
+                              type="button"
+                              className="tool"
+                              onClick={() => {
+                                const target = activeMarkups.find((m) => m.id === item.markupId);
+                                if (!target) return;
+                                const nextStatus = item.status.toLowerCase() === "completed" ? "Open" : "Completed";
+                                history.execute(
+                                  new ModifyMarkupsCommand(
+                                    activeDocId,
+                                    [target],
+                                    [{ ...target, status: nextStatus }],
+                                  ),
+                                );
+                              }}
+                            >
+                              {item.status.toLowerCase() === "completed" ? "Reopen" : "Complete"}
+                            </button>
+                            <input
+                              type="text"
+                              className="pnl-inp dlg-grow"
+                              placeholder="Quick reply…"
+                              aria-label={`Reply to ${item.subject}`}
+                              value={draft}
+                              onChange={(e) => setReplyDrafts((p) => ({ ...p, [item.id]: e.target.value }))}
+                              onKeyDown={(e) => {
+                                if (e.key !== "Enter" || !draft.trim()) return;
+                                const target = activeMarkups.find((m) => m.id === item.markupId);
+                                if (!target) return;
+                                const nextReplies = addReply(target, {
+                                  id: newId(),
+                                  author: selfHandle || "Reviewer",
+                                  text: draft.trim(),
+                                  at: Date.now(),
+                                });
+                                history.execute(
+                                  new ModifyMarkupsCommand(
+                                    activeDocId,
+                                    [target],
+                                    [{ ...target, replies: nextReplies }],
+                                  ),
+                                );
+                                setReplyDrafts((p) => ({ ...p, [item.id]: "" }));
+                              }}
+                            />
+                          </>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            );
+          })()}
         </div>
       ) : null}
 
@@ -698,21 +1658,19 @@ export function CollabPanel() {
             </p>
           ) : null}
           <ServerAccountSection />
-          <div className="pnl-section" data-testid="collab-pull-sequence" style={{ marginTop: 14 }}>
-            <div className="pnl-subhead">
-              <span>Pull Live Sequence Schedule to PDF</span>
-            </div>
+          <details className="pnl-collapsible" data-testid="collab-pull-sequence">
+            <summary className="pnl-subhead">Pull Live Sequence Schedule (MCP)</summary>
             <p className="hint">
               Render a live Amalgative Sequence schedule or Gantt sheet into Redline via Server MCP.
             </p>
             <div className="frow">
-              <span>Server</span>
+              <span>Sequence URL</span>
               <input
                 type="url"
                 className="pnl-inp"
                 value={seqServer}
                 onChange={(e) => setSeqServer(e.target.value)}
-                placeholder="https://collab.firm.example"
+                placeholder="Uses paired server or https://..."
               />
             </div>
             <div className="frow">
@@ -747,7 +1705,7 @@ export function CollabPanel() {
             </div>
             {seqStatus ? <p className="hint">{seqStatus}</p> : null}
             {seqError ? <p className="err">{seqError}</p> : null}
-          </div>
+          </details>
         </div>
       ) : null}
 

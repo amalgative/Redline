@@ -8,7 +8,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PlanroomSession, createPlanroom, joinPlanroom, planroomJoinRefusalMessage, shareUrl } from "./planroomClient.ts";
+import { PlanroomSession, classifyUploadFailure, createPlanroom, formatUploadBytes, joinPlanroom, planroomJoinRefusalMessage, shareUrl } from "./planroomClient.ts";
 import { sha256Hex, type HttpReply, type HttpTransport } from "./huddleClient.ts";
 import type { JoinPlanroomResponse } from "./planroomProtocol.ts";
 
@@ -228,4 +228,21 @@ test("joinPlanroom and PlanroomSession.rejoin forward bearer auth token and fetc
   const dl = await s.fetchPdf(FID, { haveHash: "a".repeat(64), onProgress: () => {} });
   assert.ok(dl.ok && dl.value.status === "unchanged");
   assert.equal(sent[2]!.progress, true);
+});
+
+test("classifyUploadFailure & formatUploadBytes distinguish 413 quota, 409 conflicts, and transient network errors", () => {
+  const quota = classifyUploadFailure(413, "Payload Too Large");
+  assert.equal(quota.kind, "quota");
+  assert.equal(quota.retryable, false);
+
+  const conflict = classifyUploadFailure(409, "A file with this name already exists");
+  assert.equal(conflict.kind, "conflict");
+  assert.equal(conflict.retryable, false);
+
+  const net = classifyUploadFailure(0, "network");
+  assert.equal(net.kind, "network");
+  assert.equal(net.retryable, true);
+
+  assert.equal(formatUploadBytes(1024 * 1024, 4 * 1024 * 1024), "1.0 MB / 4.0 MB");
+  assert.equal(formatUploadBytes(512 * 1024, null), "512 KB");
 });

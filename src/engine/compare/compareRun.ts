@@ -81,6 +81,8 @@ export interface CompareOptions {
    */
   /** Set true/false to override automatic offset search when `diff.maxShift` is unset. */
   autoAlign?: boolean;
+  /** Optional ASI / Addendum / Revision tag stamped on generated revision clouds. */
+  revisionTag?: string;
   author: string;
   layerId?: string | null;
 }
@@ -239,6 +241,7 @@ export function runCompare(
             // Same transform the diff used, so the clouds land where the change
             // actually is on the revised sheet.
             ...(alignPx ? { align: alignPx } : {}),
+            ...(opts.revisionTag ? { revisionTag: opts.revisionTag } : {}),
           },
           style,
         );

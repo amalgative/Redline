@@ -179,3 +179,30 @@ test("AcroJS extended AF* helpers, token date formatting, mid-string AFMergeChan
   );
   assert.equal(intKey.event.rc, false);
 });
+
+test("AcroJS supports Field list methods, AFSpecial_Format validation, do..while, for..in/of, and array/math helpers", () => {
+  const fields: Record<string, string> = { Status: "", Phone: "" };
+  const listRes = executeAcroScript(
+    'var f = this.getField("Status"); f.setItems([["Open","O"],["Closed","C"]]); f.insertItemAt("Hold","H",1); var n = f.numItems; var lbl = f.getItemAt(1, false); var exp = f.getItemAt(1, true); var cur = f.currentValueIndices; f.deleteItemAt(2); f.setFocus(); event.value = n + "|" + lbl + "|" + exp + "|" + cur + "|" + f.numItems;',
+    { targetName: "Out", value: "" },
+    fields,
+  );
+  assert.equal(listRes.ok, true);
+  assert.equal(listRes.event.value, "3|Hold|H|0|2");
+  assert.equal(listRes.uiPatches?.Status?.focus, true);
+  assert.deepEqual(listRes.uiPatches?.Status?.items, ["Open", "Hold"]);
+
+  const badPhone = executeAcroScript("AFSpecial_Format(2);", { value: "12345" }, fields);
+  assert.equal(badPhone.event.rc, false);
+  const okPhone = executeAcroScript("AFSpecial_Format(2);", { value: "5035551234" }, fields);
+  assert.equal(okPhone.event.rc, true);
+  assert.equal(okPhone.event.value, "(503) 555-1234");
+
+  const loopRes = executeAcroScript(
+    'var i = 0; do { i++; } while (i < 3); var sum = 0; for (var x of [1, 2, 3, 4]) { sum += x; } var obj = { a: 1, b: 2 }; var keys = Object.keys(obj); var kCount = 0; for (var k in obj) { kCount++; } var doubled = [1, 2, 3].map(function(v){ return v * 2; }).reduce(function(a, b){ return a + b; }, 0); event.value = i + "|" + sum + "|" + keys.length + "|" + kCount + "|" + doubled + "|" + Math.sign(-9) + "|" + isFinite(42);',
+    { value: "" },
+    fields,
+  );
+  assert.equal(loopRes.ok, true);
+  assert.equal(loopRes.event.value, "3|10|2|2|12|-1|true");
+});

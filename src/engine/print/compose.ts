@@ -1,6 +1,8 @@
 import { PDFArray, PDFDocument, PDFName, StandardFonts, rgb } from "pdf-lib";
 import { pagesToPrint, scaleFor, type MediaSize, type PrintBanner, type PrintJob } from "./job";
 import { TILE_MARGIN_PT, cutMarks, tileLabel, tilePage } from "./tile";
+import { planBookletSignatures } from "./booklet";
+import { planNupGrid } from "./impositionPresets";
 import { winAnsiSafe } from "../export/winAnsi";
 
 /**
@@ -163,6 +165,94 @@ export async function composePrint(input: ComposeInput): Promise<ComposeResult> 
   let sheets = 0;
   const tiled = job.scaling.mode === "tile";
 
+  if (job.scaling.mode === "booklet") {
+    const rawMedia = job.scaling.media;
+    // Saddle-stitch spreads always orient landscape (wider than tall).
+    const spreadW = Math.max(rawMedia.widthPt, rawMedia.heightPt);
+    const spreadH = Math.min(rawMedia.widthPt, rawMedia.heightPt);
+    const halfW = spreadW / 2;
+    const pairs = planBookletSignatures(indices.length, job.scaling.binding ?? "left");
+    for (const pair of pairs) {
+      const sheetPage = out.addPage([spreadW, spreadH]);
+      const drawHalf = (slotIdx: number | null, offsetX: number) => {
+        if (slotIdx === null) return;
+        const ep = embedded[slotIdx];
+        if (!ep) return;
+        const s = Math.min(halfW / ep.width, spreadH / ep.height);
+        const w = ep.width * s;
+        const h = ep.height * s;
+        sheetPage.drawPage(ep, {
+          x: offsetX + (halfW - w) / 2,
+          y: (spreadH - h) / 2,
+          width: w,
+          height: h,
+        });
+      };
+      drawHalf(pair.leftPage, 0);
+      drawHalf(pair.rightPage, halfW);
+      if (job.scaling.foldMarks !== false) {
+        sheetPage.drawLine({
+          start: { x: halfW, y: 0 },
+          end: { x: halfW, y: 12 },
+          thickness: 0.5,
+          color: rgb(0.35, 0.35, 0.35),
+        });
+        sheetPage.drawLine({
+          start: { x: halfW, y: spreadH - 12 },
+          end: { x: halfW, y: spreadH },
+          thickness: 0.5,
+          color: rgb(0.35, 0.35, 0.35),
+        });
+      }
+      if (job.banner) drawBanner(sheetPage, job.banner, font);
+      sheets++;
+    }
+    if (input.appendix?.length) {
+      const app = await PDFDocument.load(await embeddableBytes(input.appendix));
+      const copied = await out.copyPages(app, app.getPageIndices());
+      for (const p of copied) {
+        out.addPage(p);
+        sheets++;
+      }
+    }
+    return { bytes: await out.save(), sheets, sourcePages: indices.length, tiled: false };
+  }
+
+  if (job.scaling.mode === "nup") {
+    const rawMedia = job.scaling.media;
+    const cols = Math.max(1, Math.floor(job.scaling.cols));
+    const rows = Math.max(1, Math.floor(job.scaling.rows));
+    const sheetW = rawMedia.widthPt;
+    const sheetH = rawMedia.heightPt;
+    const cellW = sheetW / cols;
+    const cellH = sheetH / rows;
+    const nupSheets = planNupGrid(indices.length, cols, rows);
+    for (const ns of nupSheets) {
+      const sheetPage = out.addPage([sheetW, sheetH]);
+      for (const cell of ns.cells) {
+        const ep = embedded[cell.pageIndex];
+        if (!ep) continue;
+        const s = Math.min(cellW / ep.width, cellH / ep.height);
+        const w = ep.width * s;
+        const h = ep.height * s;
+        const x = cell.col * cellW + (cellW - w) / 2;
+        const y = sheetH - (cell.row + 1) * cellH + (cellH - h) / 2;
+        sheetPage.drawPage(ep, { x, y, width: w, height: h });
+      }
+      if (job.banner) drawBanner(sheetPage, job.banner, font);
+      sheets++;
+    }
+    if (input.appendix?.length) {
+      const app = await PDFDocument.load(await embeddableBytes(input.appendix));
+      const copied = await out.copyPages(app, app.getPageIndices());
+      for (const p of copied) {
+        out.addPage(p);
+        sheets++;
+      }
+    }
+    return { bytes: await out.save(), sheets, sourcePages: indices.length, tiled: false };
+  }
+
   for (let i = 0; i < indices.length; i++) {
     const ep = embedded[i];
     const source = { widthPt: ep.width, heightPt: ep.height };
@@ -170,7 +260,8 @@ export async function composePrint(input: ComposeInput): Promise<ComposeResult> 
 
     if (job.scaling.mode === "tile") {
       const sheet = orientMedia(job.scaling.media, source, job.orientation);
-      const layout = tilePage(source, sheet, job.scaling.overlapPt);
+      const scaledSource = { widthPt: source.widthPt * scale, heightPt: source.heightPt * scale };
+      const layout = tilePage(scaledSource, sheet, job.scaling.overlapPt);
       const name = input.sheetNames?.[indices[i]] ?? undefined;
       for (const t of layout.tiles) {
         const page = out.addPage([sheet.widthPt, sheet.heightPt]);
@@ -181,8 +272,8 @@ export async function composePrint(input: ComposeInput): Promise<ComposeResult> 
         page.drawPage(ep, {
           x: TILE_MARGIN_PT - t.x,
           y: TILE_MARGIN_PT - t.y,
-          width: source.widthPt,
-          height: source.heightPt,
+          width: scaledSource.widthPt,
+          height: scaledSource.heightPt,
         });
         if (job.scaling.marks) {
           for (const m of cutMarks(sheet)) {

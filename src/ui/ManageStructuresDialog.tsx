@@ -105,13 +105,12 @@ export function ManageStructuresDialog({ open, onClose }: Props) {
     <div className="modal-backdrop" onClick={onClose}>
       <div
         ref={dialogRef}
-        className="modal"
+        className="modal dlg-modal--sm"
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label="Manage Bookmark Structures"
         onClick={(e) => e.stopPropagation()}
-        style={{ minWidth: "34rem" }}
       >
         <header className="modal-head"><strong>Manage Bookmark Structures</strong></header>
         <div className="modal-body">

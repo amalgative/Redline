@@ -11,6 +11,8 @@ import {
   type ChatParticipant,
 } from "./chatMentions";
 
+const MARKUP_TOKEN_RX = /(#markup:[A-Za-z0-9_:-]+)/g;
+
 export interface RoomChatMessage {
   id: string;
   senderName: string;
@@ -46,7 +48,10 @@ export interface RoomChatSectionProps {
   activeRef?: { label: string } | null;
   onSend: (body: string, opts: { tagCurrentPage?: boolean; replyTo?: string }) => Promise<string | null>;
   onLoadMore: () => Promise<void>;
-  onJumpRef: (docId: string, page?: number) => Promise<void>;
+  onJumpRef: (docId: string, page?: number, markupId?: string) => Promise<void>;
+  onJumpMarkup?: (markupId: string) => void;
+  selectedMarkupId?: string | null;
+  highlightedMessageId?: string | null;
   onVisibleChange?: (visible: boolean) => void;
   testIdPrefix?: string;
   placeholder?: string;
@@ -72,12 +77,28 @@ export function RoomChatSection({
   onSend,
   onLoadMore,
   onJumpRef,
+  onJumpMarkup,
+  selectedMarkupId = null,
+  highlightedMessageId = null,
   onVisibleChange,
   testIdPrefix = "huddle-chat",
   placeholder = "Message…",
   participants = [],
   currentUser = null,
 }: RoomChatSectionProps) {
+  const [pulseId, setPulseId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!highlightedMessageId) return;
+    setPulseId(highlightedMessageId);
+    const t = window.setTimeout(() => setPulseId((cur) => (cur === highlightedMessageId ? null : cur)), 4500);
+    return () => window.clearTimeout(t);
+  }, [highlightedMessageId]);
+  useEffect(() => {
+    if (!pulseId || !listRef.current) return;
+    const esc = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(pulseId) : pulseId;
+    const el = listRef.current.querySelector(`[data-msg-id="${esc}"]`);
+    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [pulseId, messages]);
   const [collapsed, setCollapsed] = useState(false);
   const [draft, setDraft] = useState("");
   const [caret, setCaret] = useState(0);
@@ -255,8 +276,9 @@ export function RoomChatSection({
                     return (
                       <div
                         key={m.id}
-                        className={`huddle-chat-msg${mentionsMe ? " huddle-chat-msg-mentioned" : ""}`}
+                        className={`huddle-chat-msg${mentionsMe ? " huddle-chat-msg-mentioned" : ""}${pulseId === m.id ? " huddle-chat-msg-highlighted" : ""}`}
                         data-testid={`${testIdPrefix}-msg`}
+                        data-msg-id={m.id}
                       >
                         <div className="huddle-chat-meta">
                           <span className="huddle-chat-sender">{m.senderName}</span>
@@ -313,7 +335,29 @@ export function RoomChatSection({
                                 </span>
                               )
                             ) : (
-                              <span key={`${m.id}-t-${i}`}>{seg.value}</span>
+                              <span key={`${m.id}-t-${i}`}>
+                                {seg.value.split(MARKUP_TOKEN_RX).map((part, j) => {
+                                  if (part.startsWith("#markup:")) {
+                                    const mkId = part.slice("#markup:".length);
+                                    return (
+                                      <button
+                                        key={`${m.id}-mk-${i}-${j}`}
+                                        type="button"
+                                        className="huddle-chat-markup-ref"
+                                        data-testid={`${testIdPrefix}-markup-ref`}
+                                        title={`Jump to markup ${mkId}`}
+                                        onClick={() => {
+                                          if (onJumpMarkup) onJumpMarkup(mkId);
+                                          else if (m.docId) void onJumpRef(m.docId, m.page, mkId);
+                                        }}
+                                      >
+                                        #{mkId.slice(0, 8)}
+                                      </button>
+                                    );
+                                  }
+                                  return <span key={`${m.id}-tx-${i}-${j}`}>{part}</span>;
+                                })}
+                              </span>
                             ),
                           )}
                         </p>
@@ -431,20 +475,37 @@ export function RoomChatSection({
                       </button>
                     </div>
                   </div>
-                  <label
-                    className="huddle-chat-tag"
-                    title={activeRef ? `Tag ${activeRef.label}` : "Open a document first to tag its page"}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={tagPage && !!activeRef}
-                      disabled={!activeRef}
-                      onChange={(e) => setTagPage(e.target.checked)}
-                    />
-                    <span className="hint">
-                      {activeRef ? `Tag page (${activeRef.label})` : "Tag current page (open a document first)"}
-                    </span>
-                  </label>
+                  <div className="pnl-row-wrap">
+                    <label
+                      className="huddle-chat-tag"
+                      title={activeRef ? `Tag ${activeRef.label}` : "Open a document first to tag its page"}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={tagPage && !!activeRef}
+                        disabled={!activeRef}
+                        onChange={(e) => setTagPage(e.target.checked)}
+                      />
+                      <span className="hint">
+                        {activeRef ? `Tag page (${activeRef.label})` : "Tag current page (open a document first)"}
+                      </span>
+                    </label>
+                    {selectedMarkupId && (
+                      <button
+                        type="button"
+                        className="huddle-chat-link-btn"
+                        data-testid={`${testIdPrefix}-link-markup`}
+                        title={`Append #markup:${selectedMarkupId} to message`}
+                        onClick={() => {
+                          const token = `#markup:${selectedMarkupId}`;
+                          setDraft((d) => (d.includes(token) ? d : `${d.trim() ? `${d.trim()} ` : ""}${token} `));
+                          inputRef.current?.focus();
+                        }}
+                      >
+                        Link Markup
+                      </button>
+                    )}
+                  </div>
                 </form>
               ) : readOnlyNote ? (
                 <p className="hint" data-testid={`${testIdPrefix}-readonly`}>

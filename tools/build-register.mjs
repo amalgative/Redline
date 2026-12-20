@@ -229,7 +229,7 @@ a{color:var(--blue)}
     <tbody>${notPresent.map(gapRow).join("")}</tbody>
   </table></div>
 
-  <div class="note"><strong class="red">“Partial” is the status that matters most, and it exists because this register got one badly wrong.</strong> Every caveat below cites the file and line where the capability stops short. <strong>Redaction is the one to read:</strong> the tool marks, and nothing applies. An earlier version of this page reported a row called “Redaction (mark and apply)” as <em>shipping</em> — telling a reader that content was being removed when <code>RedactionPanel.tsx</code> tells the user it is “still extractable”. A binary ships/absent could not express that, and the gap it hid was a security one.</div>
+  <div class="note"><strong class="red">“Partial” is the status that matters most, and it exists to state real capability boundaries honestly.</strong> Every caveat below cites the exact file where a workflow narrows — for instance sandboxed Acrobat JavaScript (no external DOM/XFA), browser/PWA offline vs. native mobile apps, or hardware scanner / live OAuth demo keys. Historically an earlier register marked redaction as shipping when it only marked boxes without purging PDF content; §179 full byte-level redaction burn + Pre-Burn Review Checklist have since shipped and graduated to <em>Ships</em>.</div>
 
   <div class="note"><strong>“Signposted” is a real category, not a softer absent.</strong> <code>MenuBar.tsx</code> has a <code>soon()</code> helper that renders a disabled placeholder, so the taxonomy stays visible and the gap is admitted in the UI rather than hidden. There are ${menu.counts.signposted} of them. <strong>“Absent” means nothing in the product refers to it at all.</strong></div>
 

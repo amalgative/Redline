@@ -17,6 +17,7 @@
  * upload progress in any engine this app runs in.
  */
 
+import { RESUMABLE_THRESHOLD_BYTES, resumableUpload } from "./resumableUpload";
 import {
   CreateHuddleRequestSchema,
   CreateHuddleResponseSchema,
@@ -58,7 +59,7 @@ export interface HttpReply {
 
 export interface HttpTransport {
   send(req: {
-    method: "GET" | "POST" | "PUT";
+    method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
     url: string;
     headers?: Record<string, string>;
     body?: string | Uint8Array;
@@ -89,9 +90,12 @@ export const defaultTransport: HttpTransport = {
         xhr.open(req.method, req.url);
         xhr.responseType = "arraybuffer";
         for (const [k, v] of Object.entries(req.headers ?? {})) xhr.setRequestHeader(k, v);
-        xhr.upload.onprogress = (e) => { if (e.lengthComputable && e.total > 0) req.onProgress!(e.loaded / e.total); };
+        xhr.upload.onprogress = (e) => {
+          if (e.lengthComputable && e.total > 0) req.onProgress!(e.loaded / e.total, e.loaded, e.total);
+        };
         xhr.onload = () => resolve(readReply(xhr.status, new Uint8Array(xhr.response as ArrayBuffer), (n) => xhr.getResponseHeader(n)));
         xhr.onerror = () => reject(new Error("network"));
+        xhr.ontimeout = () => reject(new Error("timeout"));
         xhr.send(req.body as Uint8Array<ArrayBuffer>);
       });
     }
@@ -367,6 +371,35 @@ export class HuddleSession {
    * and the panel then says "—" rather than guess.
    */
   async uploadDocument(docId: string, name: string, pdf: Uint8Array, onProgress?: (f: number) => void, pages?: number): Promise<Result<{ docId: string; name: string; pdfHash: string; bytes: number }>> {
+    if (pdf.byteLength >= RESUMABLE_THRESHOLD_BYTES) {
+      const sha256 = await sha256Hex(pdf);
+      const up = await resumableUpload({
+        baseUrl: this.base,
+        bearerToken: this.join.ticket,
+        target: "huddle",
+        targetId: this.huddleId,
+        docId,
+        name,
+        bytes: pdf,
+        sha256,
+        ...(pages !== undefined && Number.isInteger(pages) && pages >= 1 && pages <= 100_000 ? { pages } : {}),
+        ...(onProgress ? { onProgress: (f) => onProgress(f) } : {}),
+        transport: this.http,
+      });
+      if (up.kind === "completed") {
+        return { ok: true, value: up.reply.json as { docId: string; name: string; pdfHash: string; bytes: number } };
+      }
+      if (up.kind === "failed") {
+        const reason = up.reply ? reasonOf(up.reply.json) : up.message;
+        return {
+          ok: false,
+          status: up.reply?.status ?? 0,
+          reason: reason || "upload-failed",
+          message: `${name}: ${reason || `the server answered ${up.reply?.status ?? 0}`}`,
+          body: up.reply?.json,
+        };
+      }
+    }
     const q = `name=${encodeURIComponent(name)}${pages !== undefined && Number.isInteger(pages) && pages >= 1 && pages <= 100_000 ? `&pages=${pages}` : ""}`;
     const r = await this.call({ method: "PUT", path: this.h(`/documents/${encodeURIComponent(docId)}?${q}`), bytes: pdf, ...(onProgress ? { onProgress } : {}) });
     if (r.status === 201) return { ok: true, value: r.json as { docId: string; name: string; pdfHash: string; bytes: number } };

@@ -647,6 +647,8 @@ export interface TableXlsxSheet {
   name: string;
   headers: readonly string[];
   rows: readonly (readonly (string | number)[])[];
+  /** When true, append a Total row with `=SUM(...)` formulas for numeric columns. */
+  includeTotals?: boolean;
 }
 
 function sanitizeSheetName(raw: string, used: Set<string>, fallbackIndex: number): string {
@@ -700,6 +702,29 @@ export function buildTablesXlsx(sheetsInput: readonly TableXlsxSheet[]): Uint8Ar
       Array.from({ length: colCount }, (_, c) => tableValueToCell(r[c] ?? "")),
     );
     const allRows = [headerCells, ...bodyRows];
+    if (sheet.includeTotals && bodyRows.length > 0) {
+      const endRow = bodyRows.length + 1;
+      const totalRow: CellSpec[] = Array.from({ length: colCount }, (_, c) => {
+        if (c === 0) return { kind: "str", value: "Total", style: 1 };
+        const nums: number[] = [];
+        let bad = false;
+        for (const r of bodyRows) {
+          const cell = r[c]!;
+          if (cell.kind === "num") nums.push(cell.value);
+          else if (cell.kind === "str" && cell.value.trim() !== "") {
+            bad = true;
+            break;
+          }
+        }
+        if (!bad && nums.length > 0) {
+          const letter = colLetter(c);
+          const sum = nums.reduce((a, b) => a + b, 0);
+          return { kind: "formula", formula: `SUM(${letter}2:${letter}${endRow})`, cached: sum, style: 1 };
+        }
+        return { kind: "str", value: "", style: 1 };
+      });
+      allRows.push(totalRow);
+    }
     const widths = Array.from({ length: colCount }, (_, c) => {
       let maxLen = String(sheet.headers[c] ?? "").length;
       for (const r of sheet.rows) {

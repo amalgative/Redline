@@ -2,6 +2,8 @@ import { docRegistry, sourceRendererFor } from "../documents/registry";
 import { resolvePageEntry } from "../../state/pageModelStore";
 import {
   dominantColor,
+  rejectNegativeMatches,
+  tileGridForImage,
   toColorMask,
   toGray,
   type ColorFilter,
@@ -90,6 +92,8 @@ export interface VisualSearchOptions {
    * rectangle". Erases the intruders from the TEMPLATE before matching.
    */
   limitBySelection?: boolean;
+  /** Optional negative example patches to reject false-positive lookalikes. */
+  negatives?: readonly Gray[];
 }
 
 /**
@@ -334,7 +338,7 @@ export function runVisualSearch(
             rotations: opts.rotations,
           });
           if (cancelled) break;
-          const hits = matches.map((m, i) => ({
+          const rawHits = matches.map((m, i) => ({
             id: `v-${target.docId}-${page}-${i}-${Math.round(m.x)}-${Math.round(m.y)}`,
             docId: target.docId,
             page,
@@ -342,7 +346,12 @@ export function runVisualSearch(
             score: m.score,
             rotation: m.rotation,
             thumbnail: thumbnailOf(raster.bitmap, m),
+            ...(opts.negatives?.length ? { patch: crop(raster.gray, m.x, m.y, m.width, m.height) } : {}),
           }));
+          const filtered = opts.negatives?.length
+            ? rejectNegativeMatches(rawHits, opts.negatives).kept
+            : rawHits;
+          const hits: VisualHit[] = filtered.map(({ patch: _drop, ...rest }) => rest);
           if (hits.length && !cancelled) cb.onHits(hits);
         }
         done++;
@@ -401,6 +410,30 @@ export async function captureVisualTemplatePatch(
   return { gray: template, previewDataUrl };
 }
 
+function cropGray(src: Gray, x: number, y: number, w: number, h: number): Gray {
+  const data = new Float32Array(w * h);
+  for (let row = 0; row < h; row++) {
+    const start = (y + row) * src.width + x;
+    data.set(src.data.subarray(start, start + w), row * w);
+  }
+  return { width: w, height: h, data };
+}
+
+function dedupeTileMatches(matches: Match[]): Match[] {
+  const sorted = [...matches].sort((a, b) => b.score - a.score);
+  const kept: Match[] = [];
+  for (const m of sorted) {
+    const cx = m.x + m.width / 2;
+    const cy = m.y + m.height / 2;
+    const thresh = Math.min(m.width, m.height) * 0.5;
+    if (kept.some((k) => Math.hypot(k.x + k.width / 2 - cx, k.y + k.height / 2 - cy) < thresh)) {
+      continue;
+    }
+    kept.push(m);
+  }
+  return kept;
+}
+
 /**
  * Single-pass multi-symbol visual search: rasterizes each page ONCE and runs correlation
  * against each symbol patch, tagging emitted hits with `symbolId`.
@@ -409,7 +442,7 @@ export function runMultiSymbolVisualSearch(
   docIdOrTargets: string | readonly VisualSearchTarget[],
   symbols: readonly { id: string; gray: Gray }[],
   pages: number[],
-  opts: Pick<VisualSearchOptions, "sensitivity" | "rotations" | "searchMarkups" | "color">,
+  opts: Pick<VisualSearchOptions, "sensitivity" | "rotations" | "searchMarkups" | "color" | "negatives">,
   cb: {
     onHits: (hits: VisualHit[]) => void;
     onProgress: (done: number, total: number) => void;
@@ -434,19 +467,39 @@ export function runMultiSymbolVisualSearch(
         if (raster) {
           for (const sym of symbols) {
             if (cancelled) break;
-            // Copy grayscale data per symbol because matchTemplateAsync transfers the buffer.
-            const grayCopy: Gray = {
-              width: raster.gray.width,
-              height: raster.gray.height,
-              data: raster.gray.data.slice(),
-            };
-            const matches = await matchTemplateAsync(grayCopy, sym.gray, {
-              sensitivity: opts.sensitivity,
-              rotations: opts.rotations,
-            });
+            let matches: Match[] = [];
+            if (raster.gray.width > 2048 || raster.gray.height > 2048) {
+              const overlap = Math.max(sym.gray.width, sym.gray.height) + 24;
+              const tiles = tileGridForImage(raster.gray.width, raster.gray.height, 1536, overlap);
+              const collected: Match[] = [];
+              for (const tile of tiles) {
+                if (cancelled) break;
+                const sub = cropGray(raster.gray, tile.x, tile.y, tile.w, tile.h);
+                const tileHits = await matchTemplateAsync(sub, sym.gray, {
+                  sensitivity: opts.sensitivity,
+                  rotations: opts.rotations,
+                });
+                for (const m of tileHits) {
+                  collected.push({ ...m, x: m.x + tile.x, y: m.y + tile.y });
+                }
+                await new Promise((r) => setTimeout(r, 0));
+              }
+              matches = dedupeTileMatches(collected);
+            } else {
+              // Copy grayscale data per symbol because matchTemplateAsync transfers the buffer.
+              const grayCopy: Gray = {
+                width: raster.gray.width,
+                height: raster.gray.height,
+                data: raster.gray.data.slice(),
+              };
+              matches = await matchTemplateAsync(grayCopy, sym.gray, {
+                sensitivity: opts.sensitivity,
+                rotations: opts.rotations,
+              });
+            }
             if (cancelled) break;
             if (matches.length) {
-              const hits: VisualHit[] = matches.map((m, i) => ({
+              const rawHits = matches.map((m, i) => ({
                 id: `vs-${sym.id}-${target.docId}-${page}-${i}-${Math.round(m.x)}-${Math.round(m.y)}`,
                 docId: target.docId,
                 page,
@@ -455,8 +508,13 @@ export function runMultiSymbolVisualSearch(
                 rotation: m.rotation,
                 thumbnail: thumbnailOf(raster.bitmap, m),
                 symbolId: sym.id,
+                ...(opts.negatives?.length ? { patch: crop(raster.gray, m.x, m.y, m.width, m.height) } : {}),
               }));
-              cb.onHits(hits);
+              const filtered = opts.negatives?.length
+                ? rejectNegativeMatches(rawHits, opts.negatives).kept
+                : rawHits;
+              const hits: VisualHit[] = filtered.map(({ patch: _drop, ...rest }) => rest);
+              if (hits.length) cb.onHits(hits);
             }
           }
         }

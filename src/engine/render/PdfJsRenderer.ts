@@ -21,6 +21,7 @@ import { decryptPdfBytes } from "../security/decryptPdf";
 import { isEncryptedPdf } from "../documents/encryption";
 import {
   pointsFromOperatorList,
+  segmentsFromSubpaths,
   subpathsFromOperatorList,
   subpathsToCanonical,
   type ContentPoints,
@@ -28,6 +29,7 @@ import {
 } from "../geometry/contentPoints";
 import { readNamedDestinations, type DestDocument } from "./namedDests";
 import { installReadableStreamAsyncIterator } from "./readableStreamAsyncIterator";
+import { createRenderSurface } from "./tileRenderer";
 import { cropRegion, croppedSize, type PageCrop } from "../pages/crop";
 import type { RawAnnot } from "../import/pdfAnnotImport";
 
@@ -164,6 +166,8 @@ export class PdfJsRenderer implements PdfRenderer {
   /** Positioned text runs per page (bounded LRU). */
   private textRuns = new Map<number, TextRun[]>();
   private static readonly MAX_EXTRACTED_PAGES = 64;
+  /** Prefer OffscreenCanvas for deep-zoom region/tile rendering when available. */
+  preferOffscreen = true;
   /** ONE shared OCG config so visibility toggles persist across page renders. */
   private ocgConfig: Promise<OcgConfig> | null = null;
 
@@ -423,10 +427,11 @@ export class PdfJsRenderer implements PdfRenderer {
     region = { ...region, x: region.x + origin.x, y: region.y + origin.y };
     const viewport = page.getViewport({ scale: rs, rotation: totalRotation(page, rotate) });
 
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.ceil(region.w * rs));
-    canvas.height = Math.max(1, Math.ceil(region.h * rs));
-    const ctx = canvas.getContext("2d");
+    const surfaceW = Math.max(1, Math.ceil(region.w * rs));
+    const surfaceH = Math.max(1, Math.ceil(region.h * rs));
+    const surface = createRenderSurface(surfaceW, surfaceH, this.preferOffscreen);
+    let canvas: HTMLCanvasElement | OffscreenCanvas = surface.canvas;
+    let ctx = surface.ctx as CanvasRenderingContext2D | null;
     if (!ctx) {
       this.endPageRender(index, page, true);
       throw new Error("PdfJsRenderer: 2D context unavailable");
@@ -434,17 +439,42 @@ export class PdfJsRenderer implements PdfRenderer {
 
     const optionalContentConfigPromise = this.getOcgConfig() ?? undefined;
     const transform = [1, 0, 0, 1, -region.x * rs, -region.y * rs];
-    const renderTask = page.render({ canvas: ctx.canvas, canvasContext: ctx, viewport, transform, optionalContentConfigPromise, ...this.renderExtras() });
+    const renderTask = page.render({
+      canvas: ctx.canvas as HTMLCanvasElement,
+      canvasContext: ctx,
+      viewport,
+      transform,
+      optionalContentConfigPromise,
+      ...this.renderExtras(),
+    });
     const onAbort = () => renderTask.cancel();
     signal?.addEventListener("abort", onAbort, { once: true });
     try {
-      await renderTask.promise;
+      try {
+        await renderTask.promise;
+      } catch (err) {
+        if (signal?.aborted || surface.backend !== "offscreen-2d") throw err;
+        // Fallback seamlessly to HTMLCanvasElement if a WebKit/browser build rejects OffscreenCanvas.
+        const fallback = createRenderSurface(surfaceW, surfaceH, false);
+        if (!fallback.ctx) throw err;
+        canvas = fallback.canvas;
+        ctx = fallback.ctx as CanvasRenderingContext2D;
+        const retry = page.render({
+          canvas: ctx.canvas as HTMLCanvasElement,
+          canvasContext: ctx,
+          viewport,
+          transform,
+          optionalContentConfigPromise,
+          ...this.renderExtras(),
+        });
+        await retry.promise;
+      }
     } finally {
       signal?.removeEventListener("abort", onAbort);
       this.endPageRender(index, page, true);
     }
 
-    return { bitmap: canvas, x: region.x, y: region.y, w: region.w, h: region.h, renderScale: rs };
+    return { bitmap: canvas as CanvasImageSource, x: region.x, y: region.y, w: region.w, h: region.h, renderScale: rs };
   }
 
   async renderThumbnail(
@@ -758,10 +788,11 @@ export class PdfJsRenderer implements PdfRenderer {
     const page = await this.doc.getPage(index + 1); // pdf.js is 1-based
     try {
       const opList = await page.getOperatorList();
-      const raw = pointsFromOperatorList(
-        { fnArray: Array.from(opList.fnArray), argsArray: opList.argsArray as unknown[] },
-        pdfjs.OPS as unknown as Record<string, number>,
-      );
+      const opPayload = { fnArray: Array.from(opList.fnArray), argsArray: opList.argsArray as unknown[] };
+      const ops = pdfjs.OPS as unknown as Record<string, number>;
+      const raw = pointsFromOperatorList(opPayload, ops);
+      const rawSubpaths = subpathsFromOperatorList(opPayload, ops);
+      const rawSegments = segmentsFromSubpaths(rawSubpaths.subpaths);
       // The replay starts from the identity matrix, so those vertices are in PDF
       // USER space — while the caller compares them against markups in CANONICAL
       // space. On a page with a non-origin CropBox (or its own /Rotate) the two
@@ -771,8 +802,12 @@ export class PdfJsRenderer implements PdfRenderer {
       const box: PdfBox = { x0: view[0], y0: view[1], x1: view[2], y1: view[3] };
       const m = userToCanonical(box, normalizeQuarter(page.rotate ?? 0));
       const res: ContentPoints = isIdentity(m)
-        ? raw
-        : { points: raw.points.map((p) => applyMatrix(m, p.x, p.y)), truncated: raw.truncated };
+        ? { ...raw, segments: rawSegments }
+        : {
+            points: raw.points.map((p) => applyMatrix(m, p.x, p.y)),
+            segments: rawSegments.map((s) => ({ a: applyMatrix(m, s.a.x, s.a.y), b: applyMatrix(m, s.b.x, s.b.y) })),
+            truncated: raw.truncated,
+          };
       this.vectorPoints.set(index, res);
       while (this.vectorPoints.size > PdfJsRenderer.MAX_EXTRACTED_PAGES) {
         const oldest = this.vectorPoints.keys().next().value;

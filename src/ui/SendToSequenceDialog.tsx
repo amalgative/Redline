@@ -1,8 +1,18 @@
 import { useEffect, useState } from "react";
-import { appendSequenceTaskRow, readSequenceSheet, type SequenceSheetSnapshot } from "../ipc/sequenceClient";
+import {
+  appendSequenceTaskRow,
+  attachSequenceMedia,
+  importRedlineMarkupsToSequence,
+  readSequenceSheet,
+  type SequenceSheetSnapshot,
+} from "../ipc/sequenceClient";
 import { useServerAuthStore } from "../state/serverAuthStore";
 import { serverBase } from "../ipc/huddleClient";
 import { useSettingsStore } from "../state/settingsStore";
+import { useDocumentsStore } from "../state/documentsStore";
+import { sceneOf, useSceneStore } from "../state/sceneStore";
+import { buildDraftPickupPackage } from "../engine/interop/draftPickups";
+import { pageSnapshotDataUrl } from "../engine/pages/pageSnapshot";
 import { Select } from "./common/Select";
 import { useModalEscape } from "./useModalEscape";
 
@@ -84,6 +94,8 @@ export function SendToSequenceDialog({ open, initial, onClose, onDone, onError }
   const [nameColId, setNameColId] = useState("");
   const [notesColId, setNotesColId] = useState("");
   const [statusColId, setStatusColId] = useState("");
+  const [pushTarget, setPushTarget] = useState<"row" | "newKanbanSheet" | "moodboard">("row");
+  const [attachSnapshot, setAttachSnapshot] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -97,6 +109,8 @@ export function SendToSequenceDialog({ open, initial, onClose, onDone, onError }
     setNotes([refPart, initial?.notes].filter(Boolean).join(" — "));
     setStatusLabel("Open");
     setSnapshot(null);
+    setPushTarget("row");
+    setAttachSnapshot(false);
     setBusy(false);
   }, [open, initial]);
 
@@ -127,20 +141,69 @@ export function SendToSequenceDialog({ open, initial, onClose, onDone, onError }
   };
 
   const handleSubmit = async () => {
-    if (!serverUrl.trim() || !roomId.trim() || !sheetId.trim() || !title.trim() || busy) return;
+    const needsSheet = pushTarget === "row";
+    if (!serverUrl.trim() || !title.trim() || busy) return;
+    if (needsSheet && (!roomId.trim() || !sheetId.trim())) return;
     setBusy(true);
     try {
       saveStoredSequenceTarget({ serverUrl: serverUrl.trim(), roomId: roomId.trim(), sheetId: sheetId.trim() });
-      const cells: Record<string, string | number | boolean | null> = {};
-      cells[nameColId || "taskName"] = title.trim();
-      if (notes.trim()) cells[notesColId || "notes"] = notes.trim();
-      if (statusLabel.trim()) cells[statusColId || "status"] = statusLabel.trim();
-      await appendSequenceTaskRow(serverUrl, tokenForServer(), {
-        roomId,
-        sheetId,
-        cells,
-      });
-      onDone(`Added '${title.trim()}' to Amalgative Sequence.`);
+      const docState = useDocumentsStore.getState();
+      const activeDoc = docState.documents.find((d) => d.id === docState.activeDocId) ?? null;
+      const docName = activeDoc?.name ?? "document.pdf";
+      const pageIdx = initial?.page ?? activeDoc?.currentPage ?? 0;
+
+      let snapshotUrl: string | null = null;
+      if (attachSnapshot && activeDoc) {
+        snapshotUrl = await pageSnapshotDataUrl(activeDoc.id, pageIdx, { includeMarkups: true, scale: 1.0 });
+        if (snapshotUrl && snapshotUrl.length > 1_200_000) {
+          snapshotUrl = await pageSnapshotDataUrl(activeDoc.id, pageIdx, { includeMarkups: true, scale: 0.5 });
+        }
+      }
+
+      if (pushTarget === "row") {
+        const cells: Record<string, string | number | boolean | null> = {};
+        cells[nameColId || "taskName"] = title.trim();
+        if (notes.trim()) cells[notesColId || "notes"] = notes.trim();
+        if (statusLabel.trim()) cells[statusColId || "status"] = statusLabel.trim();
+        const added = await appendSequenceTaskRow(serverUrl, tokenForServer(), {
+          roomId,
+          sheetId,
+          cells,
+        });
+        if (snapshotUrl) {
+          await attachSequenceMedia(serverUrl, tokenForServer(), {
+            ...(added.rowId ? { rowId: added.rowId } : {}),
+            src: snapshotUrl,
+            page: pageIdx + 1,
+            name: `${docName} p.${pageIdx + 1}.png`,
+            caption: title.trim(),
+          });
+        }
+        onDone(`Added '${title.trim()}' to Amalgative Sequence${snapshotUrl ? " with snapshot" : ""}.`);
+      } else {
+        const markups = activeDoc ? sceneOf(useSceneStore.getState(), activeDoc.id).markups : [];
+        const scoped = initial?.markupId
+          ? markups.filter((m) => m.id === initial.markupId)
+          : markups.filter((m) => m.page === pageIdx);
+        const pkg = buildDraftPickupPackage(scoped.length > 0 ? scoped : markups, docName);
+        const imp = await importRedlineMarkupsToSequence(serverUrl, tokenForServer(), {
+          payload: JSON.stringify(pkg),
+          sourceDoc: docName,
+          target: pushTarget,
+          sheetName: title.trim(),
+        });
+        if (snapshotUrl) {
+          await attachSequenceMedia(serverUrl, tokenForServer(), {
+            src: snapshotUrl,
+            page: pageIdx + 1,
+            name: `${docName} p.${pageIdx + 1}.png`,
+            caption: title.trim(),
+          });
+        }
+        const label = pushTarget === "moodboard" ? "Studio Mood Board" : "Kanban Sheet";
+        const countPart = imp.imported ?? imp.created ?? pkg.count;
+        onDone(`Pushed ${countPart} item${countPart === 1 ? "" : "s"} to Sequence ${label}${snapshotUrl ? " with snapshot" : ""}.`);
+      }
       onClose();
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
@@ -165,7 +228,7 @@ export function SendToSequenceDialog({ open, initial, onClose, onDone, onError }
           <strong>Send to Amalgative Sequence</strong>
           <span className="hint">Create a live schedule or punch-board task via Server MCP</span>
         </header>
-        <div className="modal-body" style={{ display: "grid", gap: 8 }}>
+        <div className="modal-body dlg-body dlg-form">
           <label className="frow">
             <span>Server URL</span>
             <input
@@ -176,31 +239,34 @@ export function SendToSequenceDialog({ open, initial, onClose, onDone, onError }
               placeholder="https://server.example.com"
             />
           </label>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr auto", gap: 6, alignItems: "center" }}>
-            <input
-              type="text"
-              className="pnl-inp"
-              value={roomId}
-              onChange={(e) => setRoomId(e.target.value)}
-              placeholder="Room / Plan Room ID"
-              aria-label="Sequence room ID"
-            />
-            <input
-              type="text"
-              className="pnl-inp"
-              value={sheetId}
-              onChange={(e) => setSheetId(e.target.value)}
-              placeholder="Sheet ID"
-              aria-label="Sequence sheet ID"
-            />
-            <button
-              type="button"
-              className="tool"
-              disabled={busy || !roomId.trim() || !sheetId.trim()}
-              onClick={() => void handleLoadColumns()}
-            >
-              Load Columns
-            </button>
+          <div className="frow">
+            <span>Room &amp; Sheet</span>
+            <div className="dlg-row-inline">
+              <input
+                type="text"
+                className="pnl-inp dlg-grow"
+                value={roomId}
+                onChange={(e) => setRoomId(e.target.value)}
+                placeholder="Room / Plan Room ID"
+                aria-label="Sequence room ID"
+              />
+              <input
+                type="text"
+                className="pnl-inp dlg-grow"
+                value={sheetId}
+                onChange={(e) => setSheetId(e.target.value)}
+                placeholder="Sheet ID"
+                aria-label="Sequence sheet ID"
+              />
+              <button
+                type="button"
+                className="tool"
+                disabled={busy || !roomId.trim() || !sheetId.trim()}
+                onClick={() => void handleLoadColumns()}
+              >
+                Load Columns
+              </button>
+            </div>
           </div>
           <label className="frow">
             <span>Task / Punch Title</span>
@@ -236,13 +302,40 @@ export function SendToSequenceDialog({ open, initial, onClose, onDone, onError }
               ]}
             />
           </label>
-          {colOpts.length > 0 && (
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6 }}>
+          {colOpts.length > 0 && pushTarget === "row" && (
+            <div className="dlg-check-grid--3">
               <Select<string> value={nameColId} ariaLabel="Title column" onChange={setNameColId} options={colOpts} />
               <Select<string> value={notesColId} ariaLabel="Notes column" onChange={setNotesColId} options={[{ value: "", label: "(auto notes)" }, ...colOpts]} />
               <Select<string> value={statusColId} ariaLabel="Status column" onChange={setStatusColId} options={[{ value: "", label: "(auto status)" }, ...colOpts]} />
             </div>
           )}
+          <label className="frow">
+            <span>Destination</span>
+            <select
+              className="pnl-inp"
+              data-testid="seq-push-target"
+              aria-label="Sequence destination"
+              value={pushTarget}
+              disabled={busy}
+              onChange={(e) => setPushTarget(e.target.value as "row" | "newKanbanSheet" | "moodboard")}
+            >
+              <option value="row">Sheet Row (Server MCP)</option>
+              <option value="newKanbanSheet">New Kanban Sheet (Desktop MCP)</option>
+              <option value="moodboard">Studio Mood Board (Desktop MCP)</option>
+            </select>
+          </label>
+          <div className="dlg-section">
+            <label className="dlg-check">
+              <input
+                type="checkbox"
+                data-testid="seq-attach-snapshot"
+                checked={attachSnapshot}
+                disabled={busy}
+                onChange={(e) => setAttachSnapshot(e.target.checked)}
+              />
+              <span>Attach current sheet snapshot (PNG)</span>
+            </label>
+          </div>
         </div>
         <footer className="modal-foot">
           <span className="spacer" />
@@ -252,10 +345,10 @@ export function SendToSequenceDialog({ open, initial, onClose, onDone, onError }
           <button
             type="button"
             className="btn"
-            disabled={busy || !roomId.trim() || !sheetId.trim() || !title.trim()}
+            disabled={busy || !title.trim() || (pushTarget === "row" && (!roomId.trim() || !sheetId.trim()))}
             onClick={() => void handleSubmit()}
           >
-            {busy ? "Creating…" : "Create Task in Sequence"}
+            {busy ? "Sending…" : pushTarget === "row" ? "Create Task in Sequence" : "Push to Sequence"}
           </button>
         </footer>
       </div>

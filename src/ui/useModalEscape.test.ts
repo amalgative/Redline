@@ -4,7 +4,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripComments } from "../engine/testing/stripComments.ts";
-import { shouldHandleModalEscape } from "./useModalEscape.ts";
+import { nextTrapFocusIndex, shouldHandleModalEscape } from "./useModalEscape.ts";
 
 test("shouldHandleModalEscape closes only on unhandled Escape when active and unblocked", () => {
   assert.equal(
@@ -61,4 +61,14 @@ test("every modal-backdrop component under src/ui handles Escape", () => {
     [],
     "Every modal dialog must support closing/cancelling on Escape",
   );
+});
+
+test("nextTrapFocusIndex wraps cleanly forward and backward", () => {
+  assert.equal(nextTrapFocusIndex(-1, 3, false), 0);
+  assert.equal(nextTrapFocusIndex(-1, 3, true), 2);
+  assert.equal(nextTrapFocusIndex(0, 3, false), 1);
+  assert.equal(nextTrapFocusIndex(2, 3, false), 0);
+  assert.equal(nextTrapFocusIndex(0, 3, true), 2);
+  assert.equal(nextTrapFocusIndex(2, 3, true), 1);
+  assert.equal(nextTrapFocusIndex(0, 0, false), -1);
 });

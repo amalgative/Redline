@@ -441,3 +441,53 @@ export function buildMacroBatchReportJson(macro: Macro, r: MacroBatchResult): st
     2,
   );
 }
+
+export interface MacroBatchDryRunReport {
+  macroName: string;
+  targetCount: number;
+  activeSteps: string[];
+  skippedSteps: string[];
+  unknownSteps: string[];
+  effectSteps: string[];
+  secretStepCount: number;
+  perFile: { name: string; plannedSteps: string[] }[];
+}
+
+/**
+ * Preview what a macro batch would execute across `targetNames` without
+ * opening, modifying, or writing any document.
+ */
+export function dryRunMacroBatch(
+  macro: Macro,
+  targetNames: readonly string[],
+  hasAction: (name: string) => boolean,
+): MacroBatchDryRunReport {
+  const activeSteps: string[] = [];
+  const skippedSteps: string[] = [];
+  const unknownSteps: string[] = [];
+  for (const st of macro.steps) {
+    if (st.disabled) {
+      skippedSteps.push(st.name);
+      continue;
+    }
+    activeSteps.push(st.name);
+    if (!hasAction(st.name)) unknownSteps.push(st.name);
+  }
+  const effects = effectSteps(macro)
+    .filter((e) => !macro.steps[e.index]?.disabled)
+    .map((e) => e.name);
+  const perFile = targetNames.map((name) => ({
+    name,
+    plannedSteps: [...activeSteps],
+  }));
+  return {
+    macroName: macro.name,
+    targetCount: targetNames.length,
+    activeSteps,
+    skippedSteps,
+    unknownSteps,
+    effectSteps: effects,
+    secretStepCount: 0,
+    perFile,
+  };
+}

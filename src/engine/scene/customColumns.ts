@@ -106,6 +106,7 @@ export function formatCustomNumber(n: number, col: Pick<MarkupCustomColumn, "dec
 
 type Tok =
   | { kind: "num"; value: number }
+  | { kind: "str"; value: string }
   | { kind: "ident"; value: string }
   | { kind: "var"; value: string }
   | { kind: "op"; value: string }
@@ -131,6 +132,24 @@ function tokenizeFormula(input: string): { tokens: Tok[]; error?: string } {
     if (ch === ",") {
       tokens.push({ kind: "comma" });
       i++;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      let j = i + 1;
+      let str = "";
+      while (j < n && input[j] !== quote) {
+        if (input[j] === "\\" && j + 1 < n) {
+          str += input[j + 1];
+          j += 2;
+        } else {
+          str += input[j];
+          j++;
+        }
+      }
+      if (j >= n) return { tokens: [], error: "Unclosed string literal" };
+      tokens.push({ kind: "str", value: str });
+      i = j + 1;
       continue;
     }
     if (ch === "[") {
@@ -182,6 +201,7 @@ function tokenizeFormula(input: string): { tokens: Tok[]; error?: string } {
 
 type ExprNode =
   | { kind: "num"; value: number }
+  | { kind: "str"; value: string }
   | { kind: "var"; name: string }
   | { kind: "unary"; op: "+" | "-"; arg: ExprNode }
   | { kind: "binary"; op: string; left: ExprNode; right: ExprNode }
@@ -189,6 +209,15 @@ type ExprNode =
 
 const SUPPORTED_FNS: Record<string, { min: number; max: number }> = {
   ROUND: { min: 1, max: 2 },
+  ROUNDUP: { min: 1, max: 2 },
+  ROUNDDOWN: { min: 1, max: 2 },
+  CLAMP: { min: 3, max: 3 },
+  MOD: { min: 2, max: 2 },
+  AND: { min: 1, max: 32 },
+  OR: { min: 1, max: 32 },
+  NOT: { min: 1, max: 1 },
+  IFERROR: { min: 2, max: 2 },
+  RATE: { min: 1, max: 1 },
   CEIL: { min: 1, max: 1 },
   FLOOR: { min: 1, max: 1 },
   ABS: { min: 1, max: 1 },
@@ -273,6 +302,10 @@ function parseFormula(expr: string): { node?: ExprNode; error?: string } {
     if (t.kind === "num") {
       consume();
       return { kind: "num", value: t.value };
+    }
+    if (t.kind === "str") {
+      consume();
+      return { kind: "str", value: t.value };
     }
     if (t.kind === "var") {
       consume();
@@ -401,19 +434,32 @@ export function validateFormula(
   return null;
 }
 
-function evalNode(node: ExprNode, resolveVar: (name: string) => number): number {
+function evalNode(
+  node: ExprNode,
+  resolveVar: (name: string) => number,
+  resolveStr?: (name: string) => string,
+  resolveRate?: (key: string) => number,
+): number {
   switch (node.kind) {
     case "num":
       return node.value;
+    case "str":
+      return Number(node.value);
     case "var":
       return resolveVar(node.name);
     case "unary": {
-      const v = evalNode(node.arg, resolveVar);
+      const v = evalNode(node.arg, resolveVar, resolveStr, resolveRate);
       return node.op === "-" ? -v : v;
     }
     case "binary": {
-      const l = evalNode(node.left, resolveVar);
-      const r = evalNode(node.right, resolveVar);
+      if ((node.op === "==" || node.op === "!=") && (node.left.kind === "str" || node.right.kind === "str")) {
+        const ls = node.left.kind === "str" ? node.left.value : (node.left.kind === "var" ? (resolveStr?.(node.left.name) ?? String(resolveVar(node.left.name))) : String(evalNode(node.left, resolveVar, resolveStr, resolveRate)));
+        const rs = node.right.kind === "str" ? node.right.value : (node.right.kind === "var" ? (resolveStr?.(node.right.name) ?? String(resolveVar(node.right.name))) : String(evalNode(node.right, resolveVar, resolveStr, resolveRate)));
+        const eq = ls.trim().toLowerCase() === rs.trim().toLowerCase();
+        return (node.op === "==" ? eq : !eq) ? 1 : 0;
+      }
+      const l = evalNode(node.left, resolveVar, resolveStr, resolveRate);
+      const r = evalNode(node.right, resolveVar, resolveStr, resolveRate);
       switch (node.op) {
         case "+": return l + r;
         case "-": return l - r;
@@ -429,7 +475,16 @@ function evalNode(node: ExprNode, resolveVar: (name: string) => number): number 
       }
     }
     case "call": {
-      const args = node.args.map((a) => evalNode(a, resolveVar));
+      if (node.fn === "RATE") {
+        const keyArg = node.args[0];
+        const keyStr = keyArg?.kind === "str" ? keyArg.value : keyArg?.kind === "var" ? keyArg.name : "";
+        return resolveRate ? resolveRate(keyStr) : 0;
+      }
+      if (node.fn === "IFERROR") {
+        const primary = evalNode(node.args[0]!, resolveVar, resolveStr, resolveRate);
+        return Number.isFinite(primary) ? primary : evalNode(node.args[1]!, resolveVar, resolveStr, resolveRate);
+      }
+      const args = node.args.map((a) => evalNode(a, resolveVar, resolveStr, resolveRate));
       switch (node.fn) {
         case "ABS":
           return Math.abs(args[0]!);
@@ -442,6 +497,26 @@ function evalNode(node: ExprNode, resolveVar: (name: string) => number): number 
           const k = 10 ** d;
           return Math.round(args[0]! * k) / k;
         }
+        case "ROUNDUP": {
+          const d = args[1] !== undefined && Number.isFinite(args[1]) ? Math.max(0, Math.min(8, Math.round(args[1]))) : 0;
+          const k = 10 ** d;
+          return Math.ceil(args[0]! * k) / k;
+        }
+        case "ROUNDDOWN": {
+          const d = args[1] !== undefined && Number.isFinite(args[1]) ? Math.max(0, Math.min(8, Math.round(args[1]))) : 0;
+          const k = 10 ** d;
+          return Math.floor(args[0]! * k) / k;
+        }
+        case "CLAMP":
+          return Math.max(args[1]!, Math.min(args[2]!, args[0]!));
+        case "MOD":
+          return args[1] === 0 ? NaN : args[0]! % args[1]!;
+        case "AND":
+          return args.every((v) => v !== 0 && Number.isFinite(v)) ? 1 : 0;
+        case "OR":
+          return args.some((v) => v !== 0 && Number.isFinite(v)) ? 1 : 0;
+        case "NOT":
+          return args[0]! === 0 ? 1 : 0;
         case "MIN":
           return Math.min(...args);
         case "MAX":
@@ -459,10 +534,11 @@ function evalNode(node: ExprNode, resolveVar: (name: string) => number): number 
   }
 }
 
-/** Evaluate a standalone formula expression against an explicit numeric variable map. */
+/** Evaluate a standalone formula expression against explicit numeric, string, and unit-rate maps. */
 export function evaluateFormulaExpression(
   expr: string,
   vars: Record<string, number>,
+  opts?: { strings?: Record<string, string>; rates?: Record<string, number> },
 ): { num: number | null; error?: string } {
   if (!expr.trim()) return { num: null, error: "Formula is empty" };
   const parsed = parseFormula(expr);
@@ -473,12 +549,33 @@ export function evaluateFormulaExpression(
   for (const [k, v] of Object.entries(vars)) {
     normalizedVars[normalizeVarName(k)] = v;
   }
+  const resolveStr = (name: string) => {
+    if (!opts?.strings) return "";
+    const norm = normalizeVarName(name);
+    for (const [k, v] of Object.entries(opts.strings)) {
+      if (normalizeVarName(k) === norm) return v;
+    }
+    return "";
+  };
+  const resolveRate = (key: string) => {
+    if (!opts?.rates) return 0;
+    const norm = key.trim().toLowerCase();
+    for (const [k, v] of Object.entries(opts.rates)) {
+      if (k.trim().toLowerCase() === norm) return v;
+    }
+    return 0;
+  };
   try {
-    const value = evalNode(parsed.node, (varName) => {
-      const norm = normalizeVarName(varName);
-      if (norm in normalizedVars) return normalizedVars[norm]!;
-      throw new Error(`Unknown field '${varName}'`);
-    });
+    const value = evalNode(
+      parsed.node,
+      (varName) => {
+        const norm = normalizeVarName(varName);
+        if (norm in normalizedVars) return normalizedVars[norm]!;
+        throw new Error(`Unknown field '${varName}'`);
+      },
+      resolveStr,
+      resolveRate,
+    );
     if (!Number.isFinite(value)) {
       return { num: null, error: "Division by zero or non-finite result" };
     }
@@ -570,6 +667,8 @@ export function translateFormulaToXlsx(
     switch (node.kind) {
       case "num":
         return String(Number(node.value.toFixed(6)));
+      case "str":
+        return `"${node.value.replace(/"/g, '""')}"`;
       case "var": {
         const colLetter = colRefMap[normalizeVarName(node.name)];
         if (!colLetter) return null;
@@ -593,6 +692,10 @@ export function translateFormulaToXlsx(
         if (node.fn === "CEIL") return `ROUNDUP(${args[0]},0)`;
         if (node.fn === "FLOOR") return `ROUNDDOWN(${args[0]},0)`;
         if (node.fn === "ROUND" && args.length === 1) return `ROUND(${args[0]},0)`;
+        if (node.fn === "ROUNDUP" && args.length === 1) return `ROUNDUP(${args[0]},0)`;
+        if (node.fn === "ROUNDDOWN" && args.length === 1) return `ROUNDDOWN(${args[0]},0)`;
+        if (node.fn === "CLAMP" && args.length === 3) return `MAX(${args[1]},MIN(${args[2]},${args[0]}))`;
+        if (node.fn === "RATE") return null;
         if (node.fn === "POW") return `POWER(${args[0]},${args[1]})`;
         return `${node.fn}(${args.join(",")})`;
       }

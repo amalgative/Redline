@@ -5,6 +5,7 @@ import {
   readButtonActionJs,
   readDocTriggerJs,
   readDocumentScripts,
+  runDocTriggerJs,
   writeButtonActionJs,
   writeDocTriggerJs,
   writeDocumentScripts,
@@ -12,6 +13,7 @@ import {
 import { PDFName } from "pdf-lib";
 import { setCalculationOrder, setPageTabOrder } from "./formWrite.ts";
 import { readDocCalcOrder } from "./formCalc.ts";
+import { setFieldValues } from "./formValues.ts";
 
 function ab(u8: Uint8Array): ArrayBuffer {
   return u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength) as ArrayBuffer;
@@ -65,4 +67,46 @@ test("writeDocTriggerJs / readDocTriggerJs and setCalculationOrder / setPageTabO
   const withTabs = await setPageTabOrder(ab(withCo), 0, "R");
   const reloaded = await PDFDocument.load(ab(withTabs));
   assert.equal(String(reloaded.getPage(0).node.get(PDFName.of("Tabs"))), "/R");
+});
+
+test("runDocTriggerJs executes OpenAction / WillSave and surfaces focusField + dropdown items patch", async () => {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([612, 792]);
+  const form = doc.getForm();
+  const status = form.createTextField("Status");
+  status.addToPage(page, { x: 20, y: 20, width: 100, height: 24 });
+  const choice = form.createDropdown("Choice");
+  choice.addOptions(["Old"]);
+  choice.addToPage(page, { x: 20, y: 60, width: 100, height: 24 });
+  const raw = ab(await doc.save());
+
+  const withOpen = await writeDocTriggerJs(
+    raw,
+    "OpenAction",
+    'this.getField("Status").value = "Opened"; this.getField("Status").setFocus();',
+  );
+  const openRes = await runDocTriggerJs(ab(withOpen), "OpenAction");
+  assert.equal(openRes.ran, true);
+  assert.ok(openRes.applied.includes("Status"));
+  assert.equal(openRes.focusField, "Status");
+  const afterOpen = await PDFDocument.load(openRes.bytes);
+  assert.equal(afterOpen.getForm().getTextField("Status").getText(), "Opened");
+
+  // Validate dropdown setItems / focusField via setFieldValues validateJs
+  const valDoc = await PDFDocument.create();
+  const vPage = valDoc.addPage([612, 792]);
+  const vForm = valDoc.getForm();
+  const trigger = vForm.createTextField("Trigger");
+  trigger.addToPage(vPage, { x: 20, y: 20, width: 80, height: 20 });
+  const dd = vForm.createDropdown("Menu");
+  dd.addOptions(["A"]);
+  dd.addToPage(vPage, { x: 20, y: 60, width: 80, height: 20 });
+  const { setFieldProperties } = await import("./formWrite.ts");
+  const scripted = await setFieldProperties(ab(await valDoc.save()), "Trigger", {
+    validateJs: 'var m = this.getField("Menu"); m.setItems(["Alpha","Beta"]); m.setFocus();',
+  });
+  const svRes = await setFieldValues(ab(scripted), { Trigger: "Go" });
+  assert.equal(svRes.focusField, "Menu");
+  const afterSv = await PDFDocument.load(svRes.bytes);
+  assert.deepEqual(afterSv.getForm().getDropdown("Menu").getOptions(), ["Alpha", "Beta"]);
 });

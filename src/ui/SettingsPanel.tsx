@@ -8,6 +8,7 @@ import { ACTIVITY_PANELS, isPanelVisible } from "./panels/activityPanels";
 import { LicensePanel } from "../licensing/ui/LicensePanel";
 import { LANGUAGE_OPTIONS, type LanguageSetting, type MessageKey } from "../engine/i18n/i18n";
 import { useT } from "./useT";
+import { useModalEscape } from "./useModalEscape";
 import { redlineHost } from "../licensing/redlineHost";
 import { UpdatesSettings } from "../updater/ui/UpdatesSettings";
 import {
@@ -54,8 +55,7 @@ import { ShortcutsSettings } from "./settings/ShortcutsSettings";
 import { SYMBOL_GROUPS } from "../engine/symbols/symbols";
 import { TAKEOFF_GROUPS } from "../engine/toolbox/takeoffCatalog";
 import { orderByKeys, setMaxRecents, toolBelongsToPanel } from "../engine/toolbox/toolbox";
-import { confirmAction, useConfirmStore } from "../state/confirmStore";
-import { usePromptStore } from "../state/promptStore";
+import { confirmAction } from "../state/confirmStore";
 import { lineStyleChoices, lineStyleChoiceValue } from "./lineStyleChoices";
 import { hatchChoices, hatchChoiceValue } from "./hatchChoices";
 import { FontPicker } from "./FontPicker";
@@ -188,21 +188,13 @@ export function SettingsPanel({
   }, [open]);
 
   // Esc reverts and closes Settings unless the search box (cleared first) or a nested dialog handles it.
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
-      if (useConfirmStore.getState().queue.length > 0 || usePromptStore.getState().queue.length > 0) return;
-      e.preventDefault();
-      const snap = snapshotRef.current;
-      if (snap) {
-        useSettingsStore.getState().setSettings(snap.settings);
-      }
-      onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  useModalEscape(open, () => {
+    const snap = snapshotRef.current;
+    if (snap) {
+      useSettingsStore.getState().setSettings(snap.settings);
+    }
+    onClose();
+  });
 
   if (!open) return null;
 

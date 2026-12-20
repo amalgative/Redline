@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PanelTitle } from "./PanelTitle";
+import { diagnoseCertificate } from "../../engine/sign/certDiagnostics";
 import { revealOnPage } from "../../engine/viewport/revealOnPage";
 import type { DockviewPanelApi } from "dockview-react";
 import { useDockOrientation } from "./useDockOrientation";
@@ -526,6 +527,22 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
                       <span>{s.subFilter}</span>
                     </div>
                   )}
+                  {s.crypto && (() => {
+                    const diag = diagnoseCertificate({
+                      notBefore: s.crypto.notBefore,
+                      notAfter: s.crypto.notAfter,
+                      chain: s.crypto.chain,
+                      selfSigned: s.crypto.selfSigned,
+                      issuer: s.crypto.issuer,
+                      subject: s.crypto.signer,
+                    });
+                    return (
+                      <div className="pnl-kv" data-testid="sig-cert-diagnostics">
+                        <span>Certificate</span>
+                        <span title={diag.summary}>{diag.status} — {diag.summary}</span>
+                      </div>
+                    );
+                  })()}
                 </details>
               )}
             </div>

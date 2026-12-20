@@ -180,6 +180,8 @@ export interface LostEdit {
   /** The entity: a markup id, or the layer list. */
   key: string;
   mine: MarkupOp;
+  /** The winning remote op when known (omitted on snapshot-based room loss). */
+  theirs?: MarkupOp;
   by: string | null;
   why: "later-change" | "room-lost-history";
 }
@@ -634,7 +636,7 @@ export function createCollabSync(
             continue;
           }
           queue.delete(key);
-          report.lost.push({ key, mine, by: op.author, why: "later-change" });
+          report.lost.push({ key, mine, theirs: op, by: op.author, why: "later-change" });
         }
         if (op.kind === "put") {
           const m = op.markup as unknown as Markup;

@@ -1,10 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildRunIndex } from "./textMatch.ts";
-import { matchPagesBatchAsync } from "./textSearchWorker.ts";
+import {
+  cachePagesInSearchWorker,
+  evictDocFromSearchWorker,
+  matchCachedPagesAsync,
+  matchPagesBatchAsync,
+} from "./textSearchWorker.ts";
+import { tileGridForImage } from "./visualMatch.ts";
 import { matchRunsForPage, searchRegex } from "./textSearch.ts";
 import { PageRasterCache } from "../documents/pageCache.ts";
 import { ThumbnailCache } from "../render/ThumbnailCache.ts";
+import { computeVirtualWindow } from "../ui/virtualWindow.ts";
 import type { RenderedPage, TextRun } from "../render/PdfRenderer.ts";
 
 test("matchPagesBatchAsync scales cleanly across 2,000 pages", async () => {
@@ -93,4 +100,86 @@ test("PageRasterCache.setBudget and ThumbnailCache.setMaxEntries evict down to n
     URL.createObjectURL = origCreate;
     URL.revokeObjectURL = origRevoke;
   }
+});
+
+test("cachePagesInSearchWorker supports repeat cached queries and eviction across 1,000+ pages", async () => {
+  const pages = Array.from({ length: 1005 }, (_, i) => ({
+    docId: "large-set",
+    page: i,
+    index: buildRunIndex([
+      { str: i % 250 === 0 ? "VALVE-TAG-9" : `SHEET-${i}`, x: 10, y: 10, width: 80, height: 12 },
+    ]),
+  }));
+  await cachePagesInSearchWorker(pages);
+  const pageNums = pages.map((p) => p.page);
+  const hits = await matchCachedPagesAsync("large-set", pageNums, "VALVE-TAG-9", "giu");
+  assert.equal(hits.length, 5); // 0, 250, 500, 750, 1000 (all 1005 fit in 1024 LRU)
+  evictDocFromSearchWorker("large-set");
+  const after = await matchCachedPagesAsync("large-set", pageNums, "VALVE-TAG-9", "giu");
+  assert.equal(after.length, 0);
+});
+
+test("tileGridForImage covers oversized sheets completely with overlap", () => {
+  const tiles = tileGridForImage(3600, 2400, 1536, 128);
+  assert.ok(tiles.length >= 6);
+  const maxX = Math.max(...tiles.map((t) => t.x + t.w));
+  const maxY = Math.max(...tiles.map((t) => t.y + t.h));
+  assert.equal(maxX, 3600);
+  assert.equal(maxY, 2400);
+  assert.ok(tiles[1]!.x < tiles[0]!.x + tiles[0]!.w, "adjacent horizontal tiles must overlap");
+});
+
+test("1,000-page search cache, raster cache sweep, and 2,000-markup virtual window stay bounded and fast", async () => {
+  // (a) 1,000-page worker index cache + 5 repeat queries < 500ms total
+  const pages = Array.from({ length: 1000 }, (_, i) => ({
+    docId: "bench-1000",
+    page: i,
+    index: buildRunIndex([
+      { str: i % 100 === 0 ? "FIRE-DAMPER-A" : `PLAN-SHEET-${i}`, x: 10, y: 10, width: 90, height: 12 },
+    ]),
+  }));
+  await cachePagesInSearchWorker(pages);
+  const pageNums = pages.map((p) => p.page);
+  try {
+    const t0 = performance.now();
+    for (let q = 0; q < 5; q++) {
+      const hits = await matchCachedPagesAsync("bench-1000", pageNums, "FIRE-DAMPER-A", "giu");
+      assert.equal(hits.length, 10);
+    }
+    const elapsedMs = performance.now() - t0;
+    assert.ok(elapsedMs < 500, `5 repeat cached 1,000-page queries took ${elapsedMs.toFixed(1)}ms (expected < 500ms)`);
+  } finally {
+    evictDocFromSearchWorker("bench-1000");
+  }
+  const evicted = await matchCachedPagesAsync("bench-1000", pageNums, "FIRE-DAMPER-A", "giu");
+  assert.equal(evicted.length, 0);
+
+  // (b) 1,000-page scroll sweep through PageRasterCache (maxPages = 24, maxBytes = 256 MiB)
+  const makePage = (): RenderedPage => ({
+    bitmap: { width: 1024, height: 768 } as unknown as CanvasImageSource,
+    width: 1024,
+    height: 768,
+    renderScale: 1,
+  });
+  const raster = new PageRasterCache(undefined, 24, 256 * 1024 * 1024);
+  raster.setPinned("main", [0, 1]);
+  for (let i = 0; i < 1000; i++) {
+    raster.set(i, makePage());
+    assert.ok(raster.size <= 24, `raster cache grew to ${raster.size} entries at page ${i}`);
+  }
+  assert.ok(raster.has(0) && raster.has(1), "pinned pages must stay resident across 1,000-page sweep");
+
+  // (c) computeVirtualWindow across 2,000 markups stays <= 60 rows and < 10ms
+  const vt0 = performance.now();
+  const win = computeVirtualWindow({
+    totalCount: 2000,
+    scrollTop: 14000,
+    viewportHeight: 420,
+    rowHeight: 28,
+    overscan: 8,
+  });
+  const vElapsed = performance.now() - vt0;
+  assert.equal(win.virtualized, true);
+  assert.ok(win.end - win.start + 1 <= 60, `virtual window rendered ${win.end - win.start + 1} rows (expected <= 60)`);
+  assert.ok(vElapsed < 10, `computeVirtualWindow took ${vElapsed.toFixed(2)}ms (expected < 10ms)`);
 });

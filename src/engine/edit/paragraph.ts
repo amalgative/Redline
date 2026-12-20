@@ -323,6 +323,10 @@ interface Plan {
   L: { a: number; b: number; c: number; d: number };
   /** Alternate embedded font metadata when writing path-2 fallback text. */
   alt?: AltFont;
+  /** Optional overridden font size (in user-space units matching anchor.size). */
+  overrideSize?: number;
+  /** Optional PDF fill color operator (`r g b rg`) when overriding paragraph text color. */
+  overrideRgbOp?: string;
   /**
    * Canonical rectangles where NEW ink goes beyond the paragraph's old ink: each extra line
    * whole, and the part of a kept line that now reaches further right than it did. Empty
@@ -378,12 +382,23 @@ function fillAt(ops: readonly Operation[], bytes: Uint8Array): string[] {
 
 const close = (p: number, q: number, tol: number) => Math.abs(p - q) <= tol * Math.max(1e-9, Math.abs(p), Math.abs(q));
 
+function rgbOpForHex(hex: string | undefined): string | undefined {
+  if (!hex) return undefined;
+  const clean = hex.trim().replace(/^#/, "");
+  if (!/^[0-9a-f]{6}$/i.test(clean)) return undefined;
+  const r = (parseInt(clean.slice(0, 2), 16) / 255).toFixed(3).replace(/\.?0+$/, "") || "0";
+  const g = (parseInt(clean.slice(2, 4), 16) / 255).toFixed(3).replace(/\.?0+$/, "") || "0";
+  const b = (parseInt(clean.slice(4, 6), 16) / 255).toFixed(3).replace(/\.?0+$/, "") || "0";
+  return `${r} ${g} ${b} rg`;
+}
+
 function plan(
   doc: PDFDocument,
   pageIndex: number,
   lineIds: readonly string[],
   text: string,
   embedAlt?: AltFont["font"],
+  style?: { fontSize?: number; colorHex?: string },
 ): Plan | ReflowRefusal {
   const b = buildLines(doc, pageIndex);
   if (!b.ok) return { ok: false, reason: b.reason };
@@ -447,20 +462,27 @@ function plan(
 
   /* Geometry, in the stream's root space. */
   const hScale = anchor.hScale ?? 1;
+  const effSize =
+    style?.fontSize !== undefined && Number.isFinite(style.fontSize) && L.d > 0
+      ? Math.max(4, Math.min(144, style.fontSize)) / L.d
+      : anchor.size;
+  const overrideSize = Math.abs(effSize - anchor.size) > 0.05 ? effSize : undefined;
+  const overrideRgbOp = rgbOpForHex(style?.colorHex);
+  const effRsize = effSize * L.d;
   const widthOf = (codes: readonly number[]) =>
-    codes.reduce((w, c) => w + ((codec.metrics.widthOf(c) / 1000) * anchor.size + anchor.charSpacing + (c === 32 && codec.codeBytes === 1 ? anchor.wordSpacing : 0)) * hScale * L.a, 0);
+    codes.reduce((w, c) => w + ((codec.metrics.widthOf(c) / 1000) * effSize + anchor.charSpacing + (c === 32 && codec.codeBytes === 1 ? anchor.wordSpacing : 0)) * hScale * L.a, 0);
   const altWordWidth = (word: string) =>
-    alt ? (alt.font.widthOfTextAtSize(word, anchor.size) + anchor.charSpacing * [...word].length) * hScale * L.a : 0;
+    alt ? (alt.font.widthOfTextAtSize(word, effSize) + anchor.charSpacing * [...word].length) * hScale * L.a : 0;
   const origins = lines.map((l) => ({ x: l.x0, y: l.baseY }));
   const right = Math.max(...lines.map((l) => l.x1));
   const n = origins.length;
-  const step = n >= 2 ? { x: 0, y: origins[n - 1].y - origins[n - 2].y } : { x: 0, y: -1.2 * rsize };
+  const step = n >= 2 ? { x: 0, y: origins[n - 1].y - origins[n - 2].y } : { x: 0, y: -1.2 * effRsize };
   const originOf = (k: number) => (k < n ? origins[k] : { x: origins[n - 1].x, y: origins[n - 1].y + step.y * (k - n + 1) });
 
   /* Wrap: words break at spaces; a typed line break is kept (§45.2.1). */
   const space = alt ? null : codec.encode(" ");
   const spaceW = alt
-    ? (alt.font.widthOfTextAtSize(" ", anchor.size) + anchor.charSpacing + anchor.wordSpacing) * hScale * L.a
+    ? (alt.font.widthOfTextAtSize(" ", effSize) + anchor.charSpacing + anchor.wordSpacing) * hScale * L.a
     : space!.ok
       ? widthOf(space!.codes)
       : 0;
@@ -546,7 +568,23 @@ function plan(
     };
     claims.push({ page: pageIndex, ...mapRect(listed.toCanonical, user) });
   });
-  return { ok: true, stream, page: pageIndex, codec, shows, anchor, before, after: text, lines: out, linesBefore: n, L, ...(alt ? { alt } : {}), claims };
+  return {
+    ok: true,
+    stream,
+    page: pageIndex,
+    codec,
+    shows,
+    anchor,
+    before,
+    after: text,
+    lines: out,
+    linesBefore: n,
+    L,
+    ...(alt ? { alt } : {}),
+    ...(overrideSize !== undefined ? { overrideSize } : {}),
+    ...(overrideRgbOp ? { overrideRgbOp } : {}),
+    claims,
+  };
 }
 
 /* ── writing ───────────────────────────────────────────────────────────── */
@@ -599,7 +637,10 @@ function rewritten(p: Plan): Uint8Array {
   if (!inv) throw new Error("the text is drawn through a matrix that cannot be inverted");
   const rise = anchor.rise ?? 0;
   let insert = "\n";
-  if (p.alt) insert += `/${p.alt.name} ${num(anchor.size)} Tf\n`;
+  const drawSize = p.overrideSize ?? anchor.size;
+  if (p.overrideRgbOp) insert += `${p.overrideRgbOp}\n`;
+  if (p.alt) insert += `/${p.alt.name} ${num(drawSize)} Tf\n`;
+  else if (p.overrideSize !== undefined) insert += `/${anchor.fontName ?? "Helvetica"} ${num(drawSize)} Tf\n`;
   for (const line of p.lines) {
     if (!line.hex) continue;
     // Text-space (0, rise) must land on the line's origin: the origin is where the PEN is.
@@ -609,8 +650,9 @@ function rewritten(p: Plan): Uint8Array {
   }
   const tlm = anchor.tlm!;
   const end = anchor.tmEnd!;
-  // `Tm` set both matrices; restore original font (when switched), line matrix, then pen along it.
-  if (p.alt) insert += `/${anchor.fontName ?? "Helvetica"} ${num(anchor.size)} Tf\n`;
+  // `Tm` set both matrices; restore original font/size/color, line matrix, then pen along it.
+  if (p.alt || p.overrideSize !== undefined) insert += `/${anchor.fontName ?? "Helvetica"} ${num(anchor.size)} Tf\n`;
+  if (p.overrideRgbOp) insert += `0 0 0 rg\n`;
   const dx = Math.abs(tlm[0]) >= Math.abs(tlm[1]) ? (end[4] - tlm[4]) / tlm[0] : (end[5] - tlm[5]) / tlm[1];
   insert += `${tlm.map(num6).join(" ")} Tm`;
   const back = (-dx * 1000) / (anchor.size * (anchor.hScale ?? 1));
@@ -723,8 +765,9 @@ export async function reflowParagraphBytes(
   pageIndex: number,
   lineIds: readonly string[],
   text: string,
+  style?: { fontSize?: number; colorHex?: string },
 ): Promise<({ ok: true; bytes: Uint8Array } & Omit<Extract<ReflowResult, { ok: true }>, "ok">) | ReflowRefusal> {
-  return reflowBytes(source, pageIndex, lineIds, text);
+  return reflowBytes(source, pageIndex, lineIds, text, undefined, style);
 }
 
 /**
@@ -737,8 +780,9 @@ export async function reflowParagraphBytesInFont(
   lineIds: readonly string[],
   text: string,
   program: Uint8Array,
+  style?: { fontSize?: number; colorHex?: string },
 ): Promise<({ ok: true; bytes: Uint8Array } & Omit<Extract<ReflowResult, { ok: true }>, "ok">) | ReflowRefusal> {
-  return reflowBytes(source, pageIndex, lineIds, text, program);
+  return reflowBytes(source, pageIndex, lineIds, text, program, style);
 }
 
 async function reflowBytes(
@@ -747,6 +791,7 @@ async function reflowBytes(
   lineIds: readonly string[],
   text: string,
   program?: Uint8Array,
+  style?: { fontSize?: number; colorHex?: string },
 ): Promise<({ ok: true; bytes: Uint8Array } & Omit<Extract<ReflowResult, { ok: true }>, "ok">) | ReflowRefusal> {
   const doc = await PDFDocument.load(source.slice(), { updateMetadata: false, ignoreEncryption: true });
   let embedAlt: AltFont["font"] | undefined;
@@ -758,7 +803,7 @@ async function reflowBytes(
       return { ok: false, reason: `the chosen font could not be embedded: ${e instanceof Error ? e.message : String(e)}` };
     }
   }
-  const p = plan(doc, pageIndex, lineIds, text, embedAlt);
+  const p = plan(doc, pageIndex, lineIds, text, embedAlt, style);
   if (!p.ok) return p;
   try {
     if (!(await regionsAreEmpty(source, p.claims))) {
@@ -767,8 +812,8 @@ async function reflowBytes(
         ? { ok: false, reason: `it needs ${over} more line${over === 1 ? "" : "s"} than it has, and the space it would run into is not empty`, overBy: over }
         : { ok: false, reason: "a line would run over something drawn beside the paragraph" };
     }
-    if (p.alt) {
-      p.alt.fontsDict.set(PDFName.of(p.alt.name), p.alt.font.ref);
+    if (p.alt || p.overrideSize !== undefined || p.overrideRgbOp) {
+      if (p.alt) p.alt.fontsDict.set(PDFName.of(p.alt.name), p.alt.font.ref);
       store(doc, p, rewritten(p));
       return { ok: true, before: p.before, after: p.after, linesBefore: p.linesBefore, linesAfter: p.lines.length, bytes: await doc.save() };
     }

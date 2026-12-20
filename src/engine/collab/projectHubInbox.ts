@@ -15,6 +15,7 @@ export interface ProjectHubInboxItem {
   docId?: string;
   page?: number;
   markupId?: string;
+  messageId?: string;
   mention?: MentionInboxItem;
 }
 
@@ -41,7 +42,10 @@ export function buildProjectHubInbox(opts: {
       detail: m.text,
       badge: seen.has(m.id) ? "Mention" : "Unread @",
       ts: m.ts,
+      ...(m.refDocId ? { docId: m.refDocId } : {}),
       ...(m.refPage !== undefined ? { page: m.refPage } : {}),
+      ...(m.markupId ? { markupId: m.markupId } : {}),
+      messageId: m.messageId ?? m.id,
       mention: m,
     });
   }

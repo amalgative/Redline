@@ -28,7 +28,26 @@ export const ServerInfoSchema = z
     version: z.string().optional(),
     license: z.string().optional(),
     adminConfigured: z.boolean().optional(),
+    connectUri: z.string().optional(),
     pkiRelay: z.object({ enabled: z.boolean() }).passthrough().optional(),
+    mdns: z.object({ enabled: z.boolean(), service: z.string().optional() }).passthrough().optional(),
+    resumableUploads: z
+      .object({
+        enabled: z.boolean(),
+        endpoint: z.string().optional(),
+        maxChunkBytes: z.number().int().positive().optional(),
+      })
+      .passthrough()
+      .optional(),
+    signRequests: z.object({ enabled: z.boolean() }).passthrough().optional(),
+    deepLinks: z
+      .object({
+        enabled: z.boolean(),
+        openPath: z.string().optional(),
+        scheme: z.string().optional(),
+      })
+      .passthrough()
+      .optional(),
     auth: ServerAuthConfigSchema.optional(),
     schemas: z.record(z.string(), z.string()).optional(),
     capabilities: z
@@ -37,10 +56,21 @@ export const ServerInfoSchema = z
           .object({
             enabled: z.boolean().optional(),
             tier: z.string().optional(),
+            orgId: z.string().optional(),
             oidcRoleMapping: z.boolean().optional(),
+            oidcGroupMapping: z.boolean().optional(),
             presignedDownloads: z.boolean().optional(),
+            directBlobDownload: z.boolean().optional(),
             projectHub: z.boolean().optional(),
+            mentions: z.boolean().optional(),
             mentionNotifications: z.boolean().optional(),
+            scim: z.boolean().optional(),
+            billing: z.boolean().optional(),
+            billingCheckout: z.boolean().optional(),
+            clientApi: z.boolean().optional(),
+            notificationStream: z.boolean().optional(),
+            multiOrg: z.boolean().optional(),
+            offsiteBackups: z.boolean().optional(),
           })
           .passthrough()
           .optional(),
@@ -53,13 +83,19 @@ export type ServerInfo = z.infer<typeof ServerInfoSchema>;
 
 /** Summarize optional Amalgative Cloud capability extensions advertised on `GET /info`. */
 export function describeCloudCapabilities(info: ServerInfo | null | undefined): string[] {
-  const cloud = info?.capabilities?.cloud;
-  if (!cloud) return [];
   const out: string[] = [];
-  if (cloud.oidcRoleMapping) out.push("OIDC Role Mapping");
-  if (cloud.presignedDownloads) out.push("Presigned Blob Offload");
+  if (info?.deepLinks?.enabled === true) out.push("Cross-App Deep Links");
+  const cloud = info?.capabilities?.cloud;
+  if (!cloud) return out;
+  if (cloud.oidcGroupMapping || cloud.oidcRoleMapping) out.push("OIDC Role Mapping");
+  if (cloud.directBlobDownload || cloud.presignedDownloads) out.push("Presigned Blob Offload");
   if (cloud.projectHub) out.push("Project Hub");
-  if (cloud.mentionNotifications) out.push("@Mention Notifications");
+  if (cloud.mentions || cloud.mentionNotifications) out.push("@Mention Notifications");
+  if (cloud.clientApi) out.push("Cloud Client API");
+  if (cloud.notificationStream) out.push("Live Notifications");
+  if (cloud.scim) out.push("SCIM");
+  if (cloud.multiOrg) out.push("Multi-Org");
+  if (cloud.offsiteBackups) out.push("Offsite Backups");
   if (out.length === 0 && cloud.enabled) {
     out.push(cloud.tier ? `Cloud (${cloud.tier})` : "Cloud Enabled");
   }

@@ -56,6 +56,7 @@ pub mod commands;
 pub mod ltv;
 pub mod crl;
 pub mod ocsp;
+pub mod pkcs11;
 pub mod revocation;
 pub mod signer;
 pub mod store;

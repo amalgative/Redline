@@ -1,26 +1,41 @@
 import { useCallback, useEffect, useState } from "react";
+import { useT } from "../useT";
 import { useSettingsStore } from "../../state/settingsStore";
 import {
   CRITICAL_LOCAL_KEYS,
   clearHuddleCache,
   clearNonCriticalLocalData,
+  clearOfflineModelsCache,
   clearOfflinePacksCache,
   clearShellCache,
+  evictOldestOfflineItems,
   formatBytes,
   inspectStorageUsage,
   requestPersistentStorage,
   type StorageBreakdown,
 } from "../../engine/pwa/storageManager";
+import { deleteOfflineFieldPack } from "../../engine/pwa/offlineFieldPack";
+import { deleteOfflineModel } from "../../engine/pwa/offlineModelCache";
+import { detectRenderCapabilities, planVisibleTiles } from "../../engine/render/tileRenderer";
 
 /**
  * Settings ▸ Advanced ▸ Storage tab for inspecting browser/PWA quota and clearing caches safely.
  */
 export function StorageSettingsTab() {
+  const tr = useT();
   const behavior = useSettingsStore((s) => s.settings.behavior);
   const updateSettings = useSettingsStore((s) => s.update);
   const [info, setInfo] = useState<StorageBreakdown | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
+  const renderCaps = detectRenderCapabilities();
+  const sampleTiles = planVisibleTiles({
+    pageWidth: 2592,
+    pageHeight: 1728,
+    visibleRect: { x: 400, y: 300, w: 1200, h: 900 },
+    tileSizePt: 512,
+    maxTiles: 32,
+  });
 
   const refresh = useCallback(async () => {
     setBusy(true);
@@ -156,6 +171,109 @@ export function StorageSettingsTab() {
             </button>
           </div>
 
+          <div className="storage-row" data-testid="storage-offline-models-row">
+            <div>
+              <strong>{tr("storage.offlineModels")}</strong>
+              <div className="hint">
+                {info.offlineModelsCount} cached model{info.offlineModelsCount === 1 ? "" : "s"} ·{" "}
+                {formatBytes(info.offlineModelsBytes)}
+              </div>
+            </div>
+            <button
+              type="button"
+              className="tool"
+              disabled={busy || info.offlineModelsCount === 0}
+              onClick={() => {
+                void (async () => {
+                  setBusy(true);
+                  try {
+                    await clearOfflineModelsCache();
+                    setStatus("Cleared offline 3D models.");
+                  } catch (e) {
+                    setStatus(e instanceof Error ? e.message : String(e));
+                  }
+                  await refresh();
+                })();
+              }}
+            >
+              Clear Offline Models
+            </button>
+          </div>
+
+          <div className="storage-row" data-testid="storage-cached-items">
+            <div style={{ flex: "1 1 auto", minWidth: 0 }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                <strong>Cached Offline Items ({info.offlinePackItems.length + info.offlineModelItems.length})</strong>
+                <button
+                  type="button"
+                  className="tool"
+                  data-testid="storage-evict-lru"
+                  disabled={busy || (info.offlinePackItems.length === 0 && info.offlineModelItems.length === 0)}
+                  onClick={() => {
+                    void (async () => {
+                      setBusy(true);
+                      try {
+                        const res = await evictOldestOfflineItems(0.5);
+                        setStatus(
+                          `Evicted ${res.removedPacks} pack${res.removedPacks === 1 ? "" : "s"} and ${res.removedModels} model${res.removedModels === 1 ? "" : "s"} (${formatBytes(res.freedBytes)} freed).`,
+                        );
+                      } catch (e) {
+                        setStatus(e instanceof Error ? e.message : String(e));
+                      }
+                      await refresh();
+                    })();
+                  }}
+                >
+                  {tr("storage.evictLru")}
+                </button>
+              </div>
+              {info.offlinePackItems.length === 0 && info.offlineModelItems.length === 0 ? (
+                <div className="hint">No individual offline packs or 3D models cached.</div>
+              ) : (
+                <div className="storage-cached-list">
+                  {info.offlinePackItems.map((pk) => (
+                    <div key={`pack-${pk.id}`} className="storage-cached-item">
+                      <span>PDF · {pk.name} ({formatBytes(pk.byteLength)})</span>
+                      <button
+                        type="button"
+                        className="pnl-btn2 pnl-btn2--sm"
+                        onClick={() => {
+                          void (async () => {
+                            setBusy(true);
+                            await deleteOfflineFieldPack(pk.id);
+                            setStatus(`Removed offline pack "${pk.name}".`);
+                            await refresh();
+                          })();
+                        }}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+                  {info.offlineModelItems.map((md) => (
+                    <div key={`model-${md.id}`} className="storage-cached-item">
+                      <span>3D ({md.kind}) · {md.name} ({formatBytes(md.byteLength)})</span>
+                      <button
+                        type="button"
+                        className="pnl-btn2 pnl-btn2--sm"
+                        onClick={() => {
+                          void (async () => {
+                            setBusy(true);
+                            await deleteOfflineModel(md.id);
+                            setStatus(`Removed offline 3D model "${md.name}".`);
+                            await refresh();
+                          })();
+                        }}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
           <div className="storage-row">
             <div>
               <strong>PWA Offline App Shell Cache</strong>
@@ -277,6 +395,39 @@ export function StorageSettingsTab() {
           }}
         />
       </label>
+
+      <h4>Rendering Engine &amp; Tile Acceleration</h4>
+      <div className="dlg-card" data-testid="perf-render-backend">
+        <div className="perf-cap-row">
+          <span className={`perf-cap-pill${renderCaps.offscreenCanvas ? " perf-cap-pill--on" : ""}`}>
+            OffscreenCanvas: {renderCaps.offscreenCanvas ? "Yes" : "No"}
+          </span>
+          <span className={`perf-cap-pill${renderCaps.webgl2 ? " perf-cap-pill--on" : ""}`}>
+            WebGL2: {renderCaps.webgl2 ? "Yes" : "No"}
+          </span>
+          <span className={`perf-cap-pill${renderCaps.webgpu ? " perf-cap-pill--on" : ""}`}>
+            WebGPU: {renderCaps.webgpu ? "Detected" : "Unavailable"}
+          </span>
+        </div>
+        <p className="hint">{renderCaps.summary}</p>
+        <p className="hint">
+          ARCH-D (36×24 in) deep-zoom planner: {sampleTiles.length} center-first 512 pt tiles per active viewport.
+        </p>
+        <label className="dlg-check">
+          <input
+            type="checkbox"
+            data-testid="perf-offscreen-tiles"
+            checked={behavior.offscreenTileRender}
+            onChange={(e) =>
+              updateSettings((s) => ({
+                ...s,
+                behavior: { ...s.behavior, offscreenTileRender: e.target.checked },
+              }))
+            }
+          />
+          <span>Prefer OffscreenCanvas for deep-zoom tile rendering</span>
+        </label>
+      </div>
     </section>
   );
 }

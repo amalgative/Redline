@@ -101,7 +101,7 @@ const PR_TRIGGERS = ["pull_request", "pull_request_target"];
 const runsOnPullRequest = (f: string) => PR_TRIGGERS.some((t) => t in (WF[f]!.on ?? {}));
 
 test("⚠ the instrument reads every workflow whole", () => {
-  assert.deepEqual(FILES, ["gate.yml", "linux.yml", "macos.yml", "web-deploy.yml", "windows.yml"]);
+  assert.deepEqual(FILES, ["gate.yml", "linux.yml", "macos.yml", "verapdf.yml", "web-deploy.yml", "windows.yml"]);
   for (const f of FILES) {
     assert.ok(Object.keys(WF[f]!.on ?? {}).length > 0, `${f}: no triggers read`);
     assert.ok(jobsOf(f).length > 0, `${f}: no jobs read`);
@@ -126,7 +126,7 @@ test("⛔ triggers match the public CI/release pattern", () => {
 
 test("⛔⛔ secrets: PR workflows read none, no pull_request_target, only updater signing secrets", () => {
   const pr = FILES.filter(runsOnPullRequest);
-  assert.deepEqual(pr, ["gate.yml"]);
+  assert.deepEqual(pr, ["gate.yml", "verapdf.yml"]);
   for (const f of pr) assert.deepEqual(code(f).match(/secrets\.[A-Za-z_]+/g) ?? [], [], f);
   for (const f of FILES) assert.ok(!("pull_request_target" in WF[f]!.on), f);
   const read = new Set(FILES.flatMap((f) => [...code(f).matchAll(/secrets\.([A-Za-z_]+)/g)].map((m) => m[1]!)));

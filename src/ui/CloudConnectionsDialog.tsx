@@ -138,7 +138,7 @@ export function CloudConnectionsDialog({ open, onClose, onSelectConnection }: Pr
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
-        className="modal modal-wide"
+        className="modal modal-wide modal-wide--auto"
         role="dialog"
         aria-modal="true"
         aria-label="Cloud Storage & CDE Connections"
@@ -147,14 +147,14 @@ export function CloudConnectionsDialog({ open, onClose, onSelectConnection }: Pr
         <header className="modal-head">
           <strong>Cloud Storage & CDE Connections</strong>
         </header>
-        <div className="modal-body">
+        <div className="modal-body dlg-body dlg-form">
           <p className="hint">
             Connect WebDAV/Nextcloud, S3-compatible buckets (AWS, Cloudflare R2, MinIO, B2), Google Drive, OneDrive/SharePoint, Dropbox, Box, Procore, Autodesk ACC, or ProjectWise (WSG / iTwin).
             Tokens and passwords stay in this session only and are never saved in <code>settings.json</code>.
           </p>
 
           {connections.length > 0 && (
-            <div style={{ marginBottom: 10 }}>
+            <div className="dlg-card">
               <div className="pnl-subhead"><span>Configured Connections ({connections.length})</span></div>
               <ul className="pnl-list">
                 {connections.map((c) => (
@@ -162,11 +162,11 @@ export function CloudConnectionsDialog({ open, onClose, onSelectConnection }: Pr
                     <span title={c.baseUrl || c.bucket || c.kind}>
                       <strong>{c.name}</strong> · {CLOUD_PROVIDER_LABELS[c.kind]}
                     </span>
-                    <span className="pnl-btnrow">
+                    <span className="dlg-row-inline">
                       {onSelectConnection && (
                         <button
                           type="button"
-                          className="pnl-btn pnl-btn--sm"
+                          className="tool"
                           onClick={() => {
                             onSelectConnection(c.id);
                             onClose();
@@ -175,10 +175,10 @@ export function CloudConnectionsDialog({ open, onClose, onSelectConnection }: Pr
                           Browse
                         </button>
                       )}
-                      <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => loadForEdit(c)}>
+                      <button type="button" className="tool" onClick={() => loadForEdit(c)}>
                         Edit
                       </button>
-                      <button type="button" className="pnl-btn pnl-btn--sm" onClick={() => removeConnection(c.id)}>
+                      <button type="button" className="tool danger" onClick={() => removeConnection(c.id)}>
                         Remove
                       </button>
                     </span>
@@ -296,7 +296,7 @@ export function CloudConnectionsDialog({ open, onClose, onSelectConnection }: Pr
             <input type="checkbox" checked={persistSession} onChange={(e) => setPersistSession(e.target.checked)} />
           </label>
 
-          <div className="pnl-toolbar" style={{ marginTop: 8 }}>
+          <div className="dlg-row-inline--wrap">
             <button type="button" className="tool" disabled={testing} onClick={() => void runTest()}>
               {testing ? "Testing…" : "Test Connection"}
             </button>
@@ -310,14 +310,14 @@ export function CloudConnectionsDialog({ open, onClose, onSelectConnection }: Pr
             )}
           </div>
           {testResult && (
-            <p className={`pnl-note${testResult.ok ? "" : " pnl-note--warn"}`} style={{ marginTop: 6 }}>
+            <p className={`pnl-note${testResult.ok ? "" : " pnl-note--warn"}`}>
               {testResult.detail}
             </p>
           )}
         </div>
         <footer className="modal-foot">
           <span className="spacer" />
-          <button type="button" className="tool" onClick={onClose}>
+          <button type="button" className="btn" onClick={onClose}>
             Done
           </button>
         </footer>

@@ -172,6 +172,7 @@ const BRIDGED: {
   { rust: "TabRequest", mode: "passthrough", file: "ipc/commands.ts", anchor: "DocusignTabRequest" },
   { rust: "SignAppearanceInput", mode: "passthrough", file: "ipc/commands.ts", anchor: "SignAppearancePayload" },
   { rust: "PopoutMeta", mode: "passthrough", file: "ui/shell/popout.ts", anchor: "PopoutMeta" },
+  { rust: "PopoutBounds", mode: "passthrough", file: "ui/shell/popout.ts", anchor: "PopoutBounds" },
   { rust: "CommitRow", mode: "passthrough", file: "engine/version/repo.ts", anchor: "Commit" },
   { rust: "EntryRow", mode: "passthrough", file: "engine/version/repo.ts", anchor: "CommitEntry" },
   { rust: "BlobRow", mode: "passthrough", file: "engine/version/repo.ts", anchor: "Blob" },

@@ -170,6 +170,32 @@ export function SpellCheckDialog({ open, collect, onClose, onNavigate, onChange,
     advance();
   };
 
+  const applyChangeAll = () => {
+    if (!current || !replacement.trim()) return;
+    const word = current.text.toLowerCase();
+    // Apply backwards per owner so offsets remain valid across multiple hits in the same string.
+    const matches = hits
+      .filter((h) => h.text.toLowerCase() === word)
+      .sort((a, b) => (a.ownerId === b.ownerId ? b.start - a.start : 0));
+    const nextTexts = { ...textOf };
+    const nextPending = { ...pendingFields };
+    for (const h of matches) {
+      const curText = nextTexts[h.ownerId] ?? "";
+      const replaced = curText.slice(0, h.start) + replacement + curText.slice(h.end);
+      if (isField(h.ownerId)) {
+        const name = h.ownerId.slice("field:".length);
+        nextTexts[h.ownerId] = replaced;
+        nextPending[name] = replaced;
+      } else if (onChange(h.ownerId, h.start, h.end, replacement)) {
+        nextTexts[h.ownerId] = replaced;
+      }
+    }
+    setTextOf(nextTexts);
+    setPendingFields(nextPending);
+    setHits((prev) => prev.filter((h) => h.text.toLowerCase() !== word));
+    setIndex(0);
+  };
+
   /**
    * ⚠⚠ Flush the queued field corrections on the way out — including on Cancel.
    *
@@ -302,7 +328,8 @@ export function SpellCheckDialog({ open, collect, onClose, onNavigate, onChange,
           {current && (
             <>
               <p className="hint">
-                <strong>{current.ownerLabel}</strong> — not in dictionary:
+                <strong>{current.ownerLabel}</strong>{" "}
+                <span className="pnl-count">{isField(current.ownerId) ? "Form Field" : "Markup"}</span> — not in dictionary:
               </p>
               <p>
                 <strong style={{ fontSize: "1.15em" }}>{current.text}</strong>
@@ -363,6 +390,9 @@ export function SpellCheckDialog({ open, collect, onClose, onNavigate, onChange,
                 }}
               >
                 Add to Dictionary
+              </button>
+              <button className="tool" data-testid="spell-change-all" onClick={applyChangeAll} disabled={!replacement.trim()}>
+                Change All
               </button>
               <button className="btn" onClick={applyChange} disabled={!replacement.trim()}>
                 Change

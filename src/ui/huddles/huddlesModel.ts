@@ -49,8 +49,11 @@ export const verifiedLabel = (verified: boolean): string => (verified ? "verifie
  * hold the Host role (servers HUDDLE.md §A3.4) — so the host's own row must not read
  * "unverified — name as typed", which it did (found by the support site's screenshots).
  */
-export const personProof = (role: string, verified: boolean): string =>
-  role === "host" ? "proven by the host key" : verifiedLabel(verified);
+export const personProof = (role: string, verified: boolean, oidcRoleSource?: string): string => {
+  if (role === "host") return "proven by the host key";
+  if (oidcRoleSource === "oidc-group" || oidcRoleSource === "oidc_group") return "OIDC Group Role";
+  return verifiedLabel(verified);
+};
 
 /**
  * Why the canvas is read-only, in the banner's words (§63.6: say which, and who).

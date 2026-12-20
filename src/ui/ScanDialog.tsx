@@ -21,6 +21,7 @@ import {
   DEFAULT_SHEET,
   SCANNER_COLOR_MODES,
   SCANNER_DPI_CHOICES,
+  SCANNER_SOURCES,
   SHEET_CHOICES,
   clampJpegQuality,
   describeCompression,
@@ -50,11 +51,10 @@ import {
 import { useModalEscape } from "./useModalEscape";
 
 /**
- * §H5 Phase 1 — Document ▸ Insert ▸ From Scanner/Camera…
+ * Document ▸ Insert ▸ From Scanner/Camera…
  *
- * **Camera only. Zero native code, all three platforms** — §H5.2's Phase 1. The
- * scanner is Phase 2 (SANE, Linux) and Phase 3 (hand off to the OS app), and the
- * menu row said `soon(…)` until this landed.
+ * Supports camera capture, image import, and native desktop hardware scanners
+ * (SANE/ADF on Linux, WIA on Windows, SANE/Image Capture handoff on macOS).
  *
  * ## ⚠ Every number and every sentence is decided in `scanDialogModel.ts`
  *
@@ -113,6 +113,7 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
   const [selectedScannerId, setSelectedScannerId] = useState<string>("");
   const [scannerDpi, setScannerDpi] = useState<number>(300);
   const [scannerColor, setScannerColor] = useState<string>("Color");
+  const [scannerSource, setScannerSource] = useState<string>("Flatbed");
   const [scanningHw, setScanningHw] = useState(false);
 
   const [state, setState] = useState<ScanDialogState>(initialScanState);
@@ -339,42 +340,61 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
     setError(null);
     setScanningHw(true);
     try {
-      const acquired = await acquireFromScanner(selectedScannerId, scannerDpi, scannerColor);
-      const ab = base64ToArrayBuffer(acquired.pngBase64);
-      const blob = new Blob([ab], { type: "image/png" });
-      const bmp = await createImageBitmap(blob);
-      const c = document.createElement("canvas");
-      c.width = bmp.width;
-      c.height = bmp.height;
-      const ctx = c.getContext("2d");
-      if (!ctx) {
-        bmp.close();
-        throw new Error("Canvas context unavailable for scanned PNG decode.");
-      }
-      ctx.drawImage(bmp, 0, 0);
-      bmp.close();
-      const imgData = ctx.getImageData(0, 0, c.width, c.height);
-      const image: Bitmap = { width: c.width, height: c.height, data: imgData.data };
-      const id = `scan-${Date.now()}-${state.shots.length}`;
-      pixelsRef.current.set(id, image);
-
-      let thumb = "";
-      const tw = 96;
-      const th = Math.max(1, Math.round((c.height / c.width) * tw));
-      const tCanvas = canvasRef.current;
-      if (tCanvas) {
-        tCanvas.width = tw;
-        tCanvas.height = th;
-        const tCtx = tCanvas.getContext("2d");
-        if (tCtx) {
-          tCtx.drawImage(c, 0, 0, tw, th);
-          thumb = tCanvas.toDataURL("image/png");
+      const acquired = await acquireFromScanner(selectedScannerId, scannerDpi, scannerColor, scannerSource);
+      const batch = acquired.pages?.length ? acquired.pages : [acquired.pngBase64];
+      const addedShots: Shot[] = [];
+      let lastReport = "";
+      for (let i = 0; i < batch.length; i++) {
+        const ab = base64ToArrayBuffer(batch[i]!);
+        const blob = new Blob([ab], { type: "image/png" });
+        const bmp = await createImageBitmap(blob);
+        const c = document.createElement("canvas");
+        c.width = bmp.width;
+        c.height = bmp.height;
+        const ctx = c.getContext("2d");
+        if (!ctx) {
+          bmp.close();
+          throw new Error("Canvas context unavailable for scanned PNG decode.");
         }
+        ctx.drawImage(bmp, 0, 0);
+        bmp.close();
+        const imgData = ctx.getImageData(0, 0, c.width, c.height);
+        const rawImage: Bitmap = { width: c.width, height: c.height, data: imgData.data };
+        const scanned = runCameraScan(rawImage, null, { ...state.post, perspective: false, filter: "original" });
+        const image = applyScanFilter(
+          scanned.image,
+          state.post.filter ?? "original",
+          state.post.brightness ?? 0,
+          state.post.contrast ?? 0,
+        );
+        lastReport = describeScan(scanned.report);
+        const id = `scan-${Date.now()}-${state.shots.length + i}`;
+        pixelsRef.current.set(id, image);
+
+        let thumb = "";
+        const tw = 96;
+        const th = Math.max(1, Math.round((image.height / image.width) * tw));
+        const tCanvas = canvasRef.current;
+        if (tCanvas) {
+          tCanvas.width = tw;
+          tCanvas.height = th;
+          const tCtx = tCanvas.getContext("2d");
+          if (tCtx) {
+            const outData = new ImageData(new Uint8ClampedArray(image.data), image.width, image.height);
+            const outBmp = await createImageBitmap(outData);
+            tCtx.drawImage(outBmp, 0, 0, tw, th);
+            outBmp.close();
+            thumb = tCanvas.toDataURL("image/png");
+          }
+        }
+        addedShots.push({ id, width: image.width, height: image.height, dpi: acquired.dpi, thumb });
       }
-      setLastScan(`Acquired ${c.width}×${c.height} px @ ${acquired.dpi} DPI from ${acquired.deviceId}.`);
+      setLastScan(
+        `Acquired ${addedShots.length} page${addedShots.length === 1 ? "" : "s"} @ ${acquired.dpi} DPI from ${acquired.deviceId}${lastReport ? ` · ${lastReport}` : ""}`,
+      );
       setState((prev) => ({
         ...prev,
-        shots: [...prev.shots, { id, width: c.width, height: c.height, dpi: acquired.dpi, thumb }],
+        shots: [...prev.shots, ...addedShots],
       }));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -501,6 +521,20 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
                   ))}
                 </select>
               </label>
+              <label className="frow">
+                <span>Source</span>
+                <select
+                  data-testid="scan-source"
+                  value={scannerSource}
+                  onChange={(e) => setScannerSource(e.target.value)}
+                >
+                  {SCANNER_SOURCES.map((src) => (
+                    <option key={src} value={src}>
+                      {src}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <div className="pnl-btnrow">
                 <button type="button" className="tool" onClick={() => void refreshScanners()}>
                   Refresh Scanners
@@ -545,14 +579,14 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
                   style={{
                     width: "100%",
                     display: hasImportedPhoto ? "none" : "block",
-                    background: "var(--surface-2)",
+                    background: "var(--bg-elev)",
                   }}
                 />
                 {hasImportedPhoto && (
                   <canvas
                     ref={photoPreviewCanvasRef}
                     data-testid="scan-photo-preview"
-                    style={{ width: "100%", display: "block", background: "var(--surface-2)" }}
+                    style={{ width: "100%", display: "block", background: "var(--bg-elev)" }}
                   />
                 )}
                 {state.quad?.map((p, i) => (
@@ -572,7 +606,7 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
                       height: 14,
                       borderRadius: 7,
                       border: "2px solid var(--accent)",
-                      background: "var(--surface-1)",
+                      background: "var(--bg-panel)",
                       cursor: "grab",
                     }}
                   />
@@ -808,7 +842,7 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
             {describeCompression(state.compression, state.jpegQuality)}
           </p>
 
-          <div data-testid="scan-tray" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          <div data-testid="scan-tray" className="dlg-row-inline--wrap">
             {state.shots.map((s) => (
               <button
                 key={s.id}
@@ -822,9 +856,6 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
               </button>
             ))}
           </div>
-          <p className="hint" data-testid="scan-tray-summary">
-            {traySummary(state, resolution)}
-          </p>
           {lastScan ? (
             <p className="hint" data-testid="scan-last">
               {lastScan}
@@ -832,6 +863,9 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
           ) : null}
         </div>
         <footer className="modal-foot">
+          <span className="dlg-foot-meta" data-testid="scan-tray-summary">
+            {traySummary(state, resolution)}
+          </span>
           {sourceMode === "camera" && (
             <button type="button" className="btn" data-testid="scan-capture" disabled={!frame} onClick={() => void capture()}>
               Take photograph

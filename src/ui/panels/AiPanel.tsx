@@ -7,6 +7,15 @@ import { Select } from "../common/Select";
 import { allProfiles } from "../../engine/ai/profiles";
 import { modelFor } from "../../engine/ai/gateway";
 import { blockingReasons, currentAiEnv } from "../../engine/ai/runtime";
+import {
+  createPunchFromAiDraft,
+  createPunchesFromSpecFindings,
+  createRfiFromAiDraft,
+  createRfisFromSpecFindings,
+  exportEnrichedRfiPdfFromAiDraft,
+} from "../../state/aiDraftActions";
+import { formatFindingAsDraftText, summarizeSpecMatrix } from "../../engine/ai/specCrossCheck";
+import { extractTextFromSpecFile, exportComplianceMatrixToDisk } from "../../state/aiSpecActions";
 import { saveTextViaPicker } from "../../ipc/commands";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { useSettingsStore } from "../../state/settingsStore";
@@ -19,6 +28,7 @@ import {
   formatTranscriptMarkdown,
   useAiPanelStore,
   type AiEffort,
+  type SpecAuditMode,
   type TranscriptEntry,
 } from "../../state/aiPanelStore";
 
@@ -121,6 +131,40 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
   const send = useAiPanelStore((s) => s.send);
   const sendQuickPrompt = useAiPanelStore((s) => s.sendQuickPrompt);
   const placeAsNote = useAiPanelStore((s) => s.placeAsNote);
+  const specMode = useAiPanelStore((s) => s.specMode);
+  const specLabel = useAiPanelStore((s) => s.specLabel);
+  const specText = useAiPanelStore((s) => s.specText);
+  const submittalLabel = useAiPanelStore((s) => s.submittalLabel);
+  const submittalText = useAiPanelStore((s) => s.submittalText);
+  const specScope = useAiPanelStore((s) => s.specScope);
+  const specSheets = useAiPanelStore((s) => s.specSheets);
+  const specFindings = useAiPanelStore((s) => s.specFindings);
+  const specBusy = useAiPanelStore((s) => s.specBusy);
+  const specError = useAiPanelStore((s) => s.specError);
+  const customPrompts = useAiPanelStore((s) => s.customPrompts);
+  const setSpecMode = useAiPanelStore((s) => s.setSpecMode);
+  const setSpecInput = useAiPanelStore((s) => s.setSpecInput);
+  const setSubmittalInput = useAiPanelStore((s) => s.setSubmittalInput);
+  const setSpecScope = useAiPanelStore((s) => s.setSpecScope);
+  const clearSpecInput = useAiPanelStore((s) => s.clearSpecInput);
+  const clearSubmittalInput = useAiPanelStore((s) => s.clearSubmittalInput);
+  const addCustomPrompt = useAiPanelStore((s) => s.addCustomPrompt);
+  const removeCustomPrompt = useAiPanelStore((s) => s.removeCustomPrompt);
+  const runSpecCrossCheck = useAiPanelStore((s) => s.runSpecCrossCheck);
+  const [specOpen, setSpecOpen] = useState(false);
+  const [presetsOpen, setPresetsOpen] = useState(false);
+  const [presetLabel, setPresetLabel] = useState("");
+  const [specSheetFilter, setSpecSheetFilter] = useState<string | null>(null);
+  const specMatrix = useMemo(
+    () => summarizeSpecMatrix(specFindings, specSheets),
+    [specFindings, specSheets],
+  );
+  const shownSpecFindings = useMemo(
+    () => (specSheetFilter ? specFindings.filter((f) => (f.sheetLabel || "Active Sheet") === specSheetFilter) : specFindings),
+    [specFindings, specSheetFilter],
+  );
+  const specFileRef = useRef<HTMLInputElement>(null);
+  const submittalFileRef = useRef<HTMLInputElement>(null);
   const hasDoc = useDocumentsStore((s) => s.activeDocId !== null);
 
   // ⚠ Subscribed so the reasons re-read when the user fixes one in Settings.
@@ -145,7 +189,8 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
 
   const scrollRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    // Newest at the bottom, like every other transcript.
+    // Newest at the bottom once a transcript exists; never scroll past initial preflight guidance.
+    if (entries.length === 0 && !running && !streaming) return;
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [entries.length, running, streaming]);
@@ -207,6 +252,7 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
         {active && <p className="pnl-note">{active.summary}</p>}
 
         <div className="ai-chip-row" role="group" aria-label="Attached context scope" data-testid="ai-context-scope">
+          <span className="pnl-ctx-label">Context</span>
           {CONTEXT_SCOPES.map((sc) => (
             <button
               key={sc.value}
@@ -217,7 +263,7 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
               data-testid={`ai-scope-${sc.value}`}
               onClick={() => setContextScope(sc.value)}
             >
-              Context: {sc.label}
+              {sc.label}
             </button>
           ))}
           <button
@@ -228,7 +274,7 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
             title="Capture a snapshot of the active sheet to attach with your prompt"
             onClick={() => void captureSheetImage()}
           >
-            Capture Sheet Image
+            Capture Sheet
           </button>
         </div>
         {pendingImage && (
@@ -339,6 +385,363 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
               </span>
             </div>
           )}
+          <div className="pnl-section ai-spec-box" data-testid="ai-spec-crosscheck">
+            <div className="pnl-row-wrap">
+              <button
+                type="button"
+                className="pnl-btn2 pnl-btn2--sm"
+                data-testid="ai-spec-toggle"
+                onClick={() => setSpecOpen((v) => !v)}
+              >
+                {specOpen ? "▾ Spec vs. Drawing Cross-Check" : "▸ Spec vs. Drawing Cross-Check"}
+              </button>
+              {specFindings.length > 0 && (
+                <span className="hint">{specFindings.length} finding{specFindings.length === 1 ? "" : "s"}</span>
+              )}
+            </div>
+            {specOpen && (
+              <>
+                <div className="pnl-row-wrap">
+                  <select
+                    className="pnl-input"
+                    aria-label="QA audit mode"
+                    data-testid="ai-spec-mode"
+                    value={specMode}
+                    onChange={(ev) => {
+                      setSpecSheetFilter(null);
+                      setSpecMode(ev.target.value as SpecAuditMode);
+                    }}
+                  >
+                    <option value="drawing">Spec vs. Drawing</option>
+                    <option value="submittal">Spec vs. Submittal</option>
+                    <option value="qa">Set Sheet QA</option>
+                  </select>
+                </div>
+                {specMode !== "qa" && (
+                  <>
+                    <div className="pnl-row-wrap">
+                      <input
+                        ref={specFileRef}
+                        type="file"
+                        accept=".pdf,.txt,.md"
+                        className="sr-only"
+                        data-testid="ai-spec-file-input"
+                        onChange={(ev) => {
+                          const file = ev.target.files?.[0];
+                          ev.target.value = "";
+                          if (!file) return;
+                          void extractTextFromSpecFile(file)
+                            .then((out) => setSpecInput(out.label, out.text))
+                            .catch((err) =>
+                              useAiPanelStore.setState({
+                                specError: err instanceof Error ? err.message : String(err),
+                              }),
+                            );
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="pnl-btn2 pnl-btn2--sm"
+                        onClick={() => specFileRef.current?.click()}
+                      >
+                        Attach Spec PDF/TXT…
+                      </button>
+                      {specLabel && <span className="hint">{specLabel}</span>}
+                      {(specText || submittalText || specFindings.length > 0) && (
+                        <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={clearSpecInput}>
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                    <textarea
+                      className="pnl-input"
+                      rows={3}
+                      data-testid="ai-spec-textarea"
+                      aria-label="Specification text for cross-check"
+                      placeholder="Paste a spec section (e.g. SECTION 09 29 00… ASTM C1396, 2-hr UL 263) or attach a PDF…"
+                      value={specText}
+                      onChange={(ev) => setSpecInput(specLabel || "Pasted Spec", ev.target.value)}
+                    />
+                  </>
+                )}
+                {specMode === "submittal" && (
+                  <>
+                    <div className="pnl-row-wrap">
+                      <input
+                        ref={submittalFileRef}
+                        type="file"
+                        accept=".pdf,.txt,.md"
+                        className="sr-only"
+                        data-testid="ai-submittal-file-input"
+                        onChange={(ev) => {
+                          const file = ev.target.files?.[0];
+                          ev.target.value = "";
+                          if (!file) return;
+                          void extractTextFromSpecFile(file)
+                            .then((out) => setSubmittalInput(out.label, out.text))
+                            .catch((err) =>
+                              useAiPanelStore.setState({
+                                specError: err instanceof Error ? err.message : String(err),
+                              }),
+                            );
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="pnl-btn2 pnl-btn2--sm"
+                        onClick={() => submittalFileRef.current?.click()}
+                      >
+                        Attach Submittal PDF/TXT…
+                      </button>
+                      {submittalLabel && <span className="hint">{submittalLabel}</span>}
+                      {submittalText && (
+                        <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={clearSubmittalInput}>
+                          Clear Submittal
+                        </button>
+                      )}
+                    </div>
+                    <textarea
+                      className="pnl-input"
+                      rows={3}
+                      data-testid="ai-submittal-textarea"
+                      aria-label="Submittal cut sheet text"
+                      placeholder="Paste vendor submittal data or attach PDF/TXT…"
+                      value={submittalText}
+                      onChange={(ev) => setSubmittalInput(submittalLabel || "Pasted Submittal", ev.target.value)}
+                    />
+                  </>
+                )}
+                <div className="pnl-row-wrap">
+                  {specMode !== "submittal" && (
+                    <select
+                      className="pnl-input"
+                      aria-label="Spec cross-check scope"
+                      data-testid="ai-spec-scope"
+                      value={specScope}
+                      onChange={(ev) => {
+                        setSpecSheetFilter(null);
+                        setSpecScope(ev.target.value as "sheet" | "openDocs" | "set");
+                      }}
+                    >
+                      <option value="sheet">Scope: Active Sheet</option>
+                      <option value="openDocs">Scope: All Open Docs</option>
+                      <option value="set">Scope: Current Set</option>
+                    </select>
+                  )}
+                  <button
+                    type="button"
+                    className="pnl-btn pnl-btn--sm"
+                    data-testid="ai-spec-run"
+                    disabled={
+                      specBusy ||
+                      (specMode === "drawing" && !specText.trim()) ||
+                      (specMode === "submittal" && (!specText.trim() || !submittalText.trim()))
+                    }
+                    onClick={() => {
+                      setSpecSheetFilter(null);
+                      void runSpecCrossCheck();
+                    }}
+                  >
+                    {specBusy ? "Checking…" : specMode === "qa" ? "Run Sheet QA" : "Run Cross-Check"}
+                  </button>
+                  {specError && <span className="hint">{specError}</span>}
+                </div>
+                {specMatrix.length > 0 && (
+                  <div className="ai-spec-matrix" data-testid="ai-spec-matrix">
+                    {specMatrix.map((row) => (
+                      <button
+                        key={row.sheetLabel}
+                        type="button"
+                        className={`ai-spec-matrix-chip ai-spec-matrix-chip--${row.status}`}
+                        onClick={() => {
+                          setSpecSheetFilter((cur) => (cur === row.sheetLabel ? null : row.sheetLabel));
+                          if (row.docId) {
+                            useDocumentsStore.getState().setActiveDoc(row.docId);
+                            if (row.page !== undefined) useDocumentsStore.getState().setCurrentPage(row.docId, row.page);
+                          }
+                        }}
+                        title={`${row.criticalCount} critical, ${row.warningCount} warning, ${row.infoCount} info`}
+                      >
+                        {row.sheetLabel}: {row.status.toUpperCase()}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {specFindings.length > 0 && (
+                  <>
+                    {specFindings.some((f) => f.severity !== "info") && (
+                      <div className="pnl-row-wrap">
+                        <button
+                          type="button"
+                          className="pnl-btn2 pnl-btn2--sm"
+                          data-testid="ai-spec-bulk-rfi"
+                          onClick={() => createRfisFromSpecFindings(shownSpecFindings)}
+                        >
+                          Create All RFIs
+                        </button>
+                        <button
+                          type="button"
+                          className="pnl-btn2 pnl-btn2--sm"
+                          data-testid="ai-spec-bulk-punch"
+                          onClick={() => createPunchesFromSpecFindings(shownSpecFindings)}
+                        >
+                          Add All Punches
+                        </button>
+                        <button
+                          type="button"
+                          className="pnl-btn2 pnl-btn2--sm"
+                          data-testid="ai-matrix-export-xlsx"
+                          onClick={() => {
+                            void exportComplianceMatrixToDisk("xlsx", {
+                              title: "Submittal Compliance Matrix",
+                              specName: specLabel || undefined,
+                              summaries: specMatrix,
+                              findings: shownSpecFindings,
+                            });
+                          }}
+                        >
+                          Export .xlsx
+                        </button>
+                        <button
+                          type="button"
+                          className="pnl-btn2 pnl-btn2--sm"
+                          data-testid="ai-matrix-export-pdf"
+                          onClick={() => {
+                            void exportComplianceMatrixToDisk("pdf", {
+                              title: "Submittal Compliance Matrix",
+                              specName: specLabel || undefined,
+                              summaries: specMatrix,
+                              findings: shownSpecFindings,
+                            });
+                          }}
+                        >
+                          Export .pdf
+                        </button>
+                        {specSheetFilter && (
+                          <button
+                            type="button"
+                            className="pnl-btn2 pnl-btn2--sm"
+                            onClick={() => setSpecSheetFilter(null)}
+                          >
+                            Show All
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    <div className="pnl-list" data-testid="ai-spec-findings">
+                      {shownSpecFindings.map((f) => (
+                        <div key={f.id} className="ai-spec-finding">
+                          <div className="pnl-row-wrap">
+                            <span className={`ai-spec-sev ai-spec-sev--${f.severity}`}>
+                              {f.severity}
+                            </span>
+                            <strong>{f.title}</strong>
+                            <span className="hint">
+                              {f.sheetLabel ? `${f.sheetLabel} · ` : ""}
+                              {f.specSection} · {f.source === "ai" ? "AI" : "Local"}
+                            </span>
+                          </div>
+                          <p className="hint">{f.requirement}</p>
+                          <p className="hint">{f.drawingEvidence}</p>
+                          <div className="ai-entry-actions">
+                            <button
+                              type="button"
+                              className="pnl-btn2 pnl-btn2--sm"
+                              data-testid="ai-spec-finding-rfi"
+                              onClick={() => createRfiFromAiDraft(formatFindingAsDraftText(f))}
+                            >
+                              Create RFI
+                            </button>
+                            <button
+                              type="button"
+                              className="pnl-btn2 pnl-btn2--sm"
+                              data-testid="ai-spec-finding-punch"
+                              onClick={() => createPunchFromAiDraft(formatFindingAsDraftText(f))}
+                            >
+                              Add Punch
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </>
+            )}
+          </div>
+          <div className="pnl-section ai-presets-box">
+            <div className="pnl-row-wrap">
+              <button
+                type="button"
+                className="pnl-btn2 pnl-btn2--sm"
+                data-testid="ai-presets-toggle"
+                onClick={() => setPresetsOpen((v) => !v)}
+              >
+                {presetsOpen ? "▾ Saved Prompts" : "▸ Saved Prompts"}
+              </button>
+              {customPrompts.length > 0 && (
+                <span className="hint">{customPrompts.length}</span>
+              )}
+            </div>
+            {presetsOpen && (
+              <>
+                <div className="pnl-row-wrap">
+                  <input
+                    type="text"
+                    className="pnl-input"
+                    placeholder="Preset name (uses draft below)"
+                    aria-label="Saved prompt name"
+                    value={presetLabel}
+                    onChange={(ev) => setPresetLabel(ev.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="pnl-btn2 pnl-btn2--sm"
+                    data-testid="ai-preset-save"
+                    disabled={!presetLabel.trim() || !draft.trim()}
+                    onClick={() => {
+                      addCustomPrompt({
+                        label: presetLabel,
+                        prompt: draft,
+                        scope: contextScope,
+                        mode,
+                      });
+                      setPresetLabel("");
+                    }}
+                  >
+                    Save Prompt
+                  </button>
+                </div>
+                <div className="ai-presets-list" data-testid="ai-presets-list">
+                  {customPrompts.length === 0 ? (
+                    <span className="hint">No saved prompts yet.</span>
+                  ) : (
+                    customPrompts.map((cp) => (
+                      <div key={cp.id} className="ai-preset-row">
+                        <button
+                          type="button"
+                          className="ai-prompt-chip"
+                          disabled={running}
+                          title={cp.prompt}
+                          onClick={() => void sendQuickPrompt(cp.prompt, { mode: cp.mode, scope: cp.scope })}
+                        >
+                          {cp.label}
+                        </button>
+                        <button
+                          type="button"
+                          className="pnl-btn2 pnl-btn2--sm"
+                          aria-label={`Delete preset ${cp.label}`}
+                          onClick={() => removeCustomPrompt(cp.id)}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </>
+            )}
+          </div>
         </div>
 
         {/* ⚠ `flex: 0 0 auto` — a flex child shrinks by default, and the
@@ -410,6 +813,20 @@ function Entry({
 }) {
   const [copied, setCopied] = useState(false);
   const [placed, setPlaced] = useState(false);
+  const [rfiDone, setRfiDone] = useState(false);
+  const [punchDone, setPunchDone] = useState(false);
+
+  const createRfiFromEntry = (text: string) => {
+    createRfiFromAiDraft(text);
+    setRfiDone(true);
+    setTimeout(() => setRfiDone(false), 1800);
+  };
+
+  const createPunchFromEntry = (text: string) => {
+    if (!createPunchFromAiDraft(text)) return;
+    setPunchDone(true);
+    setTimeout(() => setPunchDone(false), 1800);
+  };
   switch (entry.kind) {
     case "prompt":
       return (
@@ -428,18 +845,47 @@ function Entry({
           </span>
           <div className="ai-entry-actions">
             {hasDoc && (
-              <button
-                type="button"
-                className="pnl-head-btn"
-                title="Place this answer on the current sheet as a callout note"
-                onClick={() => {
-                  onPlaceNote(entry.text);
-                  setPlaced(true);
-                  setTimeout(() => setPlaced(false), 1500);
-                }}
-              >
-                {placed ? "Placed" : "Note"}
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="pnl-head-btn"
+                  title="Place this answer on the current sheet as a callout note"
+                  onClick={() => {
+                    onPlaceNote(entry.text);
+                    setPlaced(true);
+                    setTimeout(() => setPlaced(false), 1500);
+                  }}
+                >
+                  {placed ? "Placed" : "Note"}
+                </button>
+                <button
+                  type="button"
+                  className="pnl-head-btn"
+                  data-testid="ai-create-rfi"
+                  title="Draft a structured RFI entry in the RFI Log from this answer"
+                  onClick={() => createRfiFromEntry(entry.text)}
+                >
+                  {rfiDone ? "RFI Added" : "Create RFI"}
+                </button>
+                <button
+                  type="button"
+                  className="pnl-head-btn"
+                  data-testid="ai-draft-rfi-pdf"
+                  title="Export an enriched RFI PDF with extracted CSI spec and sheet citations"
+                  onClick={() => void exportEnrichedRfiPdfFromAiDraft(entry.text)}
+                >
+                  RFI PDF
+                </button>
+                <button
+                  type="button"
+                  className="pnl-head-btn"
+                  data-testid="ai-create-punch"
+                  title="Create a Punch List flag on the current sheet from this answer"
+                  onClick={() => createPunchFromEntry(entry.text)}
+                >
+                  {punchDone ? "Punch Added" : "Add Punch"}
+                </button>
+              </>
             )}
             <button
               type="button"

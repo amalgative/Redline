@@ -23,6 +23,7 @@ import { mayTakePlanroom, type LockMode, type PlanroomInviteRole, type PlanroomR
 import { confirmAction } from "../../state/confirmStore";
 import { useServerAuthStore } from "../../state/serverAuthStore";
 import { useSettingsStore } from "../../state/settingsStore";
+import { resolveOidcRolePolicy } from "../../engine/collab/oidcRoles";
 import { leavePlanroom, refreshPlanroom, usePlanroomStore } from "../planroomSession";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
 import { Select } from "../common/Select";
@@ -166,7 +167,13 @@ export function PlanroomPeopleSection({ session, summary }: { session: PlanroomS
 
       <ul className="pnl-list" data-testid="planroom-people-list">
         {people.map((p) => {
-          const locked = p.role === "manage" && !host;
+          const isHost = p.role === "host";
+          const policy = resolveOidcRolePolicy({
+            serverInfo,
+            roleSource: p.roleSource,
+            verified: p.verified,
+          });
+          const locked = (p.role === "manage" && !host) || !policy.canOverrideLocally;
           return (
             <li key={p.name} className="huddle-row" data-testid="planroom-person" data-name={p.name} data-role={p.role} data-invited={p.invited ? "yes" : "no"}
               onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, items: rowItems(p) }); }}>
@@ -178,21 +185,23 @@ export function PlanroomPeopleSection({ session, summary }: { session: PlanroomS
                   onChange={(r) => void change(p.name, r)}
                   options={roles.map((r) => ({ value: r, label: planroomRoleLabel(r) }))}
                 />
-              ) : <span className="hint">{planroomRoleLabel(p.role)}</span>}
+              ) : (
+                <span className="hint" title={policy.lockReason ?? undefined}>
+                  {planroomRoleLabel(p.role)}
+                  {!policy.canOverrideLocally ? " (OIDC)" : ""}
+                </span>
+              )}
               {/* ⚠⚠ §63.9 — the badge IS the honesty. The host is proven by the host key. */}
               {(() => {
-                const isHost = p.role === "host";
-                const isOidcRole = p.roleSource === "oidc-group" || (!isHost && !!serverInfo?.capabilities?.cloud?.oidcRoleMapping);
-                const isOidcVerified = !!p.verified || (!isHost && !!serverInfo?.auth?.oidcEnabled);
                 const label = isHost
                   ? "proven by the host key"
-                  : isOidcRole
-                    ? "OIDC Group Role"
-                    : isOidcVerified
-                      ? "OIDC Verified"
+                  : policy.badge
+                    ? policy.badge
+                    : serverInfo?.capabilities?.cloud?.oidcRoleMapping && !isHost
+                      ? "OIDC Group Role"
                       : "unverified — name as typed";
-                const cls = isHost || isOidcRole || isOidcVerified ? "hint" : "pnl-note--warn";
-                return <span className={cls} data-testid="planroom-person-proof">{label}</span>;
+                const cls = isHost || policy.badge || serverInfo?.capabilities?.cloud?.oidcRoleMapping ? "hint" : "pnl-note--warn";
+                return <span className={cls} data-testid="planroom-person-proof" title={policy.lockReason ?? undefined}>{label}</span>;
               })()}
               <span className="hint" data-testid="planroom-person-seen">{`${p.invited ? "on the list" : p.role === "host" ? "the host" : "not on the list"}${p.lastJoined ? ` · last joined ${formatDate(p.lastJoined)}` : " · not joined yet"}`}</span>
               {p.invited && !locked ? (

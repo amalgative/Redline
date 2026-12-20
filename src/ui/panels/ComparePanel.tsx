@@ -3,6 +3,22 @@ import { PanelTitle } from "./PanelTitle";
 import { AddMarkupsCommand, DeleteMarkupsCommand } from "../../engine/commands/markupCommands";
 import { history } from "../../engine/commands/history";
 import { collectCompareDiffs, type CompareDiffItem, type CompareDiffKind } from "../../engine/compare/compareDiffList";
+import {
+  buildChangeLogEntries,
+  buildChangeLogPdf,
+  exportChangeLogCsv,
+  exportChangeLogMarkdown,
+} from "../../engine/compare/changeLogExport";
+import {
+  buildCombinedRevisionBinderPdf,
+  buildSetRevisionMatrix,
+  exportRevisionMatrixCsv,
+  summarizeRevisionMatrix,
+  type RevisionMatrixRow,
+  type RevisionMatrixStatus,
+  type SheetSnapshot,
+} from "../../engine/compare/setRevisionMatrix";
+import { pickSavePdf, saveTextViaPicker, writeFileBytes } from "../../ipc/commands";
 import { allMarkups, pairByLabel, runCompare } from "../../engine/compare/compareRun";
 import { openDocSource } from "../../engine/compare/rasterSource";
 import { docRegistry, ensurePageLabels } from "../../engine/documents/registry";
@@ -48,8 +64,13 @@ export function ComparePanel(_props?: { api?: unknown }) {
   const selection = scene?.selection ?? [];
   const regSession = useRegistrationStore((s) => s.session);
 
-  const [tab, setTab] = useState<"compare" | "overlay">("compare");
+  const [tab, setTab] = useState<"compare" | "overlay" | "matrix">("compare");
+  const [matrixFilter, setMatrixFilter] = useState<"all" | RevisionMatrixStatus>("all");
+  const [matrixRows, setMatrixRows] = useState<RevisionMatrixRow[]>([]);
+  const [matrixOrigId, setMatrixOrigId] = useState<string>("");
+  const [matrixRevId, setMatrixRevId] = useState<string>("");
   const [diffFilter, setDiffFilter] = useState<"all" | CompareDiffKind>("all");
+  const [revisionTag, setRevisionTag] = useState("");
   const [menu, setMenu] = useState<{ x: number; y: number; item: CompareDiffItem } | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -135,6 +156,7 @@ export function ComparePanel(_props?: { api?: unknown }) {
             revised: openDocSource(revisedDoc.id, revisedDoc.pageCount),
             pages: pairs,
             autoAlign: true,
+            revisionTag: revisionTag.trim() || undefined,
             author: "Compare",
           },
           { onProgress: () => undefined, onDone: resolve },
@@ -243,6 +265,14 @@ export function ComparePanel(_props?: { api?: unknown }) {
           >
             Overlay ({documents.length})
           </button>
+          <button
+            type="button"
+            className={`cmp-tab${tab === "matrix" ? " cmp-tab--active" : ""}`}
+            data-testid="cmp-tab-matrix"
+            onClick={() => setTab("matrix")}
+          >
+            Matrix ({matrixRows.length})
+          </button>
         </div>
 
         {regSession && (
@@ -276,6 +306,17 @@ export function ComparePanel(_props?: { api?: unknown }) {
                 Split View
               </button>
             </div>
+            <div className="pnl-row-wrap">
+              <input
+                type="text"
+                className="pnl-inp"
+                data-testid="compare-panel-rev-tag"
+                aria-label="ASI or Addendum revision tag"
+                placeholder="ASI / Addendum tag (e.g. ASI-01)"
+                value={revisionTag}
+                onChange={(e) => setRevisionTag(e.target.value)}
+              />
+            </div>
 
             <div className="pnl-section" data-testid="cmp-diff-nav">
               <div className="pnl-subhead">Differences ({counts.total})</div>
@@ -299,12 +340,79 @@ export function ComparePanel(_props?: { api?: unknown }) {
                 ))}
               </div>
 
-              <div className="pnl-btnrow">
+              <div className="pnl-btnrow pnl-btnrow--wrap">
                 <button type="button" className="tool" disabled={diffItems.length === 0} onClick={() => stepDiff(-1)}>
                   Prev
                 </button>
                 <button type="button" className="tool" disabled={diffItems.length === 0} onClick={() => stepDiff(1)}>
                   Next
+                </button>
+                <button
+                  type="button"
+                  className="tool"
+                  data-testid="compare-export-changelog-csv"
+                  disabled={counts.total === 0}
+                  onClick={() => {
+                    if (!activeDocId || !scene) return;
+                    const entries = buildChangeLogEntries(
+                      scene.markups,
+                      (p) => docRegistry.get(activeDocId)?.pageLabels?.[p] || `p.${p + 1}`,
+                      revisionTag,
+                    );
+                    void saveTextViaPicker("change-log.csv", "csv", exportChangeLogCsv(entries), "text/csv");
+                    setNote(`Exported ${entries.length} change log row(s) as CSV.`);
+                  }}
+                >
+                  Log CSV
+                </button>
+                <button
+                  type="button"
+                  className="tool"
+                  data-testid="compare-export-changelog-md"
+                  disabled={counts.total === 0}
+                  onClick={() => {
+                    if (!activeDocId || !scene) return;
+                    const entries = buildChangeLogEntries(
+                      scene.markups,
+                      (p) => docRegistry.get(activeDocId)?.pageLabels?.[p] || `p.${p + 1}`,
+                      revisionTag,
+                    );
+                    void saveTextViaPicker(
+                      "change-log.md",
+                      "md",
+                      exportChangeLogMarkdown(entries, `${revisionTag.trim() || "Revision"} Change Log`),
+                      "text/markdown",
+                    );
+                    setNote(`Exported ${entries.length} change log row(s) as Markdown.`);
+                  }}
+                >
+                  Log MD
+                </button>
+                <button
+                  type="button"
+                  className="tool"
+                  data-testid="compare-export-changelog-pdf"
+                  disabled={counts.total === 0}
+                  onClick={() => {
+                    if (!activeDocId || !scene) return;
+                    void (async () => {
+                      const entries = buildChangeLogEntries(
+                        scene.markups,
+                        (p) => docRegistry.get(activeDocId)?.pageLabels?.[p] || `p.${p + 1}`,
+                        revisionTag,
+                      );
+                      const bytes = await buildChangeLogPdf(entries, {
+                        title: "ASI / Addendum Change Log",
+                        revisionTag: revisionTag.trim() || undefined,
+                      });
+                      const path = await pickSavePdf("change-log.pdf");
+                      if (!path) return;
+                      await writeFileBytes(path, bytes);
+                      setNote(`Saved Change Log PDF (${entries.length} entries).`);
+                    })();
+                  }}
+                >
+                  Log PDF
                 </button>
                 <button
                   type="button"
@@ -342,6 +450,174 @@ export function ComparePanel(_props?: { api?: unknown }) {
               )}
             </div>
           </>
+        ) : tab === "matrix" ? (
+          <div className="pnl-section" data-testid="cmp-matrix-view">
+            <div className="pnl-subhead">Set-vs-Set Revision Matrix</div>
+            {documents.length < 2 ? (
+              <p className="pnl-note">Open at least 2 multi-sheet documents to build a revision matrix.</p>
+            ) : (
+              (() => {
+                const origDoc = documents.find((d) => d.id === matrixOrigId) ?? documents[0]!;
+                const revDoc =
+                  documents.find((d) => d.id === matrixRevId && d.id !== origDoc.id) ??
+                  documents.find((d) => d.id !== origDoc.id) ??
+                  documents[1]!;
+                const summary = summarizeRevisionMatrix(matrixRows);
+                const visibleRows =
+                  matrixFilter === "all" ? matrixRows : matrixRows.filter((r) => r.status === matrixFilter);
+                const runMatrix = async () => {
+                  setBusy(true);
+                  setNote(null);
+                  try {
+                    await Promise.all([ensurePageLabels(origDoc.id), ensurePageLabels(revDoc.id)]);
+                    const oRt = docRegistry.get(origDoc.id);
+                    const rRt = docRegistry.get(revDoc.id);
+                    const readSnapshots = async (docId: string, rt: typeof oRt, count: number): Promise<SheetSnapshot[]> => {
+                      const out: SheetSnapshot[] = [];
+                      for (let p = 0; p < count; p++) {
+                        let txt = "";
+                        try {
+                          txt = rt ? await rt.renderer.getPageText(p) : "";
+                        } catch {
+                          txt = "";
+                        }
+                        const norm = txt.replace(/\s+/g, " ").trim();
+                        out.push({
+                          pageIndex: p,
+                          label: rt?.pageLabels?.[p] || `Page ${p + 1}`,
+                          fingerprint: `${norm.length}:${norm.slice(0, 120)}`,
+                        });
+                      }
+                      void docId;
+                      return out;
+                    };
+                    const [oldSnaps, newSnaps] = await Promise.all([
+                      readSnapshots(origDoc.id, oRt, origDoc.pageCount),
+                      readSnapshots(revDoc.id, rRt, revDoc.pageCount),
+                    ]);
+                    const built = buildSetRevisionMatrix(oldSnaps, newSnaps);
+                    setMatrixRows(built);
+                    const sum = summarizeRevisionMatrix(built);
+                    setNote(`Matrix built: ${sum.added} added, ${sum.removed} removed, ${sum.modified} modified.`);
+                  } finally {
+                    setBusy(false);
+                  }
+                };
+                return (
+                  <>
+                    <label className="frow">
+                      <span>Original</span>
+                      <Select<string>
+                        value={origDoc.id}
+                        ariaLabel="Original document for revision matrix"
+                        options={documents.map((d) => ({ value: d.id, label: d.name }))}
+                        onChange={setMatrixOrigId}
+                      />
+                    </label>
+                    <label className="frow">
+                      <span>Revised</span>
+                      <Select<string>
+                        value={revDoc.id}
+                        ariaLabel="Revised document for revision matrix"
+                        options={documents.map((d) => ({ value: d.id, label: d.name }))}
+                        onChange={setMatrixRevId}
+                      />
+                    </label>
+                    <div className="pnl-btnrow pnl-btnrow--wrap">
+                      <button
+                        type="button"
+                        className="pnl-btn pnl-btn--sm"
+                        data-testid="cmp-matrix-build"
+                        disabled={busy || origDoc.id === revDoc.id}
+                        onClick={() => void runMatrix()}
+                      >
+                        {busy ? "Comparing…" : "Build Matrix"}
+                      </button>
+                      <button
+                        type="button"
+                        className="tool"
+                        disabled={matrixRows.length === 0}
+                        onClick={() => {
+                          const csv = exportRevisionMatrixCsv(matrixRows);
+                          void saveTextViaPicker("revision-matrix.csv", "csv", csv, "text/csv;charset=utf-8");
+                        }}
+                      >
+                        Export CSV
+                      </button>
+                      <button
+                        type="button"
+                        className="tool"
+                        data-testid="cmp-matrix-pdf"
+                        disabled={matrixRows.length === 0}
+                        onClick={() => {
+                          void (async () => {
+                            const bytes = await buildCombinedRevisionBinderPdf({
+                              title: "Set-vs-Set Revision Matrix",
+                              originalName: origDoc.name,
+                              revisedName: revDoc.name,
+                              rows: matrixRows,
+                            });
+                            const ab = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+                            bus.emit("document:openBytes", { name: "revision-matrix.pdf", bytes: ab });
+                          })();
+                        }}
+                      >
+                        Change Log PDF
+                      </button>
+                    </div>
+                    {matrixRows.length > 0 && (
+                      <>
+                        <div className="ai-chip-row">
+                          {(
+                            [
+                              ["all", `All (${summary.total})`],
+                              ["added", `Added (${summary.added})`],
+                              ["removed", `Removed (${summary.removed})`],
+                              ["modified", `Modified (${summary.modified})`],
+                              ["unchanged", `Unchanged (${summary.unchanged})`],
+                            ] as const
+                          ).map(([k, lbl]) => (
+                            <button
+                              key={k}
+                              type="button"
+                              className={`ai-chip${matrixFilter === k ? " ai-chip--active" : ""}`}
+                              onClick={() => setMatrixFilter(k)}
+                            >
+                              {lbl}
+                            </button>
+                          ))}
+                        </div>
+                        <ul className="pnl-list">
+                          {visibleRows.map((row) => (
+                            <li key={row.key}>
+                              <button
+                                type="button"
+                                className="pnl-flag-row"
+                                onClick={() => {
+                                  const targetDoc = row.newPageIndex !== null ? revDoc.id : origDoc.id;
+                                  const targetPage = row.newPageIndex ?? row.oldPageIndex ?? 0;
+                                  useDocumentsStore.getState().setActiveDoc(targetDoc);
+                                  useDocumentsStore.getState().setCurrentPage(targetDoc, targetPage);
+                                }}
+                              >
+                                <span className="cmp-row">
+                                  <span className="cmp-badge">{row.status}</span>
+                                  <span className="pnl-flag-label">{row.sheetLabel}</span>
+                                </span>
+                                <span className="pnl-flag-page">
+                                  {row.oldPageIndex !== null ? `p.${row.oldPageIndex + 1}` : "—"}→{row.newPageIndex !== null ? `p.${row.newPageIndex + 1}` : "—"}
+                                </span>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </>
+                    )}
+                  </>
+                );
+              })()
+            )}
+          </div>
         ) : (
           <div className="pnl-section">
             <div className="pnl-subhead">Multi-Sheet OCG Overlay</div>

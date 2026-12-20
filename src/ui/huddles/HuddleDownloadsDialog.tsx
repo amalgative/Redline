@@ -93,7 +93,7 @@ export function HuddleDownloadsDialog({ session, huddle, onClose }: { session: H
   };
 
   const button = (what: DownloadWhat, label: string) => (
-    <button type="button" className="pnl-btn pnl-btn--sm" data-testid="huddle-dl" data-what={keyOf(what)} disabled={status[keyOf(what)] === "producing…"} onClick={() => void get(what)}>{label}</button>
+    <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="huddle-dl" data-what={keyOf(what)} disabled={status[keyOf(what)] === "producing…"} onClick={() => void get(what)}>{label}</button>
   );
   const note = (what: DownloadWhat) => (status[keyOf(what)] ? <span className="hint" data-testid="huddle-dl-status" data-what={keyOf(what)}>{status[keyOf(what)]}</span> : null);
 
@@ -126,11 +126,11 @@ export function HuddleDownloadsDialog({ session, huddle, onClose }: { session: H
             </li>
           </ul>
           {canManageLinks && links !== null && (
-            <>
-              <div className="pnl-subhead" style={{ marginTop: 10 }}><span>Published Download Links</span></div>
+            <div className="dlg-section">
+              <div className="pnl-subhead"><span>Published Download Links</span></div>
               {rotatedUrl && (
                 <div className="pnl-note" data-testid="huddle-dl-rotated">
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                  <div className="dlg-row-inline--wrap">
                     <code>{rotatedUrl}</code>
                     <button type="button" className="tool" onClick={() => void navigator.clipboard?.writeText(rotatedUrl)}>Copy</button>
                   </div>
@@ -154,11 +154,11 @@ export function HuddleDownloadsDialog({ session, huddle, onClose }: { session: H
                       {!l.revokedAt && (
                         <>
                           {l.recipient && (
-                            <button type="button" className="pnl-btn pnl-btn--sm" data-testid="huddle-dl-rotate" onClick={() => void rotateDownloadLink(l)}>
+                            <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="huddle-dl-rotate" onClick={() => void rotateDownloadLink(l)}>
                               Rotate
                             </button>
                           )}
-                          <button type="button" className="pnl-btn pnl-btn--sm" data-testid="huddle-dl-revoke" onClick={() => void revokeDownloadLink(l.id)}>
+                          <button type="button" className="pnl-btn2 pnl-btn2--sm danger" data-testid="huddle-dl-revoke" onClick={() => void revokeDownloadLink(l.id)}>
                             Revoke
                           </button>
                         </>
@@ -168,7 +168,7 @@ export function HuddleDownloadsDialog({ session, huddle, onClose }: { session: H
                 </ul>
               )}
               {linkMsg ? <p className="pnl-note pnl-note--warn">{linkMsg}</p> : null}
-            </>
+            </div>
           )}
         </div>
         <footer className="modal-foot">

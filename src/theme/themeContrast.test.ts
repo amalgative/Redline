@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { strongBorder, THEME_PRESETS, type ThemeColors, type ThemePreset } from "./themes.ts";
+import { contrastColor, strongBorder, THEME_PRESETS, type ThemeColors, type ThemePreset } from "./themes.ts";
 
 /**
  * **Every shipped preset must be READABLE.** WCAG 2.1 AA over the palettes themselves.
@@ -104,6 +104,12 @@ for (const [name, palette] of Object.entries(THEME_PRESETS) as [ThemePreset, The
       pairs.every(([a, b]) => typeof a === "string" && /^#[0-9a-f]{6}$/.test(a) && /^#[0-9a-f]{6}$/.test(b)),
       "every pair must be two real hex colours, or the ratio is being computed over undefined",
     );
+  });
+
+  test(`${name}: accent vs contrastColor(accent) passes WCAG AA (≥ 4.5:1)`, () => {
+    const fg = contrastColor(palette.accent);
+    const r = ratio(palette.accent, fg);
+    assert.ok(r >= 4.5, `${name}: accent=${palette.accent} vs contrastColor=${fg} reached ${r.toFixed(2)}:1 (< 4.5:1)`);
   });
 }
 

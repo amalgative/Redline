@@ -12,8 +12,14 @@ import type { RegionRaster, RenderedPage, TextLayerHandle } from "../engine/rend
 import { drawGrips, drawGroupGrips, drawMarkup, drawNoteBubble, drawSelection, hasWash } from "../engine/render/MarkupRenderer";
 import { compactSpans } from "../engine/scene/textSpan";
 import { SUBJECT } from "../engine/tools/tools";
-import { snapPoint, snapTranslation, type SnapGuide, type SnapKind } from "../engine/geometry/snap";
-import { PointIndex } from "../engine/geometry/contentPoints";
+import { snapPoint, snapPolarOrOrtho, snapTranslation, type SnapGuide, type SnapKind } from "../engine/geometry/snap";
+import { effectiveOrtho } from "../engine/measure/precisionInput";
+import { groupStampMarkups } from "../engine/tools/shared";
+import { consumeTokensIn } from "../engine/symbols/stampVars";
+import type { CustomTool } from "../engine/settings/schema";
+import { PromptedStampDialog } from "./PromptedStampDialog";
+import { snapFormRectToGuides } from "../engine/forms/formDesign";
+import { PointIndex, SegmentIndex, type ContentSegment } from "../engine/geometry/contentPoints";
 import {
   layoutOneSheet, layoutPages,
   pageBox,
@@ -66,27 +72,34 @@ import {
   insertHereItems,
 } from "./viewport/viewportContextMenu";
 import { conductor } from "../engine/conductor/conductor";
-import { formatLength } from "../engine/measure/format";
+import { formatArea, formatLength } from "../engine/measure/format";
 import { measureLabelText } from "../engine/measure/labelText";
 import { resolveAssemblies } from "../engine/measure/assemblies";
+import { SheetAutoDetectBanner } from "./viewport/SheetAutoDetectBanner";
 import { useCalibrationStore } from "../state/calibrationStore";
 import { type AidTheme } from "../engine/render/viewportAids";
 import {
   computePinchStep,
   detectDoubleTap,
   isLikelyPalm,
+  recordMultiTouchMove,
+  recordMultiTouchStart,
+  resolveMultiFingerTap,
   shouldTreatTouchAsPan,
   trackPointerDown,
   trackPointerMove,
   trackPointerUp,
   type ActivePointer,
+  type MultiTouchSession,
   type TapSample,
 } from "../engine/viewport/touchGestures";
 import {
   computeReplyBadges,
   hitTestReadingBlockBadge,
   hitTestReadingBlockBody,
+  hitTestVisualSearchHit,
   paintEditableImages,
+  paintEditableVectors,
   paintPunchPinIndicators,
   paintReadingOrder,
   paintReplyIndicators,
@@ -104,6 +117,16 @@ import {
 } from "../engine/edit/editImageRun";
 import type { PageImageItem } from "../engine/edit/pageImages";
 import { useEditImageStore } from "../state/editImageStore";
+import {
+  runDeletePageVectors,
+  runDuplicatePageVectors,
+  runMovePageVectors,
+  runTransformPageVector,
+  scanDocumentVectors,
+} from "../engine/edit/editVectorRun";
+import type { PageVectorBox, PageVectorObject } from "../engine/edit/pageVectors";
+import { useEditVectorStore } from "../state/editVectorStore";
+import { pointInPolygon } from "../engine/spaces/spaces";
 import { getTool } from "../engine/tools/tools";
 import { defaultOrigin, originRefusal, type PageOrigin } from "../engine/measure/pageOrigin";
 import { regionAt, resolveCalibration } from "../engine/measure/calibration";
@@ -154,7 +177,7 @@ import { useSettingsStore } from "../state/settingsStore";
 import { drawPeers } from "./collabCursors";
 import { reportPresence, useCollabStore } from "./useCollabSession";
 import { huddlePeersFor, reportPresenceFor, useHuddleStore } from "./huddleSession";
-import { planroomPeersFor, reportPlanroomPresenceFor } from "./planroomSession";
+import { planroomPeersFor, reportPlanroomPresenceFor, usePlanroomStore } from "./planroomSession";
 import { launchExternal } from "./launchExternal";
 import { redlineHost } from "../licensing/redlineHost";
 import { chordFromEvent, chordIndex, toolChords } from "../engine/input/keymap";
@@ -169,13 +192,16 @@ import type { Hyperlink } from "../engine/links/links";
 import { runAction } from "../engine/flags/runFlagAction";
 import { resolveToolStyle } from "../engine/settings/schema";
 import { useAppStore } from "../state/store";
+import { renderTacHeatmapOverlayRgba } from "../engine/print/inkCoverage";
 import { bus, type AppEvents } from "../ipc/bus";
 import {
   calloutHugWidthPx,
+  computeZoomBoxFactor,
   cursorForTool,
   ellipsize,
   HIT_TOL_PX,
   isNavTool,
+  isZoomOutModifier,
   MAX_REGION_DIM,
   MAX_RENDER_SCALE,
   measureTextBox,
@@ -318,6 +344,7 @@ export function Viewport({
   const commitTextMarksRef = useRef<(kind: "highlight" | "redaction") => void>(() => {});
   // Zoom tool drag-box (container px). Present = a box-zoom is in progress.
   const zoomBoxRef = useRef<{ start: { x: number; y: number }; cur: { x: number; y: number }; out: boolean } | null>(null);
+  const [zoomOutMod, setZoomOutMod] = useState(false);
   const prevToolRef = useRef<string>("select");
   // Text Select tool: a pdf.js text-layer overlay (positioned DOM spans) laid
   // out at scale 1 and CSS-transformed to track the viewport. Selection + copy
@@ -388,7 +415,8 @@ export function Viewport({
   // content snapping actually needs it (extraction walks the whole content
   // stream, so it must never sit on the pointer path). Keyed by page index so
   // turning the page rebuilds it.
-  const contentIndexRef = useRef<{ page: number; index: PointIndex; truncated: boolean } | null>(null);
+  const contentIndexRef = useRef<{ page: number; index: PointIndex; segIndex?: SegmentIndex; truncated: boolean } | null>(null);
+  const liveDrawStartRef = useRef<Point | null>(null);
   const contentPendingRef = useRef(false);
   // Throttle aid repaints to one per animation frame during pointer-move.
   const aidRafRef = useRef<number | null>(null);
@@ -421,6 +449,7 @@ export function Viewport({
   const cursorCanonRef = useRef<Point | null>(null);
   /** §43.1 — why Set Origin refused, shown in the hint line until the next attempt. */
   const [originNotice, setOriginNotice] = useState<string | null>(null);
+  const [promptedStamp, setPromptedStamp] = useState<{ at: Point; tool: CustomTool } | null>(null);
   /* A refusal is about the attempt that produced it; another tool makes it stale. */
   useEffect(() => setOriginNotice(null), [activeTool]);
   const precisionRef = useRef<HTMLInputElement | null>(null);
@@ -537,6 +566,7 @@ export function Viewport({
   const hoverSigFieldRef = useRef<string | null>(null);
   /** Interactive form fields (canonical coords) on visible/all pages, for click-to-fill and Edit Fields mode. */
   const formFieldsRef = useRef<FormField[]>([]);
+  const openActionDocsRef = useRef<Set<string>>(new Set());
   const docScriptsRef = useRef<string[]>([]);
   const hoverFormFieldRef = useRef<string | null>(null);
   const [formCursor, setFormCursor] = useState<string | null>(null);
@@ -555,6 +585,18 @@ export function Viewport({
     orig: FormRect;
     rect: FormRect;
   } | null>(null);
+  const vecDragRef = useRef<{
+    items: PageVectorObject[];
+    handle: FormHandle | "body" | "marquee";
+    additive?: boolean;
+    baseSelectedIds?: string[];
+    startPt: Point;
+    curPt: Point;
+    orig: FormRect;
+    rect: FormRect;
+    dx: number;
+    dy: number;
+  } | null>(null);
   /** §543 — the markup whose reply badge the cursor is over, if any. */
   const hoverReplyRef = useRef<string | null>(null);
   const [hoverReply, setHoverReply] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -564,6 +606,12 @@ export function Viewport({
   /** Where the pointer went down, to tell a click from a drag when following a link. */
   const downScreenRef = useRef<{ x: number; y: number } | null>(null);
   const activePointersRef = useRef<Map<number, ActivePointer>>(new Map());
+  const multiTouchRef = useRef<MultiTouchSession>({
+    maxFingers: 0,
+    startedAt: 0,
+    maxDriftPx: 0,
+    origins: new Map(),
+  });
   const touchPanIdsRef = useRef<Set<number>>(new Set());
   const pinchActiveRef = useRef(false);
   const postPinchSuppressRef = useRef(false);
@@ -608,10 +656,17 @@ export function Viewport({
     const lm = layerMap(sc.layers);
     const tol = HIT_TOL_PX / vpRef.current.scale;
     const pg = pageIndexRef.current;
+    const needResolve = markups.some((m) => m.page === pg && m.type === "callout" && m.leaderAttach?.some(Boolean));
+    const resolve = needResolve
+      ? (() => {
+          const byId = new Map(markups.map((x) => [x.id, x]));
+          return (id: string) => byId.get(id);
+        })()
+      : undefined;
     for (let i = markups.length - 1; i >= 0; i--) {
       const m = markups[i];
       // Layer- or markup-hidden markups aren't selectable/grabbable on the canvas.
-      if (m.page === pg && !effectiveHidden(m, lm) && hitTestMarkup(m, p, tol, (id) => markups.find((x) => x.id === id))) return m;
+      if (m.page === pg && !effectiveHidden(m, lm) && hitTestMarkup(m, p, tol, resolve)) return m;
     }
     return null;
   }
@@ -1304,6 +1359,7 @@ export function Viewport({
         else openDimNoteEditor(opts.markupId);
       },
       beginCallout: (opts) => openCalloutEditor({ boxAnchor: opts.boxAnchor, leader: opts.leader }),
+      beginPromptedStamp: (opts) => setPromptedStamp(opts),
       setOrigin: ({ point, toward }) => {
         const docId = docIdRef.current;
         if (!docId) return;
@@ -1440,6 +1496,12 @@ export function Viewport({
           page: pageIndexRef.current,
           point: { x: point.x, y: point.y },
           shift,
+        }),
+      beginInsertText: (point) =>
+        bus.emit("edit:insertTextPicked", {
+          docId: docIdRef.current,
+          page: pageIndexRef.current,
+          point: { x: point.x, y: point.y },
         }),
       beginCropPage: (rect) =>
         bus.emit("pages:cropPicked", {
@@ -2127,8 +2189,8 @@ export function Viewport({
         const x = Math.min(zb.start.x, zb.cur.x);
         const y = Math.min(zb.start.y, zb.cur.y);
         ctx.save();
-        ctx.strokeStyle = "#00a2ff";
-        ctx.fillStyle = "rgba(0,162,255,0.10)";
+        ctx.strokeStyle = zb.out ? "#e5484d" : "#00a2ff";
+        ctx.fillStyle = zb.out ? "rgba(229,72,77,0.10)" : "rgba(0,162,255,0.10)";
         ctx.lineWidth = 1;
         ctx.setLineDash([5, 3]);
         ctx.fillRect(x, y, Math.abs(zb.cur.x - zb.start.x), Math.abs(zb.cur.y - zb.start.y));
@@ -2145,14 +2207,18 @@ export function Viewport({
         {
           highlight: formsUi.highlightFields,
           editMode: formsUi.editFieldsMode,
+          showTabOrder: formsUi.showTabOrder,
           hoveredId: hoverFormFieldRef.current,
           selectedId: formsUi.selected?.docId === docIdRef.current ? formsUi.selected.id : null,
+          selectedIds: formsUi.selected?.docId === docIdRef.current ? formsUi.selectedIds : [],
+          guides: formsUi.activeGuides,
           warnings: formsUi.fieldWarnings[docIdRef.current],
           drag: formDragRef.current ? { fieldId: formDragRef.current.field.id, rect: formDragRef.current.rect } : null,
           canonToScreen,
         },
       );
       paintEditableImages(ctx, docIdRef.current, new Set(sheetsToDraw().map((sh) => sh.box.page)), canonToScreen);
+      paintEditableVectors(ctx, docIdRef.current, new Set(sheetsToDraw().map((sh) => sh.box.page)), canonToScreen);
       paintReadingOrder(
         ctx,
         docIdRef.current,
@@ -2170,8 +2236,71 @@ export function Viewport({
         new Set(sheetsToDraw().map((sh) => sh.box.page)),
         canonToScreen,
       );
+      // Live 60fps measurement HUD pill while dragging draw/measure tools (hidden when typed precision HUD is open).
+      const liveStart = liveDrawStartRef.current;
+      const liveCur = cursorCanonRef.current;
+      const liveTool = useSceneStore.getState().activeTool;
+      if (liveStart && liveCur && !precisionRef.current && !zoomBoxRef.current && !panning.current) {
+        const dx = liveCur.x - liveStart.x;
+        const dy = liveCur.y - liveStart.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 2) {
+          const cal = useCalibrationStore.getState().resolve(docIdRef.current, pageIndexRef.current, liveStart);
+          const units = useSettingsStore.getState().settings.units;
+          const isAreaTool = liveTool === "rectangle" || liveTool === "ellipse" || liveTool === "area";
+          const label = cal
+            ? isAreaTool
+              ? `${formatLength(Math.abs(dx), cal, units)} × ${formatLength(Math.abs(dy), cal, units)} · ${formatArea(Math.abs(dx * dy), cal, units)}`
+              : `L ${formatLength(dist, cal, units)} · ΔX ${formatLength(Math.abs(dx), cal, units)} · ΔY ${formatLength(Math.abs(dy), cal, units)} · ${((Math.atan2(dy, dx) * 180) / Math.PI).toFixed(1)}°`
+            : isAreaTool
+              ? `${Math.abs(dx).toFixed(1)} × ${Math.abs(dy).toFixed(1)} pt`
+              : `L ${dist.toFixed(1)} pt · ΔX ${Math.abs(dx).toFixed(1)} · ΔY ${Math.abs(dy).toFixed(1)} · ${((Math.atan2(dy, dx) * 180) / Math.PI).toFixed(1)}°`;
+          const sp = canonToScreen(liveCur.x, liveCur.y, pageIndexRef.current);
+          ctx.save();
+          ctx.font = "600 11px system-ui, -apple-system, sans-serif";
+          const tw = ctx.measureText(label).width;
+          const pw = tw + 14;
+          const ph = 20;
+          const px = Math.min(Math.max(6, sp.x + 14), Math.max(6, ctx.canvas.width - pw - 6));
+          const py = Math.min(Math.max(6, sp.y - 28), Math.max(6, ctx.canvas.height - ph - 6));
+          ctx.fillStyle = "rgba(18, 22, 28, 0.88)";
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.22)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(px, py, pw, ph, 4);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = "#f3f4f6";
+          ctx.textBaseline = "middle";
+          ctx.fillText(label, px + 7, py + ph / 2);
+          ctx.restore();
+        }
+      }
       // View-only aids on top of the ghosts (screen-px space, outside rotation).
       drawViewportAids(ctx);
+      // Live Prepress TAC heatmap overlay (composited from downsampled raster canvas when enabled).
+      const tacOverlay = useAppStore.getState().tacOverlay;
+      if (tacOverlay.enabled && stack.raster.width > 0 && stack.raster.height > 0) {
+        const srcW = stack.raster.width;
+        const srcH = stack.raster.height;
+        const maxEdge = 384;
+        const ds = Math.min(1, maxEdge / Math.max(srcW, srcH));
+        const dw = Math.max(1, Math.round(srcW * ds));
+        const dh = Math.max(1, Math.round(srcH * ds));
+        const tmp = document.createElement("canvas");
+        tmp.width = dw;
+        tmp.height = dh;
+        const tctx = tmp.getContext("2d", { willReadFrequently: true });
+        if (tctx) {
+          tctx.drawImage(stack.raster, 0, 0, dw, dh);
+          const img = tctx.getImageData(0, 0, dw, dh);
+          const heat = renderTacHeatmapOverlayRgba(img.data, dw, dh, tacOverlay.limitPct);
+          tctx.putImageData(new ImageData(new Uint8ClampedArray(heat), dw, dh), 0, 0);
+          ctx.save();
+          ctx.drawImage(tmp, 0, 0, ctx.canvas.width / (window.devicePixelRatio || 1), ctx.canvas.height / (window.devicePixelRatio || 1));
+          ctx.restore();
+        }
+      }
       /**
        * §H12 — other people, ON TOP OF EVERYTHING, and on the INTERACTION layer.
        *
@@ -2201,6 +2330,15 @@ export function Viewport({
       }
     });
   }
+
+  useEffect(
+    () => useAppStore.subscribe((state, prev) => {
+      if (state.tacOverlay !== prev.tacOverlay) {
+        drawGhostRef.current();
+      }
+    }),
+    [],
+  );
 
   drawMarkupsRef.current = drawMarkupsLayer;
   drawGhostRef.current = drawGhostLayer;
@@ -2495,6 +2633,11 @@ export function Viewport({
       const src = entry?.sourceIndex ?? idx;
       const rot = effectiveRotation(entry?.rotate);
       const renderer = (entry && sourceRendererFor(rt, entry)) || rt.renderer;
+      if ("preferOffscreen" in renderer) {
+        (renderer as { preferOffscreen: boolean }).preferOffscreen = Boolean(
+          useSettingsStore.getState().settings.behavior.offscreenTileRender,
+        );
+      }
       const seq = ++sharpSeq.current;
       sharpAbortRef.current?.abort();
       const ac = new AbortController();
@@ -2814,6 +2957,12 @@ export function Viewport({
           void scanDocumentImages(docIdRef.current, pageIndexRef.current);
         }
       }
+      if (useSceneStore.getState().activeTool === "editvectors") {
+        const evs = useEditVectorStore.getState();
+        if (evs.docId !== docIdRef.current || evs.page !== pageIndexRef.current) {
+          void scanDocumentVectors(docIdRef.current, pageIndexRef.current);
+        }
+      }
       if (useReadAloudStore.getState().readingOrderVisible) {
         void loadReadingOrderForPage(docIdRef.current, pageIndexRef.current);
       }
@@ -2936,9 +3085,15 @@ export function Viewport({
         if (prevToolRef.current === "editimage" && at !== "editimage") {
           useEditImageStore.getState().clearActive();
         }
+        if (prevToolRef.current === "editvectors" && at !== "editvectors") {
+          useEditVectorStore.getState().clearActive();
+        }
         prevToolRef.current = at;
         if (at === "editimage") {
           void scanDocumentImages(docIdRef.current, pageIndexRef.current);
+        }
+        if (at === "editvectors") {
+          void scanDocumentVectors(docIdRef.current, pageIndexRef.current);
         }
         if (at !== "select") setFormEditor(null);
         drawGhostRef.current();
@@ -2946,6 +3101,7 @@ export function Viewport({
       drawMarkupsRef.current();
     });
     const unsubEditImage = useEditImageStore.subscribe(() => drawGhostRef.current());
+    const unsubEditVector = useEditVectorStore.subscribe(() => drawGhostRef.current());
     const unsubReadAloud = useReadAloudStore.subscribe(() => {
       if (useReadAloudStore.getState().readingOrderVisible) {
         void loadReadingOrderForPage(docIdRef.current, pageIndexRef.current);
@@ -2985,6 +3141,7 @@ export function Viewport({
       unsubHeaders();
       unsubWatermark();
       unsubEditImage();
+      unsubEditVector();
       unsubReadAloud();
       ro.disconnect();
       stack.destroy();
@@ -3165,6 +3322,14 @@ export function Viewport({
       }),
     [],
   );
+  /* …and Plan Room file-room peers so live cursors/selections repaint immediately. */
+  useEffect(
+    () =>
+      usePlanroomStore.subscribe((s, prev) => {
+        if (s.rooms !== prev.rooms) drawGhostRef.current();
+      }),
+    [],
+  );
 
   /**
    * Tell the room what we have selected.
@@ -3207,7 +3372,9 @@ export function Viewport({
           s.template !== prev.template ||
           s.checked !== prev.checked ||
           s.activeId !== prev.activeId ||
-          s.mode !== prev.mode
+          s.mode !== prev.mode ||
+          s.visualMinScore !== prev.visualMinScore ||
+          s.hoveredVisualId !== prev.hoveredVisualId
         ) {
           drawGhostRef.current();
         }
@@ -3804,6 +3971,25 @@ export function Viewport({
     };
     void loadSigWidgets();
     void loadFormFields();
+    if (!openActionDocsRef.current.has(docId)) {
+      openActionDocsRef.current.add(docId);
+      const openRt = docRegistry.get(docId);
+      if (openRt) {
+        void import("../engine/forms/docScripts")
+          .then(({ runDocTriggerJs }) => runDocTriggerJs(openRt.pdfBytes.slice(0), "OpenAction"))
+          .then(async (res) => {
+            if (!cancelled && res.ran) {
+              if (res.applied.length > 0) {
+                await replaceDocumentBytes(docId, res.bytes);
+              }
+              if (res.alerts.length > 0) {
+                useAppStore.getState().setNotice?.(res.alerts.join(" · "));
+              }
+            }
+          })
+          .catch(() => { /* ignore non-critical open-action failure */ });
+      }
+    }
     const unsubBytes = bus.on("document:bytesChanged", ({ docId: id }) => {
       if (id === docId) {
         void loadSigWidgets();
@@ -3814,6 +4000,9 @@ export function Viewport({
         }
         if (useSceneStore.getState().activeTool === "editimage") {
           void scanDocumentImages(docId, pageIndexRef.current);
+        }
+        if (useSceneStore.getState().activeTool === "editvectors") {
+          void scanDocumentVectors(docId, pageIndexRef.current);
         }
       }
     });
@@ -3844,6 +4033,9 @@ export function Viewport({
       useReadAloudStore.getState().clearDocBlocks(docId);
       if (useSceneStore.getState().activeTool === "editimage") {
         void scanDocumentImages(docId, pageOf());
+      }
+      if (useSceneStore.getState().activeTool === "editvectors") {
+        void scanDocumentVectors(docId, pageOf());
       }
       load(pageOf());
     });
@@ -4059,6 +4251,17 @@ export function Viewport({
       const modalOpen = typeof document !== "undefined" && document.querySelector(".modal-backdrop") !== null;
       if (isTyping(e.target) || !isActive() || fileDialogShowing() || modalOpen) return;
       if (e.code === "Space") spaceHeld.current = true;
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "F8" || e.key === "F10")) {
+        e.preventDefault();
+        useSettingsStore.getState().update((s) => ({
+          ...s,
+          sketchToScale:
+            e.key === "F8"
+              ? { ...s.sketchToScale, ortho: !s.sketchToScale.ortho }
+              : { ...s.sketchToScale, polarTracking: !s.sketchToScale.polarTracking },
+        }));
+        return;
+      }
       const id = docIdRef.current;
 
       /*
@@ -4172,6 +4375,15 @@ export function Viewport({
             }
             break;
           case "d":
+            if (useSceneStore.getState().activeTool === "editvectors") {
+              const st = useEditVectorStore.getState();
+              const targets = st.vectors.filter((v) => st.selectedIds.includes(v.id) && !v.shared);
+              if (targets.length > 0 && st.docId === id) {
+                e.preventDefault();
+                void runDuplicatePageVectors(id, targets);
+              }
+              break;
+            }
             // Offset: duplicate the selection by a fixed cascade offset.
             if (scene().selection.length) {
               e.preventDefault();
@@ -4184,6 +4396,15 @@ export function Viewport({
             void conductor.dispatch(e.shiftKey ? "markup.ungroup" : "markup.group", { docId: id });
             break;
           case "a":
+            if (useSceneStore.getState().activeTool === "editvectors") {
+              const st = useEditVectorStore.getState();
+              if (st.docId === id && st.vectors.length > 0) {
+                e.preventDefault();
+                st.setSelectedIds(st.vectors.map((v) => v.id));
+                drawGhostRef.current();
+              }
+              break;
+            }
             // Select all markups on the current page (not while selecting text).
             if (useSceneStore.getState().activeTool !== "textselect") {
               e.preventDefault();
@@ -4196,6 +4417,17 @@ export function Viewport({
 
       const dir = nudgeDirectionFromKey(e.key);
       if (dir && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (useSceneStore.getState().activeTool === "editvectors") {
+          const st = useEditVectorStore.getState();
+          const targets = st.vectors.filter((v) => st.selectedIds.includes(v.id) && !v.shared);
+          if (targets.length > 0 && st.docId === id) {
+            e.preventDefault();
+            const step = e.shiftKey ? 10 : 1;
+            const { dx, dy } = nudgeDelta(dir, step, pageOrient().rotate);
+            void runMovePageVectors(id, targets, dx, dy);
+            return;
+          }
+        }
         const sc = scene();
         const readOnly = useReadOnlyStore.getState().docs[id];
         if (sc.selection.length > 0 && !readOnly) {
@@ -4246,6 +4478,14 @@ export function Viewport({
           const selImg = st.selectedId ? st.images.find((im) => im.id === st.selectedId) : undefined;
           if (selImg && st.docId === id) {
             void runDeletePageImage(id, selImg);
+          }
+          return;
+        }
+        if (useSceneStore.getState().activeTool === "editvectors") {
+          const st = useEditVectorStore.getState();
+          const targets = st.vectors.filter((v) => st.selectedIds.includes(v.id) && !v.shared);
+          if (targets.length > 0 && st.docId === id) {
+            void runDeletePageVectors(id, targets);
           }
           return;
         }
@@ -4359,7 +4599,12 @@ export function Viewport({
     void renderer
       .getPageVectorPoints(src)
       .then((res) => {
-        contentIndexRef.current = { page: pg, index: new PointIndex(res.points), truncated: res.truncated };
+        contentIndexRef.current = {
+          page: pg,
+          index: new PointIndex(res.points),
+          segIndex: res.segments?.length ? new SegmentIndex(res.segments) : undefined,
+          truncated: res.truncated,
+        };
       })
       /**
        * ⚠⚠ **DO NOT CACHE THE FAILURE.** This wrote an EMPTY index for the page,
@@ -4384,11 +4629,33 @@ export function Viewport({
     return [];
   };
 
-  const snapForTool = (p: Point, e?: { altKey: boolean }, tool?: string): Point => {
-    const b = useSettingsStore.getState().settings.behavior;
+  const snapForTool = (p: Point, e?: { altKey: boolean; shiftKey?: boolean }, tool?: string): Point => {
+    const settings = useSettingsStore.getState().settings;
+    const b = settings.behavior;
+    const sts = settings.sketchToScale;
+    const activeToolId = tool ?? useSceneStore.getState().activeTool;
+    const orthoActive = effectiveOrtho(sts.ortho, !!e?.shiftKey);
+    const polarActive = sts.polarTracking && !orthoActive;
+    const anchor = activeToolId !== "select" && !e?.altKey ? (getTool(activeToolId).precisionAnchor?.() ?? null) : null;
+    const basePt = (() => {
+      if (!anchor || (!orthoActive && !polarActive)) return null;
+      return snapPolarOrOrtho(p, anchor, {
+        ortho: orthoActive,
+        polar: polarActive,
+        incrementDeg: sts.polarIncrementDeg,
+      });
+    })();
     if (tool === "select" || e?.altKey || (!b.snapToGrid && !b.snapToMarkup && !b.snapToContent)) {
-      snapHitRef.current = null;
-      return p;
+      const hit = basePt?.snapped && basePt.guide
+        ? { point: basePt.point, kind: "guide" as SnapKind, guide: basePt.guide }
+        : null;
+      const sig = hit ? `polar:${hit.point.x},${hit.point.y}` : "";
+      if (sig !== lastSnapSigRef.current) {
+        lastSnapSigRef.current = sig;
+        requestAidRepaint();
+      }
+      snapHitRef.current = hit;
+      return basePt?.snapped ? basePt.point : p;
     }
     const scale = vpRef.current.scale || 1;
     const pg = pageIndexRef.current;
@@ -4401,6 +4668,10 @@ export function Viewport({
         )
       : [];
     const tolerance = b.snapTolerance / scale;
+    const contentSegs: ContentSegment[] =
+      b.snapToContent && contentIndexRef.current?.page === pg && contentIndexRef.current.segIndex
+        ? contentIndexRef.current.segIndex.near(p, tolerance * 3)
+        : [];
     const res = snapPoint(
       p,
       {
@@ -4412,8 +4683,15 @@ export function Viewport({
       },
       candidates,
       b.snapToContent ? contentPointsNear(p, tolerance) : [],
+      contentSegs,
     );
-    const hit = res.snapped && res.kind ? { point: res.point, kind: res.kind, guide: res.guide } : null;
+    const usePolar = !res.snapped && !!basePt?.snapped;
+    const hit = usePolar && basePt?.guide
+      ? { point: basePt.point, kind: "guide" as SnapKind, guide: basePt.guide }
+      : res.snapped && res.kind
+        ? { point: res.point, kind: res.kind, guide: res.guide }
+        : null;
+    const outPoint = usePolar && basePt ? basePt.point : res.point;
     /**
      * ⚠⚠ **Repaint when the snap CHANGES, or §533's guideline is computed and
      * never seen.** The aid layer only redraws on hover when the crosshair or
@@ -4433,7 +4711,7 @@ export function Viewport({
       requestAidRepaint();
     }
     snapHitRef.current = hit;
-    return res.point;
+    return outPoint;
   };
 
   const activateSelf = () => {
@@ -4471,6 +4749,7 @@ export function Viewport({
     setFormEditor(null);
     const currentDocId = docIdRef.current;
     const rt = docRegistry.get(currentDocId);
+    let focusField: string | undefined;
     if (rt && value !== f.value) {
       try {
         const { setFieldValues } = await import("../engine/forms/formValues");
@@ -4483,6 +4762,7 @@ export function Viewport({
           useFormsUiStore.getState().setFieldWarning(currentDocId, f.name, null);
           const buf = res.bytes.buffer.slice(res.bytes.byteOffset, res.bytes.byteOffset + res.bytes.byteLength) as ArrayBuffer;
           await replaceDocumentBytes(currentDocId, buf);
+          focusField = res.focusField;
           if (res.alerts?.length) {
             useAppStore.getState().setNotice?.(res.alerts.join(" · "));
           }
@@ -4497,8 +4777,40 @@ export function Viewport({
         useFormsUiStore.getState().setSelectedField(currentDocId, next.id);
         openFormEditorFor(next);
       }
+    } else if (focusField) {
+      const target = formFieldsRef.current.find(
+        (x) => x.name === focusField && x.page === pageIndexRef.current && !x.hidden,
+      );
+      if (target) {
+        useFormsUiStore.getState().setSelectedField(currentDocId, target.id);
+        openFormEditorFor(target);
+      }
     }
   };
+
+  useEffect(() => {
+    if (activeTool !== "zoom") {
+      setZoomOutMod(false);
+      return;
+    }
+    const onKey = (e: KeyboardEvent) => {
+      const next = isZoomOutModifier(e);
+      setZoomOutMod(next);
+      if (zoomBoxRef.current && zoomBoxRef.current.out !== next) {
+        zoomBoxRef.current.out = next;
+        drawGhostRef.current();
+      }
+    };
+    const onBlur = () => setZoomOutMod(false);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("keyup", onKey);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onKey);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [activeTool]);
 
   const onPointerDown = (e: ReactPointerEvent) => {
     if (isLikelyPalm({ pointerType: e.pointerType, width: e.width, height: e.height })) return;
@@ -4525,6 +4837,14 @@ export function Viewport({
         width: e.width,
         height: e.height,
       });
+      recordMultiTouchStart(
+        multiTouchRef.current,
+        e.pointerId,
+        e.clientX,
+        e.clientY,
+        activePointersRef.current.size,
+        Date.now(),
+      );
       if (activePointersRef.current.size >= 2) {
         clearLongPress();
         pinchActiveRef.current = true;
@@ -4618,6 +4938,113 @@ export function Viewport({
         }
       }
     }
+    if (useSceneStore.getState().activeTool === "editvectors") {
+      const ptVec = docPoint(e);
+      const st = useEditVectorStore.getState();
+      if (ptVec && st.docId === docIdRef.current && st.page === pageIndexRef.current) {
+        const tol = 6 / Math.max(vpRef.current.scale, 0.25);
+        const additive = e.shiftKey || e.ctrlKey || e.metaKey;
+        if (!additive && st.selectedIds.length === 1) {
+          const selVec = st.vectors.find((v) => v.id === st.selectedIds[0]);
+          if (selVec && !selVec.shared) {
+            const selRect: FormRect = {
+              x: selVec.box.minX,
+              y: selVec.box.minY,
+              width: Math.max(1, selVec.box.maxX - selVec.box.minX),
+              height: Math.max(1, selVec.box.maxY - selVec.box.minY),
+            };
+            const handle = hitFormHandle(selRect, ptVec, tol);
+            if (handle) {
+              vecDragRef.current = { items: [selVec], handle, startPt: ptVec, curPt: ptVec, orig: selRect, rect: selRect, dx: 0, dy: 0 };
+              (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+              drawGhostRef.current();
+              return;
+            }
+          }
+        }
+        let best: PageVectorObject | undefined;
+        let bestArea = Infinity;
+        for (const v of st.vectors) {
+          if (
+            ptVec.x >= v.box.minX - tol &&
+            ptVec.x <= v.box.maxX + tol &&
+            ptVec.y >= v.box.minY - tol &&
+            ptVec.y <= v.box.maxY + tol
+          ) {
+            const area = Math.max(1, (v.box.maxX - v.box.minX) * (v.box.maxY - v.box.minY));
+            if (area < bestArea) {
+              bestArea = area;
+              best = v;
+            }
+          }
+        }
+        if (best) {
+          if (additive) {
+            st.toggleSelectedId(best.id);
+            drawGhostRef.current();
+            return;
+          }
+          const dragItems = st.selectedIds.includes(best.id)
+            ? st.vectors.filter((v) => st.selectedIds.includes(v.id))
+            : [best];
+          if (!st.selectedIds.includes(best.id)) {
+            st.setSelectedId(best.id);
+          }
+          const orig: FormRect = {
+            x: best.box.minX,
+            y: best.box.minY,
+            width: Math.max(1, best.box.maxX - best.box.minX),
+            height: Math.max(1, best.box.maxY - best.box.minY),
+          };
+          vecDragRef.current = { items: dragItems, handle: "body", startPt: ptVec, curPt: ptVec, orig, rect: orig, dx: 0, dy: 0 };
+          (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+          drawGhostRef.current();
+          return;
+        }
+        const baseIds = additive ? [...st.selectedIds] : [];
+        if (!additive) st.setSelectedIds([]);
+        vecDragRef.current = {
+          items: [],
+          handle: "marquee",
+          additive,
+          baseSelectedIds: baseIds,
+          startPt: ptVec,
+          curPt: ptVec,
+          orig: { x: ptVec.x, y: ptVec.y, width: 0, height: 0 },
+          rect: { x: ptVec.x, y: ptVec.y, width: 0, height: 0 },
+          dx: 0,
+          dy: 0,
+        };
+        (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+        drawGhostRef.current();
+      }
+      return;
+    }
+    if (
+      (curToolDown === "select" || curToolDown === "pan") &&
+      useSearchStore.getState().mode === "visual" &&
+      useSearchStore.getState().visualResults.length > 0
+    ) {
+      const el = containerRef.current;
+      if (el) {
+        const rect = el.getBoundingClientRect();
+        const hit = hitTestVisualSearchHit(
+          docIdRef.current,
+          new Set(sheetsToDraw().map((sh) => sh.box.page)),
+          e.clientX - rect.left,
+          e.clientY - rect.top,
+          canonToScreen,
+        );
+        if (hit) {
+          useSearchStore.getState().toggleChecked(hit.id);
+          useSearchStore.getState().setActive(hit.id);
+          e.preventDefault();
+          e.stopPropagation();
+          drawGhostRef.current();
+          return;
+        }
+      }
+    }
     if (useSceneStore.getState().activeTool === "editimage") {
       const ptImg = docPoint(e);
       const st = useEditImageStore.getState();
@@ -4667,7 +5094,11 @@ export function Viewport({
         const target = selHandle ? curSel : hitFormField(formFieldsRef.current, pageIndexRef.current, fpt, true);
         if (target) {
           const handle = selHandle && target.id === curSel?.id ? selHandle : "body";
-          formsUi.setSelectedField(docIdRef.current, target.id);
+          if (e.shiftKey) {
+            formsUi.toggleSelectedField(docIdRef.current, target.id);
+          } else if (!formsUi.selectedIds.includes(target.id)) {
+            formsUi.setSelectedField(docIdRef.current, target.id);
+          }
           const orig = { x: target.x, y: target.y, width: target.width, height: target.height };
           formDragRef.current = { field: target, handle, startPt: fpt, orig, rect: orig };
           (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
@@ -4695,11 +5126,13 @@ export function Viewport({
         (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
       } else if (tool === "zoom") {
         // Begin a potential box-zoom; a release with no drag is a point zoom
-        // (in, or OUT when Ctrl/Alt is held). Resolved in onPointerUp.
+        // (in, or OUT when Alt/Ctrl/Cmd/Shift is held). Resolved in onPointerUp.
         e.preventDefault();
         const rect = (e.currentTarget as Element).getBoundingClientRect();
         const p = { x: e.clientX - rect.left, y: e.clientY - rect.top };
-        zoomBoxRef.current = { start: p, cur: p, out: e.altKey || e.ctrlKey || e.metaKey };
+        const out = isZoomOutModifier(e);
+        setZoomOutMod(out);
+        zoomBoxRef.current = { start: p, cur: p, out };
         (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
       }
       // textselect: selection is handled by the text-layer overlay, not the canvas.
@@ -4725,7 +5158,25 @@ export function Viewport({
     const pt = docPoint(e);
     if (!pt) return;
     modRef.current = { alt: e.altKey, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey };
-    getTool(tool).onPointerDown(snapForTool(pt, e, tool), makeToolCtx());
+    const startPt = snapForTool(pt, e, tool);
+    if (
+      tool === "line" ||
+      tool === "arrow" ||
+      tool === "length" ||
+      tool === "lengthdim" ||
+      tool === "rectangle" ||
+      tool === "ellipse" ||
+      tool === "area" ||
+      tool === "polylength" ||
+      tool === "polygon" ||
+      tool === "polyline" ||
+      tool === "arc"
+    ) {
+      liveDrawStartRef.current = startPt;
+    } else {
+      liveDrawStartRef.current = null;
+    }
+    getTool(tool).onPointerDown(startPt, makeToolCtx());
     (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
   };
 
@@ -4818,6 +5269,7 @@ export function Viewport({
     if (e.pointerType === "touch" && activePointersRef.current.has(e.pointerId)) {
       const before = [...activePointersRef.current.values()];
       trackPointerMove(activePointersRef.current, e.pointerId, e.clientX, e.clientY);
+      recordMultiTouchMove(multiTouchRef.current, e.pointerId, e.clientX, e.clientY);
       if (pinchActiveRef.current && activePointersRef.current.size >= 2 && before.length >= 2) {
         const after = [...activePointersRef.current.values()];
         const prevA = before[0]!;
@@ -4876,6 +5328,52 @@ export function Viewport({
       scheduleLoupe(e.clientX - contRect.left, e.clientY - contRect.top);
     }
     // Hyperlink, signature-field, & form-field hover: highlight the region and update cursor
+    if (useSceneStore.getState().activeTool === "editvectors" && !vecDragRef.current) {
+      const ptHover = docPoint(e);
+      const st = useEditVectorStore.getState();
+      let nextCursor: string | null = null;
+      if (ptHover && st.docId === docIdRef.current && st.page === pageIndexRef.current) {
+        const tol = 6 / Math.max(vpRef.current.scale, 0.25);
+        const selVec = st.selectedId ? st.vectors.find((v) => v.id === st.selectedId) : undefined;
+        if (selVec && !selVec.shared) {
+          const selRect: FormRect = {
+            x: selVec.box.minX,
+            y: selVec.box.minY,
+            width: Math.max(1, selVec.box.maxX - selVec.box.minX),
+            height: Math.max(1, selVec.box.maxY - selVec.box.minY),
+          };
+          const handle = hitFormHandle(selRect, ptHover, tol);
+          if (handle) nextCursor = cursorForFormHandle(handle);
+        }
+        if (!nextCursor) {
+          for (const v of st.vectors) {
+            if (
+              ptHover.x >= v.box.minX - tol &&
+              ptHover.x <= v.box.maxX + tol &&
+              ptHover.y >= v.box.minY - tol &&
+              ptHover.y <= v.box.maxY + tol
+            ) {
+              nextCursor = "move";
+              break;
+            }
+          }
+        }
+      }
+      if (nextCursor !== formCursor) setFormCursor(nextCursor);
+    }
+    if (useSearchStore.getState().mode === "visual" && useSearchStore.getState().visualResults.length > 0 && contRect) {
+      const hit = hitTestVisualSearchHit(
+        docIdRef.current,
+        new Set(sheetsToDraw().map((sh) => sh.box.page)),
+        e.clientX - contRect.left,
+        e.clientY - contRect.top,
+        canonToScreen,
+      );
+      const prevHov = useSearchStore.getState().hoveredVisualId;
+      if ((hit?.id ?? null) !== prevHov) {
+        useSearchStore.getState().setHoveredVisualId(hit?.id ?? null);
+      }
+    }
     if (useSceneStore.getState().activeTool === "editimage" && !imgDragRef.current) {
       const ptHover = docPoint(e);
       const st = useEditImageStore.getState();
@@ -4992,7 +5490,49 @@ export function Viewport({
     if (zoomBoxRef.current) {
       const rect = (e.currentTarget as Element).getBoundingClientRect();
       zoomBoxRef.current.cur = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+      zoomBoxRef.current.out = isZoomOutModifier(e);
       drawGhostRef.current();
+      return;
+    }
+    if (vecDragRef.current) {
+      const ptDrag = docPoint(e);
+      if (ptDrag) {
+        const drag = vecDragRef.current;
+        drag.curPt = ptDrag;
+        if (drag.handle === "marquee") {
+          useEditVectorStore.getState().setMarqueeBox({
+            minX: Math.min(drag.startPt.x, ptDrag.x),
+            minY: Math.min(drag.startPt.y, ptDrag.y),
+            maxX: Math.max(drag.startPt.x, ptDrag.x),
+            maxY: Math.max(drag.startPt.y, ptDrag.y),
+          });
+        } else if (drag.handle === "body") {
+          drag.dx = ptDrag.x - drag.startPt.x;
+          drag.dy = ptDrag.y - drag.startPt.y;
+          useEditVectorStore.getState().setPreviewDelta({ dx: drag.dx, dy: drag.dy });
+        } else {
+          let next = applyFormDrag(drag.orig, drag.handle, ptDrag.x - drag.startPt.x, ptDrag.y - drag.startPt.y, 4);
+          if (e.shiftKey && drag.orig.height > 0 && drag.orig.width > 0) {
+            const aspect = drag.orig.width / drag.orig.height;
+            if (drag.handle === "nw" || drag.handle === "ne" || drag.handle === "sw" || drag.handle === "se") {
+              const adjH = next.width / aspect;
+              if (drag.handle === "sw" || drag.handle === "se") {
+                next = { ...next, y: drag.orig.y + drag.orig.height - adjH, height: adjH };
+              } else {
+                next = { ...next, height: adjH };
+              }
+            }
+          }
+          drag.rect = next;
+          const nextBox: PageVectorBox = {
+            minX: next.x,
+            minY: next.y,
+            maxX: next.x + next.width,
+            maxY: next.y + next.height,
+          };
+          useEditVectorStore.getState().setPreviewBox(nextBox);
+        }
+      }
       return;
     }
     if (imgDragRef.current) {
@@ -5035,7 +5575,22 @@ export function Viewport({
       const ptDrag = docPoint(e);
       if (ptDrag) {
         const drag = formDragRef.current;
-        drag.rect = applyFormDrag(drag.orig, drag.handle, ptDrag.x - drag.startPt.x, ptDrag.y - drag.startPt.y);
+        const rawRect = applyFormDrag(drag.orig, drag.handle, ptDrag.x - drag.startPt.x, ptDrag.y - drag.startPt.y);
+        const formsUi = useFormsUiStore.getState();
+        if (formsUi.snapToGuides) {
+          const siblings = formFieldsRef.current.filter(
+            (f) => f.page === drag.field.page && f.id !== drag.field.id && !f.hidden,
+          );
+          const snapped = snapFormRectToGuides({ id: drag.field.id, ...rawRect }, siblings, { tolerancePt: 6 });
+          drag.rect = { x: snapped.rect.x, y: snapped.rect.y, width: snapped.rect.width, height: snapped.rect.height };
+          const guides: { orientation: "h" | "v"; pos: number }[] = [];
+          if (snapped.guideX !== undefined) guides.push({ orientation: "v", pos: snapped.guideX });
+          if (snapped.guideY !== undefined) guides.push({ orientation: "h", pos: snapped.guideY });
+          formsUi.setActiveGuides(guides);
+        } else {
+          drag.rect = rawRect;
+          if (formsUi.activeGuides.length) formsUi.setActiveGuides([]);
+        }
         drawGhostRef.current();
       }
       return;
@@ -5079,6 +5634,14 @@ export function Viewport({
   const onPointerUp = (e: ReactPointerEvent) => {
     clearLongPress();
     trackPointerUp(activePointersRef.current, e.pointerId);
+    if (e.pointerType === "touch" && activePointersRef.current.size === 0) {
+      const tapAction = resolveMultiFingerTap(multiTouchRef.current, Date.now());
+      if (tapAction === "undo" && useSettingsStore.getState().settings.behavior.fieldMode) {
+        undoActive();
+      } else if (tapAction === "redo" && useSettingsStore.getState().settings.behavior.fieldMode) {
+        redoActive();
+      }
+    }
     if (penEraserRestoreRef.current && e.pointerType === "pen") {
       const prevTool = penEraserRestoreRef.current;
       penEraserRestoreRef.current = null;
@@ -5135,6 +5698,47 @@ export function Viewport({
       drawGhostRef.current();
       return;
     }
+    if (vecDragRef.current) {
+      const drag = vecDragRef.current;
+      vecDragRef.current = null;
+      const st = useEditVectorStore.getState();
+      st.setPreviewDelta(null);
+      st.setPreviewBox(null);
+      st.setMarqueeBox(null);
+      if (drag.handle === "marquee") {
+        const minX = Math.min(drag.startPt.x, drag.curPt.x);
+        const minY = Math.min(drag.startPt.y, drag.curPt.y);
+        const maxX = Math.max(drag.startPt.x, drag.curPt.x);
+        const maxY = Math.max(drag.startPt.y, drag.curPt.y);
+        if (maxX - minX > 3 || maxY - minY > 3) {
+          const hits = st.vectors
+            .filter((v) => v.box.maxX >= minX && v.box.minX <= maxX && v.box.maxY >= minY && v.box.minY <= maxY)
+            .map((v) => v.id);
+          st.setSelectedIds([...(drag.baseSelectedIds ?? []), ...hits]);
+        }
+      } else if (drag.handle === "body") {
+        const movable = drag.items.filter((v) => !v.shared);
+        if (movable.length > 0 && (Math.abs(drag.dx) > 0.5 || Math.abs(drag.dy) > 0.5)) {
+          void runMovePageVectors(docIdRef.current, movable, drag.dx, drag.dy);
+        }
+      } else if (drag.items.length === 1 && !drag.items[0]!.shared) {
+        const moved =
+          Math.abs(drag.rect.x - drag.orig.x) > 0.5 ||
+          Math.abs(drag.rect.y - drag.orig.y) > 0.5 ||
+          Math.abs(drag.rect.width - drag.orig.width) > 0.5 ||
+          Math.abs(drag.rect.height - drag.orig.height) > 0.5;
+        if (moved) {
+          void runTransformPageVector(docIdRef.current, drag.items[0]!, {
+            minX: drag.rect.x,
+            minY: drag.rect.y,
+            maxX: drag.rect.x + drag.rect.width,
+            maxY: drag.rect.y + drag.rect.height,
+          });
+        }
+      }
+      drawGhostRef.current();
+      return;
+    }
     if (imgDragRef.current) {
       const drag = imgDragRef.current;
       imgDragRef.current = null;
@@ -5153,6 +5757,7 @@ export function Viewport({
     if (formDragRef.current) {
       const drag = formDragRef.current;
       formDragRef.current = null;
+      useFormsUiStore.getState().setActiveGuides([]);
       const movedRect =
         Math.abs(drag.rect.x - drag.orig.x) > 0.5 ||
         Math.abs(drag.rect.y - drag.orig.y) > 0.5 ||
@@ -5245,6 +5850,15 @@ export function Viewport({
                       if (res.alerts.length) {
                         useAppStore.getState().setNotice?.(res.alerts.join(" · "));
                       }
+                      if (res.focusField) {
+                        const target = formFieldsRef.current.find(
+                          (x) => x.name === res.focusField && x.page === pageIndexRef.current && !x.hidden,
+                        );
+                        if (target) {
+                          useFormsUiStore.getState().setSelectedField(currentDocId, target.id);
+                          openFormEditorFor(target);
+                        }
+                      }
                     }
                   } catch (err) {
                     useAppStore.getState().setError?.(err instanceof Error ? err.message : String(err));
@@ -5274,17 +5888,18 @@ export function Viewport({
     if (zoomBoxRef.current) {
       const box = zoomBoxRef.current;
       zoomBoxRef.current = null;
+      const out = isZoomOutModifier(e) || box.out;
       const w = Math.abs(box.cur.x - box.start.x);
       const h = Math.abs(box.cur.y - box.start.y);
       const el = containerRef.current;
       const page = pageRef.current;
       if (w > 8 && h > 8 && el && page) {
-        // Box-zoom: fit the dragged rectangle to the viewport.
+        // Box-zoom: fit the dragged rectangle to the viewport (or zoom out when mod held).
         const cont = el.getBoundingClientRect();
         const bx = Math.min(box.start.x, box.cur.x);
         const by = Math.min(box.start.y, box.cur.y);
         const centerCanon = screenToPdf(vpRef.current, page.height, bx + w / 2, by + h / 2);
-        const factor = Math.min(cont.width / w, cont.height / h);
+        const factor = computeZoomBoxFactor(w, h, cont.width, cont.height, out);
         const newScale = clampScale(vpRef.current.scale * factor);
         commit({
           scale: newScale,
@@ -5292,8 +5907,8 @@ export function Viewport({
           offsetY: cont.height / 2 - (page.height - centerCanon.y) * newScale,
         });
       } else {
-        // No drag → point zoom in (or out with Ctrl/Alt) at the cursor.
-        const f = box.out ? 1 / ZOOM_TOOL_STEP : ZOOM_TOOL_STEP;
+        // No drag → point zoom in (or out with Alt/Ctrl/Cmd/Shift) at the cursor.
+        const f = out ? 1 / ZOOM_TOOL_STEP : ZOOM_TOOL_STEP;
         commit(zoomAt(vpRef.current, box.start.x, box.start.y, f));
       }
       drawGhostRef.current();
@@ -5323,6 +5938,7 @@ export function Viewport({
      * tool dispatch are two jobs and only one of them wanted a gesture.**
      */
     if (pt && hadGesture) getTool(tool).onPointerUp(snapForTool(pt, e, tool), makeToolCtx());
+    liveDrawStartRef.current = null;
     snapHitRef.current = null; // gesture over — drop the indicator
   };
 
@@ -5428,7 +6044,33 @@ export function Viewport({
       items.push({ label: "Paste here", onClick: () => pasteAt(pt) });
       items.push({ label: "Paste in Place", onClick: () => pasteInPlace() });
     }
-    if (!hit) items.push(...insertHereItems(pt, items.length > 0, getTool, makeToolCtx));
+    if (!hit) {
+      items.push(...insertHereItems(pt, items.length > 0, getTool, makeToolCtx));
+      items.push({
+        label: "Inspect Point in 3D Model",
+        separatorBefore: true,
+        onClick: () => {
+          const curId = docIdRef.current;
+          const curPg = pageIndexRef.current;
+          const sz = curId ? docRegistry.get(curId)?.pageSizes.get(curPg) : undefined;
+          const label = curId ? usePageModelStore.getState().byDoc[curId]?.[curPg]?.label : undefined;
+          const hitSpace = curId
+            ? spacesOf(curId).spaces.find((sp) => sp.page === curPg && pointInPolygon(pt, sp.points))
+            : undefined;
+          bus.emit("panel:open", { id: "3d-model" });
+          window.setTimeout(() => {
+            bus.emit("model3d:syncFrom2D", {
+              xPt: pt.x,
+              yPt: pt.y,
+              pageW: sz?.width ?? 612,
+              pageH: sz?.height ?? 792,
+              ...(label ? { sheetLabel: label } : {}),
+              ...(hitSpace ? { spaceName: hitSpace.bimRoomName ?? hitSpace.name } : {}),
+            });
+          }, 80);
+        },
+      });
+    }
     if (items.length === 0) {
       setCtxMenu(null);
       return; // nothing actionable under the cursor → let the native menu through
@@ -6076,6 +6718,7 @@ export function Viewport({
   return (
     <>
       <div className="viewport-wrap">
+        <SheetAutoDetectBanner docId={docId} page={currentPageIdx} />
         <div
           ref={containerRef}
           className="viewport"
@@ -6102,7 +6745,7 @@ export function Viewport({
                   ? formCursor
                   : formatArmed
                     ? "copy"
-                    : cursorForTool(activeTool, isTextMarkTool),
+                    : cursorForTool(activeTool, isTextMarkTool, zoomOutMod),
           }}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
@@ -6110,6 +6753,9 @@ export function Viewport({
           onPointerCancel={(e) => {
             clearLongPress();
             trackPointerUp(activePointersRef.current, e.pointerId);
+            if (activePointersRef.current.size === 0) {
+              resolveMultiFingerTap(multiTouchRef.current, Date.now());
+            }
             touchPanIdsRef.current.delete(e.pointerId);
             if (activePointersRef.current.size < 2) pinchActiveRef.current = false;
             if (activePointersRef.current.size === 0) postPinchSuppressRef.current = false;
@@ -6119,6 +6765,7 @@ export function Viewport({
             }
             panning.current = null;
             zoomBoxRef.current = null;
+            liveDrawStartRef.current = null;
             formDragRef.current = null;
             imgDragRef.current = null;
             useEditImageStore.getState().setPreviewRect(null);
@@ -6200,6 +6847,7 @@ export function Viewport({
       <ViewportOverlays
         docIdRef={docIdRef}
         pageIndexRef={pageIndexRef}
+        formFieldsRef={formFieldsRef}
         vpRef={vpRef}
         loupeCanvasRef={loupeCanvasRef}
         precisionRef={precisionRef}
@@ -6226,6 +6874,24 @@ export function Viewport({
         formEditor={formEditor}
         onCommitFormField={(f, val, tabDelta) => void commitFormFieldValue(f, val, tabDelta)}
         onCancelFormField={() => setFormEditor(null)}
+      />
+      <PromptedStampDialog
+        open={promptedStamp !== null}
+        tool={promptedStamp?.tool ?? null}
+        onClose={() => setPromptedStamp(null)}
+        onConfirm={(values) => {
+          if (!promptedStamp) return;
+          const ctx = makeToolCtx();
+          const ms = groupStampMarkups(ctx, promptedStamp.at, promptedStamp.tool, values);
+          setPromptedStamp(null);
+          if (ms.length) {
+            ctx.commitMarkups(ms);
+            consumeTokensIn(
+              ((promptedStamp.tool.markups ?? []) as Markup[]).map((m) => (m as Markup & { content?: string }).content),
+            );
+          }
+          ctx.requestRedrawGhost();
+        }}
       />
     </>
   );

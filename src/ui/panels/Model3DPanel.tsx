@@ -41,9 +41,12 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { useDockOrientation } from "./useDockOrientation";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
 import { PanelMenu, uiItem, usePanelMenu } from "./panelMenu";
+import { extractBimRooms } from "../../engine/model3d/roomLink";
+import { buildClashPunchReportPdf, projectClashesTo2DPunchMarkups } from "../../engine/model3d/clashReport";
+import { getDocPdfBytes } from "../../state/model3dActions";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { sceneOf, useSceneStore } from "../../state/sceneStore";
-import { AddMarkupCommand, AddMarkupsCommand } from "../../engine/commands/markupCommands";
+import { AddMarkupCommand, AddMarkupsCommand, DeleteMarkupsCommand } from "../../engine/commands/markupCommands";
 import { history } from "../../engine/commands/history";
 import { newId, type CalloutMarkup, type ImageMarkup } from "../../engine/scene/markup";
 import { currentAuthor } from "../../state/authorStore";
@@ -81,7 +84,7 @@ import { describeIfc, IFC_NO_GEOMETRY, looksLikeIfc, readIfc } from "../../engin
 import { type IfcMeshPart, type IfcStoreyInfo } from "../../engine/model3d/ifcGeometry";
 import { extractIfcMeshesAsync } from "../../engine/model3d/ifcGeometryWorker";
 import { looksLikeAmbd, readAmbd } from "../../engine/model3d/ambd";
-import { projectSectionCutTo2D } from "../../engine/model3d/sectionProjection";
+import { projectSectionCutTo2D, type SectionCutAxis } from "../../engine/model3d/sectionProjection";
 import {
   buildAmbdDiffColorMap,
   buildPinsFromAmbdDiff,
@@ -91,7 +94,19 @@ import {
   type AmbdDiffResult,
 } from "../../engine/model3d/ambdDiff";
 import { exportPinsToBcfZip, importPinsFromBcfZip } from "../../engine/model3d/bcf";
-import { clashesToPins, runBimClashCheck } from "../../engine/model3d/clashCheck";
+import { bcfPinsToPunchMarkups, punchAndRfiToBcfPins } from "../../engine/model3d/bcfPunchBridge";
+import { collectPunchItems } from "../../engine/flags/punchList";
+import { useRfiLogStore } from "../../state/rfiLogStore";
+import { map2DPointTo3DTarget } from "../../engine/model3d/sheetSync2d";
+import {
+  ALL_CLASH_PAIRS,
+  clashesToPins,
+  groupBimClashes,
+  runBimClashCheck,
+  type BimClash,
+  type ClashPairKey,
+  type ClashStatus,
+} from "../../engine/model3d/clashCheck";
 import {
   buildDraftQuantityLinks,
   readScheduleStatusDocument,
@@ -100,9 +115,21 @@ import {
   type ScheduleStatusDocument,
 } from "../../engine/interop/draftBimInterop";
 import { buildDraftHandoffUrls } from "../../engine/interop/draftPickups";
-import { hasTauri, openSuiteUrl, pickSaveAnyFile, writeFileBytes } from "../../ipc/commands";
+import { sequenceSnapshotTo4DStatusDoc } from "../../engine/interop/sequencePunchSync";
+import { readSequenceSheet } from "../../ipc/sequenceClient";
+import { loadStoredSequenceTarget, tokenForSequenceServer } from "../SendToSequenceDialog";
+import { pickOpenFileWithHandle } from "../../ipc/browserFiles";
+import { hasTauri, openSuiteUrl, pickAnyFile, pickSaveAnyFile, readFileBytes, statFile, writeFileBytes } from "../../ipc/commands";
+import {
+  deleteOfflineModel,
+  listOfflineModels,
+  loadOfflineModelBytes,
+  saveOfflineModel,
+  type OfflineModelEntry,
+} from "../../engine/pwa/offlineModelCache";
 import { flattenNodes, type BimNode } from "../../engine/model3d/tree";
 import {
+  PHI_EPSILON,
   fitBox,
   orbitDrag,
   orbitOfFit,
@@ -239,6 +266,16 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
   const [treeFilter, setTreeFilter] = useState("");
   const [sectionOpen, setSectionOpen] = useState(false);
   const [section, setSection] = useState<SectionState>(DEFAULT_SECTION_STATE);
+  const [bcfVersion, setBcfVersion] = useState<"2.1" | "3.0">("2.1");
+  const [sync2dEnabled, setSync2dEnabled] = useState(true);
+  const [lastClashes, setLastClashes] = useState<BimClash[]>([]);
+  const [clashFilter, setClashFilter] = useState<"all" | ClashStatus>("all");
+  const [clashGroupsOpen, setClashGroupsOpen] = useState(true);
+  const [clashStatuses, setClashStatuses] = useState<Record<string, ClashStatus>>({});
+  const [clashClearanceMm, setClashClearanceMm] = useState(-5);
+  const [clashPairs, setClashPairs] = useState<ClashPairKey[]>([...ALL_CLASH_PAIRS]);
+  const [cutAxis, setCutAxis] = useState<SectionCutAxis>("y");
+  const lastSectionCutIdsRef = useRef<string[]>([]);
   const [projection, setProjection] = useState<ProjectionMode>("perspective");
   const [measureActive, setMeasureActive] = useState(false);
   const [measurePts, setMeasurePts] = useState<Point3[]>([]);
@@ -253,6 +290,8 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
   const [isolatedIds, setIsolatedIds] = useState<Set<string> | null>(null);
   const [xray, setXray] = useState(false);
   const [gridVisible, setGridVisible] = useState(false);
+  const [gizmoAngles, setGizmoAngles] = useState<{ theta: number; phi: number }>({ theta: Math.PI / 4, phi: Math.PI / 3 });
+  const [projectedPins, setProjectedPins] = useState<{ pin: Model3DPin; index: number; x: number; y: number }[]>([]);
   const [storeyCutId, setStoreyCutId] = useState("");
   const [schedDoc, setSchedDoc] = useState<ScheduleStatusDocument | null>(null);
   const [schedDates, setSchedDates] = useState<string[]>([]);
@@ -281,6 +320,9 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
   const xrayRef = useRef(xray);
   xrayRef.current = xray;
 
+  const clashStatusesRef = useRef(clashStatuses);
+  clashStatusesRef.current = clashStatuses;
+
   const persistEntry = useCallback(
     (
       label: string | undefined,
@@ -290,6 +332,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
         projection: ProjectionMode;
         sheetLinks: Model3DSheetLink[];
         pins: Model3DPin[];
+        clashStatuses: Record<string, ClashStatus>;
       }>,
     ) => {
       const docId = activeDocIdRef.current;
@@ -300,6 +343,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
         projection: patch.projection ?? projectionRef.current,
         sheetLinks: patch.sheetLinks ?? sheetLinksRef.current,
         pins: patch.pins ?? pinsRef.current,
+        clashStatuses: patch.clashStatuses ?? clashStatusesRef.current,
       });
     },
     [],
@@ -317,6 +361,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
    * guard reads. Read through a ref, it is always the current one.
    */
   const pickRef = useRef<(clientX: number, clientY: number, id: string | null) => void>(() => {});
+  const syncOverlayRef = useRef<() => void>(() => {});
   const activeRef = useRef<typeof active>(null);
   /** The node whose row the next render should scroll to, consumed once. */
   const scrollTargetRef = useRef<string | null>(null);
@@ -370,7 +415,11 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
     if (!canvas) return;
     let view: ModelView | null = null;
     try {
-      view = new ModelView(canvas, (clientX, clientY, id) => pickRef.current(clientX, clientY, id));
+      view = new ModelView(
+        canvas,
+        (clientX, clientY, id) => pickRef.current(clientX, clientY, id),
+        () => syncOverlayRef.current(),
+      );
     } catch (e) {
       // ⚠ A machine with no WebGL is a real user, not an error path. Say so
       // rather than leaving a blank rectangle that looks like a failed load.
@@ -401,6 +450,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
     setSchedDates([]);
     setSchedIdx(0);
     activeAmbdBytesRef.current = null;
+    activeRawBytesRef.current = bytes;
     baseAmbdPartsRef.current = [];
     setAmbdDiff(null);
     setAmbdDiffFilter("all");
@@ -415,6 +465,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
     const nextPins = persisted.pins ?? [];
     setPins(nextPins);
     setSelectedPinId(nextPins[0]?.id ?? null);
+    setClashStatuses(persisted.clashStatuses ?? {});
     setPinMode(false);
 
     if (looksLikeAmbd(bytes, label)) {
@@ -433,6 +484,9 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
         viewRef.current.setPins(nextPins, nextPins[0]?.id ?? null);
         const mbox = viewRef.current.getModelBox();
         setModelDims(mbox ? formatBoxDimensions(mbox) : null);
+        if (activeDocId) {
+          useModel3DStore.getState().setActiveRooms(activeDocId, extractBimRooms(viewRef.current.getMeshParts(), read.roots, read.storeys));
+        }
         setActive({
           label,
           kind: "ambd",
@@ -476,6 +530,9 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
         viewRef.current.setPins(nextPins, nextPins[0]?.id ?? null);
         const mbox = viewRef.current.getModelBox();
         setModelDims(mbox ? formatBoxDimensions(mbox) : null);
+        if (activeDocId) {
+          useModel3DStore.getState().setActiveRooms(activeDocId, extractBimRooms(viewRef.current.getMeshParts(), read.roots, geo.storeys));
+        }
         setActive({
           label,
           kind: "ifc",
@@ -554,7 +611,67 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
   const schedFileRef = useRef<HTMLInputElement>(null);
   const ambdDiffFileRef = useRef<HTMLInputElement>(null);
   const activeAmbdBytesRef = useRef<Uint8Array | null>(null);
+  const activeRawBytesRef = useRef<Uint8Array | null>(null);
+  const activeModelPathRef = useRef<string | null>(null);
+  const activeModelMtimeRef = useRef<number>(0);
+  const [watchAmbd, setWatchAmbd] = useState(false);
+  const [offlineModels, setOfflineModels] = useState<OfflineModelEntry[]>([]);
   const baseAmbdPartsRef = useRef<IfcMeshPart[]>([]);
+  const refreshOfflineModels = useCallback(async () => {
+    try {
+      setOfflineModels(await listOfflineModels());
+    } catch {
+      /* ignore unavailable IndexedDB */
+    }
+  }, []);
+  useEffect(() => {
+    void refreshOfflineModels();
+  }, [refreshOfflineModels]);
+  useEffect(
+    () =>
+      bus.on("model3d:apply4dSchedule", ({ doc, sourceLabel }) => {
+        const range = scheduleDateRange(doc);
+        setSchedDoc(doc);
+        setSchedDates(range.dates);
+        const initialIdx = Math.max(0, range.dates.length - 1);
+        setSchedIdx(initialIdx);
+        const activeDate = range.dates[initialIdx];
+        if (active && activeDate) {
+          viewRef.current?.applyNodeColors(resolveNode4DColors(active.roots, doc, activeDate));
+        }
+        setStatus(`Applied 4D schedule from ${sourceLabel} (${doc.entries.length} entries).`);
+      }),
+    [active],
+  );
+  useEffect(() => {
+    if (!watchAmbd) return;
+    const path = activeModelPathRef.current;
+    if (!path) return;
+    const timer = window.setInterval(() => {
+      void (async () => {
+        const st = await statFile(path);
+        if (!st) return;
+        const stamp = st.modified || st.size;
+        if (stamp === activeModelMtimeRef.current) return;
+        activeModelMtimeRef.current = stamp;
+        try {
+          const nextBytes = new Uint8Array(await readFileBytes(path));
+          const prevBytes = activeAmbdBytesRef.current;
+          const label = active?.label ?? path.split(/[\\/]/).pop() ?? "model.ambd";
+          const diff = prevBytes ? diffAmbdModels(prevBytes, nextBytes, label, label) : null;
+          await load(label, nextBytes);
+          if (diff) {
+            setStatus(`Hot-reloaded ${label} (+${diff.added.length} / ~${diff.modified.length} / -${diff.removed.length}).`);
+          } else {
+            setStatus(`Hot-reloaded ${label}.`);
+          }
+        } catch (err) {
+          setProblem(`Live reload failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      })();
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [watchAmbd, active?.label]);
   const [ambdDiff, setAmbdDiff] = useState<AmbdDiffResult | null>(null);
   const [ambdDiffFilter, setAmbdDiffFilter] = useState<AmbdDiffFilter>("all");
   const onPickAmbdDiff = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -600,16 +717,43 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
         setStatus("No BCF topics found in archive.");
         return;
       }
-      const existingIds = new Set(pins.map((p) => p.id));
-      const added = imported.filter((p) => !existingIds.has(p.id));
-      const next = [...pins, ...added];
+      const byId = new Map(pins.map((p) => [p.id, p]));
+      const added: Model3DPin[] = [];
+      let updatedCount = 0;
+      const mergedExisting = new Map<string, Model3DPin>();
+      for (const imp of imported) {
+        const cur = byId.get(imp.id);
+        if (!cur) {
+          added.push(imp);
+          continue;
+        }
+        const curComments = cur.comments ?? [];
+        const seenCmt = new Set(curComments.map((c) => `${c.id}::${c.text}`));
+        const newComments = (imp.comments ?? []).filter((c) => !seenCmt.has(`${c.id}::${c.text}`));
+        if (cur.status !== imp.status || newComments.length > 0) {
+          mergedExisting.set(cur.id, {
+            ...cur,
+            status: imp.status,
+            ...(curComments.length + newComments.length > 0
+              ? { comments: [...curComments, ...newComments] }
+              : {}),
+          });
+          updatedCount++;
+        }
+      }
+      const next = [
+        ...pins.map((p) => mergedExisting.get(p.id) ?? p),
+        ...added,
+      ];
       setPins(next);
       const focus = added[0] ?? imported[0]!;
       setSelectedPinId(focus.id);
       viewRef.current?.setPins(next, focus.id);
       viewRef.current?.framePoint(focus.pos);
       persistEntry(active.label, { pins: next });
-      setStatus(`Imported ${added.length} new BCF issue${added.length === 1 ? "" : "s"} (${imported.length} total in archive).`);
+      setStatus(
+        `Imported ${added.length} new, updated ${updatedCount} existing BCF issue${updatedCount === 1 ? "" : "s"} (${imported.length} total in archive).`,
+      );
     } catch (err) {
       setProblem(`BCF import failed: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -811,6 +955,14 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
       viewRef.current?.frame(node.id);
       viewRef.current?.setVisibility(hiddenIds, isolatedIds, xray, node.id);
     }
+    const kind = String(node.properties?.ifcType ?? node.properties?.type ?? node.label ?? "").toLowerCase();
+    if (kind.includes("space") || kind.includes("room")) {
+      bus.emit("model3d:roomSelected", {
+        roomName: node.label,
+        roomId: node.id,
+        docId: activeDocId ?? undefined,
+      });
+    }
   };
 
   const applyVis = useCallback(
@@ -883,7 +1035,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
       if (foundPin) {
         setSelectedPinId(foundPin.id);
         viewRef.current?.setPins(pinsRef.current, foundPin.id);
-        viewRef.current?.framePoint(foundPin.pos);
+        viewRef.current?.framePoint(foundPin.pos, { animate: true });
         setStatus(`Selected pin "${foundPin.title}".`);
         return;
       }
@@ -902,6 +1054,19 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
     viewRef.current?.select(id);
     viewRef.current?.setVisibility(hiddenIdsRef.current, isolatedIdsRef.current, xrayRef.current, id);
     if (!id) return;
+    const pickedNode = activeRef.current
+      ? flattenNodes(activeRef.current.roots).find((r) => r.node.id === id)?.node
+      : undefined;
+    if (pickedNode) {
+      const kind = String(pickedNode.properties?.ifcType ?? pickedNode.properties?.type ?? pickedNode.label ?? "").toLowerCase();
+      if (kind.includes("space") || kind.includes("room")) {
+        bus.emit("model3d:roomSelected", {
+          roomName: pickedNode.label,
+          roomId: pickedNode.id,
+          docId: activeDocIdRef.current ?? undefined,
+        });
+      }
+    }
     scrollTargetRef.current = id;
     setScrollNonce((n) => n + 1);
   }, []);
@@ -909,10 +1074,54 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
   useEffect(() => {
     pickRef.current = onCanvasPick;
     activeRef.current = active;
+    syncOverlayRef.current = () => {
+      const v = viewRef.current;
+      if (!v) return;
+      const orb = v.getOrbitState();
+      setGizmoAngles((prev) =>
+        Math.abs(prev.theta - orb.theta) < 0.01 && Math.abs(prev.phi - orb.phi) < 0.01
+          ? prev
+          : { theta: orb.theta, phi: orb.phi },
+      );
+      setProjectedPins(v.projectPins(pinsRef.current));
+    };
   });
 
   useEffect(() => {
-    return bus.on("model3d:focusPin", ({ pinId }) => {
+    setProjectedPins(viewRef.current ? viewRef.current.projectPins(pins) : []);
+  }, [pins, section, active?.label]);
+
+  useEffect(() => {
+    return bus.on("model3d:syncFrom2D", (payload) => {
+      if (!sync2dEnabled) return;
+      const box = viewRef.current?.getModelBox();
+      if (!box) return;
+      const storeys = active?.storeys ?? [];
+      const mapped = map2DPointTo3DTarget({
+        xPt: payload.xPt,
+        yPt: payload.yPt,
+        pageW: payload.pageW,
+        pageH: payload.pageH,
+        sheetLabel: payload.sheetLabel,
+        spaceName: payload.spaceName,
+        modelBox: { min: box.min, max: box.max },
+        storeys: storeys.map((s) => ({ id: s.nodeId, name: s.label, elevation: s.elevation })),
+      });
+      viewRef.current?.framePoint(mapped.target, { animate: true });
+      if (mapped.storeyId && mapped.cutElevation !== undefined) {
+        setStoreyCutId(mapped.storeyId);
+        const spanY = Math.max(1e-3, box.max[1] - box.min[1]);
+        const pct = Math.max(0, Math.min(100, Math.round(((mapped.cutElevation - box.min[1]) / spanY) * 100)));
+        const nextSection: SectionState = { ...section, yEnabled: true, yPct: pct };
+        setSection(nextSection);
+        viewRef.current?.setSectionState(nextSection);
+      }
+      setStatus(`Synced camera from 2D sheet${payload.sheetLabel ? ` (${payload.sheetLabel})` : ""}.`);
+    });
+  }, [sync2dEnabled, active?.storeys, section]);
+
+  useEffect(() => {
+    return bus.on("model3d:focusPin", ({ pinId, isolate }) => {
       const found = pinsRef.current.find((p) => p.id === pinId);
       if (!found) return;
       setSelectedPinId(found.id);
@@ -921,16 +1130,26 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
       if (found.elementId) {
         setSelected(found.elementId);
         viewRef.current?.select(found.elementId);
+        if (isolate) {
+          const nextIso = new Set([found.elementId]);
+          setIsolatedIds(nextIso);
+          viewRef.current?.setVisibility(hiddenIdsRef.current, nextIso, xrayRef.current, found.elementId);
+        }
       }
       setStatus(`Focused 3D pin "${found.title}".`);
     });
   }, []);
 
   useEffect(() => {
-    return bus.on("model3d:focusElement", ({ elementId, viewpointId }) => {
+    return bus.on("model3d:focusElement", ({ elementId, viewpointId, isolate }) => {
       setSelected(elementId);
       viewRef.current?.select(elementId);
       viewRef.current?.frame(elementId);
+      if (isolate) {
+        const nextIso = new Set([elementId]);
+        setIsolatedIds(nextIso);
+        viewRef.current?.setVisibility(hiddenIdsRef.current, nextIso, xrayRef.current, elementId);
+      }
       if (viewpointId) {
         const vp = viewpoints.find((v) => v.id === viewpointId);
         if (vp) {
@@ -1139,6 +1358,84 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
         style={hideStage ? { height: 0, minHeight: 0, overflow: "hidden", border: "none", padding: 0 } : undefined}
       >
         <canvas ref={canvasRef} className="m3d-canvas" data-testid="model3d-canvas" aria-label="3D model view" />
+        {active?.hasGeometry ? (
+          <>
+            {projectedPins.length > 0 ? (
+              <div className="m3d-pin-overlay">
+                {projectedPins.map(({ pin, index, x, y }) => (
+                  <button
+                    key={pin.id}
+                    type="button"
+                    className={`m3d-pin-badge${selectedPinId === pin.id ? " active" : ""}${pin.status === "resolved" ? " resolved" : ""}`}
+                    data-testid={`m3d-pin-badge-${index}`}
+                    title={`${pin.title} (${pin.status})`}
+                    aria-label={`${pin.title} (${pin.status})`}
+                    style={{ left: x, top: y }}
+                    onClick={() => {
+                      setSelectedPinId(pin.id);
+                      viewRef.current?.setPins(pins, pin.id);
+                      viewRef.current?.framePoint(pin.pos, { animate: true });
+                      if (pin.elementId) {
+                        setSelected(pin.elementId);
+                        viewRef.current?.select(pin.elementId);
+                        scrollTargetRef.current = pin.elementId;
+                        setScrollNonce((n) => n + 1);
+                      }
+                      setStatus(`Focused 3D pin "${pin.title}".`);
+                    }}
+                  >
+                    {index + 1}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            <div className="m3d-gizmo" data-testid="m3d-gizmo" aria-label="3D Orientation ViewCube">
+              {(() => {
+                const { theta, phi } = gizmoAngles;
+                const sinT = Math.sin(theta);
+                const cosT = Math.cos(theta);
+                const sinP = Math.sin(phi);
+                const cosP = Math.cos(phi);
+                // Right (+X_cam), Up (+Y_cam) basis vectors from camera eye-to-target
+                const proj = (vx: number, vy: number, vz: number) => {
+                  const sx = cosT * vx - sinT * vz;
+                  const sy = -cosP * sinT * vx + sinP * vy - cosP * cosT * vz;
+                  return [22 + sx * 13, 18 - sy * 13] as const;
+                };
+                const px = proj(1, 0, 0);
+                const py = proj(0, 1, 0);
+                const pz = proj(0, 0, 1);
+                return (
+                  <svg className="m3d-gizmo-triad" viewBox="0 0 44 36" aria-hidden="true">
+                    <line x1="22" y1="18" x2={px[0]} y2={px[1]} stroke="#ef4444" strokeWidth="1.6" />
+                    <line x1="22" y1="18" x2={py[0]} y2={py[1]} stroke="#10b981" strokeWidth="1.6" />
+                    <line x1="22" y1="18" x2={pz[0]} y2={pz[1]} stroke="#3b82f6" strokeWidth="1.6" />
+                    <circle cx={px[0]} cy={px[1]} r="2.2" fill="#ef4444" />
+                    <circle cx={py[0]} cy={py[1]} r="2.2" fill="#10b981" />
+                    <circle cx={pz[0]} cy={pz[1]} r="2.2" fill="#3b82f6" />
+                  </svg>
+                );
+              })()}
+              <div className="m3d-gizmo-bar">
+                <button type="button" className="m3d-gizmo-btn" title="Top view" onClick={() => viewRef.current?.setView("top", { animate: true })}>T</button>
+                <button type="button" className="m3d-gizmo-btn" title="Front view" onClick={() => viewRef.current?.setView("front", { animate: true })}>F</button>
+                <button type="button" className="m3d-gizmo-btn" title="Right side view" onClick={() => viewRef.current?.setView("side", { animate: true })}>R</button>
+                <button
+                  type="button"
+                  className="m3d-gizmo-home"
+                  data-testid="m3d-gizmo-home"
+                  title="Reset home isometric view"
+                  onClick={() => {
+                    viewRef.current?.frame();
+                    viewRef.current?.setView("iso", { animate: true });
+                  }}
+                >
+                  ⌂
+                </button>
+              </div>
+            </div>
+          </>
+        ) : null}
         {!active && !problem ? (
           <div className="m3d-placeholder" data-testid="model3d-empty">
             {!activeDocId
@@ -1156,10 +1453,10 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
             <span className="m3d-toolgroup-lbl">View</span>
             <div className="pnl-btnrow pnl-btnrow--wrap">
               <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => viewRef.current?.frame()} title="Fit model in view">Fit</button>
-              <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => viewRef.current?.setView("iso")} title="Isometric view">Iso</button>
-              <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => viewRef.current?.setView("top")} title="Top view">Top</button>
-              <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => viewRef.current?.setView("front")} title="Front view">Front</button>
-              <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => viewRef.current?.setView("side")} title="Side view">Side</button>
+              <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => viewRef.current?.setView("iso", { animate: true })} title="Isometric view">Iso</button>
+              <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => viewRef.current?.setView("top", { animate: true })} title="Top view">Top</button>
+              <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => viewRef.current?.setView("front", { animate: true })} title="Front view">Front</button>
+              <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => viewRef.current?.setView("side", { animate: true })} title="Side view">Side</button>
               <button
                 type="button"
                 className={`pnl-btn2 pnl-btn2--sm${projection === "orthographic" ? " active" : ""}`}
@@ -1396,7 +1693,11 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
               title="Run cross-discipline AABB clash check and pin intersections"
               onClick={() => {
                 const parts = viewRef.current?.getMeshParts() ?? [];
-                const clashes = runBimClashCheck(parts);
+                const clashes = runBimClashCheck(parts, {
+                  clearance: clashClearanceMm / 1000,
+                  allowedPairs: clashPairs,
+                });
+                setLastClashes(clashes);
                 if (clashes.length === 0) {
                   setStatus("No cross-discipline clashes detected.");
                   return;
@@ -1418,12 +1719,140 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
             >
               Check Clashes
             </button>
+            {lastClashes.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  className="pnl-btn2 pnl-btn2--sm"
+                  data-testid="m3d-clash-project-2d"
+                  title="Project detected 3D clashes onto the active floor plan as linked punch pins"
+                  onClick={() => {
+                    if (!activeDocId) return;
+                    const doc = useDocumentsStore.getState().documents.find((d) => d.id === activeDocId);
+                    const sc = sceneOf(useSceneStore.getState(), activeDocId);
+                    const page = doc?.currentPage ?? 0;
+                    const layerId = sc.activeLayerId || sc.layers[0]?.id || "default";
+                    const existing = sc.markups.filter((m) => m.punch).length;
+                    const flags = projectClashesTo2DPunchMarkups(lastClashes, pins, {
+                      modelBox: viewRef.current?.getModelBox() ?? null,
+                      page,
+                      pageWidth: 612,
+                      pageHeight: 792,
+                      layerId,
+                      startIndex: existing + 1,
+                    });
+                    history.execute(new AddMarkupsCommand(activeDocId, flags, "Project 3D Clashes to 2D Punch"));
+                    useSceneStore.getState().setSelection(activeDocId, flags.map((m) => m.id));
+                    setStatus(`Projected ${flags.length} clash${flags.length === 1 ? "" : "es"} to 2D punch pins on p.${page + 1}.`);
+                    bus.emit("panel:open", { id: "flags" });
+                  }}
+                >
+                  Project to 2D Punch
+                </button>
+                <button
+                  type="button"
+                  className="pnl-btn2 pnl-btn2--sm"
+                  data-testid="m3d-clash-report-pdf"
+                  title="Export a combined 3D Clash Summary and linked Punch List PDF report"
+                  onClick={() => {
+                    void (async () => {
+                      const punchItems = activeDocId ? collectPunchItems(sceneOf(useSceneStore.getState(), activeDocId).markups) : [];
+                      const srcBytes = activeDocId ? getDocPdfBytes(activeDocId) : undefined;
+                      const rep = await buildClashPunchReportPdf({
+                        title: `Clash & Punch Report — ${active.label}`,
+                        modelName: active.label,
+                        clashes: lastClashes,
+                        punchItems,
+                        sourcePdfBytes: srcBytes,
+                      });
+                      const ab = rep.bytes.buffer.slice(rep.bytes.byteOffset, rep.bytes.byteOffset + rep.bytes.byteLength) as ArrayBuffer;
+                      bus.emit("document:openBytes", { name: "bim-clash-punch-report.pdf", bytes: ab });
+                      setStatus(`Opened combined Clash/Punch PDF (${rep.pageCount} pages).`);
+                    })();
+                  }}
+                >
+                  Clash/Punch PDF
+                </button>
+                <button
+                  type="button"
+                  className="pnl-btn2 pnl-btn2--sm"
+                  data-testid="m3d-coord-report-pdf"
+                  title="Export a combined 2D markup, 3D snapshot, and BCF Coordination Issue PDF report"
+                  onClick={() => {
+                    void (async () => {
+                      const { buildCoordinationReportPdf } = await import("../../engine/model3d/coordinationReport");
+                      const mkList = activeDocId ? sceneOf(useSceneStore.getState(), activeDocId).markups : [];
+                      const linkedIssues: import("../../engine/model3d/coordinationReport").CoordinationIssueItem[] = mkList
+                        .filter((m) => m.bimElementId || m.bimPinId || m.bimViewpointId)
+                        .map((m) => ({
+                          id: m.id,
+                          title: m.subject || m.type,
+                          status: m.status || "Open",
+                          author: m.author || "Unknown",
+                          page: m.page,
+                          elementId: m.bimElementId,
+                          pinId: m.bimPinId,
+                          viewpointId: m.bimViewpointId,
+                          comments: m.comments,
+                        }));
+                      for (const p of pinsRef.current) {
+                        if (!linkedIssues.some((i) => i.pinId === p.id)) {
+                          linkedIssues.push({
+                            id: p.id,
+                            title: p.title,
+                            status: p.status || "Open",
+                            author: p.author || "3D Pin",
+                            page: p.linkedPage,
+                            elementId: p.elementId,
+                            pinId: p.id,
+                            viewpointId: p.viewpointId,
+                            comments: p.notes,
+                          });
+                        }
+                      }
+                      const snap = viewRef.current?.captureSnapshotDataUrl?.() ?? null;
+                      const rep = await buildCoordinationReportPdf({
+                        title: `Coordination Report — ${active.label}`,
+                        modelName: active.label,
+                        issues: linkedIssues,
+                        snapshotDataUrl: snap,
+                      });
+                      const ab = rep.bytes.buffer.slice(rep.bytes.byteOffset, rep.bytes.byteOffset + rep.bytes.byteLength) as ArrayBuffer;
+                      bus.emit("document:openBytes", { name: "coordination-issue-report.pdf", bytes: ab });
+                      setStatus(`Opened 2D+3D Coordination Report (${rep.pageCount} pages).`);
+                    })();
+                  }}
+                >
+                  Coord Report PDF
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              className={`pnl-btn2 pnl-btn2--sm${sync2dEnabled ? " active on" : ""}`}
+              data-testid="m3d-sync-2d"
+              aria-pressed={sync2dEnabled}
+              title="Toggle camera & storey-cut synchronization from 2D sheet clicks"
+              onClick={() => setSync2dEnabled((v) => !v)}
+            >
+              Sync 2D→3D
+            </button>
+            <select
+              className="pnl-inp"
+              aria-label="BCF export version"
+              data-testid="m3d-bcf-version"
+              value={bcfVersion}
+              onChange={(e) => setBcfVersion(e.target.value as "2.1" | "3.0")}
+            >
+              <option value="2.1">BCF 2.1</option>
+              <option value="3.0">BCF 3.0</option>
+            </select>
             <button
               type="button"
               className="pnl-btn2 pnl-btn2--sm"
               data-testid="m3d-bcf-export"
               disabled={pins.length === 0}
-              title="Export 3D Issue Pins as a BCF 2.1 .bcfzip archive"
+              title={`Export 3D Issue Pins as a BCF ${bcfVersion} .bcfzip archive`}
               onClick={() => {
                 void (async () => {
                   const zipBytes = exportPinsToBcfZip(pins, {
@@ -1431,16 +1860,58 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                     viewpoints,
                     section,
                     modelBox: viewRef.current?.getModelBox() ?? undefined,
+                    version: bcfVersion,
                   });
                   const base = active.label.replace(/\.[^.]+$/, "") || "model";
                   const target = await pickSaveAnyFile(`${base}-issues.bcfzip`);
                   if (!target) return;
                   await writeFileBytes(target, zipBytes, "application/zip");
-                  setStatus(`Exported ${pins.length} issue${pins.length === 1 ? "" : "s"} to ${target}.`);
+                  setStatus(`Exported ${pins.length} issue${pins.length === 1 ? "" : "s"} (BCF ${bcfVersion}) to ${target}.`);
                 })();
               }}
             >
               Export BCF
+            </button>
+            <button
+              type="button"
+              className="pnl-btn2 pnl-btn2--sm"
+              data-testid="m3d-bcf-sync-punch"
+              disabled={!activeDocIdRef.current}
+              title="Sync 3D Issue Pins ↔ Punch List / RFI Log"
+              onClick={() => {
+                const docId = activeDocIdRef.current;
+                if (!docId) return;
+                const doc = useDocumentsStore.getState().documents.find((d) => d.id === docId);
+                const page = doc?.currentPage ?? 0;
+                if (pins.length > 0) {
+                  const sz = docRegistry.get(docId)?.pageSizes.get(page);
+                  const layerId = useSceneStore.getState().scenes[docId]?.activeLayerId ?? null;
+                  const created = bcfPinsToPunchMarkups(pins, {
+                    page,
+                    pageWidth: sz?.width ?? 612,
+                    pageHeight: sz?.height ?? 792,
+                    layerId,
+                  });
+                  if (created.length) {
+                    history.execute(new AddMarkupsCommand(docId, created, "Sync 3D pins to Punch List"));
+                    setStatus(`Synced ${created.length} 3D pin${created.length === 1 ? "" : "s"} to Punch List on p. ${page + 1}.`);
+                    bus.emit("panel:open", { id: "flags" });
+                  }
+                } else {
+                  const punchItems = collectPunchItems(sceneOf(useSceneStore.getState(), docId).markups);
+                  const rfiEntries = useRfiLogStore.getState().entries;
+                  const merged = punchAndRfiToBcfPins(punchItems, rfiEntries, pins);
+                  if (merged.length > pins.length) {
+                    setPins(merged);
+                    viewRef.current?.setPins(merged, null);
+                    setStatus(`Pulled ${merged.length - pins.length} Punch/RFI item(s) as 3D pins.`);
+                  } else {
+                    setStatus("No 3D pins or Punch/RFI items to sync.");
+                  }
+                }
+              }}
+            >
+              Pins → Punch
             </button>
             <button
               type="button"
@@ -1482,6 +1953,116 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
             <button
               type="button"
               className="pnl-btn2 pnl-btn2--sm"
+              data-testid="m3d-4d-sync-seq"
+              title="Pull live 4D schedule status from linked Sequence sheet with Field Punch % Complete overlay"
+              onClick={() => {
+                void (async () => {
+                  const target = loadStoredSequenceTarget();
+                  if (!target?.serverUrl || !target.roomId || !target.sheetId) {
+                    setStatus("No Sequence sheet linked yet. Use Send to Sequence once to link a schedule sheet.");
+                    return;
+                  }
+                  try {
+                    const token = tokenForSequenceServer(target.serverUrl);
+                    const snap = await readSequenceSheet(target.serverUrl, token, {
+                      roomId: target.roomId,
+                      sheetId: target.sheetId,
+                    });
+                    const docId = activeDocIdRef.current;
+                    const punches = docId ? collectPunchItems(sceneOf(useSceneStore.getState(), docId).markups) : [];
+                    const doc4d = sequenceSnapshotTo4DStatusDoc(snap, punches);
+                    const range = scheduleDateRange(doc4d);
+                    setSchedDoc(doc4d);
+                    setSchedDates(range.dates);
+                    const initialIdx = Math.max(0, range.dates.length - 1);
+                    setSchedIdx(initialIdx);
+                    const activeDate = range.dates[initialIdx];
+                    if (activeDate) {
+                      viewRef.current?.applyNodeColors(resolveNode4DColors(active.roots, doc4d, activeDate));
+                    }
+                    setStatus(`Synced 4D schedule from Sequence (${doc4d.entries.length} entries).`);
+                  } catch (e) {
+                    setProblem(`Sequence 4D sync failed: ${e instanceof Error ? e.message : String(e)}`);
+                  }
+                })();
+              }}
+            >
+              Sync 4D Sequence
+            </button>
+            <button
+              type="button"
+              className={`pnl-btn2 pnl-btn2--sm${watchAmbd ? " active on" : ""}`}
+              data-testid="m3d-watch-ambd"
+              aria-pressed={watchAmbd}
+              title="Watch a local .ambd file and hot-reload changes automatically (desktop or Chromium)"
+              onClick={() => {
+                void (async () => {
+                  if (activeModelPathRef.current) {
+                    setWatchAmbd((v) => !v);
+                    return;
+                  }
+                  try {
+                    if (hasTauri()) {
+                      const picked = await pickAnyFile();
+                      if (!picked) return;
+                      const bytes = new Uint8Array(await readFileBytes(picked));
+                      const st = await statFile(picked);
+                      activeModelPathRef.current = picked;
+                      activeModelMtimeRef.current = st?.modified || st?.size || 0;
+                      const name = picked.split(/[\\/]/).pop() ?? "model.ambd";
+                      await load(name, bytes);
+                      setWatchAmbd(true);
+                      setStatus(`Watching ${name} for live updates.`);
+                    } else {
+                      const picked = await pickOpenFileWithHandle(".ambd,.json");
+                      if (!picked) {
+                        setStatus("Live .ambd file watch requires Desktop or a Chromium browser.");
+                        return;
+                      }
+                      activeModelPathRef.current = picked.path;
+                      activeModelMtimeRef.current = picked.modified || picked.bytes.byteLength;
+                      await load(picked.name, picked.bytes);
+                      setWatchAmbd(true);
+                      setStatus(`Watching ${picked.name} for live updates.`);
+                    }
+                  } catch (e) {
+                    setProblem(`Watch .ambd failed: ${e instanceof Error ? e.message : String(e)}`);
+                  }
+                })();
+              }}
+            >
+              {watchAmbd ? "Watching .ambd" : "Watch .ambd"}
+            </button>
+            <button
+              type="button"
+              className="pnl-btn2 pnl-btn2--sm"
+              data-testid="m3d-save-offline"
+              disabled={!activeRawBytesRef.current}
+              title="Cache this 3D model locally in IndexedDB for offline field viewing"
+              onClick={() => {
+                void (async () => {
+                  const raw = activeRawBytesRef.current;
+                  if (!raw) return;
+                  try {
+                    await saveOfflineModel({
+                      id: active.label,
+                      name: active.label,
+                      kind: active.kind,
+                      bytes: raw,
+                    });
+                    await refreshOfflineModels();
+                    setStatus(`Saved "${active.label}" to offline 3D cache.`);
+                  } catch (e) {
+                    setProblem(`Offline save failed: ${e instanceof Error ? e.message : String(e)}`);
+                  }
+                })();
+              }}
+            >
+              Save Offline
+            </button>
+            <button
+              type="button"
+              className="pnl-btn2 pnl-btn2--sm"
               data-testid="m3d-open-draft-bim"
               title="Open selected element or pin directly in Amalgative Draft BIM Workspace"
               onClick={() => {
@@ -1515,6 +2096,13 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                 const rt = docRegistry.get(activeDocId);
                 const sz = rt?.pages.get(page);
                 const sc = sceneOf(useSceneStore.getState(), activeDocId);
+                const resolvedAxis: SectionCutAxis =
+                  section.xEnabled && !section.yEnabled && !section.zEnabled
+                    ? "x"
+                    : section.zEnabled && !section.yEnabled && !section.xEnabled
+                      ? "z"
+                      : cutAxis;
+                setCutAxis(resolvedAxis);
                 const projected = projectSectionCutTo2D({
                   parts,
                   box: viewRef.current?.getModelBox() ?? null,
@@ -1523,15 +2111,25 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                   pageSize: { width: sz?.width ?? 612, height: sz?.height ?? 792 },
                   layerId: sc.activeLayerId,
                   author: currentAuthor(),
+                  axis: resolvedAxis,
+                  alignToModelBox: true,
                 });
                 if (projected.markups.length === 0) {
-                  setStatus(`No triangles intersected cut plane at Y=${projected.cutElevation}.`);
+                  setStatus(`No triangles intersected cut plane at ${resolvedAxis.toUpperCase()}=${projected.cutElevation}.`);
                   return;
                 }
+                const prevIds = new Set(lastSectionCutIdsRef.current);
+                const staleIds = sc.markups
+                  .filter((m) => m.page === page && prevIds.has(m.id))
+                  .map((m) => m.id);
+                if (staleIds.length > 0) {
+                  history.execute(new DeleteMarkupsCommand(activeDocId, staleIds));
+                }
                 history.execute(new AddMarkupsCommand(activeDocId, projected.markups, "Project 3D Section Cut"));
-                useSceneStore.getState().setSelection(activeDocId, projected.markups.map((m) => m.id));
+                lastSectionCutIdsRef.current = projected.markups.map((m) => m.id);
+                useSceneStore.getState().setSelection(activeDocId, lastSectionCutIdsRef.current);
                 setStatus(
-                  `Projected ${projected.segmentsCount} section segment${projected.segmentsCount === 1 ? "" : "s"} (${projected.elementsCount} element${projected.elementsCount === 1 ? "" : "s"}) to page ${page + 1}.`,
+                  `Projected ${projected.segmentsCount} section segment${projected.segmentsCount === 1 ? "" : "s"} (${projected.elementsCount} element${projected.elementsCount === 1 ? "" : "s"}) along ${resolvedAxis.toUpperCase()} to page ${page + 1}.`,
                 );
               }}
             >
@@ -1547,6 +2145,41 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
               Compare .ambd…
             </button>
             </div>
+            {active.hasGeometry && (
+              <div className="m3d-clash-rules" data-testid="m3d-clash-rules">
+                {ALL_CLASH_PAIRS.map((pair) => {
+                  const checked = clashPairs.includes(pair);
+                  return (
+                    <label key={pair} className="m3d-clash-rule-chk">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => {
+                          setClashPairs((cur) =>
+                            e.target.checked
+                              ? [...new Set([...cur, pair])]
+                              : cur.filter((p) => p !== pair),
+                          );
+                        }}
+                      />
+                      <span>{pair.replace(":", " × ")}</span>
+                    </label>
+                  );
+                })}
+                <label className="m3d-clash-clearance-lbl">
+                  <span>Tol (mm)</span>
+                  <input
+                    type="number"
+                    className="pnl-inp"
+                    data-testid="m3d-clash-clearance"
+                    style={{ width: 64 }}
+                    value={clashClearanceMm}
+                    onChange={(e) => setClashClearanceMm(Number(e.target.value) || 0)}
+                    title="Negative = penetration tolerance; positive = minimum clearance buffer"
+                  />
+                </label>
+              </div>
+            )}
           </div>
           {ambdDiff ? (
             <div className="m3d-props" data-testid="m3d-ambd-diff-summary">
@@ -1594,7 +2227,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                   </button>
                 </span>
               </div>
-              <div className="pnl-btnrow">
+              <div className="pnl-btnrow pnl-btnrow--wrap">
                 {(["all", "added", "modified", "removed"] as const).map((kind) => (
                   <button
                     key={kind}
@@ -1940,6 +2573,46 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
               ))}
             </div>
           ) : null}
+          {offlineModels.length > 0 ? (
+            <div className="m3d-offline-bar" data-testid="m3d-offline-models">
+              <div className="pnl-kv">
+                <strong>Offline 3D Models ({offlineModels.length})</strong>
+              </div>
+              {offlineModels.map((om) => (
+                <div className="pnl-kv" key={om.id}>
+                  <button
+                    type="button"
+                    className="pnl-linkbtn"
+                    onClick={() => {
+                      void (async () => {
+                        const ab = await loadOfflineModelBytes(om.id);
+                        if (!ab) {
+                          setProblem(`Offline model "${om.name}" not found.`);
+                          return;
+                        }
+                        await load(om.name, new Uint8Array(ab));
+                        setStatus(`Opened offline 3D model "${om.name}".`);
+                      })();
+                    }}
+                  >
+                    {om.name} ({om.kind})
+                  </button>
+                  <button
+                    type="button"
+                    className="pnl-btn2 pnl-btn2--sm"
+                    onClick={() => {
+                      void (async () => {
+                        await deleteOfflineModel(om.id);
+                        await refreshOfflineModels();
+                      })();
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : null}
           {pins.length > 0 ? (
             <div className="m3d-props" data-testid="model3d-pins">
               <div className="pnl-sub">3D Issue Pins ({pins.length})</div>
@@ -1952,10 +2625,15 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                   >
                     <div className="m3d-pin-head">
                       <span className="m3d-pin-title">{pin.title}</span>
+                      {pin.comments && pin.comments.length > 0 && (
+                        <span className="m3d-pin-comments" title="BCF comments">
+                          {pin.comments.length} cmt
+                        </span>
+                      )}
                       <span className={`m3d-pin-badge ${pin.status}`}>{pin.status}</span>
                     </div>
                     {pin.elementName ? <div className="hint">{pin.elementName}</div> : null}
-                    <div className="pnl-btnrow">
+                    <div className="pnl-btnrow pnl-btnrow--wrap">
                       <button
                         type="button"
                         className="pnl-btn2 pnl-btn2--sm"
@@ -2245,20 +2923,124 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
         </ul>
       ) : null}
 
+      {lastClashes.length > 0 && active && (() => {
+        const groups = groupBimClashes(lastClashes, clashStatuses);
+        const visibleGroups = groups
+          .map((g) => ({
+            ...g,
+            items: clashFilter === "all" ? g.items : g.items.filter((c) => (clashStatuses[c.id] ?? "open") === clashFilter),
+          }))
+          .filter((g) => g.items.length > 0);
+        return (
+          <div className="m3d-clash-groups" data-testid="m3d-clash-groups">
+            <div className="pnl-row-wrap">
+              <button
+                type="button"
+                className="pnl-btn2 pnl-btn2--sm"
+                onClick={() => setClashGroupsOpen((v) => !v)}
+              >
+                {clashGroupsOpen ? "▾" : "▸"} Clashes ({lastClashes.length})
+              </button>
+              <select
+                className="pnl-inp"
+                aria-label="Filter clashes by status"
+                value={clashFilter}
+                onChange={(e) => setClashFilter(e.target.value as "all" | ClashStatus)}
+              >
+                <option value="all">All</option>
+                <option value="open">Open</option>
+                <option value="approved">Approved</option>
+                <option value="resolved">Resolved</option>
+              </select>
+            </div>
+            {clashGroupsOpen && visibleGroups.map((g) => (
+              <div className="m3d-clash-group" key={g.key}>
+                <div className="pnl-row-wrap">
+                  <strong>{g.label}</strong>
+                  <span className="hint">
+                    {g.openCount} open · {g.approvedCount} approved · {g.resolvedCount} resolved
+                  </span>
+                </div>
+                {g.items.map((c) => {
+                  const st = clashStatuses[c.id] ?? "open";
+                  return (
+                    <div className="m3d-clash-row" key={c.id}>
+                      <button
+                        type="button"
+                        className="pnl-linkbtn"
+                        onClick={() => {
+                          setSelectedPinId(c.id);
+                          viewRef.current?.setPins(pins, c.id);
+                          viewRef.current?.framePoint(c.point, { animate: true });
+                        }}
+                      >
+                        {c.aName} × {c.bName}
+                      </button>
+                      <select
+                        className="pnl-inp"
+                        aria-label={`Status for ${c.aName} vs ${c.bName}`}
+                        value={st}
+                        onChange={(e) => {
+                          const nextSt = e.target.value as ClashStatus;
+                          const nextStatuses = { ...clashStatuses, [c.id]: nextSt };
+                          setClashStatuses(nextStatuses);
+                          const nextPins = pins.map((p) =>
+                            p.id === c.id
+                              ? { ...p, status: (nextSt === "resolved" ? "resolved" : "open") as Model3DPin["status"] }
+                              : p,
+                          );
+                          setPins(nextPins);
+                          viewRef.current?.setPins(nextPins, selectedPinId);
+                          if (activeDocIdRef.current) {
+                            useModel3DStore.getState().setClashStatus(activeDocIdRef.current, active.label, c.id, nextSt);
+                          }
+                          persistEntry(active.label, { clashStatuses: nextStatuses, pins: nextPins });
+                        }}
+                      >
+                        <option value="open">Open</option>
+                        <option value="approved">Approved</option>
+                        <option value="resolved">Resolved</option>
+                      </select>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        );
+      })()}
+
       {selectedNode ? (
         <div className="m3d-props" data-testid="model3d-props">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, marginBottom: 4 }}>
             <strong>{selectedNode.label}</strong>
-            <button
-              type="button"
-              className="pnl-btn2 pnl-btn2--sm"
-              onClick={() => {
-                setSelected(null);
-                viewRef.current?.select(null);
-              }}
-            >
-              Clear
-            </button>
+            <div style={{ display: "flex", gap: 4 }}>
+              <button
+                type="button"
+                className="pnl-btn2 pnl-btn2--sm"
+                data-testid="m3d-show-2d-space"
+                onClick={() => {
+                  bus.emit("model3d:roomSelected", {
+                    roomName: selectedNode.label,
+                    roomId: selectedNode.id,
+                    docId: activeDocId ?? undefined,
+                  });
+                  bus.emit("panel:open", { id: "spaces" });
+                }}
+              >
+                Show 2D Space
+              </button>
+              <button
+                type="button"
+                className="pnl-btn2 pnl-btn2--sm"
+                onClick={() => {
+                  setSelected(null);
+                  viewRef.current?.select(null);
+                }}
+              >
+                Clear
+              </button>
+            </div>
           </div>
           {Object.entries(selectedNode.properties).map(([k, v]) => (
             /* ⚠ No class on the key — `.pnl-kv > span:first-child` dims it.
@@ -2375,11 +3157,13 @@ class ModelView {
   private origOpacity = new WeakMap<Material, number>();
   private origColor = new WeakMap<Material, Color>();
   private loadedParts: IfcMeshPart[] = [];
+  private flyRaf: number | null = null;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
     /** Called on a CLICK (not a drag) with client coords and picked node id (or null). */
     private readonly onPick: (clientX: number, clientY: number, id: string | null) => void = () => {},
+    private readonly onCameraSync?: () => void,
   ) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
     this.renderer.localClippingEnabled = true;
@@ -2423,6 +3207,7 @@ class ModelView {
   }
 
   clear(): void {
+    this.cancelFly();
     if (this.root) this.scene.remove(this.root);
     if (this.highlight) this.scene.remove(this.highlight);
     this.clearSectionBoxHelper();
@@ -2464,6 +3249,7 @@ class ModelView {
     this.clear();
     this.loadedParts = [...parts];
     const root = new Group();
+    const byNode = new Map<string, Mesh[]>();
     for (const part of parts) {
       const geo = new BufferGeometry();
       geo.setAttribute("position", new BufferAttribute(part.positions, 3));
@@ -2480,9 +3266,21 @@ class ModelView {
       });
       const mesh = new Mesh(geo, mat);
       mesh.name = part.name;
-      root.add(mesh);
       this.idOf.set(mesh, part.nodeId);
-      if (!this.byId.has(part.nodeId)) this.byId.set(part.nodeId, mesh);
+      const arr = byNode.get(part.nodeId) ?? [];
+      arr.push(mesh);
+      byNode.set(part.nodeId, arr);
+    }
+    for (const [nodeId, meshes] of byNode) {
+      if (meshes.length === 1) {
+        root.add(meshes[0]!);
+        this.byId.set(nodeId, meshes[0]!);
+      } else {
+        const g = new Group();
+        for (const m of meshes) g.add(m);
+        root.add(g);
+        this.byId.set(nodeId, g);
+      }
     }
     this.root = root;
     this.scene.add(root);
@@ -2807,11 +3605,91 @@ class ModelView {
     return null;
   }
 
-  framePoint(pos: Point3): void {
-    this.target = [pos[0], pos[1], pos[2]];
-    this.orbit = { ...this.orbit, distance: Math.max(0.6, Math.min(this.orbit.distance, this.fitted * 0.45)) };
-    this.apply();
-    this.render();
+  getOrbitState(): Orbit {
+    return { ...this.orbit };
+  }
+
+  projectPins(pins: readonly Model3DPin[]): { pin: Model3DPin; index: number; x: number; y: number }[] {
+    if (!pins.length) return [];
+    const w = this.canvas.clientWidth;
+    const h = this.canvas.clientHeight;
+    if (w < 8 || h < 8) return [];
+    const cam = this.activeCamera();
+    cam.updateMatrixWorld();
+    const out: { pin: Model3DPin; index: number; x: number; y: number }[] = [];
+    for (let i = 0; i < pins.length; i++) {
+      const pin = pins[i]!;
+      const wp = new Vector3(pin.pos[0], pin.pos[1], pin.pos[2]);
+      if (this.isClippedOut(wp)) continue;
+      wp.project(cam);
+      if (wp.z < -1 || wp.z > 1) continue;
+      const x = (wp.x * 0.5 + 0.5) * w;
+      const y = (-wp.y * 0.5 + 0.5) * h;
+      if (x < 6 || x > w - 6 || y < 6 || y > h - 6) continue;
+      out.push({ pin, index: i, x: Math.round(x), y: Math.round(y) });
+    }
+    return out;
+  }
+
+  private cancelFly(): void {
+    if (this.flyRaf !== null) {
+      cancelAnimationFrame(this.flyRaf);
+      this.flyRaf = null;
+    }
+  }
+
+  flyTo(
+    nextOrbit: Orbit,
+    nextTarget: [number, number, number],
+    opts?: { durationMs?: number; animate?: boolean },
+  ): void {
+    this.cancelFly();
+    const reduced =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const dur = opts?.durationMs ?? 220;
+    const clampedPhi = Math.max(PHI_EPSILON, Math.min(Math.PI - PHI_EPSILON, nextOrbit.phi));
+    if (!opts?.animate || dur <= 0 || reduced || typeof requestAnimationFrame !== "function") {
+      this.orbit = { ...nextOrbit, phi: clampedPhi };
+      this.target = [...nextTarget] as [number, number, number];
+      this.apply();
+      this.render();
+      return;
+    }
+    const startOrbit = { ...this.orbit };
+    const startTarget: [number, number, number] = [...this.target];
+    const dTheta = ((nextOrbit.theta - startOrbit.theta + 3 * Math.PI) % (2 * Math.PI)) - Math.PI;
+    const dPhi = clampedPhi - startOrbit.phi;
+    const dDist = nextOrbit.distance - startOrbit.distance;
+    const t0 = performance.now();
+    const step = (now: number) => {
+      const u = Math.min(1, (now - t0) / dur);
+      const ease = 1 - Math.pow(1 - u, 3);
+      this.orbit = {
+        theta: startOrbit.theta + dTheta * ease,
+        phi: Math.max(PHI_EPSILON, Math.min(Math.PI - PHI_EPSILON, startOrbit.phi + dPhi * ease)),
+        distance: startOrbit.distance + dDist * ease,
+      };
+      this.target = [
+        startTarget[0] + (nextTarget[0] - startTarget[0]) * ease,
+        startTarget[1] + (nextTarget[1] - startTarget[1]) * ease,
+        startTarget[2] + (nextTarget[2] - startTarget[2]) * ease,
+      ];
+      this.apply();
+      this.render();
+      if (u < 1) {
+        this.flyRaf = requestAnimationFrame(step);
+      } else {
+        this.flyRaf = null;
+      }
+    };
+    this.flyRaf = requestAnimationFrame(step);
+  }
+
+  framePoint(pos: Point3, opts?: { animate?: boolean }): void {
+    const nextDist = Math.max(0.6, Math.min(this.orbit.distance, this.fitted * 0.45));
+    this.flyTo({ ...this.orbit, distance: nextDist }, [pos[0], pos[1], pos[2]], opts);
   }
 
   private activeCamera(): PerspectiveCamera | OrthographicCamera {
@@ -2869,19 +3747,23 @@ class ModelView {
     this.render();
   }
 
-  setView(preset: "iso" | "top" | "front" | "side"): void {
+  setView(preset: "iso" | "top" | "bottom" | "front" | "back" | "left" | "right" | "side", opts?: { animate?: boolean }): void {
     if (!this.root) return;
     const angles =
       preset === "top"
         ? { theta: 0, phi: 0.08 }
-        : preset === "front"
-          ? { theta: 0, phi: Math.PI / 2 }
-          : preset === "side"
-            ? { theta: Math.PI / 2, phi: Math.PI / 2 }
-            : { theta: Math.PI / 4, phi: Math.PI / 3 };
-    this.orbit = { ...angles, distance: this.fitted };
-    this.apply();
-    this.render();
+        : preset === "bottom"
+          ? { theta: 0, phi: Math.PI - 0.08 }
+          : preset === "front"
+            ? { theta: 0, phi: Math.PI / 2 }
+            : preset === "back"
+              ? { theta: Math.PI, phi: Math.PI / 2 }
+              : preset === "left"
+                ? { theta: -Math.PI / 2, phi: Math.PI / 2 }
+                : preset === "side" || preset === "right"
+                  ? { theta: Math.PI / 2, phi: Math.PI / 2 }
+                  : { theta: Math.PI / 4, phi: Math.PI / 3 };
+    this.flyTo({ ...angles, distance: this.fitted }, this.target, opts);
   }
 
   /**
@@ -2975,6 +3857,7 @@ class ModelView {
     this.ortho.position.set(p[0], p[1], p[2]);
     this.ortho.lookAt(look);
     this.ortho.updateProjectionMatrix();
+    this.onCameraSync?.();
   }
 
   private aspect(): number {
@@ -2997,6 +3880,7 @@ class ModelView {
   }
 
   private onDown = (e: PointerEvent) => {
+    this.cancelFly();
     this.dragging = { x: e.clientX, y: e.clientY };
     this.gesture = { moved: 0 };
     this.canvas.setPointerCapture?.(e.pointerId);
@@ -3036,6 +3920,7 @@ class ModelView {
     // ⚠ Prevented: otherwise the dock panel scrolls under the cursor while the
     // model appears not to respond.
     e.preventDefault();
+    this.cancelFly();
     this.orbit = orbitZoom(this.orbit, e.deltaY, this.fitted);
     this.apply();
     this.render();

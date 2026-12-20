@@ -1,0 +1,64 @@
+name: veraPDF Conformance
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verapdf:
+    if: github.repository == 'amalgative/Redline' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install veraPDF CLI
+        run: |
+          curl -fsSL https://software.verapdf.org/releases/verapdf-installer.zip -o /tmp/verapdf-installer.zip
+          unzip -q /tmp/verapdf-installer.zip -d /tmp/verapdf-inst
+          INST_DIR="$(find /tmp/verapdf-inst -maxdepth 2 -name 'verapdf-install' -exec dirname {} \; | head -n 1)"
+          cat > /tmp/verapdf-auto.xml <<'XML'
+          <AutomatedInstallation langpack="eng">
+            <com.izforge.izpack.panels.htmlhello.HTMLHelloPanel id="welcome"/>
+            <com.izforge.izpack.panels.target.TargetPanel id="install_dir">
+              <installpath>/opt/verapdf</installpath>
+            </com.izforge.izpack.panels.target.TargetPanel>
+            <com.izforge.izpack.panels.packs.PacksPanel id="sdk_pack_select">
+              <pack index="0" name="veraPDF GUI" selected="false"/>
+              <pack index="1" name="veraPDF Mac and *nix Scripts" selected="true"/>
+              <pack index="2" name="veraPDF Corpus and Validation Model" selected="false"/>
+              <pack index="3" name="veraPDF Documentation" selected="false"/>
+              <pack index="4" name="veraPDF Sample Plugins" selected="false"/>
+            </com.izforge.izpack.panels.packs.PacksPanel>
+            <com.izforge.izpack.panels.install.InstallPanel id="install"/>
+            <com.izforge.izpack.panels.finish.FinishPanel id="finish"/>
+          </AutomatedInstallation>
+          XML
+          sudo mkdir -p /opt/verapdf
+          sudo "$INST_DIR/verapdf-install" /tmp/verapdf-auto.xml
+          echo "/opt/verapdf" >> "$GITHUB_PATH"
+          /opt/verapdf/verapdf --version
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run PDF/A-3b & PDF/UA-1 veraPDF conformance tests
+        env:
+          VERAPDF: /opt/verapdf/verapdf
+        run: node --import tsx --import ./scripts/test-hooks.mjs --test src/engine/pdfa/pdfa.veraPdf.test.ts src/engine/a11y/tagDocument.veraPdf.test.ts

@@ -64,3 +64,32 @@ test("collectMentionsForUser aggregates Huddle and Plan Room mentions newest-fir
   assert.equal(countUnreadMentions(items, ["planroom:p1"]), 1);
   assert.equal(countUnreadMentions(items, ["planroom:p1", "huddle:h1"]), 0);
 });
+
+test("collectMentionsForUser extracts messageId and #markup:<id> deep-link references", () => {
+  const items = collectMentionsForUser(
+    [
+      {
+        sourceKind: "planroom",
+        roomName: "Tower B Set",
+        messages: [
+          {
+            id: "msg-42",
+            room: "project:pr-1",
+            sender: "dana@firm.example",
+            senderName: "Dana",
+            at: 5000,
+            body: "@jordan verify clash on #markup:mk_door_104 please",
+            docId: "file-a101",
+            page: 1,
+          },
+        ],
+      },
+    ],
+    "jordan",
+  );
+  assert.equal(items.length, 1);
+  assert.equal(items[0]?.messageId, "msg-42");
+  assert.equal(items[0]?.markupId, "mk_door_104");
+  assert.equal(items[0]?.refDocId, "file-a101");
+  assert.equal(items[0]?.refPage, 1);
+});

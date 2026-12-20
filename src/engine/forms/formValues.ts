@@ -13,7 +13,7 @@ import {
   PDFString,
   PDFTextField,
 } from "pdf-lib";
-import { pdfAscii } from "../pdfText";
+import { pdfAscii, pdfText } from "../pdfText";
 import {
   evaluateCalculations,
   formatFieldValue,
@@ -204,6 +204,8 @@ export interface SetValuesResult {
    */
   skipped: { name: string; reason: string }[];
   alerts?: string[];
+  uiPatches?: Record<string, FieldUiPatch>;
+  focusField?: string;
 }
 
 /**
@@ -359,12 +361,18 @@ export async function setFieldValues(
 
   const post = applyFormattingAndCalculations(doc, new Set(applied), scriptPatches);
   if (post.alerts.length) alerts.push(...post.alerts);
+  let focusField: string | undefined;
+  for (const [k, p] of Object.entries(post.uiPatches)) {
+    if (p.focus) focusField = k;
+  }
 
   return {
     bytes: await doc.save(),
     applied,
     skipped,
     ...(alerts.length > 0 ? { alerts } : {}),
+    ...(Object.keys(post.uiPatches).length > 0 ? { uiPatches: post.uiPatches } : {}),
+    ...(focusField ? { focusField } : {}),
   };
 }
 
@@ -423,6 +431,22 @@ function applyUiPatchToField(doc: PDFDocument, field: ReturnType<ReturnType<PDFD
       }
     }
 
+    if (patch.strokeColor !== undefined) {
+      let mk = doc.context.lookupMaybe(dict.get(PDFName.of("MK")), PDFDict);
+      if (patch.strokeColor === "transparent" || patch.strokeColor === null) {
+        if (mk) mk.delete(PDFName.of("BC"));
+      } else {
+        const rgb = parseHexRgb01(patch.strokeColor);
+        if (rgb) {
+          if (!mk) {
+            mk = doc.context.obj({}) as PDFDict;
+            dict.set(PDFName.of("MK"), mk);
+          }
+          mk.set(PDFName.of("BC"), doc.context.obj(rgb));
+        }
+      }
+    }
+
     if (patch.textColor) {
       const rgb = parseHexRgb01(patch.textColor);
       if (rgb) {
@@ -437,6 +461,14 @@ function applyUiPatchToField(doc: PDFDocument, field: ReturnType<ReturnType<PDFD
         acroField.dict.set(PDFName.of("DA"), pdfAscii(updatedDa));
       }
     }
+  }
+
+  if (patch.items !== undefined && (field instanceof PDFDropdown || field instanceof PDFOptionList)) {
+    const optArr = PDFArray.withContext(doc.context);
+    for (const item of patch.items) {
+      optArr.push(pdfText(item));
+    }
+    acroField.dict.set(PDFName.of("Opt"), optArr);
   }
 }
 
@@ -617,7 +649,14 @@ export async function recalculateFormFields(pdf: ArrayBuffer): Promise<Uint8Arra
 export async function executeButtonAction(
   pdf: ArrayBuffer,
   fieldName: string,
-): Promise<{ bytes: Uint8Array; changed: boolean; alerts: string[]; error?: string }> {
+): Promise<{
+  bytes: Uint8Array;
+  changed: boolean;
+  alerts: string[];
+  uiPatches?: Record<string, FieldUiPatch>;
+  focusField?: string;
+  error?: string;
+}> {
   const doc = await PDFDocument.load(pdf, { updateMetadata: false, throwOnInvalidObject: false });
   const buttonJsMap = readButtonActionJsFromDoc(doc);
   const script = buttonJsMap[fieldName];
@@ -676,5 +715,15 @@ export async function executeButtonAction(
   await assertNotSigned(pdf, `Running button action on '${fieldName}'`);
   const post = applyFormattingAndCalculations(doc, edited, res.uiPatches);
   if (post.alerts.length) alerts.push(...post.alerts);
-  return { bytes: await doc.save(), changed: true, alerts: [...new Set(alerts)] };
+  let focusField: string | undefined;
+  for (const [k, p] of Object.entries(post.uiPatches)) {
+    if (p.focus) focusField = k;
+  }
+  return {
+    bytes: await doc.save(),
+    changed: true,
+    alerts: [...new Set(alerts)],
+    ...(Object.keys(post.uiPatches).length > 0 ? { uiPatches: post.uiPatches } : {}),
+    ...(focusField ? { focusField } : {}),
+  };
 }

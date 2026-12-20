@@ -1,7 +1,7 @@
 import { PDFDocument } from "pdf-lib";
 import { docRegistry, replaceDocumentBytes } from "../documents/registry";
 import { useEditTextStore } from "../../state/editTextStore";
-import { pageTextRuns, replaceTextRun, replaceTextRunInFont, type PageTextRun, type ReplaceTextResult } from "./pageText";
+import { pageTextRuns, replaceTextRun, replaceTextRunInFont, type PageTextRun, type ReplaceTextResult, type TextRunStyleOverride } from "./pageText";
 import { useFontStore } from "../../state/fontStore";
 import { faceFor } from "../fonts/fontCatalog";
 import { prepareFace } from "../fonts/prepareFace";
@@ -84,19 +84,20 @@ export async function suggestFamilies(run: PageTextRun): Promise<string[]> {
   return suggestFamiliesForFontName(run.fontName);
 }
 
-export async function applyTextEdit(docId: string, picked: PageTextRun, text: string): Promise<ApplyResult> {
-  return apply(docId, picked, text, null);
+export async function applyTextEdit(docId: string, picked: PageTextRun, text: string, style?: TextRunStyleOverride): Promise<ApplyResult> {
+  return apply(docId, picked, text, null, style);
 }
 
 /** Path 2 — the new text in `family`, embedded, when the drawing's own font lacks a character. */
-export async function applyTextEditInFont(docId: string, picked: PageTextRun, text: string, family: string): Promise<ApplyResult> {
-  return apply(docId, picked, text, family);
+export async function applyTextEditInFont(docId: string, picked: PageTextRun, text: string, family: string, style?: TextRunStyleOverride): Promise<ApplyResult> {
+  return apply(docId, picked, text, family, style);
 }
 
-async function apply(docId: string, picked: PageTextRun, text: string, family: string | null): Promise<ApplyResult> {
+async function apply(docId: string, picked: PageTextRun, text: string, family: string | null, style?: TextRunStyleOverride): Promise<ApplyResult> {
   const rt = docRegistry.get(docId);
   if (!rt) return { ok: false, message: "That document is not open." };
-  if (text === picked.text) return { ok: false, message: "The text is unchanged." };
+  const hasStyle = style?.fontSize !== undefined || style?.colorHex !== undefined;
+  if (text === picked.text && !hasStyle) return { ok: false, message: "The text is unchanged." };
   if (!text.length) return { ok: false, message: "Type the new text. To remove text, use Erase Content." };
   const before = rt.pdfBytes;
   const doc = await load(before);
@@ -105,11 +106,11 @@ async function apply(docId: string, picked: PageTextRun, text: string, family: s
     now.ok && now.runs.find((r) => r.ref.form === picked.ref.form && r.ref.op === picked.ref.op && r.ref.str === picked.ref.str && r.text === picked.text);
   if (!same) return { ok: false, message: "The page changed after the text was picked. Click it again." };
   let r: ReplaceTextResult;
-  if (family === null) r = replaceTextRun(doc, picked.ref, text);
+  if (family === null) r = replaceTextRun(doc, picked.ref, text, style);
   else {
     const prep = await prepareInstalledFace(family, picked.fontName);
     if (!prep.ok) return { ok: false, message: prep.message };
-    r = await replaceTextRunInFont(doc, picked.ref, text, prep.bytes);
+    r = await replaceTextRunInFont(doc, picked.ref, text, prep.bytes, style);
   }
   if (!r.ok) {
     const font = family ?? "This font";

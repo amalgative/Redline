@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { PDFDocument } from "pdf-lib";
 import {
+  applyCoverSheetAndBookmarks,
   classifyDropOrInputFile,
   classifyExternalBridgeFile,
   createPdfFromInputs,
+  type CreateFromFilesBookmarkEntry,
 } from "../engine/export/createFromFiles";
 import { PAGE_TEMPLATES } from "../engine/export/newPdf";
 import {
@@ -64,6 +66,9 @@ export function CreateFromFilesDialog({ open, onClose, onCreated, onError }: Pro
   const [files, setFiles] = useState<QueuedFile[]>([]);
   const [pageSize, setPageSize] = useState<string>("fit-image");
   const [orientation, setOrientation] = useState<"auto" | "portrait" | "landscape">("auto");
+  const [includeCoverSheet, setIncludeCoverSheet] = useState(false);
+  const [coverTitle, setCoverTitle] = useState("Combined Document Package");
+  const [addBookmarks, setAddBookmarks] = useState(true);
   const [busy, setBusy] = useState(false);
   const [bridge, setBridge] = useState<ConverterAvailability | null>(null);
 
@@ -72,6 +77,9 @@ export function CreateFromFilesDialog({ open, onClose, onCreated, onError }: Pro
     setFiles([]);
     setPageSize("fit-image");
     setOrientation("auto");
+    setIncludeCoverSheet(false);
+    setCoverTitle("Combined Document Package");
+    setAddBookmarks(true);
     setBusy(false);
     let cancelled = false;
     void converterProbe().then((res) => {
@@ -122,18 +130,33 @@ export function CreateFromFilesDialog({ open, onClose, onCreated, onError }: Pro
     try {
       const merged = await PDFDocument.create();
       const desktop = hasTauri();
+      const entries: CreateFromFilesBookmarkEntry[] = [];
       for (const f of files) {
+        const startPage = merged.getPageCount();
+        const dropKind = classifyDropOrInputFile(f.name);
         const extKind = classifyExternalBridgeFile(f.name);
-        if (extKind !== null) {
+        const preferNative =
+          dropKind === "docx" ||
+          dropKind === "xlsx" ||
+          dropKind === "pptx" ||
+          dropKind === "tiff" ||
+          extKind === null;
+        if (!preferNative && extKind !== null) {
           const pdfAb = await convertFileToPdf(f.path);
           const src = await PDFDocument.load(pdfAb);
           const pages = await merged.copyPages(src, src.getPageIndices());
           for (const p of pages) merged.addPage(p);
+          if (pages.length > 0) {
+            entries.push({
+              title: f.name.replace(/\.[^.]+$/, "") || f.name,
+              pageIndex: startPage,
+              pageCount: pages.length,
+            });
+          }
           continue;
         }
         const ab = await readFileBytes(f.path);
         const bytes = new Uint8Array(ab);
-        const dropKind = classifyDropOrInputFile(f.name);
         let preExtractedJson: string | undefined;
         if (desktop && dropKind === "draft") {
           preExtractedJson = await extractDraftDocument(f.path);
@@ -149,7 +172,7 @@ export function CreateFromFilesDialog({ open, onClose, onCreated, onError }: Pro
           });
           pdfBytes = chunk.bytes;
         } catch (err) {
-          if (desktop && dropKind === "dxf") {
+          if (desktop && (dropKind === "dxf" || extKind === "office")) {
             pdfBytes = new Uint8Array(await convertFileToPdf(f.path));
           } else {
             throw err;
@@ -158,7 +181,21 @@ export function CreateFromFilesDialog({ open, onClose, onCreated, onError }: Pro
         const src = await PDFDocument.load(pdfBytes);
         const pages = await merged.copyPages(src, src.getPageIndices());
         for (const p of pages) merged.addPage(p);
+        if (pages.length > 0) {
+          entries.push({
+            title: f.name.replace(/\.[^.]+$/, "") || f.name,
+            pageIndex: startPage,
+            pageCount: pages.length,
+          });
+        }
       }
+      await applyCoverSheetAndBookmarks(merged, entries, {
+        includeCoverSheet,
+        coverTitle,
+        addBookmarks,
+        pageSize,
+        orientation,
+      });
       const saved = await merged.save();
       const baseName = files.length === 1 ? `${files[0]!.name.replace(/\.[^.]+$/, "")}.pdf` : "Combined-Files.pdf";
       const outBuf = saved.buffer.slice(saved.byteOffset, saved.byteOffset + saved.byteLength) as ArrayBuffer;
@@ -187,10 +224,10 @@ export function CreateFromFilesDialog({ open, onClose, onCreated, onError }: Pro
         <div className="modal-body">
           <p className="hint" data-testid="cff-bridge-status">
             {!hasTauri()
-              ? "Built-in conversion supports PNG, JPEG, WebP, Markdown, Text, HTML, CSV, ASCII DXF/SVG/AI/3D, and JSON .amsys/.amsq/.xer/.xml/.ics. Binary SQLite containers & Office/DWG bridges require the desktop app."
+              ? "Built-in conversion supports PNG, JPEG, WebP, multi-page TIFF, DOCX, XLSX, PPTX, Markdown, Text, HTML, CSV, ASCII DXF/SVG/AI/3D, and JSON .amsys/.amsq/.xer/.xml/.ics. Binary SQLite containers & legacy Office/DWG bridges require the desktop app."
               : bridge === null
                 ? "Checking local Office & CAD CLI bridges…"
-                : `Built-in: Draft (.amdr/.amdt/.amsys/.dxf/.svg/3D) & Sequence (.amsq/.xer/.xml/.ics) · Bridges — Office: ${bridge.officeAvailable ? (bridge.officeTool ?? "ready") : "install LibreOffice"}, CAD: ${bridge.cadAvailable ? (bridge.cadTool ?? "ready") : "install dwg2pdf"}`}
+                : `Built-in: TIFF, DOCX, XLSX, PPTX, Draft (.amdr/.amdt/.amsys/.dxf/.svg/3D) & Sequence (.amsq/.xer/.xml/.ics) · Bridges — Office: ${bridge.officeAvailable ? (bridge.officeTool ?? "ready") : "install LibreOffice"}, CAD: ${bridge.cadAvailable ? (bridge.cadTool ?? "ready") : "install dwg2pdf"}`}
           </p>
           <div className="frow">
             <button type="button" className="tool" disabled={busy} onClick={() => void addFiles()}>
@@ -253,6 +290,46 @@ export function CreateFromFilesDialog({ open, onClose, onCreated, onError }: Pro
               ]}
             />
           </label>
+
+          <label className="frow">
+            <span>
+              <input
+                type="checkbox"
+                data-testid="cff-bookmarks-toggle"
+                checked={addBookmarks}
+                disabled={busy}
+                onChange={(e) => setAddBookmarks(e.target.checked)}
+              />{" "}
+              Add PDF bookmarks (one per file)
+            </span>
+          </label>
+
+          <label className="frow">
+            <span>
+              <input
+                type="checkbox"
+                data-testid="cff-cover-toggle"
+                checked={includeCoverSheet}
+                disabled={busy}
+                onChange={(e) => setIncludeCoverSheet(e.target.checked)}
+              />{" "}
+              Include cover sheet (table of contents)
+            </span>
+          </label>
+
+          {includeCoverSheet && (
+            <label className="frow">
+              <span>Cover title</span>
+              <input
+                type="text"
+                data-testid="cff-cover-title"
+                value={coverTitle}
+                disabled={busy}
+                onChange={(e) => setCoverTitle(e.target.value)}
+                placeholder="Combined Document Package"
+              />
+            </label>
+          )}
         </div>
         <footer className="modal-foot">
           <span className="spacer" />

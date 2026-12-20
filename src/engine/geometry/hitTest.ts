@@ -66,6 +66,18 @@ export function hitTestMarkup(
   // For a rotated markup, test in its local (unrotated) frame.
   const rot = markupRotation(m);
   if (rot) p = rotatePoint(p, markupCenter(m), -rot);
+  // AABB quick-reject in local space (skip attached callouts whose resolved
+  // leader extends dynamically, and curved polylines/polygons whose arcs
+  // can bow outside vertex bounds).
+  const skipQuickReject =
+    (m.type === "callout" && Boolean(m.leaderAttach?.some(Boolean))) ||
+    ((m.type === "polyline" || m.type === "polygon") && m.points.some((v) => v.arc));
+  if (!skipQuickReject) {
+    const b = markupBounds(m);
+    if (p.x < b.minX - tol || p.x > b.maxX + tol || p.y < b.minY - tol || p.y > b.maxY + tol) {
+      return false;
+    }
+  }
   switch (m.type) {
     case "redaction":
     case "rectangle": {

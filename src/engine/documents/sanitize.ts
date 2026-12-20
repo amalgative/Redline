@@ -536,3 +536,32 @@ export async function sanitizePdf(
     removedCounts,
   };
 }
+
+export interface SanitizeDiffRow {
+  key: SanitizeOptionId;
+  label: string;
+  before: number;
+  after: number;
+  removed: number;
+}
+
+/**
+ * Compute per-category before/after/removed item counts comparing pre-sanitize
+ * and post-sanitize analyses of the same PDF.
+ */
+export function buildSanitizeDiff(
+  beforeFindings: readonly SanitizeFinding[],
+  afterFindings: readonly SanitizeFinding[],
+): SanitizeDiffRow[] {
+  const afterById = new Map(afterFindings.map((f) => [f.id, f]));
+  return beforeFindings.map((b) => {
+    const after = afterById.get(b.id)?.count ?? 0;
+    return {
+      key: b.id,
+      label: b.label,
+      before: b.count,
+      after,
+      removed: Math.max(0, b.count - after),
+    };
+  });
+}

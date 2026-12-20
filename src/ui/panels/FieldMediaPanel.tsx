@@ -6,10 +6,15 @@ import { history } from "../../engine/commands/history";
 import { AddMarkupCommand, ModifyMarkupsCommand } from "../../engine/commands/markupCommands";
 import { docRegistry } from "../../engine/documents/registry";
 import { EMPTY_DOC_FLAGS, FLAG_DEFAULT_COLOR } from "../../engine/flags/flags";
+import { buildDailyLogPdf } from "../../engine/flags/dailyLogReport";
+import { saveJobsiteOfflinePack } from "../../engine/pwa/jobsiteOfflinePack";
+import { collectPunchItems } from "../../engine/flags/punchList";
+import { bus } from "../../ipc/bus";
+import { resolvePageLabel } from "../../state/pageModelStore";
 import { collectFieldMedia, filterFieldMedia, type FieldMediaItem, type FieldMediaKind } from "../../engine/scene/fieldMediaGallery";
 import { newId, type FlagMarkup } from "../../engine/scene/markup";
 import { formatAudioDuration, removeAudioFromMarkup } from "../../engine/scene/markupAudio";
-import { addPhotoToMarkup, compressPhotoBlob, removePhotoFromMarkup } from "../../engine/scene/markupPhotos";
+import { addPhotoToMarkup, compressPhotoBlob, removePhotoFromMarkup, updatePhotoInMarkup } from "../../engine/scene/markupPhotos";
 import { removeVideoFromMarkup } from "../../engine/scene/markupVideo";
 import { revealOnPage } from "../../engine/viewport/revealOnPage";
 import { pickSaveAnyFile, writeFileBytes } from "../../ipc/commands";
@@ -19,6 +24,7 @@ import { useDocumentsStore } from "../../state/documentsStore";
 import { useFlagsStore } from "../../state/flagsStore";
 import { sceneOf, useSceneStore } from "../../state/sceneStore";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
+import { PhotoAnnotatorDialog } from "../PhotoAnnotatorDialog";
 import { useModalEscape } from "../useModalEscape";
 import { PanelMenu, uiItem, usePanelMenu } from "./panelMenu";
 
@@ -58,7 +64,8 @@ export function FieldMediaPanel(_props?: { api?: unknown }) {
   const [pageOnly, setPageOnly] = useState(false);
   const [query, setQuery] = useState("");
   const [preview, setPreview] = useState<FieldMediaItem | null>(null);
-  useModalEscape(preview !== null, () => setPreview(null));
+  const [annotating, setAnnotating] = useState<FieldMediaItem | null>(null);
+  useModalEscape(preview !== null && annotating === null, () => setPreview(null));
   const [menu, setMenu] = useState<{ x: number; y: number; item: FieldMediaItem } | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -147,6 +154,32 @@ export function FieldMediaPanel(_props?: { api?: unknown }) {
     if (preview?.id === item.id) setPreview(null);
   };
 
+  const saveAnnotatedPhoto = (item: FieldMediaItem, dataUrl: string, width: number, height: number) => {
+    if (!docId || item.kind !== "photo") return;
+    if (item.ownerType === "markup") {
+      const sc = sceneOf(useSceneStore.getState(), docId);
+      const target = sc.markups.find((m) => m.id === item.ownerId);
+      if (!target) return;
+      const next = updatePhotoInMarkup(target, item.id, { src: dataUrl, width, height });
+      history.execute(new ModifyMarkupsCommand(docId, [target], [next]));
+    } else {
+      const flag = docFlags.unlinked.find((f) => f.id === item.ownerId);
+      if (!flag) return;
+      const updated = updatePhotoInMarkup(flag, item.id, { src: dataUrl, width, height });
+      const nextFlags = {
+        ...docFlags,
+        unlinked: docFlags.unlinked.map((f) => (f.id === flag.id ? updated : f)),
+      };
+      history.execute(
+        new FlagsCommand(docId, "Annotate flag photo", () => useFlagsStore.getState().setDoc(docId, nextFlags)),
+      );
+    }
+    if (preview?.id === item.id) {
+      setPreview({ ...preview, src: dataUrl });
+    }
+    setNote(`Saved annotations on “${item.label}”.`);
+  };
+
   const handlePhotoFiles = async (files: FileList | null) => {
     if (!docId || !files || files.length === 0) return;
     const file = files[0];
@@ -202,6 +235,7 @@ export function FieldMediaPanel(_props?: { api?: unknown }) {
   const rowMenuItems = (item: FieldMediaItem): ContextMenuItem[] => [
     { label: "Jump to Location", onClick: () => revealItem(item) },
     ...(item.kind !== "audio" ? [{ label: "Preview", onClick: () => setPreview(item) }] : []),
+    ...(item.kind === "photo" ? [{ label: "Annotate Photo…", onClick: () => setAnnotating(item) }] : []),
     { label: "Save Copy…", onClick: () => void saveCopy(item) },
     { label: "Delete Media", separatorBefore: true, onClick: () => void deleteItem(item) },
   ];
@@ -237,7 +271,7 @@ export function FieldMediaPanel(_props?: { api?: unknown }) {
           ref={photoInputRef}
           type="file"
           accept="image/*"
-          style={{ display: "none" }}
+          className="pnl-hidden-file"
           onChange={(e) => void handlePhotoFiles(e.target.files)}
         />
         <div className="pnl-btnrow pnl-btnrow--wrap">
@@ -249,6 +283,63 @@ export function FieldMediaPanel(_props?: { api?: unknown }) {
             onClick={() => photoInputRef.current?.click()}
           >
             + Add Photo…
+          </button>
+          <button
+            type="button"
+            className="pnl-btn2 pnl-btn2--sm"
+            disabled={!docId}
+            data-testid="media-daily-log-pdf"
+            title="Export field photos and punch items to a dated Daily Log PDF"
+            onClick={() => {
+              if (!docId) return;
+              void (async () => {
+                const sc = sceneOf(useSceneStore.getState(), docId);
+                const docName = useDocumentsStore.getState().documents.find((d) => d.id === docId)?.name ?? "Project";
+                const bytes = await buildDailyLogPdf(sc.markups, docFlags.unlinked, {
+                  project: docName,
+                  date: new Date().toISOString().slice(0, 10),
+                  inspector: currentAuthor(),
+                  pageLabel: (p) => resolvePageLabel(docId, p, null),
+                });
+                bus.emit("document:openBytes", { name: "daily-log-report.pdf", bytes: new Uint8Array(bytes).buffer });
+                setNote("Generated Field Daily Log PDF.");
+              })();
+            }}
+          >
+            Daily Log PDF
+          </button>
+          <button
+            type="button"
+            className="pnl-btn2 pnl-btn2--sm"
+            disabled={!docId}
+            data-testid="media-offline-pack-btn"
+            title="Save the active PDF, markups, and punch items locally for offline field access"
+            onClick={() => {
+              if (!docId) return;
+              void (async () => {
+                const buf = docRegistry.get(docId)?.pdfBytes;
+                if (!buf) {
+                  setNote("Active PDF bytes unavailable for offline caching.");
+                  return;
+                }
+                const sc = sceneOf(useSceneStore.getState(), docId);
+                const doc = useDocumentsStore.getState().documents.find((d) => d.id === docId);
+                const punchCount = collectPunchItems(sc.markups).length;
+                const saved = await saveJobsiteOfflinePack({
+                  id: `jobsite:${docId}`,
+                  name: doc?.name ?? "Sheet Set.pdf",
+                  pageCount: doc?.pageCount ?? 1,
+                  pdfBytes: buf,
+                  markupsJson: JSON.stringify(sc.markups),
+                  punchCount,
+                });
+                setNote(
+                  `Saved Jobsite Offline Pack (${formatSize(saved.totalBytes)}, ${punchCount} punch item${punchCount === 1 ? "" : "s"}).`,
+                );
+              })();
+            }}
+          >
+            Save Offline Pack
           </button>
           <button
             type="button"
@@ -337,6 +428,16 @@ export function FieldMediaPanel(_props?: { api?: unknown }) {
                       Preview
                     </button>
                   )}
+                  {item.kind === "photo" && (
+                    <button
+                      type="button"
+                      className="tool"
+                      data-testid="fm-annotate-photo"
+                      onClick={() => setAnnotating(item)}
+                    >
+                      Annotate
+                    </button>
+                  )}
                   <button type="button" className="tool" onClick={() => void saveCopy(item)}>
                     Save…
                   </button>
@@ -357,6 +458,11 @@ export function FieldMediaPanel(_props?: { api?: unknown }) {
             <header className="modal-head">
               <strong>{preview.label}</strong>
               <span className="spacer" />
+              {preview.kind === "photo" && (
+                <button type="button" className="tool" onClick={() => setAnnotating(preview)}>
+                  Annotate…
+                </button>
+              )}
               <button type="button" className="tool" onClick={() => setPreview(null)}>
                 Close
               </button>
@@ -372,6 +478,15 @@ export function FieldMediaPanel(_props?: { api?: unknown }) {
         </div>
       )}
       {menu && <ContextMenu x={menu.x} y={menu.y} items={rowMenuItems(menu.item)} onClose={() => setMenu(null)} />}
+      <PhotoAnnotatorDialog
+        open={annotating !== null}
+        photoSrc={annotating?.src ?? ""}
+        photoLabel={annotating?.label ?? "Site Photo"}
+        onSave={(dataUrl, w, h) => {
+          if (annotating) saveAnnotatedPhoto(annotating, dataUrl, w, h);
+        }}
+        onClose={() => setAnnotating(null)}
+      />
       <PanelMenu anchor={bgMenu.anchor} items={bgItems} onClose={bgMenu.close} />
     </div>
   );

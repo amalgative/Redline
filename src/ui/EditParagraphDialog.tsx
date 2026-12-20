@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { TextRunStyleOverride } from "../engine/edit/pageText";
 import type { ParagraphSelection } from "../state/editParagraphStore";
 import { FontPicker } from "./FontPicker";
 import { useModalEscape } from "./useModalEscape";
@@ -36,12 +37,15 @@ export function EditParagraphDialog({
   busy: boolean;
   /** Lines the text would need, or why it cannot be written — asked as the person types. */
   measure: (text: string) => Promise<{ ok: true; before: number; after: number } | { ok: false; message: string }>;
-  onApply: (text: string) => void;
-  onApplyInFont: (text: string, family: string) => void;
+  onApply: (text: string, style?: TextRunStyleOverride) => void;
+  onApplyInFont: (text: string, family: string, style?: TextRunStyleOverride) => void;
   onClose: () => void;
 }) {
   const [text, setText] = useState("");
   const [family, setFamily] = useState("");
+  const [fontSize, setFontSize] = useState<number>(12);
+  const [overrideColor, setOverrideColor] = useState(false);
+  const [colorHex, setColorHex] = useState("#111111");
   const [count, setCount] = useState<{ before: number; after: number } | null>(null);
   const [cannot, setCannot] = useState<string | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -52,6 +56,8 @@ export function EditParagraphDialog({
   useEffect(() => {
     if (!selection) return;
     setText(shown);
+    setFontSize(Math.round(selection.lines[0].size * 10) / 10);
+    setOverrideColor(false);
     setCount(null);
     setCannot(null);
     setTimeout(() => area.current?.focus(), 0);
@@ -79,6 +85,13 @@ export function EditParagraphDialog({
   }, [selection, text, measure]);
   if (!selection) return null;
   const first = selection.lines[0];
+  const origRounded = Math.round(first.size * 10) / 10;
+  const buildStyle = (): TextRunStyleOverride | undefined => {
+    const style: TextRunStyleOverride = {};
+    if (Math.abs(fontSize - origRounded) > 0.05) style.fontSize = fontSize;
+    if (overrideColor) style.colorHex = colorHex;
+    return style.fontSize !== undefined || style.colorHex !== undefined ? style : undefined;
+  };
   const lines = (n: number) => `${n} line${n === 1 ? "" : "s"}`;
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
@@ -96,7 +109,7 @@ export function EditParagraphDialog({
         <div className="modal-body">
           <p className="hint">
             Re-wraps this paragraph of the drawing itself, in its own font ({first.fontName ?? "more than one font"},{" "}
-            {Math.round(first.size * 10) / 10} pt), inside its own width. Nothing else on the sheet moves.
+            {origRounded} pt), inside its own width. Nothing else on the sheet moves.
           </p>
           <textarea
             ref={area}
@@ -107,6 +120,40 @@ export function EditParagraphDialog({
             disabled={busy}
             onChange={(e) => setText(e.target.value)}
           />
+          <div className="dlg-row-inline--wrap" data-testid="edit-para-style-row">
+            <label className="pnl-check">
+              Size (pt)
+              <input
+                type="number"
+                min={4}
+                max={144}
+                step={0.5}
+                className="pnl-inp dlg-num-xs"
+                aria-label="Font size (pt)"
+                value={fontSize}
+                disabled={busy}
+                onChange={(e) => setFontSize(Math.max(4, Math.min(144, Number(e.target.value) || origRounded)))}
+              />
+            </label>
+            <label className="pnl-check">
+              <input
+                type="checkbox"
+                checked={overrideColor}
+                disabled={busy}
+                onChange={(e) => setOverrideColor(e.target.checked)}
+              />
+              Override color
+            </label>
+            {overrideColor && (
+              <input
+                type="color"
+                aria-label="Text color"
+                value={colorHex}
+                disabled={busy}
+                onChange={(e) => setColorHex(e.target.value)}
+              />
+            )}
+          </div>
           <p className="hint" data-edit-paragraph-count>
             {count
               ? count.after === count.before
@@ -150,13 +197,13 @@ export function EditParagraphDialog({
             <button
               className="btn"
               data-edit-paragraph-replace-font
-              onClick={() => onApplyInFont(text, family)}
+              onClick={() => onApplyInFont(text, family, buildStyle())}
               disabled={busy || !family}
             >
               {busy ? "Replacing…" : `Replace in ${family || "this font"}`}
             </button>
           ) : (
-            <button className="btn" data-edit-paragraph-replace onClick={() => onApply(text)} disabled={busy}>
+            <button className="btn" data-edit-paragraph-replace onClick={() => onApply(text, buildStyle())} disabled={busy}>
               {busy ? "Replacing…" : "Replace"}
             </button>
           )}

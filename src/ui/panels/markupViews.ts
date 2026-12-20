@@ -15,12 +15,79 @@ export interface ListArrangement {
   groupBy: string | null;
   /** The list's search text — its filter. */
   search: string;
+  /** Optional quick filters for built-in or saved views. */
+  statusFilter?: string;
+  uncheckedOnly?: boolean;
+  measurementsOnly?: boolean;
 }
 
 export interface MarkupListView extends ListArrangement {
   id: string;
   name: string;
+  builtin?: boolean;
 }
+
+/** Built-in read-only views offered in the Markups List Views menu. */
+export const BUILTIN_MARKUP_VIEWS: readonly MarkupListView[] = [
+  {
+    id: "builtin:open-issues",
+    name: "Open Issues",
+    builtin: true,
+    colVis: {},
+    colOrder: [],
+    sortCol: "page",
+    sortDir: 1,
+    groupBy: "status",
+    search: "",
+    statusFilter: "__open__",
+  },
+  {
+    id: "builtin:takeoff",
+    name: "Takeoff Quantities",
+    builtin: true,
+    colVis: { costCode: true },
+    colOrder: [],
+    sortCol: "subject",
+    sortDir: 1,
+    groupBy: "subject",
+    search: "",
+    measurementsOnly: true,
+  },
+  {
+    id: "builtin:unchecked",
+    name: "Unchecked",
+    builtin: true,
+    colVis: {},
+    colOrder: [],
+    sortCol: "page",
+    sortDir: 1,
+    groupBy: "page",
+    search: "",
+    uncheckedOnly: true,
+  },
+  {
+    id: "builtin:by-page",
+    name: "By Page",
+    builtin: true,
+    colVis: {},
+    colOrder: [],
+    sortCol: "page",
+    sortDir: 1,
+    groupBy: "page",
+    search: "",
+  },
+  {
+    id: "builtin:by-author",
+    name: "By Author",
+    builtin: true,
+    colVis: {},
+    colOrder: [],
+    sortCol: "author",
+    sortDir: 1,
+    groupBy: "author",
+    search: "",
+  },
+];
 
 const sortedEntries = (r: Record<string, boolean>) => Object.entries(r).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 
@@ -36,7 +103,10 @@ export function sameArrangement(a: ListArrangement, b: ListArrangement): boolean
     a.sortCol === b.sortCol &&
     (a.sortCol === null || a.sortDir === b.sortDir) &&
     a.groupBy === b.groupBy &&
-    a.search.trim() === b.search.trim()
+    a.search.trim() === b.search.trim() &&
+    (a.statusFilter ?? "") === (b.statusFilter ?? "") &&
+    Boolean(a.uncheckedOnly) === Boolean(b.uncheckedOnly) &&
+    Boolean(a.measurementsOnly) === Boolean(b.measurementsOnly)
   );
 }
 
@@ -47,6 +117,9 @@ const copyOf = (a: ListArrangement): ListArrangement => ({
   sortDir: a.sortCol === null ? 1 : a.sortDir,
   groupBy: a.groupBy,
   search: a.search.trim(),
+  ...(a.statusFilter ? { statusFilter: a.statusFilter } : {}),
+  ...(a.uncheckedOnly ? { uncheckedOnly: true } : {}),
+  ...(a.measurementsOnly ? { measurementsOnly: true } : {}),
 });
 
 /** A view's arrangement, detached from the view (so applying it can never edit it). */

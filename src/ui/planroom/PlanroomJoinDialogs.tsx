@@ -85,7 +85,7 @@ export function CreatePlanroomDialog({ onClose, servers }: { onClose: () => void
 
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label="Create a Plan Room" data-testid="planroom-create" onClick={(e) => e.stopPropagation()}>
+      <div className="modal modal--huddle" role="dialog" aria-modal="true" aria-label="Create a Plan Room" data-testid="planroom-create" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head"><strong>Create a Plan Room</strong></header>
         {made === null ? (
           <div className="modal-body">
@@ -264,7 +264,7 @@ export function JoinPlanroomDialog({ onClose, servers, prefill = {} }: { onClose
 
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label="Join a Plan Room" data-testid="planroom-join" onClick={(e) => e.stopPropagation()}>
+      <div className="modal modal--huddle" role="dialog" aria-modal="true" aria-label="Join a Plan Room" data-testid="planroom-join" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head"><strong>Join a Plan Room</strong></header>
         <div className="modal-body">
           <p className="hint" data-testid="planroom-cloud-note">

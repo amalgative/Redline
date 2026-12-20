@@ -26,11 +26,12 @@ import { operations, tokenize } from "../redaction/contentTokens";
  */
 
 /** The conformance targets this build can check. */
-export type PreflightStandard = "pdfa1b" | "pdfx1a" | "pdfe1" | "pdfua1";
+export type PreflightStandard = "pdfa1b" | "pdfx1a" | "pdfx4" | "pdfe1" | "pdfua1";
 
 export const STANDARD_LABEL: Record<PreflightStandard, string> = {
   pdfa1b: "PDF/A-1b (archiving)",
   pdfx1a: "PDF/X-1a (print exchange)",
+  pdfx4: "PDF/X-4 (live transparency)",
   pdfe1: "PDF/E-1 (engineering)",
   pdfua1: "PDF/UA-1 (accessibility)",
 };
@@ -217,8 +218,8 @@ export async function preflight(
   /* ── Transparency ──────────────────────────────────────────────────────── */
   // ⚠ PDF/A-1 and PDF/X-1a forbid it; PDF/E-1 permits it. This is exactly why
   // the report names a VERSION rather than a family.
-  // ⚠ PDF/E-1 permits transparency and PDF/UA-1 does not care about it; A and X forbid it.
-  if (standard !== "pdfe1" && standard !== "pdfua1") {
+  // ⚠ PDF/E-1, PDF/X-4, and PDF/UA-1 permit live transparency; PDF/A-1b and PDF/X-1a forbid it.
+  if (standard !== "pdfe1" && standard !== "pdfua1" && standard !== "pdfx4") {
     checked.push("page.transparency");
     const pages = await transparentPages(doc, options);
     if (pages.length) {

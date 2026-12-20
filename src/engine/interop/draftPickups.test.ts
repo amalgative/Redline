@@ -6,12 +6,14 @@ import {
   buildDraftPickupPackage,
   carryOpenPickupsToRevision,
   dedupeCarriedPickups,
+  formatDraftPickupsChatRecord,
   isOpenPickupMarkup,
   parseDraftPickupPackage,
+  parseDraftPickupsFromChatMessages,
   PICKUP_STATUS_BACK_CHECKED,
   PICKUP_STATUS_FOR_PICKUP,
   PICKUP_STATUS_PICKED_UP,
-  reconcileDraftPickups,
+  previewDraftPickupReconcile,
 } from "./draftPickups.ts";
 
 function sampleMarkups(): Markup[] {
@@ -92,7 +94,7 @@ test("buildDraftHandoffUrls generates amalgative-draft:// and web URLs with 1-ba
   assert.ok(urls.webUrl.startsWith("https://draft.amalgative.com/?redline=1&"));
 });
 
-test("reconcileDraftPickups updates statuses by ID/centroid and dedupeCarriedPickups avoids duplicates", () => {
+test("previewDraftPickupReconcile updates statuses by ID/centroid and dedupeCarriedPickups avoids duplicates", () => {
   const list = sampleMarkups();
   const pkg = buildDraftPickupPackage(list, "A-101.pdf", { onlyOpen: true });
   assert.equal(pkg.markups[0]?.id, "m1");
@@ -101,7 +103,7 @@ test("reconcileDraftPickups updates statuses by ID/centroid and dedupeCarriedPic
     markups: [{ ...pkg.markups[0]!, status: PICKUP_STATUS_PICKED_UP }],
   });
   const parsed = parseDraftPickupPackage(updatedJson);
-  const rec = reconcileDraftPickups(list, parsed);
+  const rec = previewDraftPickupReconcile(list, parsed);
   assert.equal(rec.matched, 1);
   assert.equal(rec.unmatchedCount, 0);
   assert.equal(rec.patches.length, 1);
@@ -122,4 +124,100 @@ test("reconcileDraftPickups updates statuses by ID/centroid and dedupeCarriedPic
   assert.ok(bimUrls.desktopUrl.includes("workspace=bim"));
   assert.ok(bimUrls.desktopUrl.includes("elementId=wall-1"));
   assert.ok(bimUrls.webUrl.includes("pinId=pin-9"));
+});
+
+test("previewDraftPickupReconcile classifies ID, spatial, unchanged, and unmatched pickup rows", () => {
+  const list = [
+    ...sampleMarkups().slice(0, 1),
+    {
+      id: "m2",
+      type: "line",
+      page: 0,
+      layerId: "l0",
+      x1: 10,
+      y1: 20,
+      x2: 90,
+      y2: 20,
+      strokeColor: "#10b981",
+      strokeWidth: 2,
+      strokeOpacity: 1,
+      fillColor: null,
+      fillOpacity: 0.2,
+      lineStyle: "solid",
+      subject: "Already Verified",
+      status: PICKUP_STATUS_BACK_CHECKED,
+    } as unknown as Markup,
+    {
+      id: "m3",
+      type: "rectangle",
+      page: 0,
+      layerId: "l0",
+      x: 300,
+      y: 300,
+      width: 40,
+      height: 20,
+      strokeColor: "#2563eb",
+      strokeWidth: 2,
+      strokeOpacity: 1,
+      fillColor: null,
+      fillOpacity: 0.2,
+      lineStyle: "solid",
+      subject: "Unchanged Grid",
+      status: PICKUP_STATUS_PICKED_UP,
+    } as unknown as Markup,
+  ];
+  const parsed = parseDraftPickupPackage(
+    JSON.stringify({
+      schema: "amalgative.redline.pickups.v1",
+      document: "A-101.pdf",
+      exportedAt: "2026-12-18T00:00:00Z",
+      count: 4,
+      markups: [
+        { id: "m1", page: 0, kind: "cloud", subject: "Shift Door 104", status: PICKUP_STATUS_PICKED_UP },
+        { page: 0, kind: "line", subject: "Already Verified", rect: [12, 18, 88, 22], status: PICKUP_STATUS_FOR_PICKUP },
+        { id: "m3", page: 0, kind: "rectangle", subject: "Unchanged Grid", status: PICKUP_STATUS_PICKED_UP },
+        { id: "missing-99", page: 0, kind: "cloud", subject: "Orphan Item", status: PICKUP_STATUS_PICKED_UP },
+      ],
+    }),
+  );
+  const preview = previewDraftPickupReconcile(list, parsed);
+  assert.equal(preview.matched, 3);
+  assert.equal(preview.changedCount, 2);
+  assert.equal(preview.unchangedCount, 1);
+  assert.equal(preview.unmatchedCount, 1);
+  assert.equal(preview.rows[0]?.matchBy, "id");
+  assert.equal(preview.rows[0]?.changed, true);
+  assert.equal(preview.rows[1]?.matchBy, "spatial");
+  assert.equal(preview.rows[1]?.changed, true);
+  assert.equal(preview.rows[2]?.matchBy, "id");
+  assert.equal(preview.rows[2]?.changed, false);
+  assert.equal(preview.rows[3]?.matchBy, "unmatched");
+});
+
+test("formatDraftPickupsChatRecord and parseDraftPickupsFromChatMessages round-trip cleanly", () => {
+  const pkg = buildDraftPickupPackage(
+    [
+      {
+        id: "m1",
+        type: "cloud",
+        page: 0,
+        subject: "Relocate outlet",
+        status: PICKUP_STATUS_FOR_PICKUP,
+        x1: 10,
+        y1: 20,
+        x2: 40,
+        y2: 50,
+      } as unknown as Markup,
+    ],
+    "E-101.pdf",
+    { onlyOpen: true },
+  );
+  const msg = formatDraftPickupsChatRecord(pkg);
+  const parsed = parseDraftPickupsFromChatMessages([
+    { body: "hello" },
+    { body: msg },
+  ]);
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0]!.document, "E-101.pdf");
+  assert.equal(parsed[0]!.count, 1);
 });

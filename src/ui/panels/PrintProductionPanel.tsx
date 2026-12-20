@@ -8,12 +8,29 @@ import {
   type PageBoxReport,
 } from "../../engine/preflight/fixups";
 import { docRegistry, replaceDocumentBytes } from "../../engine/documents/registry";
+import { useAppStore } from "../../state/store";
 import {
   analyzeInkCoverage,
   renderPlatePreviewRgba,
+  rgbToCmyk,
   type InkCoverageReport,
   type PlateVisibility,
 } from "../../engine/print/inkCoverage";
+import {
+  CMYK_PROFILES,
+  convertPdfRgbToCmyk,
+  type CmykProfileId,
+} from "../../engine/print/colorConversion";
+import {
+  buildBatchPdfASummaryCsv,
+  buildBatchPdfASummaryPdf,
+  runBatchPdfAConversion,
+  type BatchPdfASummary,
+} from "../../engine/pdfa/batchPdfA";
+import type { PdfaStandard } from "../../engine/pdfa/convertPdfA";
+import { convertToPdfX4 } from "../../engine/pdfa/convertPdfX4";
+import { pdfaFontSourceNow } from "../../state/fontStore";
+import { pickSaveAnyFile, pickSavePdf, writeFileBytes } from "../../ipc/commands";
 import { bus } from "../../ipc/bus";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { useSettingsStore } from "../../state/settingsStore";
@@ -25,9 +42,9 @@ import { PanelMenu, uiItem, usePanelMenu } from "./panelMenu";
 type PreviewMode = "none" | "grayscale" | "cmyk-soft" | "high-contrast";
 
 const PREVIEW_MODES: readonly { value: PreviewMode; label: string }[] = [
-  { value: "none", label: "None (Normal)" },
+  { value: "none", label: "Normal" },
   { value: "grayscale", label: "Grayscale" },
-  { value: "cmyk-soft", label: "CMYK Soft Proof" },
+  { value: "cmyk-soft", label: "CMYK Proof" },
   { value: "high-contrast", label: "High Contrast" },
 ];
 
@@ -68,9 +85,17 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
   const [overprintSim, setOverprintSim] = useState(false);
   const [tacHeatmap, setTacHeatmap] = useState(false);
   const [sampledPixels, setSampledPixels] = useState<{ rgba: Uint8ClampedArray; width: number; height: number } | null>(null);
+  const [cursorInk, setCursorInk] = useState<{ c: number; m: number; y: number; k: number; tac: number } | null>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const batchPdfaInputRef = useRef<HTMLInputElement>(null);
+  const [batchPdfaFiles, setBatchPdfaFiles] = useState<{ name: string; bytes: Uint8Array }[]>([]);
+  const [batchPdfaStd, setBatchPdfaStd] = useState<PdfaStandard>("PDF/A-2b");
+  const [batchPdfaSummary, setBatchPdfaSummary] = useState<BatchPdfASummary | null>(null);
+  const [batchPdfaBusy, setBatchPdfaBusy] = useState(false);
   const [bleedIn, setBleedIn] = useState("0.125");
   const [trimIn, setTrimIn] = useState("0.25");
+  const [cmykProfile, setCmykProfile] = useState<CmykProfileId>("fogra39");
+  const [remapSpots, setRemapSpots] = useState(true);
   const [applyAllPages, setApplyAllPages] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -217,6 +242,29 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
     }
   };
 
+  const handleConvertCmyk = async () => {
+    if (!docId || busy) return;
+    const rt = docRegistry.get(docId);
+    if (!rt) return;
+    setBusy(true);
+    setNote(null);
+    try {
+      const res = await convertPdfRgbToCmyk(new Uint8Array(rt.pdfBytes), {
+        profile: cmykProfile,
+        remapSpotsToProcess: remapSpots,
+      });
+      await replaceDocumentBytes(docId, toExactBuf(res.bytes));
+      const profLabel = CMYK_PROFILES.find((p) => p.id === cmykProfile)?.id.toUpperCase() ?? cmykProfile;
+      setNote(
+        `Converted ${res.rgbOpsConverted} RGB ops (${res.spotsRemapped} spot inks remapped) using ${profLabel} — save to keep.`,
+      );
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const bgMenu = usePanelMenu();
   const bgItems = [
     uiItem(
@@ -273,7 +321,11 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
                 { value: "300", label: "300% (Standard Sheet)" },
                 { value: "320", label: "320% (Coated)" },
               ]}
-              onChange={(v) => setTacLimit(Number(v) || 300)}
+              onChange={(v) => {
+                const next = Number(v) || 300;
+                setTacLimit(next);
+                if (tacHeatmap) useAppStore.getState().setTacOverlay({ enabled: true, limitPct: next });
+              }}
             />
           </div>
           <button
@@ -315,9 +367,9 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
               </div>
             </div>
           )}
-          <div data-testid="pp-separations" style={{ marginTop: 8, display: "grid", gap: 4 }}>
+          <div data-testid="pp-separations" className="pnl-sep-grid">
             <div className="pnl-subhead">Plates, Overprint &amp; TAC Heatmap</div>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <div className="pnl-row-wrap">
               {(["c", "m", "y", "k"] as const).map((ch) => (
                 <label key={ch} className="pnl-check">
                   <input
@@ -344,16 +396,57 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
                 type="checkbox"
                 data-testid="pp-tac-heatmap-toggle"
                 checked={tacHeatmap}
-                onChange={(e) => setTacHeatmap(e.target.checked)}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setTacHeatmap(next);
+                  useAppStore.getState().setTacOverlay({ enabled: next, limitPct: tacLimit });
+                }}
               />
               Highlight TAC &gt; {tacLimit}% (magenta overlay)
             </label>
             {sampledPixels && (
-              <canvas
-                ref={previewCanvasRef}
-                data-testid="pp-preview-canvas"
-                style={{ width: "100%", borderRadius: 4, border: "1px solid var(--border-subtle)" }}
-              />
+              <>
+                <canvas
+                  ref={previewCanvasRef}
+                  data-testid="pp-preview-canvas"
+                  className="pnl-preview-canvas"
+                  onMouseMove={(e) => {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    if (rect.width <= 0 || rect.height <= 0) return;
+                    const px = Math.max(0, Math.min(sampledPixels.width - 1, Math.floor(((e.clientX - rect.left) / rect.width) * sampledPixels.width)));
+                    const py = Math.max(0, Math.min(sampledPixels.height - 1, Math.floor(((e.clientY - rect.top) / rect.height) * sampledPixels.height)));
+                    const off = (py * sampledPixels.width + px) * 4;
+                    const r = sampledPixels.rgba[off] ?? 255;
+                    const g = sampledPixels.rgba[off + 1] ?? 255;
+                    const b = sampledPixels.rgba[off + 2] ?? 255;
+                    const cmyk = rgbToCmyk(r, g, b);
+                    const c = Math.round(cmyk.c);
+                    const m = Math.round(cmyk.m);
+                    const y = Math.round(cmyk.y);
+                    const k = Math.round(cmyk.k);
+                    setCursorInk({ c, m, y, k, tac: c + m + y + k });
+                  }}
+                  onMouseLeave={() => setCursorInk(null)}
+                />
+                {cursorInk && (
+                  <div className="pp-cursor-ink" data-testid="pp-cursor-ink">
+                    C {cursorInk.c}% · M {cursorInk.m}% · Y {cursorInk.y}% · K {cursorInk.k}% · TAC {cursorInk.tac}%
+                  </div>
+                )}
+              </>
+            )}
+            {ink?.plateBreakdown && (
+              <div className="pp-plate-bars" data-testid="pp-plate-bars">
+                {(["c", "m", "y", "k"] as const).map((ch) => {
+                  const m = ink.plateBreakdown![ch];
+                  return (
+                    <div key={ch} className="pp-box-row">
+                      <span>{ch.toUpperCase()} avg / peak</span>
+                      <span>{m.meanPct.toFixed(1)}% / {m.peakPct.toFixed(0)}%</span>
+                    </div>
+                  );
+                })}
+              </div>
             )}
           </div>
         </div>
@@ -392,6 +485,32 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
                   Strip Overprint Flags
                 </button>
               )}
+              <div className="pp-box-row">
+                <span>CMYK Profile</span>
+                <Select<CmykProfileId>
+                  value={cmykProfile}
+                  ariaLabel="CMYK conversion profile"
+                  onChange={setCmykProfile}
+                  options={CMYK_PROFILES.map((p) => ({ value: p.id, label: p.id.toUpperCase() }))}
+                />
+              </div>
+              <label className="dlg-check">
+                <input
+                  type="checkbox"
+                  checked={remapSpots}
+                  onChange={(e) => setRemapSpots(e.target.checked)}
+                />
+                <span>Remap Spot Inks → Process CMYK</span>
+              </label>
+              <button
+                type="button"
+                className="pnl-btn2 pnl-btn2--sm"
+                data-testid="print-convert-cmyk"
+                disabled={!docId || busy}
+                onClick={() => void handleConvertCmyk()}
+              >
+                Convert to CMYK…
+              </button>
             </div>
           )}
         </div>
@@ -419,7 +538,7 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
                 <span>Output Intent</span>
                 <span>{boxes.hasOutputIntent ? "Present" : "Missing"}</span>
               </div>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 4, marginTop: 4 }}>
+              <div className="pnl-bleed-grid">
                 <label className="pnl-field">
                   <span>Bleed (in)</span>
                   <input type="number" step="0.0625" min="0" className="pnl-inp" value={bleedIn} onChange={(e) => setBleedIn(e.target.value)} />
@@ -445,6 +564,116 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
           )}
         </div>
 
+        <div className="pnl-section" data-testid="pp-batch-pdfa-section">
+          <div className="pnl-subhead">Batch PDF/A Conversion</div>
+          <div className="pnl-btnrow pnl-btnrow--wrap">
+            <input
+              ref={batchPdfaInputRef}
+              type="file"
+              accept=".pdf"
+              multiple
+              className="pnl-hidden-file"
+              data-testid="pp-batch-pdfa-input"
+              onChange={(e) => {
+                const files = [...(e.target.files ?? [])];
+                e.target.value = "";
+                if (files.length === 0) return;
+                void Promise.all(
+                  files.map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })),
+                ).then((loaded) => {
+                  setBatchPdfaFiles(loaded);
+                  setBatchPdfaSummary(null);
+                  setNote(`Queued ${loaded.length} PDF${loaded.length === 1 ? "" : "s"} for batch ${batchPdfaStd}.`);
+                });
+              }}
+            />
+            <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => batchPdfaInputRef.current?.click()}>
+              Add PDFs… ({batchPdfaFiles.length})
+            </button>
+            <select
+              className="pnl-inp"
+              aria-label="Batch PDF/A standard"
+              data-testid="pp-batch-pdfa-std"
+              value={batchPdfaStd}
+              onChange={(e) => setBatchPdfaStd(e.target.value as PdfaStandard)}
+            >
+              <option value="PDF/A-2b">PDF/A-2b</option>
+              <option value="PDF/A-3b">PDF/A-3b</option>
+            </select>
+            <button
+              type="button"
+              className="pnl-btn2 pnl-btn2--sm"
+              data-testid="pp-batch-pdfa-run"
+              disabled={batchPdfaBusy || batchPdfaFiles.length === 0}
+              onClick={() => {
+                void (async () => {
+                  setBatchPdfaBusy(true);
+                  try {
+                    const summary = await runBatchPdfAConversion(batchPdfaFiles, {
+                      standard: batchPdfaStd,
+                      fonts: await pdfaFontSourceNow(),
+                    });
+                    setBatchPdfaSummary(summary);
+                    setNote(`Batch ${batchPdfaStd}: ${summary.convertedCount}/${summary.total} converted.`);
+                  } finally {
+                    setBatchPdfaBusy(false);
+                  }
+                })();
+              }}
+            >
+              {batchPdfaBusy ? "Converting…" : "Run Batch PDF/A"}
+            </button>
+          </div>
+          {batchPdfaSummary && (
+            <div className="pp-box-table">
+              <div className="pnl-note" role="status" aria-live="polite">
+                {batchPdfaSummary.convertedCount} converted · {batchPdfaSummary.needsApprovalCount} font approval ·{" "}
+                {batchPdfaSummary.refusedCount} refused · {batchPdfaSummary.errorCount} errors
+              </div>
+              {batchPdfaSummary.items.map((it, idx) => (
+                <div className="pp-batch-row" key={`${it.name}-${idx}`}>
+                  <span>{it.name}</span>
+                  <span className="hint">{it.status}</span>
+                </div>
+              ))}
+              <div className="pnl-btnrow pnl-btnrow--wrap">
+                <button
+                  type="button"
+                  className="pnl-btn2 pnl-btn2--sm"
+                  data-testid="pp-batch-pdfa-pdf"
+                  onClick={() => {
+                    void (async () => {
+                      const pdf = await buildBatchPdfASummaryPdf(batchPdfaSummary);
+                      const out = await pickSavePdf(`batch-${batchPdfaStd.replace(/\W+/g, "-").toLowerCase()}-report.pdf`);
+                      if (!out) return;
+                      await writeFileBytes(out, pdf, "application/pdf");
+                      setNote(`Saved Batch PDF/A summary report to ${out}.`);
+                    })();
+                  }}
+                >
+                  Summary PDF…
+                </button>
+                <button
+                  type="button"
+                  className="pnl-btn2 pnl-btn2--sm"
+                  data-testid="pp-batch-pdfa-csv"
+                  onClick={() => {
+                    void (async () => {
+                      const csv = buildBatchPdfASummaryCsv(batchPdfaSummary);
+                      const out = await pickSaveAnyFile(`batch-${batchPdfaStd.replace(/\W+/g, "-").toLowerCase()}-report.csv`);
+                      if (!out) return;
+                      await writeFileBytes(out, new TextEncoder().encode(csv), "text/csv");
+                      setNote(`Saved Batch PDF/A CSV report to ${out}.`);
+                    })();
+                  }}
+                >
+                  Summary CSV…
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
         <div className="pnl-section">
           <div className="pnl-subhead">Prepress Tools</div>
           <div className="pnl-btnrow pnl-btnrow--wrap">
@@ -453,6 +682,39 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
             </button>
             <button type="button" className="pnl-btn2 pnl-btn2--sm" disabled={!docId} onClick={() => shell.saveCopyPdfA()}>
               PDF/A…
+            </button>
+            <button
+              type="button"
+              className="pnl-btn2 pnl-btn2--sm"
+              data-testid="print-export-pdfx4"
+              disabled={!docId || busy}
+              onClick={() => {
+                if (!docId) return;
+                const rt = docRegistry.get(docId);
+                if (!rt) return;
+                void (async () => {
+                  setBusy(true);
+                  setNote(null);
+                  try {
+                    const baseName = (activeDoc?.name || "document.pdf").replace(/\.pdf$/i, "");
+                    const res = await convertToPdfX4(new Uint8Array(rt.pdfBytes.slice(0)), {
+                      title: baseName,
+                      bleedInsetPt: Math.max(0, (Number(bleedIn) || 0) * 72),
+                      trimInsetPt: Math.max(0, (Number(trimIn) || 0) * 72),
+                    });
+                    const out = await pickSavePdf(`${baseName}-pdfx4.pdf`);
+                    if (!out) return;
+                    await writeFileBytes(out, res.bytes, "application/pdf");
+                    setNote(`Saved PDF/X-4 copy (${res.pagesUpdated} page${res.pagesUpdated === 1 ? "" : "s"}).`);
+                  } catch (e) {
+                    setNote(e instanceof Error ? e.message : String(e));
+                  } finally {
+                    setBusy(false);
+                  }
+                })();
+              }}
+            >
+              Export PDF/X-4…
             </button>
             <button type="button" className="pnl-btn2 pnl-btn2--sm" disabled={!docId} onClick={() => shell.flattenMarkups()}>
               Flatten…
@@ -468,7 +730,7 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
           </div>
         </div>
 
-        {note && <p className="pnl-note">{note}</p>}
+        {note && <p className="pnl-note" role="status" aria-live="polite">{note}</p>}
       </div>
       <PanelMenu anchor={bgMenu.anchor} items={bgItems} onClose={bgMenu.close} />
     </div>

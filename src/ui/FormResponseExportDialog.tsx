@@ -1,14 +1,16 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { docRegistry } from "../engine/documents/registry";
 import {
+  buildFormResponsesXlsx,
   collectFormResponses,
   formatFormResponsesCsv,
   formatFormResponsesJson,
   formatFormResponsesXfdf,
+  summarizeFormResponses,
   type FormResponseCollection,
   type FormResponseExportFormat,
 } from "../engine/forms/formResponseExport";
-import { pickDocuments, readFileBytes, saveTextViaPicker } from "../ipc/commands";
+import { pickDocuments, pickSaveAnyFile, readFileBytes, saveTextViaPicker, writeFileBytes } from "../ipc/commands";
 import { useDocumentsStore } from "../state/documentsStore";
 import { Select } from "./common/Select";
 import { fileNameOf } from "./shell/appDocumentHelpers";
@@ -21,25 +23,28 @@ interface Props {
   onError: (msg: string) => void;
 }
 
-interface ExtraPdf {
+interface ExtraResponseFile {
   id: string;
-  path: string;
   name: string;
+  path?: string;
+  bytes?: ArrayBuffer;
 }
 
 const MIME: Record<FormResponseExportFormat, string> = {
   csv: "text/csv",
   json: "application/json",
   xfdf: "application/vnd.adobe.xfdf",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 };
 
 export function FormResponseExportDialog({ open, onClose, onDone, onError }: Props) {
   const openDocs = useDocumentsStore((s) => s.documents);
   const [includeOpenDocs, setIncludeOpenDocs] = useState(true);
-  const [extraFiles, setExtraFiles] = useState<ExtraPdf[]>([]);
+  const [extraFiles, setExtraFiles] = useState<ExtraResponseFile[]>([]);
   const [format, setFormat] = useState<FormResponseExportFormat>("csv");
   const [collection, setCollection] = useState<FormResponseCollection | null>(null);
   const [busy, setBusy] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -53,18 +58,38 @@ export function FormResponseExportDialog({ open, onClose, onDone, onError }: Pro
 
   const sourceCount = (includeOpenDocs ? openDocs.length : 0) + extraFiles.length;
 
-  const addFiles = async () => {
+  const addPdfFiles = async () => {
     try {
       const picked = await pickDocuments();
       if (!picked.length) return;
       setExtraFiles((prev) => [
         ...prev,
         ...picked.map((p, i) => ({
-          id: `${Date.now()}-${prev.length + i}`,
+          id: `${Date.now()}-${prev.length + i}-${Math.random().toString(36).slice(2, 6)}`,
           path: p,
           name: fileNameOf(p),
         })),
       ]);
+      setCollection(null);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const onAddPickedFiles = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    try {
+      const loaded: ExtraResponseFile[] = [];
+      for (let i = 0; i < fileList.length; i++) {
+        const file = fileList[i]!;
+        const bytes = await file.arrayBuffer();
+        loaded.push({
+          id: `${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+          name: file.name,
+          bytes,
+        });
+      }
+      setExtraFiles((prev) => [...prev, ...loaded]);
       setCollection(null);
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
@@ -80,7 +105,8 @@ export function FormResponseExportDialog({ open, onClose, onDone, onError }: Pro
       }
     }
     for (const f of extraFiles) {
-      inputs.push({ name: f.name, bytes: await readFileBytes(f.path) });
+      if (f.bytes) inputs.push({ name: f.name, bytes: f.bytes });
+      else if (f.path) inputs.push({ name: f.name, bytes: await readFileBytes(f.path) });
     }
     return await collectFormResponses(inputs);
   };
@@ -104,7 +130,19 @@ export function FormResponseExportDialog({ open, onClose, onDone, onError }: Pro
       const col = collection ?? (await gather());
       setCollection(col);
       if (col.documents.length === 0) {
-        onError("No readable PDFs with form fields found.");
+        onError("No readable PDF, XFDF, or FDF response files found.");
+        return;
+      }
+      if (format === "xlsx") {
+        const bytes = buildFormResponsesXlsx(col);
+        const path = await pickSaveAnyFile("form-responses.xlsx");
+        if (path) {
+          await writeFileBytes(path, bytes);
+          onDone(
+            `Exported ${col.fieldNames.length} field(s) across ${col.documents.length} file(s) as XLSX.`,
+          );
+          onClose();
+        }
         return;
       }
       const text =
@@ -121,7 +159,7 @@ export function FormResponseExportDialog({ open, onClose, onDone, onError }: Pro
       );
       if (saved) {
         onDone(
-          `Exported ${col.fieldNames.length} field(s) across ${col.documents.length} PDF(s) as ${format.toUpperCase()}.`,
+          `Exported ${col.fieldNames.length} field(s) across ${col.documents.length} file(s) as ${format.toUpperCase()}.`,
         );
         onClose();
       }
@@ -133,6 +171,7 @@ export function FormResponseExportDialog({ open, onClose, onDone, onError }: Pro
   };
 
   const previewFields = useMemo(() => collection?.fieldNames.slice(0, 6) ?? [], [collection]);
+  const summary = useMemo(() => (collection ? summarizeFormResponses(collection) : null), [collection]);
 
   if (!open) return null;
 
@@ -147,7 +186,7 @@ export function FormResponseExportDialog({ open, onClose, onDone, onError }: Pro
       >
         <header className="modal-head">
           <strong>Collect Form Data</strong>
-          <span className="hint">Aggregate form responses across one or more PDFs</span>
+          <span className="hint">Aggregate form responses across PDF, XFDF, and FDF files</span>
         </header>
         <div className="modal-body">
           {openDocs.length > 0 && (
@@ -165,14 +204,35 @@ export function FormResponseExportDialog({ open, onClose, onDone, onError }: Pro
             </label>
           )}
 
-          <div className="frow">
-            <button type="button" className="tool" disabled={busy} onClick={() => void addFiles()}>
-              + Add PDF Files…
+          <div className="pnl-row-wrap">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".pdf,.xfdf,.fdf,application/pdf,application/vnd.adobe.xfdf,application/vnd.fdf"
+              multiple
+              hidden
+              data-testid="form-resp-file-input"
+              onChange={(e) => {
+                void onAddPickedFiles(e.target.files);
+                e.target.value = "";
+              }}
+            />
+            <button
+              type="button"
+              className="tool"
+              data-testid="form-resp-add-files"
+              disabled={busy}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              + Add PDF / XFDF / FDF…
+            </button>
+            <button type="button" className="tool" disabled={busy} onClick={() => void addPdfFiles()}>
+              + Add PDFs…
             </button>
             <span className="hint">
               {sourceCount === 0
-                ? "Select one or more filled PDFs (or open them first)."
-                : `${sourceCount} source PDF${sourceCount === 1 ? "" : "s"} selected`}
+                ? "Select filled PDF, XFDF, or FDF files (or open PDFs first)."
+                : `${sourceCount} source file${sourceCount === 1 ? "" : "s"} selected`}
             </span>
           </div>
 
@@ -199,7 +259,7 @@ export function FormResponseExportDialog({ open, onClose, onDone, onError }: Pro
             </div>
           )}
 
-          <label className="frow">
+          <label className="frow" data-testid="form-resp-format">
             <span>Export format</span>
             <Select<FormResponseExportFormat>
               value={format}
@@ -207,7 +267,8 @@ export function FormResponseExportDialog({ open, onClose, onDone, onError }: Pro
               disabled={busy}
               onChange={setFormat}
               options={[
-                { value: "csv", label: "CSV table (one row per PDF)" },
+                { value: "csv", label: "CSV table (one row per response)" },
+                { value: "xlsx", label: "Spreadsheet (.xlsx with Summary)" },
                 { value: "json", label: "JSON structured responses" },
                 { value: "xfdf", label: "XFDF form data" },
               ]}
@@ -220,11 +281,24 @@ export function FormResponseExportDialog({ open, onClose, onDone, onError }: Pro
             </button>
             {collection && (
               <span className="hint">
-                {collection.documents.length} PDF(s), {collection.fieldNames.length} distinct field(s)
+                {collection.documents.length} file(s), {collection.fieldNames.length} distinct field(s)
                 {collection.skipped.length > 0 ? `, ${collection.skipped.length} skipped` : ""}
               </span>
             )}
           </div>
+
+          {summary && summary.documentCount > 0 && (
+            <div className="form-resp-summary" data-testid="form-resp-summary">
+              <span className="form-resp-pill">{summary.documentCount} response{summary.documentCount === 1 ? "" : "s"}</span>
+              <span className="form-resp-pill">{summary.fieldCount} field{summary.fieldCount === 1 ? "" : "s"}</span>
+              <span className="form-resp-pill">{summary.avgCompletionPct}% filled</span>
+              {summary.fields.slice(0, 4).map((f) => (
+                <span key={f.name} className="form-resp-pill" title={f.topValue ? `Top value: ${f.topValue} (${f.topValueCount})` : "No values"}>
+                  {f.name}: {f.completionPct}%
+                </span>
+              ))}
+            </div>
+          )}
 
           {collection && collection.documents.length > 0 && (
             <div className="opt-list">

@@ -1,5 +1,6 @@
 import { parsePageRange } from "../export/pageOps";
 import { SHEET_SIZES } from "../pages/sheetSizes";
+import type { BookletBinding } from "./booklet";
 
 /**
  * The print job model — `spec_hard.md` §H3.2.
@@ -78,7 +79,9 @@ export type PrintScaling =
   | { mode: "actual" }
   | { mode: "fit"; media: MediaSize }
   | { mode: "custom"; percent: number }
-  | { mode: "tile"; media: MediaSize; overlapPt: number; marks: boolean };
+  | { mode: "tile"; media: MediaSize; overlapPt: number; marks: boolean; tileScalePct?: number }
+  | { mode: "booklet"; media: MediaSize; binding?: BookletBinding; foldMarks?: boolean }
+  | { mode: "nup"; media: MediaSize; cols: number; rows: number };
 
 export interface PrintContent {
   /** Flatten annotations into the output. */
@@ -194,7 +197,11 @@ export function describeScaling(s: PrintScaling): string {
     case "custom":
       return `${s.percent}%`;
     case "tile":
-      return `tiled onto ${s.media.name}`;
+      return `tiled onto ${s.media.name}${s.tileScalePct && s.tileScalePct !== 100 ? ` (${s.tileScalePct}%)` : ""}`;
+    case "booklet":
+      return `booklet on ${s.media.name} (${s.binding === "right" ? "right" : "left"} binding)`;
+    case "nup":
+      return `${s.cols}×${s.rows} N-up on ${s.media.name}`;
   }
 }
 
@@ -223,8 +230,27 @@ export function scaleFor(
       );
       return { scale: Math.min(1, Number.isFinite(s) && s > 0 ? s : 1), media: scaling.media };
     }
-    case "tile":
-      // Tiles are cut at 1:1 — the reason to tile is to keep the scale.
-      return { scale: 1, media: scaling.media };
+    case "tile": {
+      const pct = s_tilePct(scaling.tileScalePct);
+      return { scale: pct / 100, media: scaling.media };
+    }
+    case "booklet": {
+      const halfW = scaling.media.widthPt / 2;
+      const s = Math.min(halfW / page.widthPt, scaling.media.heightPt / page.heightPt);
+      return { scale: Math.min(1, Number.isFinite(s) && s > 0 ? s : 1), media: scaling.media };
+    }
+    case "nup": {
+      const cols = Math.max(1, Math.floor(scaling.cols));
+      const rows = Math.max(1, Math.floor(scaling.rows));
+      const cellW = scaling.media.widthPt / cols;
+      const cellH = scaling.media.heightPt / rows;
+      const s = Math.min(cellW / page.widthPt, cellH / page.heightPt);
+      return { scale: Math.min(1, Number.isFinite(s) && s > 0 ? s : 1), media: scaling.media };
+    }
   }
+}
+
+function s_tilePct(raw: number | undefined): number {
+  if (!raw || !Number.isFinite(raw)) return 100;
+  return Math.max(25, Math.min(400, raw));
 }

@@ -48,10 +48,78 @@ export interface A11yMetadata {
 
 export interface A11yFieldState {
   name: string;
-  /** The existing `/TU`, or null when there is none. */
+  /** The existing `/TU`, or null when there is none (checks `/Parent` fallback). */
   label: string | null;
   /** 1-based page the widget sits on, for a user who needs to find it. */
   page: number;
+  /** Widget type (`/FT`) when known. */
+  fieldType?: string;
+  /** Widget `/Rect` `[x1, y1, x2, y2]` when present. */
+  rect?: [number, number, number, number];
+}
+
+export interface DocumentA11yMetadata {
+  lang: string;
+  title: string;
+  displayDocTitle: boolean;
+}
+
+/** Read existing `/Lang`, `/Info`/XMP Title, and `/DisplayDocTitle` so AccessibilityDialog pre-fills honestly. */
+export async function readDocumentA11yMetadata(bytes: ArrayBuffer): Promise<DocumentA11yMetadata> {
+  const doc = await PDFDocument.load(bytes, { updateMetadata: false, ignoreEncryption: true, throwOnInvalidObject: false });
+  const lang = text(doc.catalog.get(PDFName.of("Lang"))) ?? "";
+  let title = doc.getTitle() ?? "";
+  if (!title) {
+    const metaRef = doc.catalog.get(PDFName.of("Metadata"));
+    const meta = metaRef ? doc.context.lookup(metaRef) : undefined;
+    if (meta instanceof PDFRawStream) {
+      try {
+        const xml = new TextDecoder("utf-8", { fatal: false }).decode(decodePDFRawStream(meta).decode());
+        const m = /<dc:title[\s\S]*?<rdf:li[^>]*>([\s\S]*?)<\/rdf:li>/i.exec(xml);
+        if (m?.[1]) title = m[1].trim();
+      } catch {
+        // ignore unreadable XMP stream
+      }
+    }
+  }
+  const vp = doc.catalog.lookupMaybe(PDFName.of("ViewerPreferences"), PDFDict);
+  const displayDocTitle = vp?.get(PDFName.of("DisplayDocTitle"))?.toString() === "true";
+  return { lang, title, displayDocTitle };
+}
+
+function readTooltipWithParent(doc: PDFDocument, widget: PDFDict): string | null {
+  const direct = text(widget.get(PDFName.of("TU")));
+  if (direct) return direct;
+  let node: PDFDict | undefined = widget;
+  const seen = new Set<PDFDict>();
+  while (node && !seen.has(node)) {
+    seen.add(node);
+    const parent: PDFDict | undefined = doc.context.lookupMaybe(node.get(PDFName.of("Parent")), PDFDict);
+    if (!parent) break;
+    const inherited = text(parent.get(PDFName.of("TU")));
+    if (inherited) return inherited;
+    node = parent;
+  }
+  return null;
+}
+
+function readFieldTypeWithParent(doc: PDFDocument, widget: PDFDict): string | undefined {
+  let node: PDFDict | undefined = widget;
+  const seen = new Set<PDFDict>();
+  while (node && !seen.has(node)) {
+    seen.add(node);
+    const ft = node.get(PDFName.of("FT"))?.toString().replace(/^\//, "");
+    if (ft) return ft;
+    node = doc.context.lookupMaybe(node.get(PDFName.of("Parent")), PDFDict);
+  }
+  return undefined;
+}
+
+function readRect4(doc: PDFDocument, widget: PDFDict): [number, number, number, number] | undefined {
+  const raw = doc.context.lookup(widget.get(PDFName.of("Rect")));
+  if (!(raw instanceof PDFArray) || raw.size() < 4) return undefined;
+  const nums = [0, 1, 2, 3].map((idx) => Number(raw.get(idx)?.toString() ?? "NaN"));
+  return nums.every(Number.isFinite) ? [nums[0]!, nums[1]!, nums[2]!, nums[3]!] : undefined;
 }
 
 /** What `authorA11yMetadata` changed, for the sentence the user is shown. */
@@ -81,7 +149,15 @@ export async function readA11yFields(bytes: ArrayBuffer): Promise<A11yFieldState
     for (let k = 0; k < annots.size(); k++) {
       const a = doc.context.lookupMaybe(annots.get(k), PDFDict);
       if (a?.get(PDFName.of("Subtype"))?.toString() !== "/Widget") continue;
-      out.push({ name: fieldName(doc, a), label: text(a.get(PDFName.of("TU"))), page: i + 1 });
+      const ft = readFieldTypeWithParent(doc, a);
+      const rect = readRect4(doc, a);
+      out.push({
+        name: fieldName(doc, a),
+        label: readTooltipWithParent(doc, a),
+        page: i + 1,
+        ...(ft ? { fieldType: ft } : {}),
+        ...(rect ? { rect } : {}),
+      });
     }
   });
   return out;

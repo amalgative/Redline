@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { parsePageRange } from "../engine/export/pageOps";
+import { normalizePdfSheets, parsePageRange } from "../engine/export/pageOps";
+import { docRegistry, replaceDocumentBytes } from "../engine/documents/registry";
 import { conductor } from "../engine/conductor/conductor";
 import { SHEET_SIZES } from "../engine/pages/sheetSizes";
 import { Select } from "./common/Select";
@@ -49,6 +50,9 @@ const CUSTOM = "__custom__";
 
 export function PageSetupDialog({ open, docId, pageCount, currentPage, onClose }: Props) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const [mode, setMode] = useState<"crop" | "normalize">("crop");
+  const [normMode, setNormMode] = useState<"fit" | "pad">("fit");
+  const [normForceLandscape, setNormForceLandscape] = useState(false);
   const [range, setRange] = useState("");
   const [sizeId, setSizeId] = useState<string>(KEEP);
   const [orientation, setOrientation] = useState<"portrait" | "landscape">("portrait");
@@ -130,10 +134,51 @@ export function PageSetupDialog({ open, docId, pageCount, currentPage, onClose }
 
   if (!open) return null;
 
-  const willChange = !!preview && preview.resized + preview.rotated > 0;
+  const normSize = useMemo(() => {
+    if (sizeId === CUSTOM) {
+      const w = Number(customW);
+      const h = Number(customH);
+      return w >= 8 && h >= 8 ? { w, h } : null;
+    }
+    const found = SHEET_SIZES.find((s) => s.id === sizeId) ?? SHEET_SIZES[0];
+    if (!found) return null;
+    const isLand = orientation === "landscape";
+    const lo = Math.min(found.width, found.height);
+    const hi = Math.max(found.width, found.height);
+    return isLand ? { w: hi, h: lo } : { w: lo, h: hi };
+  }, [sizeId, customW, customH, orientation]);
+
+  const willChange =
+    mode === "normalize"
+      ? !!docId && indices.length > 0 && !!normSize
+      : !!preview && preview.resized + preview.rotated > 0;
 
   const submit = async () => {
-    if (!willChange || busy) return;
+    if (!willChange || busy || !docId) return;
+    if (mode === "normalize") {
+      if (!normSize) return;
+      setBusy(true);
+      setError("");
+      try {
+        const srcBuf = docRegistry.get(docId)?.pdfBytes;
+        if (!srcBuf) throw new Error("Document bytes are not available for normalization.");
+        const outBytes = await normalizePdfSheets(new Uint8Array(srcBuf), {
+          targetWidthPt: normSize.w,
+          targetHeightPt: normSize.h,
+          mode: normMode,
+          forceLandscape: normForceLandscape,
+          pages: indices,
+        });
+        const ab = outBytes.buffer.slice(outBytes.byteOffset, outBytes.byteOffset + outBytes.byteLength) as ArrayBuffer;
+        await replaceDocumentBytes(docId, ab);
+        onClose();
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     setBusy(true);
     // ⚠ Same again: a failed apply returns `{ok:false}` rather than throwing, so
     // closing on anything but an explicit success would dismiss the dialog as
@@ -167,6 +212,27 @@ export function PageSetupDialog({ open, docId, pageCount, currentPage, onClose }
           <strong>Page Setup</strong>
         </header>
         <div className="modal-body">
+          <div className="pnl-sig-tabs" role="tablist" aria-label="Page Setup mode">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "crop"}
+              className={`tool${mode === "crop" ? " sel" : ""}`}
+              onClick={() => { setMode("crop"); setError(""); }}
+            >
+              Crop / Rotate
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "normalize"}
+              className={`tool${mode === "normalize" ? " sel" : ""}`}
+              data-testid="ps-normalize-mode"
+              onClick={() => { setMode("normalize"); setError(""); }}
+            >
+              Normalize &amp; Scale (pdf-lib)
+            </button>
+          </div>
           <p className="hint">
             Set the size and rotation of pages. The document has <strong>{pageCount}</strong>{" "}
             {pageCount === 1 ? "page" : "pages"}.
@@ -224,32 +290,60 @@ export function PageSetupDialog({ open, docId, pageCount, currentPage, onClose }
             </label>
           )}
 
-          <label className="frow">
-            <span>Rotation</span>
-            <Select<string>
-              value={rotate === null ? KEEP : String(rotate)}
-              ariaLabel="Rotation"
-              onChange={(v) => setRotate(v === KEEP ? null : (Number(v) as Rotation))}
-              options={[
-                { value: KEEP, label: "Leave unchanged" },
-                { value: "0", label: "0° (upright)" },
-                { value: "90", label: "90° clockwise" },
-                { value: "180", label: "180°" },
-                { value: "270", label: "270° clockwise" },
-              ]}
-            />
-          </label>
+          {mode === "normalize" ? (
+            <>
+              <label className="frow">
+                <span>Scaling</span>
+                <Select<"fit" | "pad">
+                  value={normMode}
+                  ariaLabel="Normalization scaling mode"
+                  onChange={setNormMode}
+                  options={[
+                    { value: "fit", label: "Fit proportionally (enlarge or shrink)" },
+                    { value: "pad", label: "Pad / center (shrink only if larger)" },
+                  ]}
+                />
+              </label>
+              <label className="pnl-check">
+                <input
+                  type="checkbox"
+                  checked={normForceLandscape}
+                  onChange={(e) => setNormForceLandscape(e.target.checked)}
+                />
+                Force landscape sheet orientation
+              </label>
+              <p className="hint">
+                Embeds selected sheets onto uniform {normSize ? `${Math.round(normSize.w)}×${Math.round(normSize.h)} pt` : "target"} pages via pdf-lib (supports both enlarging and shrinking).
+              </p>
+            </>
+          ) : (
+            <label className="frow">
+              <span>Rotation</span>
+              <Select<string>
+                value={rotate === null ? KEEP : String(rotate)}
+                ariaLabel="Rotation"
+                onChange={(v) => setRotate(v === KEEP ? null : (Number(v) as Rotation))}
+                options={[
+                  { value: KEEP, label: "Leave unchanged" },
+                  { value: "0", label: "0° (upright)" },
+                  { value: "90", label: "90° clockwise" },
+                  { value: "180", label: "180°" },
+                  { value: "270", label: "270° clockwise" },
+                ]}
+              />
+            </label>
+          )}
 
           {/* ⚠⚠ The honest part. A size larger than the source cannot be applied,
               and this says so per page BEFORE Apply, naming what the sheet
               actually is — on a mixed set the answer differs sheet by sheet. */}
-          {preview && (
+          {mode === "crop" && preview && (
             <p className="hint">
               {indices.length} {indices.length === 1 ? "page" : "pages"} selected — {preview.summary}.
             </p>
           )}
-          {preview && preview.refused.length > 0 && (
-            <div className="hint" style={{ color: "var(--danger)" }}>
+          {mode === "crop" && preview && preview.refused.length > 0 && (
+            <div className="hint warn">
               <strong>
                 {preview.refused.length} {preview.refused.length === 1 ? "page" : "pages"} cannot take that size.
               </strong>{" "}
@@ -267,7 +361,7 @@ export function PageSetupDialog({ open, docId, pageCount, currentPage, onClose }
           )}
           {!indices.length && <p className="hint">Enter a valid page range.</p>}
           {error && (
-            <p className="hint" style={{ color: "var(--danger)" }}>
+            <p className="hint warn">
               {error}
             </p>
           )}

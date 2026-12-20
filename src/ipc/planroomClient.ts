@@ -69,6 +69,7 @@ import {
   type HuddleChatPostRequest,
 } from "./huddleProtocol";
 import { defaultTransport, isSha256Hex, reasonOf, sha256Hex, type HttpReply, type HttpTransport, type Result } from "./huddleClient";
+import { RESUMABLE_THRESHOLD_BYTES, resumableUpload, type UploadTransferDiagnostics } from "./resumableUpload";
 
 /* ── words ─────────────────────────────────────────────────────────────────── */
 
@@ -89,6 +90,60 @@ export function planroomJoinRefusalMessage(reason: PlanroomJoinRefusal | string,
 }
 
 const isExpired = (r: HttpReply): boolean => r.status === 401 && /expired/i.test(reasonOf(r.json));
+
+export type UploadProgressFn = (fraction: number, loaded?: number, total?: number | null) => void;
+
+export type UploadFailureKind = "quota" | "conflict" | "network" | "other";
+
+export interface UploadFailureInfo {
+  readonly kind: UploadFailureKind;
+  readonly hint: string;
+  readonly retryable: boolean;
+}
+
+/** Classify a Plan Room upload failure into actionable quota/conflict/network recovery guidance. */
+export function classifyUploadFailure(status: number, message: string): UploadFailureInfo {
+  const m = message.toLowerCase();
+  if (status === 413 || /413|too large|payload|quota|storage limit|exceeds/i.test(m)) {
+    const isStorageCap = /storage quota|amed_max_storage_mb|disk|room storage/i.test(m);
+    return {
+      kind: "quota",
+      hint: isStorageCap
+        ? "Server-wide storage quota reached (AMED_MAX_STORAGE_MB). Ask your server admin to run orphan blob GC (/admin/blobs/gc) or raise the storage cap."
+        : "File exceeds the server single-file upload limit (AMED_MAX_PDF_MB). Split large drawings or lower resolution before uploading.",
+      retryable: false,
+    };
+  }
+  if (status === 409 || /already exists|checked out|conflict|409/i.test(m)) {
+    return {
+      kind: "conflict",
+      hint: "A naming or lock conflict prevented this upload. Rename the file or verify check-out status, then retry.",
+      retryable: false,
+    };
+  }
+  if (status === 0 || status === 502 || status === 503 || status === 504 || /network|timeout|failed to fetch|econn/i.test(m)) {
+    return {
+      kind: "network",
+      hint: "Connection interrupted during upload. Check your network/server connection and use Retry.",
+      retryable: true,
+    };
+  }
+  return {
+    kind: "other",
+    hint: "Upload refused by the server. Review the message above before retrying.",
+    retryable: true,
+  };
+}
+
+/** Format byte progress cleanly for Plan Room upload bars. */
+export function formatUploadBytes(loaded?: number, total?: number | null): string {
+  if (loaded === undefined || !Number.isFinite(loaded)) return "";
+  const fmt = (b: number) => (b >= 1024 * 1024 ? `${(b / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+  if (total !== undefined && total !== null && Number.isFinite(total) && total > 0) {
+    return `${fmt(loaded)} / ${fmt(total)}`;
+  }
+  return fmt(loaded);
+}
 
 /** A refusal in the server's own words. ⚠ The server's `reason` IS the sentence for a lock. */
 function refusal<T>(r: HttpReply, prefix = ""): Result<T> {
@@ -334,8 +389,40 @@ export class PlanroomSession {
    * Add a PDF as a new file, version 1 (§64.1). ⚠ The sha256 goes with it; a mismatch is 422 and
    * nothing is stored. The server mints the file id; a name already in the folder is 409.
    */
-  async addFile(folder: string, name: string, pdf: Uint8Array, opts: { note?: string; onProgress?: (f: number) => void } = {}): Promise<Result<{ fileId: string; folder: string; name: string; version: number; pdfHash: string; bytes: number }>> {
+  async addFile(
+    folder: string,
+    name: string,
+    pdf: Uint8Array,
+    opts: { note?: string; onProgress?: UploadProgressFn; resumable?: boolean; signal?: AbortSignal; onDiagnostics?: (diag: UploadTransferDiagnostics) => void } = {},
+  ): Promise<Result<{ fileId: string; folder: string; name: string; version: number; pdfHash: string; bytes: number }>> {
     const sha256 = await sha256Hex(pdf);
+    if (opts.resumable || pdf.byteLength >= RESUMABLE_THRESHOLD_BYTES) {
+      const up = await resumableUpload({
+        baseUrl: this.base,
+        bearerToken: this.join.ticket,
+        target: "planroom",
+        targetId: this.planroomId,
+        bytes: pdf,
+        sha256,
+        folder,
+        name,
+        ...(opts.note ? { note: opts.note } : {}),
+        ...(opts.signal ? { signal: opts.signal } : {}),
+        ...(opts.onProgress ? { onProgress: opts.onProgress } : {}),
+        transport: this.http,
+      });
+      if (up.kind === "completed") {
+        opts.onDiagnostics?.(up.diagnostics);
+        const f = PlanroomFileSummarySchema.pick({ fileId: true, folder: true, name: true }).passthrough().safeParse(up.reply.json);
+        if (f.success) return { ok: true, value: up.reply.json as { fileId: string; folder: string; name: string; version: number; pdfHash: string; bytes: number } };
+        return { ok: false, status: up.reply.status, reason: "bad-reply", message: `${name}: the server's reply could not be read.` };
+      }
+      if (up.kind === "failed") {
+        if (up.diagnostics) opts.onDiagnostics?.(up.diagnostics);
+        if (up.reply) return refusal(up.reply, `${name}: `);
+        return { ok: false, status: 0, reason: "network", message: `${name}: ${up.message}` };
+      }
+    }
     const q = new URLSearchParams({ folder, name, sha256, ...(opts.note ? { note: opts.note } : {}) });
     const r = await this.call({ method: "PUT", path: this.p(`/files?${q.toString()}`), bytes: pdf, ...(opts.onProgress ? { onProgress: opts.onProgress } : {}) });
     if (r.status === 201) {
@@ -365,8 +452,34 @@ export class PlanroomSession {
    * Check in new bytes — the next version and the lock released, in one transaction. Identical
    * bytes make NO version (`unchanged: true`, lock released): a version means the drawing changed.
    */
-  async checkin(fileId: string, pdf: Uint8Array, opts: { note?: string; onProgress?: (f: number) => void } = {}): Promise<Result<{ version: number | null; unchanged: boolean; file: PlanroomFileSummary }>> {
+  async checkin(
+    fileId: string,
+    pdf: Uint8Array,
+    opts: { note?: string; onProgress?: UploadProgressFn; resumable?: boolean; signal?: AbortSignal } = {},
+  ): Promise<Result<{ version: number | null; unchanged: boolean; file: PlanroomFileSummary }>> {
     const sha256 = await sha256Hex(pdf);
+    if (opts.resumable || pdf.byteLength >= RESUMABLE_THRESHOLD_BYTES) {
+      const up = await resumableUpload({
+        baseUrl: this.base,
+        bearerToken: this.join.ticket,
+        target: "planroom-checkin",
+        targetId: this.planroomId,
+        fileId,
+        bytes: pdf,
+        sha256,
+        ...(opts.note ? { note: opts.note } : {}),
+        ...(opts.signal ? { signal: opts.signal } : {}),
+        ...(opts.onProgress ? { onProgress: opts.onProgress } : {}),
+        transport: this.http,
+      });
+      if (up.kind === "completed") {
+        return { ok: true, value: up.reply.json as { version: number | null; unchanged: boolean; file: PlanroomFileSummary } };
+      }
+      if (up.kind === "failed") {
+        if (up.reply) return refusal(up.reply);
+        return { ok: false, status: 0, reason: "network", message: up.message };
+      }
+    }
     const q = new URLSearchParams({ sha256, ...(opts.note ? { note: opts.note } : {}) });
     const r = await this.call({ method: "PUT", path: this.f(fileId, `/checkin?${q.toString()}`), bytes: pdf, ...(opts.onProgress ? { onProgress: opts.onProgress } : {}) });
     return r.status === 200 ? { ok: true, value: r.json as { version: number | null; unchanged: boolean; file: PlanroomFileSummary } } : refusal(r);

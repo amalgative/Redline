@@ -14,11 +14,49 @@ import { createPdfFromInputs } from "../export/createFromFiles";
 import { bakeOutlines } from "../export/exportPdf";
 import { winAnsiSafe } from "../export/winAnsi";
 import type { OutlineNode } from "../render/PdfRenderer";
+import type { SubmittalReviewAction } from "../symbols/submittalStamps";
+
+export type OmBinderCategory =
+  | "as-built"
+  | "om-manual"
+  | "warranty"
+  | "commissioning"
+  | "spare-parts"
+  | "product-data";
+
+export const OM_CATEGORY_LABELS: Record<OmBinderCategory, string> = {
+  "as-built": "As-Built Drawings",
+  "om-manual": "O&M Manuals",
+  warranty: "Warranties",
+  commissioning: "Commissioning Reports",
+  "spare-parts": "Spare Parts Lists",
+  "product-data": "Product Data",
+};
+
+export interface SubmittalTransmittalOptions {
+  includeTransmittalCover?: boolean;
+  to?: string;
+  from?: string;
+  contractNo?: string;
+  submittalDate?: string;
+  reviewAction?: SubmittalReviewAction;
+  reviewerName?: string;
+  reviewerComments?: string;
+}
+
+export interface OmBinderMetadata {
+  buildingName?: string;
+  ownerName?: string;
+  warrantyStartDate?: string;
+  includeReturnToTocLinks?: boolean;
+}
 
 export interface SubmittalItem {
   name: string;
   title: string;
   specSection?: string;
+  category?: OmBinderCategory;
+  equipmentTag?: string;
   bytes: Uint8Array;
 }
 
@@ -26,6 +64,9 @@ export interface SubmittalOptions {
   projectTitle: string;
   submittalNumber?: string;
   preparedBy?: string;
+  binderMode?: "submittal" | "om-turnover";
+  transmittal?: SubmittalTransmittalOptions;
+  omMetadata?: OmBinderMetadata;
   includeCover?: boolean;
   includeToc?: boolean;
   includeFooters?: boolean;
@@ -120,7 +161,14 @@ export async function buildSubmittalPackage(opts: SubmittalOptions): Promise<Sub
     throw new Error("Add at least one file to build a submittal package.");
   }
 
-  const normalizedSources: { name: string; title: string; specSection?: string; bytes: Uint8Array }[] = [];
+  const normalizedSources: {
+    name: string;
+    title: string;
+    specSection?: string;
+    category?: OmBinderCategory;
+    equipmentTag?: string;
+    bytes: Uint8Array;
+  }[] = [];
   for (const item of opts.items) {
     let pdfBytes = item.bytes;
     if (!isPdfBytes(item.name, item.bytes)) {
@@ -137,6 +185,8 @@ export async function buildSubmittalPackage(opts: SubmittalOptions): Promise<Sub
       name: item.name,
       title: item.title.trim() || item.name.replace(/\.[^.]+$/, ""),
       specSection: item.specSection?.trim() || undefined,
+      category: item.category,
+      equipmentTag: item.equipmentTag?.trim() || undefined,
       bytes: pdfBytes,
     });
   }
@@ -159,6 +209,8 @@ export async function buildSubmittalPackage(opts: SubmittalOptions): Promise<Sub
   const activeSections: {
     title: string;
     specSection?: string;
+    category?: OmBinderCategory;
+    equipmentTag?: string;
     name: string;
     bodyStart: number;
     pageCount: number;
@@ -172,6 +224,8 @@ export async function buildSubmittalPackage(opts: SubmittalOptions): Promise<Sub
       activeSections.push({
         title: src.title,
         specSection: src.specSection,
+        category: src.category,
+        equipmentTag: src.equipmentTag,
         name: src.name,
         bodyStart: bodyCursor,
         pageCount: pages,
@@ -184,9 +238,12 @@ export async function buildSubmittalPackage(opts: SubmittalOptions): Promise<Sub
     throw new Error("No readable pages found in the selected submittal items.");
   }
 
+  const isOmMode = opts.binderMode === "om-turnover";
+  const includeTransmittal = Boolean(opts.transmittal?.includeTransmittalCover);
   const coverPages = includeCover ? 1 : 0;
+  const transmittalPages = includeTransmittal ? 1 : 0;
   const tocPages = includeToc ? Math.max(1, Math.ceil(activeSections.length / TOC_ROWS_PER_PAGE)) : 0;
-  const frontMatterCount = coverPages + tocPages;
+  const frontMatterCount = coverPages + transmittalPages + tocPages;
 
   const sectionOffsets: SubmittalSectionOffset[] = activeSections.map((s) => ({
     title: s.title,
@@ -196,10 +253,14 @@ export async function buildSubmittalPackage(opts: SubmittalOptions): Promise<Sub
     pageCount: s.pageCount,
   }));
 
-  // Insert cover + TOC pages at the front in order
+  // Insert cover + transmittal + TOC pages at the front in order
   let insertAt = 0;
   if (includeCover) {
     doc.insertPage(insertAt++, [LETTER_W, LETTER_H]);
+  }
+  const transmittalPageIdx = includeTransmittal ? insertAt++ : -1;
+  if (includeTransmittal) {
+    doc.insertPage(transmittalPageIdx, [LETTER_W, LETTER_H]);
   }
   const tocStartIdx = insertAt;
   for (let p = 0; p < tocPages; p++) {
@@ -219,7 +280,7 @@ export async function buildSubmittalPackage(opts: SubmittalOptions): Promise<Sub
     const cover = doc.getPage(0);
     cover.drawRectangle({ x: 0, y: LETTER_H - 96, width: LETTER_W, height: 96, color: rgb(0.11, 0.12, 0.15) });
     cover.drawRectangle({ x: 0, y: LETTER_H - 101, width: LETTER_W, height: 5, color: rgb(0.75, 0.12, 0.12) });
-    cover.drawText("SUBMITTAL PACKAGE", {
+    cover.drawText(isOmMode ? "O&M TURNOVER BINDER" : "SUBMITTAL PACKAGE", {
       x: 54,
       y: LETTER_H - 48,
       size: 13,
@@ -240,8 +301,11 @@ export async function buildSubmittalPackage(opts: SubmittalOptions): Promise<Sub
       cover.drawText(winAnsiSafe(value), { x: 180, y: metaY, size: 11, font: regular, color: rgb(0.12, 0.13, 0.16) });
       metaY -= 24;
     };
-    if (submittalNumber) drawMeta("SUBMITTAL NO.", submittalNumber);
+    if (submittalNumber) drawMeta(isOmMode ? "BINDER NO." : "SUBMITTAL NO.", submittalNumber);
     if (preparedBy) drawMeta("PREPARED BY", preparedBy);
+    if (isOmMode && opts.omMetadata?.buildingName) drawMeta("FACILITY", opts.omMetadata.buildingName);
+    if (isOmMode && opts.omMetadata?.ownerName) drawMeta("OWNER", opts.omMetadata.ownerName);
+    if (isOmMode && opts.omMetadata?.warrantyStartDate) drawMeta("WARRANTY START", opts.omMetadata.warrantyStartDate);
     drawMeta("DATE", dateLabel);
     drawMeta("SECTIONS", `${sectionOffsets.length}`);
     drawMeta("TOTAL PAGES", `${totalPages}`);
@@ -286,8 +350,82 @@ export async function buildSubmittalPackage(opts: SubmittalOptions): Promise<Sub
     }
   }
 
-  // Render Clickable Table of Contents
+  // Render Transmittal Cover Sheet (Track F3)
   let linksCreated = 0;
+  if (includeTransmittal && transmittalPageIdx >= 0) {
+    const tx = doc.getPage(transmittalPageIdx);
+    const trOpts = opts.transmittal ?? {};
+    tx.drawRectangle({ x: 48, y: LETTER_H - 96, width: LETTER_W - 96, height: 48, color: rgb(0.11, 0.12, 0.15) });
+    tx.drawText("SUBMITTAL TRANSMITTAL", { x: 62, y: LETTER_H - 78, size: 15, font: bold, color: rgb(1, 1, 1) });
+
+    let ty = LETTER_H - 122;
+    const drawPair = (label: string, val: string, xOffset = 54) => {
+      tx.drawText(label, { x: xOffset, y: ty, size: 9, font: bold, color: rgb(0.38, 0.4, 0.46) });
+      tx.drawText(truncateToFit(val || "—", 32), { x: xOffset + 82, y: ty, size: 10, font: regular, color: rgb(0.12, 0.13, 0.16) });
+    };
+    drawPair("TO:", trOpts.to || "");
+    drawPair("DATE:", trOpts.submittalDate || dateLabel, 320);
+    ty -= 20;
+    drawPair("FROM:", trOpts.from || preparedBy || "");
+    drawPair("CONTRACT:", trOpts.contractNo || "", 320);
+    ty -= 20;
+    drawPair("PROJECT:", projectTitle);
+    drawPair("REVIEWER:", trOpts.reviewerName || "", 320);
+    ty -= 28;
+
+    tx.drawRectangle({ x: 48, y: ty - 76, width: LETTER_W - 96, height: 84, borderColor: rgb(0.75, 0.12, 0.12), borderWidth: 1.5, color: rgb(0.985, 0.985, 0.99) });
+    tx.drawText("REVIEW ACTION", { x: 60, y: ty - 8, size: 9, font: bold, color: rgb(0.75, 0.12, 0.12) });
+    const actions: { id: SubmittalReviewAction; label: string }[] = [
+      { id: "approved", label: "Approved" },
+      { id: "approved-as-noted", label: "Approved as Noted" },
+      { id: "revise-and-resubmit", label: "Revise & Resubmit" },
+      { id: "rejected", label: "Rejected" },
+      { id: "for-record-only", label: "For Record Only" },
+    ];
+    let ax = 60;
+    let ay = ty - 28;
+    for (let i = 0; i < actions.length; i++) {
+      const act = actions[i]!;
+      const checked = trOpts.reviewAction === act.id;
+      tx.drawText(winAnsiSafe(`${checked ? "[X]" : "[ ]"} ${act.label}`), {
+        x: ax,
+        y: ay,
+        size: 9.5,
+        font: checked ? bold : regular,
+        color: checked ? rgb(0.75, 0.12, 0.12) : rgb(0.22, 0.24, 0.28),
+      });
+      ax += 170;
+      if (i === 2) {
+        ax = 60;
+        ay -= 20;
+      }
+    }
+    if (trOpts.reviewerComments?.trim()) {
+      tx.drawText(truncateToFit(`Comments: ${trOpts.reviewerComments.trim()}`, 82), {
+        x: 60,
+        y: ty - 66,
+        size: 8.5,
+        font: regular,
+        color: rgb(0.2, 0.22, 0.26),
+      });
+    }
+
+    let ry = ty - 104;
+    tx.drawText("TRANSMITTED ITEMS", { x: 54, y: ry, size: 9, font: bold, color: rgb(0.35, 0.37, 0.42) });
+    ry -= 18;
+    for (let i = 0; i < Math.min(activeSections.length, 16); i++) {
+      const sec = activeSections[i]!;
+      const off = sectionOffsets[i]!;
+      const line = `${i + 1}. ${sec.specSection ? `[${sec.specSection}] ` : ""}${sec.title}`;
+      tx.drawText(truncateToFit(line, 66), { x: 60, y: ry, size: 9, font: regular, color: rgb(0.12, 0.24, 0.5) });
+      tx.drawText(`p. ${off.startPage + 1}`, { x: 520, y: ry, size: 9, font: bold, color: rgb(0.3, 0.32, 0.38) });
+      attachLinkAnnotation(doc, transmittalPageIdx, [54, ry - 4, LETTER_W - 54, ry + 11], bodyPageRefs[sec.bodyStart]!);
+      linksCreated += 1;
+      ry -= 17;
+    }
+  }
+
+  // Render Clickable Table of Contents
   if (includeToc) {
     for (let tp = 0; tp < tocPages; tp++) {
       const pageIdx = tocStartIdx + tp;
@@ -335,7 +473,10 @@ export async function buildSubmittalPackage(opts: SubmittalOptions): Promise<Sub
           font: regular,
           color: rgb(0.25, 0.27, 0.32),
         });
-        toc.drawText(truncateToFit(sec.title, 48), {
+        const rowLabel = isOmMode && sec.category
+          ? `[${OM_CATEGORY_LABELS[sec.category]}] ${sec.title}${sec.equipmentTag ? ` (${sec.equipmentTag})` : ""}`
+          : sec.title;
+        toc.drawText(truncateToFit(rowLabel, 48), {
           x: 160,
           y: textY,
           size: 10,
@@ -355,6 +496,26 @@ export async function buildSubmittalPackage(opts: SubmittalOptions): Promise<Sub
         linksCreated += 1;
         rowTop = rowBottom;
       }
+    }
+  }
+
+  // Optional Return-to-TOC link annotations on each section's first page (O&M Turnover Binder)
+  if (includeToc && opts.omMetadata?.includeReturnToTocLinks) {
+    const tocRef = doc.getPage(tocStartIdx).ref;
+    for (const sec of sectionOffsets) {
+      const p = doc.getPage(sec.startPage);
+      const { width, height } = p.getSize();
+      const bx = width - 118;
+      const by = height - 24;
+      p.drawText(winAnsiSafe("← Back to TOC"), {
+        x: bx,
+        y: by,
+        size: 8,
+        font: bold,
+        color: rgb(0.1, 0.28, 0.58),
+      });
+      attachLinkAnnotation(doc, sec.startPage, [bx - 4, by - 4, width - 20, by + 12], tocRef);
+      linksCreated += 1;
     }
   }
 
@@ -381,17 +542,47 @@ export async function buildSubmittalPackage(opts: SubmittalOptions): Promise<Sub
     if (includeCover) {
       outlines.push({ title: "Cover Sheet", pageIndex: 0, bold: true, italic: false, children: [] });
     }
+    if (includeTransmittal && transmittalPageIdx >= 0) {
+      outlines.push({ title: "Transmittal Cover", pageIndex: transmittalPageIdx, bold: true, italic: false, children: [] });
+    }
     if (includeToc) {
       outlines.push({ title: "Table of Contents", pageIndex: tocStartIdx, bold: true, italic: false, children: [] });
     }
-    for (const sec of sectionOffsets) {
-      outlines.push({
-        title: sec.specSection ? `${sec.specSection} - ${sec.title}` : sec.title,
-        pageIndex: sec.startPage,
-        bold: false,
-        italic: false,
-        children: [],
-      });
+    if (isOmMode) {
+      const groups = new Map<string, OutlineNode[]>();
+      for (let i = 0; i < sectionOffsets.length; i++) {
+        const sec = sectionOffsets[i]!;
+        const src = activeSections[i]!;
+        const groupLabel = src.category ? OM_CATEGORY_LABELS[src.category] : "General";
+        const children = groups.get(groupLabel) ?? [];
+        children.push({
+          title: src.equipmentTag ? `${src.equipmentTag} - ${sec.title}` : sec.title,
+          pageIndex: sec.startPage,
+          bold: false,
+          italic: false,
+          children: [],
+        });
+        groups.set(groupLabel, children);
+      }
+      for (const [label, children] of groups.entries()) {
+        outlines.push({
+          title: label,
+          pageIndex: children[0]?.pageIndex ?? 0,
+          bold: true,
+          italic: false,
+          children,
+        });
+      }
+    } else {
+      for (const sec of sectionOffsets) {
+        outlines.push({
+          title: sec.specSection ? `${sec.specSection} - ${sec.title}` : sec.title,
+          pageIndex: sec.startPage,
+          bold: false,
+          italic: false,
+          children: [],
+        });
+      }
     }
     bakeOutlines(doc, outlines);
   }

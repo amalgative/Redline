@@ -136,8 +136,11 @@ export function paintFormFields(
   opts: {
     highlight: boolean;
     editMode: boolean;
+    showTabOrder?: boolean;
     hoveredId: string | null;
     selectedId: string | null;
+    selectedIds?: readonly string[];
+    guides?: readonly { orientation: "h" | "v"; pos: number }[];
     drag?: FormDragPreview | null;
     warnings?: Readonly<Record<string, { message: string }>>;
     canonToScreen: (x: number, y: number, page?: number) => Point;
@@ -145,13 +148,21 @@ export function paintFormFields(
 ): void {
   if (!fields.length) return;
   ctx.save();
+  const tabIndexById = new Map<string, number>();
+  if (opts.showTabOrder) {
+    for (const pg of shownPages) {
+      // Respect actual PDF /Annots tab order (`fields` array order) rather than re-sorting visually.
+      const ordered = fields.filter((x) => x.page === pg && !x.hidden && x.type !== "signature");
+      ordered.forEach((x, idx) => tabIndexById.set(x.id, idx + 1));
+    }
+  }
   for (const f of fields) {
     if (!shownPages.has(f.page) || f.hidden) continue;
     if (!opts.editMode && f.type === "signature") continue;
-    const isSel = opts.selectedId === f.id;
+    const isSel = opts.selectedId === f.id || (opts.selectedIds?.includes(f.id) ?? false);
     const isHover = opts.hoveredId === f.id;
     const hasWarn = Boolean(opts.warnings?.[f.name]);
-    if (!opts.highlight && !opts.editMode && !isHover && !isSel && !hasWarn) continue;
+    if (!opts.highlight && !opts.editMode && !opts.showTabOrder && !isHover && !isSel && !hasWarn) continue;
 
     const r = opts.drag?.fieldId === f.id ? opts.drag.rect : { x: f.x, y: f.y, width: f.width, height: f.height };
     const a = opts.canonToScreen(r.x, r.y, f.page);
@@ -181,6 +192,20 @@ export function paintFormFields(
       ctx.arc(sx + sw - 5, sy + 5, 3.5, 0, Math.PI * 2);
       ctx.fill();
     }
+    if (opts.showTabOrder) {
+      const num = tabIndexById.get(f.id);
+      if (num !== undefined) {
+        const label = String(num);
+        ctx.setLineDash([]);
+        ctx.font = "700 10px system-ui, sans-serif";
+        ctx.textBaseline = "middle";
+        const bw = Math.max(16, ctx.measureText(label).width + 8);
+        ctx.fillStyle = "#1d4ed8";
+        ctx.fillRect(sx, sy, bw, 14);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(label, sx + 4, sy + 7);
+      }
+    }
 
     if (opts.editMode && isSel) {
       ctx.setLineDash([]);
@@ -205,6 +230,31 @@ export function paintFormFields(
         ctx.strokeRect(sp.x - 3.5, sp.y - 3.5, 7, 7);
       }
     }
+  }
+  if (opts.guides?.length) {
+    ctx.save();
+    ctx.strokeStyle = "#10b981";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 3]);
+    const refPage = shownPages.values().next().value ?? 0;
+    for (const g of opts.guides) {
+      if (g.orientation === "v") {
+        const a = opts.canonToScreen(g.pos, 0, refPage);
+        const b = opts.canonToScreen(g.pos, 1000, refPage);
+        ctx.beginPath();
+        ctx.moveTo(a.x, 0);
+        ctx.lineTo(b.x, ctx.canvas.height);
+        ctx.stroke();
+      } else {
+        const a = opts.canonToScreen(0, g.pos, refPage);
+        const b = opts.canonToScreen(1000, g.pos, refPage);
+        ctx.beginPath();
+        ctx.moveTo(0, a.y);
+        ctx.lineTo(ctx.canvas.width, b.y);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
   }
   ctx.restore();
 }

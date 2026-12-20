@@ -4,20 +4,24 @@ import { confirmAction } from "../state/confirmStore";
 import { conductor } from "../engine/conductor/conductor";
 import { pickTextFile, saveTextViaPicker } from "../ipc/commands";
 import { parseMacro, unknownSteps } from "../engine/macro/macro";
-import { effectStepNote, macroBatchProblem } from "../engine/batch/batchMacro";
+import { dryRunMacroBatch, effectStepNote, macroBatchProblem, type MacroBatchDryRunReport } from "../engine/batch/batchMacro";
 import { daemonRefusedSteps } from "../engine/batch/hotFolder";
 import {
+  BUILTIN_MACRO_STARTERS,
   addMacroStep,
   deleteMacroStep,
   deleteSavedMacro,
   duplicateSavedMacro,
   moveMacroStep,
+  reorderMacroStep,
   saveMacroToLibrary,
   savedMacroToMacro,
+  toggleMacroStep,
   updateMacroStepParams,
   updateSavedMacro,
 } from "../engine/macro/scriptLibrary";
 import { Toggle } from "./common/Toggle";
+import { Select } from "./common/Select";
 import { useModalEscape } from "./useModalEscape";
 
 interface Props {
@@ -52,6 +56,8 @@ export function ScriptManagerDialog({ open, hasDoc, onClose, onRunBatch }: Props
   );
   const [editingStepIdx, setEditingStepIdx] = useState<number | null>(null);
   const [editingParamsJson, setEditingParamsJson] = useState<string>("{}");
+  const [dragStepIdx, setDragStepIdx] = useState<number | null>(null);
+  const [dryRun, setDryRun] = useState<MacroBatchDryRunReport | null>(null);
 
   const selected = savedMacros.find((m) => m.id === selectedId) ?? savedMacros[0] ?? null;
 
@@ -196,12 +202,12 @@ export function ScriptManagerDialog({ open, hasDoc, onClose, onRunBatch }: Props
 
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal modal-wide" role="dialog" aria-modal="true" aria-label="Script Manager" onClick={(e) => e.stopPropagation()}>
+      <div className="modal modal-wide modal-wide--auto" role="dialog" aria-modal="true" aria-label="Script Manager" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
           <strong>Script Manager</strong>
         </header>
-        <div className="modal-body">
-          <div className="frow" style={{ flexWrap: "wrap", gap: 8, paddingBottom: 8, borderBottom: "1px solid var(--border)" }}>
+        <div className="modal-body dlg-body">
+          <div className="dlg-toolbar dlg-section">
             {rec.recording ? (
               <>
                 <span className="hint">
@@ -209,11 +215,11 @@ export function ScriptManagerDialog({ open, hasDoc, onClose, onRunBatch }: Props
                 </span>
                 <input
                   type="text"
+                  className="pnl-inp dlg-grow"
                   value={recName}
                   aria-label="Recorded macro name"
                   placeholder="Script name…"
                   onChange={(e) => setRecName(e.target.value)}
-                  style={{ flex: 1, minWidth: 160 }}
                 />
                 <button className="btn" onClick={() => void stopRecording(false)}>
                   Stop &amp; Save
@@ -224,28 +230,60 @@ export function ScriptManagerDialog({ open, hasDoc, onClose, onRunBatch }: Props
               </>
             ) : (
               <>
-                <span className="hint" style={{ margin: 0, flex: 1 }}>
+                <span className="hint dlg-grow">
                   Record conductor edits (markup styles, transforms, headers, batches) into reusable multi-file scripts.
                 </span>
-                <button className="btn" onClick={() => void startRecording()}>
-                  ● Record New Script
-                </button>
-                <button className="tool" onClick={() => void importJson()}>
-                  Import .json…
-                </button>
+                <div className="dlg-row-inline--wrap">
+                  <button className="btn" onClick={() => void startRecording()}>
+                    ● Record New Script
+                  </button>
+                  <button
+                    type="button"
+                    className="tool"
+                    data-testid="script-new-blank-btn"
+                    onClick={() => {
+                      const saved = saveMacroToLibrary({ version: 1, name: "New Script", steps: [] });
+                      setSelectedId(saved.id);
+                      setDryRun(null);
+                      setStatus({ kind: "ok", text: "Created new blank script." });
+                    }}
+                  >
+                    + New Blank Script
+                  </button>
+                  <Select<string>
+                    value=""
+                    ariaLabel="Load starter script"
+                    onChange={(val) => {
+                      const idx = Number(val);
+                      if (!Number.isInteger(idx) || idx < 0 || idx >= BUILTIN_MACRO_STARTERS.length) return;
+                      const starter = BUILTIN_MACRO_STARTERS[idx]!;
+                      const saved = saveMacroToLibrary(starter);
+                      setSelectedId(saved.id);
+                      setDryRun(null);
+                      setStatus({ kind: "ok", text: `Loaded starter “${saved.name}”.` });
+                    }}
+                    options={[
+                      { value: "", label: "Starters…" },
+                      ...BUILTIN_MACRO_STARTERS.map((st, idx) => ({ value: String(idx), label: st.name })),
+                    ]}
+                  />
+                  <button className="tool" onClick={() => void importJson()}>
+                    Import .json…
+                  </button>
+                </div>
               </>
             )}
           </div>
 
           {status && (
-            <p className={`hint${status.kind === "warn" ? " warn" : ""}`} style={{ marginTop: 8 }}>
+            <p className={`hint${status.kind === "warn" ? " warn" : ""}`}>
               {status.text}
             </p>
           )}
 
-          <div className="combine-layout" style={{ marginTop: 8 }}>
+          <div className="combine-layout">
             <div>
-              <p className="hint" style={{ marginTop: 0 }}>
+              <p className="hint">
                 <strong>Saved Scripts ({savedMacros.length})</strong>
               </p>
               {savedMacros.length === 0 ? (
@@ -263,7 +301,7 @@ export function ScriptManagerDialog({ open, hasDoc, onClose, onRunBatch }: Props
                         <span className="combine-name">
                           {item.name}
                         </span>
-                        <span className="hint" style={{ margin: 0, fontSize: 11 }}>
+                        <span className="dlg-foot-meta">
                           {item.steps.length} step{item.steps.length === 1 ? "" : "s"}
                         </span>
                       </li>
@@ -273,11 +311,11 @@ export function ScriptManagerDialog({ open, hasDoc, onClose, onRunBatch }: Props
               )}
             </div>
 
-            <div className="combine-preview" style={{ alignItems: "stretch", textAlign: "left" }}>
+            <div className="dlg-card">
               {!selected || !macroObj ? (
                 <p className="hint">Select a saved script on the left to inspect steps, edit, or run it.</p>
               ) : (
-                <div style={{ width: "100%" }}>
+                <div className="dlg-body dlg-form">
                   <label className="frow">
                     <span>Name</span>
                     <input
@@ -305,7 +343,7 @@ export function ScriptManagerDialog({ open, hasDoc, onClose, onRunBatch }: Props
                     </p>
                   )}
 
-                  <div className="pnl-btnrow" style={{ margin: "10px 0", flexWrap: "wrap" }}>
+                  <div className="dlg-row-inline--wrap">
                     <button
                       className="btn"
                       disabled={!hasDoc || busy || selected.steps.length === 0 || unknown.length > 0}
@@ -325,6 +363,16 @@ export function ScriptManagerDialog({ open, hasDoc, onClose, onRunBatch }: Props
                     >
                       Run Batch…
                     </button>
+                    <button
+                      type="button"
+                      className="tool"
+                      data-testid="script-dry-run-btn"
+                      onClick={() => {
+                        setDryRun(dryRunMacroBatch(macroObj, ["Active document"], (n) => conductor.has(n)));
+                      }}
+                    >
+                      Dry Run
+                    </button>
                     <button className="tool" onClick={() => void exportSelected()}>Export .json</button>
                     <button
                       className="tool"
@@ -335,24 +383,32 @@ export function ScriptManagerDialog({ open, hasDoc, onClose, onRunBatch }: Props
                     >
                       Duplicate
                     </button>
-                    <button className="tool" onClick={() => void handleDelete()}>Delete</button>
+                    <button className="tool danger" onClick={() => void handleDelete()}>Delete</button>
                   </div>
 
+                  {dryRun && (
+                    <div className="dlg-card" data-testid="script-dry-run-report">
+                      <p className="hint" style={{ margin: 0 }}>
+                        <strong>Dry Run Preview:</strong> {dryRun.activeSteps.length} active step(s),{" "}
+                        {dryRun.skippedSteps.length} disabled
+                        {dryRun.unknownSteps.length ? `, ${dryRun.unknownSteps.length} unknown` : ""}
+                        {dryRun.effectSteps.length ? `, ${dryRun.effectSteps.length} non-undoable` : ""}.
+                      </p>
+                    </div>
+                  )}
                   <p className="hint"><strong>Steps ({selected.steps.length})</strong></p>
-                  <div className="pnl-btnrow" style={{ marginBottom: 8 }}>
-                    <select
-                      className="pnl-select"
-                      data-testid="macro-add-step-select"
-                      aria-label="Action to append to script"
-                      value={newStepAction}
-                      onChange={(e) => setNewStepAction(e.target.value)}
-                    >
-                      {(actionOptions.length > 0 ? actionOptions : [{ name: "page.rotate", title: "Rotate Page" }]).map((a) => (
-                        <option key={a.name} value={a.name}>
-                          {a.name}
-                        </option>
-                      ))}
-                    </select>
+                  <div className="dlg-row-inline">
+                    <div className="dlg-grow">
+                      <Select<string>
+                        value={newStepAction}
+                        ariaLabel="Action to append to script"
+                        onChange={setNewStepAction}
+                        options={(actionOptions.length > 0 ? actionOptions : [{ name: "page.rotate", title: "Rotate Page" }]).map((a) => ({
+                          value: a.name,
+                          label: a.name,
+                        }))}
+                      />
+                    </div>
                     <button
                       type="button"
                       className="tool"
@@ -368,18 +424,40 @@ export function ScriptManagerDialog({ open, hasDoc, onClose, onRunBatch }: Props
                   {selected.steps.length === 0 ? (
                     <p className="hint">This script has no steps.</p>
                   ) : (
-                    <ol className="pnl-list" style={{ maxHeight: 220, overflowY: "auto" }}>
-                      {selected.steps.map((st, idx) => (
-                        <li key={`${idx}-${st.name}`} style={{ marginBottom: 6 }}>
-                          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                            <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={JSON.stringify(st.params ?? {})}>
-                              <strong>{idx + 1}. {st.name}</strong>
-                              {st.params !== undefined && (
-                                <span className="hint" style={{ marginLeft: 6, fontSize: 11 }}>
-                                  {JSON.stringify(st.params)}
-                                </span>
-                              )}
-                            </span>
+                    <div className="dlg-scroll">
+                      <ol className="pnl-list" style={{ listStyle: "none", paddingLeft: 0 }}>
+                        {selected.steps.map((st, idx) => (
+                          <li
+                            key={`${idx}-${st.name}`}
+                            draggable
+                            onDragStart={() => setDragStepIdx(idx)}
+                            onDragOver={(e) => e.preventDefault()}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              if (dragStepIdx !== null && dragStepIdx !== idx) {
+                                reorderMacroStep(selected.id, dragStepIdx, idx);
+                              }
+                              setDragStepIdx(null);
+                            }}
+                            onDragEnd={() => setDragStepIdx(null)}
+                            style={st.disabled ? { opacity: 0.55 } : undefined}
+                          >
+                            <div className="dlg-row-inline">
+                              <input
+                                type="checkbox"
+                                checked={!st.disabled}
+                                aria-label={`Enable step ${idx + 1} (${st.name})`}
+                                onChange={() => toggleMacroStep(selected.id, idx)}
+                              />
+                              <span className="dlg-grow pnl-text-ellipsis" title={JSON.stringify(st.params ?? {})}>
+                                <strong>{idx + 1}. {st.name}</strong>
+                                {st.disabled ? " (skipped)" : ""}
+                                {st.params !== undefined && (
+                                  <span className="dlg-foot-meta">
+                                    {" "}{JSON.stringify(st.params)}
+                                  </span>
+                                )}
+                              </span>
                             <button
                               type="button"
                               className="tool"
@@ -427,15 +505,15 @@ export function ScriptManagerDialog({ open, hasDoc, onClose, onRunBatch }: Props
                             </button>
                           </div>
                           {editingStepIdx === idx && (
-                            <div style={{ marginTop: 4 }}>
+                            <div className="dlg-body">
                               <textarea
                                 rows={3}
-                                style={{ width: "100%", fontFamily: "monospace", fontSize: 11 }}
+                                className="dlg-textarea"
                                 aria-label={`Step ${idx + 1} JSON params`}
                                 value={editingParamsJson}
                                 onChange={(e) => setEditingParamsJson(e.target.value)}
                               />
-                              <div className="pnl-btnrow" style={{ marginTop: 4 }}>
+                              <div className="dlg-row-inline">
                                 <button
                                   type="button"
                                   className="tool"
@@ -465,7 +543,8 @@ export function ScriptManagerDialog({ open, hasDoc, onClose, onRunBatch }: Props
                           )}
                         </li>
                       ))}
-                    </ol>
+                      </ol>
+                    </div>
                   )}
                 </div>
               )}

@@ -442,6 +442,12 @@ export class SymbolTool implements Tool {
     const state = useSceneStore.getState();
     const group = state.activeStampGroup;
     if (group) {
+      if (group.promptFields?.length && ctx.beginPromptedStamp) {
+        this.a = this.b = null;
+        ctx.beginPromptedStamp({ at: p, tool: group });
+        ctx.requestRedrawGhost();
+        return;
+      }
       const ms = groupStampMarkups(ctx, p, group);
       this.a = this.b = null;
       if (ms.length) {

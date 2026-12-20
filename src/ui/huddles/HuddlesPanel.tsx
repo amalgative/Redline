@@ -420,13 +420,27 @@ function OpenHuddle() {
             <span>{a.name}</span>
             <span className="hint">{roleLabel(a.role)}</span>
             {/* ⚠⚠ §63.9 — the badge IS the honesty; never hide it for "unverified". */}
-            <span
-              className={a.verified || a.role === "host" ? "huddle-badge-verified" : "huddle-badge-guest"}
-              data-testid="huddle-person-verified"
-              title={personProof(a.role, a.verified)}
-            >
-              {a.role === "host" ? "Host key" : a.verified ? "Verified" : "Unverified"}
-            </span>
+            {(() => {
+              const roleSrc = (a as unknown as { roleSource?: string }).roleSource;
+              const isOidcGroup = roleSrc === "oidc-group" || roleSrc === "oidc_group";
+              const badgeText =
+                a.role === "host"
+                  ? "Host key"
+                  : isOidcGroup
+                    ? "OIDC Group Role"
+                    : a.verified
+                      ? "Verified"
+                      : "Unverified";
+              return (
+                <span
+                  className={a.verified || a.role === "host" || isOidcGroup ? "huddle-badge-verified" : "huddle-badge-guest"}
+                  data-testid="huddle-person-verified"
+                  title={personProof(a.role, a.verified, roleSrc)}
+                >
+                  {badgeText}
+                </span>
+              );
+            })()}
             {/* §63.5 — what they are looking at. */}
             {lookingLabel(a.looking, docs) ? (
               a.looking ? (
@@ -587,7 +601,7 @@ function PresenterSection({ role }: { role: HuddleRole }) {
         ) : (
           <>
             <p className="hint" data-testid="huddle-presenter-name">{`${p.name} is presenting${p.page !== undefined ? ` — page ${p.page + 1}` : ""}.`}</p>
-            <div data-testid="huddle-follow" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <div data-testid="huddle-follow" className="pnl-row-wrap">
               <Toggle label={`Follow ${p.name}`} checked={following} onChange={(v) => void setFollowing(v).then((m) => setProblem(m))} />
               {following && (
                 <>

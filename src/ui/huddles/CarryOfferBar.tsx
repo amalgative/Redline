@@ -60,7 +60,7 @@ export function CarryOfferBar() {
           <button type="button" className="pnl-btn pnl-btn--sm" data-testid="carry-offer-go" disabled={busy} onClick={() => void go(offer, activeDocId)}>
             {busy ? "Connecting…" : "Bring the final markups into my copy…"}
           </button>
-          <button type="button" className="pnl-btn pnl-btn--sm" data-testid="carry-offer-dismiss" onClick={() => dismissCarryOffer(activeDocId, offer.huddleId, offer.docId)}>Not now</button>
+          <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="carry-offer-dismiss" onClick={() => dismissCarryOffer(activeDocId, offer.huddleId, offer.docId)}>Not now</button>
           {problem ? <span className="menubar-error" data-testid="carry-offer-problem">{problem}</span> : null}
         </div>
       ) : null}

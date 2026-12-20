@@ -58,7 +58,14 @@ async function auditOpenModal(label) {
 
 async function closeModal() {
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(180);
+  await page.waitForTimeout(250);
+  if ((await page.locator(".modal-backdrop").count()) > 0) {
+    const closeBtn = page.locator('.modal-backdrop button:has-text("Close"), .modal-backdrop button:has-text("Cancel")').first();
+    if (await closeBtn.isVisible().catch(() => false)) {
+      await closeBtn.click();
+      await page.waitForTimeout(200);
+    }
+  }
 }
 
 /* ── 1. ExportFormatDialog (.pptx) wide layout + full option label ───────── */

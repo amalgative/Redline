@@ -497,7 +497,7 @@ export const EXTRA_MESSAGES: Record<SupportedLocale, Record<ExtraMessageKey, str
   ]),
 };
 
-export const MENU_LABEL_TO_KEY: Readonly<Record<string, ExtraMessageKey>> = {
+export const MENU_LABEL_TO_KEY: Readonly<Record<string, ExtraMessageKey | import("./waveMessages").WaveMessageKey>> = {
   Folder: "panel.files",
   Pages: "panel.pages",
   Bookmarks: "panel.bookmarks",
@@ -560,4 +560,8 @@ export const MENU_LABEL_TO_KEY: Readonly<Record<string, ExtraMessageKey>> = {
   "Reset Sync Page Offsets": "status.resetOffsets",
   "Compare Aligned Pages…": "status.compareAligned",
   "Overlay Aligned Pages": "status.overlayAligned",
+  "Request Signatures…": "sigreq.title",
+  "Build Submittal Package…": "submittal.title",
+  "Title-Block Sheet Naming Wizard…": "tbw.title",
+  "Slip Sheet…": "batch.slip",
 };

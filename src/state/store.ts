@@ -48,11 +48,14 @@ interface AppStore {
   noticeAction: "reload" | null;
   /** Active non-blocking progress banner for long-running OCR / Batch / Export jobs. */
   jobProgress: JobProgress | null;
+  /** Live viewport Total Area Coverage (TAC) heatmap overlay state. */
+  tacOverlay: { enabled: boolean; limitPct: number };
   setViewport: (vp: ViewportState) => void;
   setLoading: (loading: boolean) => void;
   setError: (error: string | null) => void;
   setNotice: (notice: string | null, action?: "reload" | null) => void;
   setJobProgress: (job: JobProgress | null) => void;
+  setTacOverlay: (next: Partial<{ enabled: boolean; limitPct: number }>) => void;
 }
 
 export const useAppStore = create<AppStore>((set) => ({
@@ -63,6 +66,7 @@ export const useAppStore = create<AppStore>((set) => ({
   errorAction: null,
   noticeAction: null,
   jobProgress: null,
+  tacOverlay: { enabled: false, limitPct: 300 },
   setViewport: (viewport) => set({ viewport }),
   setLoading: (loading) => set({ loading }),
   /* ⚠ Mapped HERE, once, rather than at each `catch`: every open, create and
@@ -74,4 +78,5 @@ export const useAppStore = create<AppStore>((set) => ({
       : set({ error, errorAction: null }),
   setNotice: (notice, action = null) => set({ notice, noticeAction: notice === null ? null : action }),
   setJobProgress: (jobProgress) => set({ jobProgress }),
+  setTacOverlay: (next) => set((s) => ({ tacOverlay: { ...s.tacOverlay, ...next } })),
 }));

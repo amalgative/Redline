@@ -17,6 +17,14 @@ import { bus } from "../../ipc/bus";
 import { useDockOrientation } from "./useDockOrientation";
 import { conductor } from "../../engine/conductor/conductor";
 import { PanelMenu, actionItem, usePanelMenu } from "./panelMenu";
+import { pickSaveAnyFile, writeFileBytes } from "../../ipc/commands";
+import {
+  BUILTIN_LAYER_PRESETS,
+  resolvePresetOcgVisibility,
+  serializeLayerPresetsJson,
+  useLayerPresetStore,
+  type LayerPreset,
+} from "../../state/layerPresetStore";
 
 /** Eye (visible) / eye-off (hidden) glyph. */
 function EyeIcon({ off }: { off: boolean }) {
@@ -87,6 +95,16 @@ export function LayersPanel({ api }: { api: DockviewPanelApi }) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [filter, setFilter] = useState("");
+  const customPresets = useLayerPresetStore((s) => s.presets);
+  const saveLayerPreset = useLayerPresetStore((s) => s.savePreset);
+  const importLayerPresetsJson = useLayerPresetStore((s) => s.importPresetsJson);
+  const allPresets = useMemo<LayerPreset[]>(
+    () => [...BUILTIN_LAYER_PRESETS, ...customPresets],
+    [customPresets],
+  );
+  const [presetId, setPresetId] = useState<string>(BUILTIN_LAYER_PRESETS[0]!.id);
+  const [presetNote, setPresetNote] = useState<string | null>(null);
+  const presetFileRef = useRef<HTMLInputElement>(null);
   /** Row context menu: viewport position + the layer it was opened on. */
   const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null);
 
@@ -235,6 +253,45 @@ export function LayersPanel({ api }: { api: DockviewPanelApi }) {
     });
   };
 
+  const applyLayerPreset = async (id: string) => {
+    const preset = allPresets.find((p) => p.id === id);
+    if (!preset) return;
+    let changedOcg = 0;
+    if (rt && ocgs && ocgs.length > 0) {
+      const updates = resolvePresetOcgVisibility(preset, ocgs);
+      if (updates.length > 0) {
+        const map = new Map(updates.map((u) => [u.id, u.visible]));
+        setOcgs((prev) => prev?.map((g) => (map.has(g.id) ? { ...g, visible: map.get(g.id)! } : g)) ?? prev);
+        for (const u of updates) {
+          await rt.renderer.setOptionalContentVisibility(u.id, u.visible);
+        }
+        bus.emit("raster:invalidated", { docId });
+        changedOcg = updates.length;
+      }
+    }
+    if (preset.markupLayerVisibility && docId) {
+      const cmds = layers
+        .filter((l) => preset.markupLayerVisibility![l.name] !== undefined && preset.markupLayerVisibility![l.name] !== l.visible)
+        .map((l) => new UpdateLayerCommand(docId, l.id, { visible: preset.markupLayerVisibility![l.name]! }));
+      if (cmds.length > 0) history.execute(new CompositeCommand(`Apply layer preset "${preset.name}"`, cmds));
+    }
+    setPresetNote(`Applied "${preset.name}"${changedOcg ? ` (${changedOcg} PDF layers)` : ""}.`);
+  };
+
+  const saveCurrentAsPreset = () => {
+    const ocgVisibility: Record<string, boolean> = {};
+    for (const g of ocgs ?? []) ocgVisibility[g.name] = g.visible;
+    const markupLayerVisibility: Record<string, boolean> = {};
+    for (const l of layers) markupLayerVisibility[l.name] = l.visible;
+    const saved = saveLayerPreset({
+      name: `Preset ${customPresets.length + 1}`,
+      ocgVisibility,
+      markupLayerVisibility,
+    });
+    setPresetId(saved.id);
+    setPresetNote(`Saved "${saved.name}".`);
+  };
+
   const bgItems: ContextMenuItem[] = [
     actionItem("layer.create", () => ({ docId, name: `Layer ${layers.length + 1}` }), {
       label: "New layer",
@@ -278,6 +335,83 @@ export function LayersPanel({ api }: { api: DockviewPanelApi }) {
         <button className="lyr-add" onClick={addLayer} title="Add layer" aria-label="Add layer">
           +
         </button>
+      </div>
+      <div className="pnl-search-opts" data-testid="layers-presets-bar">
+        <div className="pnl-toolbar">
+          <select
+            className="pnl-inp"
+            data-testid="layers-preset-select"
+            aria-label="Layer preset"
+            value={presetId}
+            onChange={(e) => setPresetId(e.target.value)}
+          >
+            {allPresets.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="pnl-btn2 pnl-btn2--sm"
+            data-testid="layers-preset-apply"
+            onClick={() => void applyLayerPreset(presetId)}
+          >
+            Apply
+          </button>
+        </div>
+        <div className="pnl-toolbar">
+          <button
+            type="button"
+            className="pnl-btn2 pnl-btn2--sm"
+            data-testid="layers-preset-save"
+            onClick={saveCurrentAsPreset}
+          >
+            Save
+          </button>
+          <button
+            type="button"
+            className="pnl-btn2 pnl-btn2--sm"
+            data-testid="layers-preset-export"
+            disabled={customPresets.length === 0}
+            onClick={() => {
+              void (async () => {
+                const out = await pickSaveAnyFile("layer-presets.amlayers.json");
+                if (!out) return;
+                await writeFileBytes(out, new TextEncoder().encode(serializeLayerPresetsJson(customPresets)), "application/json");
+                setPresetNote(`Exported ${customPresets.length} preset(s).`);
+              })();
+            }}
+          >
+            Export…
+          </button>
+          <input
+            ref={presetFileRef}
+            type="file"
+            accept=".json,.amlayers.json"
+            className="pnl-hidden-file"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (!f) return;
+              void f.text().then((txt) => {
+                const imported = importLayerPresetsJson(txt);
+                setPresetNote(
+                  imported ? `Imported ${imported.length} preset(s).` : "Invalid .amlayers.json file.",
+                );
+              });
+            }}
+          />
+          <button
+            type="button"
+            className="pnl-btn2 pnl-btn2--sm"
+            data-testid="layers-preset-import"
+            onClick={() => presetFileRef.current?.click()}
+          >
+            Import…
+          </button>
+        </div>
+        {presetNote && <div className="pnl-note" role="status" aria-live="polite">{presetNote}</div>}
       </div>
       {(layers.length + (ocgs?.length ?? 0)) >= 4 && (
         <div className="pnl-toolbar">

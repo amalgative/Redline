@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import {
   DEFAULT_SANITIZE_OPTIONS,
   analyzeForSanitize,
+  buildSanitizeDiff,
   sanitizePdf,
+  type SanitizeDiffRow,
   type SanitizeFinding,
   type SanitizeOptionId,
   type SanitizeOptions,
@@ -31,6 +33,7 @@ export function SanitizeDialog({ open, documentName, bytes, onClose, onSave }: P
   const [options, setOptions] = useState<SanitizeOptions>(DEFAULT_SANITIZE_OPTIONS);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<SanitizeResult | null>(null);
+  const [diffRows, setDiffRows] = useState<SanitizeDiffRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const started = useRef(false);
@@ -42,6 +45,7 @@ export function SanitizeDialog({ open, documentName, bytes, onClose, onSave }: P
     if (started.current) return;
     started.current = true;
     setResult(null);
+    setDiffRows(null);
     setError(null);
     setFindings(null);
     setOptions(DEFAULT_SANITIZE_OPTIONS);
@@ -58,6 +62,7 @@ export function SanitizeDialog({ open, documentName, bytes, onClose, onSave }: P
 
   const toggle = (id: SanitizeOptionId) => {
     setResult(null);
+    setDiffRows(null);
     setOptions((o) => ({ ...o, [id]: !o[id] }));
   };
 
@@ -68,6 +73,11 @@ export function SanitizeDialog({ open, documentName, bytes, onClose, onSave }: P
     try {
       const res = await sanitizePdf(bytes.slice(0), options);
       setResult(res);
+      if (findings) {
+        const afterAb = res.bytes.buffer.slice(res.bytes.byteOffset, res.bytes.byteOffset + res.bytes.byteLength) as ArrayBuffer;
+        const afterFindings = await analyzeForSanitize(afterAb);
+        setDiffRows(buildSanitizeDiff(findings, afterFindings));
+      }
     } catch (e) {
       setError(describeWriteFailure(e));
     } finally {
@@ -133,6 +143,28 @@ export function SanitizeDialog({ open, documentName, bytes, onClose, onSave }: P
                 </>
               ) : (
                 <>No matching hidden data was present to remove.</>
+              )}
+              {diffRows && diffRows.length > 0 && (
+                <table className="pnl-list" data-testid="sanitize-diff-table" style={{ width: "100%", marginTop: 8, fontSize: 12 }}>
+                  <thead>
+                    <tr>
+                      <th align="left">Category</th>
+                      <th align="right">Before</th>
+                      <th align="right">After</th>
+                      <th align="right">Removed</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {diffRows.filter((r) => r.before > 0 || r.removed > 0).map((r) => (
+                      <tr key={r.key}>
+                        <td>{r.label}</td>
+                        <td align="right">{r.before}</td>
+                        <td align="right">{r.after}</td>
+                        <td align="right">{r.removed}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               )}
             </div>
           )}

@@ -12,6 +12,8 @@ import {
   translatePanelTitle,
   type MessageKey,
 } from "./i18n.ts";
+import { MENU_LABEL_TO_KEY } from "./extraMessages.ts";
+import { ACTIVITY_PANELS } from "../../ui/panels/activityPanels.ts";
 
 test("every supported locale defines 100% of English keys with non-empty strings", () => {
   const enKeys = Object.keys(MESSAGES.en) as MessageKey[];
@@ -70,4 +72,35 @@ test("t translates keys, interpolates parameters, and formats numbers", () => {
   assert.equal(translatePanelTitle("en", "unknown-id", "Custom"), "Custom");
   assert.equal(translateMenuLabel("fr", "New PDF…"), "Nouveau PDF…");
   assert.equal(translateMenuLabel("ar", "Unlisted Item"), "Unlisted Item");
+});
+
+test("20-locale audit: placeholder parity, activity panels, menu mappings, and non-Latin translation coverage", () => {
+  const enKeys = Object.keys(MESSAGES.en) as MessageKey[];
+  const ph = (s: string) => [...new Set([...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]))].sort().join(",");
+
+  for (const loc of SUPPORTED_LOCALES) {
+    if (loc === "en") continue;
+    for (const k of enKeys) {
+      assert.equal(
+        ph(MESSAGES[loc][k]),
+        ph(MESSAGES.en[k]),
+        `placeholder mismatch for ${loc}.${k}: "${MESSAGES[loc][k]}" vs "${MESSAGES.en[k]}"`,
+      );
+    }
+  }
+
+  for (const p of ACTIVITY_PANELS) {
+    const key = `panel.${p.id}` as MessageKey;
+    assert.equal(typeof MESSAGES.en[key], "string", `missing panel key ${key}`);
+  }
+
+  for (const [label, key] of Object.entries(MENU_LABEL_TO_KEY)) {
+    assert.equal(typeof MESSAGES.en[key as MessageKey], "string", `MENU_LABEL_TO_KEY["${label}"] -> unknown key ${key}`);
+  }
+
+  for (const loc of ["ja", "zh-CN", "zh-TW", "ko", "ar", "hi", "he"] as const) {
+    const translated = enKeys.filter((k) => MESSAGES[loc][k] !== MESSAGES.en[k]).length;
+    const ratio = translated / enKeys.length;
+    assert.ok(ratio >= 0.85, `${loc} translated only ${(ratio * 100).toFixed(1)}% of keys`);
+  }
 });

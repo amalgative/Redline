@@ -42,6 +42,7 @@ import { customHatchOf, type CustomHatchPattern } from "../../engine/palettes/ha
 import type { CustomLineStyle } from "../../engine/palettes/lineStyleSets";
 import { hatchChoices, hatchChoiceValue } from "../hatchChoices";
 import { lineStyleChoices, lineStyleChoiceValue } from "../lineStyleChoices";
+import { HatchPatternSwatch, LineStyleSwatch } from "./palettes/swatchPreviews";
 import { labelPatch, markupLabel } from "../../engine/scene/markupLabel";
 import { TOOLS } from "../toolList";
 
@@ -421,7 +422,15 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
                     { lineStyle: (ts.lineStyle as LineStyle) ?? "solid", customLine: ts.customLine },
                     [activeTool],
                     lineStyleSets,
-                  ).map(({ value, label }) => ({ value, label }))}
+                  ).map((c) => ({
+                    value: c.value,
+                    label: (
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                        <LineStyleSwatch lineStyle={c.patch.lineStyle} customLine={c.patch.customLine} />
+                        <span>{c.label}</span>
+                      </span>
+                    ),
+                  }))}
                 />
               </label>
               <label className="pnl-field">
@@ -481,7 +490,15 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
                         fillColor: (ts.fillColor as string | null) ?? null,
                       },
                       hatchSets,
-                    ).map(({ value, label }) => ({ value, label }))}
+                    ).map((c) => ({
+                      value: c.value,
+                      label: (
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                          <HatchPatternSwatch hatch={c.hatch} customHatch={c.customHatch} />
+                          <span>{c.label}</span>
+                        </span>
+                      ),
+                    }))}
                   />
                 </label>
               )}

@@ -6,6 +6,7 @@ import { ColorField } from "../../common/ColorField";
 import { COLOR_FIELD_TEXT } from "../../colorFieldText";
 import { Select } from "../../common/Select";
 import type { ScaleCalibration } from "../../../engine/measure/calibration";
+import { formatSlope, hasSlope } from "../../../engine/measure/slope";
 import { computeMeasurement, measurementLabel, riseOf, slopeOf } from "../../../engine/measure/measurement";
 import {
   areaUnitLabel,
@@ -202,11 +203,13 @@ export function bookmarkTitlesByPage(outline: OutlineNode[] | null | undefined):
   return map;
 }
 
+const KEY_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
 /** Compare two sort keys: numeric when both are numbers, else case-insensitive
- *  string order. */
+ *  natural string order. */
 export function compareKeys(a: string | number, b: string | number): number {
   if (typeof a === "number" && typeof b === "number") return a - b;
-  return String(a).toLowerCase().localeCompare(String(b).toLowerCase());
+  return KEY_COLLATOR.compare(String(a), String(b));
 }
 
 /** Helpers a column may consult for its value/sort key. */
@@ -309,8 +312,9 @@ function riseText(m: Markup, c: ColCtx): string {
   return formatLength(rise, cal, c.units);
 }
 
-/** Slope (rise/run) of a linear markup as a percentage. */
+/** Declared pitch/slope when set, else drawn slope (rise/run) as a percentage. */
 function slopeText(m: Markup, c: ColCtx): string {
+  if (hasSlope(m.slope)) return formatSlope(m.slope);
   const s = slopeOf(m, c.calOf(m));
   if (s == null) return "—";
   return `${(s * 100).toFixed(c.units.decimalPlaces)}%`;
@@ -365,13 +369,22 @@ export interface ColumnDef {
   group?: (m: Markup, ctx: ColCtx) => string;
 }
 
+let cachedDisplacedRef: readonly { id: string }[] | null = null;
+let cachedDisplacedIds = new Set<string>();
+
 /**
  * ⚠ Read outside React so the SORT key can use it — a sort comparator cannot
  * call a hook. The store is a module singleton, so this is the same value the
- * cell renders.
+ * cell renders, cached as a Set keyed by array identity for O(1) sort probes.
  */
-const isDisplaced = (id: string): boolean =>
-  useCollabStore.getState().displaced.some((d) => d.id === id);
+const isDisplaced = (id: string): boolean => {
+  const displaced = useCollabStore.getState().displaced;
+  if (displaced !== cachedDisplacedRef) {
+    cachedDisplacedRef = displaced;
+    cachedDisplacedIds = new Set(displaced.map((d) => d.id));
+  }
+  return cachedDisplacedIds.has(id);
+};
 
 /**
  * One markup's room state.
@@ -565,6 +578,13 @@ export const BUILTIN_COLUMNS: ColumnDef[] = [
   },
   // Available-but-hidden-by-default columns (page label + geometry, from the
   // canonical PDF-points bounds; origin bottom-left, Y-up).
+  {
+    id: "costCode",
+    label: "Cost Code",
+    defaultVisible: false,
+    render: (m) => m.costCode ?? "",
+    sort: (m) => m.costCode ?? "",
+  },
   {
     id: "pageLabel",
     label: "Page Label",
