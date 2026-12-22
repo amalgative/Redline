@@ -269,7 +269,7 @@ function InnerFormFieldEditor({
             finishCancel();
           } else if (e.key === "Enter") {
             e.preventDefault();
-            finishCommit(draft, 0);
+            finishCommit(draft, e.shiftKey ? -1 : 1);
           } else if (e.key === "Tab") {
             e.preventDefault();
             finishCommit(draft, e.shiftKey ? -1 : 1);

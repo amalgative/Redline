@@ -332,6 +332,7 @@
     "layout.activityPanels",
     "layout.commandToolGroupOrder",
     "layout.commandToolGroups",
+    "layout.customToolbars",
     "layout.drawers",
     "layout.hiddenTools",
     "layout.quickSettings",

@@ -26,6 +26,7 @@ import { useSettingsStore } from "../../state/settingsStore";
 import { resolveOidcRolePolicy } from "../../engine/collab/oidcRoles";
 import { leavePlanroom, refreshPlanroom, usePlanroomStore } from "../planroomSession";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
+import { InviteCard } from "../huddles/collabSetupHelpers";
 import { Select } from "../common/Select";
 import { Toggle } from "../common/Toggle";
 import {
@@ -220,6 +221,7 @@ export function PlanroomPeopleSection({ session, summary }: { session: PlanroomS
       {copyable ? (
         <div data-testid="planroom-invite-copyable">
           <p className="pnl-note">{`${copyable.to} is on the list. The server could not send email — send them this yourself:`}</p>
+          <InviteCard kind="planroom" server={session.base} code={session.joinCode} inviteText={copyable.text} />
           <pre className="hint" data-testid="planroom-invite-text">{copyable.text}</pre>
           <div className="pnl-btnrow pnl-btnrow--wrap">
             <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="planroom-invite-copy" onClick={() => void navigator.clipboard?.writeText(copyable.text)}>Copy</button>

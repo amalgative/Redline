@@ -92,6 +92,7 @@ export type ViewLayout = Partial<
     | "toolbarButtonSize"
     | "commandToolGroups"
     | "commandToolGroupOrder"
+    | "customToolbars"
     | "hiddenTools"
     | "activityPanels"
     | "activityPanelOrder"

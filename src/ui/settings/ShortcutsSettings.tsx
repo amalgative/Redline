@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { parseShortcutsBundle, serializeShortcutsBundle } from "../../engine/settings/workspaceBundles";
+import { pickSaveAnyFile, writeFileBytes } from "../../ipc/commands";
 import {
   allBindings as getAllBindings,
   appCommandChords,
@@ -28,6 +30,8 @@ const FIXED_SHORTCUTS: readonly { label: string; chord: string; group: string }[
 
 export function ShortcutsSettings() {
   const settings = useSettingsStore((s) => s.settings);
+  const importKeysRef = useRef<HTMLInputElement | null>(null);
+  const [bundleMsg, setBundleMsg] = useState<string | null>(null);
 
   /* ── Shortcuts editor ──────────────────────────────────────────────────── */
   // Sentinel capture id for the "add a shortcut" row; no tool id can be this.
@@ -188,14 +192,69 @@ export function ShortcutsSettings() {
           onChange={(e) => setFilter(e.target.value)}
         />
       </div>
+      <div className="pnl-btnrow pnl-btnrow--wrap">
+        <button
+          type="button"
+          className="tool"
+          data-testid="shortcuts-export-btn"
+          onClick={() => {
+            void (async () => {
+              const target = await pickSaveAnyFile("redline-shortcuts.amkeys.json");
+              if (!target) return;
+              const json = serializeShortcutsBundle(settings.shortcuts, settings.extraShortcuts);
+              await writeFileBytes(target, new TextEncoder().encode(json), "application/json");
+              setBundleMsg("Exported shortcuts bundle (.amkeys.json).");
+            })();
+          }}
+        >
+          Export .amkeys.json
+        </button>
+        <button
+          type="button"
+          className="tool"
+          data-testid="shortcuts-import-btn"
+          onClick={() => importKeysRef.current?.click()}
+        >
+          Import .amkeys.json…
+        </button>
+        <input
+          ref={importKeysRef}
+          type="file"
+          accept=".amkeys.json,.json,application/json"
+          className="pnl-hidden-file"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (!file) return;
+            void file.text().then((txt) => {
+              const parsed = parseShortcutsBundle(txt);
+              if (!parsed.ok) {
+                setBundleMsg(parsed.error);
+                return;
+              }
+              useSettingsStore.getState().update((s) => ({
+                ...s,
+                shortcuts: parsed.shortcuts,
+                extraShortcuts: parsed.extraShortcuts,
+              }));
+              setBundleMsg(
+                `Imported shortcuts${parsed.droppedCount ? ` (${parsed.droppedCount} dropped)` : ""}${parsed.conflictCount ? ` · ${parsed.conflictCount} conflict(s)` : ""}.`,
+              );
+            });
+          }}
+        />
+        {hasCustomShortcuts && (
+          <button type="button" className="tool danger" onClick={() => void resetAllShortcuts()}>
+            Reset all shortcuts…
+          </button>
+        )}
+      </div>
+      {bundleMsg ? <p className="hint">{bundleMsg}</p> : null}
       {hasCustomShortcuts && (
         <div className="frow">
           <span className="hint">
             {Object.keys(settings.shortcuts).length + extraShortcuts.length} custom shortcut override(s)
           </span>
-          <button type="button" className="tool danger" onClick={() => void resetAllShortcuts()}>
-            Reset all shortcuts…
-          </button>
         </div>
       )}
       {shortcutConflicts.length > 0 && (

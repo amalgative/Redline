@@ -19,6 +19,31 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.26 R — 2026-12-22
+### Added
+
+- **Phase U — Cloud Workspace, QR Invite Cards & LAN Auto-Discovery**:
+  - One-click **Invite Cards** with scannable QR codes (pure-TS SVG), join code, and universal Web/App handoff links across Huddles and Plan Rooms (room passwords are never included in links or QR codes).
+  - Automatic startup **LAN Server Discovery** banner (`_amalgative._tcp.local` mDNS + local `:8788` probe) and auto-scan when creating or joining sessions with no server selected.
+  - Cloud **Org Usage & Members** summary, per-project **Activity** feed, and a filterable **Cloud Resources & Files** browser inside the Collaboration panel.
+- **Phase V — Custom Toolbars, Family Flyouts & Shareable Bundles**:
+  - Create, toggle, reorder, and delete custom user toolbar strips combining any built-in tools or commands (`Settings ▸ Interface ▸ Toolbar`).
+  - Quick-access dropdown carets on **Measure**, **Shape**, and **Markup** toolbar buttons for switching family tools and applying recent presets.
+  - Portable **`.amkeys.json`** (keyboard shortcuts) and **`.amtoolbar.json`** (toolbar & Activity Bar layout) export and import.
+- **Phase W — CAD Precision v2, Smart Form Fill & ARCH-E Tile Hardening**:
+  - Extended `OTRACK` (`F11`) with **extension**, **perpendicular** (`⊥`), and **tangent** rays with matching snap glyphs; precision entry now accepts optional `°` / `deg` suffixes on polar angles (`@10<45°`, `<30deg`) and displays an inline syntax hint.
+  - Smart Form Fill: `Enter` / `Shift+Enter` advances across pages in single-line fields, unfilled required fields highlight with dashed amber outlines and `*` badges, and `FormsPanel` / Fill Navigator add required counts and **Validate Form / Check** pulse actions.
+  - Pre-sign required-field validation warning in `Sign Document` with **Review Missing Fields** and an explicit **Sign anyway** override.
+  - ARCH-E (`48×36 in`) deep-zoom GPU surface clamping, abort handling for fallback retries, and live rolling render telemetry in `Settings ▸ Advanced ▸ Storage`.
+
+### Changed
+
+### Fixed
+
+### Removed
+
+---
+
 ## 0.9.25 R — 2026-12-22
 ### Added
 

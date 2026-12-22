@@ -15,6 +15,7 @@ import {
   orderByRow,
   type FormField,
 } from "../../engine/forms/forms";
+import { validateFormFields } from "../../engine/forms/formValidation";
 import { bus } from "../../ipc/bus";
 import { EMPTY_FIELD_WARNINGS, useFormsUiStore } from "../../state/formsUiStore";
 import { useSceneStore } from "../../state/sceneStore";
@@ -1361,6 +1362,64 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
             </div>
           </div>
         )}
+        {(() => {
+          const val = validateFormFields(fields ?? []);
+          if (!activeDocId || val.totalRequired === 0) return null;
+          return (
+            <div className="pnl-note" data-testid="forms-req-summary">
+              <span>
+                {val.missingRequired.length === 0
+                  ? `All ${val.totalRequired} required field${val.totalRequired === 1 ? "" : "s"} filled.`
+                  : `${val.filledRequired}/${val.totalRequired} required filled (${val.missingRequired.length} missing)`}
+              </span>
+              <span className="pnl-btnrow pnl-btnrow--wrap">
+                <button
+                  type="button"
+                  className="pnl-btn2 pnl-btn2--sm"
+                  data-testid="forms-validate-btn"
+                  onClick={() => {
+                    const ui = useFormsUiStore.getState();
+                    ui.clearDocWarnings(activeDocId);
+                    for (const mf of val.missingRequired) {
+                      ui.setFieldWarning(activeDocId, mf.name, { kind: "required", message: "Required field is empty" });
+                    }
+                    ui.triggerRequiredPulse();
+                    if (val.missingRequired[0]) {
+                      const target = val.missingRequired[0];
+                      ui.setSelectedField(activeDocId, target.id);
+                      revealOnPage({
+                        docId: activeDocId,
+                        page: target.page,
+                        rect: { minX: target.x, minY: target.y, maxX: target.x + target.width, maxY: target.y + target.height },
+                        mode: "center",
+                      });
+                    }
+                  }}
+                >
+                  Validate Form
+                </button>
+                {val.missingRequired[0] && (
+                  <button
+                    type="button"
+                    className="pnl-btn2 pnl-btn2--sm"
+                    onClick={() => {
+                      const target = val.missingRequired[0]!;
+                      useFormsUiStore.getState().setSelectedField(activeDocId, target.id);
+                      revealOnPage({
+                        docId: activeDocId,
+                        page: target.page,
+                        rect: { minX: target.x, minY: target.y, maxX: target.x + target.width, maxY: target.y + target.height },
+                        mode: "center",
+                      });
+                    }}
+                  >
+                    Next Missing
+                  </button>
+                )}
+              </span>
+            </div>
+          );
+        })()}
         {warningEntries.length > 0 && (
           <div className="pnl-note err" data-testid="forms-warning-summary">
             <strong>{warningEntries.length} validation warning{warningEntries.length === 1 ? "" : "s"}:</strong>{" "}

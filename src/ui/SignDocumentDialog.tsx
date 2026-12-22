@@ -7,6 +7,10 @@ import { loadPeStampTemplates, peStampSvgDataUrl, savePeStampTemplates, type PeS
 import { diagnoseCertificate } from "../engine/sign/certDiagnostics";
 import { docRegistry } from "../engine/documents/registry";
 import { readSignatures, type SignatureInfo } from "../engine/sign/signatures";
+import { scanFormFields } from "../engine/forms/formScan";
+import type { FormField } from "../engine/forms/forms";
+import { validateFormFields } from "../engine/forms/formValidation";
+import { useFormsUiStore } from "../state/formsUiStore";
 import {
   DEFAULT_APPEARANCE,
   buildSignAppearancePayload,
@@ -93,6 +97,8 @@ export function SignDocumentDialog({
   const [peColor, setPeColor] = useState("#1e3a8a");
   const [pkResult, setPkResult] = useState<Pkcs11ProbeResult | null>(null);
   const [pkBusy, setPkBusy] = useState(false);
+  const [missingReqFields, setMissingReqFields] = useState<FormField[]>([]);
+  const [ignoreMissingReq, setIgnoreMissingReq] = useState(false);
 
   const previewRef = useRef<HTMLCanvasElement | null>(null);
   const graphicImgRef = useRef<HTMLImageElement | null>(null);
@@ -145,6 +151,8 @@ export function SignDocumentDialog({
     setSaveTplName("");
     setUseTsa(Boolean(configuredTsa.trim()));
     setCertify(request?.certify ? "form-fill-and-annotate" : "");
+    setMissingReqFields([]);
+    setIgnoreMissingReq(false);
 
     // Apply explicit placement or target field synchronously so async signature
     // reading failures or slow parses never overwrite the user's chosen target.
@@ -172,6 +180,15 @@ export function SignDocumentDialog({
     const rt = docId ? docRegistry.get(docId) : null;
     if (docId && rt) {
       setHasMarkups((useSceneStore.getState().scenes[docId]?.markups.length ?? 0) > 0);
+      const docMeta = useDocumentsStore.getState().documents.find((d) => d.id === docId);
+      const allPages = Array.from({ length: Math.max(0, docMeta?.pageCount ?? 0) }, (_, i) => i);
+      void scanFormFields(docId, allPages)
+        .then((flds) => {
+          if (!cancelled) setMissingReqFields(validateFormFields(flds).missingRequired);
+        })
+        .catch(() => {
+          if (!cancelled) setMissingReqFields([]);
+        });
       void readSignatures(rt.pdfBytes.slice(0), settings.trustSystemRoots)
         .then((all) => {
           if (cancelled) return;
@@ -390,6 +407,7 @@ export function SignDocumentDialog({
     activeDocId &&
       selectedIdentity &&
       pass.length > 0 &&
+      (missingReqFields.length === 0 || ignoreMissingReq) &&
       (mode !== "field" || targetField) &&
       (mode !== "placed" || Boolean(placed)),
   );
@@ -441,6 +459,43 @@ export function SignDocumentDialog({
               previous signatures stay valid; unexported markups in the viewer cannot be baked into an already
               signed file.
             </p>
+          )}
+
+          {missingReqFields.length > 0 && (
+            <div className="pnl-note pnl-note--warn" data-testid="sign-form-validation-warn">
+              <p>
+                <strong>
+                  {missingReqFields.length} required form field{missingReqFields.length === 1 ? "" : "s"} still empty:
+                </strong>{" "}
+                {missingReqFields.slice(0, 4).map((f) => f.name).join(", ")}
+                {missingReqFields.length > 4 ? ` (+${missingReqFields.length - 4} more)` : ""}
+              </p>
+              <div className="pnl-btnrow pnl-btnrow--wrap">
+                <button
+                  type="button"
+                  className="pnl-btn2 pnl-btn2--sm"
+                  onClick={() => {
+                    if (activeDocId && missingReqFields[0]) {
+                      const ui = useFormsUiStore.getState();
+                      ui.setSelectedField(activeDocId, missingReqFields[0].id);
+                      ui.triggerRequiredPulse();
+                    }
+                    onClose();
+                    bus.emit("panel:open", { id: "forms" });
+                  }}
+                >
+                  Review Missing Fields
+                </button>
+                <label className="dlg-check">
+                  <input
+                    type="checkbox"
+                    checked={ignoreMissingReq}
+                    onChange={(e) => setIgnoreMissingReq(e.target.checked)}
+                  />
+                  <span>Sign anyway</span>
+                </label>
+              </div>
+            </div>
           )}
 
           <section>

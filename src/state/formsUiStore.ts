@@ -29,6 +29,8 @@ interface FormsUiState {
   selectedIds: string[];
   /** Live per-document form field validation/keystroke warnings keyed by field name. */
   fieldWarnings: Record<string, Record<string, FieldValidationWarning>>;
+  /** Incremented when the user clicks Validate / Check to pulse missing required fields on canvas. */
+  requiredPulseTick: number;
   setHighlightFields: (on: boolean) => void;
   setEditFieldsMode: (on: boolean) => void;
   setShowTabOrder: (on: boolean) => void;
@@ -39,6 +41,7 @@ interface FormsUiState {
   setSelectedIds: (docId: string | null, ids: string[]) => void;
   setFieldWarning: (docId: string, fieldName: string, warning: FieldValidationWarning | null) => void;
   clearDocWarnings: (docId: string) => void;
+  triggerRequiredPulse: () => void;
 }
 
 export const useFormsUiStore = create<FormsUiState>((set) => ({
@@ -50,6 +53,7 @@ export const useFormsUiStore = create<FormsUiState>((set) => ({
   selected: null,
   selectedIds: [],
   fieldWarnings: {},
+  requiredPulseTick: 0,
   setHighlightFields: (highlightFields) => set({ highlightFields }),
   setEditFieldsMode: (editFieldsMode) => set({ editFieldsMode, activeGuides: [] }),
   setShowTabOrder: (showTabOrder) => set({ showTabOrder }),
@@ -95,4 +99,5 @@ export const useFormsUiStore = create<FormsUiState>((set) => ({
       delete next[docId];
       return { fieldWarnings: next };
     }),
+  triggerRequiredPulse: () => set((s) => ({ requiredPulseTick: s.requiredPulseTick + 1 })),
 }));

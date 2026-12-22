@@ -16,7 +16,12 @@ import {
 } from "../../engine/pwa/storageManager";
 import { deleteOfflineFieldPack } from "../../engine/pwa/offlineFieldPack";
 import { deleteOfflineModel } from "../../engine/pwa/offlineModelCache";
-import { detectRenderCapabilities, planVisibleTiles } from "../../engine/render/tileRenderer";
+import {
+  detectRenderCapabilities,
+  getTileTelemetry,
+  planVisibleTiles,
+  resetTileTelemetry,
+} from "../../engine/render/tileRenderer";
 
 /**
  * Settings ▸ Advanced ▸ Storage tab for inspecting browser/PWA quota and clearing caches safely.
@@ -36,6 +41,14 @@ export function StorageSettingsTab() {
     tileSizePt: 512,
     maxTiles: 32,
   });
+  const archETiles = planVisibleTiles({
+    pageWidth: 3456,
+    pageHeight: 2592,
+    visibleRect: { x: 0, y: 0, w: 3456, h: 2592 },
+    tileSizePt: 512,
+    maxTiles: 64,
+  });
+  const [telemetry, setTelemetry] = useState(() => getTileTelemetry());
 
   const refresh = useCallback(async () => {
     setBusy(true);
@@ -411,8 +424,33 @@ export function StorageSettingsTab() {
         </div>
         <p className="hint">{renderCaps.summary}</p>
         <p className="hint">
-          ARCH-D (36×24 in) deep-zoom planner: {sampleTiles.length} center-first 512 pt tiles per active viewport.
+          ARCH-D (36×24 in): {sampleTiles.length} center-first 512 pt tiles · ARCH-E (48×36 in) full sheet: {archETiles.length} tiles.
         </p>
+        <div className="frow" data-testid="perf-tile-telemetry">
+          <span className="hint">
+            {`Renders: ${telemetry.renders} · Offscreen: ${telemetry.offscreenHits} · Fallbacks: ${telemetry.canvas2dFallbacks} · Clamped: ${telemetry.clampedCount} · Aborts: ${telemetry.aborts} · Avg/P95: ${telemetry.avgMs.toFixed(1)}/${telemetry.p95Ms.toFixed(1)} ms · Peak: ${(telemetry.peakBytes / (1024 * 1024)).toFixed(1)} MB`}
+          </span>
+          <span className="pnl-btnrow">
+            <button
+              type="button"
+              className="tool"
+              onClick={() => setTelemetry(getTileTelemetry())}
+            >
+              Refresh
+            </button>
+            <button
+              type="button"
+              className="tool"
+              data-testid="perf-tile-telemetry-reset"
+              onClick={() => {
+                resetTileTelemetry();
+                setTelemetry(getTileTelemetry());
+              }}
+            >
+              Reset Telemetry
+            </button>
+          </span>
+        </div>
         <label className="dlg-check">
           <input
             type="checkbox"

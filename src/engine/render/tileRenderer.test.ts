@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  MAX_TILE_DIM,
+  MAX_TILE_PIXELS,
+  clampRenderSurface,
   createRenderSurface,
   detectRenderCapabilities,
+  getTileTelemetry,
   planVisibleTiles,
+  recordTileRender,
+  resetTileTelemetry,
 } from "./tileRenderer";
 
 test("detectRenderCapabilities runs safely in Node without throwing", () => {
@@ -72,4 +78,40 @@ test("createRenderSurface falls back to document.createElement('canvas') when Of
     (globalThis as { document?: unknown }).document = prevDoc;
     (globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = prevOff;
   }
+});
+
+test("clampRenderSurface keeps ARCH-E deep-zoom surfaces inside GPU ceilings", () => {
+  // ARCH-E 48x36 in = 3456x2592 pt at 4x zoom => 13824x10368 px
+  const fit = clampRenderSurface(3456 * 4, 2592 * 4);
+  assert.equal(fit.clamped, true);
+  assert.ok(fit.width <= MAX_TILE_DIM && fit.height <= MAX_TILE_DIM);
+  assert.ok(fit.width * fit.height <= MAX_TILE_PIXELS);
+  assert.ok(fit.scale < 1);
+
+  const ok = clampRenderSurface(1024, 768);
+  assert.equal(ok.clamped, false);
+  assert.equal(ok.scale, 1);
+  assert.equal(ok.width, 1024);
+  assert.equal(ok.height, 768);
+});
+
+test("tile telemetry records renders, fallbacks, clamps, p95, peak bytes, and resets cleanly", () => {
+  resetTileTelemetry();
+  recordTileRender({ backend: "offscreen-2d", durationMs: 10, width: 1000, height: 1000 });
+  recordTileRender({ backend: "canvas-2d", durationMs: 50, width: 2000, height: 1000, fallback: true, clamped: true });
+  recordTileRender({ backend: "offscreen-2d", durationMs: 20, width: 500, height: 500, aborted: true });
+
+  const snap = getTileTelemetry();
+  assert.equal(snap.renders, 3);
+  assert.equal(snap.offscreenHits, 2);
+  assert.equal(snap.canvas2dFallbacks, 1);
+  assert.equal(snap.clampedCount, 1);
+  assert.equal(snap.aborts, 1);
+  assert.equal(snap.peakBytes, 2000 * 1000 * 4);
+  assert.ok(snap.avgMs > 25 && snap.avgMs < 28);
+  assert.equal(snap.p95Ms, 50);
+
+  resetTileTelemetry();
+  assert.equal(getTileTelemetry().renders, 0);
+  assert.equal(getTileTelemetry().peakBytes, 0);
 });

@@ -2,11 +2,13 @@ import { Fragment, useMemo, useRef, useState } from "react";
 import type { DockviewPanelApi } from "dockview-react";
 import { useSceneStore } from "../../state/sceneStore";
 import { useSettingsStore } from "../../state/settingsStore";
-import type { Edge } from "../../engine/settings/schema";
-import { orderToolGroups, isEnabled, toolIdOf, type ToolDef } from "../toolList";
+import type { CustomToolbar, Edge } from "../../engine/settings/schema";
+import { TOOLS, TOOL_GROUPS, orderToolGroups, isEnabled, toolIdOf, type ToolDef } from "../toolList";
 import {
+  COMMAND_TOOL_GROUPS,
   isCommandToolGroupVisible,
   orderCommandToolGroups,
+  type CommandToolbarItem,
 } from "../commandToolbar";
 import { useShell } from "../shell/ShellContext";
 import { ToolIcon } from "../icons";
@@ -33,6 +35,8 @@ const BUTTON_PX: Record<"compact" | "normal" | "large" | "xlarge" | "xxlarge", n
   xxlarge: 50,
 };
 
+const EMPTY_CUSTOM_TOOLBARS: readonly CustomToolbar[] = [];
+
 /**
  * The tool chest — a dockable side panel of tools, grouped by purpose
  * (Navigation / Annotate / Draw / Measure) with a divider between groups.
@@ -52,11 +56,12 @@ export function ToolsPanel({ api }: { api: DockviewPanelApi }) {
   const toolGroupOrder = useSettingsStore((s) => s.settings.layout.toolGroupOrder);
   const commandToolGroups = useSettingsStore((s) => s.settings.layout.commandToolGroups);
   const commandToolGroupOrder = useSettingsStore((s) => s.settings.layout.commandToolGroupOrder);
+  const customToolbars = useSettingsStore((s) => s.settings.layout.customToolbars) ?? EMPTY_CUSTOM_TOOLBARS;
   const recentTools = useRecentToolsStore((s) => s.recents);
   const customTools = useSettingsStore((s) => s.settings.customTools);
-  const [recentMenu, setRecentMenu] = useState<{ kind: "stamp" | "takeoff"; x: number; y: number } | null>(null);
-  const [dragGroup, setDragGroup] = useState<{ kind: "tool" | "cmd"; id: string } | null>(null);
-  const [dragOverGroup, setDragOverGroup] = useState<{ kind: "tool" | "cmd"; id: string } | null>(null);
+  const [recentMenu, setRecentMenu] = useState<{ kind: "stamp" | "takeoff" | "measure" | "shape" | "markup"; x: number; y: number } | null>(null);
+  const [dragGroup, setDragGroup] = useState<{ kind: "tool" | "cmd" | "custom"; id: string } | null>(null);
+  const [dragOverGroup, setDragOverGroup] = useState<{ kind: "tool" | "cmd" | "custom"; id: string } | null>(null);
   const columns = useSettingsStore((s) => s.settings.layout.toolbarColumns);
   const buttonSize = useSettingsStore((s) => s.settings.layout.toolbarButtonSize);
   const hiddenTools = useSettingsStore((s) => s.settings.layout.hiddenTools);
@@ -76,6 +81,16 @@ export function ToolsPanel({ api }: { api: DockviewPanelApi }) {
     () => orderedCmdGroups.filter((g) => isCommandToolGroupVisible(commandToolGroups, g)),
     [orderedCmdGroups, commandToolGroups],
   );
+  const visibleCustomToolbars = useMemo(
+    () => customToolbars.filter((tb) => tb.visible !== false && tb.items.length > 0),
+    [customToolbars],
+  );
+  const toolById = useMemo(() => new Map(TOOLS.map((t) => [t.id, t])), []);
+  const cmdById = useMemo(() => {
+    const m = new Map<string, CommandToolbarItem>();
+    for (const g of COMMAND_TOOL_GROUPS) for (const it of g.items) m.set(it.id, it);
+    return m;
+  }, []);
   const hasSel = useSceneStore((s) => (activeDocId ? (s.scenes[activeDocId]?.selection.length ?? 0) > 0 : false));
   // Order groups per Settings, then show visible groups and non-hidden tools.
   const groups = useMemo(
@@ -145,6 +160,30 @@ export function ToolsPanel({ api }: { api: DockviewPanelApi }) {
     setDragGroup(null);
     setDragOverGroup(null);
   };
+
+  const dropCustomGroup = (targetId: string) => {
+    if (!dragGroup || dragGroup.kind !== "custom" || dragGroup.id === targetId) return;
+    const next = [...customToolbars];
+    const from = next.findIndex((tb) => tb.id === dragGroup.id);
+    const to = next.findIndex((tb) => tb.id === targetId);
+    if (from < 0 || to < 0) return;
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved!);
+    update((s) => ({ ...s, layout: { ...s.layout, customToolbars: next } }));
+    setDragGroup(null);
+    setDragOverGroup(null);
+  };
+
+  const toggleCustomToolbar = (id: string, currentlyVisible: boolean) =>
+    update((s) => ({
+      ...s,
+      layout: {
+        ...s.layout,
+        customToolbars: (s.layout.customToolbars ?? []).map((tb) =>
+          tb.id === id ? { ...tb, visible: !currentlyVisible } : tb,
+        ),
+      },
+    }));
 
   const setButtonSize = (sz: "compact" | "normal" | "large" | "xlarge" | "xxlarge") =>
     update((s) => ({ ...s, layout: { ...s.layout, toolbarButtonSize: sz } }));
@@ -223,14 +262,22 @@ export function ToolsPanel({ api }: { api: DockviewPanelApi }) {
       label: "Command Toolbars",
       separatorBefore: true,
       onClick: () => {},
-      submenu: orderedCmdGroups.map((g) => {
-        const vis = isCommandToolGroupVisible(commandToolGroups, g);
-        return {
-          label: g.label,
-          checked: vis,
-          onClick: () => toggleCmdGroup(g.id, vis),
-        };
-      }),
+      submenu: [
+        ...orderedCmdGroups.map((g) => {
+          const vis = isCommandToolGroupVisible(commandToolGroups, g);
+          return {
+            label: g.label,
+            checked: vis,
+            onClick: () => toggleCmdGroup(g.id, vis),
+          };
+        }),
+        ...customToolbars.map((tb, idx) => ({
+          label: tb.label,
+          checked: tb.visible !== false,
+          separatorBefore: idx === 0,
+          onClick: () => toggleCustomToolbar(tb.id, tb.visible !== false),
+        })),
+      ],
     },
     {
       label: t("bar.tools"),
@@ -363,20 +410,32 @@ export function ToolsPanel({ api }: { api: DockviewPanelApi }) {
                   </button>
                 </Tooltip>
               );
-              if (t.id === "stamp" || t.id === "takeoff") {
+              const flyoutSpec =
+                t.id === "stamp"
+                  ? { kind: "stamp" as const, testId: "tool-recent-stamp", label: "Recent stamps" }
+                  : t.id === "takeoff"
+                    ? { kind: "takeoff" as const, testId: "tool-recent-takeoff", label: "Recent takeoff tools" }
+                    : t.id === "length"
+                      ? { kind: "measure" as const, testId: "tool-flyout-measure", label: "Measure family flyout" }
+                      : t.id === "rectangle"
+                        ? { kind: "shape" as const, testId: "tool-flyout-shape", label: "Shape family flyout" }
+                        : t.id === "callout"
+                          ? { kind: "markup" as const, testId: "tool-flyout-markup", label: "Markup family flyout" }
+                          : null;
+              if (flyoutSpec) {
                 return (
                   <span key={t.id} className="tool-slot-split">
                     {btn}
                     <button
                       type="button"
                       className="tool-slot-caret"
-                      data-testid={t.id === "stamp" ? "tool-recent-stamp" : "tool-recent-takeoff"}
-                      aria-label={t.id === "stamp" ? "Recent stamps" : "Recent takeoff tools"}
-                      title={t.id === "stamp" ? "Recent stamps" : "Recent takeoff tools"}
+                      data-testid={flyoutSpec.testId}
+                      aria-label={flyoutSpec.label}
+                      title={flyoutSpec.label}
                       onClick={(e) => {
                         e.stopPropagation();
                         const r = e.currentTarget.getBoundingClientRect();
-                        setRecentMenu({ kind: t.id === "stamp" ? "stamp" : "takeoff", x: r.left, y: r.bottom });
+                        setRecentMenu({ kind: flyoutSpec.kind, x: r.left, y: r.bottom });
                       }}
                     >
                       ▾
@@ -435,11 +494,118 @@ export function ToolsPanel({ api }: { api: DockviewPanelApi }) {
           </div>
         </Fragment>
       ))}
+      {visibleCustomToolbars.map((tb) => (
+        <Fragment key={tb.id}>
+          <div className="tool-sep" aria-hidden="true" />
+          <div
+            className={`tool-group-drag${dragGroup?.kind === "custom" && dragGroup.id === tb.id ? " dragging" : ""}${dragOverGroup?.kind === "custom" && dragOverGroup.id === tb.id ? " drag-over" : ""}`}
+            draggable
+            data-testid="custom-toolbar-group"
+            data-group-id={tb.id}
+            title={tb.label}
+            onDragStart={(e) => {
+              setDragGroup({ kind: "custom", id: tb.id });
+              e.dataTransfer.effectAllowed = "move";
+            }}
+            onDragOver={(e) => {
+              if (dragGroup?.kind === "custom" && dragGroup.id !== tb.id) {
+                e.preventDefault();
+                setDragOverGroup({ kind: "custom", id: tb.id });
+              }
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              dropCustomGroup(tb.id);
+            }}
+            onDragEnd={() => {
+              setDragGroup(null);
+              setDragOverGroup(null);
+            }}
+          >
+            {tb.items.map((refId, idx) => {
+              if (refId.startsWith("tool:")) {
+                const td = toolById.get(refId.slice(5));
+                if (!td) return null;
+                const enabled = isEnabled(td) && (!readOnly || LOOKING_TOOLS.has(toolIdOf(td)));
+                const active = activeTool === td.id;
+                return (
+                  <Tooltip key={`${refId}:${idx}`} content={`${td.label} (${tb.label})`}>
+                    <button
+                      type="button"
+                      className={`tool-btn${active ? " active" : ""}`}
+                      onClick={() => enabled && activate(td)}
+                      aria-disabled={!enabled}
+                      aria-pressed={active}
+                      aria-label={td.label}
+                    >
+                      <ToolIcon tool={td.id} />
+                    </button>
+                  </Tooltip>
+                );
+              }
+              if (refId.startsWith("cmd:")) {
+                const ci = cmdById.get(refId.slice(4));
+                if (!ci) return null;
+                const disabled = (ci.requiresDoc && !activeDocId) || (ci.requiresSel && !hasSel);
+                return (
+                  <Tooltip key={`${refId}:${idx}`} content={ci.title}>
+                    <button
+                      type="button"
+                      className="tool-btn tool-btn--cmd"
+                      aria-label={ci.label}
+                      aria-disabled={disabled}
+                      disabled={disabled}
+                      onClick={() => ci.run(shell)}
+                    >
+                      {ci.shortLabel}
+                    </button>
+                  </Tooltip>
+                );
+              }
+              return null;
+            })}
+          </div>
+        </Fragment>
+      ))}
       {recentMenu && (
         <ContextMenu
           x={recentMenu.x}
           y={recentMenu.y}
           items={(() => {
+            if (recentMenu.kind === "measure" || recentMenu.kind === "shape" || recentMenu.kind === "markup") {
+              const groupId =
+                recentMenu.kind === "measure"
+                  ? "measure"
+                  : recentMenu.kind === "shape"
+                    ? "draw"
+                    : "annotate";
+              const grp = TOOL_GROUPS.find((g) => g.id === groupId);
+              const familyTools = grp?.tools ?? [];
+              const matchingBases =
+                recentMenu.kind === "measure"
+                  ? new Set(["length", "multilength", "perimeter", "area", "count"])
+                  : recentMenu.kind === "shape"
+                    ? new Set(["line", "arrow", "polyline", "rectangle", "ellipse", "polygon"])
+                    : new Set(["text"]);
+              const rec = recentTools
+                .filter((ct) => matchingBases.has(ct.baseTool))
+                .slice(0, 5);
+              const rows: ContextMenuItem[] = familyTools.map((td) => ({
+                label: td.label,
+                checked: activeTool === td.id,
+                onClick: () => activate(td),
+              }));
+              if (rec.length > 0) {
+                rec.forEach((ct, i) => {
+                  rows.push({
+                    label: `Recent: ${ct.name}`,
+                    separatorBefore: i === 0,
+                    onClick: () => applyTool(ct),
+                  });
+                });
+              }
+              return rows;
+            }
             const panel = recentMenu.kind === "stamp" ? "stampCollection" : "toolbox";
             const rec = recentTools.filter((ct) => toolBelongsToPanel(ct, panel)).slice(0, 8);
             const fallback =

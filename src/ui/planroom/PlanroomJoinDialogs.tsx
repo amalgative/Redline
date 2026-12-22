@@ -28,7 +28,7 @@ import {
   PLANROOM_NAME_NOT_PROOF,
   rememberPlanroom,
 } from "./planroomModel";
-import { LanServerScanner, generateSessionPassword, loadSavedHostCode, saveHostCode } from "../huddles/collabSetupHelpers";
+import { InviteCard, LanServerScanner, generateSessionPassword, loadSavedHostCode, saveHostCode } from "../huddles/collabSetupHelpers";
 import { useModalEscape } from "../useModalEscape";
 
 const network = (base: string) => (e: unknown) => ({
@@ -111,7 +111,7 @@ export function CreatePlanroomDialog({ onClose, servers }: { onClose: () => void
               <input className="pnl-input" data-testid="planroom-create-server" list="planroom-servers" value={server} placeholder="review.firm.example:8788" onChange={(e) => applyServer(e.target.value)} />
               <datalist id="planroom-servers">{servers.map((s) => <option key={s} value={s} />)}</datalist>
             </label>
-            <LanServerScanner knownUrls={servers} compact onPick={applyServer} />
+            <LanServerScanner knownUrls={servers} compact autoScan={!server.trim()} onPick={applyServer} />
             <p className="hint">The join code is generated automatically by the server when you click Create.</p>
             <label className="frow">
               <span>Host code</span>
@@ -215,6 +215,7 @@ export function CreatePlanroomDialog({ onClose, servers }: { onClose: () => void
               <button type="button" className="tool" data-testid="planroom-create-copykey" onClick={() => void navigator.clipboard?.writeText(made.hostKey)}>Copy</button>
             </label>
             <p className="hint">{PLANROOM_HOST_KEY_NOTE}</p>
+            <InviteCard kind="planroom" server={serverBase(server)} code={made.code} />
             {made.inviteOnly ? <p className="pnl-note pnl-note--warn" data-testid="planroom-create-invite-only">{INVITE_ONLY_EMPTY}</p> : null}
             <p className="hint">{PLANROOM_NAME_NOT_PROOF}</p>
           </div>
@@ -315,7 +316,7 @@ export function JoinPlanroomDialog({ onClose, servers, prefill = {} }: { onClose
             <input className="pnl-input" data-testid="planroom-join-server" list="planroom-join-servers" value={server} placeholder="review.firm.example:8788" onChange={(e) => applyServer(e.target.value)} />
             <datalist id="planroom-join-servers">{servers.map((s) => <option key={s} value={s} />)}</datalist>
           </label>
-          <LanServerScanner knownUrls={servers} compact onPick={applyServer} />
+          <LanServerScanner knownUrls={servers} compact autoScan={!server.trim()} onPick={applyServer} />
           <label className="frow">
             <span>Code</span>
             <input className="pnl-input" data-testid="planroom-join-code" autoFocus value={code} placeholder="ABCD-EFGH-JKMN" onChange={(e) => setCode(e.target.value)} />

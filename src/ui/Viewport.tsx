@@ -223,11 +223,12 @@ import {
   cursorForFormHandle,
   hitFormField,
   hitFormHandle,
-  nextFillableField,
   paintFormFields,
   type FormHandle,
   type FormRect,
 } from "./viewport/formFieldInteraction";
+import { nextFormNavField } from "../engine/forms/formValidation";
+import { revealOnPage } from "../engine/viewport/revealOnPage";
 import { scanFormFields } from "../engine/forms/formScan";
 import { readFieldActions } from "../engine/forms/formCalc";
 import { readButtonActionJs, readDocumentScripts } from "../engine/forms/docScripts";
@@ -2214,6 +2215,7 @@ export function Viewport({
           selectedIds: formsUi.selected?.docId === docIdRef.current ? formsUi.selectedIds : [],
           guides: formsUi.activeGuides,
           warnings: formsUi.fieldWarnings[docIdRef.current],
+          pulseRequired: formsUi.requiredPulseTick > 0,
           drag: formDragRef.current ? { fieldId: formDragRef.current.field.id, rect: formDragRef.current.rect } : null,
           canonToScreen,
         },
@@ -2605,14 +2607,15 @@ export function Viewport({
         }
         const visW = x1 - x0;
         const visH = y1 - y0;
-        const budget = MAX_REGION_DIM / target;
+        const effectiveTarget = Math.min(target, MAX_REGION_DIM / Math.max(visW, visH, 1));
+        const budget = MAX_REGION_DIM / Math.max(effectiveTarget, 0.1);
         const rw = Math.min(pageW, Math.max(visW, Math.min(visW * REGION_MARGIN, budget)));
         const rh = Math.min(pageH, Math.max(visH, Math.min(visH * REGION_MARGIN, budget)));
         const cx = (x0 + x1) / 2;
         const cy = (y0 + y1) / 2;
         nextJob = {
           idx,
-          target,
+          target: effectiveTarget,
           region: {
             x: Math.min(Math.max(cx - rw / 2, 0), Math.max(0, pageW - rw)),
             y: Math.min(Math.max(cy - rh / 2, 0), Math.max(0, pageH - rh)),
@@ -4726,9 +4729,17 @@ export function Viewport({
     );
     const usePolar = !res.snapped && !!basePt?.snapped;
     const midPoint = usePolar && basePt ? basePt.point : res.point;
-    const otrack = !res.snapped && !usePolar && otrackActive ? snapObjectTracking(midPoint, candidates, tolerance) : null;
+    const otrack =
+      !res.snapped && !usePolar && otrackActive
+        ? snapObjectTracking(midPoint, candidates, tolerance, {
+            anchor,
+            extension: true,
+            perpendicular: true,
+            tangent: true,
+          })
+        : null;
     const hit = otrack?.snapped
-      ? { point: otrack.point, kind: "guide" as SnapKind, guides: otrack.guides }
+      ? { point: otrack.point, kind: (otrack.hitKind ?? "guide") as SnapKind, guides: otrack.guides }
       : usePolar && basePt?.guide
         ? { point: basePt.point, kind: "guide" as SnapKind, guide: basePt.guide }
         : res.snapped && res.kind
@@ -4815,10 +4826,18 @@ export function Viewport({
       }
     }
     if (tabDelta !== 0) {
-      const next = nextFillableField(formFieldsRef.current, f, tabDelta < 0);
+      const next = nextFormNavField(formFieldsRef.current, f, tabDelta < 0);
       if (next) {
         useFormsUiStore.getState().setSelectedField(currentDocId, next.id);
-        openFormEditorFor(next);
+        const samePage = next.page === pageIndexRef.current;
+        revealOnPage({
+          docId: currentDocId,
+          page: next.page,
+          rect: { minX: next.x, minY: next.y, maxX: next.x + next.width, maxY: next.y + next.height },
+          mode: "center",
+        });
+        if (samePage) openFormEditorFor(next);
+        else window.setTimeout(() => openFormEditorFor(next), 120);
       }
     } else if (focusField) {
       const target = formFieldsRef.current.find(

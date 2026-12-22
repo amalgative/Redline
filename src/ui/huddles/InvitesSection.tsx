@@ -19,6 +19,7 @@ import { mayTake, type HuddleInviteRole, type HuddleRole } from "../../ipc/huddl
 import { Select } from "../common/Select";
 import { Toggle } from "../common/Toggle";
 import { NAME_NOT_PROOF, VERIFY_COST, invitationText, roleLabel } from "./huddlesModel";
+import { InviteCard } from "./collabSetupHelpers";
 
 type Invite = { email: string; role: string; invitedAt: number; verified: boolean };
 type MailOutcome = { to: string; sent: boolean; reason?: string; text?: string; subject?: string };
@@ -169,6 +170,7 @@ export function InvitesSection({ session, role, title, liveMode, attendeeCount, 
       {copyable ? (
         <div data-testid="huddle-invite-copyable">
           <p className="pnl-note">{`Not emailed${copyable.reason ? ` — ${copyable.reason}` : ""}. Send them this yourself:`}</p>
+          <InviteCard kind="huddle" server={session.base} code={session.joinCode} inviteText={copyable.text ?? ""} />
           <pre className="hint" data-testid="huddle-invite-text">{copyable.text ?? ""}</pre>
           <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="huddle-invite-copy" onClick={() => void navigator.clipboard?.writeText(copyable.text ?? "")}>Copy</button>
         </div>

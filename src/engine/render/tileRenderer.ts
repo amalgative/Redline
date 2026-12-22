@@ -98,6 +98,123 @@ export function planVisibleTiles(opts: {
   return tiles.slice(0, maxTiles).map(({ distSq: _d, ...rest }) => rest);
 }
 
+export const MAX_TILE_DIM = 4096;
+export const MAX_TILE_PIXELS = 16 * 1024 * 1024; // 64 MB RGBA ceiling
+
+export interface TileTelemetrySnapshot {
+  renders: number;
+  offscreenHits: number;
+  canvas2dFallbacks: number;
+  aborts: number;
+  clampedCount: number;
+  peakBytes: number;
+  avgMs: number;
+  p95Ms: number;
+  lastBackend: RenderBackendKind | null;
+}
+
+const MAX_DURATION_SAMPLES = 64;
+const telemetryState = {
+  renders: 0,
+  offscreenHits: 0,
+  canvas2dFallbacks: 0,
+  aborts: 0,
+  clampedCount: 0,
+  peakBytes: 0,
+  lastBackend: null as RenderBackendKind | null,
+  durationsMs: [] as number[],
+};
+
+/** Record one tile/region render outcome into the rolling GPU telemetry window. */
+export function recordTileRender(sample: {
+  backend: RenderBackendKind;
+  durationMs: number;
+  width: number;
+  height: number;
+  fallback?: boolean;
+  aborted?: boolean;
+  clamped?: boolean;
+}): void {
+  telemetryState.renders++;
+  telemetryState.lastBackend = sample.backend;
+  if (sample.backend === "offscreen-2d" && !sample.fallback) telemetryState.offscreenHits++;
+  if (sample.fallback) telemetryState.canvas2dFallbacks++;
+  if (sample.aborted) telemetryState.aborts++;
+  if (sample.clamped) telemetryState.clampedCount++;
+  const bytes = Math.max(0, Math.ceil(sample.width) * Math.ceil(sample.height) * 4);
+  if (bytes > telemetryState.peakBytes) telemetryState.peakBytes = bytes;
+  if (Number.isFinite(sample.durationMs) && sample.durationMs >= 0) {
+    telemetryState.durationsMs.push(sample.durationMs);
+    if (telemetryState.durationsMs.length > MAX_DURATION_SAMPLES) {
+      telemetryState.durationsMs.shift();
+    }
+  }
+}
+
+export function getTileTelemetry(): TileTelemetrySnapshot {
+  const ds = telemetryState.durationsMs;
+  let avgMs = 0;
+  let p95Ms = 0;
+  if (ds.length > 0) {
+    avgMs = ds.reduce((a, b) => a + b, 0) / ds.length;
+    const sorted = [...ds].sort((a, b) => a - b);
+    p95Ms = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))]!;
+  }
+  return {
+    renders: telemetryState.renders,
+    offscreenHits: telemetryState.offscreenHits,
+    canvas2dFallbacks: telemetryState.canvas2dFallbacks,
+    aborts: telemetryState.aborts,
+    clampedCount: telemetryState.clampedCount,
+    peakBytes: telemetryState.peakBytes,
+    avgMs,
+    p95Ms,
+    lastBackend: telemetryState.lastBackend,
+  };
+}
+
+export function resetTileTelemetry(): void {
+  telemetryState.renders = 0;
+  telemetryState.offscreenHits = 0;
+  telemetryState.canvas2dFallbacks = 0;
+  telemetryState.aborts = 0;
+  telemetryState.clampedCount = 0;
+  telemetryState.peakBytes = 0;
+  telemetryState.lastBackend = null;
+  telemetryState.durationsMs = [];
+}
+
+/**
+ * Clamp requested pixel surface dimensions to safe GPU texture/VRAM ceilings
+ * while preserving aspect ratio (prevents blank canvases on ARCH-E sheets at deep zoom).
+ */
+export function clampRenderSurface(
+  width: number,
+  height: number,
+  maxDim = MAX_TILE_DIM,
+  maxPixels = MAX_TILE_PIXELS,
+): { width: number; height: number; scale: number; clamped: boolean } {
+  const rawW = Math.max(1, Math.ceil(width));
+  const rawH = Math.max(1, Math.ceil(height));
+  let scale = 1;
+  if (rawW > maxDim || rawH > maxDim) {
+    scale = Math.min(scale, maxDim / Math.max(rawW, rawH));
+  }
+  const area = rawW * rawH * scale * scale;
+  if (area > maxPixels) {
+    scale = Math.min(scale, Math.sqrt(maxPixels / (rawW * rawH)));
+  }
+  if (scale >= 1) {
+    return { width: rawW, height: rawH, scale: 1, clamped: false };
+  }
+  return {
+    width: Math.max(1, Math.floor(rawW * scale)),
+    height: Math.max(1, Math.floor(rawH * scale)),
+    scale,
+    clamped: true,
+  };
+}
+
 /** Allocate an OffscreenCanvas surface when enabled and available, else standard HTMLCanvasElement. */
 export function createRenderSurface(
   width: number,
@@ -107,14 +224,16 @@ export function createRenderSurface(
   canvas: HTMLCanvasElement | OffscreenCanvas;
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
   backend: "offscreen-2d" | "canvas-2d";
+  clamped: boolean;
 } {
-  const safeW = Math.max(1, Math.ceil(width));
-  const safeH = Math.max(1, Math.ceil(height));
+  const fit = clampRenderSurface(width, height);
+  const safeW = fit.width;
+  const safeH = fit.height;
   if (preferOffscreen && typeof OffscreenCanvas === "function") {
     try {
       const canvas = new OffscreenCanvas(safeW, safeH);
       const ctx = canvas.getContext("2d");
-      if (ctx) return { canvas, ctx, backend: "offscreen-2d" };
+      if (ctx) return { canvas, ctx, backend: "offscreen-2d", clamped: fit.clamped };
     } catch {
       /* fall through to HTMLCanvasElement */
     }
@@ -122,5 +241,5 @@ export function createRenderSurface(
   const canvas = document.createElement("canvas");
   canvas.width = safeW;
   canvas.height = safeH;
-  return { canvas, ctx: canvas.getContext("2d"), backend: "canvas-2d" };
+  return { canvas, ctx: canvas.getContext("2d"), backend: "canvas-2d", clamped: fit.clamped };
 }

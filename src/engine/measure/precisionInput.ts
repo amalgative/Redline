@@ -64,7 +64,8 @@ const FEET_INCHES = /^(\d+(?:\.\d+)?)\s*'\s*-?\s*(\d+(?:\.\d+)?)\s*"?$/;
 const VALUE_UNIT = /^(\d+(?:\.\d+)?)\s*(['"]|[a-zA-Z]+)$/;
 /** A bare number: the active unit, which the caller MUST be showing. */
 const BARE = /^(\d+(?:\.\d+)?)$/;
-const ANGLE = /^-?\d+(?:\.\d+)?$/;
+const ANGLE = /^-?\d+(?:\.\d+)?(?:\s*(?:°|deg))?$/i;
+const stripAngleUnit = (s: string) => s.replace(/\s*(?:°|deg)$/i, "");
 
 /**
  * Parse one distance in isolation.
@@ -207,7 +208,7 @@ export function parsePrecisionInput(raw: string, fallback: RealUnit): PrecisionP
       // `<45` — the angle override: this direction, for the NEXT point only.
       const ang = text.slice(1).trim();
       if (!ANGLE.test(ang)) return { ok: false, reason: `"${text}" is not an angle — try <45 or <-90.` };
-      return { ok: true, input: { kind: "polar", distance: null, unit: null, angleDeg: Number(ang) } };
+      return { ok: true, input: { kind: "polar", distance: null, unit: null, angleDeg: Number(stripAngleUnit(ang)) } };
     }
     if (text.startsWith("@")) {
       // `@10<45` — a distance at an angle, from the previous vertex.
@@ -217,7 +218,7 @@ export function parsePrecisionInput(raw: string, fallback: RealUnit): PrecisionP
       if (!ANGLE.test(ang)) return { ok: false, reason: `"<${ang}" is not an angle — try @10<45.` };
       const d = parseDistance(dist, fallback);
       if (!d.ok) return d;
-      return { ok: true, input: { kind: "polar", distance: d.value, unit: d.unit, angleDeg: Number(ang) } };
+      return { ok: true, input: { kind: "polar", distance: d.value, unit: d.unit, angleDeg: Number(stripAngleUnit(ang)) } };
     }
     /* ⚠ `10<45` is AutoCAD's ABSOLUTE polar — ten units from the origin — and it is
        in neither Draft's spec nor this one. Refused with the form that IS meant,

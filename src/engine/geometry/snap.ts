@@ -31,7 +31,18 @@ import { markupBounds, type Markup, type Point } from "../scene/markup";
 import { segmentIntersection, type ContentSegment } from "./contentPoints";
 
 /** What a snap latched onto — drives the on-canvas indicator. */
-export type SnapKind = "grid" | "end" | "mid" | "center" | "corner" | "content" | "guide" | "intersection";
+export type SnapKind =
+  | "grid"
+  | "end"
+  | "mid"
+  | "center"
+  | "corner"
+  | "content"
+  | "guide"
+  | "intersection"
+  | "extension"
+  | "perpendicular"
+  | "tangent";
 
 /**
  * A GUIDELINE — §533's second stated behaviour, and the half that was missing:
@@ -53,6 +64,7 @@ export type SnapKind = "grid" | "end" | "mid" | "center" | "corner" | "content" 
 export interface SnapGuide {
   a: Point;
   b: Point;
+  kind?: "ortho" | "extension" | "perpendicular" | "tangent";
 }
 
 export interface SnapResult {
@@ -458,25 +470,105 @@ export interface ObjectTrackingResult {
   point: Point;
   snapped: boolean;
   guides: SnapGuide[];
+  hitKind?: "guide" | "extension" | "perpendicular" | "tangent";
+}
+
+export interface ObjectTrackingOptions {
+  anchor?: Point | null;
+  extension?: boolean;
+  perpendicular?: boolean;
+  tangent?: boolean;
+}
+
+/** Compute exact tangent contact points from external point `anchor` to an axis-aligned ellipse. */
+function ellipseTangentPoints(anchor: Point, cx: number, cy: number, rx: number, ry: number): Point[] {
+  if (!(rx > 1e-6) || !(ry > 1e-6)) return [];
+  const ux = (anchor.x - cx) / rx;
+  const uy = (anchor.y - cy) / ry;
+  const d = Math.hypot(ux, uy);
+  if (!(d > 1 + 1e-6)) return [];
+  const baseAngle = Math.atan2(uy, ux);
+  const delta = Math.acos(1 / d);
+  return [baseAngle + delta, baseAngle - delta].map((th) => ({
+    x: cx + rx * Math.cos(th),
+    y: cy + ry * Math.sin(th),
+  }));
 }
 
 /**
- * Ortho Track / Object-Snap Tracking (OTRACK): project horizontal (`y = q.y`)
- * and vertical (`x = q.x`) alignment rays from nearby markups' characteristic
- * points, latching independently on X and Y (so a cursor near both a corner's
- * X and another corner's Y snaps to their intersection with both guide rays).
- *
- * Kept strictly separate from `guideLinesOf()` so edge-extension guidelines
- * stay exact to each markup's own edges.
+ * Ortho Track / Object-Snap Tracking (OTRACK):
+ * - Projects horizontal (`y = q.y`) and vertical (`x = q.x`) alignment rays from
+ *   nearby markups' characteristic points.
+ * - Optionally projects infinite **extension** rays from nearby segment edges,
+ *   **perpendicular** foot points from `opts.anchor` onto nearby edges, and
+ *   **tangent** contact points from `opts.anchor` to nearby ellipses/circles.
  */
 export function snapObjectTracking(
   p: Point,
   candidates: readonly Markup[],
   tolerance: number,
+  opts?: ObjectTrackingOptions,
 ): ObjectTrackingResult {
   if (!candidates.length || tolerance <= 0) {
     return { point: p, snapped: false, guides: [] };
   }
+
+  const anchor = opts?.anchor ?? null;
+
+  // 1. High-priority perpendicular & tangent snaps when an anchor point is active.
+  if (anchor && opts?.perpendicular) {
+    let bestPerp: { pt: Point; dist: number; guide: SnapGuide } | null = null;
+    for (const m of candidates) {
+      for (const g of guideLinesOf(m)) {
+        const footHit = projectOntoGuide(anchor, g);
+        if (!footHit) continue;
+        const foot = footHit.point;
+        const d = Math.hypot(p.x - foot.x, p.y - foot.y);
+        if (d <= tolerance && (!bestPerp || d < bestPerp.dist)) {
+          bestPerp = {
+            pt: foot,
+            dist: d,
+            guide: { a: anchor, b: foot, kind: "perpendicular" },
+          };
+        }
+      }
+    }
+    if (bestPerp) {
+      return {
+        point: bestPerp.pt,
+        snapped: true,
+        guides: [bestPerp.guide],
+        hitKind: "perpendicular",
+      };
+    }
+  }
+
+  if (anchor && opts?.tangent) {
+    let bestTan: { pt: Point; dist: number; guide: SnapGuide } | null = null;
+    for (const m of candidates) {
+      if (m.type !== "ellipse") continue;
+      for (const tp of ellipseTangentPoints(anchor, m.cx, m.cy, m.rx, m.ry)) {
+        const d = Math.hypot(p.x - tp.x, p.y - tp.y);
+        if (d <= tolerance && (!bestTan || d < bestTan.dist)) {
+          bestTan = {
+            pt: tp,
+            dist: d,
+            guide: { a: anchor, b: tp, kind: "tangent" },
+          };
+        }
+      }
+    }
+    if (bestTan) {
+      return {
+        point: bestTan.pt,
+        snapped: true,
+        guides: [bestTan.guide],
+        hitKind: "tangent",
+      };
+    }
+  }
+
+  // 2. Classic orthogonal alignment tracking (H/V rays from snap points).
   let bestX: { x: number; dist: number; from: Point } | null = null;
   let bestY: { y: number; dist: number; from: Point } | null = null;
 
@@ -493,20 +585,48 @@ export function snapObjectTracking(
     }
   }
 
-  if (!bestX && !bestY) {
-    return { point: p, snapped: false, guides: [] };
+  if (bestX || bestY) {
+    const point: Point = {
+      x: bestX ? bestX.x : p.x,
+      y: bestY ? bestY.y : p.y,
+    };
+    const guides: SnapGuide[] = [];
+    if (bestX) {
+      guides.push({ a: bestX.from, b: { x: bestX.x, y: point.y === bestX.from.y ? point.y + 100 : point.y }, kind: "ortho" });
+    }
+    if (bestY) {
+      guides.push({ a: bestY.from, b: { x: point.x === bestY.from.x ? point.x + 100 : point.x, y: bestY.y }, kind: "ortho" });
+    }
+    return { point, snapped: true, guides, hitKind: "guide" };
   }
 
-  const point: Point = {
-    x: bestX ? bestX.x : p.x,
-    y: bestY ? bestY.y : p.y,
-  };
-  const guides: SnapGuide[] = [];
-  if (bestX) {
-    guides.push({ a: bestX.from, b: { x: bestX.x, y: point.y === bestX.from.y ? point.y + 100 : point.y } });
+  // 3. Extension rays along angled/arbitrary markup edges.
+  if (opts?.extension) {
+    let bestExt: { pt: Point; dist: number; guide: SnapGuide } | null = null;
+    for (const m of candidates) {
+      for (const g of guideLinesOf(m)) {
+        const projHit = projectOntoGuide(p, g);
+        if (!projHit) continue;
+        const proj = projHit.point;
+        const d = Math.hypot(p.x - proj.x, p.y - proj.y);
+        if (d <= tolerance && (!bestExt || d < bestExt.dist)) {
+          bestExt = {
+            pt: proj,
+            dist: d,
+            guide: { a: g.a, b: proj, kind: "extension" },
+          };
+        }
+      }
+    }
+    if (bestExt) {
+      return {
+        point: bestExt.pt,
+        snapped: true,
+        guides: [bestExt.guide],
+        hitKind: "extension",
+      };
+    }
   }
-  if (bestY) {
-    guides.push({ a: bestY.from, b: { x: point.x === bestY.from.x ? point.x + 100 : point.x, y: bestY.y } });
-  }
-  return { point, snapped: true, guides };
+
+  return { point: p, snapped: false, guides: [] };
 }

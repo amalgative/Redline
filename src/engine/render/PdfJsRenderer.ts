@@ -29,7 +29,7 @@ import {
 } from "../geometry/contentPoints";
 import { readNamedDestinations, type DestDocument } from "./namedDests";
 import { installReadableStreamAsyncIterator } from "./readableStreamAsyncIterator";
-import { createRenderSurface } from "./tileRenderer";
+import { clampRenderSurface, createRenderSurface, recordTileRender } from "./tileRenderer";
 import { cropRegion, croppedSize, type PageCrop } from "../pages/crop";
 import type { RawAnnot } from "../import/pdfAnnotImport";
 
@@ -417,7 +417,7 @@ export class PdfJsRenderer implements PdfRenderer {
     if (signal?.aborted) throw new DOMException("Render aborted", "AbortError");
     this.beginPageRender(index);
     const page = await this.doc.getPage(index + 1); // pdf.js is 1-based
-    const rs = Math.max(0.1, renderScale);
+    const rawRs = Math.max(0.1, renderScale);
     let origin = { x: 0, y: 0 };
     if (crop) {
       const intrinsic = page.getViewport({ scale: 1, rotation: totalRotation(page, 0) });
@@ -425,11 +425,16 @@ export class PdfJsRenderer implements PdfRenderer {
       origin = { x: cr.x, y: cr.y };
     }
     region = { ...region, x: region.x + origin.x, y: region.y + origin.y };
+    const clampedFit = clampRenderSurface(region.w * rawRs, region.h * rawRs);
+    const rs = rawRs * clampedFit.scale;
     const viewport = page.getViewport({ scale: rs, rotation: totalRotation(page, rotate) });
 
-    const surfaceW = Math.max(1, Math.ceil(region.w * rs));
-    const surfaceH = Math.max(1, Math.ceil(region.h * rs));
+    const surfaceW = clampedFit.width;
+    const surfaceH = clampedFit.height;
+    const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
     const surface = createRenderSurface(surfaceW, surfaceH, this.preferOffscreen);
+    let usedBackend: "offscreen-2d" | "canvas-2d" = surface.backend;
+    let fellBack = false;
     let canvas: HTMLCanvasElement | OffscreenCanvas = surface.canvas;
     let ctx = surface.ctx as CanvasRenderingContext2D | null;
     if (!ctx) {
@@ -447,16 +452,24 @@ export class PdfJsRenderer implements PdfRenderer {
       optionalContentConfigPromise,
       ...this.renderExtras(),
     });
-    const onAbort = () => renderTask.cancel();
+    let activeTask = renderTask;
+    const onAbort = () => activeTask.cancel();
     signal?.addEventListener("abort", onAbort, { once: true });
+    let wasAborted = false;
     try {
       try {
         await renderTask.promise;
       } catch (err) {
-        if (signal?.aborted || surface.backend !== "offscreen-2d") throw err;
+        if (signal?.aborted) {
+          wasAborted = true;
+          throw err;
+        }
+        if (surface.backend !== "offscreen-2d") throw err;
         // Fallback seamlessly to HTMLCanvasElement if a WebKit/browser build rejects OffscreenCanvas.
         const fallback = createRenderSurface(surfaceW, surfaceH, false);
         if (!fallback.ctx) throw err;
+        fellBack = true;
+        usedBackend = "canvas-2d";
         canvas = fallback.canvas;
         ctx = fallback.ctx as CanvasRenderingContext2D;
         const retry = page.render({
@@ -467,9 +480,25 @@ export class PdfJsRenderer implements PdfRenderer {
           optionalContentConfigPromise,
           ...this.renderExtras(),
         });
-        await retry.promise;
+        activeTask = retry;
+        try {
+          await retry.promise;
+        } catch (retryErr) {
+          if (signal?.aborted) wasAborted = true;
+          throw retryErr;
+        }
       }
     } finally {
+      const dt = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
+      recordTileRender({
+        backend: usedBackend,
+        durationMs: dt,
+        width: surfaceW,
+        height: surfaceH,
+        fallback: fellBack,
+        aborted: wasAborted,
+        clamped: clampedFit.clamped || surface.clamped,
+      });
       signal?.removeEventListener("abort", onAbort);
       this.endPageRender(index, page, true);
     }

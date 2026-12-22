@@ -1,4 +1,5 @@
 import { orderByRow, type FormField } from "../../engine/forms/forms";
+import { isFormFieldFilled } from "../../engine/forms/formValidation";
 import type { Point } from "../../engine/geometry/hitTest";
 
 export type FormHandle = "body" | "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
@@ -143,6 +144,7 @@ export function paintFormFields(
     guides?: readonly { orientation: "h" | "v"; pos: number }[];
     drag?: FormDragPreview | null;
     warnings?: Readonly<Record<string, { message: string }>>;
+    pulseRequired?: boolean;
     canonToScreen: (x: number, y: number, page?: number) => Point;
   },
 ): void {
@@ -162,7 +164,8 @@ export function paintFormFields(
     const isSel = opts.selectedId === f.id || (opts.selectedIds?.includes(f.id) ?? false);
     const isHover = opts.hoveredId === f.id;
     const hasWarn = Boolean(opts.warnings?.[f.name]);
-    if (!opts.highlight && !opts.editMode && !opts.showTabOrder && !isHover && !isSel && !hasWarn) continue;
+    const missingReq = Boolean(f.required && !f.readOnly && f.type !== "button" && f.type !== "signature" && !isFormFieldFilled(f, fields));
+    if (!opts.highlight && !opts.editMode && !opts.showTabOrder && !isHover && !isSel && !hasWarn && !(missingReq && opts.pulseRequired)) continue;
 
     const r = opts.drag?.fieldId === f.id ? opts.drag.rect : { x: f.x, y: f.y, width: f.width, height: f.height };
     const a = opts.canonToScreen(r.x, r.y, f.page);
@@ -175,14 +178,22 @@ export function paintFormFields(
 
     ctx.fillStyle = hasWarn
       ? "rgba(220, 38, 38, 0.12)"
-      : f.readOnly
-        ? "rgba(148, 163, 184, 0.08)"
+      : missingReq && opts.pulseRequired
+        ? "rgba(217, 119, 6, 0.14)"
+        : f.readOnly
+          ? "rgba(148, 163, 184, 0.08)"
+          : isSel || isHover
+            ? "rgba(59, 130, 246, 0.14)"
+            : "rgba(59, 130, 246, 0.08)";
+    ctx.strokeStyle = hasWarn
+      ? "#dc2626"
+      : missingReq
+        ? "#d97706"
         : isSel || isHover
-          ? "rgba(59, 130, 246, 0.14)"
-          : "rgba(59, 130, 246, 0.08)";
-    ctx.strokeStyle = hasWarn ? "#dc2626" : isSel || isHover ? "#2563eb" : "rgba(37, 99, 235, 0.45)";
-    ctx.lineWidth = hasWarn || isSel || isHover ? 2 : 1;
-    ctx.setLineDash(opts.editMode && !isSel ? [4, 3] : []);
+          ? "#2563eb"
+          : "rgba(37, 99, 235, 0.45)";
+    ctx.lineWidth = hasWarn || isSel || isHover || (missingReq && opts.pulseRequired) ? 2 : 1;
+    ctx.setLineDash(opts.editMode && !isSel ? [4, 3] : missingReq && !hasWarn ? [4, 2] : []);
     ctx.fillRect(sx, sy, sw, sh);
     ctx.strokeRect(sx, sy, sw, sh);
     if (hasWarn) {
@@ -191,6 +202,12 @@ export function paintFormFields(
       ctx.beginPath();
       ctx.arc(sx + sw - 5, sy + 5, 3.5, 0, Math.PI * 2);
       ctx.fill();
+    } else if (missingReq) {
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#d97706";
+      ctx.font = "700 11px system-ui, sans-serif";
+      ctx.textBaseline = "top";
+      ctx.fillText("*", sx + sw - 9, sy + 1);
     }
     if (opts.showTabOrder) {
       const num = tabIndexById.get(f.id);

@@ -30,6 +30,7 @@ import { buildCollabHandoffUrls } from "../../engine/interop/collabHandoff";
 import { Select } from "../common/Select";
 import { StartHuddleDialog } from "./StartHuddleDialog";
 import { JoinHuddleDialog, type JoinPrefill } from "./JoinHuddleDialog";
+import { InviteCard } from "./collabSetupHelpers";
 import { FinishHuddleDialog } from "./FinishHuddleDialog";
 import { InvitesSection } from "./InvitesSection";
 import { HuddleChatSection } from "./HuddleChatSection";
@@ -186,6 +187,7 @@ function OpenHuddle() {
   const skipRenameBlurRef = useRef(false);
   const [docMenu, setDocMenu] = useState<{ x: number; y: number; docId: string } | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [showInviteCard, setShowInviteCard] = useState(false);
   const savedCode = useSettingsStore(
     (s) => s.settings.collab.huddles.find((x) => x.huddleId === huddle?.huddleId)?.code ?? "",
   );
@@ -245,9 +247,20 @@ function OpenHuddle() {
             >
               Web Link
             </button>
+            <button
+              type="button"
+              className={`pnl-btn2 pnl-btn2--sm${showInviteCard ? " active" : ""}`}
+              data-testid="huddle-toggle-qr"
+              onClick={() => setShowInviteCard((v) => !v)}
+            >
+              QR
+            </button>
           </span>
         ) : null}
       </div>
+      {showInviteCard && savedCode ? (
+        <InviteCard kind="huddle" server={currentHuddleSession()?.base ?? ""} code={savedCode} />
+      ) : null}
       <p className="hint" data-testid="huddle-state" title={`Stored on ${serverHost}`}>
         {`${stateLabel(huddle.state, huddle.purgeAt)} · Round ${huddle.round} · ${roleLabel(role)} · ${serverHost}`}
       </p>

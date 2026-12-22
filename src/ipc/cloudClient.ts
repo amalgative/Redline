@@ -528,6 +528,115 @@ export interface CloudProjectMember {
   addedAt?: number;
 }
 
+export interface CloudOrgUsage {
+  projects: number;
+  seats: number;
+  storageBytes: number;
+}
+
+export interface CloudOrgDetails {
+  org: CloudOrg;
+  usage?: CloudOrgUsage;
+  members?: CloudProjectMember[];
+}
+
+export interface CloudProjectActivityItem {
+  id: string;
+  ts: number;
+  actor: string;
+  action: string;
+  detail: string;
+  resourceKind?: string;
+  resourceId?: string;
+}
+
+/** Fetch detailed org metadata, usage, and member list (`GET /cloud/org`). Degrades cleanly to `null` on 403/404. */
+export async function fetchCloudOrgDetails(
+  server: string,
+  token: string,
+  orgId?: string,
+  transport: HttpTransport = defaultTransport,
+): Promise<CloudOrgDetails | null> {
+  const base = serverBase(server);
+  if (!base || !token) return null;
+  try {
+    const reply = await transport.send({
+      method: "GET",
+      url: `${base}/cloud/org`,
+      headers: cloudHeaders(token, orgId),
+    });
+    if (reply.status >= 200 && reply.status < 300 && reply.json && typeof reply.json === "object") {
+      const obj = reply.json as { org?: CloudOrg; usage?: CloudOrgUsage; members?: CloudProjectMember[] };
+      if (obj.org && typeof obj.org.orgId === "string") {
+        return {
+          org: obj.org,
+          ...(obj.usage && typeof obj.usage === "object" ? { usage: obj.usage } : {}),
+          ...(Array.isArray(obj.members) ? { members: obj.members } : {}),
+        };
+      }
+      const flat = reply.json as CloudOrg;
+      return typeof flat.orgId === "string" ? { org: flat } : null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fetch recent activity for a Cloud project (`GET /cloud/projects/:id/activity?limit=50`).
+ * Parses both Amalgative Cloud (`eventType`/`summary`/`at`) and legacy (`action`/`detail`/`ts`) shapes.
+ */
+export async function fetchCloudProjectActivity(
+  server: string,
+  token: string,
+  projectId: string,
+  orgId?: string,
+  transport: HttpTransport = defaultTransport,
+): Promise<CloudProjectActivityItem[]> {
+  const base = serverBase(server);
+  if (!base || !token || !projectId) return [];
+  try {
+    const reply = await transport.send({
+      method: "GET",
+      url: `${base}/cloud/projects/${encodeURIComponent(projectId)}/activity?limit=50`,
+      headers: cloudHeaders(token, orgId),
+    });
+    if (reply.status >= 200 && reply.status < 300 && reply.json && typeof reply.json === "object") {
+      const raw =
+        (reply.json as { activity?: unknown[]; events?: unknown[] }).activity ??
+        (reply.json as { events?: unknown[] }).events;
+      if (!Array.isArray(raw)) return [];
+      return raw
+        .filter((x): x is Record<string, unknown> => !!x && typeof x === "object")
+        .map((e, i) => ({
+          id: typeof e.id === "string" ? e.id : `act-${i}`,
+          ts: typeof e.at === "number" ? e.at : typeof e.ts === "number" ? e.ts : Date.now(),
+          actor: typeof e.actor === "string" ? e.actor : typeof e.who === "string" ? e.who : "system",
+          action:
+            typeof e.eventType === "string"
+              ? e.eventType
+              : typeof e.action === "string"
+                ? e.action
+                : typeof e.what === "string"
+                  ? e.what
+                  : "update",
+          detail:
+            typeof e.summary === "string"
+              ? e.summary
+              : typeof e.detail === "string"
+                ? e.detail
+                : "",
+          ...(typeof e.resourceKind === "string" ? { resourceKind: e.resourceKind } : {}),
+          ...(typeof e.resourceId === "string" ? { resourceId: e.resourceId } : {}),
+        }));
+    }
+    return [];
+  } catch {
+    return [];
+  }
+}
+
 /** Invite or add a member to a Cloud project (`POST /cloud/projects/:id/members`). */
 export async function inviteCloudProjectMember(
   server: string,

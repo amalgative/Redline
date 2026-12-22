@@ -229,6 +229,7 @@ const VIEW_LAYOUT_KEYS = [
   "toolbarButtonSize",
   "commandToolGroups",
   "commandToolGroupOrder",
+  "customToolbars",
   "hiddenTools",
   "activityPanels",
   "activityPanelOrder",

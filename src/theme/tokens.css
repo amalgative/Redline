@@ -10346,5 +10346,94 @@ body {
   margin: 4px 0 6px;
 }
 
+.lan-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-elev));
+}
+
+.invite-card {
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 8px;
+  background: var(--bg-elev);
+  margin: 6px 0;
+}
+
+.invite-card-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.invite-qr {
+  width: 84px;
+  height: 84px;
+  flex: 0 0 84px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: #ffffff;
+}
+
+.invite-card-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 110px;
+}
+
+.collab-cloud-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg-elev);
+}
+
+.cloud-browser {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg);
+}
+
+.cloud-activity-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+.ctb-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg-elev);
+}
+
+.ctb-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
 
 

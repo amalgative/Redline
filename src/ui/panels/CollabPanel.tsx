@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSettingsStore } from "../../state/settingsStore";
-import { checkServerInfo, tokenForServer, useServerAuthStore } from "../../state/serverAuthStore";
+import { checkServerAuthConfig, checkServerInfo, tokenForServer, useServerAuthStore } from "../../state/serverAuthStore";
 import { describeCloudCapabilities } from "../../ipc/serverAuthClient";
 import {
   addCloudProjectLink,
@@ -9,6 +9,8 @@ import {
   fetchCloudAuditEvents,
   fetchCloudMe,
   fetchCloudNotifications,
+  fetchCloudOrgDetails,
+  fetchCloudProjectActivity,
   fetchCloudProjectLinks,
   fetchCloudProjects,
   inviteCloudProjectMember,
@@ -20,11 +22,14 @@ import {
   updateCloudOrg,
   type CloudMeResponse,
   type CloudOrg,
+  type CloudOrgDetails,
   type CloudProject,
+  type CloudProjectActivityItem,
 } from "../../ipc/cloudClient";
 import { serverBase, sha256Hex } from "../../ipc/huddleClient";
 import { resumableUpload } from "../../ipc/resumableUpload";
 import { openDocumentSource } from "../huddles/uploadToHuddle";
+import { LanAutoDiscoveryBanner } from "../huddles/collabSetupHelpers";
 import { Toggle } from "../common/Toggle";
 import { PanelMenu, usePanelMenu } from "./panelMenu";
 import type { ContextMenuItem } from "../common/ContextMenu";
@@ -129,8 +134,13 @@ export function CollabPanel() {
   const [activityOpen, setActivityOpen] = useState(false);
   const [hubOpen, setHubOpen] = useState(true);
   const [cloudOrg, setCloudOrg] = useState<CloudOrg | null>(null);
+  const [cloudOrgDetails, setCloudOrgDetails] = useState<CloudOrgDetails | null>(null);
   const [cloudActor, setCloudActor] = useState<CloudMeResponse["actor"] | null>(null);
   const [cloudProjects, setCloudProjects] = useState<CloudProject[]>([]);
+  const [cloudActivityByProject, setCloudActivityByProject] = useState<Record<string, CloudProjectActivityItem[] | null>>({});
+  const [cloudActivityOpen, setCloudActivityOpen] = useState<Record<string, boolean>>({});
+  const [cloudBrowserQuery, setCloudBrowserQuery] = useState("");
+  const [cloudBrowserKind, setCloudBrowserKind] = useState<"all" | "planroom" | "huddle" | "draft_space" | "sequence_room" | "active_file">("all");
   const [cloudSseState, setCloudSseState] = useState<"off" | "connecting" | "live" | "error">("off");
   const [orgDisplayDraft, setOrgDisplayDraft] = useState("");
   const [newProjectName, setNewProjectName] = useState("");
@@ -402,8 +412,10 @@ export function CollabPanel() {
   useEffect(() => {
     if (!activeCloudServer) {
       setCloudOrg(null);
+      setCloudOrgDetails(null);
       setCloudActor(null);
       setCloudProjects([]);
+      setCloudActivityByProject({});
       setCloudSseState("off");
       clearCloudMentions();
       return;
@@ -423,6 +435,12 @@ export function CollabPanel() {
         setOrgDisplayDraft(me.org.displayName);
         const projects = me.projects?.length ? me.projects : await fetchCloudProjects(activeCloudServer, token, me.org.orgId);
         if (!cancelled) setCloudProjects(projects);
+        if (isCloudOrgOwner(me.org, me.actor)) {
+          const details = await fetchCloudOrgDetails(activeCloudServer, token, me.org.orgId);
+          if (!cancelled) setCloudOrgDetails(details);
+        } else if (!cancelled) {
+          setCloudOrgDetails(null);
+        }
         const notes = await fetchCloudNotifications(activeCloudServer, token, { unreadOnly: true, orgId: me.org.orgId });
         if (!cancelled) {
           setCloudMentions(
@@ -737,6 +755,26 @@ export function CollabPanel() {
           <span className="hint">{activeCloudBadges.join(" · ")}</span>
         </div>
       )}
+      <LanAutoDiscoveryBanner
+        knownUrls={[
+          ...(useSettingsStore.getState().settings.collab.pairedServers ?? []),
+          ...useSettingsStore.getState().settings.collab.huddles.map((h) => h.server),
+          ...useSettingsStore.getState().settings.collab.planrooms.map((p) => p.server),
+          ...Object.keys(authSessions),
+        ]}
+        onConnect={(url) => {
+          const base = serverBase(url);
+          update((st) => ({
+            ...st,
+            collab: {
+              ...st.collab,
+              pairedServers: [...new Set([...(st.collab.pairedServers ?? []), base])],
+            },
+          }));
+          void checkServerAuthConfig(base).catch(() => {});
+          setTab("server");
+        }}
+      />
       <details className="pnl-collapsible" data-testid="collab-amproj-workspace">
         <summary className="pnl-subhead">
           Project Workspace (.amproj){projManifest ? ` · ${projManifest.name}${projDirty ? "*" : ""}` : ""}
@@ -968,7 +1006,7 @@ export function CollabPanel() {
             : null;
         const activeDeepLinkCap = activeRoomInfo ? serverInfos[serverBase(activeRoomInfo.server)]?.deepLinks : undefined;
         return (
-          <div className="collab-mention-box" data-testid="collab-cloud-projects">
+          <div className="collab-cloud-card" data-testid="collab-cloud-projects">
             <div className="collab-mention-head">
               <strong>
                 {cloudOrg.displayName}
@@ -978,6 +1016,144 @@ export function CollabPanel() {
                 SSE: {cloudSseState}
               </span>
             </div>
+            {cloudOrgDetails?.usage && (
+              <div className="hint" data-testid="collab-cloud-org-usage">
+                {`${cloudOrgDetails.usage.projects} project${cloudOrgDetails.usage.projects === 1 ? "" : "s"} · ${cloudOrgDetails.usage.seats} seat${cloudOrgDetails.usage.seats === 1 ? "" : "s"} · ${(cloudOrgDetails.usage.storageBytes / (1024 * 1024)).toFixed(1)} MB used`}
+                {cloudOrgDetails.members ? ` · ${cloudOrgDetails.members.length} members` : ""}
+              </div>
+            )}
+            {(() => {
+              const items: {
+                key: string;
+                kind: "planroom" | "huddle" | "draft_space" | "sequence_room" | "active_file";
+                label: string;
+                meta: string;
+                onOpen: () => void;
+                webUrl?: string;
+              }[] = [];
+              for (const proj of cloudProjects) {
+                for (const lk of proj.links ?? []) {
+                  const targetUrl = lk.openUrl || lk.webOpenUrl || "";
+                  items.push({
+                    key: `link:${proj.id}:${lk.kind}:${lk.resourceId}`,
+                    kind: lk.kind,
+                    label: lk.label || lk.resourceId,
+                    meta: `${proj.name} · ${lk.kind.replace("_", " ")}`,
+                    ...(lk.webOpenUrl ? { webUrl: lk.webOpenUrl } : {}),
+                    onOpen: () => {
+                      if (!targetUrl) return;
+                      if (lk.kind === "planroom" || lk.kind === "huddle") {
+                        const parsed =
+                          parseCollabHandoffUrl(targetUrl) ??
+                          (lk.webOpenUrl ? parseCollabHandoffUrl(lk.webOpenUrl) : null);
+                        if (parsed) {
+                          bus.emit("collab:handoff", parsed);
+                          return;
+                        }
+                      }
+                      const openTarget = hasTauri() ? lk.openUrl || lk.webOpenUrl : lk.webOpenUrl || lk.openUrl;
+                      if (!openTarget) return;
+                      if (hasTauri()) void openSuiteUrl(openTarget);
+                      else window.open(openTarget, "_blank", "noopener");
+                    },
+                  });
+                }
+              }
+              if (planroomPhase === "in" && planroomSummary) {
+                for (const f of planroomSummary.files) {
+                  items.push({
+                    key: `prfile:${f.fileId}`,
+                    kind: "active_file",
+                    label: f.name,
+                    meta: `Plan Room · v${f.currentVersion}`,
+                    onOpen: () => {
+                      setTab("planroom");
+                      void openPlanroomFile(f.fileId);
+                    },
+                  });
+                }
+              }
+              if (huddlePhase === "in" && huddleState) {
+                for (const d of huddleState.documents) {
+                  items.push({
+                    key: `hdoc:${d.docId}`,
+                    kind: "active_file",
+                    label: d.name,
+                    meta: `Huddle · ${d.status}`,
+                    onOpen: () => {
+                      setTab("huddles");
+                      void openHuddleDocument(d.docId, d.name);
+                    },
+                  });
+                }
+              }
+              const q = cloudBrowserQuery.trim().toLowerCase();
+              const filtered = items.filter((it) => {
+                if (cloudBrowserKind !== "all" && it.kind !== cloudBrowserKind) return false;
+                if (q && !`${it.label} ${it.meta}`.toLowerCase().includes(q)) return false;
+                return true;
+              });
+              return (
+                <details className="pnl-collapsible" data-testid="collab-cloud-browser">
+                  <summary className="pnl-subhead">Cloud Resources &amp; Files ({filtered.length})</summary>
+                  <div className="cloud-browser">
+                    <input
+                      type="search"
+                      className="pnl-inp"
+                      placeholder="Filter links & active files…"
+                      aria-label="Filter Cloud resources and files"
+                      value={cloudBrowserQuery}
+                      onChange={(e) => setCloudBrowserQuery(e.target.value)}
+                    />
+                    <div className="ai-chip-row">
+                      {(
+                        [
+                          ["all", "All"],
+                          ["planroom", "Plan Rooms"],
+                          ["huddle", "Huddles"],
+                          ["draft_space", "Draft"],
+                          ["sequence_room", "Sequence"],
+                          ["active_file", "Active Files"],
+                        ] as const
+                      ).map(([k, lbl]) => (
+                        <button
+                          key={k}
+                          type="button"
+                          className={`ai-chip${cloudBrowserKind === k ? " ai-chip--active" : ""}`}
+                          onClick={() => setCloudBrowserKind(k)}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                    {filtered.length === 0 ? (
+                      <p className="hint">No matching Cloud resources or active files.</p>
+                    ) : (
+                      filtered.slice(0, 20).map((it) => (
+                        <div key={it.key} className="dlg-row-inline">
+                          <button type="button" className="collab-mention-row dlg-grow" onClick={it.onOpen}>
+                            <span><strong>{it.label}</strong></span>
+                            <span className="hint">{it.meta}</span>
+                          </button>
+                          {it.webUrl && (
+                            <button
+                              type="button"
+                              className="pnl-btn2 pnl-btn2--sm"
+                              onClick={() => {
+                                if (hasTauri()) void openSuiteUrl(it.webUrl!);
+                                else window.open(it.webUrl!, "_blank", "noopener");
+                              }}
+                            >
+                              Web
+                            </button>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </details>
+              );
+            })()}
             {activeCloudServer && (
               <div className="pnl-btnrow pnl-btnrow--wrap" data-testid="collab-cloud-quick-actions">
                 <button
@@ -1102,6 +1278,26 @@ export function CollabPanel() {
                         }}
                       >
                         Sync Links
+                      </button>
+                    )}
+                    {activeCloudServer && (
+                      <button
+                        type="button"
+                        className={`pnl-btn2 pnl-btn2--sm${cloudActivityOpen[proj.id] ? " active" : ""}`}
+                        data-testid="collab-cloud-project-activity-btn"
+                        onClick={() => {
+                          const nextOpen = !cloudActivityOpen[proj.id];
+                          setCloudActivityOpen((prev) => ({ ...prev, [proj.id]: nextOpen }));
+                          if (nextOpen && !cloudActivityByProject[proj.id]) {
+                            const tok = tokenForServer(activeCloudServer);
+                            if (!tok) return;
+                            void fetchCloudProjectActivity(activeCloudServer, tok, proj.id, cloudOrg.orgId).then((events) => {
+                              setCloudActivityByProject((prev) => ({ ...prev, [proj.id]: events }));
+                            });
+                          }
+                        }}
+                      >
+                        Activity
                       </button>
                     )}
                     {isOwner && activeCloudServer && activeRoomInfo && (
@@ -1287,6 +1483,22 @@ export function CollabPanel() {
                     >
                       Invite
                     </button>
+                  </div>
+                )}
+                {cloudActivityOpen[proj.id] && (
+                  <div className="cloud-activity-list" data-testid="collab-cloud-project-activity">
+                    {(cloudActivityByProject[proj.id] ?? null) === null ? (
+                      <span className="hint">Loading activity…</span>
+                    ) : (cloudActivityByProject[proj.id] ?? []).length === 0 ? (
+                      <span className="hint">No project activity reported.</span>
+                    ) : (
+                      (cloudActivityByProject[proj.id] ?? []).slice(0, 12).map((ev) => (
+                        <div key={ev.id} className="hint">
+                          <strong>{ev.actor}</strong> · {ev.action}
+                          {ev.detail ? ` — ${ev.detail}` : ""}
+                        </div>
+                      ))
+                    )}
                   </div>
                 )}
               </div>

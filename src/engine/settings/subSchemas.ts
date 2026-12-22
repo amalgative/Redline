@@ -635,6 +635,14 @@ export type Edge = z.infer<typeof EdgeSchema>;
  * between the rail and the document (VS Code style). `quickSettings` is a
  * placeholder — the top quick-settings bar isn't implemented yet.
  */
+export const CustomToolbarSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  visible: z.boolean().default(true),
+  items: z.array(z.string()).default([]),
+});
+export type CustomToolbar = z.infer<typeof CustomToolbarSchema>;
+
 const LayoutObject = z.object({
   activityBar: EdgeSchema.catch("left"),
   drawers: EdgeSchema.catch("left"),
@@ -667,6 +675,8 @@ const LayoutObject = z.object({
   commandToolGroups: z.record(z.string(), z.boolean()).catch({}),
   /** Custom order of extra command toolbar groups (drag-reorder). */
   commandToolGroupOrder: z.array(z.string()).catch([]),
+  /** User-defined custom toolbar strips (items are "tool:<id>" or "cmd:<id>"). */
+  customToolbars: survivors(CustomToolbarSchema).catch([]).default([]),
   /** Individual tool ids hidden on the drawing toolbar (absent/empty = all shown). */
   hiddenTools: z.array(z.string()).catch([]),
   /** Per activity-bar panel visibility, keyed by panel id (Files/Pages/…).

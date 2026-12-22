@@ -285,3 +285,17 @@ test("the uncalibrated refusal the UI shows is the one the projection gives", ()
   assert.equal(r.ok, false);
   if (!r.ok) assert.equal(r.reason, NO_SCALE_REASON);
 });
+
+test("polar angle syntax accepts optional degree suffix while keeping bare 10<45 refused", () => {
+  const a = ok(parsePrecisionInput("@12'-6\"<45", "foot"));
+  assert.equal(a.input.kind, "polar");
+  if (a.input.kind === "polar") {
+    assert.equal(a.input.distance, 12.5);
+    assert.equal(a.input.angleDeg, 45);
+  }
+  const b = ok(parsePrecisionInput("@10<30°", "foot"));
+  assert.equal(b.input.kind === "polar" && b.input.angleDeg, 30);
+  const c = ok(parsePrecisionInput("<45deg", "foot"));
+  assert.equal(c.input.kind === "polar" && c.input.angleDeg, 45);
+  assert.equal(parsePrecisionInput("10<45", "foot").ok, false);
+});

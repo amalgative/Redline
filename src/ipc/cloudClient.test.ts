@@ -4,6 +4,8 @@ import {
   addCloudProjectLink,
   createCloudProject,
   deleteCloudProject,
+  fetchCloudOrgDetails,
+  fetchCloudProjectActivity,
   inviteCloudProjectMember,
   isCloudOrgOwner,
   openCloudBillingSession,
@@ -124,6 +126,30 @@ test("Cloud v0.1.0 org-owner API, link CRUD, billing sessions, and ServerWebhook
           header: () => "application/json",
         };
       }
+      if (req.method === "GET" && req.url.endsWith("/cloud/org")) {
+        return {
+          status: 200,
+          json: {
+            org: { orgId: "org-1", slug: "acme", displayName: "Acme Studios", defaultRole: "owner" },
+            usage: { projects: 3, seats: 8, storageBytes: 5 * 1024 * 1024 },
+            members: [{ identity: "pat@acme.com", role: "owner" }],
+          },
+          bytes: new Uint8Array(),
+          header: () => "application/json",
+        };
+      }
+      if (req.method === "GET" && req.url.includes("/cloud/projects/proj-1/activity")) {
+        return {
+          status: 200,
+          json: {
+            activity: [
+              { id: "a1", at: 1234, actor: "pat@acme.com", eventType: "file.uploaded", summary: "A-101.pdf", resourceKind: "planroom", resourceId: "pr-1" },
+            ],
+          },
+          bytes: new Uint8Array(),
+          header: () => "application/json",
+        };
+      }
       return { status: 404, json: null, bytes: new Uint8Array(), header: () => null };
     },
   };
@@ -165,7 +191,7 @@ test("Cloud v0.1.0 org-owner API, link CRUD, billing sessions, and ServerWebhook
   assert.equal(calls.length, 7);
 });
 
-test("Cloud member invites helper", async () => {
+test("Cloud member invites, org details, and project activity helpers", async () => {
   const transport: HttpTransport = {
     async send(req) {
       if (req.method === "POST" && req.url.endsWith("/cloud/projects/proj-1/members")) {
@@ -179,15 +205,23 @@ test("Cloud member invites helper", async () => {
       if (req.method === "GET" && req.url.endsWith("/cloud/org")) {
         return {
           status: 200,
-          json: { org: { orgId: "org-1", slug: "acme", displayName: "Acme Studios", defaultRole: "owner" } },
+          json: {
+            org: { orgId: "org-1", slug: "acme", displayName: "Acme Studios", defaultRole: "owner" },
+            usage: { projects: 3, seats: 8, storageBytes: 5 * 1024 * 1024 },
+            members: [{ identity: "pat@acme.com", role: "owner" }],
+          },
           bytes: new Uint8Array(),
           header: () => "application/json",
         };
       }
-      if (req.method === "GET" && req.url.endsWith("/cloud/projects/proj-1/activity")) {
+      if (req.method === "GET" && req.url.includes("/cloud/projects/proj-1/activity")) {
         return {
           status: 200,
-          json: { activity: [{ id: "a1", ts: 1234, actor: "pat@acme.com", action: "upload", detail: "A-101.pdf" }] },
+          json: {
+            activity: [
+              { id: "a1", at: 1234, actor: "pat@acme.com", eventType: "file.uploaded", summary: "A-101.pdf", resourceKind: "planroom", resourceId: "pr-1" },
+            ],
+          },
           bytes: new Uint8Array(),
           header: () => "application/json",
         };
@@ -208,4 +242,14 @@ test("Cloud member invites helper", async () => {
     ok: true,
     member: { identity: "pat@acme.com", handle: "@pat", role: "member", addedAt: 999 },
   });
+
+  const orgDetails = await fetchCloudOrgDetails("https://cloud.example", "ams_t", "org-1", transport);
+  assert.equal(orgDetails?.org.displayName, "Acme Studios");
+  assert.equal(orgDetails?.usage?.projects, 3);
+  assert.equal(orgDetails?.members?.length, 1);
+
+  const act = await fetchCloudProjectActivity("https://cloud.example", "ams_t", "proj-1", "org-1", transport);
+  assert.equal(act.length, 1);
+  assert.equal(act[0]!.action, "file.uploaded");
+  assert.equal(act[0]!.detail, "A-101.pdf");
 });

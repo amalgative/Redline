@@ -23,7 +23,7 @@ import { diskSource, openDocumentSource, uploadToHuddle, type UploadSource } fro
 import { Toggle } from "../common/Toggle";
 import { Select } from "../common/Select";
 import { CLOUD_NOT_AVAILABLE, HOST_KEY_NOTE, HUDDLE_CODE_WARNING, rememberHuddle, uploadSummary, type UploadRow } from "./huddlesModel";
-import { LanServerScanner, generateSessionPassword, loadSavedHostCode, saveHostCode } from "./collabSetupHelpers";
+import { InviteCard, LanServerScanner, generateSessionPassword, loadSavedHostCode, saveHostCode } from "./collabSetupHelpers";
 import { useModalEscape } from "../useModalEscape";
 
 type Source = UploadSource;
@@ -147,7 +147,7 @@ export function StartHuddleDialog({ onClose, servers }: { onClose: () => void; s
               <input className="pnl-input" data-testid="huddle-start-server" list="huddle-servers" value={server} placeholder="review.firm.example:8788" onChange={(e) => applyServer(e.target.value)} />
               <datalist id="huddle-servers">{servers.map((s) => <option key={s} value={s} />)}</datalist>
             </label>
-            <LanServerScanner knownUrls={servers} compact onPick={applyServer} />
+            <LanServerScanner knownUrls={servers} compact autoScan={!server.trim()} onPick={applyServer} />
             <p className="hint">A Huddle lives on a server; the room join code is generated automatically by the server when you click Start.</p>
             <label className="frow">
               <span>Host code</span>
@@ -252,6 +252,7 @@ export function StartHuddleDialog({ onClose, servers }: { onClose: () => void; s
               <button type="button" className="tool" data-testid="huddle-start-copykey" onClick={() => void navigator.clipboard?.writeText(made.hostKey)}>Copy</button>
             </label>
             <p className="hint">{HOST_KEY_NOTE}</p>
+            <InviteCard kind="huddle" server={serverBase(server)} code={made.code} />
             <ul className="pnl-list" data-testid="huddle-start-uploads">
               {rows.map((r) => (
                 <li key={r.docId} className="huddle-row" data-testid="huddle-start-upload" data-phase={r.phase}>

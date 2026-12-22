@@ -131,7 +131,7 @@ export function JoinHuddleDialog({ onClose, servers, prefill = {} }: { onClose: 
             <input className="pnl-input" data-testid="huddle-join-server" list="huddle-join-servers" value={server} placeholder="review.firm.example:8788" onChange={(e) => applyServer(e.target.value)} />
             <datalist id="huddle-join-servers">{servers.map((s) => <option key={s} value={s} />)}</datalist>
           </label>
-          <LanServerScanner knownUrls={servers} compact onPick={applyServer} />
+          <LanServerScanner knownUrls={servers} compact autoScan={!server.trim()} onPick={applyServer} />
           <label className="frow">
             <span>Code</span>
             <input className="pnl-input" data-testid="huddle-join-code" autoFocus value={code} placeholder="ABCD-EFGH-JKMN" onChange={(e) => setCode(e.target.value)} />

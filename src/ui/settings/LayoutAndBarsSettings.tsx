@@ -1,4 +1,7 @@
+import { useRef, useState } from "react";
 import { type Edge, type LayoutSettings } from "../../engine/settings/schema";
+import { parseToolbarBundle, serializeToolbarBundle } from "../../engine/settings/workspaceBundles";
+import { pickSaveAnyFile, writeFileBytes } from "../../ipc/commands";
 import { useSettingsStore } from "../../state/settingsStore";
 import { Select } from "../common/Select";
 import { PanelIcon } from "../icons";
@@ -7,7 +10,7 @@ import {
   isPanelEnabled,
   orderActivityPanels,
 } from "../panels/activityPanels";
-import { orderToolGroups } from "../toolList";
+import { TOOLS, orderToolGroups } from "../toolList";
 import { COMMAND_TOOL_GROUPS, isCommandToolGroupVisible } from "../commandToolbar";
 
 const EDGE_OPTIONS: { value: Edge; label: string }[] = [
@@ -113,6 +116,16 @@ export function StatusBarSettingsTab() {
 /** Toolbar layout, button sizing, group order, and per-tool visibility. */
 export function ToolbarSettingsTab() {
   const { settings, setLayout } = useLayoutActions();
+  const [newBarName, setNewBarName] = useState("");
+  const [addItemRef, setAddItemRef] = useState<Record<string, string>>({});
+  const [bundleMsg, setBundleMsg] = useState<string | null>(null);
+  const importRef = useRef<HTMLInputElement | null>(null);
+  const customToolbars = settings.layout.customToolbars ?? [];
+  const allItemChoices = [
+    ...TOOLS.map((td) => ({ ref: `tool:${td.id}`, label: `Tool: ${td.label}` })),
+    ...COMMAND_TOOL_GROUPS.flatMap((g) => g.items.map((it) => ({ ref: `cmd:${it.id}`, label: `Cmd: ${it.label}` }))),
+  ];
+  const itemLabel = (refId: string) => allItemChoices.find((c) => c.ref === refId)?.label ?? refId;
   const orderedGroups = orderToolGroups(settings.layout.toolGroupOrder);
   const hiddenSet = new Set(settings.layout.hiddenTools ?? []);
   const hasHidden =
@@ -143,6 +156,9 @@ export function ToolbarSettingsTab() {
       toolbarButtonSize: "normal",
       toolGroups: {},
       toolGroupOrder: [],
+      commandToolGroups: {},
+      commandToolGroupOrder: [],
+      customToolbars: [],
       hiddenTools: [],
     });
 
@@ -179,7 +195,52 @@ export function ToolbarSettingsTab() {
         <button type="button" className="tool" onClick={resetToolbar}>
           Reset Toolbar Layout
         </button>
+        <button
+          type="button"
+          className="tool"
+          data-testid="toolbar-export-btn"
+          onClick={() => {
+            void (async () => {
+              const target = await pickSaveAnyFile("redline-toolbar.amtoolbar.json");
+              if (!target) return;
+              const json = serializeToolbarBundle(settings.layout);
+              await writeFileBytes(target, new TextEncoder().encode(json), "application/json");
+              setBundleMsg("Exported toolbar bundle (.amtoolbar.json).");
+            })();
+          }}
+        >
+          Export .amtoolbar.json
+        </button>
+        <button
+          type="button"
+          className="tool"
+          data-testid="toolbar-import-btn"
+          onClick={() => importRef.current?.click()}
+        >
+          Import…
+        </button>
+        <input
+          ref={importRef}
+          type="file"
+          accept=".amtoolbar.json,.json,application/json"
+          className="pnl-hidden-file"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (!file) return;
+            void file.text().then((txt) => {
+              const parsed = parseToolbarBundle(txt);
+              if (!parsed.ok) {
+                setBundleMsg(parsed.error);
+                return;
+              }
+              setLayout(parsed.patch);
+              setBundleMsg("Imported toolbar layout bundle.");
+            });
+          }}
+        />
       </div>
+      {bundleMsg ? <p className="hint">{bundleMsg}</p> : null}
 
       <h4>Toolbar groups</h4>
       {orderedGroups.map((g, i, arr) => (
@@ -225,6 +286,122 @@ export function ToolbarSettingsTab() {
         </label>
       ))}
       <p className="hint">Show extra toolbar sets for Edit, Document, View, and Review commands.</p>
+
+      <h4>Custom toolbars</h4>
+      <div data-testid="settings-custom-toolbars">
+        <div className="dlg-row-inline">
+          <input
+            type="text"
+            className="pnl-inp dlg-grow"
+            placeholder="New toolbar name (e.g. Site Walk)…"
+            aria-label="New custom toolbar name"
+            value={newBarName}
+            onChange={(e) => setNewBarName(e.target.value)}
+          />
+          <button
+            type="button"
+            className="tool"
+            data-testid="custom-toolbar-create-btn"
+            disabled={!newBarName.trim()}
+            onClick={() => {
+              const label = newBarName.trim();
+              if (!label) return;
+              const id = `ct-${Date.now().toString(36)}`;
+              setLayout({
+                customToolbars: [...customToolbars, { id, label, visible: true, items: [] }],
+              });
+              setNewBarName("");
+            }}
+          >
+            + Add Toolbar
+          </button>
+        </div>
+        {customToolbars.map((tb) => {
+          const picked = addItemRef[tb.id] ?? allItemChoices[0]?.ref ?? "";
+          return (
+            <div key={tb.id} className="ctb-card">
+              <div className="frow">
+                <strong>{tb.label}</strong>
+                <span className="act-reorder">
+                  <input
+                    type="checkbox"
+                    aria-label={`Show ${tb.label} custom toolbar`}
+                    checked={tb.visible !== false}
+                    onChange={(e) =>
+                      setLayout({
+                        customToolbars: customToolbars.map((x) =>
+                          x.id === tb.id ? { ...x, visible: e.target.checked } : x,
+                        ),
+                      })
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="act-move"
+                    aria-label={`Delete ${tb.label}`}
+                    onClick={() =>
+                      setLayout({ customToolbars: customToolbars.filter((x) => x.id !== tb.id) })
+                    }
+                  >
+                    ×
+                  </button>
+                </span>
+              </div>
+              <div className="dlg-row-inline">
+                <select
+                  className="pnl-inp dlg-grow"
+                  aria-label={`Add item to ${tb.label}`}
+                  value={picked}
+                  onChange={(e) => setAddItemRef((p) => ({ ...p, [tb.id]: e.target.value }))}
+                >
+                  {allItemChoices.map((ch) => (
+                    <option key={ch.ref} value={ch.ref}>
+                      {ch.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="tool"
+                  disabled={!picked}
+                  onClick={() =>
+                    setLayout({
+                      customToolbars: customToolbars.map((x) =>
+                        x.id === tb.id ? { ...x, items: [...x.items, picked] } : x,
+                      ),
+                    })
+                  }
+                >
+                  + Item
+                </button>
+              </div>
+              {tb.items.length > 0 && (
+                <div className="ctb-items">
+                  {tb.items.map((refId, idx) => (
+                    <button
+                      key={`${refId}:${idx}`}
+                      type="button"
+                      className="ai-chip"
+                      title="Click to remove"
+                      onClick={() =>
+                        setLayout({
+                          customToolbars: customToolbars.map((x) =>
+                            x.id === tb.id
+                              ? { ...x, items: x.items.filter((_, j) => j !== idx) }
+                              : x,
+                          ),
+                        })
+                      }
+                    >
+                      {itemLabel(refId)} ×
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
 
       <h4>Individual tools</h4>
       {orderedGroups.map((g) => (

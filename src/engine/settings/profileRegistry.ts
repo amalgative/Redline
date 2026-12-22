@@ -134,6 +134,16 @@ export const ViewLayoutSchema = z
     toolbarButtonSize: z.enum(["compact", "normal", "large", "xlarge", "xxlarge"]).optional(),
     commandToolGroups: z.record(z.string(), z.boolean()).optional(),
     commandToolGroupOrder: z.array(z.string()).optional(),
+    customToolbars: z
+      .array(
+        z.object({
+          id: z.string().min(1),
+          label: z.string().min(1),
+          visible: z.boolean().default(true),
+          items: z.array(z.string()).default([]),
+        }),
+      )
+      .optional(),
     hiddenTools: z.array(z.string()).optional(),
     activityPanels: idRecord(knownPanel, "panel").optional(),
     activityPanelOrder: idList(knownPanel, "panel").optional(),

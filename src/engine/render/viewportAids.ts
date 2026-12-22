@@ -248,7 +248,18 @@ export function drawSnapIndicator(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
-  kind: "grid" | "end" | "mid" | "center" | "corner" | "content" | "guide" | "intersection",
+  kind:
+    | "grid"
+    | "end"
+    | "mid"
+    | "center"
+    | "corner"
+    | "content"
+    | "guide"
+    | "intersection"
+    | "extension"
+    | "perpendicular"
+    | "tangent",
   color: string,
 ): void {
   const r = 5;
@@ -274,7 +285,21 @@ export function drawSnapIndicator(
     ctx.lineTo(x + r, y + r);
     ctx.moveTo(x + r, y - r);
     ctx.lineTo(x - r, y + r);
-  } else if (kind === "guide") {
+  } else if (kind === "perpendicular") {
+    // Right-angle corner symbol (⊥) for perpendicular snap.
+    ctx.moveTo(x - r, y + r);
+    ctx.lineTo(x + r, y + r);
+    ctx.moveTo(x, y + r);
+    ctx.lineTo(x, y - r);
+    ctx.moveTo(x, y + r - 4);
+    ctx.lineTo(x + 4, y + r - 4);
+    ctx.lineTo(x + 4, y + r);
+  } else if (kind === "tangent") {
+    // Circle with top tangent bar — standard CAD tangent glyph.
+    ctx.arc(x, y + 1, r - 1, 0, Math.PI * 2);
+    ctx.moveTo(x - r, y - r + 1);
+    ctx.lineTo(x + r, y - r + 1);
+  } else if (kind === "guide" || kind === "extension") {
     // ⚠ A small cross, not a diamond: a guide snap is a point on a LINE, and the
     // line itself is drawn by `drawSnapGuide`. Reusing the corner diamond here
     // would say "you latched onto a vertex" about a place where no vertex is.

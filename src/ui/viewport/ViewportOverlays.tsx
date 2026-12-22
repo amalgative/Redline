@@ -41,6 +41,7 @@ import {
 } from "../../engine/edit/editVectorRun";
 import { useFormsUiStore } from "../../state/formsUiStore";
 import { orderByRow } from "../../engine/forms/forms";
+import { validateFormFields } from "../../engine/forms/formValidation";
 import { replaceDocumentBytes } from "../../engine/documents/registry";
 import {
   computeFormAlignRects,
@@ -738,6 +739,7 @@ export function ViewportOverlays({
             ),
           );
           if (!fillable.length) return null;
+          const validation = validateFormFields(formFields);
           const curIdx = selectedFormId ? fillable.findIndex((f) => f.id === selectedFormId) : -1;
           const idx = curIdx >= 0 ? curIdx : 0;
           const active = fillable[idx]!;
@@ -761,6 +763,13 @@ export function ViewportOverlays({
                 Form Fields · {idx + 1} / {fillable.length}
                 {active.name ? ` · ${active.name}` : ""}
               </span>
+              {validation.totalRequired > 0 && (
+                <span className="hint" data-testid="vp-form-req-count">
+                  {validation.missingRequired.length === 0
+                    ? "All required filled"
+                    : `${validation.missingRequired.length} req left`}
+                </span>
+              )}
               <button
                 type="button"
                 className="tool"
@@ -777,6 +786,34 @@ export function ViewportOverlays({
               >
                 Next →
               </button>
+              {validation.missingRequired.length > 0 && (
+                <button
+                  type="button"
+                  className="tool"
+                  data-testid="vp-form-next-req"
+                  onClick={() => goToField(validation.missingRequired[0]!, true)}
+                >
+                  Next Req
+                </button>
+              )}
+              {validation.totalRequired > 0 && (
+                <button
+                  type="button"
+                  className="tool"
+                  data-testid="vp-form-validate"
+                  onClick={() => {
+                    const ui = useFormsUiStore.getState();
+                    ui.clearDocWarnings(liveDocId);
+                    for (const mf of validation.missingRequired) {
+                      ui.setFieldWarning(liveDocId, mf.name, { kind: "required", message: "Required field is empty" });
+                    }
+                    ui.triggerRequiredPulse();
+                    if (validation.missingRequired[0]) goToField(validation.missingRequired[0], false);
+                  }}
+                >
+                  Check
+                </button>
+              )}
               <button
                 type="button"
                 className="btn"
@@ -960,6 +997,8 @@ export function ViewportOverlays({
               <input
                 ref={precisionRef}
                 autoFocus
+                data-testid="vp-precision-input"
+                placeholder="@10<45 · 12'-6&quot; · @x,y"
                 value={precision.text}
                 onChange={(ev) => setPrecision((q) => (q ? { ...q, text: ev.target.value } : q))}
                 onKeyDown={(ev) => {

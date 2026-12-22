@@ -59,6 +59,7 @@ import {
 } from "../planroomSession";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
 import { formatDownloadProgress, mergeReportSentence } from "../huddles/huddlesModel";
+import { InviteCard } from "../huddles/collabSetupHelpers";
 import { CreatePlanroomDialog, JoinPlanroomDialog, type PlanroomJoinPrefill } from "./PlanroomJoinDialogs";
 import { AddFilesDialog, BreakLockDialog, CheckInDialog, CheckOutDialog, MoveFileDialog, MoveFolderDialog, PlanroomPromptDialog } from "./PlanroomFileDialogs";
 import { PlanroomShareDialog } from "./PlanroomShareDialog";
@@ -260,6 +261,7 @@ function OpenPlanroom() {
   const [note, setNote] = useState<string | null>(null);
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set());
   const [filter, setFilter] = useState("");
+  const [showInviteCard, setShowInviteCard] = useState(false);
   const [signoffOpen, setSignoffOpen] = useState(false);
   const [syncingFolder, setSyncingFolder] = useState<string | null>(null);
   const session = currentPlanroomSession();
@@ -657,8 +659,12 @@ function OpenPlanroom() {
         >
           Jobsite Offline Pack
         </button>
+        <button type="button" className={`pnl-btn2 pnl-btn2--sm${showInviteCard ? " active" : ""}`} data-testid="planroom-toggle-qr" onClick={() => setShowInviteCard((v) => !v)}>Invite / QR</button>
         <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="planroom-refresh" onClick={() => void refreshPlanroom()}>Refresh</button>
       </div>
+      {showInviteCard ? (
+        <InviteCard kind="planroom" server={session.base} code={session.joinCode} onCopyNote={setNote} />
+      ) : null}
 
       {summary.files.length >= 4 ? (
         <div style={{ margin: "4px 0" }}>
