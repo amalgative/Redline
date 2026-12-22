@@ -83,78 +83,38 @@ export interface ActivityPanelDef {
 }
 
 export const ACTIVITY_PANELS: ActivityPanelDef[] = [
+  // Navigation
   { id: "files", label: "Folder", stage: "shipped" },
   { id: "pages", label: "Pages", stage: "shipped" },
   { id: "bookmarks", label: "Bookmarks", stage: "shipped" },
-  { id: "layers", label: "Layers", stage: "shipped" },
-  { id: "ai", label: "AI", stage: "shipped" },
-  { id: "flags", label: "Flags", stage: "shipped" },
-  { id: "forms", label: "Forms", stage: "shipped" },
   { id: "links", label: "Links", stage: "shipped" },
-  { id: "measurements", label: "Measurements", stage: "shipped" },
-  { id: "properties", label: "Properties", stage: "shipped" },
-  { id: "redaction", label: "Redaction", stage: "shipped" },
   { id: "search", label: "Search", stage: "shipped" },
   { id: "sets", label: "Sets", stage: "shipped" },
-  { id: "signatures", label: "Signatures", stage: "shipped" },
-  { id: "spaces", label: "Spaces", stage: "shipped" },
-  { id: "stitching", label: "Stitching", stage: "shipped" },
-  /**
-   * ⚠⚠ **`preview`, NOT `shipped` — "built enough to try, HIDDEN in release".**
-   * The panel dials, mints ops and rosters, and all four modules under it are
-   * tested. **No two-client session has ever been proven** — that is §H12.7's
-   * gate and it needs the server product running. Marking this `shipped` would
-   * put *"live collaboration works"* in the Command Register on nobody's
-   * evidence.
-   */
-  /**
-   * ⚠⚠ **THE REASON WAS FALSE AND THE STATUS WAS RIGHT, WHICH IS THE WORST
-   * COMBINATION.** It said *"a two-client session is unproven"*; one has been
-   * proven since 2026-09-10 — `probe-h127-tworoom.mjs`, 12/12, inside the
-   * suite, including a live drag. `register-gaps.mjs` keys `unbuilt` off
-   * `p.stage !== "shipped"`, so the Register row stays `signposted` either way —
-   * and it would have carried a sentence contradicting the evidence.
-   * ▶ Every remaining reason is a CLOUD reason. On self-hosted the gate is
-   * fully passed; promoting the stage is a shipping decision about what one
-   * flag covering two deployments should claim, not an engineering one.
-   */
-  /**
-   * Collaboration (`collaboration`) — unified workspace for Huddles, Plan Rooms,
-   * and Amalgative Server Account (visible on both desktop and web builds).
-   */
-  {
-    id: "collaboration",
-    label: "Collaboration",
-    stage: "shipped",
-  },
+  { id: "attachments", label: "Attachments", stage: "shipped" },
+  // Markup & Takeoff
+  { id: "properties", label: "Properties", stage: "shipped" },
   { id: "toolbox", label: "Takeoff Hanger", stage: "shipped" },
   { id: "stamp-collection", label: "Stamp Collection", stage: "shipped" },
-  { id: "version-control", label: "Version Control", stage: "shipped" },
-  /**
-   * 3D Model (`3d-model`) — glTF/GLB WebGL viewport + canvas→tree raycast picking,
-   * IFC hierarchy + Pset tree, drag-to-place & 3D window persistence, U3D 3D PDF
-   * creation, and honest PRC/U3D reporting (`spec_hard.md` §H10).
-   */
-  {
-    id: "3d-model",
-    label: "3D Model",
-    stage: "shipped",
-  },
-  { id: "audit-log", label: "History", stage: "shipped" },
-  /**
-   * **Palettes (`color-palettes`) — promoted to `shipped`.**
-   *
-   * Colour palettes (2026-09-20), `Feature_list.md` §725 custom line styles
-   * (`lineStyleSets.ts` / `lineStylePath.ts` / `lineStyleChoices.ts`) and §796
-   * custom hatch patterns + `.pat` import (`hatchSets.ts` / `patFile.ts` /
-   * `hatchChoices.ts`) now ship end-to-end across the UI pickers, canvas
-   * renderers, and PDF/XFDF export.
-   */
+  { id: "measurements", label: "Measurements", stage: "shipped" },
+  { id: "spaces", label: "Spaces", stage: "shipped" },
   { id: "color-palettes", label: "Palettes", stage: "shipped" },
-  { id: "attachments", label: "Attachments", stage: "shipped" },
-  { id: "print-production", label: "Print Production", stage: "shipped" },
+  { id: "layers", label: "Layers", stage: "shipped" },
+  // Field, Review & BIM
+  { id: "flags", label: "Flags", stage: "shipped" },
   { id: "field-media", label: "Field Media", stage: "shipped" },
   { id: "compare", label: "Compare & Overlay", stage: "shipped" },
+  { id: "3d-model", label: "3D Model", stage: "shipped" },
+  { id: "stitching", label: "Stitching", stage: "shipped" },
+  { id: "ai", label: "AI", stage: "shipped" },
+  // Forms, Signing & Prepress
+  { id: "forms", label: "Forms", stage: "shipped" },
+  { id: "signatures", label: "Signatures", stage: "shipped" },
+  { id: "redaction", label: "Redaction", stage: "shipped" },
+  { id: "print-production", label: "Print Production", stage: "shipped" },
+  // Collaboration & History
+  { id: "collaboration", label: "Collaboration", stage: "shipped" },
+  { id: "version-control", label: "Version Control", stage: "shipped" },
+  { id: "audit-log", label: "History", stage: "shipped" },
 ];
 
 /**

@@ -86,7 +86,17 @@ export function HuddlesPanel() {
   /* Servers this computer already knows — for the dialogs' address lists. (Saved rooms
      from before H1.9 still name servers a person used, so they are offered too.) */
   const authSessions = useServerAuthStore((s) => s.sessions);
-  const servers = [...new Set([...collab.huddles.map((h) => h.server), ...collab.rooms.map((r) => r.url.replace(/^ws/i, "http")), ...Object.keys(authSessions)].filter(Boolean))];
+  const servers = [
+    ...new Set(
+      [
+        ...collab.huddles.map((h) => h.server),
+        ...collab.planrooms.map((p) => p.server),
+        ...collab.rooms.map((r) => r.url.replace(/^ws/i, "http")),
+        ...(collab.pairedServers ?? []),
+        ...Object.keys(authSessions),
+      ].filter(Boolean),
+    ),
+  ];
   const signedInCount = Object.keys(authSessions).length;
 
   return (

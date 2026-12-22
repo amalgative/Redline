@@ -8,6 +8,7 @@ import { useSceneStore } from "../../state/sceneStore";
 import type { CustomTool } from "../../engine/settings/schema";
 import {
   applyTool,
+  useRecentToolsStore,
   deleteMyTool,
   moveMyTool,
   renameMyTool,
@@ -145,8 +146,14 @@ export function StampCollectionPanel({ api }: { api: DockviewPanelApi }) {
     else if (selectedMarkups.length) saveMarkupsAsStamp(selectedMarkups);
   };
   // Placing a stamp: a group arms the composite placer; a symbol arms the glyph.
-  const placeStamp = (t: CustomTool) =>
-    t.baseTool === "group" ? useSceneStore.getState().setActiveStampGroup(t) : applyTool(t);
+  const placeStamp = (t: CustomTool) => {
+    if (t.baseTool === "group") {
+      useSceneStore.getState().setActiveStampGroup(t);
+      useRecentToolsStore.getState().push(t);
+    } else {
+      applyTool(t);
+    }
+  };
 
   const openPanelMenu = (e: React.MouseEvent) => {
     e.preventDefault();

@@ -16,6 +16,7 @@ import { replyPreview } from "../../engine/scene/replyIndicator";
 import type { ToolContext } from "../../engine/tools/Tool";
 import { getTool } from "../../engine/tools/tools";
 import { pdfToScreen, type ViewportState } from "../../engine/viewport/ViewportTransform";
+import { revealOnPage } from "../../engine/viewport/revealOnPage";
 import { history } from "../../engine/commands/history";
 import { ModifyMarkupsCommand } from "../../engine/commands/markupCommands";
 import { pairBeforeAfterPhotos, PUNCH_STATUSES } from "../../engine/flags/punchList";
@@ -39,6 +40,7 @@ import {
   undoVectorEdit,
 } from "../../engine/edit/editVectorRun";
 import { useFormsUiStore } from "../../state/formsUiStore";
+import { orderByRow } from "../../engine/forms/forms";
 import { replaceDocumentBytes } from "../../engine/documents/registry";
 import {
   computeFormAlignRects,
@@ -80,6 +82,8 @@ export interface ViewportOverlaysProps {
   docIdRef: MutableRefObject<string>;
   pageIndexRef: MutableRefObject<number>;
   formFieldsRef?: MutableRefObject<FormField[]>;
+  formFields?: FormField[];
+  onOpenFormField?: (field: FormField) => void;
   vpRef: MutableRefObject<ViewportState>;
   loupeCanvasRef: RefObject<HTMLCanvasElement | null>;
   precisionRef: RefObject<HTMLInputElement | null>;
@@ -117,6 +121,8 @@ export function ViewportOverlays({
   docIdRef,
   pageIndexRef,
   formFieldsRef,
+  formFields = [],
+  onOpenFormField,
   vpRef,
   loupeCanvasRef,
   precisionRef,
@@ -148,6 +154,8 @@ export function ViewportOverlays({
   const editVectorState = useEditVectorStore();
   const editFieldsMode = useFormsUiStore((s) => s.editFieldsMode);
   const selectedFieldIds = useFormsUiStore((s) => s.selectedIds);
+  const selectedFormId = useFormsUiStore((s) => (s.selected?.docId === docIdRef.current ? s.selected.id : null));
+  const [dismissedFormNavDocs, setDismissedFormNavDocs] = useState<Set<string>>(() => new Set());
   const snapToGuides = useFormsUiStore((s) => s.snapToGuides);
   const setSnapToGuides = useFormsUiStore((s) => s.setSnapToGuides);
   const setEditFieldsMode = useFormsUiStore((s) => s.setEditFieldsMode);
@@ -710,6 +718,86 @@ export function ViewportOverlays({
                 onClick={() => useSearchStore.getState().reset()}
               >
                 Dismiss
+              </button>
+            </div>
+          );
+        })()}
+      {!anyModalOpen &&
+        !editFieldsMode &&
+        activeTool !== "editimage" &&
+        activeTool !== "editvectors" &&
+        activeTool !== "inserttext" &&
+        !dismissedFormNavDocs.has(liveDocId) &&
+        (() => {
+          const pages = [...new Set(formFields.map((f) => f.page))].sort((a, b) => a - b);
+          const fillable = pages.flatMap((pg) =>
+            orderByRow(
+              formFields.filter(
+                (f) => f.page === pg && !f.hidden && !f.readOnly && f.type !== "signature" && f.type !== "button",
+              ),
+            ),
+          );
+          if (!fillable.length) return null;
+          const curIdx = selectedFormId ? fillable.findIndex((f) => f.id === selectedFormId) : -1;
+          const idx = curIdx >= 0 ? curIdx : 0;
+          const active = fillable[idx]!;
+          const goToField = (target: FormField, openEditor: boolean) => {
+            useFormsUiStore.getState().setSelectedField(liveDocId, target.id);
+            const samePage = target.page === pageIndexRef.current;
+            revealOnPage({
+              docId: liveDocId,
+              page: target.page,
+              rect: { minX: target.x, minY: target.y, maxX: target.x + target.width, maxY: target.y + target.height },
+              mode: "center",
+            });
+            if (openEditor && onOpenFormField) {
+              if (samePage) onOpenFormField(target);
+              else window.setTimeout(() => onOpenFormField(target), 120);
+            }
+          };
+          return (
+            <div className="vp-float-bar" data-testid="vp-form-nav-bar" role="region" aria-label="Form field navigation">
+              <span className="hint">
+                Form Fields · {idx + 1} / {fillable.length}
+                {active.name ? ` · ${active.name}` : ""}
+              </span>
+              <button
+                type="button"
+                className="tool"
+                data-testid="vp-form-prev"
+                onClick={() => goToField(fillable[(idx - 1 + fillable.length) % fillable.length]!, false)}
+              >
+                ← Prev
+              </button>
+              <button
+                type="button"
+                className="tool"
+                data-testid="vp-form-next"
+                onClick={() => goToField(fillable[(idx + 1) % fillable.length]!, false)}
+              >
+                Next →
+              </button>
+              <button
+                type="button"
+                className="btn"
+                data-testid="vp-form-edit"
+                onClick={() => goToField(active, true)}
+              >
+                Fill
+              </button>
+              <button
+                type="button"
+                className="tool"
+                aria-label="Hide form field bar"
+                onClick={() =>
+                  setDismissedFormNavDocs((prev) => {
+                    const next = new Set(prev);
+                    next.add(liveDocId);
+                    return next;
+                  })
+                }
+              >
+                ×
               </button>
             </div>
           );

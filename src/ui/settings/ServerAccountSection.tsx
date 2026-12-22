@@ -1,6 +1,6 @@
 /**
  * Settings ▸ Connections ▸ Server: Email 6-digit OTP / Magic-Link and OIDC/SSO
- * account sign-in for Amalgative Server v0.3.0+.
+ * account sign-in for Amalgative Server.
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -30,6 +30,7 @@ import {
   verifyEmailSignIn,
 } from "../../state/serverAuthStore";
 import { useSettingsStore } from "../../state/settingsStore";
+import { LanServerScanner } from "../huddles/collabSetupHelpers";
 
 export function ServerAccountSection() {
   const collab = useSettingsStore((s) => s.settings.collab);
@@ -284,7 +285,7 @@ export function ServerAccountSection() {
     <div data-testid="server-account-section" style={{ marginTop: 12 }}>
       <h4>Server Account (Email OTP / SSO)</h4>
       <p className="hint">
-        Server capabilities, Web PKI CORS relay, and optional verified identity for Amalgative Server v0.2.1+.
+        Server capabilities, Web PKI CORS relay, and optional verified identity for Amalgative Server.
       </p>
       <div className="frow">
         <span style={{ whiteSpace: "nowrap" }}>Server</span>
@@ -312,6 +313,15 @@ export function ServerAccountSection() {
           Check
         </button>
       </div>
+      <LanServerScanner
+        knownUrls={knownServers}
+        compact
+        onPick={(url) => {
+          setServer(url);
+          setOwnSessions(null);
+          void checkServerAuthConfig(serverBase(url)).catch(() => {});
+        }}
+      />
       <datalist id="amed-known-collab-servers">
         {knownServers.map((s) => (
           <option key={s} value={s} />
@@ -321,7 +331,7 @@ export function ServerAccountSection() {
       {info && (
         <div className="pnl-note" data-testid="server-v0212-capabilities">
           <span>
-            {info.version ? `v${info.version}` : "Connected"}
+            Connected
             {info.signRequests?.enabled ? " · Sign Requests" : ""}
             {info.resumableUploads?.enabled
               ? ` · Resumable Uploads (${Math.round((info.resumableUploads.maxChunkBytes ?? 4 * 1024 * 1024) / (1024 * 1024))} MB chunks)`
@@ -413,8 +423,7 @@ export function ServerAccountSection() {
       {info ? (
         <>
           <div className="hint" data-testid="server-info-summary">
-            {info.name ?? "Amalgative Server"}
-            {info.version ? ` v${info.version}` : ""} · Web PKI CORS Relay:{" "}
+            {info.name ?? "Amalgative Server"} · Web PKI CORS Relay:{" "}
             {info.pkiRelay?.enabled ? "enabled" : "disabled"}
           </div>
           {describeCloudCapabilities(info).length > 0 ? (

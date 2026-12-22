@@ -453,3 +453,60 @@ export function snapPolarOrOrtho(
 
   return { point: p, snapped: false };
 }
+
+export interface ObjectTrackingResult {
+  point: Point;
+  snapped: boolean;
+  guides: SnapGuide[];
+}
+
+/**
+ * Ortho Track / Object-Snap Tracking (OTRACK): project horizontal (`y = q.y`)
+ * and vertical (`x = q.x`) alignment rays from nearby markups' characteristic
+ * points, latching independently on X and Y (so a cursor near both a corner's
+ * X and another corner's Y snaps to their intersection with both guide rays).
+ *
+ * Kept strictly separate from `guideLinesOf()` so edge-extension guidelines
+ * stay exact to each markup's own edges.
+ */
+export function snapObjectTracking(
+  p: Point,
+  candidates: readonly Markup[],
+  tolerance: number,
+): ObjectTrackingResult {
+  if (!candidates.length || tolerance <= 0) {
+    return { point: p, snapped: false, guides: [] };
+  }
+  let bestX: { x: number; dist: number; from: Point } | null = null;
+  let bestY: { y: number; dist: number; from: Point } | null = null;
+
+  for (const m of candidates) {
+    for (const { p: q } of snapPointsOf(m)) {
+      const dx = Math.abs(q.x - p.x);
+      if (dx <= tolerance && (!bestX || dx < bestX.dist)) {
+        bestX = { x: q.x, dist: dx, from: q };
+      }
+      const dy = Math.abs(q.y - p.y);
+      if (dy <= tolerance && (!bestY || dy < bestY.dist)) {
+        bestY = { y: q.y, dist: dy, from: q };
+      }
+    }
+  }
+
+  if (!bestX && !bestY) {
+    return { point: p, snapped: false, guides: [] };
+  }
+
+  const point: Point = {
+    x: bestX ? bestX.x : p.x,
+    y: bestY ? bestY.y : p.y,
+  };
+  const guides: SnapGuide[] = [];
+  if (bestX) {
+    guides.push({ a: bestX.from, b: { x: bestX.x, y: point.y === bestX.from.y ? point.y + 100 : point.y } });
+  }
+  if (bestY) {
+    guides.push({ a: bestY.from, b: { x: point.x === bestY.from.x ? point.x + 100 : point.x, y: bestY.y } });
+  }
+  return { point, snapped: true, guides };
+}

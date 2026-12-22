@@ -19,6 +19,7 @@ import { HuddleSession, joinHuddle, serverBase } from "../../ipc/huddleClient";
 import type { JoinHuddleRequest } from "../../ipc/huddleProtocol";
 import { enterHuddle, useHuddleStore } from "../huddleSession";
 import { CLOUD_NOT_AVAILABLE, HUDDLE_CODE_WARNING, rememberHuddle } from "./huddlesModel";
+import { LanServerScanner } from "./collabSetupHelpers";
 import { useModalEscape } from "../useModalEscape";
 
 export interface JoinPrefill {
@@ -36,8 +37,15 @@ export function JoinHuddleDialog({ onClose, servers, prefill = {} }: { onClose: 
   const [code, setCode] = useState(prefill.code ?? "");
   const [password, setPassword] = useState("");
   const [identity, setIdentity] = useState(
-    () => prefill.identity ?? (initialServer ? sessionForServer(initialServer)?.identity ?? "" : "") ?? readSavedGuestName(),
+    () => prefill.identity || (initialServer ? sessionForServer(initialServer)?.identity || "" : "") || readSavedGuestName(),
   );
+  const applyServer = (next: string) => {
+    setServer(next);
+    if (!identity.trim() && next.trim()) {
+      const s = sessionForServer(next)?.identity;
+      if (s) setIdentity(s);
+    }
+  };
   /* §A3.4 — the host key, typed: hosting from a second computer, or after the admin re-keyed
      the Huddle. Prefilled (and hidden) when My Huddles already holds it. */
   const [hostKey, setHostKey] = useState(prefill.hostKey ?? "");
@@ -120,9 +128,10 @@ export function JoinHuddleDialog({ onClose, servers, prefill = {} }: { onClose: 
           </p>
           <label className="frow">
             <span>Server</span>
-            <input className="pnl-input" data-testid="huddle-join-server" list="huddle-join-servers" value={server} placeholder="review.firm.example:8788" onChange={(e) => setServer(e.target.value)} />
+            <input className="pnl-input" data-testid="huddle-join-server" list="huddle-join-servers" value={server} placeholder="review.firm.example:8788" onChange={(e) => applyServer(e.target.value)} />
             <datalist id="huddle-join-servers">{servers.map((s) => <option key={s} value={s} />)}</datalist>
           </label>
+          <LanServerScanner knownUrls={servers} compact onPick={applyServer} />
           <label className="frow">
             <span>Code</span>
             <input className="pnl-input" data-testid="huddle-join-code" autoFocus value={code} placeholder="ABCD-EFGH-JKMN" onChange={(e) => setCode(e.target.value)} />

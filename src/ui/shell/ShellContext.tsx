@@ -57,6 +57,10 @@ export type PanelId =
 export interface ShellApi {
   /** File ▸ New PDF: open the blank-PDF dialog (template/size/orientation/count). */
   newPdf: () => void;
+  /** File ▸ Close Current Document: guarded close of the active document's tab(s). */
+  closeActiveDoc: () => Promise<void>;
+  /** File ▸ Close All Documents: guarded close of every open document tab. */
+  closeAllDocs: () => Promise<void>;
   /** Open a built-in calibrated 2-sheet sample architectural/MEP drawing. */
   openSampleDrawing: () => void;
   /** File ▸ Create PDF from Files: convert images, Markdown, text, HTML, or CSV into a PDF. */

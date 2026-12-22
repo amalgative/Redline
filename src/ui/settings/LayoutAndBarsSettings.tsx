@@ -8,6 +8,7 @@ import {
   orderActivityPanels,
 } from "../panels/activityPanels";
 import { orderToolGroups } from "../toolList";
+import { COMMAND_TOOL_GROUPS, isCommandToolGroupVisible } from "../commandToolbar";
 
 const EDGE_OPTIONS: { value: Edge; label: string }[] = [
   { value: "left", label: "Left" },
@@ -85,6 +86,7 @@ export function StatusBarSettingsTab() {
           ["zoom", "Zoom"],
           ["snap", "Snapping on / off"],
           ["scale", "Scale"],
+          ["pageSize", "Page size (8.5 × 11\", etc.)"],
           ["cursorLocation", "Cursor location (x, y)"],
           ["fileName", "Current file name"],
         ] as const
@@ -158,7 +160,7 @@ export function ToolbarSettingsTab() {
             { value: "3", label: "3 (compact grid)" },
           ]} /></label>
       <label className="frow"><span>Button size</span>
-        <Select<"compact" | "normal" | "large">
+        <Select<"compact" | "normal" | "large" | "xlarge" | "xxlarge">
           value={settings.layout.toolbarButtonSize}
           ariaLabel="Tool bar button size"
           onChange={(v) => setLayout({ toolbarButtonSize: v })}
@@ -166,6 +168,8 @@ export function ToolbarSettingsTab() {
             { value: "compact", label: "Compact" },
             { value: "normal", label: "Standard" },
             { value: "large", label: "Large" },
+            { value: "xlarge", label: "Extra Large" },
+            { value: "xxlarge", label: "Jumbo" },
           ]}
         /></label>
       <div className="btn-row" style={{ marginBottom: 10 }}>
@@ -200,6 +204,27 @@ export function ToolbarSettingsTab() {
         </div>
       ))}
       <p className="hint">Show, hide, and reorder each tool group on the toolbar.</p>
+
+      <h4>Command toolbars</h4>
+      {COMMAND_TOOL_GROUPS.map((g) => (
+        <label className="frow" key={g.id}>
+          <span>{g.label}</span>
+          <input
+            type="checkbox"
+            aria-label={`Show ${g.label} on the toolbar`}
+            checked={isCommandToolGroupVisible(settings.layout.commandToolGroups, g)}
+            onChange={(e) =>
+              setLayout({
+                commandToolGroups: {
+                  ...(settings.layout.commandToolGroups ?? {}),
+                  [g.id]: e.target.checked,
+                },
+              })
+            }
+          />
+        </label>
+      ))}
+      <p className="hint">Show extra toolbar sets for Edit, Document, View, and Review commands.</p>
 
       <h4>Individual tools</h4>
       {orderedGroups.map((g) => (
@@ -255,7 +280,7 @@ export function ActivityBarSettingsTab() {
         />
       </label>
       <label className="frow"><span>Button size</span>
-        <Select<"compact" | "normal" | "large">
+        <Select<"compact" | "normal" | "large" | "xlarge" | "xxlarge">
           value={settings.layout.activityBarButtonSize}
           ariaLabel="Activity bar button size"
           onChange={(v) => setLayout({ activityBarButtonSize: v })}
@@ -263,6 +288,8 @@ export function ActivityBarSettingsTab() {
             { value: "compact", label: "Compact" },
             { value: "normal", label: "Standard" },
             { value: "large", label: "Large" },
+            { value: "xlarge", label: "Extra Large" },
+            { value: "xxlarge", label: "Jumbo" },
           ]}
         />
       </label>

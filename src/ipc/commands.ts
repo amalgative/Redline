@@ -2235,3 +2235,66 @@ export async function aiListLocalModels(provider: "ollama" | "lmstudio", baseUrl
   }
   return await invoke<string[]>("ai_list_local_models", { provider, baseUrl: baseUrl ?? null });
 }
+
+/* ── LAN server discovery (mDNS `_amalgative._tcp.local` + :8788 probe) ──── */
+
+export interface DiscoveredLanServer {
+  url: string;
+  name: string;
+  source: "mdns" | "probe" | string;
+  signRequests: boolean;
+  resumableUploads: boolean;
+  cloudClientApi: boolean;
+}
+
+export async function discoverLanServers(knownUrls: readonly string[] = []): Promise<DiscoveredLanServer[]> {
+  if (hasTauri()) {
+    return await invoke<DiscoveredLanServer[]>("discover_lan_servers");
+  }
+  const candidates = [
+    ...new Set(
+      ["http://127.0.0.1:8788", "http://localhost:8788", ...knownUrls]
+        .map((u) => u.trim().replace(/\/+$/, ""))
+        .filter(Boolean),
+    ),
+  ];
+  const found: DiscoveredLanServer[] = [];
+  await Promise.all(
+    candidates.map(async (url) => {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 800);
+      try {
+        const res = await fetch(`${url}/info`, { signal: ctrl.signal });
+        if (!res.ok) return;
+        const body = (await res.json()) as Record<string, unknown>;
+        if (!body || typeof body !== "object") return;
+        const looksLike =
+          (typeof body.service === "string" && body.service.toLowerCase().includes("amalgative")) ||
+          (typeof body.name === "string" && body.name.toLowerCase().includes("amalgative")) ||
+          "huddles" in body ||
+          "planrooms" in body ||
+          "signRequests" in body ||
+          "resumableUploads" in body ||
+          "connectUri" in body ||
+          "mdns" in body;
+        if (!looksLike) return;
+        const name = typeof body.name === "string" && body.name.trim() ? body.name.trim() : "Amalgative Server";
+        found.push({
+          url,
+          name,
+          source: "probe",
+          signRequests: Boolean((body.signRequests as { enabled?: boolean } | undefined)?.enabled),
+          resumableUploads: Boolean((body.resumableUploads as { enabled?: boolean } | undefined)?.enabled),
+          cloudClientApi: Boolean(
+            (body.capabilities as { cloud?: { clientApi?: boolean } } | undefined)?.cloud?.clientApi,
+          ),
+        });
+      } catch {
+        /* unreachable on browser / CORS / mixed content */
+      } finally {
+        clearTimeout(timer);
+      }
+    }),
+  );
+  return found;
+}

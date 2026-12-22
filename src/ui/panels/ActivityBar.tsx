@@ -16,10 +16,12 @@ import { getUnreadMentionsForRooms, useMentionInboxStore } from "../../state/men
 import { translatePanelTitle } from "../../engine/i18n/i18n";
 import { useLocale, useT } from "../useT";
 
-const BUTTON_PX: Record<"compact" | "normal" | "large", number> = {
+const BUTTON_PX: Record<"compact" | "normal" | "large" | "xlarge" | "xxlarge", number> = {
   compact: 24,
   normal: 28,
   large: 34,
+  xlarge: 42,
+  xxlarge: 50,
 };
 
 /**
@@ -86,7 +88,7 @@ export function ActivityBar({ api }: { api: DockviewPanelApi }) {
   const setColumns = (n: 1 | 2 | 3) =>
     update((s) => ({ ...s, layout: { ...s.layout, activityBarColumns: n } }));
 
-  const setButtonSize = (sz: "compact" | "normal" | "large") =>
+  const setButtonSize = (sz: "compact" | "normal" | "large" | "xlarge" | "xxlarge") =>
     update((s) => ({ ...s, layout: { ...s.layout, activityBarButtonSize: sz } }));
 
   const setDockEdge = (edge: Edge) =>
@@ -129,6 +131,8 @@ export function ActivityBar({ api }: { api: DockviewPanelApi }) {
         { label: "Compact", checked: buttonSize === "compact", onClick: () => setButtonSize("compact") },
         { label: "Standard", checked: buttonSize === "normal", onClick: () => setButtonSize("normal") },
         { label: "Large", checked: buttonSize === "large", onClick: () => setButtonSize("large") },
+        { label: "Extra Large", checked: buttonSize === "xlarge", onClick: () => setButtonSize("xlarge") },
+        { label: "Jumbo", checked: buttonSize === "xxlarge", onClick: () => setButtonSize("xxlarge") },
       ],
     },
     {
@@ -171,12 +175,35 @@ export function ActivityBar({ api }: { api: DockviewPanelApi }) {
     `tools-panel--${orientation}`,
     columns >= 2 ? "tools-panel--multi" : "",
     columns === 2 ? "tools-panel--cols2" : "",
-    buttonSize === "compact" ? "tools-panel--compact" : buttonSize === "large" ? "tools-panel--large" : "",
+    buttonSize === "compact"
+      ? "tools-panel--compact"
+      : buttonSize === "large"
+        ? "tools-panel--large"
+        : buttonSize === "xlarge"
+          ? "tools-panel--xlarge"
+          : buttonSize === "xxlarge"
+            ? "tools-panel--xxlarge"
+            : "",
   ]
     .filter(Boolean)
     .join(" ");
 
   const [rovingIdx, setRovingIdx] = useState(0);
+  const [dragPanelId, setDragPanelId] = useState<string | null>(null);
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
+
+  const dropPanel = (targetId: string) => {
+    if (!dragPanelId || dragPanelId === targetId) return;
+    const ids: string[] = ordered.map((p) => p.id);
+    const from = ids.indexOf(dragPanelId);
+    const to = ids.indexOf(targetId);
+    if (from < 0 || to < 0) return;
+    ids.splice(from, 1);
+    ids.splice(to, 0, dragPanelId);
+    update((s) => ({ ...s, layout: { ...s.layout, activityPanelOrder: ids } }));
+    setDragPanelId(null);
+    setDragOverId(null);
+  };
 
   const onToolbarKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const buttons = [...(ref.current?.querySelectorAll<HTMLButtonElement>("button.tool-btn") ?? [])];
@@ -224,7 +251,27 @@ export function ActivityBar({ api }: { api: DockviewPanelApi }) {
         return (
           <Tooltip key={it.id} content={isPanelEnabled(it) ? label : `${label} — ${it.reason}`}>
             <button
-              className={`tool-btn${open ? " active" : ""}`}
+              className={`tool-btn${open ? " active" : ""}${dragPanelId === it.id ? " dragging" : ""}${dragOverId === it.id ? " drag-over" : ""}`}
+              draggable
+              onDragStart={(e) => {
+                setDragPanelId(it.id);
+                e.dataTransfer.effectAllowed = "move";
+              }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                if (dragPanelId && dragPanelId !== it.id) setDragOverId(it.id);
+              }}
+              onDragLeave={() => {
+                if (dragOverId === it.id) setDragOverId(null);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                dropPanel(it.id);
+              }}
+              onDragEnd={() => {
+                setDragPanelId(null);
+                setDragOverId(null);
+              }}
               tabIndex={idx === Math.min(rovingIdx, items.length - 1) ? 0 : -1}
               onFocus={() => setRovingIdx(idx)}
               onClick={() => isPanelEnabled(it) && shell.togglePanel(it.id as PanelId)}

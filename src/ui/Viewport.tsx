@@ -12,7 +12,7 @@ import type { RegionRaster, RenderedPage, TextLayerHandle } from "../engine/rend
 import { drawGrips, drawGroupGrips, drawMarkup, drawNoteBubble, drawSelection, hasWash } from "../engine/render/MarkupRenderer";
 import { compactSpans } from "../engine/scene/textSpan";
 import { SUBJECT } from "../engine/tools/tools";
-import { snapPoint, snapPolarOrOrtho, snapTranslation, type SnapGuide, type SnapKind } from "../engine/geometry/snap";
+import { snapObjectTracking, snapPoint, snapPolarOrOrtho, snapTranslation, type SnapGuide, type SnapKind } from "../engine/geometry/snap";
 import { effectiveOrtho } from "../engine/measure/precisionInput";
 import { groupStampMarkups } from "../engine/tools/shared";
 import { consumeTokensIn } from "../engine/symbols/stampVars";
@@ -410,7 +410,7 @@ export function Viewport({
    *  LINE it latched onto, because the spec says the app shows it as well. */
   /** Signature of the last snap, so an unchanged one does not queue a frame. */
   const lastSnapSigRef = useRef("");
-  const snapHitRef = useRef<{ point: Point; kind: SnapKind; guide?: SnapGuide } | null>(null);
+  const snapHitRef = useRef<{ point: Point; kind: SnapKind; guide?: SnapGuide; guides?: SnapGuide[] } | null>(null);
   // Snap-to-content index for the CURRENT page, built lazily the first time
   // content snapping actually needs it (extraction walks the whole content
   // stream, so it must never sit on the pointer path). Keyed by page index so
@@ -571,6 +571,7 @@ export function Viewport({
   const hoverFormFieldRef = useRef<string | null>(null);
   const [formCursor, setFormCursor] = useState<string | null>(null);
   const [formEditor, setFormEditor] = useState<ActiveFormEditor | null>(null);
+  const [formFieldsState, setFormFieldsState] = useState<FormField[]>([]);
   const formDragRef = useRef<{
     field: FormField;
     handle: FormHandle;
@@ -1560,7 +1561,7 @@ export function Viewport({
           candidates,
           content,
         );
-        snapHitRef.current = res.kind && res.at ? { point: res.at, kind: res.kind } : null;
+        snapHitRef.current = res.kind && res.at ? { point: res.at, kind: res.kind, guide: res.guide } : null;
         return { dx: res.dx, dy: res.dy };
       },
       captureRegion: (rect) => {
@@ -3927,6 +3928,7 @@ export function Viewport({
       const rt = docRegistry.get(docId);
       if (!rt) {
         formFieldsRef.current = [];
+        setFormFieldsState([]);
         return;
       }
       try {
@@ -3964,9 +3966,11 @@ export function Viewport({
           useFormsUiStore.getState().setSelectedField(docId, match?.id ?? null);
         }
         formFieldsRef.current = scanned;
+        setFormFieldsState(scanned);
         drawGhostRef.current();
       } catch {
         formFieldsRef.current = [];
+        setFormFieldsState([]);
       }
     };
     void loadSigWidgets();
@@ -4251,14 +4255,16 @@ export function Viewport({
       const modalOpen = typeof document !== "undefined" && document.querySelector(".modal-backdrop") !== null;
       if (isTyping(e.target) || !isActive() || fileDialogShowing() || modalOpen) return;
       if (e.code === "Space") spaceHeld.current = true;
-      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "F8" || e.key === "F10")) {
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "F8" || e.key === "F10" || e.key === "F11")) {
         e.preventDefault();
         useSettingsStore.getState().update((s) => ({
           ...s,
           sketchToScale:
             e.key === "F8"
               ? { ...s.sketchToScale, ortho: !s.sketchToScale.ortho }
-              : { ...s.sketchToScale, polarTracking: !s.sketchToScale.polarTracking },
+              : e.key === "F10"
+                ? { ...s.sketchToScale, polarTracking: !s.sketchToScale.polarTracking }
+                : { ...s.sketchToScale, objectTracking: !s.sketchToScale.objectTracking },
         }));
         return;
       }
@@ -4388,6 +4394,17 @@ export function Viewport({
             if (scene().selection.length) {
               e.preventDefault();
               void conductor.dispatch("markup.duplicate", { docId: id });
+            } else {
+              // When nothing is duplicated, Ctrl/Cmd+D acts as Deselect for form fields / text selection.
+              const hasFormSel = useFormsUiStore.getState().selected?.docId === id;
+              const hasTextSel = !!window.getSelection()?.toString();
+              if (hasFormSel || hasTextSel) {
+                e.preventDefault();
+                useFormsUiStore.getState().setSelectedField(id, null);
+                setFormEditor(null);
+                window.getSelection()?.removeAllRanges();
+                drawGhostRef.current();
+              }
             }
             break;
           case "g":
@@ -4396,6 +4413,19 @@ export function Viewport({
             void conductor.dispatch(e.shiftKey ? "markup.ungroup" : "markup.group", { docId: id });
             break;
           case "a":
+            if (e.shiftKey) {
+              // Deselect (⌘⇧A): markups, form fields, vector/image edits, and text selection.
+              e.preventDefault();
+              getTool(useSceneStore.getState().activeTool).cancel?.();
+              useSceneStore.getState().setSelection(id, []);
+              useFormsUiStore.getState().setSelectedField(id, null);
+              setFormEditor(null);
+              useEditVectorStore.getState().setSelectedIds([]);
+              useEditImageStore.getState().setSelectedId(null);
+              window.getSelection()?.removeAllRanges();
+              drawGhostRef.current();
+              break;
+            }
             if (useSceneStore.getState().activeTool === "editvectors") {
               const st = useEditVectorStore.getState();
               if (st.docId === id && st.vectors.length > 0) {
@@ -4494,10 +4524,17 @@ export function Viewport({
         return;
       }
       if (e.key === "Escape") {
-        // Disarm the Format Painter brush, drop back to Select, and clear selection.
+        // Cancel active gesture/marquee, disarm Format Painter, revert to Select, and clear all selections.
+        getTool(useSceneStore.getState().activeTool).cancel?.();
         useSceneStore.getState().setFormatBrush(null);
         useSceneStore.getState().setActiveTool("select");
         useSceneStore.getState().setSelection(id, []);
+        useFormsUiStore.getState().setSelectedField(id, null);
+        setFormEditor(null);
+        useEditVectorStore.getState().setSelectedIds([]);
+        useEditImageStore.getState().setSelectedId(null);
+        window.getSelection()?.removeAllRanges();
+        drawGhostRef.current();
         return;
       }
       if (e.key === "Enter") {
@@ -4645,7 +4682,8 @@ export function Viewport({
         incrementDeg: sts.polarIncrementDeg,
       });
     })();
-    if (tool === "select" || e?.altKey || (!b.snapToGrid && !b.snapToMarkup && !b.snapToContent)) {
+    const otrackActive = !!sts.objectTracking;
+    if (tool === "select" || e?.altKey || (!b.snapToGrid && !b.snapToMarkup && !b.snapToContent && !otrackActive)) {
       const hit = basePt?.snapped && basePt.guide
         ? { point: basePt.point, kind: "guide" as SnapKind, guide: basePt.guide }
         : null;
@@ -4662,11 +4700,12 @@ export function Viewport({
     const sel = new Set(scene().selection);
     const lm = layerMap(scene().layers);
     // Never snap to what is being dragged, or to anything hidden/locked.
-    const candidates = b.snapToMarkup
-      ? scene().markups.filter(
-          (m) => m.page === pg && !sel.has(m.id) && !effectiveHidden(m, lm) && !effectiveLocked(m, lm),
-        )
-      : [];
+    const candidates =
+      b.snapToMarkup || otrackActive
+        ? scene().markups.filter(
+            (m) => m.page === pg && !sel.has(m.id) && !effectiveHidden(m, lm) && !effectiveLocked(m, lm),
+          )
+        : [];
     const tolerance = b.snapTolerance / scale;
     const contentSegs: ContentSegment[] =
       b.snapToContent && contentIndexRef.current?.page === pg && contentIndexRef.current.segIndex
@@ -4681,17 +4720,21 @@ export function Viewport({
         spacing: b.gridSpacing,
         tolerance,
       },
-      candidates,
+      b.snapToMarkup ? candidates : [],
       b.snapToContent ? contentPointsNear(p, tolerance) : [],
       contentSegs,
     );
     const usePolar = !res.snapped && !!basePt?.snapped;
-    const hit = usePolar && basePt?.guide
-      ? { point: basePt.point, kind: "guide" as SnapKind, guide: basePt.guide }
-      : res.snapped && res.kind
-        ? { point: res.point, kind: res.kind, guide: res.guide }
-        : null;
-    const outPoint = usePolar && basePt ? basePt.point : res.point;
+    const midPoint = usePolar && basePt ? basePt.point : res.point;
+    const otrack = !res.snapped && !usePolar && otrackActive ? snapObjectTracking(midPoint, candidates, tolerance) : null;
+    const hit = otrack?.snapped
+      ? { point: otrack.point, kind: "guide" as SnapKind, guides: otrack.guides }
+      : usePolar && basePt?.guide
+        ? { point: basePt.point, kind: "guide" as SnapKind, guide: basePt.guide }
+        : res.snapped && res.kind
+          ? { point: res.point, kind: res.kind, guide: res.guide }
+          : null;
+    const outPoint = otrack?.snapped ? otrack.point : midPoint;
     /**
      * ⚠⚠ **Repaint when the snap CHANGES, or §533's guideline is computed and
      * never seen.** The aid layer only redraws on hover when the crosshair or
@@ -5104,6 +5147,22 @@ export function Viewport({
           (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
           drawGhostRef.current();
           return;
+        }
+      }
+    }
+    if (useSceneStore.getState().activeTool === "select" && !useFormsUiStore.getState().editFieldsMode) {
+      const ipt = docPoint(e);
+      if (ipt) {
+        if (hyperlinkAt(ipt) || sigFieldAt(ipt)) {
+          getTool("select").cancel?.();
+          return;
+        }
+        if (!hitTestTop(ipt)) {
+          const ff = hitFormField(formFieldsRef.current, pageIndexRef.current, ipt, false, true);
+          if (ff && !ff.readOnly) {
+            getTool("select").cancel?.();
+            return;
+          }
         }
       }
     }
@@ -5800,6 +5859,7 @@ export function Viewport({
       if (p && moved < 4) {
         const link = hyperlinkAt(p);
         if (link) {
+          getTool("select").cancel?.();
           const err = runAction(docIdRef.current, link.action, {
             openFile: (path, page) => openLinkedFile(path, page, docIdRef.current, shell.openRecent),
             /**
@@ -5824,6 +5884,7 @@ export function Viewport({
         }
         const sigField = sigFieldAt(p);
         if (sigField) {
+          getTool("select").cancel?.();
           if (sigField.signed) bus.emit("panel:open", { id: "signatures" });
           else bus.emit("sign:open", { targetField: sigField.fieldName });
           return;
@@ -5831,6 +5892,7 @@ export function Viewport({
         if (!useFormsUiStore.getState().editFieldsMode && !hitTestTop(p)) {
           const ff = hitFormField(formFieldsRef.current, pageIndexRef.current, p, false, true);
           if (ff && !ff.readOnly) {
+            getTool("select").cancel?.();
             useFormsUiStore.getState().setSelectedField(docIdRef.current, ff.id);
             if (ff.type === "button" && ff.buttonJs) {
               const currentDocId = docIdRef.current;
@@ -6848,6 +6910,8 @@ export function Viewport({
         docIdRef={docIdRef}
         pageIndexRef={pageIndexRef}
         formFieldsRef={formFieldsRef}
+        formFields={formFieldsState}
+        onOpenFormField={(f) => openFormEditorFor(f)}
         vpRef={vpRef}
         loupeCanvasRef={loupeCanvasRef}
         precisionRef={precisionRef}

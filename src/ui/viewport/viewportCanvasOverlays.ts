@@ -50,7 +50,7 @@ export interface ViewportAidsParams {
   screenRect: { x: number; y: number; w: number; h: number } | null;
   pageRotate: PageRotation;
   aidTheme: AidTheme;
-  snapHit: { point: Point; kind: SnapKind; guide?: SnapGuide } | null;
+  snapHit: { point: Point; kind: SnapKind; guide?: SnapGuide; guides?: SnapGuide[] } | null;
   cursorScreen: { x: number; y: number } | null;
   hideCrosshair: boolean;
   canonToScreen: (x: number, y: number, page?: number) => { x: number; y: number };
@@ -129,6 +129,13 @@ export function paintViewportAids(p: ViewportAidsParams): void {
       const ga = canonToScreen(snapHit.guide.a.x, snapHit.guide.a.y);
       const gb = canonToScreen(snapHit.guide.b.x, snapHit.guide.b.y);
       drawSnapGuide(ctx, ga, gb, w, h, behavior.crosshairColor);
+    }
+    if (snapHit.guides?.length) {
+      for (const g of snapHit.guides) {
+        const ga = canonToScreen(g.a.x, g.a.y);
+        const gb = canonToScreen(g.b.x, g.b.y);
+        drawSnapGuide(ctx, ga, gb, w, h, behavior.crosshairColor);
+      }
     }
     const sp = canonToScreen(snapHit.point.x, snapHit.point.y);
     drawSnapIndicator(ctx, sp.x, sp.y, snapHit.kind, behavior.crosshairColor);

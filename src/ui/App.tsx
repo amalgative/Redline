@@ -2728,6 +2728,18 @@ export default function App() {
           target.tagName === "SELECT" ||
           target.isContentEditable);
       if (isEditable && !e.ctrlKey && !e.metaKey && !e.altKey) return;
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        e.key.toLowerCase() === "w" &&
+        typeof document !== "undefined" &&
+        !document.querySelector("[aria-modal='true']")
+      ) {
+        e.preventDefault();
+        if (e.shiftKey) void closeAllDocsRef.current();
+        else void closeActiveDocRef.current();
+        return;
+      }
       const cmdId = appCommandIdForEvent(e, useSettingsStore.getState().settings.shortcuts);
       if (!cmdId) return;
       e.preventDefault();
@@ -4710,9 +4722,40 @@ export default function App() {
     }
   }, [openBytes, setError]);
 
+  const closeActiveDoc = useCallback(async () => {
+    const api = dockApiRef.current;
+    const docId = useDocumentsStore.getState().activeDocId;
+    if (!api || !docId) return;
+    const panels = api.panels.filter((p) => docIdOfPanel(p) === docId);
+    if (!panels.length) return;
+    for (const p of panels) {
+      if (!api.panels.includes(p)) continue;
+      await closeViewPanel({ params: p.params, containerApi: api, api: p.api } as IDockviewPanelHeaderProps);
+      if (api.panels.includes(p)) return;
+    }
+  }, []);
+
+  const closeAllDocs = useCallback(async () => {
+    const api = dockApiRef.current;
+    if (!api) return;
+    const panels = api.panels.filter((p) => !!docIdOfPanel(p));
+    for (const p of panels) {
+      if (!api.panels.includes(p)) continue;
+      await closeViewPanel({ params: p.params, containerApi: api, api: p.api } as IDockviewPanelHeaderProps);
+      if (api.panels.includes(p)) return;
+    }
+  }, []);
+
+  const closeActiveDocRef = useRef(closeActiveDoc);
+  closeActiveDocRef.current = closeActiveDoc;
+  const closeAllDocsRef = useRef(closeAllDocs);
+  closeAllDocsRef.current = closeAllDocs;
+
   const shell: ShellApi = useMemo(
     () => ({
       newPdf: () => setNewPdfOpen(true),
+      closeActiveDoc: () => closeActiveDoc(),
+      closeAllDocs: () => closeAllDocs(),
       openSampleDrawing: () => void openSampleDrawing(),
       createFromFiles: () => setCreateFromFilesOpen(true),
       cropPage: () => {

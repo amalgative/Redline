@@ -288,9 +288,9 @@ export const NAME_NOT_PROOF =
 export const VERIFY_COST =
   "Nobody on the list can join until they can read their email and type the code it sends.";
 
-/** In the Start and Join dialogs: cloud is not offered in 0.7.3, and no field pretends it is. */
+/** In the Start and Join dialogs when connected to a self-hosted server without Cloud extensions. */
 export const CLOUD_NOT_AVAILABLE =
-  "Amalgative Cloud Huddles need an Amalgative account, which is not available yet — a Huddle lives on a server your firm runs.";
+  "Sign in to a Cloud-enabled server under Collaboration ▸ Server for hosted projects, invites, and live notifications — or use a firm-hosted server.";
 
 /** Before download links are mailed. */
 export const LINKS_REACH =

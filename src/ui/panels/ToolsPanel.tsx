@@ -1,24 +1,36 @@
-import { Fragment, useMemo, useRef } from "react";
+import { Fragment, useMemo, useRef, useState } from "react";
 import type { DockviewPanelApi } from "dockview-react";
 import { useSceneStore } from "../../state/sceneStore";
 import { useSettingsStore } from "../../state/settingsStore";
 import type { Edge } from "../../engine/settings/schema";
 import { orderToolGroups, isEnabled, toolIdOf, type ToolDef } from "../toolList";
+import {
+  isCommandToolGroupVisible,
+  orderCommandToolGroups,
+} from "../commandToolbar";
+import { useShell } from "../shell/ShellContext";
 import { ToolIcon } from "../icons";
 import { Tooltip } from "../common/Tooltip";
-import type { ContextMenuItem } from "../common/ContextMenu";
+import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
 import { PanelMenu, usePanelMenu } from "./panelMenu";
 import { useRail } from "./useRail";
-import { activateHangerTool } from "../../engine/toolbox/toolbox";
+import {
+  activateHangerTool,
+  applyTool,
+  toolBelongsToPanel,
+  useRecentToolsStore,
+} from "../../engine/toolbox/toolbox";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { LOOKING_TOOLS, useReadOnlyStore } from "../../state/readOnlyStore";
 import { displayShortcutForTool, toolChords } from "../../engine/input/keymap";
 import { useT } from "../useT";
 
-const BUTTON_PX: Record<"compact" | "normal" | "large", number> = {
+const BUTTON_PX: Record<"compact" | "normal" | "large" | "xlarge" | "xxlarge", number> = {
   compact: 24,
   normal: 28,
   large: 34,
+  xlarge: 42,
+  xxlarge: 50,
 };
 
 /**
@@ -30,6 +42,7 @@ const BUTTON_PX: Record<"compact" | "normal" | "large", number> = {
  */
 export function ToolsPanel({ api }: { api: DockviewPanelApi }) {
   const t = useT();
+  const shell = useShell();
   const activeTool = useSceneStore((s) => s.activeTool);
   const setActiveTool = useSceneStore((s) => s.setActiveTool);
   /* §63.6 — a frozen or locked Huddle document: drawing tools are disabled WITH THE REASON. */
@@ -37,6 +50,13 @@ export function ToolsPanel({ api }: { api: DockviewPanelApi }) {
   const readOnly = useReadOnlyStore((s) => (activeDocId ? (s.docs[activeDocId] ?? null) : null));
   const toolGroups = useSettingsStore((s) => s.settings.layout.toolGroups);
   const toolGroupOrder = useSettingsStore((s) => s.settings.layout.toolGroupOrder);
+  const commandToolGroups = useSettingsStore((s) => s.settings.layout.commandToolGroups);
+  const commandToolGroupOrder = useSettingsStore((s) => s.settings.layout.commandToolGroupOrder);
+  const recentTools = useRecentToolsStore((s) => s.recents);
+  const customTools = useSettingsStore((s) => s.settings.customTools);
+  const [recentMenu, setRecentMenu] = useState<{ kind: "stamp" | "takeoff"; x: number; y: number } | null>(null);
+  const [dragGroup, setDragGroup] = useState<{ kind: "tool" | "cmd"; id: string } | null>(null);
+  const [dragOverGroup, setDragOverGroup] = useState<{ kind: "tool" | "cmd"; id: string } | null>(null);
   const columns = useSettingsStore((s) => s.settings.layout.toolbarColumns);
   const buttonSize = useSettingsStore((s) => s.settings.layout.toolbarButtonSize);
   const hiddenTools = useSettingsStore((s) => s.settings.layout.hiddenTools);
@@ -51,6 +71,12 @@ export function ToolsPanel({ api }: { api: DockviewPanelApi }) {
 
   const hiddenSet = useMemo(() => new Set(hiddenTools), [hiddenTools]);
   const orderedGroups = useMemo(() => orderToolGroups(toolGroupOrder), [toolGroupOrder]);
+  const orderedCmdGroups = useMemo(() => orderCommandToolGroups(commandToolGroupOrder), [commandToolGroupOrder]);
+  const visibleCmdGroups = useMemo(
+    () => orderedCmdGroups.filter((g) => isCommandToolGroupVisible(commandToolGroups, g)),
+    [orderedCmdGroups, commandToolGroups],
+  );
+  const hasSel = useSceneStore((s) => (activeDocId ? (s.scenes[activeDocId]?.selection.length ?? 0) > 0 : false));
   // Order groups per Settings, then show visible groups and non-hidden tools.
   const groups = useMemo(
     () =>
@@ -85,7 +111,42 @@ export function ToolsPanel({ api }: { api: DockviewPanelApi }) {
   const setColumns = (n: 1 | 2 | 3) =>
     update((s) => ({ ...s, layout: { ...s.layout, toolbarColumns: n } }));
 
-  const setButtonSize = (sz: "compact" | "normal" | "large") =>
+  const toggleCmdGroup = (id: string, currentlyVisible: boolean) =>
+    update((s) => ({
+      ...s,
+      layout: {
+        ...s.layout,
+        commandToolGroups: { ...s.layout.commandToolGroups, [id]: !currentlyVisible },
+      },
+    }));
+
+  const dropToolGroup = (targetId: string) => {
+    if (!dragGroup || dragGroup.kind !== "tool" || dragGroup.id === targetId) return;
+    const ids = orderedGroups.map((g) => g.id);
+    const from = ids.indexOf(dragGroup.id);
+    const to = ids.indexOf(targetId);
+    if (from < 0 || to < 0) return;
+    ids.splice(from, 1);
+    ids.splice(to, 0, dragGroup.id);
+    update((s) => ({ ...s, layout: { ...s.layout, toolGroupOrder: ids } }));
+    setDragGroup(null);
+    setDragOverGroup(null);
+  };
+
+  const dropCmdGroup = (targetId: string) => {
+    if (!dragGroup || dragGroup.kind !== "cmd" || dragGroup.id === targetId) return;
+    const ids = orderedCmdGroups.map((g) => g.id);
+    const from = ids.indexOf(dragGroup.id);
+    const to = ids.indexOf(targetId);
+    if (from < 0 || to < 0) return;
+    ids.splice(from, 1);
+    ids.splice(to, 0, dragGroup.id);
+    update((s) => ({ ...s, layout: { ...s.layout, commandToolGroupOrder: ids } }));
+    setDragGroup(null);
+    setDragOverGroup(null);
+  };
+
+  const setButtonSize = (sz: "compact" | "normal" | "large" | "xlarge" | "xxlarge") =>
     update((s) => ({ ...s, layout: { ...s.layout, toolbarButtonSize: sz } }));
 
   const setDockEdge = (edge: Edge) =>
@@ -132,6 +193,8 @@ export function ToolsPanel({ api }: { api: DockviewPanelApi }) {
         { label: "Compact", checked: buttonSize === "compact", onClick: () => setButtonSize("compact") },
         { label: "Standard", checked: buttonSize === "normal", onClick: () => setButtonSize("normal") },
         { label: "Large", checked: buttonSize === "large", onClick: () => setButtonSize("large") },
+        { label: "Extra Large", checked: buttonSize === "xlarge", onClick: () => setButtonSize("xlarge") },
+        { label: "Jumbo", checked: buttonSize === "xxlarge", onClick: () => setButtonSize("xxlarge") },
       ],
     },
     {
@@ -156,6 +219,19 @@ export function ToolsPanel({ api }: { api: DockviewPanelApi }) {
       separatorBefore: idx === 0,
       onClick: () => toggleGroup(g.id),
     })),
+    {
+      label: "Command Toolbars",
+      separatorBefore: true,
+      onClick: () => {},
+      submenu: orderedCmdGroups.map((g) => {
+        const vis = isCommandToolGroupVisible(commandToolGroups, g);
+        return {
+          label: g.label,
+          checked: vis,
+          onClick: () => toggleCmdGroup(g.id, vis),
+        };
+      }),
+    },
     {
       label: t("bar.tools"),
       onClick: () => {},
@@ -186,7 +262,15 @@ export function ToolsPanel({ api }: { api: DockviewPanelApi }) {
     orientation === "horizontal" ? "tools-panel--horizontal" : "tools-panel--vertical",
     columns >= 2 ? "tools-panel--multi" : "",
     columns === 2 ? "tools-panel--cols2" : "",
-    buttonSize === "compact" ? "tools-panel--compact" : buttonSize === "large" ? "tools-panel--large" : "",
+    buttonSize === "compact"
+      ? "tools-panel--compact"
+      : buttonSize === "large"
+        ? "tools-panel--large"
+        : buttonSize === "xlarge"
+          ? "tools-panel--xlarge"
+          : buttonSize === "xxlarge"
+            ? "tools-panel--xxlarge"
+            : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -222,42 +306,169 @@ export function ToolsPanel({ api }: { api: DockviewPanelApi }) {
       {groups.map((group, gi) => (
         <Fragment key={group.id}>
           {gi > 0 && <div className="tool-sep" aria-hidden="true" />}
-          {group.tools.map((t) => {
-            const frozen = readOnly !== null && !LOOKING_TOOLS.has(toolIdOf(t));
-            const enabled = isEnabled(t) && !frozen;
-            const active = enabled && activeTool === toolIdOf(t);
-            const key = displayShortcutForTool(t.id, baseChords, shortcuts, extraShortcuts);
-            const tip = frozen ? (
-              `${t.label} — ${readOnly.message}`
-            ) : !enabled ? (
-              `${t.label} (unavailable)`
-            ) : t.hint ? (
-              // Definite width so the tooltip doesn't collapse to one word per line
-              // when the tool rail sits against the window's right edge.
-              <span style={{ display: "block", width: 210, whiteSpace: "normal", lineHeight: 1.35 }}>
-                <strong>{t.label}</strong>
-                {key ? ` (${key})` : ""}
-                <span style={{ display: "block", marginTop: 3, opacity: 0.78 }}>{t.hint}</span>
-              </span>
-            ) : (
-              `${t.label}${key ? ` (${key})` : ""}`
-            );
-            return (
-              <Tooltip key={t.id} content={tip}>
-                <button
-                  className={`tool-btn${active ? " active" : ""}`}
-                  onClick={() => enabled && activate(t)}
-                  aria-disabled={!enabled}
-                  aria-pressed={active}
-                  aria-label={t.label}
-                >
-                  <ToolIcon tool={t.id} />
-                </button>
-              </Tooltip>
-            );
-          })}
+          <div
+            className={`tool-group-drag${dragGroup?.kind === "tool" && dragGroup.id === group.id ? " dragging" : ""}${dragOverGroup?.kind === "tool" && dragOverGroup.id === group.id ? " drag-over" : ""}`}
+            draggable
+            data-group-id={group.id}
+            onDragStart={(e) => {
+              setDragGroup({ kind: "tool", id: group.id });
+              e.dataTransfer.effectAllowed = "move";
+            }}
+            onDragOver={(e) => {
+              if (dragGroup?.kind === "tool" && dragGroup.id !== group.id) {
+                e.preventDefault();
+                setDragOverGroup({ kind: "tool", id: group.id });
+              }
+            }}
+            onDragLeave={() => {
+              if (dragOverGroup?.kind === "tool" && dragOverGroup.id === group.id) setDragOverGroup(null);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              dropToolGroup(group.id);
+            }}
+            onDragEnd={() => {
+              setDragGroup(null);
+              setDragOverGroup(null);
+            }}
+          >
+            {group.tools.map((t) => {
+              const frozen = readOnly !== null && !LOOKING_TOOLS.has(toolIdOf(t));
+              const enabled = isEnabled(t) && !frozen;
+              const active = enabled && activeTool === toolIdOf(t);
+              const key = displayShortcutForTool(t.id, baseChords, shortcuts, extraShortcuts);
+              const tip = frozen ? (
+                `${t.label} — ${readOnly.message}`
+              ) : !enabled ? (
+                `${t.label} (unavailable)`
+              ) : t.hint ? (
+                <span style={{ display: "block", width: 210, whiteSpace: "normal", lineHeight: 1.35 }}>
+                  <strong>{t.label}</strong>
+                  {key ? ` (${key})` : ""}
+                  <span style={{ display: "block", marginTop: 3, opacity: 0.78 }}>{t.hint}</span>
+                </span>
+              ) : (
+                `${t.label}${key ? ` (${key})` : ""}`
+              );
+              const btn = (
+                <Tooltip key={t.id} content={tip}>
+                  <button
+                    className={`tool-btn${active ? " active" : ""}`}
+                    onClick={() => enabled && activate(t)}
+                    aria-disabled={!enabled}
+                    aria-pressed={active}
+                    aria-label={t.label}
+                  >
+                    <ToolIcon tool={t.id} />
+                  </button>
+                </Tooltip>
+              );
+              if (t.id === "stamp" || t.id === "takeoff") {
+                return (
+                  <span key={t.id} className="tool-slot-split">
+                    {btn}
+                    <button
+                      type="button"
+                      className="tool-slot-caret"
+                      data-testid={t.id === "stamp" ? "tool-recent-stamp" : "tool-recent-takeoff"}
+                      aria-label={t.id === "stamp" ? "Recent stamps" : "Recent takeoff tools"}
+                      title={t.id === "stamp" ? "Recent stamps" : "Recent takeoff tools"}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const r = e.currentTarget.getBoundingClientRect();
+                        setRecentMenu({ kind: t.id === "stamp" ? "stamp" : "takeoff", x: r.left, y: r.bottom });
+                      }}
+                    >
+                      ▾
+                    </button>
+                  </span>
+                );
+              }
+              return btn;
+            })}
+          </div>
         </Fragment>
       ))}
+      {visibleCmdGroups.map((group) => (
+        <Fragment key={group.id}>
+          <div className="tool-sep" aria-hidden="true" />
+          <div
+            className={`tool-group-drag${dragGroup?.kind === "cmd" && dragGroup.id === group.id ? " dragging" : ""}${dragOverGroup?.kind === "cmd" && dragOverGroup.id === group.id ? " drag-over" : ""}`}
+            draggable
+            data-group-id={group.id}
+            onDragStart={(e) => {
+              setDragGroup({ kind: "cmd", id: group.id });
+              e.dataTransfer.effectAllowed = "move";
+            }}
+            onDragOver={(e) => {
+              if (dragGroup?.kind === "cmd" && dragGroup.id !== group.id) {
+                e.preventDefault();
+                setDragOverGroup({ kind: "cmd", id: group.id });
+              }
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              dropCmdGroup(group.id);
+            }}
+            onDragEnd={() => {
+              setDragGroup(null);
+              setDragOverGroup(null);
+            }}
+          >
+            {group.items.map((item) => {
+              const disabled = (item.requiresDoc && !activeDocId) || (item.requiresSel && !hasSel);
+              return (
+                <Tooltip key={item.id} content={item.title}>
+                  <button
+                    type="button"
+                    className="tool-btn tool-btn--cmd"
+                    aria-label={item.label}
+                    aria-disabled={disabled}
+                    disabled={disabled}
+                    onClick={() => item.run(shell)}
+                  >
+                    {item.shortLabel}
+                  </button>
+                </Tooltip>
+              );
+            })}
+          </div>
+        </Fragment>
+      ))}
+      {recentMenu && (
+        <ContextMenu
+          x={recentMenu.x}
+          y={recentMenu.y}
+          items={(() => {
+            const panel = recentMenu.kind === "stamp" ? "stampCollection" : "toolbox";
+            const rec = recentTools.filter((ct) => toolBelongsToPanel(ct, panel)).slice(0, 8);
+            const fallback =
+              rec.length > 0
+                ? rec
+                : customTools.filter((ct) => toolBelongsToPanel(ct, panel)).slice(0, 8);
+            const rows: ContextMenuItem[] = fallback.length
+              ? fallback.map((ct) => ({
+                  label: ct.name,
+                  onClick: () => {
+                    if (ct.baseTool === "group") {
+                      useSceneStore.getState().setActiveStampGroup(ct);
+                      useRecentToolsStore.getState().push(ct);
+                    } else {
+                      applyTool(ct);
+                    }
+                  },
+                }))
+              : [{ label: recentMenu.kind === "stamp" ? "No recent stamps yet" : "No recent takeoff tools yet", disabled: true, onClick: () => {} }];
+            rows.push({
+              label: recentMenu.kind === "stamp" ? "Open Stamp Collection…" : "Open Takeoff Hanger…",
+              separatorBefore: true,
+              onClick: () => shell.togglePanel(recentMenu.kind === "stamp" ? "stamp-collection" : "toolbox"),
+            });
+            return rows;
+          })()}
+          onClose={() => setRecentMenu(null)}
+        />
+      )}
       <PanelMenu anchor={bgMenu.anchor} items={menuItems} onClose={bgMenu.close} />
     </div>
   );

@@ -34,7 +34,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
     label: "Navigation",
     tools: [
       { id: "select", label: "Select", key: "V" },
-      { id: "lasso", label: "Lasso" },
+      { id: "lasso", label: "Lasso", key: "⇧V" },
       { id: "textselect", label: "Text Select", key: "K" },
       { id: "pan", label: "Pan", key: "H" },
       {
@@ -58,6 +58,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
       {
         id: "loupe",
         label: "Loupe",
+        key: "W",
         hint: "Magnifies the sheet under the cursor at a fixed 4×.",
       },
     ],
@@ -72,17 +73,20 @@ export const TOOL_GROUPS: ToolGroup[] = [
       {
         id: "eraser",
         label: "Eraser",
+        key: "X",
         enabled: true,
         hint: "Drag over pen ink strokes to erase them (pen markups only).",
       },
       {
         id: "callout",
         label: "Callout",
+        key: "C",
         hint: "Click the arrow target, click to add bends, then double-click or Enter to place the text box.",
       },
       {
         id: "note",
         label: "Note",
+        key: "O",
         enabled: true,
         hint: "Click to drop a sticky note (visible on selection).",
       },
@@ -101,6 +105,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
       {
         id: "redaction",
         label: "Rectangle Redact",
+        key: "⇧X",
         enabled: true,
         hint: "Drag to MARK a region for redaction (not removed until Apply Redactions).",
       },
@@ -125,14 +130,15 @@ export const TOOL_GROUPS: ToolGroup[] = [
     tools: [
       { id: "stamp", label: "Stamp", key: "M", enabled: true, hint: "Place the active stamp from Stamp Collection." },
       { id: "takeoff", label: "Takeoff", enabled: true, hint: "Re-arm the last Takeoff Hanger tool." },
-      { id: "image", label: "Insert Image", enabled: true },
+      { id: "image", label: "Insert Image", key: "I", enabled: true },
       {
         id: "signature",
         label: "Signature",
+        key: "⇧S",
         enabled: true,
         hint: "Place a saved signature image (not a cryptographic signature).",
       },
-      { id: "capture", label: "Capture", enabled: true },
+      { id: "capture", label: "Capture", key: "G", enabled: true },
     ],
   },
   {
@@ -149,9 +155,9 @@ export const TOOL_GROUPS: ToolGroup[] = [
       { id: "polyline", label: "Polyline", key: "P" },
       { id: "rectangle", label: "Rectangle", key: "R" },
       { id: "ellipse", label: "Ellipse", key: "E" },
-      { id: "polygon", label: "Polygon", key: "G" },
-      { id: "arc", label: "Arc" },
-      { id: "dimension", label: "Dimension" },
+      { id: "polygon", label: "Polygon", key: "⇧G" },
+      { id: "arc", label: "Arc", key: "⇧R" },
+      { id: "dimension", label: "Dimension", key: "D" },
     ],
   },
   {
@@ -167,7 +173,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
         hint: "Click 0,0 origin, then click +X axis (or Enter for horizontal).",
       },
       { id: "length", label: "Length", key: "⇧L" },
-      { id: "multilength", label: "Multi-Length" },
+      { id: "multilength", label: "Multi-Length", key: "⇧M" },
       { id: "perimeter", label: "Perimeter", key: "⇧P" },
       { id: "area", label: "Area", key: "⇧A" },
       {
@@ -175,6 +181,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
         // to close. Creates no markup of its own, it modifies the one it is on.
         id: "polygoncutout",
         label: "Polygon Cutout",
+        key: "⇧E",
         enabled: true,
         hint: "Click inside an Area measurement to cut a void out of it.",
       },
@@ -191,6 +198,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
         // has no properties of its own, only the measurement's.
         id: "dynamicfill",
         label: "Dynamic Fill",
+        key: "F",
         enabled: true,
         hint: "Click inside an enclosed area on the drawing to measure it.",
       },

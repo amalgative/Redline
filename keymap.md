@@ -40,7 +40,9 @@ Ctrl/Cmd) — made consistent and de-collided.
 | Paste | `Ctrl+V` | `Cmd+V` | from draft |
 | Delete | `Del` / `Backspace` | `Del` / `Backspace` | △ added |
 | Select all | `Ctrl+A` | `Cmd+A` | △ added |
+| Deselect | `Ctrl+Shift+A` (also `Esc`, `Ctrl+D` fallback) | `Cmd+Shift+A` | △ added |
 | Select / Pointer | `Esc` (also `V`) | `Esc` (also `V`) | △ added (was missing; essential) |
+| Ortho Track (`OTRACK`) | `F11` | `F11` | △ added — align with edges of adjacent objects |
 
 ## File
 
@@ -51,6 +53,8 @@ Ctrl/Cmd) — made consistent and de-collided.
 | Import | `Ctrl+Shift+I` | `Cmd+Shift+I` | △ added |
 | Export | `Ctrl+Shift+E` | `Cmd+Shift+E` | △ added |
 | Print | `Ctrl+P` | `Cmd+P` | from draft |
+| Close Current Document | `Ctrl+W` | `Cmd+W` | △ added |
+| Close All Documents | `Ctrl+Shift+W` | `Cmd+Shift+W` | △ added |
 
 ## Draw tools (bare letter)
 
@@ -62,7 +66,20 @@ Ctrl/Cmd) — made consistent and de-collided.
 | Ellipse | `E` | |
 | Circle | `C` | |
 | Polyline | `P` | **△ draft assigned `P` and `N` both to polyline** |
-| Polygon | `G` | |
+| Polygon | `Shift+G` | △ reassigned so bare `G` opens Capture |
+| Capture | `G` | △ added |
+| Lasso | `Shift+V` | △ added |
+| Loupe | `W` | △ added |
+| Eraser | `X` | △ added |
+| Callout | `C` | △ added |
+| Note | `O` | △ added |
+| Redaction | `Shift+X` | △ added |
+| Image | `I` | △ added |
+| Signature | `Shift+S` | △ added |
+| Arc | `Shift+R` | △ added |
+| Dimension | `D` | △ added |
+| Polygon Cutout | `Shift+E` | △ added |
+| Dynamic Fill | `F` | △ added |
 | Arch | `H` | |
 | Pen | `N` | △ reassigned (draft's duplicate polyline key; pen had none) |
 | Text | `T` | △ elevated to `T` (standard); see triangle |
@@ -77,7 +94,7 @@ Ctrl/Cmd) — made consistent and de-collided.
 | Area | `Shift+A` | |
 | Perimeter | `Shift+P` | △ resolves the old Perimeter/Polygon `Shift+P` clash — bare `P` = polyline, `G` = polygon |
 | Count | `Shift+C` | |
-| Multi-Length | menu | running length of an open chain |
+| Multi-Length | `Shift+M` | △ running length of an open chain |
 | Length Dimension | `Shift+D` | arch dimension line w/ witness lines + arrowheads |
 | Volume | `Shift+V` | |
 | Diameter / Radius / Angle | menu | lower-frequency; menu until demand |

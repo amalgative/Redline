@@ -750,6 +750,8 @@ export function MenuBar() {
           ],
         },
         { label: "Print…", shortcut: `${MOD}+P`, disabled: !hasDoc, action: shell.printDocument },
+        { label: "Close Current Document", shortcut: `${MOD}+W`, disabled: !hasDoc, separatorBefore: true, action: () => void shell.closeActiveDoc() },
+        { label: "Close All Documents", shortcut: `${MOD}+Shift+W`, disabled: !hasDoc, action: () => void shell.closeAllDocs() },
         {
           label: "Markup List",
           separatorBefore: true,
@@ -796,6 +798,17 @@ export function MenuBar() {
           },
         },
         { label: "Select All", shortcut: `${MOD}+A`, action: selectAllMarkups, disabled: !hasDoc, separatorBefore: true },
+        {
+          label: "Deselect",
+          shortcut: `${MOD}+Shift+A`,
+          disabled: !hasDoc,
+          action: () => {
+            const id = useDocumentsStore.getState().activeDocId;
+            if (!id) return;
+            useSceneStore.getState().setSelection(id, []);
+            window.getSelection()?.removeAllRanges();
+          },
+        },
         { label: "Paste in Place", shortcut: `${MOD}+Shift+V`, action: pasteInPlace, disabled: !hasDoc },
         { label: "Offset", shortcut: `${MOD}+D`, action: offsetDuplicate, disabled: !hasSel },
         { label: "Multiply…", action: shell.multiply, disabled: !hasSel },
@@ -1636,6 +1649,15 @@ export function MenuBar() {
             { label: "Snap to Grid", checked: grid.snapToGrid, action: () => toggleGrid("snapToGrid"), separatorBefore: true },
             { label: "Snap to Markup", checked: grid.snapToMarkup, action: () => toggleGrid("snapToMarkup") },
             { label: "Snap to Content", checked: grid.snapToContent, action: () => toggleGrid("snapToContent") },
+            {
+              label: "Ortho Track (F11)",
+              checked: useSettingsStore.getState().settings.sketchToScale.objectTracking,
+              action: () =>
+                useSettingsStore.getState().update((s) => ({
+                  ...s,
+                  sketchToScale: { ...s.sketchToScale, objectTracking: !s.sketchToScale.objectTracking },
+                })),
+            },
             {
               label: "Grid Spacing",
               separatorBefore: true,

@@ -520,3 +520,52 @@ export async function openCloudBillingSession(
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
 }
+
+export interface CloudProjectMember {
+  identity: string;
+  handle?: string;
+  role: "owner" | "member" | "viewer" | string;
+  addedAt?: number;
+}
+
+/** Invite or add a member to a Cloud project (`POST /cloud/projects/:id/members`). */
+export async function inviteCloudProjectMember(
+  server: string,
+  token: string,
+  projectId: string,
+  member: { identity: string; handle?: string; role: "owner" | "member" | "viewer" },
+  orgId?: string,
+  transport: HttpTransport = defaultTransport,
+): Promise<{ ok: true; member: CloudProjectMember } | { ok: false; error: string }> {
+  const base = serverBase(server);
+  const identity = member.identity.trim();
+  if (!base || !token || !projectId || !identity) {
+    return { ok: false, error: "Server, project, and member email/identity are required." };
+  }
+  try {
+    const reply = await transport.send({
+      method: "POST",
+      url: `${base}/cloud/projects/${encodeURIComponent(projectId)}/members`,
+      headers: cloudJsonHeaders(token, orgId),
+      body: JSON.stringify({
+        identity,
+        ...(member.handle?.trim() ? { handle: member.handle.trim() } : {}),
+        role: member.role,
+      }),
+    });
+    if (reply.status >= 200 && reply.status < 300) {
+      const obj = reply.json && typeof reply.json === "object" ? (reply.json as { member?: CloudProjectMember }) : null;
+      return {
+        ok: true,
+        member: obj?.member ?? { identity, ...(member.handle?.trim() ? { handle: member.handle.trim() } : {}), role: member.role },
+      };
+    }
+    const err =
+      reply.json && typeof reply.json === "object"
+        ? String((reply.json as { error?: unknown; message?: unknown }).error ?? (reply.json as { message?: unknown }).message ?? "")
+        : "";
+    return { ok: false, error: err || `Invite failed (HTTP ${reply.status}).` };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}

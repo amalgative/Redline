@@ -28,6 +28,7 @@ import {
   PLANROOM_NAME_NOT_PROOF,
   rememberPlanroom,
 } from "./planroomModel";
+import { LanServerScanner, generateSessionPassword, loadSavedHostCode, saveHostCode } from "../huddles/collabSetupHelpers";
 import { useModalEscape } from "../useModalEscape";
 
 const network = (base: string) => (e: unknown) => ({
@@ -37,15 +38,26 @@ const network = (base: string) => (e: unknown) => ({
 export function CreatePlanroomDialog({ onClose, servers }: { onClose: () => void; servers: readonly string[] }) {
   const update = useSettingsStore((s) => s.update);
   const [server, setServer] = useState(servers[0] ?? "");
-  const [hostCode, setHostCode] = useState("");
+  const [hostCode, setHostCode] = useState(() => (servers[0] ? loadSavedHostCode(servers[0]) : ""));
   const [title, setTitle] = useState("");
-  const [identity, setIdentity] = useState(() => (servers[0] ? sessionForServer(servers[0])?.identity ?? "" : ""));
+  const [identity, setIdentity] = useState(() => (servers[0] ? sessionForServer(servers[0])?.identity || readSavedGuestName() : readSavedGuestName()));
   const [mode, setMode] = useState<"invite" | "open">("invite");
   const [openRole, setOpenRole] = useState<"view" | "markup">("markup");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [lockMode, setLockMode] = useState<LockMode>("drawing");
   const [keepAll, setKeepAll] = useState(true);
   const [days, setDays] = useState("365");
+
+  const applyServer = (next: string) => {
+    setServer(next);
+    if (next.trim()) {
+      const savedCode = loadSavedHostCode(next);
+      if (savedCode) setHostCode(savedCode);
+      const sessId = sessionForServer(next)?.identity;
+      if (!identity.trim() && sessId) setIdentity(sessId);
+    }
+  };
   const [busy, setBusy] = useState(false);
   useModalEscape(!busy, onClose);
   const [error, setError] = useState<string | null>(null);
@@ -72,6 +84,8 @@ export function CreatePlanroomDialog({ onClose, servers }: { onClose: () => void
     }).catch(network(base));
     if (!created.ok) { setError(created.message); setBusy(false); return; }
     const { planroomId, code, hostKey } = created.value;
+    if (hostCode.trim()) saveHostCode(base, hostCode.trim());
+    saveGuestName(identity.trim());
     /* ⚠ Saved NOW, before the join — the host key is the host role. */
     update((st) => ({ ...st, collab: rememberPlanroom(st.collab, { planroomId, server: base, title: title.trim(), code, identity: identity.trim(), hostKey, role: "host", lastJoinedAt: Date.now() }) }));
     const creds: JoinPlanroomRequest = { code, identity: identity.trim(), hostKey, ...(password ? { password } : {}) };
@@ -94,13 +108,16 @@ export function CreatePlanroomDialog({ onClose, servers }: { onClose: () => void
             </p>
             <label className="frow">
               <span>Server</span>
-              <input className="pnl-input" data-testid="planroom-create-server" list="planroom-servers" value={server} placeholder="review.firm.example:8788" onChange={(e) => setServer(e.target.value)} />
+              <input className="pnl-input" data-testid="planroom-create-server" list="planroom-servers" value={server} placeholder="review.firm.example:8788" onChange={(e) => applyServer(e.target.value)} />
               <datalist id="planroom-servers">{servers.map((s) => <option key={s} value={s} />)}</datalist>
             </label>
+            <LanServerScanner knownUrls={servers} compact onPick={applyServer} />
+            <p className="hint">The join code is generated automatically by the server when you click Create.</p>
             <label className="frow">
               <span>Host code</span>
-              <input className="pnl-input" data-testid="planroom-create-hostcode" value={hostCode} placeholder="from the server's admin" onChange={(e) => setHostCode(e.target.value)} />
+              <input className="pnl-input" type="password" data-testid="planroom-create-hostcode" value={hostCode} placeholder="admin secret (optional)" onChange={(e) => setHostCode(e.target.value)} />
             </label>
+            <p className="hint">Only needed if your server admin configured a host-authorization secret; remembered per server.</p>
             <label className="frow">
               <span>Title</span>
               <input className="pnl-input" data-testid="planroom-create-title" autoFocus value={title} placeholder="Tower B — drawings" onChange={(e) => setTitle(e.target.value)} />
@@ -109,50 +126,66 @@ export function CreatePlanroomDialog({ onClose, servers }: { onClose: () => void
               <span>Your name</span>
               <input className="pnl-input" data-testid="planroom-create-identity" value={identity} placeholder="you@firm.example" onChange={(e) => setIdentity(e.target.value)} />
             </label>
-            <label className="frow">
-              <span>Who may join</span>
-              <Select<"invite" | "open">
-                value={mode}
-                ariaLabel="Who may join"
-                onChange={setMode}
-                options={[{ value: "invite", label: "People I invite by email" }, { value: "open", label: "Anyone with the code" }]}
-              />
-            </label>
-            {mode === "invite" ? <p className="hint" data-testid="planroom-create-invite-note">Nobody can join until you add them to the list — under People, in the panel, once it is created.</p> : null}
-            {mode === "open" ? (
+            <details className="pnl-collapsible" data-testid="planroom-create-advanced">
+              <summary className="pnl-subhead">Advanced options</summary>
               <label className="frow">
-                <span>They can</span>
-                <Select<"view" | "markup">
-                  value={openRole}
-                  ariaLabel="Open-mode role"
-                  onChange={setOpenRole}
-                  options={[{ value: "markup", label: "Mark up, check out and in" }, { value: "view", label: "View only" }]}
+                <span>Who may join</span>
+                <Select<"invite" | "open">
+                  value={mode}
+                  ariaLabel="Who may join"
+                  onChange={setMode}
+                  options={[{ value: "invite", label: "People I invite by email" }, { value: "open", label: "Anyone with the code" }]}
                 />
               </label>
-            ) : null}
-            <label className="frow">
-              <span>Check-out locks</span>
-              <Select<LockMode>
-                value={lockMode}
-                ariaLabel="Check-out lock mode"
-                onChange={setLockMode}
-                options={[{ value: "drawing", label: "The drawing only" }, { value: "document", label: "The whole document" }]}
-              />
-            </label>
-            <p className="hint" data-testid="planroom-create-lock-explained">{LOCK_EXPLAINED[lockMode]} A check-out can be made stricter, never looser.</p>
-            <p className="hint">{`A check-out left for ${DEFAULT_STALE_DAYS} days is shown as stale, and then the host can break it. It is never released on its own.`}</p>
-            <label className="frow">
-              <span>Password</span>
-              <input className="pnl-input" type="password" data-testid="planroom-create-password" value={password} placeholder="optional" onChange={(e) => setPassword(e.target.value)} />
-            </label>
-            <Toggle label="Keep every version" checked={keepAll} onChange={setKeepAll} />
-            {!keepAll ? (
+              {mode === "invite" ? <p className="hint" data-testid="planroom-create-invite-note">Nobody can join until you add them to the list — under People, in the panel, once it is created.</p> : null}
+              {mode === "open" ? (
+                <label className="frow">
+                  <span>They can</span>
+                  <Select<"view" | "markup">
+                    value={openRole}
+                    ariaLabel="Open-mode role"
+                    onChange={setOpenRole}
+                    options={[{ value: "markup", label: "Mark up, check out and in" }, { value: "view", label: "View only" }]}
+                  />
+                </label>
+              ) : null}
               <label className="frow">
-                <span>Remove superseded versions after (days)</span>
-                <input className="pnl-input" data-testid="planroom-create-days" inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value.replace(/\D/g, ""))} />
+                <span>Check-out locks</span>
+                <Select<LockMode>
+                  value={lockMode}
+                  ariaLabel="Check-out lock mode"
+                  onChange={setLockMode}
+                  options={[{ value: "drawing", label: "The drawing only" }, { value: "document", label: "The whole document" }]}
+                />
               </label>
-            ) : null}
-            {!keepAll ? <p className="hint">The current version is always kept, and so is any version a share link, a markup set or a Huddle still names.</p> : null}
+              <p className="hint" data-testid="planroom-create-lock-explained">{LOCK_EXPLAINED[lockMode]} A check-out can be made stricter, never looser.</p>
+              <p className="hint">{`A check-out left for ${DEFAULT_STALE_DAYS} days is shown as stale, and then the host can break it. It is never released on its own.`}</p>
+              <label className="frow">
+                <span>Password</span>
+                <span className="dlg-row-inline dlg-grow">
+                  <input className="pnl-input dlg-grow" type={showPassword ? "text" : "password"} data-testid="planroom-create-password" value={password} placeholder="optional" onChange={(e) => setPassword(e.target.value)} />
+                  <button
+                    type="button"
+                    className="pnl-btn2 pnl-btn2--sm"
+                    data-testid="planroom-create-gen-password"
+                    onClick={() => {
+                      setPassword(generateSessionPassword());
+                      setShowPassword(true);
+                    }}
+                  >
+                    Generate
+                  </button>
+                </span>
+              </label>
+              <Toggle label="Keep every version" checked={keepAll} onChange={setKeepAll} />
+              {!keepAll ? (
+                <label className="frow">
+                  <span>Remove superseded versions after (days)</span>
+                  <input className="pnl-input" data-testid="planroom-create-days" inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value.replace(/\D/g, ""))} />
+                </label>
+              ) : null}
+              {!keepAll ? <p className="hint">The current version is always kept, and so is any version a share link, a markup set or a Huddle still names.</p> : null}
+            </details>
             {problem ? <p className="hint" data-testid="planroom-create-problem">{problem}</p> : null}
             {error ? <p className="pnl-note pnl-note--warn" data-testid="planroom-create-error">{error}</p> : null}
           </div>
@@ -219,8 +252,15 @@ export function JoinPlanroomDialog({ onClose, servers, prefill = {} }: { onClose
   const [code, setCode] = useState(prefill.code ?? "");
   const [password, setPassword] = useState("");
   const [identity, setIdentity] = useState(
-    () => prefill.identity ?? (initialServer ? sessionForServer(initialServer)?.identity ?? "" : "") ?? readSavedGuestName(),
+    () => prefill.identity || (initialServer ? sessionForServer(initialServer)?.identity || "" : "") || readSavedGuestName(),
   );
+  const applyServer = (next: string) => {
+    setServer(next);
+    if (!identity.trim() && next.trim()) {
+      const s = sessionForServer(next)?.identity;
+      if (s) setIdentity(s);
+    }
+  };
   const [hostKey, setHostKey] = useState(prefill.hostKey ?? "");
   const [asHost, setAsHost] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -272,9 +312,10 @@ export function JoinPlanroomDialog({ onClose, servers, prefill = {} }: { onClose
           </p>
           <label className="frow">
             <span>Server</span>
-            <input className="pnl-input" data-testid="planroom-join-server" list="planroom-join-servers" value={server} placeholder="review.firm.example:8788" onChange={(e) => setServer(e.target.value)} />
+            <input className="pnl-input" data-testid="planroom-join-server" list="planroom-join-servers" value={server} placeholder="review.firm.example:8788" onChange={(e) => applyServer(e.target.value)} />
             <datalist id="planroom-join-servers">{servers.map((s) => <option key={s} value={s} />)}</datalist>
           </label>
+          <LanServerScanner knownUrls={servers} compact onPick={applyServer} />
           <label className="frow">
             <span>Code</span>
             <input className="pnl-input" data-testid="planroom-join-code" autoFocus value={code} placeholder="ABCD-EFGH-JKMN" onChange={(e) => setCode(e.target.value)} />

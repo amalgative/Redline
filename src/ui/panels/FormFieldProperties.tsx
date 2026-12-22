@@ -375,7 +375,7 @@ export function FormFieldProperties({
             </select>
           </label>
           {f.calc && (
-            <div className="pnl-ctl">
+            <div className="pnl-ctl-stack">
               <span>Source fields</span>
               {otherTextNames.length === 0 ? (
                 <span className="pnl-note">
@@ -415,7 +415,7 @@ export function FormFieldProperties({
         </>
       )}
       {!isSig && !isButton && (
-        <div className="pnl-ctl" data-testid="form-aa-scripts">
+        <div className="pnl-ctl-stack" data-testid="form-aa-scripts">
           <button
             type="button"
             className="tool"
@@ -426,7 +426,7 @@ export function FormFieldProperties({
           </button>
           {scriptsOpen && (
             <>
-              <label className="pnl-ctl">
+              <label className="pnl-ctl-field">
                 Keystroke (/K)
                 <textarea
                   key={`${f.id}-k-${f.keystrokeJs ?? ""}`}
@@ -443,7 +443,7 @@ export function FormFieldProperties({
                   }}
                 />
               </label>
-              <label className="pnl-ctl">
+              <label className="pnl-ctl-field">
                 Custom Format (/F)
                 <textarea
                   key={`${f.id}-f-${f.formatJs ?? ""}`}
@@ -460,7 +460,7 @@ export function FormFieldProperties({
                   }}
                 />
               </label>
-              <label className="pnl-ctl">
+              <label className="pnl-ctl-field">
                 Validate (/V)
                 <textarea
                   key={`${f.id}-v-${f.validateJs ?? ""}`}
@@ -477,7 +477,7 @@ export function FormFieldProperties({
                   }}
                 />
               </label>
-              <label className="pnl-ctl">
+              <label className="pnl-ctl-field">
                 Custom Calculate (/C)
                 <textarea
                   key={`${f.id}-c-${f.calculateJs ?? ""}`}

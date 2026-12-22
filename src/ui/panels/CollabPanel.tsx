@@ -11,6 +11,7 @@ import {
   fetchCloudNotifications,
   fetchCloudProjectLinks,
   fetchCloudProjects,
+  inviteCloudProjectMember,
   isCloudOrgOwner,
   markCloudNotificationRead,
   openCloudBillingSession,
@@ -21,7 +22,9 @@ import {
   type CloudOrg,
   type CloudProject,
 } from "../../ipc/cloudClient";
-import { serverBase } from "../../ipc/huddleClient";
+import { serverBase, sha256Hex } from "../../ipc/huddleClient";
+import { resumableUpload } from "../../ipc/resumableUpload";
+import { openDocumentSource } from "../huddles/uploadToHuddle";
 import { Toggle } from "../common/Toggle";
 import { PanelMenu, usePanelMenu } from "./panelMenu";
 import type { ContextMenuItem } from "../common/ContextMenu";
@@ -131,6 +134,8 @@ export function CollabPanel() {
   const [cloudSseState, setCloudSseState] = useState<"off" | "connecting" | "live" | "error">("off");
   const [orgDisplayDraft, setOrgDisplayDraft] = useState("");
   const [newProjectName, setNewProjectName] = useState("");
+  const [inviteDrafts, setInviteDrafts] = useState<Record<string, string>>({});
+  const [inviteRoles, setInviteRoles] = useState<Record<string, "member" | "viewer" | "owner">>({});
   const [cloudOwnerStatus, setCloudOwnerStatus] = useState<string | null>(null);
   const [cloudOwnerBusy, setCloudOwnerBusy] = useState(false);
   const cloudMentions = useMentionInboxStore((s) => s.cloudMentions);
@@ -973,30 +978,108 @@ export function CollabPanel() {
                 SSE: {cloudSseState}
               </span>
             </div>
-            {activeRoomInfo && activeDeepLinkCap?.enabled && (
-              <div className="pnl-btnrow pnl-btnrow--wrap">
+            {activeCloudServer && (
+              <div className="pnl-btnrow pnl-btnrow--wrap" data-testid="collab-cloud-quick-actions">
                 <button
                   type="button"
                   className="pnl-btn2 pnl-btn2--sm"
-                  data-testid="collab-copy-deeplink"
+                  data-testid="collab-start-huddle-current"
                   onClick={() => {
-                    const { webOpenUrl, appOpenUrl } = buildServerResourceOpenUrl(
-                      activeRoomInfo.server,
-                      {
-                        kind: activeRoomInfo.kind,
-                        id: activeRoomInfo.id,
-                        code: activeRoomInfo.code || undefined,
-                        label: activeRoomInfo.label,
-                      },
-                      activeDeepLinkCap,
-                    );
-                    const copyText = webOpenUrl || appOpenUrl;
-                    void navigator.clipboard?.writeText(copyText).catch(() => {});
-                    setCloudOwnerStatus(`Copied deep link for ${activeRoomInfo.label}.`);
+                    setTab("huddles");
+                    openHuddlesDialog({ kind: "start" });
                   }}
                 >
-                  Copy Deep Link
+                  Start Huddle
                 </button>
+                <button
+                  type="button"
+                  className="pnl-btn2 pnl-btn2--sm"
+                  data-testid="cloud-upload-current"
+                  disabled={cloudOwnerBusy || !activeDocId}
+                  title={!activeDocId ? "Open a PDF first" : "Upload the active PDF to the connected server"}
+                  onClick={() => {
+                    const tok = tokenForServer(activeCloudServer);
+                    const doc = activeDocId ? useDocumentsStore.getState().documents.find((d) => d.id === activeDocId) : undefined;
+                    if (!tok || !doc) {
+                      setCloudOwnerStatus("Open a PDF before uploading.");
+                      return;
+                    }
+                    const target = activeRoomInfo
+                      ? { kind: activeRoomInfo.kind, id: activeRoomInfo.id }
+                      : cloudProjects[0]
+                        ? { kind: "draft-asset" as const, id: cloudProjects[0].id }
+                        : null;
+                    if (!target) {
+                      setCloudOwnerStatus("Join a Huddle/Plan Room or create a Cloud project first.");
+                      return;
+                    }
+                    setCloudOwnerBusy(true);
+                    setCloudOwnerStatus(`Uploading ${doc.name}…`);
+                    void (async () => {
+                      try {
+                        const src = openDocumentSource(doc);
+                        const bytes = await src.bytes();
+                        const sha256 = await sha256Hex(bytes);
+                        const up = await resumableUpload({
+                          baseUrl: activeCloudServer,
+                          bearerToken: tok,
+                          target: target.kind,
+                          targetId: target.id,
+                          bytes,
+                          sha256,
+                          name: src.name,
+                        });
+                        if (up.kind === "completed") {
+                          setCloudOwnerStatus(`Uploaded ${doc.name}.`);
+                        } else if (up.kind === "fallback-direct") {
+                          setCloudOwnerStatus("This server does not expose direct Cloud PDF uploads yet — add it via a Huddle or Plan Room.");
+                        } else {
+                          setCloudOwnerStatus(up.message || "Upload failed.");
+                        }
+                      } catch (e) {
+                        setCloudOwnerStatus(e instanceof Error ? e.message : String(e));
+                      } finally {
+                        setCloudOwnerBusy(false);
+                      }
+                    })();
+                  }}
+                >
+                  Upload Current PDF
+                </button>
+                <button
+                  type="button"
+                  className="pnl-btn2 pnl-btn2--sm"
+                  data-testid="cloud-request-sign"
+                  onClick={() => {
+                    if (!shell.isPanelOpen("signatures")) shell.togglePanel("signatures");
+                  }}
+                >
+                  Request Signatures…
+                </button>
+                {activeRoomInfo && activeDeepLinkCap?.enabled && (
+                  <button
+                    type="button"
+                    className="pnl-btn2 pnl-btn2--sm"
+                    data-testid="collab-copy-deeplink"
+                    onClick={() => {
+                      const { webOpenUrl, appOpenUrl } = buildServerResourceOpenUrl(
+                        activeRoomInfo.server,
+                        {
+                          kind: activeRoomInfo.kind,
+                          id: activeRoomInfo.id,
+                          code: activeRoomInfo.code || undefined,
+                          label: activeRoomInfo.label,
+                        },
+                        activeDeepLinkCap,
+                      );
+                      const copyText = webOpenUrl || appOpenUrl;
+                      void navigator.clipboard?.writeText(copyText).catch(() => {});
+                      setCloudOwnerStatus(`Copied deep link for ${activeRoomInfo.label}.`);
+                    }}
+                  >
+                    Copy Deep Link
+                  </button>
+                )}
               </div>
             )}
             {cloudProjects.map((proj) => (
@@ -1105,6 +1188,20 @@ export function CollabPanel() {
                           >
                             {lk.label || lk.resourceId} ({lk.kind})
                           </button>
+                          {(lk.webOpenUrl || lk.openUrl) && (
+                            <button
+                              type="button"
+                              className="pnl-btn2 pnl-btn2--sm"
+                              title="Open or download in browser"
+                              onClick={() => {
+                                const dlUrl = lk.webOpenUrl || lk.openUrl!;
+                                if (hasTauri()) void openSuiteUrl(dlUrl);
+                                else window.open(dlUrl, "_blank", "noopener");
+                              }}
+                            >
+                              Open
+                            </button>
+                          )}
                           {isOwner && activeCloudServer && (
                             <button
                               type="button"
@@ -1135,6 +1232,62 @@ export function CollabPanel() {
                       );
                     })}
                   </ul>
+                )}
+                {activeCloudServer && (
+                  <div className="dlg-row-inline" data-testid="cloud-invite-member">
+                    <input
+                      type="email"
+                      className="pnl-inp dlg-grow"
+                      placeholder="Invite teammate email…"
+                      aria-label={`Invite member to ${proj.name}`}
+                      value={inviteDrafts[proj.id] ?? ""}
+                      onChange={(e) => setInviteDrafts((prev) => ({ ...prev, [proj.id]: e.target.value }))}
+                    />
+                    <select
+                      className="pnl-inp"
+                      aria-label={`Role for ${proj.name} invite`}
+                      value={inviteRoles[proj.id] ?? "member"}
+                      onChange={(e) =>
+                        setInviteRoles((prev) => ({
+                          ...prev,
+                          [proj.id]: e.target.value as "member" | "viewer" | "owner",
+                        }))
+                      }
+                    >
+                      <option value="member">Member</option>
+                      <option value="viewer">Viewer</option>
+                      <option value="owner">Owner</option>
+                    </select>
+                    <button
+                      type="button"
+                      className="pnl-btn2 pnl-btn2--sm"
+                      disabled={cloudOwnerBusy || !(inviteDrafts[proj.id] ?? "").trim()}
+                      onClick={() => {
+                        const tok = tokenForServer(activeCloudServer);
+                        const identity = (inviteDrafts[proj.id] ?? "").trim();
+                        if (!tok || !identity) return;
+                        setCloudOwnerBusy(true);
+                        void inviteCloudProjectMember(
+                          activeCloudServer,
+                          tok,
+                          proj.id,
+                          { identity, role: inviteRoles[proj.id] ?? "member" },
+                          cloudOrg.orgId,
+                        )
+                          .then((res) => {
+                            if (res.ok) {
+                              setInviteDrafts((prev) => ({ ...prev, [proj.id]: "" }));
+                              setCloudOwnerStatus(`Invited ${res.member.identity} to ${proj.name}.`);
+                            } else {
+                              setCloudOwnerStatus(res.error);
+                            }
+                          })
+                          .finally(() => setCloudOwnerBusy(false));
+                      }}
+                    >
+                      Invite
+                    </button>
+                  </div>
                 )}
               </div>
             ))}
@@ -1403,7 +1556,7 @@ export function CollabPanel() {
           </div>
         );
       })()}
-      <div className="pnl-sig-tabs" role="tablist" aria-label="Collaboration sections">
+      <div className="pnl-sig-tabs collab-tabs" role="tablist" aria-label="Collaboration sections">
         <button
           type="button"
           role="tab"

@@ -8,7 +8,8 @@ import { useAppStore } from "../state/store";
 import { useOcrQueueStore } from "../state/ocrQueueStore";
 import { useSettingsStore } from "../state/settingsStore";
 import { useCalibrationStore } from "../state/calibrationStore";
-import { resolveCalibration, resolveOrigin } from "../engine/measure/calibration";
+import { resolveCalibration, resolveOrigin, type ScaleCalibration } from "../engine/measure/calibration";
+import { describeSize } from "../engine/pages/sheetSizes";
 import { toOriginCoords } from "../engine/measure/pageOrigin";
 import { formatLength } from "../engine/measure/format";
 import { MAX_ZOOM, MIN_ZOOM } from "../engine/viewport/ViewportTransform";
@@ -19,7 +20,7 @@ import { Select } from "./common/Select";
 import { Tooltip } from "./common/Tooltip";
 import { ContextMenu } from "./common/ContextMenu";
 import { anySnap, snapSummary, toggleSnap, toggleSnapKind, type SnapBehavior, type SnapKinds } from "../engine/settings/snapToggle";
-import { ToolIcon, ViewIcon } from "./icons";
+import { ViewIcon } from "./icons";
 import { useUpdaterStore } from "../state/updaterStore";
 import { indicatorLabel, prominence } from "../updater/core/policy";
 import { DEFAULT_UPDATER_TEXT } from "../updater/defaultText";
@@ -86,7 +87,7 @@ export function StatusBar() {
   const page = doc?.currentPage ?? 0;
   const hasDoc = !!activeDocId;
   usePageModelStore((s) => s.modelOf(activeDocId));
-  const [, bumpLabels] = useReducer((n: number) => n + 1, 0);
+  const [labelTick, bumpLabels] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
     const u1 = bus.on("pages:changed", ({ docId }) => {
       if (docId === activeDocId) bumpLabels();
@@ -188,10 +189,54 @@ export function StatusBar() {
     useSettingsStore.getState().update((s) => ({ ...s, behavior: { ...s.behavior, ...f(s.behavior) } }));
   const [snapMenu, setSnapMenu] = useState<{ x: number; y: number } | null>(null);
   const [polarMenu, setPolarMenu] = useState<{ x: number; y: number } | null>(null);
+  const [scaleMenu, setScaleMenu] = useState<{ x: number; y: number } | null>(null);
   const [zoomMenu, setZoomMenu] = useState<{ x: number; y: number } | null>(null);
   const orthoOn = useSettingsStore((s) => s.settings.sketchToScale.ortho);
   const polarOn = useSettingsStore((s) => s.settings.sketchToScale.polarTracking);
   const polarInc = useSettingsStore((s) => s.settings.sketchToScale.polarIncrementDeg);
+  const otrackOn = useSettingsStore((s) => s.settings.sketchToScale.objectTracking);
+  const [pageSizePt, setPageSizePt] = useState<{ width: number; height: number } | null>(null);
+  useEffect(() => {
+    if (!activeDocId) {
+      setPageSizePt(null);
+      return;
+    }
+    const rt = docRegistry.get(activeDocId);
+    const cached = rt?.pageSizes.get(page);
+    if (cached) {
+      setPageSizePt(cached);
+      return;
+    }
+    let cancelled = false;
+    setPageSizePt(null);
+    if (rt?.renderer?.pageSize) {
+      void rt.renderer
+        .pageSize(page)
+        .then((sz) => {
+          if (!cancelled && sz) setPageSizePt(sz);
+        })
+        .catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [activeDocId, page, labelTick]);
+  const pageSizeLabel = pageSizePt ? describeSize(pageSizePt.width, pageSizePt.height) : null;
+  const QUICK_SCALES: { label: string; cal: ScaleCalibration }[] = [
+    { label: '1/16" = 1\'-0"', cal: { name: '1/16" = 1\'-0"', scaleX: 16 / 72, scaleY: 16 / 72, isAnisotropic: false, unit: "foot" } },
+    { label: '1/8" = 1\'-0"', cal: { name: '1/8" = 1\'-0"', scaleX: 8 / 72, scaleY: 8 / 72, isAnisotropic: false, unit: "foot" } },
+    { label: '3/16" = 1\'-0"', cal: { name: '3/16" = 1\'-0"', scaleX: 1 / (0.1875 * 72), scaleY: 1 / (0.1875 * 72), isAnisotropic: false, unit: "foot" } },
+    { label: '1/4" = 1\'-0"', cal: { name: '1/4" = 1\'-0"', scaleX: 4 / 72, scaleY: 4 / 72, isAnisotropic: false, unit: "foot" } },
+    { label: '1/2" = 1\'-0"', cal: { name: '1/2" = 1\'-0"', scaleX: 2 / 72, scaleY: 2 / 72, isAnisotropic: false, unit: "foot" } },
+    { label: '1" = 1\'-0"', cal: { name: '1" = 1\'-0"', scaleX: 1 / 72, scaleY: 1 / 72, isAnisotropic: false, unit: "foot" } },
+    { label: '1" = 10\'', cal: { name: '1" = 10\'', scaleX: 10 / 72, scaleY: 10 / 72, isAnisotropic: false, unit: "foot" } },
+    { label: '1" = 20\'', cal: { name: '1" = 20\'', scaleX: 20 / 72, scaleY: 20 / 72, isAnisotropic: false, unit: "foot" } },
+    { label: '1" = 50\'', cal: { name: '1" = 50\'', scaleX: 50 / 72, scaleY: 50 / 72, isAnisotropic: false, unit: "foot" } },
+    { label: "1:50 (metric)", cal: { name: "1:50", scaleX: (50 * 25.4) / 72 / 1000, scaleY: (50 * 25.4) / 72 / 1000, isAnisotropic: false, unit: "meter" } },
+    { label: "1:100 (metric)", cal: { name: "1:100", scaleX: (100 * 25.4) / 72 / 1000, scaleY: (100 * 25.4) / 72 / 1000, isAnisotropic: false, unit: "meter" } },
+    { label: "1:200 (metric)", cal: { name: "1:200", scaleX: (200 * 25.4) / 72 / 1000, scaleY: (200 * 25.4) / 72 / 1000, isAnisotropic: false, unit: "meter" } },
+    { label: "1:500 (metric)", cal: { name: "1:500", scaleX: (500 * 25.4) / 72 / 1000, scaleY: (500 * 25.4) / 72 / 1000, isAnisotropic: false, unit: "meter" } },
+  ];
   const t = useT();
   const snapItem = (kind: keyof SnapKinds, label: string) => ({
     label: (
@@ -247,7 +292,7 @@ export function StatusBar() {
     const ro = new ResizeObserver(relayout);
     ro.observe(footer);
     return () => ro.disconnect();
-  }, [hasDoc, pageCount, page, calibration, inheritedFromSet, fileName, sb]);
+  }, [hasDoc, pageCount, page, calibration, inheritedFromSet, pageSizeLabel, sb]);
 
   return (
     <footer className="statusbar" aria-label="Status bar" ref={footerRef}>
@@ -561,32 +606,76 @@ export function StatusBar() {
       </div>
       )}
 
-      {/* Cursor / pointer mode selector */}
-      {sb.cursorMode && (
-      <div className="sb-group" data-sbcollapse="4.5" role="group" aria-label="Cursor mode" data-testid="sb-cursor-mode">
-        {(
-          [
-            ["select", "Select (V)"],
-            ["pan", "Pan / Hand (H)"],
-            ["textselect", "Text Select (K)"],
-            ["lasso", "Lasso Select"],
-            ["zoom", "Zoom (Z) — hold Alt, Ctrl, or Shift to zoom out"],
-          ] as const
-        ).map(([id, tip]) => (
-          <Tooltip key={id} content={tip} placement="top">
-            <button
-              type="button"
-              className={`sb-btn sb-icon${activeTool === id ? " active" : ""}`}
-              aria-label={tip}
-              aria-pressed={activeTool === id}
-              onClick={() => useSceneStore.getState().setActiveTool(id)}
-            >
-              <ToolIcon tool={id} />
-            </button>
-          </Tooltip>
-        ))}
-      </div>
+      {/* page size */}
+      {hasDoc && sb.pageSize && pageSizeLabel && (
+        <span className="sb-item sb-file" data-testid="sb-page-size" title="Current page dimensions" data-sbcollapse="2.2">
+          {pageSizeLabel}
+        </span>
       )}
+      {/* scale + quick dropdown */}
+      {hasDoc && sb.scale && (
+        <div className="sb-group" data-sbcollapse="2.8">
+          <button
+            type="button"
+            className={`sb-item sb-scale sb-editable${calibration ? "" : " sb-scale-off"}`}
+            data-testid="sb-scale-btn"
+            title="Current page scale — click to change or calibrate"
+            aria-label="Page scale — click to change"
+            aria-haspopup="menu"
+            aria-expanded={!!scaleMenu}
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              setScaleMenu({ x: r.left, y: r.top });
+            }}
+          >
+            {calibration
+              ? (calibration.name && !calibration.isAnisotropic
+                  ? calibration.name
+                  : calibration.isAnisotropic
+                    ? `H 1" = ${formatLength(72 * calibration.scaleX, calibration, units)} · V 1" = ${formatLength(72 * calibration.scaleY, calibration, units)}`
+                    : `1" = ${formatLength(72 * calibration.scaleX, calibration, units)}`) +
+                (inheritedFromSet ? " (set)" : "")
+              : t("status.uncalibrated")}
+            {" ▾"}
+          </button>
+          {scaleMenu && (
+            <ContextMenu
+              x={scaleMenu.x}
+              y={scaleMenu.y}
+              items={[
+                ...QUICK_SCALES.map((preset) => ({
+                  label: (
+                    <>
+                      <span className="sb-snap-check">{calibration?.name === preset.cal.name ? "✓" : ""}</span>
+                      {preset.label}
+                    </>
+                  ),
+                  onClick: () => {
+                    if (activeDocId) useCalibrationStore.getState().setPage(activeDocId, page, preset.cal);
+                  },
+                })),
+                {
+                  label: "Calibrate (Measure Two Points)…",
+                  separatorBefore: true,
+                  onClick: () => useSceneStore.getState().setActiveTool("setscale"),
+                },
+                ...(pageCal
+                  ? [
+                      {
+                        label: "Clear Page Scale Override",
+                        onClick: () => {
+                          if (activeDocId) useCalibrationStore.getState().clearPage(activeDocId, page);
+                        },
+                      },
+                    ]
+                  : []),
+              ]}
+              onClose={() => setScaleMenu(null)}
+            />
+          )}
+        </div>
+      )}
+
       </div>
 
       {/* CENTER: page navigation — pinned to the exact middle by the grid column. */}
@@ -845,6 +934,23 @@ export function StatusBar() {
             ▾
           </button>
         </Tooltip>
+        <Tooltip content="Ortho Track (F11) — align to horizontal & vertical edges of adjacent objects" placement="top">
+          <button
+            type="button"
+            className={`sb-btn${otrackOn ? " active" : ""}`}
+            data-testid="sb-otrack-toggle"
+            aria-label="Ortho Track"
+            aria-pressed={otrackOn}
+            onClick={() =>
+              useSettingsStore.getState().update((s) => ({
+                ...s,
+                sketchToScale: { ...s.sketchToScale, objectTracking: !s.sketchToScale.objectTracking },
+              }))
+            }
+          >
+            OTRACK
+          </button>
+        </Tooltip>
         {polarMenu && (
           <ContextMenu
             x={polarMenu.x}
@@ -892,29 +998,9 @@ export function StatusBar() {
           </button>
         </span>
       )}
-      {/* scale */}
-      {hasDoc && sb.scale && (
-        <button
-          type="button"
-          className={`sb-item sb-scale sb-editable${calibration ? "" : " sb-scale-off"}`}
-          title="Page scale — click to calibrate (S)"
-          aria-label="Page scale — click to calibrate"
-          data-sbcollapse="1"
-          onClick={() => useSceneStore.getState().setActiveTool("setscale")}
-        >
-          {calibration
-            ? (calibration.name && !calibration.isAnisotropic
-                ? calibration.name
-                : calibration.isAnisotropic
-                  ? `H 1" = ${formatLength(72 * calibration.scaleX, calibration, units)} · V 1" = ${formatLength(72 * calibration.scaleY, calibration, units)}`
-                  : `1" = ${formatLength(72 * calibration.scaleX, calibration, units)}`) +
-              (inheritedFromSet ? " (set)" : "")
-            : t("status.uncalibrated")}
-        </button>
-      )}
       {/* location (cursor) */}
       {sb.cursorLocation && (
-        <span className="sb-item sb-cursor" data-sbcollapse="2">
+        <span className="sb-item sb-cursor" data-sbcollapse="1.5">
           {(() => {
             if (!cursor) return "x —, y —";
             /*
@@ -933,12 +1019,6 @@ export function StatusBar() {
             }
             return `x ${cursor.x.toFixed(1)}, y ${cursor.y.toFixed(1)} pt`;
           })()}
-        </span>
-      )}
-      {/* current file name */}
-      {sb.fileName && fileName && (
-        <span className="sb-item sb-file" title={doc?.path ?? undefined} data-sbcollapse="3">
-          {fileName}
         </span>
       )}
       </div>

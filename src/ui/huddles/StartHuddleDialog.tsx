@@ -17,12 +17,13 @@ import { sessionForServer, tokenForServer, useServerAuthStore } from "../../stat
 import { describeCloudCapabilities } from "../../ipc/serverAuthClient";
 import { pickDocuments } from "../../ipc/commands";
 import { HuddleSession, createHuddle, docIdFor, joinHuddle, serverBase } from "../../ipc/huddleClient";
-import { buildCollabHandoffUrls } from "../../engine/interop/collabHandoff";
+import { buildCollabHandoffUrls, readSavedGuestName, saveGuestName } from "../../engine/interop/collabHandoff";
 import { enterHuddle } from "../huddleSession";
 import { diskSource, openDocumentSource, uploadToHuddle, type UploadSource } from "./uploadToHuddle";
 import { Toggle } from "../common/Toggle";
 import { Select } from "../common/Select";
 import { CLOUD_NOT_AVAILABLE, HOST_KEY_NOTE, HUDDLE_CODE_WARNING, rememberHuddle, uploadSummary, type UploadRow } from "./huddlesModel";
+import { LanServerScanner, generateSessionPassword, loadSavedHostCode, saveHostCode } from "./collabSetupHelpers";
 import { useModalEscape } from "../useModalEscape";
 
 type Source = UploadSource;
@@ -32,14 +33,25 @@ export function StartHuddleDialog({ onClose, servers }: { onClose: () => void; s
   const update = useSettingsStore((s) => s.update);
 
   const [server, setServer] = useState(servers[0] ?? "");
-  const [hostCode, setHostCode] = useState("");
+  const [hostCode, setHostCode] = useState(() => (servers[0] ? loadSavedHostCode(servers[0]) : ""));
   const [title, setTitle] = useState("");
-  const [identity, setIdentity] = useState(() => (servers[0] ? sessionForServer(servers[0])?.identity ?? "" : ""));
+  const [identity, setIdentity] = useState(() => (servers[0] ? sessionForServer(servers[0])?.identity ?? readSavedGuestName() : readSavedGuestName()));
   const [mode, setMode] = useState<"invite" | "open">("invite");
   const [openRole, setOpenRole] = useState<"view" | "markup">("markup");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [keep, setKeep] = useState(false);
   const [days, setDays] = useState("30");
+
+  const applyServer = (next: string) => {
+    setServer(next);
+    if (next.trim()) {
+      const savedCode = loadSavedHostCode(next);
+      if (savedCode) setHostCode(savedCode);
+      const sessId = sessionForServer(next)?.identity;
+      if (!identity.trim() && sessId) setIdentity(sessId);
+    }
+  };
   const [picked, setPicked] = useState<Record<string, boolean>>({});
   const [disk, setDisk] = useState<Source[]>([]);
 
@@ -90,6 +102,8 @@ export function StartHuddleDialog({ onClose, servers }: { onClose: () => void; s
     }).catch((e: unknown) => ({ ok: false as const, status: 0, reason: "network", message: `Could not reach ${base}: ${e instanceof Error ? e.message : String(e)}` }));
     if (!created.ok) { setError(created.message); setBusy(false); return; }
     const { huddleId, code, hostKey } = created.value;
+    if (hostCode.trim()) saveHostCode(base, hostCode.trim());
+    saveGuestName(identity.trim());
     const creds = { code, identity: identity.trim(), hostKey, ...(password ? { password } : {}) };
     /* ⚠ Saved NOW, before any upload — see the header. */
     update((st) => ({ ...st, collab: rememberHuddle(st.collab, {
@@ -130,14 +144,16 @@ export function StartHuddleDialog({ onClose, servers }: { onClose: () => void; s
             </p>
             <label className="frow">
               <span>Server</span>
-              <input className="pnl-input" data-testid="huddle-start-server" list="huddle-servers" value={server} placeholder="review.firm.example:8788" onChange={(e) => setServer(e.target.value)} />
+              <input className="pnl-input" data-testid="huddle-start-server" list="huddle-servers" value={server} placeholder="review.firm.example:8788" onChange={(e) => applyServer(e.target.value)} />
               <datalist id="huddle-servers">{servers.map((s) => <option key={s} value={s} />)}</datalist>
             </label>
-            <p className="hint">A Huddle always lives on a server; there is no peer-to-peer mode.</p>
+            <LanServerScanner knownUrls={servers} compact onPick={applyServer} />
+            <p className="hint">A Huddle lives on a server; the room join code is generated automatically by the server when you click Start.</p>
             <label className="frow">
               <span>Host code</span>
-              <input className="pnl-input" data-testid="huddle-start-hostcode" value={hostCode} placeholder="if the server asks for one" onChange={(e) => setHostCode(e.target.value)} />
+              <input className="pnl-input" type="password" data-testid="huddle-start-hostcode" value={hostCode} placeholder="admin secret (optional)" onChange={(e) => setHostCode(e.target.value)} />
             </label>
+            <p className="hint">Only needed if your server admin configured a host-authorization secret; remembered per server.</p>
             <label className="frow">
               <span>Title</span>
               <input className="pnl-input" data-testid="huddle-start-title" autoFocus value={title} placeholder="Level 2 coordination, Rev C" onChange={(e) => setTitle(e.target.value)} />
@@ -157,40 +173,56 @@ export function StartHuddleDialog({ onClose, servers }: { onClose: () => void; s
               <button type="button" className="tool" data-testid="huddle-start-choose" onClick={() => void chooseFiles()}>Choose files…</button>
             </div>
 
-            <label className="frow">
-              <span>Who may join</span>
-              <Select<"invite" | "open">
-                value={mode}
-                ariaLabel="Who may join"
-                onChange={setMode}
-                options={[
-                  { value: "invite", label: "People I invite by email" },
-                  { value: "open", label: "Anyone with the code" },
-                ]}
-              />
-            </label>
-            {mode === "open" ? (
+            <details className="pnl-collapsible" data-testid="huddle-start-advanced">
+              <summary className="pnl-subhead">Advanced options</summary>
               <label className="frow">
-                <span>They can</span>
-                <Select<"view" | "markup">
-                  value={openRole}
-                  ariaLabel="Open-mode role"
-                  onChange={setOpenRole}
-                  options={[{ value: "markup", label: "Mark up" }, { value: "view", label: "View only" }]}
+                <span>Who may join</span>
+                <Select<"invite" | "open">
+                  value={mode}
+                  ariaLabel="Who may join"
+                  onChange={setMode}
+                  options={[
+                    { value: "invite", label: "People I invite by email" },
+                    { value: "open", label: "Anyone with the code" },
+                  ]}
                 />
               </label>
-            ) : null}
-            <label className="frow">
-              <span>Password</span>
-              <input className="pnl-input" type="password" data-testid="huddle-start-password" value={password} placeholder="optional" onChange={(e) => setPassword(e.target.value)} />
-            </label>
-            <Toggle label="Keep until I delete it" checked={keep} onChange={setKeep} />
-            {!keep ? (
+              {mode === "open" ? (
+                <label className="frow">
+                  <span>They can</span>
+                  <Select<"view" | "markup">
+                    value={openRole}
+                    ariaLabel="Open-mode role"
+                    onChange={setOpenRole}
+                    options={[{ value: "markup", label: "Mark up" }, { value: "view", label: "View only" }]}
+                  />
+                </label>
+              ) : null}
               <label className="frow">
-                <span>Delete after (days)</span>
-                <input className="pnl-input" data-testid="huddle-start-days" inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value.replace(/\D/g, ""))} />
+                <span>Password</span>
+                <span className="dlg-row-inline dlg-grow">
+                  <input className="pnl-input dlg-grow" type={showPassword ? "text" : "password"} data-testid="huddle-start-password" value={password} placeholder="optional" onChange={(e) => setPassword(e.target.value)} />
+                  <button
+                    type="button"
+                    className="pnl-btn2 pnl-btn2--sm"
+                    data-testid="huddle-start-gen-password"
+                    onClick={() => {
+                      setPassword(generateSessionPassword());
+                      setShowPassword(true);
+                    }}
+                  >
+                    Generate
+                  </button>
+                </span>
               </label>
-            ) : null}
+              <Toggle label="Keep until I delete it" checked={keep} onChange={setKeep} />
+              {!keep ? (
+                <label className="frow">
+                  <span>Delete after (days)</span>
+                  <input className="pnl-input" data-testid="huddle-start-days" inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value.replace(/\D/g, ""))} />
+                </label>
+              ) : null}
+            </details>
             {problem ? <p className="hint" data-testid="huddle-start-problem">{problem}</p> : null}
             {error ? <p className="pnl-note pnl-note--warn" data-testid="huddle-start-error">{error}</p> : null}
           </div>

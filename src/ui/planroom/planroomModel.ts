@@ -135,9 +135,9 @@ export function forgetPlanroom(c: CollabConfig, planroomId: string): CollabConfi
 export const PLANROOM_NAME_NOT_PROOF =
   "On this server a name is not proof. Anyone who has the code can join under any name — including the name of someone holding a check-out. Treat the code like a meeting link, not a password.";
 
-/** Cloud is not offered, and no field pretends it is. */
+/** In the Create and Join dialogs when connected to a self-hosted server without Cloud extensions. */
 export const PLANROOM_CLOUD_NOT_AVAILABLE =
-  "Amalgative Cloud Plan Rooms need an Amalgative account, which is not available yet — a Plan Room lives on a server your firm runs.";
+  "Sign in to a Cloud-enabled server under Collaboration ▸ Server for hosted projects, invites, and live notifications — or use a firm-hosted server.";
 
 export const PLANROOM_CODE_WARNING =
   "Anyone with this code (and the password, if there is one) can join. Send it only to the people who should see these drawings.";

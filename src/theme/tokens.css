@@ -64,6 +64,11 @@
   --bg: var(--bg-app);
   --bg-input: var(--bg-app);
   --bg-sunken: var(--bg-app);
+  /* Aliases consumed by vendored licensing/About/Acknowledgements dialogs. */
+  --fg: var(--text);
+  --fg-dim: var(--text-dim);
+  --warn-bg: #3a2f16;
+  --warn-fg: #f0d79a;
   --danger: #ff5c5c;
   --topbar-h: 44px;
   --ui-scale: 1; /* interface size multiplier (chrome only; set by theme engine) */
@@ -73,6 +78,11 @@
   --menu-scroll-thumb: var(--text-dim);
   --menu-scroll-track: transparent;
   scrollbar-color: var(--scroll-thumb) var(--scroll-track);
+}
+
+:root[data-surface="light"] {
+  --warn-bg: #fef3c7;
+  --warn-fg: #78350f;
 }
 
 /* Bind dockview's theme variables to our tokens so the dock (grip, tabs,
@@ -730,6 +740,7 @@ body {
 .panel,
 .pnl-body,
 .pnl-list,
+.forms-props-pane,
 .mk-table-wrap,
 .settings-body,
 .modal-body,
@@ -2762,6 +2773,69 @@ body {
 .tools-panel--large .tool-btn svg {
   width: calc(20px * var(--ui-scale));
   height: calc(20px * var(--ui-scale));
+}
+.tools-panel--xlarge .tool-btn {
+  width: calc(38px * var(--ui-scale));
+  height: calc(38px * var(--ui-scale));
+}
+.tools-panel--xlarge .tool-btn svg {
+  width: calc(24px * var(--ui-scale));
+  height: calc(24px * var(--ui-scale));
+}
+.tools-panel--xxlarge .tool-btn {
+  width: calc(46px * var(--ui-scale));
+  height: calc(46px * var(--ui-scale));
+}
+.tools-panel--xxlarge .tool-btn svg {
+  width: calc(28px * var(--ui-scale));
+  height: calc(28px * var(--ui-scale));
+}
+.tool-group-drag {
+  display: flex;
+  flex-direction: inherit;
+  flex-wrap: inherit;
+  align-items: center;
+  justify-content: center;
+  gap: calc(3px * var(--ui-scale));
+  border-radius: 2px;
+}
+.tool-group-drag.dragging,
+.tool-btn.dragging {
+  opacity: 0.45;
+}
+.tool-group-drag.drag-over,
+.tool-btn.drag-over {
+  outline: 1px dashed var(--accent);
+  outline-offset: 1px;
+}
+.tool-slot-split {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+.tool-slot-caret {
+  position: absolute;
+  inset-inline-end: -1px;
+  bottom: -1px;
+  width: 10px;
+  height: 10px;
+  padding: 0;
+  border: 0;
+  background: color-mix(in srgb, var(--bg-elev) 90%, var(--accent));
+  color: var(--text);
+  font-size: 7px;
+  line-height: 10px;
+  text-align: center;
+  cursor: pointer;
+}
+.tool-slot-caret:hover {
+  background: var(--accent);
+  color: var(--accent-fg, #fff);
+}
+.tool-btn--cmd {
+  font-size: calc(10px * var(--ui-scale));
+  font-weight: 600;
 }
 .tools-panel--cols2.tools-panel--vertical,
 .tools-panel--multi.tools-panel--vertical {
@@ -6542,6 +6616,51 @@ body {
   padding: calc(2px * var(--ui-scale)) 0;
 }
 
+.pnl-ctl-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: calc(6px * var(--ui-scale));
+  padding: calc(2px * var(--ui-scale)) 0;
+  min-width: 0;
+}
+
+.pnl-ctl-field {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: calc(3px * var(--ui-scale));
+  min-width: 0;
+  font-size: 0.92em;
+}
+
+.pnl-ctl-field > textarea,
+.pnl-ctl-field > input,
+.pnl-ctl-field > select {
+  width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.forms-splitter {
+  flex: 0 0 6px;
+  cursor: ns-resize;
+  border-top: 1px solid var(--border);
+  background: transparent;
+  transition: background-color 0.12s ease;
+}
+
+.forms-splitter:hover,
+.forms-splitter:active {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.forms-props-pane {
+  flex: 0 0 auto;
+  overflow-y: auto;
+  min-height: 0;
+}
+
 /* Bookmarks panel — the Structure tree (§1539) and its empty state. */
 .bmk-structure {
   display: flex;
@@ -7108,6 +7227,10 @@ body {
   flex-wrap: wrap;
   gap: calc(4px * var(--ui-scale));
   margin-top: calc(4px * var(--ui-scale));
+}
+.collab-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .pnl-sig-tabs .tool {
   flex: 1 1 auto;
@@ -10212,6 +10335,15 @@ body {
   margin-top: 6px;
   padding-top: 4px;
   border-top: 1px solid var(--border);
+}
+
+/* LAN server discovery strip inside ServerAccountSection and Create/Join dialogs */
+.lan-scanner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 6px;
 }
 
 

@@ -622,6 +622,8 @@ export const SketchToScaleSchema = z
     polarTracking: z.boolean().catch(false),
     /** Angular increment (degrees) for live polar tracking. */
     polarIncrementDeg: z.union([z.literal(15), z.literal(30), z.literal(45), z.literal(90)]).catch(45),
+    /** Object-snap tracking (OTRACK / F11): horizontal/vertical alignment rays from nearby markup points. */
+    objectTracking: z.boolean().catch(false),
   })
   .default({});
 
@@ -660,7 +662,11 @@ const LayoutObject = z.object({
   /** Tool-chest width/height in icons: 1 (default), 2, or 3 lanes. */
   toolbarColumns: z.union([z.literal(1), z.literal(2), z.literal(3)]).catch(1),
   /** Tool-chest icon button size. */
-  toolbarButtonSize: z.enum(["compact", "normal", "large"]).catch("normal"),
+  toolbarButtonSize: z.enum(["compact", "normal", "large", "xlarge", "xxlarge"]).catch("normal"),
+  /** Extra command toolbar group visibility (cmd-edit, cmd-document, cmd-view, cmd-review). */
+  commandToolGroups: z.record(z.string(), z.boolean()).catch({}),
+  /** Custom order of extra command toolbar groups (drag-reorder). */
+  commandToolGroupOrder: z.array(z.string()).catch([]),
   /** Individual tool ids hidden on the drawing toolbar (absent/empty = all shown). */
   hiddenTools: z.array(z.string()).catch([]),
   /** Per activity-bar panel visibility, keyed by panel id (Files/Pages/…).
@@ -672,7 +678,7 @@ const LayoutObject = z.object({
   /** Activity bar width/height in icons: 1 (default), 2, or 3 lanes. */
   activityBarColumns: z.union([z.literal(1), z.literal(2), z.literal(3)]).catch(1),
   /** Activity bar icon button size. */
-  activityBarButtonSize: z.enum(["compact", "normal", "large"]).catch("normal"),
+  activityBarButtonSize: z.enum(["compact", "normal", "large", "xlarge", "xxlarge"]).catch("normal"),
   /** Custom order of the Settings ▸ Tools sub-tabs (drag-reorder). Unlisted keep
    *  their natural order after the listed ones; empty → the default order. */
   toolsSubOrder: z.array(z.string()).catch([]),
@@ -684,12 +690,13 @@ const LayoutObject = z.object({
     .object({
       markupList: z.boolean().catch(true),
       viewport: z.boolean().catch(true),
-      cursorMode: z.boolean().catch(true),
+      cursorMode: z.boolean().catch(false),
       layout: z.boolean().catch(true),
       pages: z.boolean().catch(true),
       zoom: z.boolean().catch(true),
       snap: z.boolean().catch(true),
       scale: z.boolean().catch(true),
+      pageSize: z.boolean().catch(true),
       cursorLocation: z.boolean().catch(false),
       fileName: z.boolean().catch(false),
     })

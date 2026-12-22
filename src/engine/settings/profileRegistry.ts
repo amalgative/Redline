@@ -131,12 +131,14 @@ export const ViewLayoutSchema = z
     toolGroups: idRecord(knownGroup, "tool group").optional(),
     toolGroupOrder: idList(knownGroup, "tool group").optional(),
     toolbarColumns: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
-    toolbarButtonSize: z.enum(["compact", "normal", "large"]).optional(),
+    toolbarButtonSize: z.enum(["compact", "normal", "large", "xlarge", "xxlarge"]).optional(),
+    commandToolGroups: z.record(z.string(), z.boolean()).optional(),
+    commandToolGroupOrder: z.array(z.string()).optional(),
     hiddenTools: z.array(z.string()).optional(),
     activityPanels: idRecord(knownPanel, "panel").optional(),
     activityPanelOrder: idList(knownPanel, "panel").optional(),
     activityBarColumns: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
-    activityBarButtonSize: z.enum(["compact", "normal", "large"]).optional(),
+    activityBarButtonSize: z.enum(["compact", "normal", "large", "xlarge", "xxlarge"]).optional(),
     startupPanel: z.enum(["none", "pages", "bookmarks", "layers"]).optional(),
     statusBar: z
       .object({
@@ -151,6 +153,7 @@ export const ViewLayoutSchema = z
         // no `snap`, and a required field would refuse them all.
         snap: z.boolean().default(true),
         scale: z.boolean(),
+        pageSize: z.boolean().default(true),
         cursorLocation: z.boolean(),
         fileName: z.boolean(),
       })

@@ -90,6 +90,8 @@ export type ViewLayout = Partial<
     | "toolGroupOrder"
     | "toolbarColumns"
     | "toolbarButtonSize"
+    | "commandToolGroups"
+    | "commandToolGroupOrder"
     | "hiddenTools"
     | "activityPanels"
     | "activityPanelOrder"
@@ -133,33 +135,38 @@ export interface WorkspaceView {
  * `rolePresets.test.ts`, so a panel added there and not here fails a gate.
  */
 export const ALL_PANEL_IDS = [
+  // Navigation
   "files",
   "pages",
   "bookmarks",
-  "layers",
-  "ai",
-  "flags",
-  "forms",
   "links",
-  "measurements",
-  "properties",
-  "redaction",
   "search",
   "sets",
-  "signatures",
-  "spaces",
-  "stitching",
-  "collaboration",
+  "attachments",
+  // Markup & Takeoff
+  "properties",
   "toolbox",
   "stamp-collection",
-  "version-control",
-  "3d-model",
-  "audit-log",
+  "measurements",
+  "spaces",
   "color-palettes",
-  "attachments",
-  "print-production",
+  "layers",
+  // Field, Review & BIM
+  "flags",
   "field-media",
   "compare",
+  "3d-model",
+  "stitching",
+  "ai",
+  // Forms, Signing & Prepress
+  "forms",
+  "signatures",
+  "redaction",
+  "print-production",
+  // Collaboration & History
+  "collaboration",
+  "version-control",
+  "audit-log",
 ] as const;
 
 /** Every tool-group id on the tool chest. Asserted equal to `TOOL_GROUPS`. */
@@ -235,12 +242,13 @@ function preset(
 export const DEFAULT_STATUS_BAR: LayoutSettings["statusBar"] = {
   markupList: true,
   viewport: true,
-  cursorMode: true,
+  cursorMode: false,
   layout: true,
   pages: true,
   zoom: true,
   snap: true,
   scale: true,
+  pageSize: true,
   cursorLocation: false,
   fileName: false,
 };
@@ -267,6 +275,7 @@ export const ROLE_PRESETS: WorkspaceView[] = [
       zoom: true,
       snap: true,
       scale: true,
+      pageSize: true,
       cursorLocation: true,
       fileName: true,
     },

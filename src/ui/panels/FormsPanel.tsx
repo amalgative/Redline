@@ -148,6 +148,7 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
   const [busy, setBusy] = useState(false);
   const [addType, setAddType] = useState<FormField["type"]>("text");
   const [note, setNote] = useState<string | null>(null);
+  const [propsHeightPct, setPropsHeightPct] = useState(44);
   const [detecting, setDetecting] = useState(false);
   const [detected, setDetected] = useState<DetectedField[]>([]);
   const [selectedDetected, setSelectedDetected] = useState<Set<string>>(new Set());
@@ -1672,8 +1673,34 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
         )}
       </div>
       {selectedField && (
-        <div style={{ maxHeight: "48%", overflowY: "auto", borderTop: "1px solid var(--border)" }}>
-          <FormFieldProperties
+        <>
+          <div
+            className="forms-splitter"
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="Resize form fields and properties"
+            data-testid="forms-splitter"
+            onPointerDown={(e) => {
+              const container = wrapRef.current;
+              if (!container) return;
+              e.preventDefault();
+              (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+              const rect = container.getBoundingClientRect();
+              const onMove = (ev: PointerEvent) => {
+                if (rect.height <= 0) return;
+                const pct = ((rect.bottom - ev.clientY) / rect.height) * 100;
+                setPropsHeightPct(Math.max(18, Math.min(78, pct)));
+              };
+              const onUp = () => {
+                window.removeEventListener("pointermove", onMove);
+                window.removeEventListener("pointerup", onUp);
+              };
+              window.addEventListener("pointermove", onMove);
+              window.addEventListener("pointerup", onUp);
+            }}
+          />
+          <div className="forms-props-pane" style={{ height: `${propsHeightPct}%` }}>
+            <FormFieldProperties
             field={selectedField}
             allFields={fields ?? []}
             showAllPages={showAllPages}
@@ -1708,7 +1735,8 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
             }}
             onNote={setNote}
           />
-        </div>
+          </div>
+        </>
       )}
       {dataMenu && (
         <ContextMenu x={dataMenu.x} y={dataMenu.y} items={dataMenuItems} onClose={() => setDataMenu(null)} />
