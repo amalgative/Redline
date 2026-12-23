@@ -19,6 +19,32 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.30 R — 2026-12-23
+### Added
+
+- **Amalgative Draft `v0.9.20` BIM / `.ambd` 3D Fidelity Parity**:
+  - Rendered custom wall elevation profiles (`elevationProfile` — sloped clerestories, gable peaks, stepped parapets) with trapezoidal surface area math and matching `ExtFinish`/`IntFinish` veneer clipping.
+  - Added full curtain wall grid rule parsing (`fixedDistance`, `fixedNumber`, `explicit`), instance-level `gridOverrides` (`move`/`remove`/`add`), and per-cell `panelTypes` swaps (`spandrel`/`solid`/`empty`/`glass` with dedicated `SpandrelPanels` meshes).
+  - Added native MEP-in-BIM run hosting (`mepKind: "mepRun"`): mapped to `IfcDuctSegment` / `IfcPipeSegment` / `IfcCableCarrierSegment` with exact system colors, sloped Z endpoints, **Identity** inspector properties (`MepSystem`, `MepShape`, `MepSizeMm`, `MepElevationMm`, `MepSlopePct`, `MepSleeveFor`), and native MEP clash classification tokens.
+- **Markups List Keyboard & Inline Editing**:
+  - Enabled inline double-click editing for the `Cost Code` column.
+  - Added keyboard row navigation inside `.mk-list` (`ArrowUp`/`ArrowDown`, `Shift+Arrow` range selection, `Home`/`End`, `Space` to toggle checkmarks, `Enter` to jump to markup, and `F2` to rename `Subject`).
+- **Forms `/CO` Auto-Sort & Live AcroJS Canvas Styling**:
+  - Added **Sort by Dependencies** (`forms-calc-autosort`) in `FormsPanel` `/CO` (guarded when circular references exist).
+  - Added live `fieldUiPatches` state and canvas painting in `paintFormFields` so AcroJS `hidden`, `readonly`, `required`, and `fillColor` updates apply immediately without reloading.
+- **Accessibility Tag Page-Jump & Bulk Decorative Remediation**:
+  - Added clickable `/Pg` page badges (`p.N`) on structure tag rows in `AccessibilityDialog` to jump straight to the tag's sheet.
+  - Added **Mark Missing-Alt Figures Decorative** (`a11y-mark-missing-artifacts`) to bulk-mark `Figure`/`Formula`/`Form` tags lacking `/Alt` text as `/Artifact`.
+- **Automated Probes**: Added `probe-0945-v0929.mjs` (`v0.9.29` + Markups List/A11y/Forms E2E, 21/21) and `probe-0946-tablet-field.mjs` (`1024×768` Dark & `768×1024` Light tablet/field sweep, 9/9).
+
+### Changed
+
+### Fixed
+
+### Removed
+
+---
+
 ## 0.9.29 R — 2026-12-22
 ### Added
 

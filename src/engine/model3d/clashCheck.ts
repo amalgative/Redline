@@ -75,7 +75,13 @@ export function classifyClashDiscipline(ifcTypeOrCategory: string, name = ""): C
     s.includes("distribution") ||
     s.includes("hvac") ||
     s.includes("sprinkler") ||
-    s.includes("mep")
+    s.includes("mep") ||
+    s.includes("sanitary") ||
+    s.includes("hydronic") ||
+    s.includes("supply_air") ||
+    s.includes("return_air") ||
+    s.includes("cold_water") ||
+    s.includes("hot_water")
   ) {
     return "MEP";
   }

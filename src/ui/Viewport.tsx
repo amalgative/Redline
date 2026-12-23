@@ -2218,6 +2218,7 @@ export function Viewport({
           selectedIds: formsUi.selected?.docId === docIdRef.current ? formsUi.selectedIds : [],
           guides: formsUi.activeGuides,
           warnings: formsUi.fieldWarnings[docIdRef.current],
+          uiPatches: formsUi.fieldUiPatches[docIdRef.current],
           pulseRequired: formsUi.requiredPulseTick > 0,
           drag: formDragRef.current ? { fieldId: formDragRef.current.field.id, rect: formDragRef.current.rect } : null,
           canonToScreen,
@@ -4850,6 +4851,9 @@ export function Viewport({
           useAppStore.getState().setError?.(reason);
         } else {
           useFormsUiStore.getState().setFieldWarning(currentDocId, f.name, null);
+          if (res.uiPatches && Object.keys(res.uiPatches).length > 0) {
+            useFormsUiStore.getState().applyFieldUiPatches(currentDocId, res.uiPatches);
+          }
           const buf = res.bytes.buffer.slice(res.bytes.byteOffset, res.bytes.byteOffset + res.bytes.byteLength) as ArrayBuffer;
           await replaceDocumentBytes(currentDocId, buf);
           focusField = res.focusField;

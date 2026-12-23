@@ -215,4 +215,129 @@ describe("Amalgative Draft .ambd BIM reader", () => {
     assert.equal(res.roots[0]?.properties.Sheets, 2);
     assert.equal(res.roots[0]?.properties.Worksets, 1);
   });
+
+  it("supports Draft 0.9.20 wall elevation profiles, curtain grid overrides/spandrels, and native MEP-in-BIM runs", () => {
+    const doc = {
+      version: 2,
+      name: "Wave 4 BIM Model",
+      levels: [{ id: "lvl-1", name: "Level 1", elevation: 0 }],
+      types: [
+        { id: "wt", name: "Gable Wall", category: "wall", values: { thickness: 200, height: 3000 } },
+        {
+          id: "cwt",
+          name: "Curtain Facade",
+          category: "curtainWall",
+          values: {
+            height: 4000,
+            gridU: JSON.stringify({ kind: "fixedDistance", value: 1500 }),
+            gridV: JSON.stringify({ kind: "fixedNumber", value: 2 }),
+            mullionU: 60,
+            mullionV: 60,
+            panelThickness: 30,
+          },
+        },
+      ],
+      elements: [
+        {
+          id: "wall-gable",
+          name: "East Gable Wall",
+          category: "wall",
+          typeId: "wt",
+          level: "lvl-1",
+          location: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } },
+          parameters: {
+            elevationProfile: JSON.stringify([
+              { t: 0, height: 2800 },
+              { t: 0.5, height: 4800 },
+              { t: 1, height: 2800 },
+            ]),
+          },
+        },
+        {
+          id: "cw-1",
+          name: "Lobby Curtain Wall",
+          category: "curtainWall",
+          typeId: "cwt",
+          level: "lvl-1",
+          location: { kind: "line", start: { x: 0, y: 4000 }, end: { x: 4500, y: 4000 } },
+          parameters: {
+            gridOverrides: JSON.stringify([
+              { id: "ov-1", kind: "add", direction: "u", at: 750 },
+              { id: "ov-2", kind: "remove", direction: "u", index: 1 },
+            ]),
+            panelTypes: JSON.stringify({ "0:0": "spandrel" }),
+          },
+        },
+        {
+          id: "mep-1",
+          category: "genericModel",
+          level: "lvl-1",
+          location: { kind: "line", start: { x: 0, y: 0 }, end: { x: 4000, y: 0 } },
+          parameters: {
+            mepKind: "mepRun",
+            mepSystem: "sanitary",
+            mepShape: "round",
+            mepDiameterMm: 150,
+            mepElevationMm: 1200,
+            mepSlopePct: 2,
+          },
+        },
+        {
+          id: "mep-2",
+          category: "genericModel",
+          level: "lvl-1",
+          location: { kind: "line", start: { x: 0, y: 2000 }, end: { x: 3000, y: 2000 } },
+          parameters: {
+            mepKind: "mepRun",
+            mepSystem: "supply_air",
+            mepShape: "rect",
+            mepWidthMm: 400,
+            mepHeightMm: 250,
+            mepElevationMm: 2600,
+          },
+        },
+      ],
+    };
+
+    const res = readAmbd(new TextEncoder().encode(JSON.stringify(doc)));
+    assert.equal(res.ok, true);
+    if (!res.ok) return;
+
+    const gablePart = res.parts.find((p) => p.nodeId === "wall-gable");
+    assert.ok(gablePart);
+    let maxWallY = -Infinity;
+    for (let i = 1; i < gablePart.positions.length; i += 3) {
+      if (gablePart.positions[i]! > maxWallY) maxWallY = gablePart.positions[i]!;
+    }
+    assert.ok(Math.abs(maxWallY - 4.8) < 0.05, `expected gable ridge ~4.8m, got ${maxWallY}`);
+
+    const cwMullions = res.parts.find((p) => p.nodeId === "cw-1" && p.name.includes("Mullions"));
+    const cwSpandrels = res.parts.find((p) => p.nodeId === "cw-1" && p.name.includes("SpandrelPanels"));
+    assert.ok(cwMullions, "expected curtain wall Mullions part");
+    assert.ok(cwSpandrels, "expected curtain wall SpandrelPanels part");
+
+    const sanPart = res.parts.find((p) => p.nodeId === "mep-1");
+    assert.ok(sanPart);
+    assert.equal(sanPart.ifcType, "IfcPipeSegment");
+    assert.ok(sanPart.color[1] > 0.55 && sanPart.color[0] < 0.2, "expected green sanitary color");
+    let minSanY = Infinity;
+    let maxSanY = -Infinity;
+    for (let i = 1; i < sanPart.positions.length; i += 3) {
+      const y = sanPart.positions[i]!;
+      if (y < minSanY) minSanY = y;
+      if (y > maxSanY) maxSanY = y;
+    }
+    // Start center 1.2m + 4m * 2% = 1.28m end center (r = 0.075m)
+    assert.ok(maxSanY > 1.33 && minSanY < 1.15, `expected sloped pipe span, got [${minSanY}, ${maxSanY}]`);
+
+    const ductPart = res.parts.find((p) => p.nodeId === "mep-2");
+    assert.ok(ductPart);
+    assert.equal(ductPart.ifcType, "IfcDuctSegment");
+    assert.ok(ductPart.color[2] > 0.7 && ductPart.color[0] < 0.1, "expected blue supply_air color");
+
+    const levelKids = res.roots[0]?.children[0]?.children ?? [];
+    const sanNode = levelKids.find((n) => n.id === "mep-1");
+    assert.equal(sanNode?.properties.MepSystem, "sanitary");
+    assert.equal(sanNode?.properties.MepSizeMm, "Ø150 mm");
+  });
 });

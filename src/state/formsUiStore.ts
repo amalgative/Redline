@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { FieldUiPatch } from "../engine/forms/acroJs";
 import type { FormField } from "../engine/forms/forms";
 
 export interface FieldValidationWarning {
@@ -35,6 +36,8 @@ interface FormsUiState {
   selectedIds: string[];
   /** Live per-document form field validation/keystroke warnings keyed by field name. */
   fieldWarnings: Record<string, Record<string, FieldValidationWarning>>;
+  /** Live per-document AcroJS UI patches (hidden/readonly/required/fillColor) keyed by field name. */
+  fieldUiPatches: Record<string, Record<string, FieldUiPatch>>;
   /** Incremented when the user clicks Validate / Check to pulse missing required fields on canvas. */
   requiredPulseTick: number;
   setHighlightFields: (on: boolean) => void;
@@ -49,6 +52,7 @@ interface FormsUiState {
   setSelectedIds: (docId: string | null, ids: string[]) => void;
   setFieldWarning: (docId: string, fieldName: string, warning: FieldValidationWarning | null) => void;
   clearDocWarnings: (docId: string) => void;
+  applyFieldUiPatches: (docId: string, patches: Record<string, FieldUiPatch>) => void;
   triggerRequiredPulse: () => void;
 }
 
@@ -63,6 +67,7 @@ export const useFormsUiStore = create<FormsUiState>((set) => ({
   docFields: {},
   selectedIds: [],
   fieldWarnings: {},
+  fieldUiPatches: {},
   requiredPulseTick: 0,
   setHighlightFields: (highlightFields) => set({ highlightFields }),
   setEditFieldsMode: (editFieldsMode) => set({ editFieldsMode, activeGuides: [] }),
@@ -112,10 +117,23 @@ export const useFormsUiStore = create<FormsUiState>((set) => ({
     }),
   clearDocWarnings: (docId) =>
     set((s) => {
-      if (!(docId in s.fieldWarnings)) return s;
+      if (!(docId in s.fieldWarnings) && !(docId in s.fieldUiPatches)) return s;
       const next = { ...s.fieldWarnings };
       delete next[docId];
-      return { fieldWarnings: next };
+      const nextPatches = { ...s.fieldUiPatches };
+      delete nextPatches[docId];
+      return { fieldWarnings: next, fieldUiPatches: nextPatches };
+    }),
+  applyFieldUiPatches: (docId, patches) =>
+    set((s) => {
+      const entries = Object.entries(patches);
+      if (entries.length === 0) return s;
+      const prevDoc = s.fieldUiPatches[docId] ?? {};
+      const nextDoc = { ...prevDoc };
+      for (const [name, patch] of entries) {
+        nextDoc[name] = { ...nextDoc[name], ...patch };
+      }
+      return { fieldUiPatches: { ...s.fieldUiPatches, [docId]: nextDoc } };
     }),
   triggerRequiredPulse: () => set((s) => ({ requiredPulseTick: s.requiredPulseTick + 1 })),
 }));

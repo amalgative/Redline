@@ -497,6 +497,33 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
                 >
                   Sync Reading Order → Tag Tree
                 </button>
+                {(() => {
+                  const missingAltNodes = auditMissingAltText(
+                    tagNodes.map((r) => ({
+                      ...r.node,
+                      role: tagEdits[r.origPath] ?? r.node.role,
+                      alt: altEdits[r.origPath] ?? r.node.alt,
+                    })),
+                  );
+                  if (missingAltNodes.length === 0) return null;
+                  return (
+                    <button
+                      type="button"
+                      className="tool"
+                      data-testid="a11y-mark-missing-artifacts"
+                      disabled={busy || !bytes}
+                      title="Mark all Figure/Formula/Form tags missing /Alt text as decorative /Artifact"
+                      onClick={() =>
+                        void applyImmediateTagOp(
+                          { artifacts: missingAltNodes.map((n) => n.path) },
+                          `Marked ${missingAltNodes.length} missing-alt tag${missingAltNodes.length === 1 ? "" : "s"} as /Artifact.`,
+                        )
+                      }
+                    >
+                      Mark Missing-Alt Figures Decorative ({missingAltNodes.length})
+                    </button>
+                  );
+                })()}
                 <button
                   type="button"
                   className="tool"
@@ -621,6 +648,20 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
                     <span style={{ paddingLeft: Math.min(node.depth, 5) * 12 }}>
                       <code>/{currentRole}</code>{" "}
                       <span className="hint">{currentTitle || `#${node.index + 1}`}</span>
+                      {node.pgIndex !== undefined && activeDoc && (
+                        <>
+                          {" "}
+                          <button
+                            type="button"
+                            className="pnl-linkbtn"
+                            data-testid={`a11y-tag-page-${i}`}
+                            title={`Jump to page ${node.pgIndex + 1}`}
+                            onClick={() => useDocumentsStore.getState().setCurrentPage(activeDoc.id, node.pgIndex!)}
+                          >
+                            p.{node.pgIndex + 1}
+                          </button>
+                        </>
+                      )}
                     </span>
                     <div className="pnl-btnrow">
                       <select

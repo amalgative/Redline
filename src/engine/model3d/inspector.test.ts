@@ -45,3 +45,22 @@ test("summarizeBimCalloutText produces compact label + type + material/tag", () 
   });
   assert.equal(text, "Wall W1 · IfcWall · CMU · Tag W-101");
 });
+
+test("groupBimProperties places Draft 0.9.20 native MEP keys in Identity", () => {
+  const groups = groupBimProperties({
+    id: "mep-1",
+    ifcType: "IfcPipeSegment",
+    properties: {
+      MepSystem: "sanitary",
+      MepShape: "round",
+      MepSizeMm: "Ø150 mm",
+      MepElevationMm: 1200,
+      MepSlopePct: 2,
+      MepSleeveFor: "mep-1",
+    },
+  });
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0]!.id, "identity");
+  assert.ok(groups[0]!.entries.some((e) => e.key === "MepSystem" && e.value === "sanitary"));
+  assert.ok(groups[0]!.entries.some((e) => e.key === "MepSlopePct" && e.value === "2"));
+});

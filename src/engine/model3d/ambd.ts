@@ -597,6 +597,328 @@ function intersectGridLines(gA?: AmbdGrid, gB?: AmbdGrid): { x: number; y: numbe
   return { x: px, y: py };
 }
 
+const MEP_SYSTEM_HEX: Record<string, string> = {
+  supply_air: "#0284c7",
+  return_air: "#0ea5e9",
+  cold_water: "#2563eb",
+  hot_water: "#dc2626",
+  sanitary: "#16a34a",
+  conduit: "#d97706",
+};
+
+const MEP_SYSTEM_LABELS: Record<string, string> = {
+  supply_air: "Supply Air",
+  return_air: "Return Air",
+  cold_water: "Cold Water",
+  hot_water: "Hot Water",
+  sanitary: "Sanitary",
+  conduit: "Conduit",
+};
+
+interface WallProfileVertex {
+  t: number;
+  height: number;
+}
+
+function parseWallElevationProfile(raw: unknown): WallProfileVertex[] | null {
+  let parsed: unknown = raw;
+  if (typeof raw === "string") {
+    if (!raw.trim()) return null;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  if (!Array.isArray(parsed) || parsed.length < 2) return null;
+  const pts: WallProfileVertex[] = [];
+  for (const item of parsed) {
+    if (
+      item &&
+      typeof item === "object" &&
+      typeof (item as Record<string, unknown>).t === "number" &&
+      typeof (item as Record<string, unknown>).height === "number"
+    ) {
+      const t = (item as Record<string, number>).t!;
+      const height = (item as Record<string, number>).height!;
+      if (Number.isFinite(t) && Number.isFinite(height)) {
+        pts.push({ t: Math.max(0, Math.min(1, t)), height: Math.max(100, height) });
+      }
+    }
+  }
+  if (pts.length < 2) return null;
+  pts.sort((a, b) => a.t - b.t);
+  if (pts[0]!.t > 1e-6) pts.unshift({ t: 0, height: pts[0]!.height });
+  if (pts[pts.length - 1]!.t < 1 - 1e-6) pts.push({ t: 1, height: pts[pts.length - 1]!.height });
+  return pts;
+}
+
+function sampleWallProfileHeight(profile: readonly WallProfileVertex[], t: number): number {
+  const ct = Math.max(0, Math.min(1, t));
+  if (ct <= profile[0]!.t) return profile[0]!.height;
+  for (let i = 1; i < profile.length; i++) {
+    const a = profile[i - 1]!;
+    const b = profile[i]!;
+    if (ct <= b.t) {
+      const span = b.t - a.t;
+      if (span <= 1e-9) return b.height;
+      return a.height + ((ct - a.t) / span) * (b.height - a.height);
+    }
+  }
+  return profile[profile.length - 1]!.height;
+}
+
+function sliceWallProfile(
+  profile: readonly WallProfileVertex[],
+  tStart: number,
+  tEnd: number,
+): WallProfileVertex[] {
+  const s = Math.max(0, Math.min(1, tStart));
+  const e = Math.max(s, Math.min(1, tEnd));
+  const span = e - s;
+  if (span <= 1e-6) return [{ t: 0, height: sampleWallProfileHeight(profile, s) }, { t: 1, height: sampleWallProfileHeight(profile, e) }];
+  const out: WallProfileVertex[] = [{ t: 0, height: sampleWallProfileHeight(profile, s) }];
+  for (const v of profile) {
+    if (v.t > s + 1e-6 && v.t < e - 1e-6) {
+      out.push({ t: (v.t - s) / span, height: v.height });
+    }
+  }
+  out.push({ t: 1, height: sampleWallProfileHeight(profile, e) });
+  return out;
+}
+
+function buildProfiledWallMesh(
+  axMm: number,
+  ayMm: number,
+  bxMm: number,
+  byMm: number,
+  widthMm: number,
+  baseY: number,
+  levelElev: number,
+  profile: readonly WallProfileVertex[],
+): { positions: Float32Array; normals: Float32Array; indices: Uint32Array } | null {
+  const ax = axMm / 1000;
+  const az = -ayMm / 1000;
+  const bx = bxMm / 1000;
+  const bz = -byMm / 1000;
+  const dx = bx - ax;
+  const dz = bz - az;
+  const len = Math.hypot(dx, dz);
+  if (len < 1e-5 || profile.length < 2) return null;
+  const hw = Math.max(0.02, widthMm / 2000);
+  const px = (-dz / len) * hw;
+  const pz = (dx / len) * hw;
+
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const indices: number[] = [];
+  let wrote = false;
+  for (let i = 1; i < profile.length; i++) {
+    const v0 = profile[i - 1]!;
+    const v1 = profile[i]!;
+    if (v1.t - v0.t < 1e-5) continue;
+    const x0 = ax + dx * v0.t;
+    const z0 = az + dz * v0.t;
+    const x1 = ax + dx * v1.t;
+    const z1 = az + dz * v1.t;
+    const y0 = Math.max(baseY + 0.05, levelElev + v0.height / 1000);
+    const y1 = Math.max(baseY + 0.05, levelElev + v1.height / 1000);
+
+    const p0: [number, number, number] = [x0 + px, baseY, z0 + pz];
+    const p1: [number, number, number] = [x1 + px, baseY, z1 + pz];
+    const p2: [number, number, number] = [x1 - px, baseY, z1 - pz];
+    const p3: [number, number, number] = [x0 - px, baseY, z0 - pz];
+    const q0: [number, number, number] = [p0[0], y0, p0[2]];
+    const q1: [number, number, number] = [p1[0], y1, p1[2]];
+    const q2: [number, number, number] = [p2[0], y1, p2[2]];
+    const q3: [number, number, number] = [p3[0], y0, p3[2]];
+
+    appendQuad(positions, normals, indices, p0, p3, p2, p1);
+    appendQuad(positions, normals, indices, q0, q1, q2, q3);
+    appendQuad(positions, normals, indices, p0, p1, q1, q0);
+    appendQuad(positions, normals, indices, p2, p3, q3, q2);
+    if (!wrote) appendQuad(positions, normals, indices, p3, p0, q0, q3);
+    if (i === profile.length - 1) appendQuad(positions, normals, indices, p1, p2, q2, q1);
+    wrote = true;
+  }
+  return positions.length > 0
+    ? { positions: new Float32Array(positions), normals: new Float32Array(normals), indices: new Uint32Array(indices) }
+    : null;
+}
+
+interface CurtainGridRule {
+  kind: "fixedDistance" | "fixedNumber" | "explicit";
+  value: number;
+  lines?: number[];
+}
+
+interface CurtainGridOverride {
+  kind: "move" | "remove" | "add";
+  direction: "u" | "v";
+  index?: number;
+  at?: number;
+}
+
+function parseCurtainGridRule(
+  raw: unknown,
+  fallbackKind: CurtainGridRule["kind"],
+  fallbackValue: number,
+): CurtainGridRule {
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+    return { kind: fallbackKind, value: raw };
+  }
+  let obj: unknown = raw;
+  if (typeof raw === "string") {
+    try {
+      obj = JSON.parse(raw);
+    } catch {
+      return { kind: fallbackKind, value: fallbackValue };
+    }
+  }
+  if (obj && typeof obj === "object") {
+    const rec = obj as Record<string, unknown>;
+    const kind = rec.kind === "fixedDistance" || rec.kind === "fixedNumber" || rec.kind === "explicit"
+      ? rec.kind
+      : fallbackKind;
+    const value = typeof rec.value === "number" && Number.isFinite(rec.value) && rec.value > 0
+      ? rec.value
+      : fallbackValue;
+    const lines = Array.isArray(rec.lines)
+      ? rec.lines.filter((n): n is number => typeof n === "number" && Number.isFinite(n))
+      : undefined;
+    return { kind, value, ...(lines ? { lines } : {}) };
+  }
+  return { kind: fallbackKind, value: fallbackValue };
+}
+
+function parseCurtainOverrides(raw: unknown): CurtainGridOverride[] {
+  let arr: unknown = raw;
+  if (typeof raw === "string") {
+    try {
+      arr = JSON.parse(raw);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(arr)) return [];
+  const out: CurtainGridOverride[] = [];
+  for (const item of arr) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const kind = rec.kind === "move" || rec.kind === "remove" || rec.kind === "add" ? rec.kind : null;
+    const direction = rec.direction === "u" || rec.direction === "v" ? rec.direction : null;
+    if (!kind || !direction) continue;
+    out.push({
+      kind,
+      direction,
+      ...(typeof rec.index === "number" && Number.isInteger(rec.index) ? { index: rec.index } : {}),
+      ...(typeof rec.at === "number" && Number.isFinite(rec.at) ? { at: rec.at } : {}),
+    });
+  }
+  return out;
+}
+
+function parseCurtainPanelTypes(raw: unknown): Record<string, string> {
+  let obj: unknown = raw;
+  if (typeof raw === "string") {
+    try {
+      obj = JSON.parse(raw);
+    } catch {
+      return {};
+    }
+  }
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+    if (typeof v === "string" && v.trim()) out[k] = v.trim().toLowerCase();
+  }
+  return out;
+}
+
+function resolveCurtainGridPositions(
+  spanMm: number,
+  rule: CurtainGridRule,
+  overrides: readonly CurtainGridOverride[],
+  direction: "u" | "v",
+): number[] {
+  if (!(spanMm > 0)) return [];
+  const base: number[] = [];
+  if (rule.kind === "fixedDistance" && rule.value > 0) {
+    for (let i = 1; i * rule.value < spanMm - 1e-6 && i <= 64; i++) base.push(i * rule.value);
+  } else if (rule.kind === "fixedNumber") {
+    const bays = Math.max(1, Math.min(64, Math.round(rule.value)));
+    for (let i = 1; i < bays; i++) base.push((spanMm * i) / bays);
+  } else if (rule.kind === "explicit") {
+    for (const n of rule.lines ?? []) {
+      if (Number.isFinite(n) && n > 1e-6 && n < spanMm - 1e-6) base.push(n);
+    }
+    base.sort((a, b) => a - b);
+  }
+  const mine = overrides.filter((o) => o.direction === direction);
+  const removed = new Set(mine.filter((o) => o.kind === "remove" && o.index !== undefined).map((o) => o.index!));
+  const moved = new Map<number, number>();
+  for (const o of mine) {
+    if (o.kind === "move" && o.index !== undefined && o.at !== undefined) moved.set(o.index, o.at);
+  }
+  const out: number[] = [];
+  base.forEach((at, idx) => {
+    if (removed.has(idx)) return;
+    out.push(moved.get(idx) ?? at);
+  });
+  for (const o of mine) {
+    if (o.kind === "add" && o.at !== undefined) out.push(o.at);
+  }
+  return out.filter((n) => Number.isFinite(n) && n > 1e-6 && n < spanMm - 1e-6).sort((a, b) => a - b);
+}
+
+function buildSlopedBoxSegment(
+  axMm: number,
+  ayMm: number,
+  bxMm: number,
+  byMm: number,
+  widthMm: number,
+  heightMm: number,
+  centerYStart: number,
+  centerYEnd: number,
+): { positions: Float32Array; normals: Float32Array; indices: Uint32Array } | null {
+  const ax = axMm / 1000;
+  const az = -ayMm / 1000;
+  const bx = bxMm / 1000;
+  const bz = -byMm / 1000;
+  const dx = bx - ax;
+  const dz = bz - az;
+  const len = Math.hypot(dx, dz);
+  if (len < 1e-5) return null;
+  const hw = Math.max(0.02, widthMm / 2000);
+  const hh = Math.max(0.02, heightMm / 2000);
+  const px = (-dz / len) * hw;
+  const pz = (dx / len) * hw;
+  const b0 = centerYStart - hh;
+  const t0 = centerYStart + hh;
+  const b1 = centerYEnd - hh;
+  const t1 = centerYEnd + hh;
+
+  const p0: [number, number, number] = [ax + px, b0, az + pz];
+  const p1: [number, number, number] = [bx + px, b1, bz + pz];
+  const p2: [number, number, number] = [bx - px, b1, bz - pz];
+  const p3: [number, number, number] = [ax - px, b0, az - pz];
+  const q0: [number, number, number] = [ax + px, t0, az + pz];
+  const q1: [number, number, number] = [bx + px, t1, bz + pz];
+  const q2: [number, number, number] = [bx - px, t1, bz - pz];
+  const q3: [number, number, number] = [ax - px, t0, az - pz];
+
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const indices: number[] = [];
+  appendQuad(positions, normals, indices, p0, p3, p2, p1);
+  appendQuad(positions, normals, indices, q0, q1, q2, q3);
+  appendQuad(positions, normals, indices, p0, p1, q1, q0);
+  appendQuad(positions, normals, indices, p1, p2, q2, q1);
+  appendQuad(positions, normals, indices, p2, p3, q3, q2);
+  appendQuad(positions, normals, indices, p3, p0, q0, q3);
+  return { positions: new Float32Array(positions), normals: new Float32Array(normals), indices: new Uint32Array(indices) };
+}
+
 function buildTubeMesh(
   axMm: number,
   ayMm: number,
@@ -605,6 +927,7 @@ function buildTubeMesh(
   diameterMm: number,
   centerY: number,
   sides = 10,
+  centerYEnd = centerY,
 ): { positions: Float32Array; normals: Float32Array; indices: Uint32Array } | null {
   const ax = axMm / 1000;
   const az = -ayMm / 1000;
@@ -627,14 +950,14 @@ function buildTubeMesh(
     const u = Math.cos(ang) * r;
     const v = Math.sin(ang) * r;
     ringA.push([ax + px * u, centerY + v, az + pz * u]);
-    ringB.push([bx + px * u, centerY + v, bz + pz * u]);
+    ringB.push([bx + px * u, centerYEnd + v, bz + pz * u]);
   }
   for (let i = 0; i < sides; i++) {
     const j = (i + 1) % sides;
     appendQuad(positions, normals, indices, ringA[i]!, ringB[i]!, ringB[j]!, ringA[j]!);
   }
   const cA: [number, number, number] = [ax, centerY, az];
-  const cB: [number, number, number] = [bx, centerY, bz];
+  const cB: [number, number, number] = [bx, centerYEnd, bz];
   for (let i = 0; i < sides; i++) {
     const j = (i + 1) % sides;
     appendTri(positions, normals, indices, cA, ringA[j]!, ringA[i]!);
@@ -823,6 +1146,9 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
     if (!el || typeof el.id !== "string") continue;
     const cat = String(el.category || "genericModel");
     const catKey = cat.trim().toLowerCase();
+    const isNativeMepRun = catKey === "genericmodel" && el.parameters?.mepKind === "mepRun";
+    const mepSystem = isNativeMepRun ? String(el.parameters?.mepSystem ?? "supply_air").trim().toLowerCase() : "";
+    const mepShape = isNativeMepRun && el.parameters?.mepShape === "rect" ? "rect" : isNativeMepRun && el.parameters?.mepShape === "round" ? "round" : mepSystem === "supply_air" || mepSystem === "return_air" ? "rect" : "round";
     const type = el.typeId ? typeMap.get(el.typeId) : undefined;
     const typeVals = typeValueMap(type);
     const layers = parseLayers(el.parameters?.layers ?? typeVals?.layers);
@@ -979,7 +1305,30 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
       areaM2 = lengthM * (heightMm / 1000);
 
       const openings = catKey === "wall" ? wallOpenings.get(el.id) : undefined;
-      if (openings && openings.length > 0 && segLenMm > 20) {
+      const wallProfile = catKey === "wall" ? parseWallElevationProfile(el.parameters?.elevationProfile) : null;
+      if (wallProfile && segLenMm > 20) {
+        let profileArea = 0;
+        for (let pi = 1; pi < wallProfile.length; pi++) {
+          const a = wallProfile[pi - 1]!;
+          const b = wallProfile[pi]!;
+          profileArea += (b.t - a.t) * lengthM * (((a.height + b.height) / 2) / 1000);
+        }
+        areaM2 = profileArea;
+      }
+      if (isNativeMepRun && segLenMm > 20) {
+        const diamMm = numParam(el.parameters, typeVals, ["mepDiameterMm", "diameter"], 150);
+        const wMm = mepShape === "rect" ? numParam(el.parameters, typeVals, ["mepWidthMm", "width"], 400) : diamMm;
+        const hMm = mepShape === "rect" ? numParam(el.parameters, typeVals, ["mepHeightMm", "height"], 250) : diamMm;
+        const elevMm = numParam(el.parameters, typeVals, ["mepElevationMm", "elevation"], mepSystem === "sanitary" ? 400 : 2400);
+        const slopePct = typeof el.parameters?.mepSlopePct === "number" && Number.isFinite(el.parameters.mepSlopePct) ? el.parameters.mepSlopePct : 0;
+        const z0 = levelElev + elevMm / 1000;
+        const z1 = z0 + (segLenMm / 1000) * (slopePct / 100);
+        const m = mepShape === "rect"
+          ? buildSlopedBoxSegment(sx, sy, ex, ey, wMm, hMm, z0, z1)
+          : buildTubeMesh(sx, sy, ex, ey, diamMm, z0, 10, z1);
+        if (m) chunks.push(m);
+        areaM2 = lengthM * (mepShape === "rect" ? (2 * (wMm + hMm)) / 1000 : (Math.PI * diamMm) / 1000);
+      } else if (openings && openings.length > 0 && segLenMm > 20) {
         const ux = segDx / segLenMm;
         const uy = segDy / segLenMm;
         const sorted = [...openings].sort((a, b) => a.startMm - b.startMm);
@@ -988,7 +1337,9 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
           const s = Math.max(cursor, op.startMm);
           const e = Math.max(s, op.endMm);
           if (s - cursor > 5) {
-            const m = buildSegmentMesh(sx + ux * cursor, sy + uy * cursor, sx + ux * s, sy + uy * s, thicknessMm, baseY, topY);
+            const m = wallProfile
+              ? buildProfiledWallMesh(sx + ux * cursor, sy + uy * cursor, sx + ux * s, sy + uy * s, thicknessMm, baseY, levelElev, sliceWallProfile(wallProfile, cursor / segLenMm, s / segLenMm))
+              : buildSegmentMesh(sx + ux * cursor, sy + uy * cursor, sx + ux * s, sy + uy * s, thicknessMm, baseY, topY);
             if (m) chunks.push(m);
           }
           if (e - s > 5) {
@@ -996,15 +1347,22 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
               const sill = buildSegmentMesh(sx + ux * s, sy + uy * s, sx + ux * e, sy + uy * e, thicknessMm, baseY, Math.min(topY, op.openBaseY));
               if (sill) chunks.push(sill);
             }
-            if (topY > op.openTopY + 0.01) {
-              const header = buildSegmentMesh(sx + ux * s, sy + uy * s, sx + ux * e, sy + uy * e, thicknessMm, Math.max(baseY, op.openTopY), topY);
+            const spanTop = wallProfile
+              ? Math.max(baseY + 0.05, levelElev + Math.max(sampleWallProfileHeight(wallProfile, s / segLenMm), sampleWallProfileHeight(wallProfile, e / segLenMm)) / 1000)
+              : topY;
+            if (spanTop > op.openTopY + 0.01) {
+              const header = wallProfile
+                ? buildProfiledWallMesh(sx + ux * s, sy + uy * s, sx + ux * e, sy + uy * e, thicknessMm, Math.max(baseY, op.openTopY), levelElev, sliceWallProfile(wallProfile, s / segLenMm, e / segLenMm))
+                : buildSegmentMesh(sx + ux * s, sy + uy * s, sx + ux * e, sy + uy * e, thicknessMm, Math.max(baseY, op.openTopY), topY);
               if (header) chunks.push(header);
             }
           }
           cursor = Math.max(cursor, e);
         }
         if (segLenMm - cursor > 5) {
-          const m = buildSegmentMesh(sx + ux * cursor, sy + uy * cursor, ex, ey, thicknessMm, baseY, topY);
+          const m = wallProfile
+            ? buildProfiledWallMesh(sx + ux * cursor, sy + uy * cursor, ex, ey, thicknessMm, baseY, levelElev, sliceWallProfile(wallProfile, cursor / segLenMm, 1))
+            : buildSegmentMesh(sx + ux * cursor, sy + uy * cursor, ex, ey, thicknessMm, baseY, topY);
           if (m) chunks.push(m);
         }
       } else if (catKey === "pipe" || (catKey === "duct" && (el.parameters?.diameter || typeVals?.diameter))) {
@@ -1033,27 +1391,89 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
           if (post) chunks.push(post);
         }
       } else if (catKey === "curtainwall" && segLenMm > 50) {
-        const panel = buildSegmentMesh(sx, sy, ex, ey, 35, baseY, topY);
-        if (panel) chunks.push(panel);
+        const uRule = parseCurtainGridRule(el.parameters?.gridU ?? typeVals?.gridU ?? el.parameters?.mullionSpacing ?? typeVals?.mullionSpacing, "fixedDistance", 1500);
+        const vRule = parseCurtainGridRule(el.parameters?.gridV ?? typeVals?.gridV, "fixedNumber", 2);
+        const cwOverrides = parseCurtainOverrides(el.parameters?.gridOverrides ?? typeVals?.gridOverrides);
+        const panelTypes = parseCurtainPanelTypes(el.parameters?.panelTypes ?? typeVals?.panelTypes);
+        const mullionUMm = numParam(el.parameters, typeVals, ["mullionU"], 50);
+        const mullionVMm = numParam(el.parameters, typeVals, ["mullionV"], 50);
+        const panelThickMm = numParam(el.parameters, typeVals, ["panelThickness"], 30);
+        const wallHMm = Math.max(100, (topY - baseY) * 1000);
+        const ux = segDx / segLenMm;
+        const uy = segDy / segLenMm;
+
+        const uInterior = resolveCurtainGridPositions(segLenMm, uRule, cwOverrides, "u");
+        const vInterior = resolveCurtainGridPositions(wallHMm, vRule, cwOverrides, "v");
+        const uStops = [0, ...uInterior, segLenMm];
+        const vStops = [0, ...vInterior, wallHMm];
+
+        const hasPanelSwaps = Object.keys(panelTypes).length > 0;
+        if (!hasPanelSwaps) {
+          const panel = buildSegmentMesh(sx, sy, ex, ey, panelThickMm, baseY, topY);
+          if (panel) chunks.push(panel);
+        } else {
+          const spandrelChunks: { positions: Float32Array; normals: Float32Array; indices: Uint32Array }[] = [];
+          for (let ui = 0; ui < uStops.length - 1; ui++) {
+            const u0 = uStops[ui]!;
+            const u1 = uStops[ui + 1]!;
+            if (u1 - u0 < 10) continue;
+            for (let vi = 0; vi < vStops.length - 1; vi++) {
+              const v0 = vStops[vi]!;
+              const v1 = vStops[vi + 1]!;
+              if (v1 - v0 < 10) continue;
+              const pType = panelTypes[`${ui}:${vi}`] ?? "glass";
+              if (pType === "empty" || pType === "none" || pType === "open") continue;
+              const cell = buildSegmentMesh(
+                sx + ux * u0,
+                sy + uy * u0,
+                sx + ux * u1,
+                sy + uy * u1,
+                pType === "solid" || pType === "spandrel" ? Math.max(panelThickMm, 45) : panelThickMm,
+                baseY + v0 / 1000,
+                baseY + v1 / 1000,
+              );
+              if (!cell) continue;
+              if (pType === "solid" || pType === "spandrel") spandrelChunks.push(cell);
+              else chunks.push(cell);
+            }
+          }
+          if (spandrelChunks.length) {
+            extraParts.push({ chunks: spandrelChunks, color: [0.28, 0.34, 0.40], opacity: 1, suffix: "SpandrelPanels" });
+          }
+        }
+
         const mulChunks: { positions: Float32Array; normals: Float32Array; indices: Uint32Array }[] = [];
-        const gridUMm = numParam(el.parameters, typeVals, ["gridU", "mullionSpacing"], 1500);
-        const panels = Math.max(2, Math.min(24, Math.round(segLenMm / gridUMm)));
-        for (let i = 0; i <= panels; i++) {
-          const t = i / panels;
-          const px = sx + segDx * t;
-          const py = sy + segDy * t;
-          const mul = buildSegmentMesh(px - 30, py, px + 30, py, 75, baseY, topY);
+        const mulDepth = Math.max(75, panelThickMm + 45);
+        for (const uAt of uStops) {
+          const cx = sx + ux * uAt;
+          const cy = sy + uy * uAt;
+          const mul = buildSegmentMesh(
+            cx - ux * (mullionUMm / 2),
+            cy - uy * (mullionUMm / 2),
+            cx + ux * (mullionUMm / 2),
+            cy + uy * (mullionUMm / 2),
+            mulDepth,
+            baseY,
+            topY,
+          );
           if (mul) mulChunks.push(mul);
         }
-        const transom = buildSegmentMesh(sx, sy, ex, ey, 75, topY - 0.06, topY);
-        if (transom) mulChunks.push(transom);
+        const transomH = Math.max(0.03, mullionVMm / 1000);
+        for (const vAt of vStops) {
+          const ty = baseY + vAt / 1000;
+          const tBase = Math.max(baseY, Math.min(topY - transomH, ty - transomH / 2));
+          const transom = buildSegmentMesh(sx, sy, ex, ey, mulDepth, tBase, Math.min(topY, tBase + transomH));
+          if (transom) mulChunks.push(transom);
+        }
         if (mulChunks.length) {
           extraParts.push({ chunks: mulChunks, color: [0.32, 0.36, 0.42], opacity: 1, suffix: "Mullions" });
         }
       } else {
-        const m = buildSegmentMesh(sx, sy, ex, ey, thicknessMm, baseY, topY);
+        const m = wallProfile
+          ? buildProfiledWallMesh(sx, sy, ex, ey, thicknessMm, baseY, levelElev, wallProfile)
+          : buildSegmentMesh(sx, sy, ex, ey, thicknessMm, baseY, topY);
         if (m) chunks.push(m);
-        // Draft 0.9.19 multi-layer wall finish veneers (extSkin / intSkin, 4 mm).
+        // Draft 0.9.19/0.9.20 multi-layer wall finish veneers (extSkin / intSkin, 4 mm), respecting elevationProfile.
         if (catKey === "wall" && layers.length >= 2 && segLenMm > 20) {
           const extMat = layers[0]?.material;
           const intMat = layers[layers.length - 1]?.material;
@@ -1064,11 +1484,15 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
             const extCol = materialColorForKeyword(extMat)?.color;
             const intCol = materialColorForKeyword(intMat)?.color;
             if (extCol) {
-              const extMesh = buildSegmentMesh(sx + nx * off, sy + ny * off, ex + nx * off, ey + ny * off, 4, baseY, topY);
+              const extMesh = wallProfile
+                ? buildProfiledWallMesh(sx + nx * off, sy + ny * off, ex + nx * off, ey + ny * off, 4, baseY, levelElev, wallProfile)
+                : buildSegmentMesh(sx + nx * off, sy + ny * off, ex + nx * off, ey + ny * off, 4, baseY, topY);
               if (extMesh) extraParts.push({ chunks: [extMesh], color: extCol, opacity: 1, suffix: "ExtFinish" });
             }
             if (intCol) {
-              const intMesh = buildSegmentMesh(sx - nx * off, sy - ny * off, ex - nx * off, ey - ny * off, 4, baseY, topY);
+              const intMesh = wallProfile
+                ? buildProfiledWallMesh(sx - nx * off, sy - ny * off, ex - nx * off, ey - ny * off, 4, baseY, levelElev, wallProfile)
+                : buildSegmentMesh(sx - nx * off, sy - ny * off, ex - nx * off, ey - ny * off, 4, baseY, topY);
               if (intMesh) extraParts.push({ chunks: [intMesh], color: intCol, opacity: 1, suffix: "IntFinish" });
             }
           }
@@ -1145,9 +1569,29 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
     }
 
     const merged = mergeMeshBuffers(chunks);
-    const ifcType = categoryIfcType(cat);
-    const label = el.name || type?.name || `${cat} (${el.id})`;
-    const { color, opacity } = categoryColor(cat, el.parameters, typeVals, type?.name, layers);
+    const ifcType = isNativeMepRun
+      ? mepSystem === "supply_air" || mepSystem === "return_air"
+        ? "IfcDuctSegment"
+        : mepSystem === "conduit"
+          ? "IfcCableCarrierSegment"
+          : "IfcPipeSegment"
+      : categoryIfcType(cat);
+    const mepDiamMm = isNativeMepRun ? numParam(el.parameters, typeVals, ["mepDiameterMm", "diameter"], 150) : 0;
+    const mepWMm = isNativeMepRun ? numParam(el.parameters, typeVals, ["mepWidthMm", "width"], 400) : 0;
+    const mepHMm = isNativeMepRun ? numParam(el.parameters, typeVals, ["mepHeightMm", "height"], 250) : 0;
+    const mepSizeLabel = isNativeMepRun
+      ? mepShape === "rect"
+        ? `${mepWMm}×${mepHMm} mm`
+        : `Ø${mepDiamMm} mm`
+      : "";
+    const mepDisplayName = isNativeMepRun
+      ? `MEP ${MEP_SYSTEM_LABELS[mepSystem] ?? mepSystem} (${mepSizeLabel})`
+      : "";
+    const label = el.name || (isNativeMepRun ? mepDisplayName : undefined) || type?.name || `${cat} (${el.id})`;
+    const baseAppearance = categoryColor(cat, el.parameters, typeVals, type?.name, layers);
+    const mepHexColor = isNativeMepRun ? parseHexColor(MEP_SYSTEM_HEX[mepSystem] ?? "#64748b") : null;
+    const color = mepHexColor ?? baseAppearance.color;
+    const opacity = isNativeMepRun ? 1 : baseAppearance.opacity;
     const phase = el.phase || el.phaseCreated || (typeof el.parameters?.phase === "string" ? el.parameters.phase : "");
 
     const resolvedSpecItemId =
@@ -1158,6 +1602,9 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
     const uValue = typeof typeVals?.uValue === "number" && Number.isFinite(typeVals.uValue) ? typeVals.uValue : undefined;
     const rValue = typeof typeVals?.rValue === "number" && Number.isFinite(typeVals.rValue) ? typeVals.rValue : undefined;
     const fireRatingHours = typeof typeVals?.fireRatingHours === "number" && Number.isFinite(typeVals.fireRatingHours) ? typeVals.fireRatingHours : undefined;
+    const cutoutCount =
+      (Array.isArray(loc?.loops) && loc.loops.length > 1 ? loc.loops.length - 1 : 0) +
+      (Array.isArray(el.parameters?.openings) ? el.parameters.openings.length : 0);
     const props: Record<string, string | number | boolean> = {
       Category: cat,
       ...(type?.name ? { ObjectType: type.name } : {}),
@@ -1166,6 +1613,19 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
       ...(lengthM > 0 ? { Length: Number(lengthM.toFixed(3)) } : {}),
       ...(areaM2 > 0 ? { Area: Number(areaM2.toFixed(3)) } : {}),
       Height: Number((heightMm / 1000).toFixed(3)),
+      ...(cutoutCount > 0 ? { CutoutCount: cutoutCount } : {}),
+      ...(isNativeMepRun
+        ? {
+            MepSystem: mepSystem,
+            MepShape: mepShape,
+            MepSizeMm: mepSizeLabel,
+            MepElevationMm: numParam(el.parameters, typeVals, ["mepElevationMm", "elevation"], mepSystem === "sanitary" ? 400 : 2400),
+            MepSlopePct: typeof el.parameters?.mepSlopePct === "number" && Number.isFinite(el.parameters.mepSlopePct) ? el.parameters.mepSlopePct : 0,
+          }
+        : {}),
+      ...(typeof el.parameters?.mepSleeveFor === "string" && el.parameters.mepSleeveFor.trim()
+        ? { MepSleeveFor: el.parameters.mepSleeveFor.trim() }
+        : {}),
       ...(uValue !== undefined ? { uValue } : {}),
       ...(rValue !== undefined ? { rValue } : {}),
       ...(fireRatingHours !== undefined ? { fireRatingHours } : {}),

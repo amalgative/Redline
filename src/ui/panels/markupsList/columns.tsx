@@ -341,6 +341,7 @@ export interface CellCtx extends ColCtx {
       locked?: boolean;
       hidden?: boolean;
       comments?: string;
+      costCode?: string;
       depth?: number;
       strokeColor?: string;
       fillColor?: string | null;
@@ -582,7 +583,12 @@ export const BUILTIN_COLUMNS: ColumnDef[] = [
     id: "costCode",
     label: "Cost Code",
     defaultVisible: false,
-    render: (m) => m.costCode ?? "",
+    render: (m, c) => (
+      <EditableCell
+        value={m.costCode ?? ""}
+        onCommit={(v) => c.patch(m, { costCode: v.trim() || undefined })}
+      />
+    ),
     sort: (m) => m.costCode ?? "",
   },
   {

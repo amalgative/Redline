@@ -61,7 +61,7 @@ import {
 } from "../../engine/forms/typewriterMigrate";
 import { conductor } from "../../engine/conductor/conductor";
 import { setFieldValues, recalculateFormFieldsWithResult } from "../../engine/forms/formValues";
-import { detectCalcOrderCycles, readDocCalcOrder, readFieldActions, type FieldActionSpec } from "../../engine/forms/formCalc";
+import { detectCalcOrderCycles, orderCalculatedFields, readDocCalcOrder, readFieldActions, type FieldActionSpec } from "../../engine/forms/formCalc";
 import {
   readButtonActionJs,
   readDocTriggerJs,
@@ -383,6 +383,9 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
         const ab = next.buffer.slice(next.byteOffset, next.byteOffset + next.byteLength) as ArrayBuffer;
         const recalc = await recalculateFormFieldsWithResult(ab);
         next = recalc.bytes;
+        if (Object.keys(recalc.uiPatches).length > 0) {
+          useFormsUiStore.getState().applyFieldUiPatches(activeDocId, recalc.uiPatches);
+        }
         if (recalc.alerts.length > 0) {
           alertTail = ` · ${recalc.alerts.join(" · ")}`;
         }
@@ -410,6 +413,9 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
         return;
       }
       useFormsUiStore.getState().setFieldWarning(activeDocId, f.name, null);
+      if (res.uiPatches && Object.keys(res.uiPatches).length > 0) {
+        useFormsUiStore.getState().applyFieldUiPatches(activeDocId, res.uiPatches);
+      }
       await applyBytes(res.bytes);
       const alertTail = res.alerts?.length ? ` · ${res.alerts.join(" · ")}` : "";
       setNote(`Updated ${f.name} (unsaved).${alertTail}`);
@@ -1523,12 +1529,55 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
             </button>
             {calcOrderOpen && (() => {
               const calcCycles = detectCalcOrderCycles(fieldActionSpecs);
+              const depSorted = orderCalculatedFields(fieldActionSpecs, calcOrderNames);
+              const alreadySorted = depSorted.length === calcOrderNames.length && depSorted.every((nm, i) => nm === calcOrderNames[i]);
               return (
                 <>
                   {calcCycles.length > 0 && (
                     <p className="hint warn" data-testid="forms-calc-cycles">
                       Circular calculation reference: {calcCycles.join(", ")}
                     </p>
+                  )}
+                  {calcOrderNames.length > 1 && (
+                    <div className="pnl-btnrow">
+                      <button
+                        type="button"
+                        className="tool"
+                        data-testid="forms-calc-autosort"
+                        disabled={busy || !!formsDenied || calcCycles.length > 0 || alreadySorted}
+                        title={
+                          calcCycles.length > 0
+                            ? "Resolve circular calculation references before auto-sorting"
+                            : alreadySorted
+                              ? "Calculation order already follows dependencies"
+                              : "Topologically sort /CO by field dependencies"
+                        }
+                        onClick={async () => {
+                          const rt = docRegistry.get(activeDocId);
+                          if (!rt) return;
+                          setBusy(true);
+                          try {
+                            const coBytes = await setCalculationOrder(rt.pdfBytes.slice(0), depSorted);
+                            const recalc = await recalculateFormFieldsWithResult(
+                              coBytes.buffer.slice(coBytes.byteOffset, coBytes.byteOffset + coBytes.byteLength) as ArrayBuffer,
+                            );
+                            if (Object.keys(recalc.uiPatches).length > 0) {
+                              useFormsUiStore.getState().applyFieldUiPatches(activeDocId, recalc.uiPatches);
+                            }
+                            await replaceDocumentBytes(activeDocId, recalc.bytes.buffer.slice(recalc.bytes.byteOffset, recalc.bytes.byteOffset + recalc.bytes.byteLength) as ArrayBuffer);
+                            setCalcOrderNames(depSorted);
+                            const alertTail = recalc.alerts.length ? ` · ${recalc.alerts.join(" · ")}` : "";
+                            setNote(`Sorted /CO by dependencies & recalculated.${alertTail}`);
+                          } catch (err) {
+                            setNote(err instanceof Error ? err.message : String(err));
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                      >
+                        Sort by Dependencies
+                      </button>
+                    </div>
                   )}
                   {calcOrderNames.length === 0 ? (
                     <p className="hint">No calculated fields yet.</p>
@@ -1553,6 +1602,9 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
                                 const recalc = await recalculateFormFieldsWithResult(
                                   coBytes.buffer.slice(coBytes.byteOffset, coBytes.byteOffset + coBytes.byteLength) as ArrayBuffer,
                                 );
+                                if (Object.keys(recalc.uiPatches).length > 0) {
+                                  useFormsUiStore.getState().applyFieldUiPatches(activeDocId, recalc.uiPatches);
+                                }
                                 await replaceDocumentBytes(activeDocId, recalc.bytes.buffer.slice(recalc.bytes.byteOffset, recalc.bytes.byteOffset + recalc.bytes.byteLength) as ArrayBuffer);
                                 setCalcOrderNames(nextList);
                                 const alertTail = recalc.alerts.length ? ` · ${recalc.alerts.join(" · ")}` : "";
@@ -1582,6 +1634,9 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
                                 const recalc = await recalculateFormFieldsWithResult(
                                   coBytes.buffer.slice(coBytes.byteOffset, coBytes.byteOffset + coBytes.byteLength) as ArrayBuffer,
                                 );
+                                if (Object.keys(recalc.uiPatches).length > 0) {
+                                  useFormsUiStore.getState().applyFieldUiPatches(activeDocId, recalc.uiPatches);
+                                }
                                 await replaceDocumentBytes(activeDocId, recalc.bytes.buffer.slice(recalc.bytes.byteOffset, recalc.bytes.byteOffset + recalc.bytes.byteLength) as ArrayBuffer);
                                 setCalcOrderNames(nextList);
                                 const alertTail = recalc.alerts.length ? ` · ${recalc.alerts.join(" · ")}` : "";

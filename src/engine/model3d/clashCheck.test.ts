@@ -74,4 +74,11 @@ describe("BIM discipline clash detection", () => {
       (archMepOnly[0]!.bDiscipline === "MEP" && archMepOnly[0]!.aDiscipline === "Architectural"),
     );
   });
+
+  it("classifies native Draft 0.9.20 MEP system tokens as MEP", () => {
+    assert.equal(classifyClashDiscipline("IfcCableCarrierSegment", "MEP Conduit"), "MEP");
+    assert.equal(classifyClashDiscipline("IfcBuildingElementProxy", "supply_air main"), "MEP");
+    assert.equal(classifyClashDiscipline("IfcBuildingElementProxy", "sanitary riser"), "MEP");
+    assert.equal(classifyClashDiscipline("IfcBuildingElementProxy", "hot_water branch"), "MEP");
+  });
 });

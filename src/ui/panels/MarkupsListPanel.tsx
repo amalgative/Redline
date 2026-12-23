@@ -638,6 +638,7 @@ export function MarkupsListPanel() {
       locked?: boolean;
       hidden?: boolean;
       comments?: string;
+      costCode?: string;
       depth?: number;
       strokeColor?: string;
       fillColor?: string | null;
@@ -1504,7 +1505,64 @@ export function MarkupsListPanel() {
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         const tag = (e.target as HTMLElement | null)?.tagName;
         if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target as HTMLElement | null)?.isContentEditable) return;
+        if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
+          if (!activeDocId || sortedMarkups.length === 0) return;
+          e.preventDefault();
+          const curId = lastClickedIdRef.current ?? selection[selection.length - 1] ?? null;
+          const curIdx = curId ? sortedMarkups.findIndex((x) => x.id === curId) : -1;
+          let nextIdx: number;
+          if (e.key === "Home") nextIdx = 0;
+          else if (e.key === "End") nextIdx = sortedMarkups.length - 1;
+          else if (e.key === "ArrowDown") nextIdx = curIdx < 0 ? 0 : Math.min(sortedMarkups.length - 1, curIdx + 1);
+          else nextIdx = curIdx < 0 ? sortedMarkups.length - 1 : Math.max(0, curIdx - 1);
+          const target = sortedMarkups[nextIdx];
+          if (!target) return;
+          if (e.shiftKey && curId && curIdx >= 0 && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+            const anchorId = selection[0] ?? curId;
+            const anchorIdx = sortedMarkups.findIndex((x) => x.id === anchorId);
+            if (anchorIdx >= 0) {
+              const [lo, hi] = anchorIdx <= nextIdx ? [anchorIdx, nextIdx] : [nextIdx, anchorIdx];
+              setSelection(activeDocId, sortedMarkups.slice(lo, hi + 1).map((x) => x.id));
+              lastClickedIdRef.current = target.id;
+            }
+          } else {
+            lastClickedIdRef.current = target.id;
+            setSelection(activeDocId, [target.id]);
+            revealOnPage({ docId: activeDocId, page: target.page, rect: markupBounds(target), mode: "center" });
+          }
+          requestAnimationFrame(() => {
+            const row = scrollRef.current?.querySelector<HTMLElement>(`tr[data-markup-id="${CSS.escape(target.id)}"]`);
+            row?.scrollIntoView({ block: "nearest" });
+          });
+          return;
+        }
         if (selection.length === 0) return;
+        if (e.key === " " || e.key === "Spacebar") {
+          const lm = layerMap(scene.layers);
+          const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
+          if (unlocked.length > 0) {
+            e.preventDefault();
+            const allChecked = unlocked.every((m) => m.checked);
+            for (const m of unlocked) patch(m, { checked: !allChecked });
+          }
+          return;
+        }
+        if (e.key === "Enter" && activeDocId) {
+          const primary = markups.find((m) => m.id === selection[selection.length - 1]);
+          if (primary) {
+            e.preventDefault();
+            revealOnPage({ docId: activeDocId, page: primary.page, rect: markupBounds(primary), mode: "center" });
+          }
+          return;
+        }
+        if (e.key === "F2") {
+          const primary = markups.find((m) => m.id === selection[selection.length - 1]);
+          if (primary && visibleColumns.some((c) => c.id === "subject")) {
+            e.preventDefault();
+            setEditing({ id: primary.id, col: "subject", ids: [primary.id] });
+          }
+          return;
+        }
         if (e.key >= "1" && e.key <= "5") {
           const idx = Number(e.key);
           const nextStatus = idx === 5 ? "" : (statusValues[idx] ?? null);
@@ -2335,6 +2393,7 @@ export function MarkupsListPanel() {
             <Fragment key={m.id}>
             <tr
               className={`mk-row${selected.has(m.id) ? " mk-selected" : ""}${m.hidden ? " mk-hidden" : ""}`}
+              data-markup-id={m.id}
               onClick={handleRowClick}
               // ⚠ SELECT FIRST unless this row is already part of a multi-row
               // selection — right-clicking one of five selected rows must not
