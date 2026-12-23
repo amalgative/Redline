@@ -67,6 +67,7 @@ import { sortSetEntries } from "../../engine/sets/sets";
 import { analyseRevisions, latestRevisions } from "../../engine/sets/revisions";
 import { runFolderAutoLink, type CrossDocEntry } from "../../engine/links/folderAutoLink";
 import { basenameOf } from "../../engine/links/resolveLinkedFile";
+import { parseSpecDocument, specDocumentToCalloutTargets } from "../../engine/interop/amspec";
 
 /**
  * Links panel (Feature_list.md §1709-1740) — **two sections, by spec** (§1710).
@@ -140,6 +141,8 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
   const [scanPhase, setScanPhase] = useState<"index" | "match">("match");
   const allDocs = useDocumentsStore((s) => s.documents);
   const [specBookDocId, setSpecBookDocId] = useState("");
+  const [amspecTargets, setAmspecTargets] = useState<{ label: string; targets: SpecSectionTarget[] } | null>(null);
+  const amspecInputRef = useRef<HTMLInputElement>(null);
   const [calloutBusy, setCalloutBusy] = useState(false);
   const [auditReport, setAuditReport] = useState<CalloutAuditReport | null>(null);
 
@@ -160,18 +163,26 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
     if (!activeDocId || !doc) return;
     setCalloutBusy(true);
     try {
-      const targetId = specBookDocId || activeDocId;
-      const targetDoc = allDocs.find((d) => d.id === targetId);
-      const specPages = await readDocPageRuns(targetId, 120);
-      const targets: SpecSectionTarget[] = indexSpecBookSections(
-        specPages,
-        targetId !== activeDocId ? (targetDoc?.path ?? targetDoc?.name) : undefined,
-      );
+      let targets: SpecSectionTarget[];
+      if (amspecTargets && specBookDocId === "__amspec__") {
+        targets = amspecTargets.targets;
+      } else {
+        const targetId = specBookDocId || activeDocId;
+        const targetDoc = allDocs.find((d) => d.id === targetId);
+        const specPages = await readDocPageRuns(targetId, 120);
+        targets = indexSpecBookSections(
+          specPages,
+          targetId !== activeDocId ? (targetDoc?.path ?? targetDoc?.name) : undefined,
+        );
+      }
       if (!targets.length) {
         setUrlReport("No CSI specification sections (e.g. 09 29 00) found in the selected Spec Book.");
         return;
       }
-      const drawingPages = targetId === activeDocId ? specPages : await readDocPageRuns(activeDocId, 120);
+      const drawingPages =
+        !specBookDocId || specBookDocId === activeDocId
+          ? await readDocPageRuns(activeDocId, 120)
+          : await readDocPageRuns(activeDocId, 120);
       const created = buildSpecBookCrossLinks({
         pageRuns: drawingPages,
         targets,
@@ -207,7 +218,9 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
       );
       const pageRuns = await readDocPageRuns(activeDocId, 120);
       let specTargets: SpecSectionTarget[] | undefined;
-      if (specBookDocId && specBookDocId !== activeDocId) {
+      if (specBookDocId === "__amspec__" && amspecTargets) {
+        specTargets = amspecTargets.targets;
+      } else if (specBookDocId && specBookDocId !== activeDocId) {
         const spPages = await readDocPageRuns(specBookDocId, 120);
         specTargets = indexSpecBookSections(spPages);
       }
@@ -1381,6 +1394,9 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
                   onChange={(e) => setSpecBookDocId(e.target.value)}
                 >
                   <option value="">Same doc (Spec Book)</option>
+                  {amspecTargets && (
+                    <option value="__amspec__">.amspec: {amspecTargets.label} ({amspecTargets.targets.length})</option>
+                  )}
                   {allDocs
                     .filter((d) => d.id !== activeDocId)
                     .map((d) => (
@@ -1389,6 +1405,37 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
                       </option>
                     ))}
                 </select>
+                <input
+                  ref={amspecInputRef}
+                  type="file"
+                  accept=".amspec,.json"
+                  className="sr-only"
+                  data-testid="links-amspec-file-input"
+                  onChange={(ev) => {
+                    const f = ev.target.files?.[0];
+                    ev.target.value = "";
+                    if (!f) return;
+                    void f.text().then((raw) => {
+                      const docObj = parseSpecDocument(JSON.parse(raw));
+                      if (!docObj) {
+                        setUrlReport("Selected file is not a valid .amspec v1 document.");
+                        return;
+                      }
+                      const targets = specDocumentToCalloutTargets(docObj, f.name);
+                      setAmspecTargets({ label: f.name, targets });
+                      setSpecBookDocId("__amspec__");
+                      setUrlReport(`Loaded ${targets.length} active section${targets.length === 1 ? "" : "s"} from ${f.name}.`);
+                    }).catch(() => setUrlReport("Could not parse .amspec JSON file."));
+                  }}
+                />
+                <button
+                  type="button"
+                  className="pnl-btn2 pnl-btn2--sm"
+                  data-testid="links-amspec-load"
+                  onClick={() => amspecInputRef.current?.click()}
+                >
+                  Load .amspec
+                </button>
                 <button
                   type="button"
                   className="pnl-btn2 pnl-btn2--sm"

@@ -622,18 +622,36 @@ export function evaluateCustomColumn(
     const nextVisiting = new Set(visiting);
     nextVisiting.add(col.id);
     const metrics = markupMetricValues(m, cal);
+    const coreStrings: Record<string, string> = {
+      subject: m.subject ?? "",
+      status: m.status ?? "",
+      costcode: m.costCode ?? "",
+      author: m.author ?? "",
+      type: m.type ?? "",
+    };
+    const resolveStr = (varName: string): string => {
+      const norm = normalizeVarName(varName);
+      if (norm in coreStrings) return coreStrings[norm]!;
+      const refCol = findColumnByVar(norm, allCols);
+      if (refCol) return m.custom?.[refCol.id] ?? "";
+      return "";
+    };
 
     try {
-      const value = evalNode(parsed.node, (varName) => {
-        const norm = normalizeVarName(varName);
-        if (norm in metrics) return metrics[norm]!;
-        const refCol = findColumnByVar(norm, allCols);
-        if (!refCol) throw new Error(`Unknown field '${varName}'`);
-        if (nextVisiting.has(refCol.id)) throw new Error("Circular reference");
-        const ev = evaluateCustomColumn(refCol, m, allCols, cal, nextVisiting);
-        if (ev.error) throw new Error(ev.error);
-        return ev.num ?? 0;
-      });
+      const value = evalNode(
+        parsed.node,
+        (varName) => {
+          const norm = normalizeVarName(varName);
+          if (norm in metrics) return metrics[norm]!;
+          const refCol = findColumnByVar(norm, allCols);
+          if (!refCol) throw new Error(`Unknown field '${varName}'`);
+          if (nextVisiting.has(refCol.id)) throw new Error("Circular reference");
+          const ev = evaluateCustomColumn(refCol, m, allCols, cal, nextVisiting);
+          if (ev.error) throw new Error(ev.error);
+          return ev.num ?? 0;
+        },
+        resolveStr,
+      );
       if (!Number.isFinite(value)) {
         return { text: "#DIV/0", num: null, error: "Division by zero or non-finite result" };
       }

@@ -19,6 +19,8 @@ export interface ListArrangement {
   statusFilter?: string;
   uncheckedOnly?: boolean;
   measurementsOnly?: boolean;
+  /** Optional explicit per-column widths (in px). */
+  colWidths?: Record<string, number>;
 }
 
 export interface MarkupListView extends ListArrangement {
@@ -89,7 +91,7 @@ export const BUILTIN_MARKUP_VIEWS: readonly MarkupListView[] = [
   },
 ];
 
-const sortedEntries = (r: Record<string, boolean>) => Object.entries(r).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+const sortedEntries = (r: Record<string, boolean | number>) => Object.entries(r).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 
 /**
  * Do two arrangements show the same list?
@@ -97,9 +99,12 @@ const sortedEntries = (r: Record<string, boolean>) => Object.entries(r).sort(([a
  * trimmed — neither difference is one a person could see.
  */
 export function sameArrangement(a: ListArrangement, b: ListArrangement): boolean {
+  const aw = a.colWidths && Object.keys(a.colWidths).length > 0 ? sortedEntries(a.colWidths) : [];
+  const bw = b.colWidths && Object.keys(b.colWidths).length > 0 ? sortedEntries(b.colWidths) : [];
   return (
     JSON.stringify(sortedEntries(a.colVis)) === JSON.stringify(sortedEntries(b.colVis)) &&
     JSON.stringify(a.colOrder) === JSON.stringify(b.colOrder) &&
+    JSON.stringify(aw) === JSON.stringify(bw) &&
     a.sortCol === b.sortCol &&
     (a.sortCol === null || a.sortDir === b.sortDir) &&
     a.groupBy === b.groupBy &&
@@ -120,6 +125,7 @@ const copyOf = (a: ListArrangement): ListArrangement => ({
   ...(a.statusFilter ? { statusFilter: a.statusFilter } : {}),
   ...(a.uncheckedOnly ? { uncheckedOnly: true } : {}),
   ...(a.measurementsOnly ? { measurementsOnly: true } : {}),
+  ...(a.colWidths && Object.keys(a.colWidths).length > 0 ? { colWidths: { ...a.colWidths } } : {}),
 });
 
 /** A view's arrangement, detached from the view (so applying it can never edit it). */
@@ -150,6 +156,12 @@ export function updateView(views: readonly MarkupListView[], id: string, live: L
 
 export function removeView(views: readonly MarkupListView[], id: string): MarkupListView[] {
   return views.filter((v) => v.id !== id);
+}
+
+export function renameView(views: readonly MarkupListView[], id: string, name: string): MarkupListView[] {
+  const n = name.trim();
+  if (!n) return [...views];
+  return views.map((v) => (v.id === id ? { ...v, name: n } : v));
 }
 
 /**

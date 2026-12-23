@@ -1,3 +1,5 @@
+import type { SpecManifest } from "../interop/amspec";
+
 export type SpecFindingSeverity = "critical" | "warning" | "info";
 
 export interface SpecFinding {
@@ -454,4 +456,65 @@ export function deterministicSubmittalVsSpecCheck(
   }
 
   return findings;
+}
+
+/**
+ * Convert an Amalgative `SpecManifest` (from Draft / Record) into typed `SpecFinding`s
+ * for the AI/Spec compliance matrix without requiring an LLM call.
+ */
+export function specManifestFindings(manifest: SpecManifest): SpecFinding[] {
+  const out: SpecFinding[] = [];
+  for (const o of manifest.orphanedRefs) {
+    out.push({
+      id: `manifest-orphan-${out.length + 1}`,
+      severity: "critical",
+      specSection: o.specItemId,
+      title: `Orphaned ${o.targetKind} spec ref: ${o.label}`,
+      requirement: `Referenced spec item "${o.specItemId}" must exist in .amspec.`,
+      drawingEvidence: `${o.targetKind} "${o.label}" (${o.typeId}) points to missing spec ID "${o.specItemId}".`,
+      trade: "General",
+      suggestedAction: "Re-link this type/layer to an active .amspec item or restore the missing section.",
+      source: "local",
+    });
+  }
+  for (const u of manifest.unassignedTypes) {
+    out.push({
+      id: `manifest-unassigned-type-${out.length + 1}`,
+      severity: "warning",
+      specSection: "Unassigned",
+      title: `Unassigned BIM type: ${u.name}`,
+      requirement: "Every modeled BIM type should map to an active specification section.",
+      drawingEvidence: `${u.category} type "${u.name}" (${u.elementCount} element${u.elementCount === 1 ? "" : "s"}) has no specItemId.`,
+      trade: inferTrade(`${u.category} ${u.name}`),
+      suggestedAction: "Assign a CSI/UniFormat specification item to this type in Draft.",
+      source: "local",
+    });
+  }
+  for (const m of manifest.unassignedMaterials) {
+    out.push({
+      id: `manifest-unassigned-mat-${out.length + 1}`,
+      severity: "warning",
+      specSection: "Unassigned",
+      title: `Unassigned material: ${m.material}`,
+      requirement: "Wall/assembly materials should map to a specification item.",
+      drawingEvidence: `Material "${m.material}" is used by ${m.typeIds.length} type${m.typeIds.length === 1 ? "" : "s"} without a spec reference.`,
+      trade: inferTrade(m.material),
+      suggestedAction: "Assign a matching spec section to the material layer.",
+      source: "local",
+    });
+  }
+  for (const id of manifest.unusedSpecIds) {
+    out.push({
+      id: `manifest-unused-${out.length + 1}`,
+      severity: "info",
+      specSection: id,
+      title: `Unused spec section: ${id}`,
+      requirement: "Track specification items with no modeled BIM assignment.",
+      drawingEvidence: `Spec item "${id}" is not assigned to any type or layer in this manifest.`,
+      trade: "General",
+      suggestedAction: "Verify whether this section is covered by 2D drawings or should be marked excluded.",
+      source: "local",
+    });
+  }
+  return out;
 }

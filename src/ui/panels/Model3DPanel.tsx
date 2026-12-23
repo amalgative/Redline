@@ -91,6 +91,7 @@ import {
   looksLikeAmbd,
   readAmbd,
   type AmbdCdSheetSummary,
+  type AmbdSectionViewSummary,
   type AmbdWorksetSummary,
 } from "../../engine/model3d/ambd";
 import { projectSectionCutTo2D, type SectionCutAxis } from "../../engine/model3d/sectionProjection";
@@ -270,6 +271,8 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
     warnings: string[];
     cdSheets?: AmbdCdSheetSummary[];
     worksets?: AmbdWorksetSummary[];
+    sectionViews?: AmbdSectionViewSummary[];
+    specItemCount?: number;
   } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -511,6 +514,8 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
           warnings: read.warnings,
           ...(read.cdSheets ? { cdSheets: read.cdSheets } : {}),
           ...(read.worksets ? { worksets: read.worksets } : {}),
+          ...(read.sectionViews ? { sectionViews: read.sectionViews } : {}),
+          ...(read.specItemCount ? { specItemCount: read.specItemCount } : {}),
         });
       } else {
         viewRef.current?.clear();
@@ -526,6 +531,8 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
           warnings: read.warnings,
           ...(read.cdSheets ? { cdSheets: read.cdSheets } : {}),
           ...(read.worksets ? { worksets: read.worksets } : {}),
+          ...(read.sectionViews ? { sectionViews: read.sectionViews } : {}),
+          ...(read.specItemCount ? { specItemCount: read.specItemCount } : {}),
         });
       }
       return;
@@ -3005,6 +3012,43 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
             </div>
           ))}
         </details>
+      ) : null}
+
+      {active?.sectionViews?.length ? (
+        <details className="pnl-collapsible" data-testid="m3d-section-views">
+          <summary className="pnl-subhead">Draft Section Views ({active.sectionViews.length})</summary>
+          <div className="pnl-row-wrap">
+            {active.sectionViews.map((sv) => (
+              <button
+                key={sv.id}
+                type="button"
+                className="pnl-btn2 pnl-btn2--sm"
+                title={`Apply ${sv.axis.toUpperCase()} cut at ${sv.cutCoordM} m`}
+                onClick={() => {
+                  const next: SectionState = {
+                    ...sectionRef.current,
+                    xEnabled: sv.axis === "x",
+                    xPct: sv.axis === "x" ? 50 : sectionRef.current.xPct,
+                    xFlip: sv.axis === "x" ? sv.flip : sectionRef.current.xFlip,
+                    zEnabled: sv.axis === "z",
+                    zPct: sv.axis === "z" ? 50 : sectionRef.current.zPct,
+                    zFlip: sv.axis === "z" ? sv.flip : sectionRef.current.zFlip,
+                  };
+                  setSection(next);
+                  persistEntry(active.label, { section: next });
+                }}
+              >
+                {sv.name} ({sv.axis.toUpperCase()})
+              </button>
+            ))}
+          </div>
+        </details>
+      ) : null}
+
+      {active?.specItemCount ? (
+        <div className="pnl-note" data-testid="m3d-spec-badge">
+          Embedded <code>.amspec</code>: {active.specItemCount} spec item{active.specItemCount === 1 ? "" : "s"}
+        </div>
       ) : null}
 
       {/* ⚠⚠ §H10.1a's ruling, on screen. An IFC tree beside an empty canvas with

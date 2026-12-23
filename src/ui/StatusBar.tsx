@@ -364,6 +364,8 @@ export function StatusBar() {
           </span>
         );
       })()}
+      <OfflineSyncIndicator />
+      <UpdateIndicator />
 
       {/* layout + new-view */}
       {sb.layout && (
@@ -711,23 +713,55 @@ export function StatusBar() {
           </Tooltip>
         </div>
       )}
-      {hasDoc && sb.pageSize && pageSizeLabel && (
-        <Tooltip content="Current page dimensions" placement="top">
-          <span className="sb-item sb-pagesize" data-testid="sb-page-size">
-            {pageSizeLabel}
-          </span>
-        </Tooltip>
-      )}
+      {hasDoc && sb.pageSize && pageSizeLabel && (() => {
+        const cachedSizes = activeDocId ? docRegistry.get(activeDocId)?.pageSizes : undefined;
+        let hasMixedSizes = false;
+        if (cachedSizes && cachedSizes.size > 1) {
+          let firstKey: string | null = null;
+          for (const sz of cachedSizes.values()) {
+            const lo = Math.round(Math.min(sz.width, sz.height));
+            const hi = Math.round(Math.max(sz.width, sz.height));
+            const key = `${lo}x${hi}`;
+            if (firstKey === null) firstKey = key;
+            else if (firstKey !== key) {
+              hasMixedSizes = true;
+              break;
+            }
+          }
+        }
+        const tip = hasMixedSizes
+          ? "Mixed sheet sizes detected — click to open Page Setup / Normalize"
+          : "Current page dimensions — click to open Page Setup / Normalize";
+        return (
+          <Tooltip content={tip} placement="top">
+            <button
+              type="button"
+              className={`sb-btn sb-pagesize${hasMixedSizes ? " sb-pagesize--mixed" : ""}`}
+              data-testid="sb-page-size"
+              aria-label={tip}
+              onClick={() => shell.pageSetup()}
+            >
+              {pageSizeLabel}
+              {hasMixedSizes ? " · mixed" : ""}
+            </button>
+          </Tooltip>
+        );
+      })()}
       </div>
 
-      {/* RIGHT: status badges · zoom · scale · snap · CAD precision · cursor */}
+      {/* RIGHT: scale · zoom · snap · CAD precision · cursor */}
       <div className="sb-right">
-      <OfflineSyncIndicator />
-      <UpdateIndicator />
       {/* scale + quick dropdown (paired with zoom & CAD drafting aids) */}
       {hasDoc && sb.scale && (
         <div className="sb-group" data-sbcollapse="3.8">
-          <Tooltip content="Current page scale — click to change or calibrate" placement="top">
+          <Tooltip
+            content={
+              inheritedFromSet
+                ? "Scale inherited from Set default — click to override or calibrate this page"
+                : "Current page scale — click to change or calibrate"
+            }
+            placement="top"
+          >
             <button
               type="button"
               className={`sb-btn sb-scale${calibration ? " active" : " sb-scale-off"}`}

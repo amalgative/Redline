@@ -45,11 +45,13 @@ export interface StructTagAdd {
   role: string;
   title?: string;
   alt?: string;
+  pageIdx?: number;
 }
 
 export interface StructTagTreeEdits {
   roleEdits?: Readonly<Record<string, string>>;
   altEdits?: Readonly<Record<string, string>>;
+  titleEdits?: Readonly<Record<string, string>>;
   moves?: readonly StructTagMove[];
   adds?: readonly StructTagAdd[];
   deletes?: readonly string[];
@@ -108,6 +110,33 @@ export function auditMissingAltText(nodes: readonly StructTagNode[]): StructTagN
   return nodes.filter((n) => (n.role === "Figure" || n.role === "Formula" || n.role === "Form") && !n.alt.trim());
 }
 
+/** Audit PDF/UA heading hierarchy for skipped levels (e.g. H1 → H3) and empty headings. */
+export function auditHeadingHierarchy(nodes: readonly StructTagNode[]): { path: string; role: string; reason: string }[] {
+  const issues: { path: string; role: string; reason: string }[] = [];
+  let prevLevel = 0;
+  for (const n of nodes) {
+    const m = /^H([1-6])$/.exec(n.role);
+    if (!m) continue;
+    const lvl = Number(m[1]);
+    if (prevLevel > 0 && lvl > prevLevel + 1) {
+      issues.push({
+        path: n.path,
+        role: n.role,
+        reason: `Heading level skipped from H${prevLevel} to H${lvl}.`,
+      });
+    }
+    if (!n.title.trim() && !n.alt.trim()) {
+      issues.push({
+        path: n.path,
+        role: n.role,
+        reason: `${n.role} heading has no title or /Alt text.`,
+      });
+    }
+    prevLevel = lvl;
+  }
+  return issues;
+}
+
 /** Read structure tag nodes plus a flag indicating whether traversal hit `MAX_TAG_NODES`. */
 export async function readStructTagTreeInfo(
   pdfBytes: Uint8Array | ArrayBuffer,
@@ -161,10 +190,6 @@ export async function readStructTagTreeInfo(
   return { nodes, truncated };
 }
 
-export async function readStructTagTree(pdfBytes: Uint8Array | ArrayBuffer): Promise<StructTagNode[]> {
-  return (await readStructTagTreeInfo(pdfBytes)).nodes;
-}
-
 /**
  * Apply `/S` role renames, `/Alt` description edits, artifact markings, node
  * additions/deletions, and sibling `/K` reorder moves onto `/StructTreeRoot`
@@ -176,6 +201,7 @@ export async function applyStructTagEdits(
 ): Promise<{ bytes: Uint8Array; updatedCount: number }> {
   const roleEntries = Object.entries(edits.roleEdits ?? {}).filter(([, role]) => Boolean(role.trim()));
   const altEntries = Object.entries(edits.altEdits ?? {});
+  const titleEntries = Object.entries(edits.titleEdits ?? {});
   const moves = edits.moves ?? [];
   const adds = (edits.adds ?? []).filter((a) => Boolean(a.role.trim()));
   const deletes = edits.deletes ?? [];
@@ -184,6 +210,7 @@ export async function applyStructTagEdits(
   if (
     roleEntries.length === 0 &&
     altEntries.length === 0 &&
+    titleEntries.length === 0 &&
     moves.length === 0 &&
     adds.length === 0 &&
     deletes.length === 0 &&
@@ -256,6 +283,20 @@ export async function applyStructTagEdits(
     updatedCount += 1;
   }
 
+  for (const [path, rawTitle] of titleEntries) {
+    const dict = nodesByPath.get(path);
+    if (!dict || !dict.has(PDFName.of("S"))) continue;
+    const curTitle = readPdfText(dict.get(PDFName.of("T"))) ?? "";
+    const nextTitle = rawTitle.trim();
+    if (curTitle === nextTitle) continue;
+    if (nextTitle) {
+      dict.set(PDFName.of("T"), pdfText(nextTitle));
+    } else {
+      dict.delete(PDFName.of("T"));
+    }
+    updatedCount += 1;
+  }
+
   for (const path of artifacts) {
     const dict = nodesByPath.get(path);
     if (!dict || !dict.has(PDFName.of("S"))) continue;
@@ -296,6 +337,10 @@ export async function applyStructTagEdits(
     });
     if (add.title?.trim()) elem.set(PDFName.of("T"), pdfText(add.title.trim()));
     if (add.alt?.trim()) elem.set(PDFName.of("Alt"), pdfText(add.alt.trim()));
+    if (add.pageIdx !== undefined && add.pageIdx >= 0) {
+      const page = doc.getPages()[add.pageIdx];
+      if (page) elem.set(PDFName.of("Pg"), page.ref);
+    }
     const elemRef = doc.context.register(elem);
     const kArr = ensureParentKArray(doc, parentDict);
     kArr.push(elemRef);
@@ -367,9 +412,13 @@ export async function syncReadingOrderToTagTree(
       }
     }
 
+    const CONTAINER_ROLES = new Set(["Document", "Part", "Art", "Sect", "Div", "BlockQuote", "TOC", "TOCI", "Index", "NonStruct"]);
     const pageGroups = new Map<number, typeof childSlots>();
     for (const slot of childSlots) {
-      const effectivePage = slot.pageIdx ?? (pageOrders[0]?.length ? 0 : undefined);
+      const roleName = slot.dict.lookupMaybe(PDFName.of("S"), PDFName)?.decodeText() ?? "";
+      const isContainer = CONTAINER_ROLES.has(roleName);
+      // Only fall back to page 0 for leaf/content elements (never structural containers lacking /Pg).
+      const effectivePage = slot.pageIdx ?? (!isContainer && pageOrders[0]?.length ? 0 : undefined);
       if (effectivePage !== undefined && pageOrders[effectivePage]?.length) {
         const list = pageGroups.get(effectivePage) ?? [];
         list.push(slot);
@@ -383,7 +432,10 @@ export async function syncReadingOrderToTagTree(
       const indexed = slots.map((slot, origPos) => {
         let rank = origPos;
         if (slot.label) {
-          const hit = blocks.findIndex((blk) => blk && (blk.includes(slot.label) || slot.label.includes(blk)));
+          // Prefer exact match, then prefix match, then substring containment.
+          let hit = blocks.findIndex((blk) => blk && blk === slot.label);
+          if (hit < 0) hit = blocks.findIndex((blk) => blk && (blk.startsWith(slot.label) || slot.label.startsWith(blk)));
+          if (hit < 0) hit = blocks.findIndex((blk) => blk && (blk.includes(slot.label) || slot.label.includes(blk)));
           if (hit >= 0) rank = hit;
         }
         return { slot, origPos, rank };

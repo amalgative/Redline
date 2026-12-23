@@ -12,8 +12,8 @@ import {
 } from "../engine/a11y/authorMetadata";
 import {
   applyStructTagEdits,
+  auditHeadingHierarchy,
   auditMissingAltText,
-  readStructTagTree,
   readStructTagTreeInfo,
   syncReadingOrderToTagTree,
   STRUCT_TAG_ROLES,
@@ -71,6 +71,7 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
   const [tagNodes, setTagNodes] = useState<EditableTagRow[]>([]);
   const [tagEdits, setTagEdits] = useState<Record<string, string>>({});
   const [altEdits, setAltEdits] = useState<Record<string, string>>({});
+  const [titleEdits, setTitleEdits] = useState<Record<string, string>>({});
   const [pendingMoves, setPendingMoves] = useState<StructTagMove[]>([]);
   const [newTagRole, setNewTagRole] = useState<string>("P");
   const [newTagTitle, setNewTagTitle] = useState("");
@@ -106,6 +107,7 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
     setTagStatus(null);
     setTagEdits({});
     setAltEdits({});
+    setTitleEdits({});
     setPendingMoves([]);
     setPrecheckReport(null);
     if (!bytes) return;
@@ -150,10 +152,16 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
       });
       working = r.bytes;
       msg = describeA11yWrite(r);
-      if (Object.keys(tagEdits).length > 0 || Object.keys(altEdits).length > 0 || pendingMoves.length > 0) {
+      if (
+        Object.keys(tagEdits).length > 0 ||
+        Object.keys(altEdits).length > 0 ||
+        Object.keys(titleEdits).length > 0 ||
+        pendingMoves.length > 0
+      ) {
         const tagOut = await applyStructTagEdits(new Uint8Array(working).buffer, {
           roleEdits: tagEdits,
           altEdits,
+          titleEdits,
           moves: pendingMoves,
         });
         working = tagOut.bytes;
@@ -169,7 +177,10 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
   };
 
   const hasPendingTagChanges =
-    Object.keys(tagEdits).length > 0 || Object.keys(altEdits).length > 0 || pendingMoves.length > 0;
+    Object.keys(tagEdits).length > 0 ||
+    Object.keys(altEdits).length > 0 ||
+    Object.keys(titleEdits).length > 0 ||
+    pendingMoves.length > 0;
 
   const moveTagSibling = (rowIdx: number, direction: -1 | 1) => {
     const target = tagNodes[rowIdx];
@@ -221,20 +232,26 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
       const res = await applyStructTagEdits(src.slice(0), {
         roleEdits: tagEdits,
         altEdits,
+        titleEdits,
         moves: pendingMoves,
       });
       if (res.updatedCount > 0) {
-        const onlyRoles = Object.keys(altEdits).length === 0 && pendingMoves.length === 0;
+        const onlyRoles =
+          Object.keys(altEdits).length === 0 &&
+          Object.keys(titleEdits).length === 0 &&
+          pendingMoves.length === 0;
         const noun = onlyRoles ? "role" : "change";
         const msg = `Updated ${res.updatedCount} structure tag ${noun}${res.updatedCount === 1 ? "" : "s"}.`;
         commitBytes(res.bytes, msg);
-        const [reloaded, uaReport] = await Promise.all([
-          readStructTagTree(res.bytes.slice(0)),
+        const [reloadedInfo, uaReport] = await Promise.all([
+          readStructTagTreeInfo(res.bytes.slice(0)),
           preflight(res.bytes.slice(0), "pdfua1").catch(() => null),
         ]);
-        setTagNodes(reloaded.map((node) => ({ origPath: node.path, curPath: node.path, node })));
+        setTagNodes(reloadedInfo.nodes.map((node) => ({ origPath: node.path, curPath: node.path, node })));
+        setTreeTruncated(reloadedInfo.truncated);
         setTagEdits({});
         setAltEdits({});
+        setTitleEdits({});
         setPendingMoves([]);
         setPrecheckReport(uaReport);
         setTagStatus(msg);
@@ -249,7 +266,7 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
   };
 
   const applyImmediateTagOp = async (
-    edits: { adds?: { parentPath: string; role: string; title?: string }[]; deletes?: string[]; artifacts?: string[] },
+    edits: { adds?: { parentPath: string; role: string; title?: string; pageIdx?: number }[]; deletes?: string[]; artifacts?: string[] },
     label: string,
   ) => {
     const src = currentBytes();
@@ -260,13 +277,15 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
       const res = await applyStructTagEdits(src.slice(0), edits);
       if (res.updatedCount > 0) {
         commitBytes(res.bytes, label);
-        const [reloaded, uaReport] = await Promise.all([
-          readStructTagTree(res.bytes.slice(0)),
+        const [reloadedInfo, uaReport] = await Promise.all([
+          readStructTagTreeInfo(res.bytes.slice(0)),
           preflight(res.bytes.slice(0), "pdfua1").catch(() => null),
         ]);
-        setTagNodes(reloaded.map((node) => ({ origPath: node.path, curPath: node.path, node })));
+        setTagNodes(reloadedInfo.nodes.map((node) => ({ origPath: node.path, curPath: node.path, node })));
+        setTreeTruncated(reloadedInfo.truncated);
         setTagEdits({});
         setAltEdits({});
+        setTitleEdits({});
         setPendingMoves([]);
         setPrecheckReport(uaReport);
         setTagStatus(label);
@@ -293,11 +312,12 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
       if (res.movedCount > 0) {
         const msg = `Synced ${res.movedCount} tag${res.movedCount === 1 ? "" : "s"} to reading order.`;
         commitBytes(res.bytes, msg);
-        const [reloaded, uaReport] = await Promise.all([
-          readStructTagTree(res.bytes.slice(0)),
+        const [reloadedInfo, uaReport] = await Promise.all([
+          readStructTagTreeInfo(res.bytes.slice(0)),
           preflight(res.bytes.slice(0), "pdfua1").catch(() => null),
         ]);
-        setTagNodes(reloaded.map((node) => ({ origPath: node.path, curPath: node.path, node })));
+        setTagNodes(reloadedInfo.nodes.map((node) => ({ origPath: node.path, curPath: node.path, node })));
+        setTreeTruncated(reloadedInfo.truncated);
         setPrecheckReport(uaReport);
         setTagStatus(msg);
       } else {
@@ -522,7 +542,16 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
                   const titleVal = newTagTitle.trim();
                   setNewTagTitle("");
                   void applyImmediateTagOp(
-                    { adds: [{ parentPath: "", role: newTagRole, ...(titleVal ? { title: titleVal } : {}) }] },
+                    {
+                      adds: [
+                        {
+                          parentPath: "",
+                          role: newTagRole,
+                          ...(titleVal ? { title: titleVal } : {}),
+                          ...(activeDoc ? { pageIdx: activeDoc.currentPage } : {}),
+                        },
+                      ],
+                    },
                     `Added /${newTagRole} tag node.`,
                   );
                 }}
@@ -539,12 +568,48 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
                   Tag tree truncated at 250 nodes for responsiveness.
                 </p>
               )}
+              {(() => {
+                const headingIssues = auditHeadingHierarchy(
+                  tagNodes.map((r) => ({
+                    ...r.node,
+                    role: tagEdits[r.origPath] ?? r.node.role,
+                    alt: altEdits[r.origPath] ?? r.node.alt,
+                    title: titleEdits[r.origPath] ?? r.node.title,
+                  })),
+                );
+                if (headingIssues.length === 0) return null;
+                const firstIssue = headingIssues[0]!;
+                return (
+                  <p className="hint warn" data-testid="a11y-heading-issues">
+                    {headingIssues.length} heading issue{headingIssues.length === 1 ? "" : "s"}: {firstIssue.reason}{" "}
+                    <button
+                      type="button"
+                      className="pnl-linkbtn"
+                      data-testid="a11y-heading-jump"
+                      onClick={() => {
+                        setMissingOnly(false);
+                        requestAnimationFrame(() => {
+                          const target = document.querySelector<HTMLElement>(
+                            `[data-tag-path="${CSS.escape(firstIssue.path)}"]`,
+                          );
+                          target?.scrollIntoView({ block: "center", behavior: "smooth" });
+                          target?.querySelector<HTMLElement>("input, select")?.focus();
+                        });
+                      }}
+                    >
+                      Jump to heading
+                    </button>
+                  </p>
+                );
+              })()}
               {tagNodes
-                .filter(({ origPath, node }) => !missingOnly || ((node.role === "Figure" || node.role === "Formula" || node.role === "Form") && !(altEdits[origPath] ?? node.alt).trim()))
-                .map((row, i) => {
+                .map((row, origIdx) => ({ row, origIdx }))
+                .filter(({ row: { origPath, node } }) => !missingOnly || ((node.role === "Figure" || node.role === "Formula" || node.role === "Form") && !(altEdits[origPath] ?? node.alt).trim()))
+                .map(({ row, origIdx }, i) => {
                 const { node, origPath, curPath } = row;
                 const currentRole = tagEdits[origPath] ?? node.role;
                 const currentAlt = altEdits[origPath] ?? node.alt;
+                const currentTitle = titleEdits[origPath] ?? node.title;
                 const roleChoices = STRUCT_TAG_ROLES.includes(node.role as (typeof STRUCT_TAG_ROLES)[number])
                   ? STRUCT_TAG_ROLES
                   : [node.role, ...STRUCT_TAG_ROLES];
@@ -552,10 +617,10 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
                 const sameParent = tagNodes.filter((r) => parentPathOf(r.curPath) === pPath);
                 const sibPos = sameParent.findIndex((r) => r.origPath === origPath);
                 return (
-                  <div className="frow" key={origPath}>
+                  <div className="frow" key={origPath} data-tag-path={node.path}>
                     <span style={{ paddingLeft: Math.min(node.depth, 5) * 12 }}>
                       <code>/{currentRole}</code>{" "}
-                      <span className="hint">{node.title || `#${node.index + 1}`}</span>
+                      <span className="hint">{currentTitle || `#${node.index + 1}`}</span>
                     </span>
                     <div className="pnl-btnrow">
                       <select
@@ -582,6 +647,23 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
                       </select>
                       <input
                         type="text"
+                        data-testid={`a11y-tag-title-${i}`}
+                        aria-label={`Title for node ${i + 1}`}
+                        placeholder="/T title…"
+                        value={currentTitle}
+                        disabled={busy}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setTitleEdits((prev) => {
+                            const next = { ...prev };
+                            if (val === node.title) delete next[origPath];
+                            else next[origPath] = val;
+                            return next;
+                          });
+                        }}
+                      />
+                      <input
+                        type="text"
                         data-testid={`a11y-tag-alt-${i}`}
                         aria-label={`Alt description for node ${i + 1}`}
                         placeholder="/Alt description…"
@@ -603,7 +685,7 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
                         data-testid={`a11y-tag-up-${i}`}
                         disabled={busy || sibPos <= 0}
                         aria-label={`Move tag ${i + 1} up`}
-                        onClick={() => moveTagSibling(i, -1)}
+                        onClick={() => moveTagSibling(origIdx, -1)}
                       >
                         ↑
                       </button>
@@ -613,7 +695,7 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
                         data-testid={`a11y-tag-down-${i}`}
                         disabled={busy || sibPos < 0 || sibPos >= sameParent.length - 1}
                         aria-label={`Move tag ${i + 1} down`}
-                        onClick={() => moveTagSibling(i, 1)}
+                        onClick={() => moveTagSibling(origIdx, 1)}
                       >
                         ↓
                       </button>

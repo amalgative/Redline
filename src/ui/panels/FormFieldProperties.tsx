@@ -527,9 +527,9 @@ export function FormFieldProperties({
                       V: f.validateJs ?? "",
                       K: f.keystrokeJs ?? "",
                     };
-                    const scriptToTest = byTrig[testTrigger] || f.calculateJs || f.formatJs || f.validateJs || f.keystrokeJs || "";
+                    const scriptToTest = byTrig[testTrigger] ?? "";
                     if (!scriptToTest.trim()) {
-                      setTestOut("No script entered on this trigger yet.");
+                      setTestOut(`No script entered on /${testTrigger} trigger yet.`);
                       return;
                     }
                     const fieldsMap = Object.fromEntries(allFields.map((it) => [it.name, it.value ?? ""]));
@@ -537,7 +537,7 @@ export function FormFieldProperties({
                       scriptToTest,
                       { value: testInput, change: testInput, willCommit: true, targetName: f.name },
                       fieldsMap,
-                      { docScripts },
+                      { docScripts, pageNum: f.page },
                     );
                     if (!res.ok) {
                       const msg = `Error: ${res.error}`;
@@ -545,16 +545,17 @@ export function FormFieldProperties({
                       onNote(msg);
                     } else {
                       const patches = res.uiPatches ? Object.keys(res.uiPatches) : [];
+                      const rejected = res.event.rc === false;
                       const parts = [
+                        rejected ? "REJECTED (rc=false)" : "OK (rc=true)",
                         `value="${String(res.event.value)}"`,
-                        `rc=${String(res.event.rc)}`,
                       ];
                       if (res.alerts?.length) parts.push(`alerts=[${res.alerts.join("; ")}]`);
                       if (res.warnings.length) parts.push(`warnings=[${res.warnings.join("; ")}]`);
                       if (patches.length) parts.push(`uiPatches=[${patches.join(", ")}]`);
                       const msg = parts.join(" · ");
                       setTestOut(msg);
-                      onNote(`Dry-run ok → ${msg}`);
+                      onNote(rejected ? `Dry-run rejected → ${msg}` : `Dry-run ok → ${msg}`);
                     }
                   }}
                 >
@@ -744,7 +745,7 @@ export function FormFieldProperties({
       {/* ⚠⚠ Stated, not hidden — this panel's own convention. */}
       <p className="pnl-note">
         Safe form scripts (/K, /F, /V, /C) run in a sandboxed subset and export to PDF.
-        Network/host AcroJS APIs and field appearance colors are not supported.
+        Network/host AcroJS APIs are not supported; appearance colors apply via <code>uiPatches</code>.
       </p>
     </div>
   );

@@ -1,5 +1,11 @@
-import type { MultiSheetSpecInput } from "../engine/ai/specCrossCheck";
+import { specManifestFindings, type MultiSheetSpecInput } from "../engine/ai/specCrossCheck";
 import { docRegistry } from "../engine/documents/registry";
+import {
+  formatSpecDocumentAsText,
+  formatSpecManifestAsText,
+  parseSpecDocument,
+  parseSpecManifest,
+} from "../engine/interop/amspec";
 import { PdfJsRenderer } from "../engine/render/PdfJsRenderer";
 import { useDocumentsStore } from "./documentsStore";
 import { resolvePageLabel } from "./pageModelStore";
@@ -7,13 +13,43 @@ import { useSceneStore } from "./sceneStore";
 import { orderedSetEntries } from "./setsStore";
 
 /**
- * Extract plain text from an attached specification PDF (up to first 25 pages)
- * or UTF-8 text/markdown file. Kept outside `AiPanel.tsx` so `panelWiring.test.ts` stays clean.
+ * Extract plain text from an attached specification PDF (up to first 25 pages),
+ * structured `.amspec` / `SpecManifest` JSON, or UTF-8 text/markdown file.
+ * Kept outside `AiPanel.tsx` so `panelWiring.test.ts` stays clean.
  */
 export async function extractTextFromSpecFile(
   file: File,
 ): Promise<{ label: string; text: string; pages: number }> {
   const lower = file.name.toLowerCase();
+  if (lower.endsWith(".amspec") || lower.endsWith(".json")) {
+    const rawText = await file.text();
+    try {
+      const parsed: unknown = JSON.parse(rawText);
+      const specDoc = parseSpecDocument(parsed);
+      if (specDoc) {
+        return {
+          label: `${file.name} (.amspec)`,
+          text: formatSpecDocumentAsText(specDoc).slice(0, 24000),
+          pages: specDoc.items.length,
+        };
+      }
+      const manifest = parseSpecManifest(parsed);
+      if (manifest) {
+        const findings = specManifestFindings(manifest);
+        const summary = findings.length
+          ? `\n\nManifest Findings (${findings.length}):\n${findings.map((f) => `- [${f.severity}] ${f.title}: ${f.drawingEvidence}`).join("\n")}`
+          : "";
+        return {
+          label: `${file.name} (SpecManifest)`,
+          text: `${formatSpecManifestAsText(manifest)}${summary}`.slice(0, 24000),
+          pages: manifest.assigned.length,
+        };
+      }
+    } catch {
+      // Fall back to raw text when file isn't valid JSON.
+    }
+    return { label: file.name, text: rawText.slice(0, 24000), pages: 1 };
+  }
   if (!lower.endsWith(".pdf")) {
     const text = await file.text();
     return { label: file.name, text: text.slice(0, 24000), pages: 1 };

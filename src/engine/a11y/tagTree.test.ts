@@ -2,7 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PDFDocument, PDFName } from "pdf-lib";
 import { pdfText } from "../pdfText.ts";
-import { applyStructTagEdits, readStructTagTree, syncReadingOrderToTagTree } from "./tagTree.ts";
+import { applyStructTagEdits, readStructTagTreeInfo, syncReadingOrderToTagTree } from "./tagTree.ts";
+
+const readStructTagTree = async (bytes: Uint8Array | ArrayBuffer) => (await readStructTagTreeInfo(bytes)).nodes;
 
 test("readStructTagTree inspects /StructTreeRoot and applyStructTagEdits updates /S, /Alt, and sibling order", async () => {
   const doc = await PDFDocument.create();
@@ -92,4 +94,33 @@ test("applyStructTagEdits supports adding, deleting, artifact marking, and syncR
   assert.equal(finalTree.length, 1);
   assert.equal(finalTree[0]!.role, "Artifact");
   void page;
+});
+
+test("applyStructTagEdits updates /T titles and attaches /Pg on newly added nodes", async () => {
+  const doc = await PDFDocument.create();
+  doc.addPage([612, 792]);
+  doc.addPage([612, 792]);
+  const untagged = await doc.save();
+
+  const created = await applyStructTagEdits(untagged, {
+    adds: [
+      { parentPath: "", role: "H1", title: "Cover Heading", pageIdx: 0 },
+      { parentPath: "", role: "H2", title: "Sheet 2", pageIdx: 1 },
+    ],
+  });
+  assert.equal(created.updatedCount, 2);
+  let tree = await readStructTagTree(created.bytes);
+  assert.equal(tree[0]!.pgIndex, 0);
+  assert.equal(tree[1]!.pgIndex, 1);
+
+  const edited = await applyStructTagEdits(created.bytes, {
+    titleEdits: {
+      [tree[0]!.path]: "Updated Cover",
+      [tree[1]!.path]: "",
+    },
+  });
+  assert.equal(edited.updatedCount, 2);
+  tree = await readStructTagTree(edited.bytes);
+  assert.equal(tree[0]!.title, "Updated Cover");
+  assert.equal(tree[1]!.title, "");
 });

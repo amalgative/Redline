@@ -300,15 +300,15 @@ export async function setFieldValues(
       if (field instanceof PDFTextField) {
         field.setText(valueToSet);
       } else if (field instanceof PDFCheckBox) {
-        const on = /^(true|yes|on|1|checked)$/i.test(raw.trim());
+        const on = /^(true|yes|on|1|checked)$/i.test(valueToSet.trim());
         if (on) field.check();
         else field.uncheck();
       } else if (field instanceof PDFRadioGroup || field instanceof PDFDropdown) {
-        if (raw.trim() === "") {
+        if (valueToSet.trim() === "") {
           field.clear();
         } else {
           const options = field.getOptions();
-          const match = options.find((o) => o.toLowerCase() === raw.trim().toLowerCase());
+          const match = options.find((o) => o.toLowerCase() === valueToSet.trim().toLowerCase());
           if (!match) {
             // ⚠ pdf-lib will store an unlisted value; a viewer then shows a
             // blank field, which reads as "the fill did not work".
@@ -318,12 +318,12 @@ export async function setFieldValues(
           field.select(match);
         }
       } else if (field instanceof PDFOptionList) {
-        if (raw.trim() === "") {
+        if (valueToSet.trim() === "") {
           field.clear();
         } else {
           const options = field.getOptions();
-          if (field.isMultiselect() && raw.includes(",")) {
-            const parts = raw.split(",").map((s) => s.trim()).filter(Boolean);
+          if (field.isMultiselect() && valueToSet.includes(",")) {
+            const parts = valueToSet.split(",").map((s) => s.trim()).filter(Boolean);
             const matched: string[] = [];
             let bad = false;
             for (const part of parts) {
@@ -338,7 +338,7 @@ export async function setFieldValues(
             if (bad) continue;
             field.select(matched);
           } else {
-            const match = options.find((o) => o.toLowerCase() === raw.trim().toLowerCase());
+            const match = options.find((o) => o.toLowerCase() === valueToSet.trim().toLowerCase());
             if (!match) {
               skipped.push({ name, reason: `not one of its options: ${options.join(", ")}` });
               continue;
@@ -570,6 +570,7 @@ function applyFormattingAndCalculations(
             for (const k of Object.keys(next)) {
               if (next[k] !== before[k]) anyChanged = true;
             }
+            if (res.recalculateRequested) anyChanged = true;
           }
         }
       }
@@ -633,13 +634,17 @@ function applyFormattingAndCalculations(
 
 /**
  * Re-apply declarative formats and recompute calculated text fields across
- * the document, returning updated PDF bytes.
+ * the document, returning updated PDF bytes plus any AcroJS `alerts` and `uiPatches`.
  */
-export async function recalculateFormFields(pdf: ArrayBuffer): Promise<Uint8Array> {
+export async function recalculateFormFieldsWithResult(pdf: ArrayBuffer): Promise<{
+  bytes: Uint8Array;
+  alerts: string[];
+  uiPatches: Record<string, FieldUiPatch>;
+}> {
   await assertNotSigned(pdf, "Recalculating form fields");
   const doc = await PDFDocument.load(pdf, { updateMetadata: false, throwOnInvalidObject: false });
-  applyFormattingAndCalculations(doc, new Set());
-  return doc.save();
+  const { alerts, uiPatches } = applyFormattingAndCalculations(doc, new Set());
+  return { bytes: await doc.save(), alerts, uiPatches };
 }
 
 /**

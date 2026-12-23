@@ -199,3 +199,58 @@ export function parseToolbarBundle(
   }
   return { ok: true, patch };
 }
+
+export const MARKUP_VIEWS_BUNDLE_FORMAT = "amalgative.markupViews.v1";
+
+export interface MarkupViewsBundlePayload {
+  views: unknown[];
+  customColumns?: unknown[];
+}
+
+/** Serialize Markups List saved views (and optional custom column definitions) as `.amviews.json`. */
+export function serializeMarkupViewsBundle(
+  views: readonly unknown[],
+  customColumns?: readonly unknown[],
+): string {
+  return JSON.stringify(
+    {
+      format: MARKUP_VIEWS_BUNDLE_FORMAT,
+      exportedAt: new Date().toISOString(),
+      views,
+      ...(customColumns && customColumns.length > 0 ? { customColumns } : {}),
+    },
+    null,
+    2,
+  );
+}
+
+/** Parse and minimally validate an `.amviews.json` saved-views bundle. */
+export function parseMarkupViewsBundle(
+  raw: string,
+): { ok: true; payload: MarkupViewsBundlePayload } | { ok: false; error: string } {
+  let obj: unknown;
+  try {
+    obj = JSON.parse(raw);
+  } catch {
+    return { ok: false, error: "File is not valid JSON." };
+  }
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+    return { ok: false, error: "Invalid saved-views bundle format." };
+  }
+  const rec = obj as Record<string, unknown>;
+  if (rec.format !== MARKUP_VIEWS_BUNDLE_FORMAT) {
+    return { ok: false, error: `Expected format "${MARKUP_VIEWS_BUNDLE_FORMAT}".` };
+  }
+  if (!Array.isArray(rec.views)) {
+    return { ok: false, error: "Saved-views bundle is missing a views array." };
+  }
+  const views = rec.views.filter(
+    (v) => v && typeof v === "object" && typeof (v as Record<string, unknown>).id === "string" && typeof (v as Record<string, unknown>).name === "string",
+  );
+  const customColumns = Array.isArray(rec.customColumns)
+    ? rec.customColumns.filter(
+        (c) => c && typeof c === "object" && typeof (c as Record<string, unknown>).id === "string",
+      )
+    : undefined;
+  return { ok: true, payload: { views, ...(customColumns ? { customColumns } : {}) } };
+}

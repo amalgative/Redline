@@ -53,7 +53,8 @@ async function openViews() {
     const m = document.querySelector(".mk-views-menu");
     const text = (el) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
     return {
-      views: [...m.querySelectorAll(".mk-views-item")].map((it) => ({ name: text(it.querySelector(".mk-views-apply")).replace(/^[✓•]\s*/, ""), state: it.getAttribute("data-view-state") })),
+      views: [...m.querySelectorAll('.mk-views-item:not([data-testid^="mk-builtin-view-"])')].map((it) => ({ name: text(it.querySelector(".mk-views-apply")).replace(/^[✓•]\s*/, ""), state: it.getAttribute("data-view-state") })),
+      builtins: m.querySelectorAll('[data-testid^="mk-builtin-view-"]').length,
       none: text(m.querySelector(".mk-views-none")),
       footer: [...m.querySelectorAll(".mk-cols-addbtn")].map(text),
     };
@@ -73,7 +74,7 @@ async function saveAs(name) {
 }
 const applyView = async (name) => {
   await openViews();
-  await page.locator(".mk-views-menu .mk-views-apply", { hasText: name }).click();
+  await page.locator('.mk-views-menu .mk-views-item:not([data-testid^="mk-builtin-view-"]) .mk-views-apply', { hasText: name }).click();
   await page.waitForTimeout(500);
 };
 const groupBy = async (label) => {
@@ -100,7 +101,7 @@ const stored = () =>
 
 d.check((await viewsBtn.count()) === 1 && (await viewsBtn.isVisible()), "the list's header has a Saved views button");
 const empty = await openViews();
-d.check(empty.views.length === 0 && empty.none === "No saved views yet." && empty.footer.includes("Save view as…"), `with none saved the menu says so and offers to save one (${JSON.stringify(empty)})`);
+d.check(empty.builtins >= 5 && empty.views.length === 0 && empty.none === "No saved views yet." && empty.footer.includes("Save view as…"), `with none saved the menu shows ${empty.builtins} built-ins, says no saved views yet, and offers to save one (${JSON.stringify(empty)})`);
 await closeViews();
 const start = await list();
 d.check(start.headers.includes("Author") && start.groups.length === 0 && start.subjects.length === 3, `the control: Author showing, no grouping, three rows (${JSON.stringify(start.headers)})`);

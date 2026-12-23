@@ -1490,7 +1490,16 @@ body {
   color: var(--text-dim);
   font-variant-numeric: tabular-nums;
   padding-inline: 8px;
+  border: 0;
   border-inline-start: 1px solid var(--border);
+  background: transparent;
+}
+.sb-pagesize:hover {
+  color: var(--text);
+  background: var(--bg-elev);
+}
+.sb-pagesize--mixed {
+  color: var(--accent);
 }
 
 @media (max-width: 860px) {

@@ -79,6 +79,21 @@ export interface AmbdViewRaw {
   name?: string;
   kind?: string;
   type?: string;
+  level?: string;
+  underlayLevelId?: string;
+  elevationDirection?: "north" | "south" | "east" | "west";
+  pocheStyle?: string;
+  cropBox?: { minX: number; minY: number; maxX: number; maxY: number };
+  sectionCut?: { start: { x: number; y: number }; end: { x: number; y: number }; depth?: number; flip?: boolean };
+  viewRange?: { topMm?: number; cutPlaneMm?: number; bottomMm?: number; viewDepthMm?: number };
+}
+
+export interface AmbdSectionViewSummary {
+  id: string;
+  name: string;
+  axis: "x" | "z";
+  cutCoordM: number;
+  flip: boolean;
 }
 
 export interface AmbdWorksetRaw {
@@ -114,7 +129,14 @@ export interface AmbdWorksetSummary {
 export interface AmbdRawDocument {
   version?: number;
   name?: string;
-  project?: { name?: string; number?: string };
+  project?: {
+    name?: string;
+    number?: string;
+    cutPocheDefault?: "none" | "solid" | "hatch";
+    sharedCoordinates?: { trueNorthDeg?: number; crsName?: string; [k: string]: unknown };
+    boundaryRule?: unknown;
+    stairRuleSet?: unknown;
+  };
   levels?: AmbdLevel[];
   grids?: AmbdGrid[];
   types?: AmbdType[];
@@ -143,6 +165,8 @@ export interface AmbdReadResult {
   warnings: string[];
   cdSheets?: AmbdCdSheetSummary[];
   worksets?: AmbdWorksetSummary[];
+  sectionViews?: AmbdSectionViewSummary[];
+  specItemCount?: number;
 }
 
 export interface AmbdReadError {
@@ -224,6 +248,9 @@ function typeValueMap(type?: AmbdType): Record<string, unknown> | undefined {
 interface AmbdLayerSpec {
   material?: string;
   thickness?: number;
+  function?: string;
+  priority?: number;
+  specItemId?: string;
 }
 
 function parseLayers(raw: unknown): AmbdLayerSpec[] {
@@ -243,6 +270,9 @@ function parseLayers(raw: unknown): AmbdLayerSpec[] {
     out.push({
       material: typeof rec.material === "string" ? rec.material : undefined,
       thickness: typeof rec.thickness === "number" && Number.isFinite(rec.thickness) ? rec.thickness : undefined,
+      function: typeof rec.function === "string" ? rec.function : undefined,
+      priority: typeof rec.priority === "number" && Number.isFinite(rec.priority) ? rec.priority : undefined,
+      specItemId: typeof rec.specItemId === "string" && rec.specItemId.trim() ? rec.specItemId.trim() : undefined,
     });
   }
   return out;
@@ -856,16 +886,85 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
       if (wallLenMm > 20) {
         const ux = hdx / wallLenMm;
         const uy = hdy / wallLenMm;
+        const nx = -uy;
+        const ny = ux;
         const distMm =
           typeof el.parameters?.distance === "number" && Number.isFinite(el.parameters.distance)
             ? el.parameters.distance
             : wallLenMm / 2;
         const wMm = numParam(el.parameters, typeVals, ["width", "length"], catKey === "window" ? 1200 : 900);
-        const leafMm = Math.max(45, thicknessMm * 0.35);
         const cx = hsx + ux * distMm;
         const cy = hsy + uy * distMm;
-        const m = buildSegmentMesh(cx - ux * (wMm / 2), cy - uy * (wMm / 2), cx + ux * (wMm / 2), cy + uy * (wMm / 2), leafMm, baseY, topY);
-        if (m) chunks.push(m);
+        const x0 = cx - ux * (wMm / 2);
+        const y0 = cy - uy * (wMm / 2);
+        const x1 = cx + ux * (wMm / 2);
+        const y1 = cy + uy * (wMm / 2);
+        const flipHand = el.parameters?.flipHand === true;
+        const flipFacing = el.parameters?.flipFacing === true;
+        const frameW = 55;
+        const frameDepth = Math.max(85, thicknessMm * 0.6);
+
+        if (catKey === "window") {
+          const glassMm = Math.max(20, thicknessMm * 0.16);
+          const m = buildSegmentMesh(x0 + ux * frameW, y0 + uy * frameW, x1 - ux * frameW, y1 - uy * frameW, glassMm, baseY + 0.04, Math.max(baseY + 0.08, topY - 0.04));
+          if (m) chunks.push(m);
+          const frameChunks: { positions: Float32Array; normals: Float32Array; indices: Uint32Array }[] = [];
+          const fLeft = buildSegmentMesh(x0, y0, x0 + ux * frameW, y0 + uy * frameW, frameDepth, baseY, topY);
+          const fRight = buildSegmentMesh(x1 - ux * frameW, y1 - uy * frameW, x1, y1, frameDepth, baseY, topY);
+          const fHead = buildSegmentMesh(x0, y0, x1, y1, frameDepth, Math.max(baseY, topY - 0.055), topY);
+          const fSill = buildSegmentMesh(x0 + nx * 18, y0 + ny * 18, x1 + nx * 18, y1 + ny * 18, frameDepth + 45, baseY, baseY + 0.055);
+          if (fLeft) frameChunks.push(fLeft);
+          if (fRight) frameChunks.push(fRight);
+          if (fHead) frameChunks.push(fHead);
+          if (fSill) frameChunks.push(fSill);
+          if (wMm >= 1000) {
+            const mull = buildSegmentMesh(cx - ux * 22, cy - uy * 22, cx + ux * 22, cy + uy * 22, frameDepth * 0.72, baseY + 0.04, topY - 0.04);
+            if (mull) frameChunks.push(mull);
+          }
+          if (heightMm >= 1400) {
+            const trY = baseY + (topY - baseY) * 0.68;
+            const tr = buildSegmentMesh(x0 + ux * frameW, y0 + uy * frameW, x1 - ux * frameW, y1 - uy * frameW, frameDepth * 0.72, trY - 0.022, trY + 0.022);
+            if (tr) frameChunks.push(tr);
+          }
+          if (frameChunks.length) {
+            extraParts.push({ chunks: frameChunks, color: [0.34, 0.36, 0.40], opacity: 1, suffix: "Frame" });
+          }
+        } else {
+          const leafMm = Math.max(42, thicknessMm * 0.28);
+          const faceOffset = (flipFacing ? -1 : 1) * Math.min(20, thicknessMm * 0.12);
+          const lx0 = x0 + ux * frameW + nx * faceOffset;
+          const ly0 = y0 + uy * frameW + ny * faceOffset;
+          const lx1 = x1 - ux * frameW + nx * faceOffset;
+          const ly1 = y1 - uy * frameW + ny * faceOffset;
+          const leaf = buildSegmentMesh(lx0, ly0, lx1, ly1, leafMm, baseY + 0.014, Math.max(baseY + 0.05, topY - 0.05));
+          if (leaf) chunks.push(leaf);
+
+          const frameChunks: { positions: Float32Array; normals: Float32Array; indices: Uint32Array }[] = [];
+          const fLeft = buildSegmentMesh(x0, y0, x0 + ux * frameW, y0 + uy * frameW, frameDepth, baseY, topY);
+          const fRight = buildSegmentMesh(x1 - ux * frameW, y1 - uy * frameW, x1, y1, frameDepth, baseY, topY);
+          const fHead = buildSegmentMesh(x0, y0, x1, y1, frameDepth, Math.max(baseY, topY - 0.055), topY);
+          const thresh = buildSegmentMesh(x0, y0, x1, y1, frameDepth + 20, baseY, baseY + 0.014);
+          if (fLeft) frameChunks.push(fLeft);
+          if (fRight) frameChunks.push(fRight);
+          if (fHead) frameChunks.push(fHead);
+          if (thresh) frameChunks.push(thresh);
+          if (frameChunks.length) {
+            extraParts.push({ chunks: frameChunks, color: [0.30, 0.31, 0.34], opacity: 1, suffix: "Frame" });
+          }
+
+          const latchOffset = flipHand ? frameW + 70 : wMm - frameW - 70;
+          const hx = x0 + ux * latchOffset + nx * faceOffset;
+          const hy = y0 + uy * latchOffset + ny * faceOffset;
+          const hz = baseY + Math.min(1.0, (topY - baseY) * 0.48);
+          const handleChunks: { positions: Float32Array; normals: Float32Array; indices: Uint32Array }[] = [];
+          const hExt = buildSegmentMesh(hx - ux * 45 + nx * (leafMm * 0.65), hy - uy * 45 + ny * (leafMm * 0.65), hx + ux * 45 + nx * (leafMm * 0.65), hy + uy * 45 + ny * (leafMm * 0.65), 22, hz - 0.015, hz + 0.015);
+          const hInt = buildSegmentMesh(hx - ux * 45 - nx * (leafMm * 0.65), hy - uy * 45 - ny * (leafMm * 0.65), hx + ux * 45 - nx * (leafMm * 0.65), hy + uy * 45 - ny * (leafMm * 0.65), 22, hz - 0.015, hz + 0.015);
+          if (hExt) handleChunks.push(hExt);
+          if (hInt) handleChunks.push(hInt);
+          if (handleChunks.length) {
+            extraParts.push({ chunks: handleChunks, color: [0.76, 0.78, 0.80], opacity: 1, suffix: "Hardware" });
+          }
+        }
         areaM2 = (wMm / 1000) * (heightMm / 1000);
       }
     } else if (loc?.start && loc?.end) {
@@ -954,6 +1053,26 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
       } else {
         const m = buildSegmentMesh(sx, sy, ex, ey, thicknessMm, baseY, topY);
         if (m) chunks.push(m);
+        // Draft 0.9.19 multi-layer wall finish veneers (extSkin / intSkin, 4 mm).
+        if (catKey === "wall" && layers.length >= 2 && segLenMm > 20) {
+          const extMat = layers[0]?.material;
+          const intMat = layers[layers.length - 1]?.material;
+          if (extMat && intMat && extMat !== intMat) {
+            const nx = -segDy / segLenMm;
+            const ny = segDx / segLenMm;
+            const off = thicknessMm / 2 + 2;
+            const extCol = materialColorForKeyword(extMat)?.color;
+            const intCol = materialColorForKeyword(intMat)?.color;
+            if (extCol) {
+              const extMesh = buildSegmentMesh(sx + nx * off, sy + ny * off, ex + nx * off, ey + ny * off, 4, baseY, topY);
+              if (extMesh) extraParts.push({ chunks: [extMesh], color: extCol, opacity: 1, suffix: "ExtFinish" });
+            }
+            if (intCol) {
+              const intMesh = buildSegmentMesh(sx - nx * off, sy - ny * off, ex - nx * off, ey - ny * off, 4, baseY, topY);
+              if (intMesh) extraParts.push({ chunks: [intMesh], color: intCol, opacity: 1, suffix: "IntFinish" });
+            }
+          }
+        }
       }
     } else if (loc?.kind === "arc" && loc.center && typeof loc.radius === "number") {
       const steps = 12;
@@ -1031,6 +1150,14 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
     const { color, opacity } = categoryColor(cat, el.parameters, typeVals, type?.name, layers);
     const phase = el.phase || el.phaseCreated || (typeof el.parameters?.phase === "string" ? el.parameters.phase : "");
 
+    const resolvedSpecItemId =
+      (typeof el.parameters?.specItemId === "string" && el.parameters.specItemId.trim()) ||
+      (typeof typeVals?.specItemId === "string" && typeVals.specItemId.trim()) ||
+      layers.find((l) => l.specItemId)?.specItemId ||
+      "";
+    const uValue = typeof typeVals?.uValue === "number" && Number.isFinite(typeVals.uValue) ? typeVals.uValue : undefined;
+    const rValue = typeof typeVals?.rValue === "number" && Number.isFinite(typeVals.rValue) ? typeVals.rValue : undefined;
+    const fireRatingHours = typeof typeVals?.fireRatingHours === "number" && Number.isFinite(typeVals.fireRatingHours) ? typeVals.fireRatingHours : undefined;
     const props: Record<string, string | number | boolean> = {
       Category: cat,
       ...(type?.name ? { ObjectType: type.name } : {}),
@@ -1039,6 +1166,10 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
       ...(lengthM > 0 ? { Length: Number(lengthM.toFixed(3)) } : {}),
       ...(areaM2 > 0 ? { Area: Number(areaM2.toFixed(3)) } : {}),
       Height: Number((heightMm / 1000).toFixed(3)),
+      ...(uValue !== undefined ? { uValue } : {}),
+      ...(rValue !== undefined ? { rValue } : {}),
+      ...(fireRatingHours !== undefined ? { fireRatingHours } : {}),
+      ...(resolvedSpecItemId ? { SpecItemId: resolvedSpecItemId } : {}),
     };
     const memberWorkset = raw.worksets?.find(
       (ws) => Array.isArray(ws.elementIds) && ws.elementIds.includes(el.id),
@@ -1131,7 +1262,34 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
       elementCount: Array.isArray(w.elementIds) ? w.elementIds.length : 0,
     }));
 
-  const rootChildren = [...levelNodes.values()].sort((a, b) => a.label.localeCompare(b.label));
+  const sectionViews: AmbdSectionViewSummary[] = [];
+  for (const v of raw.views ?? []) {
+    const sc = v.sectionCut;
+    if (!sc?.start || !sc?.end || !v.id) continue;
+    const dx = Math.abs((sc.end.x ?? 0) - (sc.start.x ?? 0));
+    const dy = Math.abs((sc.end.y ?? 0) - (sc.start.y ?? 0));
+    const axis: "x" | "z" = dx >= dy ? "z" : "x";
+    const cutCoordM = axis === "z"
+      ? Number((((sc.start.y ?? 0) + (sc.end.y ?? 0)) / 2000).toFixed(3))
+      : Number((((sc.start.x ?? 0) + (sc.end.x ?? 0)) / 2000).toFixed(3));
+    sectionViews.push({
+      id: v.id,
+      name: v.name || `Section ${sectionViews.length + 1}`,
+      axis,
+      cutCoordM,
+      flip: Boolean(sc.flip),
+    });
+  }
+  const specItemCount =
+    raw.spec && typeof raw.spec === "object" && Array.isArray((raw.spec as { items?: unknown[] }).items)
+      ? (raw.spec as { items: unknown[] }).items.length
+      : 0;
+
+  const rootChildren = [...levelNodes.values()].sort((a, b) => {
+    const ea = typeof a.properties.Elevation === "number" ? a.properties.Elevation : Number.POSITIVE_INFINITY;
+    const eb = typeof b.properties.Elevation === "number" ? b.properties.Elevation : Number.POSITIVE_INFINITY;
+    return ea !== eb ? ea - eb : a.label.localeCompare(b.label);
+  });
   const root: BimNode = {
     id: "ambd:project",
     label: projectName,
@@ -1144,6 +1302,9 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
       ...(cdSheets.length > 0 ? { Sheets: cdSheets.length } : {}),
       ...(raw.views?.length ? { Views: raw.views.length } : {}),
       ...(worksets.length > 0 ? { Worksets: worksets.length } : {}),
+      ...(specItemCount > 0 ? { SpecItems: specItemCount } : {}),
+      ...(raw.project?.cutPocheDefault ? { CutPoche: raw.project.cutPocheDefault } : {}),
+      ...(typeof raw.project?.sharedCoordinates?.trueNorthDeg === "number" ? { TrueNorthDeg: raw.project.sharedCoordinates.trueNorthDeg } : {}),
     },
     extraKeysDropped: 0,
   };
@@ -1164,5 +1325,7 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
     warnings,
     ...(cdSheets.length > 0 ? { cdSheets } : {}),
     ...(worksets.length > 0 ? { worksets } : {}),
+    ...(sectionViews.length > 0 ? { sectionViews } : {}),
+    ...(specItemCount > 0 ? { specItemCount } : {}),
   };
 }

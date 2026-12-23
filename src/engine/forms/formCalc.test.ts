@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  detectCalcOrderCycles,
   evaluateCalculations,
   formatFieldValue,
   orderCalculatedFields,
@@ -120,4 +121,24 @@ test("orderCalculatedFields topologically sorts declarative + custom script depe
     ["Sub", { calc: { op: "SUM", sources: ["A", "B"] } }],
   ]);
   assert.deepEqual(orderCalculatedFields(afDep), ["Sub", "Total"]);
+});
+
+test("detectCalcOrderCycles identifies self-references and mutual cycles only", () => {
+  const acyclic = new Map<string, FieldActionSpec>([
+    ["Sub", { calc: { op: "SUM", sources: ["A", "B"] } }],
+    ["Total", { calc: { op: "SUM", sources: ["Sub", "Tax"] } }],
+  ]);
+  assert.deepEqual(detectCalcOrderCycles(acyclic), []);
+
+  const cyclic = new Map<string, FieldActionSpec>([
+    ["Self", { calc: { op: "SUM", sources: ["Self", "A"] } }],
+    ["X", { calculateJs: 'event.value = this.getField("Y").value;' }],
+    ["Y", { calculateJs: 'event.value = this.getField("X").value;' }],
+    ["Downstream", { calculateJs: 'event.value = this.getField("X").value + 1;' }],
+  ]);
+  const found = new Set(detectCalcOrderCycles(cyclic));
+  assert.equal(found.has("Self"), true);
+  assert.equal(found.has("X"), true);
+  assert.equal(found.has("Y"), true);
+  assert.equal(found.has("Downstream"), false);
 });

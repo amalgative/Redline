@@ -45,10 +45,10 @@ import { PanelMenu, actionItem, uiItem, usePanelMenu } from "./panelMenu";
 import { useCollabStore } from "../useCollabSession";
 import { currentAuthor, useAuthorStore } from "../../state/authorStore";
 import type { MarkupCustomColumn, MarkupCustomColumnType } from "../../engine/settings/schema";
-import { evaluateCustomColumn, formatCustomNumber } from "../../engine/scene/customColumns";
+import { evaluateCustomColumn, formatCustomNumber, validateFormula } from "../../engine/scene/customColumns";
 import { labelPatch, markupLabel } from "../../engine/scene/markupLabel";
 import { displayRows, groupRows } from "./markupGroups";
-import { arrangementOf, removeView, saveView, updateView, type ListArrangement, type MarkupListView } from "./markupViews";
+import { arrangementOf, removeView, renameView, saveView, updateView, type ListArrangement, type MarkupListView } from "./markupViews";
 import {
   PICKUP_STATUS_BACK_CHECKED,
   PICKUP_STATUS_FOR_PICKUP,
@@ -80,6 +80,7 @@ import { buildCollabHandoffUrls } from "../../engine/interop/collabHandoff";
 import { currentHuddleSession, useHuddleStore } from "../huddleSession";
 import { currentPlanroomSession, usePlanroomStore } from "../planroomSession";
 import { computeVirtualWindow } from "../../engine/ui/virtualWindow";
+import { parseMarkupViewsBundle, serializeMarkupViewsBundle } from "../../engine/settings/workspaceBundles";
 export { addReply, canEditReply, deleteReply, editReply, replyRows };
 /**
  * Markups List — the "object database" (spec §2.0 bottom sheet, §1.0). A
@@ -380,6 +381,17 @@ export function MarkupsListPanel() {
   const [batchSubject, setBatchSubject] = useState("");
   const [batchCostCode, setBatchCostCode] = useState("");
   const [batchAssignee, setBatchAssignee] = useState("");
+  const [batchCustomCol, setBatchCustomCol] = useState("");
+  const [batchCustomVal, setBatchCustomVal] = useState("");
+  const [editingCustomColId, setEditingCustomColId] = useState<string | null>(null);
+  const [editColDraft, setEditColDraft] = useState<{
+    name: string;
+    formula: string;
+    unit: string;
+    decimals: string;
+    currency: boolean;
+    includeInTotal: boolean;
+  }>({ name: "", formula: "", unit: "", decimals: "2", currency: false, includeInTotal: true });
   const [search, setSearch] = useState("");
   const [conflictsOnly, setConflictsOnly] = useState(false);
   const conflictMarkups = useMemo(() => markups.filter(isSlipConflictMarkup), [markups]);
@@ -404,6 +416,7 @@ export function MarkupsListPanel() {
     ...(statusFilter ? { statusFilter } : {}),
     ...(uncheckedOnly ? { uncheckedOnly: true } : {}),
     ...(measurementsOnly ? { measurementsOnly: true } : {}),
+    ...(Object.keys(colWidths).length > 0 ? { colWidths } : {}),
   };
   const writeViews = (views: MarkupListView[], active: string | null) =>
     useSettingsStore.getState().update((st) => ({ ...st, markupListViews: views, markupListActiveView: active }));
@@ -422,6 +435,36 @@ export function MarkupsListPanel() {
     if (r.id) writeViews(r.views, r.id);
   };
   const deleteView = (v: MarkupListView) => writeViews(removeView(listViews, v.id), activeViewId === v.id ? null : activeViewId);
+  const exportViewsBundle = () => {
+    const json = serializeMarkupViewsBundle(listViews, customCols);
+    void saveTextViaPicker("markups-views.amviews.json", "json", json, "application/json");
+  };
+  const importViewsBundle = () => {
+    void (async () => {
+      try {
+        const buf = await pickBinaryFile(".json,.amviews.json,application/json");
+        if (!buf) return;
+        const raw = new TextDecoder().decode(new Uint8Array(buf));
+        const res = parseMarkupViewsBundle(raw);
+        if (!res.ok) {
+          useAppStore.getState().setError(res.error);
+          return;
+        }
+        const incomingViews = res.payload.views as MarkupListView[];
+        const incomingCols = (res.payload.customColumns ?? []) as MarkupCustomColumn[];
+        useSettingsStore.getState().update((st) => {
+          const existingIds = new Set(st.markupListViews.map((v) => v.id));
+          const mergedViews = [...st.markupListViews, ...incomingViews.filter((v) => !existingIds.has(v.id))];
+          const existingColIds = new Set(st.markupCustomColumns.map((c) => c.id));
+          const mergedCols = [...st.markupCustomColumns, ...incomingCols.filter((c) => !existingColIds.has(c.id))];
+          return { ...st, markupListViews: mergedViews, markupCustomColumns: mergedCols };
+        });
+        useAppStore.getState().setNotice(`Imported ${incomingViews.length} view${incomingViews.length === 1 ? "" : "s"}.`);
+      } catch (e) {
+        useAppStore.getState().setError(e instanceof Error ? e.message : String(e));
+      }
+    })();
+  };
   // ⚠ Nothing here applies a view at start. The list reopens AS IT WAS LEFT, saved view or
   // not — `markupListMemory.ts`, started by the app — and the menu's ✓ or • then says how
   // that compares with the view last chosen.
@@ -577,9 +620,9 @@ export function MarkupsListPanel() {
     setEditing({ id: m.id, col, ids });
   };
   /** A custom column made from the list's own column menu — created AND shown. */
-  const addCustomColumn = (name: string, type: MarkupCustomColumnType = "text") => {
+  const addCustomColumn = (name: string, type: MarkupCustomColumnType = "text", formula?: string) => {
     const id = crypto.randomUUID();
-    const nextCol: MarkupCustomColumn = { id, name, type };
+    const nextCol: MarkupCustomColumn = { id, name, type, ...(formula ? { formula } : {}) };
     useSettingsStore.getState().update((st) => ({ ...st, markupCustomColumns: [...st.markupCustomColumns, nextCol] }));
     setColVis(`custom:${id}`, true);
   };
@@ -1014,6 +1057,23 @@ export function MarkupsListPanel() {
       ...(customIdOf(c)
         ? [
             { label: "Rename Column", separatorBefore: true, onClick: () => setRenamingCol(c.id) },
+            {
+              label: "Edit Column / Formula…",
+              onClick: () => {
+                const cid = customIdOf(c);
+                const def = cid ? customCols.find((x) => x.id === cid) : undefined;
+                if (!def) return;
+                setEditingCustomColId(def.id);
+                setEditColDraft({
+                  name: def.name ?? "",
+                  formula: def.formula ?? "",
+                  unit: def.unit ?? "",
+                  decimals: def.decimals !== undefined ? String(def.decimals) : "2",
+                  currency: Boolean(def.currency),
+                  includeInTotal: def.includeInTotal !== false,
+                });
+              },
+            },
             { label: "Delete Column", onClick: () => void deleteColumn(c) },
           ]
         : []),
@@ -1721,11 +1781,115 @@ export function MarkupsListPanel() {
               <option key={l.id} value={l.id}>{l.name}</option>
             ))}
           </select>
+          {customCols.some((c) => (c.type ?? "text") !== "formula") && (
+            <>
+              <select
+                className="pnl-select"
+                data-testid="mk-batch-custom-col"
+                aria-label="Batch custom column"
+                value={batchCustomCol}
+                onChange={(e) => setBatchCustomCol(e.target.value)}
+              >
+                <option value="">Custom field…</option>
+                {customCols
+                  .filter((c) => (c.type ?? "text") !== "formula")
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>{c.name || "(unnamed)"}</option>
+                  ))}
+              </select>
+              {batchCustomCol && (
+                <input
+                  type="text"
+                  className="pnl-inp"
+                  data-testid="mk-batch-custom-val"
+                  placeholder="Value…"
+                  aria-label="Batch custom field value"
+                  value={batchCustomVal}
+                  onChange={(e) => setBatchCustomVal(e.target.value)}
+                />
+              )}
+            </>
+          )}
+          <input
+            type="color"
+            data-testid="mk-batch-stroke-color"
+            aria-label="Batch stroke color"
+            title="Apply stroke color to selected unlocked markups"
+            defaultValue="#ef4a4a"
+            style={{ width: 24, height: 22, padding: 0, border: "1px solid var(--border)", background: "transparent", cursor: "pointer" }}
+            onChange={(e) => {
+              const color = e.target.value;
+              const lm = layerMap(scene.layers);
+              const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
+              modifyMany(unlocked, (m) => ({ ...m, strokeColor: color }));
+            }}
+          />
+          <input
+            type="color"
+            data-testid="mk-batch-fill-color"
+            aria-label="Batch fill color"
+            title="Apply fill color to selected unlocked markups"
+            defaultValue="#3b82f6"
+            style={{ width: 24, height: 22, padding: 0, border: "1px solid var(--border)", background: "transparent", cursor: "pointer" }}
+            onChange={(e) => {
+              const color = e.target.value;
+              const lm = layerMap(scene.layers);
+              const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
+              modifyMany(unlocked, (m) => ({ ...m, fillColor: color }));
+            }}
+          />
+          <select
+            className="pnl-select"
+            data-testid="mk-batch-opacity"
+            aria-label="Batch opacity"
+            defaultValue="__keep__"
+            onChange={(e) => {
+              const val = e.target.value;
+              if (val === "__keep__") return;
+              const op = Number(val);
+              const lm = layerMap(scene.layers);
+              const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
+              modifyMany(unlocked, (m) => ({ ...m, strokeOpacity: op, fillOpacity: op }));
+              e.target.value = "__keep__";
+            }}
+          >
+            <option value="__keep__">Opacity…</option>
+            <option value="1">100%</option>
+            <option value="0.75">75%</option>
+            <option value="0.5">50%</option>
+            <option value="0.25">25%</option>
+          </select>
+          <button
+            type="button"
+            className="tool"
+            data-testid="mk-batch-check"
+            title="Check selected unlocked markups"
+            onClick={() => {
+              const lm = layerMap(scene.layers);
+              const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
+              modifyMany(unlocked, (m) => ({ ...m, checked: true }));
+            }}
+          >
+            Check
+          </button>
+          <button
+            type="button"
+            className="tool"
+            data-testid="mk-batch-uncheck"
+            title="Uncheck selected unlocked markups"
+            onClick={() => {
+              const lm = layerMap(scene.layers);
+              const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
+              modifyMany(unlocked, (m) => ({ ...m, checked: false }));
+            }}
+          >
+            Uncheck
+          </button>
           <button
             type="button"
             className="tool"
             data-testid="mk-batch-apply"
-            disabled={!batchSubject.trim() && !batchCostCode.trim() && !batchAssignee.trim()}
+            disabled={!batchSubject.trim() && !batchCostCode.trim() && !batchAssignee.trim() && !(batchCustomCol && batchCustomVal.trim())}
             onClick={() => {
               const lm = layerMap(scene.layers);
               const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
@@ -1733,6 +1897,8 @@ export function MarkupsListPanel() {
               const subj = batchSubject.trim();
               const cc = batchCostCode.trim();
               const assignee = batchAssignee.trim().replace(/^@+/, "");
+              const cCol = batchCustomCol;
+              const cVal = batchCustomVal.trim();
               modifyMany(unlocked, (m) => ({
                 ...m,
                 ...(subj ? { subject: subj } : {}),
@@ -1745,10 +1911,14 @@ export function MarkupsListPanel() {
                       },
                     }
                   : {}),
+                ...(cCol && cVal
+                  ? { custom: { ...(m.custom ?? {}), [cCol]: cVal } }
+                  : {}),
               }));
               setBatchSubject("");
               setBatchCostCode("");
               setBatchAssignee("");
+              setBatchCustomVal("");
             }}
           >
             Apply Batch
@@ -1779,6 +1949,107 @@ export function MarkupsListPanel() {
           </span>
         </div>
       )}
+      {editingCustomColId && (() => {
+        const def = customCols.find((c) => c.id === editingCustomColId);
+        if (!def) return null;
+        const isFormula = (def.type ?? "text") === "formula";
+        const isNum = isFormula || def.type === "number";
+        const fErr = isFormula && editColDraft.formula.trim() ? validateFormula(editColDraft.formula, customCols, def.id) : null;
+        return (
+          <div className="pnl-toolbar mk-batch-bar" data-testid="mk-col-editor">
+            <span className="hint"><strong>Edit Column</strong></span>
+            <input
+              type="text"
+              className="pnl-inp"
+              aria-label="Column name"
+              value={editColDraft.name}
+              onChange={(e) => setEditColDraft((d) => ({ ...d, name: e.target.value }))}
+            />
+            {isFormula && (
+              <input
+                type="text"
+                className="pnl-inp"
+                aria-label="Column formula"
+                placeholder="Formula (e.g. area * 12)"
+                value={editColDraft.formula}
+                onChange={(e) => setEditColDraft((d) => ({ ...d, formula: e.target.value }))}
+              />
+            )}
+            {isNum && (
+              <>
+                <input
+                  type="text"
+                  className="pnl-inp"
+                  aria-label="Column unit"
+                  placeholder="Unit"
+                  value={editColDraft.unit}
+                  onChange={(e) => setEditColDraft((d) => ({ ...d, unit: e.target.value }))}
+                />
+                <input
+                  type="number"
+                  min={0}
+                  max={6}
+                  className="pnl-inp dlg-num-xs"
+                  aria-label="Decimals"
+                  value={editColDraft.decimals}
+                  onChange={(e) => setEditColDraft((d) => ({ ...d, decimals: e.target.value }))}
+                />
+                <label className="pnl-check">
+                  <input
+                    type="checkbox"
+                    checked={editColDraft.currency}
+                    onChange={(e) => setEditColDraft((d) => ({ ...d, currency: e.target.checked }))}
+                  />
+                  $
+                </label>
+                <label className="pnl-check">
+                  <input
+                    type="checkbox"
+                    checked={editColDraft.includeInTotal}
+                    onChange={(e) => setEditColDraft((d) => ({ ...d, includeInTotal: e.target.checked }))}
+                  />
+                  Total
+                </label>
+              </>
+            )}
+            {fErr && <span className="hint warn">{fErr}</span>}
+            <button
+              type="button"
+              className="pnl-btn pnl-btn--sm"
+              disabled={Boolean(fErr) || !editColDraft.name.trim()}
+              onClick={() => {
+                const dec = Number(editColDraft.decimals);
+                useSettingsStore.getState().update((st) => ({
+                  ...st,
+                  markupCustomColumns: st.markupCustomColumns.map((c) =>
+                    c.id === def.id
+                      ? {
+                          ...c,
+                          name: editColDraft.name.trim(),
+                          ...(isFormula ? { formula: editColDraft.formula.trim() } : {}),
+                          ...(isNum
+                            ? {
+                                unit: editColDraft.unit.trim() || undefined,
+                                decimals: Number.isFinite(dec) ? Math.max(0, Math.min(6, Math.round(dec))) : 2,
+                                currency: editColDraft.currency ? (c.currency || "$") : undefined,
+                                includeInTotal: editColDraft.includeInTotal,
+                              }
+                            : {}),
+                        }
+                      : c,
+                  ),
+                }));
+                setEditingCustomColId(null);
+              }}
+            >
+              Save
+            </button>
+            <button type="button" className="tool" onClick={() => setEditingCustomColId(null)}>
+              Cancel
+            </button>
+          </div>
+        );
+      })()}
       <div className="mk-chip-bar" data-testid="mk-status-chips" role="group" aria-label="Status filters">
         {(
           [
@@ -1855,6 +2126,7 @@ export function MarkupsListPanel() {
                   isVisible={isVisible}
                   onToggle={(c) => setColVis(c.id, !isVisible(c))}
                   onAdd={addCustomColumn}
+                  formulaCols={customCols}
                 />
                 <ViewsMenu
                   views={listViews}
@@ -1864,6 +2136,9 @@ export function MarkupsListPanel() {
                   onSave={saveViewAs}
                   onUpdate={(v) => writeViews(updateView(listViews, v.id, liveArrangement), v.id)}
                   onDelete={deleteView}
+                  onRename={(v, nextName) => writeViews(renameView(listViews, v.id, nextName), activeViewId)}
+                  onExport={exportViewsBundle}
+                  onImport={importViewsBundle}
                 />
                 <Tooltip content={groupCol ? `Grouped by ${groupCol.label} — click to change` : "Group by"} placement="bottom">
                   <button

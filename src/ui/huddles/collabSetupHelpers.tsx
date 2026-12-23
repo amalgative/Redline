@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { discoverLanServers, hasTauri, type DiscoveredLanServer } from "../../ipc/commands";
 import { serverBase } from "../../ipc/huddleClient";
 import { buildCollabHandoffUrls } from "../../engine/interop/collabHandoff";
-import { encodeQrMatrix, qrToSvgPath } from "../../engine/interop/qrCode";
+import { encodeQrMatrix, qrToSvgPath, validateQrInviteUrl } from "../../engine/interop/qrCode";
 
 const HOST_CODE_PREFIX = "redline.hostCode:";
 
@@ -224,7 +224,8 @@ export function InviteCard({
   if (!code.trim()) return null;
 
   const { webUrl, appUrl } = buildCollabHandoffUrls({ kind, server, code });
-  const qr = encodeQrMatrix(webUrl);
+  const qrCheck = validateQrInviteUrl(webUrl);
+  const qr = qrCheck.ok ? encodeQrMatrix(webUrl) : null;
   const qrPath = qr ? qrToSvgPath(qr) : "";
 
   const copy = (label: string, text: string) => {

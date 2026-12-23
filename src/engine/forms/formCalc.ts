@@ -247,6 +247,77 @@ function cleanNumberText(n: number): string {
   return Object.is(fixed, -0) ? "0" : String(fixed);
 }
 
+function extractCalcRefs(spec: FieldActionSpec): Set<string> {
+  const refs = new Set<string>(spec.calc?.sources ?? []);
+  if (spec.calculateJs) {
+    const getFieldRe = /\bgetField\(\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')\s*\)/g;
+    const afCalcRe = /\bAFSimple_Calculate\(\s*["'][^"']*["']\s*,\s*(?:new\s+Array\(\s*([^)]*)\)|\[([^\]]*)\])/g;
+    const argNameRe = /"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'/g;
+    let m: RegExpExecArray | null;
+    while ((m = getFieldRe.exec(spec.calculateJs)) !== null) {
+      const ref = m[1] ?? m[2] ?? "";
+      if (ref) refs.add(ref);
+    }
+    while ((m = afCalcRe.exec(spec.calculateJs)) !== null) {
+      const argList = m[1] ?? m[2] ?? "";
+      let am: RegExpExecArray | null;
+      argNameRe.lastIndex = 0;
+      while ((am = argNameRe.exec(argList)) !== null) {
+        const ref = am[1] ?? am[2] ?? "";
+        if (ref) refs.add(ref);
+      }
+    }
+  }
+  return refs;
+}
+
+/**
+ * Return calculated field names participating in a self-reference or circular
+ * dependency cycle (`calc.sources` and `calculateJs` references).
+ */
+export function detectCalcOrderCycles(specs: ReadonlyMap<string, FieldActionSpec>): string[] {
+  const nodeSet = new Set<string>();
+  for (const [n, spec] of specs) {
+    if (spec.calc?.sources?.length || spec.calculateJs) nodeSet.add(n);
+  }
+  if (nodeSet.size === 0) return [];
+
+  const depsOf = new Map<string, string[]>();
+  const cycleNodes = new Set<string>();
+  for (const n of nodeSet) {
+    const refs = extractCalcRefs(specs.get(n)!);
+    const deps: string[] = [];
+    for (const dep of refs) {
+      if (dep === n) cycleNodes.add(n);
+      else if (nodeSet.has(dep)) deps.push(dep);
+    }
+    depsOf.set(n, deps);
+  }
+
+  // 0 = unvisited, 1 = on current DFS stack, 2 = done
+  const state = new Map<string, 0 | 1 | 2>();
+  const stack: string[] = [];
+  const visit = (n: string) => {
+    state.set(n, 1);
+    stack.push(n);
+    for (const dep of depsOf.get(n) ?? []) {
+      const st = state.get(dep) ?? 0;
+      if (st === 1) {
+        const idx = stack.indexOf(dep);
+        for (let i = idx; i < stack.length; i++) cycleNodes.add(stack[i]!);
+      } else if (st === 0) {
+        visit(dep);
+      }
+    }
+    stack.pop();
+    state.set(n, 2);
+  };
+  for (const n of nodeSet) {
+    if ((state.get(n) ?? 0) === 0) visit(n);
+  }
+  return [...cycleNodes];
+}
+
 /**
  * Topologically order calculated field names from dependency edges (`calc.sources`
  * and `getField("...")` references in `calculateJs`), honoring `coOrder` and falling
@@ -275,30 +346,8 @@ export function orderCalculatedFields(
     dependentsOf.set(n, new Set());
   }
 
-  const getFieldRe = /\bgetField\(\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')\s*\)/g;
-  const afCalcRe = /\bAFSimple_Calculate\(\s*["'][^"']*["']\s*,\s*(?:new\s+Array\(\s*([^)]*)\)|\[([^\]]*)\])/g;
-  const argNameRe = /"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'/g;
   for (const n of nodes) {
-    const spec = specs.get(n)!;
-    const refs = new Set<string>(spec.calc?.sources ?? []);
-    if (spec.calculateJs) {
-      let m: RegExpExecArray | null;
-      getFieldRe.lastIndex = 0;
-      while ((m = getFieldRe.exec(spec.calculateJs)) !== null) {
-        const ref = m[1] ?? m[2] ?? "";
-        if (ref) refs.add(ref);
-      }
-      afCalcRe.lastIndex = 0;
-      while ((m = afCalcRe.exec(spec.calculateJs)) !== null) {
-        const argList = m[1] ?? m[2] ?? "";
-        let am: RegExpExecArray | null;
-        argNameRe.lastIndex = 0;
-        while ((am = argNameRe.exec(argList)) !== null) {
-          const ref = am[1] ?? am[2] ?? "";
-          if (ref) refs.add(ref);
-        }
-      }
-    }
+    const refs = extractCalcRefs(specs.get(n)!);
     for (const dep of refs) {
       if (dep !== n && nodeSet.has(dep)) {
         depsOf.get(n)!.add(dep);

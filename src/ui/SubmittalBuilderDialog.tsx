@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { parseStudioBrandBundle } from "../engine/interop/studioBrand";
 import {
   OM_CATEGORY_LABELS,
   buildSubmittalPackage,
@@ -43,6 +44,7 @@ export function SubmittalBuilderDialog({ open, initialMode = "submittal", onDone
   const [includeBookmarks, setIncludeBookmarks] = useState(true);
   const [includeTransmittal, setIncludeTransmittal] = useState(false);
   const [txTo, setTxTo] = useState("");
+  const brandInputRef = useRef<HTMLInputElement>(null);
   const [txContract, setTxContract] = useState("");
   const [txAction, setTxAction] = useState<SubmittalReviewAction>("approved-as-noted");
   const [txComments, setTxComments] = useState("");
@@ -218,6 +220,36 @@ export function SubmittalBuilderDialog({ open, initialMode = "submittal", onDone
               onClick={() => setBinderMode("om-turnover")}
             >
               O&amp;M Turnover Binder
+            </button>
+            <input
+              ref={brandInputRef}
+              type="file"
+              accept=".json,.ambrand.json"
+              className="sr-only"
+              data-testid="submittal-brand-input"
+              onChange={(ev) => {
+                const f = ev.target.files?.[0];
+                ev.target.value = "";
+                if (!f) return;
+                void f.text().then((raw) => {
+                  const res = parseStudioBrandBundle(raw);
+                  if (!res.ok) {
+                    onError(res.error);
+                    return;
+                  }
+                  if (res.brand.firmName) setPreparedBy(res.brand.firmName);
+                  if (res.brand.titleBlockFooter && !txComments.trim()) setTxComments(res.brand.titleBlockFooter);
+                });
+              }}
+            />
+            <button
+              type="button"
+              className="pnl-btn2 pnl-btn2--sm"
+              data-testid="submittal-brand-import"
+              style={{ marginInlineStart: "auto" }}
+              onClick={() => brandInputRef.current?.click()}
+            >
+              Import .ambrand
             </button>
           </div>
           <label className="frow">

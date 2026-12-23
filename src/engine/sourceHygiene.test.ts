@@ -991,6 +991,12 @@ const ELSEWHERE: readonly { path: string; why: string }[] = [
       "flag lost a viewer the room for good; the comment records where that was measured.",
   },
   {
+    path: "src/bim/io/amspec.ts",
+    why:
+      "Amalgative Draft's canonical `.amspec` / `SpecManifest` wire contract — mirrored into " +
+      "`src/engine/interop/amspec.ts` and checked by `amspec.drift.test.ts` when the sibling repo is present.",
+  },
+  {
     path: "packages/protocol/test/vendorDrift.test.ts",
     why:
       "the SERVERS repo's own drift test — the same technique pointing the other way, cited as the " +

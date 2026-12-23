@@ -423,7 +423,7 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
                       <input
                         ref={specFileRef}
                         type="file"
-                        accept=".pdf,.txt,.md"
+                        accept=".pdf,.txt,.md,.amspec,.json"
                         className="sr-only"
                         data-testid="ai-spec-file-input"
                         onChange={(ev) => {
@@ -444,7 +444,7 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
                         className="pnl-btn2 pnl-btn2--sm"
                         onClick={() => specFileRef.current?.click()}
                       >
-                        Attach Spec PDF/TXT…
+                        Attach Spec PDF/TXT/.amspec…
                       </button>
                       {specLabel && <span className="hint">{specLabel}</span>}
                       {(specText || submittalText || specFindings.length > 0) && (
@@ -509,6 +509,32 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
                       value={submittalText}
                       onChange={(ev) => setSubmittalInput(submittalLabel || "Pasted Submittal", ev.target.value)}
                     />
+                    {(() => {
+                      const reqs = specText
+                        .split(/\r?\n/)
+                        .filter((ln) => /^Submittals:\s+/i.test(ln.trim()))
+                        .flatMap((ln) => ln.trim().replace(/^Submittals:\s+/i, "").split(";"))
+                        .map((s) => s.trim())
+                        .filter(Boolean);
+                      if (reqs.length === 0) return null;
+                      const hay = submittalText.toLowerCase();
+                      return (
+                        <div className="pnl-row-wrap" data-testid="ai-submittal-checklist">
+                          {reqs.map((r, i) => {
+                            const hit = hay.length > 0 && hay.includes(r.toLowerCase());
+                            return (
+                              <span
+                                key={`${r}-${i}`}
+                                className={`ai-chip${hit ? " ai-chip--active" : ""}`}
+                                title={hit ? "Matched in attached submittal text" : "Missing from attached submittal text"}
+                              >
+                                {hit ? "✓" : "○"} {r}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
                   </>
                 )}
                 <div className="pnl-row-wrap">

@@ -132,8 +132,6 @@ export function PageSetupDialog({ open, docId, pageCount, currentPage, onClose }
     return () => window.clearTimeout(id);
   }, [open]);
 
-  if (!open) return null;
-
   const normSize = useMemo(() => {
     if (sizeId === CUSTOM) {
       const w = Number(customW);
@@ -147,6 +145,8 @@ export function PageSetupDialog({ open, docId, pageCount, currentPage, onClose }
     const hi = Math.max(found.width, found.height);
     return isLand ? { w: hi, h: lo } : { w: lo, h: hi };
   }, [sizeId, customW, customH, orientation]);
+
+  if (!open) return null;
 
   const willChange =
     mode === "normalize"

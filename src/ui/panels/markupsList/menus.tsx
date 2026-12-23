@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { MarkupCustomColumnType } from "../../../engine/settings/schema";
+import { validateFormula } from "../../../engine/scene/customColumns";
 import { Tooltip } from "../../common/Tooltip";
 import type { ColumnDef } from "./columns";
 import { BUILTIN_MARKUP_VIEWS, viewState, type ListArrangement, type MarkupListView } from "../markupViews";
@@ -86,20 +87,27 @@ export function ColumnsMenu({
   isVisible,
   onToggle,
   onAdd,
+  formulaCols = [],
 }: {
   columns: ColumnDef[];
   isVisible: (c: ColumnDef) => boolean;
   onToggle: (c: ColumnDef) => void;
-  /** Create a custom column with this name and optional type. */
-  onAdd: (name: string, type?: MarkupCustomColumnType) => void;
+  /** Create a custom column with this name, optional type, and optional formula expression. */
+  onAdd: (name: string, type?: MarkupCustomColumnType, formula?: string) => void;
+  formulaCols?: readonly { id: string; name: string; type?: MarkupCustomColumnType }[];
 }) {
   const [adding, setAdding] = useState<string | null>(null);
   const [addingType, setAddingType] = useState<MarkupCustomColumnType>("text");
+  const [addingFormula, setAddingFormula] = useState("");
+  const formulaErr = addingType === "formula" && addingFormula.trim() ? validateFormula(addingFormula, formulaCols) : null;
   const commitAdd = () => {
     const name = (adding ?? "").trim();
-    if (name) onAdd(name, addingType);
+    if (name && (addingType !== "formula" || !formulaErr)) {
+      onAdd(name, addingType, addingType === "formula" && addingFormula.trim() ? addingFormula.trim() : undefined);
+    }
     setAdding(null);
     setAddingType("text");
+    setAddingFormula("");
   };
   const { open, setOpen, pos, btnRef, popRef } = useAnchoredMenu();
 
@@ -201,6 +209,31 @@ export function ColumnsMenu({
                       Add
                     </button>
                   </div>
+                  {addingType === "formula" && (
+                    <>
+                      <input
+                        className="mk-edit-input"
+                        aria-label="New column formula"
+                        placeholder="e.g. area * 12.5 or IF(Status==&quot;Open&quot;,1,0)"
+                        value={addingFormula}
+                        onChange={(e) => setAddingFormula(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") commitAdd();
+                          else if (e.key === "Escape") {
+                            e.stopPropagation();
+                            setAdding(null);
+                            setAddingType("text");
+                            setAddingFormula("");
+                          }
+                        }}
+                      />
+                      {formulaErr ? (
+                        <span className="hint warn">{formulaErr}</span>
+                      ) : (
+                        <span className="hint">Vars: length, area, volume, count, Status, Subject</span>
+                      )}
+                    </>
+                  )}
                 </div>
               )}
             </div>
@@ -226,6 +259,9 @@ export function ViewsMenu({
   onSave,
   onUpdate,
   onDelete,
+  onRename,
+  onExport,
+  onImport,
 }: {
   views: MarkupListView[];
   activeId: string | null;
@@ -234,9 +270,14 @@ export function ViewsMenu({
   onSave: (name: string) => void;
   onUpdate: (v: MarkupListView) => void;
   onDelete: (v: MarkupListView) => void;
+  onRename?: (v: MarkupListView, name: string) => void;
+  onExport?: () => void;
+  onImport?: () => void;
 }) {
   const { open, setOpen, pos, btnRef, popRef } = useAnchoredMenu();
   const [naming, setNaming] = useState<string | null>(null);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
   const commitName = () => {
     const name = (naming ?? "").trim();
     if (name) onSave(name);
@@ -301,6 +342,32 @@ export function ViewsMenu({
             {views.length === 0 && <p className="mk-views-none">No saved views yet.</p>}
             {views.map((v) => {
               const st = viewState(v, activeId, live);
+              if (renamingId === v.id && onRename) {
+                const commitRename = () => {
+                  const next = renameDraft.trim();
+                  if (next && next !== v.name) onRename(v, next);
+                  setRenamingId(null);
+                };
+                return (
+                  <div key={v.id} className="mk-views-item" data-view-state={st} style={{ padding: "2px 6px" }}>
+                    <input
+                      className="mk-edit-input"
+                      autoFocus
+                      aria-label={`Rename view ${v.name}`}
+                      value={renameDraft}
+                      onChange={(e) => setRenameDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") commitRename();
+                        else if (e.key === "Escape") {
+                          e.stopPropagation();
+                          setRenamingId(null);
+                        }
+                      }}
+                      onBlur={commitRename}
+                    />
+                  </div>
+                );
+              }
               return (
                 <div key={v.id} className="mk-views-item" data-view-state={st}>
                   <button
@@ -312,6 +379,20 @@ export function ViewsMenu({
                     <span className="mk-group-tick">{st === "active" ? "✓" : st === "changed" ? "•" : ""}</span>
                     {v.name || "(unnamed)"}
                   </button>
+                  {onRename && (
+                    <button
+                      type="button"
+                      className="mk-views-del"
+                      aria-label={`Rename view ${v.name}`}
+                      title="Rename this view"
+                      onClick={() => {
+                        setRenamingId(v.id);
+                        setRenameDraft(v.name);
+                      }}
+                    >
+                      ✎
+                    </button>
+                  )}
                   <button type="button" className="mk-views-del" aria-label={`Delete view ${v.name}`} title="Delete this view" onClick={() => onDelete(v)}>
                     ×
                   </button>
@@ -345,6 +426,20 @@ export function ViewsMenu({
                   }}
                   onBlur={commitName}
                 />
+              )}
+              {(onExport || onImport) && (
+                <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
+                  {onExport && views.length > 0 && (
+                    <button type="button" className="mk-cols-addbtn" onClick={() => { onExport(); setOpen(false); }}>
+                      Export…
+                    </button>
+                  )}
+                  {onImport && (
+                    <button type="button" className="mk-cols-addbtn" onClick={() => { onImport(); setOpen(false); }}>
+                      Import…
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           </div>,

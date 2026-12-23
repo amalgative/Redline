@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { PDFDocument, PDFName, PDFString } from "pdf-lib";
-import { executeButtonAction, recalculateFormFields, setFieldValues, signedFields } from "./formValues.ts";
+import { executeButtonAction, recalculateFormFieldsWithResult, setFieldValues, signedFields } from "./formValues.ts";
 import { setFieldProperties } from "./formWrite.ts";
 import { writeButtonActionJs, writeDocumentScripts } from "./docScripts.ts";
 import { fixtureAbsent, FHES, wrongFixture } from "../testing/fixtures.ts";
@@ -290,14 +290,23 @@ test("setFieldValues formats values and recalculates computed fields automatical
   assert.equal(out.getForm().getTextField("Rate").getText(), "$250.00");
   assert.equal(out.getForm().getTextField("Total").getText(), "$1,250.00");
 
-  // recalculateFormFields recomputes when a calc rule is added after values exist.
+  // recalculateFormFieldsWithResult recomputes when a calc rule is added after values exist.
   const ab2 = res.bytes.buffer.slice(res.bytes.byteOffset, res.bytes.byteOffset + res.bytes.byteLength) as ArrayBuffer;
   const p3 = await setFieldProperties(ab2, "Total", {
     calc: { op: "SUM", sources: ["Qty", "Rate"] },
   });
-  const recalc = await recalculateFormFields(p3.buffer.slice(p3.byteOffset, p3.byteOffset + p3.byteLength) as ArrayBuffer);
+  const recalc = (await recalculateFormFieldsWithResult(p3.buffer.slice(p3.byteOffset, p3.byteOffset + p3.byteLength) as ArrayBuffer)).bytes;
   const out2 = await PDFDocument.load(recalc);
   assert.equal(out2.getForm().getTextField("Total").getText(), "$255.00");
+
+  // recalculateFormFieldsWithResult surfaces alerts & uiPatches emitted during calc.
+  const ab3 = recalc.buffer.slice(recalc.byteOffset, recalc.byteOffset + recalc.byteLength) as ArrayBuffer;
+  const p4 = await setFieldProperties(ab3, "Total", {
+    calculateJs: 'event.value = 999; app.alert("Limit exceeded"); this.getField("Rate").readonly = true;',
+  });
+  const recalcRes = await recalculateFormFieldsWithResult(p4.buffer.slice(p4.byteOffset, p4.byteOffset + p4.byteLength) as ArrayBuffer);
+  assert.deepEqual(recalcRes.alerts, ["Limit exceeded"]);
+  assert.equal(recalcRes.uiPatches.Rate?.readonly, true);
 });
 
 test("setFieldValues evaluates document-level script helpers and persists getField side-effect writes", async () => {

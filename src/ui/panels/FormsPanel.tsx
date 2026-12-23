@@ -60,8 +60,8 @@ import {
   planMigration,
 } from "../../engine/forms/typewriterMigrate";
 import { conductor } from "../../engine/conductor/conductor";
-import { setFieldValues, recalculateFormFields } from "../../engine/forms/formValues";
-import { readDocCalcOrder, readFieldActions } from "../../engine/forms/formCalc";
+import { setFieldValues, recalculateFormFieldsWithResult } from "../../engine/forms/formValues";
+import { detectCalcOrderCycles, readDocCalcOrder, readFieldActions, type FieldActionSpec } from "../../engine/forms/formCalc";
 import {
   readButtonActionJs,
   readDocTriggerJs,
@@ -161,6 +161,7 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
   const [newScriptName, setNewScriptName] = useState("");
   const [newScriptBody, setNewScriptBody] = useState("");
   const [calcOrderNames, setCalcOrderNames] = useState<string[]>([]);
+  const [fieldActionSpecs, setFieldActionSpecs] = useState<Map<string, FieldActionSpec>>(new Map());
   const [calcOrderOpen, setCalcOrderOpen] = useState(false);
   const [docTriggerKind, setDocTriggerKind] = useState<DocTriggerKind>("WillSave");
   const [docTriggerBody, setDocTriggerBody] = useState("");
@@ -210,6 +211,7 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
         setDocScripts(dScripts);
         setButtonJsMap(bJs);
         setCalcOrderNames(coOrder);
+        setFieldActionSpecs(actions);
         setDocTriggerBody(trigJs);
         setFields(enriched);
         setBusy(false);
@@ -371,6 +373,7 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
     setBusy(true);
     try {
       let next = await setFieldProperties(rt.pdfBytes.slice(0), f.name, props);
+      let alertTail = "";
       if (
         props.format !== undefined ||
         props.calc !== undefined ||
@@ -378,10 +381,14 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
         props.calculateJs !== undefined
       ) {
         const ab = next.buffer.slice(next.byteOffset, next.byteOffset + next.byteLength) as ArrayBuffer;
-        next = await recalculateFormFields(ab);
+        const recalc = await recalculateFormFieldsWithResult(ab);
+        next = recalc.bytes;
+        if (recalc.alerts.length > 0) {
+          alertTail = ` · ${recalc.alerts.join(" · ")}`;
+        }
       }
       await applyBytes(next);
-      setNote(`${what} on ${f.name} (unsaved).`);
+      setNote(`${what} on ${f.name} (unsaved).${alertTail}`);
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
     } finally {
@@ -1514,75 +1521,87 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
             >
               {calcOrderOpen ? `▾ Calculation Order (${calcOrderNames.length})` : `▸ Calculation Order (${calcOrderNames.length})`}
             </button>
-            {calcOrderOpen && (
-              calcOrderNames.length === 0 ? (
-                <p className="hint">No calculated fields yet.</p>
-              ) : (
-                <div className="pnl-list">
-                  {calcOrderNames.map((nm, idx) => (
-                    <div className="pnl-detect-row" key={nm}>
-                      <span className="pnl-flag-label">{idx + 1}. {nm}</span>
-                      <button
-                        type="button"
-                        className="tool"
-                        disabled={busy || !!formsDenied || idx === 0}
-                        aria-label={`Move ${nm} up`}
-                        onClick={async () => {
-                          const rt = docRegistry.get(activeDocId);
-                          if (!rt) return;
-                          const nextList = [...calcOrderNames];
-                          [nextList[idx - 1], nextList[idx]] = [nextList[idx]!, nextList[idx - 1]!];
-                          setBusy(true);
-                          try {
-                            const coBytes = await setCalculationOrder(rt.pdfBytes.slice(0), nextList);
-                            const recalcBytes = await recalculateFormFields(
-                              coBytes.buffer.slice(coBytes.byteOffset, coBytes.byteOffset + coBytes.byteLength) as ArrayBuffer,
-                            );
-                            await replaceDocumentBytes(activeDocId, recalcBytes.buffer.slice(recalcBytes.byteOffset, recalcBytes.byteOffset + recalcBytes.byteLength) as ArrayBuffer);
-                            setCalcOrderNames(nextList);
-                            setNote(`Updated /CO calculation order & recalculated.`);
-                          } catch (err) {
-                            setNote(err instanceof Error ? err.message : String(err));
-                          } finally {
-                            setBusy(false);
-                          }
-                        }}
-                      >
-                        ↑
-                      </button>
-                      <button
-                        type="button"
-                        className="tool"
-                        disabled={busy || !!formsDenied || idx === calcOrderNames.length - 1}
-                        aria-label={`Move ${nm} down`}
-                        onClick={async () => {
-                          const rt = docRegistry.get(activeDocId);
-                          if (!rt) return;
-                          const nextList = [...calcOrderNames];
-                          [nextList[idx], nextList[idx + 1]] = [nextList[idx + 1]!, nextList[idx]!];
-                          setBusy(true);
-                          try {
-                            const coBytes = await setCalculationOrder(rt.pdfBytes.slice(0), nextList);
-                            const recalcBytes = await recalculateFormFields(
-                              coBytes.buffer.slice(coBytes.byteOffset, coBytes.byteOffset + coBytes.byteLength) as ArrayBuffer,
-                            );
-                            await replaceDocumentBytes(activeDocId, recalcBytes.buffer.slice(recalcBytes.byteOffset, recalcBytes.byteOffset + recalcBytes.byteLength) as ArrayBuffer);
-                            setCalcOrderNames(nextList);
-                            setNote(`Updated /CO calculation order & recalculated.`);
-                          } catch (err) {
-                            setNote(err instanceof Error ? err.message : String(err));
-                          } finally {
-                            setBusy(false);
-                          }
-                        }}
-                      >
-                        ↓
-                      </button>
+            {calcOrderOpen && (() => {
+              const calcCycles = detectCalcOrderCycles(fieldActionSpecs);
+              return (
+                <>
+                  {calcCycles.length > 0 && (
+                    <p className="hint warn" data-testid="forms-calc-cycles">
+                      Circular calculation reference: {calcCycles.join(", ")}
+                    </p>
+                  )}
+                  {calcOrderNames.length === 0 ? (
+                    <p className="hint">No calculated fields yet.</p>
+                  ) : (
+                    <div className="pnl-list">
+                      {calcOrderNames.map((nm, idx) => (
+                        <div className="pnl-detect-row" key={nm}>
+                          <span className="pnl-flag-label">{idx + 1}. {nm}</span>
+                          <button
+                            type="button"
+                            className="tool"
+                            disabled={busy || !!formsDenied || idx === 0}
+                            aria-label={`Move ${nm} up`}
+                            onClick={async () => {
+                              const rt = docRegistry.get(activeDocId);
+                              if (!rt) return;
+                              const nextList = [...calcOrderNames];
+                              [nextList[idx - 1], nextList[idx]] = [nextList[idx]!, nextList[idx - 1]!];
+                              setBusy(true);
+                              try {
+                                const coBytes = await setCalculationOrder(rt.pdfBytes.slice(0), nextList);
+                                const recalc = await recalculateFormFieldsWithResult(
+                                  coBytes.buffer.slice(coBytes.byteOffset, coBytes.byteOffset + coBytes.byteLength) as ArrayBuffer,
+                                );
+                                await replaceDocumentBytes(activeDocId, recalc.bytes.buffer.slice(recalc.bytes.byteOffset, recalc.bytes.byteOffset + recalc.bytes.byteLength) as ArrayBuffer);
+                                setCalcOrderNames(nextList);
+                                const alertTail = recalc.alerts.length ? ` · ${recalc.alerts.join(" · ")}` : "";
+                                setNote(`Updated /CO calculation order & recalculated.${alertTail}`);
+                              } catch (err) {
+                                setNote(err instanceof Error ? err.message : String(err));
+                              } finally {
+                                setBusy(false);
+                              }
+                            }}
+                          >
+                            ↑
+                          </button>
+                          <button
+                            type="button"
+                            className="tool"
+                            disabled={busy || !!formsDenied || idx === calcOrderNames.length - 1}
+                            aria-label={`Move ${nm} down`}
+                            onClick={async () => {
+                              const rt = docRegistry.get(activeDocId);
+                              if (!rt) return;
+                              const nextList = [...calcOrderNames];
+                              [nextList[idx], nextList[idx + 1]] = [nextList[idx + 1]!, nextList[idx]!];
+                              setBusy(true);
+                              try {
+                                const coBytes = await setCalculationOrder(rt.pdfBytes.slice(0), nextList);
+                                const recalc = await recalculateFormFieldsWithResult(
+                                  coBytes.buffer.slice(coBytes.byteOffset, coBytes.byteOffset + coBytes.byteLength) as ArrayBuffer,
+                                );
+                                await replaceDocumentBytes(activeDocId, recalc.bytes.buffer.slice(recalc.bytes.byteOffset, recalc.bytes.byteOffset + recalc.bytes.byteLength) as ArrayBuffer);
+                                setCalcOrderNames(nextList);
+                                const alertTail = recalc.alerts.length ? ` · ${recalc.alerts.join(" · ")}` : "";
+                                setNote(`Updated /CO calculation order & recalculated.${alertTail}`);
+                              } catch (err) {
+                                setNote(err instanceof Error ? err.message : String(err));
+                              } finally {
+                                setBusy(false);
+                              }
+                            }}
+                          >
+                            ↓
+                          </button>
+                        </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
-              )
-            )}
+                  )}
+                </>
+              );
+            })()}
           </div>
         )}
 

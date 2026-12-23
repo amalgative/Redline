@@ -19,6 +19,38 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.29 R — 2026-12-22
+### Added
+
+- **Amalgative Suite Interop (`.amspec`, `SpecManifest` & Draft `0.9.19` BIM Fidelity)**:
+  - Added pure-TS `.amspec` (`SpecDocument`) and `SpecManifest` parsers/adapters with submittal extraction, AI Spec Cross-Check ingestion (`AiPanel` accepts `.amspec` / `.json`), `specManifestFindings` severity mapping, direct `.amspec` submittal checklist matching (`ai-submittal-checklist`), and `LinksPanel` **Load .amspec** target loading for callout audits.
+  - Added live cross-repo `.amspec` drift guard (`amspec.drift.test.ts`) against `Amalgative Draft`, plus Sequence `0.9.40` `.ambrand.json` Brand Kit import in `SubmittalBuilderDialog` (`submittal-brand-import`).
+  - Upgraded Draft `.ambd` 3D rendering for `flipHand` / `flipFacing` doors (3-sided frame, threshold, lever handles), windows (4-sided frame, protruding sill, mullion/transom), multi-layer wall finish veneers (`extSkin` / `intSkin`), elevation-sorted levels, embedded `.amspec` counts, `Draft Section Views` quick-cut buttons, and thermal/fire/spec property propagation (`uValue`, `rValue`, `fireRatingHours`, `SpecItemId`) in `Model3DPanel` & inspector.
+  - Added `validateQrInviteUrl` credential/token refusal guard matching Sequence `0.9.40`.
+- **Markups List vNext**:
+  - Inline formula input with live syntax validation when creating `formula` columns from the column chooser, plus inline **Edit Column / Formula…** (`mk-col-editor`) on custom column header menus.
+  - String/field variable resolution (`Status`, `Subject`, `CostCode`, `Author`, `Type`, and string custom columns) inside `evaluateCustomColumn` so `IF(...)` text conditions evaluate live.
+  - Multi-select batch edit bar expanded with custom fields, stroke color, **Fill Color**, **Opacity**, and **Check / Uncheck** controls.
+  - Portable `.amviews.json` saved-views export and import (including referenced custom columns), inline saved-view **Rename**, and column-width (`colWidths`) persistence in `ListArrangement`.
+- **Clickable Status Bar Page Size & Mixed-Size Detection**: Clicking the center Page Size readout opens **Page Setup / Normalize**, flags mixed sheet sizes detected in loaded pages (`· mixed`), and clarifies when a sheet's scale is inherited from its Set default.
+- **PDF/UA Tag Authoring & Heading Hierarchy Audit**: Added `auditHeadingHierarchy` (flags skipped levels like `H1 → H3` and empty headings) with a **Jump to heading** button (`a11y-heading-jump`), inline `/T` title editing, and active-page `/Pg` attachment when adding structure tag nodes in `AccessibilityDialog`.
+- **AcroJS Calculation Order Diagnostics**: Added `recalculateFormFieldsWithResult` surfacing AcroJS `alerts` and `uiPatches` in `FormsPanel`, plus `detectCalcOrderCycles` flagging self-references and circular calculation dependencies inside the `/CO` Calculation Order panel.
+
+### Changed
+
+- Moved `OfflineSyncIndicator` and `UpdateIndicator` into the left Status Bar zone so conflict/update badges are never clipped at narrow desktop widths.
+
+### Fixed
+
+- Fixed Rules of Hooks ordering in `PageSetupDialog` (`normSize` `useMemo` hoisted above early return).
+- Fixed filtered-index mismatch in `AccessibilityDialog` `moveTagSibling` when `missingOnly` is active, kept `treeTruncated` accurate after tag edits/syncs, and tightened `syncReadingOrderToTagTree` container `/Pg` handling and match scoring.
+- Fixed `FormFieldProperties` dry-run script test (removed silent fallback to other triggers, added `pageNum`, distinguished `rc=false` rejection), removed stale field-appearance-color disclaimer, passed `valueToSet` for non-text fields in `formValues.ts`, and honored `recalculateRequested` during `/C` loops.
+- Fixed `probe-markupviews.mjs` built-in preset selector collision and removed duplicate `d.report()` call in `probe-0944-phase-yz-chrome.mjs`.
+
+### Removed
+
+---
+
 ## 0.9.28 R — 2026-12-22
 ### Added
 

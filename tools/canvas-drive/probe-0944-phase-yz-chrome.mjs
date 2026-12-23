@@ -252,6 +252,4 @@ const lightOverflow = await page.evaluate(
 );
 d.check(lightOverflow <= 0, `Light theme zero horizontal overflow (${lightOverflow}px)`);
 
-await d.report("Direct UI Fixes, 10 Command Toolbars & Phases Y–Z");
-
-await d.report("Direct UI Fixes, 10 Command Toolbars & Phases Y–Z");
+process.exit(await d.report("Direct UI Fixes, 10 Command Toolbars & Phases Y–Z"));

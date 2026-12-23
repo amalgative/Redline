@@ -380,3 +380,47 @@ export function qrToSvgPath(matrix: QrMatrix): string {
   }
   return parts.join("");
 }
+
+const SENSITIVE_QR_PARAM_RX = /^(password|pass|pwd|token|secret|key|auth|apikey|api_key)$/i;
+const SENSITIVE_QR_VALUE_RX = /\b(?:ams|amw|adm)_[A-Za-z0-9_-]{4,}/i;
+
+/**
+ * Guard against embedding credentials, session tokens, or API keys in QR invite URLs
+ * (parity with Sequence 0.9.40 `validateQrInviteUrl`).
+ */
+export function validateQrInviteUrl(url: string): { ok: true } | { ok: false; reason: string } {
+  let parsed: URL;
+  try {
+    parsed = new URL(url.trim());
+  } catch {
+    return { ok: false, reason: "Invalid invite URL." };
+  }
+  const proto = parsed.protocol.toLowerCase();
+  if (proto !== "https:" && proto !== "http:" && proto !== "amalgative:" && proto !== "amalgative-redline:") {
+    return { ok: false, reason: `Unsupported invite URL scheme: ${parsed.protocol}` };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, reason: "Invite URL must not embed credentials." };
+  }
+  for (const [k, v] of parsed.searchParams.entries()) {
+    if (SENSITIVE_QR_PARAM_RX.test(k)) {
+      return { ok: false, reason: `Invite URL must not include sensitive parameter "${k}".` };
+    }
+    if (SENSITIVE_QR_VALUE_RX.test(v)) {
+      return { ok: false, reason: `Invite URL must not include session/API tokens.` };
+    }
+  }
+  const hash = parsed.hash.replace(/^#/, "");
+  if (hash) {
+    const hashParams = new URLSearchParams(hash);
+    for (const [k, v] of hashParams.entries()) {
+      if (SENSITIVE_QR_PARAM_RX.test(k) || SENSITIVE_QR_VALUE_RX.test(v)) {
+        return { ok: false, reason: "Invite URL fragment must not include credentials or tokens." };
+      }
+    }
+    if (SENSITIVE_QR_VALUE_RX.test(hash)) {
+      return { ok: false, reason: "Invite URL fragment must not include session/API tokens." };
+    }
+  }
+  return { ok: true };
+}
