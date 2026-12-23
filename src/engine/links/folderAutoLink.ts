@@ -1,4 +1,4 @@
-import { PDFDocument } from "pdf-lib";
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber } from "pdf-lib";
 import { writeLinks } from "../export/pdf/decorations";
 import { matchRunsForPage } from "../search/textSearch";
 import type { TextRun } from "../render/PdfRenderer";
@@ -7,6 +7,7 @@ import {
   buildAutoLinkRegex,
   collectAutoLinkTargets,
   hyperlinksFromAutoHits,
+  pairStackedCalloutHits,
   type AutoLinkOptions,
   type AutoLinkResult,
   type OutlineRefNode,
@@ -22,6 +23,8 @@ export interface CrossDocEntry {
   name: string;
   /** Present when the document is already open in the workspace. */
   docId?: string | null;
+  /** Optional per-page sheet labels supplied by a Set or caller to override missing PDF labels. */
+  pageLabels?: Record<number, string>;
 }
 
 export interface CrossSheetTarget extends SheetTarget {
@@ -77,6 +80,7 @@ export interface PdfInspectSession {
   pageCount: number;
   pageLabels?: readonly (string | null | undefined)[];
   outline?: readonly OutlineRefNode[] | null;
+  existingLinks?: readonly Hyperlink[];
   getPageTextRuns: (page: number) => Promise<TextRun[]>;
   destroy: () => void | Promise<void>;
 }
@@ -117,6 +121,84 @@ function isEncryptedError(err: unknown): boolean {
   return /password|encrypt/i.test(msg);
 }
 
+function normalizeEntryPath(p: string): string {
+  return p.trim().replace(/\\/g, "/").replace(/\/+/g, "/");
+}
+
+function dedupeCrossDocEntries(entries: readonly CrossDocEntry[]): CrossDocEntry[] {
+  const byPath = new Map<string, CrossDocEntry>();
+  for (const e of entries) {
+    const key = normalizeEntryPath(e.path);
+    const prev = byPath.get(key);
+    if (!prev) {
+      byPath.set(key, e.pageLabels ? { ...e, pageLabels: { ...e.pageLabels } } : { ...e });
+      continue;
+    }
+    const mergedLabels =
+      prev.pageLabels || e.pageLabels ? { ...(prev.pageLabels ?? {}), ...(e.pageLabels ?? {}) } : undefined;
+    byPath.set(key, {
+      ...prev,
+      docId: prev.docId ?? e.docId ?? null,
+      ...(mergedLabels ? { pageLabels: mergedLabels } : {}),
+    });
+  }
+  return [...byPath.values()];
+}
+
+function mergePageLabels(
+  pageCount: number,
+  base: readonly (string | null | undefined)[] | undefined,
+  overrides: Record<number, string> | undefined,
+): (string | null | undefined)[] | undefined {
+  if (!overrides || Object.keys(overrides).length === 0) return base ? [...base] : undefined;
+  const out: (string | null | undefined)[] = Array.from({ length: pageCount }, (_, i) => base?.[i]);
+  for (const [k, v] of Object.entries(overrides)) {
+    const idx = Number(k);
+    if (Number.isInteger(idx) && idx >= 0 && idx < pageCount && v.trim()) {
+      out[idx] = v;
+    }
+  }
+  return out;
+}
+
+function readPdfLinkStubs(pdfDoc: PDFDocument): Hyperlink[] {
+  const out: Hyperlink[] = [];
+  const pages = pdfDoc.getPages();
+  for (let p = 0; p < pages.length; p++) {
+    const page = pages[p]!;
+    const height = page.getHeight();
+    const annots = page.node.lookupMaybe(PDFName.of("Annots"), PDFArray);
+    if (!annots) continue;
+    for (let i = 0; i < annots.size(); i++) {
+      const dict = annots.lookupMaybe(i, PDFDict);
+      if (!dict) continue;
+      const subtype = dict.lookupMaybe(PDFName.of("Subtype"), PDFName);
+      if (subtype?.decodeText() !== "Link") continue;
+      const rectArr = dict.lookupMaybe(PDFName.of("Rect"), PDFArray);
+      if (!rectArr || rectArr.size() < 4) continue;
+      const nums = [0, 1, 2, 3].map((k) => {
+        const n = rectArr.lookupMaybe(k, PDFNumber);
+        return n ? n.asNumber() : NaN;
+      });
+      if (nums.some((n) => !Number.isFinite(n))) continue;
+      const minX = Math.min(nums[0]!, nums[2]!);
+      const maxX = Math.max(nums[0]!, nums[2]!);
+      const minY = height - Math.max(nums[1]!, nums[3]!);
+      const maxY = height - Math.min(nums[1]!, nums[3]!);
+      out.push({
+        id: `pdf-existing-${p}-${i}`,
+        page: p,
+        x: minX,
+        y: minY,
+        width: maxX - minX,
+        height: maxY - minY,
+        action: { kind: "jumpPage", page: p, zoom: "inherit" },
+      });
+    }
+  }
+  return out;
+}
+
 function registerSheetsForEntry(
   entry: CrossDocEntry,
   args: {
@@ -128,7 +210,7 @@ function registerSheetsForEntry(
 ): void {
   const local = collectAutoLinkTargets({
     pageCount: args.pageCount,
-    pageLabels: args.pageLabels,
+    pageLabels: mergePageLabels(args.pageCount, args.pageLabels, entry.pageLabels),
     outline: args.outline,
   });
   for (const s of local.sheets) {
@@ -171,13 +253,14 @@ export async function runFolderAutoLink(
   reader: FolderAutoLinkReader,
   cb: FolderAutoLinkCallbacks = {},
 ): Promise<FolderAutoLinkSummary> {
+  const uniqueEntries = dedupeCrossDocEntries(entries);
   const sheetByKey = new Map<string, CrossSheetTarget>();
   const indexed: IndexedDocMeta[] = [];
   let skippedEncrypted = 0;
   let skippedUnreadable = 0;
 
   // Pass 1: Build global sheet index without holding all PDF buffers in memory at once.
-  const total = entries.length;
+  const total = uniqueEntries.length;
   for (let idx = 0; idx < total; idx++) {
     if (cb.isCancelled?.()) {
       return {
@@ -196,7 +279,7 @@ export async function runFolderAutoLink(
       };
     }
     cb.onProgress?.(idx, total, "index");
-    const entry = entries[idx]!;
+    const entry = uniqueEntries[idx]!;
     if (entry.docId && reader.readOpenDoc) {
       const openInfo = await reader.readOpenDoc(entry.docId);
       if (openInfo) {
@@ -219,11 +302,20 @@ export async function runFolderAutoLink(
       const bytes = await reader.readFileBytes(entry.path);
       session = await reader.inspectPdf(bytes);
       registerSheetsForEntry(entry, session, sheetByKey);
+      let existingLinks: readonly Hyperlink[] = session.existingLinks ?? [];
+      if (!existingLinks.length && opts.writeToFiles && /\.pdf$/i.test(entry.path)) {
+        try {
+          const pdfDoc = await PDFDocument.load(bytes, { ignoreEncryption: false });
+          existingLinks = readPdfLinkStubs(pdfDoc);
+        } catch {
+          /* ignore stub read failures */
+        }
+      }
       indexed.push({
         entry,
         pageCount: session.pageCount,
         places: [],
-        existingLinks: [],
+        existingLinks,
         isOpenDoc: false,
       });
     } catch (err) {
@@ -288,7 +380,11 @@ export async function runFolderAutoLink(
       for (let p = 0; p < meta.pageCount; p++) {
         if (cb.isCancelled?.()) break;
         const runs = await getRuns(p);
-        hits.push(...matchRunsForPage(meta.entry.docId ?? meta.entry.path, p, runs, regex));
+        const docKey = meta.entry.docId ?? meta.entry.path;
+        hits.push(...matchRunsForPage(docKey, p, runs, regex));
+        if (opts.autoOpts.sheets && opts.autoOpts.detailCallouts !== false) {
+          hits.push(...pairStackedCalloutHits(runs, docKey, p, docTargets, opts.autoOpts));
+        }
       }
     } catch (err) {
       if (!meta.isOpenDoc) {

@@ -15,10 +15,13 @@ export interface Measurement3D {
 export interface SectionState {
   xEnabled: boolean;
   xPct: number;
+  xFlip?: boolean;
   yEnabled: boolean;
   yPct: number;
+  yFlip?: boolean;
   zEnabled: boolean;
   zPct: number;
+  zFlip?: boolean;
   /** Optional 6-plane Section Box mode (`0..100` percentage bounds along X/Y/Z). */
   boxEnabled?: boolean;
   minXPct?: number;
@@ -116,13 +119,16 @@ export function sectionBoxPlanes(
 ): { normal: Point3; constant: number }[] {
   const planes: { normal: Point3; constant: number }[] = [];
   if (s.xEnabled) {
-    planes.push({ normal: [-1, 0, 0], constant: sectionPlaneConstant(box.min[0], box.max[0], s.xPct) });
+    const c = sectionPlaneConstant(box.min[0], box.max[0], s.xPct);
+    planes.push(s.xFlip ? { normal: [1, 0, 0], constant: -c } : { normal: [-1, 0, 0], constant: c });
   }
   if (s.yEnabled) {
-    planes.push({ normal: [0, -1, 0], constant: sectionPlaneConstant(box.min[1], box.max[1], s.yPct) });
+    const c = sectionPlaneConstant(box.min[1], box.max[1], s.yPct);
+    planes.push(s.yFlip ? { normal: [0, 1, 0], constant: -c } : { normal: [0, -1, 0], constant: c });
   }
   if (s.zEnabled) {
-    planes.push({ normal: [0, 0, -1], constant: sectionPlaneConstant(box.min[2], box.max[2], s.zPct) });
+    const c = sectionPlaneConstant(box.min[2], box.max[2], s.zPct);
+    planes.push(s.zFlip ? { normal: [0, 0, 1], constant: -c } : { normal: [0, 0, -1], constant: c });
   }
   if (s.boxEnabled) {
     const pct = (v: number | undefined, def: number) => Math.max(0, Math.min(100, v ?? def));
@@ -141,6 +147,56 @@ export function sectionBoxPlanes(
     if (maxZ < 99.9) planes.push({ normal: [0, 0, -1], constant: lerp(box.min[2], box.max[2], maxZ) });
   }
   return planes;
+}
+
+export type SectionPresetId = "plan" | "ns" | "ew" | "cutaway" | "reset";
+
+/**
+ * Returns a ready-to-apply SectionState + recommended camera view for common
+ * architectural section presets (`plan`, `ns`, `ew`, `cutaway`, `reset`).
+ */
+export function applySectionPreset(
+  preset: SectionPresetId,
+  opts?: { storeyRatio?: number },
+): { section: SectionState; view: "top" | "right" | "front" | "iso" } {
+  const clampPct = (v: number) => Math.max(0, Math.min(100, Math.round(v)));
+  if (preset === "plan") {
+    const yPct = opts?.storeyRatio !== undefined ? clampPct(opts.storeyRatio * 100) : 50;
+    return { section: { ...DEFAULT_SECTION_STATE, yEnabled: true, yPct }, view: "top" };
+  }
+  if (preset === "ns") {
+    return { section: { ...DEFAULT_SECTION_STATE, xEnabled: true, xPct: 50 }, view: "right" };
+  }
+  if (preset === "ew") {
+    return { section: { ...DEFAULT_SECTION_STATE, zEnabled: true, zPct: 50 }, view: "front" };
+  }
+  if (preset === "cutaway") {
+    return {
+      section: {
+        ...DEFAULT_SECTION_STATE,
+        xEnabled: true,
+        xPct: 65,
+        yEnabled: true,
+        yPct: 75,
+        zEnabled: true,
+        zPct: 65,
+      },
+      view: "iso",
+    };
+  }
+  return { section: { ...DEFAULT_SECTION_STATE }, view: "iso" };
+}
+
+/** Formats a section slider's cut coordinate in model units (e.g. `4.20 m`). */
+export function formatSectionCutCoord(
+  pct: number,
+  min: number,
+  max: number,
+  unitLabel?: string,
+): string {
+  const clamped = Math.max(0, Math.min(100, pct));
+  const val = min + ((max - min) * clamped) / 100;
+  return unitLabel ? `${val.toFixed(2)} ${unitLabel}` : val.toFixed(2);
 }
 
 /** Format axis-aligned bounding-box dimensions (`W × H × D`) for display in the Model panel. */
@@ -200,10 +256,13 @@ function readSection(raw: unknown): SectionState | undefined {
   return {
     xEnabled: Boolean(o.xEnabled),
     xPct: pct(o.xPct, 100),
+    ...(o.xFlip ? { xFlip: true } : {}),
     yEnabled: Boolean(o.yEnabled),
     yPct: pct(o.yPct, 100),
+    ...(o.yFlip ? { yFlip: true } : {}),
     zEnabled: Boolean(o.zEnabled),
     zPct: pct(o.zPct, 100),
+    ...(o.zFlip ? { zFlip: true } : {}),
     ...(o.boxEnabled !== undefined ? { boxEnabled: Boolean(o.boxEnabled) } : {}),
     ...(finiteNum(o.minXPct) !== null ? { minXPct: pct(o.minXPct, 0) } : {}),
     ...(finiteNum(o.maxXPct) !== null ? { maxXPct: pct(o.maxXPct, 100) } : {}),

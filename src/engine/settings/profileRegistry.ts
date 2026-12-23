@@ -130,7 +130,7 @@ export const ViewLayoutSchema = z
     quickSettingsReserveSpace: z.boolean().optional(),
     toolGroups: idRecord(knownGroup, "tool group").optional(),
     toolGroupOrder: idList(knownGroup, "tool group").optional(),
-    toolbarColumns: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
+    toolbarColumns: z.union([z.literal("auto"), z.literal(1), z.literal(2), z.literal(3)]).optional(),
     toolbarButtonSize: z.enum(["compact", "normal", "large", "xlarge", "xxlarge"]).optional(),
     commandToolGroups: z.record(z.string(), z.boolean()).optional(),
     commandToolGroupOrder: z.array(z.string()).optional(),
@@ -147,7 +147,7 @@ export const ViewLayoutSchema = z
     hiddenTools: z.array(z.string()).optional(),
     activityPanels: idRecord(knownPanel, "panel").optional(),
     activityPanelOrder: idList(knownPanel, "panel").optional(),
-    activityBarColumns: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
+    activityBarColumns: z.union([z.literal("auto"), z.literal(1), z.literal(2), z.literal(3)]).optional(),
     activityBarButtonSize: z.enum(["compact", "normal", "large", "xlarge", "xxlarge"]).optional(),
     startupPanel: z.enum(["none", "pages", "bookmarks", "layers"]).optional(),
     statusBar: z

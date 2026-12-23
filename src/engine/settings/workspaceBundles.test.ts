@@ -36,6 +36,8 @@ test("shortcuts bundle round-trips valid bindings, normalizes chords, and drops 
 test("toolbar bundle round-trips custom toolbars and layout preferences", () => {
   const layout = {
     ...DEFAULT_SETTINGS.layout,
+    toolbarColumns: "auto" as const,
+    activityBarColumns: "auto" as const,
     toolbarButtonSize: "xlarge" as const,
     customToolbars: [{ id: "ct-1", label: "Site Walk", visible: true, items: ["tool:flag", "cmd:cmd:undo"] }],
   };
@@ -43,6 +45,8 @@ test("toolbar bundle round-trips custom toolbars and layout preferences", () => 
   const parsed = parseToolbarBundle(json);
   assert.equal(parsed.ok, true);
   if (!parsed.ok) return;
+  assert.equal(parsed.patch.toolbarColumns, "auto");
+  assert.equal(parsed.patch.activityBarColumns, "auto");
   assert.equal(parsed.patch.toolbarButtonSize, "xlarge");
   assert.deepEqual(parsed.patch.customToolbars, layout.customToolbars);
   assert.equal(parseToolbarBundle("{bad").ok, false);

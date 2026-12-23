@@ -2,8 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   DEFAULT_SECTION_STATE,
+  applySectionPreset,
   formatBoxDimensions,
   formatDistance3D,
+  formatSectionCutCoord,
   measurePoints3D,
   orthoFrustumForDistance,
   sanitizeModel3DState,
@@ -148,4 +150,35 @@ test("sanitizeModel3DState preserves valid pin comments and strips malformed one
   assert.equal(comments?.length, 1);
   assert.equal(comments?.[0]?.author, "Alice");
   assert.equal(comments?.[0]?.text, "Confirmed size");
+});
+
+test("section presets, flip flags, and real-world coordinate readout behave predictably", () => {
+  const plan = applySectionPreset("plan", { storeyRatio: 0.35 });
+  assert.equal(plan.section.yEnabled, true);
+  assert.equal(plan.section.yPct, 35);
+  assert.equal(plan.view, "top");
+
+  const ns = applySectionPreset("ns");
+  assert.equal(ns.section.xEnabled, true);
+  assert.equal(ns.view, "right");
+
+  const ew = applySectionPreset("ew");
+  assert.equal(ew.section.zEnabled, true);
+  assert.equal(ew.view, "front");
+
+  const cut = applySectionPreset("cutaway");
+  assert.equal(cut.section.xEnabled && cut.section.yEnabled && cut.section.zEnabled, true);
+  assert.equal(cut.view, "iso");
+
+  const reset = applySectionPreset("reset");
+  assert.deepEqual(reset.section, DEFAULT_SECTION_STATE);
+
+  const box = { min: [0, 0, 0] as [number, number, number], max: [10, 20, 30] as [number, number, number] };
+  const normal = sectionBoxPlanes(box, { ...DEFAULT_SECTION_STATE, xEnabled: true, xPct: 50 });
+  const flipped = sectionBoxPlanes(box, { ...DEFAULT_SECTION_STATE, xEnabled: true, xPct: 50, xFlip: true });
+  assert.deepEqual(normal[0]!.normal, [-1, 0, 0]);
+  assert.deepEqual(flipped[0]!.normal, [1, 0, 0]);
+  assert.equal(flipped[0]!.constant, -normal[0]!.constant);
+
+  assert.equal(formatSectionCutCoord(50, 0, 12, "m"), "6.00 m");
 });

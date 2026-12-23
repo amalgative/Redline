@@ -26,9 +26,20 @@ import type { Channel } from "../../licensing/core/types.ts";
  * A developer still sees the whole roadmap on the rail. `isPanelVisible` and
  * `isPanelEnabled` resolve it against this build's channel.
  */
+export type ActivityPanelGroup = "navigation" | "markup" | "field" | "forms" | "collab";
+
+export const ACTIVITY_PANEL_GROUPS: ReadonlyArray<{ id: ActivityPanelGroup; label: string }> = [
+  { id: "navigation", label: "Navigation" },
+  { id: "markup", label: "Markup & Takeoff" },
+  { id: "field", label: "Field, Review & BIM" },
+  { id: "forms", label: "Forms, Signing & Prepress" },
+  { id: "collab", label: "Collaboration & History" },
+];
+
 export interface ActivityPanelDef {
   id: PanelIconId;
   label: string;
+  group: ActivityPanelGroup;
   stage: Stage;
   /**
    * ⚠⚠ **BUILT, AND DELIBERATELY NOT IN THIS RELEASE — the owner's "defer to 1.1".**
@@ -84,37 +95,37 @@ export interface ActivityPanelDef {
 
 export const ACTIVITY_PANELS: ActivityPanelDef[] = [
   // Navigation
-  { id: "files", label: "Folder", stage: "shipped" },
-  { id: "pages", label: "Pages", stage: "shipped" },
-  { id: "bookmarks", label: "Bookmarks", stage: "shipped" },
-  { id: "links", label: "Links", stage: "shipped" },
-  { id: "search", label: "Search", stage: "shipped" },
-  { id: "sets", label: "Sets", stage: "shipped" },
-  { id: "attachments", label: "Attachments", stage: "shipped" },
+  { id: "files", label: "Folder", group: "navigation", stage: "shipped" },
+  { id: "pages", label: "Pages", group: "navigation", stage: "shipped" },
+  { id: "bookmarks", label: "Bookmarks", group: "navigation", stage: "shipped" },
+  { id: "links", label: "Links", group: "navigation", stage: "shipped" },
+  { id: "search", label: "Search", group: "navigation", stage: "shipped" },
+  { id: "sets", label: "Sets", group: "navigation", stage: "shipped" },
+  { id: "attachments", label: "Attachments", group: "navigation", stage: "shipped" },
   // Markup & Takeoff
-  { id: "properties", label: "Properties", stage: "shipped" },
-  { id: "toolbox", label: "Takeoff Hanger", stage: "shipped" },
-  { id: "stamp-collection", label: "Stamp Collection", stage: "shipped" },
-  { id: "measurements", label: "Measurements", stage: "shipped" },
-  { id: "spaces", label: "Spaces", stage: "shipped" },
-  { id: "color-palettes", label: "Palettes", stage: "shipped" },
-  { id: "layers", label: "Layers", stage: "shipped" },
+  { id: "properties", label: "Properties", group: "markup", stage: "shipped" },
+  { id: "toolbox", label: "Takeoff Hanger", group: "markup", stage: "shipped" },
+  { id: "stamp-collection", label: "Stamp Collection", group: "markup", stage: "shipped" },
+  { id: "measurements", label: "Measurements", group: "markup", stage: "shipped" },
+  { id: "spaces", label: "Spaces", group: "markup", stage: "shipped" },
+  { id: "color-palettes", label: "Palettes", group: "markup", stage: "shipped" },
+  { id: "layers", label: "Layers", group: "markup", stage: "shipped" },
   // Field, Review & BIM
-  { id: "flags", label: "Flags", stage: "shipped" },
-  { id: "field-media", label: "Field Media", stage: "shipped" },
-  { id: "compare", label: "Compare & Overlay", stage: "shipped" },
-  { id: "3d-model", label: "3D Model", stage: "shipped" },
-  { id: "stitching", label: "Stitching", stage: "shipped" },
-  { id: "ai", label: "AI", stage: "shipped" },
+  { id: "flags", label: "Flags", group: "field", stage: "shipped" },
+  { id: "field-media", label: "Field Media", group: "field", stage: "shipped" },
+  { id: "compare", label: "Compare & Overlay", group: "field", stage: "shipped" },
+  { id: "3d-model", label: "3D Model", group: "field", stage: "shipped" },
+  { id: "stitching", label: "Stitching", group: "field", stage: "shipped" },
+  { id: "ai", label: "AI", group: "field", stage: "shipped" },
   // Forms, Signing & Prepress
-  { id: "forms", label: "Forms", stage: "shipped" },
-  { id: "signatures", label: "Signatures", stage: "shipped" },
-  { id: "redaction", label: "Redaction", stage: "shipped" },
-  { id: "print-production", label: "Print Production", stage: "shipped" },
+  { id: "forms", label: "Forms", group: "forms", stage: "shipped" },
+  { id: "signatures", label: "Signatures", group: "forms", stage: "shipped" },
+  { id: "redaction", label: "Redaction", group: "forms", stage: "shipped" },
+  { id: "print-production", label: "Print Production", group: "forms", stage: "shipped" },
   // Collaboration & History
-  { id: "collaboration", label: "Collaboration", stage: "shipped" },
-  { id: "version-control", label: "Version Control", stage: "shipped" },
-  { id: "audit-log", label: "History", stage: "shipped" },
+  { id: "collaboration", label: "Collaboration", group: "collab", stage: "shipped" },
+  { id: "version-control", label: "Version Control", group: "collab", stage: "shipped" },
+  { id: "audit-log", label: "History", group: "collab", stage: "shipped" },
 ];
 
 /**

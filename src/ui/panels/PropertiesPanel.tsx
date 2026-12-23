@@ -4,6 +4,8 @@ import { FileProperties } from "./FileProperties";
 import type { DockviewPanelApi } from "dockview-react";
 import { useDockOrientation } from "./useDockOrientation";
 import { useDocumentsStore } from "../../state/documentsStore";
+import { useModel3DStore } from "../../state/model3dStore";
+import { bus } from "../../ipc/bus";
 import { sceneOf, useSceneStore } from "../../state/sceneStore";
 import { useSettingsStore } from "../../state/settingsStore";
 import { useFontStore } from "../../state/fontStore";
@@ -128,6 +130,7 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
   const selected = scene ? scene.markups.filter((m) => selectedIds.includes(m.id)) : [];
   const first = selected[0] as (Markup & Record<string, unknown>) | undefined;
   const multi = selected.length > 1;
+  const selectedBimNode = useModel3DStore((s) => (activeDocId ? (s.selectedNodeByDoc[activeDocId] ?? null) : null));
   useEffect(() => {
     setDefaultSaved(false);
     stopCamera();
@@ -1001,6 +1004,95 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
             onRemove={(videoId) => commitMarkupReplace(removeVideoFromMarkup(first, videoId))}
             onRename={(videoId, lbl) => commitMarkupReplace(updateVideoLabel(first, videoId, lbl))}
           />
+        )}
+
+        {!multi && first && (first.bimElementId || first.bimPinId || selectedBimNode) && (
+          <section className="pnl-section" data-testid="props-bim-section">
+            <div className="pnl-subhead">3D / BIM Link</div>
+            {first.bimElementId || first.bimPinId ? (
+              <>
+                {first.bimElementId && (
+                  <div className="pnl-kv">
+                    <span>Element</span>
+                    <span>{first.bimElementId}</span>
+                  </div>
+                )}
+                {first.bimPinId && (
+                  <div className="pnl-kv">
+                    <span>3D Pin</span>
+                    <span>{first.bimPinId}</span>
+                  </div>
+                )}
+                {selectedBimNode && selectedBimNode.id === first.bimElementId && (
+                  <>
+                    <div className="pnl-kv">
+                      <span>Name</span>
+                      <span>{selectedBimNode.label}</span>
+                    </div>
+                    {selectedBimNode.ifcType && (
+                      <div className="pnl-kv">
+                        <span>IFC Type</span>
+                        <span>{selectedBimNode.ifcType}</span>
+                      </div>
+                    )}
+                  </>
+                )}
+              </>
+            ) : (
+              <p className="pnl-note">Not linked to a 3D element yet.</p>
+            )}
+            <div className="pnl-btnrow pnl-btnrow--wrap">
+              {(first.bimElementId || first.bimPinId) && (
+                <button
+                  type="button"
+                  className="pnl-btn2 pnl-btn2--sm"
+                  data-testid="props-bim-inspect"
+                  onClick={() => {
+                    if (!activeDocId) return;
+                    useModel3DStore.getState().setPendingFocus({
+                      docId: activeDocId,
+                      ...(first.bimElementId ? { elementId: first.bimElementId } : {}),
+                      ...(first.bimPinId ? { pinId: first.bimPinId } : {}),
+                    });
+                    bus.emit("panel:open", { id: "3d-model" });
+                    window.setTimeout(() => {
+                      if (first.bimPinId) bus.emit("model3d:focusPin", { pinId: first.bimPinId });
+                      else if (first.bimElementId) bus.emit("model3d:focusElement", { elementId: first.bimElementId });
+                    }, 80);
+                  }}
+                >
+                  Inspect in 3D
+                </button>
+              )}
+              {selectedBimNode && selectedBimNode.id !== first.bimElementId && (
+                <button
+                  type="button"
+                  className="pnl-btn2 pnl-btn2--sm"
+                  data-testid="props-bim-link"
+                  onClick={() => commitMarkupReplace({ ...first, bimElementId: selectedBimNode.id })}
+                >
+                  Link to {selectedBimNode.label}
+                </button>
+              )}
+              {(first.bimElementId || first.bimPinId) && (
+                <button
+                  type="button"
+                  className="pnl-btn2 pnl-btn2--sm"
+                  data-testid="props-bim-unlink"
+                  onClick={() =>
+                    commitMarkupReplace({
+                      ...first,
+                      bimElementId: undefined,
+                      bimPinId: undefined,
+                      bimViewpointId: undefined,
+                    })
+                  }
+                >
+                  Unlink
+                </button>
+              )}
+            </div>
+          </section>
         )}
 
         <section className="pnl-section">

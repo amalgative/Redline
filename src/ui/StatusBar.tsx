@@ -615,29 +615,45 @@ export function StatusBar() {
       {/* scale + quick dropdown */}
       {hasDoc && sb.scale && (
         <div className="sb-group" data-sbcollapse="2.8">
-          <button
-            type="button"
-            className={`sb-item sb-scale sb-editable${calibration ? "" : " sb-scale-off"}`}
-            data-testid="sb-scale-btn"
-            title="Current page scale — click to change or calibrate"
-            aria-label="Page scale — click to change"
-            aria-haspopup="menu"
-            aria-expanded={!!scaleMenu}
-            onClick={(e) => {
-              const r = e.currentTarget.getBoundingClientRect();
-              setScaleMenu({ x: r.left, y: r.top });
-            }}
-          >
-            {calibration
-              ? (calibration.name && !calibration.isAnisotropic
-                  ? calibration.name
-                  : calibration.isAnisotropic
-                    ? `H 1" = ${formatLength(72 * calibration.scaleX, calibration, units)} · V 1" = ${formatLength(72 * calibration.scaleY, calibration, units)}`
-                    : `1" = ${formatLength(72 * calibration.scaleX, calibration, units)}`) +
-                (inheritedFromSet ? " (set)" : "")
-              : t("status.uncalibrated")}
-            {" ▾"}
-          </button>
+          <Tooltip content="Current page scale — click to change or calibrate" placement="top">
+            <button
+              type="button"
+              className={`sb-btn sb-scale${calibration ? "" : " sb-scale-off"}`}
+              data-testid="sb-scale-btn"
+              aria-label="Page scale — click to change"
+              aria-haspopup="menu"
+              aria-expanded={!!scaleMenu}
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setScaleMenu({ x: r.left, y: r.top });
+              }}
+            >
+              {calibration
+                ? (calibration.name && !calibration.isAnisotropic
+                    ? calibration.name
+                    : calibration.isAnisotropic
+                      ? `H 1" = ${formatLength(72 * calibration.scaleX, calibration, units)} · V 1" = ${formatLength(72 * calibration.scaleY, calibration, units)}`
+                      : `1" = ${formatLength(72 * calibration.scaleX, calibration, units)}`) +
+                  (inheritedFromSet ? " (set)" : "")
+                : t("status.uncalibrated")}
+            </button>
+          </Tooltip>
+          <Tooltip content="Scale presets" placement="top">
+            <button
+              type="button"
+              className="sb-btn sb-caret"
+              data-testid="sb-scale-caret"
+              aria-label="Page scale presets"
+              aria-haspopup="menu"
+              aria-expanded={!!scaleMenu}
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setScaleMenu({ x: r.left, y: r.top });
+              }}
+            >
+              ▾
+            </button>
+          </Tooltip>
           {scaleMenu && (
             <ContextMenu
               x={scaleMenu.x}
@@ -1055,25 +1071,40 @@ function OfflineSyncIndicator() {
   const isOffline = usePwaStore((s) => s.isOffline);
   const planroomRooms = usePlanroomStore((s) => s.rooms);
   const huddleRooms = useHuddleStore((s) => s.rooms);
+  const prValues = Object.values(planroomRooms);
+  const huValues = Object.values(huddleRooms);
   const queuedTotal =
-    Object.values(planroomRooms).reduce((n, r) => n + (r.queuedCount ?? 0), 0) +
-    Object.values(huddleRooms).reduce((n, r) => n + (r.queuedCount ?? 0), 0);
-  if (!isOffline && queuedTotal <= 0) return null;
-  const label = queuedTotal > 0 ? t("status.offlineSync", { count: queuedTotal }) : t("status.offline");
+    prValues.reduce((n, r) => n + (r.queuedCount ?? 0), 0) +
+    huValues.reduce((n, r) => n + (r.queuedCount ?? 0), 0);
+  const conflictTotal =
+    prValues.reduce((n, r) => n + (r.merge?.lost.length ?? 0), 0) +
+    huValues.reduce((n, r) => n + (r.merge?.lost.length ?? 0), 0);
+  const refusedCount = prValues.filter((r) => Boolean(r.refused)).length;
+  if (!isOffline && queuedTotal <= 0 && conflictTotal <= 0 && refusedCount <= 0) return null;
+  const hasWarn = conflictTotal > 0 || refusedCount > 0;
+  const parts: string[] = [];
+  if (conflictTotal > 0) parts.push(`${conflictTotal} conflict${conflictTotal === 1 ? "" : "s"}`);
+  if (refusedCount > 0) parts.push(`${refusedCount} refused`);
+  if (queuedTotal > 0) parts.push(t("status.offlineSync", { count: queuedTotal }));
+  const label = parts.length > 0 ? parts.join(" · ") : t("status.offline");
+  const titleParts: string[] = [];
+  if (isOffline) titleParts.push("Network connection is offline");
+  if (queuedTotal > 0) titleParts.push(`${queuedTotal} queued collaboration edit${queuedTotal === 1 ? "" : "s"}`);
+  if (conflictTotal > 0) titleParts.push(`${conflictTotal} lost/conflicting edit${conflictTotal === 1 ? "" : "s"}`);
+  if (refusedCount > 0) titleParts.push(`${refusedCount} refused room update${refusedCount === 1 ? "" : "s"}`);
+  const title = `${titleParts.join(" · ")} — click to inspect queue`;
   return (
     <button
       type="button"
-      className="sb-toggle"
+      className={hasWarn ? "sb-toggle sb-offline-warn" : "sb-toggle"}
       data-testid="status-offline-sync"
-      title={
-        queuedTotal > 0
-          ? `${queuedTotal} queued collaboration edit${queuedTotal === 1 ? "" : "s"} — click to inspect queue`
-          : "Network connection is offline"
-      }
+      data-queued={queuedTotal}
+      data-conflicts={conflictTotal}
+      data-refused={refusedCount}
+      title={title}
       onClick={() => {
-        if (queuedTotal > 0) {
-          bus.emit("offlineQueue:open", undefined);
-        } else {
+        bus.emit("offlineQueue:open", undefined);
+        if (isOffline && queuedTotal === 0 && conflictTotal === 0 && refusedCount === 0) {
           retryPlanroomSync();
           retryHuddleSync();
         }

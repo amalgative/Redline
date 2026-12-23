@@ -536,6 +536,11 @@ const REGISTER: Record<string, string> = {
     "blank paper — a legitimate answer, and one that would otherwise let a probe that missed the text " +
     "pass every notice check. ⚠ The real defence against that is the pdf.js oracle above; this only " +
     "makes the failure land here, where it is legible.",
+  "probe-0941-phase-uw.mjs::\\bserver\\s+v?\\d+\\.\\d+\\.\\d+\\b":
+    "⚠ CONTROLLED BY PAIRING (2026-12-22, Track 3). The claim: Collaboration Server tab never displays " +
+    "server version strings (`Server v0.2.x`) after v0.9.25 removed version badges. The empty-subject hole " +
+    "is closed in the SAME expression (`serverText.trim().length > 0`) and by the adjacent check requiring " +
+    "`[data-testid=\"collab-server-tab\"] [data-testid=\"server-scan-lan\"]` to be visible.",
 };
 
 test("⚠⚠ the probe scanner can SEE — a scan that finds nothing makes this whole file vacuous", () => {

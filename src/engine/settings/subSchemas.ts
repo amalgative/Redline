@@ -667,8 +667,8 @@ const LayoutObject = z.object({
   /** Custom order of tool-group ids on the toolbar. Unlisted ids keep their
    *  natural order after the listed ones; empty → the default order. */
   toolGroupOrder: z.array(z.string()).catch([]),
-  /** Tool-chest width/height in icons: 1 (default), 2, or 3 lanes. */
-  toolbarColumns: z.union([z.literal(1), z.literal(2), z.literal(3)]).catch(1),
+  /** Tool-chest width/height in icons: "auto" (fit viewport), 1, 2, or 3 lanes. */
+  toolbarColumns: z.union([z.literal("auto"), z.literal(1), z.literal(2), z.literal(3)]).catch("auto"),
   /** Tool-chest icon button size. */
   toolbarButtonSize: z.enum(["compact", "normal", "large", "xlarge", "xxlarge"]).catch("normal"),
   /** Extra command toolbar group visibility (cmd-edit, cmd-document, cmd-view, cmd-review). */
@@ -685,8 +685,8 @@ const LayoutObject = z.object({
   /** Custom order of activity-bar panel ids. Unlisted ids keep their natural
    *  order after the listed ones; empty → the default (owner) order. */
   activityPanelOrder: z.array(z.string()).catch([]),
-  /** Activity bar width/height in icons: 1 (default), 2, or 3 lanes. */
-  activityBarColumns: z.union([z.literal(1), z.literal(2), z.literal(3)]).catch(1),
+  /** Activity bar width/height in icons: "auto" (fit viewport), 1, 2, or 3 lanes. */
+  activityBarColumns: z.union([z.literal("auto"), z.literal(1), z.literal(2), z.literal(3)]).catch("auto"),
   /** Activity bar icon button size. */
   activityBarButtonSize: z.enum(["compact", "normal", "large", "xlarge", "xxlarge"]).catch("normal"),
   /** Custom order of the Settings ▸ Tools sub-tabs (drag-reorder). Unlisted keep

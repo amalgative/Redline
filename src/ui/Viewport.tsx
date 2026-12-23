@@ -40,6 +40,7 @@ import {
 import { groupBounds } from "../engine/scene/align";
 import { nudgeDelta, nudgeDirectionFromKey, nudgeMarkups } from "../engine/scene/nudge";
 import { useReadOnlyStore } from "../state/readOnlyStore";
+import { useModel3DStore } from "../state/model3dStore";
 import {
   clampScale,
   fitPage,
@@ -572,7 +573,6 @@ export function Viewport({
   const hoverFormFieldRef = useRef<string | null>(null);
   const [formCursor, setFormCursor] = useState<string | null>(null);
   const [formEditor, setFormEditor] = useState<ActiveFormEditor | null>(null);
-  const [formFieldsState, setFormFieldsState] = useState<FormField[]>([]);
   const formDragRef = useRef<{
     field: FormField;
     handle: FormHandle;
@@ -3931,7 +3931,7 @@ export function Viewport({
       const rt = docRegistry.get(docId);
       if (!rt) {
         formFieldsRef.current = [];
-        setFormFieldsState([]);
+        useFormsUiStore.getState().setDocFields(docId, []);
         return;
       }
       try {
@@ -3969,11 +3969,11 @@ export function Viewport({
           useFormsUiStore.getState().setSelectedField(docId, match?.id ?? null);
         }
         formFieldsRef.current = scanned;
-        setFormFieldsState(scanned);
+        useFormsUiStore.getState().setDocFields(docId, scanned);
         drawGhostRef.current();
       } catch {
         formFieldsRef.current = [];
-        setFormFieldsState([]);
+        useFormsUiStore.getState().setDocFields(docId, []);
       }
     };
     void loadSigWidgets();
@@ -4779,6 +4779,7 @@ export function Viewport({
   const claimDocumentUndo = claimUndoScope("document");
 
   const openFormEditorFor = (f: FormField) => {
+    useFormsUiStore.getState().setActiveFillField(docIdRef.current, f.id);
     const container = containerRef.current;
     if (!container) return;
     const rect = container.getBoundingClientRect();
@@ -4794,6 +4795,38 @@ export function Viewport({
     for (const item of formFieldsRef.current) fieldsMap[item.name] = item.value;
     setFormEditor({ docId: docIdRef.current, field: f, left, top, widthPx, heightPx, fontPx, fieldsMap, docScripts: docScriptsRef.current });
   };
+
+  const openFormEditorForRef = useRef(openFormEditorFor);
+  openFormEditorForRef.current = openFormEditorFor;
+
+  useEffect(() => {
+    const offFocus = bus.on("forms:focusField", ({ docId, fieldId, openEditor }) => {
+      if (docId !== docIdRef.current) return;
+      const target = formFieldsRef.current.find((f) => f.id === fieldId);
+      if (!target) return;
+      const ui = useFormsUiStore.getState();
+      ui.setSelectedField(docId, target.id);
+      ui.setActiveFillField(docId, target.id);
+      const samePage = target.page === pageIndexRef.current;
+      revealOnPage({
+        docId,
+        page: target.page,
+        rect: { minX: target.x, minY: target.y, maxX: target.x + target.width, maxY: target.y + target.height },
+        mode: "center",
+      });
+      if (openEditor) {
+        if (samePage) openFormEditorForRef.current(target);
+        else window.setTimeout(() => openFormEditorForRef.current(target), 120);
+      }
+    });
+    const offClose = bus.on("forms:closeEditor", () => {
+      setFormEditor(null);
+    });
+    return () => {
+      offFocus();
+      offClose();
+    };
+  }, []);
 
   const commitFormFieldValue = async (
     f: FormField,
@@ -4829,6 +4862,7 @@ export function Viewport({
       const next = nextFormNavField(formFieldsRef.current, f, tabDelta < 0);
       if (next) {
         useFormsUiStore.getState().setSelectedField(currentDocId, next.id);
+        useFormsUiStore.getState().setActiveFillField(currentDocId, next.id);
         const samePage = next.page === pageIndexRef.current;
         revealOnPage({
           docId: currentDocId,
@@ -4845,6 +4879,7 @@ export function Viewport({
       );
       if (target) {
         useFormsUiStore.getState().setSelectedField(currentDocId, target.id);
+        useFormsUiStore.getState().setActiveFillField(currentDocId, target.id);
         openFormEditorFor(target);
       }
     }
@@ -5913,6 +5948,7 @@ export function Viewport({
           if (ff && !ff.readOnly) {
             getTool("select").cancel?.();
             useFormsUiStore.getState().setSelectedField(docIdRef.current, ff.id);
+            useFormsUiStore.getState().setActiveFillField(docIdRef.current, ff.id);
             if (ff.type === "button" && ff.buttonJs) {
               const currentDocId = docIdRef.current;
               const rt = docRegistry.get(currentDocId);
@@ -5958,6 +5994,11 @@ export function Viewport({
               openFormEditorFor(ff);
             }
             return;
+          } else if (e.type === "pointerup" && downScreenRef.current) {
+            const curFill = useFormsUiStore.getState().activeFillField;
+            if (curFill?.docId === docIdRef.current) {
+              useFormsUiStore.getState().setActiveFillField(null, null);
+            }
           }
         }
       }
@@ -6116,6 +6157,36 @@ export function Viewport({
           openDimNoteEditor,
           copySelection,
           cutSelection,
+          bim: {
+            activeElement: () => {
+              const node = useModel3DStore.getState().selectedNodeByDoc[docIdRef.current];
+              return node ? { id: node.id, label: node.label } : null;
+            },
+            inspect: (target) => {
+              const dId = docIdRef.current;
+              useModel3DStore.getState().setPendingFocus({
+                docId: dId,
+                ...(target.bimElementId ? { elementId: target.bimElementId } : {}),
+                ...(target.bimPinId ? { pinId: target.bimPinId } : {}),
+              });
+              bus.emit("panel:open", { id: "3d-model" });
+              window.setTimeout(() => {
+                if (target.bimPinId) {
+                  bus.emit("model3d:focusPin", { pinId: target.bimPinId, isolate: false });
+                } else if (target.bimElementId) {
+                  bus.emit("model3d:focusElement", { elementId: target.bimElementId, isolate: false });
+                }
+              }, 80);
+            },
+            linkToActive: (target) => {
+              const dId = docIdRef.current;
+              const node = useModel3DStore.getState().selectedNodeByDoc[dId];
+              if (!node) return;
+              history.execute(
+                new ModifyMarkupsCommand(dId, [target], [{ ...target, bimElementId: node.id }]),
+              );
+            },
+          },
         })
       : [];
     if (multi) items.unshift(...alignMenuItems(sel.length, docIdRef.current, (cmd, args) => void conductor.dispatch(cmd, args)));
@@ -6929,8 +7000,6 @@ export function Viewport({
         docIdRef={docIdRef}
         pageIndexRef={pageIndexRef}
         formFieldsRef={formFieldsRef}
-        formFields={formFieldsState}
-        onOpenFormField={(f) => openFormEditorFor(f)}
         vpRef={vpRef}
         loupeCanvasRef={loupeCanvasRef}
         precisionRef={precisionRef}

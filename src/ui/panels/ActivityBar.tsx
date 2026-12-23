@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { DockviewPanelApi } from "dockview-react";
 import { useShell, type PanelId } from "../shell/ShellContext";
 import type { Edge } from "../../engine/settings/schema";
@@ -7,6 +7,7 @@ import { Tooltip } from "../common/Tooltip";
 import type { ContextMenuItem } from "../common/ContextMenu";
 import { PanelMenu, usePanelMenu } from "./panelMenu";
 import { useRail } from "./useRail";
+import { resolveRailColumns, type RailColumnsSetting } from "./railFit";
 import { isPanelEnabled, orderActivityPanels, isActivityPanelVisible } from "./activityPanels";
 import { useSettingsStore } from "../../state/settingsStore";
 import { bus } from "../../ipc/bus";
@@ -45,8 +46,9 @@ export function ActivityBar({ api }: { api: DockviewPanelApi }) {
   const columns = useSettingsStore((s) => s.settings.layout.activityBarColumns);
   const buttonSize = useSettingsStore((s) => s.settings.layout.activityBarButtonSize);
   const activityBarEdge = useSettingsStore((s) => s.settings.layout.activityBar);
+  const uiScale = useSettingsStore((s) => s.settings.theme.scale ?? 1);
   const update = useSettingsStore((s) => s.update);
-  const orientation = useRail(api, ref, columns, BUTTON_PX[buttonSize] ?? 28);
+  const [availPx, setAvailPx] = useState(0);
   const bgMenu = usePanelMenu();
   const huddleUnread = useHuddleStore((s) => s.chatUnread);
   const planroomUnread = usePlanroomStore((s) => s.chatUnread);
@@ -69,6 +71,30 @@ export function ActivityBar({ api }: { api: DockviewPanelApi }) {
     () => ordered.filter((p) => isActivityPanelVisible(vis, p.id)),
     [ordered, vis],
   );
+  const groupSizes = useMemo(() => {
+    if (!items.length) return [];
+    if (order.length > 0) return [items.length];
+    const sizes: number[] = [];
+    for (let i = 0; i < items.length; i++) {
+      if (i === 0 || items[i - 1]!.group !== items[i]!.group) sizes.push(1);
+      else sizes[sizes.length - 1] = sizes[sizes.length - 1]! + 1;
+    }
+    return sizes;
+  }, [items, order.length]);
+  const lanePx = BUTTON_PX[buttonSize] ?? 28;
+  const effectiveColumns = useMemo(
+    () =>
+      resolveRailColumns(columns, {
+        availPx,
+        groupSizes,
+        buttonPx: Math.max(16, lanePx - 4) * uiScale,
+      }),
+    [columns, availPx, groupSizes, lanePx, uiScale],
+  );
+  const { orientation, availPx: measuredAvailPx } = useRail(api, ref, effectiveColumns, lanePx);
+  useEffect(() => {
+    setAvailPx((prev) => (Math.abs(prev - measuredAvailPx) < 1 ? prev : measuredAvailPx));
+  }, [measuredAvailPx]);
 
   const laneLabel = orientation === "horizontal" ? "Row" : "Column";
   const hasHidden = ordered.some((p) => !isActivityPanelVisible(vis, p.id));
@@ -85,7 +111,7 @@ export function ActivityBar({ api }: { api: DockviewPanelApi }) {
       },
     }));
 
-  const setColumns = (n: 1 | 2 | 3) =>
+  const setColumns = (n: RailColumnsSetting) =>
     update((s) => ({ ...s, layout: { ...s.layout, activityBarColumns: n } }));
 
   const setButtonSize = (sz: "compact" | "normal" | "large" | "xlarge" | "xxlarge") =>
@@ -102,7 +128,7 @@ export function ActivityBar({ api }: { api: DockviewPanelApi }) {
       ...s,
       layout: {
         ...s.layout,
-        activityBarColumns: 1,
+        activityBarColumns: "auto",
         activityBarButtonSize: "normal",
         activityPanels: {},
         activityPanelOrder: [],
@@ -118,6 +144,11 @@ export function ActivityBar({ api }: { api: DockviewPanelApi }) {
   }));
 
   const menuItems: ContextMenuItem[] = [
+    {
+      label: "Auto (Fit)",
+      checked: columns === "auto",
+      onClick: () => setColumns("auto"),
+    },
     ...([1, 2, 3] as const).map((n): ContextMenuItem => ({
       label: `${n} ${n === 1 ? laneLabel : `${laneLabel}s`}`,
       checked: columns === n,
@@ -173,8 +204,8 @@ export function ActivityBar({ api }: { api: DockviewPanelApi }) {
   const panelClasses = [
     "tools-panel",
     `tools-panel--${orientation}`,
-    columns >= 2 ? "tools-panel--multi" : "",
-    columns === 2 ? "tools-panel--cols2" : "",
+    effectiveColumns >= 2 ? "tools-panel--multi" : "",
+    effectiveColumns === 2 ? "tools-panel--cols2" : "",
     buttonSize === "compact"
       ? "tools-panel--compact"
       : buttonSize === "large"
@@ -229,6 +260,7 @@ export function ActivityBar({ api }: { api: DockviewPanelApi }) {
       ref={ref}
       className={panelClasses}
       data-testid="activity-bar"
+      data-lanes={effectiveColumns}
       role="toolbar"
       aria-label={t("bar.panels")}
       aria-orientation={orientation}
@@ -248,49 +280,54 @@ export function ActivityBar({ api }: { api: DockviewPanelApi }) {
           : showBadge
             ? `${label} (${unread} unread)`
             : label;
+        const prev = idx > 0 ? items[idx - 1] : null;
+        const showSep = order.length === 0 && prev !== null && prev.group !== it.group;
         return (
-          <Tooltip key={it.id} content={isPanelEnabled(it) ? label : `${label} — ${it.reason}`}>
-            <button
-              className={`tool-btn${open ? " active" : ""}${dragPanelId === it.id ? " dragging" : ""}${dragOverId === it.id ? " drag-over" : ""}`}
-              draggable
-              onDragStart={(e) => {
-                setDragPanelId(it.id);
-                e.dataTransfer.effectAllowed = "move";
-              }}
-              onDragOver={(e) => {
-                e.preventDefault();
-                if (dragPanelId && dragPanelId !== it.id) setDragOverId(it.id);
-              }}
-              onDragLeave={() => {
-                if (dragOverId === it.id) setDragOverId(null);
-              }}
-              onDrop={(e) => {
-                e.preventDefault();
-                dropPanel(it.id);
-              }}
-              onDragEnd={() => {
-                setDragPanelId(null);
-                setDragOverId(null);
-              }}
-              tabIndex={idx === Math.min(rovingIdx, items.length - 1) ? 0 : -1}
-              onFocus={() => setRovingIdx(idx)}
-              onClick={() => isPanelEnabled(it) && shell.togglePanel(it.id as PanelId)}
-              aria-disabled={!isPanelEnabled(it)}
-              aria-pressed={open}
-              aria-label={ariaLabel}
-            >
-              <PanelIcon id={it.id} />
-              {showMentionBadge ? (
-                <span className="tool-btn-badge tool-btn-badge--mention" data-testid={`${it.id}-mention-badge`}>
-                  @{mentionCount > 99 ? "99+" : mentionCount}
-                </span>
-              ) : showBadge ? (
-                <span className="tool-btn-badge" data-testid={`${it.id}-unread-badge`}>
-                  {unread > 99 ? "99+" : unread}
-                </span>
-              ) : null}
-            </button>
-          </Tooltip>
+          <Fragment key={it.id}>
+            {showSep && <div className="tool-sep" aria-hidden="true" />}
+            <Tooltip content={isPanelEnabled(it) ? label : `${label} — ${it.reason}`}>
+              <button
+                className={`tool-btn${open ? " active" : ""}${dragPanelId === it.id ? " dragging" : ""}${dragOverId === it.id ? " drag-over" : ""}`}
+                draggable
+                onDragStart={(e) => {
+                  setDragPanelId(it.id);
+                  e.dataTransfer.effectAllowed = "move";
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  if (dragPanelId && dragPanelId !== it.id) setDragOverId(it.id);
+                }}
+                onDragLeave={() => {
+                  if (dragOverId === it.id) setDragOverId(null);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  dropPanel(it.id);
+                }}
+                onDragEnd={() => {
+                  setDragPanelId(null);
+                  setDragOverId(null);
+                }}
+                tabIndex={idx === Math.min(rovingIdx, items.length - 1) ? 0 : -1}
+                onFocus={() => setRovingIdx(idx)}
+                onClick={() => isPanelEnabled(it) && shell.togglePanel(it.id as PanelId)}
+                aria-disabled={!isPanelEnabled(it)}
+                aria-pressed={open}
+                aria-label={ariaLabel}
+              >
+                <PanelIcon id={it.id} />
+                {showMentionBadge ? (
+                  <span className="tool-btn-badge tool-btn-badge--mention" data-testid={`${it.id}-mention-badge`}>
+                    @{mentionCount > 99 ? "99+" : mentionCount}
+                  </span>
+                ) : showBadge ? (
+                  <span className="tool-btn-badge" data-testid={`${it.id}-unread-badge`}>
+                    {unread > 99 ? "99+" : unread}
+                  </span>
+                ) : null}
+              </button>
+            </Tooltip>
+          </Fragment>
         );
       })}
       <PanelMenu anchor={bgMenu.anchor} items={menuItems} onClose={bgMenu.close} />

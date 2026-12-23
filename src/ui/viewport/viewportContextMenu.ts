@@ -56,6 +56,12 @@ export interface ViewportContextMenuDeps {
   cutSelection: () => void;
   /** Overridable for tests; defaults to the themed prompt dialog. */
   promptFlagLabel?: (current: string) => string | null | Promise<string | null>;
+  /** Optional BIM / 3D link integration callbacks. */
+  bim?: {
+    activeElement: () => { id: string; label: string } | null;
+    inspect: (hit: Markup) => void;
+    linkToActive: (hit: Markup) => void;
+  };
 }
 
 /**
@@ -384,6 +390,24 @@ export function buildMarkupContextItems(
       if (target) revealOnPage({ docId: id, page: target.page, rect: target.rect, mode: "fit" });
     },
   });
+  if (deps.bim) {
+    const hasLink = !!(hit.bimElementId || hit.bimPinId);
+    const activeEl = deps.bim.activeElement();
+    if (hasLink) {
+      items.push({
+        label: "Inspect in 3D Model",
+        separatorBefore: true,
+        onClick: () => deps.bim!.inspect(hit),
+      });
+    }
+    if (activeEl && hit.bimElementId !== activeEl.id) {
+      items.push({
+        label: `Link to 3D: ${activeEl.label}`,
+        separatorBefore: !hasLink,
+        onClick: () => deps.bim!.linkToActive(hit),
+      });
+    }
+  }
   items.push({
     label: "Properties",
     separatorBefore: true,

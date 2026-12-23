@@ -19,6 +19,30 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.27 R — 2026-12-22
+### Added
+
+- **Contextual Form Fill Bar & Auto-Fit Rails**:
+  - Contextual Form Fill bar now docks cleanly inside the properties strip directly beneath the File menu when filling a form field (with `Prev` / `Next` / `Check` / `Done` and required count).
+  - Auto-fit toolbar and Activity Bar lanes (`auto` / `1` / `2` / `3`) adapt to viewport height with multi-column group wrapping and scroll-overflow fade cues; Activity Bar settings now group panels with visual cluster dividers and a **Reset to Grouped Default** action.
+  - Added live E2E Playwright probes `probe-0941-phase-uw.mjs`, `probe-0942-chrome-field-rails.mjs`, and `probe-0943-phase-x.mjs`.
+- **Phase X — BIM/3D Deep Sync, Smart Drawing Hyperlinking v2 & Cloud Folder Sync**:
+  - **BIM/3D ↔ 2D Deep Sync**: Grouped IFC Property Inspector (`Identity`, `Property Sets`, `Quantities`, `Other`) with live filter, one-click section-plane presets (`Plan`, `N–S`, `E–W`, `Cutaway`, `Reset`) with flip (`⇄`) and cut-coordinate readouts, live 2D ↔ 3D selection sync, `Inspect in 3D` / `Link to 3D` actions in the canvas context menu and `PropertiesPanel`, and linked 2D markups list in `Model3DPanel`.
+  - **Smart Drawing Hyperlinking v2**: Dotted sheet number support (`A4.01`), hyphenless/spaced normalization (`3/A401 ↔ A-401`), elevation/section/cardinal/modifier callout recognition (`ELEV 2/A201 SIM`, `A-A/A-301`, `N/A-201`), stacked two-line CAD callout bubble pairing, Set entry deduplication with `pageLabels` forwarding, existing PDF `/Link` stub preservation, one-click **Auto-Link Set Now**, and **Callout Audit** inline/batch **Repair All** & **Remove Broken** controls.
+  - **Cloud Folder Sync & Unified Offline/Conflict Badge**: Collapsible **Amalgative Cloud & Plan Room Sync** card inside `Folder ▸ Cloud / CDE` with Cloud project loading, resumable active-PDF upload to the current Plan Room, and file version-history picker; unified `StatusBar` offline sync indicator aggregating queued edits, lost/conflict edits, and refused updates across Huddles and Plan Rooms.
+
+### Changed
+
+- **Chrome Polish**: Status Bar Scale dropdown now uses a split `.sb-btn` + `.sb-caret` menu button matching adjacent controls, MenuBar action buttons (`.mb-btn`) match dropdown height (`26px`), Field Quick Bar docks in-flow without overlapping the File menu, and redundant family flyouts were removed (keeping Stamp and Takeoff recents).
+
+### Fixed
+
+- Fixed moving the mouse from the PDF canvas to the Form Field bar clearing the active fill field via synthetic `pointerleave` → `pointerup` dispatch.
+
+### Removed
+
+---
+
 ## 0.9.26 R — 2026-12-22
 ### Added
 

@@ -61,7 +61,16 @@ export interface SheetRef {
  * session, which is why both forms are handled and why the parser is checked
  * against all 86 labels in the tests rather than against a sample.
  */
-const SHEET_NUMBER = /^([A-Z]{1,3}-?\d{1,4}[A-Z]?)\s*(?:-\s*)?(.*)$/i;
+const SHEET_NUMBER = /^([A-Z]{1,3}-?\d{1,4}(?:\.\d{1,3})?[A-Z]?)\s*(?:-\s*)?(.*)$/i;
+
+/**
+ * Canonical comparison key for matching sheet numbers across callout styles
+ * (e.g. `"A-401"`, `"a 401"`, and `"A401"` all normalize to `"A401"`, while
+ * dotted sub-sheets like `"A-4.01"` and `"A4.01"` normalize to `"A4.01"`).
+ */
+export function normalizeSheetKey(raw: string): string {
+  return raw.trim().toUpperCase().replace(/[\s-]+/g, "");
+}
 
 export function parseSheetLabel(label: string): { number: string; title: string } {
   const m = SHEET_NUMBER.exec(label.trim());
@@ -88,8 +97,8 @@ export interface MulticoreTarget {
 }
 
 const MULTICORE = /^MULTICORELINK:(.*)$/i;
-/** `<project>-<number>-<code>-<tail>`; the number itself contains a dash. */
-const TARGET = /^(\d+)-([A-Za-z]{1,3}-?\d{1,4}[A-Za-z]?)-([A-Za-z]+)-(.*)$/;
+/** `<project>-<number>-<code>-<tail>`; the number itself may contain a dash or dot. */
+const TARGET = /^(\d+)-([A-Za-z]{1,3}-?\d{1,4}(?:\.\d{1,3})?[A-Za-z]?)-([A-Za-z]+)-(.*)$/;
 
 export function parseMulticoreLink(url: string): MulticoreTarget | null {
   const head = MULTICORE.exec(url.trim());

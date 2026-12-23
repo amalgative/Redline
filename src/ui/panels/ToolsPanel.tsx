@@ -1,9 +1,9 @@
-import { Fragment, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import type { DockviewPanelApi } from "dockview-react";
 import { useSceneStore } from "../../state/sceneStore";
 import { useSettingsStore } from "../../state/settingsStore";
 import type { CustomToolbar, Edge } from "../../engine/settings/schema";
-import { TOOLS, TOOL_GROUPS, orderToolGroups, isEnabled, toolIdOf, type ToolDef } from "../toolList";
+import { TOOLS, orderToolGroups, isEnabled, toolIdOf, type ToolDef } from "../toolList";
 import {
   COMMAND_TOOL_GROUPS,
   isCommandToolGroupVisible,
@@ -16,6 +16,7 @@ import { Tooltip } from "../common/Tooltip";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
 import { PanelMenu, usePanelMenu } from "./panelMenu";
 import { useRail } from "./useRail";
+import { resolveRailColumns, type RailColumnsSetting } from "./railFit";
 import {
   activateHangerTool,
   applyTool,
@@ -59,19 +60,20 @@ export function ToolsPanel({ api }: { api: DockviewPanelApi }) {
   const customToolbars = useSettingsStore((s) => s.settings.layout.customToolbars) ?? EMPTY_CUSTOM_TOOLBARS;
   const recentTools = useRecentToolsStore((s) => s.recents);
   const customTools = useSettingsStore((s) => s.settings.customTools);
-  const [recentMenu, setRecentMenu] = useState<{ kind: "stamp" | "takeoff" | "measure" | "shape" | "markup"; x: number; y: number } | null>(null);
+  const [recentMenu, setRecentMenu] = useState<{ kind: "stamp" | "takeoff"; x: number; y: number } | null>(null);
   const [dragGroup, setDragGroup] = useState<{ kind: "tool" | "cmd" | "custom"; id: string } | null>(null);
   const [dragOverGroup, setDragOverGroup] = useState<{ kind: "tool" | "cmd" | "custom"; id: string } | null>(null);
   const columns = useSettingsStore((s) => s.settings.layout.toolbarColumns);
   const buttonSize = useSettingsStore((s) => s.settings.layout.toolbarButtonSize);
   const hiddenTools = useSettingsStore((s) => s.settings.layout.hiddenTools);
   const toolbarEdge = useSettingsStore((s) => s.settings.layout.toolbar);
+  const uiScale = useSettingsStore((s) => s.settings.theme.scale ?? 1);
   const update = useSettingsStore((s) => s.update);
   const shortcuts = useSettingsStore((s) => s.settings.shortcuts);
   const extraShortcuts = useSettingsStore((s) => s.settings.extraShortcuts);
   const baseChords = useMemo(() => toolChords(), []);
   const ref = useRef<HTMLDivElement>(null);
-  const orientation = useRail(api, ref, columns, BUTTON_PX[buttonSize] ?? 28);
+  const [availPx, setAvailPx] = useState(0);
   const bgMenu = usePanelMenu();
 
   const hiddenSet = useMemo(() => new Set(hiddenTools), [hiddenTools]);
@@ -101,6 +103,28 @@ export function ToolsPanel({ api }: { api: DockviewPanelApi }) {
         .filter((g) => g.tools.length > 0),
     [orderedGroups, toolGroups, hiddenSet],
   );
+  const groupSizes = useMemo(
+    () => [
+      ...groups.map((g) => g.tools.length),
+      ...visibleCmdGroups.map((g) => g.items.length),
+      ...visibleCustomToolbars.map((tb) => tb.items.length),
+    ],
+    [groups, visibleCmdGroups, visibleCustomToolbars],
+  );
+  const lanePx = BUTTON_PX[buttonSize] ?? 28;
+  const effectiveColumns = useMemo(
+    () =>
+      resolveRailColumns(columns, {
+        availPx,
+        groupSizes,
+        buttonPx: Math.max(16, lanePx - 4) * uiScale,
+      }),
+    [columns, availPx, groupSizes, lanePx, uiScale],
+  );
+  const { orientation, availPx: measuredAvailPx } = useRail(api, ref, effectiveColumns, lanePx);
+  useEffect(() => {
+    setAvailPx((prev) => (Math.abs(prev - measuredAvailPx) < 1 ? prev : measuredAvailPx));
+  }, [measuredAvailPx]);
 
   const laneLabel = orientation === "horizontal" ? "Row" : "Column";
   const hasHidden =
@@ -123,7 +147,7 @@ export function ToolsPanel({ api }: { api: DockviewPanelApi }) {
       return { ...s, layout: { ...s.layout, hiddenTools: [...cur] } };
     });
 
-  const setColumns = (n: 1 | 2 | 3) =>
+  const setColumns = (n: RailColumnsSetting) =>
     update((s) => ({ ...s, layout: { ...s.layout, toolbarColumns: n } }));
 
   const toggleCmdGroup = (id: string, currentlyVisible: boolean) =>
@@ -199,7 +223,7 @@ export function ToolsPanel({ api }: { api: DockviewPanelApi }) {
       ...s,
       layout: {
         ...s.layout,
-        toolbarColumns: 1,
+        toolbarColumns: "auto",
         toolbarButtonSize: "normal",
         toolGroups: {},
         hiddenTools: [],
@@ -219,6 +243,11 @@ export function ToolsPanel({ api }: { api: DockviewPanelApi }) {
   });
 
   const menuItems: ContextMenuItem[] = [
+    {
+      label: "Auto (Fit)",
+      checked: columns === "auto",
+      onClick: () => setColumns("auto"),
+    },
     ...([1, 2, 3] as const).map((n): ContextMenuItem => ({
       label: `${n} ${n === 1 ? laneLabel : `${laneLabel}s`}`,
       checked: columns === n,
@@ -307,8 +336,8 @@ export function ToolsPanel({ api }: { api: DockviewPanelApi }) {
   const panelClasses = [
     "tools-panel",
     orientation === "horizontal" ? "tools-panel--horizontal" : "tools-panel--vertical",
-    columns >= 2 ? "tools-panel--multi" : "",
-    columns === 2 ? "tools-panel--cols2" : "",
+    effectiveColumns >= 2 ? "tools-panel--multi" : "",
+    effectiveColumns === 2 ? "tools-panel--cols2" : "",
     buttonSize === "compact"
       ? "tools-panel--compact"
       : buttonSize === "large"
@@ -344,6 +373,8 @@ export function ToolsPanel({ api }: { api: DockviewPanelApi }) {
     <div
       ref={ref}
       className={panelClasses}
+      data-testid="tools-panel"
+      data-lanes={effectiveColumns}
       role="toolbar"
       aria-label="Tools"
       aria-orientation={orientation}
@@ -415,13 +446,7 @@ export function ToolsPanel({ api }: { api: DockviewPanelApi }) {
                   ? { kind: "stamp" as const, testId: "tool-recent-stamp", label: "Recent stamps" }
                   : t.id === "takeoff"
                     ? { kind: "takeoff" as const, testId: "tool-recent-takeoff", label: "Recent takeoff tools" }
-                    : t.id === "length"
-                      ? { kind: "measure" as const, testId: "tool-flyout-measure", label: "Measure family flyout" }
-                      : t.id === "rectangle"
-                        ? { kind: "shape" as const, testId: "tool-flyout-shape", label: "Shape family flyout" }
-                        : t.id === "callout"
-                          ? { kind: "markup" as const, testId: "tool-flyout-markup", label: "Markup family flyout" }
-                          : null;
+                    : null;
               if (flyoutSpec) {
                 return (
                   <span key={t.id} className="tool-slot-split">
@@ -572,40 +597,6 @@ export function ToolsPanel({ api }: { api: DockviewPanelApi }) {
           x={recentMenu.x}
           y={recentMenu.y}
           items={(() => {
-            if (recentMenu.kind === "measure" || recentMenu.kind === "shape" || recentMenu.kind === "markup") {
-              const groupId =
-                recentMenu.kind === "measure"
-                  ? "measure"
-                  : recentMenu.kind === "shape"
-                    ? "draw"
-                    : "annotate";
-              const grp = TOOL_GROUPS.find((g) => g.id === groupId);
-              const familyTools = grp?.tools ?? [];
-              const matchingBases =
-                recentMenu.kind === "measure"
-                  ? new Set(["length", "multilength", "perimeter", "area", "count"])
-                  : recentMenu.kind === "shape"
-                    ? new Set(["line", "arrow", "polyline", "rectangle", "ellipse", "polygon"])
-                    : new Set(["text"]);
-              const rec = recentTools
-                .filter((ct) => matchingBases.has(ct.baseTool))
-                .slice(0, 5);
-              const rows: ContextMenuItem[] = familyTools.map((td) => ({
-                label: td.label,
-                checked: activeTool === td.id,
-                onClick: () => activate(td),
-              }));
-              if (rec.length > 0) {
-                rec.forEach((ct, i) => {
-                  rows.push({
-                    label: `Recent: ${ct.name}`,
-                    separatorBefore: i === 0,
-                    onClick: () => applyTool(ct),
-                  });
-                });
-              }
-              return rows;
-            }
             const panel = recentMenu.kind === "stamp" ? "stampCollection" : "toolbox";
             const rec = recentTools.filter((ct) => toolBelongsToPanel(ct, panel)).slice(0, 8);
             const fallback =

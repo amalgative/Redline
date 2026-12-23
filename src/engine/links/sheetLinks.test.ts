@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import { importPageLinks, type RawLinkAnnot } from "./importLinks.ts";
 import {
+  normalizeSheetKey,
   parseMulticoreLink,
   parseSheetLabel,
   resolveSheetTarget,
@@ -63,6 +64,15 @@ test("both label separators, and a suffixed sheet number", () => {
   assert.deepEqual(parseSheetLabel("P-121A - L01 FLOOR PLAN -PLUMBING"),
     { number: "P-121A", title: "L01 FLOOR PLAN -PLUMBING" });
   assert.deepEqual(parseSheetLabel("just a title"), { number: "", title: "just a title" });
+});
+
+test("dotted sheet numbers and normalizeSheetKey handle hyphenless/spaced forms", () => {
+  assert.deepEqual(parseSheetLabel("A4.01 - WALL SECTIONS"), { number: "A4.01", title: "WALL SECTIONS" });
+  assert.deepEqual(parseSheetLabel("S-2.10A FRAMING DETAIL"), { number: "S-2.10A", title: "FRAMING DETAIL" });
+  assert.equal(normalizeSheetKey("A-401"), normalizeSheetKey("a 401"));
+  assert.equal(normalizeSheetKey("A-401"), normalizeSheetKey("A401"));
+  assert.equal(normalizeSheetKey("A-4.01"), "A4.01");
+  assert.notEqual(normalizeSheetKey("A4.01"), normalizeSheetKey("A401"));
 });
 
 /* ── the two facts the whole policy rests on ─────────────────────────────── */

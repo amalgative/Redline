@@ -351,7 +351,7 @@ export function MenuBar() {
       ...s,
       layout: { ...s.layout, toolGroups: { ...s.layout.toolGroups, [id]: visible } },
     }));
-  const setToolbarColumns = (columns: 1 | 2 | 3) =>
+  const setToolbarColumns = (columns: "auto" | 1 | 2 | 3) =>
     useSettingsStore.getState().update((s) => ({ ...s, layout: { ...s.layout, toolbarColumns: columns } }));
   const recent = useRecentFilesStore((s) => s.recent);
   // Reactive so the entry enables itself the moment the session is hydrated.
@@ -677,8 +677,13 @@ export function MenuBar() {
     })),
     // The tool chest's width — the other half of what the stub promised.
     {
-      label: "1 Column",
+      label: "Auto (Fit)",
       separatorBefore: true,
+      checked: toolbarColumns === "auto",
+      action: () => setToolbarColumns("auto"),
+    },
+    {
+      label: "1 Column",
       checked: toolbarColumns === 1,
       action: () => setToolbarColumns(1),
     },

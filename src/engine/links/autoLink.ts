@@ -1,7 +1,8 @@
 import type { SearchHit } from "../search/textSearch";
+import type { TextRun } from "../render/PdfRenderer";
 import type { FlagAction } from "../flags/flags";
 import type { Hyperlink, Place } from "./links";
-import { parseSheetLabel } from "./sheetLinks";
+import { normalizeSheetKey, parseSheetLabel } from "./sheetLinks";
 import { normalizeUrl, urlPattern } from "./urlLinks";
 
 /**
@@ -62,10 +63,27 @@ export interface OutlineRefNode {
 const HAS_LETTER = /[A-Z]/i;
 const URL_START = /^(?:https?:\/\/|www\.)/i;
 const PAGE_REF = /^(?:Page|Sheet|Sht\.?)\s+(\d{1,4})$/i;
-const CALLOUT_REF = /^(?:(?:DETAIL|DET\.?|SEC\.?|SECTION)\s+)?([A-Z0-9]{1,5})\s*\/\s*([A-Z0-9-]{2,})$/i;
+const CALLOUT_PREFIX_SRC =
+  "(?:(?:INT\\.?\\s*ELEV\\.?|EXT\\.?\\s*ELEV\\.?|BLDG\\.?\\s*ELEV\\.?|ELEV\\.?|EL\\.?|DETAIL|DET\\.?|SEC\\.?|SECTION)\\s+)";
+const CALLOUT_ID_SRC = "(?:[A-Z]{1,2}-[A-Z]{1,2}|[A-Z0-9]{1,5})";
+const SHEET_TOKEN_SRC = "[A-Z]{1,3}-?\\d{1,4}(?:\\.\\d{1,3})?[A-Z]?";
+const CALLOUT_MOD_SRC = "(?:\\s+(?:SIM|OPP|TYP|REF)\\.?)";
+const ELEV_PREFIX_RX = /^(?:INT\.?\s*ELEV\.?|EXT\.?\s*ELEV\.?|BLDG\.?\s*ELEV\.?|ELEV\.?|EL\.?)\s+/i;
+const CALLOUT_REF = new RegExp(
+  `^(${CALLOUT_PREFIX_SRC})?(${CALLOUT_ID_SRC})\\s*\\/\\s*(${SHEET_TOKEN_SRC})(?:\\s+(SIM|OPP|TYP|REF)\\.?)?$`,
+  "i",
+);
+const STACKED_ID_RX = /^(?:[A-Z]{1,2}-[A-Z]{1,2}|[A-Z0-9]{1,5})$/i;
+const STACKED_SHEET_RX = new RegExp(`^${SHEET_TOKEN_SRC}$`, "i");
 
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function sheetKeyPattern(key: string): string {
+  const m = /^([A-Z]{1,3})-?(\d.*)$/i.exec(key.trim());
+  if (m) return `${escapeRegex(m[1]!)}-?${escapeRegex(m[2]!)}`;
+  return escapeRegex(key);
 }
 
 function isValidSheetCode(code: string): boolean {
@@ -167,11 +185,11 @@ export function buildAutoLinkRegex(targets: AutoLinkTargets, opts: AutoLinkOptio
   if (opts.sheets && targets.sheets.length > 0) {
     const sorted = [...targets.sheets]
       .sort((a, b) => b.key.length - a.key.length)
-      .map((s) => escapeRegex(s.key));
+      .map((s) => sheetKeyPattern(s.key));
     const sheetUnion = `(?:${sorted.join("|")})`;
     if (opts.detailCallouts !== false) {
       parts.push(
-        `(?<![A-Za-z0-9_-])(?:(?:DETAIL|DET\\.?|SEC\\.?|SECTION)\\s+)?[A-Z0-9]{1,5}\\s*\\/\\s*${sheetUnion}(?![A-Za-z0-9_-]|\\.[A-Za-z0-9])`,
+        `(?<![A-Za-z0-9_-])${CALLOUT_PREFIX_SRC}?${CALLOUT_ID_SRC}\\s*\\/\\s*${sheetUnion}${CALLOUT_MOD_SRC}?(?![A-Za-z0-9_-]|\\.[A-Za-z0-9])`,
       );
     }
     parts.push(`(?<![A-Za-z0-9_-])${sheetUnion}(?![A-Za-z0-9_-]|\\.[A-Za-z0-9])`);
@@ -202,6 +220,85 @@ function rectsOverlap(
 }
 
 /**
+ * Detect stacked two-line CAD callout bubbles (e.g. `"3"` centered above `"A-401"`
+ * or `"A-A"` centered above `"S201"`) from PDF text runs and emit synthetic
+ * {@link SearchHit} entries suitable for {@link hyperlinksFromAutoHits}.
+ */
+export function pairStackedCalloutHits(
+  runs: readonly TextRun[],
+  docId: string,
+  page: number,
+  targets: AutoLinkTargets,
+  opts?: Pick<AutoLinkOptions, "sheets" | "detailCallouts">,
+): SearchHit[] {
+  if (opts?.sheets === false || opts?.detailCallouts === false || !targets.sheets.length || runs.length < 2) {
+    return [];
+  }
+  const byNorm = new Map<string, SheetTarget>();
+  for (const s of targets.sheets) {
+    const nk = normalizeSheetKey(s.key);
+    if (!byNorm.has(nk)) byNorm.set(nk, s);
+  }
+  const hits: SearchHit[] = [];
+  const used = new Set<number>();
+
+  for (let bi = 0; bi < runs.length; bi++) {
+    const bot = runs[bi]!;
+    const botText = bot.str.trim();
+    if (!botText || !STACKED_SHEET_RX.test(botText)) continue;
+    if (!byNorm.has(normalizeSheetKey(botText))) continue;
+    const botCx = bot.x + bot.width / 2;
+    const botH = Math.max(4, bot.height);
+
+    let bestTop = -1;
+    let bestScore = Infinity;
+    for (let ti = 0; ti < runs.length; ti++) {
+      if (ti === bi || used.has(ti)) continue;
+      const top = runs[ti]!;
+      const topText = top.str.trim();
+      if (!topText || !STACKED_ID_RX.test(topText)) continue;
+      // Avoid pairing two sheet numbers sitting vertically in a drawing index table.
+      if (STACKED_SHEET_RX.test(topText) && byNorm.has(normalizeSheetKey(topText))) continue;
+      const topCx = top.x + top.width / 2;
+      const dx = Math.abs(topCx - botCx);
+      const maxDx = Math.max(top.width, bot.width, 16) * 0.65;
+      if (dx > maxDx) continue;
+      const dy = Math.abs(top.y - bot.y);
+      const maxDy = Math.max(botH, Math.max(4, top.height)) * 2.4;
+      if (dy < botH * 0.4 || dy > maxDy) continue;
+      const score = dx + dy * 0.5;
+      if (score < bestScore) {
+        bestScore = score;
+        bestTop = ti;
+      }
+    }
+
+    if (bestTop < 0) continue;
+    used.add(bi);
+    used.add(bestTop);
+    const top = runs[bestTop]!;
+    const minX = Math.min(top.x, bot.x);
+    const minY = Math.min(top.y, bot.y);
+    const maxX = Math.max(top.x + top.width, bot.x + bot.width);
+    const maxY = Math.max(top.y + top.height, bot.y + bot.height);
+    const match = `${top.str.trim()}/${botText}`;
+    hits.push({
+      id: `stacked-${docId}-${page}-${bi}-${bestTop}`,
+      docId,
+      page,
+      source: "page",
+      match,
+      snippet: match,
+      snippetStart: 0,
+      snippetEnd: match.length,
+      rects: [{ minX, minY, maxX, maxY }],
+      bounds: { minX, minY, maxX, maxY },
+    });
+  }
+  return hits;
+}
+
+/**
  * Convert search hits from {@link buildAutoLinkRegex} into deduplicated
  * {@link Hyperlink} records, skipping self-page references and already-linked regions.
  */
@@ -214,7 +311,12 @@ export function hyperlinksFromAutoHits(
   opts: AutoLinkOptions,
   crossDoc?: CrossDocLinkContext,
 ): AutoLinkResult {
-  const sheetMap = new Map(targets.sheets.map((s) => [s.key.toUpperCase(), s]));
+  const sheetMap = new Map<string, SheetTarget>();
+  for (const s of targets.sheets) {
+    sheetMap.set(s.key.toUpperCase(), s);
+    const nk = normalizeSheetKey(s.key);
+    if (!sheetMap.has(nk)) sheetMap.set(nk, s);
+  }
   const placeMap = new Map(targets.places.map((p) => [p.name.toLowerCase(), p]));
 
   const resolveSheetAction = (target: SheetTarget, sourcePage: number): FlagAction | null => {
@@ -253,9 +355,12 @@ export function hyperlinksFromAutoHits(
       category = "urls";
     } else if (opts.sheets && opts.detailCallouts !== false && CALLOUT_REF.test(raw)) {
       const m = CALLOUT_REF.exec(raw);
-      const detailId = m?.[1]?.toUpperCase();
-      const sheetKey = m?.[2]?.toUpperCase();
-      const target = sheetKey ? sheetMap.get(sheetKey) : undefined;
+      const prefix = m?.[1] ?? "";
+      const detailId = m?.[2]?.toUpperCase();
+      const sheetRaw = m?.[3] ?? "";
+      const modifier = m?.[4]?.toUpperCase().replace(/\.$/, "");
+      const target =
+        sheetMap.get(sheetRaw.toUpperCase()) ?? sheetMap.get(normalizeSheetKey(sheetRaw));
       if (target) {
         const resolved = resolveSheetAction(target, hit.page);
         if (!resolved) {
@@ -263,11 +368,13 @@ export function hyperlinksFromAutoHits(
           continue;
         }
         action = resolved;
-        title = detailId ? `Detail ${detailId} → ${target.key}` : target.label;
+        const kindWord = ELEV_PREFIX_RX.test(prefix) ? "Elevation" : "Detail";
+        const modTag = modifier ? ` (${modifier})` : "";
+        title = detailId ? `${kindWord} ${detailId}${modTag} → ${target.key}` : target.label;
         category = "sheets";
       }
-    } else if (opts.sheets && sheetMap.has(raw.toUpperCase())) {
-      const target = sheetMap.get(raw.toUpperCase())!;
+    } else if (opts.sheets && (sheetMap.has(raw.toUpperCase()) || sheetMap.has(normalizeSheetKey(raw)))) {
+      const target = sheetMap.get(raw.toUpperCase()) ?? sheetMap.get(normalizeSheetKey(raw))!;
       const resolved = resolveSheetAction(target, hit.page);
       if (!resolved) {
         skippedSelf++;

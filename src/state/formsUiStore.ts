@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { FormField } from "../engine/forms/forms";
 
 export interface FieldValidationWarning {
   kind: "validation" | "keystroke" | "required" | "script";
@@ -6,6 +7,7 @@ export interface FieldValidationWarning {
 }
 
 export const EMPTY_FIELD_WARNINGS: Readonly<Record<string, FieldValidationWarning>> = Object.freeze({});
+export const EMPTY_FORM_FIELDS: readonly FormField[] = Object.freeze([]);
 
 export interface FormGuideLine {
   orientation: "h" | "v";
@@ -25,6 +27,10 @@ interface FormsUiState {
   activeGuides: FormGuideLine[];
   /** Currently selected form field (shared between FormsPanel and Viewport). */
   selected: { docId: string; id: string } | null;
+  /** Currently active form field being filled (controls contextual form nav bar below File menu). */
+  activeFillField: { docId: string; id: string } | null;
+  /** Scanned form fields per document (shared with contextual PropertiesBar nav). */
+  docFields: Record<string, FormField[]>;
   /** Multi-selected form field IDs on the active document (in Shift+click order). */
   selectedIds: string[];
   /** Live per-document form field validation/keystroke warnings keyed by field name. */
@@ -37,6 +43,8 @@ interface FormsUiState {
   setSnapToGuides: (on: boolean) => void;
   setActiveGuides: (guides: FormGuideLine[]) => void;
   setSelectedField: (docId: string | null, id: string | null) => void;
+  setActiveFillField: (docId: string | null, id: string | null) => void;
+  setDocFields: (docId: string, fields: FormField[]) => void;
   toggleSelectedField: (docId: string, id: string) => void;
   setSelectedIds: (docId: string | null, ids: string[]) => void;
   setFieldWarning: (docId: string, fieldName: string, warning: FieldValidationWarning | null) => void;
@@ -51,6 +59,8 @@ export const useFormsUiStore = create<FormsUiState>((set) => ({
   snapToGuides: true,
   activeGuides: [],
   selected: null,
+  activeFillField: null,
+  docFields: {},
   selectedIds: [],
   fieldWarnings: {},
   requiredPulseTick: 0,
@@ -60,7 +70,15 @@ export const useFormsUiStore = create<FormsUiState>((set) => ({
   setSnapToGuides: (snapToGuides) => set({ snapToGuides }),
   setActiveGuides: (activeGuides) => set({ activeGuides }),
   setSelectedField: (docId, id) =>
-    set({ selected: docId && id ? { docId, id } : null, selectedIds: docId && id ? [id] : [] }),
+    set((s) => ({
+      selected: docId && id ? { docId, id } : null,
+      selectedIds: docId && id ? [id] : [],
+      activeFillField: docId && id ? s.activeFillField : null,
+    })),
+  setActiveFillField: (docId, id) =>
+    set({ activeFillField: docId && id ? { docId, id } : null }),
+  setDocFields: (docId, fields) =>
+    set((s) => ({ docFields: { ...s.docFields, [docId]: fields } })),
   toggleSelectedField: (docId, id) =>
     set((s) => {
       const base = s.selected?.docId === docId ? s.selectedIds : [];

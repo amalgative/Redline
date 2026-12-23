@@ -79,6 +79,10 @@ export type AppEvents = {
   "updater:open": void;
   /** Open the searchable Command Palette (Ctrl/Cmd+K or Ctrl/Cmd+Shift+P). */
   "commandPalette:open": void;
+  /** Focus (and optionally open the inline editor for) a form field from the contextual bar. */
+  "forms:focusField": { docId: string; fieldId: string; openEditor: boolean };
+  /** Close any active inline form field editor. */
+  "forms:closeEditor": void;
   /** Activate an open document viewport tab by id. */
   "document:focus": { docId: string };
   /** A doc's page rasters are stale (e.g. a PDF layer/OCG was toggled) —

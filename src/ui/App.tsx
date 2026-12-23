@@ -272,6 +272,7 @@ import { askPassword, usePasswordStore } from "../state/passwordStore";
 import { setAiHost } from "../engine/ai/runtime";
 import { useAppStore } from "../state/store";
 import { useLayoutStore } from "../state/layoutStore";
+import { useFormsUiStore } from "../state/formsUiStore";
 import { bus, type AppEvents } from "../ipc/bus";
 import { confirmAction, useConfirmStore } from "../state/confirmStore";
 import { promptAction } from "../state/promptStore";
@@ -1022,6 +1023,9 @@ export default function App() {
   // so moving it re-mounts <PropertiesBar/> in the matching layout slot.
   const quickSettingsEdge = useSettingsStore((s) => s.settings.layout.quickSettings);
   const fieldMode = useSettingsStore((s) => s.settings.behavior.fieldMode);
+  const fieldDockPos = useLayoutStore((s) => s.fieldDockPos);
+  const activeFillDocId = useFormsUiStore((s) => s.activeFillField?.docId ?? null);
+  const showFormContextTop = quickSettingsEdge === "off" && activeFillDocId !== null;
   const rasterCachePages = useSettingsStore((s) => s.settings.behavior.rasterCachePages);
   const rasterCacheMb = useSettingsStore((s) => s.settings.behavior.rasterCacheMb);
   const thumbnailCacheEntries = useSettingsStore((s) => s.settings.behavior.thumbnailCacheEntries);
@@ -5158,11 +5162,12 @@ export default function App() {
     <ShellContext.Provider value={shell}>
       <div className="app">
         <MenuBar />
-        {quickSettingsEdge === "top" && <PropertiesBar />}
+        {(quickSettingsEdge === "top" || showFormContextTop) && <PropertiesBar />}
         <SignatureBanner />
 
         <div className="stage-row">
           {quickSettingsEdge === "left" && <PropertiesBar />}
+          {fieldMode && fieldDockPos === "left" && <FieldQuickBar onNotice={setNotice} onError={setError} />}
           <main className="stage" aria-label="Document workspace">
             <DockviewReact
               className="dockroot"
@@ -5173,12 +5178,13 @@ export default function App() {
               onReady={onDockReady}
             />
           </main>
+          {fieldMode && fieldDockPos === "right" && <FieldQuickBar onNotice={setNotice} onError={setError} />}
           {quickSettingsEdge === "right" && <PropertiesBar />}
         </div>
 
         {quickSettingsEdge === "bottom" && <PropertiesBar />}
         <BottomSheet />
-        {fieldMode && <FieldQuickBar onNotice={setNotice} onError={setError} />}
+        {fieldMode && fieldDockPos === "bottom" && <FieldQuickBar onNotice={setNotice} onError={setError} />}
         <ReadAloudBar />
         <StatusBar />
         {fileDropActive && (

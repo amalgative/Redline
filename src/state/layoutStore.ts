@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { FieldDockPosition } from "../engine/viewport/touchGestures";
 
 /**
  * UI layout state — panel/sheet visibility + sizing. Kept separate from document
@@ -28,6 +29,9 @@ interface LayoutStore {
   markupsSortDir: 1 | -1;
   /** Markups List "Group by" column id, or null for no grouping. */
   markupsGroupBy: string | null;
+  /** Field Quick Bar dock edge (bottom, left, or right — always in-flow). */
+  fieldDockPos: FieldDockPosition;
+  setFieldDockPos: (pos: FieldDockPosition) => void;
   toggleMarkups: () => void;
   setMarkupsCollapsed: (collapsed: boolean) => void;
   setMarkupsHeight: (height: number) => void;
@@ -76,6 +80,8 @@ export const useLayoutStore = create<LayoutStore>((set) => ({
   markupsSortCol: null,
   markupsSortDir: 1,
   markupsGroupBy: null,
+  fieldDockPos: "bottom",
+  setFieldDockPos: (fieldDockPos) => set({ fieldDockPos }),
   toggleMarkups: () => set((s) => ({ markupsCollapsed: !s.markupsCollapsed })),
   setMarkupsCollapsed: (markupsCollapsed) => set({ markupsCollapsed }),
   setMarkupsHeight: (height) =>

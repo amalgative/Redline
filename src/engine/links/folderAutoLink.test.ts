@@ -139,3 +139,40 @@ test("resolveLinkedFilePath resolves relative /GoToR filenames across open docs,
     "fs://dir-1/Arch/M-401.pdf",
   );
 });
+
+test("runFolderAutoLink dedupes multi-page Set entries and merges pageLabels overrides", async () => {
+  const entries: CrossDocEntry[] = [
+    { path: "/proj/Multi.pdf", name: "Multi.pdf", docId: "multi", pageLabels: { 0: "A-101 Floor Plan" } },
+    { path: "/proj//Multi.pdf", name: "Multi.pdf", docId: "multi", pageLabels: { 1: "A-401 Wall Details" } },
+  ];
+  let readCount = 0;
+  const applied: { docId: string; count: number }[] = [];
+  const summary = await runFolderAutoLink(
+    entries,
+    { autoOpts: { sheets: true, pageRefs: false, places: false, urls: false, detailCallouts: true } },
+    {
+      readOpenDoc: async () => {
+        readCount++;
+        return {
+          pageCount: 2,
+          pageLabels: ["1", "2"],
+          existingLinks: [],
+          getPageTextRuns: async (p) => (p === 0 ? [makeRun("See 3/A401", 20, 200, 60)] : []),
+        };
+      },
+      readFileBytes: async () => new ArrayBuffer(0),
+      inspectPdf: async () => {
+        throw new Error("should not call inspectPdf for open doc");
+      },
+      applyToOpenDoc: (docId, links) => {
+        applied.push({ docId, count: links.length });
+      },
+    },
+  );
+  assert.equal(summary.docsTotal, 1);
+  assert.equal(summary.docsScanned, 1);
+  assert.equal(summary.globalSheetCount, 2);
+  assert.equal(applied.length, 1);
+  assert.equal(applied[0]?.count, 1);
+  assert.equal(readCount, 2); // once pass 1, once pass 2 — never duplicated
+});

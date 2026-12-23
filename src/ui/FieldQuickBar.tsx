@@ -23,7 +23,7 @@ import { hasTauri } from "../ipc/commands";
 import { bus } from "../ipc/bus";
 import { useT } from "./useT";
 import { revealOnPage } from "../engine/viewport/revealOnPage";
-import { nextFieldDockPosition, type FieldDockPosition } from "../engine/viewport/touchGestures";
+import { nextFieldDockPosition } from "../engine/viewport/touchGestures";
 import { retryHuddleSync, useHuddleStore } from "./huddleSession";
 import { retryPlanroomSync, usePlanroomStore } from "./planroomSession";
 import { CameraCaptureButton, VideoCaptureButton, useVoiceRecorder } from "./MediaCaptureControls";
@@ -64,7 +64,7 @@ export function FieldQuickBar({
     Object.values(huddleRooms).reduce((n, r) => n + (r.queuedCount ?? 0), 0);
   const [liveStatus, setLiveStatus] = useState("");
   const [collapsed, setCollapsed] = useState(false);
-  const [dockPos, setDockPos] = useState<FieldDockPosition>("bottom");
+  const dockPos = useLayoutStore((s) => s.fieldDockPos);
   const [voicePunchOpen, setVoicePunchOpen] = useState(false);
 
   useEffect(() => {
@@ -174,12 +174,14 @@ export function FieldQuickBar({
           data-testid="field-bar-dock-btn"
           title={`Move field bar (currently ${dockPos})`}
           aria-label={`Dock position: ${dockPos}. Click to move.`}
-          onClick={() => setDockPos((cur) => nextFieldDockPosition(cur))}
+          onClick={() => useLayoutStore.getState().setFieldDockPos(nextFieldDockPosition(dockPos))}
         >
           Dock: {dockPos}
         </button>
         {!collapsed && activeDoc && pageCount > 0 && (
-          <span className="field-bar-page">
+          <>
+            <span className="field-bar-sep" aria-hidden="true" />
+            <span className="field-bar-page">
             <button
               type="button"
               className="tool"
@@ -203,10 +205,12 @@ export function FieldQuickBar({
             >
               ›
             </button>
-          </span>
+            </span>
+          </>
         )}
         {!collapsed && (
           <>
+            <span className="field-bar-sep" aria-hidden="true" />
             {FIELD_TOOLS.map(([id, label]) => (
               <button
                 key={id}
@@ -218,6 +222,7 @@ export function FieldQuickBar({
                 {label}
               </button>
             ))}
+            <span className="field-bar-sep" aria-hidden="true" />
             <CameraCaptureButton
               label="📷 Photo"
               title="Capture photo onto selected markup (or drop a field flag)"
@@ -261,6 +266,7 @@ export function FieldQuickBar({
               onCaptured={(clip) => void attachMediaToTarget("video", (m) => addVideoToMarkup(m, clip))}
               onError={(msg) => onError(msg)}
             />
+            <span className="field-bar-sep" aria-hidden="true" />
             <button type="button" className="tool" onClick={() => undoActive()}>
               Undo
             </button>

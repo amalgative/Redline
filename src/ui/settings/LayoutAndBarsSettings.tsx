@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { type Edge, type LayoutSettings } from "../../engine/settings/schema";
 import { parseToolbarBundle, serializeToolbarBundle } from "../../engine/settings/workspaceBundles";
 import { pickSaveAnyFile, writeFileBytes } from "../../ipc/commands";
@@ -6,6 +6,7 @@ import { useSettingsStore } from "../../state/settingsStore";
 import { Select } from "../common/Select";
 import { PanelIcon } from "../icons";
 import {
+  ACTIVITY_PANEL_GROUPS,
   isActivityPanelVisible,
   isPanelEnabled,
   orderActivityPanels,
@@ -152,7 +153,7 @@ export function ToolbarSettingsTab() {
   const resetToolbar = () =>
     setLayout({
       toolbar: "right",
-      toolbarColumns: 1,
+      toolbarColumns: "auto",
       toolbarButtonSize: "normal",
       toolGroups: {},
       toolGroupOrder: [],
@@ -168,9 +169,12 @@ export function ToolbarSettingsTab() {
         <Select<Edge> value={settings.layout.toolbar} ariaLabel="Tool bar dock position"
           onChange={(v) => setLayout({ toolbar: v })} options={EDGE_OPTIONS} /></label>
       <label className="frow"><span>Columns / Rows</span>
-        <Select<"1" | "2" | "3"> value={String(settings.layout.toolbarColumns) as "1" | "2" | "3"} ariaLabel="Tool bar columns"
-          onChange={(v) => setLayout({ toolbarColumns: v === "3" ? 3 : v === "2" ? 2 : 1 })}
+        <Select<"auto" | "1" | "2" | "3">
+          value={settings.layout.toolbarColumns === "auto" ? "auto" : (String(settings.layout.toolbarColumns) as "1" | "2" | "3")}
+          ariaLabel="Tool bar columns"
+          onChange={(v) => setLayout({ toolbarColumns: v === "auto" ? "auto" : v === "3" ? 3 : v === "2" ? 2 : 1 })}
           options={[
+            { value: "auto", label: "Auto (fit screen)" },
             { value: "1", label: "1 (single)" },
             { value: "2", label: "2 (wide)" },
             { value: "3", label: "3 (compact grid)" },
@@ -445,11 +449,12 @@ export function ActivityBarSettingsTab() {
       <p className="hint">Which drawer opens automatically when the app launches.</p>
 
       <label className="frow"><span>Columns</span>
-        <Select<"1" | "2" | "3">
-          value={String(settings.layout.activityBarColumns) as "1" | "2" | "3"}
+        <Select<"auto" | "1" | "2" | "3">
+          value={settings.layout.activityBarColumns === "auto" ? "auto" : (String(settings.layout.activityBarColumns) as "1" | "2" | "3")}
           ariaLabel="Activity bar columns"
-          onChange={(v) => setLayout({ activityBarColumns: v === "3" ? 3 : v === "2" ? 2 : 1 })}
+          onChange={(v) => setLayout({ activityBarColumns: v === "auto" ? "auto" : v === "3" ? 3 : v === "2" ? 2 : 1 })}
           options={[
+            { value: "auto", label: "Auto (fit screen)" },
             { value: "1", label: "1 (single)" },
             { value: "2", label: "2 (wide)" },
             { value: "3", label: "3 (compact grid)" },
@@ -471,35 +476,71 @@ export function ActivityBarSettingsTab() {
         />
       </label>
 
+      <div className="pnl-btnrow" style={{ marginBottom: 8 }}>
+        <button
+          type="button"
+          className="tool"
+          data-testid="actbar-reset-btn"
+          onClick={() =>
+            setLayout({
+              activityBarColumns: "auto",
+              activityBarButtonSize: "normal",
+              activityPanels: {},
+              activityPanelOrder: [],
+            })
+          }
+        >
+          Reset to Grouped Default
+        </button>
+      </div>
+
       <h4>Panels</h4>
-      {orderActivityPanels(settings.layout.activityPanelOrder).map((p, i, arr) => (
-        <div className="frow" key={p.id}>
-          <span className="act-panel-name">
-            <PanelIcon id={p.id} />
-            {p.label}
-            {!isPanelEnabled(p) && <span className="hint"> — {p.reason}</span>}
-          </span>
-          <span className="act-reorder">
-            <button type="button" className="act-move" aria-label={`Move ${p.label} up`}
-              disabled={i === 0} onClick={() => moveActivityPanel(p.id, -1)}>↑</button>
-            <button type="button" className="act-move" aria-label={`Move ${p.label} down`}
-              disabled={i === arr.length - 1} onClick={() => moveActivityPanel(p.id, 1)}>↓</button>
-            <input
-              type="checkbox"
-              aria-label={`Show ${p.label} on the activity bar`}
-              checked={isActivityPanelVisible(settings.layout.activityPanels, p.id)}
-              onChange={(e) =>
-                setLayout({
-                  activityPanels: {
-                    ...settings.layout.activityPanels,
-                    [p.id]: e.target.checked,
-                  },
-                })
-              }
-            />
-          </span>
-        </div>
-      ))}
+      {settings.layout.activityPanelOrder.length > 0 && (
+        <p className="hint">Custom order active — click Reset to Grouped Default to restore the 5 panel groups.</p>
+      )}
+      {orderActivityPanels(settings.layout.activityPanelOrder).map((p, i, arr) => {
+        const showGroupHeader =
+          settings.layout.activityPanelOrder.length === 0 &&
+          (i === 0 || arr[i - 1]?.group !== p.group);
+        const groupLabel = showGroupHeader
+          ? ACTIVITY_PANEL_GROUPS.find((g) => g.id === p.group)?.label
+          : null;
+        return (
+          <Fragment key={p.id}>
+            {groupLabel && (
+              <div className="hint act-group-head" data-testid={`act-group-${p.group}`}>
+                <strong>{groupLabel}</strong>
+              </div>
+            )}
+            <div className="frow">
+              <span className="act-panel-name">
+                <PanelIcon id={p.id} />
+                {p.label}
+                {!isPanelEnabled(p) && <span className="hint"> — {p.reason}</span>}
+              </span>
+              <span className="act-reorder">
+                <button type="button" className="act-move" aria-label={`Move ${p.label} up`}
+                  disabled={i === 0} onClick={() => moveActivityPanel(p.id, -1)}>↑</button>
+                <button type="button" className="act-move" aria-label={`Move ${p.label} down`}
+                  disabled={i === arr.length - 1} onClick={() => moveActivityPanel(p.id, 1)}>↓</button>
+                <input
+                  type="checkbox"
+                  aria-label={`Show ${p.label} on the activity bar`}
+                  checked={isActivityPanelVisible(settings.layout.activityPanels, p.id)}
+                  onChange={(e) =>
+                    setLayout({
+                      activityPanels: {
+                        ...settings.layout.activityPanels,
+                        [p.id]: e.target.checked,
+                      },
+                    })
+                  }
+                />
+              </span>
+            </div>
+          </Fragment>
+        );
+      })}
       <p className="hint">
         Show, hide, and reorder activity bar panels. Hidden panels remain under Window ▸ Panels.
       </p>

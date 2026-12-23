@@ -1,6 +1,10 @@
 import { useRef } from "react";
+import { bus } from "../ipc/bus";
 import { sceneOf, useSceneStore } from "../state/sceneStore";
 import { useDocumentsStore } from "../state/documentsStore";
+import { EMPTY_FORM_FIELDS, useFormsUiStore } from "../state/formsUiStore";
+import { orderByRow } from "../engine/forms/forms";
+import { validateFormFields } from "../engine/forms/formValidation";
 import { useSettingsStore } from "../state/settingsStore";
 import {
   POINTS_PER_SHEET,
@@ -206,6 +210,9 @@ export function PropertiesBar() {
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
   const scene = useSceneStore((s) => sceneOf(s, activeDocId));
   const settings = useSettingsStore((s) => s.settings);
+  const activeFillField = useFormsUiStore((s) => s.activeFillField);
+  const editFieldsMode = useFormsUiStore((s) => s.editFieldsMode);
+  const docFormFields = useFormsUiStore((s) => (activeDocId ? s.docFields[activeDocId] : undefined)) ?? EMPTY_FORM_FIELDS;
   const hatchSets = settings.hatchPatternSets;
   const lineStyleSets = settings.lineStyleSets;
 
@@ -219,9 +226,24 @@ export function PropertiesBar() {
   const selected = scene.markups.filter((m) => selectedIds.includes(m.id));
   const hasSel = selected.length > 0;
 
+  const formPages = [...new Set(docFormFields.map((f) => f.page))].sort((a, b) => a - b);
+  const fillableFields = formPages.flatMap((pg) =>
+    orderByRow(
+      docFormFields.filter(
+        (f) => f.page === pg && !f.hidden && !f.readOnly && f.type !== "signature" && f.type !== "button",
+      ),
+    ),
+  );
+  const isFormFillContext =
+    !!activeDocId &&
+    !editFieldsMode &&
+    activeFillField?.docId === activeDocId &&
+    fillableFields.length > 0;
+
   // Turned off entirely in Settings ▸ Interface ▸ Layout.
   const edge = settings.layout.quickSettings;
-  if (edge === "off") return null;
+  if (edge === "off" && !isFormFillContext) return null;
+  const effEdge = edge === "off" ? "top" : edge;
   // Auto-hide when a navigation tool is active and nothing is selected — unless
   // "Always show" is on (then it edits the global default style). When "reserve
   // space" is on we keep the bar in the layout and hide only its CONTROLS, so the
@@ -229,14 +251,14 @@ export function PropertiesBar() {
   // ⚠ The bar itself stays painted (owner, 2026-09-14: its colour must not change
   // between selected and not). It used to be `visibility: hidden` on the whole bar,
   // which left a strip of the app background — a different colour — in its place.
-  const autoHidden = !settings.layout.quickSettingsAlways && !hasSel && !formatArmed && NAV_TOOLS.has(activeTool);
+  const autoHidden = !settings.layout.quickSettingsAlways && !hasSel && !formatArmed && !isFormFillContext && NAV_TOOLS.has(activeTool);
   if (autoHidden && !settings.layout.quickSettingsReserveSpace) return null;
   // Left/right dock the bar vertically (controls stack); top/bottom horizontal.
-  const orient = edge === "left" || edge === "right" ? "vertical" : "horizontal";
+  const orient = effEdge === "left" || effEdge === "right" ? "vertical" : "horizontal";
   // Tooltips point away from the bar's edge (below a top bar, above a bottom bar,
   // etc.) so they're consistent and never run off-screen.
   const tip: "top" | "bottom" | "left" | "right" =
-    edge === "top" ? "bottom" : edge === "bottom" ? "top" : edge === "left" ? "right" : "left";
+    effEdge === "top" ? "bottom" : effEdge === "bottom" ? "top" : effEdge === "left" ? "right" : "left";
 
   const type = hasSel ? selected[0].type : (activeTool as string);
   /** Every type the Style list would apply to — custom line styles are offered only when all can draw one. */
@@ -352,16 +374,105 @@ export function PropertiesBar() {
 
   const label = hasSel
     ? `${selected.length} selected`
-    : `${TOOL_LABELS[type] ?? `${type[0].toUpperCase()}${type.slice(1)}`} tool`;
+    : isFormFillContext
+      ? "Form Field"
+      : `${TOOL_LABELS[type] ?? `${type[0].toUpperCase()}${type.slice(1)}`} tool`;
 
   return (
     <div
-      className={`props-bar props-bar--${orient} props-bar--${edge}${autoHidden ? " props-bar--idle" : ""}`}
+      className={`props-bar props-bar--${orient} props-bar--${effEdge}${autoHidden ? " props-bar--idle" : ""}`}
       role="toolbar"
       aria-label="Quick properties"
       aria-hidden={autoHidden || undefined}
     >
       <span className="props-label" title="Editing target">{label}</span>
+
+      {isFormFillContext && activeDocId && (() => {
+        const validation = validateFormFields(docFormFields);
+        const curIdx = fillableFields.findIndex((f) => f.id === activeFillField.id);
+        const idx = curIdx >= 0 ? curIdx : 0;
+        const active = fillableFields[idx]!;
+        const focusField = (targetId: string, openEditor: boolean) => {
+          bus.emit("forms:focusField", { docId: activeDocId, fieldId: targetId, openEditor });
+        };
+        return (
+          <span
+            className="props-group"
+            data-testid="vp-form-nav-bar"
+            role="group"
+            aria-label="Form field navigation"
+          >
+            <span className="hint">
+              {idx + 1} / {fillableFields.length}
+              {active.name ? ` · ${active.name}` : ""}
+            </span>
+            {validation.totalRequired > 0 && (
+              <span className="hint" data-testid="vp-form-req-count">
+                {validation.missingRequired.length === 0
+                  ? "· All required filled"
+                  : `· ${validation.missingRequired.length} req left`}
+              </span>
+            )}
+            <button
+              type="button"
+              className="tool"
+              data-testid="vp-form-prev"
+              onClick={() => focusField(fillableFields[(idx - 1 + fillableFields.length) % fillableFields.length]!.id, true)}
+            >
+              ← Prev
+            </button>
+            <button
+              type="button"
+              className="tool"
+              data-testid="vp-form-next"
+              onClick={() => focusField(fillableFields[(idx + 1) % fillableFields.length]!.id, true)}
+            >
+              Next →
+            </button>
+            {validation.missingRequired.length > 0 && (
+              <button
+                type="button"
+                className="tool"
+                data-testid="vp-form-next-req"
+                onClick={() => focusField(validation.missingRequired[0]!.id, true)}
+              >
+                Next Req
+              </button>
+            )}
+            {validation.totalRequired > 0 && (
+              <button
+                type="button"
+                className="tool"
+                data-testid="vp-form-validate"
+                onClick={() => {
+                  const ui = useFormsUiStore.getState();
+                  ui.clearDocWarnings(activeDocId);
+                  for (const mf of validation.missingRequired) {
+                    ui.setFieldWarning(activeDocId, mf.name, { kind: "required", message: "Required field is empty" });
+                  }
+                  ui.triggerRequiredPulse();
+                  if (validation.missingRequired[0]) focusField(validation.missingRequired[0].id, false);
+                }}
+              >
+                Check
+              </button>
+            )}
+            <button
+              type="button"
+              className="tool"
+              data-testid="vp-form-close"
+              onClick={() => {
+                const ui = useFormsUiStore.getState();
+                ui.setActiveFillField(null, null);
+                ui.setSelectedField(activeDocId, null);
+                bus.emit("forms:closeEditor", undefined);
+              }}
+            >
+              Done
+            </button>
+          </span>
+        );
+      })()}
 
       {formatArmed && (
         <span className="props-group">
@@ -379,6 +490,8 @@ export function PropertiesBar() {
         </span>
       )}
 
+      {!(isFormFillContext && !hasSel) && (
+        <>
       {/* Callout: the leader (arrow) colour comes first, then the box ("Callout"
           below); it's separate from the box outline and box fill. */}
       {type === "callout" && (
@@ -1151,6 +1264,8 @@ export function PropertiesBar() {
             </button>
           </Tooltip>
         </span>
+      )}
+        </>
       )}
     </div>
   );

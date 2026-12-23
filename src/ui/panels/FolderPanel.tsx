@@ -11,6 +11,16 @@ import { useRecentFilesStore } from "../../state/recentFilesStore";
 import { browserDirDisplayPath } from "../../ipc/browserFiles";
 import { hasTauri, listDirectory, parentDirectory, pickFolder, type DirEntry } from "../../ipc/commands";
 import { useSettingsStore } from "../../state/settingsStore";
+import { useServerAuthStore } from "../../state/serverAuthStore";
+import { fetchCloudMe, fetchCloudProjects, type CloudOrg, type CloudProject } from "../../ipc/cloudClient";
+import {
+  currentPlanroomSession,
+  loadHistory,
+  openPlanroomFile,
+  refreshPlanroom,
+  usePlanroomStore,
+} from "../planroomSession";
+import { openDocumentSource } from "../huddles/uploadToHuddle";
 import { cloudDisplayPath, formatCloudPath, isCloudPath } from "../../engine/cloud/registry";
 import { CloudConnectionsDialog } from "../CloudConnectionsDialog";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
@@ -82,6 +92,111 @@ export function FolderPanel({ api }: { api: DockviewPanelApi }) {
   const cloudConnections = useSettingsStore((s) => s.settings.cloudConnections);
   const [selectedCloudId, setSelectedCloudId] = useState<string>(() => useSettingsStore.getState().settings.cloudConnections[0]?.id ?? "");
   const [cloudManageOpen, setCloudManageOpen] = useState(false);
+
+  // X3: Amalgative Cloud & Plan Room sync state (direct Zustand slice refs only)
+  const serverSessions = useServerAuthStore((s) => s.sessions);
+  const planroomPhase = usePlanroomStore((s) => s.phase);
+  const planroomSummary = usePlanroomStore((s) => s.summary);
+  const planroomHistories = usePlanroomStore((s) => s.histories);
+  const [cloudOrg, setCloudOrg] = useState<CloudOrg | null>(null);
+  const [cloudProjects, setCloudProjects] = useState<CloudProject[]>([]);
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<string | null>(null);
+  const [cloudUploading, setCloudUploading] = useState(false);
+  const [cloudUploadFolder, setCloudUploadFolder] = useState("");
+  const [versionFileId, setVersionFileId] = useState("");
+  const [versionNum, setVersionNum] = useState<number | null>(null);
+  const [versionBusy, setVersionBusy] = useState(false);
+
+  const serverSessionEntries = useMemo(() => Object.entries(serverSessions), [serverSessions]);
+  const primaryServer = serverSessionEntries[0];
+  const planroomFiles = planroomSummary?.files ?? null;
+  const activeVersionHistory = versionFileId ? planroomHistories[versionFileId] : undefined;
+
+  const refreshCloudProjects = useCallback(async () => {
+    if (!primaryServer) {
+      setCloudOrg(null);
+      setCloudProjects([]);
+      setCloudSyncStatus("Sign in to an Amalgative Cloud server in Collaboration to load projects.");
+      return;
+    }
+    const [baseUrl, stored] = primaryServer;
+    setCloudSyncStatus("Loading Cloud projects…");
+    const [me, projects] = await Promise.all([
+      fetchCloudMe(baseUrl, stored.token),
+      fetchCloudProjects(baseUrl, stored.token),
+    ]);
+    if (me?.org) setCloudOrg(me.org);
+    const list = projects.length > 0 ? projects : (me?.projects ?? []);
+    setCloudProjects(list);
+    setCloudSyncStatus(
+      me
+        ? `${me.org.displayName} · ${list.length} project${list.length === 1 ? "" : "s"}`
+        : list.length > 0
+          ? `${list.length} project${list.length === 1 ? "" : "s"}`
+          : "No Cloud projects returned for this session.",
+    );
+  }, [primaryServer]);
+
+  const handleUploadActiveToPlanroom = async () => {
+    if (!activeDoc || planroomPhase !== "in" || cloudUploading) return;
+    const pr = currentPlanroomSession();
+    if (!pr) {
+      setCloudSyncStatus("Join a Plan Room first to upload the active PDF.");
+      return;
+    }
+    setCloudUploading(true);
+    setCloudSyncStatus(`Preparing ${activeDoc.name}…`);
+    try {
+      const src = openDocumentSource(activeDoc);
+      const bytes = await src.bytes();
+      const targetFolder = cloudUploadFolder.trim();
+      const res = await pr.addFile(targetFolder, src.name, bytes, {
+        resumable: true,
+        onProgress: (frac) => {
+          setCloudSyncStatus(`Uploading ${src.name}… ${Math.round(frac * 100)}%`);
+        },
+      });
+      if (!res.ok) {
+        setCloudSyncStatus(`Upload failed: ${res.message}`);
+        return;
+      }
+      await refreshPlanroom();
+      setVersionFileId(res.value.fileId);
+      setCloudSyncStatus(`Uploaded ${res.value.name} (v${res.value.version}).`);
+    } catch (e) {
+      setCloudSyncStatus(`Upload failed: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setCloudUploading(false);
+    }
+  };
+
+  const handleSelectVersionFile = async (fileId: string) => {
+    setVersionFileId(fileId);
+    setVersionNum(null);
+    if (!fileId) return;
+    setVersionBusy(true);
+    try {
+      const err = await loadHistory(fileId);
+      if (err) setCloudSyncStatus(err);
+    } finally {
+      setVersionBusy(false);
+    }
+  };
+
+  const handleOpenSelectedVersion = async () => {
+    if (!versionFileId || versionBusy) return;
+    setVersionBusy(true);
+    try {
+      const ok = await openPlanroomFile(versionFileId, versionNum ?? undefined);
+      setCloudSyncStatus(
+        ok
+          ? `Opened ${versionNum ? `v${versionNum}` : "latest version"} from Plan Room.`
+          : "Could not open the selected Plan Room version.",
+      );
+    } finally {
+      setVersionBusy(false);
+    }
+  };
 
   const browse = useCallback(async (path: string, quietIfExpired = false) => {
     setLoading(true);
@@ -373,6 +488,114 @@ export function FolderPanel({ api }: { api: DockviewPanelApi }) {
               {error}
             </p>
           )}
+          <details className="pnl-collapsible" data-testid="folder-cloud-sync" open>
+            <summary className="pnl-subhead">
+              <span>Amalgative Cloud &amp; Plan Room Sync</span>
+              {cloudOrg && <span className="pnl-badge">{cloudOrg.displayName}</span>}
+            </summary>
+            <div className="pnl-toolbar">
+              <button
+                type="button"
+                className="pnl-btn2 pnl-btn2--sm"
+                disabled={!primaryServer}
+                title={
+                  primaryServer
+                    ? "Fetch Cloud organization and project list"
+                    : "Sign in to an Amalgative Cloud server in Collaboration first"
+                }
+                onClick={() => void refreshCloudProjects()}
+              >
+                Load Projects
+              </button>
+              <button
+                type="button"
+                className="pnl-btn2 pnl-btn2--sm"
+                data-testid="folder-cloud-upload-btn"
+                disabled={!activeDoc || planroomPhase !== "in" || cloudUploading}
+                title={
+                  !activeDoc
+                    ? "Open a PDF document first"
+                    : planroomPhase !== "in"
+                      ? "Join a Plan Room in Collaboration to upload"
+                      : cloudUploading
+                        ? "Upload in progress"
+                        : "Upload the active PDF using resumable chunked upload"
+                }
+                onClick={() => void handleUploadActiveToPlanroom()}
+              >
+                {cloudUploading ? "Uploading…" : "Upload Active PDF"}
+              </button>
+            </div>
+            {planroomPhase === "in" && (
+              <div className="pnl-toolbar">
+                <input
+                  type="text"
+                  className="pnl-search-input"
+                  value={cloudUploadFolder}
+                  placeholder="Target folder (optional)"
+                  aria-label="Plan Room upload target folder"
+                  onChange={(e) => setCloudUploadFolder(e.target.value)}
+                />
+              </div>
+            )}
+            {planroomPhase === "in" && planroomFiles && planroomFiles.length > 0 && (
+              <div className="pnl-toolbar" data-testid="folder-version-picker">
+                <select
+                  className="pnl-search-scope"
+                  aria-label="Plan Room file for version history"
+                  value={versionFileId}
+                  onChange={(e) => void handleSelectVersionFile(e.target.value)}
+                >
+                  <option value="">Select file version…</option>
+                  {planroomFiles.map((f) => (
+                    <option key={f.fileId} value={f.fileId}>
+                      {f.folder ? `${f.folder}/${f.name}` : f.name} (v{f.currentVersion})
+                    </option>
+                  ))}
+                </select>
+                {activeVersionHistory && activeVersionHistory.versions.length > 0 && (
+                  <select
+                    className="pnl-search-scope"
+                    aria-label="Select version"
+                    value={versionNum ?? activeVersionHistory.currentVersion}
+                    onChange={(e) => setVersionNum(Number(e.target.value))}
+                  >
+                    {activeVersionHistory.versions.map((v) => (
+                      <option key={v.version} value={v.version}>
+                        v{v.version}{v.current ? " (current)" : ""} · {v.author}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <button
+                  type="button"
+                  className="pnl-btn2 pnl-btn2--sm"
+                  data-testid="folder-version-open"
+                  disabled={!versionFileId || versionBusy}
+                  title={
+                    !versionFileId
+                      ? "Choose a Plan Room file first"
+                      : versionBusy
+                        ? "Loading version…"
+                        : "Open selected version from Plan Room"
+                  }
+                  onClick={() => void handleOpenSelectedVersion()}
+                >
+                  Open
+                </button>
+              </div>
+            )}
+            {cloudProjects.length > 0 && (
+              <div className="pnl-note">
+                Projects: {cloudProjects.map((p) => p.name).join(", ")}
+              </div>
+            )}
+            {cloudSyncStatus && (
+              <div className="pnl-note" role="status" aria-live="polite">
+                {cloudSyncStatus}
+              </div>
+            )}
+          </details>
           {cloudConnections.length === 0 ? (
             <div className="pnl-body pnl-body--pad">
               <p className="pnl-lead">

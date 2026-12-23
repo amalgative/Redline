@@ -43,6 +43,7 @@ import {
   collectAutoLinkTargets,
   extractTitleBlockTargets,
   hyperlinksFromAutoHits,
+  pairStackedCalloutHits,
   type AutoLinkOptions,
 } from "../../engine/links/autoLink";
 import { conductor } from "../../engine/conductor/conductor";
@@ -55,6 +56,8 @@ import {
   buildSpecBookCrossLinks,
   exportCalloutAuditCsv,
   indexSpecBookSections,
+  repairBrokenLinks,
+  type CalloutAuditFinding,
   type CalloutAuditReport,
   type SpecSectionTarget,
 } from "../../engine/links/calloutAudit";
@@ -196,7 +199,12 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
     if (!activeDocId || !doc) return;
     setCalloutBusy(true);
     try {
-      const labels = (await ensurePageLabels(activeDocId).catch(() => null)) ?? [];
+      const pdfLabels = (await ensurePageLabels(activeDocId).catch(() => null)) ?? [];
+      const modelEntries = usePageModelStore.getState().modelOf(activeDocId);
+      const mergedLabels = Array.from(
+        { length: doc.pageCount },
+        (_, i) => modelEntries[i]?.label || pdfLabels[i] || String(i + 1),
+      );
       const pageRuns = await readDocPageRuns(activeDocId, 120);
       let specTargets: SpecSectionTarget[] | undefined;
       if (specBookDocId && specBookDocId !== activeDocId) {
@@ -205,7 +213,7 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
       }
       const report = auditBrokenCallouts({
         pageRuns,
-        pageLabels: labels.map((l, i) => l || String(i + 1)),
+        pageLabels: mergedLabels,
         pageCount: doc.pageCount,
         existingLinks: links.hyperlinks,
         places: links.places,
@@ -215,6 +223,49 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
     } finally {
       setCalloutBusy(false);
     }
+  };
+
+  const applyAuditFindings = (
+    findings: readonly CalloutAuditFinding[],
+    mode: "repair" | "remove" | "both",
+  ) => {
+    if (!activeDocId || !findings.length) return;
+    const cur = useLinksStore.getState().ofDoc(activeDocId);
+    const res = repairBrokenLinks(cur.hyperlinks, findings, mode);
+    if (!res.repaired && !res.removed) return;
+    history.execute(
+      new LinksCommand(activeDocId, mode === "remove" ? "Remove broken links" : "Repair broken links", () => {
+        const latest = useLinksStore.getState().ofDoc(activeDocId);
+        useLinksStore.getState().setDoc(activeDocId, {
+          places: latest.places,
+          hyperlinks: res.links,
+        });
+      }),
+    );
+    const handledIds = new Set(
+      findings
+        .filter((f) => {
+          if (f.kind !== "broken-link" || !f.linkId) return false;
+          if (mode === "repair") return Boolean(f.suggestedAction);
+          return true;
+        })
+        .map((f) => f.id),
+    );
+    setAuditReport((prev) => {
+      if (!prev) return null;
+      const next = prev.findings.filter((f) => !handledIds.has(f.id));
+      return {
+        ...prev,
+        findings: next,
+        missingSheetCount: next.filter((f) => f.kind === "missing-sheet").length,
+        missingSpecCount: next.filter((f) => f.kind === "missing-spec").length,
+        brokenLinkCount: next.filter((f) => f.kind === "broken-link").length,
+      };
+    });
+    const parts: string[] = [];
+    if (res.repaired) parts.push(`${res.repaired} repaired`);
+    if (res.removed) parts.push(`${res.removed} removed`);
+    setUrlReport(`Callout Audit: ${parts.join(", ")}.`);
   };
 
   useEffect(() => {
@@ -300,13 +351,18 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
    * Auto-Link PDF — scan every page's text for sheet references, page/sheet
    * pointers, Named Places, and web URLs in one undoable pass.
    */
-  const runAutoLink = async (optsOverride?: AutoLinkOptions, previewOnly = false) => {
+  const runAutoLink = async (
+    optsOverride?: AutoLinkOptions,
+    previewOnly = false,
+    scopeOverride?: AutoLinkScopeKind,
+  ) => {
     if (scanning) return;
     const opts = optsOverride ?? autoOpts;
+    const scope = scopeOverride ?? autoScope;
     setUrlReport(null);
     setPreviewLinks(null);
 
-    if (autoScope !== "document") {
+    if (scope !== "document") {
       const docs = useDocumentsStore.getState().documents;
       let entries: CrossDocEntry[] = [];
       let cancelled = false;
@@ -319,13 +375,13 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
       setScanPhase("index");
       setScanProgress({ done: 0, total: 1 });
       try {
-        if (autoScope === "open") {
+        if (scope === "open") {
           entries = docs.map((d) => ({
             path: d.path ?? d.amedPath ?? `open:${d.id}`,
             name: d.name,
             docId: d.id,
           }));
-        } else if (autoScope === "set") {
+        } else if (scope === "set") {
           if (!activeSet?.entries.length) {
             setUrlReport("Open a Set first to Auto-Link across Set sheets.");
             return;
@@ -333,17 +389,36 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
           const sorted = sortSetEntries(activeSet.entries, activeSet.options);
           const revInfo = analyseRevisions(sorted, activeSet.options.revisions);
           const latest = latestRevisions(sorted, revInfo);
-          entries = latest
-            .filter((e): e is typeof e & { path: string } => Boolean(e.path))
-            .map((e) => ({
-              path: e.path,
-              name: e.fileName,
-              docId:
-                docs.find((d) => d.path === e.path || d.amedPath === e.path || d.name === e.fileName)?.id ??
-                e.docId ??
-                null,
-            }));
-        } else if (autoScope === "folder") {
+          const byPath = new Map<string, CrossDocEntry>();
+          for (const e of latest) {
+            if (!e.path) continue;
+            const normKey = e.path.trim().replace(/\\/g, "/").replace(/\/+/g, "/");
+            const existing = byPath.get(normKey);
+            const label = e.pageLabel
+              ? e.sheetName
+                ? `${e.pageLabel} ${e.sheetName}`
+                : e.pageLabel
+              : "";
+            const docId =
+              docs.find((d) => d.path === e.path || d.amedPath === e.path || d.name === e.fileName)?.id ??
+              e.docId ??
+              null;
+            if (!existing) {
+              byPath.set(normKey, {
+                path: e.path,
+                name: e.fileName,
+                docId,
+                ...(label ? { pageLabels: { [e.pageIndex]: label } } : {}),
+              });
+            } else {
+              if (!existing.docId && docId) existing.docId = docId;
+              if (label) {
+                existing.pageLabels = { ...(existing.pageLabels ?? {}), [e.pageIndex]: label };
+              }
+            }
+          }
+          entries = [...byPath.values()];
+        } else if (scope === "folder") {
           const folder = autoFolderPath ?? useSessionStore.getState().session.folderDir;
           if (!folder) {
             setUrlReport("Choose a folder first to Auto-Link across unopened files.");
@@ -469,6 +544,16 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
 
     const hits: SearchHit[] = [];
     const pages = Array.from({ length: doc.pageCount }, (_, i) => i);
+    if (opts.sheets && opts.detailCallouts !== false) {
+      const rt = docRegistry.get(docId);
+      if (rt) {
+        const cap = Math.min(doc.pageCount, 120);
+        for (let p = 0; p < cap; p++) {
+          const runs = await rt.renderer.getPageTextRuns(p).catch(() => []);
+          hits.push(...pairStackedCalloutHits(runs, docId, p, targets, opts));
+        }
+      }
+    }
     scanRunRef.current = runSearch(
       regex,
       { ...DEFAULT_SEARCH_OPTIONS, searchMarkups: false },
@@ -1324,6 +1409,20 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
                 >
                   Callout Audit
                 </button>
+                {activeSet && activeSet.entries.length > 0 && (
+                  <button
+                    type="button"
+                    className="pnl-btn2 pnl-btn2--sm"
+                    data-testid="links-autolink-set-now"
+                    disabled={scanning}
+                    onClick={() => {
+                      setAutoScope("set");
+                      void runAutoLink(undefined, false, "set");
+                    }}
+                  >
+                    Auto-Link Set Now
+                  </button>
+                )}
                 {auditReport && (
                   <button
                     type="button"
@@ -1344,25 +1443,68 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
                       ? `Clean: ${auditReport.checkedPages} pages, ${auditReport.checkedLinks} links checked.`
                       : `${auditReport.missingSheetCount} missing sheet · ${auditReport.missingSpecCount} missing spec · ${auditReport.brokenLinkCount} broken link`}
                   </div>
+                  {auditReport.brokenLinkCount > 0 && (
+                    <div className="pnl-toolbar">
+                      {auditReport.findings.some((f) => f.kind === "broken-link" && f.suggestedAction) && (
+                        <button
+                          type="button"
+                          className="pnl-btn2 pnl-btn2--sm"
+                          data-testid="links-repair-all"
+                          onClick={() => applyAuditFindings(auditReport.findings, "repair")}
+                        >
+                          Repair All
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="pnl-btn2 pnl-btn2--sm"
+                        data-testid="links-remove-broken"
+                        onClick={() => applyAuditFindings(auditReport.findings, "remove")}
+                      >
+                        Remove Broken
+                      </button>
+                    </div>
+                  )}
                   {auditReport.findings.slice(0, 40).map((f) => (
-                    <button
-                      type="button"
-                      key={f.id}
-                      className="pnl-flag-row"
-                      title={f.detail}
-                      onClick={() => {
-                        if (!activeDocId) return;
-                        revealOnPage({
-                          docId: activeDocId,
-                          page: f.page,
-                          mode: f.rect ? "fit" : "fitPage",
-                          ...(f.rect ? { rect: { minX: f.rect.x, minY: f.rect.y, maxX: f.rect.x + f.rect.width, maxY: f.rect.y + f.rect.height } } : {}),
-                        });
-                      }}
-                    >
-                      <span className="pnl-flag-label">{f.label}</span>
-                      <span className="pnl-flag-page">p.{f.page + 1}</span>
-                    </button>
+                    <div key={f.id} className="pnl-recent-row">
+                      <button
+                        type="button"
+                        className="pnl-flag-row"
+                        title={f.detail}
+                        onClick={() => {
+                          if (!activeDocId) return;
+                          revealOnPage({
+                            docId: activeDocId,
+                            page: f.page,
+                            mode: f.rect ? "fit" : "fitPage",
+                            ...(f.rect ? { rect: { minX: f.rect.x, minY: f.rect.y, maxX: f.rect.x + f.rect.width, maxY: f.rect.y + f.rect.height } } : {}),
+                          });
+                        }}
+                      >
+                        <span className="pnl-flag-label">{f.label}</span>
+                        <span className="pnl-flag-page">p.{f.page + 1}</span>
+                      </button>
+                      {f.kind === "broken-link" && f.linkId && f.suggestedAction && (
+                        <button
+                          type="button"
+                          className="tool"
+                          title={f.suggestedLabel ?? "Apply suggested repair"}
+                          onClick={() => applyAuditFindings([f], "repair")}
+                        >
+                          Repair
+                        </button>
+                      )}
+                      {f.kind === "broken-link" && f.linkId && (
+                        <button
+                          type="button"
+                          className="tool"
+                          title="Remove broken link"
+                          onClick={() => applyAuditFindings([f], "remove")}
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
                   ))}
                 </div>
               )}

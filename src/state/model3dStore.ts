@@ -16,11 +16,32 @@ const EMPTY_ENTRY: Model3DEntry = {
   pins: [],
 };
 
+export interface SelectedBimNodeSummary {
+  id: string;
+  label: string;
+  ifcType?: string;
+  properties: Record<string, string | number | boolean>;
+}
+
+export interface PendingModel3DFocus {
+  docId: string;
+  elementId?: string;
+  pinId?: string;
+  isolate?: boolean;
+}
+
 interface Model3DStoreState {
   byDoc: Record<string, Model3DPersistedState>;
   /** Transient loaded 3D BIM rooms (`IfcSpace` / `.ambd` rooms / storeys) per document. */
   activeRoomsByDoc: Record<string, BimRoomInfo[]>;
+  /** Transient selected BIM node summary per document (shared with PropertiesPanel & Viewport context menu). */
+  selectedNodeByDoc: Record<string, SelectedBimNodeSummary | null>;
+  /** Pending 2D -> 3D focus request consumed by Model3DPanel when mounted/loaded. */
+  pendingFocus: PendingModel3DFocus | null;
   setActiveRooms: (docId: string, rooms: BimRoomInfo[]) => void;
+  setSelectedNode: (docId: string, node: SelectedBimNodeSummary | null) => void;
+  setPendingFocus: (req: PendingModel3DFocus | null) => void;
+  consumePendingFocus: (docId: string) => PendingModel3DFocus | null;
   ofDoc: (docId: string | null) => Model3DPersistedState | undefined;
   entryOf: (docId: string | null, modelKey: string) => Model3DEntry;
   setDoc: (docId: string, state: Model3DPersistedState) => void;
@@ -54,8 +75,19 @@ function isEmptyEntry(entry: Model3DEntry): boolean {
 export const useModel3DStore = create<Model3DStoreState>((set, get) => ({
   byDoc: {},
   activeRoomsByDoc: {},
+  selectedNodeByDoc: {},
+  pendingFocus: null,
   setActiveRooms: (docId, rooms) =>
     set((st) => ({ activeRoomsByDoc: { ...st.activeRoomsByDoc, [docId]: rooms } })),
+  setSelectedNode: (docId, node) =>
+    set((st) => ({ selectedNodeByDoc: { ...st.selectedNodeByDoc, [docId]: node } })),
+  setPendingFocus: (pendingFocus) => set({ pendingFocus }),
+  consumePendingFocus: (docId) => {
+    const cur = get().pendingFocus;
+    if (!cur || cur.docId !== docId) return null;
+    set({ pendingFocus: null });
+    return cur;
+  },
   ofDoc: (docId) => (docId ? get().byDoc[docId] : undefined),
   entryOf: (docId, modelKey) =>
     (docId && modelKey ? get().byDoc[docId]?.[modelKey] : undefined) ?? EMPTY_ENTRY,

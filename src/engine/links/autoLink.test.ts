@@ -5,6 +5,7 @@ import {
   collectAutoLinkTargets,
   extractTitleBlockTargets,
   hyperlinksFromAutoHits,
+  pairStackedCalloutHits,
   type AutoLinkOptions,
 } from "./autoLink.ts";
 import type { SearchHit } from "../search/textSearch.ts";
@@ -136,4 +137,49 @@ test("autoLink matches detail/section callout bubbles and extracts title-block t
   assert.equal(res.links.length, 2);
   assert.equal(res.links[0]?.title, "Detail 3 → A-501");
   assert.equal(res.links[1]?.title, "Detail B → S-201");
+});
+
+test("autoLink matches hyphenless callouts, elevation/section markers, modifiers, and stacked bubbles", () => {
+  const targets = collectAutoLinkTargets({
+    pageCount: 4,
+    pageLabels: ["G-001 Cover", "A-401 Details", "A-201 Elevations", "A-301 Sections"],
+  });
+  const opts: AutoLinkOptions = { sheets: true, pageRefs: false, places: false, urls: false, detailCallouts: true };
+  const rx = buildAutoLinkRegex(targets, opts)!;
+  const sample = "See 3/A401, ELEV 2/A201 SIM, A-A/A-301, and N/A-201.";
+  const found = [...sample.matchAll(rx)].map((m) => m[0]);
+  assert.deepEqual(found, ["3/A401", "ELEV 2/A201 SIM", "A-A/A-301", "N/A-201"]);
+
+  const stackedHits = pairStackedCalloutHits(
+    [
+      { str: "3", x: 108, y: 500, width: 8, height: 10 },
+      { str: "A-401", x: 96, y: 486, width: 32, height: 10 },
+      { str: "A-201", x: 200, y: 500, width: 32, height: 10 },
+      { str: "A-301", x: 200, y: 486, width: 32, height: 10 },
+    ],
+    "doc1",
+    0,
+    targets,
+    opts,
+  );
+  assert.equal(stackedHits.length, 1);
+  assert.equal(stackedHits[0]?.match, "3/A-401");
+
+  const linked = hyperlinksFromAutoHits(
+    [
+      hit(0, "3/A401", 10, 10, 40, 12),
+      hit(0, "ELEV 2/A201 SIM", 60, 10, 90, 12),
+      ...stackedHits,
+    ],
+    targets,
+    4,
+    [],
+    (() => { let n = 0; return () => `x-${++n}`; })(),
+    opts,
+  );
+  assert.equal(linked.links.length, 3);
+  assert.deepEqual(linked.links[0]?.action, { kind: "jumpPage", page: 1, zoom: "inherit" });
+  assert.equal(linked.links[0]?.title, "Detail 3 → A-401");
+  assert.equal(linked.links[1]?.title, "Elevation 2 (SIM) → A-201");
+  assert.deepEqual(linked.links[2]?.action, { kind: "jumpPage", page: 1, zoom: "inherit" });
 });

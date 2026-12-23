@@ -46,9 +46,9 @@ import { buildClashPunchReportPdf, projectClashesTo2DPunchMarkups } from "../../
 import { getDocPdfBytes } from "../../state/model3dActions";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { sceneOf, useSceneStore } from "../../state/sceneStore";
-import { AddMarkupCommand, AddMarkupsCommand, DeleteMarkupsCommand } from "../../engine/commands/markupCommands";
+import { AddMarkupCommand, AddMarkupsCommand, DeleteMarkupsCommand, ModifyMarkupsCommand } from "../../engine/commands/markupCommands";
 import { history } from "../../engine/commands/history";
-import { newId, type CalloutMarkup, type ImageMarkup } from "../../engine/scene/markup";
+import { markupBounds, newId, type CalloutMarkup, type ImageMarkup } from "../../engine/scene/markup";
 import { currentAuthor } from "../../state/authorStore";
 import { mergeEstimatingColumns } from "../../engine/scene/estimating";
 import { useSettingsStore } from "../../state/settingsStore";
@@ -57,8 +57,10 @@ import { sendPlanroomChat, currentPlanroomSession, usePlanroomStore } from "../p
 import { buildCollabHandoffUrls } from "../../engine/interop/collabHandoff";
 import {
   DEFAULT_SECTION_STATE,
+  applySectionPreset,
   formatBoxDimensions,
   formatDistance3D,
+  formatSectionCutCoord,
   measurePoints3D,
   orthoFrustumForDistance,
   sectionBoxPlanes,
@@ -67,8 +69,10 @@ import {
   type Point3,
   type ProjectionMode,
   type SavedViewpoint,
+  type SectionPresetId,
   type SectionState,
 } from "../../engine/model3d/section";
+import { groupBimProperties, summarizeBimCalloutText } from "../../engine/model3d/inspector";
 import { buildTakeoffMarkupsFromBim, extractBimTakeoffItems } from "../../engine/model3d/bimTakeoff";
 import { useModel3DStore } from "../../state/model3dStore";
 import { resolvePageLabel } from "../../state/pageModelStore";
@@ -264,6 +268,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
   const [status, setStatus] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [treeFilter, setTreeFilter] = useState("");
+  const [propsFilter, setPropsFilter] = useState("");
   const [sectionOpen, setSectionOpen] = useState(false);
   const [section, setSection] = useState<SectionState>(DEFAULT_SECTION_STATE);
   const [bcfVersion, setBcfVersion] = useState<"2.1" | "3.0">("2.1");
@@ -603,6 +608,73 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
     [nodes, q],
   );
   const selectedNode = useMemo(() => nodes.find((n) => n.node.id === selected)?.node ?? null, [nodes, selected]);
+
+  useEffect(() => {
+    if (!activeDocId) return;
+    useModel3DStore.getState().setSelectedNode(
+      activeDocId,
+      selectedNode
+        ? {
+            id: selectedNode.id,
+            label: selectedNode.label,
+            ...(selectedNode.ifcType ? { ifcType: selectedNode.ifcType } : {}),
+            properties: selectedNode.properties,
+          }
+        : null,
+    );
+  }, [activeDocId, selectedNode]);
+
+  // Consume any deferred 2D -> 3D focus request once the model is loaded.
+  useEffect(() => {
+    if (!activeDocId || !active) return;
+    const req = useModel3DStore.getState().consumePendingFocus(activeDocId);
+    if (!req) return;
+    if (req.pinId) {
+      const found = pinsRef.current.find((p) => p.id === req.pinId);
+      if (found) {
+        setSelectedPinId(found.id);
+        viewRef.current?.setPins(pinsRef.current, found.id);
+        viewRef.current?.framePoint(found.pos);
+        if (found.elementId) {
+          setSelected(found.elementId);
+          scrollTargetRef.current = found.elementId;
+          setScrollNonce((n) => n + 1);
+          viewRef.current?.select(found.elementId);
+        }
+        return;
+      }
+    }
+    if (req.elementId) {
+      setSelected(req.elementId);
+      scrollTargetRef.current = req.elementId;
+      setScrollNonce((n) => n + 1);
+      viewRef.current?.select(req.elementId);
+      viewRef.current?.frame(req.elementId);
+      if (req.isolate) {
+        const nextIso = new Set([req.elementId]);
+        setIsolatedIds(nextIso);
+        viewRef.current?.setVisibility(hiddenIdsRef.current, nextIso, xrayRef.current, req.elementId);
+      }
+    }
+  }, [activeDocId, active]);
+
+  // Live 2D -> 3D selection sync when enabled: selecting a single linked markup highlights it in 3D.
+  const activeSelFirstBimId = useSceneStore((s) => {
+    if (!sync2dEnabled || !activeDocId) return null;
+    const sc = s.scenes[activeDocId];
+    if (!sc || sc.selection.length !== 1) return null;
+    const m = sc.markups.find((x) => x.id === sc.selection[0]);
+    return m?.bimElementId ?? null;
+  });
+  useEffect(() => {
+    if (!sync2dEnabled || !activeSelFirstBimId || !active) return;
+    if (activeSelFirstBimId === selected) return;
+    if (!nodes.some((n) => n.node.id === activeSelFirstBimId)) return;
+    setSelected(activeSelFirstBimId);
+    scrollTargetRef.current = activeSelFirstBimId;
+    setScrollNonce((n) => n + 1);
+    viewRef.current?.select(activeSelFirstBimId);
+  }, [sync2dEnabled, activeSelFirstBimId, active, nodes, selected]);
 
   /* ── file input, for a loose .glb that never went into a PDF ────────────── */
 
@@ -1143,6 +1215,8 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
   useEffect(() => {
     return bus.on("model3d:focusElement", ({ elementId, viewpointId, isolate }) => {
       setSelected(elementId);
+      scrollTargetRef.current = elementId;
+      setScrollNonce((n) => n + 1);
       viewRef.current?.select(elementId);
       viewRef.current?.frame(elementId);
       if (isolate) {
@@ -2327,52 +2401,109 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
           ) : null}
           {sectionOpen ? (
             <div className="m3d-props" data-testid="model3d-section">
+              <div className="m3d-preset-row" data-testid="m3d-section-presets">
+                {(
+                  [
+                    ["plan", "Plan Cut"],
+                    ["ns", "N-S"],
+                    ["ew", "E-W"],
+                    ["cutaway", "Cutaway"],
+                    ["reset", "Reset"],
+                  ] as ReadonlyArray<[SectionPresetId, string]>
+                ).map(([presetId, presetLabel]) => (
+                  <button
+                    key={presetId}
+                    type="button"
+                    className="pnl-btn2 pnl-btn2--sm"
+                    data-testid={`m3d-preset-${presetId}`}
+                    onClick={() => {
+                      const st = active.storeys.find((x) => x.nodeId === storeyCutId);
+                      const mbox = viewRef.current?.getModelBox() ?? null;
+                      const storeyRatio =
+                        st && mbox && mbox.max[1] > mbox.min[1]
+                          ? (st.elevation - mbox.min[1]) / (mbox.max[1] - mbox.min[1])
+                          : undefined;
+                      const applied = applySectionPreset(presetId, { storeyRatio });
+                      if (presetId === "reset") setStoreyCutId("");
+                      setSection(applied.section);
+                      viewRef.current?.setSectionState(applied.section);
+                      viewRef.current?.setView(applied.view);
+                      persistEntry(active.label, { section: applied.section });
+                    }}
+                  >
+                    {presetLabel}
+                  </button>
+                ))}
+              </div>
               {(
                 [
-                  ["X", "xEnabled", "xPct"] as const,
-                  ["Y", "yEnabled", "yPct"] as const,
-                  ["Z", "zEnabled", "zPct"] as const,
+                  ["X", "xEnabled", "xPct", "xFlip", 0] as const,
+                  ["Y", "yEnabled", "yPct", "yFlip", 1] as const,
+                  ["Z", "zEnabled", "zPct", "zFlip", 2] as const,
                 ]
-              ).map(([axisLabel, enKey, pctKey]) => (
-                <div className="pnl-kv" key={axisLabel}>
-                  <label style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                    <input
-                      type="checkbox"
-                      checked={section[enKey]}
-                      onChange={(e) => {
-                        const next = { ...section, [enKey]: e.target.checked };
-                        setSection(next);
-                        viewRef.current?.setSectionState(next);
-                        persistEntry(active.label, { section: next });
-                      }}
-                    />
-                    <span>{axisLabel} Cut</span>
-                  </label>
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                    <input
-                      type="range"
-                      className="m3d-range"
-                      min={0}
-                      max={100}
-                      value={section[pctKey]}
-                      disabled={!section[enKey]}
-                      aria-label={`${axisLabel} section plane position`}
-                      onChange={(e) => {
-                        const next = { ...section, [pctKey]: Number(e.target.value) };
-                        setSection(next);
-                        viewRef.current?.setSectionState(next);
-                        persistEntry(active.label, { section: next });
-                      }}
-                    />
-                    <span>{section[pctKey]}%</span>
-                  </span>
-                </div>
-              ))}
+              ).map(([axisLabel, enKey, pctKey, flipKey, axisIdx]) => {
+                const mbox = viewRef.current?.getModelBox() ?? null;
+                const coordText =
+                  section[enKey] && mbox
+                    ? formatSectionCutCoord(section[pctKey], mbox.min[axisIdx], mbox.max[axisIdx], active.unitLabel)
+                    : `${section[pctKey]}%`;
+                return (
+                  <div className="pnl-kv" key={axisLabel}>
+                    <label style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                      <input
+                        type="checkbox"
+                        checked={section[enKey]}
+                        onChange={(e) => {
+                          const next = { ...section, [enKey]: e.target.checked };
+                          setSection(next);
+                          viewRef.current?.setSectionState(next);
+                          persistEntry(active.label, { section: next });
+                        }}
+                      />
+                      <span>{axisLabel} Cut</span>
+                    </label>
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                      <input
+                        type="range"
+                        className="m3d-range"
+                        min={0}
+                        max={100}
+                        value={section[pctKey]}
+                        disabled={!section[enKey]}
+                        aria-label={`${axisLabel} section plane position`}
+                        onChange={(e) => {
+                          const next = { ...section, [pctKey]: Number(e.target.value) };
+                          setSection(next);
+                          viewRef.current?.setSectionState(next);
+                          persistEntry(active.label, { section: next });
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="pnl-btn2 pnl-btn2--sm"
+                        disabled={!section[enKey]}
+                        title={`Flip ${axisLabel} cut direction`}
+                        aria-pressed={!!section[flipKey]}
+                        onClick={() => {
+                          const next = { ...section, [flipKey]: !section[flipKey] };
+                          setSection(next);
+                          viewRef.current?.setSectionState(next);
+                          persistEntry(active.label, { section: next });
+                        }}
+                      >
+                        ⇄
+                      </button>
+                      <span>{coordText}</span>
+                    </span>
+                  </div>
+                );
+              })}
               <div className="pnl-btnrow">
                 <button
                   type="button"
                   className="pnl-btn2 pnl-btn2--sm"
                   onClick={() => {
+                    setStoreyCutId("");
                     setSection(DEFAULT_SECTION_STATE);
                     viewRef.current?.setSectionState(DEFAULT_SECTION_STATE);
                     persistEntry(active.label, { section: DEFAULT_SECTION_STATE });
@@ -3013,7 +3144,10 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
       {selectedNode ? (
         <div className="m3d-props" data-testid="model3d-props">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, marginBottom: 4 }}>
-            <strong>{selectedNode.label}</strong>
+            <span>
+              <strong>{selectedNode.label}</strong>
+              {selectedNode.ifcType ? <span className="m3d-type-badge">{selectedNode.ifcType}</span> : null}
+            </span>
             <div style={{ display: "flex", gap: 4 }}>
               <button
                 type="button"
@@ -3035,6 +3169,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                 className="pnl-btn2 pnl-btn2--sm"
                 onClick={() => {
                   setSelected(null);
+                  setPropsFilter("");
                   viewRef.current?.select(null);
                 }}
               >
@@ -3042,24 +3177,133 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
               </button>
             </div>
           </div>
-          {Object.entries(selectedNode.properties).map(([k, v]) => (
-            /* ⚠ No class on the key — `.pnl-kv > span:first-child` dims it.
-               `pnl-label` looked like the obvious name and is defined nowhere;
-               `classNames.test.ts` caught it before it shipped unstyled, which
-               is the defect family that guard exists for. */
-            <div className="pnl-kv" key={k}>
-              <span>{k}</span>
-              <span>{String(v)}</span>
+          <input
+            type="search"
+            className="pnl-input"
+            data-testid="m3d-props-filter"
+            placeholder="Filter IFC properties…"
+            aria-label="Filter IFC properties"
+            value={propsFilter}
+            onChange={(e) => setPropsFilter(e.target.value)}
+          />
+          {groupBimProperties(selectedNode, propsFilter).map((grp) => (
+            <div className="m3d-props-group" key={grp.id}>
+              <div className="m3d-props-head">{grp.label}</div>
+              {grp.entries.map((entry) => (
+                <div className="pnl-kv" key={entry.key}>
+                  <span>{entry.label}</span>
+                  <span title={entry.value}>{entry.value}</span>
+                </div>
+              ))}
             </div>
           ))}
           {selectedNode.extraKeysDropped ? (
-            /* ⚠ Said out loud rather than implied: the list is not everything
-               the file carries, and a panel that silently truncates is worse
-               than one that admits it. */
             <div className="pnl-sub">
               {selectedNode.extraKeysDropped} complex {selectedNode.extraKeysDropped === 1 ? "property" : "properties"} hidden
             </div>
           ) : null}
+          <div className="m3d-props-group" data-testid="m3d-linked-2d">
+            <div className="m3d-props-head">Linked 2D Markups</div>
+            <div className="pnl-btnrow pnl-btnrow--wrap">
+              <button
+                type="button"
+                className="pnl-btn2 pnl-btn2--sm"
+                data-testid="m3d-place-callout"
+                disabled={!activeDocId}
+                onClick={() => {
+                  if (!activeDocId) return;
+                  const doc = useDocumentsStore.getState().getActive();
+                  const page = Math.max(0, doc?.currentPage ?? 0);
+                  const sc = sceneOf(useSceneStore.getState(), activeDocId);
+                  const callout: CalloutMarkup = {
+                    id: newId(),
+                    type: "callout",
+                    page,
+                    layerId: sc.activeLayerId,
+                    author: currentAuthor(),
+                    createdAt: Date.now(),
+                    subject: `BIM: ${selectedNode.label}`,
+                    content: summarizeBimCalloutText(selectedNode),
+                    fontFamily: "sans-serif",
+                    fontSize: 10,
+                    textColor: "#0f766e",
+                    bold: false,
+                    italic: false,
+                    underline: false,
+                    align: "left",
+                    lineHeight: 1.25,
+                    x: 160,
+                    y: 620,
+                    width: 170,
+                    height: 36,
+                    leaders: [[{ x: 160, y: 638 }, { x: 116, y: 610 }]],
+                    strokeColor: "#0d9488",
+                    fillColor: "#f0fdfa",
+                    strokeWidth: 1.5,
+                    strokeOpacity: 1,
+                    fillOpacity: 0.92,
+                    lineStyle: "solid",
+                    bimElementId: selectedNode.id,
+                  };
+                  history.execute(new AddMarkupCommand(activeDocId, callout));
+                  useSceneStore.getState().setSelection(activeDocId, [callout.id]);
+                  revealOnPage({ docId: activeDocId, page, rect: markupBounds(callout), mode: "center" });
+                  setStatus(`Placed linked 2D callout for "${selectedNode.label}".`);
+                }}
+              >
+                Place Linked 2D Callout
+              </button>
+              <button
+                type="button"
+                className="pnl-btn2 pnl-btn2--sm"
+                data-testid="m3d-link-selected"
+                disabled={!activeDocId}
+                onClick={() => {
+                  if (!activeDocId) return;
+                  const sc = sceneOf(useSceneStore.getState(), activeDocId);
+                  const targets = sc.markups.filter((m) => sc.selection.includes(m.id));
+                  if (!targets.length) {
+                    setStatus("Select a 2D markup first to link it.");
+                    return;
+                  }
+                  history.execute(
+                    new ModifyMarkupsCommand(
+                      activeDocId,
+                      targets,
+                      targets.map((m) => ({ ...m, bimElementId: selectedNode.id })),
+                    ),
+                  );
+                  setStatus(`Linked ${targets.length} 2D markup(s) to "${selectedNode.label}".`);
+                }}
+              >
+                Link Selected 2D
+              </button>
+            </div>
+            {(() => {
+              if (!activeDocId) return null;
+              const linked = sceneOf(useSceneStore.getState(), activeDocId).markups.filter(
+                (m) => m.bimElementId === selectedNode.id,
+              );
+              if (!linked.length) return <div className="hint">No 2D markups linked yet.</div>;
+              return linked.map((m) => (
+                <div className="m3d-linked-row" key={m.id}>
+                  <span className="hint">
+                    p.{m.page + 1} · {m.subject || m.type}
+                  </span>
+                  <button
+                    type="button"
+                    className="pnl-btn2 pnl-btn2--sm"
+                    onClick={() => {
+                      useSceneStore.getState().setSelection(activeDocId, [m.id]);
+                      revealOnPage({ docId: activeDocId, page: m.page, rect: markupBounds(m), mode: "fit" });
+                    }}
+                  >
+                    Jump to 2D
+                  </button>
+                </div>
+              ));
+            })()}
+          </div>
         </div>
       ) : null}
 

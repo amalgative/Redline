@@ -139,7 +139,7 @@ export function parseToolbarBundle(
   if (rec.toolbar === "left" || rec.toolbar === "right" || rec.toolbar === "top" || rec.toolbar === "bottom") {
     patch.toolbar = rec.toolbar;
   }
-  if (rec.toolbarColumns === 1 || rec.toolbarColumns === 2 || rec.toolbarColumns === 3) {
+  if (rec.toolbarColumns === "auto" || rec.toolbarColumns === 1 || rec.toolbarColumns === 2 || rec.toolbarColumns === 3) {
     patch.toolbarColumns = rec.toolbarColumns;
   }
   if (
@@ -182,7 +182,7 @@ export function parseToolbarBundle(
   if (Array.isArray(rec.hiddenTools)) {
     patch.hiddenTools = rec.hiddenTools.filter((x): x is string => typeof x === "string");
   }
-  if (rec.activityBarColumns === 1 || rec.activityBarColumns === 2 || rec.activityBarColumns === 3) {
+  if (rec.activityBarColumns === "auto" || rec.activityBarColumns === 1 || rec.activityBarColumns === 2 || rec.activityBarColumns === 3) {
     patch.activityBarColumns = rec.activityBarColumns;
   }
   if (
