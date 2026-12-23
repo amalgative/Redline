@@ -130,6 +130,7 @@ fn is_allowed_suite_url(url: &str) -> bool {
         "amalgative-sequence://",
         "amalgative-record://",
         "amalgative-build://",
+        "amalgative-mail://",
         "amalgative-redline://",
         "amalgative://",
         "https://",
@@ -267,6 +268,7 @@ mod tests {
         assert!(is_allowed_suite_url("amalgative-sequence://room?sheet=1"));
         assert!(is_allowed_suite_url("amalgative-record://open?roomId=r1"));
         assert!(is_allowed_suite_url("amalgative-build://open?roomId=b1"));
+        assert!(is_allowed_suite_url("amalgative-mail://open?kind=mail_thread&id=t1"));
         assert!(is_allowed_suite_url("amalgative-redline://planroom?code=ABC"));
         assert!(is_allowed_suite_url("amalgative://connect?url=https%3A%2F%2Fexample.com"));
         assert!(is_allowed_suite_url("https://draft.amalgative.com/?redline=1"));

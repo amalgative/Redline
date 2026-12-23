@@ -77,3 +77,36 @@ test("signRequestsClient handles create/fetch/delete and 409 conflicts cleanly",
   assert.equal(deleted.ok, true);
   assert.equal(seen[3]?.headers?.["x-manage-key"], "srm_secret");
 });
+
+test("createServerSignRequest allows omitted documentSha256 (Server v0.2.14+)", async () => {
+  let payload: Record<string, unknown> = {};
+  const res = await createServerSignRequest(
+    {
+      server: "https://s.example",
+      title: "Addendum Sign",
+      documentName: "addendum.pdf",
+      createdBy: "lead@example.com",
+      routingOrder: "sequential",
+      signers: [{ name: "Alice", email: "alice@example.com" }],
+    },
+    {
+      send: async (req) => {
+        payload = JSON.parse(String(req.body ?? "{}")) as Record<string, unknown>;
+        return {
+          status: 201,
+          bytes: new Uint8Array(),
+          header: () => null,
+          json: {
+            envelope: { id: "sr-2", title: "Addendum Sign", signers: [] },
+            manageKey: "srm_2",
+            shareUrl: "https://s.example/open/sign?reqId=sr-2",
+            signerTokens: {},
+            signerUrls: {},
+          },
+        };
+      },
+    },
+  );
+  assert.equal(res.ok, true);
+  assert.equal("documentSha256" in payload, false);
+});

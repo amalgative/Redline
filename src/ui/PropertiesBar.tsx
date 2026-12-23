@@ -402,17 +402,6 @@ export function PropertiesBar() {
             role="group"
             aria-label="Form field navigation"
           >
-            <span className="hint">
-              {idx + 1} / {fillableFields.length}
-              {active.name ? ` · ${active.name}` : ""}
-            </span>
-            {validation.totalRequired > 0 && (
-              <span className="hint" data-testid="vp-form-req-count">
-                {validation.missingRequired.length === 0
-                  ? "· All required filled"
-                  : `· ${validation.missingRequired.length} req left`}
-              </span>
-            )}
             <button
               type="button"
               className="tool"
@@ -429,34 +418,6 @@ export function PropertiesBar() {
             >
               Next →
             </button>
-            {validation.missingRequired.length > 0 && (
-              <button
-                type="button"
-                className="tool"
-                data-testid="vp-form-next-req"
-                onClick={() => focusField(validation.missingRequired[0]!.id, true)}
-              >
-                Next Req
-              </button>
-            )}
-            {validation.totalRequired > 0 && (
-              <button
-                type="button"
-                className="tool"
-                data-testid="vp-form-validate"
-                onClick={() => {
-                  const ui = useFormsUiStore.getState();
-                  ui.clearDocWarnings(activeDocId);
-                  for (const mf of validation.missingRequired) {
-                    ui.setFieldWarning(activeDocId, mf.name, { kind: "required", message: "Required field is empty" });
-                  }
-                  ui.triggerRequiredPulse();
-                  if (validation.missingRequired[0]) focusField(validation.missingRequired[0].id, false);
-                }}
-              >
-                Check
-              </button>
-            )}
             <button
               type="button"
               className="tool"
@@ -470,6 +431,53 @@ export function PropertiesBar() {
             >
               Done
             </button>
+            {validation.totalRequired > 0 && (
+              <>
+                <button
+                  type="button"
+                  className="tool"
+                  data-testid="vp-form-validate"
+                  onClick={() => {
+                    const ui = useFormsUiStore.getState();
+                    ui.clearDocWarnings(activeDocId);
+                    for (const mf of validation.missingRequired) {
+                      ui.setFieldWarning(activeDocId, mf.name, { kind: "required", message: "Required field is empty" });
+                    }
+                    ui.triggerRequiredPulse();
+                    if (validation.missingRequired[0]) focusField(validation.missingRequired[0].id, false);
+                  }}
+                >
+                  Check
+                </button>
+                <button
+                  type="button"
+                  className="tool"
+                  data-testid="vp-form-next-req"
+                  disabled={validation.missingRequired.length === 0}
+                  title={
+                    validation.missingRequired.length === 0
+                      ? "All required fields are filled"
+                      : "Jump to next unfilled required field"
+                  }
+                  onClick={() => {
+                    if (validation.missingRequired[0]) focusField(validation.missingRequired[0].id, true);
+                  }}
+                >
+                  Next Req
+                </button>
+              </>
+            )}
+            <span className="hint">
+              {idx + 1} / {fillableFields.length}
+              {active.name ? ` · ${active.name}` : ""}
+            </span>
+            {validation.totalRequired > 0 && (
+              <span className="hint" data-testid="vp-form-req-count">
+                {validation.missingRequired.length === 0
+                  ? "· All required filled"
+                  : `· ${validation.missingRequired.length} req left`}
+              </span>
+            )}
           </span>
         );
       })()}

@@ -60,6 +60,57 @@ export interface AmbdElement {
   quantityLinks?: unknown[];
 }
 
+export interface AmbdSheetRaw {
+  id?: string;
+  number?: string;
+  name?: string;
+  titleblockId?: string;
+  viewports?: Array<{ id?: string; viewId?: string; showTitle?: boolean }>;
+}
+
+export interface AmbdTitleblockRaw {
+  id?: string;
+  name?: string;
+  size?: string;
+}
+
+export interface AmbdViewRaw {
+  id?: string;
+  name?: string;
+  kind?: string;
+  type?: string;
+}
+
+export interface AmbdWorksetRaw {
+  id?: string;
+  name?: string;
+  discipline?: string;
+  owner?: string;
+  color?: string;
+  levelIds?: string[];
+  zone?: string;
+  elementIds?: string[];
+  lockedBy?: string;
+}
+
+export interface AmbdCdSheetSummary {
+  id: string;
+  number: string;
+  name: string;
+  paperSize?: string;
+  viewportCount: number;
+  viewNames: string[];
+}
+
+export interface AmbdWorksetSummary {
+  id: string;
+  name: string;
+  discipline: string;
+  owner: string;
+  lockedBy?: string;
+  elementCount: number;
+}
+
 export interface AmbdRawDocument {
   version?: number;
   name?: string;
@@ -70,6 +121,14 @@ export interface AmbdRawDocument {
   elements?: AmbdElement[];
   phases?: { id?: string; name?: string }[];
   quantityLinks?: unknown[];
+  sheets?: AmbdSheetRaw[];
+  titleblocks?: AmbdTitleblockRaw[];
+  views?: AmbdViewRaw[];
+  revisions?: unknown[];
+  worksets?: AmbdWorksetRaw[];
+  federatedLinks?: unknown[];
+  areaProgramTargets?: unknown[];
+  spec?: unknown;
 }
 
 export interface AmbdReadResult {
@@ -82,6 +141,8 @@ export interface AmbdReadResult {
   storeys: IfcStoreyInfo[];
   unitLabel: string;
   warnings: string[];
+  cdSheets?: AmbdCdSheetSummary[];
+  worksets?: AmbdWorksetSummary[];
 }
 
 export interface AmbdReadError {
@@ -979,6 +1040,14 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
       ...(areaM2 > 0 ? { Area: Number(areaM2.toFixed(3)) } : {}),
       Height: Number((heightMm / 1000).toFixed(3)),
     };
+    const memberWorkset = raw.worksets?.find(
+      (ws) => Array.isArray(ws.elementIds) && ws.elementIds.includes(el.id),
+    );
+    if (memberWorkset?.name) {
+      props.Workset = memberWorkset.name;
+      if (memberWorkset.owner) props.WorksetOwner = memberWorkset.owner;
+      if (memberWorkset.lockedBy) props.LockedBy = memberWorkset.lockedBy;
+    }
     for (const [pk, pv] of Object.entries(el.parameters ?? {})) {
       if (typeof pv === "string" || typeof pv === "number" || typeof pv === "boolean") {
         props[pk] = pv;
@@ -1024,6 +1093,44 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
     }
   }
 
+  const tbById = new Map<string, AmbdTitleblockRaw>();
+  for (const tb of raw.titleblocks ?? []) {
+    if (tb.id) tbById.set(tb.id, tb);
+  }
+  const viewById = new Map<string, AmbdViewRaw>();
+  for (const v of raw.views ?? []) {
+    if (v.id) viewById.set(v.id, v);
+  }
+  const cdSheets: AmbdCdSheetSummary[] = (raw.sheets ?? [])
+    .filter((s) => s.number || s.name)
+    .map((s, idx) => {
+      const vps = Array.isArray(s.viewports) ? s.viewports : [];
+      const viewNames = vps
+        .map((vp) => (vp.viewId ? viewById.get(vp.viewId)?.name : undefined))
+        .filter((n): n is string => Boolean(n));
+      const tb = s.titleblockId ? tbById.get(s.titleblockId) : undefined;
+      return {
+        id: s.id ?? `sheet-${idx}`,
+        number: s.number ?? "",
+        name: s.name ?? "",
+        ...(tb?.size ? { paperSize: tb.size } : {}),
+        viewportCount: vps.length,
+        viewNames,
+      };
+    })
+    .sort((a, b) => a.number.localeCompare(b.number, undefined, { numeric: true }));
+
+  const worksets: AmbdWorksetSummary[] = (raw.worksets ?? [])
+    .filter((w) => w.name || w.id)
+    .map((w, idx) => ({
+      id: w.id ?? `ws-${idx}`,
+      name: w.name ?? w.id ?? `Workset ${idx + 1}`,
+      discipline: w.discipline ?? "General",
+      owner: w.owner ?? "",
+      ...(w.lockedBy ? { lockedBy: w.lockedBy } : {}),
+      elementCount: Array.isArray(w.elementIds) ? w.elementIds.length : 0,
+    }));
+
   const rootChildren = [...levelNodes.values()].sort((a, b) => a.label.localeCompare(b.label));
   const root: BimNode = {
     id: "ambd:project",
@@ -1034,6 +1141,9 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
       Format: `Amalgative Draft BIM v${version}`,
       Elements: raw.elements.length,
       Levels: levels.length,
+      ...(cdSheets.length > 0 ? { Sheets: cdSheets.length } : {}),
+      ...(raw.views?.length ? { Views: raw.views.length } : {}),
+      ...(worksets.length > 0 ? { Worksets: worksets.length } : {}),
     },
     extraKeysDropped: 0,
   };
@@ -1052,5 +1162,7 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
     storeys,
     unitLabel: "m",
     warnings,
+    ...(cdSheets.length > 0 ? { cdSheets } : {}),
+    ...(worksets.length > 0 ? { worksets } : {}),
   };
 }

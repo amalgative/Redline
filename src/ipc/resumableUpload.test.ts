@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { resumableUpload } from "./resumableUpload.ts";
+import { resumableUpload, uploadMailShare } from "./resumableUpload.ts";
 import { classifyUploadFailure } from "./planroomClient.ts";
 import type { HttpReply, HttpTransport } from "./huddleClient.ts";
 
@@ -76,4 +76,48 @@ test("classifyUploadFailure distinguishes AMED_MAX_STORAGE_MB quota from single-
   const single = classifyUploadFailure(413, "larger than this server accepts (250 MB)");
   assert.equal(single.kind, "quota");
   assert.match(single.hint, /AMED_MAX_PDF_MB/);
+});
+
+test("uploadMailShare sends target mail-share without targetId and parses 14-day link metadata", async () => {
+  const seen: { method: string; url: string; body?: string; auth?: string }[] = [];
+  const transport: HttpTransport = {
+    send: async (req) => {
+      seen.push({ method: req.method, url: req.url, body: typeof req.body === "string" ? req.body : undefined, auth: req.headers?.authorization });
+      if (req.method === "POST" && req.url.endsWith("/uploads")) {
+        return jsonReply(201, { uploadId: "u-mail-1", chunkSize: 1024, offset: 0 });
+      }
+      if (req.method === "PATCH") {
+        return jsonReply(200, { offset: 4 });
+      }
+      if (req.method === "POST" && req.url.endsWith("/commit")) {
+        return jsonReply(201, {
+          shareId: "ms-1",
+          name: "rfi.pdf",
+          sha256: "abc",
+          sizeBytes: 4,
+          contentType: "application/pdf",
+          downloadUrl: "https://srv.example/mail-shares/ms-1",
+          expiresAt: 1700000000000,
+        });
+      }
+      return jsonReply(404, {});
+    },
+  };
+  const res = await uploadMailShare({
+    baseUrl: "https://srv.example/",
+    bearerToken: "ams_tok",
+    name: "rfi.pdf",
+    bytes: new Uint8Array([1, 2, 3, 4]),
+    sha256: "abc",
+    transport,
+  });
+  assert.equal(res.ok, true);
+  if (res.ok) {
+    assert.equal(res.value.shareId, "ms-1");
+    assert.equal(res.value.downloadUrl, "https://srv.example/mail-shares/ms-1");
+  }
+  const initPayload = JSON.parse(seen[0]!.body ?? "{}") as Record<string, unknown>;
+  assert.equal(initPayload.target, "mail-share");
+  assert.equal("targetId" in initPayload, false);
+  assert.equal(seen[0]?.auth, "Bearer ams_tok");
 });

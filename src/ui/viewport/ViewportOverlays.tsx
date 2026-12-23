@@ -13,6 +13,9 @@ import { effectiveOrtho, NO_SCALE_REASON, parsePrecisionInput, projectNextPoint 
 import { UNIT_SYMBOL } from "../../engine/measure/units";
 import { LOUPE_SIZE_PX } from "../../engine/render/loupe";
 import { replyPreview } from "../../engine/scene/replyIndicator";
+import { addReply } from "../../engine/scene/replyThread";
+import { newId } from "../../engine/scene/markup";
+import { currentAuthor } from "../../state/authorStore";
 import type { ToolContext } from "../../engine/tools/Tool";
 import { getTool } from "../../engine/tools/tools";
 import { pdfToScreen, type ViewportState } from "../../engine/viewport/ViewportTransform";
@@ -97,6 +100,8 @@ export interface ViewportOverlaysProps {
   makeToolCtx: () => ToolContext;
   hoverReply: HoverReplyState | null;
   setHoverReply: Dispatch<SetStateAction<HoverReplyState | null>>;
+  pinnedReply?: HoverReplyState | null;
+  setPinnedReply?: Dispatch<SetStateAction<HoverReplyState | null>>;
   ctxMenu: { x: number; y: number; items: ContextMenuItem[] } | null;
   setCtxMenu: Dispatch<SetStateAction<{ x: number; y: number; items: ContextMenuItem[] } | null>>;
   editor: EditorState | null;
@@ -134,6 +139,8 @@ export function ViewportOverlays({
   makeToolCtx,
   hoverReply,
   setHoverReply,
+  pinnedReply,
+  setPinnedReply,
   ctxMenu,
   setCtxMenu,
   editor,
@@ -160,6 +167,7 @@ export function ViewportOverlays({
   const [vecWidth, setVecWidth] = useState(1.5);
   const [vecOpacity, setVecOpacity] = useState(100);
   const [vecDash, setVecDash] = useState<"solid" | "dashed" | "dotted">("solid");
+  const [quickReplyText, setQuickReplyText] = useState("");
   const selVectors = editVectorState.vectors.filter((v) => editVectorState.selectedIds.includes(v.id));
   const editableSelVectors = selVectors.filter((v) => !v.shared);
   const selVector = selVectors[0] ?? null;
@@ -923,7 +931,7 @@ export function ViewportOverlays({
           </div>
         );
       })()}
-      {!anyModalOpen && hoverReply && (() => {
+      {!anyModalOpen && !pinnedReply && hoverReply && (() => {
         const m = (useSceneStore.getState().scenes[docIdRef.current]?.markups ?? [])
           .find((x) => x.id === hoverReply.id);
         if (!m?.replies?.length) return null;
@@ -975,6 +983,98 @@ export function ViewportOverlays({
               </div>
             ))}
             <div style={{ opacity: 0.6, marginTop: "0.35em" }}>Click to open in the Markups List</div>
+          </div>
+        );
+      })()}
+      {!anyModalOpen && pinnedReply && (() => {
+        const docId = docIdRef.current;
+        const m = (useSceneStore.getState().scenes[docId]?.markups ?? [])
+          .find((x) => x.id === pinnedReply.id);
+        if (!m) return null;
+        const { lines, more } = replyPreview(m);
+        const submitReply = () => {
+          const text = quickReplyText.trim();
+          if (!text || !docId) return;
+          const nextReplies = addReply(m, {
+            id: newId(),
+            author: currentAuthor() || "Reviewer",
+            text,
+            at: Date.now(),
+          });
+          history.execute(new ModifyMarkupsCommand(docId, [m], [{ ...m, replies: nextReplies }]));
+          setQuickReplyText("");
+        };
+        const setQuickStatus = (status: string) => {
+          if (!docId) return;
+          history.execute(new ModifyMarkupsCommand(docId, [m], [{ ...m, status }]));
+        };
+        return (
+          <div
+            className="vp-reply-popover"
+            data-testid="vp-reply-popover"
+            role="dialog"
+            aria-label="Markup replies"
+            style={{ left: pinnedReply.x, top: pinnedReply.y }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="dlg-row-inline">
+              <strong className="dlg-grow">{m.subject || m.type}</strong>
+              <button
+                type="button"
+                className="tool"
+                aria-label="Close replies popover"
+                onClick={() => setPinnedReply?.(null)}
+              >
+                ×
+              </button>
+            </div>
+            {more > 0 && <div className="hint">+{more} earlier {more === 1 ? "reply" : "replies"}</div>}
+            {lines.map((l, i) => (
+              <div key={i} className="pnl-note">
+                <strong>{l.author}:</strong> {l.text}
+              </div>
+            ))}
+            <div className="pnl-toolbar">
+              <input
+                type="text"
+                className="pnl-search-input"
+                placeholder="Write a reply…"
+                aria-label="Write a reply"
+                value={quickReplyText}
+                onChange={(e) => setQuickReplyText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") submitReply();
+                  else if (e.key === "Escape") setPinnedReply?.(null);
+                }}
+              />
+              <button type="button" className="pnl-btn pnl-btn--sm" onClick={submitReply}>
+                Reply
+              </button>
+            </div>
+            <div className="pnl-toolbar">
+              {(["Accepted", "Completed", "For Pickup"] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  className={`tool${m.status === st ? " sel" : ""}`}
+                  onClick={() => setQuickStatus(st)}
+                >
+                  {st}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="pnl-linkbtn"
+                onClick={() => {
+                  if (docId) useSceneStore.getState().setSelection(docId, [m.id]);
+                  useLayoutStore.getState().setMarkupsCollapsed(false);
+                  setPinnedReply?.(null);
+                }}
+              >
+                List
+              </button>
+            </div>
           </div>
         );
       })()}

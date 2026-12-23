@@ -12,6 +12,9 @@ import {
 import { Select } from "./common/Select";
 import { currentAuthor } from "../state/authorStore";
 import { pickSavePdf, writeFileBytes } from "../ipc/commands";
+import { sha256Hex } from "../ipc/huddleClient";
+import { uploadMailShare } from "../ipc/resumableUpload";
+import { useServerAuthStore } from "../state/serverAuthStore";
 import { bus } from "../ipc/bus";
 import { useModalEscape } from "./useModalEscape";
 import { useT } from "./useT";
@@ -95,7 +98,7 @@ export function SubmittalBuilderDialog({ open, initialMode = "submittal", onDone
     setItems((prev) => prev.filter((_, i) => i !== idx));
   };
 
-  const runBuild = async (mode: "open" | "save") => {
+  const runBuild = async (mode: "open" | "save" | "share") => {
     if (items.length === 0 || busy) return;
     setBusy(true);
     try {
@@ -142,6 +145,30 @@ export function SubmittalBuilderDialog({ open, initialMode = "submittal", onDone
         onDone(
           `Built submittal package (${result.pageCount} pages, ${result.linksCreated} TOC links) and opened ${safeName}.`,
         );
+        onClose();
+      } else if (mode === "share") {
+        const authState = useServerAuthStore.getState();
+        const match = Object.entries(authState.sessions).find(
+          ([srv]) => authState.infos[srv]?.mailIntegration?.mailShares,
+        );
+        if (!match) {
+          onError("Sign in to an Amalgative Server with Mail Share enabled to create a 14-day link.");
+          return;
+        }
+        const sha256 = await sha256Hex(result.bytes);
+        const res = await uploadMailShare({
+          baseUrl: match[0],
+          bearerToken: match[1].token,
+          name: safeName,
+          bytes: result.bytes,
+          sha256,
+        });
+        if (!res.ok) {
+          onError(res.message);
+          return;
+        }
+        void navigator.clipboard?.writeText(res.value.downloadUrl);
+        onDone(`Uploaded ${safeName} — 14-day download link copied to clipboard.`);
         onClose();
       } else {
         const path = await pickSavePdf(safeName);
@@ -393,6 +420,16 @@ export function SubmittalBuilderDialog({ open, initialMode = "submittal", onDone
             onClick={() => void runBuild("save")}
           >
             {tr("submittal.save")}
+          </button>
+          <button
+            type="button"
+            className="tool"
+            data-testid="submittal-share-btn"
+            disabled={busy || items.length === 0}
+            title="Upload submittal package as a 14-day expiring Mail Share link"
+            onClick={() => void runBuild("share")}
+          >
+            Share Link (14d)
           </button>
           <button
             type="button"

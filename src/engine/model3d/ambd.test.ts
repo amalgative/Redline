@@ -188,4 +188,31 @@ describe("Amalgative Draft .ambd BIM reader", () => {
     // Pitched ridge rises above 3.2m + 0.2m thickness
     assert.ok(maxRoofY > 3.8);
   });
+
+  it("extracts Draft 0.9.18 CD sheets and workset metadata onto nodes and summary", () => {
+    const doc = {
+      ...SAMPLE_AMBD,
+      titleblocks: [{ id: "tb-1", name: "Arch D", size: "A1" }],
+      views: [{ id: "v-1", name: "Level 1 Floor Plan", kind: "plan" }],
+      sheets: [
+        { id: "sh-2", number: "A201", name: "Exterior Elevations", titleblockId: "tb-1", viewports: [] },
+        { id: "sh-1", number: "A101", name: "Floor Plan", titleblockId: "tb-1", viewports: [{ id: "vp-1", viewId: "v-1" }] },
+      ],
+      worksets: [
+        { id: "ws-1", name: "Shell & Core", discipline: "Architectural", owner: "Lead", elementIds: [SAMPLE_AMBD.elements[0]!.id] },
+      ],
+    };
+    const bytes = new TextEncoder().encode(JSON.stringify(doc));
+    const res = readAmbd(bytes);
+    assert.equal(res.ok, true);
+    if (!res.ok) return;
+    assert.equal(res.cdSheets?.length, 2);
+    assert.equal(res.cdSheets?.[0]?.number, "A101");
+    assert.equal(res.cdSheets?.[0]?.paperSize, "A1");
+    assert.deepEqual(res.cdSheets?.[0]?.viewNames, ["Level 1 Floor Plan"]);
+    assert.equal(res.worksets?.length, 1);
+    assert.equal(res.worksets?.[0]?.elementCount, 1);
+    assert.equal(res.roots[0]?.properties.Sheets, 2);
+    assert.equal(res.roots[0]?.properties.Worksets, 1);
+  });
 });

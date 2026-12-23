@@ -15,10 +15,12 @@ export function BottomSheet() {
   const setHeight = useLayoutStore((s) => s.setMarkupsHeight);
   const setCollapsed = useLayoutStore((s) => s.setMarkupsCollapsed);
 
+  const sheetRef = useRef<HTMLElement>(null);
   const drag = useRef<{ startY: number; startH: number } | null>(null);
 
   const onHandleDown = (e: ReactPointerEvent) => {
-    drag.current = { startY: e.clientY, startH: height };
+    const renderedH = Math.round(sheetRef.current?.getBoundingClientRect().height ?? height);
+    drag.current = { startY: e.clientY, startH: renderedH };
     // Capture keeps pointer events flowing during the drag; never let a capture
     // failure abort the resize.
     try {
@@ -30,11 +32,13 @@ export function BottomSheet() {
   const onHandleMove = (e: ReactPointerEvent) => {
     if (!drag.current) return;
     const rawH = drag.current.startH + (drag.current.startY - e.clientY);
+    const winW = typeof window !== "undefined" ? window.innerWidth : 1280;
+    const winH = typeof window !== "undefined" ? window.innerHeight : 900;
     const maxCap =
-      typeof window !== "undefined" && window.innerWidth <= 900
-        ? Math.max(140, Math.round(window.innerHeight * 0.48))
-        : Math.max(240, Math.round((typeof window !== "undefined" ? window.innerHeight : 900) * 0.78));
-    // Dragging the handle upward grows the sheet, clamped so portrait/tablet viewports stay usable.
+      winW <= 900
+        ? Math.max(120, Math.round(winH * 0.46))
+        : Math.max(140, Math.min(Math.round(winH * 0.72), winH - 140));
+    // Dragging the handle upward grows the sheet, clamped so portrait/tablet/short viewports stay usable.
     setHeight(Math.min(maxCap, rawH));
   };
   const onHandleUp = (e: ReactPointerEvent) => {
@@ -49,7 +53,7 @@ export function BottomSheet() {
   if (collapsed) return null;
 
   return (
-    <section className="bottomsheet" style={{ height }}>
+    <section ref={sheetRef} className="bottomsheet" style={{ height }}>
       <div
         className="sheet-handle"
         title="Drag to resize · double-click to collapse"

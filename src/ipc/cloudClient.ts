@@ -31,7 +31,7 @@ export interface CloudOrg {
 
 export interface CloudProjectLink {
   projectId: string;
-  kind: "planroom" | "draft_space" | "sequence_room" | "huddle";
+  kind: "planroom" | "draft_space" | "sequence_room" | "huddle" | "mail_thread";
   resourceId: string;
   label: string;
   linkedAt: number;
@@ -70,7 +70,7 @@ export interface CloudMentionNotification {
   projectId?: string;
   recipient: string;
   actor: string;
-  resourceKind: "huddle" | "planroom" | "draft_space" | "sequence_room" | string;
+  resourceKind: "huddle" | "planroom" | "draft_space" | "sequence_room" | "mail_thread" | "sign_request" | string;
   resourceId: string;
   excerpt: string;
   at: number;
@@ -674,6 +674,65 @@ export async function inviteCloudProjectMember(
         ? String((reply.json as { error?: unknown; message?: unknown }).error ?? (reply.json as { message?: unknown }).message ?? "")
         : "";
     return { ok: false, error: err || `Invite failed (HTTP ${reply.status}).` };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+export interface CloudMailThreadInput {
+  resourceId: string;
+  subject?: string;
+  from?: string;
+  date?: string;
+  snippet?: string;
+  mode?: "link" | "snapshot";
+  emlBase64?: string;
+  attachments?: Array<{ name: string; contentType?: string; sizeBytes?: number; sha256?: string }>;
+}
+
+export interface CloudMailThreadReply {
+  link: CloudProjectLink;
+  mode: "link" | "snapshot";
+  blobKey?: string | null;
+}
+
+/** File an email thread (link or `.eml` snapshot) into a Cloud Project Hub (`POST /cloud/projects/:id/mail-threads`, Cloud v0.2.0+). */
+export async function fileCloudMailThread(
+  server: string,
+  token: string,
+  projectId: string,
+  input: CloudMailThreadInput,
+  orgId?: string,
+  transport: HttpTransport = defaultTransport,
+): Promise<{ ok: true; value: CloudMailThreadReply } | { ok: false; error: string }> {
+  const base = serverBase(server);
+  if (!base || !token || !projectId || !input.resourceId.trim()) {
+    return { ok: false, error: "Server, project, token, and thread resourceId are required." };
+  }
+  try {
+    const reply = await transport.send({
+      method: "POST",
+      url: `${base}/cloud/projects/${encodeURIComponent(projectId)}/mail-threads`,
+      headers: cloudJsonHeaders(token, orgId),
+      body: JSON.stringify({
+        resourceId: input.resourceId.trim(),
+        ...(input.subject ? { subject: input.subject } : {}),
+        ...(input.from ? { from: input.from } : {}),
+        ...(input.date ? { date: input.date } : {}),
+        ...(input.snippet ? { snippet: input.snippet } : {}),
+        ...(input.mode ? { mode: input.mode } : {}),
+        ...(input.emlBase64 ? { emlBase64: input.emlBase64 } : {}),
+        ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+      }),
+    });
+    if (reply.status >= 200 && reply.status < 300 && reply.json && typeof reply.json === "object") {
+      return { ok: true, value: reply.json as CloudMailThreadReply };
+    }
+    const err =
+      reply.json && typeof reply.json === "object"
+        ? String((reply.json as { error?: unknown; message?: unknown }).error ?? (reply.json as { message?: unknown }).message ?? "")
+        : "";
+    return { ok: false, error: err || `Filing mail thread failed (HTTP ${reply.status}).` };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }

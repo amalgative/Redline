@@ -112,6 +112,7 @@ export function paintViewportAids(p: ViewportAidsParams): void {
     !behavior.showCrosshair &&
     !behavior.showRulers &&
     !behavior.showGrid &&
+    !behavior.showLegend &&
     !snapHit
   ) {
     return;

@@ -87,7 +87,12 @@ import { describeGltf, readGltf } from "../../engine/model3d/gltf";
 import { describeIfc, IFC_NO_GEOMETRY, looksLikeIfc, readIfc } from "../../engine/model3d/ifc";
 import { type IfcMeshPart, type IfcStoreyInfo } from "../../engine/model3d/ifcGeometry";
 import { extractIfcMeshesAsync } from "../../engine/model3d/ifcGeometryWorker";
-import { looksLikeAmbd, readAmbd } from "../../engine/model3d/ambd";
+import {
+  looksLikeAmbd,
+  readAmbd,
+  type AmbdCdSheetSummary,
+  type AmbdWorksetSummary,
+} from "../../engine/model3d/ambd";
 import { projectSectionCutTo2D, type SectionCutAxis } from "../../engine/model3d/sectionProjection";
 import {
   buildAmbdDiffColorMap,
@@ -263,6 +268,8 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
     note: string | null;
     /** Non-fatal problems the reader found, for the line beneath. */
     warnings: string[];
+    cdSheets?: AmbdCdSheetSummary[];
+    worksets?: AmbdWorksetSummary[];
   } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -502,6 +509,8 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
           unitLabel: read.unitLabel,
           note: null,
           warnings: read.warnings,
+          ...(read.cdSheets ? { cdSheets: read.cdSheets } : {}),
+          ...(read.worksets ? { worksets: read.worksets } : {}),
         });
       } else {
         viewRef.current?.clear();
@@ -515,6 +524,8 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
           unitLabel: read.unitLabel,
           note: "Draft BIM (.ambd) contains metadata elements with no 3D locations.",
           warnings: read.warnings,
+          ...(read.cdSheets ? { cdSheets: read.cdSheets } : {}),
+          ...(read.worksets ? { worksets: read.worksets } : {}),
         });
       }
       return;
@@ -2968,6 +2979,32 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
         <div className="pnl-note" data-testid="model3d-summary">
           <strong>{active.label}</strong> — {active.line}
         </div>
+      ) : null}
+
+      {active?.cdSheets?.length ? (
+        <details className="pnl-collapsible" data-testid="m3d-cd-sheets">
+          <summary className="pnl-subhead">CD Sheets ({active.cdSheets.length})</summary>
+          {active.cdSheets.slice(0, 20).map((sh) => (
+            <div key={sh.id} className="pnl-note">
+              <strong>{sh.number}</strong> {sh.name}
+              {sh.paperSize ? ` · ${sh.paperSize}` : ""}
+              {sh.viewportCount ? ` (${sh.viewportCount} vp)` : ""}
+            </div>
+          ))}
+        </details>
+      ) : null}
+
+      {active?.worksets?.length ? (
+        <details className="pnl-collapsible" data-testid="m3d-worksets">
+          <summary className="pnl-subhead">Worksets ({active.worksets.length})</summary>
+          {active.worksets.map((ws) => (
+            <div key={ws.id} className="pnl-note">
+              <strong>{ws.name}</strong> · {ws.discipline}
+              {ws.owner ? ` · ${ws.owner}` : ""} ({ws.elementCount})
+              {ws.lockedBy ? ` · locked by ${ws.lockedBy}` : ""}
+            </div>
+          ))}
+        </details>
       ) : null}
 
       {/* ⚠⚠ §H10.1a's ruling, on screen. An IFC tree beside an empty canvas with

@@ -14,6 +14,7 @@ import {
 import { serverBase } from "../../ipc/huddleClient";
 import {
   buildServerLoginUrl,
+  davUrlsForServer,
   describeCloudCapabilities,
   startEmailAuth,
   startOidcAuth,
@@ -337,6 +338,7 @@ export function ServerAccountSection() {
               ? ` · Resumable Uploads (${Math.round((info.resumableUploads.maxChunkBytes ?? 4 * 1024 * 1024) / (1024 * 1024))} MB chunks)`
               : ""}
             {info.mdns?.enabled ? " · LAN mDNS" : ""}
+            {info.mailIntegration?.enabled ? " · Mail Integration" : ""}
           </span>
           {info.connectUri && (
             <button
@@ -352,6 +354,37 @@ export function ServerAccountSection() {
               Copy Connect URI
             </button>
           )}
+          {info.mailIntegration?.enabled && normalized && (() => {
+            const dav = davUrlsForServer(normalized, info);
+            return (
+              <>
+                <button
+                  type="button"
+                  className="pnl-btn2 pnl-btn2--sm"
+                  data-testid="server-copy-caldav"
+                  style={{ marginLeft: 6 }}
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(dav.caldavUrl);
+                    setStatusMsg("Copied CalDAV URL.");
+                  }}
+                >
+                  Copy CalDAV
+                </button>
+                <button
+                  type="button"
+                  className="pnl-btn2 pnl-btn2--sm"
+                  data-testid="server-copy-carddav"
+                  style={{ marginLeft: 6 }}
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(dav.carddavUrl);
+                    setStatusMsg("Copied CardDAV URL.");
+                  }}
+                >
+                  Copy CardDAV
+                </button>
+              </>
+            );
+          })()}
         </div>
       )}
 

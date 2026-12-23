@@ -66,6 +66,10 @@ import { buildDailyLogPdf } from "../../engine/flags/dailyLogReport";
 import { buildRfiCloseoutPackagePdf, buildRfiLogPdf, exportRfiLogCsv, RFI_STATUSES, type RfiAttachmentInput, type RfiStatus } from "../../engine/flags/rfiLog";
 import { useRfiLogStore } from "../../state/rfiLogStore";
 import { hasTauri, openSuiteUrl, pickSaveAnyFile, pickSavePdf, writeFileBytes } from "../../ipc/commands";
+import { sha256Hex } from "../../ipc/huddleClient";
+import { uploadMailShare } from "../../ipc/resumableUpload";
+import { fileCloudMailThread, fetchCloudProjects } from "../../ipc/cloudClient";
+import { useServerAuthStore } from "../../state/serverAuthStore";
 import { runFlagAction } from "../../engine/flags/runFlagAction";
 import { FlagPropertiesDialog, type FlagProps } from "../FlagPropertiesDialog";
 import { FlagActionDialog } from "../FlagActionDialog";
@@ -1003,6 +1007,55 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
                     onClick={() => void exportRfiCloseoutPackage()}
                   >
                     Export Closeout…
+                  </button>
+                  <button
+                    type="button"
+                    className="tool"
+                    data-testid="rfi-share-link"
+                    disabled={rfiEntries.length === 0}
+                    title="Upload RFI log PDF as a 14-day Mail Share link and file to Cloud Project Hub when available"
+                    onClick={() => {
+                      void (async () => {
+                        const authState = useServerAuthStore.getState();
+                        const match = Object.entries(authState.sessions)[0];
+                        if (!match) {
+                          setError("Sign in to an Amalgative Server in Collaboration to share an RFI link.");
+                          return;
+                        }
+                        const bytes = await buildRfiLogPdf({
+                          title: `${doc?.name ?? "Project"} — RFI Log`,
+                          projectName: doc?.name ?? "Project",
+                          entries: rfiEntries,
+                        });
+                        const sha256 = await sha256Hex(bytes);
+                        const res = await uploadMailShare({
+                          baseUrl: match[0],
+                          bearerToken: match[1].token,
+                          name: "rfi-log.pdf",
+                          bytes,
+                          sha256,
+                        });
+                        if (!res.ok) {
+                          setError(res.message);
+                          return;
+                        }
+                        void navigator.clipboard?.writeText(res.value.downloadUrl);
+                        if (authState.infos[match[0]]?.capabilities?.cloud?.mailThreads) {
+                          const projs = await fetchCloudProjects(match[0], match[1].token);
+                          if (projs[0]) {
+                            await fileCloudMailThread(match[0], match[1].token, projs[0].id, {
+                              resourceId: res.value.shareId,
+                              subject: `RFI Log — ${doc?.name ?? "Project"}`,
+                              snippet: `${rfiEntries.length} RFI entries shared (14-day link)`,
+                              mode: "link",
+                            });
+                          }
+                        }
+                        setError(`Copied 14-day RFI share link (${res.value.name}).`);
+                      })();
+                    }}
+                  >
+                    Share RFI Link…
                   </button>
                 </div>
               </div>

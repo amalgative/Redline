@@ -92,7 +92,7 @@ dependencies = [
 
 [[package]]
 name = "amalgative-redline"
-version = "0.9.27"
+version = "0.9.28"
 dependencies = [
  "apple-native-keyring-store",
  "base64 0.22.1",

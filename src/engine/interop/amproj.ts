@@ -254,6 +254,8 @@ function mapCloudLinkKind(kind: CloudProjectLink["kind"]): AmprojAssetKind {
       return "draft-cad";
     case "sequence_room":
       return "sequence-schedule";
+    case "mail_thread":
+      return "record-doc";
   }
 }
 

@@ -1,4 +1,4 @@
-export type SuiteResourceKind = "planroom" | "huddle" | "draft_space" | "sequence_room";
+export type SuiteResourceKind = "planroom" | "huddle" | "draft_space" | "sequence_room" | "sign_request" | "mail_thread";
 
 export interface CollabHandoffTarget {
   kind: "planroom" | "huddle" | "sign" | "punch" | "connect";
@@ -171,6 +171,20 @@ export function parseCollabHandoffUrl(rawUrl: string): CollabHandoffTarget | nul
         };
       }
       if (u.hostname.toLowerCase() === "open") {
+        if (rawKindParam === "sign_request") {
+          const resolvedReq = reqId || rawIdParam || code;
+          if (!resolvedReq) return null;
+          return {
+            kind: "sign",
+            server,
+            code,
+            reqId: resolvedReq,
+            ...(rawIdParam ? { resourceId: rawIdParam } : {}),
+            ...(signer ? { signer } : {}),
+            ...(token ? { token } : {}),
+            ...(doc || rawLabelParam ? { doc: doc || rawLabelParam } : {}),
+          };
+        }
         if (rawKindParam === "planroom" || rawKindParam === "huddle") {
           const resolvedCode = code || rawIdParam || "";
           if (!resolvedCode) return null;
@@ -192,6 +206,20 @@ export function parseCollabHandoffUrl(rawUrl: string): CollabHandoffTarget | nul
       const hostPart = u.hostname ? [u.hostname] : [];
       const pathParts = u.pathname.replace(/^\/+|\/+$/g, "").split("/").filter(Boolean);
       const combined = [...hostPart, ...pathParts].join("/");
+      if (combined.toLowerCase() === "open" && rawKindParam === "sign_request") {
+        const resolvedReq = reqId || rawIdParam || code;
+        if (!resolvedReq) return null;
+        return {
+          kind: "sign",
+          server,
+          code,
+          reqId: resolvedReq,
+          ...(rawIdParam ? { resourceId: rawIdParam } : {}),
+          ...(signer ? { signer } : {}),
+          ...(token ? { token } : {}),
+          ...(doc || rawLabelParam ? { doc: doc || rawLabelParam } : {}),
+        };
+      }
       if (combined.toLowerCase() === "open" && (rawKindParam === "planroom" || rawKindParam === "huddle")) {
         const resolvedCode = code || rawIdParam || "";
         if (!resolvedCode) return null;
@@ -221,6 +249,20 @@ export function parseCollabHandoffUrl(rawUrl: string): CollabHandoffTarget | nul
         if (seg && seg.toLowerCase() !== kind) trailCode = decodeURIComponent(seg);
       }
     } else if (isResourcePath) {
+      if (rawKindParam === "sign_request") {
+        const resolvedReq = reqId || rawIdParam || code;
+        if (!resolvedReq) return null;
+        return {
+          kind: "sign",
+          server,
+          code,
+          reqId: resolvedReq,
+          ...(rawIdParam ? { resourceId: rawIdParam } : {}),
+          ...(signer ? { signer } : {}),
+          ...(token ? { token } : {}),
+          ...(doc || rawLabelParam ? { doc: doc || rawLabelParam } : {}),
+        };
+      }
       if (rawKindParam !== "planroom" && rawKindParam !== "huddle") return null;
       kind = rawKindParam;
       resourceId = rawIdParam;

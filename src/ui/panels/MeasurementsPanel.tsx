@@ -425,6 +425,18 @@ export function MeasurementsPanel({ api }: { api: DockviewPanelApi }) {
               />
             )}
           </label>
+          <div className="pnl-toolbar">
+            <button
+              type="button"
+              className="pnl-btn2 pnl-btn2--sm"
+              data-testid="meas-place-legend"
+              disabled={!activeDocId}
+              title={activeDocId ? "Place a live Dynamic Legend on the current page" : "Open a document first"}
+              onClick={() => bus.emit("legend:place", { scope: "page" })}
+            >
+              Place Dynamic Legend
+            </button>
+          </div>
         </section>
 
         <section className="pnl-section">

@@ -36,6 +36,7 @@ import {
 } from "../../state/layoutStore";
 import { useDockOrientation } from "./useDockOrientation";
 import { useHuddleStore } from "../huddleSession";
+import { parseSheetNumber } from "../../engine/sets/tags";
 
 const PAD = 8; // grid padding
 const GAP = 8; // gap between thumbnails
@@ -125,6 +126,7 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const activeBtnRef = useRef<HTMLButtonElement | null>(null);
   const [width, setWidth] = useState(200);
+  const [disciplineFilter, setDisciplineFilter] = useState("");
   const [, bump] = useReducer((n: number) => n + 1, 0);
   // Bumped when a page size resolves — triggers a re-measure of the grid.
   const [sizeVersion, bumpSize] = useReducer((n: number) => n + 1, 0);
@@ -179,17 +181,37 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
     return s && s.height > 0 ? s.width / s.height : defaultAspect;
   };
 
+  const availableDisciplines = (() => {
+    const counts = new Map<string, number>();
+    for (let i = 0; i < pageCount; i++) {
+      const parsed = parseSheetNumber(labelOf(i));
+      const disc = parsed?.discipline;
+      if (disc) counts.set(disc, (counts.get(disc) ?? 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  })();
+  const visiblePageIndices = useMemo(() => {
+    const all = Array.from({ length: pageCount }, (_, i) => i);
+    if (!disciplineFilter) return all;
+    return all.filter((i) => parseSheetNumber(labelOf(i))?.discipline === disciplineFilter);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pageCount, disciplineFilter, labels, activeDocId]);
+  const effCount = visiblePageIndices.length;
+
   // Cap the chosen size to what fits the panel so a large thumbnail in a narrow
   // dock shrinks to fit (and grows back when there's room) instead of overflowing.
   const effThumbW = Math.min(thumbW, Math.max(PAGES_THUMB_MIN, width - PAD * 2));
   // Columns fit uniform-width thumbnails; rows take the tallest page in the row.
   const cols = Math.max(1, Math.floor((width - PAD * 2 + GAP) / (effThumbW + GAP)));
-  const rowCount = Math.ceil(pageCount / cols);
+  const rowCount = Math.ceil(effCount / cols);
   const rowHeightOf = (rowIndex: number) => {
     let maxThumbH = 0;
     for (let c = 0; c < cols; c++) {
-      const idx = rowIndex * cols + c;
-      if (idx < pageCount) maxThumbH = Math.max(maxThumbH, effThumbW / aspectOf(idx));
+      const slot = rowIndex * cols + c;
+      if (slot < effCount) {
+        const idx = visiblePageIndices[slot]!;
+        maxThumbH = Math.max(maxThumbH, effThumbW / aspectOf(idx));
+      }
     }
     if (maxThumbH === 0) maxThumbH = effThumbW / defaultAspect;
     return maxThumbH + LABEL_H + GAP;
@@ -286,16 +308,17 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
     const visibleIndices = new Set<number>();
     for (const row of rows) {
       for (let c = 0; c < cols; c++) {
-        const index = row.index * cols + c;
-        if (index >= pageCount) continue;
-        visibleIndices.add(index);
+        const slot = row.index * cols + c;
+        if (slot >= effCount) continue;
+        visibleIndices.add(visiblePageIndices[slot]!);
       }
     }
     cache?.prunePending(visibleIndices);
     for (const row of rows) {
       for (let c = 0; c < cols; c++) {
-        const index = row.index * cols + c;
-        if (index >= pageCount) continue;
+        const slot = row.index * cols + c;
+        if (slot >= effCount) continue;
+        const index = visiblePageIndices[slot]!;
         if (cache) cache.request(index, renderTargetW);
         if (rt && sizes && !sizes.has(index) && !inflight.current.has(index)) {
           // Resolve the LOGICAL page → its source page + rotation (or a blank's
@@ -319,13 +342,14 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
         }
       }
     }
-  }, [cache, rt, sizes, rows, cols, pageCount, renderTargetW, sizeVersion]);
+  }, [cache, rt, sizes, rows, cols, effCount, visiblePageIndices, renderTargetW, sizeVersion]);
 
   // Keep the active page's row in view (status-bar nav, keyboard, etc.).
   useEffect(() => {
-    if (pageCount > 0) rowVirtualizer.scrollToIndex(Math.floor(currentPage / cols), { align: "auto" });
+    const pos = visiblePageIndices.indexOf(currentPage);
+    if (pos >= 0) rowVirtualizer.scrollToIndex(Math.floor(pos / cols), { align: "auto" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentPage, pageCount, cols]);
+  }, [currentPage, effCount, cols]);
 
   // When navigation happens while the panel holds focus, move focus to the new
   // active thumbnail (after a frame so the virtualizer has rendered it). Never
@@ -789,6 +813,27 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
           </button>
         </Tooltip>
       </div>
+      {availableDisciplines.length > 0 && (
+        <div className="mk-chip-bar" data-testid="pages-discipline-chips" role="group" aria-label="Filter pages by discipline">
+          <button
+            type="button"
+            className={`ai-chip${!disciplineFilter ? " ai-chip--active" : ""}`}
+            onClick={() => setDisciplineFilter("")}
+          >
+            All ({pageCount})
+          </button>
+          {availableDisciplines.map(([disc, cnt]) => (
+            <button
+              key={disc}
+              type="button"
+              className={`ai-chip${disciplineFilter === disc ? " ai-chip--active" : ""}`}
+              onClick={() => setDisciplineFilter(disciplineFilter === disc ? "" : disc)}
+            >
+              {disc} ({cnt})
+            </button>
+          ))}
+        </div>
+      )}
       {selIdx.length > 1 && (
         <div className="pnl-toolbar" data-testid="pages-batch-bar">
           <span className="pnl-count">{selIdx.length} selected</span>
@@ -857,8 +902,9 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
               style={{ transform: `translateY(${row.start}px)`, height: row.size, gap: GAP }}
             >
               {Array.from({ length: cols }, (_, c) => {
-                const index = row.index * cols + c;
-                if (index >= pageCount) return null;
+                const slot = row.index * cols + c;
+                if (slot >= effCount) return null;
+                const index = visiblePageIndices[slot]!;
                 const url = cache?.get(index);
                 const active = index === currentPage;
                 const h = effThumbW / aspectOf(index);
@@ -874,7 +920,7 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
                   <button
                     ref={active ? activeBtnRef : undefined}
                     tabIndex={active ? 0 : -1}
-                    draggable={editingLabel === null && pageCount > 1}
+                    draggable={!disciplineFilter && editingLabel === null && pageCount > 1}
                     className={`page-thumb-row${active ? " active" : ""}${isSelected(selection, model, index) ? " selected" : ""}`}
                     style={{
                       ...(dropPage === index ? { outline: "2px solid var(--accent)", outlineOffset: -2 } : {}),

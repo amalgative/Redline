@@ -12,8 +12,8 @@ const MAX_OFFSET_RETRIES = 4;
 export interface ResumableUploadInit {
   baseUrl: string;
   bearerToken?: string;
-  target: "planroom" | "planroom-checkin" | "huddle" | "draft-asset";
-  targetId: string;
+  target: "planroom" | "planroom-checkin" | "huddle" | "draft-asset" | "mail-share";
+  targetId?: string;
   bytes: Uint8Array;
   sha256: string;
   folder?: string;
@@ -72,7 +72,7 @@ export async function resumableUpload(opts: ResumableUploadInit): Promise<Resuma
       headers: { "content-type": "application/json", ...auth },
       body: JSON.stringify({
         target: opts.target,
-        targetId: opts.targetId,
+        ...(opts.targetId !== undefined ? { targetId: opts.targetId } : {}),
         sha256: opts.sha256,
         totalBytes,
         ...(opts.folder !== undefined ? { folder: opts.folder } : {}),
@@ -238,4 +238,68 @@ export async function resumableUpload(opts: ResumableUploadInit): Promise<Resuma
   } catch (e) {
     return { kind: "failed", reply: null, message: e instanceof Error ? e.message : "network", diagnostics: buildDiag() };
   }
+}
+
+export interface MailShareUploadResult {
+  shareId: string;
+  name: string;
+  sha256: string;
+  sizeBytes: number;
+  contentType: string;
+  downloadUrl: string;
+  openUrl?: string;
+  expiresAt: number;
+}
+
+/**
+ * Upload a file as a 14-day expiring `mail-share` link via Server v0.2.14+ resumable `/uploads`.
+ */
+export async function uploadMailShare(opts: {
+  baseUrl: string;
+  bearerToken: string;
+  name: string;
+  bytes: Uint8Array;
+  sha256: string;
+  contentType?: string;
+  onProgress?: (fraction: number, loaded?: number, total?: number | null) => void;
+  transport?: HttpTransport;
+}): Promise<
+  | { ok: true; value: MailShareUploadResult; diagnostics: UploadTransferDiagnostics }
+  | { ok: false; message: string }
+> {
+  const res = await resumableUpload({
+    baseUrl: opts.baseUrl.trim().replace(/\/+$/, ""),
+    bearerToken: opts.bearerToken,
+    target: "mail-share",
+    name: opts.name,
+    bytes: opts.bytes,
+    sha256: opts.sha256,
+    contentType: opts.contentType ?? "application/pdf",
+    onProgress: opts.onProgress,
+    transport: opts.transport,
+  });
+  if (res.kind === "completed" && res.reply.json && typeof res.reply.json === "object") {
+    const obj = res.reply.json as Partial<MailShareUploadResult>;
+    if (obj.shareId && obj.downloadUrl) {
+      return {
+        ok: true,
+        value: {
+          shareId: obj.shareId,
+          name: obj.name ?? opts.name,
+          sha256: obj.sha256 ?? opts.sha256,
+          sizeBytes: obj.sizeBytes ?? opts.bytes.byteLength,
+          contentType: obj.contentType ?? opts.contentType ?? "application/pdf",
+          downloadUrl: obj.downloadUrl,
+          ...(obj.openUrl ? { openUrl: obj.openUrl } : {}),
+          expiresAt: obj.expiresAt ?? Date.now() + 14 * 24 * 60 * 60 * 1000,
+        },
+        diagnostics: res.diagnostics,
+      };
+    }
+    return { ok: false, message: "Server did not return share link metadata." };
+  }
+  if (res.kind === "fallback-direct") {
+    return { ok: false, message: "This server does not support 14-day Mail Share uploads." };
+  }
+  return { ok: false, message: res.kind === "failed" ? res.message : "Server did not return share link metadata." };
 }

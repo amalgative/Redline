@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSettingsStore } from "../../state/settingsStore";
 import { checkServerAuthConfig, checkServerInfo, tokenForServer, useServerAuthStore } from "../../state/serverAuthStore";
-import { describeCloudCapabilities } from "../../ipc/serverAuthClient";
+import { describeCloudCapabilities, fetchMySpaces, type MySpacesResponse } from "../../ipc/serverAuthClient";
 import {
   addCloudProjectLink,
   createCloudProject,
@@ -27,7 +27,7 @@ import {
   type CloudProjectActivityItem,
 } from "../../ipc/cloudClient";
 import { serverBase, sha256Hex } from "../../ipc/huddleClient";
-import { resumableUpload } from "../../ipc/resumableUpload";
+import { resumableUpload, uploadMailShare } from "../../ipc/resumableUpload";
 import { openDocumentSource } from "../huddles/uploadToHuddle";
 import { LanAutoDiscoveryBanner } from "../huddles/collabSetupHelpers";
 import { Toggle } from "../common/Toggle";
@@ -140,7 +140,10 @@ export function CollabPanel() {
   const [cloudActivityByProject, setCloudActivityByProject] = useState<Record<string, CloudProjectActivityItem[] | null>>({});
   const [cloudActivityOpen, setCloudActivityOpen] = useState<Record<string, boolean>>({});
   const [cloudBrowserQuery, setCloudBrowserQuery] = useState("");
-  const [cloudBrowserKind, setCloudBrowserKind] = useState<"all" | "planroom" | "huddle" | "draft_space" | "sequence_room" | "active_file">("all");
+  const [cloudBrowserKind, setCloudBrowserKind] = useState<"all" | "planroom" | "huddle" | "draft_space" | "sequence_room" | "mail_thread" | "active_file">("all");
+  const [mySpaces, setMySpaces] = useState<MySpacesResponse | null>(null);
+  const [mySpacesStatus, setMySpacesStatus] = useState<string | null>(null);
+  const [mySpacesBusy, setMySpacesBusy] = useState(false);
   const [cloudSseState, setCloudSseState] = useState<"off" | "connecting" | "live" | "error">("off");
   const [orgDisplayDraft, setOrgDisplayDraft] = useState("");
   const [newProjectName, setNewProjectName] = useState("");
@@ -1025,7 +1028,7 @@ export function CollabPanel() {
             {(() => {
               const items: {
                 key: string;
-                kind: "planroom" | "huddle" | "draft_space" | "sequence_room" | "active_file";
+                kind: "planroom" | "huddle" | "draft_space" | "sequence_room" | "mail_thread" | "active_file";
                 label: string;
                 meta: string;
                 onOpen: () => void;
@@ -1113,6 +1116,7 @@ export function CollabPanel() {
                           ["huddle", "Huddles"],
                           ["draft_space", "Draft"],
                           ["sequence_room", "Sequence"],
+                          ["mail_thread", "Mail"],
                           ["active_file", "Active Files"],
                         ] as const
                       ).map(([k, lbl]) => (
@@ -1166,6 +1170,54 @@ export function CollabPanel() {
                   }}
                 >
                   Start Huddle
+                </button>
+                <button
+                  type="button"
+                  className="pnl-btn2 pnl-btn2--sm"
+                  data-testid="collab-mail-share-btn"
+                  disabled={cloudOwnerBusy || !activeDocId}
+                  title={
+                    !activeDocId
+                      ? "Open a PDF first"
+                      : "Upload the active PDF as a 14-day expiring Mail Share link"
+                  }
+                  onClick={() => {
+                    const tok = tokenForServer(activeCloudServer);
+                    const doc = activeDocId ? useDocumentsStore.getState().documents.find((d) => d.id === activeDocId) : undefined;
+                    if (!tok || !doc) {
+                      setCloudOwnerStatus("Sign in and open a PDF before sharing a 14-day link.");
+                      return;
+                    }
+                    setCloudOwnerBusy(true);
+                    setCloudOwnerStatus(`Creating 14-day share link for ${doc.name}…`);
+                    void (async () => {
+                      try {
+                        const src = openDocumentSource(doc);
+                        const bytes = await src.bytes();
+                        const sha256 = await sha256Hex(bytes);
+                        const res = await uploadMailShare({
+                          baseUrl: activeCloudServer,
+                          bearerToken: tok,
+                          name: src.name,
+                          bytes,
+                          sha256,
+                          onProgress: (f) => setCloudOwnerStatus(`Uploading ${src.name}… ${Math.round(f * 100)}%`),
+                        });
+                        if (res.ok) {
+                          void navigator.clipboard?.writeText(res.value.downloadUrl);
+                          setCloudOwnerStatus(`14-day share link copied for ${res.value.name}.`);
+                        } else {
+                          setCloudOwnerStatus(res.message);
+                        }
+                      } catch (e) {
+                        setCloudOwnerStatus(e instanceof Error ? e.message : String(e));
+                      } finally {
+                        setCloudOwnerBusy(false);
+                      }
+                    })();
+                  }}
+                >
+                  Share PDF Link (14d)
                 </button>
                 <button
                   type="button"
@@ -2023,6 +2075,68 @@ export function CollabPanel() {
             </p>
           ) : null}
           <ServerAccountSection />
+          <details className="pnl-collapsible" data-testid="collab-my-spaces">
+            <summary className="pnl-subhead">My Spaces</summary>
+            <div className="pnl-btnrow">
+              <button
+                type="button"
+                className="pnl-btn2 pnl-btn2--sm"
+                data-testid="collab-my-spaces-load"
+                disabled={mySpacesBusy}
+                onClick={() => {
+                  const sessions = Object.entries(authSessions);
+                  const first = sessions[0];
+                  if (!first) {
+                    setMySpacesStatus("Sign in to an Amalgative Server above first.");
+                    return;
+                  }
+                  setMySpacesBusy(true);
+                  setMySpacesStatus("Loading accessible spaces…");
+                  void (async () => {
+                    try {
+                      const res = await fetchMySpaces(first[0], first[1].token);
+                      if (res.ok) {
+                        setMySpaces(res.value);
+                        setMySpacesStatus(
+                          `${res.value.planrooms.length} Plan Room${res.value.planrooms.length === 1 ? "" : "s"} · ${res.value.draftSpaces.length} Draft Space${res.value.draftSpaces.length === 1 ? "" : "s"}`,
+                        );
+                      } else {
+                        setMySpacesStatus(res.message);
+                      }
+                    } finally {
+                      setMySpacesBusy(false);
+                    }
+                  })();
+                }}
+              >
+                {mySpacesBusy ? "Loading…" : "Load My Spaces"}
+              </button>
+            </div>
+            {mySpacesStatus ? <p className="hint">{mySpacesStatus}</p> : null}
+            {mySpaces && (mySpaces.planrooms.length > 0 || mySpaces.draftSpaces.length > 0) && (
+              <div className="cloud-browser">
+                {mySpaces.planrooms.map((pr) => (
+                  <button
+                    key={`my-pr:${pr.id}`}
+                    type="button"
+                    className="collab-mention-row"
+                    onClick={() => {
+                      const srv = Object.keys(authSessions)[0] ?? "";
+                      bus.emit("collab:handoff", { kind: "planroom", server: srv, code: pr.id, resourceId: pr.id });
+                    }}
+                  >
+                    <span><strong>{pr.name}</strong></span>
+                    <span className="hint">Plan Room · {pr.role}</span>
+                  </button>
+                ))}
+                {mySpaces.draftSpaces.map((ds) => (
+                  <div key={`my-ds:${ds.id}`} className="pnl-note">
+                    <strong>{ds.name}</strong> <span className="hint">Draft Space · {ds.role}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </details>
           <details className="pnl-collapsible" data-testid="collab-pull-sequence">
             <summary className="pnl-subhead">Pull Live Sequence Schedule (MCP)</summary>
             <p className="hint">

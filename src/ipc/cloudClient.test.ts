@@ -6,6 +6,7 @@ import {
   deleteCloudProject,
   fetchCloudOrgDetails,
   fetchCloudProjectActivity,
+  fileCloudMailThread,
   inviteCloudProjectMember,
   isCloudOrgOwner,
   openCloudBillingSession,
@@ -252,4 +253,41 @@ test("Cloud member invites, org details, and project activity helpers", async ()
   assert.equal(act.length, 1);
   assert.equal(act[0]!.action, "file.uploaded");
   assert.equal(act[0]!.detail, "A-101.pdf");
+});
+
+test("fileCloudMailThread posts mail_thread link/snapshot to /cloud/projects/:id/mail-threads", async () => {
+  let body: Record<string, unknown> | null = null;
+  const res = await fileCloudMailThread(
+    "https://cloud.example",
+    "ams_t",
+    "proj-1",
+    { resourceId: "thr-42", subject: "RFI-12 Response", mode: "link", snippet: "See sheet A-101" },
+    "org-1",
+    {
+      send: async (req) => {
+        assert.equal(req.method, "POST");
+        assert.equal(req.url, "https://cloud.example/cloud/projects/proj-1/mail-threads");
+        body = JSON.parse(String(req.body ?? "{}")) as Record<string, unknown>;
+        return {
+          status: 201,
+          bytes: new Uint8Array(),
+          header: () => null,
+          json: {
+            mode: "link",
+            blobKey: null,
+            link: {
+              projectId: "proj-1",
+              kind: "mail_thread",
+              resourceId: "thr-42",
+              label: "RFI-12 Response",
+              linkedAt: 1,
+            },
+          },
+        };
+      },
+    },
+  );
+  assert.equal(res.ok, true);
+  assert.equal(body?.["resourceId"], "thr-42");
+  if (res.ok) assert.equal(res.value.link.kind, "mail_thread");
 });

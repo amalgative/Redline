@@ -19,6 +19,38 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.28 R — 2026-12-22
+### Added
+
+- **Six Additional Built-In Command Toolbars (10 Total)**: Added opt-in `Pages`, `Align & Arrange`, `Forms`, `Security & Sign`, `Takeoff & Scale`, and `Collaborate` command toolbar sets (`defaultVisible: false`, toggleable alongside `Edit`, `Document`, `View`, and `Review`).
+- **Phase Y — Server `v0.2.14` / Cloud `v0.2.0` Mail & My Spaces Interop + Draft `0.9.18` `.ambd` CD/Worksets**:
+  - Added `Copy CalDAV` / `Copy CardDAV` actions in `ServerAccountSection`, `Mail` thread inbox chip & `My Spaces` list in `CollabPanel`, and 14-day resumable PDF share links (`Share PDF Link (14d)`, `Share Link (14d)`, `Share RFI Link…`) across `CollabPanel`, `SubmittalBuilderDialog`, and `FlagsPanel`.
+  - Added `amalgative-mail://` allowlist support in `openwith.rs`, `sign_request` deep-link handling in `collabHandoff.ts`, and `mail_thread` mapping in `.amproj` manifests.
+  - Added Draft `0.9.18` `.ambd` Construction Document sheet (`m3d-cd-sheets`) and Workset (`m3d-worksets`) summaries and node metadata (`Workset`, `WorksetOwner`, `LockedBy`) in `Model3DPanel`.
+- **Phase Z — Takeoff Subtotal, Discipline Chips, Quick Reply Popover & Unresolved Shortcuts**:
+  - Added live running measurement subtotal pill (`Σ ...`) in the `StatusBar` for selected length, area, and count markups.
+  - Added discipline filter chips (`All`, `A`, `S`, etc.) in `PagesPanel` (with drag-reorder guarded while filtered) and `SetsPanel`.
+  - Added interactive on-canvas Quick Reply Popover (`vp-reply-popover`) when clicking a reply badge dot, with inline reply, quick status transition, and jump-to-list action.
+  - Added status filter chips (`All`, `Open`, `For Pickup`, `Back-Checked`, `Approved`, `Unchecked`, `Takeoffs`) in `MarkupsListPanel`.
+  - Added `Place Legend` button in `MeasurementsPanel` and keyboard shortcuts `Alt+]` / `Alt+[` to cycle forward/backward through unresolved markups.
+  - Added live Playwright probe `probe-0944-phase-yz-chrome.mjs` and refreshed command census/register (`153` actions, `40/40` tools, `27/27` panels, `8` menus / `348` items, `86` present / `7` partial / `0` signposted / `0` absent).
+
+### Changed
+
+- **Status Bar Active Scale Highlight**: The Scale button now highlights red (`.active`) whenever the current page has a calibrated scale, with crisp contrast in both Dark and Light themes.
+- **Status Bar Semantic Split**: Moved Page Size (`Letter — 8.5 × 11"`, etc.) into the center sheet cluster beside page navigation (with immediate load refresh), moved Scale into the right CAD cluster beside Zoom/Snap/`ORTHO`/`POLAR`/`OTRACK` with compact right-zone spacing, and moved the running takeoff subtotal (`Σ ...`) beside the Markups List toggle on the left.
+- **Contextual Form Fill Bar Layout**: Action buttons (`← Prev`, `Next →`, `Done`, `Check`, `Next Req`) stay fixed on the left while the counter, field name, and required-field status display to the right so button positions never shift across field names.
+
+### Fixed
+
+- **Tooltip Backdrop Wrapping**: Raised `.tooltip` max-width/wrapping (`width: max-content; max-width: min(300px, calc(100vw - 16px)); white-space: normal`) and edge threshold (`120 → 165`) so `ORTHO`, `OTRACK`, and Scale tooltip descriptions never overflow their popup backdrop or viewport.
+- **Dynamic Legend Solo Toggle Repaint**: Fixed `paintViewportAids` returning early when `showLegend` is the only active viewport aid, ensuring the Dynamic Legend renders and repaints live.
+- **Markups List Responsive Layout & Column Resizing**: Clamped bottom-sheet height cleanly on desktop/narrow windows without drag jumps, widened `.mk-col-gutter` and added per-column defaults under fixed-table column resizing, prevented BOM/batch/pickup bars from shrinking to `0px` or crushing the table, kept status filter chips single-row with horizontal scroll, fixed sticky header borders and thin `.mk-scroll` scrollbars, and clamped `Columns`/`Views` popups inside the viewport at `z-index: 10000`.
+
+### Removed
+
+---
+
 ## 0.9.27 R — 2026-12-22
 ### Added
 

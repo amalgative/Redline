@@ -1375,8 +1375,35 @@ export function MarkupsListPanel() {
   const topSpacerStyle = virtualWin.topSpacerPx > 0 ? { height: virtualWin.topSpacerPx } : undefined;
   const bottomSpacerStyle = virtualWin.bottomSpacerPx > 0 ? { height: virtualWin.bottomSpacerPx } : undefined;
   const hasCustomColWidths = Object.keys(colWidths).length > 0;
+  const DEFAULT_COL_WIDTHS: Record<string, number> = {
+    num: 42,
+    type: 96,
+    subject: 150,
+    label: 110,
+    author: 110,
+    date: 132,
+    page: 56,
+    pageLabel: 82,
+    bookmark: 120,
+    layer: 100,
+    color: 56,
+    fill: 56,
+    status: 118,
+    checked: 52,
+    locked: 52,
+    comments: 160,
+    costCode: 96,
+    length: 84,
+    area: 84,
+    volume: 84,
+    count: 64,
+    depth: 68,
+    slope: 68,
+    riseDrop: 74,
+    room: 96,
+  };
   const colWidthStyle = (id: string): { width: number } | undefined =>
-    typeof colWidths[id] === "number" ? { width: colWidths[id] } : undefined;
+    hasCustomColWidths ? { width: colWidths[id] ?? DEFAULT_COL_WIDTHS[id] ?? 110 } : undefined;
   const handleColResizeDown = (e: React.PointerEvent<HTMLSpanElement>) => {
     const colId = e.currentTarget.dataset.colId;
     const th = e.currentTarget.closest("th");
@@ -1614,7 +1641,7 @@ export function MarkupsListPanel() {
         );
       })()}
       {selection.length > 1 && (
-        <div className="pnl-toolbar" data-testid="mk-batch-edit-bar">
+        <div className="pnl-toolbar mk-batch-bar" data-testid="mk-batch-edit-bar">
           <span className="hint"><strong>{selection.length} selected</strong></span>
           {(statusFilter || uncheckedOnly || measurementsOnly) && (
             <button
@@ -1752,6 +1779,42 @@ export function MarkupsListPanel() {
           </span>
         </div>
       )}
+      <div className="mk-chip-bar" data-testid="mk-status-chips" role="group" aria-label="Status filters">
+        {(
+          [
+            ["all", "All", !statusFilter && !uncheckedOnly && !measurementsOnly],
+            ["open", "Open", statusFilter === "__open__"],
+            ["For Pickup", "For Pickup", statusFilter === "For Pickup"],
+            ["Back-Checked", "Back-Checked", statusFilter === "Back-Checked"],
+            ["Approved", "Approved", statusFilter === "Approved"],
+            ["unchecked", "Unchecked", uncheckedOnly],
+            ["takeoffs", "Takeoffs", measurementsOnly],
+          ] as const
+        ).map(([key, label, active]) => (
+          <button
+            key={key}
+            type="button"
+            className={`ai-chip${active ? " ai-chip--active" : ""}`}
+            onClick={() => {
+              if (key === "all") {
+                setStatusFilter("");
+                setUncheckedOnly(false);
+                setMeasurementsOnly(false);
+              } else if (key === "open") {
+                setStatusFilter(statusFilter === "__open__" ? "" : "__open__");
+              } else if (key === "unchecked") {
+                setUncheckedOnly((v) => !v);
+              } else if (key === "takeoffs") {
+                setMeasurementsOnly((v) => !v);
+              } else {
+                setStatusFilter(statusFilter === key ? "" : key);
+              }
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
       {selection.length <= 1 && (statusFilter || uncheckedOnly || measurementsOnly) && (
         <div className="pnl-toolbar" data-testid="mk-active-view-filter">
           <span className="hint">
@@ -1865,7 +1928,12 @@ export function MarkupsListPanel() {
               // dragged to reorder (drop = insert before the target).
               const renaming = renamingCol === c.id;
               const draggable = !c.alwaysOn && !renaming;
-              const cls = [c.thClass, draggable ? "mk-draggable" : "", dragOverId === c.id ? "mk-drag-over" : ""]
+              const cls = [
+                c.thClass,
+                !renaming && c.sort ? "mk-th-sort" : "",
+                draggable ? "mk-draggable" : "",
+                dragOverId === c.id ? "mk-drag-over" : "",
+              ]
                 .filter(Boolean)
                 .join(" ");
               return (

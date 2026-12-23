@@ -48,6 +48,16 @@ export const ServerInfoSchema = z
       })
       .passthrough()
       .optional(),
+    mailIntegration: z
+      .object({
+        enabled: z.boolean(),
+        caldavPath: z.string().optional(),
+        carddavPath: z.string().optional(),
+        spacesPath: z.string().optional(),
+        mailShares: z.boolean().optional(),
+      })
+      .passthrough()
+      .optional(),
     auth: ServerAuthConfigSchema.optional(),
     schemas: z.record(z.string(), z.string()).optional(),
     capabilities: z
@@ -71,6 +81,11 @@ export const ServerInfoSchema = z
             notificationStream: z.boolean().optional(),
             multiOrg: z.boolean().optional(),
             offsiteBackups: z.boolean().optional(),
+            mailThreads: z.boolean().optional(),
+            mailSync: z.boolean().optional(),
+            selfServeSignup: z.boolean().optional(),
+            deepLinks: z.boolean().optional(),
+            metrics: z.boolean().optional(),
           })
           .passthrough()
           .optional(),
@@ -85,12 +100,15 @@ export type ServerInfo = z.infer<typeof ServerInfoSchema>;
 export function describeCloudCapabilities(info: ServerInfo | null | undefined): string[] {
   const out: string[] = [];
   if (info?.deepLinks?.enabled === true) out.push("Cross-App Deep Links");
+  if (info?.mailIntegration?.enabled === true) out.push("Mail Integration");
   const cloud = info?.capabilities?.cloud;
   if (!cloud) return out;
   if (cloud.oidcGroupMapping || cloud.oidcRoleMapping) out.push("OIDC Role Mapping");
   if (cloud.directBlobDownload || cloud.presignedDownloads) out.push("Presigned Blob Offload");
   if (cloud.projectHub) out.push("Project Hub");
   if (cloud.mentions || cloud.mentionNotifications) out.push("@Mention Notifications");
+  if (cloud.mailThreads) out.push("Mail Threads");
+  if (cloud.mailSync) out.push("E2EE Mail Sync");
   if (cloud.clientApi) out.push("Cloud Client API");
   if (cloud.notificationStream) out.push("Live Notifications");
   if (cloud.scim) out.push("SCIM");
@@ -399,4 +417,66 @@ export async function logoutOtherServerSessions(
     return { ok: false, status: 500, reason: "bad-reply", message: "The server returned an unexpected sign-out payload." };
   }
   return { ok: true, value: { revoked: parsed.data.revoked } };
+}
+
+export const ServerSpaceEntrySchema = z
+  .object({
+    id: z.string().min(1),
+    name: z.string(),
+    role: z.string(),
+  })
+  .passthrough();
+export type ServerSpaceEntry = z.infer<typeof ServerSpaceEntrySchema>;
+
+export const MySpacesResponseSchema = z
+  .object({
+    identity: z.string(),
+    planrooms: z.array(ServerSpaceEntrySchema).default([]),
+    draftSpaces: z.array(ServerSpaceEntrySchema).default([]),
+  })
+  .passthrough();
+export type MySpacesResponse = z.infer<typeof MySpacesResponseSchema>;
+
+/** Fetch spaces accessible to the current vouched `ams_...` session (`GET /me/spaces`, Server v0.2.14+). */
+export async function fetchMySpaces(
+  base: string,
+  token: string,
+  http: HttpTransport = defaultTransport,
+): Promise<Result<MySpacesResponse>> {
+  const root = serverBase(base);
+  if (!root || !token.trim()) {
+    return { ok: false, status: 0, reason: "invalid", message: "Server URL and session token are required." };
+  }
+  try {
+    const r = await http.send({
+      method: "GET",
+      url: `${root}/me/spaces`,
+      headers: { authorization: `Bearer ${token.trim()}` },
+    });
+    if (r.status !== 200) {
+      const e = errorFrom(r.json, r.status, `Could not load My Spaces (${r.status}).`);
+      return { ok: false, status: r.status, ...e };
+    }
+    const parsed = MySpacesResponseSchema.safeParse(r.json);
+    if (!parsed.success) {
+      return { ok: false, status: 500, reason: "bad-reply", message: "The server returned an unexpected spaces payload." };
+    }
+    return { ok: true, value: parsed.data };
+  } catch (e) {
+    return { ok: false, status: 0, reason: "network", message: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** Build CalDAV & CardDAV directory URLs advertised by Server v0.2.14+ (`mailIntegration`). */
+export function davUrlsForServer(
+  base: string,
+  info?: ServerInfo | null,
+): { caldavUrl: string; carddavUrl: string } {
+  const root = serverBase(base);
+  const calPath = (info?.mailIntegration?.caldavPath || "/caldav/team/").replace(/^\/?/, "/");
+  const cardPath = (info?.mailIntegration?.carddavPath || "/carddav/directory/").replace(/^\/?/, "/");
+  return {
+    caldavUrl: root ? `${root}${calPath}` : "",
+    carddavUrl: root ? `${root}${cardPath}` : "",
+  };
 }

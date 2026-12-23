@@ -15,7 +15,7 @@ import { BUILTIN_MARKUP_VIEWS, viewState, type ListArrangement, type MarkupListV
  */
 function useAnchoredMenu() {
   const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number } | null>(null);
+  const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number; maxHeight?: number } | null>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
 
@@ -27,10 +27,14 @@ function useAnchoredMenu() {
     if (!btn || !pop) return;
     const r = btn.getBoundingClientRect();
     const ph = pop.offsetHeight;
+    const pw = Math.max(pop.offsetWidth, 160);
     const below = window.innerHeight - r.bottom;
     const openUp = below < ph + 8 && r.top > below;
+    const avail = openUp ? r.top - 10 : below - 10;
+    const maxHeight = Math.max(120, Math.min(Math.round(window.innerHeight * 0.6), avail));
     setPos({
-      left: Math.min(r.left, window.innerWidth - 160),
+      left: Math.max(6, Math.min(r.left, window.innerWidth - pw - 6)),
+      maxHeight,
       ...(openUp ? { bottom: window.innerHeight - r.top + 2 } : { top: r.bottom + 2 }),
     });
   }, [open]);
@@ -136,6 +140,7 @@ export function ColumnsMenu({
               left: pos?.left ?? -9999,
               top: pos?.top,
               bottom: pos?.bottom,
+              maxHeight: pos?.maxHeight,
               visibility: pos ? "visible" : "hidden",
             }}
           >
@@ -273,6 +278,7 @@ export function ViewsMenu({
               left: pos?.left ?? -9999,
               top: pos?.top,
               bottom: pos?.bottom,
+              maxHeight: pos?.maxHeight,
               visibility: pos ? "visible" : "hidden",
             }}
           >

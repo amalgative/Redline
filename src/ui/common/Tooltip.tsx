@@ -51,8 +51,8 @@ export function Tooltip({
     // For top/bottom tooltips, anchor to the button's near edge when centering
     // would push the tooltip off-screen (e.g. the far-left status-bar buttons).
     const horiz = () => {
-      if (midX < 120) return { x: r.left, align: "start" as const };
-      if (window.innerWidth - midX < 120) return { x: r.right, align: "end" as const };
+      if (midX < 165) return { x: r.left, align: "start" as const };
+      if (window.innerWidth - midX < 165) return { x: r.right, align: "end" as const };
       return { x: midX, align: "center" as const };
     };
     const vert = (p: "top" | "bottom") => {

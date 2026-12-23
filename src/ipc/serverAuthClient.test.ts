@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import {
   ServerInfoSchema,
   buildServerLoginUrl,
+  davUrlsForServer,
   describeCloudCapabilities,
+  fetchMySpaces,
   fetchServerAuthConfig,
   fetchServerAuthSession,
   fetchServerInfo,
@@ -377,4 +379,47 @@ test("Server v0.2.13 deepLinks advertises Cross-App Deep Links even without clou
   assert.equal(parsed.deepLinks?.openPath, "/open/resource");
   assert.equal(parsed.deepLinks?.scheme, "amalgative://open");
   assert.deepEqual(describeCloudCapabilities(parsed), ["Cross-App Deep Links"]);
+});
+
+test("ServerInfoSchema parses v0.2.14 mailIntegration + Cloud mail capabilities, davUrlsForServer & fetchMySpaces", async () => {
+  const info = ServerInfoSchema.parse({
+    mailIntegration: {
+      enabled: true,
+      caldavPath: "/caldav/team/",
+      carddavPath: "/carddav/directory/",
+      spacesPath: "/me/spaces",
+      mailShares: true,
+    },
+    capabilities: { cloud: { mailThreads: true, mailSync: true } },
+  });
+  assert.deepEqual(describeCloudCapabilities(info), ["Mail Integration", "Mail Threads", "E2EE Mail Sync"]);
+  assert.deepEqual(davUrlsForServer("https://srv.example/", info), {
+    caldavUrl: "https://srv.example/caldav/team/",
+    carddavUrl: "https://srv.example/carddav/directory/",
+  });
+  const okRes = await fetchMySpaces("https://srv.example", "ams_tok", {
+    send: async (req) => {
+      assert.equal(req.url, "https://srv.example/me/spaces");
+      assert.equal(req.headers?.authorization, "Bearer ams_tok");
+      return {
+        status: 200,
+        bytes: new Uint8Array(),
+        header: () => null,
+        json: {
+          identity: "a@b.com",
+          planrooms: [{ id: "pr-1", name: "Main Tower", role: "host" }],
+          draftSpaces: [{ id: "ds-1", name: "Arch Model", role: "editor" }],
+        },
+      };
+    },
+  });
+  assert.equal(okRes.ok, true);
+  if (okRes.ok) {
+    assert.equal(okRes.value.planrooms.length, 1);
+    assert.equal(okRes.value.draftSpaces.length, 1);
+  }
+  const failRes = await fetchMySpaces("https://srv.example", "ams_bad", {
+    send: async () => ({ status: 401, bytes: new Uint8Array(), header: () => null, json: { error: "unauthorized" } }),
+  });
+  assert.equal(failRes.ok, false);
 });

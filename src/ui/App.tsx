@@ -2777,6 +2777,36 @@ export default function App() {
         case "app:jumpToSheet":
           if (useDocumentsStore.getState().getActive()) setSheetJumpOpen((o) => !o);
           break;
+        case "app:nextUnresolved":
+        case "app:previousUnresolved": {
+          const active = useDocumentsStore.getState().getActive();
+          if (!active) break;
+          const scene = useSceneStore.getState().scenes[active.id];
+          if (!scene) break;
+          const closedRe = /^(completed|accepted|cancelled|closed|resolved)$/i;
+          const open = scene.markups
+            .filter((m) => {
+              const st = (m.status ?? "").trim();
+              if (!st) return false;
+              return !closedRe.test(st);
+            })
+            .sort((a, b) => a.page - b.page);
+          if (open.length === 0) break;
+          const curId = scene.selection[0];
+          const curIdx = open.findIndex((m) => m.id === curId);
+          const delta = cmdId === "app:nextUnresolved" ? 1 : -1;
+          const nextIdx = curIdx < 0 ? (delta > 0 ? 0 : open.length - 1) : (curIdx + delta + open.length) % open.length;
+          const target = open[nextIdx]!;
+          useSceneStore.getState().setSelection(active.id, [target.id]);
+          useDocumentsStore.getState().setCurrentPage(active.id, target.page);
+          revealOnPage({
+            docId: active.id,
+            page: target.page,
+            rect: markupBounds(target),
+            mode: "center",
+          });
+          break;
+        }
       }
     };
     window.addEventListener("keydown", onKey);

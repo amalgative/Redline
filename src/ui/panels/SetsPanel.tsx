@@ -14,6 +14,7 @@ import {
   tagValues,
   type StandardTag,
   type TagType,
+  parseSheetNumber,
 } from "../../engine/sets/tags";
 import { stackByOptions, type RevisionStackBy } from "../../engine/sets/revisions";
 
@@ -137,6 +138,7 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
   const { set, cursor, dirty } = useSetsStore();
   const [showOptions, setShowOptions] = useState(false);
   const [filter, setFilter] = useState("");
+  const [disciplineFilter, setDisciplineFilter] = useState("");
   // §1208's precondition and §1235's available fields, both taken from the
   // engine's own rules rather than restated here — a second copy of either
   // would let the control and the behaviour drift apart.
@@ -772,20 +774,31 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
     sheetNumbers: true,
   };
 
+  const availableDisciplines = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const e of entries) {
+      const disc = parseSheetNumber(e.pageLabel)?.discipline;
+      if (disc) counts.set(disc, (counts.get(disc) ?? 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  }, [entries]);
+
   const q = filter.trim().toLowerCase();
   const filteredGroups = useMemo(() => {
-    if (!q) return groups;
+    if (!q && !disciplineFilter) return groups;
     return groups
       .map((g) => ({
         ...g,
         entries: g.entries.filter((e) => {
+          if (disciplineFilter && parseSheetNumber(e.pageLabel)?.discipline !== disciplineFilter) return false;
+          if (!q) return true;
           const label = entryLabel(e, show).toLowerCase();
           const tag = (tagText.get(e) ?? "").toLowerCase();
           return label.includes(q) || e.fileName.toLowerCase().includes(q) || tag.includes(q);
         }),
       }))
       .filter((g) => g.entries.length > 0);
-  }, [groups, q, show, tagText]);
+  }, [groups, q, disciplineFilter, show, tagText]);
 
   return (
     <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`}>
@@ -884,6 +897,28 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
               ×
             </button>
           )}
+        </div>
+      )}
+
+      {set && availableDisciplines.length > 0 && (
+        <div className="mk-chip-bar" data-testid="sets-discipline-chips" role="group" aria-label="Filter Set sheets by discipline">
+          <button
+            type="button"
+            className={`ai-chip${!disciplineFilter ? " ai-chip--active" : ""}`}
+            onClick={() => setDisciplineFilter("")}
+          >
+            All ({entries.length})
+          </button>
+          {availableDisciplines.map(([disc, cnt]) => (
+            <button
+              key={disc}
+              type="button"
+              className={`ai-chip${disciplineFilter === disc ? " ai-chip--active" : ""}`}
+              onClick={() => setDisciplineFilter(disciplineFilter === disc ? "" : disc)}
+            >
+              {disc} ({cnt})
+            </button>
+          ))}
         </div>
       )}
 

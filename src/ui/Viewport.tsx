@@ -396,6 +396,8 @@ export function Viewport({
   const showRulers = useSettingsStore((s) => s.settings.behavior.showRulers);
   const rulerUnit = useSettingsStore((s) => s.settings.behavior.rulerUnit);
   const showCrosshair = useSettingsStore((s) => s.settings.behavior.showCrosshair);
+  const showLegend = useSettingsStore((s) => s.settings.behavior.showLegend);
+  const showGrid = useSettingsStore((s) => s.settings.behavior.showGrid);
   const crosshairColor = useSettingsStore((s) => s.settings.behavior.crosshairColor);
   const screenDim = useSettingsStore((s) => s.settings.behavior.screenDim);
   /** §543 — read as a HOOK, not via `getState()`, so flipping it repaints. */
@@ -602,6 +604,7 @@ export function Viewport({
   /** §543 — the markup whose reply badge the cursor is over, if any. */
   const hoverReplyRef = useRef<string | null>(null);
   const [hoverReply, setHoverReply] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [pinnedReply, setPinnedReply] = useState<{ id: string; x: number; y: number } | null>(null);
   // Mirrored into state purely so the cursor style re-renders.
   const [hoverLink, setHoverLink] = useState<string | null>(null);
   const [hoverSigField, setHoverSigField] = useState<string | null>(null);
@@ -3273,7 +3276,7 @@ export function Viewport({
    */
   useEffect(() => {
     drawGhostRef.current();
-  }, [showRulers, rulerUnit, showCrosshair, crosshairColor, screenDim, showReplyIndicators]);
+  }, [showRulers, rulerUnit, showCrosshair, crosshairColor, screenDim, showReplyIndicators, showLegend, showGrid]);
 
   /**
    * Repaint when a THREAD changes, so a reply posted in the Markups List marks
@@ -5011,6 +5014,29 @@ export function Viewport({
       }
     }
     const curToolDown = useSceneStore.getState().activeTool;
+    {
+      const el = containerRef.current;
+      if (el) {
+        const contRect = el.getBoundingClientRect();
+        const pt = { x: e.clientX - contRect.left, y: e.clientY - contRect.top };
+        const badgeHit = replyBadges().find(({ rect }) => hitReplyBadge(pt, rect));
+        if (badgeHit) {
+          e.preventDefault();
+          e.stopPropagation();
+          hoverReplyRef.current = null;
+          setHoverReply(null);
+          const CARD_W = 280;
+          const CARD_H = 190;
+          setPinnedReply({
+            id: badgeHit.m.id,
+            x: Math.max(8, Math.min(badgeHit.rect.x, contRect.width - CARD_W - 8)),
+            y: Math.max(8, Math.min(badgeHit.rect.y + badgeHit.rect.h + 4, contRect.height - CARD_H - 8)),
+          });
+          useSceneStore.getState().setSelection(docIdRef.current, [badgeHit.m.id]);
+          return;
+        }
+      }
+    }
     if (useReadAloudStore.getState().readingOrderVisible && (curToolDown === "select" || curToolDown === "pan")) {
       const el = containerRef.current;
       if (el) {
@@ -7017,6 +7043,8 @@ export function Viewport({
         makeToolCtx={makeToolCtx}
         hoverReply={hoverReply}
         setHoverReply={setHoverReply}
+        pinnedReply={pinnedReply}
+        setPinnedReply={setPinnedReply}
         ctxMenu={ctxMenu}
         setCtxMenu={setCtxMenu}
         editor={editor}

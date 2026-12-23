@@ -180,6 +180,8 @@ const APP_COMMAND_SPECS: readonly { id: string; label: string; group: string; ke
   { id: "app:jumpToSheet", label: "Jump to Sheet", group: "File & Navigation", key: "Mod+J" },
   { id: "app:commandPalette", label: "Command Palette", group: "File & Navigation", key: "Mod+K" },
   { id: "app:settings", label: "Settings", group: "File & Navigation", key: "Mod+," },
+  { id: "app:nextUnresolved", label: "Next Unresolved Issue", group: "File & Navigation", key: "Alt+]" },
+  { id: "app:previousUnresolved", label: "Previous Unresolved Issue", group: "File & Navigation", key: "Alt+[" },
 ];
 
 /** Built-in rebindable application & navigation command shortcuts. */

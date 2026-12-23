@@ -15,7 +15,7 @@ export interface CreateSignRequestInput {
   server: string;
   title: string;
   documentName: string;
-  documentSha256: string;
+  documentSha256?: string;
   createdBy: string;
   routingOrder: RoutingOrder;
   signers: Array<{ id?: string; name: string; email: string; role?: string }>;
@@ -108,7 +108,7 @@ export async function createServerSignRequest(
     const payload = {
       title: input.title,
       documentName: input.documentName,
-      documentSha256: input.documentSha256,
+      ...(input.documentSha256 ? { documentSha256: input.documentSha256 } : {}),
       createdBy: input.createdBy,
       routingOrder: input.routingOrder,
       signers: input.signers,

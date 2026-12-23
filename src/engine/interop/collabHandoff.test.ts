@@ -207,3 +207,22 @@ test("Server v0.2.13 cross-app resource deep links (/open/resource, amalgative:/
   assert.equal(parseCollabHandoffUrl("https://collab.firm.example/open/resource?kind=draft_space&id=ds-1"), null);
   assert.equal(parseCollabHandoffUrl("amalgative://open?kind=sequence_room&id=sq-1"), null);
 });
+
+test("parseCollabHandoffUrl parses sign_request deep links and ignores mail_thread", () => {
+  const sigOpen = parseCollabHandoffUrl(
+    "amalgative://open?server=https%3A%2F%2Fcollab.firm.example&kind=sign_request&id=sr-99&signer=a%40b.com&token=srs_1",
+  );
+  assert.equal(sigOpen?.kind, "sign");
+  assert.equal(sigOpen?.reqId, "sr-99");
+  assert.equal(sigOpen?.signer, "a@b.com");
+  assert.equal(sigOpen?.token, "srs_1");
+  const sigWeb = parseCollabHandoffUrl("https://collab.firm.example/open/resource?kind=sign_request&id=sr-77&label=Submittal");
+  assert.equal(sigWeb?.kind, "sign");
+  assert.equal(sigWeb?.reqId, "sr-77");
+  assert.equal(sigWeb?.doc, "Submittal");
+  assert.equal(parseCollabHandoffUrl("amalgative://open?kind=mail_thread&id=thr-1"), null);
+  assert.equal(
+    buildServerResourceOpenUrl("https://collab.firm.example", { kind: "mail_thread", id: "thr-1" }).appOpenUrl,
+    "amalgative://open?kind=mail_thread&id=thr-1",
+  );
+});

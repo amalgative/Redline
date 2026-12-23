@@ -11,7 +11,8 @@ import { useCalibrationStore } from "../state/calibrationStore";
 import { resolveCalibration, resolveOrigin, type ScaleCalibration } from "../engine/measure/calibration";
 import { describeSize } from "../engine/pages/sheetSizes";
 import { toOriginCoords } from "../engine/measure/pageOrigin";
-import { formatLength } from "../engine/measure/format";
+import { formatArea, formatLength } from "../engine/measure/format";
+import { computeMeasurement } from "../engine/measure/measurement";
 import { MAX_ZOOM, MIN_ZOOM } from "../engine/viewport/ViewportTransform";
 import { bus } from "../ipc/bus";
 import { useShell } from "./shell/ShellContext";
@@ -59,9 +60,10 @@ export function StatusBar() {
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
   const doc = useDocumentsStore((s) => s.documents.find((d) => d.id === s.activeDocId) ?? null);
   const setCurrentPage = useDocumentsStore((s) => s.setCurrentPage);
-  const count = useSceneStore(
+  const selectedScene = useSceneStore(
     (s) => (activeDocId ? s.scenes[activeDocId] : undefined) ?? EMPTY_SCENE,
-  ).markups.length;
+  );
+  const count = selectedScene.markups.length;
   const activeTool = useSceneStore((s) => s.activeTool);
   const scale = useAppStore((s) => s.viewport.scale);
 
@@ -220,7 +222,7 @@ export function StatusBar() {
     return () => {
       cancelled = true;
     };
-  }, [activeDocId, page, labelTick]);
+  }, [activeDocId, page, pageCount, labelTick]);
   const pageSizeLabel = pageSizePt ? describeSize(pageSizePt.width, pageSizePt.height) : null;
   const QUICK_SCALES: { label: string; cal: ScaleCalibration }[] = [
     { label: '1/16" = 1\'-0"', cal: { name: '1/16" = 1\'-0"', scaleX: 16 / 72, scaleY: 16 / 72, isAnisotropic: false, unit: "foot" } },
@@ -307,7 +309,7 @@ export function StatusBar() {
           ? `${fileName ?? "Document"}, Page ${sheetLabel && sheetLabel !== String(page + 1) ? `${sheetLabel} (${page + 1} of ${pageCount})` : `${page + 1} of ${pageCount}`}, ${Math.round(scale * 100)}%, tool ${activeTool}`
           : "No document open"}
       </span>
-      {/* LEFT: markups toggle · layout · view controls */}
+      {/* LEFT: markups toggle · subtotal · layout · view controls */}
       <div className="sb-left">
       {/* markups toggle */}
       {sb.markupList && (
@@ -323,6 +325,45 @@ export function StatusBar() {
         </button>
       </Tooltip>
       )}
+      {/* running takeoff subtotal when measurements are selected */}
+      {hasDoc && activeDocId && selectedScene.selection.length > 0 && (() => {
+        const MEASURE_KINDS = new Set(["length", "polylength", "area", "count", "lengthdim"]);
+        const selMeas = selectedScene.markups.filter(
+          (m) => selectedScene.selection.includes(m.id) && MEASURE_KINDS.has(m.type),
+        );
+        if (selMeas.length === 0) return null;
+        let lenSum = 0;
+        let areaSum = 0;
+        let countSum = 0;
+        let lastCal = calibration;
+        for (const m of selMeas) {
+          if (m.type === "count") {
+            countSum += 1;
+            continue;
+          }
+          const mCal = resolveCalibration(useCalibrationStore.getState().ofDoc(activeDocId), m.page, undefined);
+          if (mCal) lastCal = mCal;
+          const res = computeMeasurement(m, mCal);
+          if (!res) continue;
+          if (res.kind === "length") lenSum += res.value;
+          else if (res.kind === "area") areaSum += res.value;
+        }
+        const parts: string[] = [];
+        if (lenSum > 0 && lastCal) parts.push(formatLength(lenSum, lastCal, units));
+        if (areaSum > 0 && lastCal) parts.push(formatArea(areaSum, lastCal, units));
+        if (countSum > 0) parts.push(`${countSum} ct`);
+        if (parts.length === 0) return null;
+        return (
+          <span
+            className="sb-item"
+            data-testid="sb-measure-subtotal"
+            data-sbcollapse="2.5"
+            title={`Selected measurement subtotal (${selMeas.length} item${selMeas.length === 1 ? "" : "s"})`}
+          >
+            Σ {parts.join(" · ")}
+          </span>
+        );
+      })()}
 
       {/* layout + new-view */}
       {sb.layout && (
@@ -606,21 +647,93 @@ export function StatusBar() {
       </div>
       )}
 
-      {/* page size */}
-      {hasDoc && sb.pageSize && pageSizeLabel && (
-        <span className="sb-item sb-file" data-testid="sb-page-size" title="Current page dimensions" data-sbcollapse="2.2">
-          {pageSizeLabel}
-        </span>
+      </div>
+
+      {/* CENTER: page navigation + sheet size — pinned to the exact middle by the grid column. */}
+      <div className="sb-center">
+      {hasDoc && sb.pages && (
+        <div className="sb-group sb-pages">
+          <Tooltip content="First page" placement="top">
+            <button className="sb-btn" aria-disabled={page <= 0} aria-label="First page"
+              onClick={() => activeDocId && page > 0 && setCurrentPage(activeDocId, 0)}>
+              ⏮
+            </button>
+          </Tooltip>
+          <Tooltip content="Previous page" placement="top">
+            <button className="sb-btn" aria-disabled={page <= 0} aria-label="Previous page"
+              onClick={() => activeDocId && page > 0 && setCurrentPage(activeDocId, page - 1)}>
+              ◀
+            </button>
+          </Tooltip>
+          {edit === "page" ? (
+            <span className="sb-item sb-pagelabel">
+              Page{" "}
+              <input
+                className="sb-numinput"
+                type="text"
+                autoFocus
+                onFocus={(e) => e.currentTarget.select()}
+                aria-label="Page number or sheet label"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") commitPage();
+                  else if (e.key === "Escape") setEdit(null);
+                }}
+                onBlur={() => setEdit(null)}
+              />
+              /{pageCount}
+            </span>
+          ) : (
+            <Tooltip content="Page — click to type a number or sheet label" placement="top">
+              <button
+                className="sb-item sb-pagelabel sb-editable"
+                aria-label="Page number (click to edit)"
+                onClick={() => beginEdit("page", sheetLabel || String(page + 1))}
+              >
+                {sheetLabel && sheetLabel !== String(page + 1)
+                  ? `Page ${sheetLabel} (${page + 1}/${pageCount})`
+                  : `Page ${page + 1}/${pageCount}`}
+              </button>
+            </Tooltip>
+          )}
+          <Tooltip content="Next page" placement="top">
+            <button className="sb-btn" aria-disabled={page >= pageCount - 1} aria-label="Next page"
+              onClick={() => activeDocId && page < pageCount - 1 && setCurrentPage(activeDocId, page + 1)}>
+              ▶
+            </button>
+          </Tooltip>
+          <Tooltip content="Last page" placement="top">
+            <button className="sb-btn" aria-disabled={page >= pageCount - 1} aria-label="Last page"
+              onClick={() => activeDocId && page < pageCount - 1 && setCurrentPage(activeDocId, pageCount - 1)}>
+              ⏭
+            </button>
+          </Tooltip>
+        </div>
       )}
-      {/* scale + quick dropdown */}
+      {hasDoc && sb.pageSize && pageSizeLabel && (
+        <Tooltip content="Current page dimensions" placement="top">
+          <span className="sb-item sb-pagesize" data-testid="sb-page-size">
+            {pageSizeLabel}
+          </span>
+        </Tooltip>
+      )}
+      </div>
+
+      {/* RIGHT: status badges · zoom · scale · snap · CAD precision · cursor */}
+      <div className="sb-right">
+      <OfflineSyncIndicator />
+      <UpdateIndicator />
+      {/* scale + quick dropdown (paired with zoom & CAD drafting aids) */}
       {hasDoc && sb.scale && (
-        <div className="sb-group" data-sbcollapse="2.8">
+        <div className="sb-group" data-sbcollapse="3.8">
           <Tooltip content="Current page scale — click to change or calibrate" placement="top">
             <button
               type="button"
-              className={`sb-btn sb-scale${calibration ? "" : " sb-scale-off"}`}
+              className={`sb-btn sb-scale${calibration ? " active" : " sb-scale-off"}`}
               data-testid="sb-scale-btn"
               aria-label="Page scale — click to change"
+              aria-pressed={!!calibration}
               aria-haspopup="menu"
               aria-expanded={!!scaleMenu}
               onClick={(e) => {
@@ -691,77 +804,6 @@ export function StatusBar() {
           )}
         </div>
       )}
-
-      </div>
-
-      {/* CENTER: page navigation — pinned to the exact middle by the grid column. */}
-      <div className="sb-center">
-      {hasDoc && sb.pages && (
-        <div className="sb-group sb-pages">
-          <Tooltip content="First page" placement="top">
-            <button className="sb-btn" aria-disabled={page <= 0} aria-label="First page"
-              onClick={() => activeDocId && page > 0 && setCurrentPage(activeDocId, 0)}>
-              ⏮
-            </button>
-          </Tooltip>
-          <Tooltip content="Previous page" placement="top">
-            <button className="sb-btn" aria-disabled={page <= 0} aria-label="Previous page"
-              onClick={() => activeDocId && page > 0 && setCurrentPage(activeDocId, page - 1)}>
-              ◀
-            </button>
-          </Tooltip>
-          {edit === "page" ? (
-            <span className="sb-item sb-pagelabel">
-              Page{" "}
-              <input
-                className="sb-numinput"
-                type="text"
-                autoFocus
-                onFocus={(e) => e.currentTarget.select()}
-                aria-label="Page number or sheet label"
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") commitPage();
-                  else if (e.key === "Escape") setEdit(null);
-                }}
-                onBlur={() => setEdit(null)}
-              />
-              /{pageCount}
-            </span>
-          ) : (
-            <Tooltip content="Page — click to type a number or sheet label" placement="top">
-              <button
-                className="sb-item sb-pagelabel sb-editable"
-                aria-label="Page number (click to edit)"
-                onClick={() => beginEdit("page", sheetLabel || String(page + 1))}
-              >
-                {sheetLabel && sheetLabel !== String(page + 1)
-                  ? `Page ${sheetLabel} (${page + 1}/${pageCount})`
-                  : `Page ${page + 1}/${pageCount}`}
-              </button>
-            </Tooltip>
-          )}
-          <Tooltip content="Next page" placement="top">
-            <button className="sb-btn" aria-disabled={page >= pageCount - 1} aria-label="Next page"
-              onClick={() => activeDocId && page < pageCount - 1 && setCurrentPage(activeDocId, page + 1)}>
-              ▶
-            </button>
-          </Tooltip>
-          <Tooltip content="Last page" placement="top">
-            <button className="sb-btn" aria-disabled={page >= pageCount - 1} aria-label="Last page"
-              onClick={() => activeDocId && page < pageCount - 1 && setCurrentPage(activeDocId, pageCount - 1)}>
-              ⏭
-            </button>
-          </Tooltip>
-        </div>
-      )}
-      </div>
-
-      {/* RIGHT: zoom · scale · location · file name */}
-      <div className="sb-right">
-      <OfflineSyncIndicator />
-      <UpdateIndicator />
       {/* Zoom cluster (right of the page-nav): − · slider · + · editable % */}
       {sb.zoom && (
       <div className="sb-group" data-sbcollapse="4">
