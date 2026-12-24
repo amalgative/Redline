@@ -124,6 +124,11 @@ export const WAVE_EN_MESSAGES = {
   "forms.sortByDeps": "Sort by Dependencies",
   "forms.reset": "Reset",
   "a11y.markMissingDecorative": "Mark Missing-Alt Figures Decorative",
+
+  "summary.costCode": "Cost Code",
+  "summary.selectedOnly": "Selected markups only",
+  "status.calibrateTwoPoints": "Calibrate (Measure Two Points)…",
+  "status.calibrateNotice": "Click two points on the sheet to calibrate the page scale.",
 } as const;
 
 export type WaveMessageKey = keyof typeof WAVE_EN_MESSAGES;
@@ -1628,11 +1633,134 @@ const WAVE_0931_MESSAGES: Record<Exclude<SupportedLocale, "en">, Record<Wave0931
   },
 };
 
+type Wave0932Key =
+  | "summary.costCode"
+  | "summary.selectedOnly"
+  | "status.calibrateTwoPoints"
+  | "status.calibrateNotice";
+
+const WAVE_0932_MESSAGES: Record<Exclude<SupportedLocale, "en">, Record<Wave0932Key, string>> = {
+  es: {
+    "summary.costCode": "Código de coste",
+    "summary.selectedOnly": "Solo anotaciones seleccionadas",
+    "status.calibrateTwoPoints": "Calibrar (medir dos puntos)…",
+    "status.calibrateNotice": "Haga clic en dos puntos de la hoja para calibrar la escala de la página.",
+  },
+  fr: {
+    "summary.costCode": "Code de coût",
+    "summary.selectedOnly": "Annotations sélectionnées uniquement",
+    "status.calibrateTwoPoints": "Calibrer (mesurer deux points)…",
+    "status.calibrateNotice": "Cliquez sur deux points de la feuille pour calibrer l'échelle de la page.",
+  },
+  de: {
+    "summary.costCode": "Kostencode",
+    "summary.selectedOnly": "Nur ausgewählte Markups",
+    "status.calibrateTwoPoints": "Kalibrieren (zwei Punkte messen)…",
+    "status.calibrateNotice": "Klicken Sie auf zwei Punkte auf dem Blatt, um den Seitenmaßstab zu kalibrieren.",
+  },
+  ja: {
+    "summary.costCode": "原価コード",
+    "summary.selectedOnly": "選択したマークアップのみ",
+    "status.calibrateTwoPoints": "キャリブレーション (2点を計測)…",
+    "status.calibrateNotice": "シート上の2点をクリックしてページ縮尺を校正してください。",
+  },
+  pt: {
+    "summary.costCode": "Código de custo",
+    "summary.selectedOnly": "Apenas marcações selecionadas",
+    "status.calibrateTwoPoints": "Calibrar (medir dois pontos)…",
+    "status.calibrateNotice": "Clique em dois pontos na folha para calibrar a escala da página.",
+  },
+  "zh-CN": {
+    "summary.costCode": "成本代码",
+    "summary.selectedOnly": "仅所选标记",
+    "status.calibrateTwoPoints": "校准（测量两点）…",
+    "status.calibrateNotice": "点击图纸上的两个点以校准页面比例。",
+  },
+  "zh-TW": {
+    "summary.costCode": "成本代碼",
+    "summary.selectedOnly": "僅選取的標記",
+    "status.calibrateTwoPoints": "校準（測量兩點）…",
+    "status.calibrateNotice": "點擊圖紙上的兩個點以校準頁面比例。",
+  },
+  ko: {
+    "summary.costCode": "원가 코드",
+    "summary.selectedOnly": "선택한 마크업만",
+    "status.calibrateTwoPoints": "교정(두 점 측정)…",
+    "status.calibrateNotice": "시트에서 두 점을 클릭하여 페이지 축척을 교정하세요.",
+  },
+  it: {
+    "summary.costCode": "Codice costo",
+    "summary.selectedOnly": "Solo annotazioni selezionate",
+    "status.calibrateTwoPoints": "Calibra (misura due punti)…",
+    "status.calibrateNotice": "Fai clic su due punti del foglio per calibrare la scala della pagina.",
+  },
+  nl: {
+    "summary.costCode": "Kostencode",
+    "summary.selectedOnly": "Alleen geselecteerde markeringen",
+    "status.calibrateTwoPoints": "Kalibreren (twee punten meten)…",
+    "status.calibrateNotice": "Klik op twee punten op het blad om de paginaschaal te kalibreren.",
+  },
+  pl: {
+    "summary.costCode": "Kod kosztowy",
+    "summary.selectedOnly": "Tylko zaznaczone adnotacje",
+    "status.calibrateTwoPoints": "Kalibruj (zmierz dwa punkty)…",
+    "status.calibrateNotice": "Kliknij dwa punkty na arkuszu, aby skalibrować skalę strony.",
+  },
+  ar: {
+    "summary.costCode": "رمز التكلفة",
+    "summary.selectedOnly": "التعليقات المحددة فقط",
+    "status.calibrateTwoPoints": "معايرة (قياس نقطتين)…",
+    "status.calibrateNotice": "انقر على نقطتين في الورقة لمعايرة مقياس الصفحة.",
+  },
+  sv: {
+    "summary.costCode": "Kostnadskod",
+    "summary.selectedOnly": "Endast markerade anteckningar",
+    "status.calibrateTwoPoints": "Kalibrera (mät två punkter)…",
+    "status.calibrateNotice": "Klicka på två punkter på arket för att kalibrera sidskalan.",
+  },
+  no: {
+    "summary.costCode": "Kostnadskode",
+    "summary.selectedOnly": "Kun valgte markeringer",
+    "status.calibrateTwoPoints": "Kalibrer (mål to punkter)…",
+    "status.calibrateNotice": "Klikk på to punkter på arket for å kalibrere sideskalaen.",
+  },
+  da: {
+    "summary.costCode": "Omkostningskode",
+    "summary.selectedOnly": "Kun valgte markeringer",
+    "status.calibrateTwoPoints": "Kalibrer (mål to punkter)…",
+    "status.calibrateNotice": "Klik på to punkter på arket for at kalibrere sideskalaen.",
+  },
+  tr: {
+    "summary.costCode": "Maliyet Kodu",
+    "summary.selectedOnly": "Yalnızca seçili işaretlemeler",
+    "status.calibrateTwoPoints": "Kalibre Et (İki Nokta Ölç)…",
+    "status.calibrateNotice": "Sayfa ölçeğini kalibre etmek için pafta üzerinde iki noktaya tıklayın.",
+  },
+  vi: {
+    "summary.costCode": "Mã chi phí",
+    "summary.selectedOnly": "Chỉ chú thích đã chọn",
+    "status.calibrateTwoPoints": "Hiệu chỉnh (đo hai điểm)…",
+    "status.calibrateNotice": "Nhấp vào hai điểm trên trang để hiệu chỉnh tỷ lệ trang.",
+  },
+  hi: {
+    "summary.costCode": "लागत कोड",
+    "summary.selectedOnly": "केवल चयनित मार्कअप",
+    "status.calibrateTwoPoints": "कैलिब्रेट करें (दो बिंदु मापें)…",
+    "status.calibrateNotice": "पृष्ठ स्केल कैलिब्रेट करने के लिए शीट पर दो बिंदुओं पर क्लिक करें।",
+  },
+  he: {
+    "summary.costCode": "קוד עלות",
+    "summary.selectedOnly": "סימונים נבחרים בלבד",
+    "status.calibrateTwoPoints": "כייל (מדוד שתי נקודות)…",
+    "status.calibrateNotice": "לחץ על שתי נקודות בגיליון כדי לכייל את קנה המידה של הדף.",
+  },
+};
+
 function mergeLocale(
   loc: Exclude<SupportedLocale, "en">,
-  base: Record<Exclude<WaveMessageKey, WaveExtKey | PhaseCKey | Wave0931Key>, string>,
+  base: Record<Exclude<WaveMessageKey, WaveExtKey | PhaseCKey | Wave0931Key | Wave0932Key>, string>,
 ): Record<WaveMessageKey, string> {
-  return { ...base, ...WAVE_EXT_MESSAGES[loc], ...PHASE_C_MESSAGES[loc], ...WAVE_0931_MESSAGES[loc] };
+  return { ...base, ...WAVE_EXT_MESSAGES[loc], ...PHASE_C_MESSAGES[loc], ...WAVE_0931_MESSAGES[loc], ...WAVE_0932_MESSAGES[loc] };
 }
 
 export const WAVE_MESSAGES: Record<SupportedLocale, Record<WaveMessageKey, string>> = {

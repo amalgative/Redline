@@ -63,7 +63,12 @@ function extractServerError(reply: HttpReply): string {
   const body = (reply.json && typeof reply.json === "object" ? reply.json : {}) as {
     reason?: unknown;
     error?: unknown;
+    service?: unknown;
   };
+  if (reply.status === 503 && body.error === "service disabled") {
+    const svc = typeof body.service === "string" && body.service.trim() ? body.service.trim() : "";
+    return svc ? `Service disabled on server (${svc}).` : "Service disabled on server.";
+  }
   const raw =
     typeof body.reason === "string" && body.reason.trim()
       ? body.reason.trim()

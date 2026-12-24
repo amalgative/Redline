@@ -347,6 +347,10 @@ function build(file: StepFile, schema: string): IfcSummary {
   const materials = new Map<number, string>();
   /** element id → the type object it is an occurrence of. */
   const ofType = new Map<number, number>();
+  /** element id → distribution port ids attached via IfcRelConnectsPortToElement. */
+  const elementPorts = new Map<number, number[]>();
+  /** port id → peer port ids linked via IfcRelConnectsPorts. */
+  const connectedPortIds = new Map<number, Set<number>>();
 
   for (const e of ents.values()) {
     switch (upper(e)) {
@@ -414,6 +418,37 @@ function build(file: StepFile, schema: string): IfcSummary {
         for (const t of refsOf(e.attrs[4])) materials.set(t, m);
         break;
       }
+      /* `IfcRelConnectsPortToElement(…, RelatingPort, RelatedElement)` — Draft v0.9.23 MEP ports. */
+      case "IFCRELCONNECTSPORTTOELEMENT": {
+        const portId = refOf(e.attrs[4]);
+        const elemId = refOf(e.attrs[5]);
+        if (portId !== null && elemId !== null) {
+          const list = elementPorts.get(elemId) ?? [];
+          if (!list.includes(portId)) list.push(portId);
+          elementPorts.set(elemId, list);
+        }
+        break;
+      }
+      /* `IfcRelConnectsPorts(…, RelatingPort, RelatedPort, RealizingElement)`. */
+      case "IFCRELCONNECTSPORTS": {
+        const p1 = refOf(e.attrs[4]);
+        const p2 = refOf(e.attrs[5]);
+        if (p1 !== null && p2 !== null) {
+          let s1 = connectedPortIds.get(p1);
+          if (!s1) {
+            s1 = new Set();
+            connectedPortIds.set(p1, s1);
+          }
+          s1.add(p2);
+          let s2 = connectedPortIds.get(p2);
+          if (!s2) {
+            s2 = new Set();
+            connectedPortIds.set(p2, s2);
+          }
+          s2.add(p1);
+        }
+        break;
+      }
       default:
         break;
     }
@@ -477,6 +512,12 @@ function build(file: StepFile, schema: string): IfcSummary {
     if (description) properties.Description = description;
     const material = materials.get(id);
     if (material) properties.Material = material;
+    const ports = elementPorts.get(id);
+    if (ports?.length) {
+      properties.PortCount = ports.length;
+      const connected = ports.reduce((acc, pid) => acc + ((connectedPortIds.get(pid)?.size ?? 0) > 0 ? 1 : 0), 0);
+      if (connected > 0) properties.ConnectedPorts = connected;
+    }
     Object.assign(properties, props.get(id) ?? {});
     normalizeAmalgativePsetKeys(properties);
 
@@ -577,6 +618,14 @@ function normalizeAmalgativePsetKeys(properties: Record<string, string | number 
   const connCount = properties["Pset_AmalgativeFamily.ConnectorCount"];
   if (connCount !== undefined && properties.ConnectorCount === undefined) {
     properties.ConnectorCount = connCount;
+  }
+  const sectionProfile = properties["Pset_AmalgativeMep.SectionProfile"] ?? properties["Pset_AmalgativeFamily.SectionProfile"];
+  if (sectionProfile !== undefined && properties.SectionProfile === undefined) {
+    properties.SectionProfile = sectionProfile;
+  }
+  const nominalSizeMm = properties["Pset_AmalgativeMep.NominalSizeMm"];
+  if (nominalSizeMm !== undefined && properties.NominalSizeMm === undefined) {
+    properties.NominalSizeMm = nominalSizeMm;
   }
 }
 

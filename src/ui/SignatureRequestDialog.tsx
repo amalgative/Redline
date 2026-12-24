@@ -18,6 +18,7 @@ import { useSignatureRequestStore } from "../state/signatureRequestStore";
 import { useServerAuthStore, tokenForServer } from "../state/serverAuthStore";
 import { useSettingsStore } from "../state/settingsStore";
 import { sha256Hex, serverBase } from "../ipc/huddleClient";
+import { isServerServiceEnabled } from "../ipc/serverAuthClient";
 import {
   createServerSignRequest,
   deleteServerSignRequest,
@@ -139,7 +140,7 @@ export function SignatureRequestDialog({
       ...(pairedServers ?? []).map((u) => serverBase(u)),
       ...Object.keys(serverInfos),
     ].filter((u): u is string => Boolean(u));
-    return candidates.find((u) => serverInfos[u]?.signRequests?.enabled === true) ?? null;
+    return candidates.find((u) => serverInfos[u]?.signRequests?.enabled === true && isServerServiceEnabled(serverInfos[u], "redline")) ?? null;
   })();
 
   const signerSigningUrl = (env: SignatureRequestEnvelope, signerId: string, email: string): string => {
@@ -171,7 +172,7 @@ export function SignatureRequestDialog({
   };
 
   const handleSignerAction = async (env: SignatureRequestEnvelope, signerId: string, action: SignerAction) => {
-    if (env.server && serverInfos[serverBase(env.server)]?.signRequests?.enabled !== false) {
+    if (env.server && serverInfos[serverBase(env.server)]?.signRequests?.enabled !== false && isServerServiceEnabled(serverInfos[serverBase(env.server)], "redline")) {
       const manageKey = manageKeys[env.id];
       const tok = signerTokens[env.id]?.[signerId] ?? inboundTokens[env.id];
       const bearer = tokenForServer(env.server) ?? undefined;

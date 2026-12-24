@@ -143,4 +143,27 @@ describe("BCF 2.1 export and import", () => {
     assert.ok(!p.notes?.includes("<Author>"));
     assert.ok(!p.notes?.includes("<Comment>"));
   });
+
+  it("round-trips BCF 3.0 Priority, AssignedTo, CameraDirection, and FieldOfView", async () => {
+    const pins: Model3DPin[] = [
+      {
+        id: "pin-bcf3-meta",
+        title: "Beam sleeve clearance",
+        status: "open",
+        pos: [2, 3, -4],
+        author: "VDC",
+        priority: "Critical",
+        assignedTo: "mep-lead@example.com",
+        createdAt: Date.UTC(2026, 11, 24, 9, 0, 0),
+      },
+    ];
+    const zipBytes = exportPinsToBcfZip(pins, { version: "3.0" });
+    const back = await importPinsFromBcfZip(zipBytes);
+    assert.equal(back.length, 1);
+    const p = back[0]!;
+    assert.equal(p.priority, "Critical");
+    assert.equal(p.assignedTo, "mep-lead@example.com");
+    assert.ok(p.cameraDirection, "expected parsed cameraDirection");
+    assert.equal(p.cameraFov, 45);
+  });
 });

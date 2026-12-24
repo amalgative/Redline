@@ -200,3 +200,38 @@ test("extractIfcMeshes supports MEP IfcSweptDiskSolid (Polyline & IndexedPolyCur
   const elbow = geo.parts.find((p) => p.nodeId === "ifc:49")!;
   assert.equal(elbow.ifcType, "IFCPIPEFITTING");
 });
+
+test("extractIfcMeshes colors IFC4 MEP segments from Pset_AmalgativeMep.System", () => {
+  const body = [
+    "#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#11,$);",
+    "#11=IFCAXIS2PLACEMENT3D(#12,$,$);",
+    "#12=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#13=IFCLOCALPLACEMENT($,#11);",
+    "#20=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1000.,0.,0.)));",
+    "#21=IFCINDEXEDPOLYCURVE(#20,$,$);",
+    "#22=IFCSWEPTDISKSOLID(#21,50.,$,$,$);",
+    "#23=IFCSHAPEREPRESENTATION(#10,'Body','SweptSolid',(#22));",
+    "#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));",
+    "#25=IFCPIPESEGMENT('4000000000000000000001',$,'HW Run',$,$,#13,#24,'HW1');",
+    "#26=IFCPROPERTYSINGLEVALUE('System',$,IFCLABEL('hot_water'),$);",
+    "#27=IFCPROPERTYSET('4000000000000000000002',$,'Pset_AmalgativeMep',$,(#26));",
+    "#28=IFCRELDEFINESBYPROPERTIES('4000000000000000000003',$,$,$,(#25),#27);",
+    "#30=IFCDUCTSEGMENT('4000000000000000000004',$,'SA Run',$,$,#13,#24,'SA1');",
+    "#31=IFCPROPERTYSINGLEVALUE('System',$,IFCLABEL('supply_air'),$);",
+    "#32=IFCPROPERTYSET('4000000000000000000005',$,'Pset_AmalgativeMep',$,(#31));",
+    "#33=IFCRELDEFINESBYPROPERTIES('4000000000000000000006',$,$,$,(#30),#32);",
+  ].join("\n");
+
+  const geo = extractIfcMeshes(enc(minimalIfcHeader(body)));
+  const hw = geo.parts.find((p) => p.nodeId === "ifc:25")!;
+  assert.ok(hw);
+  assert.ok(Math.abs(hw.color[0] - 220 / 255) < 1e-4);
+  assert.ok(Math.abs(hw.color[1] - 38 / 255) < 1e-4);
+  assert.ok(Math.abs(hw.color[2] - 38 / 255) < 1e-4);
+
+  const sa = geo.parts.find((p) => p.nodeId === "ifc:30")!;
+  assert.ok(sa);
+  assert.ok(Math.abs(sa.color[0] - 2 / 255) < 1e-4);
+  assert.ok(Math.abs(sa.color[1] - 132 / 255) < 1e-4);
+  assert.ok(Math.abs(sa.color[2] - 199 / 255) < 1e-4);
+});

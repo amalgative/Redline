@@ -132,9 +132,26 @@ export function buildCollabHandoffUrls(
  *   - `https://redline.amalgative.com/?collab=planroom&server=...&code=...`
  */
 export function parseCollabHandoffUrl(rawUrl: string): CollabHandoffTarget | null {
+  return parseCollabHandoffUrlInner(rawUrl, 0);
+}
+
+function parseCollabHandoffUrlInner(rawUrl: string, depth: number): CollabHandoffTarget | null {
   try {
     const u = new URL(rawUrl, "http://localhost");
     const params = u.searchParams;
+    if (depth === 0) {
+      const nestedOpen = params.get("open")?.trim();
+      if (nestedOpen) {
+        const lower = nestedOpen.toLowerCase();
+        if (
+          lower.startsWith("amalgative://") ||
+          lower.startsWith("amalgative-redline://") ||
+          lower.startsWith("https://")
+        ) {
+          return parseCollabHandoffUrlInner(nestedOpen, 1);
+        }
+      }
+    }
     const server = params.get("server")?.trim() ?? "";
     const code = params.get("code")?.trim() ?? "";
     const fileId = params.get("fileId")?.trim() || undefined;
@@ -352,6 +369,7 @@ export function consumeCollabHandoffFromWindow(): CollabHandoffTarget | null {
     u.searchParams.delete("kind");
     u.searchParams.delete("id");
     u.searchParams.delete("label");
+    u.searchParams.delete("open");
     const isHandoffPath =
       parseWebPathParts(u.pathname) !== null ||
       u.pathname.replace(/\/+$/, "").toLowerCase().endsWith("/open/resource");

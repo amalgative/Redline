@@ -5,7 +5,9 @@ import {
   buildServerLoginUrl,
   davUrlsForServer,
   describeCloudCapabilities,
+  disabledServerServices,
   fetchMySpaces,
+  isServerServiceEnabled,
   normalizeMySpaces,
   fetchServerAuthConfig,
   fetchServerAuthSession,
@@ -448,4 +450,41 @@ test("normalizeMySpaces prefers Server v0.2.15 flat spaces[] and falls back to p
     { id: "pr-1", kind: "planroom", label: "Tower", role: "host" },
     { id: "ds-1", kind: "draft_space", label: "Model", role: "editor" },
   ]);
+});
+
+test("Server v0.2.17 /info services snapshot, disabledServerServices, and 503 service disabled error", async () => {
+  const parsed = ServerInfoSchema.parse({
+    name: "amalgative-server",
+    version: "0.2.17",
+    services: {
+      redline: true,
+      draft: true,
+      sequence: true,
+      mailDav: false,
+      mailShares: true,
+      mailAutoReply: false,
+      mcp: true,
+      pkiRelay: false,
+    },
+  });
+  assert.equal(isServerServiceEnabled(parsed, "redline"), true);
+  assert.equal(isServerServiceEnabled(parsed, "mailDav"), false);
+  assert.equal(isServerServiceEnabled(parsed, "pkiRelay"), false);
+  assert.deepEqual(disabledServerServices(parsed), ["Mail DAV", "Auto-Reply", "PKI Relay"]);
+
+  // Legacy servers without `services` default apps to enabled and pkiRelay to pkiRelay.enabled.
+  const legacy = ServerInfoSchema.parse({ pkiRelay: { enabled: false } });
+  assert.equal(isServerServiceEnabled(legacy, "redline"), true);
+  assert.equal(isServerServiceEnabled(legacy, "pkiRelay"), false);
+  assert.deepEqual(disabledServerServices(legacy), []);
+
+  const disabledRes = await fetchServerInfo(
+    "https://srv.example",
+    jsonTransport(() => ({ status: 503, json: { error: "service disabled", service: "redline" } })),
+  );
+  assert.equal(disabledRes.ok, false);
+  if (!disabledRes.ok) {
+    assert.equal(disabledRes.reason, "service_disabled");
+    assert.match(disabledRes.message, /Service disabled on server \(redline\)/);
+  }
 });

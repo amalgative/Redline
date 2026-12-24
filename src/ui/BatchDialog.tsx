@@ -1549,6 +1549,9 @@ export function BatchDialog({
                         { value: "page", label: "Page" },
                         { value: "subject", label: "Subject" },
                         { value: "author", label: "Author" },
+                        { value: "space", label: "Space" },
+                        { value: "layer", label: "Layer" },
+                        { value: "costCode", label: "Cost Code" },
                         { value: "none", label: "Ungrouped" },
                       ]}
                     />

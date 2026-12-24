@@ -110,3 +110,29 @@ test("createServerSignRequest allows omitted documentSha256 (Server v0.2.14+)", 
   assert.equal(res.ok, true);
   assert.equal("documentSha256" in payload, false);
 });
+
+test("createServerSignRequest classifies Server v0.2.17 503 service disabled", async () => {
+  const res = await createServerSignRequest(
+    {
+      server: "https://s.example",
+      title: "Disabled Test",
+      documentName: "doc.pdf",
+      createdBy: "lead@example.com",
+      routingOrder: "sequential",
+      signers: [{ name: "Alice", email: "alice@example.com" }],
+    },
+    {
+      send: async () => ({
+        status: 503,
+        bytes: new Uint8Array(),
+        header: () => null,
+        json: { error: "service disabled", service: "redline" },
+      }),
+    },
+  );
+  assert.equal(res.ok, false);
+  if (!res.ok) {
+    assert.equal(res.code, "service_disabled");
+    assert.match(res.message, /Service disabled on server \(redline\)/);
+  }
+});

@@ -14,6 +14,7 @@ import { detectPattern } from "../sets/revisions";
 import { isEmptyHeaderFooter, type HeaderFooterConfig } from "../headers/headers";
 import { reduceFileSize, repairPdf, formatSize, type OptimizeOptions } from "../documents/optimize";
 import { buildSummary, renderSummaryPdf, type SummaryOptions } from "../export/summaryReport";
+import { spaceForMarkup } from "../spaces/spaces";
 import type { Units } from "../settings/schema";
 import { stem } from "./stem";
 import {
@@ -507,9 +508,16 @@ export async function runBatch(
           continue;
         }
         const reportTitle = op.options.title || `${base} — Markups Summary`;
+        const layerMap = new Map(payload.layers.map((l) => [l.id, l.name]));
+        const spaces = payload.spaces.spaces;
         const summary = buildSummary(
           payload.markups,
-          { ...op.options, title: reportTitle },
+          {
+            ...op.options,
+            title: reportTitle,
+            spaceOf: (m) => (spaces.length ? (spaceForMarkup(spaces, m)?.name ?? "") : ""),
+            layerOf: (m) => (m.layerId ? layerMap.get(m.layerId) : undefined) ?? "",
+          },
           (p) => String(p + 1),
         );
         const reportBytes = await renderSummaryPdf(summary, {

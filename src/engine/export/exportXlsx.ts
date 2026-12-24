@@ -147,7 +147,7 @@ export function buildMarkupsXlsx(input: XlsxMarkupInput): Uint8Array {
 
   const detailHeader: CellSpec[] = [
     "#", "Type", "Subject", "Label", "Author", "Date", "Page", "Space",
-    "Color", "Status", "Length", "Area", "Volume", "Count", "Unit", "Comments",
+    "Color", "Status", "Length", "Area", "Volume", "Count", "Unit", "Comments", "Cost Code",
     ...customCols.map((cc) => cc.name || "(unnamed)"),
   ].map((h) => ({ kind: "str", value: h, style: 1 }));
 
@@ -173,6 +173,7 @@ export function buildMarkupsXlsx(input: XlsxMarkupInput): Uint8Array {
         13: "measurement",
         14: "measurement",
         15: "comments",
+        16: "costCode",
       };
       const mapped = fixedMap[ci];
       return mapped ? colSet.has(mapped) : true;
@@ -193,7 +194,7 @@ export function buildMarkupsXlsx(input: XlsxMarkupInput): Uint8Array {
   if (keptLetterOfOrigIdx.has(13)) colRefMap.count = keptLetterOfOrigIdx.get(13)!;
   customCols.forEach((cc, ci) => {
     const norm = cc.name.trim().toLowerCase().replace(/[\s_-]+/g, "");
-    const letter = keptLetterOfOrigIdx.get(16 + ci);
+    const letter = keptLetterOfOrigIdx.get(17 + ci);
     if (norm && letter && !(norm in colRefMap)) {
       colRefMap[norm] = letter;
     }
@@ -297,6 +298,7 @@ export function buildMarkupsXlsx(input: XlsxMarkupInput): Uint8Array {
       countVal !== null ? { kind: "num", value: countVal } : { kind: "str", value: "" },
       { kind: "str", value: unitStr },
       { kind: "str", value: m.comments ?? "" },
+      { kind: "str", value: m.costCode ?? "" },
       ...customCells,
     ]);
 
@@ -309,9 +311,11 @@ export function buildMarkupsXlsx(input: XlsxMarkupInput): Uint8Array {
             ? spaceName || "(No space)"
             : groupMode === "layer"
               ? layerName || "(Default layer)"
-              : groupMode === "none"
-                ? "All Markups"
-                : subject;
+              : groupMode === "costCode"
+                ? m.costCode?.trim() || "(No cost code)"
+                : groupMode === "none"
+                  ? "All Markups"
+                  : subject;
     const key = `${groupLabel}\0${tLabel}\0${unitStr}`;
     let acc = summaryMap.get(key);
     if (!acc) {
@@ -574,7 +578,7 @@ export function buildMarkupsXlsx(input: XlsxMarkupInput): Uint8Array {
   const detailWidths = keepIndices.map((origIdx) =>
     origIdx === 0 || origIdx === 6 ? 7
       : origIdx === 2 || origIdx === 15 ? 24
-      : origIdx >= 16 ? 16
+      : origIdx >= 17 ? 16
       : 14,
   );
   const summaryWidths = summaryHeader.map((_, ci) => (ci === 0 ? 24 : ci >= 8 ? 16 : 14));

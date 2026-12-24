@@ -6347,6 +6347,7 @@ export default function App() {
               open
               documentName={useDocumentsStore.getState().getActive()?.name ?? ""}
               markupCount={activeScene.markups.length}
+              selectedCount={activeScene.selection.length}
               onClose={() => setSummaryOpen(false)}
               onGenerate={(o) => void generateSummary(o)}
             />

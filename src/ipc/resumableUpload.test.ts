@@ -156,3 +156,21 @@ test("resumableUpload formats Cloud v0.2.1 402 seat and 413 storage quota respon
     assert.match(storOut.message, /Quota exceeded: organization storage quota exceeded/);
   }
 });
+
+test("resumableUpload surfaces Server v0.2.17 503 service disabled clearly", async () => {
+  const bytes = new Uint8Array([1, 2, 3, 4]);
+  const transport: HttpTransport = {
+    send: async () => jsonReply(503, { error: "service disabled", service: "mailShares" }),
+  };
+  const out = await resumableUpload({
+    baseUrl: "https://srv.example",
+    target: "mail-share",
+    bytes,
+    sha256: "d".repeat(64),
+    transport,
+  });
+  assert.equal(out.kind, "failed");
+  if (out.kind === "failed") {
+    assert.match(out.message, /Service disabled on server \(mailShares\)/);
+  }
+});

@@ -123,12 +123,17 @@ export function useDocumentActions({
           return "";
         };
 
+        const selectionSet = new Set(scene.selection);
+        const scopedMarkups =
+          opts.selectedOnly && selectionSet.size > 0
+            ? scene.markups.filter((m) => selectionSet.has(m.id))
+            : scene.markups;
         const filteredMarkups = opts.onlyWithComments
-          ? scene.markups.filter((m) => {
+          ? scopedMarkups.filter((m) => {
               const c = (m as { comments?: string; content?: string }).comments ?? (m as { content?: string }).content ?? "";
               return typeof c === "string" && c.trim().length > 0;
             })
-          : scene.markups;
+          : scopedMarkups;
         const stem = (active.name || "document").replace(/\.pdf$/i, "");
         const format: SummaryFormat = opts.format ?? "pdf";
 
@@ -180,7 +185,7 @@ export function useDocumentActions({
 
         const { buildSummary, renderSummaryPdf } = await import("../../engine/export/summaryReport");
         const summary = buildSummary(
-          scene.markups,
+          scopedMarkups,
           {
             ...opts,
             customColumns: settings.markupCustomColumns,

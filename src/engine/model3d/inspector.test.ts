@@ -89,3 +89,22 @@ test("groupBimProperties places Draft 0.9.21 custom family and connector keys in
   assert.ok(groups[0]!.entries.some((e) => e.key === "ConnectorCount" && e.value === "1"));
   assert.ok(groups[0]!.entries.some((e) => e.key === "Connectors" && e.value === "plumbing(Ø40mm)"));
 });
+
+test("groupBimProperties places Draft 0.9.23 port and section keys in Identity", () => {
+  const groups = groupBimProperties({
+    id: "ifc:10",
+    ifcType: "IfcPipeSegment",
+    properties: {
+      PortCount: 2,
+      ConnectedPorts: 1,
+      SectionProfile: "round",
+      NominalSizeMm: 50,
+    },
+  });
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0]!.id, "identity");
+  assert.ok(groups[0]!.entries.some((e) => e.key === "PortCount" && e.value === "2"));
+  assert.ok(groups[0]!.entries.some((e) => e.key === "ConnectedPorts" && e.value === "1"));
+  assert.ok(groups[0]!.entries.some((e) => e.key === "SectionProfile" && e.value === "round"));
+  assert.ok(groups[0]!.entries.some((e) => e.key === "NominalSizeMm" && e.value === "50"));
+});

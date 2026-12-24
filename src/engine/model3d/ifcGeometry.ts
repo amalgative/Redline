@@ -1554,6 +1554,44 @@ function finalizeToThreePart(
   };
 }
 
+const MEP_SYSTEM_RGB: Record<string, [number, number, number]> = {
+  supply_air: [2 / 255, 132 / 255, 199 / 255],
+  return_air: [14 / 255, 165 / 255, 233 / 255],
+  cold_water: [37 / 255, 99 / 255, 235 / 255],
+  hot_water: [220 / 255, 38 / 255, 38 / 255],
+  sanitary: [22 / 255, 163 / 255, 74 / 255],
+  conduit: [217 / 255, 119 / 255, 6 / 255],
+};
+
+function buildMepSystemColorMap(file: StepFile): Map<number, [number, number, number]> {
+  const out = new Map<number, [number, number, number]>();
+  for (const ent of file.entities.values()) {
+    if (ent.type !== "IFCRELDEFINESBYPROPERTIES") continue;
+    let sysKey = "";
+    for (const pid of refsOf(ent.attrs[5])) {
+      const pset = file.entities.get(pid);
+      if (!pset || pset.type !== "IFCPROPERTYSET") continue;
+      if (stringOf(pset.attrs[2]) !== "Pset_AmalgativeMep") continue;
+      for (const propId of refsOf(pset.attrs[4])) {
+        const prop = file.entities.get(propId);
+        if (!prop || prop.type !== "IFCPROPERTYSINGLEVALUE") continue;
+        if (stringOf(prop.attrs[0]) !== "System") continue;
+        const v = prop.attrs[2];
+        const raw = v?.kind === "typed" ? stringOf(v.items[0]) : stringOf(v);
+        if (raw) sysKey = raw.trim().toLowerCase();
+        break;
+      }
+      if (sysKey) break;
+    }
+    const rgb = MEP_SYSTEM_RGB[sysKey];
+    if (!rgb) continue;
+    for (const elemId of refsOf(ent.attrs[4])) {
+      out.set(elemId, rgb);
+    }
+  }
+  return out;
+}
+
 /** Extract renderable 3D triangle meshes and storey elevations from an IFC STEP byte buffer. */
 export function extractIfcMeshes(bytes: Uint8Array): IfcGeometryResult {
   const step = readStep(bytes);
@@ -1564,6 +1602,7 @@ export function extractIfcMeshes(bytes: Uint8Array): IfcGeometryResult {
   const { scale: lengthUnitScale, label: lengthUnitLabel } = resolveLengthUnits(file);
   const placementCache = new Map<number, Mat4>();
   const colorMap = buildStyledItemColorMap(file);
+  const mepColorMap = buildMepSystemColorMap(file);
 
   // Map opening voids -> host element ids via IfcRelVoidsElement(attrs[4] RelatingBuildingElement, attrs[5] RelatedOpeningElement).
   const openingsByHost = new Map<number, number[]>();
@@ -1629,7 +1668,8 @@ export function extractIfcMeshes(bytes: Uint8Array): IfcGeometryResult {
     }
 
     const name = stringOf(ent.attrs[2]) ?? ent.type;
-    const fin = finalizeToThreePart(mesh, lengthUnitScale, `ifc:${ent.id}`, ent.type, name, collected.color, collected.opacity);
+    const partColor = mepColorMap.get(ent.id) ?? collected.color;
+    const fin = finalizeToThreePart(mesh, lengthUnitScale, `ifc:${ent.id}`, ent.type, name, partColor, collected.opacity);
     if (!fin) continue;
     parts.push(fin.part);
     for (let k = 0; k < 3; k++) {

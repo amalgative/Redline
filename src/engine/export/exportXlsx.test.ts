@@ -144,7 +144,8 @@ test("buildMarkupsXlsx exports typed and formula custom columns with live cell f
   const sheet2 = dec.decode(zip.get("xl/worksheets/sheet2.xml")!);
   assert.match(sheet1, /Unit Cost/);
   assert.match(sheet1, /Extended/);
-  assert.match(sheet1, /<f>\(N\(K2\)\*N\(Q2\)\)<\/f><v>30<\/v>/);
+  assert.match(sheet1, /Cost Code/);
+  assert.match(sheet1, /<f>\(N\(K2\)\*N\(R2\)\)<\/f><v>30<\/v>/);
   assert.match(sheet2, /<f>SUM\(I2:I2\)<\/f><v>30<\/v>/);
 });
 

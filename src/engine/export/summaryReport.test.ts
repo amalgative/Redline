@@ -167,3 +167,24 @@ test("attached markup site photos embed into the PDF summary unless disabled", a
   const withoutPhotos = await textOf(await renderSummaryPdf(s, meta, { includePhotos: false }));
   assert.doesNotMatch(withoutPhotos.text, /Attached Site Photos/);
 });
+
+test("groups and renders markups by costCode", async () => {
+  seq = 0;
+  const ms = [
+    mk({ subject: "Drywall", costCode: "09-2900" } as Partial<Markup>),
+    mk({ subject: "Framing", costCode: "09-2216" } as Partial<Markup>),
+    mk({ subject: "Unassigned" }),
+  ];
+  const s = buildSummary(
+    ms,
+    { ...opts(), groupBy: "costCode", columns: ["index", "subject", "costCode"] },
+    label,
+  );
+  assert.deepEqual(s.groups.map((g) => g.label), ["09-2900", "09-2216", "(no cost code)"]);
+  assert.equal(s.groups[0]?.rows[0]?.costCode, "09-2900");
+  const { text } = await textOf(
+    await renderSummaryPdf(s, meta, { columns: ["index", "subject", "costCode"], includePhotos: false }),
+  );
+  assert.match(text, /09-2900/);
+  assert.match(text, /Cost Code: 09-2900/);
+});

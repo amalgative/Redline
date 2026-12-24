@@ -19,6 +19,39 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.33 R — 2026-12-24
+### Added
+
+- **Draft `v0.9.23` Wave 9 — IFC4 MEP Ports & System-Colored Meshes**:
+  - Mapped `IFCDISTRIBUTIONPORT`, `IFCRELCONNECTSPORTTOELEMENT`, `IFCRELCONNECTSPORTS`, `SectionProfile`, and `NominalSizeMm` into flat **Identity** keys (`PortCount`, `ConnectedPorts`, `SectionProfile`, `NominalSizeMm`) in `ifc.ts` and `inspector.ts`.
+  - Colored tessellated IFC4 MEP segments (`IFCDUCTSEGMENT`, `IFCPIPESEGMENT`, `IFCCABLECARRIERSEGMENT`) by `Pset_AmalgativeMep.System` in `ifcGeometry.ts`, matching `.ambd` system colors and the `Model3DPanel` **Legend**.
+- **Takeoff Summary Upgrades & Markups List `Ctrl/Cmd+A`**:
+  - Added **Cost Code** grouping and column across PDF, CSV, and `.xlsx` summary exports (`summaryTemplates.ts`, `summaryReport.ts`, `markupsExport.ts`, `exportXlsx.ts`, `settings/schema.ts`, `SummaryReportDialog.tsx`).
+  - Added **Selected markups only** scope checkbox (`summary-selected-only`) in `SummaryReportDialog` when rows/markups are selected, filtering PDF, CSV, and `.xlsx` reports (`useDocumentActions.ts`, `App.tsx`).
+  - Added `Ctrl/Cmd+A` inside `.mk-list` to select all currently filtered rows (`MarkupsListPanel.tsx`).
+- **Status Bar Tablet `CAD (N) ▾` Badge & Calibration Notice**:
+  - Displayed the active constraint count badge on the compact tablet `CAD ▾` button (`CAD (N) ▾` when Snap, `ORTHO`, `POLAR`, or `OTRACK` are enabled) and added a status notice when selecting **Calibrate (Measure Two Points)…** (`StatusBar.tsx`).
+- **Inbound `?open=` Deep-Link Parity**:
+  - Unwrapped single-level `?open=` wrapper URLs (`amalgative://`, `amalgative-redline://`, `https://`) with a depth guard of `1` in `collabHandoff.ts`, and stripped `open` in `consumeCollabHandoffFromWindow()`.
+- **Amalgative Server `v0.2.17` & Cloud `v0.2.3` Service-Toggle Interop**:
+  - Parsed the live `services` snapshot from `GET /info` (`serverAuthClient.ts`), added `isServerServiceEnabled` / `disabledServerServices` helpers, displayed disabled services in `ServerAccountSection`, gated DAV copy buttons and `SignatureRequestDialog` routing when `mailDav` or `redline` are disabled, and classified `503 { error: "service disabled", service }` across `serverAuthClient.ts`, `signRequestsClient.ts`, and `resumableUpload.ts`.
+- **Batch Summary Grouping Parity & 20-Locale i18n Catch-Up**:
+  - Added `Space`, `Layer`, and `Cost Code` to **Group by** in `BatchDialog` and passed embedded `spaceOf`/`layerOf` into `buildSummary` (`batch.ts`).
+  - Translated `summary.costCode`, `summary.selectedOnly`, `status.calibrateTwoPoints`, and `status.calibrateNotice` across all 20 locales (`waveMessages.ts`) and wired them into `SummaryReportDialog` and `StatusBar`.
+- **BCF 3.0 Metadata & Camera Round-Trip Parity**:
+  - Preserved `<Priority>`, `<AssignedTo>`, `<CameraDirection>`, and `<FieldOfView>` on BCF 3.0 `.bcfzip` export/import and `Model3DPanel` pin cards (`bcf.ts`, `section.ts`, `Model3DPanel.tsx`). Note: COBie 7-sheet ZIP authoring stays in Amalgative Draft (`v0.9.23`), and `/projects/:id/bcf/topics` server pull awaits Amalgative Server support.
+
+### Changed
+
+### Fixed
+
+- **Markups List Multi-Select Double-Click Shift**:
+  - Moved the multi-select batch toolbar (`mk-batch-edit-bar`) below the scrolling table container (`MarkupsListPanel.tsx`) so collapsing from 2+ selected rows to 1 row never shifts rows upward mid-double-click.
+
+### Removed
+
+---
+
 ## 0.9.32 R — 2026-12-23
 ### Added
 

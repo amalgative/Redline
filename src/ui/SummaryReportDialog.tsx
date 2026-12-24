@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Select } from "./common/Select";
 import { useModalEscape } from "./useModalEscape";
+import { useT } from "./useT";
 import { useSettingsStore } from "../state/settingsStore";
 import {
   DEFAULT_ESTIMATING_OVERHEAD,
@@ -31,11 +32,13 @@ interface Props {
   open: boolean;
   documentName: string;
   markupCount: number;
+  selectedCount?: number;
   onClose: () => void;
   onGenerate: (opts: SummaryOptions & { format: SummaryFormat }) => void;
 }
 
-export function SummaryReportDialog({ open, documentName, markupCount, onClose, onGenerate }: Props) {
+export function SummaryReportDialog({ open, documentName, markupCount, selectedCount = 0, onClose, onGenerate }: Props) {
+  const t = useT();
   const savedTemplates = useSettingsStore((s) => s.settings.summaryReportTemplates);
   const customCols = useSettingsStore((s) => s.settings.markupCustomColumns);
   const updateSettings = useSettingsStore((s) => s.update);
@@ -218,6 +221,7 @@ export function SummaryReportDialog({ open, documentName, markupCount, onClose, 
                 { value: "author", label: "Author" },
                 { value: "space", label: "Space" },
                 { value: "layer", label: "Layer" },
+                { value: "costCode", label: t("summary.costCode") },
                 { value: "none", label: "Nothing — one list" },
               ]}
             />
@@ -328,6 +332,18 @@ export function SummaryReportDialog({ open, documentName, markupCount, onClose, 
           )}
 
           <div className="sum-options">
+            {selectedCount > 0 && (
+              <label className="sum-opt-row">
+                <input
+                  type="checkbox"
+                  data-testid="summary-selected-only"
+                  checked={!!opts.selectedOnly}
+                  onChange={(e) => setOpts({ ...opts, selectedOnly: e.target.checked })}
+                />
+                <span>{t("summary.selectedOnly")} ({selectedCount})</span>
+              </label>
+            )}
+
             <label className="sum-opt-row">
               <input
                 type="checkbox"
@@ -360,7 +376,9 @@ export function SummaryReportDialog({ open, documentName, markupCount, onClose, 
         </div>
         <footer className="modal-foot">
           <span className="sum-foot-count">
-            {markupCount} markup{markupCount === 1 ? "" : "s"} in this document
+            {opts.selectedOnly && selectedCount > 0
+              ? `${selectedCount} selected markup${selectedCount === 1 ? "" : "s"}`
+              : `${markupCount} markup${markupCount === 1 ? "" : "s"} in this document`}
           </span>
           <span className="spacer" />
           <button className="tool" onClick={onClose}>Cancel</button>

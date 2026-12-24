@@ -100,7 +100,7 @@ export const MarkupCustomColumnTypeSchema = z.enum([
 export type MarkupCustomColumnType = z.infer<typeof MarkupCustomColumnTypeSchema>;
 
 export const SummaryFormatSchema = z.enum(["pdf", "csv", "xlsx"]);
-export const SummaryGroupBySchema = z.enum(["page", "subject", "author", "space", "layer", "none"]);
+export const SummaryGroupBySchema = z.enum(["page", "subject", "author", "space", "layer", "costCode", "none"]);
 export const SummaryColumnIdSchema = z.enum([
   "index",
   "type",
@@ -110,6 +110,7 @@ export const SummaryColumnIdSchema = z.enum([
   "page",
   "space",
   "layer",
+  "costCode",
   "status",
   "measurement",
   "comments",

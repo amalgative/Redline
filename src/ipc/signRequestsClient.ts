@@ -46,7 +46,7 @@ export type SignRequestResult<T> =
   | {
       ok: false;
       status: number;
-      code: "not_current_signer" | "status_regression" | "forbidden" | "not_found" | "network" | "error";
+      code: "not_current_signer" | "status_regression" | "service_disabled" | "forbidden" | "not_found" | "network" | "error";
       message: string;
       nextEligibleSignerIds?: string[];
       currentStatus?: string;
@@ -87,6 +87,15 @@ function classifyError(status: number, json: unknown): SignRequestResult<never> 
         ? `Status already progressed to "${currentStatus}" and cannot move backwards.`
         : "Signer status cannot move backwards.",
       currentStatus,
+    };
+  }
+  if (status === 503 && errCode === "service disabled") {
+    const svc = typeof body.service === "string" && body.service.trim() ? body.service.trim() : "";
+    return {
+      ok: false,
+      status,
+      code: "service_disabled",
+      message: svc ? `Service disabled on server (${svc}).` : "Service disabled on server.",
     };
   }
   if (status === 403 || status === 401) {

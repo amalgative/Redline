@@ -2827,6 +2827,13 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                       <span className={`m3d-pin-badge ${pin.status}`}>{pin.status}</span>
                     </div>
                     {pin.elementName ? <div className="hint">{pin.elementName}</div> : null}
+                    {(pin.priority || pin.assignedTo) ? (
+                      <div className="hint">
+                        {[pin.priority ? `Priority: ${pin.priority}` : "", pin.assignedTo ? `Assigned: ${pin.assignedTo}` : ""]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </div>
+                    ) : null}
                     <div className="pnl-btnrow pnl-btnrow--wrap">
                       <button
                         type="button"

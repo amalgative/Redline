@@ -16,6 +16,8 @@ import {
   buildServerLoginUrl,
   davUrlsForServer,
   describeCloudCapabilities,
+  disabledServerServices,
+  isServerServiceEnabled,
   startEmailAuth,
   startOidcAuth,
   type ServerOwnSession,
@@ -333,13 +335,18 @@ export function ServerAccountSection() {
         <div className="pnl-note" data-testid="server-v0212-capabilities">
           <span>
             Connected
-            {info.signRequests?.enabled ? " · Sign Requests" : ""}
+            {info.signRequests?.enabled && isServerServiceEnabled(info, "redline") ? " · Sign Requests" : ""}
             {info.resumableUploads?.enabled
               ? ` · Resumable Uploads (${Math.round((info.resumableUploads.maxChunkBytes ?? 4 * 1024 * 1024) / (1024 * 1024))} MB chunks)`
               : ""}
             {info.mdns?.enabled ? " · LAN mDNS" : ""}
-            {info.mailIntegration?.enabled ? " · Mail Integration" : ""}
+            {info.mailIntegration?.enabled && isServerServiceEnabled(info, "mailDav") ? " · Mail Integration" : ""}
           </span>
+          {disabledServerServices(info).length > 0 && (
+            <span className="hint" data-testid="server-disabled-services" style={{ marginLeft: 8 }}>
+              Disabled: {disabledServerServices(info).join(", ")}
+            </span>
+          )}
           {info.connectUri && (
             <button
               type="button"
@@ -354,7 +361,7 @@ export function ServerAccountSection() {
               Copy Connect URI
             </button>
           )}
-          {info.mailIntegration?.enabled && normalized && (() => {
+          {info.mailIntegration?.enabled && isServerServiceEnabled(info, "mailDav") && normalized && (() => {
             const dav = davUrlsForServer(normalized, info);
             return (
               <>

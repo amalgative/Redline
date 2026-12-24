@@ -1627,6 +1627,13 @@ export function MarkupsListPanel() {
           }
           return;
         }
+        if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "a") {
+          if (!activeDocId || sortedMarkups.length === 0) return;
+          e.preventDefault();
+          setSelection(activeDocId, sortedMarkups.map((x) => x.id));
+          lastClickedIdRef.current = sortedMarkups[sortedMarkups.length - 1]!.id;
+          return;
+        }
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
           if (!activeDocId || sortedMarkups.length === 0) return;
@@ -1881,268 +1888,6 @@ export function MarkupsListPanel() {
           </div>
         );
       })()}
-      {selection.length > 1 && (
-        <div className="pnl-toolbar mk-batch-bar" data-testid="mk-batch-edit-bar">
-          <span className="hint"><strong>{selection.length} selected</strong></span>
-          {(statusFilter || uncheckedOnly || measurementsOnly || currentPageOnly) && (
-            <button
-              type="button"
-              className="pnl-linkbtn"
-              onClick={() => {
-                setStatusFilter("");
-                setUncheckedOnly(false);
-                setMeasurementsOnly(false);
-                setCurrentPageOnly(false);
-              }}
-            >
-              Clear View Filter
-            </button>
-          )}
-          <input
-            type="text"
-            className="pnl-inp"
-            placeholder="Subject…"
-            aria-label="Batch subject"
-            value={batchSubject}
-            onChange={(e) => setBatchSubject(e.target.value)}
-          />
-          <input
-            type="text"
-            className="pnl-inp"
-            placeholder="Cost Code…"
-            aria-label="Batch cost code"
-            value={batchCostCode}
-            onChange={(e) => setBatchCostCode(e.target.value)}
-          />
-          <input
-            type="text"
-            className="pnl-inp"
-            data-testid="mk-batch-assignee"
-            placeholder="@Assignee…"
-            aria-label="Batch punch assignee"
-            value={batchAssignee}
-            onChange={(e) => setBatchAssignee(e.target.value)}
-          />
-          <select
-            className="pnl-select"
-            aria-label="Batch status"
-            defaultValue="__keep__"
-            onChange={(e) => {
-              const val = e.target.value;
-              if (val === "__keep__") return;
-              const lm = layerMap(scene.layers);
-              const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
-              setStatusFor(unlocked, val);
-              e.target.value = "__keep__";
-            }}
-          >
-            <option value="__keep__">Status…</option>
-            {statusValues.map((s) => (
-              <option key={s || "__none__"} value={s}>{s || "(Clear)"}</option>
-            ))}
-          </select>
-          <select
-            className="pnl-select"
-            aria-label="Batch layer"
-            defaultValue="__keep__"
-            onChange={(e) => {
-              const val = e.target.value;
-              if (val === "__keep__" || !activeDocId) return;
-              const targetLayerId = val === "__none__" ? null : val;
-              const lm = layerMap(scene.layers);
-              const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
-              if (unlocked.length > 0) {
-                history.execute(new AssignMarkupsToLayerCommand(activeDocId, unlocked.map((m) => m.id), targetLayerId));
-              }
-              e.target.value = "__keep__";
-            }}
-          >
-            <option value="__keep__">Layer…</option>
-            <option value="__none__">(None)</option>
-            {scene.layers.map((l) => (
-              <option key={l.id} value={l.id}>{l.name}</option>
-            ))}
-          </select>
-          {customCols.some((c) => (c.type ?? "text") !== "formula") && (
-            <>
-              <select
-                className="pnl-select"
-                data-testid="mk-batch-custom-col"
-                aria-label="Batch custom column"
-                value={batchCustomCol}
-                onChange={(e) => setBatchCustomCol(e.target.value)}
-              >
-                <option value="">Custom field…</option>
-                {customCols
-                  .filter((c) => (c.type ?? "text") !== "formula")
-                  .map((c) => (
-                    <option key={c.id} value={c.id}>{c.name || "(unnamed)"}</option>
-                  ))}
-              </select>
-              {batchCustomCol && (
-                <input
-                  type="text"
-                  className="pnl-inp"
-                  data-testid="mk-batch-custom-val"
-                  placeholder="Value…"
-                  aria-label="Batch custom field value"
-                  value={batchCustomVal}
-                  onChange={(e) => setBatchCustomVal(e.target.value)}
-                />
-              )}
-            </>
-          )}
-          <input
-            type="color"
-            data-testid="mk-batch-stroke-color"
-            aria-label="Batch stroke color"
-            title="Apply stroke color to selected unlocked markups"
-            defaultValue="#ef4a4a"
-            style={{ width: 24, height: 22, padding: 0, border: "1px solid var(--border)", background: "transparent", cursor: "pointer" }}
-            onChange={(e) => {
-              const color = e.target.value;
-              const lm = layerMap(scene.layers);
-              const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
-              modifyMany(unlocked, (m) => ({ ...m, strokeColor: color }));
-            }}
-          />
-          <input
-            type="color"
-            data-testid="mk-batch-fill-color"
-            aria-label="Batch fill color"
-            title="Apply fill color to selected unlocked markups"
-            defaultValue="#3b82f6"
-            style={{ width: 24, height: 22, padding: 0, border: "1px solid var(--border)", background: "transparent", cursor: "pointer" }}
-            onChange={(e) => {
-              const color = e.target.value;
-              const lm = layerMap(scene.layers);
-              const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
-              modifyMany(unlocked, (m) => ({ ...m, fillColor: color }));
-            }}
-          />
-          <select
-            className="pnl-select"
-            data-testid="mk-batch-opacity"
-            aria-label="Batch opacity"
-            defaultValue="__keep__"
-            onChange={(e) => {
-              const val = e.target.value;
-              if (val === "__keep__") return;
-              const op = Number(val);
-              const lm = layerMap(scene.layers);
-              const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
-              modifyMany(unlocked, (m) => ({ ...m, strokeOpacity: op, fillOpacity: op }));
-              e.target.value = "__keep__";
-            }}
-          >
-            <option value="__keep__">Opacity…</option>
-            <option value="1">100%</option>
-            <option value="0.75">75%</option>
-            <option value="0.5">50%</option>
-            <option value="0.25">25%</option>
-          </select>
-          <button
-            type="button"
-            className="tool"
-            data-testid="mk-batch-check"
-            title="Check selected unlocked markups"
-            onClick={() => {
-              const lm = layerMap(scene.layers);
-              const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
-              modifyMany(unlocked, (m) => ({ ...m, checked: true }));
-            }}
-          >
-            Check
-          </button>
-          <button
-            type="button"
-            className="tool"
-            data-testid="mk-batch-uncheck"
-            title="Uncheck selected unlocked markups"
-            onClick={() => {
-              const lm = layerMap(scene.layers);
-              const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
-              modifyMany(unlocked, (m) => ({ ...m, checked: false }));
-            }}
-          >
-            Uncheck
-          </button>
-          <button
-            type="button"
-            className="pnl-btn2 pnl-btn2--sm"
-            data-testid="mk-batch-copy-tsv"
-            title="Copy selected rows as tab-separated values (Ctrl+Shift+C)"
-            onClick={copySelectedAsTsv}
-          >
-            {tr("markups.copyTsv")}
-          </button>
-          {copiedTsvMsg && (
-            <span className="hint" data-testid="mk-copy-tsv-status">{copiedTsvMsg}</span>
-          )}
-          <button
-            type="button"
-            className="tool"
-            data-testid="mk-batch-apply"
-            disabled={!batchSubject.trim() && !batchCostCode.trim() && !batchAssignee.trim() && !(batchCustomCol && batchCustomVal.trim())}
-            onClick={() => {
-              const lm = layerMap(scene.layers);
-              const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
-              if (!unlocked.length) return;
-              const subj = batchSubject.trim();
-              const cc = batchCostCode.trim();
-              const assignee = batchAssignee.trim().replace(/^@+/, "");
-              const cCol = batchCustomCol;
-              const cVal = batchCustomVal.trim();
-              modifyMany(unlocked, (m) => ({
-                ...m,
-                ...(subj ? { subject: subj } : {}),
-                ...(cc ? { costCode: cc } : {}),
-                ...(assignee
-                  ? {
-                      punch: {
-                        ...(m.punch ?? { status: "open" as const }),
-                        assignee,
-                      },
-                    }
-                  : {}),
-                ...(cCol && cVal
-                  ? { custom: { ...(m.custom ?? {}), [cCol]: cVal } }
-                  : {}),
-              }));
-              setBatchSubject("");
-              setBatchCostCode("");
-              setBatchAssignee("");
-              setBatchCustomVal("");
-            }}
-          >
-            Apply Batch
-          </button>
-          <span className="pnl-row-wrap" data-testid="mk-suite-jumps">
-            <button
-              type="button"
-              className="tool"
-              disabled={!activeDocId || selection.length === 0}
-              onClick={() => {
-                const first = markups.find((m) => selected.has(m.id));
-                if (first) void openMarkupInDraft(first);
-              }}
-            >
-              Draft
-            </button>
-            <button
-              type="button"
-              className="tool"
-              disabled={!activeDocId || selection.length === 0}
-              onClick={() => {
-                const first = markups.find((m) => selected.has(m.id));
-                if (first) sendMarkupToSequence(first);
-              }}
-            >
-              Sequence
-            </button>
-          </span>
-        </div>
-      )}
       {editingCustomColId && (() => {
         const def = customCols.find((c) => c.id === editingCustomColId);
         if (!def) return null;
@@ -2733,6 +2478,268 @@ export function MarkupsListPanel() {
           {subtotals.customTotals.map((ct) => (
             <span key={ct.id}>{ct.name} {ct.text}</span>
           ))}
+        </div>
+      )}
+      {selection.length > 1 && (
+        <div className="pnl-toolbar mk-batch-bar" data-testid="mk-batch-edit-bar">
+          <span className="hint"><strong>{selection.length} selected</strong></span>
+          {(statusFilter || uncheckedOnly || measurementsOnly || currentPageOnly) && (
+            <button
+              type="button"
+              className="pnl-linkbtn"
+              onClick={() => {
+                setStatusFilter("");
+                setUncheckedOnly(false);
+                setMeasurementsOnly(false);
+                setCurrentPageOnly(false);
+              }}
+            >
+              Clear View Filter
+            </button>
+          )}
+          <input
+            type="text"
+            className="pnl-inp"
+            placeholder="Subject…"
+            aria-label="Batch subject"
+            value={batchSubject}
+            onChange={(e) => setBatchSubject(e.target.value)}
+          />
+          <input
+            type="text"
+            className="pnl-inp"
+            placeholder="Cost Code…"
+            aria-label="Batch cost code"
+            value={batchCostCode}
+            onChange={(e) => setBatchCostCode(e.target.value)}
+          />
+          <input
+            type="text"
+            className="pnl-inp"
+            data-testid="mk-batch-assignee"
+            placeholder="@Assignee…"
+            aria-label="Batch punch assignee"
+            value={batchAssignee}
+            onChange={(e) => setBatchAssignee(e.target.value)}
+          />
+          <select
+            className="pnl-select"
+            aria-label="Batch status"
+            defaultValue="__keep__"
+            onChange={(e) => {
+              const val = e.target.value;
+              if (val === "__keep__") return;
+              const lm = layerMap(scene.layers);
+              const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
+              setStatusFor(unlocked, val);
+              e.target.value = "__keep__";
+            }}
+          >
+            <option value="__keep__">Status…</option>
+            {statusValues.map((s) => (
+              <option key={s || "__none__"} value={s}>{s || "(Clear)"}</option>
+            ))}
+          </select>
+          <select
+            className="pnl-select"
+            aria-label="Batch layer"
+            defaultValue="__keep__"
+            onChange={(e) => {
+              const val = e.target.value;
+              if (val === "__keep__" || !activeDocId) return;
+              const targetLayerId = val === "__none__" ? null : val;
+              const lm = layerMap(scene.layers);
+              const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
+              if (unlocked.length > 0) {
+                history.execute(new AssignMarkupsToLayerCommand(activeDocId, unlocked.map((m) => m.id), targetLayerId));
+              }
+              e.target.value = "__keep__";
+            }}
+          >
+            <option value="__keep__">Layer…</option>
+            <option value="__none__">(None)</option>
+            {scene.layers.map((l) => (
+              <option key={l.id} value={l.id}>{l.name}</option>
+            ))}
+          </select>
+          {customCols.some((c) => (c.type ?? "text") !== "formula") && (
+            <>
+              <select
+                className="pnl-select"
+                data-testid="mk-batch-custom-col"
+                aria-label="Batch custom column"
+                value={batchCustomCol}
+                onChange={(e) => setBatchCustomCol(e.target.value)}
+              >
+                <option value="">Custom field…</option>
+                {customCols
+                  .filter((c) => (c.type ?? "text") !== "formula")
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>{c.name || "(unnamed)"}</option>
+                  ))}
+              </select>
+              {batchCustomCol && (
+                <input
+                  type="text"
+                  className="pnl-inp"
+                  data-testid="mk-batch-custom-val"
+                  placeholder="Value…"
+                  aria-label="Batch custom field value"
+                  value={batchCustomVal}
+                  onChange={(e) => setBatchCustomVal(e.target.value)}
+                />
+              )}
+            </>
+          )}
+          <input
+            type="color"
+            data-testid="mk-batch-stroke-color"
+            aria-label="Batch stroke color"
+            title="Apply stroke color to selected unlocked markups"
+            defaultValue="#ef4a4a"
+            style={{ width: 24, height: 22, padding: 0, border: "1px solid var(--border)", background: "transparent", cursor: "pointer" }}
+            onChange={(e) => {
+              const color = e.target.value;
+              const lm = layerMap(scene.layers);
+              const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
+              modifyMany(unlocked, (m) => ({ ...m, strokeColor: color }));
+            }}
+          />
+          <input
+            type="color"
+            data-testid="mk-batch-fill-color"
+            aria-label="Batch fill color"
+            title="Apply fill color to selected unlocked markups"
+            defaultValue="#3b82f6"
+            style={{ width: 24, height: 22, padding: 0, border: "1px solid var(--border)", background: "transparent", cursor: "pointer" }}
+            onChange={(e) => {
+              const color = e.target.value;
+              const lm = layerMap(scene.layers);
+              const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
+              modifyMany(unlocked, (m) => ({ ...m, fillColor: color }));
+            }}
+          />
+          <select
+            className="pnl-select"
+            data-testid="mk-batch-opacity"
+            aria-label="Batch opacity"
+            defaultValue="__keep__"
+            onChange={(e) => {
+              const val = e.target.value;
+              if (val === "__keep__") return;
+              const op = Number(val);
+              const lm = layerMap(scene.layers);
+              const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
+              modifyMany(unlocked, (m) => ({ ...m, strokeOpacity: op, fillOpacity: op }));
+              e.target.value = "__keep__";
+            }}
+          >
+            <option value="__keep__">Opacity…</option>
+            <option value="1">100%</option>
+            <option value="0.75">75%</option>
+            <option value="0.5">50%</option>
+            <option value="0.25">25%</option>
+          </select>
+          <button
+            type="button"
+            className="tool"
+            data-testid="mk-batch-check"
+            title="Check selected unlocked markups"
+            onClick={() => {
+              const lm = layerMap(scene.layers);
+              const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
+              modifyMany(unlocked, (m) => ({ ...m, checked: true }));
+            }}
+          >
+            Check
+          </button>
+          <button
+            type="button"
+            className="tool"
+            data-testid="mk-batch-uncheck"
+            title="Uncheck selected unlocked markups"
+            onClick={() => {
+              const lm = layerMap(scene.layers);
+              const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
+              modifyMany(unlocked, (m) => ({ ...m, checked: false }));
+            }}
+          >
+            Uncheck
+          </button>
+          <button
+            type="button"
+            className="pnl-btn2 pnl-btn2--sm"
+            data-testid="mk-batch-copy-tsv"
+            title="Copy selected rows as tab-separated values (Ctrl+Shift+C)"
+            onClick={copySelectedAsTsv}
+          >
+            {tr("markups.copyTsv")}
+          </button>
+          {copiedTsvMsg && (
+            <span className="hint" data-testid="mk-copy-tsv-status">{copiedTsvMsg}</span>
+          )}
+          <button
+            type="button"
+            className="tool"
+            data-testid="mk-batch-apply"
+            disabled={!batchSubject.trim() && !batchCostCode.trim() && !batchAssignee.trim() && !(batchCustomCol && batchCustomVal.trim())}
+            onClick={() => {
+              const lm = layerMap(scene.layers);
+              const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
+              if (!unlocked.length) return;
+              const subj = batchSubject.trim();
+              const cc = batchCostCode.trim();
+              const assignee = batchAssignee.trim().replace(/^@+/, "");
+              const cCol = batchCustomCol;
+              const cVal = batchCustomVal.trim();
+              modifyMany(unlocked, (m) => ({
+                ...m,
+                ...(subj ? { subject: subj } : {}),
+                ...(cc ? { costCode: cc } : {}),
+                ...(assignee
+                  ? {
+                      punch: {
+                        ...(m.punch ?? { status: "open" as const }),
+                        assignee,
+                      },
+                    }
+                  : {}),
+                ...(cCol && cVal
+                  ? { custom: { ...(m.custom ?? {}), [cCol]: cVal } }
+                  : {}),
+              }));
+              setBatchSubject("");
+              setBatchCostCode("");
+              setBatchAssignee("");
+              setBatchCustomVal("");
+            }}
+          >
+            Apply Batch
+          </button>
+          <span className="pnl-row-wrap" data-testid="mk-suite-jumps">
+            <button
+              type="button"
+              className="tool"
+              disabled={!activeDocId || selection.length === 0}
+              onClick={() => {
+                const first = markups.find((m) => selected.has(m.id));
+                if (first) void openMarkupInDraft(first);
+              }}
+            >
+              Draft
+            </button>
+            <button
+              type="button"
+              className="tool"
+              disabled={!activeDocId || selection.length === 0}
+              onClick={() => {
+                const first = markups.find((m) => selected.has(m.id));
+                if (first) sendMarkupToSequence(first);
+              }}
+            >
+              Sequence
+            </button>
+          </span>
         </div>
       )}
       {bomOpen && (

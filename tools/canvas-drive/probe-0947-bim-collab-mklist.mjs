@@ -254,6 +254,21 @@ await page.waitForTimeout(150);
 const page0Count = await page.locator("tbody tr[data-markup-id]").count();
 d.check(page0Count === 2, `This Page chip filters table to 2 rows on page 1 (got ${page0Count})`);
 
+// Verify Ctrl+A inside .mk-list selects only the 2 filtered rows, not the hidden page-2 markup.
+await page.locator(".mk-list").focus();
+await page.keyboard.press("Control+a");
+await page.waitForTimeout(150);
+const ctrlASelection = await page.evaluate(async () => {
+  const { useDocumentsStore } = await import("/src/state/documentsStore.ts");
+  const { useSceneStore } = await import("/src/state/sceneStore.ts");
+  const docId = useDocumentsStore.getState().activeDocId;
+  return [...(useSceneStore.getState().scenes[docId]?.selection ?? [])].sort();
+});
+d.check(
+  ctrlASelection.length === 2 && ctrlASelection[0] === "w6-p0-a" && ctrlASelection[1] === "w6-p0-b",
+  `Ctrl+A selects only filtered rows (${ctrlASelection.join(",")})`,
+);
+
 await thisPageChip.click();
 await page.waitForTimeout(150);
 const allCount = await page.locator("tbody tr[data-markup-id]").count();

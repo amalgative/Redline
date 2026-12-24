@@ -64,6 +64,8 @@ export interface Model3DPin {
   notes?: string;
   status: "open" | "resolved";
   pos: Point3;
+  cameraDirection?: Point3;
+  cameraFov?: number;
   elementId?: string;
   elementName?: string;
   linkedMarkupId?: string;
@@ -72,6 +74,8 @@ export interface Model3DPin {
   snapshotDataUrl?: string;
   createdAt: number;
   author?: string;
+  priority?: string;
+  assignedTo?: string;
   comments?: Model3DPinComment[];
 }
 
@@ -380,6 +384,16 @@ export function sanitizeModel3DState(raw: unknown): Model3DPersistedState | unde
         ...(typeof p.viewpointId === "string" && p.viewpointId ? { viewpointId: p.viewpointId } : {}),
         ...(typeof p.snapshotDataUrl === "string" && p.snapshotDataUrl.startsWith("data:image/") ? { snapshotDataUrl: p.snapshotDataUrl } : {}),
         ...(typeof p.author === "string" && p.author ? { author: p.author } : {}),
+        ...(typeof p.priority === "string" && p.priority ? { priority: p.priority } : {}),
+        ...(typeof p.assignedTo === "string" && p.assignedTo ? { assignedTo: p.assignedTo } : {}),
+        ...(Array.isArray(p.cameraDirection) &&
+        p.cameraDirection.length === 3 &&
+        p.cameraDirection.every((n) => typeof n === "number" && Number.isFinite(n))
+          ? { cameraDirection: [p.cameraDirection[0], p.cameraDirection[1], p.cameraDirection[2]] as Point3 }
+          : {}),
+        ...(typeof p.cameraFov === "number" && Number.isFinite(p.cameraFov) && p.cameraFov > 0 && p.cameraFov < 180
+          ? { cameraFov: p.cameraFov }
+          : {}),
         ...(comments.length > 0 ? { comments } : {}),
       });
     }

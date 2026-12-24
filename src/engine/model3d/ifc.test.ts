@@ -364,6 +364,46 @@ test("readIfc maps Draft v0.9.22 Pset_AmalgativeMep and Pset_AmalgativeFamily ke
   assert.equal(table.properties.ConnectorCount, 2);
 });
 
+test("maps Draft v0.9.23 IFC4 MEP ports, connected port counts, SectionProfile, and NominalSizeMm", () => {
+  const text =
+    "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');\n" +
+    "FILE_NAME('ports.ifc','2026-12-24',(''),(''),'Draft','Draft','');\n" +
+    "FILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n" +
+    "#1=IFCPROJECT('0000000000000000000001',$,'Proj',$,$,$,$,$,$);\n" +
+    "#2=IFCBUILDINGSTOREY('0000000000000000000002',$,'L1',$,$,$,$,$,.ELEMENT.,0.);\n" +
+    "#3=IFCRELAGGREGATES('0000000000000000000003',$,$,$,#1,(#2));\n" +
+    "#4=IFCPIPESEGMENT('0000000000000000000004',$,'CW Pipe A',$,$,$,$,'P1',$);\n" +
+    "#5=IFCPIPESEGMENT('0000000000000000000005',$,'CW Pipe B',$,$,$,$,'P2',$);\n" +
+    "#6=IFCDISTRIBUTIONPORT('0000000000000000000006',$,'Port A1',$,$,$,$,.NOTDEFINED.,.SINK.);\n" +
+    "#7=IFCDISTRIBUTIONPORT('0000000000000000000007',$,'Port A2',$,$,$,$,.NOTDEFINED.,.SOURCE.);\n" +
+    "#8=IFCDISTRIBUTIONPORT('0000000000000000000008',$,'Port B1',$,$,$,$,.NOTDEFINED.,.SINK.);\n" +
+    "#9=IFCRELCONNECTSPORTTOELEMENT('0000000000000000000009',$,$,$,#6,#4);\n" +
+    "#10=IFCRELCONNECTSPORTTOELEMENT('0000000000000000000010',$,$,$,#7,#4);\n" +
+    "#11=IFCRELCONNECTSPORTTOELEMENT('0000000000000000000011',$,$,$,#8,#5);\n" +
+    "#12=IFCRELCONNECTSPORTS('0000000000000000000012',$,$,$,#7,#8,$);\n" +
+    "#13=IFCPROPERTYSINGLEVALUE('System',$,IFCLABEL('cold_water'),$);\n" +
+    "#14=IFCPROPERTYSINGLEVALUE('SectionProfile',$,IFCLABEL('round'),$);\n" +
+    "#15=IFCPROPERTYSINGLEVALUE('NominalSizeMm',$,IFCREAL(50.),$);\n" +
+    "#16=IFCPROPERTYSET('0000000000000000000016',$,'Pset_AmalgativeMep',$,(#13,#14,#15));\n" +
+    "#17=IFCRELDEFINESBYPROPERTIES('0000000000000000000017',$,$,$,(#4,#5),#16);\n" +
+    "#18=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000018',$,$,$,(#4,#5),#2);\n" +
+    "ENDSEC;\nEND-ISO-10303-21;\n";
+
+  const r = readIfc(new TextEncoder().encode(text));
+  assert.ok(r.ok, r.ok ? "" : r.reason);
+
+  const pipeA = find(r.roots, "CW Pipe A");
+  assert.equal(pipeA.properties.PortCount, 2);
+  assert.equal(pipeA.properties.ConnectedPorts, 1);
+  assert.equal(pipeA.properties.SectionProfile, "round");
+  assert.equal(pipeA.properties.NominalSizeMm, 50);
+  assert.equal(pipeA.properties.MepSizeMm, "Ø50 mm");
+
+  const pipeB = find(r.roots, "CW Pipe B");
+  assert.equal(pipeB.properties.PortCount, 1);
+  assert.equal(pipeB.properties.ConnectedPorts, 1);
+});
+
 /** The one node with this label, anywhere in the tree. */
 function find(roots: readonly BimNode[], label: string): BimNode {
   const hits = flattenNodes(roots).filter(({ node }) => node.label === label);

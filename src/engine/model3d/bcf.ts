@@ -138,7 +138,12 @@ export function exportPinsToBcfZip(
       `    <CreationDate>${escapeXml(createdIso)}</CreationDate>`,
       `    <CreationAuthor>${escapeXml(pin.author || "Redline")}</CreationAuthor>`,
       `    <Description>${escapeXml(descParts.join(" | "))}</Description>`,
-      ...(bcfVer === "3.0" ? [`    <Priority>Normal</Priority>`, `    <AssignedTo>${escapeXml(pin.author || "Unassigned")}</AssignedTo>`] : []),
+      ...(bcfVer === "3.0"
+        ? [
+            `    <Priority>${escapeXml(pin.priority || "Normal")}</Priority>`,
+            `    <AssignedTo>${escapeXml(pin.assignedTo || pin.author || "Unassigned")}</AssignedTo>`,
+          ]
+        : []),
       "  </Topic>",
       ...(commentXml ? [commentXml] : []),
       `  <Viewpoints Guid="${escapeXml(vpGuid)}">`,
@@ -229,11 +234,15 @@ export async function importPinsFromBcfZip(bytes: Uint8Array): Promise<Model3DPi
     const comments = parseBcfComments(rec.markup);
     const desc = tagText(rec.markup, "Description") || comments[0]?.text;
     const author = tagText(rec.markup, "CreationAuthor");
+    const priority = tagText(rec.markup, "Priority");
+    const assignedTo = tagText(rec.markup, "AssignedTo");
     const refLink = tagText(rec.markup, "ReferenceLink");
     const createdStr = tagText(rec.markup, "CreationDate");
     const createdAt = createdStr && !Number.isNaN(Date.parse(createdStr)) ? Date.parse(createdStr) : Date.now();
 
     let pos: [number, number, number] = [0, 0, 0];
+    let cameraDirection: [number, number, number] | undefined;
+    let cameraFov: number | undefined;
     let elementId: string | undefined;
     if (rec.viewpoint) {
       const vpBlock = /<CameraViewpoint>([\s\S]*?)<\/CameraViewpoint>/i.exec(rec.viewpoint)?.[1] ?? "";
@@ -242,6 +251,19 @@ export async function importPinsFromBcfZip(bytes: Uint8Array): Promise<Model3DPi
       const zBcf = Number(tagText(vpBlock, "Z") ?? "0") || 0;
       // BCF Z-up -> Three.js Y-up
       pos = [x, zBcf, -yBcf];
+      const dirBlock = /<CameraDirection>([\s\S]*?)<\/CameraDirection>/i.exec(rec.viewpoint)?.[1];
+      if (dirBlock) {
+        const dx = Number(tagText(dirBlock, "X") ?? "0");
+        const dyBcf = Number(tagText(dirBlock, "Y") ?? "0");
+        const dzBcf = Number(tagText(dirBlock, "Z") ?? "0");
+        if (Number.isFinite(dx) && Number.isFinite(dyBcf) && Number.isFinite(dzBcf) && Math.hypot(dx, dyBcf, dzBcf) > 1e-6) {
+          cameraDirection = [dx, dzBcf, -dyBcf];
+        }
+      }
+      const fovRaw = Number(tagText(rec.viewpoint, "FieldOfView"));
+      if (Number.isFinite(fovRaw) && fovRaw > 0 && fovRaw < 180) {
+        cameraFov = fovRaw;
+      }
       const compId = /IfcGuid="([^"]+)"/i.exec(rec.viewpoint)?.[1];
       if (compId) elementId = compId;
     }
@@ -252,8 +274,12 @@ export async function importPinsFromBcfZip(bytes: Uint8Array): Promise<Model3DPi
       ...(desc ? { notes: desc } : {}),
       status: /closed|resolved/i.test(statusRaw) ? "resolved" : "open",
       pos,
+      ...(cameraDirection ? { cameraDirection } : {}),
+      ...(cameraFov !== undefined ? { cameraFov } : {}),
       ...(elementId ? { elementId } : {}),
       ...(author ? { author } : {}),
+      ...(priority ? { priority } : {}),
+      ...(assignedTo ? { assignedTo } : {}),
       ...(comments.length > 0 ? { comments } : {}),
       createdAt,
     });

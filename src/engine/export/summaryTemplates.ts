@@ -4,7 +4,7 @@ import type { MarkupCustomColumn } from "../settings/schema";
 export type SummaryFormat = "pdf" | "csv" | "xlsx";
 
 /** Grouping modes shared between PDF, CSV, and Spreadsheet (.xlsx) reports. */
-export type SummaryGroupBy = "page" | "subject" | "author" | "space" | "layer" | "none";
+export type SummaryGroupBy = "page" | "subject" | "author" | "space" | "layer" | "costCode" | "none";
 
 /** Configurable report column identifiers. */
 export type SummaryColumnId =
@@ -16,6 +16,7 @@ export type SummaryColumnId =
   | "page"
   | "space"
   | "layer"
+  | "costCode"
   | "status"
   | "measurement"
   | "comments";
@@ -29,6 +30,7 @@ export const ALL_SUMMARY_COLUMNS: readonly { id: SummaryColumnId; label: string 
   { id: "page", label: "Page" },
   { id: "space", label: "Space" },
   { id: "layer", label: "Layer" },
+  { id: "costCode", label: "Cost Code" },
   { id: "status", label: "Status" },
   { id: "measurement", label: "Measurement" },
   { id: "comments", label: "Comments" },

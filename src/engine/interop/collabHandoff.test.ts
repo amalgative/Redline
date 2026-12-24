@@ -226,3 +226,39 @@ test("parseCollabHandoffUrl parses sign_request deep links and ignores mail_thre
     "amalgative://open?kind=mail_thread&id=thr-1",
   );
 });
+
+test("parseCollabHandoffUrl unwraps a single-level ?open= wrapper URL", () => {
+  const wrapped =
+    "https://redline.amalgative.com/?open=" +
+    encodeURIComponent("amalgative://open?kind=planroom&id=pr-42&code=ROOM-42&label=Permit");
+  assert.deepEqual(parseCollabHandoffUrl(wrapped), {
+    kind: "planroom",
+    server: "",
+    code: "ROOM-42",
+    resourceId: "pr-42",
+    doc: "Permit",
+  });
+
+  const wrappedWeb =
+    "https://redline.amalgative.com/?open=" +
+    encodeURIComponent("https://collab.firm.example/open/resource?kind=huddle&id=hu-7&label=MEP");
+  assert.deepEqual(parseCollabHandoffUrl(wrappedWeb), {
+    kind: "huddle",
+    server: "https://collab.firm.example",
+    code: "hu-7",
+    resourceId: "hu-7",
+    doc: "MEP",
+  });
+
+  // Depth guard: double-wrapped ?open= must NOT recurse past 1 hop.
+  const doubleWrapped =
+    "https://redline.amalgative.com/?open=" +
+    encodeURIComponent(wrapped);
+  assert.equal(parseCollabHandoffUrl(doubleWrapped), null);
+
+  // Non-allowlisted scheme is rejected.
+  assert.equal(
+    parseCollabHandoffUrl("https://redline.amalgative.com/?open=" + encodeURIComponent("javascript:alert(1)")),
+    null,
+  );
+});

@@ -22,6 +22,40 @@ export const ServerAuthConfigSchema = z
   .passthrough();
 export type ServerAuthConfig = z.infer<typeof ServerAuthConfigSchema>;
 
+export const ServerServicesSchema = z
+  .object({
+    redline: z.boolean().optional(),
+    draft: z.boolean().optional(),
+    sequence: z.boolean().optional(),
+    mailDav: z.boolean().optional(),
+    mailShares: z.boolean().optional(),
+    mailAutoReply: z.boolean().optional(),
+    mcp: z.boolean().optional(),
+    pkiRelay: z.boolean().optional(),
+  })
+  .passthrough();
+export type ServerServices = z.infer<typeof ServerServicesSchema>;
+export type ServerServiceKey =
+  | "redline"
+  | "draft"
+  | "sequence"
+  | "mailDav"
+  | "mailShares"
+  | "mailAutoReply"
+  | "mcp"
+  | "pkiRelay";
+
+const SERVICE_SHORT_LABELS: Record<ServerServiceKey, string> = {
+  redline: "Redline",
+  draft: "Draft",
+  sequence: "Sequence",
+  mailDav: "Mail DAV",
+  mailShares: "Mail Shares",
+  mailAutoReply: "Auto-Reply",
+  mcp: "MCP",
+  pkiRelay: "PKI Relay",
+};
+
 export const ServerInfoSchema = z
   .object({
     name: z.string().optional(),
@@ -29,6 +63,7 @@ export const ServerInfoSchema = z
     license: z.string().optional(),
     adminConfigured: z.boolean().optional(),
     connectUri: z.string().optional(),
+    services: ServerServicesSchema.optional(),
     pkiRelay: z.object({ enabled: z.boolean() }).passthrough().optional(),
     mdns: z.object({ enabled: z.boolean(), service: z.string().optional() }).passthrough().optional(),
     resumableUploads: z
@@ -120,6 +155,28 @@ export function describeCloudCapabilities(info: ServerInfo | null | undefined): 
   return out;
 }
 
+/** Check whether a Server v0.2.17+ live-toggled service is enabled on this server. */
+export function isServerServiceEnabled(
+  info: ServerInfo | null | undefined,
+  key: ServerServiceKey,
+): boolean {
+  const flag = info?.services?.[key];
+  if (typeof flag === "boolean") return flag;
+  if (key === "pkiRelay") return info?.pkiRelay?.enabled === true;
+  return true;
+}
+
+/** Return short labels for services explicitly disabled on Server v0.2.17+ `/info`. */
+export function disabledServerServices(info: ServerInfo | null | undefined): string[] {
+  const svcs = info?.services;
+  if (!svcs) return [];
+  const out: string[] = [];
+  for (const key of Object.keys(SERVICE_SHORT_LABELS) as ServerServiceKey[]) {
+    if (svcs[key] === false) out.push(SERVICE_SHORT_LABELS[key]);
+  }
+  return out;
+}
+
 export const ServerAuthSessionSchema = z
   .object({
     id: z.string().min(1),
@@ -189,7 +246,14 @@ const OidcStartResponseSchema = z
 
 function errorFrom(json: unknown, status: number, fallback: string): { reason: string; message: string } {
   if (json && typeof json === "object") {
-    const obj = json as { error?: unknown; reason?: unknown; message?: unknown };
+    const obj = json as { error?: unknown; reason?: unknown; message?: unknown; service?: unknown };
+    if (status === 503 && obj.error === "service disabled") {
+      const svc = typeof obj.service === "string" && obj.service.trim() ? obj.service.trim() : "";
+      return {
+        reason: "service_disabled",
+        message: svc ? `Service disabled on server (${svc}).` : "Service disabled on server.",
+      };
+    }
     const msg =
       typeof obj.message === "string" && obj.message.trim()
         ? obj.message

@@ -819,9 +819,12 @@ export function StatusBar() {
                   },
                 })),
                 {
-                  label: "Calibrate (Measure Two Points)…",
+                  label: t("status.calibrateTwoPoints"),
                   separatorBefore: true,
-                  onClick: () => useSceneStore.getState().setActiveTool("setscale"),
+                  onClick: () => {
+                    useSceneStore.getState().setActiveTool("setscale");
+                    useAppStore.getState().setNotice(t("status.calibrateNotice"));
+                  },
                 },
                 ...(pageCal
                   ? [
@@ -952,7 +955,10 @@ export function StatusBar() {
               setCadMenu({ x: r.left, y: r.top });
             }}
           >
-            {t("status.cadAids")} ▾
+            {(() => {
+              const cadActiveCount = (snapOn ? 1 : 0) + (orthoOn ? 1 : 0) + (polarOn ? 1 : 0) + (otrackOn ? 1 : 0);
+              return `${t("status.cadAids")}${cadActiveCount > 0 ? ` (${cadActiveCount})` : ""} ▾`;
+            })()}
           </button>
         </Tooltip>
         {cadMenu && (

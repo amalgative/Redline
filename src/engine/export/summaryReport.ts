@@ -36,6 +36,8 @@ export interface SummaryOptions {
   /** Include markups with no comment text. A review report usually wants only
    *  the ones somebody wrote on; a takeoff wants all of them. */
   onlyWithComments: boolean;
+  /** Limit report output to currently selected markups when any are selected. */
+  selectedOnly?: boolean;
   /** Report title; falls back to the document name. */
   title: string;
   /** Append attached markup site photos to the PDF summary (default: true). */
@@ -92,6 +94,7 @@ export interface SummaryRow {
   color?: string;
   space?: string;
   layer?: string;
+  costCode?: string;
   replies?: number;
   lastActivity?: string;
   customValues?: { name: string; value: string }[];
@@ -167,6 +170,7 @@ export function buildSummary(
       ...(m.status ? { status: m.status } : {}),
       ...(opts.spaceOf ? (() => { const sp = opts.spaceOf(m); return sp ? { space: sp } : {}; })() : {}),
       ...(opts.layerOf ? (() => { const ly = opts.layerOf(m); return ly ? { layer: ly } : {}; })() : {}),
+      ...(m.costCode?.trim() ? { costCode: m.costCode.trim() } : {}),
       ...(customValues.length ? { customValues } : {}),
       ...(m.photos?.length ? { photos: m.photos } : {}),
       ...(m.audioNotes?.length ? { audioNotes: m.audioNotes } : {}),
@@ -186,6 +190,8 @@ export function buildSummary(
         return r.space || "(no space)";
       case "layer":
         return r.layer || "(no layer)";
+      case "costCode":
+        return r.costCode || "(no cost code)";
       case "none":
         return "";
     }
@@ -285,6 +291,7 @@ function detailOf(r: SummaryRow, visibleCols?: ReadonlySet<SummaryColumnId>): st
   if (show("status") && r.status) parts.push(`Status: ${r.status}`);
   if (show("space") && r.space) parts.push(`Space: ${r.space}`);
   if (show("layer") && r.layer) parts.push(`Layer: ${r.layer}`);
+  if (show("costCode") && r.costCode) parts.push(`Cost Code: ${r.costCode}`);
   if (r.color) parts.push(`Colour: ${r.color}`);
   if (r.replies !== undefined) parts.push(`${r.replies} repl${r.replies === 1 ? "y" : "ies"}`);
   if (r.lastActivity) parts.push(`Last activity: ${r.lastActivity}`);

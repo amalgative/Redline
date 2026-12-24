@@ -94,6 +94,7 @@ const COLUMN_LABEL_MAP: Record<SummaryColumnId, string> = {
   page: "Page",
   space: "Space",
   layer: "Layer",
+  costCode: "Cost Code",
   status: "Status",
   measurement: "Measurement",
   comments: "Comments",
@@ -114,6 +115,7 @@ function columnValueFor(
     case "page": return row.page;
     case "space": return opts.spaceOf ? opts.spaceOf(m) : "";
     case "layer": return opts.layerOf ? opts.layerOf(m) : "";
+    case "costCode": return m.costCode ?? "";
     case "status": return row.status;
     case "measurement": return opts.measurementOf ? opts.measurementOf(m) : "";
     case "comments": return row.comments;
