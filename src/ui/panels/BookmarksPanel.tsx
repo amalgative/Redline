@@ -528,12 +528,12 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
 
   const exportMenuItems: ContextMenuItem[] = [
     {
-      label: "Export Outline (Markdown)…",
+      label: tr("bmk.exportMarkdown"),
       disabled: !outline?.length,
       onClick: () => void exportOutline("markdown"),
     },
     {
-      label: "Export Outline (CSV)…",
+      label: tr("bmk.exportCsv"),
       disabled: !outline?.length,
       onClick: () => void exportOutline("csv"),
     },
@@ -572,7 +572,7 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
           aria-label="Close bookmark audit"
           onClick={() => setAuditReport(null)}
         >
-          Close
+          {tr("bmk.close")}
         </button>
       </div>
       {auditReport.findings.map((f, idx) => {
@@ -701,7 +701,7 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
           disabled={!activeDocId}
           title="Audit bookmarks for blank titles, missing targets, out-of-range pages, and duplicates"
         >
-          Audit
+          {tr("bmk.audit")}
         </button>
         <button
           className="tool"
@@ -713,7 +713,7 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
           disabled={!activeDocId}
           title="Export bookmark outline as Markdown/CSV or generate from page labels"
         >
-          Export ▾
+          {tr("bmk.export")}
         </button>
         <button
           className="tool"

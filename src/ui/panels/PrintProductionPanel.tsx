@@ -89,7 +89,8 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
   const [plates, setPlates] = useState<PlateVisibility>({ c: true, m: true, y: true, k: true });
   const [overprintSim, setOverprintSim] = useState(false);
   const [tacHeatmap, setTacHeatmap] = useState(false);
-  const [trapOverlay, setTrapOverlay] = useState(false);
+  const [trapOverlay, setTrapOverlay] = useState(() => useAppStore.getState().trapOverlay.enabled);
+  const [trapThreshold, setTrapThreshold] = useState<number>(() => useAppStore.getState().trapOverlay.thresholdPct);
   const [trapRisk, setTrapRisk] = useState<TrapRiskReport | null>(null);
   const [sampledPixels, setSampledPixels] = useState<{ rgba: Uint8ClampedArray; width: number; height: number } | null>(null);
   const [cursorInk, setCursorInk] = useState<{ c: number; m: number; y: number; k: number; tac: number } | null>(null);
@@ -146,7 +147,7 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
       highlightTacLimit: tacHeatmap ? tacLimit : null,
     });
     if (trapOverlay) {
-      const trap = renderTrapOverlayRgba(sampledPixels.rgba, sampledPixels.width, sampledPixels.height);
+      const trap = renderTrapOverlayRgba(sampledPixels.rgba, sampledPixels.width, sampledPixels.height, trapThreshold);
       for (let off = 0; off < rendered.length; off += 4) {
         const ta = (trap[off + 3] ?? 0) / 255;
         if (ta > 0) {
@@ -158,7 +159,7 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
     }
     const imgData = new ImageData(new Uint8ClampedArray(rendered), sampledPixels.width, sampledPixels.height);
     ctx.putImageData(imgData, 0, 0);
-  }, [sampledPixels, plates, overprintSim, tacHeatmap, trapOverlay, tacLimit]);
+  }, [sampledPixels, plates, overprintSim, tacHeatmap, trapOverlay, trapThreshold, tacLimit]);
 
   const toExactBuf = (u8: Uint8Array): ArrayBuffer => {
     const copy = new Uint8Array(u8.byteLength);
@@ -194,7 +195,7 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
       const img = ctx.getImageData(0, 0, w, h);
       setSampledPixels({ rgba: new Uint8ClampedArray(img.data), width: w, height: h });
       setInk(analyzeInkCoverage(img.data, w, h, tacLimit));
-      setTrapRisk(analyzeTrapAndKnockoutRisks(img.data, w, h));
+      setTrapRisk(analyzeTrapAndKnockoutRisks(img.data, w, h, trapThreshold));
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
     } finally {
@@ -308,7 +309,7 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
       </div>
       <div className="pnl-body">
         <div className="pnl-section" data-testid="pp-output-preview">
-          <div className="pnl-subhead">Output Preview</div>
+          <div className="pnl-subhead">{tr("pp.outputPreview")}</div>
           <div className="pp-mode-grid">
             {PREVIEW_MODES.map((m) => (
               <button
@@ -329,7 +330,7 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
         </div>
 
         <div className="pnl-section" data-testid="pp-ink-coverage">
-          <div className="pnl-subhead">Ink Coverage &amp; TAC</div>
+          <div className="pnl-subhead">{tr("pp.inkCoverage")}</div>
           <div className="pnl-field">
             <span>TAC Warning Limit</span>
             <Select<string>
@@ -355,7 +356,7 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
             data-testid="pp-analyze-ink"
             onClick={() => void analyzeActivePage()}
           >
-            {busy ? "Analyzing…" : "Analyze Active Page"}
+            {busy ? tr("pp.analyzing") : tr("pp.analyzeActivePage")}
           </button>
           {ink && (
             <div className="pp-ink-list" data-testid="pp-ink-results">
@@ -388,7 +389,7 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
             </div>
           )}
           <div data-testid="pp-separations" className="pnl-sep-grid">
-            <div className="pnl-subhead">Plates, Overprint &amp; TAC Heatmap</div>
+            <div className="pnl-subhead">{tr("pp.separations")}</div>
             <div className="pnl-row-wrap">
               {(["c", "m", "y", "k"] as const).map((ch) => (
                 <label key={ch} className="pnl-check">
@@ -409,7 +410,7 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
                 checked={overprintSim}
                 onChange={(e) => setOverprintSim(e.target.checked)}
               />
-              Overprint black ink simulation
+              {tr("pp.overprintSim")}
             </label>
             <label className="pnl-check">
               <input
@@ -429,10 +430,34 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
                 type="checkbox"
                 data-testid="pp-trap-heatmap-toggle"
                 checked={trapOverlay}
-                onChange={(e) => setTrapOverlay(e.target.checked)}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setTrapOverlay(next);
+                  useAppStore.getState().setTrapOverlay({ enabled: next, thresholdPct: trapThreshold });
+                }}
               />
               {tr("pp.trapOverlay")}
             </label>
+            <div className="pnl-field" data-testid="pp-trap-threshold">
+              <span>{tr("pp.trapSensitivity")}</span>
+              <Select<string>
+                value={String(trapThreshold)}
+                ariaLabel={tr("pp.trapSensitivity")}
+                options={[
+                  { value: "60", label: "60% (Strict)" },
+                  { value: "85", label: "85% (Standard)" },
+                  { value: "120", label: "120% (Relaxed)" },
+                ]}
+                onChange={(v) => {
+                  const next = Number(v) || 85;
+                  setTrapThreshold(next);
+                  useAppStore.getState().setTrapOverlay({ thresholdPct: next });
+                  if (sampledPixels) {
+                    setTrapRisk(analyzeTrapAndKnockoutRisks(sampledPixels.rgba, sampledPixels.width, sampledPixels.height, next));
+                  }
+                }}
+              />
+            </div>
             {trapRisk && (
               <div className="pp-box-row" data-testid="pp-trap-summary">
                 <span>{tr("pp.trapRisk")}</span>
@@ -491,7 +516,7 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
         </div>
 
         <div className="pnl-section" data-testid="pp-ink-manager">
-          <div className="pnl-subhead">Spot Inks &amp; Overprint States</div>
+          <div className="pnl-subhead">{tr("pp.spotInks")}</div>
           {!boxes ? (
             <p className="pnl-note">Open a document to inspect spot ink separations and overprint states.</p>
           ) : (
@@ -604,7 +629,7 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
         </div>
 
         <div className="pnl-section" data-testid="pp-batch-pdfa-section">
-          <div className="pnl-subhead">Batch PDF/A Conversion</div>
+          <div className="pnl-subhead">{tr("pp.batchPdfa")}</div>
           <div className="pnl-btnrow pnl-btnrow--wrap">
             <input
               ref={batchPdfaInputRef}
@@ -714,7 +739,7 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
         </div>
 
         <div className="pnl-section">
-          <div className="pnl-subhead">Prepress Tools</div>
+          <div className="pnl-subhead">{tr("pp.prepressTools")}</div>
           <div className="pnl-btnrow pnl-btnrow--wrap">
             <button type="button" className="pnl-btn2 pnl-btn2--sm" disabled={!docId} onClick={() => shell.preflightDocument()}>
               Preflight…

@@ -1,3 +1,4 @@
+import { useT } from "../useT";
 import {
   SLOPE_UNITS,
   convertSlope,
@@ -72,6 +73,7 @@ interface MItem {
 }
 
 export function MeasurementsPanel({ api }: { api: DockviewPanelApi }) {
+  const tr = useT();
   const wrapRef = useRef<HTMLDivElement>(null);
   const orientation = useDockOrientation(api, wrapRef);
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
@@ -274,7 +276,7 @@ export function MeasurementsPanel({ api }: { api: DockviewPanelApi }) {
       </div>
       <div className="pnl-body">
         <section className="pnl-section">
-          <div className="pnl-subhead">Page Scale</div>
+          <div className="pnl-subhead">{tr("meas.pageScale")}</div>
           <div className="pnl-kv">
             <span>Page</span>
             <span>
@@ -440,7 +442,7 @@ export function MeasurementsPanel({ api }: { api: DockviewPanelApi }) {
         </section>
 
         <section className="pnl-section">
-          <div className="pnl-subhead">Measurement Properties</div>
+          <div className="pnl-subhead">{tr("meas.properties")}</div>
           {!isMeasure || !selMarkup ? (
             <p className="pnl-note">Select a measurement to edit its properties.</p>
           ) : (
@@ -684,7 +686,7 @@ export function MeasurementsPanel({ api }: { api: DockviewPanelApi }) {
                 const lines = evaluateAssemblyForMarkup(asm, selMarkup, docCal ?? null);
                 return (
                   <div className="pnl-section" data-testid="measure-assembly-bom">
-                    <div className="pnl-subhead">Assembly BOM</div>
+                    <div className="pnl-subhead">{tr("meas.assemblyBom")}</div>
                     {lines.map((l) => (
                       <div className="pnl-kv" key={l.componentId}>
                         <span>{l.componentName}</span>

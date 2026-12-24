@@ -7,6 +7,8 @@ import { buildZip } from "../export/zipArchive";
 import {
   SUBMITTAL_PACKAGE_FORMAT,
   SUBMITTAL_PACKAGE_VERSION,
+  formatSubmittalPackageForReview,
+  formatSubmittalTransmittalNote,
   parseSubmittalManifest,
   parseSubmittalPackageZip,
 } from "./submittalPackage";
@@ -67,6 +69,26 @@ test("parseSubmittalPackageZip parses Draft v0.9.25 submittal bundle with .amspe
   assert.equal(parsed.specBook?.items[0]?.code, "03 30 00");
   assert.ok(parsed.quantityTakeoffCsv?.includes("Wall,12"));
   assert.ok(parsed.submittalLogCsv?.includes("03 30 00"));
+
+  const note = formatSubmittalTransmittalNote(parsed);
+  assert.match(note, /Riverfront Clinic \(26-104\)/);
+  assert.match(note, /Sheets \(2\): A1\.01, S1\.01/);
+  assert.match(note, /Submittal log entries: 1/);
+
+  const review = formatSubmittalPackageForReview(parsed);
+  assert.equal(review.pages, 1);
+  assert.match(review.text, /03 30 00/);
+  assert.match(review.text, /Cast-in-Place Concrete/);
+
+  const noSpecZip = buildZip([
+    { name: "manifest.json", data: ENC.encode(JSON.stringify({ ...manifest, counts: { ...manifest.counts, specItems: 0 } })) },
+    { name: "sheets-index.csv", data: ENC.encode("Number,Name,Viewports\nA1.01,Level 1,2\n") },
+  ]);
+  const noSpecParsed = await parseSubmittalPackageZip(noSpecZip);
+  const noSpecReview = formatSubmittalPackageForReview(noSpecParsed);
+  assert.equal(noSpecReview.pages, 1);
+  assert.match(noSpecReview.text, /Sheets Index:/);
+  assert.match(noSpecReview.text, /A1\.01: Level 1/);
 });
 
 test("parseSubmittalManifest rejects unknown format or version", () => {

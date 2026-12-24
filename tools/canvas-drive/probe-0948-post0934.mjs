@@ -128,6 +128,37 @@ const trapToggle = page.getByTestId("pp-trap-heatmap-toggle");
 d.check(await trapToggle.isVisible(), "Trap overlay toggle visible");
 await trapToggle.check();
 d.check(await trapToggle.isChecked(), "Trap overlay toggle checks cleanly");
+const trapStoreEnabled = await page.evaluate(async () => {
+  const { useAppStore } = await import("/src/state/store.ts");
+  return useAppStore.getState().trapOverlay.enabled;
+});
+d.check(trapStoreEnabled === true, "trapOverlay store syncs enabled=true for live viewport");
+const trapActionRes = await page.evaluate(async () => {
+  const { conductor } = await import("/src/engine/conductor/conductor.ts");
+  return await conductor.dispatch("prepress.analyzeTrap", {});
+});
+d.check(
+  Boolean(trapActionRes?.ok && typeof trapActionRes.result?.sampledEdges === "number"),
+  `prepress.analyzeTrap action succeeded (sampled=${trapActionRes?.result?.sampledEdges})`,
+);
+const inkActionRes = await page.evaluate(async () => {
+  const { conductor } = await import("/src/engine/conductor/conductor.ts");
+  return await conductor.dispatch("prepress.analyzeInk", {});
+});
+d.check(
+  Boolean(inkActionRes?.ok && typeof inkActionRes.result?.sampleCount === "number"),
+  `prepress.analyzeInk action succeeded (samples=${inkActionRes?.result?.sampleCount})`,
+);
+const auditAllRes = await page.evaluate(async () => {
+  const { conductor } = await import("/src/engine/conductor/conductor.ts");
+  return await conductor.dispatch("bookmark.auditAll", {});
+});
+d.check(
+  Boolean(auditAllRes?.ok && auditAllRes.result?.documentCount >= 1),
+  `bookmark.auditAll succeeded (docs=${auditAllRes?.result?.documentCount}, total=${auditAllRes?.result?.totalBookmarks})`,
+);
+const trapThreshBtn = page.getByTestId("pp-trap-threshold");
+d.check(await trapThreshBtn.isVisible(), "Trap sensitivity selector visible");
 
 /* ── 3. SubmittalBuilderDialog: Import Draft .zip ────────────────────────── */
 await page.evaluate(async () => {
@@ -185,5 +216,18 @@ const summaryText = await page.getByTestId("submittal-draft-summary").innerText(
 d.check(summaryText.includes("Civic Center Annex") && summaryText.includes(".amspec (1 item)"), `Draft summary rendered: "${summaryText}"`);
 const projVal = await page.getByTestId("submittal-project-input").inputValue();
 d.check(projVal === "Civic Center Annex", `Project title updated from Draft .zip: "${projVal}"`);
+const crossCheckBtn = page.getByTestId("submittal-draft-crosscheck-btn");
+d.check(await crossCheckBtn.isVisible(), "Cross-Check Spec in AI button visible when .amspec bundled");
+await crossCheckBtn.click();
+await page.waitForTimeout(250);
+d.check(
+  !(await page.getByTestId("submittal-builder-dialog").isVisible().catch(() => false)),
+  "SubmittalBuilderDialog closes after launching AI spec cross-check",
+);
+const aiSpecLabel = await page.evaluate(async () => {
+  const { useAiPanelStore } = await import("/src/state/aiPanelStore.ts");
+  return useAiPanelStore.getState().specLabel;
+});
+d.check(aiSpecLabel.includes("Civic Center Annex"), `AI panel specLabel seeded: "${aiSpecLabel}"`);
 
 d.report("Post-0.9.34 E2E — Bookmark Repair/Auto-TOC, Prepress Trap Overlay & Draft Submittal ZIP Import");

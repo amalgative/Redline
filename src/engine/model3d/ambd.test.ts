@@ -414,4 +414,22 @@ describe("Amalgative Draft .ambd BIM reader", () => {
     assert.equal(node.properties.ConnectorCount, 1);
     assert.equal(node.properties.Connectors, "plumbing(Ø40mm)");
   });
+
+  it("preserves Draft 1a65b18c studios metadata on root node", () => {
+    const doc = {
+      version: 2,
+      name: "Studios Model",
+      levels: [{ id: "l1", name: "Level 1", elevation: 0 }],
+      elements: [{ id: "e1", name: "Column", category: "column", level: "l1", location: { kind: "point", point: { x: 0, y: 0 } } }],
+      studios: {
+        mep: { runs: [] },
+        coordination: { statuses: {} },
+      },
+    };
+    const res = readAmbd(new TextEncoder().encode(JSON.stringify(doc)));
+    assert.equal(res.ok, true);
+    if (!res.ok) return;
+    assert.deepEqual(res.studioKeys, ["coordination", "mep"]);
+    assert.equal(res.roots[0]?.properties.Studios, "coordination, mep");
+  });
 });

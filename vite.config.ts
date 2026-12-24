@@ -50,6 +50,24 @@ export default defineConfig(async () => ({
             return "engine-suite";
           }
           if (
+            (id.includes("/src/engine/sign/") || id.includes("\\src\\engine\\sign\\")) &&
+            /[/\\]sign[/\\](webPdfSign|webRevocation|webDss|webPkcs12|webIdStore|signAppearance)\.ts$/.test(id)
+          ) {
+            return "engine-web-sign";
+          }
+          if (
+            (id.includes("/src/engine/export/") || id.includes("\\src\\engine\\export\\")) &&
+            /[/\\]export[/\\](exportOffice|exportOfficeXml)\.ts$/.test(id)
+          ) {
+            return "engine-office";
+          }
+          if (
+            (id.includes("/src/engine/model3d/") || id.includes("\\src\\engine\\model3d\\")) &&
+            !/[/\\]model3d[/\\](window|section|embed|embedded|camera)\.ts$/.test(id)
+          ) {
+            return "engine-model3d";
+          }
+          if (
             id.includes("/src/engine/export/") || id.includes("\\src\\engine\\export\\") ||
             id.includes("/src/engine/forms/") || id.includes("\\src\\engine\\forms\\") ||
             id.includes("/src/engine/sign/") || id.includes("\\src\\engine\\sign\\") ||

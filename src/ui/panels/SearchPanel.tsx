@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "../useT";
 import { PanelTitle } from "./PanelTitle";
 import { revealOnPage } from "../../engine/viewport/revealOnPage";
 import type { DockviewPanelApi } from "dockview-react";
@@ -142,6 +143,7 @@ const COUNT_STYLE_OPTIONS: { value: CountStyle; label: string }[] = [
 const TAKEOFF_COUNT_PRESETS = TAKEOFF_TOOLS.filter((t) => t.baseTool === "count");
 
 export function SearchPanel({ api }: { api: DockviewPanelApi }) {
+  const tr = useT();
   const wrapRef = useRef<HTMLDivElement>(null);
   const orientation = useDockOrientation(api, wrapRef);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -1093,7 +1095,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
 
           <div className="pnl-toolbar">
             <button className="tool" onClick={pickSymbol} disabled={!activeDocId}>
-              Select an Area
+              {tr("search.selectArea")}
             </button>
             <button
               className={`tool${showColors && visual.color ? " sel" : ""}`}
@@ -1108,7 +1110,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
               Adjust Colors
             </button>
             <button className="tool" onClick={reset} disabled={status === "idle" && !visualResults.length}>
-              Clear
+              {tr("search.clear")}
             </button>
             <button className="btn" onClick={startVisual} disabled={!template || status === "running"}>
               Search
@@ -1239,7 +1241,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                   className="pnl-search-input"
                   value={countSubject}
                   onChange={(e) => setCountSubject(e.target.value)}
-                  placeholder="Visual search"
+                  placeholder={tr("search.visualPlaceholder")}
                 />
               </label>
               <label title="Optional Markups List Label">

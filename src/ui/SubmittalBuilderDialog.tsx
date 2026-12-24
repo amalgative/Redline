@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { parseStudioBrandBundle } from "../engine/interop/studioBrand";
-import { parseSubmittalPackageZip, type ParsedSubmittalPackage } from "../engine/interop/submittalPackage";
+import {
+  formatSubmittalPackageForReview,
+  formatSubmittalTransmittalNote,
+  parseSubmittalPackageZip,
+  type ParsedSubmittalPackage,
+} from "../engine/interop/submittalPackage";
+import { useAiPanelStore } from "../state/aiPanelStore";
 import {
   OM_CATEGORY_LABELS,
   buildSubmittalPackage,
@@ -261,6 +267,7 @@ export function SubmittalBuilderDialog({ open, initialMode = "submittal", onDone
                     setDraftSummary(pkg);
                     if (pkg.manifest.projectName) setProjectTitle(pkg.manifest.projectName);
                     if (pkg.manifest.projectNumber) setSubmittalNumber(pkg.manifest.projectNumber);
+                    if (!txComments.trim()) setTxComments(formatSubmittalTransmittalNote(pkg));
                     onDone(
                       `Loaded Draft submittal package "${pkg.manifest.projectName || f.name}" (${pkg.sheets.length} sheet${pkg.sheets.length === 1 ? "" : "s"}, ${pkg.manifest.counts.specItems} spec item${pkg.manifest.counts.specItems === 1 ? "" : "s"}).`,
                     );
@@ -289,15 +296,38 @@ export function SubmittalBuilderDialog({ open, initialMode = "submittal", onDone
             </button>
           </div>
           {draftSummary && (
-            <div className="pnl-note" data-testid="submittal-draft-summary">
-              Draft package: <strong>{draftSummary.manifest.projectName || "Untitled"}</strong>
-              {" · "}
-              {draftSummary.sheets.length} sheet{draftSummary.sheets.length === 1 ? "" : "s"}
-              {" · "}
-              {draftSummary.manifest.counts.elements} element{draftSummary.manifest.counts.elements === 1 ? "" : "s"}
-              {draftSummary.specBook
-                ? ` · .amspec (${draftSummary.specBook.items.length} item${draftSummary.specBook.items.length === 1 ? "" : "s"})`
-                : ""}
+            <div className="pnl-note pnl-row-wrap" data-testid="submittal-draft-summary">
+              <span>
+                Draft package: <strong>{draftSummary.manifest.projectName || "Untitled"}</strong>
+                {" · "}
+                {draftSummary.sheets.length} sheet{draftSummary.sheets.length === 1 ? "" : "s"}
+                {" · "}
+                {draftSummary.manifest.counts.elements} element{draftSummary.manifest.counts.elements === 1 ? "" : "s"}
+                {draftSummary.specBook
+                  ? ` · .amspec (${draftSummary.specBook.items.length} item${draftSummary.specBook.items.length === 1 ? "" : "s"})`
+                  : ""}
+              </span>
+              {draftSummary.specBook && (
+                <button
+                  type="button"
+                  className="pnl-btn2 pnl-btn2--sm"
+                  data-testid="submittal-draft-crosscheck-btn"
+                  style={{ marginInlineStart: "auto" }}
+                  onClick={() => {
+                    const review = formatSubmittalPackageForReview(draftSummary);
+                    const aiStore = useAiPanelStore.getState();
+                    aiStore.setSpecInput(
+                      `${draftSummary.manifest.projectName || "Draft"} (.amspec)`,
+                      review.text,
+                    );
+                    bus.emit("panel:open", { id: "ai" });
+                    void aiStore.runSpecCrossCheck();
+                    onClose();
+                  }}
+                >
+                  {tr("submittal.crossCheckSpec")}
+                </button>
+              )}
             </div>
           )}
           <label className="frow">

@@ -994,4 +994,89 @@ export function registerDocumentAndExportActions(): void {
     params: z.object({ id: z.string().min(1).describe("The id from id.list.") }),
     handler: ({ id }) => idDelete(id),
   });
+
+  async function renderSheetPixelsForPrepress(
+    docId?: string,
+    pageArg?: number,
+  ): Promise<
+    | { ok: false; page: number; reason: string }
+    | { ok: true; page: number; data: Uint8ClampedArray; width: number; height: number }
+  > {
+    const id = resolveDocId(docId);
+    const doc = useDocumentsStore.getState().documents.find((d) => d.id === id);
+    const rt = docRegistry.get(id);
+    if (!doc || !rt) throw new Error(`No open document with id "${id}".`);
+    const page = pageArg ?? doc.currentPage;
+    if (page < 0 || page >= doc.pageCount) {
+      throw new Error(`Page ${page + 1} is out of range (1–${doc.pageCount}).`);
+    }
+    if (typeof document === "undefined") {
+      return { ok: false, page, reason: "Prepress raster analysis requires a 2D canvas runtime." };
+    }
+    const cached = rt.pages.get(page);
+    const rendered = cached ?? (await rt.renderer.renderPage(page, 1));
+    const scale = rendered.renderScale ?? 1;
+    const maxDim = 640;
+    const rawW = Math.max(1, Math.round(rendered.width * scale));
+    const rawH = Math.max(1, Math.round(rendered.height * scale));
+    const ratio = Math.min(1, maxDim / Math.max(rawW, rawH));
+    const w = Math.max(1, Math.round(rawW * ratio));
+    const h = Math.max(1, Math.round(rawH * ratio));
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return { ok: false, page, reason: "2D canvas context unavailable." };
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(rendered.bitmap, 0, 0, w, h);
+    const img = ctx.getImageData(0, 0, w, h);
+    return { ok: true, page, data: img.data, width: w, height: h };
+  }
+
+  conductor.register({
+    name: "prepress.analyzeTrap",
+    title: "Analyze trap and knockout risks",
+    description:
+      "Scan a rendered sheet for high-contrast CMYK plate transitions where press misregistration can reveal white knockout gaps or color halos. Call this when checking a sheet before print production, exporting PDF/X-4, or reviewing overprint and trapping settings. Returns sampled edges, risk edge count, percentage, worst plate pair, and suggested trap width in points.",
+    kind: "read",
+    params: z.object({
+      docId: z.string().optional(),
+      page: z.number().int().min(0).optional(),
+      thresholdPct: z.number().min(20).max(300).optional(),
+    }),
+    handler: async (params) => {
+      const px = await renderSheetPixelsForPrepress(params.docId, params.page);
+      if (!px.ok) return { page: px.page, available: false as const, reason: px.reason };
+      const { analyzeTrapAndKnockoutRisks } = await import("../../print/inkCoverage");
+      return {
+        page: px.page,
+        available: true as const,
+        ...analyzeTrapAndKnockoutRisks(px.data, px.width, px.height, params.thresholdPct ?? 85),
+      };
+    },
+  });
+
+  conductor.register({
+    name: "prepress.analyzeInk",
+    title: "Analyze CMYK ink coverage and TAC",
+    description:
+      "Sample a rendered sheet's CMYK ink averages, per-plate peak coverage, peak Total Area Coverage (TAC), and percentage of pixels exceeding the TAC limit. Call this before sending a drawing set to print production or exporting PDF/X-4 to catch over-saturated rich blacks and heavy ink loads.",
+    kind: "read",
+    params: z.object({
+      docId: z.string().optional(),
+      page: z.number().int().min(0).optional(),
+      limitPct: z.number().min(100).max(400).optional(),
+    }),
+    handler: async (params) => {
+      const px = await renderSheetPixelsForPrepress(params.docId, params.page);
+      if (!px.ok) return { page: px.page, available: false as const, reason: px.reason };
+      const { analyzeInkCoverage } = await import("../../print/inkCoverage");
+      return {
+        page: px.page,
+        available: true as const,
+        ...analyzeInkCoverage(px.data, px.width, px.height, params.limitPct ?? 300),
+      };
+    },
+  });
 }

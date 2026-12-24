@@ -112,3 +112,25 @@ test("renderCad3dSheetToPdf converts STL mesh projections and IFC/STEP BIM summa
   const stepPdf = await renderCad3dSheetToPdf(enc.encode(step), "step", "frame.step");
   assert.equal((await PDFDocument.load(stepPdf)).getPageCount(), 1);
 });
+
+test("parseDraftDto & renderDraftDtoToPdf tolerate Draft 1a65b18c optional studios payload in .amdr", async () => {
+  const json = JSON.stringify({
+    format: "amdr-sqlite",
+    name: "studios-plan.amdr",
+    document: {
+      studios: {
+        mep: { runs: [] },
+        coordination: { statuses: {} },
+      },
+      layers: [{ id: "0", name: "Walls", color: "#111827", on: true }],
+      entities: [
+        { id: "l1", type: "line", layerId: "0", a: { x: 0, y: 0 }, b: { x: 100, y: 0 } },
+      ],
+    },
+  });
+  const model = parseDraftDto(json, "studios-plan.amdr");
+  assert.equal(model.entities.length, 1);
+  const pdfBytes = await renderDraftDtoToPdf(model);
+  const pdf = await PDFDocument.load(pdfBytes);
+  assert.equal(pdf.getPageCount(), 1);
+});

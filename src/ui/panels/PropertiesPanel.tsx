@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useT } from "../useT";
 import { FileAttachments } from "./FileAttachments";
 import { FileProperties } from "./FileProperties";
 import type { DockviewPanelApi } from "dockview-react";
@@ -92,6 +93,7 @@ function toolSlot(tool: string): "measure" | "line" | "rectangle" | "ellipse" | 
 }
 
 export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
+  const tr = useT();
   const wrapRef = useRef<HTMLDivElement>(null);
   const orientation = useDockOrientation(api, wrapRef);
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
@@ -247,7 +249,7 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
     const avail = styleToggles(fontFamilies, tv.fontFamily, tv.bold, tv.italic);
     return (
       <section className="pnl-section">
-        <div className="pnl-subhead">Text</div>
+        <div className="pnl-subhead">{tr("props.text")}</div>
         <div className="pnl-field">
           <span>Font</span>
           <FontPicker value={tv.fontFamily} onChange={(v) => onPatch({ fontFamily: v }, true)} />
@@ -359,7 +361,7 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
         </div>
         <div className="pnl-body">
           <section className="pnl-section">
-            <div className="pnl-subhead">Defaults</div>
+            <div className="pnl-subhead">{tr("props.defaults")}</div>
             <p className="pnl-note">Applies to the next markup you draw.</p>
             <label className="pnl-field">
               <span>Name</span>
@@ -382,7 +384,7 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
             )}
           {!isText && (
             <section className="pnl-section">
-              <div className="pnl-subhead">Appearance</div>
+              <div className="pnl-subhead">{tr("props.appearance")}</div>
               <label className="pnl-field">
                 <span>Stroke</span>
                 <ColorField
@@ -621,7 +623,7 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
       </div>
       <div className="pnl-body">
         <section className="pnl-section">
-          <div className="pnl-subhead">General</div>
+          <div className="pnl-subhead">{tr("props.general")}</div>
           <label className="pnl-field">
             <span>Subject</span>
             <input
@@ -733,7 +735,7 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
           )}
 
         <section className="pnl-section">
-          <div className="pnl-subhead">Appearance</div>
+          <div className="pnl-subhead">{tr("props.appearance")}</div>
           <label className="pnl-field">
             <span>Stroke</span>
             <ColorField
@@ -1008,7 +1010,7 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
 
         {!multi && first && (first.bimElementId || first.bimPinId || selectedBimNode) && (
           <section className="pnl-section" data-testid="props-bim-section">
-            <div className="pnl-subhead">3D / BIM Link</div>
+            <div className="pnl-subhead">{tr("props.bimLink")}</div>
             {first.bimElementId || first.bimPinId ? (
               <>
                 {first.bimElementId && (

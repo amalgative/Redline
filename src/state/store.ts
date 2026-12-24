@@ -50,12 +50,15 @@ interface AppStore {
   jobProgress: JobProgress | null;
   /** Live viewport Total Area Coverage (TAC) heatmap overlay state. */
   tacOverlay: { enabled: boolean; limitPct: number };
+  /** Live viewport prepress trap/knockout edge overlay state. */
+  trapOverlay: { enabled: boolean; thresholdPct: number };
   setViewport: (vp: ViewportState) => void;
   setLoading: (loading: boolean) => void;
   setError: (error: string | null) => void;
   setNotice: (notice: string | null, action?: "reload" | null) => void;
   setJobProgress: (job: JobProgress | null) => void;
   setTacOverlay: (next: Partial<{ enabled: boolean; limitPct: number }>) => void;
+  setTrapOverlay: (next: Partial<{ enabled: boolean; thresholdPct: number }>) => void;
 }
 
 export const useAppStore = create<AppStore>((set) => ({
@@ -67,6 +70,7 @@ export const useAppStore = create<AppStore>((set) => ({
   noticeAction: null,
   jobProgress: null,
   tacOverlay: { enabled: false, limitPct: 300 },
+  trapOverlay: { enabled: false, thresholdPct: 85 },
   setViewport: (viewport) => set({ viewport }),
   setLoading: (loading) => set({ loading }),
   /* ⚠ Mapped HERE, once, rather than at each `catch`: every open, create and
@@ -79,4 +83,5 @@ export const useAppStore = create<AppStore>((set) => ({
   setNotice: (notice, action = null) => set({ notice, noticeAction: notice === null ? null : action }),
   setJobProgress: (jobProgress) => set({ jobProgress }),
   setTacOverlay: (next) => set((s) => ({ tacOverlay: { ...s.tacOverlay, ...next } })),
+  setTrapOverlay: (next) => set((s) => ({ trapOverlay: { ...s.trapOverlay, ...next } })),
 }));

@@ -8,7 +8,7 @@
  */
 
 import { readZip } from "../export/zipArchive";
-import { parseSpecDocument, type SpecDocument } from "./amspec";
+import { formatSpecDocumentAsText, parseSpecDocument, type SpecDocument } from "./amspec";
 
 export const SUBMITTAL_PACKAGE_FORMAT = "amalgative-submittal-package" as const;
 export const SUBMITTAL_PACKAGE_VERSION = 1 as const;
@@ -192,5 +192,62 @@ export async function parseSubmittalPackageZip(bytes: Uint8Array): Promise<Parse
     submittalLogCsv: submittalLogBytes ? DEC.decode(submittalLogBytes) : null,
     specBook,
     entryNames: [...entries.keys()].sort(),
+  };
+}
+
+/** Build a concise transmittal comment note summarizing a Draft submittal package. */
+export function formatSubmittalTransmittalNote(pkg: ParsedSubmittalPackage): string {
+  const parts: string[] = [];
+  const label = pkg.manifest.projectName
+    ? `${pkg.manifest.projectName}${pkg.manifest.projectNumber ? ` (${pkg.manifest.projectNumber})` : ""}`
+    : pkg.manifest.projectNumber || "Draft Submittal";
+  parts.push(`Imported from Draft package: ${label}.`);
+  if (pkg.sheets.length > 0) {
+    const preview = pkg.sheets
+      .slice(0, 6)
+      .map((s) => s.number || s.name)
+      .filter(Boolean)
+      .join(", ");
+    parts.push(
+      `Sheets (${pkg.sheets.length})${preview ? `: ${preview}${pkg.sheets.length > 6 ? ", …" : ""}` : ""}.`,
+    );
+  }
+  if (pkg.submittalLogCsv) {
+    const logRows = Math.max(0, parseCsvRows(pkg.submittalLogCsv).length - 1);
+    if (logRows > 0) parts.push(`Submittal log entries: ${logRows}.`);
+  } else if (pkg.specBook) {
+    parts.push(`Spec items: ${pkg.specBook.items.length}.`);
+  }
+  return parts.join(" ");
+}
+
+/** Format a Draft submittal package for Spec Cross-Check review in AI Assistant. */
+export function formatSubmittalPackageForReview(pkg: ParsedSubmittalPackage): {
+  text: string;
+  pages: number;
+} {
+  const headerLines = [
+    `Draft Submittal Package: ${pkg.manifest.projectName || "Untitled"}`,
+    `Project Number: ${pkg.manifest.projectNumber || "—"}`,
+    `Counts: ${pkg.sheets.length} sheet(s), ${pkg.manifest.counts.elements} element(s), ${pkg.manifest.counts.specItems} spec item(s)`,
+  ];
+  if (pkg.specBook) {
+    return {
+      text: `${headerLines.join("\n")}\n\n${formatSpecDocumentAsText(pkg.specBook)}`.slice(0, 24000),
+      pages: Math.max(1, pkg.specBook.items.length),
+    };
+  }
+  const sections = [headerLines.join("\n")];
+  if (pkg.sheets.length > 0) {
+    sections.push(
+      "Sheets Index:\n" + pkg.sheets.map((s) => `- ${s.number}: ${s.name} (${s.viewports} viewports)`).join("\n"),
+    );
+  }
+  if (pkg.submittalLogCsv) {
+    sections.push("Submittal Log:\n" + pkg.submittalLogCsv.trim());
+  }
+  return {
+    text: sections.join("\n\n").slice(0, 24000),
+    pages: Math.max(1, pkg.sheets.length),
   };
 }

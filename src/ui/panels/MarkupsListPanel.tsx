@@ -1905,14 +1905,34 @@ export function MarkupsListPanel() {
               onChange={(e) => setEditColDraft((d) => ({ ...d, name: e.target.value }))}
             />
             {isFormula && (
-              <input
-                type="text"
-                className="pnl-inp"
-                aria-label="Column formula"
-                placeholder="Formula (e.g. area * 12)"
-                value={editColDraft.formula}
-                onChange={(e) => setEditColDraft((d) => ({ ...d, formula: e.target.value }))}
-              />
+              <>
+                <input
+                  type="text"
+                  className="pnl-inp"
+                  aria-label="Column formula"
+                  placeholder="Formula (e.g. area * 12)"
+                  value={editColDraft.formula}
+                  onChange={(e) => setEditColDraft((d) => ({ ...d, formula: e.target.value }))}
+                />
+                <span className="pnl-row-wrap" data-testid="mk-formula-presets">
+                  {[
+                    { label: "+10% Waste", expr: "length * 1.1" },
+                    { label: "+5% Area", expr: "area * 1.05" },
+                    { label: "Vol (A×D)", expr: "area * depth" },
+                    { label: "Count × 100", expr: "count * 100" },
+                  ].map((p) => (
+                    <button
+                      key={p.label}
+                      type="button"
+                      className="pnl-linkbtn"
+                      title={`Set formula to ${p.expr}`}
+                      onClick={() => setEditColDraft((d) => ({ ...d, formula: p.expr }))}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </span>
+              </>
             )}
             {isNum && (
               <>

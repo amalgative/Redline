@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useT } from "../useT";
 import type { DockviewPanelApi } from "dockview-react";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
 import { docRegistry } from "../../engine/documents/registry";
@@ -78,6 +79,7 @@ function PrintIcon({ off }: { off: boolean }) {
  * renderer and invalidate the page raster so the canvas re-renders.
  */
 export function LayersPanel({ api }: { api: DockviewPanelApi }) {
+  const tr = useT();
   const wrapRef = useRef<HTMLDivElement>(null);
   const orientation = useDockOrientation(api, wrapRef);
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
@@ -357,7 +359,7 @@ export function LayersPanel({ api }: { api: DockviewPanelApi }) {
             data-testid="layers-preset-apply"
             onClick={() => void applyLayerPreset(presetId)}
           >
-            Apply
+            {tr("layers.apply")}
           </button>
         </div>
         <div className="pnl-toolbar">
@@ -367,7 +369,7 @@ export function LayersPanel({ api }: { api: DockviewPanelApi }) {
             data-testid="layers-preset-save"
             onClick={saveCurrentAsPreset}
           >
-            Save
+            {tr("layers.save")}
           </button>
           <button
             type="button"
@@ -383,7 +385,7 @@ export function LayersPanel({ api }: { api: DockviewPanelApi }) {
               })();
             }}
           >
-            Export…
+            {tr("layers.export")}
           </button>
           <input
             ref={presetFileRef}
@@ -408,7 +410,7 @@ export function LayersPanel({ api }: { api: DockviewPanelApi }) {
             data-testid="layers-preset-import"
             onClick={() => presetFileRef.current?.click()}
           >
-            Import…
+            {tr("layers.import")}
           </button>
         </div>
         {presetNote && <div className="pnl-note" role="status" aria-live="polite">{presetNote}</div>}
@@ -418,7 +420,7 @@ export function LayersPanel({ api }: { api: DockviewPanelApi }) {
           <input
             type="text"
             className="pnl-input"
-            placeholder="Filter layers…"
+            placeholder={tr("layers.filterPlaceholder")}
             aria-label="Filter layers"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}

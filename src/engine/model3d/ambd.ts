@@ -217,6 +217,8 @@ export interface AmbdRawDocument {
   areaProgramTargets?: unknown[];
   spec?: unknown;
   customFamilies?: AmbdCustomFamilyRaw[] | Record<string, AmbdCustomFamilyRaw>;
+  /** Optional per-drawing workspace studios state written by Draft 1a65b18c+. */
+  studios?: Record<string, unknown>;
 }
 
 export interface AmbdReadResult {
@@ -233,6 +235,7 @@ export interface AmbdReadResult {
   worksets?: AmbdWorksetSummary[];
   sectionViews?: AmbdSectionViewSummary[];
   specItemCount?: number;
+  studioKeys?: string[];
 }
 
 export interface AmbdReadError {
@@ -1933,6 +1936,12 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
     const eb = typeof b.properties.Elevation === "number" ? b.properties.Elevation : Number.POSITIVE_INFINITY;
     return ea !== eb ? ea - eb : a.label.localeCompare(b.label);
   });
+  const studioKeys =
+    raw.studios && typeof raw.studios === "object" && !Array.isArray(raw.studios)
+      ? Object.keys(raw.studios)
+          .filter((k) => k.trim().length > 0)
+          .sort()
+      : [];
   const root: BimNode = {
     id: "ambd:project",
     label: projectName,
@@ -1946,6 +1955,7 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
       ...(raw.views?.length ? { Views: raw.views.length } : {}),
       ...(worksets.length > 0 ? { Worksets: worksets.length } : {}),
       ...(specItemCount > 0 ? { SpecItems: specItemCount } : {}),
+      ...(studioKeys.length > 0 ? { Studios: studioKeys.join(", ") } : {}),
       ...(raw.project?.cutPocheDefault ? { CutPoche: raw.project.cutPocheDefault } : {}),
       ...(typeof raw.project?.sharedCoordinates?.trueNorthDeg === "number" ? { TrueNorthDeg: raw.project.sharedCoordinates.trueNorthDeg } : {}),
     },
@@ -1968,6 +1978,7 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
     warnings,
     ...(cdSheets.length > 0 ? { cdSheets } : {}),
     ...(worksets.length > 0 ? { worksets } : {}),
+    ...(studioKeys.length > 0 ? { studioKeys } : {}),
     ...(sectionViews.length > 0 ? { sectionViews } : {}),
     ...(specItemCount > 0 ? { specItemCount } : {}),
   };

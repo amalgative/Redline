@@ -6,6 +6,10 @@ import {
   parseSpecDocument,
   parseSpecManifest,
 } from "../engine/interop/amspec";
+import {
+  formatSubmittalPackageForReview,
+  parseSubmittalPackageZip,
+} from "../engine/interop/submittalPackage";
 import { PdfJsRenderer } from "../engine/render/PdfJsRenderer";
 import { useDocumentsStore } from "./documentsStore";
 import { resolvePageLabel } from "./pageModelStore";
@@ -21,6 +25,16 @@ export async function extractTextFromSpecFile(
   file: File,
 ): Promise<{ label: string; text: string; pages: number }> {
   const lower = file.name.toLowerCase();
+  if (lower.endsWith(".zip")) {
+    const buf = new Uint8Array(await file.arrayBuffer());
+    const pkg = await parseSubmittalPackageZip(buf);
+    const review = formatSubmittalPackageForReview(pkg);
+    return {
+      label: `${file.name} (Draft .zip)`,
+      text: review.text,
+      pages: review.pages,
+    };
+  }
   if (lower.endsWith(".amspec") || lower.endsWith(".json")) {
     const rawText = await file.text();
     try {

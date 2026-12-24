@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useT } from "../useT";
 import { PanelTitle } from "./PanelTitle";
 import { diagnoseCertificate } from "../../engine/sign/certDiagnostics";
 import { revealOnPage } from "../../engine/viewport/revealOnPage";
@@ -61,6 +62,7 @@ function describe(status: SignatureStatus): { label: string; detail: string; ton
 const fmt = (ms?: number) => (ms ? new Date(ms).toLocaleString() : "—");
 
 export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
+  const tr = useT();
   const wrapRef = useRef<HTMLDivElement>(null);
   useDockOrientation(api, wrapRef);
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
@@ -370,11 +372,11 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
           title="Assign multi-signer signature requests and generate a Completion Audit Certificate PDF"
           onClick={() => bus.emit("sigreq:open", {})}
         >
-          Request…
+          {tr("sig.request")}
         </button>
         <span className="pnl-grow" />
         <button className="tool" onClick={() => void refresh()} disabled={busy || !activeDocId}>
-          {busy ? "Reading…" : "Refresh"}
+          {busy ? "Reading…" : tr("sig.refresh")}
         </button>
       </div>
 
@@ -393,7 +395,7 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
 
         {activeDocId && !busy && !sigs.length && !error && (
           <div className="pnl-section">
-            <div className="pnl-subhead">Digital certificate signing</div>
+            <div className="pnl-subhead">{tr("sig.certSigning")}</div>
             <p className="pnl-note">
               Sign or certify this PDF with a Digital ID, or add signature fields for others.
             </p>
@@ -653,7 +655,7 @@ export function SignaturesPanel({ api }: { api: DockviewPanelApi }) {
         )}
         {desktop ? fillSignSection : (
           <div className="pnl-section">
-            <div className="pnl-subhead">Desktop-only certificate features</div>
+            <div className="pnl-subhead">{tr("sig.desktopOnly")}</div>
             <p className="pnl-note">{desktopOnlyReason}</p>
           </div>
         )}

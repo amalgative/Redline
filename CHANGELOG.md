@@ -19,6 +19,36 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.36 R — 2026-12-24
+### Added
+
+- **Live Main-Viewport Trap/Knockout Overlay & `prepress.analyzeTrap` Action (`PrintProductionPanel`, `Viewport`)**:
+  - Extended `useAppStore` (`store.ts`) and `Viewport.tsx` so enabling **Highlight trap / knockout edges (cyan overlay)** (`pp-trap-heatmap-toggle`) composites the trap/knockout edge overlay live over the main PDF viewport alongside the TAC heatmap in a single downsample pass.
+  - Registered the `prepress.analyzeTrap` conductor action (`documentAndExport.ts`) to inspect any open sheet for high-contrast CMYK plate transitions and suggested trap widths.
+- **Draft Submittal `.zip` → Transmittal & AI Spec Cross-Check (`SubmittalBuilderDialog`, `aiSpecActions`)**:
+  - Importing a Draft `amalgative-submittal-package` `.zip` now auto-populates blank transmittal comments (`formatSubmittalTransmittalNote`), accepts `.zip` packages directly inside AI Spec Cross-Check (`extractTextFromSpecFile`), and offers a one-click **Cross-Check Spec in AI** button (`submittal-draft-crosscheck-btn`) when `.amspec` data is bundled.
+- **Prepress Trap Sensitivity, `prepress.analyzeInk`, `bookmark.auditAll` & Formula Presets**:
+  - Added a **Trap Sensitivity** selector (`pp-trap-threshold`: `60% Strict` / `85% Standard` / `120% Relaxed`) in `PrintProductionPanel` synced live to the main viewport overlay.
+  - Registered `prepress.analyzeInk` (`documentAndExport.ts`) and `bookmark.auditAll` (`navigation.ts`) conductor actions.
+  - Added one-click AEC formula quick-presets (`+10% Waste`, `+5% Area`, `Vol (A×D)`, `Count × 100`) inside the Markups List formula column editor (`mk-formula-presets`).
+- **Draft `1a65b18c` `.amdr`/`.ambd` `studios` Metadata Compatibility**:
+  - Extended `ambd.ts` to expose sorted top-level `studios` keys (`studioKeys` + `root.properties.Studios`), and added `.amdr` regression coverage (`draftConvert.test.ts`).
+
+### Changed
+
+- **Light Mode Contrast & Theme Token Polish (`tokens.css`)**:
+  - Replaced hardcoded dark-mode pastel badge colors on `.m3d-pin-badge.open`, `.m3d-pin-badge.resolved`, `.field-badge-offline`, and `.mk-pickup-badge--spatial` with WCAG-aware `var(--danger)`, `var(--selection)`, and `color-mix(...)` tokens for crisp legibility in Light, Dark, and OLED themes.
+- **20-Locale Panel Chrome Catch-Up (`waveMessages.ts`)**:
+  - Added 15 `WAVE_0935_MESSAGES` strings (`BookmarksPanel`, `PrintProductionPanel`, `SubmittalBuilderDialog`) plus 25 `WAVE_0936_MESSAGES` strings across all 20 locales for `PagesPanel`, `LayersPanel`, `SearchPanel`, `PropertiesPanel`, `MeasurementsPanel`, `SignaturesPanel`, and `PrintProductionPanel`.
+- **Leaner `engine-pdf` Chunk (`vite.config.ts`)**:
+  - Split heavy 3D/BIM parsers (`engine-model3d`), cold browser signing (`engine-web-sign`), and Office XML exporters (`engine-office`) out of `engine-pdf` (cycle-free).
+
+### Fixed
+
+### Removed
+
+---
+
 ## 0.9.35 R — 2026-12-24
 ### Added
 

@@ -1,0 +1,184 @@
+/**
+ * Live Playwright visual/layout sweep (`probe-0949-theme-rtl-locale.mjs`):
+ *   - Light Mode (`theme: "light"`): zero horizontal overflow and WCAG contrast check on
+ *     `.m3d-pin-badge.open`, `.m3d-pin-badge.resolved`, `.field-badge-offline`, and
+ *     `.mk-pickup-badge--spatial` computed colors against light surface backgrounds.
+ *   - German (`de`): long translated chrome labels render cleanly in BookmarksPanel,
+ *     PrintProductionPanel, and SubmittalBuilderDialog with zero horizontal overflow.
+ *   - Arabic (`ar`, `dir="rtl"`): `document.documentElement.dir === "rtl"`, zero horizontal
+ *     overflow, and localized Arabic labels visible in BookmarksPanel and PrintProductionPanel.
+ *
+ *   PW_MODULES=$HOME/.cache/pw/node_modules node tools/canvas-drive/probe-0949-theme-rtl-locale.mjs
+ */
+import { open } from "./drive.mjs";
+
+const d = await open({ expandMarkups: false });
+const { page } = d;
+await page.setViewportSize({ width: 1280, height: 800 });
+await page.waitForTimeout(350);
+
+async function setThemeAndLocale(preset, language) {
+  await page.evaluate(async ({ preset, language }) => {
+    const { useSettingsStore } = await import("/src/state/settingsStore.ts");
+    useSettingsStore.getState().update((s) => ({
+      ...s,
+      theme: { ...s.theme, preset },
+      behavior: { ...s.behavior, language },
+    }));
+  }, { preset, language });
+  await page.waitForTimeout(350);
+}
+
+const docOverflow = () =>
+  page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+/* ── 1. Light Mode Contrast & Overflow ─────────────────────────────────────── */
+await setThemeAndLocale("light", "en");
+const lightChecks = await page.evaluate(() => {
+  const parseRgb = (str) => {
+    const srgb = str.match(/color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)/);
+    if (srgb) return [Math.round(Number(srgb[1]) * 255), Math.round(Number(srgb[2]) * 255), Math.round(Number(srgb[3]) * 255)];
+    const m = str.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0];
+  };
+  const lum = ([r, g, b]) => {
+    const f = (v) => {
+      const n = v / 255;
+      return n <= 0.03928 ? n / 12.92 : Math.pow((n + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+  };
+  const ratio = (c1, c2) => {
+    const a = lum(c1);
+    const b = lum(c2);
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  };
+
+  // Resolve computed colors using temporary hidden elements inside the live light theme.
+  const host = document.createElement("div");
+  host.style.cssText = "position:fixed;left:-9999px;top:0;background:var(--bg-panel);";
+  document.body.appendChild(host);
+  const bg = parseRgb(getComputedStyle(host).backgroundColor);
+
+  const probeClass = (cls) => {
+    const el = document.createElement("span");
+    el.className = cls;
+    el.textContent = "Badge";
+    host.appendChild(el);
+    const cs = getComputedStyle(el);
+    const fg = parseRgb(cs.color);
+    return { cls, fg: cs.color, bg: getComputedStyle(host).backgroundColor, cr: Math.round(ratio(fg, bg) * 100) / 100 };
+  };
+
+  const results = [
+    probeClass("m3d-pin-badge open"),
+    probeClass("m3d-pin-badge resolved"),
+    probeClass("field-badge-offline"),
+    probeClass("mk-pickup-badge--spatial"),
+  ];
+  host.remove();
+  return results;
+});
+
+for (const r of lightChecks) {
+  d.check(r.cr >= 3.0, `Light contrast for .${r.cls.replace(/ /g, ".")}: ${r.cr}:1 (${r.fg} on ${r.bg})`);
+}
+
+d.check((await docOverflow()) === 0, "Light mode (en): zero horizontal overflow");
+d.check(await d.openPanel("Bookmarks"), "Bookmarks panel opens (light/en)");
+await page.getByTestId("bmk-audit-btn").click();
+await page.waitForTimeout(150);
+d.check(await page.getByTestId("bmk-audit-card").isVisible(), "Bookmarks audit card visible in light mode");
+d.check(await d.openPanel("Print Production"), "Print Production panel opens (light/en)");
+await page.waitForTimeout(200);
+d.check(await page.getByTestId("pp-analyze-ink").isVisible(), "Print Production Analyze button visible (light/en)");
+await page.getByTestId("pp-analyze-ink").click();
+await page.getByTestId("pp-trap-summary").waitFor({ state: "visible", timeout: 10000 });
+d.check(await page.getByTestId("pp-trap-summary").isVisible(), "Trap risk readout visible in light mode");
+
+await page.evaluate(async () => {
+  const { bus } = await import("/src/ipc/bus.ts");
+  bus.emit("submittal:open", { mode: "submittal" });
+});
+await page.getByTestId("submittal-builder-dialog").waitFor({ state: "visible", timeout: 10000 });
+d.check(await page.getByTestId("submittal-draft-zip-import").isVisible(), "Submittal dialog visible in light mode");
+await page.keyboard.press("Escape");
+await page.waitForTimeout(200);
+
+async function openPanelById(id) {
+  await page.evaluate(async (panelId) => {
+    const { bus } = await import("/src/ipc/bus.ts");
+    bus.emit("panel:open", { id: panelId });
+  }, id);
+  await page.waitForTimeout(450);
+}
+
+/* ── 2. German (de) Long-Locale Layout ─────────────────────────────────────── */
+await setThemeAndLocale("light", "de");
+await openPanelById("bookmarks");
+const bmkDe = await page.getByTestId("bmk-audit-btn").innerText();
+const bmkExpDe = await page.getByTestId("bmk-export-btn").innerText();
+d.check(bmkDe.includes("Prüfen") && bmkExpDe.includes("Exportieren"), `German Bookmarks labels: "${bmkDe}", "${bmkExpDe}"`);
+d.check((await docOverflow()) === 0, "German (de) Bookmarks: zero horizontal overflow");
+
+await openPanelById("print-production");
+const ppDe = (await page.getByTestId("pp-output-preview").innerText()).toLowerCase();
+const ppInkDe = (await page.getByTestId("pp-ink-coverage").innerText()).toLowerCase();
+d.check(ppDe.includes("ausgabevorschau") && ppInkDe.includes("farbdeckung"), `German Print Production labels rendered`);
+d.check((await docOverflow()) === 0, "German (de) Print Production: zero horizontal overflow");
+
+await page.evaluate(async () => {
+  const { bus } = await import("/src/ipc/bus.ts");
+  bus.emit("submittal:open", { mode: "submittal" });
+});
+await page.getByTestId("submittal-builder-dialog").waitFor({ state: "visible", timeout: 10000 });
+const zipBtnDe = await page.getByTestId("submittal-draft-zip-import").innerText();
+d.check(zipBtnDe.includes("Draft-.zip importieren"), `German Draft zip button: "${zipBtnDe}"`);
+d.check((await docOverflow()) === 0, "German (de) Submittal dialog: zero horizontal overflow");
+await page.keyboard.press("Escape");
+await page.waitForTimeout(200);
+
+/* ── 3. Arabic (ar) RTL Layout ─────────────────────────────────────────────── */
+await setThemeAndLocale("dark", "ar");
+const dir = await page.evaluate(() => document.documentElement.dir);
+d.check(dir === "rtl", `Arabic sets document.documentElement.dir === "rtl" (got "${dir}")`);
+d.check((await docOverflow()) === 0, "Arabic (ar) RTL: zero horizontal overflow");
+
+await openPanelById("bookmarks");
+const bmkAr = await page.getByTestId("bmk-audit-btn").innerText();
+const bmkExpAr = await page.getByTestId("bmk-export-btn").innerText();
+d.check(bmkAr.includes("تدقيق") && bmkExpAr.includes("تصدير"), `Arabic Bookmarks labels: "${bmkAr}", "${bmkExpAr}"`);
+
+await openPanelById("print-production");
+const ppAr = await page.getByTestId("pp-output-preview").innerText();
+d.check(ppAr.includes("معاينة الإخراج"), "Arabic Print Production label rendered");
+d.check((await docOverflow()) === 0, "Arabic (ar) RTL Print Production: zero horizontal overflow");
+
+await openPanelById("layers");
+const layersAr = await page.getByTestId("layers-preset-apply").innerText();
+d.check(layersAr.includes("تطبيق"), `Arabic Layers Apply button: "${layersAr}"`);
+d.check((await docOverflow()) === 0, "Arabic (ar) RTL Layers: zero horizontal overflow");
+
+await openPanelById("properties");
+const propsAr = await page.locator('[data-testid="properties-panel"], .props-panel, .panel').first().innerText().catch(() => "");
+d.check((await docOverflow()) === 0 && propsAr.length >= 0, "Arabic (ar) RTL Properties: zero horizontal overflow");
+
+await openPanelById("measurements");
+await page.locator('.pnl-subhead', { hasText: /مقياس الصفحة/ }).first().waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
+const measAr = await page.evaluate(() => document.body.innerText);
+d.check(measAr.includes("مقياس الصفحة"), "Arabic Measurements Page Scale label rendered");
+d.check((await docOverflow()) === 0, "Arabic (ar) RTL Measurements: zero horizontal overflow");
+
+await setThemeAndLocale("light", "de");
+await openPanelById("layers");
+const layersDe = await page.getByTestId("layers-preset-apply").innerText();
+d.check(layersDe.includes("Anwenden"), `German Layers Apply button: "${layersDe}"`);
+d.check((await docOverflow()) === 0, "German (de) Layers: zero horizontal overflow");
+
+await openPanelById("measurements");
+await page.locator('.pnl-subhead', { hasText: /seitenma(?:ß|ss)stab/i }).first().waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
+const measDe = (await page.evaluate(() => document.body.innerText)).toLowerCase().replace(/ß/g, "ss");
+d.check(measDe.includes("seitenmassstab"), "German Measurements Page Scale label rendered");
+d.check((await docOverflow()) === 0, "German (de) Measurements: zero horizontal overflow");
+
+d.report("Post-0.9.35 Sweep — Light Mode Contrast, German (de) Long-Locale & Arabic (ar) RTL");

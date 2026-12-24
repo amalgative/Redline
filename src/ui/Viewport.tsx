@@ -193,7 +193,7 @@ import type { Hyperlink } from "../engine/links/links";
 import { runAction } from "../engine/flags/runFlagAction";
 import { resolveToolStyle } from "../engine/settings/schema";
 import { useAppStore } from "../state/store";
-import { renderTacHeatmapOverlayRgba } from "../engine/print/inkCoverage";
+import { renderTacHeatmapOverlayRgba, renderTrapOverlayRgba } from "../engine/print/inkCoverage";
 import { bus, type AppEvents } from "../ipc/bus";
 import {
   calloutHugWidthPx,
@@ -2285,9 +2285,9 @@ export function Viewport({
       }
       // View-only aids on top of the ghosts (screen-px space, outside rotation).
       drawViewportAids(ctx);
-      // Live Prepress TAC heatmap overlay (composited from downsampled raster canvas when enabled).
-      const tacOverlay = useAppStore.getState().tacOverlay;
-      if (tacOverlay.enabled && stack.raster.width > 0 && stack.raster.height > 0) {
+      // Live Prepress TAC heatmap & trap/knockout edge overlays (single downsample pass).
+      const { tacOverlay, trapOverlay } = useAppStore.getState();
+      if ((tacOverlay.enabled || trapOverlay.enabled) && stack.raster.width > 0 && stack.raster.height > 0) {
         const srcW = stack.raster.width;
         const srcH = stack.raster.height;
         const maxEdge = 384;
@@ -2301,8 +2301,24 @@ export function Viewport({
         if (tctx) {
           tctx.drawImage(stack.raster, 0, 0, dw, dh);
           const img = tctx.getImageData(0, 0, dw, dh);
-          const heat = renderTacHeatmapOverlayRgba(img.data, dw, dh, tacOverlay.limitPct);
-          tctx.putImageData(new ImageData(new Uint8ClampedArray(heat), dw, dh), 0, 0);
+          const combined = tacOverlay.enabled
+            ? new Uint8ClampedArray(renderTacHeatmapOverlayRgba(img.data, dw, dh, tacOverlay.limitPct))
+            : new Uint8ClampedArray(dw * dh * 4);
+          if (trapOverlay.enabled) {
+            const trap = renderTrapOverlayRgba(img.data, dw, dh, trapOverlay.thresholdPct);
+            for (let off = 0; off < combined.length; off += 4) {
+              const ta = (trap[off + 3] ?? 0) / 255;
+              if (ta > 0) {
+                const ba = (combined[off + 3] ?? 0) / 255;
+                const outA = ta + ba * (1 - ta);
+                combined[off] = Math.round(((trap[off] ?? 0) * ta + (combined[off] ?? 0) * ba * (1 - ta)) / outA);
+                combined[off + 1] = Math.round(((trap[off + 1] ?? 0) * ta + (combined[off + 1] ?? 0) * ba * (1 - ta)) / outA);
+                combined[off + 2] = Math.round(((trap[off + 2] ?? 0) * ta + (combined[off + 2] ?? 0) * ba * (1 - ta)) / outA);
+                combined[off + 3] = Math.round(outA * 255);
+              }
+            }
+          }
+          tctx.putImageData(new ImageData(combined, dw, dh), 0, 0);
           ctx.save();
           ctx.drawImage(tmp, 0, 0, ctx.canvas.width / (window.devicePixelRatio || 1), ctx.canvas.height / (window.devicePixelRatio || 1));
           ctx.restore();
@@ -2340,7 +2356,7 @@ export function Viewport({
 
   useEffect(
     () => useAppStore.subscribe((state, prev) => {
-      if (state.tacOverlay !== prev.tacOverlay) {
+      if (state.tacOverlay !== prev.tacOverlay || state.trapOverlay !== prev.trapOverlay) {
         drawGhostRef.current();
       }
     }),

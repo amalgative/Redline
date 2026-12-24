@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useT } from "../useT";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { DockviewPanelApi } from "dockview-react";
 import { docRegistry, ensurePageLabels, sourceRendererFor } from "../../engine/documents/registry";
@@ -105,6 +106,7 @@ const STEP = 20; // size button increment
  * reads the documents store + the imperative docRegistry.
  */
 export function PagesPanel({ api }: { api: DockviewPanelApi }) {
+  const tr = useT();
   const wrapRef = useRef<HTMLDivElement>(null);
   const shell = useShell();
   const orientation = useDockOrientation(api, wrapRef);
@@ -838,23 +840,23 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
         <div className="pnl-toolbar" data-testid="pages-batch-bar">
           <span className="pnl-count">{selIdx.length} selected</span>
           <button type="button" className="tool" onClick={rotatePage} title="Rotate selected pages 90° clockwise">
-            Rotate
+            {tr("pages.rotate")}
           </button>
           <button type="button" className="tool" onClick={() => shell.numberPages()} title="Renumber selected pages">
-            Renumber
+            {tr("pages.renumber")}
           </button>
           <button type="button" className="tool" onClick={() => shell.extractPages()} title="Extract selected pages">
-            Extract
+            {tr("pages.extract")}
           </button>
           <button type="button" className="tool" disabled={!canDelete} onClick={deletePage} title={canDelete ? "Delete selected pages" : "Document must keep at least 1 page"}>
-            Delete
+            {tr("pages.delete")}
           </button>
           <span className="pnl-grow" />
           <button
             className="pnl-linkbtn"
             onClick={() => activeDocId && usePageSelectionStore.getState().clear(activeDocId)}
           >
-            Clear
+            {tr("pages.clear")}
           </button>
         </div>
       )}

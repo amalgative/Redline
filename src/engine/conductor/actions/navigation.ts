@@ -954,6 +954,44 @@ export function registerNavigationActions(): void {
   });
 
   conductor.register({
+    name: "bookmark.auditAll",
+    title: "Audit bookmarks across all open documents",
+    description:
+      "Audit bookmark outlines across every currently open document for blank titles, missing leaf targets, out-of-range pages, and duplicate sibling titles. Call this before publishing a multi-file drawing package or running a cross-document outline check.",
+    kind: "read",
+    params: z.object({}),
+    handler: async () => {
+      const docs = useDocumentsStore.getState().documents;
+      const [{ currentOutline }, { auditBookmarks }] = await Promise.all([
+        import("../../bookmarks/outlineState"),
+        import("../../bookmarks/bookmarkAudit"),
+      ]);
+      const documents = [];
+      let totalBookmarks = 0;
+      let totalIssues = 0;
+      for (const d of docs) {
+        const outline = await currentOutline(d.id);
+        const rep = auditBookmarks(outline ?? [], d.pageCount);
+        totalBookmarks += rep.total;
+        totalIssues += rep.findings.length;
+        documents.push({
+          docId: d.id,
+          name: d.name,
+          total: rep.total,
+          issueCount: rep.findings.length,
+          counts: rep.counts,
+        });
+      }
+      return {
+        documentCount: docs.length,
+        totalBookmarks,
+        totalIssues,
+        documents,
+      };
+    },
+  });
+
+  conductor.register({
     name: "bookmark.repair",
     title: "Repair bookmarks",
     description:
