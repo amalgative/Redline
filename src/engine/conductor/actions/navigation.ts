@@ -1,6 +1,7 @@
 import { resolveDocId } from "./shared";
 import { z } from "zod";
 import { conductor } from "../conductor";
+import { docRegistry } from "../../documents/registry";
 import { useDocumentsStore } from "../../../state/documentsStore";
 import { sceneOf, useSceneStore } from "../../../state/sceneStore";
 import { useSettingsStore } from "../../../state/settingsStore";
@@ -897,6 +898,58 @@ export function registerNavigationActions(): void {
         total: countTree(next),
         savedToDisk: false,
       };
+    },
+  });
+
+  conductor.register({
+    name: "bookmark.audit",
+    title: "Audit bookmarks",
+    description:
+      "Audit the document's bookmark outline for blank titles, leaf bookmarks missing a page target, out-of-range page indices, and duplicate sibling titles. Call this when checking a drawing set's outline before publishing or after reordering pages.",
+    kind: "read",
+    params: z.object({ docId: z.string().optional() }),
+    handler: async (params) => {
+      const id = resolveDocId(params.docId);
+      const doc = useDocumentsStore.getState().documents.find((d) => d.id === id);
+      const rt = docRegistry.get(id);
+      if (!doc || !rt) throw new Error(`No open document with id "${id}".`);
+      const [{ currentOutline }, { auditBookmarks }] = await Promise.all([
+        import("../../bookmarks/outlineState"),
+        import("../../bookmarks/bookmarkAudit"),
+      ]);
+      const outline = await currentOutline(id);
+      return auditBookmarks(outline ?? [], doc.pageCount);
+    },
+  });
+
+  conductor.register({
+    name: "bookmark.export",
+    title: "Export bookmark outline",
+    description:
+      "Export the document's bookmark outline as an indented Markdown list or RFC 4180 CSV. Call this when the user wants a shareable sheet index or outline table exported from the document's bookmarks.",
+    kind: "read",
+    params: z.object({
+      docId: z.string().optional(),
+      format: z.enum(["markdown", "csv"]).default("markdown"),
+    }),
+    handler: async (params) => {
+      const id = resolveDocId(params.docId);
+      const rt = docRegistry.get(id);
+      if (!rt) throw new Error(`No open document with id "${id}".`);
+      const [{ currentOutline }, { bookmarksToCsv, bookmarksToMarkdown }, { countTree }, { resolvePageLabel }] =
+        await Promise.all([
+          import("../../bookmarks/outlineState"),
+          import("../../bookmarks/bookmarkAudit"),
+          import("../../bookmarks/bookmarks"),
+          import("../../../state/pageModelStore"),
+        ]);
+      const outline = (await currentOutline(id)) ?? [];
+      const pageLabel = (p: number) => resolvePageLabel(id, p, rt.pageLabels ?? null);
+      const content =
+        params.format === "csv"
+          ? bookmarksToCsv(outline, pageLabel)
+          : bookmarksToMarkdown(outline, pageLabel);
+      return { format: params.format, count: countTree(outline), content };
     },
   });
 

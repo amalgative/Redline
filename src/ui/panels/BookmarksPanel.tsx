@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { applyCollapseState, collapsedKeysOf, moveTo, nodeAt, removeAt, updateAt } from "../../engine/bookmarks/bookmarks";
+import {
+  auditBookmarks,
+  bookmarksToCsv,
+  bookmarksToMarkdown,
+  type BookmarkAuditReport,
+} from "../../engine/bookmarks/bookmarkAudit";
+import { pickSaveAnyFile, writeFileBytes } from "../../ipc/commands";
+import { resolvePageLabel } from "../../state/pageModelStore";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { DockviewPanelApi } from "dockview-react";
 import { docRegistry } from "../../engine/documents/registry";
@@ -478,7 +486,82 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
    */
   const [openStructureId, setOpenStructureId] = useState<string | null>(null);
   const [manageOpen, setManageOpen] = useState(false);
+  const [auditReport, setAuditReport] = useState<BookmarkAuditReport | null>(null);
+  const [exportMenu, setExportMenu] = useState<{ x: number; y: number } | null>(null);
   const openStructure = structures.find((s) => s.id === openStructureId) ?? null;
+
+  const runAudit = () => {
+    if (!doc) return;
+    setAuditReport(auditBookmarks(outline ?? [], doc.pageCount));
+  };
+
+  const exportOutline = async (format: "markdown" | "csv") => {
+    if (!doc || !activeDocId || !outline?.length) return;
+    const pageLabel = (p: number) => resolvePageLabel(activeDocId, p, rt?.pageLabels ?? null);
+    const content =
+      format === "csv" ? bookmarksToCsv(outline, pageLabel) : bookmarksToMarkdown(outline, pageLabel);
+    const ext = format === "csv" ? "csv" : "md";
+    const stem = (doc.name || "document").replace(/\.pdf$/i, "");
+    const target = await pickSaveAnyFile(`${stem} — bookmarks.${ext}`);
+    if (!target) return;
+    await writeFileBytes(target, new TextEncoder().encode(content));
+  };
+
+  const exportMenuItems: ContextMenuItem[] = [
+    {
+      label: "Export Outline (Markdown)…",
+      disabled: !outline?.length,
+      onClick: () => void exportOutline("markdown"),
+    },
+    {
+      label: "Export Outline (CSV)…",
+      disabled: !outline?.length,
+      onClick: () => void exportOutline("csv"),
+    },
+  ];
+
+  const auditCard = auditReport && (
+    <div
+      className={`pnl-note${auditReport.findings.length > 0 ? " pnl-note--warn" : ""}`}
+      data-testid="bmk-audit-card"
+    >
+      <div className="pnl-row-wrap">
+        <strong>
+          {auditReport.findings.length === 0
+            ? `All ${auditReport.total} bookmark${auditReport.total === 1 ? "" : "s"} valid`
+            : `${auditReport.findings.length} issue${auditReport.findings.length === 1 ? "" : "s"} in ${auditReport.total} bookmark${auditReport.total === 1 ? "" : "s"}`}
+        </strong>
+        <button
+          type="button"
+          className="pnl-linkbtn"
+          aria-label="Close bookmark audit"
+          onClick={() => setAuditReport(null)}
+        >
+          Close
+        </button>
+      </div>
+      {auditReport.findings.map((f, idx) => {
+        const key = f.path.join(".");
+        return (
+          <div key={`${f.kind}-${key}-${idx}`} className="pnl-row-wrap">
+            <button
+              type="button"
+              className="pnl-linkbtn"
+              onClick={() => {
+                setFocusedKey(key);
+                if (f.pageIndex !== null && f.pageIndex >= 0 && doc && f.pageIndex < doc.pageCount && activeDocId) {
+                  setCurrentPage(activeDocId, f.pageIndex);
+                }
+              }}
+            >
+              [{f.path.map((n) => n + 1).join(".")}] {f.title || "(untitled)"}
+            </button>
+            <span className="hint">{f.detail}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
 
   /** Flattened rows of the open structure, with the name each WILL create. */
   const structureRows = useMemo(() => {
@@ -576,6 +659,27 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
           {collapsed.size > 0 ? "Expand All" : "Collapse All"}
         </button>
         <span className="spacer" style={{ flex: 1 }} />
+        <button
+          className="tool"
+          data-testid="bmk-audit-btn"
+          onClick={runAudit}
+          disabled={!activeDocId}
+          title="Audit bookmarks for blank titles, missing targets, out-of-range pages, and duplicates"
+        >
+          Audit
+        </button>
+        <button
+          className="tool"
+          data-testid="bmk-export-btn"
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            setExportMenu({ x: r.left, y: r.bottom + 2 });
+          }}
+          disabled={!outline?.length}
+          title="Export bookmark outline as Markdown or CSV"
+        >
+          Export ▾
+        </button>
         <button
           className="tool"
           aria-label="Structures"
@@ -679,6 +783,19 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
         title: "Save the current expand/collapse state into the document",
       },
     ),
+    actionItem("bookmark.audit", () => ({ docId: activeDocId ?? undefined }), {
+      label: "Audit bookmarks",
+      disabled: !activeDocId,
+      title: "Check bookmarks for blank titles, missing targets, out-of-range pages, and duplicates",
+    }),
+    ...exportMenuItems.map((it) =>
+      uiItem(
+        String(it.label),
+        "Triggers the browser/desktop save picker for the exported bookmark outline file.",
+        it.onClick,
+        { disabled: it.disabled },
+      ),
+    ),
     ...structures.flatMap((st, i): ContextMenuItem[] => {
       const leaves = structureLeaves(st);
       if (!leaves.length) return [];
@@ -727,6 +844,7 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
       <div ref={wrapRef} className={`bmk-wrap bmk-wrap--${orientation}`}>
         {toolbar}
         {structuresSection}
+        {auditCard}
         <p
           className={`pnl-note bmk-empty-body${readError ? " err" : ""}`}
           onContextMenu={bgMenu.open}
@@ -743,6 +861,9 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
           )}
         </p>
         <PanelMenu anchor={bgMenu.anchor} items={bgItems} onClose={bgMenu.close} />
+        {exportMenu && (
+          <ContextMenu x={exportMenu.x} y={exportMenu.y} items={exportMenuItems} onClose={() => setExportMenu(null)} />
+        )}
         <ManageStructuresDialog open={manageOpen} onClose={() => setManageOpen(false)} />
       </div>
     );
@@ -766,6 +887,7 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
     <div ref={wrapRef} className={`bmk-wrap bmk-wrap--${orientation}`}>
       {toolbar}
       {structuresSection}
+      {auditCard}
       <div
         className="bmk-panel"
         ref={scrollRef}
@@ -948,6 +1070,9 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
         <ContextMenu x={menu.x} y={menu.y} items={rowMenuItems()} onClose={() => setMenu(null)} />
       )}
       <PanelMenu anchor={bgMenu.anchor} items={bgItems} onClose={bgMenu.close} />
+      {exportMenu && (
+        <ContextMenu x={exportMenu.x} y={exportMenu.y} items={exportMenuItems} onClose={() => setExportMenu(null)} />
+      )}
       <ManageStructuresDialog open={manageOpen} onClose={() => setManageOpen(false)} />
     </div>
   );

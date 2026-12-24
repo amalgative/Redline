@@ -8,7 +8,6 @@ import { docRegistry } from "../../engine/documents/registry";
 import { PdfJsRenderer } from "../../engine/render/PdfJsRenderer";
 import { listDirectory, ocrPage, pickFolder, pickSaveDirectory, readPdfBytes, signDocument, writeFileBytes } from "../../ipc/commands";
 import { orderedSetEntries } from "../../state/setsStore";
-import { readSetEntrySource } from "../../engine/print/printRun";
 import { currentAuthor } from "../../state/authorStore";
 import { useDocumentsStore } from "../../state/documentsStore";
 import type { QuantityDeltaRow } from "../../engine/measure/quantityAudit";
@@ -187,6 +186,7 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
         setError("Open a Set with sheets first.");
         return;
       }
+      const { readSetEntrySource } = await import("../../engine/print/printRun");
       const seen = new Set<string>();
       const docs: { name: string; bytes: Uint8Array }[] = [];
       for (const e of entries) {

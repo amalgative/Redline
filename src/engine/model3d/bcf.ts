@@ -286,3 +286,16 @@ export async function importPinsFromBcfZip(bytes: Uint8Array): Promise<Model3DPi
   }
   return out;
 }
+
+/**
+ * Derive Redline spherical orbit angles (`theta`, `phi`) from a Three.js Y-up
+ * BCF 3.0 camera look direction (`camera -> target`). Inverse of the spherical
+ * camera position math in `exportPinsToBcfZip`.
+ */
+export function orbitFromCameraDirection(dir: [number, number, number]): { theta: number; phi: number } | null {
+  const len = Math.hypot(dir[0], dir[1], dir[2]);
+  if (!Number.isFinite(len) || len <= 1e-6) return null;
+  const phi = Math.acos(Math.max(-0.98, Math.min(0.98, -dir[1] / len)));
+  const theta = Math.atan2(-dir[0], -dir[2]);
+  return { theta, phi };
+}

@@ -187,8 +187,10 @@ test("Cloud v0.1.0 org-owner API, link CRUD, billing sessions, and ServerWebhook
     "signrequest.completed",
     "signrequest.deleted",
     "upload.aborted",
+    "mailshare.revoked",
+    "service.toggled",
   ];
-  assert.equal(events.length, 7);
+  assert.equal(events.length, 9);
   assert.equal(calls.length, 7);
 });
 

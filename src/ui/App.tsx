@@ -174,7 +174,6 @@ import { SUBJECT } from "../engine/tools/tools";
 import { resolveToolStyle } from "../engine/settings/schema";
 import type { Layer } from "../engine/scene/layer";
 import { conductor } from "../engine/conductor/conductor";
-import { registerConductorActions } from "../engine/conductor/actions";
 import { useCalibrationStore } from "../state/calibrationStore";
 import { hasCalibrationState } from "../engine/measure/calibration";
 import { useFlagsStore } from "../state/flagsStore";
@@ -285,9 +284,16 @@ import { revealOnPage } from "../engine/viewport/revealOnPage";
 import { usePrintActions } from "./shell/usePrintActions";
 import { useShell } from "./shell/ShellContext";
 import { ContextMenu, type ContextMenuItem } from "./common/ContextMenu";
-import { FieldQuickBar } from "./FieldQuickBar";
-import { OnboardingTourDialog } from "./OnboardingTourDialog";
-import { ReadAloudBar } from "./ReadAloudBar";
+const FieldQuickBar = lazy(() =>
+  import("./FieldQuickBar").then((m) => ({ default: m.FieldQuickBar })),
+);
+const OnboardingTourDialog = lazy(() =>
+  import("./OnboardingTourDialog").then((m) => ({ default: m.OnboardingTourDialog })),
+);
+import { useReadAloudStore } from "../state/readAloudStore";
+const ReadAloudBar = lazy(() =>
+  import("./ReadAloudBar").then((m) => ({ default: m.ReadAloudBar })),
+);
 import {
   base64ToBytes,
   bytesToBase64,
@@ -1024,6 +1030,7 @@ export default function App() {
   const quickSettingsEdge = useSettingsStore((s) => s.settings.layout.quickSettings);
   const fieldMode = useSettingsStore((s) => s.settings.behavior.fieldMode);
   const fieldDockPos = useLayoutStore((s) => s.fieldDockPos);
+  const readAloudOpen = useReadAloudStore((s) => s.open);
   const activeFillDocId = useFormsUiStore((s) => s.activeFillField?.docId ?? null);
   const showFormContextTop = quickSettingsEdge === "off" && activeFillDocId !== null;
   const rasterCachePages = useSettingsStore((s) => s.settings.behavior.rasterCachePages);
@@ -1121,7 +1128,7 @@ export default function App() {
   // Register the conductor's action set once (the schema-validated seam the GUI,
   // AI gateway, macros, and MCP server all dispatch through — spec §33/§61).
   useEffect(() => {
-    registerConductorActions();
+    void import("../engine/conductor/actions").then((m) => m.registerConductorActions());
   }, []);
 
   // MCP bridge: connect to / disconnect from the external MCP server as the
@@ -5197,7 +5204,11 @@ export default function App() {
 
         <div className="stage-row">
           {quickSettingsEdge === "left" && <PropertiesBar />}
-          {fieldMode && fieldDockPos === "left" && <FieldQuickBar onNotice={setNotice} onError={setError} />}
+          {fieldMode && fieldDockPos === "left" && (
+            <Suspense fallback={null}>
+              <FieldQuickBar onNotice={setNotice} onError={setError} />
+            </Suspense>
+          )}
           <main className="stage" aria-label="Document workspace">
             <DockviewReact
               className="dockroot"
@@ -5208,14 +5219,26 @@ export default function App() {
               onReady={onDockReady}
             />
           </main>
-          {fieldMode && fieldDockPos === "right" && <FieldQuickBar onNotice={setNotice} onError={setError} />}
+          {fieldMode && fieldDockPos === "right" && (
+            <Suspense fallback={null}>
+              <FieldQuickBar onNotice={setNotice} onError={setError} />
+            </Suspense>
+          )}
           {quickSettingsEdge === "right" && <PropertiesBar />}
         </div>
 
         {quickSettingsEdge === "bottom" && <PropertiesBar />}
         <BottomSheet />
-        {fieldMode && fieldDockPos === "bottom" && <FieldQuickBar onNotice={setNotice} onError={setError} />}
-        <ReadAloudBar />
+        {fieldMode && fieldDockPos === "bottom" && (
+          <Suspense fallback={null}>
+            <FieldQuickBar onNotice={setNotice} onError={setError} />
+          </Suspense>
+        )}
+        {readAloudOpen && (
+          <Suspense fallback={null}>
+            <ReadAloudBar />
+          </Suspense>
+        )}
         <StatusBar />
         {fileDropActive && (
           <div className="drop-overlay" aria-hidden="true">
@@ -6338,7 +6361,9 @@ export default function App() {
           {offlineQueueOpen && (
             <LazyOfflineQueueModal open onClose={() => setOfflineQueueOpen(false)} />
           )}
-          <OnboardingTourDialog open={onboardingOpen} onClose={() => setOnboardingOpen(false)} />
+          {onboardingOpen && (
+            <OnboardingTourDialog open onClose={() => setOnboardingOpen(false)} />
+          )}
           {sheetJumpOpen && (
             <SheetJumpDialog open onClose={() => setSheetJumpOpen(false)} />
           )}

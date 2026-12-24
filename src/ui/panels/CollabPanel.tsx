@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSettingsStore } from "../../state/settingsStore";
 import { checkServerAuthConfig, checkServerInfo, tokenForServer, useServerAuthStore } from "../../state/serverAuthStore";
-import { describeCloudCapabilities, fetchMySpaces, normalizeMySpaces, type MySpacesResponse } from "../../ipc/serverAuthClient";
+import { describeCloudCapabilities, fetchMySpaces, isServerServiceEnabled, normalizeMySpaces, type MySpacesResponse } from "../../ipc/serverAuthClient";
 import {
   addCloudProjectLink,
   createCloudProject,
@@ -32,6 +32,7 @@ import { openDocumentSource } from "../huddles/uploadToHuddle";
 import { LanAutoDiscoveryBanner } from "../huddles/collabSetupHelpers";
 import { Toggle } from "../common/Toggle";
 import { PanelMenu, usePanelMenu } from "./panelMenu";
+import { useT } from "../useT";
 import type { ContextMenuItem } from "../common/ContextMenu";
 import { HuddlesPanel, openHuddlesDialog } from "../huddles/HuddlesPanel";
 import { currentHuddleSession, jumpToHuddleChatRef, openHuddleDocument, useHuddleStore } from "../huddleSession";
@@ -106,6 +107,7 @@ type CollabTab = "huddles" | "planroom" | "review" | "server";
  * desktop and web builds).
  */
 export function CollabPanel() {
+  const t = useT();
   const enabled = useSettingsStore((s) => s.settings.collab.backgroundCheck);
   const update = useSettingsStore((s) => s.update);
   const huddlePhase = useHuddleStore((s) => s.phase);
@@ -1008,8 +1010,16 @@ export function CollabPanel() {
               }
             : null;
         const activeDeepLinkCap = activeRoomInfo ? serverInfos[serverBase(activeRoomInfo.server)]?.deepLinks : undefined;
+        const activeRedlineDisabled =
+          (activeCloudServer !== null && !isServerServiceEnabled(serverInfos[activeCloudServer], "redline")) ||
+          (activeRoomInfo !== null && !isServerServiceEnabled(serverInfos[serverBase(activeRoomInfo.server)], "redline"));
         return (
           <div className="collab-cloud-card" data-testid="collab-cloud-projects">
+            {activeRedlineDisabled && (
+              <div className="pnl-note pnl-note--warn" data-testid="collab-redline-disabled">
+                {t("collab.redlineDisabled")}
+              </div>
+            )}
             <div className="collab-mention-head">
               <strong>
                 {cloudOrg.displayName}
@@ -1175,13 +1185,19 @@ export function CollabPanel() {
                   type="button"
                   className="pnl-btn2 pnl-btn2--sm"
                   data-testid="collab-mail-share-btn"
-                  disabled={cloudOwnerBusy || !activeDocId}
+                  disabled={cloudOwnerBusy || !activeDocId || !isServerServiceEnabled(serverInfos[activeCloudServer], "mailShares")}
                   title={
-                    !activeDocId
-                      ? "Open a PDF first"
-                      : "Upload the active PDF as a 14-day expiring Mail Share link"
+                    !isServerServiceEnabled(serverInfos[activeCloudServer], "mailShares")
+                      ? t("collab.mailSharesDisabled")
+                      : !activeDocId
+                        ? "Open a PDF first"
+                        : "Upload the active PDF as a 14-day expiring Mail Share link"
                   }
                   onClick={() => {
+                    if (!isServerServiceEnabled(serverInfos[activeCloudServer], "mailShares")) {
+                      setCloudOwnerStatus("Service disabled on server (mailShares).");
+                      return;
+                    }
                     const tok = tokenForServer(activeCloudServer);
                     const doc = activeDocId ? useDocumentsStore.getState().documents.find((d) => d.id === activeDocId) : undefined;
                     if (!tok || !doc) {

@@ -104,7 +104,7 @@ import {
   type AmbdDiffFilter,
   type AmbdDiffResult,
 } from "../../engine/model3d/ambdDiff";
-import { exportPinsToBcfZip, importPinsFromBcfZip } from "../../engine/model3d/bcf";
+import { exportPinsToBcfZip, importPinsFromBcfZip, orbitFromCameraDirection } from "../../engine/model3d/bcf";
 import { bcfPinsToPunchMarkups, punchAndRfiToBcfPins } from "../../engine/model3d/bcfPunchBridge";
 import { collectPunchItems } from "../../engine/flags/punchList";
 import { useRfiLogStore } from "../../state/rfiLogStore";
@@ -303,6 +303,9 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
   const [pins, setPins] = useState<Model3DPin[]>([]);
   const [pinMode, setPinMode] = useState(false);
   const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
+  const [pinPriorityFilter, setPinPriorityFilter] = useState<string>("all");
+  const [editingPinAssigneeId, setEditingPinAssigneeId] = useState<string | null>(null);
+  const [pinAssigneeDraft, setPinAssigneeDraft] = useState("");
   const [hiddenIds, setHiddenIds] = useState<Set<string>>(() => new Set());
   const [isolatedIds, setIsolatedIds] = useState<Set<string> | null>(null);
   const [activeMepFilter, setActiveMepFilter] = useState<string | null>(null);
@@ -667,7 +670,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
       if (found) {
         setSelectedPinId(found.id);
         viewRef.current?.setPins(pinsRef.current, found.id);
-        viewRef.current?.framePoint(found.pos);
+        viewRef.current?.framePoint(found.pos, { direction: found.cameraDirection, fov: found.cameraFov });
         if (found.elementId) {
           setSelected(found.elementId);
           scrollTargetRef.current = found.elementId;
@@ -854,7 +857,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
       const focus = added[0] ?? imported[0]!;
       setSelectedPinId(focus.id);
       viewRef.current?.setPins(next, focus.id);
-      viewRef.current?.framePoint(focus.pos);
+      viewRef.current?.framePoint(focus.pos, { direction: focus.cameraDirection, fov: focus.cameraFov });
       persistEntry(active.label, { pins: next });
       setStatus(
         `Imported ${added.length} new, updated ${updatedCount} existing BCF issue${updatedCount === 1 ? "" : "s"} (${imported.length} total in archive).`,
@@ -1140,7 +1143,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
       if (foundPin) {
         setSelectedPinId(foundPin.id);
         viewRef.current?.setPins(pinsRef.current, foundPin.id);
-        viewRef.current?.framePoint(foundPin.pos, { animate: true });
+        viewRef.current?.framePoint(foundPin.pos, { animate: true, direction: foundPin.cameraDirection, fov: foundPin.cameraFov });
         setStatus(`Selected pin "${foundPin.title}".`);
         return;
       }
@@ -1481,7 +1484,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                     onClick={() => {
                       setSelectedPinId(pin.id);
                       viewRef.current?.setPins(pins, pin.id);
-                      viewRef.current?.framePoint(pin.pos, { animate: true });
+                      viewRef.current?.framePoint(pin.pos, { animate: true, direction: pin.cameraDirection, fov: pin.cameraFov });
                       if (pin.elementId) {
                         setSelected(pin.elementId);
                         viewRef.current?.select(pin.elementId);
@@ -1826,7 +1829,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                 if (focus) {
                   setSelectedPinId(focus.id);
                   viewRef.current?.setPins(next, focus.id);
-                  viewRef.current?.framePoint(focus.pos);
+                  viewRef.current?.framePoint(focus.pos, { direction: focus.cameraDirection, fov: focus.cameraFov });
                 } else {
                   viewRef.current?.setPins(next, selectedPinId);
                 }
@@ -2807,11 +2810,52 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
               ))}
             </div>
           ) : null}
-          {pins.length > 0 ? (
+          {pins.length > 0 ? (() => {
+            const hasAnyPriority = pins.some((p) => Boolean(p.priority));
+            const priorityLevels = ["Low", "Normal", "High", "Critical"] as const;
+            const priorityLabel = (lvl: string) => {
+              const lower = lvl.toLowerCase();
+              if (lower === "low") return tr("m3d.priorityLow");
+              if (lower === "high") return tr("m3d.priorityHigh");
+              if (lower === "critical") return tr("m3d.priorityCritical");
+              return lower === "normal" ? tr("m3d.priorityNormal") : lvl;
+            };
+            const commitPinAssignee = (pinId: string) => {
+              const trimmed = pinAssigneeDraft.trim();
+              const next = pins.map((p) => {
+                if (p.id !== pinId) return p;
+                const { assignedTo: _prev, ...rest } = p;
+                return trimmed ? { ...rest, assignedTo: trimmed } : rest;
+              });
+              setPins(next);
+              viewRef.current?.setPins(next, selectedPinId);
+              persistEntry(active.label, { pins: next });
+              setEditingPinAssigneeId(null);
+              setPinAssigneeDraft("");
+            };
+            const visiblePins =
+              pinPriorityFilter === "all"
+                ? pins
+                : pins.filter((p) => (p.priority ?? "Normal").toLowerCase() === pinPriorityFilter.toLowerCase());
+            return (
             <div className="m3d-props" data-testid="model3d-pins">
-              <div className="pnl-sub">3D Issue Pins ({pins.length})</div>
+              <div className="pnl-sub">3D Issue Pins ({visiblePins.length}/{pins.length})</div>
+              {hasAnyPriority && (
+                <div className="pnl-row-wrap" data-testid="m3d-pin-priority-filter">
+                  {["all", ...priorityLevels].map((lvl) => (
+                    <button
+                      key={lvl}
+                      type="button"
+                      className={`pnl-btn2 pnl-btn2--sm${pinPriorityFilter === lvl ? " active" : ""}`}
+                      onClick={() => setPinPriorityFilter(lvl)}
+                    >
+                      {lvl === "all" ? "All" : priorityLabel(lvl)}
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="m3d-pin-list">
-                {pins.map((pin) => (
+                {visiblePins.map((pin) => (
                   <div
                     key={pin.id}
                     className={`m3d-pin-item${selectedPinId === pin.id ? " selected" : ""}`}
@@ -2829,9 +2873,39 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                     {pin.elementName ? <div className="hint">{pin.elementName}</div> : null}
                     {(pin.priority || pin.assignedTo) ? (
                       <div className="hint">
-                        {[pin.priority ? `Priority: ${pin.priority}` : "", pin.assignedTo ? `Assigned: ${pin.assignedTo}` : ""]
+                        {[
+                          pin.priority ? `${tr("m3d.priority")}: ${priorityLabel(pin.priority)}` : "",
+                          pin.assignedTo ? `${tr("m3d.assigned")}: ${pin.assignedTo}` : "",
+                        ]
                           .filter(Boolean)
                           .join(" · ")}
+                      </div>
+                    ) : null}
+                    {editingPinAssigneeId === pin.id ? (
+                      <div className="pnl-row-wrap">
+                        <input
+                          type="text"
+                          className="pnl-inp"
+                          autoFocus
+                          data-testid={`m3d-pin-assign-input-${pin.id}`}
+                          placeholder="Assignee email or name…"
+                          value={pinAssigneeDraft}
+                          onChange={(e) => setPinAssigneeDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") commitPinAssignee(pin.id);
+                            else if (e.key === "Escape") {
+                              setEditingPinAssigneeId(null);
+                              setPinAssigneeDraft("");
+                            }
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="pnl-btn2 pnl-btn2--sm"
+                          onClick={() => commitPinAssignee(pin.id)}
+                        >
+                          Save
+                        </button>
                       </div>
                     ) : null}
                     <div className="pnl-btnrow pnl-btnrow--wrap">
@@ -2841,7 +2915,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                         onClick={() => {
                           setSelectedPinId(pin.id);
                           viewRef.current?.setPins(pins, pin.id);
-                          viewRef.current?.framePoint(pin.pos);
+                          viewRef.current?.framePoint(pin.pos, { direction: pin.cameraDirection, fov: pin.cameraFov });
                           if (pin.elementId) {
                             setSelected(pin.elementId);
                             viewRef.current?.select(pin.elementId);
@@ -2849,6 +2923,41 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                         }}
                       >
                         Focus 3D
+                      </button>
+                      <button
+                        type="button"
+                        className="pnl-btn2 pnl-btn2--sm"
+                        data-testid={`m3d-pin-priority-${pin.id}`}
+                        title="Cycle issue priority (Low / Normal / High / Critical)"
+                        onClick={() => {
+                          const curIdx = priorityLevels.findIndex(
+                            (l) => l.toLowerCase() === (pin.priority ?? "Normal").toLowerCase(),
+                          );
+                          const nextPri = priorityLevels[(curIdx + 1) % priorityLevels.length]!;
+                          const next = pins.map((p) => (p.id === pin.id ? { ...p, priority: nextPri } : p));
+                          setPins(next);
+                          viewRef.current?.setPins(next, selectedPinId);
+                          persistEntry(active.label, { pins: next });
+                        }}
+                      >
+                        {priorityLabel(pin.priority ?? "Normal")}
+                      </button>
+                      <button
+                        type="button"
+                        className="pnl-btn2 pnl-btn2--sm"
+                        data-testid={`m3d-pin-assign-${pin.id}`}
+                        title="Edit pin assignee"
+                        onClick={() => {
+                          if (editingPinAssigneeId === pin.id) {
+                            setEditingPinAssigneeId(null);
+                            setPinAssigneeDraft("");
+                          } else {
+                            setEditingPinAssigneeId(pin.id);
+                            setPinAssigneeDraft(pin.assignedTo ?? "");
+                          }
+                        }}
+                      >
+                        {tr("m3d.assign")}
                       </button>
                       <button
                         type="button"
@@ -3007,7 +3116,8 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                 ))}
               </div>
             </div>
-          ) : null}
+            );
+          })() : null}
         </>
       ) : null}
 
@@ -4178,9 +4288,22 @@ class ModelView {
     this.flyRaf = requestAnimationFrame(step);
   }
 
-  framePoint(pos: Point3, opts?: { animate?: boolean }): void {
+  framePoint(pos: Point3, opts?: { animate?: boolean; direction?: Point3; fov?: number }): void {
     const nextDist = Math.max(0.6, Math.min(this.orbit.distance, this.fitted * 0.45));
-    this.flyTo({ ...this.orbit, distance: nextDist }, [pos[0], pos[1], pos[2]], opts);
+    const oriented = opts?.direction ? orbitFromCameraDirection(opts.direction) : null;
+    if (typeof opts?.fov === "number" && Number.isFinite(opts.fov) && opts.fov >= 10 && opts.fov <= 120) {
+      this.persp.fov = opts.fov;
+      this.persp.updateProjectionMatrix();
+    }
+    this.flyTo(
+      {
+        theta: oriented?.theta ?? this.orbit.theta,
+        phi: oriented?.phi ?? this.orbit.phi,
+        distance: nextDist,
+      },
+      [pos[0], pos[1], pos[2]],
+      opts,
+    );
   }
 
   private activeCamera(): PerspectiveCamera | OrthographicCamera {

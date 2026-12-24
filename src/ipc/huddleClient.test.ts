@@ -258,3 +258,32 @@ test("defaultTransport streams GET response chunks to onProgress with content-le
     globalThis.fetch = prevFetch;
   }
 });
+
+test("HuddleSession fails fast without retry on Server v0.2.17 503 service disabled", async () => {
+  let calls = 0;
+  const http: HttpTransport = {
+    async send() {
+      calls++;
+      return {
+        status: 503,
+        json: { error: "service disabled", service: "redline" },
+        bytes: new Uint8Array(),
+        header: () => null,
+      };
+    },
+  };
+  const s = new HuddleSession("http://example.invalid", { code: "HUD1", identity: "bo@x" } as never, { ticket: "t", huddleId: "h1", name: "H", role: "member" } as never, http);
+  const docRes = await s.fetchDocument("doc-1");
+  assert.equal(calls, 1, "must not retry fetchDocument on 503 service disabled");
+  assert.equal(docRes.ok, false);
+  if (!docRes.ok) {
+    assert.equal(docRes.reason, "service_disabled");
+    assert.match(docRes.message, /Service disabled on server \(redline\)/);
+  }
+  const updRes = await s.updateDocument("doc-1", { name: "Renamed" });
+  assert.equal(updRes.ok, false);
+  if (!updRes.ok) {
+    assert.equal(updRes.reason, "service_disabled");
+    assert.match(updRes.message, /Service disabled on server \(redline\)/);
+  }
+});

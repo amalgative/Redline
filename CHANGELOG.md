@@ -19,6 +19,33 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.34 R — 2026-12-24
+### Added
+
+- **BCF 3.0 Camera Direction & Pin Priority Controls (`Model3DPanel`)**:
+  - Added `orbitFromCameraDirection` (`bcf.ts`) and extended `framePoint` in `Model3DPanel` to orient the 3D camera from imported BCF 3.0 `<CameraDirection>` and `<FieldOfView>` when focusing pins.
+  - Added priority filter chips (`m3d-pin-priority-filter`), per-pin priority cycling (`Low` / `Normal` / `High` / `Critical`, `m3d-pin-priority-*`), and inline **Assign** editing (`m3d-pin-assign-*`) inside the 3D Issue Pins list.
+- **Bookmarks Audit & Outline Export (`BookmarksPanel`)**:
+  - Added `auditBookmarks`, `bookmarksToMarkdown`, and `bookmarksToCsv` (`bookmarkAudit.ts`), **Audit** (`bmk-audit-btn`) and **Export ▾** (`bmk-export-btn`) controls in `BookmarksPanel`, plus `bookmark.audit` and `bookmark.export` conductor actions.
+- **20-Locale i18n Catch-Up for `Post-0.9.33` UI Strings**:
+  - Translated 9 new 3D pin priority/assignee and disabled-service notice keys across all 20 locales (`waveMessages.ts`) and wired them into `Model3DPanel` and `CollabPanel`.
+
+### Changed
+
+- **Startup Entry Bundle Trim**:
+  - Lazy-loaded `OnboardingTourDialog`, `FieldQuickBar`, `ReadAloudBar`, `printRun`, and deferred `registerConductorActions()` via dynamic `import()` (`App.tsx`, `useBatchOperations.ts`), reducing `dist/assets/index-*.js` from `1,343.95 kB` (`423.59 kB` gzip) to `1,097.85 kB` (`346.68 kB` gzip) (`-246.10 kB` / `-18.3%`).
+- **Expanded `ServerWebhookEvent` Union**:
+  - Synced `ServerWebhookEvent` (`cloudClient.ts`) with all Server `v0.2.17` outbound webhook events including `service.toggled`, `mailshare.revoked`, `auth.session.revoked`, `member.updated`, and `backup.downloaded`.
+
+### Fixed
+
+- **Fail-Fast `503 service disabled` Handling & `CollabPanel` Service Gating**:
+  - Stopped `PlanroomSession.fetchPdf` and `HuddleSession.fetchDocument` from retrying deliberate Server `v0.2.17` `503 { error: "service disabled", service }` responses, normalized them to `reason: "service_disabled"` across `planroomClient.ts` and `huddleClient.ts`, marked them non-retryable in `classifyUploadFailure`, and gated `CollabPanel` Mail Share / Redline UI when `mailShares` or `redline` are disabled.
+
+### Removed
+
+---
+
 ## 0.9.33 R — 2026-12-24
 ### Added
 

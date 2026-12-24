@@ -186,6 +186,46 @@ await page.locator('[data-testid="m3d-tree-filter-clear"]').click();
 await page.waitForTimeout(100);
 d.check((await treeFilter.inputValue()) === "", "3D tree filter clear button empties input");
 
+// Import synthetic BCF 3.0 issue pin and test priority filter/cycle + inline assignee edit.
+const bcfBytes = await page.evaluate(async () => {
+  const { exportPinsToBcfZip } = await import("/src/engine/model3d/bcf.ts");
+  return Array.from(
+    exportPinsToBcfZip(
+      [
+        {
+          id: "pin-q1",
+          title: "Duct Clearance",
+          status: "open",
+          pos: [1, 2, -1],
+          priority: "High",
+          createdAt: Date.UTC(2026, 11, 24, 9, 0, 0),
+        },
+      ],
+      { version: "3.0" },
+    ),
+  );
+});
+await page.locator('[data-testid="m3d-bcf-file"]').setInputFiles({
+  name: "wave-bcf3.bcfzip",
+  mimeType: "application/zip",
+  buffer: Buffer.from(bcfBytes),
+});
+const priFilter = page.locator('[data-testid="m3d-pin-priority-filter"]');
+await priFilter.waitFor({ state: "visible", timeout: 5000 });
+d.check(await priFilter.isVisible(), "3D pin priority filter chips render after BCF 3.0 import");
+const priBtn = page.locator('[data-testid="m3d-pin-priority-pin-q1"]');
+await priBtn.click();
+await page.waitForTimeout(100);
+d.check(((await priBtn.textContent()) ?? "").trim() === "Critical", `Priority cycle advances High -> Critical (${((await priBtn.textContent()) ?? "").trim()})`);
+await page.locator('[data-testid="m3d-pin-assign-pin-q1"]').click();
+await page.waitForTimeout(80);
+const assignInput = page.locator('[data-testid="m3d-pin-assign-input-pin-q1"]');
+await assignInput.fill("vdc@example.com");
+await assignInput.press("Enter");
+await page.waitForTimeout(120);
+const pinCardTxt = (await page.locator('[data-testid="m3d-pin-pin-q1"]').textContent()) ?? "";
+d.check(pinCardTxt.includes("Assigned: vdc@example.com"), `Inline pin assignee saves cleanly (${pinCardTxt.slice(0, 80)})`);
+
 /* ── 2. Markups List: This Page chip, inline Author edit, batch Copy TSV ─── */
 await page.evaluate(async () => {
   const { useDocumentsStore } = await import("/src/state/documentsStore.ts");

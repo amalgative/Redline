@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readZip } from "../export/zipArchive";
-import { exportPinsToBcfZip, importPinsFromBcfZip } from "./bcf";
+import { exportPinsToBcfZip, importPinsFromBcfZip, orbitFromCameraDirection } from "./bcf";
 import { DEFAULT_SECTION_STATE, type Model3DPin } from "./section";
 
 describe("BCF 2.1 export and import", () => {
@@ -165,5 +165,26 @@ describe("BCF 2.1 export and import", () => {
     assert.equal(p.assignedTo, "mep-lead@example.com");
     assert.ok(p.cameraDirection, "expected parsed cameraDirection");
     assert.equal(p.cameraFov, 45);
+  });
+
+  it("inverts exported BCF 3.0 CameraDirection back to matching orbit angles via orbitFromCameraDirection", async () => {
+    const theta = 0.65;
+    const phi = 1.1;
+    const distance = 8;
+    const target: [number, number, number] = [2, 3, -4];
+    const zipBytes = exportPinsToBcfZip(
+      [{ id: "pin-dir", title: "Angle Check", status: "open", pos: target, viewpointId: "vp-a", createdAt: 1000 }],
+      {
+        version: "3.0",
+        viewpoints: [{ id: "vp-a", name: "VP", orbit: { theta, phi, distance }, target }],
+      },
+    );
+    const [imported] = await importPinsFromBcfZip(zipBytes);
+    assert.ok(imported?.cameraDirection);
+    const derived = orbitFromCameraDirection(imported!.cameraDirection!);
+    assert.ok(derived);
+    assert.ok(Math.abs(derived!.theta - theta) < 1e-2, `theta mismatch: ${derived!.theta} vs ${theta}`);
+    assert.ok(Math.abs(derived!.phi - phi) < 1e-2, `phi mismatch: ${derived!.phi} vs ${phi}`);
+    assert.equal(orbitFromCameraDirection([0, 0, 0]), null);
   });
 });

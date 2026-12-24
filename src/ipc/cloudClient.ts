@@ -9,15 +9,29 @@
 
 import { defaultTransport, serverBase, type HttpTransport } from "./huddleClient";
 
-/** Outbound webhook event names emitted by Amalgative Server v0.2.13+. */
+/** Outbound webhook event names emitted by Amalgative Server v0.2.17+. */
 export type ServerWebhookEvent =
+  | "huddle.finished"
+  | "planroom.checkin"
+  | "planroom.deleted"
+  | "draftspace.created"
+  | "draftspace.deleted"
   | "draft.push"
   | "draft.branch"
   | "signrequest.created"
   | "signrequest.updated"
   | "signrequest.completed"
   | "signrequest.deleted"
-  | "upload.aborted";
+  | "upload.aborted"
+  | "mailshare.revoked"
+  | "auth.session.revoked"
+  | "link.revoked"
+  | "owner_token.created"
+  | "owner_token.revoked"
+  | "member.updated"
+  | "service.toggled"
+  | "backup.downloaded"
+  | "webhook.test";
 
 export interface CloudOrg {
   orgId: string;

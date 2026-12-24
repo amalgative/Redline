@@ -246,3 +246,29 @@ test("classifyUploadFailure & formatUploadBytes distinguish 413 quota, 409 confl
   assert.equal(formatUploadBytes(1024 * 1024, 4 * 1024 * 1024), "1.0 MB / 4.0 MB");
   assert.equal(formatUploadBytes(512 * 1024, null), "512 KB");
 });
+
+test("fetchPdf and classifyUploadFailure fail fast on Server v0.2.17 503 service disabled", async () => {
+  let calls = 0;
+  const http: HttpTransport = {
+    async send() {
+      calls++;
+      return {
+        status: 503,
+        json: { error: "service disabled", service: "redline" },
+        bytes: new Uint8Array(),
+        header: () => null,
+      };
+    },
+  };
+  const s = new PlanroomSession(BASE, { code: "C0DE", identity: "bo@x" }, { ticket: "t", role: "member", summary: { code: "C0DE", name: "R", files: [], members: [], chat: [] } } as never, http);
+  const res = await s.fetchPdf(FID);
+  assert.equal(calls, 1, "must not retry on deliberate 503 service disabled");
+  assert.equal(res.ok, false);
+  if (!res.ok) {
+    assert.equal(res.reason, "service_disabled");
+    assert.match(res.message, /Service disabled on server \(redline\)/);
+  }
+  const classified = classifyUploadFailure(503, "Service disabled on server (redline).");
+  assert.equal(classified.retryable, false);
+  assert.match(classified.hint, /admin\/services/);
+});

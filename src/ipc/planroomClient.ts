@@ -102,8 +102,22 @@ export interface UploadFailureInfo {
 }
 
 /** Classify a Plan Room upload failure into actionable quota/conflict/network recovery guidance. */
+function serviceDisabledName(r: { status: number; json?: unknown }): string | null {
+  if (r.status !== 503 || !r.json || typeof r.json !== "object") return null;
+  const body = r.json as { error?: unknown; service?: unknown };
+  if (body.error !== "service disabled") return null;
+  return typeof body.service === "string" && body.service.trim() ? body.service.trim() : "";
+}
+
 export function classifyUploadFailure(status: number, message: string): UploadFailureInfo {
   const m = message.toLowerCase();
+  if ((status === 503 && /service disabled/i.test(m)) || /service disabled on server/i.test(m)) {
+    return {
+      kind: "other",
+      hint: "This service is currently disabled by the server administrator. Ask an admin to re-enable it in /admin/services.",
+      retryable: false,
+    };
+  }
   if (status === 413 || /413|too large|payload|quota|storage limit|exceeds/i.test(m)) {
     const isStorageCap = /storage quota|amed_max_storage_mb|disk|room storage/i.test(m);
     return {
@@ -147,6 +161,16 @@ export function formatUploadBytes(loaded?: number, total?: number | null): strin
 
 /** A refusal in the server's own words. ⚠ The server's `reason` IS the sentence for a lock. */
 function refusal<T>(r: HttpReply, prefix = ""): Result<T> {
+  const disabledSvc = serviceDisabledName(r);
+  if (disabledSvc !== null) {
+    return {
+      ok: false,
+      status: 503,
+      reason: "service_disabled",
+      message: disabledSvc ? `${prefix}Service disabled on server (${disabledSvc}).` : `${prefix}Service disabled on server.`,
+      body: r.json,
+    };
+  }
   const reason = reasonOf(r.json);
   return { ok: false, status: r.status, reason: reason || `http ${r.status}`, message: `${prefix}${reason || `the server answered ${r.status}`}`, body: r.json };
 }
@@ -357,7 +381,7 @@ export class PlanroomSession {
       ...(opts.onProgress ? { onProgress: opts.onProgress } : {}),
     };
     let r = await this.call(req);
-    if (r.status === 0 || r.status === 502 || r.status === 503 || r.status === 504) {
+    if (serviceDisabledName(r) === null && (r.status === 0 || r.status === 502 || r.status === 503 || r.status === 504)) {
       await new Promise((res) => setTimeout(res, 25));
       r = await this.call(req);
     }

@@ -18,6 +18,13 @@
  */
 
 import { RESUMABLE_THRESHOLD_BYTES, resumableUpload } from "./resumableUpload";
+
+function serviceDisabledName(r: { status: number; json?: unknown }): string | null {
+  if (r.status !== 503 || !r.json || typeof r.json !== "object") return null;
+  const body = r.json as { error?: unknown; service?: unknown };
+  if (body.error !== "service disabled") return null;
+  return typeof body.service === "string" && body.service.trim() ? body.service.trim() : "";
+}
 import {
   CreateHuddleRequestSchema,
   CreateHuddleResponseSchema,
@@ -352,6 +359,16 @@ export class HuddleSession {
   private async jsonCall<T>(method: "GET" | "POST", path: string, json?: unknown, ok: number[] = [200, 201]): Promise<Result<T>> {
     const r = await this.call({ method, path, ...(json !== undefined ? { json } : method === "POST" ? { json: {} } : {}) });
     if (ok.includes(r.status)) return { ok: true, value: r.json as T };
+    const disabledSvc = serviceDisabledName(r);
+    if (disabledSvc !== null) {
+      return {
+        ok: false,
+        status: 503,
+        reason: "service_disabled",
+        message: disabledSvc ? `Service disabled on server (${disabledSvc}).` : "Service disabled on server.",
+        body: r.json,
+      };
+    }
     const reason = reasonOf(r.json);
     return { ok: false, status: r.status, reason: reason || `http ${r.status}`, message: reason || `The server answered ${r.status}.`, body: r.json };
   }
@@ -425,12 +442,22 @@ export class HuddleSession {
       ...(onProgress ? { onProgress } : {}),
     };
     let r = await this.call(req);
-    if (r.status === 0 || r.status === 502 || r.status === 503 || r.status === 504) {
+    if (serviceDisabledName(r) === null && (r.status === 0 || r.status === 502 || r.status === 503 || r.status === 504)) {
       await new Promise((res) => setTimeout(res, 25));
       r = await this.call(req);
     }
     if (r.status === 304) return { ok: true, value: { status: "unchanged" } };
     if (r.status !== 200) {
+      const disabledSvc = serviceDisabledName(r);
+      if (disabledSvc !== null) {
+        return {
+          ok: false,
+          status: 503,
+          reason: "service_disabled",
+          message: disabledSvc ? `Service disabled on server (${disabledSvc}).` : "Service disabled on server.",
+          body: r.json,
+        };
+      }
       const reason = reasonOf(r.json);
       return { ok: false, status: r.status, reason: reason || `http ${r.status}`, message: reason || `The server answered ${r.status}.` };
     }
@@ -450,6 +477,16 @@ export class HuddleSession {
   async finalSnapshot(docId: string, round: number): Promise<Result<unknown>> {
     const r = await this.call({ method: "GET", path: this.h(`/documents/${encodeURIComponent(docId)}/final?round=${round}`) });
     if (r.status === 200) return { ok: true, value: r.json };
+    const disabledSvc = serviceDisabledName(r);
+    if (disabledSvc !== null) {
+      return {
+        ok: false,
+        status: 503,
+        reason: "service_disabled",
+        message: disabledSvc ? `Service disabled on server (${disabledSvc}).` : "Service disabled on server.",
+        body: r.json,
+      };
+    }
     const reason = reasonOf(r.json);
     return { ok: false, status: r.status, reason: reason || `http ${r.status}`, message: reason || `The server answered ${r.status}.` };
   }
