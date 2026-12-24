@@ -73,6 +73,8 @@ test("groupBimProperties places Draft 0.9.21 custom family and connector keys in
       FamilyId: "fam-lav-1",
       FamilyName: "Corner Lavatory",
       FamilyType: "Large 900",
+      FamilyTypeId: "t-lg",
+      FamilyTypeName: "Large 900",
       Discipline: "plumbing",
       ConnectorCount: 1,
       Connectors: "plumbing(Ø40mm)",
@@ -82,6 +84,8 @@ test("groupBimProperties places Draft 0.9.21 custom family and connector keys in
   assert.equal(groups[0]!.id, "identity");
   assert.ok(groups[0]!.entries.some((e) => e.key === "FamilyId" && e.value === "fam-lav-1"));
   assert.ok(groups[0]!.entries.some((e) => e.key === "FamilyType" && e.value === "Large 900"));
+  assert.ok(groups[0]!.entries.some((e) => e.key === "FamilyTypeId" && e.value === "t-lg"));
+  assert.ok(groups[0]!.entries.some((e) => e.key === "FamilyTypeName" && e.value === "Large 900"));
   assert.ok(groups[0]!.entries.some((e) => e.key === "ConnectorCount" && e.value === "1"));
   assert.ok(groups[0]!.entries.some((e) => e.key === "Connectors" && e.value === "plumbing(Ø40mm)"));
 });

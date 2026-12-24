@@ -323,6 +323,47 @@ test("⚠ the honest-degrade sentence names the REASON, not just the absence", (
   assert.match(IFC_NO_GEOMETRY, /tree and the properties are complete/);
 });
 
+test("readIfc maps Draft v0.9.22 Pset_AmalgativeMep and Pset_AmalgativeFamily keys cleanly", () => {
+  const text =
+    "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n" +
+    "#1=IFCPROJECT('0000000000000000000001',$,'Draft MEP',$,$,$,$,$,$);\n" +
+    "#2=IFCBUILDINGSTOREY('0000000000000000000002',$,'Level 1',$,$,$,$,$,.ELEMENT.,0.);\n" +
+    "#3=IFCRELAGGREGATES('0000000000000000000003',$,$,$,#1,(#2));\n" +
+    "#4=IFCDUCTSEGMENT('0000000000000000000004',$,'Supply Duct',$,$,$,$,'D1',$);\n" +
+    "#5=IFCPROPERTYSINGLEVALUE('System',$,IFCLABEL('supply_air'),$);\n" +
+    "#6=IFCPROPERTYSINGLEVALUE('Shape',$,IFCLABEL('rect'),$);\n" +
+    "#7=IFCPROPERTYSINGLEVALUE('WidthMm',$,IFCREAL(400.),$);\n" +
+    "#8=IFCPROPERTYSINGLEVALUE('HeightMm',$,IFCREAL(250.),$);\n" +
+    "#9=IFCPROPERTYSINGLEVALUE('ElevationMm',$,IFCREAL(2600.),$);\n" +
+    "#10=IFCPROPERTYSINGLEVALUE('SlopePct',$,IFCREAL(0.),$);\n" +
+    "#11=IFCPROPERTYSET('0000000000000000000011',$,'Pset_AmalgativeMep',$,(#5,#6,#7,#8,#9,#10));\n" +
+    "#12=IFCRELDEFINESBYPROPERTIES('0000000000000000000012',$,$,$,(#4),#11);\n" +
+    "#13=IFCFURNISHINGELEMENT('0000000000000000000013',$,'Conference Table',$,$,$,$,'T1',$);\n" +
+    "#14=IFCPROPERTYSINGLEVALUE('FamilyTypeId',$,IFCLABEL('ft-2400'),$);\n" +
+    "#15=IFCPROPERTYSINGLEVALUE('FamilyTypeName',$,IFCLABEL('2400mm Table'),$);\n" +
+    "#16=IFCPROPERTYSINGLEVALUE('ConnectorCount',$,IFCINTEGER(2),$);\n" +
+    "#17=IFCPROPERTYSET('0000000000000000000017',$,'Pset_AmalgativeFamily',$,(#14,#15,#16));\n" +
+    "#18=IFCRELDEFINESBYPROPERTIES('0000000000000000000018',$,$,$,(#13),#17);\n" +
+    "#19=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000019',$,$,$,(#4,#13),#2);\n" +
+    "ENDSEC;\nEND-ISO-10303-21;\n";
+
+  const r = readIfc(new TextEncoder().encode(text));
+  assert.ok(r.ok, r.ok ? "" : r.reason);
+
+  const duct = find(r.roots, "Supply Duct");
+  assert.equal(duct.properties.MepSystem, "supply_air");
+  assert.equal(duct.properties.MepShape, "rect");
+  assert.equal(duct.properties.MepSizeMm, "400×250 mm");
+  assert.equal(duct.properties.MepElevationMm, 2600);
+  assert.equal(duct.properties.MepSlopePct, 0);
+  assert.equal(duct.properties["Pset_AmalgativeMep.System"], "supply_air");
+
+  const table = find(r.roots, "Conference Table");
+  assert.equal(table.properties.FamilyTypeId, "ft-2400");
+  assert.equal(table.properties.FamilyTypeName, "2400mm Table");
+  assert.equal(table.properties.ConnectorCount, 2);
+});
+
 /** The one node with this label, anywhere in the tree. */
 function find(roots: readonly BimNode[], label: string): BimNode {
   const hits = flattenNodes(roots).filter(({ node }) => node.label === label);

@@ -306,6 +306,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
   const [hiddenIds, setHiddenIds] = useState<Set<string>>(() => new Set());
   const [isolatedIds, setIsolatedIds] = useState<Set<string> | null>(null);
   const [activeMepFilter, setActiveMepFilter] = useState<string | null>(null);
+  const [mepLegendOpen, setMepLegendOpen] = useState(false);
   const [xray, setXray] = useState(false);
   const [gridVisible, setGridVisible] = useState(false);
   const [gizmoAngles, setGizmoAngles] = useState<{ theta: number; phi: number }>({ theta: Math.PI / 4, phi: Math.PI / 3 });
@@ -3120,6 +3121,14 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
           sanitary: "Sanitary",
           conduit: "Conduit",
         };
+        const sysColors: Record<string, string> = {
+          supply_air: "#0284c7",
+          return_air: "#0ea5e9",
+          cold_water: "#2563eb",
+          hot_water: "#dc2626",
+          sanitary: "#16a34a",
+          conduit: "#d97706",
+        };
         let totalRuns = 0;
         for (const ids of mepMap.values()) totalRuns += ids.length;
         return (
@@ -3151,7 +3160,35 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                   {sysLabels[sys] ?? sys} ({ids.length})
                 </button>
               ))}
+              <button
+                type="button"
+                className={`pnl-btn2 pnl-btn2--sm${mepLegendOpen ? " active" : ""}`}
+                data-testid="m3d-mep-legend-toggle"
+                aria-pressed={mepLegendOpen}
+                onClick={() => setMepLegendOpen((v) => !v)}
+              >
+                Legend
+              </button>
             </div>
+            {mepLegendOpen ? (
+              <div className="pnl-row-wrap" data-testid="m3d-mep-legend">
+                {[...mepMap.keys()].map((sys) => (
+                  <span key={sys} className="pnl-sub">
+                    <span
+                      style={{
+                        display: "inline-block",
+                        width: 8,
+                        height: 8,
+                        background: sysColors[sys] ?? "#64748b",
+                        marginRight: 4,
+                        verticalAlign: "middle",
+                      }}
+                    />
+                    {sysLabels[sys] ?? sys}
+                  </span>
+                ))}
+              </div>
+            ) : null}
           </details>
         );
       })()}

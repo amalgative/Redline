@@ -29,6 +29,8 @@ const IDENTITY_KEYS = new Set([
   "familyid",
   "familyname",
   "familytype",
+  "familytypeid",
+  "familytypename",
   "discipline",
   "connectorcount",
   "connectors",

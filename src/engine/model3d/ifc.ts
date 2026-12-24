@@ -478,6 +478,7 @@ function build(file: StepFile, schema: string): IfcSummary {
     const material = materials.get(id);
     if (material) properties.Material = material;
     Object.assign(properties, props.get(id) ?? {});
+    normalizeAmalgativePsetKeys(properties);
 
     return {
       id: `ifc:${id}`,
@@ -529,6 +530,54 @@ function build(file: StepFile, schema: string): IfcSummary {
     droppedProperties,
     warnings,
   };
+}
+
+/**
+ * Map Draft v0.9.22 `Pset_AmalgativeMep` and `Pset_AmalgativeFamily` keys to the
+ * flat Identity keys used by `.ambd` so IFC4 exports get the same MEP System
+ * filter chips, clash presets, and inspector layout while keeping original
+ * `<SetName>.<PropName>` entries intact.
+ */
+function normalizeAmalgativePsetKeys(properties: Record<string, string | number | boolean>): void {
+  const mepSys = properties["Pset_AmalgativeMep.System"];
+  if (typeof mepSys === "string" && mepSys.trim() && properties.MepSystem === undefined) {
+    properties.MepSystem = mepSys.trim().toLowerCase();
+  }
+  const mepShape = properties["Pset_AmalgativeMep.Shape"];
+  if (typeof mepShape === "string" && mepShape.trim() && properties.MepShape === undefined) {
+    properties.MepShape = mepShape.trim().toLowerCase();
+  }
+  if (properties.MepSizeMm === undefined && properties["Pset_AmalgativeMep.System"] !== undefined) {
+    const shape = String(properties.MepShape ?? "").toLowerCase();
+    const w = properties["Pset_AmalgativeMep.WidthMm"];
+    const h = properties["Pset_AmalgativeMep.HeightMm"];
+    const d = properties["Pset_AmalgativeMep.DiameterMm"] ?? properties["Pset_AmalgativeMep.NominalSizeMm"];
+    if (shape === "rect" && w !== undefined && h !== undefined) {
+      properties.MepSizeMm = `${Number(w)}×${Number(h)} mm`;
+    } else if (d !== undefined) {
+      properties.MepSizeMm = `Ø${Number(d)} mm`;
+    }
+  }
+  const mepElev = properties["Pset_AmalgativeMep.ElevationMm"];
+  if (mepElev !== undefined && properties.MepElevationMm === undefined) {
+    properties.MepElevationMm = mepElev;
+  }
+  const mepSlope = properties["Pset_AmalgativeMep.SlopePct"];
+  if (mepSlope !== undefined && properties.MepSlopePct === undefined) {
+    properties.MepSlopePct = mepSlope;
+  }
+  const famTypeId = properties["Pset_AmalgativeFamily.FamilyTypeId"];
+  if (famTypeId !== undefined && properties.FamilyTypeId === undefined) {
+    properties.FamilyTypeId = famTypeId;
+  }
+  const famTypeName = properties["Pset_AmalgativeFamily.FamilyTypeName"];
+  if (famTypeName !== undefined && properties.FamilyTypeName === undefined) {
+    properties.FamilyTypeName = famTypeName;
+  }
+  const connCount = properties["Pset_AmalgativeFamily.ConnectorCount"];
+  if (connCount !== undefined && properties.ConnectorCount === undefined) {
+    properties.ConnectorCount = connCount;
+  }
 }
 
 /**

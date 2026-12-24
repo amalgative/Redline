@@ -19,6 +19,25 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.32 R — 2026-12-23
+### Added
+
+- **Draft `v0.9.22` Wave 8 — IFC4 MEP & `.amfam` Metadata Parity**:
+  - Mapped `Pset_AmalgativeMep` (`System`, `Shape`, `WidthMm`/`HeightMm`/`DiameterMm`, `ElevationMm`, `SlopePct`) and `Pset_AmalgativeFamily` (`FamilyTypeId`, `FamilyTypeName`, `ConnectorCount`) into flat **Identity** keys in `ifc.ts` and `inspector.ts` while preserving original `<SetName>.<PropName>` entries — IFC4 exports from Draft now unlock the same `MEP Systems` filter chips and **MEP Only** clash preset as `.ambd` files.
+- **3D MEP System Color Legend (`Model3DPanel`)**:
+  - Added a compact **Legend** toggle (`m3d-mep-legend-toggle`) beside the `MEP Systems` chips displaying color swatches matching `.ambd` system colors.
+- **Linux AppStream Metadata & macOS Runner Recovery**:
+  - Added `src-tauri/linux/com.amalgative.redline.metainfo.xml` and bundled it across `.deb`, `.rpm`, and `.AppImage` in `tauri.conf.json`.
+  - Restored `macos-15` default runner (with `macos-latest` dispatch option) in `.github/workflows/macos.yml` after GitHub retired `macos-14-arm64-us-default`.
+
+### Changed
+
+### Fixed
+
+### Removed
+
+---
+
 ## 0.9.31 R — 2026-12-23
 ### Added
 

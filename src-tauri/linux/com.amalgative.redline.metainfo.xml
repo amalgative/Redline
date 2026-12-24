@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.amalgative.redline</id>
+  <name>Amalgative Redline</name>
+  <summary>Calibrated PDF markup, takeoff, 3D BIM review, and live collaboration</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <description>
+    <p>
+      Amalgative Redline is an open-source PDF markup, estimating takeoff, 3D BIM
+      coordination, digital signing, and live collaboration studio built for
+      architecture, engineering, and construction teams.
+    </p>
+  </description>
+  <launchable type="desktop-id">Amalgative Redline.desktop</launchable>
+  <url type="homepage">https://amalgative.com/software/redline/</url>
+  <url type="bugtracker">https://github.com/amalgative/Redline/issues</url>
+  <provides>
+    <mediatype>application/pdf</mediatype>
+    <mediatype>application/vnd.amalgative.toolchest+json</mediatype>
+  </provides>
+  <categories>
+    <category>Graphics</category>
+    <category>Engineering</category>
+    <category>Office</category>
+  </categories>
+</component>

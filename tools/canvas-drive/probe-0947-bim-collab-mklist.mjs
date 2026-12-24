@@ -141,6 +141,14 @@ const cwChip = page.locator('[data-testid="m3d-mep-chip-cold_water"]');
 d.check(await saChip.isVisible(), "Supply Air MEP chip is visible");
 d.check(await cwChip.isVisible(), "Cold Water MEP chip is visible");
 
+const legendToggle = page.locator('[data-testid="m3d-mep-legend-toggle"]');
+d.check(await legendToggle.isVisible(), "MEP color legend toggle button is visible");
+await legendToggle.click();
+await page.waitForTimeout(100);
+d.check(await page.locator('[data-testid="m3d-mep-legend"]').isVisible(), "MEP color legend opens when toggled");
+await legendToggle.click();
+await page.waitForTimeout(80);
+
 await saChip.click();
 await page.waitForTimeout(150);
 const showAllBtn = page.locator('[data-testid="m3d-showall-btn"]');
