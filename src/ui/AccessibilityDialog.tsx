@@ -3,6 +3,7 @@ import { startReadAloud, toggleReadingOrderOverlay } from "../engine/a11y/speech
 import { useDocumentsStore } from "../state/documentsStore";
 import { useReadAloudStore } from "../state/readAloudStore";
 import { useModalEscape } from "./useModalEscape";
+import { useT } from "./useT";
 import {
   authorA11yMetadata,
   describeA11yWrite,
@@ -62,6 +63,7 @@ interface Props {
 }
 
 export function AccessibilityDialog({ open, documentName, bytes, onApply, onClose }: Props) {
+  const tr = useT();
   const [lang, setLang] = useState("");
   const [title, setTitle] = useState("");
   const [fields, setFields] = useState<A11yFieldState[]>([]);
@@ -520,7 +522,7 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
                         )
                       }
                     >
-                      Mark Missing-Alt Figures Decorative ({missingAltNodes.length})
+                      {tr("a11y.markMissingDecorative")} ({missingAltNodes.length})
                     </button>
                   );
                 })()}

@@ -54,6 +54,7 @@ for (const vp of viewports) {
     const mb = document.querySelector(".menubar")?.getBoundingClientRect();
     const mk = document.querySelector(".mk-list")?.getBoundingClientRect();
     const formBar = document.querySelector('[data-testid="vp-form-nav-bar"]')?.getBoundingClientRect();
+    const cadBtn = document.querySelector('[data-testid="sb-cad-compact"]')?.getBoundingClientRect();
     return {
       docOverflow,
       sbRight: sb?.right ?? 0,
@@ -62,6 +63,8 @@ for (const vp of viewports) {
       mkBottom: mk?.bottom ?? 0,
       formBarLeft: formBar?.left ?? -1,
       formBarRight: formBar?.right ?? -1,
+      cadVisible: Boolean(cadBtn && cadBtn.width > 20 && cadBtn.height > 12),
+      cadRight: cadBtn?.right ?? 0,
       innerW: window.innerWidth,
       innerH: window.innerHeight,
     };
@@ -83,6 +86,20 @@ for (const vp of viewports) {
     metrics.formBarLeft >= -1 && metrics.formBarRight <= metrics.innerW + 2,
     `${vp.name} (${vp.theme}): Contextual Form Fill bar fits inside viewport bounds (${JSON.stringify({ l: metrics.formBarLeft, r: metrics.formBarRight, w: metrics.innerW })})`,
   );
+  d.check(
+    metrics.cadVisible && metrics.cadRight <= metrics.innerW + 2,
+    `${vp.name} (${vp.theme}): compact CAD button visible and fits in StatusBar (${JSON.stringify({ vis: metrics.cadVisible, r: metrics.cadRight, w: metrics.innerW })})`,
+  );
+
+  await page.locator('[data-testid="sb-cad-compact"]').click();
+  await page.waitForTimeout(150);
+  const cadMenuText = await page.evaluate(() => document.querySelector(".ctx-menu, [role='menu']")?.textContent ?? "");
+  d.check(
+    cadMenuText.includes("ORTHO (F8)") && cadMenuText.includes("OTRACK (F11)"),
+    `${vp.name} (${vp.theme}): compact CAD popover shows ORTHO (F8) and OTRACK (F11)`,
+  );
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(100);
 
   await shot(page, `${vp.name}-${vp.theme}.png`);
 }

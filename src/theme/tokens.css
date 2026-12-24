@@ -10659,5 +10659,19 @@ body {
   pointer-events: auto;
 }
 
+/* Responsive compact CAD popover in StatusBar on tablet/narrow viewports */
+.sb-group.sb-cad-compact-wrap {
+  display: none;
+}
+
+@media (max-width: 1160px) {
+  .sb-group.sb-cad-inline {
+    display: none;
+  }
+  .sb-group.sb-cad-compact-wrap {
+    display: inline-flex;
+  }
+}
+
 
 

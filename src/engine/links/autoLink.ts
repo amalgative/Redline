@@ -64,7 +64,7 @@ const HAS_LETTER = /[A-Z]/i;
 const URL_START = /^(?:https?:\/\/|www\.)/i;
 const PAGE_REF = /^(?:Page|Sheet|Sht\.?)\s+(\d{1,4})$/i;
 const CALLOUT_PREFIX_SRC =
-  "(?:(?:INT\\.?\\s*ELEV\\.?|EXT\\.?\\s*ELEV\\.?|BLDG\\.?\\s*ELEV\\.?|ELEV\\.?|EL\\.?|DETAIL|DET\\.?|SEC\\.?|SECTION)\\s+)";
+  "(?:(?:INT\\.?\\s*ELEV\\.?|EXT\\.?\\s*ELEV\\.?|BLDG\\.?\\s*ELEV\\.?|ELEV\\.?|EL\\.?|DETAIL|DET\\.?|SEC\\.?|SECTION|SEE)\\s+)";
 const CALLOUT_ID_SRC = "(?:[A-Z]{1,2}-[A-Z]{1,2}|[A-Z0-9]{1,5})";
 const SHEET_TOKEN_SRC = "[A-Z]{1,3}-?\\d{1,4}(?:\\.\\d{1,3})?[A-Z]?";
 const CALLOUT_MOD_SRC = "(?:\\s+(?:SIM|OPP|TYP|REF)\\.?)";

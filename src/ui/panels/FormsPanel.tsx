@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PanelTitle } from "./PanelTitle";
+import { useT } from "../useT";
 import { revealOnPage } from "../../engine/viewport/revealOnPage";
 import { computeVirtualWindow } from "../../engine/ui/virtualWindow";
 import type { DockviewPanelApi } from "dockview-react";
@@ -90,6 +91,7 @@ import { confirmAction } from "../../state/confirmStore";
  * document stays the single source of truth.
  */
 export function FormsPanel({ api }: { api: DockviewPanelApi }) {
+  const tr = useT();
   const shell = useShell();
   const wrapRef = useRef<HTMLDivElement>(null);
   const orientation = useDockOrientation(api, wrapRef);
@@ -1105,6 +1107,16 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
         >
           Data ▾
         </button>
+        <button
+          type="button"
+          className="pnl-btn2 pnl-btn2--sm"
+          data-testid="forms-reset-btn"
+          disabled={!activeDocId || busy || !!formsDenied}
+          title={formsDenied ?? "Clear every form field in the document"}
+          onClick={() => void resetForm()}
+        >
+          {tr("forms.reset")}
+        </button>
         <label className="pnl-check" title="Highlight fillable form fields on the sheet">
           <input type="checkbox" checked={highlightFields} onChange={(e) => setHighlightFields(e.target.checked)} />
           Highlight
@@ -1575,7 +1587,7 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
                           }
                         }}
                       >
-                        Sort by Dependencies
+                        {tr("forms.sortByDeps")}
                       </button>
                     </div>
                   )}

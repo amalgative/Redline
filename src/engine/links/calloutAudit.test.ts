@@ -113,3 +113,21 @@ test("auditBrokenCallouts resolves sheet labels, flags case mismatch, and repair
   assert.equal(removedOnly.removed, 3);
   assert.equal(removedOnly.links.length, 0);
 });
+
+test("auditBrokenCallouts flags missing sheet referenced by Draft See index/sheet back-ref", () => {
+  const report = auditBrokenCallouts({
+    pageRuns: [
+      {
+        page: 0,
+        runs: [{ str: "See 2/A-999 and See 1/A-201", x: 10, y: 10, width: 180, height: 10 }],
+      },
+    ],
+    pageLabels: ["A-101 Plan", "A-201 Elevations"],
+    pageCount: 2,
+    places: [],
+    existingLinks: [],
+  });
+  assert.equal(report.missingSheetCount, 1);
+  assert.equal(report.findings[0]?.label, "Missing sheet A-999");
+  assert.match(report.findings[0]?.detail ?? "", /See 2\/A-999/);
+});

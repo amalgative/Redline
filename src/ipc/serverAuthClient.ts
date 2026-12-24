@@ -428,14 +428,36 @@ export const ServerSpaceEntrySchema = z
   .passthrough();
 export type ServerSpaceEntry = z.infer<typeof ServerSpaceEntrySchema>;
 
+export const ServerFlatSpaceSchema = z
+  .object({
+    id: z.string(),
+    kind: z.string(),
+    label: z.string(),
+    role: z.string().optional(),
+  })
+  .passthrough();
+export type ServerFlatSpace = z.infer<typeof ServerFlatSpaceSchema>;
+
 export const MySpacesResponseSchema = z
   .object({
     identity: z.string(),
     planrooms: z.array(ServerSpaceEntrySchema).default([]),
     draftSpaces: z.array(ServerSpaceEntrySchema).default([]),
+    spaces: z.array(ServerFlatSpaceSchema).optional(),
   })
   .passthrough();
 export type MySpacesResponse = z.infer<typeof MySpacesResponseSchema>;
+
+/** Normalize Server v0.2.15+ flat `spaces[]` with fallback to v0.2.14 `planrooms` / `draftSpaces`. */
+export function normalizeMySpaces(res: MySpacesResponse): ServerFlatSpace[] {
+  if (Array.isArray(res.spaces) && res.spaces.length > 0) {
+    return res.spaces;
+  }
+  return [
+    ...res.planrooms.map((p) => ({ id: p.id, kind: "planroom", label: p.name, role: p.role })),
+    ...res.draftSpaces.map((d) => ({ id: d.id, kind: "draft_space", label: d.name, role: d.role })),
+  ];
+}
 
 /** Fetch spaces accessible to the current vouched `ams_...` session (`GET /me/spaces`, Server v0.2.14+). */
 export async function fetchMySpaces(

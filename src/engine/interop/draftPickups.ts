@@ -125,14 +125,71 @@ export function carryOpenPickupsToRevision(
     });
 }
 
+function resolveSheetPageIndex(
+  sheetNumber: string,
+  pageLabels?: readonly (string | null | undefined)[],
+): number {
+  if (!pageLabels?.length) return 0;
+  const target = sheetNumber.trim().toUpperCase().replace(/\s+/g, "");
+  const targetCompact = target.replace(/-/g, "");
+  if (!target) return 0;
+  for (let i = 0; i < pageLabels.length; i++) {
+    const raw = (pageLabels[i] ?? "").trim();
+    if (!raw) continue;
+    const normFull = raw.toUpperCase().replace(/\s+/g, "");
+    if (normFull === target || normFull.replace(/-/g, "") === targetCompact) return i;
+    const lead = raw.split(/\s+|—|–|-\s/)[0]?.trim().toUpperCase() ?? "";
+    if (lead && (lead === target || lead.replace(/-/g, "") === targetCompact)) return i;
+  }
+  return 0;
+}
+
 /**
  * Parse a `amalgative.redline.pickups.v1` JSON pickup envelope exported by
- * Redline or updated by Amalgative Draft.
+ * Redline or updated by Amalgative Draft, or a Draft Wave 7
+ * `amalgative-redline-status` v1 Sheet Composer resolution report.
  */
-export function parseDraftPickupPackage(raw: string): DraftPickupPackage {
-  const parsed = JSON.parse(raw) as Partial<DraftPickupPackage>;
+export function parseDraftPickupPackage(
+  raw: string,
+  opts?: { pageLabels?: readonly (string | null | undefined)[] },
+): DraftPickupPackage {
+  const parsed = JSON.parse(raw) as Partial<DraftPickupPackage> & {
+    format?: unknown;
+    version?: unknown;
+    sheetNumber?: unknown;
+    items?: unknown;
+  };
+  if (parsed && typeof parsed === "object" && parsed.format === "amalgative-redline-status" && parsed.version === 1 && Array.isArray(parsed.items)) {
+    const sheetNumber = typeof parsed.sheetNumber === "string" ? parsed.sheetNumber.trim() : "";
+    const page = sheetNumber ? resolveSheetPageIndex(sheetNumber, opts?.pageLabels) : 0;
+    const mmToPt = 72 / 25.4;
+    const markups: DraftPickupItem[] = parsed.items
+      .filter((it): it is Record<string, unknown> => Boolean(it && typeof it === "object"))
+      .map((it) => {
+        const entityId = typeof it.entityId === "string" && it.entityId.trim() ? it.entityId.trim() : undefined;
+        const kind = typeof it.type === "string" && it.type.trim() ? it.type.trim() : "note";
+        const subject = typeof it.label === "string" ? it.label.trim() : "";
+        const status = it.resolved === true ? PICKUP_STATUS_BACK_CHECKED : PICKUP_STATUS_FOR_PICKUP;
+        const center = isPt(it.center) ? it.center : null;
+        return {
+          ...(entityId ? { id: entityId } : {}),
+          kind,
+          subject,
+          status,
+          page,
+          ...(center ? { rect: [center.x * mmToPt, center.y * mmToPt, center.x * mmToPt, center.y * mmToPt] as const } : {}),
+        };
+      });
+    return {
+      schema: "amalgative.redline.pickups.v1",
+      document: sheetNumber,
+      exportedAt: "",
+      count: markups.length,
+      markups,
+    };
+  }
   if (!parsed || typeof parsed !== "object" || parsed.schema !== "amalgative.redline.pickups.v1" || !Array.isArray(parsed.markups)) {
-    throw new Error("File is not a valid Amalgative Draft pickups bundle (amalgative.redline.pickups.v1).");
+    throw new Error("File is not a valid Amalgative Draft pickups bundle (amalgative.redline.pickups.v1 or amalgative-redline-status v1).");
   }
   return {
     schema: "amalgative.redline.pickups.v1",
@@ -223,7 +280,17 @@ export function previewDraftPickupReconcile(
           target = m;
         }
       }
-      if (target) matchBy = "spatial";
+      if (target) {
+        matchBy = "spatial";
+      } else if (wantSub) {
+        target = existing.find((m) => {
+          if (m.page !== item.page || touched.has(m.id)) return false;
+          const mSub = (m.subject ?? "").trim().toLowerCase();
+          const mCom = (m.comments ?? "").trim().toLowerCase();
+          return mSub === wantSub || mCom === wantSub;
+        });
+        if (target) matchBy = "spatial";
+      }
     }
 
     const subj = (item.subject ?? target?.subject ?? "").trim() || item.kind || "Pickup";

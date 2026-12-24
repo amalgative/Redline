@@ -93,6 +93,9 @@ export { addReply, canEditReply, deleteReply, editReply, replyRows };
 export function MarkupsListPanel() {
   const tr = useT();
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
+  const activePage = useDocumentsStore((s) =>
+    activeDocId ? s.documents.find((d) => d.id === activeDocId)?.currentPage ?? 0 : 0,
+  );
   /**
    * ⚠⚠ Subscribed HERE, not only in the cell, and the reason is the SORT.
    * The Room column's comparator reads the store outside React (a comparator
@@ -378,6 +381,12 @@ export function MarkupsListPanel() {
   const [statusFilter, setStatusFilter] = useState("");
   const [uncheckedOnly, setUncheckedOnly] = useState(false);
   const [measurementsOnly, setMeasurementsOnly] = useState(false);
+  const [currentPageOnly, setCurrentPageOnly] = useState(false);
+  const [copiedTsvMsg, setCopiedTsvMsg] = useState<string | null>(null);
+  const copiedTsvTimerRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (copiedTsvTimerRef.current !== null) window.clearTimeout(copiedTsvTimerRef.current);
+  }, []);
   const [batchSubject, setBatchSubject] = useState("");
   const [batchCostCode, setBatchCostCode] = useState("");
   const [batchAssignee, setBatchAssignee] = useState("");
@@ -639,6 +648,7 @@ export function MarkupsListPanel() {
       hidden?: boolean;
       comments?: string;
       costCode?: string;
+      author?: string;
       depth?: number;
       strokeColor?: string;
       fillColor?: string | null;
@@ -651,6 +661,8 @@ export function MarkupsListPanel() {
       (p.locked !== undefined && !!p.locked !== !!m.locked) ||
       (p.hidden !== undefined && !!p.hidden !== !!m.hidden) ||
       (p.comments !== undefined && (p.comments ?? "") !== (m.comments ?? "")) ||
+      (p.costCode !== undefined && (p.costCode ?? "") !== (m.costCode ?? "")) ||
+      (p.author !== undefined && (p.author ?? "") !== (m.author ?? "")) ||
       (p.depth !== undefined && (p.depth || 0) !== (m.depth || 0)) ||
       (p.strokeColor !== undefined && p.strokeColor !== m.strokeColor) ||
       (p.fillColor !== undefined && (p.fillColor ?? null) !== (m.fillColor ?? null));
@@ -808,7 +820,10 @@ export function MarkupsListPanel() {
         if (!buf) return;
         raw = new TextDecoder().decode(new Uint8Array(buf));
       }
-      const pkg = parseDraftPickupPackage(raw);
+      const docMeta = useDocumentsStore.getState().documents.find((d) => d.id === activeDocId);
+      const pageCount = docMeta?.pageCount ?? rt?.pageLabels?.length ?? 0;
+      const pageLabels = Array.from({ length: pageCount }, (_, i) => resolvePageLabel(activeDocId, i, rt?.pageLabels));
+      const pkg = parseDraftPickupPackage(raw, { pageLabels });
       const preview = previewDraftPickupReconcile(markups, pkg);
       const selectedKeys = new Set(
         preview.rows.filter((r) => r.changed && r.markupId).map((r) => r.key),
@@ -1059,7 +1074,7 @@ export function MarkupsListPanel() {
         ? [
             { label: "Rename Column", separatorBefore: true, onClick: () => setRenamingCol(c.id) },
             {
-              label: "Edit Column / Formula…",
+              label: tr("markups.editColumn"),
               onClick: () => {
                 const cid = customIdOf(c);
                 const def = cid ? customCols.find((x) => x.id === cid) : undefined;
@@ -1114,6 +1129,9 @@ export function MarkupsListPanel() {
         m.type === "length" || m.type === "polylength" || m.type === "area" || m.type === "count" || m.type === "lengthdim" || m.type === "arc",
       );
     }
+    if (currentPageOnly) {
+      base = base.filter((m) => m.page === activePage);
+    }
     if (!q) return base;
     const labelOf = (p: number) => resolvePageLabel(activeDocId, p, rt?.pageLabels);
     return base.filter((m) =>
@@ -1137,7 +1155,7 @@ export function MarkupsListPanel() {
         .includes(q),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [markups, conflictsOnly, statusFilter, uncheckedOnly, measurementsOnly, q, bookmarkMap, rt?.pageLabels, customCols, docCal]);
+  }, [markups, conflictsOnly, statusFilter, uncheckedOnly, measurementsOnly, currentPageOnly, activePage, q, bookmarkMap, rt?.pageLabels, customCols, docCal]);
 
   // View-only sort (never mutates scene order). Stable: ties keep insertion
   // order. The row number (#) then reflects the sorted position.
@@ -1497,14 +1515,119 @@ export function MarkupsListPanel() {
     e.stopPropagation();
   };
 
+  const copySelectedAsTsv = () => {
+    const rowsToCopy = sortedMarkups.filter((m) => selected.has(m.id));
+    if (rowsToCopy.length === 0) return;
+    const skipCols = new Set(["num", "color", "fill", "room", "check", "lock"]);
+    const cols = visibleColumns.filter((c) => !skipCols.has(c.id));
+    if (cols.length === 0) return;
+    const clean = (v: string) => v.replace(/[\t\r\n]+/g, " ").trim();
+    const cellText = (m: Markup, colId: string): string => {
+      if (colId.startsWith("custom:")) {
+        const ccId = colId.slice("custom:".length);
+        const cc = customCols.find((x) => x.id === ccId);
+        if (!cc) return "";
+        if ((cc.type ?? "text") === "formula" || (cc.type ?? "text") === "number") {
+          return evaluateCustomColumn(cc, m, customCols, docCal).text;
+        }
+        return m.custom?.[cc.id] ?? "";
+      }
+      const cal = calOf(m);
+      const meas = computeMeasurement(m, cal);
+      switch (colId) {
+        case "type":
+          return typeLabel(m);
+        case "subject":
+          return m.subject ?? "";
+        case "label":
+          return markupLabel(m);
+        case "author":
+          return m.author ?? "";
+        case "date":
+          return formatDate(m.createdAt);
+        case "page":
+          return String(m.page + 1);
+        case "pageLabel":
+          return pageLabelOf(m.page);
+        case "bookmark":
+          return bookmarkMap.get(m.page) ?? "";
+        case "status":
+          return m.status ?? "";
+        case "costCode":
+          return m.costCode ?? "";
+        case "comments":
+          return m.comments ?? "";
+        case "layer":
+          return layerNameOf(m.layerId);
+        case "length":
+          return meas && meas.kind === "length" ? (cal ? formatLength(meas.value, cal, units) : `${meas.value.toFixed(1)} pt`) : "";
+        case "area":
+          return meas && meas.kind === "area" ? (cal ? formatArea(meas.value, cal, units) : `${meas.value.toFixed(1)} pt²`) : "";
+        case "count":
+          return m.type === "count" ? "1" : "";
+        case "measurement":
+          if (m.type === "count") return "1";
+          if (!meas) return "";
+          return meas.kind === "area"
+            ? cal ? formatArea(meas.value, cal, units) : `${meas.value.toFixed(1)} pt²`
+            : cal ? formatLength(meas.value, cal, units) : `${meas.value.toFixed(1)} pt`;
+        case "unit":
+          if (m.type === "count") return "EA";
+          if (!meas) return "";
+          return meas.kind === "area" ? (cal ? displayLengthUnit(units) + "²" : "pt²") : (cal ? displayLengthUnit(units) : "pt");
+        default:
+          return "";
+      }
+    };
+    const header = cols.map((c) => clean(c.label)).join("\t");
+    const body = rowsToCopy.map((m) => cols.map((c) => clean(cellText(m, c.id))).join("\t"));
+    const tsv = [header, ...body].join("\n");
+    const flash = (msg: string) => {
+      setCopiedTsvMsg(msg);
+      if (copiedTsvTimerRef.current !== null) window.clearTimeout(copiedTsvTimerRef.current);
+      copiedTsvTimerRef.current = window.setTimeout(() => setCopiedTsvMsg(null), 2500);
+    };
+    const fallbackCopy = () => {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = tsv;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      } catch {
+        /* ignore restricted headless clipboard */
+      }
+      flash(`Copied ${rowsToCopy.length} row${rowsToCopy.length === 1 ? "" : "s"} (TSV)`);
+    };
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(tsv).then(
+        () => flash(`Copied ${rowsToCopy.length} row${rowsToCopy.length === 1 ? "" : "s"} (TSV)`),
+        fallbackCopy,
+      );
+    } else {
+      fallbackCopy();
+    }
+  };
+
   return (
     <div
       className="mk-list"
       tabIndex={-1}
       onKeyDown={(e) => {
-        if (e.ctrlKey || e.metaKey || e.altKey) return;
         const tag = (e.target as HTMLElement | null)?.tagName;
         if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target as HTMLElement | null)?.isContentEditable) return;
+        if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "c") {
+          if (selection.length > 0) {
+            e.preventDefault();
+            copySelectedAsTsv();
+          }
+          return;
+        }
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
           if (!activeDocId || sortedMarkups.length === 0) return;
           e.preventDefault();
@@ -1761,7 +1884,7 @@ export function MarkupsListPanel() {
       {selection.length > 1 && (
         <div className="pnl-toolbar mk-batch-bar" data-testid="mk-batch-edit-bar">
           <span className="hint"><strong>{selection.length} selected</strong></span>
-          {(statusFilter || uncheckedOnly || measurementsOnly) && (
+          {(statusFilter || uncheckedOnly || measurementsOnly || currentPageOnly) && (
             <button
               type="button"
               className="pnl-linkbtn"
@@ -1769,6 +1892,7 @@ export function MarkupsListPanel() {
                 setStatusFilter("");
                 setUncheckedOnly(false);
                 setMeasurementsOnly(false);
+                setCurrentPageOnly(false);
               }}
             >
               Clear View Filter
@@ -1945,6 +2069,18 @@ export function MarkupsListPanel() {
           </button>
           <button
             type="button"
+            className="pnl-btn2 pnl-btn2--sm"
+            data-testid="mk-batch-copy-tsv"
+            title="Copy selected rows as tab-separated values (Ctrl+Shift+C)"
+            onClick={copySelectedAsTsv}
+          >
+            {tr("markups.copyTsv")}
+          </button>
+          {copiedTsvMsg && (
+            <span className="hint" data-testid="mk-copy-tsv-status">{copiedTsvMsg}</span>
+          )}
+          <button
+            type="button"
             className="tool"
             data-testid="mk-batch-apply"
             disabled={!batchSubject.trim() && !batchCostCode.trim() && !batchAssignee.trim() && !(batchCustomCol && batchCustomVal.trim())}
@@ -2111,7 +2247,8 @@ export function MarkupsListPanel() {
       <div className="mk-chip-bar" data-testid="mk-status-chips" role="group" aria-label="Status filters">
         {(
           [
-            ["all", "All", !statusFilter && !uncheckedOnly && !measurementsOnly],
+            ["all", "All", !statusFilter && !uncheckedOnly && !measurementsOnly && !currentPageOnly],
+            ["thisPage", tr("markups.thisPage"), currentPageOnly],
             ["open", "Open", statusFilter === "__open__"],
             ["For Pickup", "For Pickup", statusFilter === "For Pickup"],
             ["Back-Checked", "Back-Checked", statusFilter === "Back-Checked"],
@@ -2123,12 +2260,16 @@ export function MarkupsListPanel() {
           <button
             key={key}
             type="button"
+            data-testid={key === "thisPage" ? "mk-chip-this-page" : undefined}
             className={`ai-chip${active ? " ai-chip--active" : ""}`}
             onClick={() => {
               if (key === "all") {
                 setStatusFilter("");
                 setUncheckedOnly(false);
                 setMeasurementsOnly(false);
+                setCurrentPageOnly(false);
+              } else if (key === "thisPage") {
+                setCurrentPageOnly((v) => !v);
               } else if (key === "open") {
                 setStatusFilter(statusFilter === "__open__" ? "" : "__open__");
               } else if (key === "unchecked") {
@@ -2144,10 +2285,10 @@ export function MarkupsListPanel() {
           </button>
         ))}
       </div>
-      {selection.length <= 1 && (statusFilter || uncheckedOnly || measurementsOnly) && (
+      {selection.length <= 1 && (statusFilter || uncheckedOnly || measurementsOnly || currentPageOnly) && (
         <div className="pnl-toolbar" data-testid="mk-active-view-filter">
           <span className="hint">
-            Filtered: {[statusFilter === "__open__" ? "Open Issues" : statusFilter, uncheckedOnly ? "Unchecked" : "", measurementsOnly ? "Takeoff Quantities" : ""].filter(Boolean).join(" · ")}
+            Filtered: {[currentPageOnly ? `This Page (p.${activePage + 1})` : "", statusFilter === "__open__" ? "Open Issues" : statusFilter, uncheckedOnly ? "Unchecked" : "", measurementsOnly ? "Takeoff Quantities" : ""].filter(Boolean).join(" · ")}
           </span>
           <button
             type="button"
@@ -2156,6 +2297,7 @@ export function MarkupsListPanel() {
               setStatusFilter("");
               setUncheckedOnly(false);
               setMeasurementsOnly(false);
+              setCurrentPageOnly(false);
             }}
           >
             Clear Filter

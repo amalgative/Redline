@@ -59,6 +59,23 @@ async function abortUpload(transport: HttpTransport, baseUrl: string, uploadId: 
   }
 }
 
+function extractServerError(reply: HttpReply): string {
+  const body = (reply.json && typeof reply.json === "object" ? reply.json : {}) as {
+    reason?: unknown;
+    error?: unknown;
+  };
+  const raw =
+    typeof body.reason === "string" && body.reason.trim()
+      ? body.reason.trim()
+      : typeof body.error === "string" && body.error.trim()
+        ? body.error.trim()
+        : `HTTP ${reply.status}`;
+  if ((reply.status === 402 || reply.status === 413) && /quota|storage|seat|limit/i.test(raw) && !/^quota exceeded:/i.test(raw)) {
+    return `Quota exceeded: ${raw}`;
+  }
+  return raw;
+}
+
 export async function resumableUpload(opts: ResumableUploadInit): Promise<ResumableUploadOutcome> {
   const transport = opts.transport ?? defaultTransport;
   const totalBytes = opts.bytes.byteLength;
@@ -92,8 +109,7 @@ export async function resumableUpload(opts: ResumableUploadInit): Promise<Resuma
     return { kind: "fallback-direct" };
   }
   if (initReply.status < 200 || initReply.status >= 300 || !initReply.json || typeof initReply.json !== "object") {
-    const body = (initReply.json && typeof initReply.json === "object" ? initReply.json : {}) as { reason?: string };
-    return { kind: "failed", reply: initReply, message: body.reason ?? `HTTP ${initReply.status}` };
+    return { kind: "failed", reply: initReply, message: extractServerError(initReply) };
   }
 
   const initBody = initReply.json as {
@@ -198,8 +214,7 @@ export async function resumableUpload(opts: ResumableUploadInit): Promise<Resuma
         }
         continue;
       }
-      const errBody = (patchReply.json && typeof patchReply.json === "object" ? patchReply.json : {}) as { reason?: string };
-      return { kind: "failed", reply: patchReply, message: errBody.reason ?? `HTTP ${patchReply.status}` };
+      return { kind: "failed", reply: patchReply, message: extractServerError(patchReply) };
     } catch (e) {
       if (retries < MAX_OFFSET_RETRIES) {
         retries += 1;
@@ -233,8 +248,7 @@ export async function resumableUpload(opts: ResumableUploadInit): Promise<Resuma
       opts.onProgress?.(1, totalBytes, totalBytes);
       return { kind: "completed", reply: commitReply, diagnostics: buildDiag() };
     }
-    const errBody = (commitReply.json && typeof commitReply.json === "object" ? commitReply.json : {}) as { reason?: string };
-    return { kind: "failed", reply: commitReply, message: errBody.reason ?? `HTTP ${commitReply.status}`, diagnostics: buildDiag() };
+    return { kind: "failed", reply: commitReply, message: extractServerError(commitReply), diagnostics: buildDiag() };
   } catch (e) {
     return { kind: "failed", reply: null, message: e instanceof Error ? e.message : "network", diagnostics: buildDiag() };
   }

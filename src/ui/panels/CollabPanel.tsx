@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSettingsStore } from "../../state/settingsStore";
 import { checkServerAuthConfig, checkServerInfo, tokenForServer, useServerAuthStore } from "../../state/serverAuthStore";
-import { describeCloudCapabilities, fetchMySpaces, type MySpacesResponse } from "../../ipc/serverAuthClient";
+import { describeCloudCapabilities, fetchMySpaces, normalizeMySpaces, type MySpacesResponse } from "../../ipc/serverAuthClient";
 import {
   addCloudProjectLink,
   createCloudProject,
@@ -2096,9 +2096,10 @@ export function CollabPanel() {
                     try {
                       const res = await fetchMySpaces(first[0], first[1].token);
                       if (res.ok) {
+                        const list = normalizeMySpaces(res.value);
                         setMySpaces(res.value);
                         setMySpacesStatus(
-                          `${res.value.planrooms.length} Plan Room${res.value.planrooms.length === 1 ? "" : "s"} · ${res.value.draftSpaces.length} Draft Space${res.value.draftSpaces.length === 1 ? "" : "s"}`,
+                          `${list.length} accessible space${list.length === 1 ? "" : "s"}`,
                         );
                       } else {
                         setMySpacesStatus(res.message);
@@ -2113,29 +2114,53 @@ export function CollabPanel() {
               </button>
             </div>
             {mySpacesStatus ? <p className="hint">{mySpacesStatus}</p> : null}
-            {mySpaces && (mySpaces.planrooms.length > 0 || mySpaces.draftSpaces.length > 0) && (
-              <div className="cloud-browser">
-                {mySpaces.planrooms.map((pr) => (
-                  <button
-                    key={`my-pr:${pr.id}`}
-                    type="button"
-                    className="collab-mention-row"
-                    onClick={() => {
-                      const srv = Object.keys(authSessions)[0] ?? "";
-                      bus.emit("collab:handoff", { kind: "planroom", server: srv, code: pr.id, resourceId: pr.id });
-                    }}
-                  >
-                    <span><strong>{pr.name}</strong></span>
-                    <span className="hint">Plan Room · {pr.role}</span>
-                  </button>
-                ))}
-                {mySpaces.draftSpaces.map((ds) => (
-                  <div key={`my-ds:${ds.id}`} className="pnl-note">
-                    <strong>{ds.name}</strong> <span className="hint">Draft Space · {ds.role}</span>
-                  </div>
-                ))}
-              </div>
-            )}
+            {mySpaces && (() => {
+              const items = normalizeMySpaces(mySpaces);
+              if (items.length === 0) return null;
+              const kindLabel = (k: string) =>
+                k === "planroom"
+                  ? "Plan Room"
+                  : k === "draft_space"
+                    ? "Draft Space"
+                    : k === "huddle"
+                      ? "Huddle"
+                      : k === "sequence_room" || k === "sequence"
+                        ? "Sequence"
+                        : k;
+              return (
+                <div className="cloud-browser">
+                  {items.map((sp) => {
+                    const meta = `${kindLabel(sp.kind)}${sp.role ? ` · ${sp.role}` : ""}`;
+                    if (sp.kind === "planroom" || sp.kind === "huddle") {
+                      return (
+                        <button
+                          key={`my-sp:${sp.kind}:${sp.id}`}
+                          type="button"
+                          className="collab-mention-row"
+                          onClick={() => {
+                            const srv = Object.keys(authSessions)[0] ?? "";
+                            bus.emit("collab:handoff", {
+                              kind: sp.kind as "planroom" | "huddle",
+                              server: srv,
+                              code: sp.id,
+                              resourceId: sp.id,
+                            });
+                          }}
+                        >
+                          <span><strong>{sp.label}</strong></span>
+                          <span className="hint">{meta}</span>
+                        </button>
+                      );
+                    }
+                    return (
+                      <div key={`my-sp:${sp.kind}:${sp.id}`} className="pnl-note">
+                        <strong>{sp.label}</strong> <span className="hint">{meta}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
           </details>
           <details className="pnl-collapsible" data-testid="collab-pull-sequence">
             <summary className="pnl-subhead">Pull Live Sequence Schedule (MCP)</summary>

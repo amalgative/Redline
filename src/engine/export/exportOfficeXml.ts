@@ -121,6 +121,9 @@ export function buildDocxFromPages(pages: readonly DocxPageInput[], title = "Doc
       }
     }
 
+    const headingNormSet = new Set(
+      (p.headings ?? []).map((h) => h.text.replace(/\s+/g, " ").trim().toLowerCase()),
+    );
     const trimmed = p.text.replace(/\r\n/g, "\n").trim();
     if (!trimmed) {
       if (!p.imageBytes?.length && !p.tables?.length) {
@@ -129,13 +132,35 @@ export function buildDocxFromPages(pages: readonly DocxPageInput[], title = "Doc
         );
       }
     } else {
+      const listRe = /^(?:[•●◦▪*\-–—]|\d+[.)]|[a-zA-Z][.)])\s+/;
       const textBlocks = trimmed.split(/\n{2,}/);
       for (const block of textBlocks) {
-        const lines = block.split("\n");
-        const runs = lines
-          .map((line, li) => `${li > 0 ? "<w:br/>" : ""}<w:t xml:space="preserve">${xmlEscape(line)}</w:t>`)
-          .join("");
-        blocksOut.push(`<w:p><w:r>${runs}</w:r></w:p>`);
+        const lines = block
+          .split("\n")
+          .filter((line) => {
+            const norm = line.replace(/\s+/g, " ").trim().toLowerCase();
+            return norm.length > 0 && !headingNormSet.has(norm);
+          });
+        let proseLines: string[] = [];
+        const flushProse = () => {
+          if (proseLines.length === 0) return;
+          const runs = proseLines
+            .map((line, li) => `${li > 0 ? "<w:br/>" : ""}<w:t xml:space="preserve">${xmlEscape(line)}</w:t>`)
+            .join("");
+          blocksOut.push(`<w:p><w:r>${runs}</w:r></w:p>`);
+          proseLines = [];
+        };
+        for (const line of lines) {
+          if (listRe.test(line.trim())) {
+            flushProse();
+            blocksOut.push(
+              `<w:p><w:pPr><w:ind w:left="360" w:hanging="180"/></w:pPr><w:r><w:t xml:space="preserve">${xmlEscape(line.trim())}</w:t></w:r></w:p>`,
+            );
+          } else {
+            proseLines.push(line);
+          }
+        }
+        flushProse();
       }
     }
 
@@ -245,6 +270,7 @@ export function buildDocxFromPages(pages: readonly DocxPageInput[], title = "Doc
 
 export interface PptxSlideInput {
   label: string;
+  slideTitle?: string;
   imageBytes: Uint8Array;
   mime: "image/jpeg" | "image/png";
   widthPx: number;
@@ -399,7 +425,7 @@ export function buildPptxFromSlides(slides: readonly PptxSlideInput[], opts: Ppt
       <p:sp>
         <p:nvSpPr><p:cNvPr id="2" name="Sheet Title"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
         <p:spPr><a:xfrm><a:off x="${MARGIN}" y="120000"/><a:ext cx="${availW}" cy="400000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>
-        <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="1600" b="1"><a:solidFill><a:srgbClr val="1E293B"/></a:solidFill></a:rPr><a:t>${xmlEscape(s.label)}</a:t></a:r></a:p></p:txBody>
+        <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="1600" b="1"><a:solidFill><a:srgbClr val="1E293B"/></a:solidFill></a:rPr><a:t>${xmlEscape(s.slideTitle || s.label)}</a:t></a:r></a:p></p:txBody>
       </p:sp>
       <p:pic>
         <p:nvPicPr><p:cNvPr id="3" name="Sheet Image"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>

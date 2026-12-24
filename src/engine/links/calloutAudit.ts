@@ -42,7 +42,7 @@ export interface CalloutAuditReport {
 
 const CSI_RX = /\b(?:SECTION\s+)?(\d{2})[\s-](\d{2})[\s-](\d{2}(?:\.\d+)?)\b|\bSECTION\s+(\d{2})(\d{2})(\d{2}(?:\.\d+)?)\b/gi;
 const SHEET_CALLOUT_RX =
-  /\b(?:(?:INT\.?\s*ELEV\.?|EXT\.?\s*ELEV\.?|BLDG\.?\s*ELEV\.?|ELEV\.?|EL\.?|DETAIL|DET\.?|SEC\.?|SECTION)\s+(?:[A-Z]{1,2}-[A-Z]{1,2}|[A-Z0-9]{1,4})\s*\/\s*|SEE\s+SHEET\s+|REFER\s+TO\s+|(?:[A-Z]{1,2}-[A-Z]{1,2}|[0-9]{1,3}|NE|NW|SE|SW|[NSEW])\s*\/\s*)([A-Z]{1,3}-?\d{2,4}(?:\.\d{1,3})?[A-Z]?)(?:\s+(?:SIM|OPP|TYP|REF)\.?)?(?![A-Za-z0-9_-])/gi;
+  /\b(?:(?:INT\.?\s*ELEV\.?|EXT\.?\s*ELEV\.?|BLDG\.?\s*ELEV\.?|ELEV\.?|EL\.?|DETAIL|DET\.?|SEC\.?|SECTION|SEE)\s+(?:[A-Z]{1,2}-[A-Z]{1,2}|[A-Z0-9]{1,4})\s*\/\s*|SEE\s+SHEET\s+|REFER\s+TO\s+|(?:[A-Z]{1,2}-[A-Z]{1,2}|[0-9]{1,3}|NE|NW|SE|SW|[NSEW])\s*\/\s*)([A-Z]{1,3}-?\d{2,4}(?:\.\d{1,3})?[A-Z]?)(?:\s+(?:SIM|OPP|TYP|REF)\.?)?(?![A-Za-z0-9_-])/gi;
 
 function normalizeCsi(a: string, b: string, c: string): { code: string; compact: string } {
   const code = `${a} ${b} ${c}`;

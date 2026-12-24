@@ -126,6 +126,71 @@ export interface AmbdWorksetSummary {
   elementCount: number;
 }
 
+export interface AmbdCustomFamilyBoxSolidRaw {
+  kind: "box";
+  x: number;
+  y: number;
+  z: number;
+  width: number;
+  depth: number;
+  height: number;
+}
+
+export interface AmbdCustomFamilyCylinderSolidRaw {
+  kind: "cylinder";
+  cx: number;
+  cy: number;
+  z: number;
+  radius: number;
+  height: number;
+}
+
+export interface AmbdCustomFamilyExtrusionSolidRaw {
+  kind: "extrusion";
+  z: number;
+  height: number;
+  loop: AmbdPoint2[];
+}
+
+export type AmbdCustomFamilySolidRaw =
+  | AmbdCustomFamilyBoxSolidRaw
+  | AmbdCustomFamilyCylinderSolidRaw
+  | AmbdCustomFamilyExtrusionSolidRaw;
+
+export interface AmbdCustomFamilyConnectorRaw {
+  id?: string;
+  kind?: string;
+  x?: number;
+  y?: number;
+  z?: number;
+  diameterMm?: number;
+}
+
+export interface AmbdCustomFamilyTypeRaw {
+  id: string;
+  name?: string;
+  widthMm: number;
+  depthMm: number;
+  heightMm: number;
+  elevationOffsetMm?: number;
+  specCode?: string;
+}
+
+export interface AmbdCustomFamilyRaw {
+  id: string;
+  name?: string;
+  discipline?: string;
+  widthMm?: number;
+  depthMm?: number;
+  heightMm?: number;
+  elevationOffsetMm?: number;
+  ifcClass?: string;
+  specCode?: string;
+  solids3D?: AmbdCustomFamilySolidRaw[];
+  connectors?: AmbdCustomFamilyConnectorRaw[];
+  types?: AmbdCustomFamilyTypeRaw[];
+}
+
 export interface AmbdRawDocument {
   version?: number;
   name?: string;
@@ -151,6 +216,7 @@ export interface AmbdRawDocument {
   federatedLinks?: unknown[];
   areaProgramTargets?: unknown[];
   spec?: unknown;
+  customFamilies?: AmbdCustomFamilyRaw[] | Record<string, AmbdCustomFamilyRaw>;
 }
 
 export interface AmbdReadResult {
@@ -1078,6 +1144,15 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
   for (const t of typesList) {
     if (t && t.id) typeMap.set(String(t.id), t);
   }
+  const customFamilyById = new Map<string, AmbdCustomFamilyRaw>();
+  const customFamList: AmbdCustomFamilyRaw[] = Array.isArray(raw.customFamilies)
+    ? raw.customFamilies
+    : raw.customFamilies && typeof raw.customFamilies === "object"
+      ? Object.values(raw.customFamilies)
+      : [];
+  for (const cf of customFamList) {
+    if (cf && cf.id) customFamilyById.set(String(cf.id), cf);
+  }
   const elById = new Map<string, AmbdElement>();
   for (const el of raw.elements) {
     if (el && el.id) elById.set(String(el.id), el);
@@ -1151,6 +1226,17 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
     const mepShape = isNativeMepRun && el.parameters?.mepShape === "rect" ? "rect" : isNativeMepRun && el.parameters?.mepShape === "round" ? "round" : mepSystem === "supply_air" || mepSystem === "return_air" ? "rect" : "round";
     const type = el.typeId ? typeMap.get(el.typeId) : undefined;
     const typeVals = typeValueMap(type);
+    const famId =
+      (typeof el.parameters?.familyId === "string" && el.parameters.familyId) ||
+      (typeof typeVals?.familyId === "string" && typeVals.familyId) ||
+      "";
+    const customFam = famId ? customFamilyById.get(famId) : undefined;
+    const famTypeId =
+      (typeof el.parameters?.familyTypeId === "string" && el.parameters.familyTypeId) ||
+      (typeof typeVals?.familyTypeId === "string" && typeVals.familyTypeId) ||
+      "";
+    const famVariant =
+      famTypeId && customFam?.types ? customFam.types.find((tv) => tv.id === famTypeId) : undefined;
     const layers = parseLayers(el.parameters?.layers ?? typeVals?.layers);
     const layerSumMm = layers.reduce((acc, l) => acc + (l.thickness && l.thickness > 0 ? l.thickness : 0), 0);
     const hId = hostIdOf(el.host);
@@ -1553,7 +1639,7 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
       }
       areaM2 = lengthM * (heightMm / 1000);
     } else {
-      // Point / grid-intersection column / fallback box
+      // Point / grid-intersection column / custom .amfam component / fallback box
       const gridPt =
         catKey === "column" && typeof el.parameters?.gridA === "string" && typeof el.parameters?.gridB === "string"
           ? intersectGridLines(gridByKey.get(el.parameters.gridA), gridByKey.get(el.parameters.gridB))
@@ -1561,21 +1647,95 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
       const pt = loc?.position ?? (typeof loc?.x === "number" ? { x: loc.x, y: loc.y ?? 0 } : gridPt ?? host?.location?.start) ?? { x: 0, y: 0 };
       const px = pt.x ?? 0;
       const py = pt.y ?? 0;
-      const wMm = numParam(el.parameters, typeVals, ["width", "sectionWidth", "length"], catKey === "column" ? 300 : 900);
-      const dMm = catKey === "column" ? numParam(el.parameters, typeVals, ["sectionDepth", "depth", "thickness"], wMm) : thicknessMm;
-      const m = buildSegmentMesh(px - wMm / 2, py, px + wMm / 2, py, dMm, baseY, topY);
-      if (m) chunks.push(m);
-      areaM2 = (wMm / 1000) * (heightMm / 1000);
+      if (customFam) {
+        const baseW = customFam.widthMm && customFam.widthMm > 0 ? customFam.widthMm : 600;
+        const baseD = customFam.depthMm && customFam.depthMm > 0 ? customFam.depthMm : 600;
+        const baseH = customFam.heightMm && customFam.heightMm > 0 ? customFam.heightMm : 900;
+        const targetW = numParam(el.parameters, typeVals, ["width"], famVariant?.widthMm ?? baseW);
+        const targetD = numParam(el.parameters, typeVals, ["depth"], famVariant?.depthMm ?? baseD);
+        const targetH = numParam(el.parameters, typeVals, ["height"], famVariant?.heightMm ?? baseH);
+        const sx = targetW / baseW;
+        const sy = targetD / baseD;
+        const sz = targetH / baseH;
+        const rotDeg = numParam(el.parameters, typeVals, ["rotationDeg", "rotation"], 0);
+        const rad = (rotDeg * Math.PI) / 180;
+        const cos = Math.cos(rad);
+        const sin = Math.sin(rad);
+        const xform = (lx: number, ly: number): AmbdPoint2 => ({
+          x: px + lx * sx * cos - ly * sy * sin,
+          y: py + lx * sx * sin + ly * sy * cos,
+        });
+        const famElevMm = numParam(
+          el.parameters,
+          typeVals,
+          ["elevationOffset", "baseOffset", "elevation"],
+          famVariant?.elevationOffsetMm ?? customFam.elevationOffsetMm ?? 0,
+        );
+        if (Array.isArray(customFam.solids3D) && customFam.solids3D.length > 0) {
+          for (const solid of customFam.solids3D) {
+            if (!solid) continue;
+            const sY0 = levelElev + (famElevMm + (solid.z ?? 0) * sz) / 1000;
+            const sY1 = sY0 + Math.max(10, (solid.height ?? 100) * sz) / 1000;
+            if (solid.kind === "box") {
+              const corners: AmbdPoint2[] = [
+                xform(solid.x, solid.y),
+                xform(solid.x + solid.width, solid.y),
+                xform(solid.x + solid.width, solid.y + solid.depth),
+                xform(solid.x, solid.y + solid.depth),
+              ];
+              const m = buildPolygonMesh(corners, sY0, sY1);
+              if (m) chunks.push(m);
+            } else if (solid.kind === "cylinder") {
+              const center = xform(solid.cx, solid.cy);
+              const r = Math.max(5, solid.radius * Math.max(sx, sy));
+              const ring: AmbdPoint2[] = [];
+              const segs = 12;
+              for (let si = 0; si < segs; si++) {
+                const a = (si / segs) * Math.PI * 2;
+                ring.push({ x: (center.x ?? px) + Math.cos(a) * r, y: (center.y ?? py) + Math.sin(a) * r });
+              }
+              const m = buildPolygonMesh(ring, sY0, sY1);
+              if (m) chunks.push(m);
+            } else if (solid.kind === "extrusion" && Array.isArray(solid.loop) && solid.loop.length >= 3) {
+              const loopPts = solid.loop.map((lp) => xform(lp.x ?? 0, lp.y ?? 0));
+              const m = buildPolygonMesh(loopPts, sY0, sY1);
+              if (m) chunks.push(m);
+            }
+          }
+        }
+        if (chunks.length === 0) {
+          const hw = targetW / 2;
+          const hd = targetD / 2;
+          const boxPts: AmbdPoint2[] = [
+            xform(-hw, -hd),
+            xform(hw, -hd),
+            xform(hw, hd),
+            xform(-hw, hd),
+          ];
+          const fbY0 = levelElev + famElevMm / 1000;
+          const m = buildPolygonMesh(boxPts, fbY0, fbY0 + Math.max(0.05, targetH / 1000));
+          if (m) chunks.push(m);
+        }
+        areaM2 = (targetW / 1000) * (targetD / 1000);
+      } else {
+        const wMm = numParam(el.parameters, typeVals, ["width", "sectionWidth", "length"], catKey === "column" ? 300 : 900);
+        const dMm = catKey === "column" ? numParam(el.parameters, typeVals, ["sectionDepth", "depth", "thickness"], wMm) : thicknessMm;
+        const m = buildSegmentMesh(px - wMm / 2, py, px + wMm / 2, py, dMm, baseY, topY);
+        if (m) chunks.push(m);
+        areaM2 = (wMm / 1000) * (heightMm / 1000);
+      }
     }
 
     const merged = mergeMeshBuffers(chunks);
-    const ifcType = isNativeMepRun
-      ? mepSystem === "supply_air" || mepSystem === "return_air"
-        ? "IfcDuctSegment"
-        : mepSystem === "conduit"
-          ? "IfcCableCarrierSegment"
-          : "IfcPipeSegment"
-      : categoryIfcType(cat);
+    const ifcType =
+      customFam?.ifcClass?.trim() ||
+      (isNativeMepRun
+        ? mepSystem === "supply_air" || mepSystem === "return_air"
+          ? "IfcDuctSegment"
+          : mepSystem === "conduit"
+            ? "IfcCableCarrierSegment"
+            : "IfcPipeSegment"
+        : categoryIfcType(cat));
     const mepDiamMm = isNativeMepRun ? numParam(el.parameters, typeVals, ["mepDiameterMm", "diameter"], 150) : 0;
     const mepWMm = isNativeMepRun ? numParam(el.parameters, typeVals, ["mepWidthMm", "width"], 400) : 0;
     const mepHMm = isNativeMepRun ? numParam(el.parameters, typeVals, ["mepHeightMm", "height"], 250) : 0;
@@ -1587,7 +1747,12 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
     const mepDisplayName = isNativeMepRun
       ? `MEP ${MEP_SYSTEM_LABELS[mepSystem] ?? mepSystem} (${mepSizeLabel})`
       : "";
-    const label = el.name || (isNativeMepRun ? mepDisplayName : undefined) || type?.name || `${cat} (${el.id})`;
+    const famLabel = customFam?.name
+      ? famVariant?.name
+        ? `${customFam.name} — ${famVariant.name}`
+        : customFam.name
+      : undefined;
+    const label = el.name || famLabel || (isNativeMepRun ? mepDisplayName : undefined) || type?.name || `${cat} (${el.id})`;
     const baseAppearance = categoryColor(cat, el.parameters, typeVals, type?.name, layers);
     const mepHexColor = isNativeMepRun ? parseHexColor(MEP_SYSTEM_HEX[mepSystem] ?? "#64748b") : null;
     const color = mepHexColor ?? baseAppearance.color;
@@ -1605,6 +1770,7 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
     const cutoutCount =
       (Array.isArray(loc?.loops) && loc.loops.length > 1 ? loc.loops.length - 1 : 0) +
       (Array.isArray(el.parameters?.openings) ? el.parameters.openings.length : 0);
+    const resolvedFamilySpecCode = famVariant?.specCode || customFam?.specCode;
     const props: Record<string, string | number | boolean> = {
       Category: cat,
       ...(type?.name ? { ObjectType: type.name } : {}),
@@ -1614,6 +1780,23 @@ export function readAmbd(bytes: Uint8Array): AmbdReadResult | AmbdReadError {
       ...(areaM2 > 0 ? { Area: Number(areaM2.toFixed(3)) } : {}),
       Height: Number((heightMm / 1000).toFixed(3)),
       ...(cutoutCount > 0 ? { CutoutCount: cutoutCount } : {}),
+      ...(customFam
+        ? {
+            FamilyId: customFam.id,
+            FamilyName: customFam.name ?? customFam.id,
+            ...(famVariant?.name ? { FamilyType: famVariant.name } : {}),
+            ...(customFam.discipline ? { Discipline: customFam.discipline } : {}),
+            ...(resolvedFamilySpecCode ? { SpecCode: resolvedFamilySpecCode } : {}),
+            ...(customFam.connectors?.length
+              ? {
+                  ConnectorCount: customFam.connectors.length,
+                  Connectors: customFam.connectors
+                    .map((c) => `${c.kind ?? "generic"}${c.diameterMm ? `(Ø${c.diameterMm}mm)` : ""}`)
+                    .join(", "),
+                }
+              : {}),
+          }
+        : {}),
       ...(isNativeMepRun
         ? {
             MepSystem: mepSystem,

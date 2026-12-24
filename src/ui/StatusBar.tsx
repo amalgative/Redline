@@ -193,6 +193,7 @@ export function StatusBar() {
   const [polarMenu, setPolarMenu] = useState<{ x: number; y: number } | null>(null);
   const [scaleMenu, setScaleMenu] = useState<{ x: number; y: number } | null>(null);
   const [zoomMenu, setZoomMenu] = useState<{ x: number; y: number } | null>(null);
+  const [cadMenu, setCadMenu] = useState<{ x: number; y: number } | null>(null);
   const orthoOn = useSettingsStore((s) => s.settings.sketchToScale.ortho);
   const polarOn = useSettingsStore((s) => s.settings.sketchToScale.polarTracking);
   const polarInc = useSettingsStore((s) => s.settings.sketchToScale.polarIncrementDeg);
@@ -936,9 +937,81 @@ export function StatusBar() {
       </div>
       )}
 
+      {/* Compact CAD popover shown on narrow/tablet viewports (<= 1160px) */}
+      <div className="sb-group sb-cad-compact-wrap">
+        <Tooltip content="Snap & CAD drafting aids (ORTHO, POLAR, OTRACK)" placement="top">
+          <button
+            type="button"
+            className={`sb-btn${snapOn || orthoOn || polarOn || otrackOn ? " active" : ""}`}
+            data-testid="sb-cad-compact"
+            aria-label="CAD drafting aids"
+            aria-haspopup="menu"
+            aria-expanded={!!cadMenu}
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              setCadMenu({ x: r.left, y: r.top });
+            }}
+          >
+            {t("status.cadAids")} ▾
+          </button>
+        </Tooltip>
+        {cadMenu && (
+          <ContextMenu
+            x={cadMenu.x}
+            y={cadMenu.y}
+            items={[
+              snapItem("grid", "Snap to grid"),
+              snapItem("markup", "Snap to markups"),
+              snapItem("content", "Snap to PDF content"),
+              {
+                label: (
+                  <>
+                    <span className="sb-snap-check">{orthoOn ? "✓" : ""}</span>
+                    ORTHO (F8)
+                  </>
+                ),
+                separatorBefore: true,
+                onClick: () =>
+                  useSettingsStore.getState().update((s) => ({
+                    ...s,
+                    sketchToScale: { ...s.sketchToScale, ortho: !s.sketchToScale.ortho },
+                  })),
+              },
+              {
+                label: (
+                  <>
+                    <span className="sb-snap-check">{polarOn ? "✓" : ""}</span>
+                    POLAR {polarInc}° (F10)
+                  </>
+                ),
+                onClick: () =>
+                  useSettingsStore.getState().update((s) => ({
+                    ...s,
+                    sketchToScale: { ...s.sketchToScale, polarTracking: !s.sketchToScale.polarTracking },
+                  })),
+              },
+              {
+                label: (
+                  <>
+                    <span className="sb-snap-check">{otrackOn ? "✓" : ""}</span>
+                    OTRACK (F11)
+                  </>
+                ),
+                onClick: () =>
+                  useSettingsStore.getState().update((s) => ({
+                    ...s,
+                    sketchToScale: { ...s.sketchToScale, objectTracking: !s.sketchToScale.objectTracking },
+                  })),
+              },
+            ]}
+            onClose={() => setCadMenu(null)}
+          />
+        )}
+      </div>
+
       {/* Snap: one button for all of it, and a small menu for which kinds (owner, 2026-10-03). */}
       {sb.snap && (
-      <div className="sb-group" data-sbcollapse="3.5">
+      <div className="sb-group sb-cad-inline" data-sbcollapse="3.5">
         <Tooltip content={snapSummary(snapKinds)} placement="top">
           <button
             className={`sb-btn sb-icon${snapOn ? " active" : ""}`}
@@ -976,7 +1049,7 @@ export function StatusBar() {
       </div>
       )}
 
-      <div className="sb-group" data-sbcollapse="3.5">
+      <div className="sb-group sb-cad-inline" data-sbcollapse="3.5">
         <Tooltip content="Ortho lock (F8) — constrain to 90° angles (Shift inverts)" placement="top">
           <button
             type="button"

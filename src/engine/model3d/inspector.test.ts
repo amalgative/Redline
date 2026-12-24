@@ -64,3 +64,24 @@ test("groupBimProperties places Draft 0.9.20 native MEP keys in Identity", () =>
   assert.ok(groups[0]!.entries.some((e) => e.key === "MepSystem" && e.value === "sanitary"));
   assert.ok(groups[0]!.entries.some((e) => e.key === "MepSlopePct" && e.value === "2"));
 });
+
+test("groupBimProperties places Draft 0.9.21 custom family and connector keys in Identity", () => {
+  const groups = groupBimProperties({
+    id: "comp-1",
+    ifcType: "IfcSanitaryTerminal",
+    properties: {
+      FamilyId: "fam-lav-1",
+      FamilyName: "Corner Lavatory",
+      FamilyType: "Large 900",
+      Discipline: "plumbing",
+      ConnectorCount: 1,
+      Connectors: "plumbing(Ø40mm)",
+    },
+  });
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0]!.id, "identity");
+  assert.ok(groups[0]!.entries.some((e) => e.key === "FamilyId" && e.value === "fam-lav-1"));
+  assert.ok(groups[0]!.entries.some((e) => e.key === "FamilyType" && e.value === "Large 900"));
+  assert.ok(groups[0]!.entries.some((e) => e.key === "ConnectorCount" && e.value === "1"));
+  assert.ok(groups[0]!.entries.some((e) => e.key === "Connectors" && e.value === "plumbing(Ø40mm)"));
+});

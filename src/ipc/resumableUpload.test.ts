@@ -121,3 +121,38 @@ test("uploadMailShare sends target mail-share without targetId and parses 14-day
   assert.equal("targetId" in initPayload, false);
   assert.equal(seen[0]?.auth, "Bearer ams_tok");
 });
+
+test("resumableUpload formats Cloud v0.2.1 402 seat and 413 storage quota responses", async () => {
+  const bytes = new Uint8Array(1024);
+  const seatTransport: HttpTransport = {
+    send: async () => jsonReply(402, { error: "seat quota exceeded (10/10)", current: 10, max: 10 }),
+  };
+  const seatOut = await resumableUpload({
+    baseUrl: "https://cloud.example",
+    target: "planroom",
+    targetId: "pr1",
+    bytes,
+    sha256: "b".repeat(64),
+    transport: seatTransport,
+  });
+  assert.equal(seatOut.kind, "failed");
+  if (seatOut.kind === "failed") {
+    assert.match(seatOut.message, /Quota exceeded: seat quota exceeded \(10\/10\)/);
+  }
+
+  const storTransport: HttpTransport = {
+    send: async () => jsonReply(413, { reason: "organization storage quota exceeded (1024/512 bytes)" }),
+  };
+  const storOut = await resumableUpload({
+    baseUrl: "https://cloud.example",
+    target: "planroom",
+    targetId: "pr1",
+    bytes,
+    sha256: "c".repeat(64),
+    transport: storTransport,
+  });
+  assert.equal(storOut.kind, "failed");
+  if (storOut.kind === "failed") {
+    assert.match(storOut.message, /Quota exceeded: organization storage quota exceeded/);
+  }
+});

@@ -340,4 +340,78 @@ describe("Amalgative Draft .ambd BIM reader", () => {
     assert.equal(sanNode?.properties.MepSystem, "sanitary");
     assert.equal(sanNode?.properties.MepSizeMm, "Ø150 mm");
   });
+
+  it("renders Draft 0.9.21 customFamilies 3D solids (box, cylinder, extrusion) with type variant scaling, rotation, and connector metadata", () => {
+    const doc = {
+      version: 2,
+      name: "Custom Family Wave 6",
+      levels: [{ id: "lvl-1", name: "Level 1", elevation: 0 }],
+      customFamilies: [
+        {
+          id: "fam-lav-1",
+          name: "Corner Lavatory",
+          discipline: "plumbing",
+          widthMm: 600,
+          depthMm: 500,
+          heightMm: 850,
+          elevationOffsetMm: 0,
+          ifcClass: "IfcSanitaryTerminal",
+          specCode: "22 42 16",
+          solids3D: [
+            { kind: "box", x: -300, y: -250, z: 700, width: 600, depth: 500, height: 150 },
+            { kind: "cylinder", cx: 0, cy: 0, z: 0, radius: 80, height: 700 },
+            {
+              kind: "extrusion",
+              z: 850,
+              height: 120,
+              loop: [
+                { x: -100, y: -200 },
+                { x: 100, y: -200 },
+                { x: 100, y: -150 },
+                { x: -100, y: -150 },
+              ],
+            },
+          ],
+          connectors: [
+            { id: "c1", kind: "plumbing", x: 0, y: -100, z: 500, diameterMm: 40 },
+          ],
+          types: [
+            { id: "t-lg", name: "Large 900", widthMm: 900, depthMm: 500, heightMm: 850, specCode: "22 42 16.A" },
+          ],
+        },
+      ],
+      elements: [
+        {
+          id: "comp-1",
+          category: "genericModel",
+          level: "lvl-1",
+          location: { kind: "point", position: { x: 2000, y: 1500 } },
+          parameters: {
+            familyId: "fam-lav-1",
+            familyTypeId: "t-lg",
+            rotationDeg: 90,
+          },
+        },
+      ],
+    };
+
+    const res = readAmbd(new TextEncoder().encode(JSON.stringify(doc)));
+    assert.equal(res.ok, true);
+    if (!res.ok) return;
+
+    const part = res.parts.find((p) => p.nodeId === "comp-1");
+    assert.ok(part, "expected custom family mesh part");
+    assert.equal(part.ifcType, "IfcSanitaryTerminal");
+    assert.equal(part.name, "Corner Lavatory — Large 900");
+    assert.ok(part.indices.length > 36, "expected merged box + cylinder + extrusion triangles");
+
+    const node = res.roots[0]?.children[0]?.children.find((n) => n.id === "comp-1");
+    assert.ok(node);
+    assert.equal(node.properties.FamilyId, "fam-lav-1");
+    assert.equal(node.properties.FamilyType, "Large 900");
+    assert.equal(node.properties.Discipline, "plumbing");
+    assert.equal(node.properties.SpecCode, "22 42 16.A");
+    assert.equal(node.properties.ConnectorCount, 1);
+    assert.equal(node.properties.Connectors, "plumbing(Ø40mm)");
+  });
 });

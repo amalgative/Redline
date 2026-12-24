@@ -141,3 +141,53 @@ test("buildDocxFromPages renders headings, markups appendix table, footer, and d
   assert.match(doc, /Markups &amp; Comments \(1\)/);
   assert.match(doc, /Verify flashing/);
 });
+
+test("buildDocxFromPages deduplicates standalone headings and applies hanging indents to list items", async () => {
+  const bytes = buildDocxFromPages(
+    [
+      {
+        label: "S-101 Notes",
+        headings: [{ level: 1, text: "GENERAL STRUCTURAL NOTES" }],
+        text: "GENERAL STRUCTURAL NOTES\nIntro paragraph\n• Provide 3500 psi concrete\n1. Verify rebar cover before pour\nTrailing line",
+      },
+    ],
+    "Structural Notes",
+  );
+  const zip = await readZip(bytes);
+  const doc = new TextDecoder().decode(zip.get("word/document.xml")!);
+  const headingMatches = doc.match(/GENERAL STRUCTURAL NOTES/g) ?? [];
+  assert.equal(headingMatches.length, 1, "heading text should not be duplicated in body prose");
+  assert.match(doc, /<w:ind w:left="360" w:hanging="180"\/>/);
+  assert.match(doc, /Provide 3500 psi concrete/);
+  assert.match(doc, /Verify rebar cover before pour/);
+  assert.match(doc, /Intro paragraph/);
+  assert.match(doc, /Trailing line/);
+});
+
+test("buildPptxFromSlides prefers slideTitle over label for slide header text box", async () => {
+  const fakeJpg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+  const bytes = buildPptxFromSlides([
+    {
+      label: "A-101",
+      slideTitle: "First Floor Plan — Revision B",
+      imageBytes: fakeJpg,
+      mime: "image/jpeg",
+      widthPx: 1600,
+      heightPx: 1200,
+    },
+    {
+      label: "A-102",
+      imageBytes: fakeJpg,
+      mime: "image/jpeg",
+      widthPx: 1600,
+      heightPx: 1200,
+    },
+  ]);
+  const zip = await readZip(bytes);
+  const dec = new TextDecoder();
+  const slide1 = dec.decode(zip.get("ppt/slides/slide1.xml")!);
+  const slide2 = dec.decode(zip.get("ppt/slides/slide2.xml")!);
+  assert.match(slide1, /First Floor Plan — Revision B/);
+  assert.doesNotMatch(slide1, />A-101</);
+  assert.match(slide2, />A-102</);
+});

@@ -103,4 +103,9 @@ test("20-locale audit: placeholder parity, activity panels, menu mappings, and n
     const ratio = translated / enKeys.length;
     assert.ok(ratio >= 0.85, `${loc} translated only ${(ratio * 100).toFixed(1)}% of keys`);
   }
+
+  assert.equal(t("en", "markups.thisPage"), "This Page");
+  assert.notEqual(t("es", "markups.thisPage"), "This Page");
+  assert.notEqual(t("ja", "m3d.mepSystems"), "MEP Systems");
+  assert.notEqual(t("ar", "forms.sortByDeps"), "Sort by Dependencies");
 });

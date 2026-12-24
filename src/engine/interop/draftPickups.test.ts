@@ -221,3 +221,54 @@ test("formatDraftPickupsChatRecord and parseDraftPickupsFromChatMessages round-t
   assert.equal(parsed[0]!.document, "E-101.pdf");
   assert.equal(parsed[0]!.count, 1);
 });
+
+test("parseDraftPickupPackage and previewDraftPickupReconcile ingest Draft Wave 7 amalgative-redline-status v1", () => {
+  const rawReport = JSON.stringify({
+    format: "amalgative-redline-status",
+    version: 1,
+    sheetNumber: "A-201",
+    items: [
+      { entityId: "rm-101", type: "cloud", label: "Shift Door 204", resolved: true, center: { x: 100, y: 50 } },
+      { entityId: "rm-102", type: "note", label: "Verify Flashing", resolved: false, center: { x: 25.4, y: 25.4 } },
+    ],
+  });
+  const pkg = parseDraftPickupPackage(rawReport, {
+    pageLabels: ["A-101 Floor Plan", "A-201 Elevations"],
+  });
+  assert.equal(pkg.schema, "amalgative.redline.pickups.v1");
+  assert.equal(pkg.document, "A-201");
+  assert.equal(pkg.count, 2);
+  assert.equal(pkg.markups[0]?.page, 1);
+  assert.equal(pkg.markups[0]?.status, PICKUP_STATUS_BACK_CHECKED);
+  assert.equal(pkg.markups[1]?.status, PICKUP_STATUS_FOR_PICKUP);
+  // 25.4 mm == 1 inch == 72 pt
+  assert.ok(Math.abs((pkg.markups[1]?.rect?.[0] ?? 0) - 72) < 0.01);
+
+  const existing: Markup[] = [
+    {
+      id: "m-a201-door",
+      type: "rectangle",
+      page: 1,
+      layerId: null,
+      x: 500,
+      y: 400,
+      width: 60,
+      height: 40,
+      strokeColor: "#e11d48",
+      strokeWidth: 2,
+      strokeOpacity: 1,
+      fillColor: null,
+      fillOpacity: 1,
+      lineStyle: "solid",
+      subject: "Shift Door 204",
+      status: PICKUP_STATUS_FOR_PICKUP,
+      comments: "",
+    } as unknown as Markup,
+  ];
+  const rec = previewDraftPickupReconcile(existing, pkg);
+  assert.equal(rec.matched, 1);
+  assert.equal(rec.changedCount, 1);
+  assert.equal(rec.unmatchedCount, 1);
+  assert.equal(rec.patches[0]?.id, "m-a201-door");
+  assert.equal(rec.patches[0]?.after.status, PICKUP_STATUS_BACK_CHECKED);
+});

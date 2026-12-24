@@ -6,6 +6,7 @@ import { docRegistry, sourceRendererFor } from "../documents/registry";
 import { resolvePageEntry, resolvePageLabel } from "../../state/pageModelStore";
 import { EMPTY_SCENE, useSceneStore } from "../../state/sceneStore";
 import { extractSchedulesFromPage } from "../schedule/extractSchedules";
+import type { TextRun } from "../render/PdfRenderer";
 import {
   buildDocxFromPages,
   buildPptxFromSlides,
@@ -16,6 +17,47 @@ import {
   type PptxSummaryRow,
 } from "./exportOfficeXml";
 import { exportPagesAsImages } from "./exportRaster";
+
+/** Group text runs by visual baseline (`|a.y - b.y| <= 3`) and extract larger heading lines. */
+function extractMergedHeadings(runs: readonly TextRun[]): { level: 1 | 2; text: string }[] {
+  const sizes = runs
+    .map((r) => r.height)
+    .filter((n) => Number.isFinite(n) && n > 0)
+    .sort((a, b) => a - b);
+  const medianSize = sizes.length ? sizes[Math.floor(sizes.length / 2)]! : 11;
+
+  const sorted = [...runs]
+    .filter((r) => r.str.trim().length > 0 && Number.isFinite(r.x) && Number.isFinite(r.y))
+    .sort((a, b) => b.y - a.y || a.x - b.x);
+
+  const lines: { y: number; runs: TextRun[] }[] = [];
+  for (const run of sorted) {
+    const existing = lines.find((ln) => Math.abs(ln.y - run.y) <= 3);
+    if (existing) {
+      existing.runs.push(run);
+    } else {
+      lines.push({ y: run.y, runs: [run] });
+    }
+  }
+
+  const seenHeadings = new Set<string>();
+  const foundHeadings: { level: 1 | 2; text: string }[] = [];
+  for (const line of lines) {
+    line.runs.sort((a, b) => a.x - b.x);
+    const clean = line.runs
+      .map((r) => r.str)
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .trim();
+    const maxHeight = line.runs.reduce((m, r) => (Number.isFinite(r.height) && r.height > m ? r.height : m), 0);
+    if (clean.length >= 3 && clean.length <= 96 && maxHeight >= medianSize * 1.35 && !seenHeadings.has(clean)) {
+      seenHeadings.add(clean);
+      foundHeadings.push({ level: maxHeight >= medianSize * 1.75 ? 1 : 2, text: clean });
+      if (foundHeadings.length >= 6) break;
+    }
+  }
+  return foundHeadings;
+}
 
 /** Export the specified logical pages of an open PDF to a Word `.docx` file. */
 export async function exportPagesAsDocx(
@@ -67,18 +109,7 @@ export async function exportPagesAsDocx(
       if (renderer) {
         try {
           const runs = await renderer.getPageTextRuns(srcPage);
-          const sizes = runs.map((r) => r.height).filter((n) => Number.isFinite(n) && n > 0).sort((a, b) => a - b);
-          const medianSize = sizes.length ? sizes[Math.floor(sizes.length / 2)]! : 11;
-          const seenHeadings = new Set<string>();
-          const foundHeadings: { level: 1 | 2; text: string }[] = [];
-          for (const run of runs) {
-            const clean = run.str.replace(/\s+/g, " ").trim();
-            if (clean.length >= 3 && clean.length <= 96 && run.height >= medianSize * 1.35 && !seenHeadings.has(clean)) {
-              seenHeadings.add(clean);
-              foundHeadings.push({ level: run.height >= medianSize * 1.75 ? 1 : 2, text: clean });
-              if (foundHeadings.length >= 6) break;
-            }
-          }
+          const foundHeadings = extractMergedHeadings(runs);
           if (foundHeadings.length > 0) headings = foundHeadings;
           if (opts.includeTables) {
             const subpathsRes = renderer.getPageSubpaths
@@ -183,13 +214,28 @@ export async function exportPagesAsPptx(
     const dims = readImageDimensions(f.bytes, "image/jpeg");
     const entry = resolvePageEntry(docId, f.page);
     const noteParts: string[] = [];
-    if (includeNotes && rt && !entry?.blank) {
+    let slideTitle: string | undefined;
+    if (rt && !entry?.blank) {
       const renderer = sourceRendererFor(rt, entry ?? { source: "self", sourceIndex: f.page, rotate: 0, id: "" });
-      try {
-        const text = ((await renderer?.getPageText(entry?.sourceIndex ?? f.page)) ?? "").trim();
-        if (text) noteParts.push(text);
-      } catch {
-        /* skip unreadable text layer */
+      const srcPage = entry?.sourceIndex ?? f.page;
+      if (includeNotes) {
+        try {
+          const text = ((await renderer?.getPageText(srcPage)) ?? "").trim();
+          if (text) noteParts.push(text);
+        } catch {
+          /* skip unreadable text layer */
+        }
+      }
+      if (renderer) {
+        try {
+          const runs = await renderer.getPageTextRuns(srcPage);
+          const foundHeadings = extractMergedHeadings(runs);
+          if (foundHeadings.length > 0) {
+            slideTitle = foundHeadings[0]!.text;
+          }
+        } catch {
+          /* fall back to sheet label */
+        }
       }
     }
     if (includeNotes && includeMarkupNotes) {
@@ -206,6 +252,7 @@ export async function exportPagesAsPptx(
     const notes = noteParts.join("\n\n").trim();
     slides.push({
       label,
+      ...(slideTitle ? { slideTitle } : {}),
       imageBytes: f.bytes,
       mime: "image/jpeg",
       widthPx: dims.widthPx,

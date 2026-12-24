@@ -19,6 +19,45 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.31 R — 2026-12-23
+### Added
+
+- **Amalgative Server `v0.2.15` & Cloud `v0.2.1` Interop**:
+  - Adopted the flat `/me/spaces` (`spaces[]`) response in `serverAuthClient.ts` (`normalizeMySpaces`) with legacy `planrooms`/`draftSpaces` fallback, displaying readable space kinds (`Plan Room`, `Draft Space`, `Huddle`, `Sequence`) and roles in `CollabPanel`.
+  - Added `Quota exceeded:` error normalization in `resumableUpload.ts` for Cloud `v0.2.1` `402` seat quota and `413` storage quota responses.
+- **3D BIM MEP System Filtering & Clash Preset (`Model3DPanel`)**:
+  - Added collapsible `MEP Systems` filter chips (`m3d-mep-systems`) to isolate native MEP runs by `MepSystem`, plus a **MEP Only** / **All Pairs** clash rule preset (`m3d-clash-mep-preset`).
+- **Responsive Compact `CAD ▾` Status Bar Control**:
+  - Collapsed Snap, `ORTHO (F8)`, `POLAR (F10)`, and `OTRACK (F11)` into a single `CAD ▾` popover (`sb-cad-compact`) at `<= 1160px` so tablet and narrow viewports keep drafting precision controls accessible without horizontal overflow.
+- **Office Export Fidelity (`.docx` & `.pptx`)**:
+  - Merged text runs sharing a visual baseline (`|a.y - b.y| <= 3`) before heading detection, deduplicated standalone heading lines from DOCX body prose, applied Word hanging indents (`left="360"`, `hanging="180"`) to bullet/numbered list items, and surfaced the first detected sheet heading as `slideTitle` in PPTX slide headers.
+- **Amalgative Draft `v0.9.21` / Wave 6 Interop (`.ambd` Custom Families & Back-Reference Callouts)**:
+  - Rendered placed `.ambd` custom `.amfam` components (`customFamilies` `solids3D`: `box`, `cylinder`, `extrusion`) with `types[]` variant scaling, `rotationDeg`, `ifcClass`, `specCode`, and MEP `connectors` metadata in **Identity** (`ambd.ts`, `inspector.ts`).
+  - Added `See {index}/{sheet}` back-reference callout matching to Auto-Hyperlink (`autoLink.ts`) and Callout Audit (`calloutAudit.ts`).
+- **Markups List & Takeoff Productivity**:
+  - Added a **This Page** quick-filter chip (`mk-chip-this-page`) beside the status chips in `MarkupsListPanel`.
+  - Enabled inline double-click editing for the `Author` column and fixed undoable `costCode`/`author` change checks in `patch`.
+  - Added **Copy TSV** (`mk-batch-copy-tsv` & `Ctrl/Cmd+Shift+C`) to copy visible columns of selected rows as tab-separated values.
+- **3D Active-Filter Reset Badge & CI/E2E Hardening**:
+  - Added active-filter count & one-click reset (`Show All (N)`) on `m3d-showall-btn` in `Model3DPanel`.
+  - Switched default `macos bundles` CI runner in `.github/workflows/macos.yml` from `macos-15` to `macos-14` with a `runner` dispatch override to avoid queueing cancellations.
+  - Added `probe-0947-bim-collab-mklist.mjs` covering `.ambd` MEP/custom families, filter chips, `Show All (N)`, 3D tree quick-search, `This Page`, inline `Author`, `Copy TSV`, and Collaboration `My Spaces`.
+- **Draft Wave 7 Sheet Composer Round-Trip (`amalgative-redline-status` v1)**:
+  - Extended `parseDraftPickupPackage` and `previewDraftPickupReconcile` (`draftPickups.ts`) plus `MarkupsListPanel`'s **Import Draft Pickups** flow to ingest Draft's Sheet Composer resolution report JSON (mapping `sheetNumber` via page labels, mm → pt centers, `resolved` → `Back-Checked` / `For Pickup`, and label fallback matching).
+- **3D Tree Quick-Search & Forms Reset Toolbar**:
+  - Expanded `Model3DPanel` tree filtering to match node labels, `ifcType`, and all BIM/MEP/spec properties (shown for `>= 2` nodes) with a live match counter (`m3d-tree-filter-count`) and clear button (`m3d-tree-filter-clear`).
+  - Added a direct **Reset** button (`forms-reset-btn`) to the `FormsPanel` toolbar reusing the existing confirmed `resetForm` handler.
+- **20-Locale i18n Catch-Up (`0.9.29`–`0.9.31` Wave)**:
+  - Added 12 translated keys across all 20 locales in `waveMessages.ts` (`status.cadAids`, `markups.thisPage`, `markups.copyTsv`, `markups.editColumn`, `m3d.mepSystems`, `m3d.mepOnly`, `m3d.allPairs`, `m3d.showAll`, `m3d.filterTreePlaceholder`, `forms.sortByDeps`, `forms.reset`, `a11y.markMissingDecorative`) and wired them into `StatusBar`, `MarkupsListPanel`, `Model3DPanel`, `FormsPanel`, and `AccessibilityDialog`.
+
+### Changed
+
+### Fixed
+
+### Removed
+
+---
+
 ## 0.9.30 R — 2026-12-23
 ### Added
 

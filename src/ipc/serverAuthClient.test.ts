@@ -6,6 +6,7 @@ import {
   davUrlsForServer,
   describeCloudCapabilities,
   fetchMySpaces,
+  normalizeMySpaces,
   fetchServerAuthConfig,
   fetchServerAuthSession,
   fetchServerInfo,
@@ -422,4 +423,29 @@ test("ServerInfoSchema parses v0.2.14 mailIntegration + Cloud mail capabilities,
     send: async () => ({ status: 401, bytes: new Uint8Array(), header: () => null, json: { error: "unauthorized" } }),
   });
   assert.equal(failRes.ok, false);
+});
+
+test("normalizeMySpaces prefers Server v0.2.15 flat spaces[] and falls back to planrooms/draftSpaces", () => {
+  const flat = normalizeMySpaces({
+    identity: "a@b.com",
+    planrooms: [{ id: "pr-old", name: "Old PR", role: "viewer" }],
+    draftSpaces: [],
+    spaces: [
+      { id: "pr-1", kind: "planroom", label: "Tower Plans", role: "host" },
+      { id: "sq-1", kind: "sequence_room", label: "Master Schedule", role: "editor" },
+    ],
+  });
+  assert.equal(flat.length, 2);
+  assert.equal(flat[0]!.id, "pr-1");
+  assert.equal(flat[1]!.kind, "sequence_room");
+
+  const fallback = normalizeMySpaces({
+    identity: "a@b.com",
+    planrooms: [{ id: "pr-1", name: "Tower", role: "host" }],
+    draftSpaces: [{ id: "ds-1", name: "Model", role: "editor" }],
+  });
+  assert.deepEqual(fallback, [
+    { id: "pr-1", kind: "planroom", label: "Tower", role: "host" },
+    { id: "ds-1", kind: "draft_space", label: "Model", role: "editor" },
+  ]);
 });

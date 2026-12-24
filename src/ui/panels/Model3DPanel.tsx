@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DockviewPanelApi } from "dockview-react";
 import { PanelTitle } from "./PanelTitle";
+import { useT } from "../useT";
 import {
   AmbientLight,
   Box3,
@@ -240,6 +241,7 @@ import {
  * ran.
  */
 export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
+  const tr = useT();
   const wrapRef = useRef<HTMLDivElement>(null);
   const orientation = useDockOrientation(api, wrapRef);
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
@@ -303,6 +305,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
   const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
   const [hiddenIds, setHiddenIds] = useState<Set<string>>(() => new Set());
   const [isolatedIds, setIsolatedIds] = useState<Set<string> | null>(null);
+  const [activeMepFilter, setActiveMepFilter] = useState<string | null>(null);
   const [xray, setXray] = useState(false);
   const [gridVisible, setGridVisible] = useState(false);
   const [gizmoAngles, setGizmoAngles] = useState<{ theta: number; phi: number }>({ theta: Math.PI / 4, phi: Math.PI / 3 });
@@ -457,6 +460,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
     setMeasurePts([]);
     setHiddenIds(new Set());
     setIsolatedIds(null);
+    setActiveMepFilter(null);
     setXray(false);
     setGridVisible(false);
     viewRef.current?.setGridVisible(false);
@@ -622,7 +626,17 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
   const nodes = useMemo(() => (active ? flattenNodes(active.roots) : []), [active]);
   const q = treeFilter.trim().toLowerCase();
   const visibleNodes = useMemo(
-    () => (q ? nodes.filter((n) => n.node.label.toLowerCase().includes(q)) : nodes),
+    () =>
+      q
+        ? nodes.filter((n) => {
+            if (n.node.label.toLowerCase().includes(q)) return true;
+            if ((n.node.ifcType ?? "").toLowerCase().includes(q)) return true;
+            for (const [k, v] of Object.entries(n.node.properties)) {
+              if (k.toLowerCase().includes(q) || String(v).toLowerCase().includes(q)) return true;
+            }
+            return false;
+          })
+        : nodes,
     [nodes, q],
   );
   const selectedNode = useMemo(() => nodes.find((n) => n.node.id === selected)?.node ?? null, [nodes, selected]);
@@ -1648,22 +1662,32 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                 disabled={!selected || !viewRef.current?.hasNodeMesh(selected)}
                 onClick={() => {
                   if (!selected) return;
+                  setActiveMepFilter(null);
                   applyVis(new Set(), new Set([selected]), xray, selected);
                 }}
                 title="Isolate selected element"
               >
                 Isolate
               </button>
-              <button
-                type="button"
-                className="pnl-btn2 pnl-btn2--sm"
-                data-testid="m3d-showall-btn"
-                disabled={hiddenIds.size === 0 && !isolatedIds && !xray}
-                onClick={() => applyVis(new Set(), null, false, selected)}
-                title="Show all elements"
-              >
-                Show All
-              </button>
+              {(() => {
+                const activeFilterCount =
+                  hiddenIds.size + (isolatedIds ? 1 : 0) + (activeMepFilter ? 1 : 0) + (xray ? 1 : 0);
+                return (
+                  <button
+                    type="button"
+                    className={`pnl-btn2 pnl-btn2--sm${activeFilterCount > 0 ? " active" : ""}`}
+                    data-testid="m3d-showall-btn"
+                    disabled={activeFilterCount === 0}
+                    onClick={() => {
+                      setActiveMepFilter(null);
+                      applyVis(new Set(), null, false, selected);
+                    }}
+                    title="Reset hidden, isolated, MEP system filter, and X-Ray visibility"
+                  >
+                    {activeFilterCount > 0 ? `${tr("m3d.showAll")} (${activeFilterCount})` : tr("m3d.showAll")}
+                  </button>
+                );
+              })()}
               <button
                 type="button"
                 className={`pnl-btn2 pnl-btn2--sm${xray ? " active" : ""}`}
@@ -2270,6 +2294,26 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                     title="Negative = penetration tolerance; positive = minimum clearance buffer"
                   />
                 </label>
+                {(() => {
+                  const isMepOnly =
+                    clashPairs.length === 2 &&
+                    clashPairs.includes("MEP:Structural") &&
+                    clashPairs.includes("MEP:Architectural");
+                  return (
+                    <button
+                      type="button"
+                      className={`pnl-btn2 pnl-btn2--sm${isMepOnly ? " active" : ""}`}
+                      data-testid="m3d-clash-mep-preset"
+                      onClick={() =>
+                        setClashPairs(
+                          isMepOnly ? [...ALL_CLASH_PAIRS] : ["MEP:Structural", "MEP:Architectural"],
+                        )
+                      }
+                    >
+                      {isMepOnly ? tr("m3d.allPairs") : tr("m3d.mepOnly")}
+                    </button>
+                  );
+                })()}
               </div>
             )}
           </div>
@@ -3051,6 +3095,67 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
         </div>
       ) : null}
 
+      {(() => {
+        if (!active?.roots?.length) return null;
+        const mepMap = new Map<string, string[]>();
+        const walkMep = (nodes: readonly BimNode[]) => {
+          for (const n of nodes) {
+            const sys = n.properties?.MepSystem;
+            if (typeof sys === "string" && sys.trim()) {
+              const k = sys.trim().toLowerCase();
+              const arr = mepMap.get(k) ?? [];
+              arr.push(n.id);
+              mepMap.set(k, arr);
+            }
+            if (n.children.length) walkMep(n.children);
+          }
+        };
+        walkMep(active.roots);
+        if (mepMap.size === 0) return null;
+        const sysLabels: Record<string, string> = {
+          supply_air: "Supply Air",
+          return_air: "Return Air",
+          cold_water: "Cold Water",
+          hot_water: "Hot Water",
+          sanitary: "Sanitary",
+          conduit: "Conduit",
+        };
+        let totalRuns = 0;
+        for (const ids of mepMap.values()) totalRuns += ids.length;
+        return (
+          <details className="pnl-collapsible" open data-testid="m3d-mep-systems">
+            <summary className="pnl-subhead">{tr("m3d.mepSystems")} ({totalRuns})</summary>
+            <div className="pnl-row-wrap">
+              <button
+                type="button"
+                className={`pnl-btn2 pnl-btn2--sm${!activeMepFilter ? " active" : ""}`}
+                data-testid="m3d-mep-chip-all"
+                onClick={() => {
+                  setActiveMepFilter(null);
+                  applyVis(hiddenIds, null, xray, selected);
+                }}
+              >
+                All
+              </button>
+              {[...mepMap.entries()].map(([sys, ids]) => (
+                <button
+                  key={sys}
+                  type="button"
+                  className={`pnl-btn2 pnl-btn2--sm${activeMepFilter === sys ? " active" : ""}`}
+                  data-testid={`m3d-mep-chip-${sys}`}
+                  onClick={() => {
+                    setActiveMepFilter(sys);
+                    applyVis(hiddenIds, new Set(ids), xray, selected);
+                  }}
+                >
+                  {sysLabels[sys] ?? sys} ({ids.length})
+                </button>
+              ))}
+            </div>
+          </details>
+        );
+      })()}
+
       {/* ⚠⚠ §H10.1a's ruling, on screen. An IFC tree beside an empty canvas with
           no sentence would be read as a renderer that failed; §H10.3 makes the
           same demand of the PRC case — "not a blank panel". */}
@@ -3093,16 +3198,33 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
         </div>
       ) : null}
 
-      {nodes.length >= 6 ? (
-        <div style={{ marginBottom: 4 }}>
+      {nodes.length >= 2 ? (
+        <div className="pnl-row-wrap" data-testid="m3d-tree-filter-wrap">
           <input
             className="pnl-inp"
+            data-testid="m3d-tree-filter"
             type="text"
             value={treeFilter}
-            placeholder="Filter tree…"
+            placeholder={tr("m3d.filterTreePlaceholder")}
             aria-label="Filter model tree"
             onChange={(e) => setTreeFilter(e.target.value)}
           />
+          {treeFilter ? (
+            <>
+              <span className="hint" data-testid="m3d-tree-filter-count">
+                {visibleNodes.length}/{nodes.length}
+              </span>
+              <button
+                type="button"
+                className="pnl-btn2 pnl-btn2--sm"
+                data-testid="m3d-tree-filter-clear"
+                aria-label="Clear tree filter"
+                onClick={() => setTreeFilter("")}
+              >
+                ×
+              </button>
+            </>
+          ) : null}
         </div>
       ) : null}
 

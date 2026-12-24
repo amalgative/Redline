@@ -148,7 +148,7 @@ test("autoLink matches hyphenless callouts, elevation/section markers, modifiers
   const rx = buildAutoLinkRegex(targets, opts)!;
   const sample = "See 3/A401, ELEV 2/A201 SIM, A-A/A-301, and N/A-201.";
   const found = [...sample.matchAll(rx)].map((m) => m[0]);
-  assert.deepEqual(found, ["3/A401", "ELEV 2/A201 SIM", "A-A/A-301", "N/A-201"]);
+  assert.deepEqual(found, ["See 3/A401", "ELEV 2/A201 SIM", "A-A/A-301", "N/A-201"]);
 
   const stackedHits = pairStackedCalloutHits(
     [
@@ -182,4 +182,31 @@ test("autoLink matches hyphenless callouts, elevation/section markers, modifiers
   assert.equal(linked.links[0]?.title, "Detail 3 → A-401");
   assert.equal(linked.links[1]?.title, "Elevation 2 (SIM) → A-201");
   assert.deepEqual(linked.links[2]?.action, { kind: "jumpPage", page: 1, zoom: "inherit" });
+});
+
+test("autoLink matches Draft 0.9.21 See index/sheet back-reference callouts", () => {
+  const targets = collectAutoLinkTargets({
+    pageCount: 3,
+    pageLabels: ["A-101 Floor Plan", "A-201 Elevations", "S-102 Framing"],
+  });
+  const opts: AutoLinkOptions = { sheets: true, pageRefs: false, places: false, urls: false, detailCallouts: true };
+  const rx = buildAutoLinkRegex(targets, opts)!;
+  const sample = "See 1/A-201 and See 3 / S-102 for coordination.";
+  const found = [...sample.matchAll(rx)].map((m) => m[0]);
+  assert.deepEqual(found, ["See 1/A-201", "See 3 / S-102"]);
+
+  const linked = hyperlinksFromAutoHits(
+    [
+      hit(0, "See 1/A-201", 10, 10, 70, 12),
+      hit(0, "See 3 / S-102", 90, 10, 80, 12),
+    ],
+    targets,
+    3,
+    [],
+    (() => { let n = 0; return () => `br-${++n}`; })(),
+    opts,
+  );
+  assert.equal(linked.links.length, 2);
+  assert.deepEqual(linked.links[0]?.action, { kind: "jumpPage", page: 1, zoom: "inherit" });
+  assert.deepEqual(linked.links[1]?.action, { kind: "jumpPage", page: 2, zoom: "inherit" });
 });

@@ -342,6 +342,7 @@ export interface CellCtx extends ColCtx {
       hidden?: boolean;
       comments?: string;
       costCode?: string;
+      author?: string;
       depth?: number;
       strokeColor?: string;
       fillColor?: string | null;
@@ -483,7 +484,13 @@ export const BUILTIN_COLUMNS: ColumnDef[] = [
     ),
     sort: (m) => markupLabel(m),
   },
-  { id: "author", label: "Author", render: (m) => m.author || "—", sort: (m) => m.author ?? "" },
+  {
+    id: "author",
+    label: "Author",
+    tdClass: "mk-custom",
+    render: (m, c) => <EditableCell value={m.author ?? ""} onCommit={(v) => c.patch(m, { author: v.trim() })} />,
+    sort: (m) => m.author ?? "",
+  },
   /**
    * §H12 — is this markup in the collaboration room?
    *
