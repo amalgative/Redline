@@ -139,6 +139,13 @@ export const WAVE_EN_MESSAGES = {
   "m3d.priorityCritical": "Critical",
   "collab.redlineDisabled": "Redline collaboration services are currently disabled on this server.",
   "collab.mailSharesDisabled": "Mail Large-File Shares are disabled on this server",
+
+  "submittal.importDraftZip": "Import Draft .zip",
+  "bmk.fixIssues": "Fix Issues",
+  "bmk.generateFromLabels": "Generate from Page Labels",
+  "pp.trapOverlay": "Highlight trap / knockout edges (cyan overlay)",
+  "pp.trapRisk": "Trap / knockout risk",
+  "pp.trapNone": "None detected",
 } as const;
 
 export type WaveMessageKey = keyof typeof WAVE_EN_MESSAGES;
@@ -1989,9 +1996,172 @@ const WAVE_0933_MESSAGES: Record<Exclude<SupportedLocale, "en">, Record<Wave0933
   },
 };
 
+type Wave0934Key =
+  | "submittal.importDraftZip"
+  | "bmk.fixIssues"
+  | "bmk.generateFromLabels"
+  | "pp.trapOverlay"
+  | "pp.trapRisk"
+  | "pp.trapNone";
+
+const WAVE_0934_MESSAGES: Record<Exclude<SupportedLocale, "en">, Record<Wave0934Key, string>> = {
+  es: {
+    "submittal.importDraftZip": "Importar .zip de Draft",
+    "bmk.fixIssues": "Corregir problemas",
+    "bmk.generateFromLabels": "Generar desde etiquetas de página",
+    "pp.trapOverlay": "Resaltar bordes de reventado / calado (cian)",
+    "pp.trapRisk": "Riesgo de reventado / calado",
+    "pp.trapNone": "Ninguno detectado",
+  },
+  fr: {
+    "submittal.importDraftZip": "Importer .zip Draft",
+    "bmk.fixIssues": "Corriger les problèmes",
+    "bmk.generateFromLabels": "Générer depuis les étiquettes de page",
+    "pp.trapOverlay": "Surligner les bords de défonce / recouvrement (cyan)",
+    "pp.trapRisk": "Risque de recouvrement / défonce",
+    "pp.trapNone": "Aucun détecté",
+  },
+  de: {
+    "submittal.importDraftZip": "Draft-.zip importieren",
+    "bmk.fixIssues": "Probleme beheben",
+    "bmk.generateFromLabels": "Aus Seitenbeschriftungen erstellen",
+    "pp.trapOverlay": "Überfüllungs-/Aussparungskanten hervorheben (Cyan)",
+    "pp.trapRisk": "Überfüllungs-/Aussparungsrisiko",
+    "pp.trapNone": "Keines erkannt",
+  },
+  ja: {
+    "submittal.importDraftZip": "Draft .zip をインポート",
+    "bmk.fixIssues": "問題を修復",
+    "bmk.generateFromLabels": "ページラベルから生成",
+    "pp.trapOverlay": "トラッピング/ノックアウト境界を強調表示 (シアン)",
+    "pp.trapRisk": "トラッピング/ノックアウトリスク",
+    "pp.trapNone": "検出なし",
+  },
+  pt: {
+    "submittal.importDraftZip": "Importar .zip do Draft",
+    "bmk.fixIssues": "Corrigir problemas",
+    "bmk.generateFromLabels": "Gerar a partir dos rótulos de página",
+    "pp.trapOverlay": "Destacar bordas de trapping / vazado (ciano)",
+    "pp.trapRisk": "Risco de trapping / vazado",
+    "pp.trapNone": "Nenhum detectado",
+  },
+  "zh-CN": {
+    "submittal.importDraftZip": "导入 Draft .zip",
+    "bmk.fixIssues": "修复问题",
+    "bmk.generateFromLabels": "从页面标签生成",
+    "pp.trapOverlay": "高亮陷印/镂空边缘（青色叠加）",
+    "pp.trapRisk": "陷印/镂空风险",
+    "pp.trapNone": "未检测到",
+  },
+  "zh-TW": {
+    "submittal.importDraftZip": "匯入 Draft .zip",
+    "bmk.fixIssues": "修復問題",
+    "bmk.generateFromLabels": "從頁面標籤產生",
+    "pp.trapOverlay": "醒目顯示陷印/挖空邊緣（青色疊加）",
+    "pp.trapRisk": "陷印/挖空風險",
+    "pp.trapNone": "未偵測到",
+  },
+  ko: {
+    "submittal.importDraftZip": "Draft .zip 가져오기",
+    "bmk.fixIssues": "문제 수정",
+    "bmk.generateFromLabels": "페이지 레이블에서 생성",
+    "pp.trapOverlay": "트랩/녹아웃 가장자리 강조 (시안)",
+    "pp.trapRisk": "트랩/녹아웃 위험",
+    "pp.trapNone": "감지되지 않음",
+  },
+  it: {
+    "submittal.importDraftZip": "Importa .zip Draft",
+    "bmk.fixIssues": "Correggi problemi",
+    "bmk.generateFromLabels": "Genera da etichette pagina",
+    "pp.trapOverlay": "Evidenzia bordi di trapping / foratura (ciano)",
+    "pp.trapRisk": "Rischio di trapping / foratura",
+    "pp.trapNone": "Nessuno rilevato",
+  },
+  nl: {
+    "submittal.importDraftZip": "Draft-.zip importeren",
+    "bmk.fixIssues": "Problemen oplossen",
+    "bmk.generateFromLabels": "Genereren uit paginalabels",
+    "pp.trapOverlay": "Trap-/uitsparingsranden markeren (cyaan)",
+    "pp.trapRisk": "Trap-/uitsparingsrisico",
+    "pp.trapNone": "Geen gedetecteerd",
+  },
+  pl: {
+    "submittal.importDraftZip": "Importuj .zip Draft",
+    "bmk.fixIssues": "Napraw problemy",
+    "bmk.generateFromLabels": "Utwórz z etykiet stron",
+    "pp.trapOverlay": "Podświetl krawędzie zalewki / wybrania (cyjan)",
+    "pp.trapRisk": "Ryzyko zalewki / wybrania",
+    "pp.trapNone": "Nie wykryto",
+  },
+  ar: {
+    "submittal.importDraftZip": "استيراد ملف .zip من Draft",
+    "bmk.fixIssues": "إصلاح المشكلات",
+    "bmk.generateFromLabels": "إنشاء من تسميات الصفحات",
+    "pp.trapOverlay": "تمييز حواف التراكب / التفريغ (سماوي)",
+    "pp.trapRisk": "مخاطر التراكب / التفريغ",
+    "pp.trapNone": "لم يُرصد شيء",
+  },
+  sv: {
+    "submittal.importDraftZip": "Importera Draft .zip",
+    "bmk.fixIssues": "Åtgärda problem",
+    "bmk.generateFromLabels": "Skapa från sidetiketter",
+    "pp.trapOverlay": "Markera fyllnings-/utsparingskanter (cyan)",
+    "pp.trapRisk": "Fyllnings-/utsparingsrisk",
+    "pp.trapNone": "Ingen upptäckt",
+  },
+  no: {
+    "submittal.importDraftZip": "Importer Draft .zip",
+    "bmk.fixIssues": "Rett problemer",
+    "bmk.generateFromLabels": "Generer fra sideetiketter",
+    "pp.trapOverlay": "Fremhev fyllings-/utsparingskanter (cyan)",
+    "pp.trapRisk": "Fyllings-/utsparingsrisiko",
+    "pp.trapNone": "Ingen oppdaget",
+  },
+  da: {
+    "submittal.importDraftZip": "Importér Draft .zip",
+    "bmk.fixIssues": "Ret problemer",
+    "bmk.generateFromLabels": "Generér ud fra sideetiketter",
+    "pp.trapOverlay": "Fremhæv fyldnings-/udsparingskanter (cyan)",
+    "pp.trapRisk": "Fyldnings-/udsparingsrisiko",
+    "pp.trapNone": "Ingen fundet",
+  },
+  tr: {
+    "submittal.importDraftZip": "Draft .zip İçe Aktar",
+    "bmk.fixIssues": "Sorunları Düzelt",
+    "bmk.generateFromLabels": "Sayfa Etiketlerinden Oluştur",
+    "pp.trapOverlay": "Bindirme / oyma kenarlarını vurgula (camgöbeği)",
+    "pp.trapRisk": "Bindirme / oyma riski",
+    "pp.trapNone": "Tespit edilmedi",
+  },
+  vi: {
+    "submittal.importDraftZip": "Nhập .zip từ Draft",
+    "bmk.fixIssues": "Sửa lỗi",
+    "bmk.generateFromLabels": "Tạo từ nhãn trang",
+    "pp.trapOverlay": "Tô sáng viền bù mực / khoét lỗ (xanh lơ)",
+    "pp.trapRisk": "Rủi ro bù mực / khoét lỗ",
+    "pp.trapNone": "Không phát hiện",
+  },
+  hi: {
+    "submittal.importDraftZip": "Draft .zip आयात करें",
+    "bmk.fixIssues": "समस्याएँ ठीक करें",
+    "bmk.generateFromLabels": "पृष्ठ लेबल से बनाएँ",
+    "pp.trapOverlay": "ट्रैप / नॉकआउट किनारे हाइलाइट करें (सियान)",
+    "pp.trapRisk": "ट्रैप / नॉकआउट जोखिम",
+    "pp.trapNone": "कोई नहीं मिला",
+  },
+  he: {
+    "submittal.importDraftZip": "ייבא .zip מ-Draft",
+    "bmk.fixIssues": "תקן בעיות",
+    "bmk.generateFromLabels": "צור מתוויות עמוד",
+    "pp.trapOverlay": "הדגש קצוות חפיפה / חיתוך (ציאן)",
+    "pp.trapRisk": "סיכון חפיפה / חיתוך",
+    "pp.trapNone": "לא זוהה",
+  },
+};
+
 function mergeLocale(
   loc: Exclude<SupportedLocale, "en">,
-  base: Record<Exclude<WaveMessageKey, WaveExtKey | PhaseCKey | Wave0931Key | Wave0932Key | Wave0933Key>, string>,
+  base: Record<Exclude<WaveMessageKey, WaveExtKey | PhaseCKey | Wave0931Key | Wave0932Key | Wave0933Key | Wave0934Key>, string>,
 ): Record<WaveMessageKey, string> {
   return {
     ...base,
@@ -2000,6 +2170,7 @@ function mergeLocale(
     ...WAVE_0931_MESSAGES[loc],
     ...WAVE_0932_MESSAGES[loc],
     ...WAVE_0933_MESSAGES[loc],
+    ...WAVE_0934_MESSAGES[loc],
   };
 }
 

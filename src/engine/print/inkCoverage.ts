@@ -206,3 +206,150 @@ export function renderTacHeatmapOverlayRgba(
   }
   return out;
 }
+
+export interface TrapRiskReport {
+  sampledEdges: number;
+  riskEdgeCount: number;
+  riskPct: number;
+  worstPair: string | null;
+  suggestedTrapPt: number;
+}
+
+function dominantInk(c: number, m: number, y: number, k: number): "C" | "M" | "Y" | "K" | "Paper" {
+  const peak = Math.max(c, m, y, k);
+  if (peak < 10) return "Paper";
+  if (k === peak && k >= 35) return "K";
+  if (c === peak) return "C";
+  if (m === peak) return "M";
+  if (y === peak) return "Y";
+  return "K";
+}
+
+function isTrapHazardPair(
+  a: { c: number; m: number; y: number; k: number },
+  b: { c: number; m: number; y: number; k: number },
+  thresholdPct: number,
+): string | null {
+  const da = dominantInk(a.c, a.m, a.y, a.k);
+  const db = dominantInk(b.c, b.m, b.y, b.k);
+  if (da === db) return null;
+  const diff = Math.abs(a.c - b.c) + Math.abs(a.m - b.m) + Math.abs(a.y - b.y) + Math.abs(a.k - b.k);
+  if (diff < thresholdPct) return null;
+  // Two strongly contrasting ink plates meeting (or rich ink knocking out of another plate).
+  const aRich = a.c + a.m + a.y + a.k >= 45;
+  const bRich = b.c + b.m + b.y + b.k >= 45;
+  if (!aRich && !bRich) return null;
+  if (da === "Paper" || db === "Paper") {
+    const rich = da === "Paper" ? b : a;
+    const inkName = da === "Paper" ? db : da;
+    // Pure single-plate text/rules over paper need trapping less than multi-plate knockouts.
+    const activePlates = [rich.c, rich.m, rich.y, rich.k].filter((v) => v >= 20).length;
+    if (activePlates < 2) return null;
+    return `${inkName}↔Paper`;
+  }
+  return da < db ? `${da}↔${db}` : `${db}↔${da}`;
+}
+
+/**
+ * Track 7A+: scan adjacent horizontal & vertical pixels for high-contrast CMYK plate
+ * transitions where press misregistration can reveal white knockout gaps or color halos.
+ */
+export function analyzeTrapAndKnockoutRisks(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  thresholdPct = 85,
+): TrapRiskReport {
+  const w = Math.max(0, Math.floor(width));
+  const h = Math.max(0, Math.floor(height));
+  if (w < 2 || h < 2 || rgba.length < w * h * 4) {
+    return { sampledEdges: 0, riskEdgeCount: 0, riskPct: 0, worstPair: null, suggestedTrapPt: 0.15 };
+  }
+
+  const pairCounts = new Map<string, number>();
+  let sampledEdges = 0;
+  let riskEdgeCount = 0;
+  const sampleAt = (x: number, y: number) => {
+    const off = (y * w + x) * 4;
+    const a = (rgba[off + 3] ?? 255) / 255;
+    const r = Math.round((rgba[off] ?? 255) * a + 255 * (1 - a));
+    const g = Math.round((rgba[off + 1] ?? 255) * a + 255 * (1 - a));
+    const b = Math.round((rgba[off + 2] ?? 255) * a + 255 * (1 - a));
+    return rgbToCmyk(r, g, b);
+  };
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const cur = sampleAt(x, y);
+      if (x + 1 < w) {
+        sampledEdges++;
+        const pair = isTrapHazardPair(cur, sampleAt(x + 1, y), thresholdPct);
+        if (pair) {
+          riskEdgeCount++;
+          pairCounts.set(pair, (pairCounts.get(pair) ?? 0) + 1);
+        }
+      }
+      if (y + 1 < h) {
+        sampledEdges++;
+        const pair = isTrapHazardPair(cur, sampleAt(x, y + 1), thresholdPct);
+        if (pair) {
+          riskEdgeCount++;
+          pairCounts.set(pair, (pairCounts.get(pair) ?? 0) + 1);
+        }
+      }
+    }
+  }
+
+  let worstPair: string | null = null;
+  let worstCount = 0;
+  for (const [pair, count] of pairCounts.entries()) {
+    if (count > worstCount) {
+      worstPair = pair;
+      worstCount = count;
+    }
+  }
+  const riskPct = sampledEdges > 0 ? Math.round((riskEdgeCount / sampledEdges) * 1000) / 10 : 0;
+  const suggestedTrapPt = riskPct >= 2 ? 0.25 : riskPct >= 0.5 ? 0.2 : 0.15;
+  return { sampledEdges, riskEdgeCount, riskPct, worstPair, suggestedTrapPt };
+}
+
+/**
+ * Render an RGBA trap/knockout hazard overlay marking high-contrast plate edges in
+ * crisp amber-cyan so prepress operators can spot misregistration risks at a glance.
+ */
+export function renderTrapOverlayRgba(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  thresholdPct = 85,
+): Uint8ClampedArray {
+  const w = Math.max(0, Math.floor(width));
+  const h = Math.max(0, Math.floor(height));
+  const out = new Uint8ClampedArray(w * h * 4);
+  if (w < 2 || h < 2 || rgba.length < w * h * 4) return out;
+
+  const sampleAt = (x: number, y: number) => {
+    const off = (y * w + x) * 4;
+    const a = (rgba[off + 3] ?? 255) / 255;
+    const r = Math.round((rgba[off] ?? 255) * a + 255 * (1 - a));
+    const g = Math.round((rgba[off + 1] ?? 255) * a + 255 * (1 - a));
+    const b = Math.round((rgba[off + 2] ?? 255) * a + 255 * (1 - a));
+    return rgbToCmyk(r, g, b);
+  };
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const cur = sampleAt(x, y);
+      const rightHazard = x + 1 < w && isTrapHazardPair(cur, sampleAt(x + 1, y), thresholdPct) !== null;
+      const downHazard = y + 1 < h && isTrapHazardPair(cur, sampleAt(x, y + 1), thresholdPct) !== null;
+      if (rightHazard || downHazard) {
+        const off = (y * w + x) * 4;
+        out[off] = 0;
+        out[off + 1] = 225;
+        out[off + 2] = 255;
+        out[off + 3] = 220;
+      }
+    }
+  }
+  return out;
+}

@@ -44,10 +44,18 @@ export default defineConfig(async () => ({
           if (id.includes("/src/engine/i18n/") || id.includes("\\src\\engine\\i18n\\")) return "engine-i18n";
           if (id.includes("/src/engine/redaction/") || id.includes("\\src\\engine\\redaction\\")) return "engine-redaction";
           if (
+            id.includes("/src/engine/ai/") || id.includes("\\src\\engine\\ai\\") ||
+            id.includes("/src/engine/interop/") || id.includes("\\src\\engine\\interop\\")
+          ) {
+            return "engine-suite";
+          }
+          if (
             id.includes("/src/engine/export/") || id.includes("\\src\\engine\\export\\") ||
             id.includes("/src/engine/forms/") || id.includes("\\src\\engine\\forms\\") ||
             id.includes("/src/engine/sign/") || id.includes("\\src\\engine\\sign\\") ||
-            id.includes("/src/engine/model3d/") || id.includes("\\src\\engine\\model3d\\")
+            id.includes("/src/engine/model3d/") || id.includes("\\src\\engine\\model3d\\") ||
+            id.includes("/src/engine/pages/") || id.includes("\\src\\engine\\pages\\") ||
+            id.includes("/src/engine/measure/") || id.includes("\\src\\engine\\measure\\")
           ) {
             return "engine-pdf";
           }

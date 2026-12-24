@@ -1,0 +1,196 @@
+/**
+ * Pure-TS parser & validator for Amalgative Draft `amalgative-submittal-package` v1
+ * ZIP archives (`Amalgative Draft/src/bim/io/submittalPackage.ts`).
+ *
+ * Uses Redline's pure-TS `readZip` and `.amspec` parser so submittal/permit bundles
+ * exported from Draft's BIM Studio can be inspected and cross-checked in Redline
+ * without native dependencies.
+ */
+
+import { readZip } from "../export/zipArchive";
+import { parseSpecDocument, type SpecDocument } from "./amspec";
+
+export const SUBMITTAL_PACKAGE_FORMAT = "amalgative-submittal-package" as const;
+export const SUBMITTAL_PACKAGE_VERSION = 1 as const;
+
+export interface SubmittalPackageCounts {
+  readonly levels: number;
+  readonly elements: number;
+  readonly views: number;
+  readonly sheets: number;
+  readonly specItems: number;
+  readonly takeoffGrandTotal: number;
+}
+
+export interface SubmittalPackageManifest {
+  readonly format: typeof SUBMITTAL_PACKAGE_FORMAT;
+  readonly version: typeof SUBMITTAL_PACKAGE_VERSION;
+  readonly projectName: string;
+  readonly projectNumber: string;
+  readonly generatedAt: string;
+  readonly counts: SubmittalPackageCounts;
+}
+
+export interface SubmittalSheetRow {
+  readonly number: string;
+  readonly name: string;
+  readonly viewports: number;
+}
+
+export interface SubmittalElementSummaryRow {
+  readonly category: string;
+  readonly count: number;
+}
+
+export interface ParsedSubmittalPackage {
+  readonly manifest: SubmittalPackageManifest;
+  readonly sheets: readonly SubmittalSheetRow[];
+  readonly elementSummary: readonly SubmittalElementSummaryRow[];
+  readonly quantityTakeoffCsv: string | null;
+  readonly submittalLogCsv: string | null;
+  readonly specBook: SpecDocument | null;
+  readonly entryNames: readonly string[];
+}
+
+const DEC = new TextDecoder("utf-8", { fatal: false });
+
+function parseCsvRows(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = "";
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ",") {
+      row.push(field);
+      field = "";
+    } else if (ch === "\r" || ch === "\n") {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      row.push(field);
+      if (row.some((c) => c.length > 0)) rows.push(row);
+      row = [];
+      field = "";
+    } else {
+      field += ch;
+    }
+  }
+  row.push(field);
+  if (row.some((c) => c.length > 0)) rows.push(row);
+  return rows;
+}
+
+function asFiniteNumber(value: unknown, fallback = 0): number {
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+/** Validate a decoded `manifest.json` payload from a Draft submittal package. */
+export function parseSubmittalManifest(raw: unknown): SubmittalPackageManifest {
+  if (!raw || typeof raw !== "object") {
+    throw new Error("Invalid submittal package manifest: expected a JSON object.");
+  }
+  const obj = raw as Record<string, unknown>;
+  if (obj.format !== SUBMITTAL_PACKAGE_FORMAT) {
+    throw new Error(`Unsupported submittal package format: ${String(obj.format ?? "missing")}.`);
+  }
+  if (obj.version !== SUBMITTAL_PACKAGE_VERSION) {
+    throw new Error(`Unsupported submittal package version: ${String(obj.version ?? "missing")}.`);
+  }
+  const rawCounts = obj.counts && typeof obj.counts === "object" ? (obj.counts as Record<string, unknown>) : {};
+  return {
+    format: SUBMITTAL_PACKAGE_FORMAT,
+    version: SUBMITTAL_PACKAGE_VERSION,
+    projectName: typeof obj.projectName === "string" ? obj.projectName : "",
+    projectNumber: typeof obj.projectNumber === "string" ? obj.projectNumber : "",
+    generatedAt: typeof obj.generatedAt === "string" ? obj.generatedAt : "",
+    counts: {
+      levels: asFiniteNumber(rawCounts.levels),
+      elements: asFiniteNumber(rawCounts.elements),
+      views: asFiniteNumber(rawCounts.views),
+      sheets: asFiniteNumber(rawCounts.sheets),
+      specItems: asFiniteNumber(rawCounts.specItems),
+      takeoffGrandTotal: asFiniteNumber(rawCounts.takeoffGrandTotal),
+    },
+  };
+}
+
+/** Parse and validate an `amalgative-submittal-package` ZIP archive exported by Amalgative Draft. */
+export async function parseSubmittalPackageZip(bytes: Uint8Array): Promise<ParsedSubmittalPackage> {
+  const entries = await readZip(bytes);
+  const manifestBytes = entries.get("manifest.json");
+  if (!manifestBytes) {
+    throw new Error("Submittal package is missing manifest.json.");
+  }
+  let manifestJson: unknown;
+  try {
+    manifestJson = JSON.parse(DEC.decode(manifestBytes));
+  } catch (e) {
+    throw new Error(`Could not parse manifest.json: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  const manifest = parseSubmittalManifest(manifestJson);
+
+  const sheetsBytes = entries.get("sheets-index.csv");
+  const sheets: SubmittalSheetRow[] = [];
+  if (sheetsBytes) {
+    const rows = parseCsvRows(DEC.decode(sheetsBytes));
+    for (let i = 1; i < rows.length; i++) {
+      const r = rows[i]!;
+      sheets.push({
+        number: r[0] ?? "",
+        name: r[1] ?? "",
+        viewports: asFiniteNumber(r[2]),
+      });
+    }
+  }
+
+  const summaryBytes = entries.get("elements-summary.csv");
+  const elementSummary: SubmittalElementSummaryRow[] = [];
+  if (summaryBytes) {
+    const rows = parseCsvRows(DEC.decode(summaryBytes));
+    for (let i = 1; i < rows.length; i++) {
+      const r = rows[i]!;
+      elementSummary.push({
+        category: r[0] ?? "",
+        count: asFiniteNumber(r[1]),
+      });
+    }
+  }
+
+  const takeoffBytes = entries.get("quantity-takeoff.csv");
+  const submittalLogBytes = entries.get("submittal-log.csv");
+  const specBytes = entries.get("spec-book.amspec.json");
+  let specBook: SpecDocument | null = null;
+  if (specBytes) {
+    try {
+      specBook = parseSpecDocument(JSON.parse(DEC.decode(specBytes)));
+    } catch {
+      specBook = null;
+    }
+  }
+
+  return {
+    manifest,
+    sheets,
+    elementSummary,
+    quantityTakeoffCsv: takeoffBytes ? DEC.decode(takeoffBytes) : null,
+    submittalLogCsv: submittalLogBytes ? DEC.decode(submittalLogBytes) : null,
+    specBook,
+    entryNames: [...entries.keys()].sort(),
+  };
+}

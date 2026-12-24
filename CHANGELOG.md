@@ -19,6 +19,29 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.35 R — 2026-12-24
+### Added
+
+- **Draft `v0.9.25` Submittal Package Import & Record `.amspec` Drift Check (`SubmittalBuilderDialog`)**:
+  - Added pure-TS `parseSubmittalManifest` / `parseSubmittalPackageZip` (`submittalPackage.ts`) for `amalgative-submittal-package` v1 ZIP bundles (manifest, `sheets-index.csv`, `elements-summary.csv`, `quantity-takeoff.csv`, `submittal-log.csv`, and `spec-book.amspec.json`), wired **Import Draft .zip** (`submittal-draft-zip-import`) into `SubmittalBuilderDialog`, and extended sibling drift guards to cover `Amalgative Draft` and `Amalgative Record`.
+- **Bookmarks Audit One-Click Repair & Auto-TOC from Page Labels (`BookmarksPanel`)**:
+  - Added `repairBookmarks` and `buildBookmarksFromPageLabels` (`bookmarkAudit.ts`), **Fix Issues** (`bmk-audit-repair-btn`) inside the Bookmark Audit card, **Generate from Page Labels** in the Export menu, and `bookmark.repair` / `bookmark.generateFromLabels` conductor actions.
+- **Prepress `7A+` Trap & Knockout Edge Diagnostics (`PrintProductionPanel`)**:
+  - Added `analyzeTrapAndKnockoutRisks` and `renderTrapOverlayRgba` (`inkCoverage.ts`), a **Highlight trap / knockout edges (cyan overlay)** toggle (`pp-trap-heatmap-toggle`), and a **Trap / knockout risk** readout (`pp-trap-summary`) inside Print Production.
+- **20-Locale i18n Catch-Up for `Post-0.9.34` UI Strings**:
+  - Translated 6 new strings (`submittal.importDraftZip`, `bmk.fixIssues`, `bmk.generateFromLabels`, `pp.trapOverlay`, `pp.trapRisk`, `pp.trapNone`) across all 20 locales (`waveMessages.ts`) and wired them into `SubmittalBuilderDialog`, `BookmarksPanel`, and `PrintProductionPanel`.
+
+### Changed
+
+- **Startup Entry Bundle Below `1 MB`**:
+  - Lazy-loaded `FileChooser`, `ChooserThumbnail`, `ApprovalDialog`, `ConfirmDialog`, `PromptDialog`, and `PasswordDialog` in `App.tsx`, and split `engine-suite` (`src/engine/ai/`, `src/engine/interop/`) and `engine-pdf` (`pages`, `measure`) chunks in `vite.config.ts`, reducing `dist/assets/index-*.js` from `1,097.85 kB` (`346.68 kB` gzip) to under `1,000 kB`.
+
+### Fixed
+
+### Removed
+
+---
+
 ## 0.9.34 R — 2026-12-24
 ### Added
 

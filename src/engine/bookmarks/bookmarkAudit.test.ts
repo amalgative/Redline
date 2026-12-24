@@ -1,7 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { OutlineNode } from "../render/PdfRenderer.ts";
-import { auditBookmarks, bookmarksToCsv, bookmarksToMarkdown } from "./bookmarkAudit.ts";
+import {
+  auditBookmarks,
+  bookmarksToCsv,
+  bookmarksToMarkdown,
+  buildBookmarksFromPageLabels,
+  repairBookmarks,
+} from "./bookmarkAudit.ts";
 
 const node = (title: string, pageIndex: number | null, children: OutlineNode[] = []): OutlineNode => ({
   title,
@@ -79,5 +85,43 @@ test("bookmarksToMarkdown and bookmarksToCsv format nested outlines and neutrali
       "0,0,Division 01,\r\n" +
       "1,0.0,\"General, \"\"Notes\"\"\",A-101\r\n" +
       "1,0.1,'=SUM(A1:A2),A-103\r\n",
+  );
+});
+
+test("repairBookmarks removes broken leaves, clears bad parent targets, trims, and deduplicates siblings", () => {
+  const dirty: OutlineNode[] = [
+    node("   ", 0), // blank leaf -> removed
+    node("Orphan", null), // missing target leaf -> removed
+    node("OutOfRange", 9), // out-of-range leaf -> removed
+    node("  Parent  ", 99, [
+      node("Detail", 0),
+      node("detail", 1),
+      node("DETAIL ", 2),
+    ]),
+  ];
+  const res = repairBookmarks(dirty, 3);
+  assert.equal(res.removed, 3);
+  assert.equal(res.clearedTargets, 1);
+  assert.equal(res.trimmed, 2);
+  assert.equal(res.renamed, 2);
+  assert.equal(res.tree.length, 1);
+  assert.equal(res.tree[0]?.title, "Parent");
+  assert.equal(res.tree[0]?.pageIndex, null);
+  assert.deepEqual(
+    res.tree[0]?.children.map((c) => c.title),
+    ["Detail", "detail (2)", "DETAIL (3)"],
+  );
+  assert.equal(auditBookmarks(res.tree, 3).findings.length, 0);
+});
+
+test("buildBookmarksFromPageLabels generates flat outline using resolved labels", () => {
+  const out = buildBookmarksFromPageLabels(3, (p) => (p === 0 ? "A1.01" : p === 1 ? "2" : ""));
+  assert.deepEqual(
+    out.map((n) => ({ title: n.title, pageIndex: n.pageIndex })),
+    [
+      { title: "A1.01", pageIndex: 0 },
+      { title: "Page 2", pageIndex: 1 },
+      { title: "Page 3", pageIndex: 2 },
+    ],
   );
 });

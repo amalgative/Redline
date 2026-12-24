@@ -4,6 +4,8 @@ import {
   auditBookmarks,
   bookmarksToCsv,
   bookmarksToMarkdown,
+  buildBookmarksFromPageLabels,
+  repairBookmarks,
   type BookmarkAuditReport,
 } from "../../engine/bookmarks/bookmarkAudit";
 import { pickSaveAnyFile, writeFileBytes } from "../../ipc/commands";
@@ -31,6 +33,7 @@ import { confirmAction } from "../../state/confirmStore";
 import { promptAction } from "../../state/promptStore";
 import { conductor } from "../../engine/conductor/conductor";
 import { PanelMenu, actionItem, uiItem, usePanelMenu } from "./panelMenu";
+import { useT } from "../useT";
 
 const ROW_H = 24; // row height (px, before interface-size scale)
 const INDENT = 14; // per-depth indent (px)
@@ -74,6 +77,7 @@ function flatten(
  * cached per doc. Read-only for now (add/rename/delete/reorder come later).
  */
 export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
+  const tr = useT();
   const wrapRef = useRef<HTMLDivElement>(null);
   const orientation = useDockOrientation(api, wrapRef);
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
@@ -495,6 +499,21 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
     setAuditReport(auditBookmarks(outline ?? [], doc.pageCount));
   };
 
+  const runRepair = () => {
+    if (!doc || !rt) return;
+    const res = repairBookmarks(outline ?? [], doc.pageCount);
+    edit(() => res.tree);
+    setAuditReport(auditBookmarks(res.tree, doc.pageCount));
+  };
+
+  const generateFromLabels = () => {
+    if (!doc || !activeDocId || !rt) return;
+    const labelOf = (p: number) => resolvePageLabel(activeDocId, p, rt.pageLabels ?? null);
+    const next = buildBookmarksFromPageLabels(doc.pageCount, labelOf);
+    edit(() => next);
+    setAuditReport(null);
+  };
+
   const exportOutline = async (format: "markdown" | "csv") => {
     if (!doc || !activeDocId || !outline?.length) return;
     const pageLabel = (p: number) => resolvePageLabel(activeDocId, p, rt?.pageLabels ?? null);
@@ -518,6 +537,11 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
       disabled: !outline?.length,
       onClick: () => void exportOutline("csv"),
     },
+    {
+      label: tr("bmk.generateFromLabels"),
+      disabled: !activeDocId || !doc?.pageCount,
+      onClick: generateFromLabels,
+    },
   ];
 
   const auditCard = auditReport && (
@@ -531,6 +555,17 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
             ? `All ${auditReport.total} bookmark${auditReport.total === 1 ? "" : "s"} valid`
             : `${auditReport.findings.length} issue${auditReport.findings.length === 1 ? "" : "s"} in ${auditReport.total} bookmark${auditReport.total === 1 ? "" : "s"}`}
         </strong>
+        {auditReport.findings.length > 0 && (
+          <button
+            type="button"
+            className="pnl-linkbtn"
+            data-testid="bmk-audit-repair-btn"
+            onClick={runRepair}
+            title="Trim titles, remove broken/blank leaf bookmarks, clear out-of-range parent targets, and deduplicate sibling titles"
+          >
+            {tr("bmk.fixIssues")}
+          </button>
+        )}
         <button
           type="button"
           className="pnl-linkbtn"
@@ -675,8 +710,8 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
             const r = e.currentTarget.getBoundingClientRect();
             setExportMenu({ x: r.left, y: r.bottom + 2 });
           }}
-          disabled={!outline?.length}
-          title="Export bookmark outline as Markdown or CSV"
+          disabled={!activeDocId}
+          title="Export bookmark outline as Markdown/CSV or generate from page labels"
         >
           Export ▾
         </button>

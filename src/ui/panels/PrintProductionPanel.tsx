@@ -11,10 +11,13 @@ import { docRegistry, replaceDocumentBytes } from "../../engine/documents/regist
 import { useAppStore } from "../../state/store";
 import {
   analyzeInkCoverage,
+  analyzeTrapAndKnockoutRisks,
   renderPlatePreviewRgba,
+  renderTrapOverlayRgba,
   rgbToCmyk,
   type InkCoverageReport,
   type PlateVisibility,
+  type TrapRiskReport,
 } from "../../engine/print/inkCoverage";
 import {
   CMYK_PROFILES,
@@ -36,6 +39,7 @@ import { useDocumentsStore } from "../../state/documentsStore";
 import { useSettingsStore } from "../../state/settingsStore";
 import { useFlattenStore } from "../../state/flattenStore";
 import { useShell } from "../shell/ShellContext";
+import { useT } from "../useT";
 import { Select } from "../common/Select";
 import { PanelMenu, uiItem, usePanelMenu } from "./panelMenu";
 
@@ -63,6 +67,7 @@ const fmtBox = (b?: readonly [number, number, number, number]): string => {
  * one-click prepress workflow triggers.
  */
 export function PrintProductionPanel(_props?: { api?: unknown }) {
+  const tr = useT();
   const shell = useShell();
   const activeDoc = useDocumentsStore((s) => s.getActive());
   const docId = activeDoc?.id ?? null;
@@ -84,6 +89,8 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
   const [plates, setPlates] = useState<PlateVisibility>({ c: true, m: true, y: true, k: true });
   const [overprintSim, setOverprintSim] = useState(false);
   const [tacHeatmap, setTacHeatmap] = useState(false);
+  const [trapOverlay, setTrapOverlay] = useState(false);
+  const [trapRisk, setTrapRisk] = useState<TrapRiskReport | null>(null);
   const [sampledPixels, setSampledPixels] = useState<{ rgba: Uint8ClampedArray; width: number; height: number } | null>(null);
   const [cursorInk, setCursorInk] = useState<{ c: number; m: number; y: number; k: number; tac: number } | null>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -108,6 +115,7 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
 
   useEffect(() => {
     setInk(null);
+    setTrapRisk(null);
     setSampledPixels(null);
     if (!docId) {
       setBoxes(null);
@@ -137,9 +145,20 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
       overprint: overprintSim,
       highlightTacLimit: tacHeatmap ? tacLimit : null,
     });
+    if (trapOverlay) {
+      const trap = renderTrapOverlayRgba(sampledPixels.rgba, sampledPixels.width, sampledPixels.height);
+      for (let off = 0; off < rendered.length; off += 4) {
+        const ta = (trap[off + 3] ?? 0) / 255;
+        if (ta > 0) {
+          rendered[off] = Math.round((rendered[off] ?? 0) * (1 - ta) + (trap[off] ?? 0) * ta);
+          rendered[off + 1] = Math.round((rendered[off + 1] ?? 0) * (1 - ta) + (trap[off + 1] ?? 0) * ta);
+          rendered[off + 2] = Math.round((rendered[off + 2] ?? 0) * (1 - ta) + (trap[off + 2] ?? 0) * ta);
+        }
+      }
+    }
     const imgData = new ImageData(new Uint8ClampedArray(rendered), sampledPixels.width, sampledPixels.height);
     ctx.putImageData(imgData, 0, 0);
-  }, [sampledPixels, plates, overprintSim, tacHeatmap, tacLimit]);
+  }, [sampledPixels, plates, overprintSim, tacHeatmap, trapOverlay, tacLimit]);
 
   const toExactBuf = (u8: Uint8Array): ArrayBuffer => {
     const copy = new Uint8Array(u8.byteLength);
@@ -175,6 +194,7 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
       const img = ctx.getImageData(0, 0, w, h);
       setSampledPixels({ rgba: new Uint8ClampedArray(img.data), width: w, height: h });
       setInk(analyzeInkCoverage(img.data, w, h, tacLimit));
+      setTrapRisk(analyzeTrapAndKnockoutRisks(img.data, w, h));
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
     } finally {
@@ -404,6 +424,25 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
               />
               Highlight TAC &gt; {tacLimit}% (magenta overlay)
             </label>
+            <label className="pnl-check">
+              <input
+                type="checkbox"
+                data-testid="pp-trap-heatmap-toggle"
+                checked={trapOverlay}
+                onChange={(e) => setTrapOverlay(e.target.checked)}
+              />
+              {tr("pp.trapOverlay")}
+            </label>
+            {trapRisk && (
+              <div className="pp-box-row" data-testid="pp-trap-summary">
+                <span>{tr("pp.trapRisk")}</span>
+                <span>
+                  {trapRisk.riskEdgeCount === 0
+                    ? tr("pp.trapNone")
+                    : `${trapRisk.riskPct.toFixed(1)}% (${trapRisk.worstPair ?? "mixed"}, suggest ${trapRisk.suggestedTrapPt.toFixed(2)} pt)`}
+                </span>
+              </div>
+            )}
             {sampledPixels && (
               <>
                 <canvas

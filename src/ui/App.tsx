@@ -220,10 +220,13 @@ import { useRecentFilesStore, type RecentFile } from "../state/recentFilesStore"
 import { resolveBrowserOpen } from "../ipc/browserOpen";
 import { isHandlePath, saveHintOnce } from "../ipc/browserFiles";
 import { isCloudPath } from "../engine/cloud/registry";
-import { FileChooser } from "./common/FileChooser";
+const FileChooser = lazy(() => import("./common/FileChooser").then((m) => ({ default: m.FileChooser })));
 import { fileDialogShowing } from "./common/fileDialogRequest";
 import { chooserFs } from "../ipc/chooserFs";
-import { ChooserThumbnail, type ThumbnailText } from "./common/ChooserThumbnail";
+import type { ThumbnailText } from "./common/ChooserThumbnail";
+const ChooserThumbnail = lazy(() =>
+  import("./common/ChooserThumbnail").then((m) => ({ default: m.ChooserThumbnail })),
+);
 
 /**
  * ⚠⚠ **Redline's words for the portable thumbnail.**
@@ -255,10 +258,10 @@ import { installBrowserAiHost } from "../engine/ai/browserHost";
 import { sessionPreApproved, useAiApprovalStore } from "../state/aiApprovalStore";
 import { useCollabStore } from "./useCollabSession";
 import { useAiPanelStore } from "../state/aiPanelStore";
-import { ApprovalDialog } from "./ai/ApprovalDialog";
-import { ConfirmDialog } from "./ConfirmDialog";
-import { PromptDialog } from "./PromptDialog";
-import { PasswordDialog } from "./PasswordDialog";
+const ApprovalDialog = lazy(() => import("./ai/ApprovalDialog").then((m) => ({ default: m.ApprovalDialog })));
+const ConfirmDialog = lazy(() => import("./ConfirmDialog").then((m) => ({ default: m.ConfirmDialog })));
+const PromptDialog = lazy(() => import("./PromptDialog").then((m) => ({ default: m.PromptDialog })));
+const PasswordDialog = lazy(() => import("./PasswordDialog").then((m) => ({ default: m.PasswordDialog })));
 const DocusignSendDialog = lazy(() => import("./DocusignSendDialog").then((m) => ({ default: m.DocusignSendDialog })));
 const SignatureRequestDialog = lazy(() => import("./SignatureRequestDialog").then((m) => ({ default: m.SignatureRequestDialog })));
 const SubmittalBuilderDialog = lazy(() => import("./SubmittalBuilderDialog").then((m) => ({ default: m.SubmittalBuilderDialog })));
@@ -6813,6 +6816,7 @@ export default function App() {
          * `ChooserThumbnail` is the portable half — load, cancel, empty state —
          * and `pdfThumbnail` is the only part that knows about pdf.js.
          */}
+        <Suspense fallback={null}>
         <FileChooser
           fs={chooserFs}
           prefs={chooserPrefs}
@@ -6860,6 +6864,7 @@ export default function App() {
         <ConfirmDialog />
         <PromptDialog />
         <PasswordDialog />
+        </Suspense>
         {cropDraft && (
           <div className="vp-autocount-bar" data-testid="vp-crop-bar" role="region" aria-label="Apply page crop">
             <span>

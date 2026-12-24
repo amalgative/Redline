@@ -21,6 +21,7 @@ import {
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const DRAFT_AMSPEC = join(ROOT, "..", "Amalgative Draft", "src", "bim", "io", "amspec.ts");
+const RECORD_AMSPEC = join(ROOT, "..", "Amalgative Record", "src", "ipc", "amspec.ts");
 const REDLINE_AMSPEC = join(ROOT, "src", "engine", "interop", "amspec.ts");
 
 function extractStringArrayConst(src: string, name: string): string[] {
@@ -82,6 +83,29 @@ test(".amspec and SpecManifest match Amalgative Draft when sibling repo is prese
         extractInterfaceFields(redlineSrc, iface),
         extractInterfaceFields(draftSrc, iface),
         `Interface ${iface} drifted from Amalgative Draft`,
+      );
+    }
+  }
+});
+
+test(".amspec constants and enums match Amalgative Record when sibling repo is present", (t) => {
+  if (!existsSync(RECORD_AMSPEC)) {
+    t.skip("Sibling Amalgative Record checkout not present (standalone CI)");
+    return;
+  }
+  const recordSrc = readFileSync(RECORD_AMSPEC, "utf8");
+  assert.match(recordSrc, new RegExp(`AMSPEC_FORMAT\\s*=\\s*"${AMSPEC_FORMAT}"`));
+  assert.match(recordSrc, new RegExp(`AMSPEC_MANIFEST_FORMAT\\s*=\\s*"${AMSPEC_MANIFEST_FORMAT}"`));
+  assert.match(recordSrc, new RegExp(`AMSPEC_SCHEMA_VERSION\\s*=\\s*${AMSPEC_SCHEMA_VERSION}\\b`));
+  assert.deepEqual([...SPEC_CLASSIFICATIONS], extractStringArrayConst(recordSrc, "SPEC_CLASSIFICATIONS"));
+  assert.deepEqual([...SPEC_ITEM_STATUSES], extractStringArrayConst(recordSrc, "SPEC_ITEM_STATUSES"));
+  assert.deepEqual([...SPEC_AUTHORING_MODES], extractStringArrayConst(recordSrc, "SPEC_AUTHORING_MODES"));
+  for (const iface of ["SpecItem", "SpecDocument", "SpecManifest"]) {
+    if (recordSrc.includes(`export interface ${iface}`)) {
+      assert.deepEqual(
+        extractInterfaceFields(readFileSync(REDLINE_AMSPEC, "utf8"), iface),
+        extractInterfaceFields(recordSrc, iface),
+        `Interface ${iface} drifted from Amalgative Record`,
       );
     }
   }

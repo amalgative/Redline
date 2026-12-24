@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { parseStudioBrandBundle } from "../engine/interop/studioBrand";
+import { parseSubmittalPackageZip, type ParsedSubmittalPackage } from "../engine/interop/submittalPackage";
 import {
   OM_CATEGORY_LABELS,
   buildSubmittalPackage,
@@ -45,6 +46,8 @@ export function SubmittalBuilderDialog({ open, initialMode = "submittal", onDone
   const [includeTransmittal, setIncludeTransmittal] = useState(false);
   const [txTo, setTxTo] = useState("");
   const brandInputRef = useRef<HTMLInputElement>(null);
+  const draftZipInputRef = useRef<HTMLInputElement>(null);
+  const [draftSummary, setDraftSummary] = useState<ParsedSubmittalPackage | null>(null);
   const [txContract, setTxContract] = useState("");
   const [txAction, setTxAction] = useState<SubmittalReviewAction>("approved-as-noted");
   const [txComments, setTxComments] = useState("");
@@ -242,16 +245,61 @@ export function SubmittalBuilderDialog({ open, initialMode = "submittal", onDone
                 });
               }}
             />
+            <input
+              ref={draftZipInputRef}
+              type="file"
+              accept=".zip"
+              className="sr-only"
+              data-testid="submittal-draft-zip-input"
+              onChange={(ev) => {
+                const f = ev.target.files?.[0];
+                ev.target.value = "";
+                if (!f) return;
+                void f.arrayBuffer().then(async (buf) => {
+                  try {
+                    const pkg = await parseSubmittalPackageZip(new Uint8Array(buf));
+                    setDraftSummary(pkg);
+                    if (pkg.manifest.projectName) setProjectTitle(pkg.manifest.projectName);
+                    if (pkg.manifest.projectNumber) setSubmittalNumber(pkg.manifest.projectNumber);
+                    onDone(
+                      `Loaded Draft submittal package "${pkg.manifest.projectName || f.name}" (${pkg.sheets.length} sheet${pkg.sheets.length === 1 ? "" : "s"}, ${pkg.manifest.counts.specItems} spec item${pkg.manifest.counts.specItems === 1 ? "" : "s"}).`,
+                    );
+                  } catch (e) {
+                    onError(e instanceof Error ? e.message : String(e));
+                  }
+                });
+              }}
+            />
+            <button
+              type="button"
+              className="pnl-btn2 pnl-btn2--sm"
+              data-testid="submittal-draft-zip-import"
+              style={{ marginInlineStart: "auto" }}
+              onClick={() => draftZipInputRef.current?.click()}
+            >
+              {tr("submittal.importDraftZip")}
+            </button>
             <button
               type="button"
               className="pnl-btn2 pnl-btn2--sm"
               data-testid="submittal-brand-import"
-              style={{ marginInlineStart: "auto" }}
               onClick={() => brandInputRef.current?.click()}
             >
               Import .ambrand
             </button>
           </div>
+          {draftSummary && (
+            <div className="pnl-note" data-testid="submittal-draft-summary">
+              Draft package: <strong>{draftSummary.manifest.projectName || "Untitled"}</strong>
+              {" · "}
+              {draftSummary.sheets.length} sheet{draftSummary.sheets.length === 1 ? "" : "s"}
+              {" · "}
+              {draftSummary.manifest.counts.elements} element{draftSummary.manifest.counts.elements === 1 ? "" : "s"}
+              {draftSummary.specBook
+                ? ` · .amspec (${draftSummary.specBook.items.length} item${draftSummary.specBook.items.length === 1 ? "" : "s"})`
+                : ""}
+            </div>
+          )}
           <label className="frow">
             <span>Project Title</span>
             <input

@@ -953,6 +953,59 @@ export function registerNavigationActions(): void {
     },
   });
 
+  conductor.register({
+    name: "bookmark.repair",
+    title: "Repair bookmarks",
+    description:
+      "Trim whitespace on bookmark titles, remove blank or broken/out-of-range leaf bookmarks, clear out-of-range targets on parent headings, and deduplicate sibling titles. Call this after bookmark.audit reports issues or after deleting/reordering pages.",
+    kind: "effect",
+    params: z.object({ docId: z.string().optional() }),
+    handler: async (params) => {
+      const id = resolveDocId(params.docId);
+      const doc = useDocumentsStore.getState().documents.find((d) => d.id === id);
+      if (!doc) throw new Error(`No open document with id "${id}".`);
+      const [{ editOutline }, { repairBookmarks }] = await Promise.all([
+        import("../../bookmarks/outlineState"),
+        import("../../bookmarks/bookmarkAudit"),
+      ]);
+      let stats = { removed: 0, renamed: 0, trimmed: 0, clearedTargets: 0 };
+      const next = await editOutline(id, (tree) => {
+        const res = repairBookmarks(tree, doc.pageCount);
+        stats = {
+          removed: res.removed,
+          renamed: res.renamed,
+          trimmed: res.trimmed,
+          clearedTargets: res.clearedTargets,
+        };
+        return res.tree;
+      });
+      return { ...stats, total: next.length, savedToDisk: false };
+    },
+  });
+
+  conductor.register({
+    name: "bookmark.generateFromLabels",
+    title: "Generate bookmarks from page labels",
+    description:
+      "Replace the document's bookmark outline with a flat sheet index generated from each page's resolved label (for example A1.01, S1.01, or Page 1). Call this when a drawing set has page labels configured and needs a quick navigable outline.",
+    kind: "effect",
+    params: z.object({ docId: z.string().optional() }),
+    handler: async (params) => {
+      const id = resolveDocId(params.docId);
+      const doc = useDocumentsStore.getState().documents.find((d) => d.id === id);
+      const rt = docRegistry.get(id);
+      if (!doc || !rt) throw new Error(`No open document with id "${id}".`);
+      const [{ editOutline }, { buildBookmarksFromPageLabels }, { resolvePageLabel }] = await Promise.all([
+        import("../../bookmarks/outlineState"),
+        import("../../bookmarks/bookmarkAudit"),
+        import("../../../state/pageModelStore"),
+      ]);
+      const pageLabel = (p: number) => resolvePageLabel(id, p, rt.pageLabels ?? null);
+      const next = await editOutline(id, () => buildBookmarksFromPageLabels(doc.pageCount, pageLabel));
+      return { count: next.length, savedToDisk: false };
+    },
+  });
+
 
   // ── §H1.8 flag.create and symbol.* ─────────────────────────────────────────
 

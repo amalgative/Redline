@@ -149,3 +149,93 @@ export function bookmarksToCsv(
   walk(tree, 0, []);
   return lines.join("\r\n") + "\r\n";
 }
+
+export interface BookmarkRepairResult {
+  tree: OutlineNode[];
+  removed: number;
+  renamed: number;
+  trimmed: number;
+  clearedTargets: number;
+}
+
+/**
+ * Pure repair pass over a bookmark outline:
+ *   - trims leading/trailing whitespace on titles
+ *   - removes blank-titled leaves, leaves missing a target page, and leaves with out-of-range targets
+ *   - clears out-of-range targets on parent headings while keeping valid subtrees
+ *   - deduplicates sibling titles case-insensitively with ` (2)`, ` (3)`, ...
+ */
+export function repairBookmarks(tree: readonly OutlineNode[], pageCount: number): BookmarkRepairResult {
+  let removed = 0;
+  let renamed = 0;
+  let trimmed = 0;
+  let clearedTargets = 0;
+
+  const walk = (nodes: readonly OutlineNode[]): OutlineNode[] => {
+    const out: OutlineNode[] = [];
+    const seen = new Set<string>();
+
+    for (const node of nodes) {
+      const nextChildren = walk(node.children);
+      const rawTitle = node.title ?? "";
+      let nextTitle = rawTitle.trim();
+
+      const outOfRange = node.pageIndex !== null && (node.pageIndex < 0 || node.pageIndex >= pageCount);
+      const missingLeafTarget = node.pageIndex === null && nextChildren.length === 0;
+      const blankLeaf = !nextTitle && nextChildren.length === 0;
+
+      if (blankLeaf || missingLeafTarget || (outOfRange && nextChildren.length === 0)) {
+        removed += 1;
+        continue;
+      }
+
+      if (nextTitle !== rawTitle && rawTitle.length > 0) trimmed += 1;
+
+      let nextPageIndex = node.pageIndex;
+      if (outOfRange) {
+        nextPageIndex = null;
+        clearedTargets += 1;
+      }
+
+      if (!nextTitle) {
+        nextTitle = "Section";
+        renamed += 1;
+      }
+
+      const baseKey = nextTitle.toLowerCase();
+      if (seen.has(baseKey)) {
+        let suffix = 2;
+        while (seen.has(`${baseKey} (${suffix})`)) suffix += 1;
+        nextTitle = `${nextTitle} (${suffix})`;
+        renamed += 1;
+      }
+      seen.add(nextTitle.toLowerCase());
+
+      out.push({
+        ...node,
+        title: nextTitle,
+        pageIndex: nextPageIndex,
+        children: nextChildren,
+      });
+    }
+
+    return out;
+  };
+
+  return { tree: walk(tree), removed, renamed, trimmed, clearedTargets };
+}
+
+/** Generate a flat bookmark outline from resolved page labels (`0..pageCount-1`). */
+export function buildBookmarksFromPageLabels(
+  pageCount: number,
+  pageLabel: (pageIndex: number) => string = (p) => String(p + 1),
+): OutlineNode[] {
+  const count = Math.max(0, Math.floor(pageCount));
+  const out: OutlineNode[] = [];
+  for (let i = 0; i < count; i++) {
+    const label = (pageLabel(i) ?? "").trim();
+    const title = label ? (/^\d+$/.test(label) ? `Page ${label}` : label) : `Page ${i + 1}`;
+    out.push({ title, pageIndex: i, bold: false, italic: false, children: [] });
+  }
+  return out;
+}
