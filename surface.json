@@ -71,6 +71,8 @@
     "zoom"
   ],
   "actions": [
+    "accessibility.audit",
+    "accessibility.saveTaggedCopy",
     "ai.ask",
     "ai.cancelRun",
     "ai.runProfile",
@@ -97,6 +99,7 @@
     "bookmark.generateFromLabels",
     "bookmark.move",
     "bookmark.repair",
+    "compare.revisionMatrix",
     "compare.run",
     "doc.getOutline",
     "doc.list",
@@ -195,6 +198,7 @@
     "preflight.check",
     "prepress.analyzeInk",
     "prepress.analyzeTrap",
+    "prepress.setOverlays",
     "print.batch",
     "print.compose",
     "print.job",

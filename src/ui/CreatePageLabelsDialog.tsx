@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "./useT";
 import { Select } from "./common/Select";
 import { parsePageRange } from "../engine/export/pageOps";
 import { useModalEscape } from "./useModalEscape";
@@ -24,6 +25,7 @@ interface Props {
 }
 
 export function CreatePageLabelsDialog({ open, pageCount, hasRegion, onClose, onCreate, onDrawRegion }: Props) {
+  const tr = useT();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const [source, setSource] = useState<LabelSource>("bookmarks");
   const [range, setRange] = useState("");
@@ -70,12 +72,12 @@ export function CreatePageLabelsDialog({ open, pageCount, hasRegion, onClose, on
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-label="Create Page Labels"
+        aria-label={tr("dlg.labels.title")}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={onKey}
       >
         <header className="modal-head">
-          <strong>Create Page Labels</strong>
+          <strong>{tr("dlg.labels.title")}</strong>
         </header>
         <div className="modal-body">
           <label className="frow">
@@ -113,16 +115,16 @@ export function CreatePageLabelsDialog({ open, pageCount, hasRegion, onClose, on
         </div>
         <footer className="modal-foot">
           <span className="spacer" />
-          <button className="tool" onClick={onClose}>Cancel</button>
+          <button className="tool" onClick={onClose}>{tr("submittal.cancel")}</button>
           {source === "region" ? (
             <>
               {hasRegion && (
                 <button className="tool" onClick={submit} disabled={!valid}>Use selected</button>
               )}
-              <button className="btn" onClick={drawRegion} disabled={!valid}>Draw region…</button>
+              <button className="btn" onClick={drawRegion} disabled={!valid}>{tr("dlg.labels.drawRegion")}</button>
             </>
           ) : (
-            <button className="btn" onClick={submit} disabled={!valid}>Create</button>
+            <button className="btn" onClick={submit} disabled={!valid}>{tr("dlg.labels.create")}</button>
           )}
         </footer>
       </div>

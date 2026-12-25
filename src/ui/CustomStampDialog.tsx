@@ -19,6 +19,7 @@ import {
   type StampShape,
   type StampSize,
 } from "../engine/symbols/customStamp";
+import { buildQrStampDataUrl } from "../engine/symbols/qrStamp";
 
 interface Props {
   open: boolean;
@@ -78,7 +79,11 @@ async function importStampFile(file: File): Promise<{ src: string; width: number
  * stamp, saves it to My Stamps, and immediately arms it for placement.
  */
 export function CustomStampDialog({ open, onClose }: Props) {
-  const [tab, setTab] = useState<"text" | "image" | "review">("text");
+  const [tab, setTab] = useState<"text" | "image" | "review" | "qr">("text");
+  const [qrName, setQrName] = useState("Sheet QR Link");
+  const [qrPayload, setQrPayload] = useState("amalgative://open?kind=planroom");
+  const [qrCaption, setQrCaption] = useState("");
+  const [qrSizePt, setQrSizePt] = useState(96);
   const [revCompany, setRevCompany] = useState("Reviewing Firm");
   const [revAction, setRevAction] = useState<SubmittalReviewAction>("approved-as-noted");
   const [revSpec, setRevSpec] = useState("");
@@ -140,6 +145,17 @@ export function CustomStampDialog({ open, onClose }: Props) {
     [revName, revCompany, revAction, revSpec, revSubNo],
   );
 
+  const qrPreview = useMemo(() => {
+    const trimmed = qrPayload.trim();
+    if (!trimmed) return { ok: false as const, error: "Enter a URL, sheet link, or text payload." };
+    try {
+      const src = buildQrStampDataUrl({ payload: trimmed, caption: qrCaption.trim() || undefined });
+      return { ok: true as const, src };
+    } catch (e) {
+      return { ok: false as const, error: e instanceof Error ? e.message : String(e) };
+    }
+  }, [qrPayload, qrCaption]);
+
   if (!open) return null;
 
   const insertToken = (tok: string) => {
@@ -166,7 +182,9 @@ export function CustomStampDialog({ open, onClose }: Props) {
       ? !!(caption.trim() || body.trim())
       : tab === "review"
         ? !!revCompany.trim()
-        : !busy && !!imgData;
+        : tab === "qr"
+          ? qrPreview.ok
+          : !busy && !!imgData;
 
   const saveAndPlace = () => {
     if (!canSave) return;
@@ -175,15 +193,23 @@ export function CustomStampDialog({ open, onClose }: Props) {
         ? builtTextTool
         : tab === "review"
           ? builtReviewTool
-          : buildImageStampTool({
-              name: imgName,
-              src: imgData!.src,
-              naturalWidth: imgData!.width,
-              naturalHeight: imgData!.height,
-              placedWidthPt,
-            });
+          : tab === "qr"
+            ? buildImageStampTool({
+                name: qrName.trim() || "QR Code Stamp",
+                src: qrPreview.ok ? qrPreview.src : "",
+                naturalWidth: 1,
+                naturalHeight: qrCaption.trim() ? 1.12 : 1,
+                placedWidthPt: qrSizePt,
+              })
+            : buildImageStampTool({
+                name: imgName,
+                src: imgData!.src,
+                naturalWidth: imgData!.width,
+                naturalHeight: imgData!.height,
+                placedWidthPt,
+              });
     const tool =
-      tab !== "image" && promptFields.length > 0
+      tab !== "image" && tab !== "qr" && promptFields.length > 0
         ? { ...baseTool, promptFields }
         : baseTool;
     const saved = addToMyTools(tool);
@@ -268,9 +294,75 @@ export function CustomStampDialog({ open, onClose }: Props) {
             >
               Review Stamp
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "qr"}
+              className={`tool${tab === "qr" ? " sel" : ""}`}
+              data-testid="stamp-tab-qr"
+              onClick={() => { setTab("qr"); setError(null); }}
+            >
+              QR Code
+            </button>
           </div>
 
-          {tab === "review" ? (
+          {tab === "qr" ? (
+            <>
+              <div className="stp-preview-box">
+                {qrPreview.ok ? (
+                  <img
+                    src={qrPreview.src}
+                    alt="QR code stamp preview"
+                    style={{ maxWidth: 140, maxHeight: 156, background: "#fff", borderRadius: 4, padding: 4 }}
+                  />
+                ) : (
+                  <span className="hint warn">{qrPreview.error}</span>
+                )}
+              </div>
+              <label className="frow">
+                <span>Stamp name</span>
+                <input
+                  type="text"
+                  data-testid="stamp-qr-name"
+                  value={qrName}
+                  placeholder="Sheet QR Link"
+                  onChange={(e) => setQrName(e.target.value)}
+                />
+              </label>
+              <label className="frow">
+                <span>URL / Payload</span>
+                <input
+                  type="text"
+                  data-testid="stamp-qr-payload"
+                  value={qrPayload}
+                  placeholder="https://… or amalgative://open?…"
+                  onChange={(e) => setQrPayload(e.target.value)}
+                />
+              </label>
+              <label className="frow">
+                <span>Caption (optional)</span>
+                <input
+                  type="text"
+                  data-testid="stamp-qr-caption"
+                  value={qrCaption}
+                  placeholder="e.g. A-101 · Latest"
+                  onChange={(e) => setQrCaption(e.target.value)}
+                />
+              </label>
+              <label className="frow">
+                <span>Size (pt)</span>
+                <input
+                  type="number"
+                  min={48}
+                  max={288}
+                  step={12}
+                  value={qrSizePt}
+                  onChange={(e) => setQrSizePt(Math.max(48, Math.min(288, Number(e.target.value) || 96)))}
+                />
+              </label>
+              <p className="hint">Generates a crisp vector SVG QR code stamp (up to 106 UTF-8 bytes, EC Level M) for title blocks and field sheets.</p>
+            </>
+          ) : tab === "review" ? (
             <>
               <label className="frow">
                 <span>Stamp name</span>
@@ -538,7 +630,7 @@ export function CustomStampDialog({ open, onClose }: Props) {
             </>
           )}
 
-          {tab !== "image" && (
+          {tab !== "image" && tab !== "qr" && (
             <div className="pnl-section" data-testid="custom-stamp-prompts">
               <div className="pnl-subhead">Prompted Fields (filled on placement)</div>
               <div className="pnl-row-wrap">

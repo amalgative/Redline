@@ -81,7 +81,7 @@ test("⚠⚠ from Help: the agreement is drawn INSIDE the menu bar, whose layer 
   const bar = stripComments(read("./MenuBar.tsx"));
   assert.match(
     bar,
-    /<div className="menubar" ref=\{barRef\}>\s*\{helpDialog && <HelpDialog /,
+    /<div className="menubar" ref=\{barRef\}>\s*(?:\{\([^)]+\)\s*&&\s*\(\s*<Suspense[^>]*>\s*)?\{helpDialog && <HelpDialog /,
     "the Help dialog is no longer the menu bar's own child — re-measure what is on top when Save a copy… opens the chooser",
   );
   const menubar = rule(TOKENS, ".menubar");

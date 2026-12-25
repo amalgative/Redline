@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "./useT";
 import { Select } from "./common/Select";
 import { useModalEscape } from "./useModalEscape";
 import { Toggle } from "./common/Toggle";
@@ -93,6 +94,7 @@ export function CompareDocumentsDialog({
   onApply,
   onStartRegistration,
 }: Props) {
+  const tr = useT();
   const [originalId, setOriginalId] = useState<string | null>(null);
   const [revisedId, setRevisedId] = useState<string | null>(null);
   // Explicit page numbers rather than each document's current page.
@@ -282,11 +284,11 @@ export function CompareDocumentsDialog({
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-label="Compare Documents"
+        aria-label={tr("dlg.compare.title")}
         onClick={(e) => e.stopPropagation()}
       >
         <header className="modal-head">
-          <strong>Compare Documents</strong>
+          <strong>{tr("dlg.compare.title")}</strong>
         </header>
         <div className="modal-body">
           <p className="hint">
@@ -536,11 +538,11 @@ export function CompareDocumentsDialog({
           <span className="spacer" />
           {running ? (
             <button className="tool" onClick={cancel}>
-              Cancel
+              {tr("submittal.cancel")}
             </button>
           ) : (
             <button className="tool" onClick={onClose}>
-              {summary ? "Close" : "Cancel"}
+              {summary ? tr("sigreq.close") : tr("submittal.cancel")}
             </button>
           )}
           <button

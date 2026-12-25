@@ -23,7 +23,7 @@ import { useSettingsStore } from "../state/settingsStore";
 import type { BatchOcrOptions, BatchSignOptions } from "./shell/useBatchOperations";
 import { useModalEscape } from "./useModalEscape";
 import { useT } from "./useT";
-import type { MessageKey } from "../engine/i18n/i18n";
+import type { MessageKey } from "../engine/i18n/runtime";
 
 /**
  * The Automate menu's batch dialog (§364-390) — one dialog for every batch

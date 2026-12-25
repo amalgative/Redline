@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "../useT";
 import type { DockviewPanelApi } from "dockview-react";
 import { PanelTitle } from "./PanelTitle";
 import { useDockOrientation } from "./useDockOrientation";
@@ -53,6 +54,7 @@ import { confirmAction } from "../../state/confirmStore";
  * composited page ink straight off the canvas. Corrected 2026-08-05.
  */
 export function StitchingPanel({ api }: { api: DockviewPanelApi }) {
+  const tr = useT();
   const wrapRef = useRef<HTMLDivElement>(null);
   const orientation = useDockOrientation(api, wrapRef);
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
@@ -305,7 +307,7 @@ export function StitchingPanel({ api }: { api: DockviewPanelApi }) {
           title="Drag the part of this sheet to include"
           onClick={() => useSceneStore.getState().setActiveTool("stitchregion")}
         >
-          Add Region
+          {tr("stitch.addRegion")}
         </button>
         <button
           className="tool"
@@ -313,7 +315,7 @@ export function StitchingPanel({ api }: { api: DockviewPanelApi }) {
           title="Drag along shared edge (same direction on both sheets)"
           onClick={() => useSceneStore.getState().setActiveTool("matchline")}
         >
-          Add Matchline
+          {tr("stitch.addMatchline")}
         </button>
         <button
           className="tool"

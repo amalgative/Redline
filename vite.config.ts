@@ -41,7 +41,13 @@ export default defineConfig(async () => ({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes("/src/engine/i18n/") || id.includes("\\src\\engine\\i18n\\")) return "engine-i18n";
+          if (
+            (id.includes("/src/engine/i18n/") || id.includes("\\src\\engine\\i18n\\")) &&
+            /[/\\]i18n[/\\](enMessages|extraEnMessages|waveEnMessages|runtime)\.ts$/.test(id)
+          ) {
+            return "engine-i18n-en";
+          }
+          if (id.includes("/src/engine/i18n/") || id.includes("\\src\\engine\\i18n\\")) return "engine-i18n-locales";
           if (id.includes("/src/engine/redaction/") || id.includes("\\src\\engine\\redaction\\")) return "engine-redaction";
           if (
             id.includes("/src/engine/ai/") || id.includes("\\src\\engine\\ai\\") ||

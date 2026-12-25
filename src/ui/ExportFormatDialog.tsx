@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "./useT";
 import { parsePageRange } from "../engine/export/pageOps";
 import { Select } from "./common/Select";
 import { Toggle } from "./common/Toggle";
@@ -60,6 +61,7 @@ const isRendered = (f: ExportFormat, includeDocxImages = false) =>
 export function ExportFormatDialog({
   open, docId, docName, pageCount, initialFormat, initialRange, onClose, onDone, onError,
 }: Props) {
+  const tr = useT();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const [format, setFormat] = useState<ExportFormat>(initialFormat ?? "png");
   const [range, setRange] = useState("");
@@ -292,11 +294,11 @@ export function ExportFormatDialog({
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-label="Export"
+        aria-label={tr("dlg.export.title")}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={onKey}
       >
-        <header className="modal-head"><strong>Export</strong></header>
+        <header className="modal-head"><strong>{tr("dlg.export.title")}</strong></header>
         <div className="modal-body">
           <label className="frow">
             <span>Format</span>
@@ -461,9 +463,9 @@ export function ExportFormatDialog({
         </div>
         <footer className="modal-foot">
           <span className="spacer" />
-          <button className="tool" onClick={onClose}>Cancel</button>
+          <button className="tool" onClick={onClose}>{tr("submittal.cancel")}</button>
           <button className="btn" onClick={() => void run()} disabled={!valid || busy}>
-            {busy ? "Exporting…" : "Export"}
+            {busy ? tr("dlg.export.running") : tr("dlg.export.title")}
           </button>
         </footer>
       </div>

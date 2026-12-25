@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useT } from "../useT";
 import type { DockviewPanelApi } from "dockview-react";
 import { PanelTitle } from "./PanelTitle";
 import { useDockOrientation } from "./useDockOrientation";
@@ -47,6 +48,7 @@ import { useShell } from "../shell/ShellContext";
  * revisions anyone cares about.
  */
 export function VersionPanel({ api }: { api: DockviewPanelApi }) {
+  const tr = useT();
   const wrapRef = useRef<HTMLDivElement>(null);
   const orientation = useDockOrientation(api, wrapRef);
   const shell = useShell();
@@ -509,7 +511,7 @@ export function VersionPanel({ api }: { api: DockviewPanelApi }) {
                         type="text"
                         autoFocus
                         value={tagDraft.name}
-                        placeholder="Tag name…"
+                        placeholder={tr("version.tagPlaceholder")}
                         aria-label="Tag name"
                         onChange={(e) => setTagDraft({ ...tagDraft, name: e.target.value })}
                         onKeyDown={(e) => {

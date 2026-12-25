@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useT } from "./useT";
 import { ALL_ALLOWED, type Capability, type Permissions } from "../engine/security/permissions";
 import { useModalEscape } from "./useModalEscape";
 
@@ -131,6 +132,7 @@ export function SecurityDialog({
   onRemoveSecurity,
   onBatchProtect,
 }: Props) {
+  const tr = useT();
   const [ownerPassword, setOwner] = useState("");
   const [userPassword, setUser] = useState("");
   const [perms, setPerms] = useState<Permissions>({ ...ALL_ALLOWED });
@@ -173,8 +175,8 @@ export function SecurityDialog({
 
   return (
     <div className="modal-backdrop" onClick={removeBusy ? undefined : onClose}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label="Security" onClick={(e) => e.stopPropagation()}>
-        <header className="modal-head"><strong>Security</strong></header>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={tr("dlg.security.title")} onClick={(e) => e.stopPropagation()}>
+        <header className="modal-head"><strong>{tr("dlg.security.title")}</strong></header>
         <div className="modal-body">
           {isEncrypted ? (
             <>
@@ -283,14 +285,14 @@ export function SecurityDialog({
             </button>
           )}
           <span className="spacer" />
-          <button className="tool" onClick={onClose} disabled={removeBusy}>Cancel</button>
+          <button className="tool" onClick={onClose} disabled={removeBusy}>{tr("submittal.cancel")}</button>
           {isEncrypted ? (
             <button
               className="btn"
               disabled={!onRemoveSecurity || removeBusy}
               onClick={() => void handleRemove()}
             >
-              {removeBusy ? "Removing…" : "Save Unprotected Copy…"}
+              {removeBusy ? "Removing…" : tr("dlg.security.remove")}
             </button>
           ) : (
             <button

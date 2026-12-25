@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from "react";
+import { useT } from "../useT";
 import { PanelTitle } from "./PanelTitle";
 import { formatSize } from "../../engine/attachments/attachments";
 import { FlagsCommand } from "../../engine/commands/flagCommands";
@@ -53,6 +54,7 @@ function decodeDataUrl(src: string): Uint8Array | null {
  * clips attached across markups and flags, with capture, playback, and export.
  */
 export function FieldMediaPanel(_props?: { api?: unknown }) {
+  const tr = useT();
   const activeDoc = useDocumentsStore((s) => s.getActive());
   const docId = activeDoc?.id ?? null;
   const currentPage = activeDoc?.currentPage ?? 0;
@@ -375,7 +377,7 @@ export function FieldMediaPanel(_props?: { api?: unknown }) {
         <input
           type="text"
           className="att-search"
-          placeholder="Search caption, markup, or p.N…"
+          placeholder={tr("media.searchPlaceholder")}
           aria-label="Search field media"
           value={query}
           onChange={(e) => setQuery(e.target.value)}

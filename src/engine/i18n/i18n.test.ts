@@ -13,6 +13,7 @@ import {
   type MessageKey,
 } from "./i18n.ts";
 import { MENU_LABEL_TO_KEY } from "./extraMessages.ts";
+import { ensureLocaleLoaded, tRuntime } from "./runtime.ts";
 import { ACTIVITY_PANELS } from "../../ui/panels/activityPanels.ts";
 
 test("every supported locale defines 100% of English keys with non-empty strings", () => {
@@ -108,4 +109,11 @@ test("20-locale audit: placeholder parity, activity panels, menu mappings, and n
   assert.notEqual(t("es", "markups.thisPage"), "This Page");
   assert.notEqual(t("ja", "m3d.mepSystems"), "MEP Systems");
   assert.notEqual(t("ar", "forms.sortByDeps"), "Sort by Dependencies");
+});
+
+test("runtime lazy locale loader serves English immediately and loads non-English packs on demand", async () => {
+  assert.equal(tRuntime("en", "menu.file"), "File");
+  await ensureLocaleLoaded("de");
+  assert.equal(tRuntime("de", "menu.file"), "Datei");
+  assert.equal(tRuntime("ar", "bmk.audit"), "تدقيق");
 });

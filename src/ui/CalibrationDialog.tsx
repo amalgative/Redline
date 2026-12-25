@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "./useT";
 import { bus, type AppEvents } from "../ipc/bus";
 import { useCalibrationStore } from "../state/calibrationStore";
 import { useSceneStore } from "../state/sceneStore";
@@ -55,6 +56,7 @@ function defaultUnit(): EntryUnit {
 type Scope = "page" | "set";
 
 export function CalibrationDialog() {
+  const tr = useT();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const [req, setReq] = useState<Req | null>(null);
   const [length, setLength] = useState("");
@@ -166,11 +168,11 @@ export function CalibrationDialog() {
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-label={isRegion ? "Set region scale" : `Set scale — page ${req.page + 1}`}
+        aria-label={isRegion ? tr("dlg.calib.titleRegion") : tr("dlg.calib.title", { page: req.page + 1 })}
         onClick={(e) => e.stopPropagation()}
       >
         <header className="modal-head">
-          <strong>{isRegion ? "Set region scale" : `Set scale — page ${req.page + 1}`}</strong>
+          <strong>{isRegion ? tr("dlg.calib.titleRegion") : tr("dlg.calib.title", { page: req.page + 1 })}</strong>
         </header>
         <div className="modal-body">
           <p className="hint">
@@ -260,8 +262,8 @@ export function CalibrationDialog() {
         </div>
         <footer className="modal-foot">
           <span className="spacer" />
-          <button className="tool" onClick={close}>Cancel</button>
-          <button className="btn" onClick={apply} disabled={!valid}>Set scale</button>
+          <button className="tool" onClick={close}>{tr("submittal.cancel")}</button>
+          <button className="btn" onClick={apply} disabled={!valid}>{tr("dlg.calib.apply")}</button>
         </footer>
       </div>
     </div>

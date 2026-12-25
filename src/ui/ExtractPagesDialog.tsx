@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useT } from "./useT";
 import { parsePageRange } from "../engine/export/pageOps";
 import { useModalEscape } from "./useModalEscape";
 
@@ -20,6 +21,7 @@ interface Props {
 }
 
 export function ExtractPagesDialog({ open, pageCount, currentPage, initialRange, onClose, onExtract }: Props) {
+  const tr = useT();
   const [range, setRange] = useState(initialRange ?? "");
   const [deleteAfter, setDeleteAfter] = useState(false);
   useEffect(() => {
@@ -57,12 +59,12 @@ export function ExtractPagesDialog({ open, pageCount, currentPage, initialRange,
         className="modal"
         role="dialog"
         aria-modal="true"
-        aria-label="Extract Pages"
+        aria-label={tr("dlg.extract.title")}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={onKey}
       >
         <header className="modal-head">
-          <strong>Extract Pages</strong>
+          <strong>{tr("dlg.extract.title")}</strong>
         </header>
         <div className="modal-body">
           <p className="hint">
@@ -102,8 +104,8 @@ export function ExtractPagesDialog({ open, pageCount, currentPage, initialRange,
         </div>
         <footer className="modal-foot">
           <span className="spacer" />
-          <button className="tool" onClick={onClose}>Cancel</button>
-          <button className="btn" onClick={submit} disabled={!valid}>Extract</button>
+          <button className="tool" onClick={onClose}>{tr("submittal.cancel")}</button>
+          <button className="btn" onClick={submit} disabled={!valid}>{tr("dlg.extract.run")}</button>
         </footer>
       </div>
     </div>

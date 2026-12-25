@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { useT } from "../useT";
 import type { DockviewPanelApi } from "dockview-react";
 import { PanelTitle } from "./PanelTitle";
 import { useDockOrientation } from "./useDockOrientation";
@@ -47,6 +48,7 @@ type StampSet = "my" | "library";
  * **Stamp** tool re-places the last one.
  */
 export function StampCollectionPanel({ api }: { api: DockviewPanelApi }) {
+  const tr = useT();
   const wrapRef = useRef<HTMLDivElement>(null);
   const orientation = useDockOrientation(api, wrapRef);
 
@@ -491,7 +493,7 @@ export function StampCollectionPanel({ api }: { api: DockviewPanelApi }) {
           <input
             type="text"
             className="pnl-search-input"
-            placeholder="Filter stamps…"
+            placeholder={tr("stamps.filterPlaceholder")}
             aria-label="Filter stamps"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}

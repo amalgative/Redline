@@ -1079,4 +1079,177 @@ export function registerDocumentAndExportActions(): void {
       };
     },
   });
+
+  conductor.register({
+    name: "prepress.setOverlays",
+    title: "Toggle live prepress viewport overlays",
+    description:
+      "Turn the live canvas Total Area Coverage (TAC) heatmap and/or trap/knockout edge overlay on or off and adjust their thresholds. Call this when visually inspecting print saturation or trapping risks on the open sheet without modifying the PDF.",
+    kind: "effect",
+    params: z.object({
+      tacEnabled: z.boolean().optional(),
+      tacLimitPct: z.number().min(100).max(400).optional(),
+      trapEnabled: z.boolean().optional(),
+      trapThresholdPct: z.number().min(20).max(300).optional(),
+    }),
+    handler: async (params) => {
+      const { useAppStore } = await import("../../../state/store");
+      const st = useAppStore.getState();
+      if (params.tacEnabled !== undefined || params.tacLimitPct !== undefined) {
+        st.setTacOverlay({
+          ...(params.tacEnabled !== undefined ? { enabled: params.tacEnabled } : {}),
+          ...(params.tacLimitPct !== undefined ? { limitPct: params.tacLimitPct } : {}),
+        });
+      }
+      if (params.trapEnabled !== undefined || params.trapThresholdPct !== undefined) {
+        st.setTrapOverlay({
+          ...(params.trapEnabled !== undefined ? { enabled: params.trapEnabled } : {}),
+          ...(params.trapThresholdPct !== undefined ? { thresholdPct: params.trapThresholdPct } : {}),
+        });
+      }
+      const next = useAppStore.getState();
+      return { tacOverlay: next.tacOverlay, trapOverlay: next.trapOverlay };
+    },
+  });
+
+  conductor.register({
+    name: "accessibility.audit",
+    title: "Audit PDF/UA-1 accessibility readiness",
+    description:
+      "Inspect the open PDF for tagging status, title, unlabelled form widgets, existing /Artifact pages, and PDF/UA-1 preflight findings. Call this before saving a tagged copy, reviewing accessibility compliance, or checking whether form fields lack /TU labels.",
+    kind: "read",
+    params: z.object({
+      docId: z.string().optional(),
+    }),
+    handler: async (params) => {
+      const docId = resolveDocId(params.docId);
+      const rt = docRegistry.get(docId);
+      if (!rt) throw new Error(`Document "${docId}" is not loaded.`);
+      const ab = rt.pdfBytes.slice(0);
+      const pageLabels = rt.pageLabels ?? undefined;
+      const [{ readTagFacts, describeTagRefusal }, { preflight }] = await Promise.all([
+        import("../../a11y/tagDocument"),
+        import("../../preflight/rules"),
+      ]);
+      const [factsRes, uaReport] = await Promise.all([
+        readTagFacts(ab.slice(0), pageLabels),
+        preflight(ab.slice(0), "pdfua1"),
+      ]);
+      const uaIssues = uaReport.findings.filter((f) => f.severity === "fail" || f.severity === "warn");
+      if (!factsRes.ok) {
+        return {
+          tagged: factsRes.refusal.kind === "already-tagged",
+          refusal: factsRes.refusal.kind,
+          reason: describeTagRefusal(factsRes.refusal),
+          uaIssueCount: uaIssues.length,
+          uaIssues: uaIssues.map((f) => ({ rule: f.rule, severity: f.severity, label: f.label, detail: f.detail })),
+        };
+      }
+      return {
+        tagged: false,
+        pages: factsRes.facts.pages,
+        title: factsRes.facts.title,
+        unlabelledWidgets: factsRes.facts.unlabelledWidgets,
+        artifactPages: factsRes.facts.artifactPages,
+        uaIssueCount: uaIssues.length,
+        uaIssues: uaIssues.map((f) => ({ rule: f.rule, severity: f.severity, label: f.label, detail: f.detail })),
+      };
+    },
+  });
+
+  conductor.register({
+    name: "accessibility.saveTaggedCopy",
+    title: "Build a tagged PDF/UA copy in memory",
+    description:
+      "Run the tagged-copy accessibility builder on the open document without mutating it, optionally exposing sheet text objects as /P runs (Phase 2) or inferring headings/tables/lists (Phase 4). Call this when automating PDF/UA preparation or reporting whether a document qualifies for a pdfuaid:part claim.",
+    kind: "read",
+    params: z.object({
+      docId: z.string().optional(),
+      lang: z.string().min(2).max(32),
+      title: z.string().optional(),
+      exposeTextRuns: z.boolean().optional(),
+      autoTagStructure: z.boolean().optional(),
+    }),
+    handler: async (params) => {
+      const docId = resolveDocId(params.docId);
+      const rt = docRegistry.get(docId);
+      if (!rt) throw new Error(`Document "${docId}" is not loaded.`);
+      const docMeta = useDocumentsStore.getState().documents.find((d) => d.id === docId);
+      const pageLabels = rt.pageLabels ?? undefined;
+      const { saveTaggedCopy, describeTagRefusal } = await import("../../a11y/tagDocument");
+      const res = await saveTaggedCopy(rt.pdfBytes.slice(0), {
+        lang: params.lang.trim(),
+        title: (params.title ?? docMeta?.name.replace(/\.pdf$/i, "") ?? "").trim(),
+        pageLabels,
+        exposeTextRuns: params.exposeTextRuns,
+        autoTagStructure: params.autoTagStructure,
+      });
+      if (!res.ok) {
+        return { ok: false as const, refusal: res.refusal.kind, reason: describeTagRefusal(res.refusal) };
+      }
+      const { report, claimsPdfUa, withheld, bytes } = res.copy;
+      return {
+        ok: true as const,
+        pages: report.pages,
+        textRuns: report.textRuns ?? 0,
+        headingsTagged: report.headingsTagged ?? 0,
+        tablesTagged: report.tablesTagged ?? 0,
+        listsTagged: report.listsTagged ?? 0,
+        claimsPdfUa,
+        withheld,
+        byteLength: bytes.byteLength,
+      };
+    },
+  });
+
+  conductor.register({
+    name: "compare.revisionMatrix",
+    title: "Build set-vs-set sheet revision matrix",
+    description:
+      "Compare two open multi-sheet drawing sets sheet-by-sheet into added, removed, modified, and unchanged rows, optionally returning CSV output. Call this when reconciling bid sets, addenda, or ASI packages across two open documents.",
+    kind: "read",
+    params: z.object({
+      originalDocId: z.string().min(1),
+      revisedDocId: z.string().min(1),
+      includeCsv: z.boolean().optional(),
+    }),
+    handler: async (params) => {
+      if (params.originalDocId === params.revisedDocId) {
+        throw new Error("Original and revised documents must be different.");
+      }
+      const oRt = docRegistry.get(params.originalDocId);
+      if (!oRt) throw new Error(`Original document "${params.originalDocId}" is not open.`);
+      const rRt = docRegistry.get(params.revisedDocId);
+      if (!rRt) throw new Error(`Revised document "${params.revisedDocId}" is not open.`);
+      const { buildSetRevisionMatrix, summarizeRevisionMatrix, exportRevisionMatrixCsv } = await import(
+        "../../compare/setRevisionMatrix"
+      );
+      const readSnaps = async (rt: typeof oRt) => {
+        const labels = rt.pageLabels ?? [];
+        const count = rt.renderer.pageCount();
+        const snaps = [];
+        for (let i = 0; i < count; i++) {
+          const text = await rt.renderer.getPageText(i).catch(() => "");
+          const norm = text.replace(/\s+/g, " ").trim();
+          snaps.push({
+            pageIndex: i,
+            label: labels[i] ?? `p.${i + 1}`,
+            fingerprint: `${norm.length}:${norm.slice(0, 120)}`,
+          });
+        }
+        return snaps;
+      };
+      const [oldSnaps, newSnaps] = await Promise.all([
+        readSnaps(oRt),
+        readSnaps(rRt),
+      ]);
+      const rows = buildSetRevisionMatrix(oldSnaps, newSnaps);
+      const summary = summarizeRevisionMatrix(rows);
+      return {
+        summary,
+        rows,
+        ...(params.includeCsv ? { csv: exportRevisionMatrixCsv(rows) } : {}),
+      };
+    },
+  });
 }

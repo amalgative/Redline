@@ -6,7 +6,7 @@ import { HuddleCacheSettings } from "./huddles/HuddleCacheSettings";
 import { ServerAccountSection } from "./settings/ServerAccountSection";
 import { ACTIVITY_PANELS, isPanelVisible } from "./panels/activityPanels";
 import { LicensePanel } from "../licensing/ui/LicensePanel";
-import { LANGUAGE_OPTIONS, type LanguageSetting, type MessageKey } from "../engine/i18n/i18n";
+import { LANGUAGE_OPTIONS, type LanguageSetting, type MessageKey } from "../engine/i18n/runtime";
 import { useT } from "./useT";
 import { useModalEscape } from "./useModalEscape";
 import { redlineHost } from "../licensing/redlineHost";

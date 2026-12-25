@@ -1,4 +1,4 @@
-import type { MessageKey } from "../../engine/i18n/i18n";
+import type { MessageKey } from "../../engine/i18n/runtime";
 import { useT } from "../useT";
 
 /** Localized dockable panel header label resolved via the active UI locale. */

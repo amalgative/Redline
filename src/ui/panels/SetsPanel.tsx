@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from "react";
+import { useT } from "../useT";
 import { PanelTitle } from "./PanelTitle";
 import { describeCopiedMarkups, describePlan, planRevisionCopy, revisionCopyNotes } from "../../engine/sets/revisionCopy";
 import { unflattenable } from "../../engine/flatten/flatten";
@@ -130,6 +131,7 @@ const SORT_ORDER: { id: SetSortOrder; label: string }[] = [
 ];
 
 export function SetsPanel({ api }: { api: DockviewPanelApi }) {
+  const tr = useT();
   const wrapRef = useRef<HTMLDivElement>(null);
   const orientation = useDockOrientation(api, wrapRef);
   const shell = useShell();
@@ -882,7 +884,7 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
           <input
             type="text"
             className="pnl-search-input"
-            placeholder="Filter sheets…"
+            placeholder={tr("sets.filterSheets")}
             aria-label="Filter sheets"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
@@ -1082,7 +1084,7 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
               />
             </label>
           )}
-          <div className="pnl-subhead">Revisions</div>
+          <div className="pnl-subhead">{tr("sets.revisions")}</div>
           <Toggle
             label="Copy markups to new revisions"
             checked={set.options.revisionCopy.copyMarkups}
@@ -1121,7 +1123,7 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
               })
             }
           />
-          <div className="pnl-subhead">Tags</div>
+          <div className="pnl-subhead">{tr("sets.tags")}</div>
           <div className="pnl-toolbar">
             <button
               type="button"

@@ -268,8 +268,23 @@ export function SubmittalBuilderDialog({ open, initialMode = "submittal", onDone
                     if (pkg.manifest.projectName) setProjectTitle(pkg.manifest.projectName);
                     if (pkg.manifest.projectNumber) setSubmittalNumber(pkg.manifest.projectNumber);
                     if (!txComments.trim()) setTxComments(formatSubmittalTransmittalNote(pkg));
+                    if (pkg.bundledPdfs.length > 0) {
+                      setItems((prev) => [
+                        ...prev,
+                        ...pkg.bundledPdfs.map((p) => ({
+                          name: p.name,
+                          title: p.name.replace(/\.pdf$/i, ""),
+                          specSection: "",
+                          bytes: p.bytes,
+                        })),
+                      ]);
+                    }
+                    const pdfSuffix =
+                      pkg.bundledPdfs.length > 0
+                        ? `, queued ${pkg.bundledPdfs.length} PDF${pkg.bundledPdfs.length === 1 ? "" : "s"}`
+                        : "";
                     onDone(
-                      `Loaded Draft submittal package "${pkg.manifest.projectName || f.name}" (${pkg.sheets.length} sheet${pkg.sheets.length === 1 ? "" : "s"}, ${pkg.manifest.counts.specItems} spec item${pkg.manifest.counts.specItems === 1 ? "" : "s"}).`,
+                      `Loaded submittal package "${pkg.manifest.projectName || f.name}" (${pkg.sheets.length} sheet${pkg.sheets.length === 1 ? "" : "s"}, ${pkg.manifest.counts.specItems} spec item${pkg.manifest.counts.specItems === 1 ? "" : "s"}${pdfSuffix}).`,
                     );
                   } catch (e) {
                     onError(e instanceof Error ? e.message : String(e));
@@ -305,6 +320,10 @@ export function SubmittalBuilderDialog({ open, initialMode = "submittal", onDone
                 {draftSummary.manifest.counts.elements} element{draftSummary.manifest.counts.elements === 1 ? "" : "s"}
                 {draftSummary.specBook
                   ? ` · .amspec (${draftSummary.specBook.items.length} item${draftSummary.specBook.items.length === 1 ? "" : "s"})`
+                  : ""}
+                {draftSummary.finishScheduleCsv ? " · finish schedule" : ""}
+                {draftSummary.bundledPdfs.length > 0
+                  ? ` · ${draftSummary.bundledPdfs.length} PDF${draftSummary.bundledPdfs.length === 1 ? "" : "s"} queued`
                   : ""}
               </span>
               {draftSummary.specBook && (

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useT } from "./useT";
 import {
   DEFAULT_SANITIZE_OPTIONS,
   analyzeForSanitize,
@@ -29,6 +30,7 @@ interface Props {
  * PDF copy without modifying the open original.
  */
 export function SanitizeDialog({ open, documentName, bytes, onClose, onSave }: Props) {
+  const tr = useT();
   const [findings, setFindings] = useState<SanitizeFinding[] | null>(null);
   const [options, setOptions] = useState<SanitizeOptions>(DEFAULT_SANITIZE_OPTIONS);
   const [busy, setBusy] = useState(false);
@@ -101,11 +103,11 @@ export function SanitizeDialog({ open, documentName, bytes, onClose, onSave }: P
         className="modal"
         role="dialog"
         aria-modal="true"
-        aria-label="Sanitize Document"
+        aria-label={tr("dlg.sanitize.title")}
         onClick={(e) => e.stopPropagation()}
       >
         <header className="modal-head">
-          <strong>Sanitize Document</strong>
+          <strong>{tr("dlg.sanitize.title")}</strong>
         </header>
         <div className="modal-body">
           <p className="hint">
@@ -174,11 +176,11 @@ export function SanitizeDialog({ open, documentName, bytes, onClose, onSave }: P
         <footer className="modal-foot">
           <span className="spacer" />
           <button type="button" className="tool" disabled={busy} onClick={onClose}>
-            Cancel
+            {tr("submittal.cancel")}
           </button>
           {result ? (
             <button type="button" className="btn" onClick={save}>
-              Save Sanitized Copy…
+              {tr("dlg.sanitize.save")}
             </button>
           ) : (
             <button
@@ -188,7 +190,7 @@ export function SanitizeDialog({ open, documentName, bytes, onClose, onSave }: P
               title={!anySelectedPresent ? "Select at least one detected item to remove" : undefined}
               onClick={() => void run()}
             >
-              {busy ? "Sanitizing…" : "Sanitize"}
+              {busy ? tr("dlg.sanitize.running") : tr("dlg.sanitize.run")}
             </button>
           )}
         </footer>

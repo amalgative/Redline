@@ -4,133 +4,35 @@
  * `ko`, `it`, `nl`, `pl`, `ar`, `sv`, `no`, `da`, `tr`, `vi`, `hi`, `he`) +
  * `auto` OS detection, including RTL (`ar`, `he`).
  */
-import { EXTRA_EN_MESSAGES, EXTRA_MESSAGES, MENU_LABEL_TO_KEY } from "./extraMessages";
-import { WAVE_EN_MESSAGES, WAVE_MESSAGES } from "./waveMessages";
+import {
+  EN_ALL_MESSAGES,
+  EN_BASE_MESSAGES as EN_MESSAGES,
+  LANGUAGE_OPTIONS,
+  SUPPORTED_LOCALES,
+  applyDocumentLocale,
+  formatLocaleNumber,
+  localeDirection,
+  resolveLocale,
+  type LanguageSetting,
+  type BaseMessageKey,
+  type MessageKey,
+  type SupportedLocale,
+} from "./enMessages";
+import { EXTRA_MESSAGES, MENU_LABEL_TO_KEY } from "./extraMessages";
+import { WAVE_MESSAGES } from "./waveMessages";
+export {
+  EN_ALL_MESSAGES,
+  LANGUAGE_OPTIONS,
+  SUPPORTED_LOCALES,
+  applyDocumentLocale,
+  formatLocaleNumber,
+  localeDirection,
+  resolveLocale,
+  type LanguageSetting,
+  type MessageKey,
+  type SupportedLocale,
+};
 
-export type SupportedLocale =
-  | "en"
-  | "es"
-  | "fr"
-  | "de"
-  | "ja"
-  | "pt"
-  | "zh-CN"
-  | "zh-TW"
-  | "ko"
-  | "it"
-  | "nl"
-  | "pl"
-  | "ar"
-  | "sv"
-  | "no"
-  | "da"
-  | "tr"
-  | "vi"
-  | "hi"
-  | "he";
-export type LanguageSetting = "auto" | SupportedLocale;
-
-export const SUPPORTED_LOCALES: readonly SupportedLocale[] = [
-  "en",
-  "es",
-  "fr",
-  "de",
-  "ja",
-  "pt",
-  "zh-CN",
-  "zh-TW",
-  "ko",
-  "it",
-  "nl",
-  "pl",
-  "ar",
-  "sv",
-  "no",
-  "da",
-  "tr",
-  "vi",
-  "hi",
-  "he",
-];
-
-export const LANGUAGE_OPTIONS: readonly { value: LanguageSetting; label: string }[] = [
-  { value: "auto", label: "System Default (Auto)" },
-  { value: "en", label: "English" },
-  { value: "es", label: "Español" },
-  { value: "fr", label: "Français" },
-  { value: "de", label: "Deutsch" },
-  { value: "ja", label: "日本語" },
-  { value: "pt", label: "Português" },
-  { value: "zh-CN", label: "简体中文" },
-  { value: "zh-TW", label: "繁體中文" },
-  { value: "ko", label: "한국어" },
-  { value: "it", label: "Italiano" },
-  { value: "nl", label: "Nederlands" },
-  { value: "pl", label: "Polski" },
-  { value: "sv", label: "Svenska" },
-  { value: "no", label: "Norsk" },
-  { value: "da", label: "Dansk" },
-  { value: "tr", label: "Türkçe" },
-  { value: "vi", label: "Tiếng Việt" },
-  { value: "hi", label: "हिन्दी" },
-  { value: "ar", label: "العربية" },
-  { value: "he", label: "עברית" },
-];
-
-const EN_MESSAGES = {
-  "menu.file": "File",
-  "menu.edit": "Edit",
-  "menu.document": "Document",
-  "menu.view": "View",
-  "menu.tools": "Tools",
-  "menu.automate": "Automate",
-  "menu.window": "Window",
-  "menu.help": "Help",
-  "menu.undo": "Undo",
-  "menu.redo": "Redo",
-  "menu.commands": "Commands",
-  "start.noDoc": "No document open.",
-  "start.newPdf": "New PDF…",
-  "start.open": "Open…",
-  "start.openSample": "Open Sample Drawing…",
-  "start.fromFiles": "From Files…",
-  "start.combine": "Combine PDFs…",
-  "start.reopenSession": "Reopen Last Session ({count})",
-  "start.commands": "Commands",
-  "start.recent": "Recent",
-  "start.clear": "Clear",
-  "start.nothingRecent": "Nothing opened yet — the files you open will be listed here.",
-  "start.dropHint": "Tip: Drag and drop PDFs, images, Markdown, or CSV files anywhere to open or append pages.",
-  "settings.title": "Settings",
-  "settings.search": "Search settings",
-  "settings.language": "Interface language",
-  "settings.languageHint": "Applies immediately across menus, settings, status bar, and shortcuts reference.",
-  "settings.done": "Done",
-  "settings.cancel": "Cancel",
-  "settings.group.General": "General",
-  "settings.group.Interface": "Interface",
-  "settings.group.Defaults": "Defaults",
-  "settings.group.Tools": "Tools",
-  "settings.group.Connections": "Connections",
-  "settings.group.Advanced": "Advanced",
-  "status.markupsList": "Markups list",
-  "status.uncalibrated": "Uncalibrated",
-  "status.zoomPresets": "Zoom presets",
-  "status.offlineSync": "Sync queued ({count})",
-  "shortcuts.title": "Keyboard Shortcuts",
-  "shortcuts.search": "Search shortcuts or tools…",
-  "shortcuts.customize": "Customize in Settings…",
-  "shortcuts.close": "Close",
-  "shortcuts.empty": "No shortcuts match that filter.",
-  "shortcuts.cat.navigation": "Navigation & View",
-  "shortcuts.cat.document": "Document & File",
-  "shortcuts.cat.tools": "Drawing & Markup Tools",
-  ...EXTRA_EN_MESSAGES,
-  ...WAVE_EN_MESSAGES,
-} as const;
-
-export type MessageKey = keyof typeof EN_MESSAGES;
-type BaseMessageKey = Exclude<MessageKey, keyof typeof EXTRA_EN_MESSAGES | keyof typeof WAVE_EN_MESSAGES>;
 
 const BASE_MESSAGES: Record<SupportedLocale, Record<BaseMessageKey, string>> = {
   en: {
@@ -1123,46 +1025,6 @@ export const MESSAGES: Record<SupportedLocale, Record<MessageKey, string>> = SUP
   {} as Record<SupportedLocale, Record<MessageKey, string>>,
 );
 
-/** Resolve a `"auto"` or explicit language setting against a BCP-47 tag into a supported locale. */
-export function resolveLocale(setting: LanguageSetting, navigatorLang?: string): SupportedLocale {
-  if (setting !== "auto" && SUPPORTED_LOCALES.includes(setting)) {
-    return setting;
-  }
-  const raw = (navigatorLang ?? (typeof navigator !== "undefined" ? navigator.language : "en")).trim().toLowerCase();
-  for (const loc of SUPPORTED_LOCALES) {
-    if (loc.toLowerCase() === raw) return loc;
-  }
-  const parts = raw.split(/[-_]/).filter(Boolean);
-  const primary = parts[0] ?? "en";
-  if (primary === "zh") {
-    if (parts.some((p) => p === "tw" || p === "hk" || p === "mo" || p === "hant")) {
-      return "zh-TW";
-    }
-    return "zh-CN";
-  }
-  if (primary === "nb" || primary === "nn") return "no";
-  if (primary === "iw") return "he";
-  if ((SUPPORTED_LOCALES as readonly string[]).includes(primary)) {
-    return primary as SupportedLocale;
-  }
-  return "en";
-}
-
-/** Text reading direction for a supported locale (RTL enabled for Arabic & Hebrew). */
-export function localeDirection(locale: SupportedLocale): "ltr" | "rtl" {
-  return locale === "ar" || locale === "he" ? "rtl" : "ltr";
-}
-
-/** Sync `<html lang>` and `<html dir>` to the resolved active locale. */
-export function applyDocumentLocale(setting: LanguageSetting): SupportedLocale {
-  const locale = resolveLocale(setting);
-  if (typeof document !== "undefined") {
-    document.documentElement.lang = locale;
-    document.documentElement.dir = localeDirection(locale);
-  }
-  return locale;
-}
-
 /** Translate a message key for `locale`, interpolating `{name}` tokens and falling back to English. */
 export function t(
   locale: SupportedLocale,
@@ -1174,15 +1036,6 @@ export function t(
   return raw.replace(/\{([a-zA-Z0-9_]+)\}/g, (_, k) =>
     params[k] !== undefined ? String(params[k]) : `{${k}}`,
   );
-}
-
-/** Format numbers according to the active locale. */
-export function formatLocaleNumber(
-  value: number,
-  locale: SupportedLocale,
-  opts?: Intl.NumberFormatOptions,
-): string {
-  return new Intl.NumberFormat(locale, opts).format(value);
 }
 
 /** Translate a registered Activity Bar / dock panel title by id, falling back to `fallback`. */
@@ -1201,3 +1054,4 @@ export function translateMenuLabel(locale: SupportedLocale, label: string): stri
   if (key) return MESSAGES[locale]?.[key] ?? label;
   return label;
 }
+

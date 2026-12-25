@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "./useT";
 import { useModalEscape } from "./useModalEscape";
 import { Select } from "./common/Select";
 import { bus, type AppEvents } from "../ipc/bus";
@@ -53,6 +54,7 @@ export function SignDocumentDialog({
   request: AppEvents["sign:open"] | null;
   onClose: () => void;
 }) {
+  const tr = useT();
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
   const activeDocName = useDocumentsStore((s) => (s.activeDocId ? s.getActive()?.name : null)) ?? "document.pdf";
   const settings = useSettingsStore((s) => s.settings);
@@ -420,11 +422,11 @@ export function SignDocumentDialog({
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-label={certify ? "Certify Document" : "Sign Document"}
+        aria-label={certify ? tr("dlg.sign.titleCertify") : tr("dlg.sign.title")}
         onClick={(e) => e.stopPropagation()}
       >
         <header className="modal-head">
-          <strong>{certify ? "Certify Document" : "Sign Document"}</strong>
+          <strong>{certify ? tr("dlg.sign.titleCertify") : tr("dlg.sign.title")}</strong>
           <div className="btn-row">
             <button
               type="button"
@@ -938,7 +940,7 @@ export function SignDocumentDialog({
           <span className="dlg-foot-meta">Writes a signed copy and opens it immediately.</span>
           <span className="spacer" />
           <button type="button" className="tool" onClick={onClose} disabled={busy}>
-            Cancel
+            {tr("submittal.cancel")}
           </button>
           <button
             type="button"
@@ -946,7 +948,7 @@ export function SignDocumentDialog({
             disabled={busy || !canSign}
             onClick={() => void submit()}
           >
-            {busy ? "Signing…" : certify ? "Certify & Save…" : "Sign & Save…"}
+            {busy ? tr("dlg.sign.running") : certify ? tr("dlg.sign.runCertify") : tr("dlg.sign.run")}
           </button>
         </footer>
       </div>

@@ -25,6 +25,7 @@ export interface SubmittalPackageCounts {
 export interface SubmittalPackageManifest {
   readonly format: typeof SUBMITTAL_PACKAGE_FORMAT;
   readonly version: typeof SUBMITTAL_PACKAGE_VERSION;
+  readonly generator?: string;
   readonly projectName: string;
   readonly projectNumber: string;
   readonly generatedAt: string;
@@ -42,13 +43,20 @@ export interface SubmittalElementSummaryRow {
   readonly count: number;
 }
 
+export interface SubmittalBundledPdf {
+  readonly name: string;
+  readonly bytes: Uint8Array;
+}
+
 export interface ParsedSubmittalPackage {
   readonly manifest: SubmittalPackageManifest;
   readonly sheets: readonly SubmittalSheetRow[];
   readonly elementSummary: readonly SubmittalElementSummaryRow[];
   readonly quantityTakeoffCsv: string | null;
   readonly submittalLogCsv: string | null;
+  readonly finishScheduleCsv: string | null;
   readonly specBook: SpecDocument | null;
+  readonly bundledPdfs: readonly SubmittalBundledPdf[];
   readonly entryNames: readonly string[];
 }
 
@@ -116,6 +124,7 @@ export function parseSubmittalManifest(raw: unknown): SubmittalPackageManifest {
   return {
     format: SUBMITTAL_PACKAGE_FORMAT,
     version: SUBMITTAL_PACKAGE_VERSION,
+    ...(typeof obj.generator === "string" && obj.generator.trim() ? { generator: obj.generator.trim() } : {}),
     projectName: typeof obj.projectName === "string" ? obj.projectName : "",
     projectNumber: typeof obj.projectNumber === "string" ? obj.projectNumber : "",
     generatedAt: typeof obj.generatedAt === "string" ? obj.generatedAt : "",
@@ -174,6 +183,7 @@ export async function parseSubmittalPackageZip(bytes: Uint8Array): Promise<Parse
 
   const takeoffBytes = entries.get("quantity-takeoff.csv");
   const submittalLogBytes = entries.get("submittal-log.csv");
+  const finishScheduleBytes = entries.get("finish-schedule.csv");
   const specBytes = entries.get("spec-book.amspec.json");
   let specBook: SpecDocument | null = null;
   if (specBytes) {
@@ -183,6 +193,10 @@ export async function parseSubmittalPackageZip(bytes: Uint8Array): Promise<Parse
       specBook = null;
     }
   }
+  const bundledPdfs: SubmittalBundledPdf[] = [...entries.entries()]
+    .filter(([name, bytes]) => name.toLowerCase().endsWith(".pdf") && bytes.byteLength > 0)
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([name, bytes]) => ({ name, bytes }));
 
   return {
     manifest,
@@ -190,7 +204,9 @@ export async function parseSubmittalPackageZip(bytes: Uint8Array): Promise<Parse
     elementSummary,
     quantityTakeoffCsv: takeoffBytes ? DEC.decode(takeoffBytes) : null,
     submittalLogCsv: submittalLogBytes ? DEC.decode(submittalLogBytes) : null,
+    finishScheduleCsv: finishScheduleBytes ? DEC.decode(finishScheduleBytes) : null,
     specBook,
+    bundledPdfs,
     entryNames: [...entries.keys()].sort(),
   };
 }
@@ -217,6 +233,9 @@ export function formatSubmittalTransmittalNote(pkg: ParsedSubmittalPackage): str
     if (logRows > 0) parts.push(`Submittal log entries: ${logRows}.`);
   } else if (pkg.specBook) {
     parts.push(`Spec items: ${pkg.specBook.items.length}.`);
+  }
+  if (pkg.bundledPdfs.length > 0) {
+    parts.push(`Bundled PDFs: ${pkg.bundledPdfs.length}.`);
   }
   return parts.join(" ");
 }
@@ -245,6 +264,9 @@ export function formatSubmittalPackageForReview(pkg: ParsedSubmittalPackage): {
   }
   if (pkg.submittalLogCsv) {
     sections.push("Submittal Log:\n" + pkg.submittalLogCsv.trim());
+  }
+  if (pkg.finishScheduleCsv) {
+    sections.push("Finish Schedule:\n" + pkg.finishScheduleCsv.trim());
   }
   return {
     text: sections.join("\n\n").slice(0, 24000),

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useReducer, useState } from "react";
+import { useT } from "../useT";
 import { PanelTitle } from "./PanelTitle";
 import { AddMarkupsCommand, DeleteMarkupsCommand } from "../../engine/commands/markupCommands";
 import { history } from "../../engine/commands/history";
@@ -57,6 +58,7 @@ const TINT_OPTIONS: { value: TintChoice; label: string }[] = [
  * plus multi-document OCG Overlay builder with custom per-sheet tints.
  */
 export function ComparePanel(_props?: { api?: unknown }) {
+  const tr = useT();
   const shell = useShell();
   const documents = useDocumentsStore((s) => s.documents);
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
@@ -312,7 +314,7 @@ export function ComparePanel(_props?: { api?: unknown }) {
                 className="pnl-inp"
                 data-testid="compare-panel-rev-tag"
                 aria-label="ASI or Addendum revision tag"
-                placeholder="ASI / Addendum tag (e.g. ASI-01)"
+                placeholder={tr("compare.asiPlaceholder")}
                 value={revisionTag}
                 onChange={(e) => setRevisionTag(e.target.value)}
               />
@@ -452,7 +454,7 @@ export function ComparePanel(_props?: { api?: unknown }) {
           </>
         ) : tab === "matrix" ? (
           <div className="pnl-section" data-testid="cmp-matrix-view">
-            <div className="pnl-subhead">Set-vs-Set Revision Matrix</div>
+            <div className="pnl-subhead">{tr("compare.revisionMatrix")}</div>
             {documents.length < 2 ? (
               <p className="pnl-note">Open at least 2 multi-sheet documents to build a revision matrix.</p>
             ) : (

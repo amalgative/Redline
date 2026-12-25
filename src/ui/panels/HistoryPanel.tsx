@@ -1,4 +1,5 @@
 import { useEffect, useReducer, useRef, useState } from "react";
+import { useT } from "../useT";
 import type { DockviewPanelApi } from "dockview-react";
 import { PanelTitle } from "./PanelTitle";
 import { useDockOrientation } from "./useDockOrientation";
@@ -16,6 +17,7 @@ const fmtTime = (t: number): string =>
  * updates. (History is a single global stack across docs — plan.md known limit.)
  */
 export function HistoryPanel({ api }: { api: DockviewPanelApi }) {
+  const tr = useT();
   const wrapRef = useRef<HTMLDivElement>(null);
   const orientation = useDockOrientation(api, wrapRef);
   const [, bump] = useReducer((n: number) => n + 1, 0);
@@ -67,7 +69,7 @@ export function HistoryPanel({ api }: { api: DockviewPanelApi }) {
       </div>
       <div className="pnl-body pnl-scroll">
         {entries.length === 0 && redoEntries.length === 0 ? (
-          <p className="pnl-note">No edit history yet.</p>
+          <p className="pnl-note">{tr("history.empty")}</p>
         ) : (
           <ul className="pnl-hist" role="list" onMouseLeave={() => setHoverPos(null)}>
             {[...redoEntries]

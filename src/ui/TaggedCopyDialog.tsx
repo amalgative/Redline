@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useT } from "./useT";
 import { defaultSheetDescription, describeTagRefusal, readTagFacts, type TagFacts, type TaggedCopy } from "../engine/a11y/tagDocument";
 import { saveTaggedCopyAsync } from "../engine/a11y/autoTagWorker";
 import type { StreamRect } from "../engine/a11y/segmentPageStream";
@@ -67,6 +68,7 @@ export function TaggedCopyDialog({
   onSave,
   onClose,
 }: Props) {
+  const tr = useT();
   const [phase, setPhase] = useState<Phase>({ kind: "reading" });
   const [lang, setLang] = useState("");
   const [title, setTitle] = useState("");
@@ -176,9 +178,9 @@ export function TaggedCopyDialog({
 
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal pdfa-dialog" role="dialog" aria-modal="true" aria-label="Save a Tagged Copy" data-tagcopy-dialog onClick={(e) => e.stopPropagation()}>
+      <div className="modal pdfa-dialog" role="dialog" aria-modal="true" aria-label={tr("dlg.tagcopy.title")} data-tagcopy-dialog onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
-          <strong>Save a Tagged Copy</strong>
+          <strong>{tr("dlg.tagcopy.title")}</strong>
           <span className="hint">{documentName}</span>
         </header>
         <div className="modal-body dlg-body dlg-form">
@@ -470,7 +472,7 @@ export function TaggedCopyDialog({
         <footer className="modal-foot">
           <span className="spacer" />
           <button type="button" className="tool" onClick={onClose} disabled={busy}>
-            {phase.kind === "done" || phase.kind === "refused" ? "Close" : "Cancel"}
+            {phase.kind === "done" || phase.kind === "refused" ? tr("sigreq.close") : tr("submittal.cancel")}
           </button>
           {form && (
             <button
@@ -481,12 +483,12 @@ export function TaggedCopyDialog({
               title={!lang.trim() ? "Choose the document's language first" : !title.trim() ? "Give the document a title first" : undefined}
               onClick={() => void tag()}
             >
-              Tag
+              {tr("dlg.tagcopy.tag")}
             </button>
           )}
           {phase.kind === "done" && (
             <button type="button" className="btn" onClick={() => onSave(phase.copy.bytes, `${stem} (tagged).pdf`)}>
-              Save…
+              {tr("dlg.tagcopy.save")}
             </button>
           )}
         </footer>

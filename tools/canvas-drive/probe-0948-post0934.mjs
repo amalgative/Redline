@@ -185,6 +185,14 @@ const zipBytes = makeStoreZip([
     data: ENC.encode("Number,Name,Viewports\nA1.01,Level 1 Plan,2\nS1.01,Foundation,1\n"),
   },
   {
+    name: "finish-schedule.csv",
+    data: ENC.encode("Key,Item\nF-1,Oak Slat Panel\n"),
+  },
+  {
+    name: "transmittal-cover.pdf",
+    data: ENC.encode("%PDF-1.4\n%stub\n"),
+  },
+  {
     name: "spec-book.amspec.json",
     data: ENC.encode(JSON.stringify({
       format: "amalgative-spec",
@@ -213,7 +221,10 @@ await page.getByTestId("submittal-draft-zip-input").setInputFiles({
 });
 await page.getByTestId("submittal-draft-summary").waitFor({ state: "visible", timeout: 10000 });
 const summaryText = await page.getByTestId("submittal-draft-summary").innerText();
-d.check(summaryText.includes("Civic Center Annex") && summaryText.includes(".amspec (1 item)"), `Draft summary rendered: "${summaryText}"`);
+d.check(
+  summaryText.includes("Civic Center Annex") && summaryText.includes(".amspec (1 item)") && summaryText.includes("1 PDF queued"),
+  `Draft/Sequence summary rendered: "${summaryText}"`,
+);
 const projVal = await page.getByTestId("submittal-project-input").inputValue();
 d.check(projVal === "Civic Center Annex", `Project title updated from Draft .zip: "${projVal}"`);
 const crossCheckBtn = page.getByTestId("submittal-draft-crosscheck-btn");

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "../useT";
 import type { DockviewPanelApi } from "dockview-react";
 import { PanelTitle } from "./PanelTitle";
 import { useDockOrientation } from "./useDockOrientation";
@@ -107,6 +108,7 @@ const EFFORT_OPTS: { value: AiEffort; label: string }[] = [
 ];
 
 export function AiPanel({ api }: { api: DockviewPanelApi }) {
+  const tr = useT();
   const wrapRef = useRef<HTMLDivElement>(null);
   useDockOrientation(api, wrapRef);
   const shell = useShell();
@@ -312,7 +314,7 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
               the user cannot account for is a bug this app has shipped once. */}
           {blocked && (
             <div className="pnl-section">
-              <span className="pnl-subhead">AI not configured</span>
+              <span className="pnl-subhead">{tr("ai.notConfigured")}</span>
               <ul className="pnl-list">
                 {reasons.map((r) => (
                   <li key={r}>{r}</li>
@@ -776,7 +778,7 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
         <div className="pnl-composer" style={{ flex: "0 0 auto" }}>
           <textarea
             className="pnl-input"
-            placeholder={blocked ? "Configure AI in Settings…" : "Ask the assistant…"}
+            placeholder={blocked ? "Configure AI in Settings…" : tr("ai.askPlaceholder")}
             rows={3}
             value={draft}
             disabled={blocked || running}

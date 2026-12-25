@@ -1273,7 +1273,8 @@ body {
   flex: 0 0 auto;
   width: 1.3em;
 }
-.context-menu .uisel-option.ctx-open:not(.disabled) {
+.context-menu .uisel-option.ctx-open:not(.disabled),
+.context-menu .uisel-option.ctx-focused:not(.disabled) {
   background: var(--accent);
   color: var(--accent-fg);
 }

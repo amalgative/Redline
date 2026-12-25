@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "../useT";
 import { PanelTitle } from "./PanelTitle";
 import { revealOnPage } from "../../engine/viewport/revealOnPage";
 import { buildDraftHandoffUrls } from "../../engine/interop/draftPickups";
@@ -54,6 +55,7 @@ import {
  * `probe-spaces.mjs` and `probe-dynamicfill.mjs` drive both. Corrected 2026-08-05.
  */
 export function SpacesPanel({ api }: { api: DockviewPanelApi }) {
+  const tr = useT();
   const wrapRef = useRef<HTMLDivElement>(null);
   const orientation = useDockOrientation(api, wrapRef);
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
@@ -304,7 +306,7 @@ export function SpacesPanel({ api }: { api: DockviewPanelApi }) {
 
       <div className="pnl-toolbar">
         <button className="tool" onClick={draw} disabled={!activeDocId} title="Drag rectangle to define a Space">
-          Rectangle
+          {tr("spaces.rectangle")}
         </button>
         <button
           className="tool"
@@ -312,7 +314,7 @@ export function SpacesPanel({ api }: { api: DockviewPanelApi }) {
           disabled={!activeDocId}
           title="Draw a polygonal Space (click corners, double-click to close)"
         >
-          Polygon
+          {tr("spaces.polygon")}
         </button>
         <button
           className="tool"
@@ -385,7 +387,7 @@ export function SpacesPanel({ api }: { api: DockviewPanelApi }) {
       {spaceTakeoff && spaceTakeoff.lines.length > 0 && (
         <div className="pnl-section" data-testid="spaces-takeoff-summary">
           <div className="pnl-subhead">
-            <span>Takeoff by Space</span>
+            <span>{tr("spaces.takeoffBySpace")}</span>
             <button
               type="button"
               className="tool"

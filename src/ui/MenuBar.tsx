@@ -1,7 +1,10 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { isPanelEnabled } from "./panels/activityPanels";
 import { syncNativeMenu, useNativeMenuBar } from "./nativeMenu";
-import { HelpDialog, type HelpDialogKind } from "../licensing/ui/HelpDialogs";
+import type { HelpDialogKind } from "../licensing/ui/HelpDialogs";
+const HelpDialog = lazy(() =>
+  import("../licensing/ui/HelpDialogs").then((m) => ({ default: m.HelpDialog })),
+);
 import { KOFI_URL, SUPPORT_EMAIL, githubIssueUrl, issueMailBody, issueMailSubject, reportItems } from "../licensing/core/host";
 import { DEFAULT_REPORT_TEXT } from "../licensing/core/text";
 import { redlineHost } from "../licensing/redlineHost";
@@ -23,8 +26,10 @@ import { useLayoutStore } from "../state/layoutStore";
 import { useAppStore } from "../state/store";
 import { launchExternal } from "./launchExternal";
 import { bus } from "../ipc/bus";
-import { translateMenuLabel, type MessageKey, type SupportedLocale } from "../engine/i18n/i18n";
-import { ShortcutsCheatsheetDialog } from "./ShortcutsCheatsheetDialog";
+import { translateMenuLabelRuntime as translateMenuLabel, type MessageKey, type SupportedLocale } from "../engine/i18n/runtime";
+const ShortcutsCheatsheetDialog = lazy(() =>
+  import("./ShortcutsCheatsheetDialog").then((m) => ({ default: m.ShortcutsCheatsheetDialog })),
+);
 import { useLocale, useT } from "./useT";
 
 const TOP_MENU_KEYS: Record<string, MessageKey> = {
@@ -2042,8 +2047,12 @@ export function MenuBar() {
   return (
     <Fragment>
       <div className="menubar" ref={barRef}>
-        {helpDialog && <HelpDialog kind={helpDialog} host={redlineHost} onClose={() => setHelpDialog(null)} />}
-        <ShortcutsCheatsheetDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+        {(helpDialog || shortcutsOpen) && (
+          <Suspense fallback={null}>
+            {helpDialog && <HelpDialog kind={helpDialog} host={redlineHost} onClose={() => setHelpDialog(null)} />}
+            {shortcutsOpen && <ShortcutsCheatsheetDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />}
+          </Suspense>
+        )}
         {/*
           ⚠⚠ On macOS these titles are NOT rendered — the same tree is in the
           system menu bar (`nativeMenu.ts`), and showing both would be the two

@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { useT } from "../useT";
 import type { DockviewPanelApi } from "dockview-react";
 import { PanelTitle } from "./PanelTitle";
 import { useDockOrientation } from "./useDockOrientation";
@@ -58,6 +59,7 @@ type ToolSet = "my" | "default" | "recent";
  * tool with the saved appearance; the rail **Takeoff** tool re-fires the last one.
  */
 export function TakeoffHangerPanel({ api }: { api: DockviewPanelApi }) {
+  const tr = useT();
   const wrapRef = useRef<HTMLDivElement>(null);
   const orientation = useDockOrientation(api, wrapRef);
 
@@ -523,7 +525,7 @@ export function TakeoffHangerPanel({ api }: { api: DockviewPanelApi }) {
           <input
             type="text"
             className="pnl-search-input"
-            placeholder="Filter tools…"
+            placeholder={tr("takeoff.filterPlaceholder")}
             aria-label="Filter tools"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}

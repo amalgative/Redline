@@ -14,7 +14,7 @@ import { bus } from "../../ipc/bus";
 import { useHuddleStore } from "../huddleSession";
 import { usePlanroomStore } from "../planroomSession";
 import { getUnreadMentionsForRooms, useMentionInboxStore } from "../../state/mentionInboxStore";
-import { translatePanelTitle } from "../../engine/i18n/i18n";
+import { translatePanelTitleRuntime as translatePanelTitle } from "../../engine/i18n/runtime";
 import { useLocale, useT } from "../useT";
 
 const BUTTON_PX: Record<"compact" | "normal" | "large" | "xlarge" | "xxlarge", number> = {

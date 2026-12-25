@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useT } from "./useT";
 import { Select } from "./common/Select";
 import { describeFlatten, type FlattenScope } from "../engine/flatten/flatten";
 import { useModalEscape } from "./useModalEscape";
@@ -35,6 +36,7 @@ type ScopeKind = "all" | "page" | "selection";
 export function FlattenDialog({
   open, counts, currentPage, onClose, onFlatten, pageIndex, selectionIds,
 }: Props) {
+  const tr = useT();
   const [kind, setKind] = useState<ScopeKind>("all");
   const [allowRecovery, setAllowRecovery] = useState(true);
 
@@ -58,9 +60,9 @@ export function FlattenDialog({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label="Flatten Markups" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={tr("dlg.flatten.title")} onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
-          <strong>Flatten Markups</strong>
+          <strong>{tr("dlg.flatten.title")}</strong>
         </header>
         <div className="modal-body">
           <label className="frow">
@@ -99,14 +101,14 @@ export function FlattenDialog({
         </div>
         <footer className="modal-foot">
           <span className="spacer" />
-          <button className="tool" onClick={onClose}>Cancel</button>
+          <button className="tool" onClick={onClose}>{tr("submittal.cancel")}</button>
           <button
             className="btn"
             onClick={submit}
             disabled={count === 0}
             title={count === 0 ? "Nothing to flatten in the selected scope" : undefined}
           >
-            {allowRecovery ? "Flatten" : "Flatten permanently"}
+            {allowRecovery ? tr("dlg.flatten.run") : tr("dlg.flatten.runPerm")}
           </button>
         </footer>
       </div>

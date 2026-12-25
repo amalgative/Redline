@@ -19,6 +19,36 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.37 R — 2026-12-24
+### Added
+
+- **Sequence `v0.9.42` Submittal `.zip` & `.amspec` Interop (`submittalPackage.ts`, `SubmittalBuilderDialog`)**:
+  - Extended `parseSubmittalPackageZip` to extract `generator`, `finish-schedule.csv`, and bundled `.pdf` deliverables (`transmittal-cover.pdf`, `design-board-sheets.pdf`).
+  - Importing a Draft or Sequence submittal `.zip` in `SubmittalBuilderDialog` now auto-queues any bundled PDFs directly into the binder item list and surfaces finish-schedule / PDF counts in the summary banner.
+  - Added sibling drift checks for `Amalgative Sequence`'s `submittalPackageZip.ts` and `amspec.ts`.
+- **High-Traffic Dialog 20-Locale i18n Wave (`waveMessages.ts`)**:
+  - Added 37 `WAVE_0938_MESSAGES` keys across all 20 locales and wired `useT()` across 13 high-traffic dialogs (`CalibrationDialog`, `CombineDialog`, `CompareDocumentsDialog`, `CreatePageLabelsDialog`, `ExportFormatDialog`, `ExtractPagesDialog`, `FlattenDialog`, `HeaderFooterDialog`, `PreflightDialog`, `SanitizeDialog`, `SecurityDialog`, `SignDocumentDialog`, `TaggedCopyDialog`).
+- **Context Menu Keyboard Navigation (`ContextMenu.tsx`, `contextMenuNav.ts`)**:
+  - Added full `ArrowDown`, `ArrowUp`, `Home`, `End`, `Enter`, `Space`, RTL-aware `ArrowRight`/`ArrowLeft` submenu navigation, and `Escape` submenu-first dismissal with `.ctx-focused` visual highlight and `scrollIntoView`.
+- **QR Code Vector Stamp Generator (`qrStamp.ts`, `CustomStampDialog.tsx`)**:
+  - Added a zero-dependency pure-TS QR Code encoder (Byte mode, Versions 1–6, EC Level M) and a **QR Code** tab (`stamp-tab-qr`) in `CustomStampDialog` that previews and saves crisp vector SVG QR stamps with optional captions for title blocks and field sheets.
+- **PDF/UA, Prepress & Revision Matrix Conductor Actions (`documentAndExport.ts`)**:
+  - Registered `accessibility.audit`, `accessibility.saveTaggedCopy`, `prepress.setOverlays`, and `compare.revisionMatrix` conductor actions for automated accessibility checks, live TAC/trap overlay toggling, and set-vs-set revision matrices.
+
+### Changed
+
+- **100% Side-Panel 20-Locale Coverage (`waveMessages.ts`)**:
+  - Added 24 `WAVE_0937_MESSAGES` keys across all 20 locales and wired `useT()` into the remaining 15 UI-text side panels (`AiPanel`, `ComparePanel`, `LinksPanel`, `RedactionPanel`, `SetsPanel`, `SpacesPanel`, `StitchingPanel`, `VersionPanel`, `AttachmentsPanel`, `FieldMediaPanel`, `FolderPanel`, `HistoryPanel`, `PalettesPanel`, `StampCollectionPanel`, `TakeoffHangerPanel`), reaching `26/26` localized panels (`ViewportPanel` is a pure canvas wrapper).
+- **Lazy-Loaded Non-English i18n Locale Packs & MenuBar Dialogs (`runtime.ts`, `MenuBar.tsx`, `vite.config.ts`)**:
+  - Extracted zero-duplication English-only dictionaries (`enMessages.ts`, `extraEnMessages.ts`, `waveEnMessages.ts`) into `engine-i18n-en` and moved the 19 non-English locale packs into an on-demand `engine-i18n-locales` chunk loaded automatically when `behavior.language !== "en"`.
+  - Lazy-loaded `HelpDialog` and `ShortcutsCheatsheetDialog` inside `MenuBar.tsx` to trim the startup entry chunk.
+
+### Fixed
+
+### Removed
+
+---
+
 ## 0.9.36 R — 2026-12-24
 ### Added
 

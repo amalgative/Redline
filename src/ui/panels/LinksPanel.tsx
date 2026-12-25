@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "../useT";
 import { PanelTitle } from "./PanelTitle";
 import { revealOnPage } from "../../engine/viewport/revealOnPage";
 import { bus } from "../../ipc/bus";
@@ -96,6 +97,7 @@ import { parseSpecDocument, specDocumentToCalloutTargets } from "../../engine/in
  * "From URLs" button below.
  */
 export function LinksPanel({ api }: { api: DockviewPanelApi }) {
+  const tr = useT();
   const wrapRef = useRef<HTMLDivElement>(null);
   const orientation = useDockOrientation(api, wrapRef);
   const shell = useShell();
@@ -1251,7 +1253,7 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
             <input
               type="text"
               className="pnl-search-input"
-              placeholder={tab === "links" ? "Filter hyperlinks…" : "Filter Places…"}
+              placeholder={tab === "links" ? tr("links.filterHyperlinks") : tr("links.filterPlaces")}
               aria-label={tab === "links" ? "Filter hyperlinks" : "Filter Places"}
               value={filter}
               onChange={(e) => setFilter(e.target.value)}

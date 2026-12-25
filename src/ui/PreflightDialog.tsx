@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useT } from "./useT";
 import {
   STANDARD_LABEL,
   describePreflight,
@@ -86,6 +87,7 @@ interface Props {
 const STANDARDS: PreflightStandard[] = ["pdfx1a", "pdfx4", "pdfa1b", "pdfe1", "pdfua1"];
 
 export function PreflightDialog({ open, documentName, bytes, onApplyFixup, onOpenPdfA, onOpenA11y, onClose }: Props) {
+  const tr = useT();
   /** ⚠ PDF/X-1a first, matching the conductor action's own default. */
   const customProfiles = usePreflightProfileStore((s) => s.customProfiles);
   const saveCustomProfile = usePreflightProfileStore((s) => s.saveProfile);
@@ -223,9 +225,9 @@ export function PreflightDialog({ open, documentName, bytes, onApplyFixup, onOpe
 
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : handleClose}>
-      <div className="modal modal--preflight" role="dialog" aria-modal="true" aria-label="Preflight" onClick={(e) => e.stopPropagation()}>
+      <div className="modal modal--preflight" role="dialog" aria-modal="true" aria-label={tr("dlg.preflight.title")} onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
-          <strong>Preflight</strong>
+          <strong>{tr("dlg.preflight.title")}</strong>
           <span className="hint">{documentName}</span>
         </header>
         <div className="modal-body">
@@ -718,7 +720,7 @@ export function PreflightDialog({ open, documentName, bytes, onApplyFixup, onOpe
         <footer className="modal-foot">
           <span className="spacer" />
           <button className="tool" onClick={handleClose}>
-            {report && !busy ? "Close" : "Cancel"}
+            {report && !busy ? tr("sigreq.close") : tr("submittal.cancel")}
           </button>
           <button
             className="btn"
@@ -726,7 +728,7 @@ export function PreflightDialog({ open, documentName, bytes, onApplyFixup, onOpe
             disabled={busy || !bytes}
             title={!bytes ? "Open a document first" : busy ? "Checking…" : undefined}
           >
-            {report ? "Check again" : "Check"}
+            {report ? tr("dlg.preflight.checkAgain") : tr("dlg.preflight.check")}
           </button>
         </footer>
       </div>

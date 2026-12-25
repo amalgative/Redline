@@ -199,7 +199,7 @@ import { history } from "../engine/commands/history";
 import { parseSettingsChecked } from "../engine/settings/schema";
 import { bootLoad, bootMessage, bootWarnings, mayOverwrite } from "../engine/settings/bootLoad";
 import { applyTheme, resolveTheme } from "../theme/themes";
-import { applyDocumentLocale } from "../engine/i18n/i18n";
+import { applyDocumentLocale, ensureLocaleLoaded } from "../engine/i18n/runtime";
 import { setGrip, setSelectionColor } from "../engine/render/renderStyle";
 import { sceneOf, useSceneStore } from "../state/sceneStore";
 import { useEditTextStore } from "../state/editTextStore";
@@ -1219,7 +1219,8 @@ export default function App() {
       const theme = useSettingsStore.getState().settings.theme;
       const colors = resolveTheme(theme);
       applyTheme(colors);
-      applyDocumentLocale(useSettingsStore.getState().settings.behavior.language);
+      const activeLocale = applyDocumentLocale(useSettingsStore.getState().settings.behavior.language);
+      if (activeLocale !== "en") void ensureLocaleLoaded(activeLocale);
       document.documentElement.style.setProperty("--ui-scale", String(theme.scale ?? 1));
       setSelectionColor(colors.selection);
       setGrip(colors.grip, theme.gripSize ?? 4);

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useT } from "./useT";
 import {
   DEFAULT_HEADER_FOOTER, isEmptyHeaderFooter, resolveSlot,
   type HeaderCtx, type HeaderFooterConfig, type SlotName,
@@ -45,6 +46,7 @@ function parsePageRange(raw: string, maxPages: number): number[] | undefined {
 }
 
 export function HeaderFooterDialog({ open, initial, sample, onClose, onApply }: Props) {
+  const tr = useT();
   const [cfg, setCfg] = useState<HeaderFooterConfig>(initial ?? DEFAULT_HEADER_FOOTER);
   const [rangeText, setRangeText] = useState(() =>
     initial?.pages && initial.pages.length > 0 ? initial.pages.map((p) => p + 1).join(", ") : "",
@@ -129,10 +131,10 @@ export function HeaderFooterDialog({ open, initial, sample, onClose, onApply }: 
         className="modal modal--wide modal--hf"
         role="dialog"
         aria-modal="true"
-        aria-label="Headers and Footers"
+        aria-label={tr("dlg.hf.title")}
         onClick={(e) => e.stopPropagation()}
       >
-        <header className="modal-head"><strong>Headers &amp; Footers</strong></header>
+        <header className="modal-head"><strong>{tr("dlg.hf.title")}</strong></header>
         <div className="modal-body hf-layout">
           <div className="hf-controls">
             {(["header", "footer"] as const).map((band) => (
@@ -244,12 +246,12 @@ export function HeaderFooterDialog({ open, initial, sample, onClose, onApply }: 
             disabled={isEmptyHeaderFooter(initial)}
             title={isEmptyHeaderFooter(initial) ? "No header or footer is currently saved" : undefined}
           >
-            Remove
+            {tr("dlg.hf.remove")}
           </button>
           <span className="spacer" />
-          <button className="tool" onClick={onClose}>Cancel</button>
+          <button className="tool" onClick={onClose}>{tr("submittal.cancel")}</button>
           <button className="btn" onClick={applyWithRange}>
-            Apply
+            {tr("dlg.hf.apply")}
           </button>
         </footer>
       </div>

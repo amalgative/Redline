@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { edgeEnabledMenuIndex, nextEnabledMenuIndex } from "./contextMenuNav";
 
 export interface ContextMenuItem {
   label: ReactNode;
@@ -57,7 +58,11 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
   /** The open fly-out: which item, and where that item sat when it opened. */
   const [sub, setSub] = useState<{ index: number; left: number; right: number; top: number } | null>(null);
   const [subPos, setSubPos] = useState<{ left: number; top: number } | null>(null);
+  const [activeIdx, setActiveIdx] = useState<number>(-1);
+  const [subActiveIdx, setSubActiveIdx] = useState<number>(-1);
   const hover = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const itemRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const subItemRefs = useRef<(HTMLDivElement | null)[]>([]);
 
   // Place at the cursor, nudged back inside the viewport if it would overflow.
   useLayoutEffect(() => {
@@ -91,12 +96,112 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
     setSubPos({ left, top });
   }, [sub]);
 
-  // Dismiss on Escape or a scroll behind the menu; click-away is handled by the backdrop.
+  // Keep keyboard-focused row scrolled into view.
+  useEffect(() => {
+    if (sub && subActiveIdx >= 0) {
+      subItemRefs.current[subActiveIdx]?.scrollIntoView({ block: "nearest" });
+    } else if (activeIdx >= 0) {
+      itemRefs.current[activeIdx]?.scrollIntoView({ block: "nearest" });
+    }
+  }, [activeIdx, sub, subActiveIdx]);
+
+  // Dismiss on Escape or a scroll behind the menu; handle full keyboard navigation.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const rtl = document.documentElement.dir === "rtl";
+      const openKey = rtl ? "ArrowLeft" : "ArrowRight";
+      const closeKey = rtl ? "ArrowRight" : "ArrowLeft";
+      const activeSub = sub ? items[sub.index]?.submenu : undefined;
+
       if (e.key === "Escape") {
+        e.preventDefault();
         e.stopPropagation();
+        if (activeSub) {
+          setSub(null);
+          setSubActiveIdx(-1);
+          return;
+        }
         onClose();
+        return;
+      }
+
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        e.stopPropagation();
+        const delta: 1 | -1 = e.key === "ArrowDown" ? 1 : -1;
+        if (activeSub) {
+          setSubActiveIdx((cur) => nextEnabledMenuIndex(activeSub, cur, delta));
+        } else {
+          setActiveIdx((cur) => nextEnabledMenuIndex(items, cur, delta));
+        }
+        return;
+      }
+
+      if (e.key === "Home" || e.key === "End") {
+        e.preventDefault();
+        e.stopPropagation();
+        const edge = e.key === "Home" ? "first" : "last";
+        if (activeSub) {
+          setSubActiveIdx(edgeEnabledMenuIndex(activeSub, edge));
+        } else {
+          setActiveIdx(edgeEnabledMenuIndex(items, edge));
+        }
+        return;
+      }
+
+      if (e.key === closeKey && activeSub) {
+        e.preventDefault();
+        e.stopPropagation();
+        setSub(null);
+        setSubActiveIdx(-1);
+        return;
+      }
+
+      if (e.key === openKey && !activeSub && activeIdx >= 0) {
+        const it = items[activeIdx];
+        const el = itemRefs.current[activeIdx];
+        if (it && !it.disabled && it.submenu && el) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (hover.current) clearTimeout(hover.current);
+          const r = el.getBoundingClientRect();
+          setSub({ index: activeIdx, left: r.left, right: r.right, top: r.top });
+          setSubActiveIdx(edgeEnabledMenuIndex(it.submenu, "first"));
+        }
+        return;
+      }
+
+      if (e.key === "Enter" || e.key === " ") {
+        if (activeSub) {
+          if (subActiveIdx >= 0) {
+            const it = activeSub[subActiveIdx];
+            if (it && !it.disabled) {
+              e.preventDefault();
+              e.stopPropagation();
+              it.onClick();
+              onClose();
+            }
+          }
+          return;
+        }
+        if (activeIdx >= 0) {
+          const it = items[activeIdx];
+          if (!it || it.disabled) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (it.submenu) {
+            const el = itemRefs.current[activeIdx];
+            if (el) {
+              if (hover.current) clearTimeout(hover.current);
+              const r = el.getBoundingClientRect();
+              setSub({ index: activeIdx, left: r.left, right: r.right, top: r.top });
+              setSubActiveIdx(edgeEnabledMenuIndex(it.submenu, "first"));
+            }
+            return;
+          }
+          it.onClick();
+          onClose();
+        }
       }
     };
     const onScroll = (e: Event) => {
@@ -105,6 +210,7 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
       // The list itself scrolled: the menu stays, but an open fly-out's item has moved.
       if (t && ref.current?.contains(t)) {
         setSub(null);
+        setSubActiveIdx(-1);
         return;
       }
       onClose();
@@ -115,7 +221,7 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("scroll", onScroll, true);
     };
-  }, [onClose]);
+  }, [activeIdx, items, onClose, sub, subActiveIdx]);
 
   useEffect(
     () => () => {
@@ -126,9 +232,14 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
 
   const openSub = (index: number | null, el: HTMLElement | null) => {
     if (hover.current) clearTimeout(hover.current);
-    if (index === null || !el) return setSub(null);
+    if (index === null || !el) {
+      setSub(null);
+      setSubActiveIdx(-1);
+      return;
+    }
     const r = el.getBoundingClientRect();
     setSub({ index, left: r.left, right: r.right, top: r.top });
+    setSubActiveIdx(-1);
   };
   /**
    * Resting on an item opens its fly-out, and resting on a different one closes it — after a
@@ -142,9 +253,14 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
   const row = (it: ContextMenuItem, i: number, top: boolean, ticks: boolean) => {
     const parent = top && !!it.submenu;
     const choice = it.checked !== undefined;
+    const focused = top ? !sub && activeIdx === i : subActiveIdx === i;
     return (
       <div
         key={i}
+        ref={(el) => {
+          if (top) itemRefs.current[i] = el;
+          else subItemRefs.current[i] = el;
+        }}
         role={choice ? "menuitemradio" : "menuitem"}
         aria-checked={choice ? !!it.checked : undefined}
         aria-disabled={it.disabled || undefined}
@@ -155,10 +271,17 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
           "uisel-option" +
           (it.disabled ? " disabled" : "") +
           (parent ? " ctx-parent" : "") +
-          (parent && sub?.index === i ? " ctx-open" : "")
+          (parent && sub?.index === i ? " ctx-open" : "") +
+          (focused ? " ctx-focused" : "")
         }
         style={it.separatorBefore ? { borderTop: "1px solid var(--border)", marginTop: 2, paddingTop: 4 } : undefined}
-        onPointerEnter={top ? (e) => rest(parent && !it.disabled ? i : null, e.currentTarget) : undefined}
+        onPointerEnter={(e) => {
+          if (!it.disabled) {
+            if (top) setActiveIdx(i);
+            else setSubActiveIdx(i);
+          }
+          if (top) rest(parent && !it.disabled ? i : null, e.currentTarget);
+        }}
         onPointerDown={(e) => {
           e.preventDefault();
           if (it.disabled) return;

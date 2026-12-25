@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { useT } from "../useT";
 import type { DockviewPanelApi } from "dockview-react";
 import { PanelTitle } from "./PanelTitle";
 import { useDockOrientation } from "./useDockOrientation";
@@ -62,6 +63,7 @@ const claimSettingsUndo = claimUndoScope("settings");
  * gate, not something to smuggle into a panel commit.
  */
 export function PalettesPanel({ api }: { api: DockviewPanelApi }) {
+  const tr = useT();
   const wrapRef = useRef<HTMLDivElement>(null);
   const orientation = useDockOrientation(api, wrapRef);
 
@@ -333,7 +335,7 @@ export function PalettesPanel({ api }: { api: DockviewPanelApi }) {
               data-testid="pal-new"
               onClick={() => setCreating(true)}
             >
-              New palette
+              {tr("palettes.newPalette")}
             </button>
           </div>
 

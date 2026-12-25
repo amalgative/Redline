@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useT } from "./useT";
 import { moveInList, stepRotation, type CombineOptions, type CombineRotation } from "../engine/documents/combine";
 import { PdfJsRenderer } from "../engine/render/PdfJsRenderer";
 import { readPdfBytes } from "../ipc/commands";
@@ -45,6 +46,7 @@ const makeItem = (path: string, rotate: CombineRotation = 0): CombineItem => ({
 });
 
 export function CombineDialog({ open, files, busy, error, onPickFiles, onClose, onCombine }: Props) {
+  const tr = useT();
   const [items, setItems] = useState<CombineItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [previewPage, setPreviewPage] = useState(0);
@@ -184,9 +186,9 @@ export function CombineDialog({ open, files, busy, error, onPickFiles, onClose, 
 
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal modal-wide" role="dialog" aria-modal="true" aria-label="Combine PDFs" onClick={(e) => e.stopPropagation()}>
+      <div className="modal modal-wide" role="dialog" aria-modal="true" aria-label={tr("dlg.combine.title")} onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
-          <strong>Combine PDFs</strong>
+          <strong>{tr("dlg.combine.title")}</strong>
         </header>
         <div className="modal-body">
           <div className="combine-layout">
@@ -360,14 +362,14 @@ export function CombineDialog({ open, files, busy, error, onPickFiles, onClose, 
         </div>
         <footer className="modal-foot">
           <span className="spacer" />
-          <button className="tool" onClick={onClose} disabled={busy}>Cancel</button>
+          <button className="tool" onClick={onClose} disabled={busy}>{tr("submittal.cancel")}</button>
           <button
             className="btn"
             disabled={busy || items.length === 0}
-            title={busy ? "Combining PDFs…" : items.length === 0 ? "Add at least one PDF first" : undefined}
+            title={busy ? tr("dlg.combine.running") : items.length === 0 ? "Add at least one PDF first" : undefined}
             onClick={() => onCombine(items.map(({ path, rotate }) => ({ path, rotate })), { bookmarks, attachments, layers })}
           >
-            {busy ? "Combining…" : `Combine ${items.length || ""}`.trim()}
+            {busy ? tr("dlg.combine.running") : tr("dlg.combine.run", { count: items.length || "" }).trim()}
           </button>
         </footer>
       </div>

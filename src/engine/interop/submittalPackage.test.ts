@@ -16,6 +16,7 @@ import {
 const ENC = new TextEncoder();
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const DRAFT_SUBMITTAL = join(ROOT, "..", "Amalgative Draft", "src", "bim", "io", "submittalPackage.ts");
+const SEQ_SUBMITTAL = join(ROOT, "..", "Amalgative Sequence", "src", "io", "export", "submittalPackageZip.ts");
 
 test("parseSubmittalPackageZip parses Draft v0.9.25 submittal bundle with .amspec book", async () => {
   const manifest = {
@@ -116,5 +117,54 @@ test("submittalPackage entry names match Amalgative Draft when sibling repo is p
     "submittal-log.csv",
   ]) {
     assert.ok(draftSrc.includes(`"${name}"`), `Draft submittalPackage.ts missing entry "${name}"`);
+  }
+});
+
+test("parseSubmittalPackageZip parses Sequence v0.9.42 submittal bundle with finish schedule and PDFs", async () => {
+  const manifest = {
+    format: SUBMITTAL_PACKAGE_FORMAT,
+    version: SUBMITTAL_PACKAGE_VERSION,
+    generator: "amalgative-sequence",
+    projectName: "Harbor Lobby",
+    projectNumber: "SEQ-42",
+    generatedAt: "2026-12-24T15:00:00.000Z",
+    counts: { levels: 0, elements: 3, views: 2, sheets: 2, specItems: 1, takeoffGrandTotal: 4200 },
+  };
+  const zip = buildZip([
+    { name: "manifest.json", data: ENC.encode(JSON.stringify(manifest)) },
+    { name: "sheets-index.csv", data: ENC.encode("Number,Name,Viewports\nID-1,Lobby Board,1\n") },
+    { name: "submittal-log.csv", data: ENC.encode("Number,Title,Revision,Date,Status\nID-1,Lobby Board,A,2026-12-24,Open\n") },
+    { name: "finish-schedule.csv", data: ENC.encode("Key,Item\nF-1,Oak Slat Panel\n") },
+    { name: "transmittal-cover.pdf", data: ENC.encode("%PDF-1.4\n%stub\n") },
+    { name: "design-board-sheets.pdf", data: ENC.encode("%PDF-1.4\n%stub2\n") },
+  ]);
+  const parsed = await parseSubmittalPackageZip(zip);
+  assert.equal(parsed.manifest.generator, "amalgative-sequence");
+  assert.ok(parsed.finishScheduleCsv?.includes("Oak Slat Panel"));
+  assert.deepEqual(
+    parsed.bundledPdfs.map((p) => p.name),
+    ["design-board-sheets.pdf", "transmittal-cover.pdf"],
+  );
+  assert.match(formatSubmittalTransmittalNote(parsed), /Bundled PDFs: 2\./);
+  assert.match(formatSubmittalPackageForReview(parsed).text, /Finish Schedule:/);
+});
+
+test("submittalPackage entry names match Amalgative Sequence when sibling repo is present", (t) => {
+  if (!existsSync(SEQ_SUBMITTAL)) {
+    t.skip("Sibling Amalgative Sequence checkout not present (standalone CI)");
+    return;
+  }
+  const seqSrc = readFileSync(SEQ_SUBMITTAL, "utf8");
+  assert.match(seqSrc, new RegExp(`SEQUENCE_SUBMITTAL_PACKAGE_FORMAT\\s*=\\s*"${SUBMITTAL_PACKAGE_FORMAT}"`));
+  assert.match(seqSrc, new RegExp(`SEQUENCE_SUBMITTAL_PACKAGE_VERSION\\s*=\\s*${SUBMITTAL_PACKAGE_VERSION}\\b`));
+  for (const name of [
+    "manifest.json",
+    "sheets-index.csv",
+    "submittal-log.csv",
+    "finish-schedule.csv",
+    "transmittal-cover.pdf",
+    "design-board-sheets.pdf",
+  ]) {
+    assert.ok(seqSrc.includes(`"${name}"`), `Sequence submittalPackageZip.ts missing entry "${name}"`);
   }
 });

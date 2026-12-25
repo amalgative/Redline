@@ -1,4 +1,5 @@
 import { useLinksStore } from "../../state/linksStore";
+import { useT } from "../useT";
 import { PanelTitle } from "./PanelTitle";
 import { useSceneStore } from "../../state/sceneStore";
 import { useDocumentsStore } from "../../state/documentsStore";
@@ -60,6 +61,7 @@ import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
 type Mode = "recent" | "explorer" | "cloud";
 
 export function FolderPanel({ api }: { api: DockviewPanelApi }) {
+  const tr = useT();
   const wrapRef = useRef<HTMLDivElement>(null);
   useDockOrientation(api, wrapRef);
   const shell = useShell();
@@ -382,7 +384,7 @@ export function FolderPanel({ api }: { api: DockviewPanelApi }) {
                 className="pnl-inp"
                 type="text"
                 value={filter}
-                placeholder="Filter…"
+                placeholder={tr("folder.filterPlaceholder")}
                 aria-label="Filter recent files"
                 onChange={(e) => setFilter(e.target.value)}
               />

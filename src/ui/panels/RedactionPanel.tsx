@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "../useT";
 import type { DockviewPanelApi } from "dockview-react";
 import { PanelTitle } from "./PanelTitle";
 import { revealOnPage } from "../../engine/viewport/revealOnPage";
@@ -86,6 +87,7 @@ import { SearchRedact } from "./SearchRedact";
 type RedactionMark = Extract<Markup, { type: "redaction" }>;
 
 export function RedactionPanel({ api }: { api: DockviewPanelApi }) {
+  const tr = useT();
   const wrapRef = useRef<HTMLDivElement>(null);
   const orientation = useDockOrientation(api, wrapRef);
   const [menu, setMenu] = useState<{ x: number; y: number; mark: RedactionMarkup } | null>(null);
@@ -371,7 +373,7 @@ export function RedactionPanel({ api }: { api: DockviewPanelApi }) {
             disabled={busy}
             title="Remove all queued redaction marks (undoable)"
           >
-            Clear all
+            {tr("redact.clearAll")}
           </button>
         )}
       </div>
@@ -444,7 +446,7 @@ export function RedactionPanel({ api }: { api: DockviewPanelApi }) {
               {busy ? "Applying…" : `Purge ${burnMarks.length} now`}
             </button>
             <button className="tool" onClick={() => setConfirming(false)} disabled={busy}>
-              Cancel
+              {tr("redact.cancel")}
             </button>
           </div>
         </div>
