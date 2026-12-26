@@ -272,3 +272,71 @@ test("parseDraftPickupPackage and previewDraftPickupReconcile ingest Draft Wave 
   assert.equal(rec.patches[0]?.id, "m-a201-door");
   assert.equal(rec.patches[0]?.after.status, PICKUP_STATUS_BACK_CHECKED);
 });
+
+test("Record exportAnchorsToPickups round-trips cleanly preserving rec-anchor-* IDs without duplicating", () => {
+  const fromRecordRaw = JSON.stringify({
+    schema: "amalgative.redline.pickups.v1",
+    document: "Civic-Center.pdf",
+    exportedAt: "2026-12-26T00:00:00Z",
+    count: 1,
+    markups: [
+      {
+        id: "rec-anchor-a1",
+        kind: "callout",
+        author: "Amalgative Record",
+        subject: "A-201 · punch",
+        status: "For Pickup",
+        text: "Missing firestop at Grid C",
+        color: "#e11d48",
+        page: 2,
+        rect: [288, 388, 24, 24],
+      },
+    ],
+  });
+
+  const pkg = parseDraftPickupPackage(fromRecordRaw);
+  const first = previewDraftPickupReconcile([], pkg, { maxPage: 4 });
+  assert.equal(first.matched, 0);
+  assert.equal(first.createCount, 1);
+  const created = first.rows[0]?.createMarkup;
+  assert.ok(created);
+  assert.equal(created.id, "rec-anchor-a1");
+  assert.equal(created.page, 1); // 1-based page 2 -> 0-based page 1
+  assert.equal(created.type, "callout");
+  assert.equal(created.status, PICKUP_STATUS_FOR_PICKUP);
+  if (created.type === "callout") {
+    // [288, 388, 24, 24] normalized as [x, y, w, h] -> center (300, 400)
+    const tip = created.leaders[0]?.[1];
+    assert.deepEqual(tip, { x: 300, y: 400 });
+    assert.equal(created.content, "Missing firestop at Grid C");
+  }
+
+  // Re-importing updated anchor reconciles in place with zero duplicates.
+  const updatedRaw = JSON.stringify({
+    schema: "amalgative.redline.pickups.v1",
+    document: "Civic-Center.pdf",
+    exportedAt: "2026-12-26T01:00:00Z",
+    count: 1,
+    markups: [
+      {
+        id: "rec-anchor-a1",
+        kind: "callout",
+        author: "Amalgative Record",
+        subject: "A-201 · punch",
+        status: PICKUP_STATUS_BACK_CHECKED,
+        text: "Firestop installed and inspected",
+        color: "#e11d48",
+        page: 2,
+        rect: [288, 388, 24, 24],
+      },
+    ],
+  });
+  const second = previewDraftPickupReconcile([created], parseDraftPickupPackage(updatedRaw), { maxPage: 4 });
+  assert.equal(second.matched, 1);
+  assert.equal(second.createCount, 0);
+  assert.equal(second.changedCount, 1);
+  assert.equal(second.rows[0]?.matchBy, "id");
+  assert.equal(second.patches[0]?.id, "rec-anchor-a1");
+  assert.equal(second.patches[0]?.after.status, PICKUP_STATUS_BACK_CHECKED);
+  assert.equal((second.patches[0]?.after as { content?: string }).content, "Firestop installed and inspected");
+});

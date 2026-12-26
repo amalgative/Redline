@@ -267,3 +267,26 @@ test("parseCollabHandoffUrl unwraps a single-level ?open= wrapper URL", () => {
     null,
   );
 });
+
+test("parseCollabHandoffUrl preserves recordJob and workspace on /open/sign handoffs", () => {
+  const parsed = parseCollabHandoffUrl(
+    "https://collab.firm.example/open/sign?reqId=sr_1&signer=a%40b.com&token=srs_1&recordJob=job-42&workspace=ws-main",
+  );
+  assert.equal(parsed?.kind, "sign");
+  assert.equal(parsed?.reqId, "sr_1");
+  assert.equal(parsed?.signer, "a@b.com");
+  assert.equal(parsed?.token, "srs_1");
+  assert.equal(parsed?.recordJobId, "job-42");
+  assert.equal(parsed?.recordWorkspace, "ws-main");
+
+  const rebuilt = buildCollabHandoffUrls({
+    kind: "sign",
+    server: "https://collab.firm.example",
+    code: "",
+    reqId: "sr_1",
+    recordJobId: "job-42",
+    recordWorkspace: "ws-main",
+  });
+  assert.ok(rebuilt.webUrl.includes("recordJob=job-42"));
+  assert.ok(rebuilt.webUrl.includes("workspace=ws-main"));
+});

@@ -136,3 +136,47 @@ test("createServerSignRequest classifies Server v0.2.17 503 service disabled", a
     assert.match(res.message, /Service disabled on server \(redline\)/);
   }
 });
+
+test("postServerSignRequestEvent forwards signedSha256 and returns dischargeable completed envelope", async () => {
+  const signedSha = "c".repeat(64);
+  let sentBody: Record<string, unknown> = {};
+  const res = await postServerSignRequestEvent(
+    {
+      server: "https://s.example",
+      reqId: "sr-rec-1",
+      signerId: "sig-1",
+      action: "signed",
+      signedSha256: signedSha,
+      token: "srs_tok",
+    },
+    {
+      send: async (req) => {
+        sentBody = JSON.parse(String(req.body ?? "{}")) as Record<string, unknown>;
+        return jsonReply(200, {
+          envelope: {
+            schemaVersion: 1,
+            id: "sr-rec-1",
+            title: "CO Approval",
+            documentName: "co.pdf",
+            documentSha256: "a".repeat(64),
+            signedSha256: signedSha,
+            createdAt: 1,
+            createdBy: "Record",
+            routingOrder: "sequential",
+            signers: [{ id: "sig-1", order: 1, name: "Owner", email: "owner@example.com", role: "Owner", status: "signed" }],
+            fieldAssignments: [],
+            events: [],
+            status: "completed",
+          },
+          nextEligibleSignerIds: [],
+        });
+      },
+    },
+  );
+  assert.equal(res.ok, true);
+  assert.equal(sentBody.signedSha256, signedSha);
+  if (res.ok) {
+    assert.equal(res.value.envelope.status, "completed");
+    assert.equal(res.value.envelope.signedSha256, signedSha);
+  }
+});

@@ -1,4 +1,4 @@
-import { markupBounds, newId, type Markup } from "../scene/markup";
+import { DEFAULT_STYLE, markupBounds, newId, type CalloutMarkup, type Markup, type NoteMarkup, type RectangleMarkup } from "../scene/markup";
 
 export const PICKUP_STATUS_FOR_PICKUP = "For Pickup";
 export const PICKUP_STATUS_PICKED_UP = "Picked Up in Draft";
@@ -200,14 +200,99 @@ export function parseDraftPickupPackage(
   };
 }
 
-function itemCentroid(item: DraftPickupItem): { x: number; y: number } | null {
-  if (item.rect && item.rect.length === 4) {
-    return { x: (item.rect[0] + item.rect[2]) / 2, y: (item.rect[1] + item.rect[3]) / 2 };
+function isRecordPickupItem(item: DraftPickupItem): boolean {
+  return Boolean(item.id?.startsWith("rec-anchor-") || item.author === "Amalgative Record");
+}
+
+function normalizePickupRect(item: DraftPickupItem): [number, number, number, number] | null {
+  if (!item.rect || item.rect.length !== 4) return null;
+  const [a, b, c, d] = item.rect;
+  if (![a, b, c, d].every((n) => Number.isFinite(n))) return null;
+  // Record emits [x - 12, y - 12, 24, 24] (x, y, width, height) while Redline emits [minX, minY, maxX, maxY].
+  if (isRecordPickupItem(item) || (c > 0 && d > 0 && (c <= a || d <= b))) {
+    return [a, b, a + c, b + d];
   }
+  return [Math.min(a, c), Math.min(b, d), Math.max(a, c), Math.max(b, d)];
+}
+
+function normalizePickupPage(item: DraftPickupItem, maxPage?: number): number {
+  const raw = Number.isFinite(item.page) ? Math.trunc(item.page) : 0;
+  // Record's exportAnchorsToPickups emits 1-based sheet page numbers.
+  const zeroBased = isRecordPickupItem(item) && raw >= 1 ? raw - 1 : Math.max(0, raw);
+  if (maxPage !== undefined && maxPage >= 0) return Math.min(zeroBased, maxPage);
+  return zeroBased;
+}
+
+function itemCentroid(item: DraftPickupItem): { x: number; y: number } | null {
+  const r = normalizePickupRect(item);
+  if (r) return { x: (r[0] + r[2]) / 2, y: (r[1] + r[3]) / 2 };
   if (item.start && item.end) {
     return { x: (item.start.x + item.end.x) / 2, y: (item.start.y + item.end.y) / 2 };
   }
   return null;
+}
+
+/**
+ * Convert an incoming `.pickups.json` item (e.g. from Amalgative Record's
+ * `exportAnchorsToPickups`) into a live Redline markup while preserving `item.id`
+ * so subsequent imports reconcile in place without duplicating markups.
+ */
+export function pickupItemToMarkup(item: DraftPickupItem, opts?: { maxPage?: number }): Markup {
+  const id = item.id?.trim() || newId();
+  const page = normalizePickupPage(item, opts?.maxPage);
+  const r = normalizePickupRect(item) ?? [72, 72, 168, 120];
+  const minX = r[0];
+  const minY = r[1];
+  const maxX = r[2];
+  const maxY = r[3];
+  const width = Math.max(24, maxX - minX);
+  const height = Math.max(24, maxY - minY);
+  const strokeColor = item.color?.trim() || "#e11d48";
+  const now = Date.now();
+  const subject = item.subject?.trim() || (isRecordPickupItem(item) ? "Record Anchor" : "Pickup");
+  const status = item.status?.trim() || PICKUP_STATUS_FOR_PICKUP;
+  const text = item.text?.trim() || subject;
+  const base = {
+    ...DEFAULT_STYLE,
+    strokeColor,
+    id,
+    page,
+    author: item.author?.trim() || "Amalgative Record",
+    subject,
+    status,
+    ...(text ? { comments: text } : {}),
+    createdAt: now,
+    modifiedAt: now,
+    layerId: null,
+  };
+  if (item.kind === "note") {
+    return { ...base, type: "note", x: minX, y: minY, width, height, content: text, expanded: true } satisfies NoteMarkup;
+  }
+  if (item.kind === "rectangle" || item.kind === "cloud") {
+    return { ...base, type: "rectangle", x: minX, y: minY, width, height } satisfies RectangleMarkup;
+  }
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+  const boxX = maxX + 18;
+  const boxY = Math.max(0, minY - 12);
+  return {
+    ...base,
+    type: "callout",
+    x: boxX,
+    y: boxY,
+    width: Math.max(120, width),
+    height: Math.max(36, height),
+    content: text,
+    fontFamily: "Helvetica",
+    fontSize: 10,
+    textColor: strokeColor,
+    bold: false,
+    italic: false,
+    underline: false,
+    align: "left",
+    lineHeight: 1.25,
+    leaders: [[{ x: boxX, y: boxY + 18 }, { x: cx, y: cy }]],
+  } satisfies CalloutMarkup;
 }
 
 export interface DraftPickupPreviewRow {
@@ -221,6 +306,7 @@ export interface DraftPickupPreviewRow {
   readonly changed: boolean;
   readonly before: Partial<Markup> | null;
   readonly after: Partial<Markup> | null;
+  readonly createMarkup?: Markup | null;
 }
 
 export interface DraftPickupPreview {
@@ -230,17 +316,19 @@ export interface DraftPickupPreview {
   readonly changedCount: number;
   readonly unchangedCount: number;
   readonly unmatchedCount: number;
+  readonly createCount: number;
   readonly rows: readonly DraftPickupPreviewRow[];
   readonly patches: readonly { id: string; before: Partial<Markup>; after: Partial<Markup> }[];
 }
 
 /**
- * Preview per-markup status reconciliation from a Draft `.pickups.json` bundle
- * before applying undoable commands onto live Redline markups.
+ * Preview per-markup status reconciliation from a Draft or Record `.pickups.json`
+ * bundle before applying undoable commands onto live Redline markups.
  */
 export function previewDraftPickupReconcile(
   existing: readonly Markup[],
   pkg: DraftPickupPackage,
+  opts?: { maxPage?: number },
 ): DraftPickupPreview {
   const byId = new Map(existing.map((m) => [m.id, m]));
   const rows: DraftPickupPreviewRow[] = [];
@@ -249,8 +337,10 @@ export function previewDraftPickupReconcile(
   let changedCount = 0;
   let unchangedCount = 0;
   let unmatchedCount = 0;
+  let createCount = 0;
 
   pkg.markups.forEach((item, index) => {
+    const itemPage = normalizePickupPage(item, opts?.maxPage);
     let matchBy: "id" | "spatial" | "unmatched" = "unmatched";
     let target = item.id ? byId.get(item.id) : undefined;
     if (target) {
@@ -260,7 +350,7 @@ export function previewDraftPickupReconcile(
       const ic = itemCentroid(item);
       let bestDist = Infinity;
       for (const m of existing) {
-        if (m.page !== item.page || touched.has(m.id)) continue;
+        if (m.page !== itemPage || touched.has(m.id)) continue;
         const mSub = (m.subject ?? "").trim().toLowerCase();
         if (wantSub && mSub && wantSub !== mSub) continue;
         if (!ic) {
@@ -284,7 +374,7 @@ export function previewDraftPickupReconcile(
         matchBy = "spatial";
       } else if (wantSub) {
         target = existing.find((m) => {
-          if (m.page !== item.page || touched.has(m.id)) return false;
+          if (m.page !== itemPage || touched.has(m.id)) return false;
           const mSub = (m.subject ?? "").trim().toLowerCase();
           const mCom = (m.comments ?? "").trim().toLowerCase();
           return mSub === wantSub || mCom === wantSub;
@@ -298,17 +388,23 @@ export function previewDraftPickupReconcile(
 
     if (!target || touched.has(target.id)) {
       unmatchedCount++;
+      const canCreate = Boolean(item.id?.trim() || item.rect || (item.start && item.end) || item.vertices?.length);
+      const createMarkup = canCreate && !touched.has(item.id?.trim() ?? "") && !(item.id && byId.has(item.id))
+        ? pickupItemToMarkup(item, opts)
+        : null;
+      if (createMarkup) createCount++;
       rows.push({
         key: `pickup-${index}-${item.id ?? "u"}`,
         matchBy: "unmatched",
         markupId: null,
-        page: item.page ?? 0,
+        page: itemPage,
         subject: subj,
         currentStatus: "",
         incomingStatus,
         changed: false,
         before: null,
         after: null,
+        createMarkup,
       });
       return;
     }
@@ -316,21 +412,45 @@ export function previewDraftPickupReconcile(
     touched.add(target.id);
     matched++;
     const currentStatus = (target.status ?? "").trim();
-    const changed = Boolean(incomingStatus && incomingStatus !== currentStatus);
+    const incomingText = item.text?.trim();
+    const recordTextChanged = Boolean(
+      isRecordPickupItem(item) &&
+      incomingText &&
+      ("content" in target ? target.content !== incomingText : (target.comments ?? "") !== incomingText),
+    );
+    const statusChanged = Boolean(incomingStatus && incomingStatus !== currentStatus);
+    const changed = statusChanged || recordTextChanged;
     let before: Partial<Markup> | null = null;
     let after: Partial<Markup> | null = null;
 
     if (changed) {
       changedCount++;
       const beforeComments = target.comments ?? "";
-      const noteTag = `[Draft sync: ${incomingStatus}]`;
-      const afterComments = beforeComments.includes(noteTag)
-        ? beforeComments
-        : beforeComments.trim()
-          ? `${beforeComments.trim()} ${noteTag}`
-          : noteTag;
-      before = { status: target.status, comments: target.comments };
-      after = { status: incomingStatus, comments: afterComments };
+      let afterComments = beforeComments;
+      if (statusChanged) {
+        const noteTag = `[${isRecordPickupItem(item) ? "Record" : "Draft"} sync: ${incomingStatus}]`;
+        afterComments = beforeComments.includes(noteTag)
+          ? beforeComments
+          : beforeComments.trim()
+            ? `${beforeComments.trim()} ${noteTag}`
+            : noteTag;
+      }
+      if (recordTextChanged && incomingText) {
+        if ("content" in target) {
+          before = { status: target.status, comments: target.comments, content: target.content } as Partial<Markup>;
+          after = {
+            status: statusChanged ? incomingStatus : target.status,
+            comments: statusChanged ? afterComments : incomingText,
+            content: incomingText,
+          } as Partial<Markup>;
+        } else {
+          before = { status: target.status, comments: target.comments };
+          after = { status: statusChanged ? incomingStatus : target.status, comments: incomingText };
+        }
+      } else {
+        before = { status: target.status, comments: target.comments };
+        after = { status: incomingStatus, comments: afterComments };
+      }
     } else {
       unchangedCount++;
     }
@@ -346,6 +466,7 @@ export function previewDraftPickupReconcile(
       changed,
       before,
       after,
+      createMarkup: null,
     });
   });
 
@@ -362,6 +483,7 @@ export function previewDraftPickupReconcile(
     changedCount,
     unchangedCount,
     unmatchedCount,
+    createCount,
     rows,
     patches,
   };

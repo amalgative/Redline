@@ -8,6 +8,7 @@ import {
   nextEligibleSigners,
   parseSignatureRequestJson,
   recordSignerEvent,
+  signRequestCanDischarge,
   type RoutingOrder,
   type SigReqFieldAssignment,
   type SignatureRequestEnvelope,
@@ -26,10 +27,12 @@ import {
   postServerSignRequestEvent,
 } from "../ipc/signRequestsClient";
 import { currentAuthor } from "../state/authorStore";
-import { pickSaveAnyFile, pickSavePdf, writeFileBytes, hasTauri } from "../ipc/commands";
+import { pickSaveAnyFile, pickSavePdf, writeFileBytes, hasTauri, openSuiteUrl } from "../ipc/commands";
 import { bus } from "../ipc/bus";
 import { shareUrl } from "../ipc/planroomClient";
 import { buildCollabHandoffUrls, setPendingCollabHandoff } from "../engine/interop/collabHandoff";
+import { buildRecordJobDeepLink } from "../engine/interop/recordBridge";
+import { useProjectWorkspaceStore } from "../state/projectWorkspaceStore";
 import { currentPlanroomSession, sendPlanroomChat, usePlanroomStore } from "./planroomSession";
 import { useModalEscape } from "./useModalEscape";
 import { useT } from "./useT";
@@ -44,6 +47,8 @@ interface Props {
   initialServer?: string;
   initialCode?: string;
   initialFileId?: string;
+  initialRecordJobId?: string;
+  initialRecordWorkspace?: string;
   onDone: (msg: string) => void;
   onError: (msg: string) => void;
   onClose: () => void;
@@ -59,6 +64,8 @@ export function SignatureRequestDialog({
   initialServer,
   initialCode,
   initialFileId,
+  initialRecordJobId,
+  initialRecordWorkspace,
   onDone,
   onError,
   onClose,
@@ -115,7 +122,13 @@ export function SignatureRequestDialog({
       if (initialSignerToken) setInboundSignerToken(initialReqId, initialSignerToken);
       if (initialServer) {
         void fetchServerSignRequest(initialServer, initialReqId).then((res) => {
-          if (res.ok) upsertEnvelope(res.value.envelope);
+          if (res.ok) {
+            upsertEnvelope({
+              ...res.value.envelope,
+              ...(initialRecordJobId ? { recordJobId: initialRecordJobId } : {}),
+              ...(initialRecordWorkspace ? { recordWorkspace: initialRecordWorkspace } : {}),
+            });
+          }
         });
       }
     } else {
@@ -129,7 +142,7 @@ export function SignatureRequestDialog({
     } else {
       setWidgets([]);
     }
-  }, [open, pdfBytes, documentName, initialReqId, initialServer, initialSignerToken, planroomChat, syncFromChat, upsertEnvelope, setInboundSignerToken]);
+  }, [open, pdfBytes, documentName, initialReqId, initialServer, initialSignerToken, initialRecordJobId, initialRecordWorkspace, planroomChat, syncFromChat, upsertEnvelope, setInboundSignerToken]);
 
   if (!open) return null;
 
@@ -171,7 +184,13 @@ export function SignatureRequestDialog({
     }
   };
 
+  const projectManifest = useProjectWorkspaceStore((s) => s.manifest);
+  const projectRecordAsset = projectManifest?.assets.find((a) => a.kind === "record-doc");
+  const activeProjectRecordJobId =
+    projectRecordAsset?.roomId || projectRecordAsset?.code || projectRecordAsset?.id || undefined;
+
   const handleSignerAction = async (env: SignatureRequestEnvelope, signerId: string, action: SignerAction) => {
+    const signedSha256 = action === "signed" && pdfBytes ? await sha256Hex(pdfBytes) : undefined;
     if (env.server && serverInfos[serverBase(env.server)]?.signRequests?.enabled !== false && isServerServiceEnabled(serverInfos[serverBase(env.server)], "redline")) {
       const manageKey = manageKeys[env.id];
       const tok = signerTokens[env.id]?.[signerId] ?? inboundTokens[env.id];
@@ -182,12 +201,17 @@ export function SignatureRequestDialog({
           reqId: env.id,
           signerId,
           action,
+          ...(signedSha256 ? { signedSha256 } : {}),
           ...(tok ? { token: tok } : {}),
           ...(manageKey ? { manageKey } : {}),
           ...(bearer ? { bearerToken: bearer } : {}),
         });
         if (res.ok) {
-          upsertEnvelope(res.value.envelope);
+          upsertEnvelope({
+            ...res.value.envelope,
+            ...(env.recordJobId || initialRecordJobId ? { recordJobId: env.recordJobId || initialRecordJobId } : {}),
+            ...(env.recordWorkspace || initialRecordWorkspace ? { recordWorkspace: env.recordWorkspace || initialRecordWorkspace } : {}),
+          });
           if (currentPlanroomSession()) {
             void sendPlanroomChat(formatSigReqChatRecord(res.value.envelope), { tagCurrentPage: false });
           }
@@ -204,8 +228,8 @@ export function SignatureRequestDialog({
         }
       }
     }
-    const updated = recordSignerEvent(env, signerId, action);
-    recordEvent(env.id, signerId, action);
+    const updated = recordSignerEvent(env, signerId, action, undefined, Date.now(), signedSha256);
+    recordEvent(env.id, signerId, action, undefined, signedSha256);
     if (currentPlanroomSession()) {
       void sendPlanroomChat(formatSigReqChatRecord(updated), { tagCurrentPage: false });
     }
@@ -473,8 +497,23 @@ export function SignatureRequestDialog({
                 className="tool"
                 data-testid="sigreq-sign-now"
                 onClick={() => {
+                  const targetEnv = (initialReqId ? envelopes.find((e) => e.id === initialReqId) : undefined) ?? envelopes.find((e) => e.status !== "completed");
+                  const nextSigner = targetEnv ? nextEligibleSigners(targetEnv)[0] : undefined;
                   onClose();
-                  bus.emit("sign:open", {});
+                  bus.emit("sign:open", {
+                    ...(targetEnv
+                      ? {
+                          sigReqContext: {
+                            reqId: targetEnv.id,
+                            signerId: nextSigner?.id,
+                            server: targetEnv.server,
+                            signerEmail: initialSignerEmail ?? nextSigner?.email,
+                            recordJobId: targetEnv.recordJobId ?? initialRecordJobId,
+                            recordWorkspace: targetEnv.recordWorkspace ?? initialRecordWorkspace,
+                          },
+                        }
+                      : {}),
+                  });
                 }}
               >
                 {tr("sigreq.signNow")}
@@ -628,17 +667,29 @@ export function SignatureRequestDialog({
             <div style={{ display: "grid", gap: 8, maxHeight: 340, overflowY: "auto" }}>
               {envelopes.map((env) => {
                 const eligibleIds = new Set(nextEligibleSigners(env).map((s) => s.id));
+                const canDischarge = signRequestCanDischarge(env);
+                const linkedRecordJobId = env.recordJobId ?? initialRecordJobId ?? activeProjectRecordJobId;
+                const linkedRecordWorkspace = env.recordWorkspace ?? initialRecordWorkspace;
                 return (
                   <div className="sigreq-card" key={env.id} data-testid={`sigreq-env-${env.id}`}>
                     <div className="sigreq-row">
                       <strong>{env.title}</strong>
-                      <span className={`signoff-status signoff-status--${env.status === "completed" ? "approved" : "pending"}`}>
-                        {env.status}
+                      <span className="pnl-btnrow">
+                        {canDischarge && (
+                          <span className="signoff-status signoff-status--approved" data-testid="sigreq-ready-discharge">
+                            Ready to discharge
+                          </span>
+                        )}
+                        <span className={`signoff-status signoff-status--${env.status === "completed" ? "approved" : "pending"}`}>
+                          {env.status}
+                        </span>
                       </span>
                     </div>
                     <div className="hint">
                       {env.documentName} · {env.routingOrder} · SHA-256 {env.documentSha256.slice(0, 12)}…
+                      {env.signedSha256 ? ` · Signed SHA-256 ${env.signedSha256.slice(0, 12)}…` : ""}
                       {env.planroomCode ? ` · Plan Room ${env.planroomCode}` : ""}
+                      {linkedRecordJobId ? ` · Record Job ${linkedRecordJobId}` : ""}
                       {env.shareUrl ? " · Share link ready" : ""}
                     </div>
                     {env.signers.map((s) => {
@@ -665,6 +716,27 @@ export function SignatureRequestDialog({
                                 >
                                   Viewed
                                 </button>
+                                {pdfBytes && (
+                                  <button
+                                    type="button"
+                                    className="pnl-btn pnl-btn--sm"
+                                    onClick={() => {
+                                      onClose();
+                                      bus.emit("sign:open", {
+                                        sigReqContext: {
+                                          reqId: env.id,
+                                          signerId: s.id,
+                                          server: env.server,
+                                          signerEmail: s.email,
+                                          recordJobId: linkedRecordJobId,
+                                          recordWorkspace: linkedRecordWorkspace,
+                                        },
+                                      });
+                                    }}
+                                  >
+                                    Sign PDF…
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   className="pnl-btn pnl-btn--sm"
@@ -703,6 +775,23 @@ export function SignatureRequestDialog({
                       <button type="button" className="tool" disabled={busy} onClick={() => void exportEnvelopeJson(env)}>
                         Export .amsigreq.json…
                       </button>
+                      {linkedRecordJobId && (
+                        <button
+                          type="button"
+                          className="tool"
+                          data-testid="sigreq-open-record"
+                          onClick={() => {
+                            const link = buildRecordJobDeepLink(linkedRecordJobId, {
+                              server: env.server,
+                              workspace: linkedRecordWorkspace,
+                              label: env.title,
+                            });
+                            void openSuiteUrl(hasTauri() ? link.appUrl : (link.webOpenUrl || link.universalUrl));
+                          }}
+                        >
+                          Open in Record
+                        </button>
+                      )}
                       {env.server && (
                         <button
                           type="button"

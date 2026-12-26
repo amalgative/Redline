@@ -21,6 +21,10 @@ import { useRegistrationStore, TOTAL_POINTS } from "../state/registrationStore";
 import { alignmentTolerance, isNearIdentity } from "../engine/compare/registration";
 import { DEFAULT_CLOUD_STYLE, type CloudStyle } from "../engine/compare/compareMarkups";
 import type { RectangleMarkup } from "../engine/scene/markup";
+import { buildPlanroomRecordBlobRef, promoteDiffRegionsToRecordBundle, type DiffRegionInput } from "../engine/interop/recordBridge";
+import { hasTauri, pickSaveAnyFile, writeFileBytes } from "../ipc/commands";
+import { currentPlanroomSession, usePlanroomStore } from "./planroomSession";
+import { useSettingsStore } from "../state/settingsStore";
 import type { ComparePrefill } from "./shell/ShellContext";
 
 /**
@@ -276,6 +280,67 @@ export function CompareDocumentsDialog({
   const docOptions = documents.map((d) => ({ value: d.id, label: d.name }));
   const totals = summary ? summarize(summary) : null;
 
+  const exportDiffForRecord = async () => {
+    if (!summary || !revised) return;
+    const regions: DiffRegionInput[] = [];
+    for (const pg of summary.pages) {
+      for (const m of pg.markups) {
+        const sub = (m.subject ?? "").toLowerCase();
+        const kind: DiffRegionInput["kind"] = sub.includes("added")
+          ? "added"
+          : sub.includes("deleted") || sub.includes("removed")
+            ? "removed"
+            : "changed";
+        regions.push({
+          page: m.page,
+          kind,
+          rect: [m.x, m.y, m.x + m.width, m.y + m.height],
+        });
+      }
+    }
+    if (regions.length === 0) return;
+    const pr = currentPlanroomSession();
+    const prState = usePlanroomStore.getState();
+    const prEntry = pr ? Object.entries(prState.rooms).find(([, r]) => r.localDocId === revised.id) : undefined;
+    const prFile = prEntry ? prState.summary?.files.find((f) => f.fileId === prEntry[0]) : undefined;
+    const savedPr = pr
+      ? useSettingsStore.getState().settings.collab.planrooms.find((p) => p.planroomId === pr.planroomId)
+      : undefined;
+    const blobRef =
+      pr && prFile
+        ? buildPlanroomRecordBlobRef({
+            server: pr.base,
+            planroomId: pr.planroomId,
+            planroomCode: savedPr?.code,
+            fileId: prFile.fileId,
+            version: prFile.currentVersion,
+            fileName: prFile.name,
+            pdfSha256: prFile.pdfHash,
+            bytes: prFile.bytes,
+          })
+        : undefined;
+    const pkg = promoteDiffRegionsToRecordBundle(regions, {
+      documentName: revised.name,
+      ...(revisionTag.trim() ? { revision: revisionTag.trim() } : {}),
+      ...(blobRef ? { blobRef } : {}),
+    });
+    const json = JSON.stringify(pkg, null, 2);
+    const fileName = `${revised.name.replace(/\.pdf$/i, "")}-diff.record-issues.json`;
+    if (hasTauri()) {
+      const target = await pickSaveAnyFile(fileName);
+      if (!target) return;
+      await writeFileBytes(target, new TextEncoder().encode(json));
+    } else {
+      const blob = new Blob([json], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+  };
+
   return (
     <div className="modal-backdrop" onClick={running ? undefined : onClose}>
       <div
@@ -466,6 +531,18 @@ export function CompareDocumentsDialog({
                   ⚠ This dialog closes while you pick, because the canvas is behind it.
                 </p>
               )}
+              {totals && totals.total > 0 && (
+                <div className="pnl-btnrow" style={{ marginTop: 6 }}>
+                  <button
+                    type="button"
+                    className="tool"
+                    data-testid="compare-export-record"
+                    onClick={() => void exportDiffForRecord()}
+                  >
+                    Export Diff Regions for Record (.json)…
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -530,6 +607,18 @@ export function CompareDocumentsDialog({
                   {totals.skipped} {totals.skipped === 1 ? "page" : "pages"} could not be
                   rendered and {totals.skipped === 1 ? "was" : "were"} not compared.
                 </p>
+              )}
+              {totals && totals.total > 0 && (
+                <div className="pnl-btnrow" style={{ marginTop: 6 }}>
+                  <button
+                    type="button"
+                    className="tool"
+                    data-testid="compare-export-record"
+                    onClick={() => void exportDiffForRecord()}
+                  >
+                    Export Diff Regions for Record (.json)…
+                  </button>
+                </div>
               )}
             </div>
           )}

@@ -19,6 +19,10 @@ export interface CollabHandoffTarget {
   signer?: string;
   /** Optional per-signer token (`srs_...`) carried on `/open/sign` server links. */
   token?: string;
+  /** Optional linked Amalgative Record job ID carried on `/open/sign` handoffs. */
+  recordJobId?: string;
+  /** Optional linked Amalgative Record workspace ID carried on `/open/sign` handoffs. */
+  recordWorkspace?: string;
   /** Optional PKI relay path/hint carried by `amalgative://connect?url=...&pki=/pki`. */
   pki?: string;
   /** Optional collaboration role hint (e.g. "view" | "markup") carried on shared web links. */
@@ -99,7 +103,7 @@ export function buildServerResourceOpenUrl(
  * and an OS custom-scheme URL (`amalgative-redline://...`) for joining a Plan Room, Huddle, or Signing Request.
  */
 export function buildCollabHandoffUrls(
-  target: Pick<CollabHandoffTarget, "kind" | "server" | "code" | "fileId" | "page" | "markupId" | "pinId" | "reqId" | "signer" | "role" | "doc">,
+  target: Pick<CollabHandoffTarget, "kind" | "server" | "code" | "fileId" | "page" | "markupId" | "pinId" | "reqId" | "signer" | "role" | "doc" | "recordJobId" | "recordWorkspace">,
   webOrigin = DEFAULT_REDLINE_WEB_ORIGIN,
 ): { webUrl: string; appUrl: string } {
   const params = new URLSearchParams();
@@ -115,6 +119,8 @@ export function buildCollabHandoffUrls(
   if (target.signer?.trim()) params.set("signer", target.signer.trim());
   if (target.role === "view" || target.role === "markup") params.set("role", target.role);
   if (target.doc?.trim()) params.set("doc", target.doc.trim());
+  if (target.recordJobId?.trim()) params.set("recordJob", target.recordJobId.trim());
+  if (target.recordWorkspace?.trim()) params.set("workspace", target.recordWorkspace.trim());
   const qs = params.toString();
   const base = webOrigin.replace(/\/+$/, "");
   return {
@@ -164,6 +170,8 @@ function parseCollabHandoffUrlInner(rawUrl: string, depth: number): CollabHandof
     const reqId = params.get("reqId")?.trim() || undefined;
     const signer = params.get("signer")?.trim() || undefined;
     const token = params.get("token")?.trim() || undefined;
+    const recordJobId = (params.get("recordJob") || params.get("jobId") || params.get("job"))?.trim() || undefined;
+    const recordWorkspace = params.get("workspace")?.trim() || undefined;
     const pki = params.get("pki")?.trim() || undefined;
     const doc = params.get("doc")?.trim() || undefined;
     const rawRole = params.get("role")?.trim().toLowerCase();
@@ -199,6 +207,8 @@ function parseCollabHandoffUrlInner(rawUrl: string, depth: number): CollabHandof
             ...(rawIdParam ? { resourceId: rawIdParam } : {}),
             ...(signer ? { signer } : {}),
             ...(token ? { token } : {}),
+            ...(recordJobId ? { recordJobId } : {}),
+            ...(recordWorkspace ? { recordWorkspace } : {}),
             ...(doc || rawLabelParam ? { doc: doc || rawLabelParam } : {}),
           };
         }
@@ -332,6 +342,8 @@ function parseCollabHandoffUrlInner(rawUrl: string, depth: number): CollabHandof
       ...(finalReqId ? { reqId: finalReqId } : {}),
       ...(signer ? { signer } : {}),
       ...(token ? { token } : {}),
+      ...(recordJobId ? { recordJobId } : {}),
+      ...(recordWorkspace ? { recordWorkspace } : {}),
       ...(pki ? { pki } : {}),
       ...(role ? { role } : {}),
       ...(finalDoc ? { doc: finalDoc } : {}),
@@ -364,6 +376,10 @@ export function consumeCollabHandoffFromWindow(): CollabHandoffTarget | null {
     u.searchParams.delete("reqId");
     u.searchParams.delete("signer");
     u.searchParams.delete("token");
+    u.searchParams.delete("recordJob");
+    u.searchParams.delete("jobId");
+    u.searchParams.delete("job");
+    u.searchParams.delete("workspace");
     u.searchParams.delete("role");
     u.searchParams.delete("collab");
     u.searchParams.delete("kind");

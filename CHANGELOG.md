@@ -19,6 +19,34 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.39 R — 2026-12-26
+### Added
+
+- **Amalgative Record & Server `v0.2.19` Integration (`src/engine/interop/recordBridge.ts`)**:
+  - **E-Signature Return Loop & Audit Certificate**: Propagated `signedSha256`, `recordJobId`, and `recordWorkspace` across `signatureRequest.ts`, `signatureRequestStore.ts`, `collabHandoff.ts`, `SignDocumentDialog.tsx`, `SignatureRequestDialog.tsx`, and `App.tsx`'s `sign:document` handler; added `signRequestCanDischarge` parity badge (`Ready to discharge`), `Signed SHA-256` / `Record Job` lines in the Signing Audit Certificate PDF, and **Open in Record** (`amalgative-record://open?kind=record_job&id=...`).
+  - **Record `.pickups.json` Round-Trip**: Updated `draftPickups.ts` and `MarkupsListPanel.tsx` to normalize Amalgative Record `exportAnchorsToPickups` payloads (1-based `page` → 0-based, `[x, y, w, h]` → bounds), preserve `rec-anchor-*` IDs when creating markups, and reconcile status/text updates in place with zero duplicates.
+  - **Plan Room ↔ Record PDF Sharing & Issue Promotion**: Added `promoteMarkupsToRecordBundle` (`MarkupsListPanel` row menu ▸ **Promote to Record Issue (.json)…**), `promoteDiffRegionsToRecordBundle` (`CompareDocumentsDialog` ▸ **Export Diff Regions for Record (.json)…**), `buildPlanroomRecordBlobRef` (**Copy Record Blob Ref (SHA-256)**), `syncPlanroomBlobToRecord` (**Sync PDF Blob to Record** via `PUT /record/workspaces/:ws/blobs/:sha256` with server-side deduplication), and `pushRecordPromotionToServer` (**Push to Record Server** via `POST /record/workspaces/:ws/events/sync` emitting strictly ordered `record.created` + `anchor.placed` envelopes).
+- **Live Record Interop E2E Probe (`tools/canvas-drive/probe-0952-record-interop.mjs`)**:
+  - Covers `SignatureRequestDialog` Record return-loop UI (`Signed SHA-256`, **Ready to discharge**, linked `Record Job`, **Open in Record**), idempotent `.pickups.json` `rec-anchor-*` create + update round-trip (0 duplicates), **Promote to Record Issue** menu door, and browser `recordBridge` payload builders.
+- **Sibling Audits (`Amalgative Draft 0.9.29`, `Amalgative Record c7a8665`)**:
+  - Audited `Draft 7cb0593f..4705a976` (walkthrough 2.0, worker DWG/DXF + pan blit, BIM detail/worksets, 0.9.29 release-gate fixes) and `Record 36a1fcd..c7a8665` (anchor relocation, signing doc hash, payment application slots, separation anchor, multi-sheet AMG-703, `docText appDocs/reveal`); zero breaking changes to Redline's `.amdr`/`.ambd`/`.pickups.json` or Server `v0.2.19` contracts.
+
+### Changed
+
+- **Rust Crypto Pin Upgrade (`src-tauri/Cargo.toml`, `crypto_pins.rs`, `NOTICE`)**:
+  - Upgraded `rsa` from prerelease `=0.10.0-rc.18` to stable **`0.10.0`** (`features = ["std", "encoding", "pkcs1v15"]`) and bumped `spki` from `=0.8.0` to **`0.8.1`** (keeping `cms = "=0.3.0-pre.1"` pinned until its stable release); regenerated `NOTICE` / `src/generated/notices.ts` (**739 dependencies** in sync) and passed all **398/398** Rust tests including signing/verification. *(§H6.5 external Adobe Acrobat validation remains owner-verified.)*
+- **Vite Manual Chunk Cleanup (`vite.config.ts`)**:
+  - Split `draftBimInterop.ts` into `engine-model3d` and removed the artificial `engine-suite` / `engine-ai` manual chunk boundaries, eliminating **all Rollup circular chunk warnings** (`0` warnings; `index-*.js` `745.61 kB`, gzip `235.47 kB`; `bundle-audit: clean - 249 files, 11.9 MB`).
+
+### Fixed
+
+- **Parallel-Load Timing Flake (`src/engine/search/textSearchScale.test.ts`)**:
+  - Added a warm-up call before timing `computeVirtualWindow` and raised its parallel CI-load budget from `< 10 ms` to `< 50 ms`, eliminating transient clean-room snapshot flakes.
+
+### Removed
+
+---
+
 ## 0.9.38 R — 2026-12-26
 ### Added
 

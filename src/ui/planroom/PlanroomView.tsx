@@ -15,7 +15,10 @@ import { useState } from "react";
 import { create } from "zustand";
 import { bus } from "../../ipc/bus";
 import { useSettingsStore } from "../../state/settingsStore";
-import { useServerAuthStore } from "../../state/serverAuthStore";
+import { useServerAuthStore, tokenForServer } from "../../state/serverAuthStore";
+import { isServerServiceEnabled } from "../../ipc/serverAuthClient";
+import { buildPlanroomRecordBlobRef, syncPlanroomBlobToRecord } from "../../engine/interop/recordBridge";
+import { docRegistry } from "../../engine/documents/registry";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { confirmAction } from "../../state/confirmStore";
 import { hasTauri, openSuiteUrl, pickSaveAnyFile, pickSavePdf, writeFileBytes } from "../../ipc/commands";
@@ -394,6 +397,34 @@ function OpenPlanroom() {
       ...(rooms[f.fileId] && chatSupported ? [{ label: "Push Pickups to Draft", onClick: () => void pushPickupsToDraft(f) }] : []),
       ...(rooms[f.fileId] && chatSupported ? [{ label: "Post Pickup Summary to Chat", onClick: () => void postFilePickupSummary(f) }] : []),
       { label: "Open in Amalgative Draft…", onClick: () => void openFileInDraft(f) },
+      {
+        label: "Copy Record Blob Ref (SHA-256)",
+        onClick: () => {
+          const saved = useSettingsStore
+            .getState()
+            .settings.collab.planrooms.find((p) => p.planroomId === summary.planroomId);
+          const ref = buildPlanroomRecordBlobRef({
+            server: session.base,
+            planroomId: summary.planroomId,
+            planroomCode: saved?.code,
+            fileId: f.fileId,
+            version: f.currentVersion,
+            fileName: f.name,
+            pdfSha256: f.pdfHash,
+            bytes: f.bytes,
+          });
+          void navigator.clipboard?.writeText(JSON.stringify(ref, null, 2));
+          setNote(`Copied Record BlobRef for ${f.name} (SHA-256 ${f.pdfHash.slice(0, 12)}…).`);
+        },
+      },
+      ...(isServerServiceEnabled(useServerAuthStore.getState().infos[session.base], "record")
+        ? [
+            {
+              label: "Sync PDF Blob to Record",
+              onClick: () => void syncFileBlobToRecord(f),
+            },
+          ]
+        : []),
       { label: "Download a copy…", onClick: () => void download(f.fileId, f.name).then(setNote) },
       ...(may("share") ? [{ label: "Share a link…", onClick: () => openPlanroomDialog({ kind: "share", fileId: f.fileId }) }] : []),
       ...(() => {
@@ -438,6 +469,41 @@ function OpenPlanroom() {
       ] : []),
       ...(may("deleteFile") ? [{ label: "Delete…", onClick: () => void del(f) }] : []),
     ];
+  };
+
+  const syncFileBlobToRecord = async (f: PlanroomFileSummary) => {
+    try {
+      const openDocId = usePlanroomStore.getState().rooms[f.fileId]?.localDocId;
+      const openBytes = openDocId ? docRegistry.get(openDocId)?.pdfBytes : null;
+      let bytes: Uint8Array | null = openBytes ? new Uint8Array(openBytes) : null;
+      if (!bytes) {
+        const fetched = await fetchVersionBytes(f.fileId, f.currentVersion);
+        if (fetched.ok) bytes = new Uint8Array(fetched.bytes);
+      }
+      if (!bytes) {
+        setNote(`Could not read bytes for ${f.name} to sync to Record.`);
+        return;
+      }
+      const res = await syncPlanroomBlobToRecord({
+        server: session.base,
+        workspace: summary.planroomId,
+        sha256: f.pdfHash,
+        bytes,
+        fileName: f.name,
+        bearerToken: tokenForServer(session.base) ?? undefined,
+      });
+      if (!res.ok) {
+        setNote(`Record blob sync failed: ${res.error}`);
+        return;
+      }
+      setNote(
+        res.alreadyStored
+          ? `Blob already stored in Record workspace "${summary.planroomId}" (0 bytes re-uploaded).`
+          : `Synced ${f.name} to Record workspace "${summary.planroomId}" (SHA-256 ${res.etag.slice(0, 12)}…).`,
+      );
+    } catch (e) {
+      setNote(`Record blob sync failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
   };
 
   const backCheckPickups = async (f: PlanroomFileSummary) => {

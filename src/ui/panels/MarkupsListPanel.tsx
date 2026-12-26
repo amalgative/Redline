@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { revealOnPage } from "../../engine/viewport/revealOnPage";
 import { markupBounds, type Markup } from "../../engine/scene/markup";
-import { DeleteMarkupsCommand, ModifyMarkupsCommand, ReorderMarkupsCommand } from "../../engine/commands/markupCommands";
+import { AddMarkupsCommand, DeleteMarkupsCommand, ModifyMarkupsCommand, ReorderMarkupsCommand } from "../../engine/commands/markupCommands";
 import { AssignMarkupsToLayerCommand } from "../../engine/commands/layerCommands";
 import { effectiveLocked, layerMap } from "../../engine/scene/layer";
 import { conductor } from "../../engine/conductor/conductor";
@@ -58,6 +58,9 @@ import {
   previewDraftPickupReconcile,
   type DraftPickupPreview,
 } from "../../engine/interop/draftPickups";
+import { buildPlanroomRecordBlobRef, promoteMarkupsToRecordBundle, pushRecordPromotionToServer } from "../../engine/interop/recordBridge";
+import { useServerAuthStore, tokenForServer } from "../../state/serverAuthStore";
+import { isServerServiceEnabled } from "../../ipc/serverAuthClient";
 import { hasTauri, openSuiteUrl, pickBinaryFile, pickSaveAnyFile, readFileBytes, writeFileBytes } from "../../ipc/commands";
 import { requestFilePath } from "../common/fileDialogRequest";
 import { useAppStore } from "../../state/store";
@@ -780,25 +783,128 @@ export function MarkupsListPanel() {
     }
   };
 
+  const activePlanroomBlobRef = () => {
+    if (!activeDocId) return undefined;
+    const pr = currentPlanroomSession();
+    if (!pr) return undefined;
+    const prState = usePlanroomStore.getState();
+    const entry = Object.entries(prState.rooms).find(([, r]) => r.localDocId === activeDocId);
+    if (!entry) return undefined;
+    const [fileId] = entry;
+    const file = prState.summary?.files.find((f) => f.fileId === fileId);
+    if (!file) return undefined;
+    const saved = useSettingsStore.getState().settings.collab.planrooms.find((p) => p.planroomId === pr.planroomId);
+    return buildPlanroomRecordBlobRef({
+      server: pr.base,
+      planroomId: pr.planroomId,
+      planroomCode: saved?.code,
+      fileId: file.fileId,
+      version: file.currentVersion,
+      fileName: file.name,
+      pdfSha256: file.pdfHash,
+      bytes: file.bytes,
+    });
+  };
+
+  const promoteMarkupsToRecord = async (targets: readonly Markup[]) => {
+    if (!activeDocId || targets.length === 0) return;
+    try {
+      const rt = docRegistry.get(activeDocId);
+      const docMeta = useDocumentsStore.getState().documents.find((d) => d.id === activeDocId);
+      const docName = docMeta?.name ?? "document.pdf";
+      const pageCount = docMeta?.pageCount ?? rt?.pageLabels?.length ?? 0;
+      const pageLabels = Array.from({ length: pageCount }, (_, i) => resolvePageLabel(activeDocId, i, rt?.pageLabels));
+      const blobRef = activePlanroomBlobRef();
+      const pkg = promoteMarkupsToRecordBundle(targets, {
+        documentName: docName,
+        pageLabels,
+        ...(blobRef ? { blobRef } : {}),
+      });
+      const json = JSON.stringify(pkg, null, 2);
+      const fileName = `${docName.replace(/\.pdf$/i, "")}.record-issues.json`;
+      if (hasTauri()) {
+        const target = await pickSaveAnyFile(fileName);
+        if (!target) return;
+        await writeFileBytes(target, new TextEncoder().encode(json));
+      } else {
+        const blob = new Blob([json], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = fileName;
+        a.click();
+        URL.revokeObjectURL(url);
+      }
+      useAppStore.getState().setNotice(
+        `Exported ${pkg.count} Record issue${pkg.count === 1 ? "" : "s"} to ${fileName}${blobRef ? ` (SHA-256 ${blobRef.sha256.slice(0, 12)}… attached)` : ""}.`,
+      );
+    } catch (e) {
+      useAppStore.getState().setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const pushMarkupsToRecordServer = async (targets: readonly Markup[]) => {
+    const pr = currentPlanroomSession();
+    if (!activeDocId || !pr || targets.length === 0) return;
+    try {
+      const rt = docRegistry.get(activeDocId);
+      const docMeta = useDocumentsStore.getState().documents.find((d) => d.id === activeDocId);
+      const docName = docMeta?.name ?? "document.pdf";
+      const pageCount = docMeta?.pageCount ?? rt?.pageLabels?.length ?? 0;
+      const pageLabels = Array.from({ length: pageCount }, (_, i) => resolvePageLabel(activeDocId, i, rt?.pageLabels));
+      const blobRef = activePlanroomBlobRef();
+      const pkg = promoteMarkupsToRecordBundle(targets, {
+        documentName: docName,
+        pageLabels,
+        ...(blobRef ? { blobRef } : {}),
+      });
+      const res = await pushRecordPromotionToServer({
+        server: pr.base,
+        workspace: pr.planroomId,
+        pkg,
+        actor: currentAuthor(),
+        bearerToken: tokenForServer(pr.base) ?? undefined,
+      });
+      if (!res.ok) {
+        useAppStore.getState().setError(`Record push failed: ${res.error}`);
+        return;
+      }
+      useAppStore.getState().setNotice(
+        `Pushed ${pkg.count} issue${pkg.count === 1 ? "" : "s"} (${res.accepted} event${res.accepted === 1 ? "" : "s"}) to Record workspace ${pr.planroomId}.`,
+      );
+    } catch (e) {
+      useAppStore.getState().setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   const applyPendingPickups = () => {
     if (!activeDocId || !pendingPickupPreview) return;
     const { preview, selectedKeys } = pendingPickupPreview;
     const byId = new Map(markups.map((m) => [m.id, m]));
     const before: Markup[] = [];
     const after: Markup[] = [];
+    const toCreate: Markup[] = [];
     for (const r of preview.rows) {
-      if (!r.changed || !r.markupId || !r.after || !selectedKeys.has(r.key)) continue;
-      const orig = byId.get(r.markupId);
-      if (!orig) continue;
-      before.push(orig);
-      after.push({ ...orig, ...(r.after as Partial<Markup>) } as Markup);
+      if (!selectedKeys.has(r.key)) continue;
+      if (r.changed && r.markupId && r.after) {
+        const orig = byId.get(r.markupId);
+        if (!orig) continue;
+        before.push(orig);
+        after.push({ ...orig, ...(r.after as Partial<Markup>) } as Markup);
+      } else if (!r.markupId && r.createMarkup && !byId.has(r.createMarkup.id)) {
+        toCreate.push(r.createMarkup);
+        byId.set(r.createMarkup.id, r.createMarkup);
+      }
+    }
+    if (toCreate.length > 0) {
+      history.execute(new AddMarkupsCommand(activeDocId, toCreate));
     }
     if (before.length > 0) {
       history.execute(new ModifyMarkupsCommand(activeDocId, before, after));
     }
     setPendingPickupPreview(null);
     useAppStore.getState().setNotice(
-      `Reconciled ${preview.matched} Draft pickup${preview.matched === 1 ? "" : "s"} (${before.length} status update${before.length === 1 ? "" : "s"}${preview.unmatchedCount ? `, ${preview.unmatchedCount} unmatched` : ""}).`,
+      `Reconciled ${preview.matched} pickup${preview.matched === 1 ? "" : "s"} (${before.length} updated${toCreate.length ? `, ${toCreate.length} added` : ""}${preview.unmatchedCount > toCreate.length ? `, ${preview.unmatchedCount - toCreate.length} unmatched` : ""}).`,
     );
   };
 
@@ -809,7 +915,7 @@ export function MarkupsListPanel() {
       if (hasTauri()) {
         const picked = await requestFilePath({
           mode: "open",
-          title: "Import Draft Pickups (.json)",
+          title: "Import Draft / Record Pickups (.json)",
           formats: [{ label: "JSON", extensions: ["json"] }],
         });
         if (!picked) return;
@@ -824,9 +930,9 @@ export function MarkupsListPanel() {
       const pageCount = docMeta?.pageCount ?? rt?.pageLabels?.length ?? 0;
       const pageLabels = Array.from({ length: pageCount }, (_, i) => resolvePageLabel(activeDocId, i, rt?.pageLabels));
       const pkg = parseDraftPickupPackage(raw, { pageLabels });
-      const preview = previewDraftPickupReconcile(markups, pkg);
+      const preview = previewDraftPickupReconcile(markups, pkg, { maxPage: Math.max(0, pageCount - 1) });
       const selectedKeys = new Set(
-        preview.rows.filter((r) => r.changed && r.markupId).map((r) => r.key),
+        preview.rows.filter((r) => (r.changed && r.markupId) || r.createMarkup).map((r) => r.key),
       );
       setPendingPickupPreview({ preview, selectedKeys });
     } catch (e) {
@@ -903,6 +1009,30 @@ export function MarkupsListPanel() {
     } catch (e) {
       useAppStore.getState().setError(e instanceof Error ? e.message : String(e));
     }
+  };
+
+  const suiteRowMenuItems = (
+    m: Markup,
+    targets: () => Markup[],
+    suffix: string,
+    anyLocked: boolean,
+  ): ContextMenuItem[] => {
+    const pr = currentPlanroomSession();
+    const canPushRecord = Boolean(
+      pr && isServerServiceEnabled(useServerAuthStore.getState().infos[pr.base], "record"),
+    );
+    return [
+      { label: `Mark “For Pickup”${suffix}`, separatorBefore: true, onClick: () => rowMenuDeps.setStatus(targets(), PICKUP_STATUS_FOR_PICKUP), disabled: anyLocked },
+      { label: `Mark “Back-Checked”${suffix}`, onClick: () => rowMenuDeps.setStatus(targets(), PICKUP_STATUS_BACK_CHECKED), disabled: anyLocked },
+      { label: "Send to Sequence…", separatorBefore: true, onClick: () => sendMarkupToSequence(m), disabled: !activeDocId },
+      { label: `Promote to Record Issue${suffix} (.json)…`, onClick: () => void promoteMarkupsToRecord(targets()), disabled: !activeDocId },
+      ...(canPushRecord
+        ? [{ label: `Push to Record Server${suffix}`, onClick: () => void pushMarkupsToRecordServer(targets()), disabled: !activeDocId }]
+        : []),
+      { label: "Open in Draft…", onClick: () => void openMarkupInDraft(m), disabled: !activeDocId },
+      { label: "Copy Deep Link", onClick: () => void copyMarkupDeepLink(m), disabled: !activeDocId },
+      { label: "Export Open Pickups for Draft (.json)…", onClick: () => void exportPickupsJson(true), disabled: !activeDocId || markups.length === 0 },
+    ];
   };
 
   /**
@@ -993,12 +1123,7 @@ export function MarkupsListPanel() {
         label: (m.locked ? "Unlock" : "Lock") + suffix,
         onClick: () => patchAll({ locked: !m.locked }),
       },
-      { label: `Mark “For Pickup”${suffix}`, separatorBefore: true, onClick: () => rowMenuDeps.setStatus(targets(), PICKUP_STATUS_FOR_PICKUP), disabled: anyLocked },
-      { label: `Mark “Back-Checked”${suffix}`, onClick: () => rowMenuDeps.setStatus(targets(), PICKUP_STATUS_BACK_CHECKED), disabled: anyLocked },
-      { label: "Send to Sequence…", separatorBefore: true, onClick: () => sendMarkupToSequence(m), disabled: !activeDocId },
-      { label: "Open in Draft…", onClick: () => void openMarkupInDraft(m), disabled: !activeDocId },
-      { label: "Copy Deep Link", onClick: () => void copyMarkupDeepLink(m), disabled: !activeDocId },
-      { label: "Export Open Pickups for Draft (.json)…", onClick: () => void exportPickupsJson(true), disabled: !activeDocId || markups.length === 0 },
+      ...suiteRowMenuItems(m, targets, suffix, anyLocked),
     ];
   };
 
@@ -1442,7 +1567,7 @@ export function MarkupsListPanel() {
       },
     ),
     uiItem(
-      "Import Draft Pickups (.json)…",
+      "Import Draft / Record Pickups (.json)…",
       "interop import of updated pickup statuses from Amalgative Draft — panel import, not a conductor action",
       () => void importPickupsJson(),
       {
@@ -1758,9 +1883,12 @@ export function MarkupsListPanel() {
         <div className="mk-pickup-preview" data-testid="draft-pickup-preview">
           <div className="mk-pickup-preview-head">
             <span>
-              <strong>Draft Pickups Preview:</strong> {pendingPickupPreview.preview.matched} matched ·{" "}
+              <strong>Pickups Preview:</strong> {pendingPickupPreview.preview.matched} matched ·{" "}
               {pendingPickupPreview.preview.changedCount} changed
-              {pendingPickupPreview.preview.unmatchedCount ? ` · ${pendingPickupPreview.preview.unmatchedCount} unmatched` : ""}
+              {pendingPickupPreview.preview.createCount ? ` · ${pendingPickupPreview.preview.createCount} new` : ""}
+              {pendingPickupPreview.preview.unmatchedCount > pendingPickupPreview.preview.createCount
+                ? ` · ${pendingPickupPreview.preview.unmatchedCount - pendingPickupPreview.preview.createCount} unmatched`
+                : ""}
             </span>
             <span className="mk-pickup-preview-actions">
               <button
@@ -1787,7 +1915,7 @@ export function MarkupsListPanel() {
               <label key={r.key} className="mk-pickup-preview-row">
                 <input
                   type="checkbox"
-                  disabled={!r.changed || !r.markupId}
+                  disabled={!((r.changed && r.markupId) || r.createMarkup)}
                   checked={pendingPickupPreview.selectedKeys.has(r.key)}
                   onChange={(e) => {
                     const next = new Set(pendingPickupPreview.selectedKeys);
@@ -1798,7 +1926,7 @@ export function MarkupsListPanel() {
                 />
                 <span>p.{r.page + 1}</span>
                 <span className={`mk-pickup-badge mk-pickup-badge--${r.matchBy}`}>
-                  {r.matchBy === "id" ? "ID" : r.matchBy === "spatial" ? "Spatial" : "Unmatched"}
+                  {r.matchBy === "id" ? "ID" : r.matchBy === "spatial" ? "Spatial" : r.createMarkup ? "New" : "Unmatched"}
                 </span>
                 <span>{r.subject}</span>
                 <span className="pnl-sub">

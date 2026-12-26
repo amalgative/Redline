@@ -940,6 +940,8 @@ export default function App() {
     server?: string;
     code?: string;
     fileId?: string;
+    recordJobId?: string;
+    recordWorkspace?: string;
   } | null>(null);
   const [submittalOpen, setSubmittalOpen] = useState(false);
   const [submittalMode, setSubmittalMode] = useState<"submittal" | "om-turnover">("submittal");
@@ -3401,6 +3403,8 @@ export default function App() {
               server: handoff.server || undefined,
               code: handoff.code || undefined,
               fileId: handoff.fileId,
+              recordJobId: handoff.recordJobId,
+              recordWorkspace: handoff.recordWorkspace,
             });
           } else if (handoff.kind === "punch" && (!handoff.server || !handoff.code)) {
             bus.emit("panel:open", { id: "flags" });
@@ -4295,6 +4299,58 @@ export default function App() {
             setNotice(
               `${e.certify ? "Certified" : "Signed"} — written to ${e.outputPath.split(/[\\/]/).pop() ?? e.outputPath}`,
             );
+            if (e.sigReqContext?.reqId) {
+              void (async () => {
+                try {
+                  const [{ sha256Hex }, { useSignatureRequestStore }, { nextEligibleSigners }, { postServerSignRequestEvent }, { tokenForServer }] = await Promise.all([
+                    import("../ipc/huddleClient"),
+                    import("../state/signatureRequestStore"),
+                    import("../engine/sign/signatureRequest"),
+                    import("../ipc/signRequestsClient"),
+                    import("../state/serverAuthStore"),
+                  ]);
+                  const rawSigned = signedBytes ?? (hasTauri() ? new Uint8Array(await readFileBytes(e.outputPath)) : null);
+                  const signedSha256 = rawSigned ? await sha256Hex(rawSigned) : undefined;
+                  const store = useSignatureRequestStore.getState();
+                  const env = store.envelopes.find((x) => x.id === e.sigReqContext!.reqId);
+                  if (!env) return;
+                  const signerId =
+                    e.sigReqContext!.signerId ||
+                    (e.sigReqContext!.signerEmail
+                      ? env.signers.find((s) => s.email.toLowerCase() === e.sigReqContext!.signerEmail!.toLowerCase())?.id
+                      : undefined) ||
+                    nextEligibleSigners(env)[0]?.id;
+                  if (!signerId) return;
+                  const targetServer = env.server || e.sigReqContext!.server;
+                  const manageKey = store.manageKeys[env.id];
+                  const tok = store.signerTokens[env.id]?.[signerId] ?? store.inboundTokens[env.id];
+                  const bearer = targetServer ? (tokenForServer(targetServer) ?? undefined) : undefined;
+                  if (targetServer && (manageKey || tok || bearer)) {
+                    const res = await postServerSignRequestEvent({
+                      server: targetServer,
+                      reqId: env.id,
+                      signerId,
+                      action: "signed",
+                      ...(signedSha256 ? { signedSha256 } : {}),
+                      ...(tok ? { token: tok } : {}),
+                      ...(manageKey ? { manageKey } : {}),
+                      ...(bearer ? { bearerToken: bearer } : {}),
+                    });
+                    if (res.ok) {
+                      store.upsertEnvelope({
+                        ...res.value.envelope,
+                        ...(e.sigReqContext!.recordJobId ? { recordJobId: e.sigReqContext!.recordJobId } : {}),
+                        ...(e.sigReqContext!.recordWorkspace ? { recordWorkspace: e.sigReqContext!.recordWorkspace } : {}),
+                      });
+                      return;
+                    }
+                  }
+                  store.recordEvent(env.id, signerId, "signed", "Cryptographically signed in Redline", signedSha256);
+                } catch {
+                  /* best-effort envelope completion sync; PDF signature already succeeded */
+                }
+              })();
+            }
             e.onDone?.(null);
             let openedId: string | null = null;
             if (e.openAfter !== false) {
@@ -5101,6 +5157,8 @@ export default function App() {
           server: handoff.server || undefined,
           code: handoff.code || undefined,
           fileId: handoff.fileId,
+          recordJobId: handoff.recordJobId,
+          recordWorkspace: handoff.recordWorkspace,
         });
       } else if (handoff.kind === "punch" && (!handoff.server || !handoff.code)) {
         if (!api.getPanel("flags")) togglePanel("flags");
@@ -5359,6 +5417,8 @@ export default function App() {
               initialServer={sigReqOpen.server}
               initialCode={sigReqOpen.code}
               initialFileId={sigReqOpen.fileId}
+              initialRecordJobId={sigReqOpen.recordJobId}
+              initialRecordWorkspace={sigReqOpen.recordWorkspace}
               onDone={(m) => setNotice(m)}
               onError={(m) => setError(m)}
               onClose={() => setSigReqOpen(null)}

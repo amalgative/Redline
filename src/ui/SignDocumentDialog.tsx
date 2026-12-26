@@ -388,6 +388,7 @@ export function SignDocumentDialog({
         targetField: fld,
         appearance: appearancePayload,
         openAfter: true,
+        ...(request?.sigReqContext ? { sigReqContext: request.sigReqContext } : {}),
         onDone: (err) => {
           if (!mountedRef.current) return;
           setBusy(false);

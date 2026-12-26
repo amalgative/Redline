@@ -243,6 +243,15 @@ export type AppEvents = {
     appearance?: import("./commands").SignAppearancePayload;
     /** Open the newly written signed PDF automatically (default true). */
     openAfter?: boolean;
+    /** Optional signing-request envelope context so completion records `signedSha256`. */
+    sigReqContext?: {
+      reqId: string;
+      signerId?: string;
+      server?: string;
+      signerEmail?: string;
+      recordJobId?: string;
+      recordWorkspace?: string;
+    };
     /** Callback invoked once signing completes or fails, keeping the dialog able to surface errors. */
     onDone?: (error: string | null) => void;
   };
@@ -251,6 +260,14 @@ export type AppEvents = {
     targetField?: string;
     placement?: { page: number; rect: [number, number, number, number]; visualSize?: { w: number; h: number } };
     certify?: boolean;
+    sigReqContext?: {
+      reqId: string;
+      signerId?: string;
+      server?: string;
+      signerEmail?: string;
+      recordJobId?: string;
+      recordWorkspace?: string;
+    };
   };
   /** Open the Manage Digital IDs / Trusted Certificates / Appearances modal. */
   "digitalIds:manage": Record<string, never>;
@@ -536,6 +553,8 @@ export type AppEvents = {
     server?: string;
     code?: string;
     fileId?: string;
+    recordJobId?: string;
+    recordWorkspace?: string;
   };
   /** Push a live 4D ScheduleStatusDocument (e.g. from Sequence Punch sync) into the 3D Model panel. */
   "model3d:apply4dSchedule": {

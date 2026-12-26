@@ -12,6 +12,7 @@ import {
   parseSigReqFromChatMessages,
   parseSignatureRequestJson,
   recordSignerEvent,
+  signRequestCanDischarge,
 } from "./signatureRequest.ts";
 
 describe("Multi-Signer E-Signature Requests", () => {
@@ -105,5 +106,50 @@ describe("Multi-Signer E-Signature Requests", () => {
     assert.ok(decoded);
     assert.equal(decoded.id, merged.id);
     assert.equal(decoded.fileId, "file-9");
+  });
+
+  it("tracks signedSha256 and recordJobId across events/merge and matches Record signRequestCanDischarge", async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage([612, 792]);
+    const pdfBytes = await doc.save();
+    const signedHash = "f".repeat(64);
+
+    const env = await createSignatureRequest({
+      title: "CO #7 Approval",
+      documentName: "CO-7.pdf",
+      pdfBytes,
+      createdBy: "Record",
+      routingOrder: "sequential",
+      signers: [
+        { name: "GC", email: "gc@example.com", role: "GC" },
+        { name: "Owner", email: "owner@example.com", role: "Owner" },
+      ],
+      recordJobId: "job-42",
+      recordWorkspace: "ws-main",
+    });
+    assert.equal(signRequestCanDischarge(null), false);
+    assert.equal(signRequestCanDischarge(env), false);
+
+    const s1 = recordSignerEvent(env, env.signers[0]!.id, "signed", "Signed", 1000, "b".repeat(64));
+    assert.equal(signRequestCanDischarge(s1), false);
+    assert.equal(s1.signedSha256, "b".repeat(64));
+
+    const declined = recordSignerEvent(s1, s1.signers[1]!.id, "declined", "Needs revision", 2000);
+    assert.equal(signRequestCanDischarge(declined), false);
+
+    const s2 = recordSignerEvent(s1, s1.signers[1]!.id, "signed", "Approved", 3000, signedHash);
+    assert.equal(signRequestCanDischarge(s2), true);
+    assert.equal(s2.signedSha256, signedHash);
+    assert.equal(s2.recordJobId, "job-42");
+    assert.equal(s2.recordWorkspace, "ws-main");
+
+    const merged = mergeSignatureRequestEnvelopes(env, s2);
+    assert.equal(merged.signedSha256, signedHash);
+    assert.equal(merged.recordJobId, "job-42");
+    assert.equal(merged.recordWorkspace, "ws-main");
+
+    const certBytes = await buildSigningAuditCertificatePdf(merged, pdfBytes);
+    const certDoc = await PDFDocument.load(certBytes);
+    assert.equal(certDoc.getPageCount(), 2);
   });
 });

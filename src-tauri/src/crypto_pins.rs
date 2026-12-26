@@ -34,9 +34,11 @@
 
 /// What `Cargo.toml` must say. ⚠ The `=` is part of the string on purpose —
 /// dropping it is the change this file exists to catch.
+///
+/// `rsa` moved off `=0.10.0-rc.18` to stable `0.10.0` (2026-12-26); run the
+/// §H6.5 Acrobat external signature check when doing owner release verification.
 #[cfg(test)]
 const PINNED: &[(&str, &str)] = &[
-    ("rsa", "\"=0.10.0-rc.18\""),
     ("cms", "\"=0.3.0-pre.1\""),
 ];
 

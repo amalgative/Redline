@@ -786,7 +786,7 @@ export const NOTICES: readonly Notice[] = [
  },
  {
   "name": "crypto-bigint",
-  "version": "0.7.5",
+  "version": "0.7.12",
   "license": "Apache-2.0 OR MIT",
   "textIndex": 8,
   "source": "cargo"
@@ -856,7 +856,7 @@ export const NOTICES: readonly Notice[] = [
  },
  {
   "name": "ctutils",
-  "version": "0.4.2",
+  "version": "0.4.9",
   "license": "Apache-2.0 OR MIT",
   "textIndex": 32,
   "source": "cargo"
@@ -2865,7 +2865,7 @@ export const NOTICES: readonly Notice[] = [
  },
  {
   "name": "pkcs1",
-  "version": "0.8.0-rc.4",
+  "version": "0.8.0",
   "license": "Apache-2.0 OR MIT",
   "textIndex": 8,
   "source": "cargo"
@@ -3208,7 +3208,7 @@ export const NOTICES: readonly Notice[] = [
  },
  {
   "name": "rsa",
-  "version": "0.10.0-rc.18",
+  "version": "0.10.0",
   "license": "MIT OR Apache-2.0",
   "textIndex": 9,
   "source": "cargo"
@@ -3635,7 +3635,7 @@ export const NOTICES: readonly Notice[] = [
  },
  {
   "name": "spki",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "license": "Apache-2.0 OR MIT",
   "textIndex": 8,
   "source": "cargo"

@@ -50,12 +50,6 @@ export default defineConfig(async () => ({
           if (id.includes("/src/engine/i18n/") || id.includes("\\src\\engine\\i18n\\")) return "engine-i18n-locales";
           if (id.includes("/src/engine/redaction/") || id.includes("\\src\\engine\\redaction\\")) return "engine-redaction";
           if (
-            id.includes("/src/engine/ai/") || id.includes("\\src\\engine\\ai\\") ||
-            id.includes("/src/engine/interop/") || id.includes("\\src\\engine\\interop\\")
-          ) {
-            return "engine-suite";
-          }
-          if (
             (id.includes("/src/engine/sign/") || id.includes("\\src\\engine\\sign\\")) &&
             /[/\\]sign[/\\](webPdfSign|webRevocation|webDss|webPkcs12|webIdStore|signAppearance)\.ts$/.test(id)
           ) {
@@ -68,8 +62,9 @@ export default defineConfig(async () => ({
             return "engine-office";
           }
           if (
-            (id.includes("/src/engine/model3d/") || id.includes("\\src\\engine\\model3d\\")) &&
-            !/[/\\]model3d[/\\](window|section|embed|embedded|camera)\.ts$/.test(id)
+            ((id.includes("/src/engine/model3d/") || id.includes("\\src\\engine\\model3d\\")) &&
+              !/[/\\]model3d[/\\](window|section|embed|embedded|camera)\.ts$/.test(id)) ||
+            /[/\\]src[/\\]engine[/\\]interop[/\\]draftBimInterop\.ts$/.test(id)
           ) {
             return "engine-model3d";
           }

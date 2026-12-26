@@ -47,6 +47,21 @@ export interface SignatureRequestEnvelope {
   fileId?: string;
   shareUrl?: string;
   signedSha256?: string;
+  recordJobId?: string;
+  recordWorkspace?: string;
+}
+
+const SHA256_RE = /^[0-9a-f]{64}$/i;
+
+/**
+ * Matches Amalgative Record `signRequestCanDischarge`: only a completed envelope
+ * where EVERY signer signed (none pending/declined) may discharge a `sign` obligation.
+ */
+export function signRequestCanDischarge(env: SignatureRequestEnvelope | null): boolean {
+  if (!env) return false;
+  if (env.status !== "completed") return false;
+  if (env.signers.length === 0) return false;
+  return env.signers.every((s) => s.status === "signed");
 }
 
 const SIGREQ_CHAT_PREFIX = "[SIGREQ:v1]";
@@ -65,6 +80,8 @@ export async function createSignatureRequest(opts: {
   planroomCode?: string;
   fileId?: string;
   shareUrl?: string;
+  recordJobId?: string;
+  recordWorkspace?: string;
 }): Promise<SignatureRequestEnvelope> {
   const now = opts.createdAt ?? Date.now();
   const digest = await sha256Hex(opts.pdfBytes);
@@ -104,6 +121,8 @@ export async function createSignatureRequest(opts: {
     ...(opts.planroomCode ? { planroomCode: opts.planroomCode } : {}),
     ...(opts.fileId ? { fileId: opts.fileId } : {}),
     ...(opts.shareUrl ? { shareUrl: opts.shareUrl } : {}),
+    ...(opts.recordJobId?.trim() ? { recordJobId: opts.recordJobId.trim() } : {}),
+    ...(opts.recordWorkspace?.trim() ? { recordWorkspace: opts.recordWorkspace.trim() } : {}),
   };
 }
 
@@ -124,6 +143,7 @@ export function recordSignerEvent(
   action: SignerAction,
   note?: string,
   at = Date.now(),
+  signedSha256?: string,
 ): SignatureRequestEnvelope {
   const target = env.signers.find((s) => s.id === signerId);
   if (!target) return env;
@@ -147,11 +167,14 @@ export function recordSignerEvent(
     },
   ];
   const allSigned = signers.length > 0 && signers.every((s) => s.status === "signed");
+  const cleanSignedSha =
+    signedSha256 && SHA256_RE.test(signedSha256.trim()) ? signedSha256.trim().toLowerCase() : env.signedSha256;
   return {
     ...env,
     signers,
     events,
     status: allSigned ? "completed" : "sent",
+    ...(cleanSignedSha ? { signedSha256: cleanSignedSha } : {}),
   };
 }
 
@@ -245,6 +268,8 @@ export function mergeSignatureRequestEnvelopes(
   const fileId = local.fileId || incoming.fileId;
   const shareUrl = local.shareUrl || incoming.shareUrl;
   const signedSha256 = incoming.signedSha256 || local.signedSha256;
+  const recordJobId = incoming.recordJobId || local.recordJobId;
+  const recordWorkspace = incoming.recordWorkspace || local.recordWorkspace;
 
   return {
     ...local,
@@ -258,6 +283,8 @@ export function mergeSignatureRequestEnvelopes(
     ...(fileId ? { fileId } : {}),
     ...(shareUrl ? { shareUrl } : {}),
     ...(signedSha256 ? { signedSha256 } : {}),
+    ...(recordJobId ? { recordJobId } : {}),
+    ...(recordWorkspace ? { recordWorkspace } : {}),
   };
 }
 
@@ -321,6 +348,17 @@ export async function buildSigningAuditCertificatePdf(
   });
   y -= 14;
   page.drawText(`SHA-256: ${env.documentSha256}`, { x: 48, y, size: 8.5, font, color: rgb(0.38, 0.42, 0.48) });
+  if (env.signedSha256) {
+    y -= 13;
+    page.drawText(`Signed SHA-256: ${env.signedSha256}`, { x: 48, y, size: 8.5, font, color: rgb(0.06, 0.45, 0.22) });
+  }
+  if (env.recordJobId) {
+    y -= 13;
+    page.drawText(
+      `Record Job: ${env.recordJobId}${env.recordWorkspace ? ` (${env.recordWorkspace})` : ""}`,
+      { x: 48, y, size: 8.5, font, color: rgb(0.28, 0.32, 0.38) },
+    );
+  }
   y -= 24;
 
   // Signers table

@@ -1,6 +1,6 @@
 [package]
 name = "amalgative-redline"
-version = "0.9.38"
+version = "0.9.39"
 description = "Amalgative Redline — AEC PDF editor"
 authors = ["Amalgative"]
 license = "Apache-2.0"
@@ -96,11 +96,11 @@ time = { version = "0.3.55", default-features = false }
 # — `unresolved import digest::common::BlockSizes`. So the SignedData is
 # assembled from cms's ASN.1 TYPES by hand. Turning the feature on to "simplify"
 # breaks the build outright.
-rsa = { version = "=0.10.0-rc.18", default-features = false, features = ["std", "sha2", "encoding"] }
+rsa = { version = "0.10.0", default-features = false, features = ["std", "encoding", "pkcs1v15"] }
 cms = { version = "=0.3.0-pre.1", default-features = false, features = ["std"] }
 der = { version = "=0.8.2", features = ["std", "oid"] }
 const-oid = { version = "=0.10.2", features = ["db"] }
-spki = "=0.8.0"
+spki = "0.8.1"
 sha1 = "0.11.0"
 fontdb = "0.24.0"
 

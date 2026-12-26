@@ -83,7 +83,7 @@ interface SignatureRequestStore {
   inboundTokens: Record<string, string>;
   addEnvelope: (env: SignatureRequestEnvelope) => void;
   upsertEnvelope: (env: SignatureRequestEnvelope) => void;
-  recordEvent: (envId: string, signerId: string, action: SignerAction, note?: string) => void;
+  recordEvent: (envId: string, signerId: string, action: SignerAction, note?: string, signedSha256?: string) => void;
   removeEnvelope: (envId: string) => void;
   setServerCredentials: (
     envId: string,
@@ -116,9 +116,9 @@ export const useSignatureRequestStore = create<SignatureRequestStore>((set) => (
       persist(next);
       return { envelopes: next };
     }),
-  recordEvent: (envId, signerId, action, note) =>
+  recordEvent: (envId, signerId, action, note, signedSha256) =>
     set((s) => {
-      const next = s.envelopes.map((e) => (e.id === envId ? recordSignerEvent(e, signerId, action, note) : e));
+      const next = s.envelopes.map((e) => (e.id === envId ? recordSignerEvent(e, signerId, action, note, Date.now(), signedSha256) : e));
       persist(next);
       return { envelopes: next };
     }),
