@@ -677,7 +677,7 @@ export function SignatureRequestDialog({
                       <span className="pnl-btnrow">
                         {canDischarge && (
                           <span className="signoff-status signoff-status--approved" data-testid="sigreq-ready-discharge">
-                            Ready to discharge
+                            {tr("rec.readyToDischarge")}
                           </span>
                         )}
                         <span className={`signoff-status signoff-status--${env.status === "completed" ? "approved" : "pending"}`}>
@@ -789,7 +789,7 @@ export function SignatureRequestDialog({
                             void openSuiteUrl(hasTauri() ? link.appUrl : (link.webOpenUrl || link.universalUrl));
                           }}
                         >
-                          Open in Record
+                          {tr("rec.openInRecord")}
                         </button>
                       )}
                       {env.server && (

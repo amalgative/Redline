@@ -13,6 +13,7 @@
 
 import { useState } from "react";
 import { create } from "zustand";
+import { useT } from "../useT";
 import { bus } from "../../ipc/bus";
 import { useSettingsStore } from "../../state/settingsStore";
 import { useServerAuthStore, tokenForServer } from "../../state/serverAuthStore";
@@ -253,6 +254,7 @@ function Dialogs({ dialog, servers }: { dialog: NonNullable<PlanroomDialog>; ser
 }
 
 function OpenPlanroom() {
+  const tr = useT();
   const summary = usePlanroomStore((s) => s.summary);
   const rooms = usePlanroomStore((s) => s.rooms);
   const controlPeers = usePlanroomStore((s) => s.controlPeers);
@@ -398,7 +400,7 @@ function OpenPlanroom() {
       ...(rooms[f.fileId] && chatSupported ? [{ label: "Post Pickup Summary to Chat", onClick: () => void postFilePickupSummary(f) }] : []),
       { label: "Open in Amalgative Draft…", onClick: () => void openFileInDraft(f) },
       {
-        label: "Copy Record Blob Ref (SHA-256)",
+        label: tr("rec.copyBlobRef"),
         onClick: () => {
           const saved = useSettingsStore
             .getState()
@@ -420,7 +422,7 @@ function OpenPlanroom() {
       ...(isServerServiceEnabled(useServerAuthStore.getState().infos[session.base], "record")
         ? [
             {
-              label: "Sync PDF Blob to Record",
+              label: tr("rec.syncBlob"),
               onClick: () => void syncFileBlobToRecord(f),
             },
           ]

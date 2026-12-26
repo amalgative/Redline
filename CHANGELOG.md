@@ -19,6 +19,39 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.40 R — 2026-12-26
+### Added
+
+- **2D Sheet Takeoff → `.amqty` Export & Record (`7b85d5a`) Interop Parity**:
+  - Added deterministic `buildTakeoffAmqtyDocument` (`src/engine/export/quantityLink.ts`) emitting byte-identical `.amqty` (`QuantityLinkDocument` v1, zero wall-clock timestamps, required `project.number` & `phase: null`) from 2D sheet takeoff markups or saved Quantity Link bindings, aligned with Amalgative Record (`draft-handoff.ts`) and Amalgative Draft (`quantityLink.ts`).
+  - Added **Export .amqty (Record / Draft)…** (`qlink-export-amqty`) and `.amqty` file-picker support inside `QuantityLinkDialog.tsx`, plus cross-repo drift guard `src/engine/interop/amqty.drift.test.ts` validating against both sibling repositories.
+- **Record & `.amqty` Conductor Actions & Command Palette Exposure**:
+  - Registered `record.promoteSelection`, `record.pushSelection`, and `export.quantityLinksAmqty` in `documentAndExport.ts` (bringing the command census to **167 actions**, `40/40` tools, `27/27` panels, `8` menus / `348` items, `93` register operations `86 present / 7 partial / 0 signposted / 0 absent`) and exposed **Export Takeoff (.amqty)…** and **Promote to Record Issue (.json)…** in `CommandPaletteDialog.tsx`.
+- **20-Locale Record & `.amqty` UI Translations (`WAVE_0943_MESSAGES` & `WAVE_0944_MESSAGES`)**:
+  - Added 14 localized keys across all 20 locales (`waveEnMessages.ts`, `waveMessages.ts`) and wired `useT()` across `SignatureRequestDialog.tsx`, `CompareDocumentsDialog.tsx`, `PlanroomView.tsx`, `MarkupsListPanel.tsx`, `QuantityLinkDialog.tsx`, `SubmittalBuilderDialog.tsx`, and `CommandPaletteDialog.tsx`.
+- **Amalgative Draft `0.9.30` Full CD Set ZIP Intake & BIM `.amqty` vs. 2D Variance**:
+  - Extended `submittalPackage.ts` and `SubmittalBuilderDialog.tsx` to parse Draft `0.9.30` Full CD Set `.zip` bundles (`format: "amalgative-cd-set"`, `sheets-set.pdf`, `project-manual.pdf`, `schedules/{doors,windows,rooms,walls}.csv`, `spec-book.amspec.json`, `sheets-index.csv`), with live sibling drift verification against `Amalgative Draft` (`cdSetPackage.ts`) and `Amalgative Record` (`draft-handoff.ts`).
+  - Added direct drag-and-drop & PWA open handling (`App.tsx`) for Draft CD Set / submittal `.zip` packages (auto-opening `sheets-set.pdf` + `project-manual.pdf`, applying `sheets-index.csv` labels, and loading `.amspec` into AI Spec Cross-Check) and `.amqty` files (loading directly as a BIM variance baseline on the active drawing).
+  - Registered `document.importCdSet` in `documentAndExport.ts` (**168 actions**, `93` register ops `86 present / 7 partial / 0 signposted / 0 absent`, corpus `785`) and verified Record `6a01dc5`'s cross-repo Redline/Sequence drift guard (`5/5` passing).
+  - Added `quantitySnapshotFromAmqty` (`quantityAudit.ts`) and **Load .amqty Baseline** (`bom-amqty-import`) / **Export .amqty** (`bom-amqty-export`) inside `MarkupsListPanel.tsx`'s BOM & Baselines drawer so estimators can diff Draft 3D BIM `.amqty` quantities directly against live 2D sheet takeoff.
+
+### Changed
+
+- **Cold-Boot Entry Chunk Trim (`-169.7 kB`, `< 600 kB`)**:
+  - Dynamically loaded PDF annotation import helpers (`appDocumentHelpers.ts`), AI hosts (`App.tsx`), dev-only `aiPanelStore`, `CarryBackDialog` (`CarryOfferBar.tsx`), `CarryOfferBar` (`MenuBar.tsx`), `StatusBarOfflineIndicator` (`StatusBar.tsx`), and post-mount collaboration store subscriptions (`ActivityBar.tsx`), trimming `dist/assets/index-*.js` from **`746.68 kB` (`235.91 kB` gzip) → `576.98 kB` (`178.17 kB` gzip)** (`-22.7%`) with **0 Rollup circular chunk warnings** (`bundle-audit: clean - 274 files, 12.0 MB`).
+
+- **Zero-Warning Rust `rsa 0.10.0` Cleanup & macOS CI Runner Choice**:
+  - Replaced deprecated `rsa::RsaPrivateKey` / `rsa::RsaPublicKey` aliases with `rsa::PrivateKey` / `rsa::PublicKey` across `src-tauri/src/ids/signer.rs`, `store.rs`, and `pdf/verify.rs` (`cargo check --tests` and `cargo build` zero warnings; 398/398 Rust tests and 12/12 live desktop raw-IPC smoke checks passing).
+  - Added `macos-14` alongside `macos-15` and `macos-latest` in `.github/workflows/macos.yml` `workflow_dispatch` runner choices for manual fallback when `macos-15` queues time out.
+- **Expanded Multi-Theme E2E Coverage (`tools/canvas-drive/probe-0952-record-interop.mjs`)**:
+  - Added browser `.amqty` determinism assertions and Dark/Light theme viewport & contrast checks for `QuantityLinkDialog` and `SignatureRequestDialog` (14/14 passing, 0 errors).
+
+### Fixed
+
+### Removed
+
+---
+
 ## 0.9.39 R — 2026-12-26
 ### Added
 

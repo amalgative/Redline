@@ -59,7 +59,7 @@ use der::{Any, Decode, Encode};
 use rsa::pkcs1v15::SigningKey;
 use rsa::pkcs8::DecodePrivateKey;
 use rsa::signature::{SignatureEncoding, Signer as _};
-use rsa::RsaPrivateKey;
+use rsa::PrivateKey;
 use x509_cert::attr::{Attribute, Attributes};
 use x509_cert::certificate::Certificate;
 use x509_cert::time::Time;
@@ -68,7 +68,7 @@ use super::{IdError, Result};
 
 /// A loaded identity: the key, and the certificates that go in the blob.
 pub struct Signer {
-    key: RsaPrivateKey,
+    key: PrivateKey,
     /// ⚠ LEAF FIRST — `p12-keystore`'s contract, and the order this relies on
     /// to pick the signer's certificate.
     chain: Vec<Certificate>,
@@ -110,7 +110,7 @@ pub fn load(p12: &[u8], passphrase: &str) -> Result<Signer> {
     })?;
     let (_, chain) = ks.private_key_chain().ok_or(IdError::NoKeyChain)?;
 
-    let key = RsaPrivateKey::from_pkcs8_der(chain.key().as_der()).map_err(|e| {
+    let key = PrivateKey::from_pkcs8_der(chain.key().as_der()).map_err(|e| {
         IdError::Unreadable(format!(
             "this build can only sign with an RSA key, and that one is {} ({e})",
             chain.key().oid()

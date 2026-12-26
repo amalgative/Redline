@@ -104,7 +104,9 @@ import { useReadAloudStore } from "../state/readAloudStore";
 import { startReadAloud, stopReadAloud, toggleReadingOrderOverlay } from "../engine/a11y/speechController";
 import { canCaptureTool, saveMarkupAsTool, canCaptureStamp, saveMarkupAsStamp, activateHangerTool } from "../engine/toolbox/toolbox";
 import { LOOKING_TOOLS, useReadOnlyStore } from "../state/readOnlyStore";
-import { CarryOfferBar } from "./huddles/CarryOfferBar";
+const CarryOfferBar = lazy(() =>
+  import("./huddles/CarryOfferBar").then((m) => ({ default: m.CarryOfferBar })),
+);
 
 const MOD = navigator.platform.toLowerCase().includes("mac") ? "⌘" : "Ctrl";
 
@@ -2197,7 +2199,7 @@ export function MenuBar() {
         </div>
       )}
       {/* §63.10 — "Bring the final markups into my copy", on the document it concerns. */}
-      <CarryOfferBar />
+      <Suspense fallback={null}><CarryOfferBar /></Suspense>
     </Fragment>
   );
 }

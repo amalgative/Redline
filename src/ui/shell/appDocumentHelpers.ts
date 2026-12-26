@@ -1,12 +1,7 @@
 import { PdfJsRenderer } from "../../engine/render/PdfJsRenderer";
 import { useCalibrationStore } from "../../state/calibrationStore";
 import { REAL_UNIT_BY_SYMBOL } from "../../engine/measure/units";
-import { markupsFromAnnots } from "../../engine/import/pdfAnnotImport";
-import { find3DWindows, model3DWindowMarkups } from "../../engine/model3d/window";
-import { attachCustomCountSymbols, importAppearanceAnnots } from "../../engine/import/stampImport";
-import { enrichAnnot, readAnnotDicts, type AnnotDictInfo } from "../../engine/import/annotDicts";
-import { claimRewrittenAnnots } from "../../engine/import/reimportGuard";
-import { importEachPage } from "../../engine/import/perPage";
+import type { AnnotDictInfo } from "../../engine/import/annotDicts";
 import { newId, type Markup } from "../../engine/scene/markup";
 import { docRegistry } from "../../engine/documents/registry";
 import { useSceneStore } from "../../state/sceneStore";
@@ -41,6 +36,21 @@ export async function importPdfAnnotations(
   failedPages: readonly number[];
 }> {
   if (!renderer.getPageAnnotations) return { added: 0, skipped: [], reclaimed: 0, failedPages: [] };
+  const [
+    { markupsFromAnnots },
+    { find3DWindows, model3DWindowMarkups },
+    { attachCustomCountSymbols, importAppearanceAnnots },
+    { enrichAnnot, readAnnotDicts },
+    { claimRewrittenAnnots },
+    { importEachPage },
+  ] = await Promise.all([
+    import("../../engine/import/pdfAnnotImport"),
+    import("../../engine/model3d/window"),
+    import("../../engine/import/stampImport"),
+    import("../../engine/import/annotDicts"),
+    import("../../engine/import/reimportGuard"),
+    import("../../engine/import/perPage"),
+  ]);
   const known = new Set(payloadMarkups.map((m) => m.id));
   /** Markups recognised as ours only because another editor stripped `/NM`. */
   let reclaimed = 0;

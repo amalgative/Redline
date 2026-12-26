@@ -166,9 +166,23 @@ const menuText = await page.locator('.context-menu[role="menu"]').first().innerT
 d.check(menuText.includes("Promote to Record Issue"), `Row ContextMenu includes Promote to Record Issue (${menuText.slice(0, 160)})`);
 await page.keyboard.press("Escape");
 
-// 4. Verify diff region promotion & blobRef builders in live browser runtime.
+// 4. Verify diff region promotion, blobRef & deterministic 2D takeoff .amqty builders in live browser runtime.
 const promo = await page.evaluate(async () => {
   const { buildPlanroomRecordBlobRef, promoteDiffRegionsToRecordBundle } = await import("/src/engine/interop/recordBridge.ts");
+  const { buildTakeoffAmqtyDocument } = await import("/src/engine/export/quantityLink.ts");
+  const { useDocumentsStore } = await import("/src/state/documentsStore.ts");
+  const { useSceneStore } = await import("/src/state/sceneStore.ts");
+  const docId = useDocumentsStore.getState().activeDocId;
+  const docMeta = useDocumentsStore.getState().documents.find((x) => x.id === docId);
+  const markups = useSceneStore.getState().scenes[docId]?.markups ?? [];
+  const amqty1 = buildTakeoffAmqtyDocument(
+    [{ docName: docMeta?.name ?? "sheet.pdf", markups }],
+    { projectName: "Civic Center", projectNumber: "26-101" },
+  );
+  const amqty2 = buildTakeoffAmqtyDocument(
+    [{ docName: docMeta?.name ?? "sheet.pdf", markups }],
+    { projectName: "Civic Center", projectNumber: "26-101" },
+  );
   const blobRef = buildPlanroomRecordBlobRef({
     server: "https://collab.firm.example",
     planroomId: "pr-1",
@@ -184,8 +198,153 @@ const promo = await page.evaluate(async () => {
     [{ page: 0, sheetLabel: "A-101", kind: "changed", rect: [10, 20, 110, 120] }],
     { documentName: "A-101.pdf", jobId: "job-1", blobRef },
   );
-  return { schema: pkg.schema, blobSchema: pkg.blobRef?.schema, count: pkg.count, hasUrl: Boolean(pkg.blobRef?.recordBlobUrl) };
+  return {
+    schema: pkg.schema,
+    blobSchema: pkg.blobRef?.schema,
+    count: pkg.count,
+    hasUrl: Boolean(pkg.blobRef?.recordBlobUrl),
+    amqtyDeterministic: amqty1.bytes.length === amqty2.bytes.length && amqty1.bytes.every((b, i) => b === amqty2.bytes[i]),
+    amqtyLinks: amqty1.doc.links.length,
+    amqtyProjectNum: amqty1.doc.project.number,
+  };
 });
-d.check(promo.schema === "amalgative.record.promotion.v1" && promo.blobSchema === "amalgative.record.blobref.v1" && promo.count === 1 && promo.hasUrl, "Browser promotion & blobRef payloads valid");
+d.check(
+  promo.schema === "amalgative.record.promotion.v1" && promo.blobSchema === "amalgative.record.blobref.v1" && promo.count === 1 && promo.hasUrl,
+  "Browser promotion & blobRef payloads valid",
+);
+d.check(
+  promo.amqtyDeterministic && promo.amqtyLinks >= 1 && promo.amqtyProjectNum === "26-101",
+  `Browser .amqty export deterministic (${JSON.stringify(promo)})`,
+);
 
-await d.report("Post-0.9.38 E2E — Record & Server v0.2.19 Interop");
+// 5. Open QuantityLinkDialog & verify .amqty import/export controls + Dark/Light modal geometry.
+for (const theme of ["dark", "light"]) {
+  await page.evaluate(async (preset) => {
+    const { useSettingsStore } = await import("/src/state/settingsStore.ts");
+    useSettingsStore.getState().update((s) => ({ ...s, theme: { ...s.theme, preset } }));
+  }, theme);
+  await page.waitForTimeout(150);
+
+  // Open Quantity Link via Command Palette
+  await page.keyboard.press("Control+k");
+  await page.waitForTimeout(150);
+  await page.keyboard.type("Quantity Link");
+  await page.waitForTimeout(150);
+  await page.keyboard.press("Enter");
+  await page.waitForSelector('[data-testid="qlink-export-amqty"]', { timeout: 5000 });
+
+  const qlinkCheck = await page.evaluate(() => {
+    const modal = document.querySelector(".modal");
+    const imp = document.querySelector('[data-testid="qlink-import-draft"]');
+    const exp = document.querySelector('[data-testid="qlink-export-amqty"]');
+    if (!modal || !imp || !exp) return { ok: false, reason: "missing controls" };
+    const r = modal.getBoundingClientRect();
+    const cs = getComputedStyle(modal);
+    const fitsViewport = r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth + 1 && r.bottom <= window.innerHeight + 1;
+    return {
+      ok: fitsViewport && cs.color !== cs.backgroundColor,
+      fitsViewport,
+      importText: imp.textContent?.trim(),
+      exportText: exp.textContent?.trim(),
+      exportDisabled: exp.hasAttribute("disabled"),
+    };
+  });
+  d.check(
+    qlinkCheck.ok && !qlinkCheck.exportDisabled && qlinkCheck.importText?.includes(".amqty") && qlinkCheck.exportText?.includes(".amqty"),
+    `QuantityLinkDialog (${theme} theme) fits viewport with .amqty controls (${JSON.stringify(qlinkCheck)})`,
+  );
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(150);
+
+  // Re-open SignatureRequestDialog and confirm theme contrast & bounds
+  await page.evaluate(async () => {
+    const { bus } = await import("/src/ipc/bus.ts");
+    bus.emit("sigreq:open", { reqId: "sr-rec-e2e", recordJobId: "job-e2e-42", recordWorkspace: "ws-e2e" });
+  });
+  await page.waitForSelector('[data-testid="sigreq-dialog"]', { timeout: 5000 });
+  const sigCheck = await page.evaluate(() => {
+    const modal = document.querySelector('[data-testid="sigreq-dialog"]');
+    const badge = document.querySelector('[data-testid="sigreq-ready-discharge"]');
+    if (!modal || !badge) return { ok: false };
+    const r = modal.getBoundingClientRect();
+    const cs = getComputedStyle(modal);
+    return {
+      ok: r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth + 1 && r.bottom <= window.innerHeight + 1 && cs.color !== cs.backgroundColor,
+      badgeText: badge.textContent?.trim(),
+    };
+  });
+  d.check(sigCheck.ok, `SignatureRequestDialog (${theme} theme) fits viewport & contrasts cleanly (${JSON.stringify(sigCheck)})`);
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(150);
+}
+
+// 6. Verify Draft 0.9.30 Full CD Set ZIP intake & BIM .amqty vs 2D variance in live browser runtime.
+const cdAndVariance = await page.evaluate(async () => {
+  const { buildZip } = await import("/src/engine/export/zipArchive.ts");
+  const { parseSubmittalPackageZip, CD_SET_PACKAGE_FORMAT } = await import("/src/engine/interop/submittalPackage.ts");
+  const { quantitySnapshotFromAmqty, captureQuantitySnapshot, computeQuantityDelta } = await import("/src/engine/measure/quantityAudit.ts");
+  const enc = new TextEncoder();
+  const cdZip = buildZip([
+    {
+      name: "manifest.json",
+      data: enc.encode(
+        JSON.stringify({
+          format: CD_SET_PACKAGE_FORMAT,
+          version: 1,
+          projectName: "Civic Library",
+          projectNumber: "26-305",
+          generatedAt: "2026-12-26T18:00:00Z",
+          counts: { levels: 2, elements: 40, views: 4, sheets: 2, specItems: 0, takeoffGrandTotal: 1000 },
+        }),
+      ),
+    },
+    { name: "sheets-index.csv", data: enc.encode("Number,Name,Viewports\nA1.01,Level 1,2\n") },
+    { name: "schedules/doors.csv", data: enc.encode("Mark,Type\nD101,Single\nD102,Double\n") },
+    { name: "sheets-set.pdf", data: enc.encode("%PDF-1.4\n%sheets\n") },
+    { name: "project-manual.pdf", data: enc.encode("%PDF-1.4\n%manual\n") },
+  ]);
+  const parsedCd = await parseSubmittalPackageZip(cdZip);
+
+  const bimSnap = quantitySnapshotFromAmqty({
+    schemaVersion: 1,
+    project: { name: "Civic Library", number: "26-305" },
+    links: [
+      { id: "q1", name: "Duplex Receptacle", measure: "count", value: 5, unit: "ea", basisText: "", elementCount: 5, phase: null },
+    ],
+  });
+  const liveSnap = captureQuantitySnapshot({
+    label: "Live 2D",
+    reason: "manual",
+    markups: [],
+    calibration: null,
+  });
+  const deltas = computeQuantityDelta(bimSnap, liveSnap);
+
+  return {
+    cdKind: parsedCd.packageKind,
+    doorsCount: parsedCd.scheduleCounts.doors,
+    pdfCount: parsedCd.bundledPdfs.length,
+    varianceDelta: deltas[0]?.delta,
+    varianceStatus: deltas[0]?.status,
+  };
+});
+d.check(
+  cdAndVariance.cdKind === "cd-set" && cdAndVariance.doorsCount === 2 && cdAndVariance.pdfCount === 2,
+  `Browser CD Set ZIP intake valid (${JSON.stringify(cdAndVariance)})`,
+);
+d.check(
+  cdAndVariance.varianceDelta === -5 && cdAndVariance.varianceStatus === "removed",
+  `Browser BIM .amqty vs 2D variance valid (${JSON.stringify(cdAndVariance)})`,
+);
+
+// Verify Markups List BOM drawer exposes Load .amqty Baseline & Export .amqty buttons.
+const bomToggle = page.locator('[data-testid="markups-bom-toggle"], button:has-text("BOM")').first();
+if (await bomToggle.isVisible().catch(() => false)) {
+  await bomToggle.click();
+  await page.waitForTimeout(150);
+  const hasImport = await page.locator('[data-testid="bom-amqty-import"]').isVisible();
+  const hasExport = await page.locator('[data-testid="bom-amqty-export"]').isVisible();
+  d.check(hasImport && hasExport, `Markups List BOM drawer exposes Load .amqty Baseline & Export .amqty (${hasImport}/${hasExport})`);
+}
+
+await d.report("Post-0.9.39 E2E — Record, .amqty, CD Set & Dark/Light Theme Interop");

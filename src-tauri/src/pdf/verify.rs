@@ -460,7 +460,7 @@ pub fn rsa_verify(cert: &Certificate, data: &[u8], sig: &[u8], alg: &const_oid::
     let Ok(spki) = cert.tbs_certificate().subject_public_key_info().to_der() else {
         return false;
     };
-    let Ok(key) = rsa::RsaPublicKey::from_public_key_der(&spki) else {
+    let Ok(key) = rsa::PublicKey::from_public_key_der(&spki) else {
         return false;
     };
     let Ok(signature) = Signature::try_from(sig) else {
@@ -518,7 +518,7 @@ fn verify_signature(
         .subject_public_key_info()
         .to_der()
         .map_err(|e| format!("public key: {e}"))?;
-    let key = rsa::RsaPublicKey::from_public_key_der(&spki)
+    let key = rsa::PublicKey::from_public_key_der(&spki)
         .map_err(|e| format!("this build checks RSA signatures, and that certificate is not RSA ({e})"))?;
     /*
      * ⚠⚠⚠ THE SAME RE-TAGGING AS SIGNING — RFC 5652 §5.4. The verified input is
@@ -1297,10 +1297,10 @@ mod chain_tests {
         assert!(!signed_by(&root, &inter), "and not the other way round");
     }
 
-    fn test_rsa_self_signed(cn: &str) -> (Certificate, rsa::RsaPrivateKey) {
+    fn test_rsa_self_signed(cn: &str) -> (Certificate, rsa::PrivateKey) {
         use rsa::pkcs8::EncodePrivateKey;
         let mut rng = rand::rng();
-        let priv_key = rsa::RsaPrivateKey::new(&mut rng, 2048).unwrap();
+        let priv_key = rsa::PrivateKey::new(&mut rng, 2048).unwrap();
         let pem = priv_key.to_pkcs8_pem(rsa::pkcs8::LineEnding::LF).unwrap();
         let kp = rcgen::KeyPair::from_pkcs8_pem_and_sign_algo(&pem, &rcgen::PKCS_RSA_SHA256).unwrap();
         let mut params = rcgen::CertificateParams::new(vec![]).unwrap();

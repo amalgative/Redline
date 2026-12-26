@@ -110,7 +110,7 @@ pub fn import(root: &Path, path: &Path, passphrase: &str) -> Result<IdInfo> {
 fn generate_rsa_key() -> Result<rcgen::KeyPair> {
     use rsa::pkcs8::EncodePrivateKey;
     let mut rng = rand::rng();
-    let key = rsa::RsaPrivateKey::new(&mut rng, 2048)
+    let key = rsa::PrivateKey::new(&mut rng, 2048)
         .map_err(|e| IdError::Unreadable(format!("could not generate an RSA key: {e}")))?;
     // ⚠ Via PEM rather than DER: rcgen's DER entry point takes rustls'
     // `PrivatePkcs8KeyDer`, which rcgen does not re-export — reaching it would

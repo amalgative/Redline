@@ -12,6 +12,11 @@ import type { Markup } from "../scene/markup";
 import type { MarkupCustomColumn } from "../settings/schema";
 import { spaceForMarkup, type Space } from "../spaces/spaces";
 import { buildZip, readZip, type ZipEntry } from "./zipArchive";
+import type {
+  DraftExportedQuantityLink,
+  DraftQuantityLinkDocument,
+  QuantityLinkMeasure,
+} from "../interop/draftBimInterop";
 
 export type QuantityMetric = "count" | "length" | "area" | "volume" | "wallArea" | "custom" | "assembly";
 
@@ -481,4 +486,223 @@ export function buildLinkedTemplateXlsx(
   );
 
   return buildZip(entries);
+}
+
+export interface BuildTakeoffAmqtyOptions {
+  projectName?: string;
+  projectNumber?: string;
+  /** Optional explicit bindings; when empty/omitted, groups all takeoff markups automatically. */
+  bindings?: readonly QuantityBinding[];
+}
+
+function slugKey(raw: string): string {
+  const s = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return s || "item";
+}
+
+function shortUnit(raw: string | undefined): string {
+  switch ((raw ?? "").trim().toLowerCase()) {
+    case "foot":
+    case "feet":
+    case "ft":
+      return "ft";
+    case "inch":
+    case "inches":
+    case "in":
+      return "in";
+    case "meter":
+    case "meters":
+    case "m":
+      return "m";
+    case "millimeter":
+    case "millimeters":
+    case "mm":
+      return "mm";
+    case "centimeter":
+    case "centimeters":
+    case "cm":
+      return "cm";
+    case "yard":
+    case "yards":
+    case "yd":
+      return "yd";
+    default:
+      return (raw ?? "").trim();
+  }
+}
+
+function unitForMeasure(measure: QuantityLinkMeasure, unitHint?: string): string {
+  if (measure === "count") return "ea";
+  const u = shortUnit(unitHint);
+  if (u) {
+    if (measure === "volume") return u.endsWith("3") ? u : `${u.replace(/[²2]$/, "")}3`;
+    if (measure === "area") return u.endsWith("2") ? u : `${u}2`;
+    return u;
+  }
+  if (measure === "volume") return "ft3";
+  if (measure === "area") return "ft2";
+  return "ft";
+}
+
+/**
+ * Build a deterministic `.amqty` (`QuantityLinkDocument` v1) JSON payload from
+ * Redline 2D sheet takeoff markups or explicit Quantity Link bindings, matching
+ * the wire contract consumed by Amalgative Record (`draft-handoff.ts`) and
+ * Amalgative Draft (`quantityLink.ts`).
+ *
+ * Carries zero wall-clock timestamps so identical takeoffs export byte-identically.
+ */
+export function buildTakeoffAmqtyDocument(
+  sources: readonly QuantitySourceDoc[],
+  options: BuildTakeoffAmqtyOptions = {},
+): { bytes: Uint8Array; doc: DraftQuantityLinkDocument } {
+  const projectName = (
+    options.projectName ||
+    sources[0]?.docName.replace(/\.pdf$/i, "") ||
+    "Redline Takeoff"
+  ).trim();
+  const projectNumber = (options.projectNumber ?? "").trim();
+  const bindings = options.bindings ?? [];
+  const links: DraftExportedQuantityLink[] = [];
+
+  if (bindings.length > 0) {
+    for (let i = 0; i < bindings.length; i++) {
+      const b = bindings[i]!;
+      const value = computeQuantityValue(b, sources);
+      const wantSubject = b.subject.trim().toLowerCase();
+      const wantSpace = (b.space ?? "").trim().toLowerCase();
+      const wantDoc = (b.docName ?? "").trim();
+      let elementCount = 0;
+      let unitHint = "";
+      for (const doc of sources) {
+        if (wantDoc && doc.docName !== wantDoc) continue;
+        const spaces = doc.spaces ?? [];
+        for (const m of doc.markups) {
+          if (wantSubject && (m.subject ?? "").trim().toLowerCase() !== wantSubject) continue;
+          if (wantSpace) {
+            const sp = spaceForMarkup(spaces, m)?.name?.trim().toLowerCase() ?? "";
+            if (sp !== wantSpace) continue;
+          }
+          elementCount++;
+          if (!unitHint && b.metric !== "count" && b.metric !== "custom" && b.metric !== "assembly") {
+            const anchor = measureAnchor(m);
+            const cal = doc.calibration ? resolveCalibration(doc.calibration, m.page ?? 0, anchor ?? undefined) : undefined;
+            if (cal?.unit) unitHint = cal.unit;
+          }
+        }
+      }
+      const measure: QuantityLinkMeasure =
+        b.metric === "length"
+          ? "length"
+          : b.metric === "area" || b.metric === "wallArea"
+            ? "area"
+            : b.metric === "volume"
+              ? "volume"
+              : "count";
+      const unit =
+        b.metric === "wallArea"
+          ? unitForMeasure("area", unitHint ? `${unitHint}2` : undefined)
+          : b.metric === "volume"
+            ? unitForMeasure("volume", unitHint ? `${unitHint.replace(/[²2]$/, "")}3` : undefined)
+            : unitForMeasure(measure, unitHint);
+      const qualifiers = [
+        b.space ? `Space: ${b.space}` : "",
+        b.docName ? b.docName : "",
+        b.wastePct ? `+${b.wastePct}% waste` : "",
+      ].filter(Boolean);
+      const basisText =
+        measure === "count"
+          ? ""
+          : `Redline 2D ${b.metric} takeoff (${elementCount} markup${elementCount === 1 ? "" : "s"}${qualifiers.length ? ` · ${qualifiers.join(" · ")}` : ""})`;
+      links.push({
+        id: b.id || `rl-qty-${slugKey(b.subject)}-${measure}-${i + 1}`,
+        name: b.space ? `${b.subject} (${b.space})` : b.subject,
+        measure,
+        value: Number(value.toFixed(3)),
+        unit,
+        basisText,
+        elementCount,
+        phase: null,
+      });
+    }
+  } else {
+    interface Bucket {
+      subject: string;
+      measure: QuantityLinkMeasure;
+      value: number;
+      unit: string;
+      elementCount: number;
+    }
+    const buckets = new Map<string, Bucket>();
+    const add = (subject: string, measure: QuantityLinkMeasure, delta: number, unit: string) => {
+      const cleanSubj = subject.trim() || "Takeoff Item";
+      const key = `${cleanSubj.toLowerCase()}::${measure}`;
+      const existing = buckets.get(key);
+      if (existing) {
+        existing.value += delta;
+        existing.elementCount += 1;
+        if (!existing.unit && unit) existing.unit = unit;
+      } else {
+        buckets.set(key, {
+          subject: cleanSubj,
+          measure,
+          value: delta,
+          unit,
+          elementCount: 1,
+        });
+      }
+    };
+
+    for (const doc of sources) {
+      for (const m of doc.markups) {
+        const label = "label" in m && typeof m.label === "string" ? m.label.trim() : "";
+        const subject = m.subject?.trim() || label || m.type;
+        const anchor = measureAnchor(m);
+        const cal = doc.calibration ? resolveCalibration(doc.calibration, m.page ?? 0, anchor ?? undefined) : undefined;
+        const meas = computeMeasurement(m, cal);
+        const rawUnit = meas?.calibrated && cal?.unit ? cal.unit : "pt";
+        if (meas && meas.kind === "length") {
+          add(subject, "length", meas.value, rawUnit);
+        } else if (meas && meas.kind === "area") {
+          if (typeof m.depth === "number" && m.depth > 0) {
+            add(subject, "volume", meas.value * m.depth, rawUnit);
+          } else {
+            add(subject, "area", meas.value, rawUnit);
+          }
+        } else if (m.type === "count" || (m.subject && m.subject.trim().length > 0)) {
+          add(subject, "count", 1, "ea");
+        }
+      }
+    }
+
+    const sorted = [...buckets.values()].sort((a, b) =>
+      a.subject.localeCompare(b.subject) || a.measure.localeCompare(b.measure),
+    );
+    for (const b of sorted) {
+      links.push({
+        id: `rl-qty-${slugKey(b.subject)}-${b.measure}`,
+        name: b.subject,
+        measure: b.measure,
+        value: Number(b.value.toFixed(3)),
+        unit: unitForMeasure(b.measure, b.unit),
+        basisText:
+          b.measure === "count"
+            ? ""
+            : `Redline 2D calibrated ${b.measure} (${b.elementCount} markup${b.elementCount === 1 ? "" : "s"})`,
+        elementCount: b.elementCount,
+        phase: null,
+      });
+    }
+  }
+
+  const doc: DraftQuantityLinkDocument = {
+    schemaVersion: 1,
+    project: { name: projectName, number: projectNumber },
+    links,
+  };
+  return { bytes: enc.encode(JSON.stringify(doc, null, 2)), doc };
 }

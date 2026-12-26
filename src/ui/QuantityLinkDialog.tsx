@@ -3,6 +3,7 @@ import { useT } from "./useT";
 import {
   applyQuantityLinksToXlsx,
   buildLinkedTemplateXlsx,
+  buildTakeoffAmqtyDocument,
   computeQuantityValue,
   inspectXlsxSheets,
   type QuantityMetric,
@@ -322,14 +323,14 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
       if (hasTauri()) {
         const picked = await requestFilePath({
           mode: "open",
-          title: "Import Draft QuantityLink JSON",
-          formats: [{ label: "Draft QuantityLink (.json)", extensions: ["json"] }],
+          title: "Import .amqty / Draft QuantityLink",
+          formats: [{ label: "Amalgative Quantities (.amqty, .json)", extensions: ["amqty", "json"] }],
         });
         if (!picked) return;
         const buf = await readFileBytes(picked);
         u8 = new Uint8Array(buf);
       } else {
-        const buf = await pickBinaryFile(".json,application/json");
+        const buf = await pickBinaryFile(".amqty,.json,application/json");
         if (!buf) return;
         u8 = new Uint8Array(buf);
       }
@@ -390,6 +391,29 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
       await writeFileBytes(target, bytes, XLSX_MIME);
       onDone(`Created linked workbook at ${target} (${bindings.length} binding${bindings.length === 1 ? "" : "s"}).`);
       onClose();
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const exportAmqty = async () => {
+    setBusy(true);
+    try {
+      const base = (activeDoc?.name || "takeoff").replace(/\.pdf$/i, "");
+      const { bytes, doc } = buildTakeoffAmqtyDocument(sources, {
+        projectName: base,
+        bindings: bindings.length > 0 ? bindings : undefined,
+      });
+      if (doc.links.length === 0) {
+        onError("No takeoff quantities or bindings found to export.");
+        return;
+      }
+      const target = await pickSaveAnyFile(`${base}.amqty`);
+      if (!target) return;
+      await writeFileBytes(target, bytes, "application/json");
+      onDone(`Exported ${doc.links.length} takeoff quantit${doc.links.length === 1 ? "y" : "ies"} to ${target} (.amqty).`);
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -487,7 +511,7 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
                 disabled={busy}
                 onClick={() => void importDraftQuantities()}
               >
-                Import Draft Quantities (.json)…
+                {tr("qlink.importAmqty")}
               </button>
               <span className="hint dlg-grow">
                 {workbookBytes
@@ -776,14 +800,25 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
         </div>
         <footer className="modal-foot">
           {targetMode === "xlsx" ? (
-            <button
-              type="button"
-              className="tool"
-              disabled={busy || bindings.length === 0}
-              onClick={() => void createLinkedWorkbook()}
-            >
-              Create Linked .xlsx…
-            </button>
+            <>
+              <button
+                type="button"
+                className="tool"
+                disabled={busy || bindings.length === 0}
+                onClick={() => void createLinkedWorkbook()}
+              >
+                Create Linked .xlsx…
+              </button>
+              <button
+                type="button"
+                className="tool"
+                data-testid="qlink-export-amqty"
+                disabled={busy || (bindings.length === 0 && sources.every((s) => s.markups.length === 0))}
+                onClick={() => void exportAmqty()}
+              >
+                {tr("qlink.exportAmqty")}
+              </button>
+            </>
           ) : null}
           <span className="spacer" />
           <button type="button" className="tool" onClick={onClose}>{tr("submittal.cancel")}</button>

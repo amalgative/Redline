@@ -7,7 +7,8 @@ import { toggleSnap } from "../engine/settings/snapToggle";
 import { canRedoActive, canUndoActive, redoActive, undoActive } from "../engine/commands/undoRouting";
 import { revealOnPage } from "../engine/viewport/revealOnPage";
 import { SYNC_MODES, toggleSyncMode } from "../engine/viewport/viewSync";
-import { hasTauri } from "../ipc/commands";
+import { hasTauri, pickSaveAnyFile, writeFileBytes } from "../ipc/commands";
+import { conductor } from "../engine/conductor/conductor";
 import { usePwaStore } from "../state/pwaStore";
 import { useAppStore } from "../state/store";
 import { bus } from "../ipc/bus";
@@ -191,7 +192,81 @@ export function CommandPaletteDialog({ open, onClose }: { open: boolean; onClose
       { id: "file:export-docx", label: "Export as Document (.docx)…", category: "File", keywords: ["docx", "document", "text"], disabled: !hasDoc, disabledReason: noDocReason, run: () => shell.exportAs("docx") },
       { id: "file:export-pptx", label: "Export as Presentation (.pptx)…", category: "File", keywords: ["pptx", "slides", "deck"], disabled: !hasDoc, disabledReason: noDocReason, run: () => shell.exportAs("pptx") },
       { id: "file:export-xlsx", label: "Export as Spreadsheet (.xlsx)…", category: "File", keywords: ["xlsx", "spreadsheet", "takeoff", "workbook"], disabled: !hasDoc, disabledReason: noDocReason, run: () => shell.exportAs("xlsx") },
-      { id: "file:quantity-link", label: "Quantity Link (.xlsx / Sequence)…", category: "File", keywords: ["quantity", "link", "xlsx", "sequence", "takeoff", "workbook", "cells"], run: shell.openQuantityLink },
+      { id: "file:quantity-link", label: "Quantity Link (.xlsx / Sequence / .amqty)…", category: "File", keywords: ["quantity", "link", "xlsx", "sequence", "amqty", "record", "draft", "takeoff", "workbook", "cells"], run: shell.openQuantityLink },
+      {
+        id: "file:export-amqty",
+        label: t("rec.exportAmqty"),
+        category: "File",
+        keywords: ["amqty", "quantity", "takeoff", "record", "draft", "sov", "export"],
+        disabled: !hasDoc,
+        disabledReason: noDocReason,
+        run: () => {
+          void (async () => {
+            const res = await conductor.dispatch("export.quantityLinksAmqty", { docId: activeDocId ?? undefined });
+            if (!res.ok) {
+              useAppStore.getState().setError(res.error);
+              return;
+            }
+            const data = res.result as { count: number; json: string };
+            if (data.count === 0) {
+              useAppStore.getState().setNotice("No takeoff quantities found to export.");
+              return;
+            }
+            const docName = useDocumentsStore.getState().getActive()?.name ?? "takeoff.pdf";
+            const fileName = `${docName.replace(/\.pdf$/i, "")}.amqty`;
+            const bytes = new TextEncoder().encode(data.json);
+            if (hasTauri()) {
+              const target = await pickSaveAnyFile(fileName);
+              if (!target) return;
+              await writeFileBytes(target, bytes, "application/json");
+            } else {
+              const blob = new Blob([bytes], { type: "application/json" });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement("a");
+              a.href = url;
+              a.download = fileName;
+              a.click();
+              URL.revokeObjectURL(url);
+            }
+            useAppStore.getState().setNotice(`Exported ${data.count} takeoff quantit${data.count === 1 ? "y" : "ies"} to ${fileName}.`);
+          })();
+        },
+      },
+      {
+        id: "record:promote-selection",
+        label: `${t("rec.promoteIssue")} (.json)…`,
+        category: "File",
+        keywords: ["record", "issue", "promote", "anchor", "punch", "rfi", "export"],
+        disabled: !hasDoc,
+        disabledReason: noDocReason,
+        run: () => {
+          void (async () => {
+            const res = await conductor.dispatch("record.promoteSelection", { docId: activeDocId ?? undefined });
+            if (!res.ok) {
+              useAppStore.getState().setError(res.error);
+              return;
+            }
+            const data = res.result as { count: number; json: string };
+            const docName = useDocumentsStore.getState().getActive()?.name ?? "document.pdf";
+            const fileName = `${docName.replace(/\.pdf$/i, "")}.record-issues.json`;
+            const bytes = new TextEncoder().encode(data.json);
+            if (hasTauri()) {
+              const target = await pickSaveAnyFile(fileName);
+              if (!target) return;
+              await writeFileBytes(target, bytes, "application/json");
+            } else {
+              const blob = new Blob([bytes], { type: "application/json" });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement("a");
+              a.href = url;
+              a.download = fileName;
+              a.click();
+              URL.revokeObjectURL(url);
+            }
+            useAppStore.getState().setNotice(`Exported ${data.count} Record issue${data.count === 1 ? "" : "s"} to ${fileName}.`);
+          })();
+        },
+      },
       {
         id: "sequence:send",
         label: "Send to Sequence…",

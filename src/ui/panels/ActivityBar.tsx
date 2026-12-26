@@ -11,8 +11,6 @@ import { resolveRailColumns, type RailColumnsSetting } from "./railFit";
 import { isPanelEnabled, orderActivityPanels, isActivityPanelVisible } from "./activityPanels";
 import { useSettingsStore } from "../../state/settingsStore";
 import { bus } from "../../ipc/bus";
-import { useHuddleStore } from "../huddleSession";
-import { usePlanroomStore } from "../planroomSession";
 import { getUnreadMentionsForRooms, useMentionInboxStore } from "../../state/mentionInboxStore";
 import { translatePanelTitleRuntime as translatePanelTitle } from "../../engine/i18n/runtime";
 import { useLocale, useT } from "../useT";
@@ -50,12 +48,40 @@ export function ActivityBar({ api }: { api: DockviewPanelApi }) {
   const update = useSettingsStore((s) => s.update);
   const [availPx, setAvailPx] = useState(0);
   const bgMenu = usePanelMenu();
-  const huddleUnread = useHuddleStore((s) => s.chatUnread);
-  const planroomUnread = usePlanroomStore((s) => s.chatUnread);
-  const huddleChat = useHuddleStore((s) => s.chat);
-  const planroomChat = usePlanroomStore((s) => s.chat);
-  const huddleSelf = useHuddleStore((s) => s.selfIdentity);
-  const planroomSelf = usePlanroomStore((s) => s.selfIdentity);
+  const [huddleUnread, setHuddleUnread] = useState(0);
+  const [planroomUnread, setPlanroomUnread] = useState(0);
+  const [huddleChat, setHuddleChat] = useState<Parameters<typeof getUnreadMentionsForRooms>[0]>([]);
+  const [planroomChat, setPlanroomChat] = useState<Parameters<typeof getUnreadMentionsForRooms>[1]>([]);
+  const [huddleSelf, setHuddleSelf] = useState("");
+  const [planroomSelf, setPlanroomSelf] = useState("");
+  useEffect(() => {
+    let active = true;
+    const unsubs: (() => void)[] = [];
+    void Promise.all([import("../huddleSession"), import("../planroomSession")]).then(
+      ([{ useHuddleStore }, { usePlanroomStore }]) => {
+        if (!active) return;
+        const syncHuddle = () => {
+          const s = useHuddleStore.getState();
+          setHuddleUnread(s.chatUnread);
+          setHuddleChat(s.chat);
+          setHuddleSelf(s.selfIdentity);
+        };
+        const syncPlanroom = () => {
+          const s = usePlanroomStore.getState();
+          setPlanroomUnread(s.chatUnread);
+          setPlanroomChat(s.chat);
+          setPlanroomSelf(s.selfIdentity);
+        };
+        syncHuddle();
+        syncPlanroom();
+        unsubs.push(useHuddleStore.subscribe(syncHuddle), usePlanroomStore.subscribe(syncPlanroom));
+      },
+    );
+    return () => {
+      active = false;
+      for (const u of unsubs) u();
+    };
+  }, []);
   const seenMentionIds = useMentionInboxStore((s) => s.seenIds);
   const cloudMentions = useMentionInboxStore((s) => s.cloudMentions);
   const unreadMentions = useMemo(

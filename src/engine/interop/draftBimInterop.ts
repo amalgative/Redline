@@ -1,21 +1,25 @@
 import { extractBimTakeoffItems } from "../model3d/bimTakeoff";
 import { flattenNodes, type BimNode } from "../model3d/tree";
 
+export const QUANTITY_LINK_SCHEMA_VERSION = 1;
+export const QUANTITY_LINK_MEASURES = ["length", "area", "volume", "count"] as const;
+export type QuantityLinkMeasure = (typeof QUANTITY_LINK_MEASURES)[number];
+
 export interface DraftExportedQuantityLink {
   id: string;
   name: string;
-  measure: "count" | "length" | "area" | "volume";
+  measure: QuantityLinkMeasure;
   value: number;
   unit: string;
   basisText: string;
   elementCount: number;
-  phase?: string;
+  phase: string | null;
 }
 
 export interface DraftQuantityLinkDocument {
   schemaVersion: 1;
-  exportedAt: string;
-  project: { name: string; number?: string };
+  exportedAt?: string;
+  project: { name: string; number: string };
   links: DraftExportedQuantityLink[];
 }
 
@@ -54,8 +58,9 @@ export function parseDraftQuantityLinks(bytes: Uint8Array): DraftQuantityLinkDoc
   for (const item of raw.links) {
     if (!item || typeof item !== "object") continue;
     const measureRaw = String(item.measure ?? "count").toLowerCase();
-    const measure: DraftExportedQuantityLink["measure"] =
-      measureRaw === "length" || measureRaw === "area" || measureRaw === "volume" ? measureRaw : "count";
+    const measure: QuantityLinkMeasure = QUANTITY_LINK_MEASURES.includes(measureRaw as QuantityLinkMeasure)
+      ? (measureRaw as QuantityLinkMeasure)
+      : "count";
     links.push({
       id: String(item.id || `ql-${links.length + 1}`),
       name: String(item.name || "Draft BIM Item"),
@@ -64,29 +69,30 @@ export function parseDraftQuantityLinks(bytes: Uint8Array): DraftQuantityLinkDoc
       unit: String(item.unit || (measure === "count" ? "ea" : "m")),
       basisText: String(item.basisText || ""),
       elementCount: Number(item.elementCount ?? 0) || 0,
-      ...(item.phase ? { phase: String(item.phase) } : {}),
+      phase: typeof item.phase === "string" && item.phase.trim() ? item.phase : null,
     });
   }
   return {
-    schemaVersion: 1,
-    exportedAt: String(raw.exportedAt || new Date().toISOString()),
+    schemaVersion: QUANTITY_LINK_SCHEMA_VERSION,
+    ...(typeof raw.exportedAt === "string" && raw.exportedAt ? { exportedAt: raw.exportedAt } : {}),
     project: {
       name: String(raw.project?.name || "Draft BIM Project"),
-      ...(raw.project?.number ? { number: String(raw.project.number) } : {}),
+      number: typeof raw.project?.number === "string" ? raw.project.number : "",
     },
     links,
   };
 }
 
-/** Export Redline BIM takeoff groups into an Amalgative Draft compatible `QuantityLinkDocument`. */
+/** Export Redline BIM takeoff groups into an Amalgative Draft / Record compatible `.amqty` `QuantityLinkDocument`. */
 export function buildDraftQuantityLinks(
   roots: readonly BimNode[],
   projectName: string,
   unitLabel = "m",
+  projectNumber = "",
 ): { bytes: Uint8Array; doc: DraftQuantityLinkDocument } {
   const groups = extractBimTakeoffItems(roots, { unitLabel });
   const links: DraftExportedQuantityLink[] = groups.map((g, idx) => {
-    const measure: DraftExportedQuantityLink["measure"] =
+    const measure: QuantityLinkMeasure =
       g.totalVolume > 0
         ? "volume"
         : g.totalArea > 0
@@ -116,14 +122,14 @@ export function buildDraftQuantityLinks(
       measure,
       value: Number(value.toFixed(3)),
       unit,
-      basisText: `${g.count} × ${g.ifcType}${g.material ? ` (${g.material})` : ""}`,
+      basisText: measure === "count" ? "" : `${g.count} × ${g.ifcType}${g.material ? ` (${g.material})` : ""}`,
       elementCount: g.count,
+      phase: null,
     };
   });
   const doc: DraftQuantityLinkDocument = {
-    schemaVersion: 1,
-    exportedAt: new Date().toISOString(),
-    project: { name: projectName || "Redline BIM Export" },
+    schemaVersion: QUANTITY_LINK_SCHEMA_VERSION,
+    project: { name: projectName || "Redline BIM Export", number: projectNumber },
     links,
   };
   return { bytes: utf8Enc.encode(JSON.stringify(doc, null, 2)), doc };

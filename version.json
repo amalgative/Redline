@@ -1,6 +1,6 @@
 {
   "_comment": "Authoritative. Everything else is generated - run: npm run version:sync. releasedOn is a PLACEHOLDER until tools/release.mjs sets it at actual release time. ⚠ No expiryDays and no betaWave: Redline's builds do not expire (open source, Apache-2.0, from 0.7.5) and version-sync refuses either key.",
-  "version": "0.9.39",
+  "version": "0.9.40",
   "channel": "release",
   "releasedOn": "2026-12-26"
 }

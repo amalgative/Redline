@@ -9,7 +9,7 @@
  * no presence. If this computer is already in that Huddle, that session is used.
  */
 
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useDocumentsStore } from "../../state/documentsStore";
 import { useSettingsStore } from "../../state/settingsStore";
 import { HuddleSession, joinHuddle } from "../../ipc/huddleClient";
@@ -17,7 +17,9 @@ import type { HuddleStateFrame } from "../../ipc/huddleProtocol";
 import { currentHuddleSession, useHuddleStore } from "../huddleSession";
 import { dismissCarryOffer, useCarryOfferStore, type CarryOffer } from "./carryOffer";
 import { credentialsOf } from "./carryOfferWatch";
-import { CarryBackDialog } from "./CarryBackDialog";
+const CarryBackDialog = lazy(() =>
+  import("./CarryBackDialog").then((m) => ({ default: m.CarryBackDialog })),
+);
 
 type Opened = { session: HuddleSession; frame: HuddleStateFrame; offer: CarryOffer; localDocId: string };
 
@@ -65,13 +67,15 @@ export function CarryOfferBar() {
         </div>
       ) : null}
       {opened ? (
-        <CarryBackDialog
-          session={opened.session}
-          huddle={opened.frame}
-          doc={{ docId: opened.offer.docId, name: opened.offer.docName }}
-          preferTarget={opened.localDocId}
-          onClose={() => { dismissCarryOffer(opened.localDocId, opened.offer.huddleId, opened.offer.docId); setOpened(null); }}
-        />
+        <Suspense fallback={null}>
+          <CarryBackDialog
+            session={opened.session}
+            huddle={opened.frame}
+            doc={{ docId: opened.offer.docId, name: opened.offer.docName }}
+            preferTarget={opened.localDocId}
+            onClose={() => { dismissCarryOffer(opened.localDocId, opened.offer.huddleId, opened.offer.docId); setOpened(null); }}
+          />
+        </Suspense>
       ) : null}
     </>
   );

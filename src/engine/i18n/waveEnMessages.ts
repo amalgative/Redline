@@ -444,6 +444,22 @@ export const WAVE_EN_MESSAGES = {
   "ssprev.beforeAfter": "Before / After ({pct}%)",
   "ssprev.swipeAria": "Before and after swipe curtain",
   "ssprev.rendering": "Rendering sheet diff…",
+
+  "rec.readyToDischarge": "Ready to discharge",
+  "rec.openInRecord": "Open in Record",
+  "rec.promoteIssue": "Promote to Record Issue",
+  "rec.pushServer": "Push to Record Server",
+  "rec.copyBlobRef": "Copy Record Blob Ref (SHA-256)",
+  "rec.syncBlob": "Sync PDF Blob to Record",
+  "rec.exportDiffRegions": "Export Diff Regions for Record (.json)…",
+  "qlink.importAmqty": "Import .amqty / Draft JSON…",
+  "qlink.exportAmqty": "Export .amqty (Record / Draft)…",
+  "rec.exportAmqty": "Export Takeoff (.amqty)…",
+
+  "markups.loadAmqtyBaseline": "Load .amqty Baseline",
+  "markups.exportAmqty": "Export .amqty",
+  "submittal.draftCdSet": "Draft CD Set",
+  "submittal.schedulesCount": "{count} schedules",
 } as const;
 
 export type WaveMessageKey = keyof typeof WAVE_EN_MESSAGES;

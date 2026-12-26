@@ -1252,4 +1252,280 @@ export function registerDocumentAndExportActions(): void {
       };
     },
   });
+
+  conductor.register({
+    name: "record.promoteSelection",
+    title: "Promote markups to Amalgative Record issue bundle",
+    description:
+      "Build a Record promotion v1 JSON bundle from selected markups (or specified markup IDs / page) with an optional Plan Room SHA-256 blob reference so Amalgative Record can create linked records and sheet anchors without duplicating markup authorship. Call this when promoting redline markups into Record issues or exporting an issue bundle to disk.",
+    kind: "effect",
+    params: z.object({
+      docId: z.string().optional(),
+      ids: z.array(z.string()).optional(),
+      page: z.number().int().nonnegative().optional(),
+      jobId: z.string().optional(),
+      workspace: z.string().optional(),
+      path: z.string().optional(),
+    }),
+    handler: async (params) => {
+      const id = resolveDocId(params.docId);
+      const scene = sceneOf(useSceneStore.getState(), id);
+      const rt = docRegistry.get(id);
+      const docMeta = useDocumentsStore.getState().documents.find((d) => d.id === id);
+      const docName = docMeta?.name ?? "document.pdf";
+      const pageCount = docMeta?.pageCount ?? rt?.pageLabels?.length ?? 0;
+      const { resolvePageLabel } = await import("../../../state/pageModelStore");
+      const pageLabels = Array.from({ length: pageCount }, (_, i) => resolvePageLabel(id, i, rt?.pageLabels));
+
+      const targetIds = params.ids?.length
+        ? new Set(params.ids)
+        : scene.selection.length > 0 && params.page === undefined
+          ? new Set(scene.selection)
+          : null;
+      const targets = scene.markups.filter((m) => {
+        if (targetIds) return targetIds.has(m.id);
+        if (params.page !== undefined) return m.page === params.page;
+        return true;
+      });
+      if (targets.length === 0) throw new Error("No matching markups found to promote to Record.");
+
+      const [{ promoteMarkupsToRecordBundle, buildPlanroomRecordBlobRef }, { currentPlanroomSession, usePlanroomStore }, { useSettingsStore }] =
+        await Promise.all([
+          import("../../interop/recordBridge"),
+          import("../../../ui/planroomSession"),
+          import("../../../state/settingsStore"),
+        ]);
+
+      let blobRef;
+      const pr = currentPlanroomSession();
+      if (pr) {
+        const prState = usePlanroomStore.getState();
+        const entry = Object.entries(prState.rooms).find(([, r]) => r.localDocId === id);
+        const file = entry ? prState.summary?.files.find((f) => f.fileId === entry[0]) : undefined;
+        if (file) {
+          const saved = useSettingsStore.getState().settings.collab.planrooms.find((p) => p.planroomId === pr.planroomId);
+          blobRef = buildPlanroomRecordBlobRef({
+            server: pr.base,
+            planroomId: pr.planroomId,
+            planroomCode: saved?.code,
+            fileId: file.fileId,
+            version: file.currentVersion,
+            fileName: file.name,
+            pdfSha256: file.pdfHash,
+            bytes: file.bytes,
+            ...(params.workspace ? { recordWorkspace: params.workspace } : {}),
+          });
+        }
+      }
+
+      const bundle = promoteMarkupsToRecordBundle(targets, {
+        documentName: docName,
+        pageLabels,
+        ...(params.jobId ? { jobId: params.jobId } : {}),
+        ...(blobRef ? { blobRef } : {}),
+      });
+      const json = JSON.stringify(bundle, null, 2);
+      if (params.path) {
+        if (!hasTauri()) throw new Error("Writing a Record issue bundle to a path requires the desktop app.");
+        await writeFileBytes(params.path, new TextEncoder().encode(json));
+      }
+      return {
+        schema: bundle.schema,
+        count: bundle.count,
+        document: bundle.document,
+        hasBlobRef: Boolean(bundle.blobRef),
+        bundle,
+        json,
+        ...(params.path ? { writtenTo: params.path } : {}),
+      };
+    },
+  });
+
+  conductor.register({
+    name: "record.pushSelection",
+    title: "Push selected markups to Amalgative Record server",
+    description:
+      "Promote selected or specified markups to Amalgative Record issue and anchor creation events and push them live to a connected Amalgative Server Record workspace events sync endpoint. Call this when publishing reviewed markups directly into a shared Record workspace.",
+    kind: "effect",
+    params: z.object({
+      docId: z.string().optional(),
+      ids: z.array(z.string()).optional(),
+      server: z.string().optional(),
+      workspace: z.string().optional(),
+      jobId: z.string().optional(),
+    }),
+    handler: async (params) => {
+      const id = resolveDocId(params.docId);
+      const scene = sceneOf(useSceneStore.getState(), id);
+      const targetIds = params.ids?.length
+        ? new Set(params.ids)
+        : scene.selection.length > 0
+          ? new Set(scene.selection)
+          : null;
+      const targets = scene.markups.filter((m) => (targetIds ? targetIds.has(m.id) : true));
+      if (targets.length === 0) throw new Error("No markups available to push to Record.");
+
+      const [
+        { promoteMarkupsToRecordBundle, pushRecordPromotionToServer },
+        { currentPlanroomSession },
+        { tokenForServer },
+        { currentAuthor },
+        { resolvePageLabel },
+      ] = await Promise.all([
+        import("../../interop/recordBridge"),
+        import("../../../ui/planroomSession"),
+        import("../../../state/serverAuthStore"),
+        import("../../../state/authorStore"),
+        import("../../../state/pageModelStore"),
+      ]);
+
+      const pr = currentPlanroomSession();
+      const server = (params.server || pr?.base || "").trim();
+      const workspace = (params.workspace || pr?.planroomId || "").trim();
+      if (!server || !workspace) {
+        throw new Error("Connect to a Plan Room or pass explicit server and workspace parameters.");
+      }
+      const rt = docRegistry.get(id);
+      const docMeta = useDocumentsStore.getState().documents.find((d) => d.id === id);
+      const docName = docMeta?.name ?? "document.pdf";
+      const pageCount = docMeta?.pageCount ?? rt?.pageLabels?.length ?? 0;
+      const pageLabels = Array.from({ length: pageCount }, (_, i) => resolvePageLabel(id, i, rt?.pageLabels));
+      const pkg = promoteMarkupsToRecordBundle(targets, {
+        documentName: docName,
+        pageLabels,
+        ...(params.jobId ? { jobId: params.jobId } : {}),
+      });
+      const res = await pushRecordPromotionToServer({
+        server,
+        workspace,
+        pkg,
+        actor: currentAuthor(),
+        bearerToken: tokenForServer(server) ?? undefined,
+      });
+      if (!res.ok) throw new Error(res.error);
+      return {
+        ok: true as const,
+        workspace,
+        count: pkg.count,
+        accepted: res.accepted,
+        pushedEvents: res.pushedEvents,
+      };
+    },
+  });
+
+  conductor.register({
+    name: "export.quantityLinksAmqty",
+    title: "Export 2D takeoff quantities as .amqty",
+    description:
+      "Export calibrated 2D sheet takeoff markups (or saved Quantity Link bindings) in the deterministic Amalgative QuantityLinkDocument v1 format consumed by Amalgative Record and Amalgative Draft. Call this when sending 2D takeoff quantities to Record SOV/Cost or comparing them against a Draft BIM model.",
+    kind: "effect",
+    params: z.object({
+      docId: z.string().optional(),
+      allDocuments: z.boolean().optional(),
+      useBindings: z.boolean().optional(),
+      projectName: z.string().optional(),
+      projectNumber: z.string().optional(),
+      path: z.string().optional(),
+    }),
+    handler: async (params) => {
+      const [{ buildTakeoffAmqtyDocument }, { useCalibrationStore }, { useSpacesStore }, { useSettingsStore }, { useQuantityLinkStore }] =
+        await Promise.all([
+          import("../../export/quantityLink"),
+          import("../../../state/calibrationStore"),
+          import("../../../state/spacesStore"),
+          import("../../../state/settingsStore"),
+          import("../../../state/quantityLinkStore"),
+        ]);
+
+      const docs = useDocumentsStore.getState().documents;
+      const sceneState = useSceneStore.getState();
+      const calState = useCalibrationStore.getState();
+      const spacesState = useSpacesStore.getState();
+      const settings = useSettingsStore.getState().settings;
+      const targetDocs = params.allDocuments
+        ? docs
+        : (() => {
+            const id = resolveDocId(params.docId);
+            const found = docs.find((d) => d.id === id);
+            return found ? [found] : [{ id, name: "document.pdf" }];
+          })();
+      const sources = targetDocs.map((d) => ({
+        docName: d.name,
+        markups: sceneOf(sceneState, d.id).markups,
+        calibration: calState.ofDoc(d.id),
+        spaces: spacesState.ofDoc(d.id).spaces,
+        customColumns: settings.markupCustomColumns,
+        assemblies: settings.takeoffAssemblies,
+      }));
+      const bindings = params.useBindings ? useQuantityLinkStore.getState().bindings : undefined;
+      const { bytes, doc } = buildTakeoffAmqtyDocument(sources, {
+        ...(params.projectName ? { projectName: params.projectName } : {}),
+        ...(params.projectNumber ? { projectNumber: params.projectNumber } : {}),
+        ...(bindings && bindings.length > 0 ? { bindings } : {}),
+      });
+      if (params.path) {
+        if (!hasTauri()) throw new Error("Writing a .amqty file to a path requires the desktop app.");
+        await writeFileBytes(params.path, bytes);
+      }
+      return {
+        schemaVersion: doc.schemaVersion,
+        project: doc.project,
+        count: doc.links.length,
+        doc,
+        json: new TextDecoder().decode(bytes),
+        ...(params.path ? { writtenTo: params.path } : {}),
+      };
+    },
+  });
+
+  conductor.register({
+    name: "document.importCdSet",
+    title: "Inspect an Amalgative Draft Full CD Set or Submittal ZIP",
+    description:
+      "Parse a Draft Full CD Set ZIP or Submittal Package ZIP from a desktop file path or base64 payload and return its sheet index, schedule counts, spec item count, bundled PDF names, and transmittal summary. Call this when inspecting or ingesting a Draft Construction Documents package.",
+    kind: "read",
+    params: z.object({
+      path: z.string().optional(),
+      base64: z.string().optional(),
+    }),
+    handler: async (params) => {
+      let bytes: Uint8Array;
+      if (params.base64) {
+        const bin = atob(params.base64);
+        bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      } else if (params.path) {
+        if (!hasTauri()) {
+          return {
+            ok: false as const,
+            error: "Reading a CD Set ZIP from a disk path requires the desktop app.",
+          };
+        }
+        bytes = new Uint8Array(await readFileBytes(params.path));
+      } else {
+        return {
+          ok: false as const,
+          error: "Pass either path or base64 for the CD Set ZIP archive.",
+        };
+      }
+      const { parseSubmittalPackageZip, formatSubmittalTransmittalNote } = await import(
+        "../../interop/submittalPackage"
+      );
+      const pkg = await parseSubmittalPackageZip(bytes);
+      return {
+        packageKind: pkg.packageKind,
+        format: pkg.manifest.format,
+        projectName: pkg.manifest.projectName,
+        projectNumber: pkg.manifest.projectNumber,
+        sheetCount: pkg.sheets.length,
+        sheets: pkg.sheets,
+        scheduleCounts: pkg.scheduleCounts,
+        specItemCount: pkg.specBook?.items.length ?? pkg.manifest.counts.specItems,
+        hasSheetsPdf: Boolean(pkg.sheetsPdf),
+        hasSpecManualPdf: Boolean(pkg.specManualPdf),
+        bundledPdfs: pkg.bundledPdfs.map((p) => p.name),
+        transmittalNote: formatSubmittalTransmittalNote(pkg),
+      };
+    },
+  });
 }

@@ -253,11 +253,8 @@ import { pdfThumbnail } from "../ipc/pdfThumbnail";
 import { useSessionStore } from "../state/sessionStore";
 import { parseSession, serializeSession } from "../engine/documents/session";
 import { useSecretsStore } from "../state/secretsStore";
-import { installTauriAiHost } from "../engine/ai/tauriHost";
-import { installBrowserAiHost } from "../engine/ai/browserHost";
 import { sessionPreApproved, useAiApprovalStore } from "../state/aiApprovalStore";
 import { useCollabStore } from "./useCollabSession";
-import { useAiPanelStore } from "../state/aiPanelStore";
 const ApprovalDialog = lazy(() => import("./ai/ApprovalDialog").then((m) => ({ default: m.ApprovalDialog })));
 const ConfirmDialog = lazy(() => import("./ConfirmDialog").then((m) => ({ default: m.ConfirmDialog })));
 const PromptDialog = lazy(() => import("./PromptDialog").then((m) => ({ default: m.PromptDialog })));
@@ -1193,12 +1190,6 @@ export default function App() {
         // network and the desktop app — so without this there is no way to see
         // it render at all until all three exist.
         aiApproval: useAiApprovalStore,
-        // ⚠ Exposed for the same reason as `aiApproval` directly above: the AI
-        // panel's transcript only fills in response to a real agent turn, which
-        // needs a key, a network AND the desktop app — so without this there is
-        // no way to see a tool card, a refused call or a summary line render at
-        // all until all three exist.
-        aiPanel: useAiPanelStore,
         // ⚠⚠ §H12's session, exposed for the SAME reason as the two above and
         // one more that is stronger: `displaced` is only ever populated by a
         // `welcome` frame from a real collaboration server, so until the server
@@ -1211,6 +1202,10 @@ export default function App() {
         // §H12.7's two-client gate; this does not stand in for either.
         collab: useCollabStore,
       };
+      void import("../state/aiPanelStore").then(({ useAiPanelStore }) => {
+        const w = window as unknown as { __AMED__?: Record<string, unknown> };
+        if (w.__AMED__) w.__AMED__.aiPanel = useAiPanelStore;
+      });
     }
   }, []);
 
@@ -1607,9 +1602,18 @@ export default function App() {
     // working six-provider transport with a two-provider one in the app that
     // has the vault. `installTauriAiHost` returns false in a browser, which is
     // what makes this a fallback rather than a guess about the environment.
+    let cancelled = false;
     const host = { confirm: request, preApproved: sessionPreApproved() };
-    if (!installTauriAiHost(host)) installBrowserAiHost(host);
+    void (async () => {
+      const { installTauriAiHost } = await import("../engine/ai/tauriHost");
+      if (cancelled) return;
+      if (!installTauriAiHost(host)) {
+        const { installBrowserAiHost } = await import("../engine/ai/browserHost");
+        if (!cancelled) installBrowserAiHost(host);
+      }
+    })();
     return () => {
+      cancelled = true;
       setAiHost(null);
       // ⚠ Anything still waiting must be answered, or the agent loop waits for
       // ever on an unresolved promise while holding an open history batch.
@@ -3525,6 +3529,78 @@ export default function App() {
             setNotice(`Opened project workspace "${parsed.name}" (${parsed.assets.length} linked assets).`);
           }
           continue;
+        }
+        if (/\.amqty$/i.test(entry.name)) {
+          const [{ parseDraftQuantityLinks }, { quantitySnapshotFromAmqty }] = await Promise.all([
+            import("../engine/interop/draftBimInterop"),
+            import("../engine/measure/quantityAudit"),
+          ]);
+          const parsed = parseDraftQuantityLinks(entry.bytes);
+          const activeId = useDocumentsStore.getState().activeDocId;
+          if (parsed.links.length === 0) {
+            setNotice(`No quantity links found in "${entry.name}".`);
+          } else if (activeId) {
+            const snap = quantitySnapshotFromAmqty(parsed);
+            useQuantityAuditStore.getState().appendSnapshot(activeId, snap);
+            setNotice(
+              `Loaded BIM .amqty baseline "${parsed.project.name || entry.name}" (${parsed.links.length} link${parsed.links.length === 1 ? "" : "s"}) for 2D variance comparison.`,
+            );
+          } else {
+            setNotice(
+              `Open a drawing first, then drop "${entry.name}" to compare ${parsed.links.length} BIM quantities against 2D takeoff.`,
+            );
+          }
+          continue;
+        }
+        if (/\.zip$/i.test(entry.name)) {
+          const { parseSubmittalPackageZip, formatSubmittalPackageForReview } = await import(
+            "../engine/interop/submittalPackage"
+          );
+          try {
+            const pkg = await parseSubmittalPackageZip(entry.bytes);
+            let openedDocs = 0;
+            const openPdf = async (pdfName: string, pdfBytes: Uint8Array): Promise<string | null> => {
+              const buf = pdfBytes.buffer.slice(
+                pdfBytes.byteOffset,
+                pdfBytes.byteOffset + pdfBytes.byteLength,
+              ) as ArrayBuffer;
+              const id = await openBytes(uniqueDocumentName(pdfName, openDocumentNames()), buf);
+              if (id) openedDocs++;
+              return id;
+            };
+            const primaryPdf = pkg.sheetsPdf
+              ? { name: `${pkg.manifest.projectName || "cd-set"}-sheets.pdf`, bytes: pkg.sheetsPdf }
+              : pkg.bundledPdfs[0] ?? null;
+            if (primaryPdf) {
+              const openedId = await openPdf(primaryPdf.name, primaryPdf.bytes);
+              if (openedId && pkg.sheets.length > 0) {
+                const labels = pkg.sheets
+                  .map((s, idx) => ({ page: idx, label: (s.number || s.name || "").trim() }))
+                  .filter((l) => l.label.length > 0);
+                if (labels.length > 0) {
+                  void conductor.dispatch("page.setLabels", { docId: openedId, labels });
+                }
+              }
+            }
+            if (pkg.specManualPdf) {
+              await openPdf(`${pkg.manifest.projectName || "cd-set"}-manual.pdf`, pkg.specManualPdf);
+            }
+            if (pkg.specBook) {
+              const { useAiPanelStore } = await import("../state/aiPanelStore");
+              const review = formatSubmittalPackageForReview(pkg);
+              useAiPanelStore
+                .getState()
+                .setSpecInput(`${pkg.manifest.projectName || entry.name} (.amspec)`, review.text);
+            }
+            const kindLabel = pkg.packageKind === "cd-set" ? "Draft CD Set" : "Draft package";
+            const schedCount = Object.keys(pkg.scheduleCounts).length;
+            setNotice(
+              `Imported ${kindLabel} "${pkg.manifest.projectName || entry.name}" (${openedDocs} PDF${openedDocs === 1 ? "" : "s"}, ${pkg.sheets.length} sheet${pkg.sheets.length === 1 ? "" : "s"}${schedCount ? `, ${schedCount} schedules` : ""}${pkg.specBook ? `, .amspec loaded` : ""}).`,
+            );
+            continue;
+          } catch {
+            // Not a Draft CD Set / submittal ZIP; ignore silently or fall through.
+          }
         }
         const kind = classifyDropOrInputFile(entry.name);
         if (kind === "pdf" || kind === "amed") {

@@ -27,6 +27,7 @@ import {
   buildRevisionVarianceXlsxSheets,
   captureQuantitySnapshot,
   computeQuantityDelta,
+  quantitySnapshotFromAmqty,
   computeRevisionCostVariance,
   exportRevisionVarianceCsv,
 } from "../../engine/measure/quantityAudit";
@@ -203,6 +204,7 @@ export function MarkupsListPanel() {
   const [compareFromId, setCompareFromId] = useState("");
   const [compareToId, setCompareToId] = useState("__live__");
   const bomRatesInputRef = useRef<HTMLInputElement>(null);
+  const bomAmqtyInputRef = useRef<HTMLInputElement>(null);
   const docSpaces = useSpacesStore((s) => (activeDocId ? s.ofDoc(activeDocId).spaces : EMPTY_DOC_SPACES.spaces));
   const bomRows = useMemo(
     () => (bomOpen ? rollupAssemblies(markups, resolveAssemblies(customAssemblies), docCal) : []),
@@ -1025,9 +1027,9 @@ export function MarkupsListPanel() {
       { label: `Mark “For Pickup”${suffix}`, separatorBefore: true, onClick: () => rowMenuDeps.setStatus(targets(), PICKUP_STATUS_FOR_PICKUP), disabled: anyLocked },
       { label: `Mark “Back-Checked”${suffix}`, onClick: () => rowMenuDeps.setStatus(targets(), PICKUP_STATUS_BACK_CHECKED), disabled: anyLocked },
       { label: "Send to Sequence…", separatorBefore: true, onClick: () => sendMarkupToSequence(m), disabled: !activeDocId },
-      { label: `Promote to Record Issue${suffix} (.json)…`, onClick: () => void promoteMarkupsToRecord(targets()), disabled: !activeDocId },
+      { label: `${tr("rec.promoteIssue")}${suffix} (.json)…`, onClick: () => void promoteMarkupsToRecord(targets()), disabled: !activeDocId },
       ...(canPushRecord
-        ? [{ label: `Push to Record Server${suffix}`, onClick: () => void pushMarkupsToRecordServer(targets()), disabled: !activeDocId }]
+        ? [{ label: `${tr("rec.pushServer")}${suffix}`, onClick: () => void pushMarkupsToRecordServer(targets()), disabled: !activeDocId }]
         : []),
       { label: "Open in Draft…", onClick: () => void openMarkupInDraft(m), disabled: !activeDocId },
       { label: "Copy Deep Link", onClick: () => void copyMarkupDeepLink(m), disabled: !activeDocId },
@@ -2966,6 +2968,98 @@ export function MarkupsListPanel() {
                 onClick={() => bomRatesInputRef.current?.click()}
               >
                 Load .amrates
+              </button>
+              <input
+                ref={bomAmqtyInputRef}
+                type="file"
+                accept=".amqty,.json"
+                className="sr-only"
+                data-testid="bom-amqty-input"
+                onChange={(ev) => {
+                  const f = ev.target.files?.[0];
+                  ev.target.value = "";
+                  if (!f || !activeDocId) return;
+                  void f.arrayBuffer().then(async (buf) => {
+                    try {
+                      const { parseDraftQuantityLinks } = await import("../../engine/interop/draftBimInterop");
+                      const parsed = parseDraftQuantityLinks(new Uint8Array(buf));
+                      if (parsed.links.length === 0) {
+                        useAppStore.getState().setError("No quantity links found in the selected .amqty file.");
+                        return;
+                      }
+                      const snap = quantitySnapshotFromAmqty(parsed);
+                      useQuantityAuditStore.getState().appendSnapshot(activeDocId, snap);
+                      setCompareFromId(snap.id);
+                      setCompareToId("__live__");
+                      useAppStore.getState().setNotice(
+                        `Loaded BIM .amqty baseline "${parsed.project.name || f.name}" (${parsed.links.length} link${parsed.links.length === 1 ? "" : "s"}) for 2D variance comparison.`,
+                      );
+                    } catch (e) {
+                      useAppStore.getState().setError(e instanceof Error ? e.message : String(e));
+                    }
+                  });
+                }}
+              />
+              <button
+                type="button"
+                className="pnl-btn2 pnl-btn2--sm"
+                data-testid="bom-amqty-import"
+                disabled={!activeDocId}
+                onClick={() => bomAmqtyInputRef.current?.click()}
+              >
+                {tr("markups.loadAmqtyBaseline")}
+              </button>
+              <button
+                type="button"
+                className="pnl-btn2 pnl-btn2--sm"
+                data-testid="bom-amqty-export"
+                disabled={!activeDocId || markups.length === 0}
+                onClick={() => {
+                  if (!activeDocId) return;
+                  void (async () => {
+                    try {
+                      const { buildTakeoffAmqtyDocument } = await import("../../engine/export/quantityLink");
+                      const docMeta = useDocumentsStore.getState().documents.find((d) => d.id === activeDocId);
+                      const docName = docMeta?.name ?? "takeoff.pdf";
+                      const base = docName.replace(/\.pdf$/i, "");
+                      const { bytes, doc } = buildTakeoffAmqtyDocument([
+                        {
+                          docName,
+                          markups,
+                          calibration: docCal,
+                          spaces: docSpaces,
+                          customColumns: customCols,
+                          assemblies: customAssemblies,
+                        },
+                      ], { projectName: base });
+                      if (doc.links.length === 0) {
+                        useAppStore.getState().setNotice("No takeoff quantities found to export.");
+                        return;
+                      }
+                      const fileName = `${base}.amqty`;
+                      if (hasTauri()) {
+                        const target = await pickSaveAnyFile(fileName);
+                        if (!target) return;
+                        await writeFileBytes(target, bytes, "application/json");
+                      } else {
+                        const blob = new Blob([bytes], { type: "application/json" });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement("a");
+                        a.href = url;
+                        a.download = fileName;
+                        a.click();
+                        URL.revokeObjectURL(url);
+                      }
+                      useAppStore.getState().setNotice(
+                        `Exported ${doc.links.length} takeoff quantit${doc.links.length === 1 ? "y" : "ies"} to ${fileName}.`,
+                      );
+                    } catch (e) {
+                      useAppStore.getState().setError(e instanceof Error ? e.message : String(e));
+                    }
+                  })();
+                }}
+              >
+                {tr("markups.exportAmqty")}
               </button>
               <button
                 type="button"

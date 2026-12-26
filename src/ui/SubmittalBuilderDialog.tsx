@@ -283,8 +283,11 @@ export function SubmittalBuilderDialog({ open, initialMode = "submittal", onDone
                       pkg.bundledPdfs.length > 0
                         ? `, queued ${pkg.bundledPdfs.length} PDF${pkg.bundledPdfs.length === 1 ? "" : "s"}`
                         : "";
+                    const schedCount = Object.keys(pkg.scheduleCounts).length;
+                    const schedSuffix = schedCount > 0 ? `, ${schedCount} schedule${schedCount === 1 ? "" : "s"}` : "";
+                    const pkgLabel = pkg.packageKind === "cd-set" ? "CD Set" : "submittal package";
                     onDone(
-                      `Loaded submittal package "${pkg.manifest.projectName || f.name}" (${pkg.sheets.length} sheet${pkg.sheets.length === 1 ? "" : "s"}, ${pkg.manifest.counts.specItems} spec item${pkg.manifest.counts.specItems === 1 ? "" : "s"}${pdfSuffix}).`,
+                      `Loaded ${pkgLabel} "${pkg.manifest.projectName || f.name}" (${pkg.sheets.length} sheet${pkg.sheets.length === 1 ? "" : "s"}, ${pkg.manifest.counts.specItems} spec item${pkg.manifest.counts.specItems === 1 ? "" : "s"}${schedSuffix}${pdfSuffix}).`,
                     );
                   } catch (e) {
                     onError(e instanceof Error ? e.message : String(e));
@@ -313,11 +316,15 @@ export function SubmittalBuilderDialog({ open, initialMode = "submittal", onDone
           {draftSummary && (
             <div className="pnl-note pnl-row-wrap" data-testid="submittal-draft-summary">
               <span>
-                Draft package: <strong>{draftSummary.manifest.projectName || "Untitled"}</strong>
+                {draftSummary.packageKind === "cd-set" ? tr("submittal.draftCdSet") : "Draft package"}:{" "}
+                <strong>{draftSummary.manifest.projectName || "Untitled"}</strong>
                 {" · "}
                 {draftSummary.sheets.length} sheet{draftSummary.sheets.length === 1 ? "" : "s"}
                 {" · "}
                 {draftSummary.manifest.counts.elements} element{draftSummary.manifest.counts.elements === 1 ? "" : "s"}
+                {Object.keys(draftSummary.scheduleCounts).length > 0
+                  ? ` · ${tr("submittal.schedulesCount", { count: Object.keys(draftSummary.scheduleCounts).length })}`
+                  : ""}
                 {draftSummary.specBook
                   ? ` · .amspec (${draftSummary.specBook.items.length} item${draftSummary.specBook.items.length === 1 ? "" : "s"})`
                   : ""}

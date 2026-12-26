@@ -84,6 +84,8 @@ export const NEVER_AUTO: ReadonlySet<string> = new Set([
   "export.xfdf",
   "export.markupList",
   "export.summaryReport",
+  "export.quantityLinksAmqty",
+  "record.promoteSelection",
   "document.optimize",
   "document.repair",
   /* §438 / §758 — File ▸ Combine. ⚠ Same rule as set.combine below: the gate is

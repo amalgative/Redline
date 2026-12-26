@@ -539,7 +539,7 @@ export function CompareDocumentsDialog({
                     data-testid="compare-export-record"
                     onClick={() => void exportDiffForRecord()}
                   >
-                    Export Diff Regions for Record (.json)…
+                    {tr("rec.exportDiffRegions")}
                   </button>
                 </div>
               )}
@@ -616,7 +616,7 @@ export function CompareDocumentsDialog({
                     data-testid="compare-export-record"
                     onClick={() => void exportDiffForRecord()}
                   >
-                    Export Diff Regions for Record (.json)…
+                    {tr("rec.exportDiffRegions")}
                   </button>
                 </div>
               )}

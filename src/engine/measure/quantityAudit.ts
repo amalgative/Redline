@@ -2,6 +2,7 @@ import { resolveCalibration, type DocCalibration } from "./calibration";
 import { computeMeasurement, measureAnchor } from "./measurement";
 import type { BidRollupSummary } from "./bidRollup";
 import type { TableXlsxSheet } from "../export/exportXlsx";
+import type { DraftQuantityLinkDocument } from "../interop/draftBimInterop";
 import type { Markup } from "../scene/markup";
 
 export type QuantityMetricKind = "length" | "area" | "volume" | "wallArea" | "count";
@@ -109,6 +110,51 @@ export function captureQuantitySnapshot(opts: {
     createdAt: Date.now(),
     lines: [...buckets.values()].sort((a, b) => a.subject.localeCompare(b.subject) || a.metric.localeCompare(b.metric)),
     ...(opts.bidSummary ? { bidSummary: opts.bidSummary } : {}),
+  };
+}
+
+/**
+ * Build a `QuantitySnapshot` baseline from a parsed `.amqty` (`QuantityLinkDocument` v1)
+ * file exported from Amalgative Draft or Redline so `computeQuantityDelta` can compare
+ * BIM 3D quantities directly against live 2D sheet takeoff markups.
+ */
+export function quantitySnapshotFromAmqty(
+  doc: DraftQuantityLinkDocument,
+  opts?: { id?: string; label?: string; phase?: string },
+): QuantitySnapshot {
+  const buckets = new Map<string, QuantitySnapshotLine>();
+  for (const link of doc.links) {
+    const subject = link.name.trim() || link.id;
+    const metric: QuantityMetricKind =
+      link.measure === "length" || link.measure === "area" || link.measure === "volume"
+        ? link.measure
+        : "count";
+    const key = `${subject}::${metric}`;
+    const existing = buckets.get(key);
+    const qty = Number.isFinite(link.value) ? link.value : 0;
+    if (!existing) {
+      buckets.set(key, {
+        key,
+        subject,
+        metric,
+        unit: link.unit || (metric === "count" ? "ea" : "m"),
+        quantity: Number(qty.toFixed(4)),
+        markupIds: [],
+      });
+    } else {
+      existing.quantity = Number((existing.quantity + qty).toFixed(4));
+    }
+  }
+  const projectLabel = doc.project.name
+    ? `BIM .amqty: ${doc.project.name}${doc.project.number ? ` (${doc.project.number})` : ""}`
+    : "BIM .amqty Baseline";
+  return {
+    id: opts?.id ?? `qsnap-amqty-${Date.now().toString(36)}`,
+    label: (opts?.label ?? projectLabel).trim(),
+    phase: opts?.phase ?? "BIM (.amqty)",
+    reason: "manual",
+    createdAt: Date.now(),
+    lines: [...buckets.values()].sort((a, b) => a.subject.localeCompare(b.subject) || a.metric.localeCompare(b.metric)),
   };
 }
 

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildZip } from "../export/zipArchive";
 import {
+  CD_SET_PACKAGE_FORMAT,
   SUBMITTAL_PACKAGE_FORMAT,
   SUBMITTAL_PACKAGE_VERSION,
   formatSubmittalPackageForReview,
@@ -16,6 +17,8 @@ import {
 const ENC = new TextEncoder();
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const DRAFT_SUBMITTAL = join(ROOT, "..", "Amalgative Draft", "src", "bim", "io", "submittalPackage.ts");
+const DRAFT_CD_SET = join(ROOT, "..", "Amalgative Draft", "src", "bim", "io", "cdSetPackage.ts");
+const RECORD_HANDOFF = join(ROOT, "..", "Amalgative Record", "src", "ipc", "draft-handoff.ts");
 const SEQ_SUBMITTAL = join(ROOT, "..", "Amalgative Sequence", "src", "io", "export", "submittalPackageZip.ts");
 
 test("parseSubmittalPackageZip parses Draft v0.9.25 submittal bundle with .amspec book", async () => {
@@ -93,7 +96,7 @@ test("parseSubmittalPackageZip parses Draft v0.9.25 submittal bundle with .amspe
 });
 
 test("parseSubmittalManifest rejects unknown format or version", () => {
-  assert.throws(() => parseSubmittalManifest({ format: "other", version: 1 }), /Unsupported submittal package format/);
+  assert.throws(() => parseSubmittalManifest({ format: "other", version: 1 }), /Unsupported Draft package format/);
   assert.throws(
     () => parseSubmittalManifest({ format: SUBMITTAL_PACKAGE_FORMAT, version: 9 }),
     /Unsupported submittal package version/,
@@ -166,5 +169,65 @@ test("submittalPackage entry names match Amalgative Sequence when sibling repo i
     "design-board-sheets.pdf",
   ]) {
     assert.ok(seqSrc.includes(`"${name}"`), `Sequence submittalPackageZip.ts missing entry "${name}"`);
+  }
+});
+
+test("parseSubmittalPackageZip parses Draft 0.9.30 Full CD Set ZIP with schedules and PDFs", async () => {
+  const manifest = {
+    format: CD_SET_PACKAGE_FORMAT,
+    version: SUBMITTAL_PACKAGE_VERSION,
+    projectName: "Civic Library",
+    projectNumber: "26-305",
+    generatedAt: "2026-12-26T18:00:00.000Z",
+    counts: { levels: 3, elements: 112, views: 9, sheets: 4, specItems: 0, takeoffGrandTotal: 45000 },
+    files: ["sheets-index.csv", "schedules/doors.csv", "schedules/rooms.csv", "sheets-set.pdf", "project-manual.pdf", "manifest.json"],
+  };
+  const zip = buildZip([
+    { name: "manifest.json", data: ENC.encode(JSON.stringify(manifest)) },
+    { name: "sheets-index.csv", data: ENC.encode("Number,Name,Viewports\nA1.01,Level 1 Plan,2\nA2.01,Elevations,4\n") },
+    { name: "schedules/doors.csv", data: ENC.encode("Mark,Type,Level\nD101,Single,L1\nD102,Double,L1\n") },
+    { name: "schedules/rooms.csv", data: ENC.encode("Number,Name,Level\n101,Lobby,L1\n") },
+    { name: "sheets-set.pdf", data: ENC.encode("%PDF-1.4\n%sheets\n") },
+    { name: "project-manual.pdf", data: ENC.encode("%PDF-1.4\n%manual\n") },
+  ]);
+  const parsed = await parseSubmittalPackageZip(zip);
+  assert.equal(parsed.packageKind, "cd-set");
+  assert.equal(parsed.manifest.format, CD_SET_PACKAGE_FORMAT);
+  assert.equal(parsed.sheets.length, 2);
+  assert.deepEqual(parsed.scheduleCounts, { doors: 2, rooms: 1 });
+  assert.ok(parsed.sheetsPdf && parsed.sheetsPdf.byteLength > 0);
+  assert.ok(parsed.specManualPdf && parsed.specManualPdf.byteLength > 0);
+  assert.equal(parsed.bundledPdfs.length, 2);
+  assert.match(formatSubmittalTransmittalNote(parsed), /Draft CD Set/);
+  assert.match(formatSubmittalTransmittalNote(parsed), /doors \(2\)/);
+  assert.match(formatSubmittalPackageForReview(parsed).text, /Draft CD Set: Civic Library/);
+});
+
+test("CD Set ZIP format and entries match Amalgative Draft and Record when sibling repos are present", (t) => {
+  if (!existsSync(DRAFT_CD_SET)) {
+    t.skip("Sibling Amalgative Draft checkout not present (standalone CI)");
+    return;
+  }
+  const draftSrc = readFileSync(DRAFT_CD_SET, "utf8");
+  assert.match(draftSrc, new RegExp(`format:\\s*"${CD_SET_PACKAGE_FORMAT}"`));
+  for (const name of [
+    "manifest.json",
+    "quantity-takeoff.csv",
+    "sheets-index.csv",
+    "elements-summary.csv",
+    "schedules/doors.csv",
+    "schedules/windows.csv",
+    "schedules/rooms.csv",
+    "schedules/walls.csv",
+    "sheets-set.pdf",
+    "spec-book.amspec.json",
+    "submittal-log.csv",
+    "project-manual.pdf",
+  ]) {
+    assert.ok(draftSrc.includes(`"${name}"`), `Draft cdSetPackage.ts missing entry "${name}"`);
+  }
+  if (existsSync(RECORD_HANDOFF)) {
+    const recordSrc = readFileSync(RECORD_HANDOFF, "utf8");
+    assert.match(recordSrc, new RegExp(`CD_SET_FORMAT\\s*=\\s*['"]${CD_SET_PACKAGE_FORMAT}['"]`));
   }
 });
