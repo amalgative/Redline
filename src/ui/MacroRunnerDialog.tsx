@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useT } from "./useT";
 import { Toggle } from "./common/Toggle";
 import { Select } from "./common/Select";
 import { hasTauri, pickSaveAnyFile, saveTextViaPicker, writeTextFile } from "../ipc/commands";
@@ -96,6 +97,7 @@ export function MacroRunnerDialog({
   open, available, files, sourceLabel, onPickFiles, onPickFolder, onUseOpenSet, onCancel, macroText, onMacroText, onLoadMacro, onOpenScriptManager,
   continueOnError, onContinueOnError, onClose, onRun, running, results, summary,
 }: Props) {
+  const tr = useT();
   const savedMacros = useSettingsStore((s) => s.settings.savedMacros);
   const openSet = useSetsStore((s) => s.set);
   const [dryRun, setDryRun] = useState<MacroBatchDryRunReport | null>(null);
@@ -124,9 +126,9 @@ export function MacroRunnerDialog({
 
   return (
     <div className="modal-backdrop" onClick={running ? undefined : onClose}>
-      <div className="modal dlg-modal--sm" role="dialog" aria-modal="true" aria-label="Run a Macro over Many PDFs" onClick={(e) => e.stopPropagation()}>
+      <div className="modal dlg-modal--sm" role="dialog" aria-modal="true" aria-label={tr("dlg.macro.title")} onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
-          <strong>Run a Macro over Many PDFs</strong>
+          <strong>{tr("dlg.macro.title")}</strong>
         </header>
         <div className="modal-body dlg-body dlg-form">
           <div className="frow">
@@ -421,11 +423,11 @@ export function MacroRunnerDialog({
           <span className="spacer" />
           {running && onCancel ? (
             <button type="button" className="tool" data-testid="macro-batch-cancel" onClick={onCancel}>
-              Cancel Run
+              {tr("dlg.macro.cancelRun")}
             </button>
           ) : (
             <button className="tool" onClick={onClose} disabled={!!running}>
-              {results ? "Close" : "Cancel"}
+              {results ? tr("sigreq.close") : tr("submittal.cancel")}
             </button>
           )}
           <button

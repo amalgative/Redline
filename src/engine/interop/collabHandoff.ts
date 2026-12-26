@@ -1,4 +1,4 @@
-export type SuiteResourceKind = "planroom" | "huddle" | "draft_space" | "sequence_room" | "sign_request" | "mail_thread";
+export type SuiteResourceKind = "planroom" | "huddle" | "draft_space" | "sequence_room" | "sign_request" | "mail_thread" | "record_job";
 
 export interface CollabHandoffTarget {
   kind: "planroom" | "huddle" | "sign" | "punch" | "connect";

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useT } from "./useT";
 import {
   DEFAULT_WATERMARK, isEmptyWatermark, type WatermarkConfig,
 } from "../engine/watermark/watermark";
@@ -58,6 +59,7 @@ interface Props {
 const ANGLES = [0, 45, 90] as const;
 
 export function WatermarkDialog({ open, initial, onClose, onApply }: Props) {
+  const tr = useT();
   const [cfg, setCfg] = useState<WatermarkConfig>(initial ?? DEFAULT_WATERMARK);
   useModalEscape(open, onClose);
   if (!open) return null;
@@ -79,8 +81,8 @@ export function WatermarkDialog({ open, initial, onClose, onApply }: Props) {
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label="Watermark" onClick={(e) => e.stopPropagation()}>
-        <header className="modal-head"><strong>Watermark</strong></header>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={tr("dlg.watermark.title")} onClick={(e) => e.stopPropagation()}>
+        <header className="modal-head"><strong>{tr("dlg.watermark.title")}</strong></header>
         <div className="modal-body">
           <label className="frow">
             <span>Text</span>
@@ -182,10 +184,10 @@ export function WatermarkDialog({ open, initial, onClose, onApply }: Props) {
             disabled={isEmptyWatermark(initial)}
             title={isEmptyWatermark(initial) ? "No watermark is currently saved" : undefined}
           >
-            Remove
+            {tr("dlg.hf.remove")}
           </button>
           <span className="spacer" />
-          <button className="tool" onClick={onClose}>Cancel</button>
+          <button className="tool" onClick={onClose}>{tr("submittal.cancel")}</button>
           <button
             className="btn"
             onClick={() => { onApply(isEmptyWatermark(cfg) ? null : cfg); onClose(); }}

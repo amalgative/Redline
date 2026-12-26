@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useT } from "./useT";
 import { useModalEscape } from "./useModalEscape";
 
 export interface InsertTextBlockParams {
@@ -28,6 +29,7 @@ export function InsertTextBlockDialog({
   onInsert: (params: InsertTextBlockParams) => Promise<void> | void;
   onPickOnSheet?: () => void;
 }) {
+  const tr = useT();
   const dialogRef = useRef<HTMLDivElement>(null);
   const [text, setText] = useState("");
   const [fontSize, setFontSize] = useState(12);
@@ -67,12 +69,12 @@ export function InsertTextBlockDialog({
         className="modal dlg-modal--sm"
         role="dialog"
         aria-modal="true"
-        aria-label="Insert Text Block"
+        aria-label={tr("dlg.insertText.title")}
         data-testid="insert-text-block-dialog"
         onClick={(e) => e.stopPropagation()}
       >
         <header className="modal-head">
-          <strong>Insert Text Block</strong>
+          <strong>{tr("dlg.insertText.title")}</strong>
           <span className="hint">Page {pageNumber}</span>
         </header>
         <div className="dlg-body dlg-form">

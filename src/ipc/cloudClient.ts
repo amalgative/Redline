@@ -45,7 +45,7 @@ export interface CloudOrg {
 
 export interface CloudProjectLink {
   projectId: string;
-  kind: "planroom" | "draft_space" | "sequence_room" | "huddle" | "mail_thread";
+  kind: "planroom" | "draft_space" | "sequence_room" | "huddle" | "mail_thread" | "record_job";
   resourceId: string;
   label: string;
   linkedAt: number;
@@ -84,7 +84,7 @@ export interface CloudMentionNotification {
   projectId?: string;
   recipient: string;
   actor: string;
-  resourceKind: "huddle" | "planroom" | "draft_space" | "sequence_room" | "mail_thread" | "sign_request" | string;
+  resourceKind: "huddle" | "planroom" | "draft_space" | "sequence_room" | "mail_thread" | "record_job" | "sign_request" | string;
   resourceId: string;
   excerpt: string;
   at: number;

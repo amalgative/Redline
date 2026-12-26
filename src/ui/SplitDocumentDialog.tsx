@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "./useT";
 import { Select } from "./common/Select";
 import { useModalEscape } from "./useModalEscape";
 import { inferDisciplineFromSheet } from "../engine/pages/titleBlockWizard";
@@ -43,6 +44,7 @@ interface Props {
 }
 
 export function SplitDocumentDialog({ open, pageCount, pageLabels, onClose, onSplit }: Props) {
+  const tr = useT();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const [mode, setMode] = useState<SplitMode>("count");
   const [pagesPer, setPagesPer] = useState("1");
@@ -98,12 +100,12 @@ export function SplitDocumentDialog({ open, pageCount, pageLabels, onClose, onSp
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-label="Split Document"
+        aria-label={tr("dlg.split.title")}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={onKey}
       >
         <header className="modal-head">
-          <strong>Split Document</strong>
+          <strong>{tr("dlg.split.title")}</strong>
         </header>
         <div className="modal-body">
           <p className="hint">
@@ -171,8 +173,8 @@ export function SplitDocumentDialog({ open, pageCount, pageLabels, onClose, onSp
         </div>
         <footer className="modal-foot">
           <span className="spacer" />
-          <button className="tool" onClick={onClose}>Cancel</button>
-          <button className="btn" onClick={submit} disabled={!valid}>Split</button>
+          <button className="tool" onClick={onClose}>{tr("submittal.cancel")}</button>
+          <button className="btn" onClick={submit} disabled={!valid}>{tr("dlg.split.run")}</button>
         </footer>
       </div>
     </div>

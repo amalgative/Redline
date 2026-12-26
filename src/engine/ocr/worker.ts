@@ -107,7 +107,16 @@ function run<T>(
 }
 
 /** Detected skew in degrees; rotate by `-angle` to correct. */
-export function detectSkewAsync(image: Bitmap): Promise<number> {
+export async function detectSkewAsync(image: Bitmap): Promise<number> {
+  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window && image.width * image.height <= 32_000_000) {
+    try {
+      const { tryNativeDetectSkew } = await import("./ocrPreprocessNative");
+      const angle = await tryNativeDetectSkew(image);
+      if (angle !== null) return angle;
+    } catch {
+      // Fall through cleanly to worker / JS.
+    }
+  }
   return run(
     (id) => ({ id, op: "detectSkew", image }),
     (r) => ("angle" in r ? r.angle : undefined),
@@ -116,7 +125,16 @@ export function detectSkewAsync(image: Bitmap): Promise<number> {
 }
 
 /** Rotate by `angle` degrees about the centre, bilinear. */
-export function deskewAsync(image: Bitmap, angle: number): Promise<Bitmap> {
+export async function deskewAsync(image: Bitmap, angle: number): Promise<Bitmap> {
+  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window && image.width * image.height <= 32_000_000) {
+    try {
+      const { tryNativeDeskew } = await import("./ocrPreprocessNative");
+      const out = await tryNativeDeskew(image, angle);
+      if (out) return out;
+    } catch {
+      // Fall through cleanly to worker / JS.
+    }
+  }
   return run(
     (id) => ({ id, op: "deskew", image, angle }),
     (r) => ("op" in r && r.op === "deskew" ? r.image : undefined),
@@ -131,7 +149,16 @@ export function deskewAsync(image: Bitmap, angle: number): Promise<Bitmap> {
  * (1, per §H4a) lives in `removeSpeckles` and cannot drift between the worker
  * path and the fallback.
  */
-export function despeckleAsync(image: Bitmap, maxSize?: number): Promise<DespeckleResult> {
+export async function despeckleAsync(image: Bitmap, maxSize?: number): Promise<DespeckleResult> {
+  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window && image.width * image.height <= 32_000_000) {
+    try {
+      const { tryNativeDespeckle } = await import("./ocrPreprocessNative");
+      const out = await tryNativeDespeckle(image, maxSize);
+      if (out) return out;
+    } catch {
+      // Fall through cleanly to worker / JS.
+    }
+  }
   return run(
     (id) => ({ id, op: "despeckle", image, maxSize }),
     (r) =>

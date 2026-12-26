@@ -4,6 +4,7 @@ import { promptAction } from "../state/promptStore";
 import { discoverProfiles } from "../engine/settings/profileDiscovery";
 import { Select } from "./common/Select";
 import { ViewIcon } from "./icons";
+import { useT } from "./useT";
 
 const SAVE_PROFILE = "__save_profile__";
 /** ⚠ Prefixed so a role view's id can never collide with a saved profile's UUID. */
@@ -30,6 +31,7 @@ const VIEW_PREFIX = "view:";
  * the current workspace as a new profile.
  */
 export function ProfileSelect() {
+  const t = useT();
   const profiles = useProfilesStore((s) => s.profiles);
   const registry = useProfilesStore((s) => s.registry);
   const activeProfileId = useProfilesStore((s) => s.activeProfileId);
@@ -59,11 +61,11 @@ export function ProfileSelect() {
   const onPick = (id: string) => {
     if (id === SAVE_PROFILE) {
       void promptAction({
-        title: "Save Workspace Profile",
-        message: "Saves your current settings, open side panel, and Markups List layout.",
-        label: "Profile name",
+        title: t("profsel.saveTitle"),
+        message: t("profsel.saveMsg"),
+        label: t("profsel.nameLabel"),
         initial: `Profile ${profiles.length + 1}`,
-        confirmLabel: "Save",
+        confirmLabel: t("profsel.save"),
       }).then((name) => {
         if (name && name.trim()) useProfilesStore.getState().saveCurrent(name);
       });
@@ -81,7 +83,7 @@ export function ProfileSelect() {
    * the role. A saved profile replaced every setting the role's layout sits on
    * top of, so it is the larger claim about what the user is looking at.
    */
-  const label = activeProfile?.name ?? activeView?.name ?? "Profile";
+  const label = activeProfile?.name ?? activeView?.name ?? t("profsel.label");
 
   return (
     <Select
@@ -92,13 +94,13 @@ export function ProfileSelect() {
           {label}
         </span>
       }
-      tooltip="Workspace profiles"
+      tooltip={t("profsel.aria")}
       tooltipPlacement="bottom"
-      ariaLabel="Workspace profiles"
+      ariaLabel={t("profsel.aria")}
       options={[
         ...registry.map((v) => ({ value: `${VIEW_PREFIX}${v.id}`, label: v.name })),
         ...profiles.map((p) => ({ value: p.id, label: p.name })),
-        { value: SAVE_PROFILE, label: "＋ Save current workspace…" },
+        { value: SAVE_PROFILE, label: t("profsel.saveCurrent") },
       ]}
       onChange={onPick}
     />

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useT } from "./useT";
 import { Select } from "./common/Select";
 import { Toggle } from "./common/Toggle";
 import { useRegistrationStore, TOTAL_POINTS } from "../state/registrationStore";
@@ -42,6 +43,7 @@ interface Props {
 }
 
 export function OverlayPagesDialog({ open, documents, activeDocId, onClose, onRun, onStartRegistration }: Props) {
+  const tr = useT();
   const [baseId, setBaseId] = useState<string>("");
   const [overId, setOverId] = useState<string>("");
   const [running, setRunning] = useState(false);
@@ -107,9 +109,9 @@ export function OverlayPagesDialog({ open, documents, activeDocId, onClose, onRu
 
   return (
     <div className="modal-backdrop" onClick={running ? undefined : onClose}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label="Overlay Pages" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={tr("dlg.overlay.title")} onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
-          <strong>Overlay Pages</strong>
+          <strong>{tr("dlg.overlay.title")}</strong>
         </header>
         <div className="modal-body">
           {documents.length < 2 ? (
@@ -212,7 +214,7 @@ export function OverlayPagesDialog({ open, documents, activeDocId, onClose, onRu
         <footer className="modal-foot">
           <span className="spacer" />
           <button className="tool" onClick={onClose} disabled={running}>
-            Cancel
+            {tr("submittal.cancel")}
           </button>
           <button
             className="btn"

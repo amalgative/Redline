@@ -14,6 +14,7 @@ import { profileRegistryDir } from "../ipc/commands";
 import { ACTIVITY_PANELS } from "./panels/activityPanels";
 import { TOOL_GROUPS } from "./toolList";
 import { Select } from "./common/Select";
+import { useT } from "./useT";
 
 /**
  * The visual drag-and-drop **Profile Creator** of `Feature_list.md:19`:
@@ -92,6 +93,7 @@ function slug(name: string): string {
 }
 
 export function ProfileCreator() {
+  const t = useT();
   const registry = useProfilesStore((s) => s.registry);
   const warnings = useProfilesStore((s) => s.registryWarnings);
   const activeViewId = useProfilesStore((s) => s.activeViewId);
@@ -292,7 +294,7 @@ export function ProfileCreator() {
         <h5>{heading}</h5>
         <div className="pv-cols">
           <div className="pv-col">
-            <div className="pv-col-head">In this view</div>
+            <div className="pv-col-head">{t("profc.inView")}</div>
             <ul
               className="pv-list"
               aria-label={`${heading} in this view`}
@@ -300,11 +302,11 @@ export function ProfileCreator() {
               onDrop={() => onDropInto(kind, "in")}
             >
               {inView.map((id) => row(kind, id, "in"))}
-              {inView.length === 0 && <li className="pv-empty">Drag something here</li>}
+              {inView.length === 0 && <li className="pv-empty">{t("profc.dragHere")}</li>}
             </ul>
           </div>
           <div className="pv-col">
-            <div className="pv-col-head">Hidden</div>
+            <div className="pv-col-head">{t("profc.hidden")}</div>
             <ul
               className="pv-list"
               aria-label={`${heading} hidden`}
@@ -312,7 +314,7 @@ export function ProfileCreator() {
               onDrop={() => onDropInto(kind, "out")}
             >
               {out.map((id) => row(kind, id, "out"))}
-              {out.length === 0 && <li className="pv-empty">Nothing hidden</li>}
+              {out.length === 0 && <li className="pv-empty">{t("profc.nothingHidden")}</li>}
             </ul>
           </div>
         </div>
@@ -322,26 +324,22 @@ export function ProfileCreator() {
 
   return (
     <div className="pv-creator">
-      <h4>Role workspaces</h4>
-      <p className="hint">
-        A workspace view sets which panels and tool groups are on screen. Unlike a saved
-        profile it changes the layout only — your theme, signature, custom tools and
-        defaults are left alone.
-      </p>
+      <h4>{t("profc.roles")}</h4>
+      <p className="hint">{t("profc.rolesHint")}</p>
 
       <div className="pv-views">
         {registry.map((v) => (
           <div className={`frow pv-view-row${activeViewId === v.id ? " active" : ""}`} key={v.id}>
             <span className="pv-view-name">
               {v.name}
-              <span className="pv-source">{v.source === "preset" ? "built-in" : "file"}</span>
+              <span className="pv-source">{v.source === "preset" ? t("profc.builtIn") : t("profc.file")}</span>
             </span>
             <span className="profile-actions">
               <button className="tool" onClick={() => useProfilesStore.getState().applyView(v.id)}>
-                Apply
+                {t("profc.apply")}
               </button>
               <button className="tool" title="Copy into the editor below" onClick={() => startFrom(v.id)}>
-                Edit a copy
+                {t("profc.editCopy")}
               </button>
               {v.source !== "preset" && (
                 <button
@@ -351,7 +349,7 @@ export function ProfileCreator() {
                     setStatus(`Deleted ${v.name}.`);
                   }}
                 >
-                  Delete
+                  {t("profc.delete")}
                 </button>
               )}
             </span>
@@ -367,47 +365,47 @@ export function ProfileCreator() {
         </ul>
       )}
 
-      <h4>Profile Creator</h4>
+      <h4>{t("profc.creator")}</h4>
       <div className="frow">
         <input
           className="profile-name"
           type="text"
-          placeholder="View name"
+          placeholder={t("profc.viewName")}
           aria-label="Workspace view name"
           value={draft.name}
           onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
         />
         <button className="tool" onClick={captureLive} title="Fill the editor from the workspace you have open">
-          Capture current
+          {t("profc.captureCurrent")}
         </button>
       </div>
       <div className="frow">
-        <span>Opens with</span>
+        <span>{t("profc.opensWith")}</span>
         <Select
           value={draft.layout.startupPanel ?? "none"}
           ariaLabel="Drawer this view opens with"
           options={[
-            { value: "none", label: "Nothing" },
-            { value: "pages", label: "Pages" },
-            { value: "bookmarks", label: "Bookmarks" },
-            { value: "layers", label: "Layers" },
+            { value: "none", label: t("profc.nothing") },
+            { value: "pages", label: t("profc.pages") },
+            { value: "bookmarks", label: t("profc.bookmarks") },
+            { value: "layers", label: t("profc.layers") },
           ]}
           onChange={(v) => setDraft((d) => ({ ...d, layout: { ...d.layout, startupPanel: v } }))}
         />
       </div>
 
-      {axis("panel", "Panels")}
-      {axis("group", "Tool groups")}
+      {axis("panel", t("profc.panels"))}
+      {axis("group", t("profc.toolGroups"))}
 
       <div className="frow pv-actions">
         <button className="tool" onClick={doApply}>
-          Apply
+          {t("profc.apply")}
         </button>
         <button className="tool" onClick={() => void doExport()}>
-          Save to my views
+          {t("profc.saveViews")}
         </button>
         <button className="tool" onClick={() => fileInput.current?.click()}>
-          Import…
+          {t("profc.import")}
         </button>
         <input
           ref={fileInput}

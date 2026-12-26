@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useT } from "./useT";
 import {
   DEFAULT_OPTIMIZE_OPTIONS,
   analyzeDocument,
@@ -41,6 +42,7 @@ interface Props {
 }
 
 export function OptimizeDialog({ open, mode, documentName, bytes, onClose, onSave }: Props) {
+  const tr = useT();
   const [candidates, setCandidates] = useState<OptimizeCandidate[] | null>(null);
   const [options, setOptions] = useState<OptimizeOptions>(DEFAULT_OPTIMIZE_OPTIONS);
   const [busy, setBusy] = useState(false);
@@ -207,11 +209,11 @@ export function OptimizeDialog({ open, mode, documentName, bytes, onClose, onSav
         <footer className="modal-foot">
           <span className="spacer" />
           <button className="tool" onClick={onClose}>
-            {result ? "Close" : "Cancel"}
+            {result ? tr("sigreq.close") : tr("submittal.cancel")}
           </button>
           {result ? (
             <button className="btn" onClick={save}>
-              Save As…
+              {tr("dlg.optimize.saveAs")}
             </button>
           ) : (
             <button

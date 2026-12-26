@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "./useT";
 import { PDFDocument } from "pdf-lib";
 import { SlipSheetVisualPreview } from "./SlipSheetVisualPreview";
 import { useModalEscape } from "./useModalEscape";
@@ -29,6 +30,7 @@ interface Props {
  * queues open pickups for Back-Check, and flags overlapping diff conflicts.
  */
 export function DraftRevisionDialog({ open, initialBytes = null, initialName = null, onDone, onClose }: Props) {
+  const tr = useT();
   const activeDoc = useDocumentsStore((s) => s.getActive());
   const docId = activeDoc?.id ?? null;
   const markups = useSceneStore((s) => (docId ? s.scenes[docId]?.markups : undefined) ?? EMPTY_SCENE.markups);
@@ -147,11 +149,11 @@ export function DraftRevisionDialog({ open, initialBytes = null, initialName = n
         data-testid="draft-revision-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="Draft Revision Round-Trip"
+        aria-label={tr("dlg.draftRev.title")}
         onClick={(e) => e.stopPropagation()}
       >
         <header className="modal-head">
-          <strong>Draft Revision Round-Trip</strong>
+          <strong>{tr("dlg.draftRev.title")}</strong>
           {activeDoc ? <span className="hint">{activeDoc.name}</span> : null}
         </header>
         <div className="modal-body dlg-body dlg-form">
@@ -218,7 +220,7 @@ export function DraftRevisionDialog({ open, initialBytes = null, initialName = n
           </span>
           <span className="spacer" />
           <button type="button" className="tool" disabled={busy} onClick={onClose}>
-            Cancel
+            {tr("submittal.cancel")}
           </button>
           <button
             type="button"

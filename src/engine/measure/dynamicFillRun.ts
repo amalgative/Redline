@@ -167,7 +167,17 @@ export async function runDynamicFill(
    * own defaults are the same object, so passing the partial changes no
    * behaviour except restoring the two rules that read the absence.
    */
-  const res = dynamicFill(gray, seed, options);
+  let res;
+  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window && w * h <= 32_000_000) {
+    try {
+      const { dynamicFillFast } = await import("./dynamicFillNative");
+      res = await dynamicFillFast(gray, seed, options);
+    } catch {
+      res = dynamicFill(gray, seed, options);
+    }
+  } else {
+    res = dynamicFill(gray, seed, options);
+  }
   if (!res.polygon) return { polygon: null, failure: res.failure };
   return { polygon: ringToCanonical(res.polygon, rendered.height, FILL_SCALE), failure: null };
 }

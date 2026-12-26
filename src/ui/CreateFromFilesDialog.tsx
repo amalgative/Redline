@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useT } from "./useT";
 import { PDFDocument } from "pdf-lib";
 import {
   applyCoverSheetAndBookmarks,
@@ -63,6 +64,7 @@ const SIZE_OPTIONS: { value: string; label: string }[] = [
 ];
 
 export function CreateFromFilesDialog({ open, onClose, onCreated, onError }: Props) {
+  const tr = useT();
   const [files, setFiles] = useState<QueuedFile[]>([]);
   const [pageSize, setPageSize] = useState<string>("fit-image");
   const [orientation, setOrientation] = useState<"auto" | "portrait" | "landscape">("auto");
@@ -214,11 +216,11 @@ export function CreateFromFilesDialog({ open, onClose, onCreated, onError }: Pro
         className="modal"
         role="dialog"
         aria-modal="true"
-        aria-label="Create PDF from Files"
+        aria-label={tr("dlg.fromFiles.title")}
         onClick={(e) => e.stopPropagation()}
       >
         <header className="modal-head">
-          <strong>Create PDF from Files</strong>
+          <strong>{tr("dlg.fromFiles.title")}</strong>
           <span className="hint">Images, Text, Draft (.amdr/.dxf/.svg/3D), Sequence (.amsq/.xer/.xml/.ics), Office</span>
         </header>
         <div className="modal-body">

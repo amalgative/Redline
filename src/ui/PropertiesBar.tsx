@@ -1,4 +1,5 @@
 import { useRef } from "react";
+import { useT } from "./useT";
 import { bus } from "../ipc/bus";
 import { sceneOf, useSceneStore } from "../state/sceneStore";
 import { useDocumentsStore } from "../state/documentsStore";
@@ -198,6 +199,7 @@ function controlsFor(type: string): Controls {
 }
 
 export function PropertiesBar() {
+  const tr = useT();
   const activeTool = useSceneStore((s) => s.activeTool);
   const formatArmed = useSceneStore((s) => s.formatBrush != null);
   // ⚠ A primitive-free object selector is fine here: the store replaces the
@@ -373,7 +375,7 @@ export function PropertiesBar() {
   const styleAvailable = styleToggles(fontFamilies, textView.fontFamily, textView.bold, textView.italic);
 
   const label = hasSel
-    ? `${selected.length} selected`
+    ? tr("pbar.selected", { count: selected.length })
     : isFormFillContext
       ? "Form Field"
       : `${TOOL_LABELS[type] ?? `${type[0].toUpperCase()}${type.slice(1)}`} tool`;
@@ -382,10 +384,10 @@ export function PropertiesBar() {
     <div
       className={`props-bar props-bar--${orient} props-bar--${effEdge}${autoHidden ? " props-bar--idle" : ""}`}
       role="toolbar"
-      aria-label="Quick properties"
+      aria-label={tr("pbar.ariaLabel")}
       aria-hidden={autoHidden || undefined}
     >
-      <span className="props-label" title="Editing target">{label}</span>
+      <span className="props-label" title={tr("pbar.editingTarget")}>{label}</span>
 
       {isFormFillContext && activeDocId && (() => {
         const validation = validateFormFields(docFormFields);
@@ -408,7 +410,7 @@ export function PropertiesBar() {
               data-testid="vp-form-prev"
               onClick={() => focusField(fillableFields[(idx - 1 + fillableFields.length) % fillableFields.length]!.id, true)}
             >
-              ← Prev
+              {tr("pbar.prev")}
             </button>
             <button
               type="button"
@@ -416,7 +418,7 @@ export function PropertiesBar() {
               data-testid="vp-form-next"
               onClick={() => focusField(fillableFields[(idx + 1) % fillableFields.length]!.id, true)}
             >
-              Next →
+              {tr("pbar.next")}
             </button>
             <button
               type="button"
@@ -429,7 +431,7 @@ export function PropertiesBar() {
                 bus.emit("forms:closeEditor", undefined);
               }}
             >
-              Done
+              {tr("pbar.done")}
             </button>
             {validation.totalRequired > 0 && (
               <>
@@ -447,7 +449,7 @@ export function PropertiesBar() {
                     if (validation.missingRequired[0]) focusField(validation.missingRequired[0].id, false);
                   }}
                 >
-                  Check
+                  {tr("pbar.check")}
                 </button>
                 <button
                   type="button"
@@ -463,7 +465,7 @@ export function PropertiesBar() {
                     if (validation.missingRequired[0]) focusField(validation.missingRequired[0].id, true);
                   }}
                 >
-                  Next Req
+                  {tr("pbar.nextReq")}
                 </button>
               </>
             )}
@@ -474,8 +476,8 @@ export function PropertiesBar() {
             {validation.totalRequired > 0 && (
               <span className="hint" data-testid="vp-form-req-count">
                 {validation.missingRequired.length === 0
-                  ? "· All required filled"
-                  : `· ${validation.missingRequired.length} req left`}
+                  ? tr("pbar.allReqFilled")
+                  : tr("pbar.reqLeft", { count: validation.missingRequired.length })}
               </span>
             )}
           </span>
@@ -485,15 +487,15 @@ export function PropertiesBar() {
       {formatArmed && (
         <span className="props-group">
           <span className="props-ctl" style={{ gap: 6 }}>
-            <strong>Format Painter:</strong>
-            <span>click a markup to apply</span>
+            <strong>{tr("pbar.formatPainter")}</strong>
+            <span>{tr("pbar.clickMarkup")}</span>
           </span>
           <button
             type="button"
             className="tool"
             onClick={() => useSceneStore.getState().setFormatBrush(null)}
           >
-            Cancel
+            {tr("pbar.cancel")}
           </button>
         </span>
       )}
@@ -506,7 +508,7 @@ export function PropertiesBar() {
         <span className="props-group">
           <Tooltip placement={tip} content="Leader (arrow) color">
             <label className="props-ctl">
-              <span className="props-ico">Leader</span>
+              <span className="props-ico">{tr("pbar.leader")}</span>
               <ColorField
                 text={COLOR_FIELD_TEXT}
                 value={shape.leaderColor ?? shape.strokeColor}
@@ -536,7 +538,7 @@ export function PropertiesBar() {
             }
           >
             <label className="props-ctl">
-              <span className="props-ico">{type === "callout" ? "Callout" : "Line"}</span>
+              <span className="props-ico">{type === "callout" ? tr("pbar.callout") : tr("pbar.line")}</span>
               <ColorField
                 text={COLOR_FIELD_TEXT}
                 value={shape.noStroke ? null : shape.strokeColor}
@@ -642,7 +644,7 @@ export function PropertiesBar() {
             content="Gap Close — seal openings up to this wide before flooding. Raise it when a fill escapes through a doorway."
           >
             <label className="props-ctl">
-              <span className="props-ico">Gap</span>
+              <span className="props-ico">{tr("pbar.gap")}</span>
               <SizeSelect
                 value={settings.behavior.dynamicFillGapClose}
                 presets={GAP_CLOSE_PRESETS}
@@ -783,7 +785,7 @@ export function PropertiesBar() {
         <span className="props-group">
           <Tooltip placement={tip} content="Fill color (None = no fill)">
             <label className="props-ctl">
-              <span className="props-ico">Fill</span>
+              <span className="props-ico">{tr("pbar.fill")}</span>
               <ColorField
                 text={COLOR_FIELD_TEXT}
                 value={shape.fillColor}
@@ -1249,7 +1251,7 @@ export function PropertiesBar() {
             <span className="props-group">
               <Tooltip placement={tip} content="Text highlight color (None = no highlight)">
                 <label className="props-ctl">
-                  <span className="props-ico">Highlight</span>
+                  <span className="props-ico">{tr("pbar.highlight")}</span>
                   <ColorField
                     text={COLOR_FIELD_TEXT}
                     value={textView.highlight}
@@ -1268,7 +1270,7 @@ export function PropertiesBar() {
         <span className="props-group">
           <Tooltip placement={tip} content="Add another leader arrow to this callout">
             <button className="props-toggle" aria-label="Add leader" onClick={addLeader}>
-              + Leader
+              {tr("pbar.addLeader")}
             </button>
           </Tooltip>
         </span>

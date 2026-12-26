@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from "react";
+import { useT } from "./useT";
 import { useModalEscape } from "./useModalEscape";
 import { Select } from "./common/Select";
 import { GroupSwatch } from "./panels/toolboxParts";
@@ -79,6 +80,7 @@ async function importStampFile(file: File): Promise<{ src: string; width: number
  * stamp, saves it to My Stamps, and immediately arms it for placement.
  */
 export function CustomStampDialog({ open, onClose }: Props) {
+  const tr = useT();
   const [tab, setTab] = useState<"text" | "image" | "review" | "qr">("text");
   const [qrName, setQrName] = useState("Sheet QR Link");
   const [qrPayload, setQrPayload] = useState("amalgative://open?kind=planroom");
@@ -258,11 +260,11 @@ export function CustomStampDialog({ open, onClose }: Props) {
         className="modal modal--wide"
         role="dialog"
         aria-modal="true"
-        aria-label="Create Custom Stamp"
+        aria-label={tr("dlg.customStamp.title")}
         onClick={(e) => e.stopPropagation()}
       >
         <header className="modal-head">
-          <strong>Create Custom Stamp</strong>
+          <strong>{tr("dlg.customStamp.title")}</strong>
         </header>
         <div className="modal-body dlg-body dlg-form">
           <div className="pnl-sig-tabs" role="tablist" aria-label="Custom stamp type">

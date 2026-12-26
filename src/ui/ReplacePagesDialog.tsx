@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useT } from "./useT";
 import { useModalEscape } from "./useModalEscape";
 
 /**
@@ -49,6 +50,7 @@ function parseRange(text: string, max: number): number[] {
 export function ReplacePagesDialog({
   open, pageCount, sourcePageCount, sourceName, currentPage, onPickFile, onClose, onApply,
 }: Props) {
+  const tr = useT();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const [targetText, setTargetText] = useState("1");
   const [sourceStart, setSourceStart] = useState("1");
@@ -91,14 +93,14 @@ export function ReplacePagesDialog({
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-label="Replace Pages"
+        aria-label={tr("dlg.replace.title")}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if (e.key === "Enter") submit();
         }}
       >
         <header className="modal-head">
-          <strong>Replace Pages</strong>
+          <strong>{tr("dlg.replace.title")}</strong>
           <span className="hint">markups stay on the page</span>
         </header>
         <div className="modal-body">
@@ -154,8 +156,8 @@ export function ReplacePagesDialog({
         </div>
         <footer className="modal-foot">
           <span className="spacer" />
-          <button className="tool" onClick={onClose}>Cancel</button>
-          <button className="btn" onClick={submit} disabled={!valid}>Replace</button>
+          <button className="tool" onClick={onClose}>{tr("submittal.cancel")}</button>
+          <button className="btn" onClick={submit} disabled={!valid}>{tr("dlg.replace.run")}</button>
         </footer>
       </div>
     </div>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "./useT";
 import { useModalEscape } from "./useModalEscape";
 import { checkSpelling, shiftAfterEdit, type Misspelling, type SpellTarget } from "../engine/spell/check";
 import { loadDictionary, setUserWords } from "../engine/spell/dictionary";
@@ -52,6 +53,7 @@ interface Props {
 }
 
 export function SpellCheckDialog({ open, collect, onClose, onNavigate, onChange, onAddWord, onApplyFields, userWords }: Props) {
+  const tr = useT();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const [hits, setHits] = useState<Misspelling[]>([]);
   const [index, setIndex] = useState(0);
@@ -293,12 +295,12 @@ export function SpellCheckDialog({ open, collect, onClose, onNavigate, onChange,
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-label="Check Spelling"
+        aria-label={tr("dlg.spell.title")}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={onKey}
       >
         <header className="modal-head">
-          <strong>Check Spelling</strong>
+          <strong>{tr("dlg.spell.title")}</strong>
         </header>
 
         <div className="modal-body">

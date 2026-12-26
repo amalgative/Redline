@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useT } from "./useT";
 import { useSettingsStore } from "../state/settingsStore";
 import { confirmAction } from "../state/confirmStore";
 import { conductor } from "../engine/conductor/conductor";
@@ -41,6 +42,7 @@ interface RecordingStatus {
  * replay on the active PDF, or launch multi-PDF batch runs (`spec.md` §39).
  */
 export function ScriptManagerDialog({ open, hasDoc, onClose, onRunBatch }: Props) {
+  const tr = useT();
   const savedMacros = useSettingsStore((s) => s.settings.savedMacros);
   const [selectedId, setSelectedId] = useState<string>("");
   const [rec, setRec] = useState<RecordingStatus>({ recording: false, steps: 0 });
@@ -202,9 +204,9 @@ export function ScriptManagerDialog({ open, hasDoc, onClose, onRunBatch }: Props
 
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal modal-wide modal-wide--auto" role="dialog" aria-modal="true" aria-label="Script Manager" onClick={(e) => e.stopPropagation()}>
+      <div className="modal modal-wide modal-wide--auto" role="dialog" aria-modal="true" aria-label={tr("dlg.scriptMgr.title")} onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
-          <strong>Script Manager</strong>
+          <strong>{tr("dlg.scriptMgr.title")}</strong>
         </header>
         <div className="modal-body dlg-body">
           <div className="dlg-toolbar dlg-section">

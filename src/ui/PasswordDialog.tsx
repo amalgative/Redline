@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useT } from "./useT";
 import { usePasswordStore } from "../state/passwordStore";
 import { useModalEscape } from "./useModalEscape";
 
@@ -29,6 +30,7 @@ import { useModalEscape } from "./useModalEscape";
  * explicit, and it is the only way out besides answering.
  */
 export function PasswordDialog() {
+  const tr = useT();
   const queue = usePasswordStore((s) => s.queue);
   const answer = usePasswordStore((s) => s.answer);
 
@@ -57,9 +59,9 @@ export function PasswordDialog() {
 
   return (
     <div className="modal-backdrop">
-      <div className="modal" role="dialog" aria-modal="true" aria-label="Password required">
+      <div className="modal" role="dialog" aria-modal="true" aria-label={tr("dlg.password.title")}>
         <header className="modal-head">
-          <strong>Password required</strong>
+          <strong>{tr("dlg.password.title")}</strong>
         </header>
 
         <div className="modal-body">

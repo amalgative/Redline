@@ -1,4 +1,5 @@
 import { ColorField } from "./common/ColorField";
+import { useT } from "./useT";
 import { Select } from "./common/Select";
 import { Toggle } from "./common/Toggle";
 import { useModalEscape } from "./useModalEscape";
@@ -50,6 +51,7 @@ const fromPct = (raw: string, fallback: number) => {
 };
 
 export function StitchAppearanceDialog({ kind, name, style, onChange, onClose }: Props) {
+  const tr = useT();
   useModalEscape(true, onClose);
   const region = kind === "region";
   const base = region ? DEFAULT_REGION_STYLE : DEFAULT_MATCHLINE_STYLE;
@@ -58,9 +60,9 @@ export function StitchAppearanceDialog({ kind, name, style, onChange, onClose }:
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label={`Appearance — ${name}`} data-testid="stitch-appearance" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={tr("dlg.stitchStyle.title", { name })} data-testid="stitch-appearance" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
-          <strong>{`Appearance — ${name}`}</strong>
+          <strong>{tr("dlg.stitchStyle.title", { name })}</strong>
         </header>
         <div className="modal-body">
           <p className="hint">

@@ -6,22 +6,22 @@ export type Channel = "dev" | "beta" | "rc" | "release";
 export const VERSION = {
   product: "Amalgative Redline",
   /** Numeric only - what the OS installer sees. */
-  version: "0.9.37",
+  version: "0.9.38",
   channel: "release" as Channel,
   counter: null,
   /** Sorts correctly, feeds tooling: "0.5.0-beta.1". */
-  canonical: "0.9.37",
+  canonical: "0.9.38",
   /** What a human quotes: "0.5.0 B1". */
-  display: "0.9.37 R",
+  display: "0.9.38 R",
   /** Bug reports. A trailing + on the commit means the tree was dirty. */
-  full: "Amalgative Redline 0.9.37 R (49e5dcff+, 2026-12-24)",
-  commit: "49e5dcff",
+  full: "Amalgative Redline 0.9.38 R (e066fe16+, 2026-12-26)",
+  commit: "e066fe16",
   dirty: true,
   /** Release date, epoch ms. Gates update entitlement - see versioning.md. */
-  releasedOnMs: 1798070400000,
-  releasedOn: "2026-12-24",
+  releasedOnMs: 1798243200000,
+  releasedOn: "2026-12-26",
   /** The day this build was made. About shows it ("Built") while not released, and beside "Released" when the days differ. */
-  builtOn: "2026-12-24",
+  builtOn: "2026-12-26",
   /** CHANGELOG carries this version's release heading dated releasedOn. */
   isReleased: true,
 } as const;

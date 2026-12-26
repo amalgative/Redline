@@ -225,6 +225,11 @@ test("parseCollabHandoffUrl parses sign_request deep links and ignores mail_thre
     buildServerResourceOpenUrl("https://collab.firm.example", { kind: "mail_thread", id: "thr-1" }).appOpenUrl,
     "amalgative://open?kind=mail_thread&id=thr-1",
   );
+  assert.equal(parseCollabHandoffUrl("amalgative://open?kind=record_job&id=rec-1"), null);
+  assert.equal(
+    buildServerResourceOpenUrl("https://collab.firm.example", { kind: "record_job", id: "rec-1" }).appOpenUrl,
+    "amalgative://open?kind=record_job&id=rec-1",
+  );
 });
 
 test("parseCollabHandoffUrl unwraps a single-level ?open= wrapper URL", () => {

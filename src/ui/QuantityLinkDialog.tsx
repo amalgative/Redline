@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "./useT";
 import {
   applyQuantityLinksToXlsx,
   buildLinkedTemplateXlsx,
@@ -46,6 +47,7 @@ const METRICS: { value: QuantityMetric; label: string }[] = [
 ];
 
 export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
+  const tr = useT();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const bindings = useQuantityLinkStore((s) => s.bindings);
   const addBinding = useQuantityLinkStore((s) => s.addBinding);
@@ -434,11 +436,11 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-label="Quantity Link"
+        aria-label={tr("dlg.qtyLink.title")}
         onClick={(e) => e.stopPropagation()}
       >
         <header className="modal-head">
-          <strong>Quantity Link</strong>
+          <strong>{tr("dlg.qtyLink.title")}</strong>
           <span className="hint">
             {targetMode === "sequence"
               ? seqSnapshot
@@ -784,7 +786,7 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
             </button>
           ) : null}
           <span className="spacer" />
-          <button type="button" className="tool" onClick={onClose}>Cancel</button>
+          <button type="button" className="tool" onClick={onClose}>{tr("submittal.cancel")}</button>
           {targetMode === "sequence" ? (
             <button
               type="button"

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useT } from "./useT";
 import { Toggle } from "./common/Toggle";
 import { MAX_LEGEND_ROWS, type LegendMarkupScope } from "../engine/measure/legendMarkup";
 import type { LegendMarkup } from "../engine/scene/markup";
@@ -23,6 +24,7 @@ export function LegendMarkupDialog({
   onApply: (next: LegendMarkup) => void;
   onClose: () => void;
 }) {
+  const tr = useT();
   const [title, setTitle] = useState("");
   const [scope, setScope] = useState<LegendMarkupScope>("page");
   const [measurementsOnly, setMeasurementsOnly] = useState(false);
@@ -43,9 +45,9 @@ export function LegendMarkupDialog({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label="Legend Settings" data-legend-dialog onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={tr("dlg.legendProps.title")} data-legend-dialog onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
-          <strong>Legend Settings</strong>
+          <strong>{tr("dlg.legendProps.title")}</strong>
         </header>
         <div className="modal-body">
           <label className="frow">

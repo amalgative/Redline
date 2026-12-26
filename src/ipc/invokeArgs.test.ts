@@ -110,9 +110,10 @@ function splitParams(blob: string): string[] {
 
 const COMMAND = /#\[tauri::command([^\]]*)\]\s*(?:pub\s+)?(?:async\s+)?fn\s+([a-z_0-9]+)\s*\(([\s\S]*?)\)\s*(?:->|\{)/g;
 
-function commands(): { map: Map<string, Param[]>; renamed: string[] } {
+function commands(): { map: Map<string, Param[]>; renamed: string[]; rawBody: Set<string> } {
   const map = new Map<string, Param[]>();
   const renamed: string[] = [];
+  const rawBody = new Set<string>();
   for (const file of rustFiles(TAURI_SRC)) {
     const src = stripComments(readFileSync(file, "utf8"));
     for (const m of src.matchAll(COMMAND)) {
@@ -122,13 +123,15 @@ function commands(): { map: Map<string, Param[]>; renamed: string[] } {
       for (const raw of splitParams(blob!)) {
         const mm = /^\s*([a-z_0-9]+)\s*:\s*([\s\S]+)$/.exec(raw);
         if (!mm) continue;
-        if (INJECTED.test(mm[2]!.trim())) continue;
+        const ty = mm[2]!.trim();
+        if (/^(?:tauri::ipc::)?Request\b/.test(ty)) rawBody.add(name!);
+        if (INJECTED.test(ty)) continue;
         params.push({ rust: mm[1]!, js: camel(mm[1]!) });
       }
       map.set(name!, params);
     }
   }
-  return { map, renamed };
+  return { map, renamed, rawBody };
 }
 
 /** Command names inside `generate_handler![…]` — the same read `ipcSeam` does. */
@@ -280,11 +283,21 @@ test("⚠⚠ every invoked command is passed the keys its Rust signature declare
 test("⚠ a dynamic argument object is REPORTED, never silently skipped", () => {
   /**
    * A call passing a variable instead of a literal cannot be checked, and the
-   * dangerous outcome is that it quietly counts as fine. There are none today;
-   * this asserts that, so the day one appears somebody has to decide about it
-   * rather than inherit a hole.
+   * dangerous outcome is that it quietly counts as fine. Raw binary IPC
+   * commands (`req: tauri::ipc::Request<'_>`) pass a `Uint8Array` body and
+   * JSON headers rather than a Tauri args object literal, so they are tracked
+   * explicitly via `rawBody` and verified to declare no mixed JSON parameters.
    */
-  const dynamic = invocations().filter((c) => c.keys === null);
+  const { map, rawBody } = commands();
+  assert.ok(rawBody.size >= 11, `expected >= 11 raw Request commands, found ${rawBody.size}`);
+  for (const cmd of rawBody) {
+    assert.equal(
+      (map.get(cmd) ?? []).length,
+      0,
+      `raw Request command "${cmd}" must not mix Request body with JSON parameters`,
+    );
+  }
+  const dynamic = invocations().filter((c) => c.keys === null && !rawBody.has(c.command));
   assert.deepEqual(
     dynamic.map((c) => `${c.command} (${c.where})`),
     [],

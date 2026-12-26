@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useT } from "./useT";
 import { FLAG_DEFAULT_COLOR, FLAG_GREEN, type FlagView } from "../engine/flags/flags";
 import type { MarkupAudio, MarkupPhoto, MarkupVideo } from "../engine/scene/markup";
 import { CameraCaptureButton, VideoClipsSection, VoiceNotesSection } from "./MediaCaptureControls";
@@ -55,6 +56,7 @@ export function FlagPropertiesDialog({
   onRemoveVideo,
   onRenameVideo,
 }: Props) {
+  const tr = useT();
   const [title, setTitle] = useState("");
   const [color, setColor] = useState(FLAG_DEFAULT_COLOR);
   const [bold, setBold] = useState(false);
@@ -90,12 +92,12 @@ export function FlagPropertiesDialog({
         className="modal"
         role="dialog"
         aria-modal="true"
-        aria-label="Flag Properties"
+        aria-label={tr("dlg.flagProps.title")}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={onKey}
       >
         <header className="modal-head">
-          <strong>Flag Properties</strong>
+          <strong>{tr("dlg.flagProps.title")}</strong>
           <span className="hint">{flag.linked ? "Linked flag" : "Unlinked flag"}</span>
         </header>
         <div className="modal-body">
@@ -213,7 +215,7 @@ export function FlagPropertiesDialog({
         </div>
         <footer className="modal-foot">
           <span className="spacer" />
-          <button className="tool" onClick={onClose}>Cancel</button>
+          <button className="tool" onClick={onClose}>{tr("submittal.cancel")}</button>
           <button className="btn" onClick={submit}>OK</button>
         </footer>
       </div>

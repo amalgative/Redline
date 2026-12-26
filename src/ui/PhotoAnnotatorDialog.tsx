@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useT } from "./useT";
 import {
   PHOTO_ANNOTATOR_COLORS,
   bakeAnnotatedPhoto,
@@ -28,6 +29,7 @@ const TOOL_BUTTONS: readonly { id: PhotoAnnotationTool; label: string }[] = [
 const STROKE_WIDTHS = [2, 4, 6] as const;
 
 export function PhotoAnnotatorDialog({ open, photoSrc, photoLabel, onSave, onClose }: Props) {
+  const tr = useT();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const [imgSize, setImgSize] = useState<{ w: number; h: number }>({ w: 800, h: 600 });
@@ -179,11 +181,11 @@ export function PhotoAnnotatorDialog({ open, photoSrc, photoLabel, onSave, onClo
         data-testid="photo-annotator-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="Annotate site photo"
+        aria-label={tr("dlg.photo.title")}
         onClick={(e) => e.stopPropagation()}
       >
         <header className="modal-head">
-          <strong>Annotate Photo — {photoLabel || "Site Photo"}</strong>
+          <strong>{tr("dlg.photo.title")} — {photoLabel || "Site Photo"}</strong>
         </header>
         <div className="modal-body dlg-body dlg-form">
           <div className="pa-toolbar" role="toolbar" aria-label="Photo annotation tools">

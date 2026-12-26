@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useT } from "./useT";
 import { useModalEscape } from "./useModalEscape";
 import { Select } from "./common/Select";
 import { FontPicker } from "./FontPicker";
@@ -109,6 +110,7 @@ const ALIGN_OPTS: readonly { value: "left" | "center" | "right"; label: string }
  * style, hatch pattern, typography, and takeoff metadata (Subject / Label / Depth).
  */
 export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, onClose }: Props) {
+  const tr = useT();
   const sections = useSettingsStore((s) => s.settings.toolbox.sections);
   const defaultFont = useSettingsStore((s) => s.settings.text.fontFamily);
 
@@ -374,12 +376,12 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
         className="modal modal--wide"
         role="dialog"
         aria-modal="true"
-        aria-label={editing ? "Edit Takeoff Hanger Tool" : "Create Takeoff Hanger Tool"}
+        aria-label={editing ? tr("dlg.customTool.edit") : tr("dlg.customTool.create")}
         data-testid="custom-takeoff-tool-dialog"
         onClick={(e) => e.stopPropagation()}
       >
         <header className="modal-head">
-          <strong>{editing ? "Edit Custom Tool" : "Create Custom Tool"}</strong>
+          <strong>{editing ? tr("dlg.customTool.edit") : tr("dlg.customTool.create")}</strong>
         </header>
         <div className="modal-body dlg-body dlg-form">
           <div className="stp-preview-box">

@@ -1,8 +1,10 @@
 import { useEffect, useRef } from "react";
+import { useT } from "./useT";
 import { DigitalIds } from "./panels/DigitalIds";
 import { useModalEscape } from "./useModalEscape";
 
 export function ManageDigitalIdsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const tr = useT();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   useModalEscape(open, onClose, { capture: true });
 
@@ -22,18 +24,18 @@ export function ManageDigitalIdsDialog({ open, onClose }: { open: boolean; onClo
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-label="Manage Digital IDs & Trust"
+        aria-label={tr("dlg.ids.title")}
         onClick={(e) => e.stopPropagation()}
       >
         <header className="modal-head">
-          <strong>Manage Digital IDs &amp; Trust</strong>
+          <strong>{tr("dlg.ids.title")}</strong>
         </header>
         <DigitalIds />
         <div className="modal-foot">
           <span className="hint">Certificates stay in your local Redline digital-ids store.</span>
           <div className="btn-row">
             <button type="button" className="tool active" onClick={onClose}>
-              Done
+              {tr("settings.done")}
             </button>
           </div>
         </div>

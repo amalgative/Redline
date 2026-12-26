@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useT } from "./useT";
 import { useModalEscape } from "./useModalEscape";
 import { estimateOcr } from "../engine/ocr/pipeline";
 import {
@@ -85,6 +86,7 @@ export function OcrDialog({
   onRun,
   onPreview,
 }: OcrDialogProps) {
+  const tr = useT();
   const [range, setRange] = useState("");
   const [lang, setLang] = useState("");
   const [dpi, setDpi] = useState<number>(DEFAULT_OCR_DPI);
@@ -173,9 +175,9 @@ export function OcrDialog({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label="Recognize Text (OCR)" onClick={(e) => e.stopPropagation()} onKeyDown={onKey}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={tr("dlg.ocr.title")} onClick={(e) => e.stopPropagation()} onKeyDown={onKey}>
         <header className="modal-head">
-          <strong>Recognize Text (OCR)</strong>
+          <strong>{tr("dlg.ocr.title")}</strong>
         </header>
         <div className="modal-body">
           {/* ⚠⚠ SCOPE FIRST. The owner's ordering — the count is what decides

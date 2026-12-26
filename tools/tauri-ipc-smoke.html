@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Redline Tauri Raw-IPC Smoke Check</title>
+    <style>
+      body { font-family: monospace; background: #111; color: #eee; padding: 16px; }
+      .pass { color: #4ade80; }
+      .fail { color: #f87171; }
+    </style>
+  </head>
+  <body>
+    <h1>Tauri Raw-IPC Live Smoke Check</h1>
+    <pre id="out">Running...</pre>
+    <script type="module">
+      import { invoke } from "@tauri-apps/api/core";
+      import { hasTauri } from "/src/ipc/commands.ts";
+      import {
+        analyzeInkCoverage,
+        analyzeTrapAndKnockoutRisks,
+        renderPlatePreviewRgba,
+        renderTacHeatmapOverlayRgba,
+      } from "/src/engine/print/inkCoverage.ts";
+      import {
+        analyzeInkCoverageFast,
+        analyzeTrapRisksFast,
+        renderPlatePreviewFast,
+        renderTacHeatmapFast,
+      } from "/src/engine/print/prepressNative.ts";
+      import { diffRasters } from "/src/engine/compare/pixelDiff.ts";
+      import { tryNativeDiffRasters } from "/src/engine/compare/compareNative.ts";
+      import { matchTemplate } from "/src/engine/search/visualMatch.ts";
+      import { tryNativeMatchTemplate } from "/src/engine/search/visualMatchNative.ts";
+      import { calculateSkewAngle, rotateBilinear } from "/src/engine/ocr/deskew.ts";
+      import { removeSpeckles } from "/src/engine/ocr/despeckle.ts";
+      import {
+        tryNativeDetectSkew,
+        tryNativeDeskew,
+        tryNativeDespeckle,
+      } from "/src/engine/ocr/ocrPreprocessNative.ts";
+      import { dynamicFill } from "/src/engine/measure/dynamicFill.ts";
+      import { tryNativeDynamicFill } from "/src/engine/measure/dynamicFillNative.ts";
+      import { extractIfcMeshes } from "/src/engine/model3d/ifcGeometry.ts";
+      import { tryNativeExtractIfcMeshes } from "/src/engine/model3d/ifcGeometryNative.ts";
+
+      const outEl = document.getElementById("out");
+      const results = [];
+
+      function record(name, pass, detail) {
+        results.push({ name, pass, detail });
+        outEl.textContent = results
+          .map((r) => `${r.pass ? "PASS" : "FAIL"}  ${r.name}  — ${r.detail}`)
+          .join("\n");
+      }
+
+      function maxByteDiff(a, b) {
+        if (a.length !== b.length) return Infinity;
+        let max = 0;
+        for (let i = 0; i < a.length; i++) {
+          const d = Math.abs(a[i] - b[i]);
+          if (d > max) max = d;
+        }
+        return max;
+      }
+
+      async function run() {
+        const tauriPresent = hasTauri();
+        record("env.hasTauri", tauriPresent, `hasTauri()=${tauriPresent}`);
+        if (!tauriPresent) throw new Error("Not running inside Tauri webview");
+
+        // 1. Prepress (4 commands — verify direct raw invoke too so silent fallback cannot mask IPC failure)
+        const pw = 64, ph = 64;
+        const rgba = new Uint8ClampedArray(pw * ph * 4);
+        for (let y = 0; y < ph; y++) {
+          for (let x = 0; x < pw; x++) {
+            const o = (y * pw + x) * 4;
+            if (x < 32 && y < 32) { rgba[o] = 0; rgba[o + 1] = 255; rgba[o + 2] = 255; rgba[o + 3] = 255; }
+            else if (x >= 32 && y < 32) { rgba[o] = 255; rgba[o + 1] = 0; rgba[o + 2] = 255; rgba[o + 3] = 255; }
+            else if (x < 32 && y >= 32) { rgba[o] = 10; rgba[o + 1] = 10; rgba[o + 2] = 10; rgba[o + 3] = 255; }
+            else { rgba[o] = 255; rgba[o + 1] = 255; rgba[o + 2] = 255; rgba[o + 3] = 255; }
+          }
+        }
+        const rawRgba = new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength);
+
+        const inkDirect = await invoke("prepress_analyze_ink", rawRgba, {
+          headers: { "x-width": String(pw), "x-height": String(ph), "x-limit-pct": "90", "x-max-samples": "4096" },
+        });
+        const inkFast = await analyzeInkCoverageFast(rgba, pw, ph, 90, 4096);
+        const inkJs = analyzeInkCoverage(rgba, pw, ph, 90, 4096);
+        const inkOk =
+          inkDirect &&
+          Math.abs(inkDirect.avgC - inkJs.avgC) < 0.2 &&
+          Math.abs(inkFast.overLimitPct - inkJs.overLimitPct) < 0.2 &&
+          inkDirect.sampleCount === inkJs.sampleCount;
+        record(
+          "prepress_analyze_ink",
+          !!inkOk,
+          `samples=${inkDirect?.sampleCount}/${inkJs.sampleCount} avgC=${inkDirect?.avgC}/${inkJs.avgC} over=${inkDirect?.overLimitPct}/${inkJs.overLimitPct}`,
+        );
+
+        const trapDirect = await invoke("prepress_analyze_trap", rawRgba, {
+          headers: { "x-width": String(pw), "x-height": String(ph), "x-threshold-pct": "85" },
+        });
+        const trapFast = await analyzeTrapRisksFast(rgba, pw, ph, 85);
+        const trapJs = analyzeTrapAndKnockoutRisks(rgba, pw, ph, 85);
+        const trapOk =
+          trapDirect &&
+          trapDirect.sampledEdges === trapJs.sampledEdges &&
+          trapDirect.riskEdgeCount === trapJs.riskEdgeCount &&
+          trapFast.riskEdgeCount === trapJs.riskEdgeCount;
+        record(
+          "prepress_analyze_trap",
+          !!trapOk,
+          `edges=${trapDirect?.sampledEdges}/${trapJs.sampledEdges} risk=${trapDirect?.riskEdgeCount}/${trapJs.riskEdgeCount} worst=${trapDirect?.worstPair}`,
+        );
+
+        const platesOpt = { plates: { c: true, m: true, y: true, k: true }, overprint: true, highlightTacLimit: 300 };
+        const platesBuf = await invoke("prepress_render_plates", rawRgba, {
+          headers: {
+            "x-opts": JSON.stringify({
+              width: pw,
+              height: ph,
+              plates: platesOpt.plates,
+              overprint: platesOpt.overprint,
+              highlightTacLimit: platesOpt.highlightTacLimit,
+            }),
+          },
+        });
+        const platesFast = await renderPlatePreviewFast(rgba, pw, ph, platesOpt);
+        const platesJs = renderPlatePreviewRgba(rgba, pw, ph, platesOpt);
+        const platesDirectArr = platesBuf instanceof ArrayBuffer ? new Uint8ClampedArray(platesBuf) : null;
+        const platesDiff = platesDirectArr ? maxByteDiff(platesDirectArr, platesJs) : Infinity;
+        const platesFastDiff = maxByteDiff(platesFast, platesJs);
+        record(
+          "prepress_render_plates",
+          platesBuf instanceof ArrayBuffer && platesDiff <= 1 && platesFastDiff <= 1,
+          `type=${platesBuf?.constructor?.name} len=${platesDirectArr?.length}/${platesJs.length} maxDiff=${platesDiff}`,
+        );
+
+        const tacBuf = await invoke("prepress_render_tac_heatmap", rawRgba, {
+          headers: { "x-width": String(pw), "x-height": String(ph), "x-limit-pct": "90" },
+        });
+        const tacFast = await renderTacHeatmapFast(rgba, pw, ph, 90);
+        const tacJs = renderTacHeatmapOverlayRgba(rgba, pw, ph, 90);
+        const tacDirectArr = tacBuf instanceof ArrayBuffer ? new Uint8ClampedArray(tacBuf) : null;
+        const tacDiff = tacDirectArr ? maxByteDiff(tacDirectArr, tacJs) : Infinity;
+        const tacFastDiff = maxByteDiff(tacFast, tacJs);
+        record(
+          "prepress_render_tac_heatmap",
+          tacBuf instanceof ArrayBuffer && tacDiff <= 1 && tacFastDiff <= 1,
+          `type=${tacBuf?.constructor?.name} len=${tacDirectArr?.length}/${tacJs.length} maxDiff=${tacDiff}`,
+        );
+
+        // 2. Compare (compare_diff_rasters)
+        const cw = 128, ch = 96;
+        const aGray = { data: new Float32Array(cw * ch).fill(255), width: cw, height: ch };
+        const bGray = { data: new Float32Array(cw * ch).fill(255), width: cw, height: ch };
+        const drawRect = (g, x0, y0, rw, rh) => {
+          for (let y = y0; y < y0 + rh; y++) for (let x = x0; x < x0 + rw; x++) g.data[y * g.width + x] = 0;
+        };
+        drawRect(aGray, 10, 10, 20, 20);
+        drawRect(bGray, 10, 10, 20, 20);
+        drawRect(aGray, 50, 20, 16, 16); // removed
+        drawRect(bGray, 90, 50, 18, 18); // added
+        const diffNative = await tryNativeDiffRasters(aGray, bGray, { inkThreshold: 128, tolerance: 1, cell: 8, gap: 8, minPixels: 8, maxShift: 8, maxRegions: 50 });
+        const diffJs = diffRasters(aGray, bGray, { inkThreshold: 128, tolerance: 1, cell: 8, gap: 8, minPixels: 8, maxShift: 8, maxRegions: 50 });
+        const diffOk =
+          diffNative !== null &&
+          diffNative.regions.length === diffJs.regions.length &&
+          diffNative.addedPixels === diffJs.addedPixels &&
+          diffNative.removedPixels === diffJs.removedPixels;
+        record(
+          "compare_diff_rasters",
+          diffOk,
+          `native=${diffNative ? `regions=${diffNative.regions.length},add=${diffNative.addedPixels},rem=${diffNative.removedPixels}` : "NULL"} js=regions=${diffJs.regions.length},add=${diffJs.addedPixels},rem=${diffJs.removedPixels}`,
+        );
+
+        // 3. Visual Match (search_visual_match)
+        const mw = 96, mh = 96;
+        const mImg = { data: new Float32Array(mw * mh).fill(255), width: mw, height: mh };
+        const mTpl = { data: new Float32Array(16 * 16).fill(255), width: 16, height: 16 };
+        const drawCross = (g, ox, oy) => {
+          for (let i = 2; i < 14; i++) {
+            g.data[(oy + 8) * g.width + (ox + i)] = 0;
+            g.data[(oy + i) * g.width + (ox + 8)] = 0;
+          }
+        };
+        drawCross(mTpl, 0, 0);
+        drawCross(mImg, 12, 16);
+        drawCross(mImg, 64, 56);
+        const matchOpts = { sensitivity: 0.9, rotations: false, coarse: 2, limit: 100, maxCandidates: 500 };
+        const matchNative = await tryNativeMatchTemplate(mImg, mTpl, matchOpts);
+        const matchJs = matchTemplate(mImg, mTpl, matchOpts);
+        const matchOk =
+          matchNative !== null &&
+          matchNative.length === matchJs.length &&
+          matchNative.every((m, i) => m.x === matchJs[i].x && m.y === matchJs[i].y);
+        record(
+          "search_visual_match",
+          matchOk,
+          `native=${matchNative ? JSON.stringify(matchNative.map((m) => [m.x, m.y])) : "NULL"} js=${JSON.stringify(matchJs.map((m) => [m.x, m.y]))}`,
+        );
+
+        // 4. OCR Preprocess (3 commands)
+        const ow = 160, oh = 120;
+        const scan = new Uint8ClampedArray(ow * oh * 4).fill(255);
+        const slope = Math.tan((4.0 * Math.PI) / 180);
+        for (const ym of [35, 60, 85]) {
+          for (let x = 10; x < ow - 10; x++) {
+            const y = Math.round(ym + (x - ow / 2) * slope);
+            if (y >= 0 && y < oh) {
+              const o = (y * ow + x) * 4;
+              scan[o] = scan[o + 1] = scan[o + 2] = 0;
+            }
+          }
+        }
+        const scanBmp = { data: scan, width: ow, height: oh };
+        const skewNative = await tryNativeDetectSkew(scanBmp);
+        const skewJs = calculateSkewAngle(scanBmp);
+        const skewOk = skewNative !== null && Math.abs(skewNative - skewJs) <= 0.1;
+        record("ocr_detect_skew", skewOk, `native=${skewNative} js=${skewJs}`);
+
+        const dw = 64, dh = 64;
+        const deskewSrc = new Uint8ClampedArray(dw * dh * 4).fill(255);
+        for (let x = 10; x < 54; x++) {
+          const o = (32 * dw + x) * 4;
+          deskewSrc[o] = deskewSrc[o + 1] = deskewSrc[o + 2] = 0;
+        }
+        const deskewBmp = { data: deskewSrc, width: dw, height: dh };
+        const deskewNative = await tryNativeDeskew(deskewBmp, -4.0);
+        const deskewJs = rotateBilinear(deskewBmp, -4.0);
+        const deskewDiff = deskewNative ? maxByteDiff(deskewNative.data, deskewJs.data) : Infinity;
+        record(
+          "ocr_deskew",
+          deskewNative !== null && deskewNative.width === dw && deskewNative.height === dh && deskewDiff <= 1,
+          `native=${deskewNative ? `len=${deskewNative.data.length}` : "NULL"} maxDiff=${deskewDiff}`,
+        );
+
+        const sw = 32, sh = 32;
+        const spk = new Uint8ClampedArray(sw * sh * 4).fill(255);
+        const setBlack = (x, y) => { const o = (y * sw + x) * 4; spk[o] = spk[o + 1] = spk[o + 2] = 0; };
+        setBlack(3, 3); // isolated
+        setBlack(15, 15); setBlack(16, 16); // diagonal pair survives at maxSize=1
+        const spkBmp = { data: spk, width: sw, height: sh };
+        const spkNative = await tryNativeDespeckle(spkBmp, 1, 128);
+        const spkJs = removeSpeckles(spkBmp, 1, 128);
+        const spkDiff = spkNative ? maxByteDiff(spkNative.image.data, spkJs.image.data) : Infinity;
+        record(
+          "ocr_despeckle",
+          spkNative !== null && spkNative.removed === 1 && spkNative.pixelsErased === 1 && spkDiff === 0,
+          `native=${spkNative ? `rem=${spkNative.removed},erased=${spkNative.pixelsErased},maxDiff=${spkDiff}` : "NULL"}`,
+        );
+
+        // 5. Dynamic Fill (measure_dynamic_fill)
+        const fw = 120, fh = 100;
+        const room = { data: new Float32Array(fw * fh).fill(255), width: fw, height: fh };
+        for (let x = 20; x <= 90; x++) { room.data[20 * fw + x] = 0; room.data[80 * fw + x] = 0; }
+        for (let y = 20; y <= 80; y++) { room.data[y * fw + 20] = 0; room.data[y * fw + 90] = 0; }
+        const fillOpts = { gapClose: 2, simplify: 1.5 };
+        const fillNative = await tryNativeDynamicFill(room, { x: 55, y: 50 }, fillOpts);
+        const fillJs = dynamicFill(room, { x: 55, y: 50 }, fillOpts);
+        const fillWall = await tryNativeDynamicFill(room, { x: 20, y: 50 }, fillOpts);
+        const fillOk =
+          fillNative !== null &&
+          fillNative.failure === null &&
+          fillNative.pixels === fillJs.pixels &&
+          fillNative.polygon?.length === fillJs.polygon?.length &&
+          fillWall !== null &&
+          fillWall.failure === "seed-on-ink";
+        record(
+          "measure_dynamic_fill",
+          fillOk,
+          `native=${fillNative ? `px=${fillNative.pixels},verts=${fillNative.polygon?.length}` : "NULL"} js=px=${fillJs.pixels},verts=${fillJs.polygon?.length} wall=${fillWall?.failure}`,
+        );
+
+        // 6. IFC 3D Geometry (model3d_extract_ifc_meshes)
+        const ifcRes = await fetch("/fixtures/model-building.ifc");
+        if (!ifcRes.ok) throw new Error(`Failed to fetch model-building.ifc: ${ifcRes.status}`);
+        const ifcBytes = new Uint8Array(await ifcRes.arrayBuffer());
+        const ifcNative = await tryNativeExtractIfcMeshes(ifcBytes);
+        const ifcJs = extractIfcMeshes(ifcBytes);
+        const ifcFinite = ifcNative
+          ? ifcNative.parts.every((p) => {
+              for (let i = 0; i < p.positions.length; i++) if (!Number.isFinite(p.positions[i])) return false;
+              return true;
+            })
+          : false;
+        const ifcOk =
+          ifcNative !== null &&
+          ifcNative.parts.length === ifcJs.parts.length &&
+          ifcNative.storeys.length === ifcJs.storeys.length &&
+          ifcNative.lengthUnitLabel === ifcJs.lengthUnitLabel &&
+          ifcFinite;
+        record(
+          "model3d_extract_ifc_meshes",
+          ifcOk,
+          `native=${ifcNative ? `parts=${ifcNative.parts.length},storeys=${ifcNative.storeys.length},unit=${ifcNative.lengthUnitLabel}` : "NULL"} js=parts=${ifcJs.parts.length},storeys=${ifcJs.storeys.length},unit=${ifcJs.lengthUnitLabel}`,
+        );
+
+        const allOk = results.every((r) => r.pass);
+        await fetch("/__smoke_report", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ok: allOk, results }),
+        });
+      }
+
+      run().catch(async (err) => {
+        const msg = err instanceof Error ? err.stack || err.message : String(err);
+        outEl.textContent += `\nFATAL: ${msg}`;
+        await fetch("/__smoke_report", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ok: false, results, error: msg }),
+        });
+      });
+    </script>
+  </body>
+</html>

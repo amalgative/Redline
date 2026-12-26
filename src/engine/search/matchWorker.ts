@@ -77,13 +77,26 @@ export function terminateMatchWorker(): void {
  * grayscale again, so there is nothing to invalidate — but anything that starts
  * caching rasters has to copy before calling this.
  */
-export function matchTemplateAsync(
+export async function matchTemplateAsync(
   image: Gray,
   template: Gray,
   opts: MatchOptions,
 ): Promise<Match[]> {
+  if (
+    typeof window !== "undefined" &&
+    "__TAURI_INTERNALS__" in window &&
+    image.width * image.height <= 32_000_000
+  ) {
+    try {
+      const { tryNativeMatchTemplate } = await import("./visualMatchNative");
+      const native = await tryNativeMatchTemplate(image, template, opts);
+      if (native) return native;
+    } catch {
+      // Fall through seamlessly to Web Worker / JS.
+    }
+  }
   const w = ensureWorker();
-  if (!w) return Promise.resolve(matchTemplate(image, template, opts));
+  if (!w) return matchTemplate(image, template, opts);
 
   const id = nextId++;
   const req: MatchRequest = { id, image, template, opts };

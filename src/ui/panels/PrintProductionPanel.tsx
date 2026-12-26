@@ -10,15 +10,13 @@ import {
 import { docRegistry, replaceDocumentBytes } from "../../engine/documents/registry";
 import { useAppStore } from "../../state/store";
 import {
-  analyzeInkCoverage,
-  analyzeTrapAndKnockoutRisks,
-  renderPlatePreviewRgba,
   renderTrapOverlayRgba,
   rgbToCmyk,
   type InkCoverageReport,
   type PlateVisibility,
   type TrapRiskReport,
 } from "../../engine/print/inkCoverage";
+import { analyzeInkCoverageFast, analyzeTrapRisksFast, renderPlatePreviewFast } from "../../engine/print/prepressNative";
 import {
   CMYK_PROFILES,
   convertPdfRgbToCmyk,
@@ -137,28 +135,34 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
   useEffect(() => {
     const canvas = previewCanvasRef.current;
     if (!canvas || !sampledPixels) return;
-    canvas.width = sampledPixels.width;
-    canvas.height = sampledPixels.height;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    const rendered = renderPlatePreviewRgba(sampledPixels.rgba, sampledPixels.width, sampledPixels.height, {
+    let cancelled = false;
+    void renderPlatePreviewFast(sampledPixels.rgba, sampledPixels.width, sampledPixels.height, {
       plates,
       overprint: overprintSim,
       highlightTacLimit: tacHeatmap ? tacLimit : null,
-    });
-    if (trapOverlay) {
-      const trap = renderTrapOverlayRgba(sampledPixels.rgba, sampledPixels.width, sampledPixels.height, trapThreshold);
-      for (let off = 0; off < rendered.length; off += 4) {
-        const ta = (trap[off + 3] ?? 0) / 255;
-        if (ta > 0) {
-          rendered[off] = Math.round((rendered[off] ?? 0) * (1 - ta) + (trap[off] ?? 0) * ta);
-          rendered[off + 1] = Math.round((rendered[off + 1] ?? 0) * (1 - ta) + (trap[off + 1] ?? 0) * ta);
-          rendered[off + 2] = Math.round((rendered[off + 2] ?? 0) * (1 - ta) + (trap[off + 2] ?? 0) * ta);
+    }).then((rendered) => {
+      if (cancelled) return;
+      canvas.width = sampledPixels.width;
+      canvas.height = sampledPixels.height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      if (trapOverlay) {
+        const trap = renderTrapOverlayRgba(sampledPixels.rgba, sampledPixels.width, sampledPixels.height, trapThreshold);
+        for (let off = 0; off < rendered.length; off += 4) {
+          const ta = (trap[off + 3] ?? 0) / 255;
+          if (ta > 0) {
+            rendered[off] = Math.round((rendered[off] ?? 0) * (1 - ta) + (trap[off] ?? 0) * ta);
+            rendered[off + 1] = Math.round((rendered[off + 1] ?? 0) * (1 - ta) + (trap[off + 1] ?? 0) * ta);
+            rendered[off + 2] = Math.round((rendered[off + 2] ?? 0) * (1 - ta) + (trap[off + 2] ?? 0) * ta);
+          }
         }
       }
-    }
-    const imgData = new ImageData(new Uint8ClampedArray(rendered), sampledPixels.width, sampledPixels.height);
-    ctx.putImageData(imgData, 0, 0);
+      const imgData = new ImageData(new Uint8ClampedArray(rendered), sampledPixels.width, sampledPixels.height);
+      ctx.putImageData(imgData, 0, 0);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [sampledPixels, plates, overprintSim, tacHeatmap, trapOverlay, trapThreshold, tacLimit]);
 
   const toExactBuf = (u8: Uint8Array): ArrayBuffer => {
@@ -194,8 +198,12 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
       ctx.drawImage(rendered.bitmap, 0, 0, w, h);
       const img = ctx.getImageData(0, 0, w, h);
       setSampledPixels({ rgba: new Uint8ClampedArray(img.data), width: w, height: h });
-      setInk(analyzeInkCoverage(img.data, w, h, tacLimit));
-      setTrapRisk(analyzeTrapAndKnockoutRisks(img.data, w, h, trapThreshold));
+      const [inkRep, trapRep] = await Promise.all([
+        analyzeInkCoverageFast(img.data, w, h, tacLimit),
+        analyzeTrapRisksFast(img.data, w, h, trapThreshold),
+      ]);
+      setInk(inkRep);
+      setTrapRisk(trapRep);
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
     } finally {
@@ -453,7 +461,7 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
                   setTrapThreshold(next);
                   useAppStore.getState().setTrapOverlay({ thresholdPct: next });
                   if (sampledPixels) {
-                    setTrapRisk(analyzeTrapAndKnockoutRisks(sampledPixels.rgba, sampledPixels.width, sampledPixels.height, next));
+                    void analyzeTrapRisksFast(sampledPixels.rgba, sampledPixels.width, sampledPixels.height, next).then(setTrapRisk);
                   }
                 }}
               />

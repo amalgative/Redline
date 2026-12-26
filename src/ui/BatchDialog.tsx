@@ -860,8 +860,8 @@ export function BatchDialog({
                           onChange={(e) => setSavingPresetName(e.target.value)}
                           onKeyDown={(e) => { if (e.key === "Enter") commitSavePreset(); }}
                         />
-                        <button type="button" className="btn" onClick={commitSavePreset}>Save</button>
-                        <button type="button" className="tool" onClick={() => setSavingPresetName(null)}>Cancel</button>
+                        <button type="button" className="btn" onClick={commitSavePreset}>{tr("dlg.save")}</button>
+                        <button type="button" className="tool" onClick={() => setSavingPresetName(null)}>{tr("submittal.cancel")}</button>
                       </div>
                     </div>
                   )}
@@ -1910,7 +1910,7 @@ export function BatchDialog({
               data-testid="batch-cancel-run"
               onClick={onCancelRun}
             >
-              Cancel Run
+              {tr("dlg.macro.cancelRun")}
             </button>
           ) : null}
           <button className="tool" onClick={onClose}>

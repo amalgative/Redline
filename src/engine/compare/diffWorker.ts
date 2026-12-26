@@ -88,13 +88,27 @@ export function terminateDiffWorker(): void {
  * canvas it needs for anything else, so there is nothing to invalidate; anything
  * that starts caching rasters has to copy before calling this.
  */
-export function diffRastersAsync(
+export async function diffRastersAsync(
   a: Gray,
   b: Gray,
   opts: Partial<DiffOptions>,
 ): Promise<DiffResult> {
+  if (
+    typeof window !== "undefined" &&
+    "__TAURI_INTERNALS__" in window &&
+    a.width * a.height <= 32_000_000 &&
+    b.width * b.height <= 32_000_000
+  ) {
+    try {
+      const { tryNativeDiffRasters } = await import("./compareNative");
+      const native = await tryNativeDiffRasters(a, b, opts);
+      if (native) return native;
+    } catch {
+      // Fall through seamlessly to Web Worker / JS.
+    }
+  }
   const w = ensureWorker();
-  if (!w) return Promise.resolve(diffRasters(a, b, opts));
+  if (!w) return diffRasters(a, b, opts);
 
   const id = nextId++;
   const req: DiffRequest = { id, a, b, opts };

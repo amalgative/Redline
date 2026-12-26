@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "./useT";
 import { normalizePdfSheets, parsePageRange } from "../engine/export/pageOps";
 import { docRegistry, replaceDocumentBytes } from "../engine/documents/registry";
 import { conductor } from "../engine/conductor/conductor";
@@ -49,6 +50,7 @@ const KEEP = "__keep__";
 const CUSTOM = "__custom__";
 
 export function PageSetupDialog({ open, docId, pageCount, currentPage, onClose }: Props) {
+  const tr = useT();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const [mode, setMode] = useState<"crop" | "normalize">("crop");
   const [normMode, setNormMode] = useState<"fit" | "pad">("fit");
@@ -204,12 +206,12 @@ export function PageSetupDialog({ open, docId, pageCount, currentPage, onClose }
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-label="Page Setup"
+        aria-label={tr("dlg.pageSetup.title")}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={onKey}
       >
         <header className="modal-head">
-          <strong>Page Setup</strong>
+          <strong>{tr("dlg.pageSetup.title")}</strong>
         </header>
         <div className="modal-body">
           <div className="pnl-sig-tabs" role="tablist" aria-label="Page Setup mode">
@@ -368,14 +370,14 @@ export function PageSetupDialog({ open, docId, pageCount, currentPage, onClose }
         </div>
         <footer className="modal-foot">
           <span className="spacer" />
-          <button className="tool" onClick={onClose}>Cancel</button>
+          <button className="tool" onClick={onClose}>{tr("submittal.cancel")}</button>
           <button
             className="btn"
             onClick={() => void submit()}
             disabled={!willChange || busy}
             title={willChange ? undefined : "Nothing would change — choose a size or rotation these pages can take"}
           >
-            {busy ? "Applying…" : "Apply"}
+            {busy ? tr("dlg.pageSetup.applying") : tr("dlg.hf.apply")}
           </button>
         </footer>
       </div>

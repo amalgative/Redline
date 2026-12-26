@@ -1,6 +1,7 @@
 import { useSettingsStore } from "../state/settingsStore";
 import { Select } from "./common/Select";
 import { ViewIcon } from "./icons";
+import { useT } from "./useT";
 
 /**
  * **Sheet display** (Feature_list.md §537-543 — the **Dimmer**) — the single
@@ -68,8 +69,17 @@ export function setSheetDisplay(mode: SheetDisplayMode): void {
   useSettingsStore.getState().update((s) => ({ ...s, behavior: { ...s.behavior, ...applySheetDisplay(mode) } }));
 }
 
+const SHEET_DISPLAY_KEYS: Record<SheetDisplayMode, "shdisp.normal" | "shdisp.dim25" | "shdisp.dim50" | "shdisp.dim75" | "shdisp.invert"> = {
+  normal: "shdisp.normal",
+  dim25: "shdisp.dim25",
+  dim50: "shdisp.dim50",
+  dim75: "shdisp.dim75",
+  invert: "shdisp.invert",
+};
+
 /** Menu-bar quick-switch (left of the theme dropdown). */
 export function SheetDisplaySelect() {
+  const t = useT();
   const mode = useSettingsStore((s) => sheetDisplayMode(s.settings.behavior));
 
   return (
@@ -78,13 +88,13 @@ export function SheetDisplaySelect() {
       buttonLabel={
         <span className="sb-profile-label">
           <ViewIcon id="darkSheets" />
-          {SHEET_DISPLAY_LABELS[mode]}
+          {t(SHEET_DISPLAY_KEYS[mode])}
         </span>
       }
-      tooltip="Sheet display (dim / invert)"
+      tooltip={t("shdisp.tooltip")}
       tooltipPlacement="bottom"
-      ariaLabel="Sheet display"
-      options={SHEET_DISPLAY_MODES.map((m) => ({ value: m, label: SHEET_DISPLAY_LABELS[m] }))}
+      ariaLabel={t("shdisp.aria")}
+      options={SHEET_DISPLAY_MODES.map((m) => ({ value: m, label: t(SHEET_DISPLAY_KEYS[m]) }))}
       onChange={(v) => setSheetDisplay(v)}
     />
   );

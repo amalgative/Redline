@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useT } from "./useT";
 import { Select } from "./common/Select";
 import { Toggle } from "./common/Toggle";
 import {
@@ -44,6 +45,7 @@ interface Props {
 }
 
 export function LegendDialog({ open, config, onClose, onApply }: Props) {
+  const tr = useT();
   const [cfg, setCfg] = useState<LegendConfig>(DEFAULT_LEGEND_CONFIG);
 
   // Seeded each time it opens, from whatever the document already has.
@@ -60,9 +62,9 @@ export function LegendDialog({ open, config, onClose, onApply }: Props) {
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label="Legend on Export" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={tr("dlg.legend.title")} onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
-          <strong>Legend on Export</strong>
+          <strong>{tr("dlg.legend.title")}</strong>
         </header>
         <div className="modal-body">
           <p className="hint">
@@ -157,10 +159,10 @@ export function LegendDialog({ open, config, onClose, onApply }: Props) {
         <footer className="modal-foot">
           <span className="spacer" />
           <button className="tool" onClick={onClose}>
-            Cancel
+            {tr("submittal.cancel")}
           </button>
           <button className="btn" onClick={() => { onApply(cfg); onClose(); }}>
-            Apply
+            {tr("dlg.hf.apply")}
           </button>
         </footer>
       </div>

@@ -465,12 +465,14 @@ test("Server v0.2.17 /info services snapshot, disabledServerServices, and 503 se
       mailAutoReply: false,
       mcp: true,
       pkiRelay: false,
+      record: false,
     },
   });
   assert.equal(isServerServiceEnabled(parsed, "redline"), true);
   assert.equal(isServerServiceEnabled(parsed, "mailDav"), false);
   assert.equal(isServerServiceEnabled(parsed, "pkiRelay"), false);
-  assert.deepEqual(disabledServerServices(parsed), ["Mail DAV", "Auto-Reply", "PKI Relay"]);
+  assert.equal(isServerServiceEnabled(parsed, "record"), false);
+  assert.deepEqual(disabledServerServices(parsed), ["Mail DAV", "Auto-Reply", "PKI Relay", "Record"]);
 
   // Legacy servers without `services` default apps to enabled and pkiRelay to pkiRelay.enabled.
   const legacy = ServerInfoSchema.parse({ pkiRelay: { enabled: false } });

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { SlipSheetDiffMode } from "../engine/compare/slipSheetPreview";
+import { useT } from "./useT";
 
 export interface SlipSheetVisualPreviewProps {
   oldBytes: Uint8Array | null;
@@ -38,6 +39,7 @@ export function SlipSheetVisualPreview({
   maxDim = 520,
   initialMode = "overlay",
 }: SlipSheetVisualPreviewProps) {
+  const t = useT();
   const [mode, setMode] = useState<SlipSheetDiffMode>(initialMode);
   useEffect(() => {
     setMode(initialMode);
@@ -147,27 +149,27 @@ export function SlipSheetVisualPreview({
           }
         >
           {mode === "overlay"
-            ? "Mode: Overlay"
+            ? t("ssprev.overlay")
             : mode === "sideBySide"
-              ? "Mode: Side-by-Side"
-              : "Mode: Swipe"}
+              ? t("ssprev.sideBySide")
+              : t("ssprev.swipe")}
         </button>
         {mode === "swipe" && (
           <label className="pnl-row-wrap">
-            <span className="hint">Before / After ({swipePct}%)</span>
+            <span className="hint">{t("ssprev.beforeAfter", { pct: swipePct })}</span>
             <input
               type="range"
               min={5}
               max={95}
               value={swipePct}
-              aria-label="Before and after swipe curtain"
+              aria-label={t("ssprev.swipeAria")}
               data-testid={`${testIdPrefix}-swipe-slider`}
               onChange={(e) => setSwipePct(Number(e.target.value))}
             />
           </label>
         )}
       </div>
-      {busy ? <p className="hint">Rendering sheet diff…</p> : null}
+      {busy ? <p className="hint">{t("ssprev.rendering")}</p> : null}
       {stats ? <p className="hint">{stats}</p> : null}
       <canvas ref={canvasRef} className="slipsheet-preview-canvas" />
     </div>

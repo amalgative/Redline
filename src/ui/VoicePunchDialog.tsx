@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useT } from "./useT";
 import { AddMarkupsCommand } from "../engine/commands/markupCommands";
 import { history } from "../engine/commands/history";
 import { docRegistry } from "../engine/documents/registry";
@@ -44,6 +45,7 @@ const PRIORITY_OPTIONS: { value: PunchPriority; label: string }[] = [
 const TRADE_OPTIONS = PUNCH_TRADES.map((t) => ({ value: t, label: t }));
 
 export function VoicePunchDialog({ open, defaultTrade = "General", onCreated, onError, onClose }: Props) {
+  const tr = useT();
   const [transcript, setTranscript] = useState("");
   const [title, setTitle] = useState("");
   const [trade, setTrade] = useState(defaultTrade);
@@ -195,11 +197,11 @@ export function VoicePunchDialog({ open, defaultTrade = "General", onCreated, on
         data-testid="voice-punch-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="Voice-to-Punch Capture"
+        aria-label={tr("dlg.voicePunch.title")}
         onClick={(e) => e.stopPropagation()}
       >
         <header className="modal-head">
-          <strong>Voice-to-Punch Capture</strong>
+          <strong>{tr("dlg.voicePunch.title")}</strong>
         </header>
         <div className="modal-body dlg-body dlg-form">
           <div className="vp-dictation-row">

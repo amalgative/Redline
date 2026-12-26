@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useT } from "./useT";
 import type { CustomTool, StampPromptField } from "../engine/settings/schema";
 import { useModalEscape } from "./useModalEscape";
 import { Select } from "./common/Select";
@@ -32,6 +33,7 @@ function seedValues(fields: readonly StampPromptField[]): Record<string, string>
  * `promptFields`. Resolves both `{field:<id>}` and `{prompt:<Label>}` keys.
  */
 export function PromptedStampDialog({ open, tool, onClose, onConfirm }: PromptedStampDialogProps) {
+  const tr = useT();
   const fields = tool?.promptFields ?? [];
   const [values, setValues] = useState<Record<string, string>>({});
 
@@ -63,7 +65,7 @@ export function PromptedStampDialog({ open, tool, onClose, onConfirm }: Prompted
         className="modal"
         role="dialog"
         aria-modal="true"
-        aria-label={`Place Stamp: ${tool.name}`}
+        aria-label={tr("dlg.promptStamp.title", { name: tool.name })}
         data-testid="prompted-stamp-dialog"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {

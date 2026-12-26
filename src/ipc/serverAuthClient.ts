@@ -32,6 +32,7 @@ export const ServerServicesSchema = z
     mailAutoReply: z.boolean().optional(),
     mcp: z.boolean().optional(),
     pkiRelay: z.boolean().optional(),
+    record: z.boolean().optional(),
   })
   .passthrough();
 export type ServerServices = z.infer<typeof ServerServicesSchema>;
@@ -43,7 +44,8 @@ export type ServerServiceKey =
   | "mailShares"
   | "mailAutoReply"
   | "mcp"
-  | "pkiRelay";
+  | "pkiRelay"
+  | "record";
 
 const SERVICE_SHORT_LABELS: Record<ServerServiceKey, string> = {
   redline: "Redline",
@@ -54,6 +56,7 @@ const SERVICE_SHORT_LABELS: Record<ServerServiceKey, string> = {
   mailAutoReply: "Auto-Reply",
   mcp: "MCP",
   pkiRelay: "PKI Relay",
+  record: "Record",
 };
 
 export const ServerInfoSchema = z

@@ -142,7 +142,7 @@ export function CollabPanel() {
   const [cloudActivityByProject, setCloudActivityByProject] = useState<Record<string, CloudProjectActivityItem[] | null>>({});
   const [cloudActivityOpen, setCloudActivityOpen] = useState<Record<string, boolean>>({});
   const [cloudBrowserQuery, setCloudBrowserQuery] = useState("");
-  const [cloudBrowserKind, setCloudBrowserKind] = useState<"all" | "planroom" | "huddle" | "draft_space" | "sequence_room" | "mail_thread" | "active_file">("all");
+  const [cloudBrowserKind, setCloudBrowserKind] = useState<"all" | "planroom" | "huddle" | "draft_space" | "sequence_room" | "mail_thread" | "record_job" | "active_file">("all");
   const [mySpaces, setMySpaces] = useState<MySpacesResponse | null>(null);
   const [mySpacesStatus, setMySpacesStatus] = useState<string | null>(null);
   const [mySpacesBusy, setMySpacesBusy] = useState(false);
@@ -1038,7 +1038,7 @@ export function CollabPanel() {
             {(() => {
               const items: {
                 key: string;
-                kind: "planroom" | "huddle" | "draft_space" | "sequence_room" | "mail_thread" | "active_file";
+                kind: "planroom" | "huddle" | "draft_space" | "sequence_room" | "mail_thread" | "record_job" | "active_file";
                 label: string;
                 meta: string;
                 onOpen: () => void;
@@ -1127,6 +1127,7 @@ export function CollabPanel() {
                           ["draft_space", "Draft"],
                           ["sequence_room", "Sequence"],
                           ["mail_thread", "Mail"],
+                          ["record_job", "Record"],
                           ["active_file", "Active Files"],
                         ] as const
                       ).map(([k, lbl]) => (

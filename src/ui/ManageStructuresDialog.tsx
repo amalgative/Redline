@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useT } from "./useT";
 import { useSettingsStore } from "../state/settingsStore";
 import { Toggle } from "./common/Toggle";
 import { useModalEscape } from "./useModalEscape";
@@ -52,6 +53,7 @@ interface Props {
 }
 
 export function ManageStructuresDialog({ open, onClose }: Props) {
+  const tr = useT();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const structures = useSettingsStore((s) => s.settings.bookmarkStructures);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -109,10 +111,10 @@ export function ManageStructuresDialog({ open, onClose }: Props) {
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-label="Manage Bookmark Structures"
+        aria-label={tr("dlg.structures.title")}
         onClick={(e) => e.stopPropagation()}
       >
-        <header className="modal-head"><strong>Manage Bookmark Structures</strong></header>
+        <header className="modal-head"><strong>{tr("dlg.structures.title")}</strong></header>
         <div className="modal-body">
           <label className="frow">
             <span>Structure</span>

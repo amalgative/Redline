@@ -13,13 +13,14 @@ import {
   videoBlobToDataUrl,
 } from "../engine/scene/markupVideo";
 import { compressPhotoBlob } from "../engine/scene/markupPhotos";
+import { useT } from "./useT";
 
 /**
  * One-tap camera capture input (`capture="environment"`) that falls back cleanly
  * to standard file selection on desktops without mobile cameras.
  */
 export function CameraCaptureButton({
-  label = "📷 Capture Photo",
+  label,
   className = "tool",
   disabled,
   title = "Take a site photo with device camera",
@@ -33,6 +34,7 @@ export function CameraCaptureButton({
   onCaptured: (photo: MarkupPhoto) => void;
   onError?: (msg: string) => void;
 }) {
+  const t = useT();
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
 
@@ -68,7 +70,7 @@ export function CameraCaptureButton({
         title={title}
         onClick={() => inputRef.current?.click()}
       >
-        {busy ? "Saving…" : label}
+        {busy ? t("media.saving") : (label ?? t("media.capturePhoto"))}
       </button>
     </>
   );
@@ -193,13 +195,14 @@ export function VoiceNotesSection({
   onRename: (audioId: string, label: string) => void;
   disabled?: boolean;
 }) {
+  const t = useT();
   const { recording, busy, elapsedSec, error, clearError, start, stop, cancel } = useVoiceRecorder(onAdd);
   const clips = audioNotes ?? [];
 
   return (
     <section className="pnl-section">
       <div className="pnl-subhead">
-        <span>Voice Notes</span>
+        <span>{t("media.voiceNotes")}</span>
         {clips.length > 0 && <span className="pnl-count">{clips.length}</span>}
       </div>
       <div className="pnl-actions">
@@ -212,7 +215,7 @@ export function VoiceNotesSection({
             onClick={() => void start()}
             title="Record a voice note (max 60s)"
           >
-            {busy ? "Saving…" : "🎙 Record Voice Note"}
+            {busy ? t("media.saving") : t("media.recordVoice")}
           </button>
         ) : (
           <>
@@ -223,10 +226,10 @@ export function VoiceNotesSection({
               onClick={stop}
               title="Stop and attach voice note"
             >
-              ■ Stop ({formatAudioDuration(elapsedSec)} / {formatAudioDuration(MAX_VOICE_NOTE_SECONDS)})
+              {t("media.stop")} ({formatAudioDuration(elapsedSec)} / {formatAudioDuration(MAX_VOICE_NOTE_SECONDS)})
             </button>
             <button type="button" className="tool" onClick={cancel}>
-              Cancel
+              {t("media.cancel")}
             </button>
           </>
         )}
@@ -278,7 +281,7 @@ export function VoiceNotesSection({
 
 /** One-tap camera video capture (`capture="environment"`) or local video file attach. */
 export function VideoCaptureButton({
-  label = "🎥 Capture / Attach Video",
+  label,
   className = "tool",
   disabled,
   title = "Capture or attach a field video clip (max 10 MB)",
@@ -292,6 +295,7 @@ export function VideoCaptureButton({
   onCaptured: (clip: MarkupVideo) => void;
   onError?: (msg: string) => void;
 }) {
+  const t = useT();
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
 
@@ -321,7 +325,7 @@ export function VideoCaptureButton({
         title={title}
         onClick={() => inputRef.current?.click()}
       >
-        {busy ? "Encoding…" : label}
+        {busy ? t("media.encoding") : (label ?? t("media.captureVideo"))}
       </button>
     </>
   );
@@ -442,6 +446,7 @@ export function VideoClipsSection({
   onRename: (videoId: string, label: string) => void;
   disabled?: boolean;
 }) {
+  const t = useT();
   const { recording, busy, elapsedSec, error, clearError, start, stop, cancel } = useVideoRecorder(onAdd);
   const [uploadErr, setUploadErr] = useState<string | null>(null);
   const clips = videos ?? [];
@@ -449,12 +454,12 @@ export function VideoClipsSection({
   return (
     <section className="pnl-section">
       <div className="pnl-subhead">
-        <span>Video Clips</span>
+        <span>{t("media.videoClips")}</span>
         {clips.length > 0 && <span className="pnl-count">{clips.length}</span>}
       </div>
       <div className="pnl-actions">
         <VideoCaptureButton
-          label="🎥 Attach Video"
+          label={t("media.attachVideo")}
           disabled={disabled || recording || busy}
           onCaptured={(clip) => {
             setUploadErr(null);
@@ -471,7 +476,7 @@ export function VideoClipsSection({
             onClick={() => void start()}
             title={`Record live video clip (max ${MAX_VIDEO_CLIP_SECONDS}s)`}
           >
-            {busy ? "Saving…" : "⏺ Record Video"}
+            {busy ? t("media.saving") : t("media.recordVideo")}
           </button>
         ) : (
           <>
@@ -482,10 +487,10 @@ export function VideoClipsSection({
               onClick={stop}
               title="Stop and attach video clip"
             >
-              ■ Stop ({formatVideoDuration(elapsedSec)} / {formatVideoDuration(MAX_VIDEO_CLIP_SECONDS)})
+              {t("media.stop")} ({formatVideoDuration(elapsedSec)} / {formatVideoDuration(MAX_VIDEO_CLIP_SECONDS)})
             </button>
             <button type="button" className="tool" onClick={cancel}>
-              Cancel
+              {t("media.cancel")}
             </button>
           </>
         )}

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useT } from "./useT";
 import { useModalEscape } from "./useModalEscape";
 
 /**
@@ -22,6 +23,7 @@ const clampInt = (v: string, min: number) => Math.max(min, Math.floor(Number(v) 
 const round = (n: number) => Math.round(n);
 
 export function MultiplyDialog({ open, selWidth, selHeight, onClose, onApply }: Props) {
+  const tr = useT();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const [columns, setColumns] = useState("3");
   const [rows, setRows] = useState("1");
@@ -69,12 +71,12 @@ export function MultiplyDialog({ open, selWidth, selHeight, onClose, onApply }: 
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-label="Multiply"
+        aria-label={tr("dlg.multiply.title")}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={onKey}
       >
         <header className="modal-head">
-          <strong>Multiply</strong>
+          <strong>{tr("dlg.multiply.title")}</strong>
         </header>
         <div className="modal-body">
           <label className="frow">

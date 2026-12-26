@@ -1048,11 +1048,11 @@ export function registerDocumentAndExportActions(): void {
     handler: async (params) => {
       const px = await renderSheetPixelsForPrepress(params.docId, params.page);
       if (!px.ok) return { page: px.page, available: false as const, reason: px.reason };
-      const { analyzeTrapAndKnockoutRisks } = await import("../../print/inkCoverage");
+      const { analyzeTrapRisksFast } = await import("../../print/prepressNative");
       return {
         page: px.page,
         available: true as const,
-        ...analyzeTrapAndKnockoutRisks(px.data, px.width, px.height, params.thresholdPct ?? 85),
+        ...(await analyzeTrapRisksFast(px.data, px.width, px.height, params.thresholdPct ?? 85)),
       };
     },
   });
@@ -1071,11 +1071,11 @@ export function registerDocumentAndExportActions(): void {
     handler: async (params) => {
       const px = await renderSheetPixelsForPrepress(params.docId, params.page);
       if (!px.ok) return { page: px.page, available: false as const, reason: px.reason };
-      const { analyzeInkCoverage } = await import("../../print/inkCoverage");
+      const { analyzeInkCoverageFast } = await import("../../print/prepressNative");
       return {
         page: px.page,
         available: true as const,
-        ...analyzeInkCoverage(px.data, px.width, px.height, params.limitPct ?? 300),
+        ...(await analyzeInkCoverageFast(px.data, px.width, px.height, params.limitPct ?? 300)),
       };
     },
   });

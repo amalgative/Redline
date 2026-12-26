@@ -12,6 +12,7 @@ import {
 } from "../engine/a11y/speechController";
 import { useDocumentsStore } from "../state/documentsStore";
 import { useReadAloudStore } from "../state/readAloudStore";
+import { useT } from "./useT";
 
 const RATES = [0.75, 1, 1.25, 1.5, 2] as const;
 
@@ -19,6 +20,7 @@ const RATES = [0.75, 1, 1.25, 1.5, 2] as const;
  * Accessible Read Out Loud speech control toolbar docked above the status bar.
  */
 export function ReadAloudBar() {
+  const t = useT();
   const st = useReadAloudStore();
   const activeDoc = useDocumentsStore((s) => s.documents.find((d) => d.id === s.activeDocId) ?? null);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
@@ -52,28 +54,28 @@ export function ReadAloudBar() {
   const blocks = targetDocId ? st.getPageBlocks(targetDocId, targetPage) : [];
   const blockLabel =
     st.status !== "idle" && blocks.length > 0 && st.blockIndex >= 0
-      ? `Block ${st.blockIndex + 1}/${blocks.length} · p.${targetPage + 1}`
+      ? t("raloud.blockOf", { idx: st.blockIndex + 1, total: blocks.length, page: targetPage + 1 })
       : blocks.length > 0
-        ? `${blocks.length} blocks · p.${targetPage + 1}`
+        ? t("raloud.blocksCount", { total: blocks.length, page: targetPage + 1 })
         : `p.${targetPage + 1}`;
 
   return (
     <>
-      <div className="read-aloud-bar" role="toolbar" aria-label="Read Out Loud">
-        <span className="read-aloud-title">Read Out Loud</span>
-        <div role="group" aria-label="Playback controls" className="read-aloud-group">
+      <div className="read-aloud-bar" role="toolbar" aria-label={t("raloud.title")}>
+        <span className="read-aloud-title">{t("raloud.title")}</span>
+        <div role="group" aria-label={t("raloud.playback")} className="read-aloud-group">
           <button
             type="button"
             className="tool"
             disabled={!targetDocId}
-            aria-label="Previous block"
-            title="Previous reading block"
+            aria-label={t("raloud.prevLabel")}
+            title={t("raloud.prevLabel")}
             onClick={() => {
               stepReadAloud(-1);
-              setLiveStatus("Previous block");
+              setLiveStatus(t("raloud.prevLabel"));
             }}
           >
-            ‹ Prev
+            {t("raloud.prev")}
           </button>
           <button
             type="button"
@@ -89,7 +91,7 @@ export function ReadAloudBar() {
               }
             }}
           >
-            {st.status === "playing" ? "Pause" : st.status === "paused" ? "Resume" : "Play"}
+            {st.status === "playing" ? t("raloud.pause") : st.status === "paused" ? t("raloud.resume") : t("raloud.play")}
           </button>
           <button
             type="button"
@@ -100,26 +102,26 @@ export function ReadAloudBar() {
               setLiveStatus("Stopped reading");
             }}
           >
-            Stop
+            {t("raloud.stop")}
           </button>
           <button
             type="button"
             className="tool"
             disabled={!targetDocId}
-            aria-label="Next block"
-            title="Next reading block"
+            aria-label={t("raloud.nextLabel")}
+            title={t("raloud.nextLabel")}
             onClick={() => {
               stepReadAloud(1);
-              setLiveStatus("Next block");
+              setLiveStatus(t("raloud.nextLabel"));
             }}
           >
-            Next ›
+            {t("raloud.next")}
           </button>
         </div>
 
         <span role="separator" aria-orientation="vertical" className="read-aloud-sep" />
 
-        <div role="group" aria-label="Reading scope" className="read-aloud-group">
+        <div role="group" aria-label={t("raloud.scope")} className="read-aloud-group">
           <button
             type="button"
             className={`tool${st.scope === "page" ? " sel" : ""}`}
@@ -129,7 +131,7 @@ export function ReadAloudBar() {
               setLiveStatus("Scope set to current page");
             }}
           >
-            This Page
+            {t("raloud.thisPage")}
           </button>
           <button
             type="button"
@@ -140,16 +142,16 @@ export function ReadAloudBar() {
               setLiveStatus("Scope set to full document");
             }}
           >
-            To End
+            {t("raloud.toEnd")}
           </button>
         </div>
 
         <span role="separator" aria-orientation="vertical" className="read-aloud-sep" />
 
         <label className="read-aloud-field">
-          <span>Speed</span>
+          <span>{t("raloud.speed")}</span>
           <select
-            aria-label="Speech speed"
+            aria-label={t("raloud.speedLabel")}
             value={st.rate}
             onChange={(e) => setReadAloudRate(Number(e.target.value))}
           >
@@ -163,14 +165,14 @@ export function ReadAloudBar() {
 
         {voices.length > 0 && (
           <label className="read-aloud-field">
-            <span>Voice</span>
+            <span>{t("raloud.voice")}</span>
             <select
-              aria-label="Speech voice"
+              aria-label={t("raloud.voiceLabel")}
               value={st.voiceURI}
               onChange={(e) => setReadAloudVoice(e.target.value)}
               style={{ maxWidth: 160 }}
             >
-              <option value="">System Default</option>
+              <option value="">{t("raloud.defaultVoice")}</option>
               {voices.map((v) => (
                 <option key={v.voiceURI} value={v.voiceURI}>
                   {v.name} ({v.lang})
@@ -189,16 +191,16 @@ export function ReadAloudBar() {
             setLiveStatus(next ? "Reading order overlay shown" : "Reading order overlay hidden");
           }}
         >
-          Reading Order
+          {t("raloud.readingOrder")}
         </button>
 
         {st.readingOrderVisible && targetDocId && blocks.length > 1 && (
-          <div role="group" aria-label="Reading order adjustment" className="read-aloud-group">
+          <div role="group" aria-label={t("raloud.orderAdj")} className="read-aloud-group">
             <button
               type="button"
               className="tool"
-              aria-label="Move reading block up"
-              title="Move selected reading block earlier in reading order"
+              aria-label={t("raloud.moveUp")}
+              title={t("raloud.moveUp")}
               disabled={(st.blockIndex >= 0 ? st.blockIndex : 0) <= 0}
               onClick={() => {
                 const idx = st.blockIndex >= 0 ? st.blockIndex : 0;
@@ -212,8 +214,8 @@ export function ReadAloudBar() {
             <button
               type="button"
               className="tool"
-              aria-label="Move reading block down"
-              title="Move selected reading block later in reading order"
+              aria-label={t("raloud.moveDown")}
+              title={t("raloud.moveDown")}
               disabled={(st.blockIndex >= 0 ? st.blockIndex : 0) >= blocks.length - 1}
               onClick={() => {
                 const idx = st.blockIndex >= 0 ? st.blockIndex : 0;
@@ -227,8 +229,8 @@ export function ReadAloudBar() {
             <button
               type="button"
               className="tool"
-              aria-label="Reset reading order"
-              title="Reset reading order to document layout"
+              aria-label={t("raloud.resetLabel")}
+              title={t("raloud.resetLabel")}
               disabled={!st.customOrderPages[`${targetDocId}:${targetPage}`]}
               onClick={() => {
                 st.resetPageOrder(targetDocId, targetPage);
@@ -236,7 +238,7 @@ export function ReadAloudBar() {
                 setLiveStatus("Reading order reset to automatic layout");
               }}
             >
-              Reset
+              {t("raloud.reset")}
             </button>
           </div>
         )}
@@ -246,8 +248,8 @@ export function ReadAloudBar() {
         <button
           type="button"
           className="tool"
-          aria-label="Close Read Out Loud"
-          title="Close Read Out Loud"
+          aria-label={t("raloud.close")}
+          title={t("raloud.close")}
           style={{ marginLeft: "auto" }}
           onClick={() => stopReadAloud(true)}
         >

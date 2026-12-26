@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useT } from "./useT";
 import type { TextRunStyleOverride } from "../engine/edit/pageText";
 import type { ParagraphSelection } from "../state/editParagraphStore";
 import { FontPicker } from "./FontPicker";
@@ -41,6 +42,7 @@ export function EditParagraphDialog({
   onApplyInFont: (text: string, family: string, style?: TextRunStyleOverride) => void;
   onClose: () => void;
 }) {
+  const tr = useT();
   const [text, setText] = useState("");
   const [family, setFamily] = useState("");
   const [fontSize, setFontSize] = useState<number>(12);
@@ -99,12 +101,12 @@ export function EditParagraphDialog({
         className="modal edit-text-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="Edit Paragraph"
+        aria-label={tr("dlg.editPara.title")}
         data-edit-paragraph-dialog
         onClick={(e) => e.stopPropagation()}
       >
         <header className="modal-head">
-          <strong>Edit Paragraph</strong>
+          <strong>{tr("dlg.editPara.title")}</strong>
         </header>
         <div className="modal-body">
           <p className="hint">
@@ -191,7 +193,7 @@ export function EditParagraphDialog({
         <footer className="modal-foot">
           <span className="spacer" />
           <button className="tool" onClick={onClose} disabled={busy}>
-            Cancel
+            {tr("submittal.cancel")}
           </button>
           {missing ? (
             <button

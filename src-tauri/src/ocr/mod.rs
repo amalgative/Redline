@@ -177,7 +177,7 @@ fn in_workspace() -> Option<(PathBuf, PathBuf)> {
 ///
 /// ⚠ Assembled from `cfg!` rather than read from a crate: it only has to match
 /// what `tools/ocr-sidecar.mjs` wrote, and that script asks `rustc -vV`.
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, test))]
 fn current_triple() -> &'static str {
     match (std::env::consts::ARCH, std::env::consts::OS) {
         ("aarch64", "macos") => "aarch64-apple-darwin",

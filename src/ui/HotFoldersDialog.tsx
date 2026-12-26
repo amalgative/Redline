@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useT } from "./useT";
 import { newId } from "../engine/scene/markup";
 import { useSettingsStore } from "../state/settingsStore";
 import type { SavedHotFolder } from "../engine/settings/schema";
@@ -52,6 +53,7 @@ function emptyDraft(defaultWorkflowId: string): SavedHotFolder {
  * automation daemons (`spec.md` §55.0).
  */
 export function HotFoldersDialog({ open, onClose, onOpenScriptManager }: Props) {
+  const tr = useT();
   const hotFolders = useSettingsStore((s) => s.settings.hotFolders);
   const savedMacros = useSettingsStore((s) => s.settings.savedMacros);
   const [selectedId, setSelectedId] = useState<string>("");
@@ -209,9 +211,9 @@ export function HotFoldersDialog({ open, onClose, onOpenScriptManager }: Props) 
 
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal modal-wide modal-wide--auto" role="dialog" aria-modal="true" aria-label="Hot Folders" onClick={(e) => e.stopPropagation()}>
+      <div className="modal modal-wide modal-wide--auto" role="dialog" aria-modal="true" aria-label={tr("dlg.hotFolders.title")} onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
-          <strong>Hot Folders</strong>
+          <strong>{tr("dlg.hotFolders.title")}</strong>
         </header>
         <div className="modal-body dlg-body">
           {!desktop && (
@@ -404,7 +406,7 @@ export function HotFoldersDialog({ open, onClose, onOpenScriptManager }: Props) 
         </div>
         <footer className="modal-foot">
           <span className="spacer" />
-          <button className="btn" onClick={onClose} disabled={busy}>Done</button>
+          <button className="btn" onClick={onClose} disabled={busy}>{tr("settings.done")}</button>
         </footer>
       </div>
     </div>

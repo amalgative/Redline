@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "./useT";
 import { Select } from "./common/Select";
 import { Toggle } from "./common/Toggle";
 import { PdfJsRenderer } from "../engine/render/PdfJsRenderer";
@@ -94,6 +95,7 @@ type PagesMode = "all" | "current" | "ranges" | "selected";
 export function PrintDialog({
   open, docId, title, compose, note, currentPage, pageCount, selectedPages, initialPagesMode, busyReason, onClose, onPrint, onSavePdf,
 }: Props) {
+  const tr = useT();
   const [pagesMode, setPagesMode] = useState<PagesMode>("all");
   const selCount = selectedPages?.length ?? 0;
   /**
@@ -353,11 +355,11 @@ export function PrintDialog({
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-label={title ?? "Print"}
+        aria-label={title ?? tr("dlg.print.title")}
         onClick={(e) => e.stopPropagation()}
       >
         <header className="modal-head">
-          <strong>{title ?? "Print"}</strong>
+          <strong>{title ?? tr("dlg.print.title")}</strong>
         </header>
         <div className="modal-body print-body">
           <div className="print-settings">
@@ -727,7 +729,7 @@ export function PrintDialog({
         <footer className="modal-foot">
           {busyReason && <span className="hint">{busyReason}</span>}
           <span className="spacer" />
-          <button className="tool" onClick={onClose}>Cancel</button>
+          <button className="tool" onClick={onClose}>{tr("submittal.cancel")}</button>
           <button
             className="tool"
             onClick={() => { onSavePdf(job); onClose(); }}

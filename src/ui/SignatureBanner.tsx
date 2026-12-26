@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useT } from "./useT";
 import { bus } from "../ipc/bus";
 import { hasTauri } from "../ipc/commands";
 import { docRegistry } from "../engine/documents/registry";
@@ -8,10 +9,10 @@ import { useSettingsStore } from "../state/settingsStore";
 
 type Summary =
   | { kind: "none" }
-  | { kind: "problem"; text: string }
+  | { kind: "problem"; field: string; reasonKey: "sigban.reasonChanged" | "sigban.reasonModified" | "sigban.reasonRevoked" | "sigban.reasonExpired" | "sigban.reasonFailed" }
   | { kind: "verified"; count: number; certified: boolean }
-  | { kind: "untrusted"; text: string }
-  | { kind: "unverified"; text: string }
+  | { kind: "untrusted"; who: string; extra: number; awaiting: number }
+  | { kind: "unverified"; who: string; extra: number; awaiting: number; desktop: boolean }
   | { kind: "awaiting"; count: number; nextField: string };
 
 function summarize(sigs: SignatureInfo[]): Summary {
@@ -29,19 +30,20 @@ function summarize(sigs: SignatureInfo[]): Summary {
         s.status.state === "expired",
     );
     if (bad) {
-      const why =
+      const reasonKey =
         bad.status.state === "invalid-digest"
-          ? "the signed bytes have changed"
+          ? "sigban.reasonChanged"
           : bad.status.state === "modified-after"
-            ? "the document was modified after signing"
+            ? "sigban.reasonModified"
             : bad.status.state === "revoked"
-              ? "a signer certificate was revoked"
+              ? "sigban.reasonRevoked"
               : bad.status.state === "expired"
-                ? "a signer certificate had expired"
-                : "a signature failed verification";
+                ? "sigban.reasonExpired"
+                : "sigban.reasonFailed";
       return {
         kind: "problem",
-        text: `Signature problem in “${bad.fieldName}” — ${why}.`,
+        field: bad.fieldName,
+        reasonKey,
       };
     }
 
@@ -52,18 +54,20 @@ function summarize(sigs: SignatureInfo[]): Summary {
     }
     const first = signed[0];
     const who = first.signer || first.fieldName;
-    const suffix = unsigned.length ? ` · ${unsigned.length} field(s) awaiting signature` : "";
     if (signed.some((s) => s.status.state === "untrusted-issuer")) {
       return {
         kind: "untrusted",
-        text: `Signed by ${who}${signed.length > 1 ? ` (+${signed.length - 1})` : ""} — certificate not in a trusted list${suffix}.`,
+        who,
+        extra: signed.length - 1,
+        awaiting: unsigned.length,
       };
     }
     return {
       kind: "unverified",
-      text: hasTauri()
-        ? `Signed by ${who}${signed.length > 1 ? ` (+${signed.length - 1})` : ""} — could not verify cryptographically${suffix}.`
-        : `Signed by ${who}${signed.length > 1 ? ` (+${signed.length - 1})` : ""} — verification requires the desktop app${suffix}.`,
+      who,
+      extra: signed.length - 1,
+      awaiting: unsigned.length,
+      desktop: hasTauri(),
     };
   }
 
@@ -75,6 +79,7 @@ function summarize(sigs: SignatureInfo[]): Summary {
 }
 
 export function SignatureBanner() {
+  const tr = useT();
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
   const trustSystemRoots = useSettingsStore((s) => s.settings.trustSystemRoots);
   const [summary, setSummary] = useState<Summary>({ kind: "none" });
@@ -120,37 +125,46 @@ export function SignatureBanner() {
     return (
       <div className="menubar-msgrow" role="status">
         <button type="button" className="menubar-error" onClick={openPanel}>
-          {summary.text}
+          {tr("sigban.problem", { field: summary.field, reason: tr(summary.reasonKey) })}
         </button>
         <button type="button" className="menubar-error-action" onClick={openPanel}>
-          Inspect Signatures
+          {tr("sigban.inspect")}
         </button>
       </div>
     );
   }
 
   if (summary.kind === "verified") {
-    const label = `${summary.certified ? "Certified" : "Signed"} — ${summary.count} signature${summary.count === 1 ? "" : "s"} cryptographically verified.`;
+    const label = tr("sigban.verifiedMsg", {
+      label: tr(summary.certified ? "sigban.certifiedLabel" : "sigban.signedLabel"),
+      count: summary.count,
+    });
     return (
       <div className="menubar-msgrow" role="status">
         <button type="button" className="menubar-error menubar-notice" onClick={openPanel}>
           {label}
         </button>
         <button type="button" className="menubar-error-action menubar-notice-action" onClick={openPanel}>
-          Signatures
+          {tr("sigban.signatures")}
         </button>
       </div>
     );
   }
 
   if (summary.kind === "untrusted" || summary.kind === "unverified") {
+    const who = `${summary.who}${summary.extra > 0 ? ` (+${summary.extra})` : ""}`;
+    const suffix = summary.awaiting > 0 ? tr("sigban.awaitingSuffix", { count: summary.awaiting }) : "";
+    const text =
+      summary.kind === "untrusted"
+        ? tr("sigban.untrustedMsg", { who, suffix })
+        : tr(summary.desktop ? "sigban.unverifiedDesktop" : "sigban.unverifiedWeb", { who, suffix });
     return (
       <div className="menubar-msgrow" role="status">
         <button type="button" className="menubar-error menubar-notice" onClick={openPanel}>
-          {summary.text}
+          {text}
         </button>
         <button type="button" className="menubar-error-action menubar-notice-action" onClick={openPanel}>
-          Signatures
+          {tr("sigban.signatures")}
         </button>
       </div>
     );
@@ -159,17 +173,17 @@ export function SignatureBanner() {
   return (
     <div className="menubar-msgrow" role="status">
       <button type="button" className="menubar-error menubar-notice" onClick={openPanel}>
-        {summary.count} signature field{summary.count === 1 ? "" : "s"} awaiting signature (or click a box on the sheet).
+        {tr("sigban.awaitingMsg", { count: summary.count })}
       </button>
       <button
         type="button"
         className="menubar-error-action menubar-notice-action"
         onClick={() => bus.emit("sign:open", { targetField: summary.nextField })}
       >
-        Sign Next Field…
+        {tr("sigban.signNext")}
       </button>
       <button type="button" className="menubar-error-action menubar-notice-action" onClick={openPanel}>
-        Signatures
+        {tr("sigban.signatures")}
       </button>
     </div>
   );

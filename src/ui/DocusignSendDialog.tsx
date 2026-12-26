@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useT } from "./useT";
 import { useModalEscape } from "./useModalEscape";
 import {
   docusignDownload,
@@ -55,6 +56,7 @@ export function DocusignSendDialog({
   fileName: string;
   onClose: () => void;
 }) {
+  const tr = useT();
   const production = useSettingsStore((s) => s.settings.docusignProduction);
   const [session, setSession] = useState<DocusignSession | null>(null);
   const [fields, setFields] = useState<SignatureInfo[]>([]);
@@ -207,11 +209,11 @@ export function DocusignSendDialog({
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-label="Send for signature"
+        aria-label={tr("dlg.docusign.title")}
         onClick={(e) => e.stopPropagation()}
       >
         <header className="modal-head">
-          <strong>Send for signature</strong>
+          <strong>{tr("dlg.docusign.title")}</strong>
           <div className="dlg-row-inline">
             <button
               type="button"

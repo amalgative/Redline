@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useT } from "./useT";
 import { useModalEscape } from "./useModalEscape";
 import {
   FLAG_ACTION_DEFERRED,
@@ -41,7 +42,8 @@ interface Props {
 }
 
 export function FlagActionDialog({ flag, dialogTitle, pageCount, pickedRect, onGetRectangle, onClose, onApply }: Props) {
-  const heading = dialogTitle ?? "Flag Action";
+  const tr = useT();
+  const heading = dialogTitle ?? tr("dlg.flagAction.title");
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const [kind, setKind] = useState<FlagActionKind>("jumpPage");
   const [page, setPage] = useState("1");
@@ -265,7 +267,7 @@ export function FlagActionDialog({ flag, dialogTitle, pageCount, pickedRect, onG
         </div>
         <footer className="modal-foot">
           <span className="spacer" />
-          <button className="tool" onClick={onClose}>Cancel</button>
+          <button className="tool" onClick={onClose}>{tr("submittal.cancel")}</button>
           <button className="btn" onClick={submit} disabled={!valid}>OK</button>
         </footer>
       </div>

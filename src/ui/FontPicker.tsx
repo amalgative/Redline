@@ -4,6 +4,7 @@ import { Tooltip } from "./common/Tooltip";
 import { DEFAULT_FAMILIES, filterFamilies, type FontFamilyEntry } from "../engine/fonts/fontCatalog";
 import { pickAndLoadFontFiles, supportsLocalFonts, useFontStore } from "../state/fontStore";
 import { cssFontFamily } from "../engine/fonts/cssFamily";
+import { useT } from "./useT";
 
 /**
  * `spec.md` §62.2 — a searchable picker over the computer's font FAMILIES, each row
@@ -35,6 +36,7 @@ export function FontPicker({
   onChange: (family: string) => void;
   tooltipPlacement?: "top" | "bottom" | "left" | "right";
 }) {
+  const t = useT();
   const { status, families, reason, source, load, loadIfGranted } = useFontStore();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -147,7 +149,7 @@ export function FontPicker({
 
   return (
     <>
-      <Tooltip content={installed ? "Font" : `Font — ${value} is not installed on this computer`} placement={tooltipPlacement}>
+      <Tooltip content={installed ? t("fontp.label") : t("fontp.missing", { font: value })} placement={tooltipPlacement}>
         <button
           ref={btnRef}
           type="button"
@@ -155,7 +157,7 @@ export function FontPicker({
           aria-haspopup="listbox"
           aria-expanded={open}
           aria-controls={open ? listId : undefined}
-          aria-label="Font"
+          aria-label={t("fontp.label")}
           className={`uisel font-picker${installed ? "" : " font-missing"}`}
           data-font-picker
           onClick={() => (open ? close() : openMenu())}
@@ -193,15 +195,15 @@ export function FontPicker({
               ref={inputRef}
               className="font-picker-search"
               type="search"
-              placeholder="Search fonts"
-              aria-label="Search fonts"
+              placeholder={t("fontp.search")}
+              aria-label={t("fontp.search")}
               aria-controls={listId}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={onKey}
             />
-            {!installed && <div className="font-picker-note">{value} is not installed on this computer. Text keeps that font name.</div>}
-            {status === "loading" && <div className="font-picker-note">Listing this computer's fonts…</div>}
+            {!installed && <div className="font-picker-note">{t("fontp.missing", { font: value })}</div>}
+            {status === "loading" && <div className="font-picker-note">{t("fontp.loading")}</div>}
             {reason && <div className="font-picker-note">{reason}</div>}
             <div id={listId} role="listbox" aria-label="Fonts" className="font-picker-list">
               {visible.map((f, i) => (
@@ -224,10 +226,10 @@ export function FontPicker({
                   {f.name}
                 </div>
               ))}
-              {shown.length === 0 && <div className="font-picker-note">No font matches “{query}”.</div>}
+              {shown.length === 0 && <div className="font-picker-note">{t("fontp.noMatch", { q: query })}</div>}
               {shown.length > ROW_LIMIT && (
                 <div className="font-picker-note">
-                  {shown.length - ROW_LIMIT} more — keep typing to narrow the list.
+                  {t("fontp.more", { count: shown.length - ROW_LIMIT })}
                 </div>
               )}
             </div>
@@ -240,7 +242,7 @@ export function FontPicker({
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => void load({ retry: true })}
               >
-                Load system fonts…
+                {t("fontp.loadSystem")}
               </button>
             )}
             {canLoadFontFile && (
@@ -258,7 +260,7 @@ export function FontPicker({
                   })
                 }
               >
-                Load font file…
+                {t("fontp.loadFile")}
               </button>
             )}
           </div>,

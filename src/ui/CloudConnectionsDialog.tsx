@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useT } from "./useT";
 import { newId } from "../engine/scene/markup";
 import { useSettingsStore } from "../state/settingsStore";
 import { CLOUD_PROVIDER_LABELS, type CloudConnectionConfig, type CloudProviderKind, type CloudSecret } from "../engine/cloud/types";
@@ -14,6 +15,7 @@ interface Props {
 const KINDS: CloudProviderKind[] = ["webdav", "s3", "gdrive", "onedrive", "dropbox", "box", "procore", "acc", "projectwise"];
 
 export function CloudConnectionsDialog({ open, onClose, onSelectConnection }: Props) {
+  const tr = useT();
   useModalEscape(open, onClose);
   const connections = useSettingsStore((s) => s.settings.cloudConnections);
   const update = useSettingsStore((s) => s.update);
@@ -141,11 +143,11 @@ export function CloudConnectionsDialog({ open, onClose, onSelectConnection }: Pr
         className="modal modal-wide modal-wide--auto"
         role="dialog"
         aria-modal="true"
-        aria-label="Cloud Storage & CDE Connections"
+        aria-label={tr("dlg.cloud.title")}
         onClick={(e) => e.stopPropagation()}
       >
         <header className="modal-head">
-          <strong>Cloud Storage & CDE Connections</strong>
+          <strong>{tr("dlg.cloud.title")}</strong>
         </header>
         <div className="modal-body dlg-body dlg-form">
           <p className="hint">

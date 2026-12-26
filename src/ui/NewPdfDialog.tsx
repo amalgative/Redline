@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "./useT";
 import { Select } from "./common/Select";
 import { useModalEscape } from "./useModalEscape";
 import {
@@ -40,6 +41,7 @@ function orientDims(a: number, b: number, orientation: Orientation): { width: nu
 }
 
 export function NewPdfDialog({ open, onClose, onCreate }: Props) {
+  const tr = useT();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const [templateId, setTemplateId] = useState("letter");
   const [orientation, setOrientation] = useState<Orientation>("portrait");
@@ -138,12 +140,12 @@ export function NewPdfDialog({ open, onClose, onCreate }: Props) {
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-label="New PDF"
+        aria-label={tr("dlg.newPdf.title")}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={onKey}
       >
         <header className="modal-head">
-          <strong>New PDF</strong>
+          <strong>{tr("dlg.newPdf.title")}</strong>
         </header>
         <div className="modal-body">
           <div className="newpdf-layout">
@@ -365,8 +367,8 @@ export function NewPdfDialog({ open, onClose, onCreate }: Props) {
         </div>
         <footer className="modal-foot">
           <span className="spacer" />
-          <button className="tool" onClick={onClose}>Cancel</button>
-          <button className="btn" onClick={create} disabled={!valid}>Create</button>
+          <button className="tool" onClick={onClose}>{tr("submittal.cancel")}</button>
+          <button className="btn" onClick={create} disabled={!valid}>{tr("dlg.labels.create")}</button>
         </footer>
       </div>
     </div>

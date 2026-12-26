@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useT } from "./useT";
 import { convertToPdfA, convertToPdfA3b, type PdfaOutcome, type PdfaReport, type PdfaStandard } from "../engine/pdfa/convertPdfA";
 import type { FontProblem, PdfaFontSource } from "../engine/pdfa/pdfaFonts";
 import { describeDocumentRefusal, describeFontProblem, describeReport, pageList } from "../engine/pdfa/pdfaText";
@@ -36,6 +37,7 @@ type Phase =
 const NO = "";
 
 export function PdfaDialog({ open, documentName, bake, fonts, producer, onSave, onClose }: Props) {
+  const tr = useT();
   const [standard, setStandard] = useState<PdfaStandard>("PDF/A-3b");
   const [phase, setPhase] = useState<Phase>({ kind: "working" });
   const [answers, setAnswers] = useState<Record<string, string>>({});
@@ -103,9 +105,9 @@ export function PdfaDialog({ open, documentName, bake, fonts, producer, onSave, 
 
   return (
     <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal pdfa-dialog" role="dialog" aria-modal="true" aria-label="Save a Copy as PDF/A" data-pdfa-dialog onClick={(e) => e.stopPropagation()}>
+      <div className="modal pdfa-dialog" role="dialog" aria-modal="true" aria-label={tr("dlg.pdfa.title")} data-pdfa-dialog onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
-          <strong>Save a Copy as PDF/A</strong>
+          <strong>{tr("dlg.pdfa.title")}</strong>
         </header>
         <div className="modal-body">
           <p className="hint">

@@ -42,13 +42,13 @@ test("primary workspace landmarks and ARIA live regions are wired", () => {
   const photoAnnotator = read("src/ui/PhotoAnnotatorDialog.tsx");
   assert.match(photoAnnotator, /role="dialog"/);
   assert.match(photoAnnotator, /aria-modal="true"/);
-  assert.match(photoAnnotator, /aria-label="Annotate site photo"/);
+  assert.match(photoAnnotator, /aria-label=\{tr\("dlg\.photo\.title"\)\}/);
   assert.match(photoAnnotator, /role="status"\s+aria-live="polite"/);
 
   const voicePunch = read("src/ui/VoicePunchDialog.tsx");
   assert.match(voicePunch, /role="dialog"/);
   assert.match(voicePunch, /aria-modal="true"/);
-  assert.match(voicePunch, /aria-label="Voice-to-Punch Capture"/);
+  assert.match(voicePunch, /aria-label=\{tr\("dlg\.voicePunch\.title"\)\}/);
   assert.match(voicePunch, /role="status"\s+aria-live="polite"\s+data-testid="vp-status"/);
 
   const sets = read("src/ui/panels/SetsPanel.tsx");

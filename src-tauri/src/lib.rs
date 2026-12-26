@@ -28,6 +28,14 @@ mod db;
 mod print;
 // §62 — the fonts installed on the computer: list them, and hand one to the export.
 mod fonts;
+mod raw_ipc;
+mod prepress;
+mod compare;
+mod visual_match;
+mod ocr_preprocess;
+mod dynamic_fill;
+mod step;
+mod ifc_geometry;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -253,6 +261,17 @@ pub fn run() {
             scanner::scanner_list,
             scanner::scanner_acquire,
             scanner::scanner_open_app,
+            prepress::prepress_analyze_ink,
+            prepress::prepress_analyze_trap,
+            prepress::prepress_render_plates,
+            prepress::prepress_render_tac_heatmap,
+            compare::compare_diff_rasters,
+            visual_match::search_visual_match,
+            ocr_preprocess::ocr_detect_skew,
+            ocr_preprocess::ocr_deskew,
+            ocr_preprocess::ocr_despeckle,
+            dynamic_fill::measure_dynamic_fill,
+            ifc_geometry::model3d_extract_ifc_meshes,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
@@ -293,5 +312,200 @@ pub fn run() {
                 let _ = (app, &event);
             }
         });
+}
+
+#[cfg(test)]
+mod bench {
+    use super::*;
+    use std::time::Instant;
+
+    fn make_rgba(w: usize, h: usize) -> Vec<u8> {
+        let mut buf = vec![255_u8; w * h * 4];
+        for y in 0..h {
+            for x in 0..w {
+                let off = (y * w + x) * 4;
+                if (x / 40 + y / 40) % 2 == 0 {
+                    buf[off] = ((x * 7) % 256) as u8;
+                    buf[off + 1] = ((y * 5) % 256) as u8;
+                    buf[off + 2] = (((x + y) * 3) % 256) as u8;
+                    buf[off + 3] = 255;
+                }
+            }
+        }
+        buf
+    }
+
+    fn make_diff_sheets(w: usize, h: usize) -> (Vec<u8>, Vec<u8>) {
+        let mut a = vec![255_u8; w * h];
+        let mut b = vec![255_u8; w * h];
+        for y in (100..h - 100).step_by(60) {
+            for x in 80..w - 80 {
+                a[y * w + x] = 0;
+                b[y * w + x] = 0;
+            }
+        }
+        // Two added & removed rectangles simulating revision clouds.
+        for y in 200..260 {
+            for x in 300..380 {
+                a[y * w + x] = 0;
+            }
+        }
+        for y in 420..490 {
+            for x in 650..740 {
+                b[y * w + x] = 0;
+            }
+        }
+        (a, b)
+    }
+
+    fn draw_cross(img: &mut visual_match::Gray, ox: usize, oy: usize) {
+        for i in 3..21 {
+            img.data[(oy + 12) * img.width + (ox + i)] = 0.0;
+            img.data[(oy + i) * img.width + (ox + 12)] = 0.0;
+        }
+    }
+
+    fn time_ms<F: FnMut()>(iters: usize, mut f: F) -> f64 {
+        f(); // warmup
+        let t0 = Instant::now();
+        for _ in 0..iters {
+            f();
+        }
+        t0.elapsed().as_secs_f64() * 1000.0 / (iters as f64)
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_rust_compute() {
+        let (pw, ph) = (1200_usize, 900_usize);
+        let rgba = make_rgba(pw, ph);
+        let plates = prepress::PlateVisibility { c: true, m: true, y: true, k: true };
+
+        let ink_ms = time_ms(10, || {
+            let r = prepress::analyze_ink_coverage(&rgba, pw, ph, 300.0, 16_000);
+            std::hint::black_box(r);
+        });
+        let trap_ms = time_ms(5, || {
+            let r = prepress::analyze_trap_risks(&rgba, pw, ph, 85.0);
+            std::hint::black_box(r);
+        });
+        let plate_ms = time_ms(10, || {
+            let r = prepress::render_plate_preview_rgba(&rgba, pw, ph, plates, true, Some(300.0));
+            std::hint::black_box(r);
+        });
+        let tac_ms = time_ms(10, || {
+            let r = prepress::render_tac_heatmap_rgba(&rgba, pw, ph, 300.0);
+            std::hint::black_box(r);
+        });
+
+        let (a, b) = make_diff_sheets(pw, ph);
+        let diff_opts = compare::DiffOptions {
+            ink_threshold: 128,
+            tolerance: 2,
+            cell: 16,
+            gap: 24,
+            min_pixels: 8,
+            max_shift: 16,
+            align: None,
+            max_regions: 500,
+        };
+        let diff_ms = time_ms(5, || {
+            let r = compare::diff_rasters(&a, pw, ph, &b, pw, ph, &diff_opts);
+            std::hint::black_box(r);
+        });
+
+        let (mw, mh) = (800_usize, 600_usize);
+        let mut sheet = visual_match::Gray { data: vec![255.0; mw * mh], width: mw, height: mh };
+        let mut tpl = visual_match::Gray { data: vec![255.0; 24 * 24], width: 24, height: 24 };
+        draw_cross(&mut tpl, 0, 0);
+        for row in 0..3 {
+            for col in 0..4 {
+                draw_cross(&mut sheet, 60 + col * 180, 60 + row * 170);
+            }
+        }
+        let match_opts = visual_match::MatchOptions {
+            sensitivity: 0.85,
+            rotations: false,
+            coarse: Some(4),
+            limit: Some(500),
+            max_candidates: Some(2000),
+        };
+        let match_ms = time_ms(5, || {
+            let r = visual_match::match_template(&sheet, &tpl, &match_opts);
+            std::hint::black_box(r);
+        });
+
+        println!("BENCH prepress_analyze_ink {ink_ms:.3}");
+        println!("BENCH prepress_analyze_trap {trap_ms:.3}");
+        println!("BENCH prepress_render_plates {plate_ms:.3}");
+        println!("BENCH prepress_render_tac_heatmap {tac_ms:.3}");
+        println!("BENCH compare_diff_rasters {diff_ms:.3}");
+        println!("BENCH visual_match_template {match_ms:.3}");
+
+        let (ow, oh) = (640_usize, 480_usize);
+        let mut scan = vec![255_u8; ow * oh * 4];
+        for line in 0..8 {
+            let y_mid = 50 + line * 52;
+            let slope = (3.5_f64 * std::f64::consts::PI / 180.0).tan();
+            for x in 20..(ow - 20) {
+                let y = (y_mid as f64 + (x as f64 - ow as f64 / 2.0) * slope).round() as isize;
+                if y >= 0 && (y as usize) < oh {
+                    let o = ((y as usize) * ow + x) * 4;
+                    scan[o] = 0; scan[o + 1] = 0; scan[o + 2] = 0;
+                }
+            }
+        }
+        // Scatter isolated speckles for despeckle bench.
+        for i in (0..(ow * oh)).step_by(997) {
+            let o = i * 4;
+            scan[o] = 0; scan[o + 1] = 0; scan[o + 2] = 0;
+        }
+        let skew_ms = time_ms(3, || {
+            let a = ocr_preprocess::calculate_skew_angle(&scan, ow, oh);
+            std::hint::black_box(a);
+        });
+        let deskew_ms = time_ms(5, || {
+            let r = ocr_preprocess::rotate_bilinear(&scan, ow, oh, -3.5);
+            std::hint::black_box(r);
+        });
+        let despeckle_ms = time_ms(5, || {
+            let r = ocr_preprocess::remove_speckles(&scan, ow, oh, 1, 128.0);
+            std::hint::black_box(r);
+        });
+
+        let (fw, fh) = (1200_usize, 900_usize);
+        let mut room = vec![0_u8; fw * fh];
+        for x in 200..=1000 {
+            room[180 * fw + x] = 1;
+            room[720 * fw + x] = 1;
+        }
+        for y in 180..=720 {
+            room[y * fw + 200] = 1;
+            room[y * fw + 1000] = 1;
+        }
+        let fill_opts = dynamic_fill::FillOptions {
+            gap_close: Some(2),
+            outset: None,
+            simplify: Some(1.5),
+            max_fraction: Some(0.6),
+            min_pixels: Some(64),
+        };
+        let fill_ms = time_ms(5, || {
+            let r = dynamic_fill::dynamic_fill_from_ink(&room, fw, fh, 600.0, 450.0, &fill_opts);
+            std::hint::black_box(r);
+        });
+
+        println!("BENCH ocr_detect_skew {skew_ms:.3}");
+        println!("BENCH ocr_deskew {deskew_ms:.3}");
+        println!("BENCH ocr_despeckle {despeckle_ms:.3}");
+        println!("BENCH dynamic_fill {fill_ms:.3}");
+
+        let ifc_bytes = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/model-building.ifc")).unwrap();
+        let ifc_ms = time_ms(20, || {
+            let g = ifc_geometry::extract_ifc_meshes(&ifc_bytes);
+            std::hint::black_box(g);
+        });
+        println!("BENCH ifc_extract_meshes {ifc_ms:.3}");
+    }
 }
 

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useT } from "./useT";
 import { Select } from "./common/Select";
 import { parsePageRange } from "../engine/export/pageOps";
 import { LABEL_STYLES, buildLabel, type LabelStyle } from "../engine/pages/labelScheme";
@@ -20,6 +21,7 @@ interface Props {
 }
 
 export function NumberPagesDialog({ open, pageCount, initialRange, onClose, onApply }: Props) {
+  const tr = useT();
   const [range, setRange] = useState(initialRange ?? "");
   useEffect(() => {
     if (open) setRange(initialRange ?? "");
@@ -67,12 +69,12 @@ export function NumberPagesDialog({ open, pageCount, initialRange, onClose, onAp
         className="modal"
         role="dialog"
         aria-modal="true"
-        aria-label="Number Pages"
+        aria-label={tr("dlg.numPages.title")}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={onKey}
       >
         <header className="modal-head">
-          <strong>Number Pages</strong>
+          <strong>{tr("dlg.numPages.title")}</strong>
         </header>
         <div className="modal-body">
           <label className="frow">
@@ -107,8 +109,8 @@ export function NumberPagesDialog({ open, pageCount, initialRange, onClose, onAp
         </div>
         <footer className="modal-foot">
           <span className="spacer" />
-          <button className="tool" onClick={onClose}>Cancel</button>
-          <button className="btn" onClick={submit} disabled={!valid}>Apply</button>
+          <button className="tool" onClick={onClose}>{tr("submittal.cancel")}</button>
+          <button className="btn" onClick={submit} disabled={!valid}>{tr("dlg.hf.apply")}</button>
         </footer>
       </div>
     </div>

@@ -19,6 +19,64 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.38 R — 2026-12-26
+### Added
+
+- **Native Rust Prepress Compute Engine (`src-tauri/src/prepress.rs`, `src/engine/print/prepressNative.ts`)**:
+  - Added a zero-new-dependency native Rust prepress module (`prepress_analyze_ink`, `prepress_analyze_trap`, `prepress_render_plates`, `prepress_render_tac_heatmap`) mirroring `inkCoverage.ts` for exact numerical parity off the JS thread on desktop builds.
+  - Added `prepressNative.ts` with seamless pure-TS fallback on `redline.amalgative.com`, wired into `PrintProductionPanel` and the `prepress.analyzeInk` / `prepress.analyzeTrap` conductor actions.
+- **Wave D Dialog 20-Locale i18n (`waveMessages.ts`)**:
+  - Added 22 `WAVE_0939_MESSAGES` keys across all 20 locales and wired `useT()` into 18 more high-traffic dialogs (`BatchDialog`, `DraftRevisionDialog`, `EditParagraphDialog`, `EditTextDialog`, `FormResponseExportDialog`, `LegendDialog`, `MacroRunnerDialog`, `ManageDigitalIdsDialog`, `OcrDialog`, `OptimizeDialog`, `OverlayPagesDialog`, `PageSetupDialog`, `PdfaDialog`, `PrintDialog`, `ReplacePagesDialog`, `ScanDialog`, `SplitDocumentDialog`, `WatermarkDialog`) — bringing total localized dialogs to **31**.
+- **100% Dialog 20-Locale Coverage (`WAVE_0940_MESSAGES`)**:
+  - Added 26 `WAVE_0940_MESSAGES` keys across all 20 locales and wired `useT()` into the final 25 dialogs — achieving **100% `useT()` coverage across every `src/ui/*Dialog.tsx`**.
+- **Native Rust Sheet Compare Pixel-Diff Engine (`src-tauri/src/compare.rs`, `src/engine/compare/compareNative.ts`)**:
+  - Added a zero-new-dependency native Rust mirror of `pixelDiff.ts` (`compare_diff_rasters`: `inkMask`, separable O(n) `dilate`, `estimateOffset`, affine `resampleInto`, 8-connected cell clustering, reading-order sort, and `maxRegions` cap).
+  - Wired into `diffWorker.ts` for desktop rasters `<= 16 MP` while keeping giant >16 MP sheets on the zero-copy transferable Web Worker and web builds (`redline.amalgative.com`) on pure TS.
+- **Amalgative Record Support (`Server v0.2.19` / `Cloud v0.2.5`)**:
+  - Added `"record_job"` to `SuiteResourceKind`, `CloudProjectLink["kind"]`, `CloudMentionNotification["resourceKind"]`, `mapCloudLinkKind` (`"record-doc"`), and `CollabPanel` Cloud resource filter chips (ignored safely by Redline's handoff parser, matching `mail_thread`).
+  - Added `"record"` (`Record`) to `ServerServicesSchema`, `ServerServiceKey`, and `disabledServerServices` for live `/info` service toggle reporting.
+- **Native Rust Visual Search Matcher (`src-tauri/src/visual_match.rs`, `src/engine/search/visualMatchNative.ts`)**:
+  - Added a zero-new-dependency native Rust ZNCC pyramid template matcher (`search_visual_match`) mirroring `visualMatch.ts` (integral images, 7-angle rotation, coarse-to-fine refinement, overlap NMS).
+  - Wired into `matchWorker.ts` for desktop rasters `<= 16 MP` (encoding `Float32Array` as LE bytes → base64), keeping web builds and oversized >16 MP sheets on the transferable Web Worker.
+- **Repeatable Rust `--release` vs JS Compute Benchmark (`tools/bench-rust-vs-js.mjs`, `src-tauri/src/lib.rs`)**:
+  - Added `#[ignore] bench::bench_rust_compute` and `node --import tsx tools/bench-rust-vs-js.mjs` measuring identical workloads across all 10 kernels: `ocr_detect_skew` (**8.46x**, 202.416 ms → 23.937 ms), `dynamic_fill` (**5.55x**, 29.607 ms → 5.336 ms), `visual_match_template` (**4.75x**, 7.757 ms → 1.633 ms), `ocr_despeckle` (**4.46x**, 3.244 ms → 0.727 ms), `prepress_analyze_ink` (**2.80x**, 1.515 ms → 0.542 ms), `compare_diff_rasters` (**2.69x**, 69.046 ms → 25.699 ms), `prepress_analyze_trap` (**1.36x**, 151.728 ms → 111.770 ms), `prepress_render_tac_heatmap` (**1.16x**, 23.521 ms → 20.339 ms), `ocr_deskew` (**1.13x**, 14.884 ms → 13.138 ms), `prepress_render_plates` (**1.07x**, 45.241 ms → 42.441 ms).
+- **Native Rust OCR Preprocessing Engine (`src-tauri/src/ocr_preprocess.rs`, `src/engine/ocr/ocrPreprocessNative.ts`)**:
+  - Added zero-new-dep Sobel + Hough skew detection (`ocr_detect_skew`), inverse-mapped bilinear rotation (`ocr_deskew`), and 8-connected despeckle (`ocr_despeckle`, full-component flood safety), wired into `src/engine/ocr/worker.ts` for desktop scans `<= 16 MP` with transparent Worker/JS fallback.
+- **Native Rust Dynamic Fill Raster Engine (`src-tauri/src/dynamic_fill.rs`, `src/engine/measure/dynamicFillNative.ts`)**:
+  - Added zero-new-dep `measure_dynamic_fill` (1-byte/px ink mask, Chebyshev gap dilation, 4-connected iterative flood fill, Moore boundary trace, Douglas-Peucker simplification, bisector outset honoring `INK_EDGE_PX`), wired into `src/engine/measure/dynamicFillRun.ts` for desktop sheets `<= 32 MP` with transparent JS fallback.
+- **Zero-Base64 Raw Binary Tauri v2 IPC (`src-tauri/src/raw_ipc.rs`)**:
+  - Upgraded all 5 native Rust compute engines (`prepress`, `compare`, `visual_match`, `ocr_preprocess`, `dynamic_fill`) from base64 JSON strings to raw `InvokeBody::Raw` (`Uint8Array`) inputs and `tauri::ipc::Response` (`ArrayBuffer`) outputs, removing all base64 encode/decode overhead and raising the desktop fast-path guard from `16 MP` to `32 MP`.
+- **Native Rust STEP & IFC 3D Geometry Tessellator (`src-tauri/src/step.rs`, `src-tauri/src/ifc_geometry.rs`, `src/engine/model3d/ifcGeometryNative.ts`)**:
+  - Added zero-new-dep ISO 10303-21 STEP parser (`step.rs`) and full IFC geometry tessellator (`ifc_geometry.rs`: extrusions, swept disk solids, revolved solids, faceted B-reps, triangulated/polygonal face sets, mapped items, half-space clipping, opening voids, surface styles, `Pset_AmalgativeMep.System` colors) returning a single packed binary `tauri::ipc::Response`.
+  - Wired into `ifcGeometryWorker.ts` (`extractIfcMeshesAsync`) with transparent Web Worker / pure-TS fallback on `redline.amalgative.com`. Verified **4.72x** speedup on `fixtures/model-building.ifc` (`0.562 ms` JS → `0.119 ms` Rust `--release`; 3/3 Rust tests passing).
+- **Wave 8 Worker Audit (Kept in JS/Web Workers) & Live Tauri Raw-IPC Smoke Runner (`tools/tauri-ipc-smoke.mjs`)**:
+  - Benchmarked the 3 remaining workers (`textSearchWorker.ts`, `scheduleWorker.ts`, `autoTagWorker.ts`) and kept all 3 in JS/Web Workers (zero new Cargo deps; preserves ECMAScript `RegExp` and `pdf-lib` PDF/UA semantics): `matchIndexedPage` across 100 pages / 16,000 hits **`48.75 ms`**, `extractSchedulesFromPage` (20×6 ruled grid) **`0.42 ms`**, `saveTaggedCopy` (`fixtures/sample.pdf`, `exposeTextRuns: true`) **`64.68 ms`**.
+  - Added `tools/tauri-ipc-smoke.html` + `tools/tauri-ipc-smoke.mjs` to exercise all 10 native Rust compute commands live inside the real Tauri v2 WebKitGTK desktop binary over raw binary IPC (`InvokeBody::Raw` + `tauri::ipc::Response`).
+- **Core Shell Chrome 20-Locale i18n (`WAVE_0941_MESSAGES`)**:
+  - Added 37 keys across all 20 locales and wired `useT()` into `SignatureBanner.tsx` and `PropertiesBar.tsx`.
+- **Final Shell-Chrome 20-Locale i18n (`WAVE_0942_MESSAGES`)**:
+  - Added 93 keys across all 20 locales and wired `useT()` into the final 8 interactive top-level widgets in `src/ui/` (`ReadAloudBar`, `ThemeSelect`, `ProfileSelect`, `ProfileCreator`, `SheetDisplaySelect`, `FontPicker`, `MediaCaptureControls`, `SlipSheetVisualPreview`) — preserving `SHEET_DISPLAY_LABELS` for tests and non-React callers.
+- **Zero-Dep Multi-Core Rust Compute (`std::thread::scope`)**:
+  - Added shared `raw_ipc::thread_count` (capped at 8) and parallelized `ocr_preprocess.rs` (`calculate_skew_angle`, `rotate_bilinear`), `prepress.rs` (`analyze_trap_risks`, `render_plate_preview_rgba`, `render_tac_heatmap_rgba`), `compare.rs` (`dilate` horizontal/vertical sweeps), and `visual_match.rs` (7-angle rotation matching) with deterministic tie-breaking and zero new Cargo dependencies.
+  - Updated `--release` benchmark across all **11/11** kernels (all faster in Rust, **1.96x–26.83x**): `ocr_detect_skew` **26.83x** (`119.650 → 4.459 ms`), `ifc_extract_meshes` **6.94x** (`0.444 → 0.064 ms`), `prepress_render_plates` **5.61x** (`36.818 → 6.562 ms`), `prepress_analyze_trap` **5.47x** (`96.816 → 17.710 ms`), `prepress_render_tac_heatmap` **4.78x** (`18.566 → 3.887 ms`), `visual_match_template` **3.89x** (`5.581 → 1.433 ms`), `ocr_deskew` **3.87x** (`8.211 → 2.122 ms`), `dynamic_fill` **2.90x** (`14.049 → 4.838 ms`), `compare_diff_rasters` **2.72x** (`40.720 → 14.964 ms`), `prepress_analyze_ink` **2.27x** (`0.847 → 0.373 ms`), `ocr_despeckle` **1.96x** (`2.197 → 1.121 ms`).
+- **Sibling Interop & Crypto Pins Audit**:
+  - Audited `Amalgative Draft` (`7cb0593f..7e94d67c`: FDM slicer/workers, AMDR bulk load, 2D/3D render speedups, lazy-split `-575 KB` cold boot; zero breaking changes to Redline's `.amdr`/`.ambd` importer) and `Amalgative Record` (`36a1fcd`: sign-to-discharge loop, pixelDiff, §8 portal links & Server v0.2.19 DAV feeds; Redline already ships `"record_job"` / `"record"`).
+  - Checked Rust crypto pins: `rsa = "0.10.0"` is now stable published, while `cms = "0.3.0-rc.2"` remains prerelease. Deliberately keeping `=0.10.0-rc.18` pinned for `0.9.38 R` until a §H6.5 Adobe Acrobat external signature validation pass is scheduled post-`0.9.38`.
+
+### Changed
+
+- **Cold-Boot Entry Chunk Split (`App.tsx`, `dockLayout.tsx`)**:
+  - Switched `SUBJECT` import in `App.tsx` from `../engine/tools/tools` to `../engine/tools/shared` and lazy-split `ViewportPanel` behind `lazyPanel(..., "Loading sheet…")` with a non-blocking preload in `openDocument`, trimming the main entry chunk from **`984.76 kB` → `678.09 kB`** (**`-306.67 kB` / `-31.1%`**, `ViewportPanel` split to `222.97 kB`).
+
+### Fixed
+
+- **Release-mode Rust test compilation (`src-tauri/src/ocr/mod.rs`)**:
+  - Broadened `current_triple()` from `#[cfg(debug_assertions)]` to `#[cfg(any(debug_assertions, test))]` so `cargo test --release` compiles cleanly.
+
+### Removed
+
+---
+
 ## 0.9.37 R — 2026-12-24
 ### Added
 

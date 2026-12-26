@@ -2,7 +2,9 @@ import { lazy, Suspense, type ReactNode } from "react";
 import type { DockviewApi, IDockviewPanelProps } from "dockview-react";
 import type { Edge, LayoutSettings } from "../../engine/settings/schema";
 import type { PanelId } from "./ShellContext";
-import { ViewportPanel } from "../panels/ViewportPanel";
+const ViewportPanel = lazy(() =>
+  import("../panels/ViewportPanel").then((m) => ({ default: m.ViewportPanel })),
+);
 import { ToolsPanel } from "../panels/ToolsPanel";
 import { ActivityBar } from "../panels/ActivityBar";
 import { StartScreen } from "../StartScreen";
@@ -84,7 +86,7 @@ export const TOGGLEABLE: Record<PanelId, { title: string; component: string }> =
 // the tab closes the document. (The Markups List is a bottom sheet — see
 // BottomSheet.)
 export const DOCK_COMPONENTS: Record<string, React.FunctionComponent<IDockviewPanelProps>> = {
-  viewport: (props) => <ViewportPanel docId={props.params.docId as string} panelApi={props.api} />,
+  viewport: (props) => lazyPanel(<ViewportPanel docId={props.params.docId as string} panelApi={props.api} />, "Loading sheet…"),
   tools: (props) => <ToolsPanel api={props.api} />,
   activity: (props) => <ActivityBar api={props.api} />,
   pages: (props) => lazyPanel(<PagesPanel api={props.api} />),

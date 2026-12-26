@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useT } from "./useT";
 import type { TextRun } from "../engine/render/PdfRenderer";
 import {
   addScheduleColumn,
@@ -83,6 +84,7 @@ export function ScheduleExtractorDialog({
   onDone,
   onError,
 }: Props) {
+  const tr = useT();
   const [scope, setScope] = useState<"current" | "all">("current");
   const [includeXlsxTotals, setIncludeXlsxTotals] = useState(true);
   const [scanning, setScanning] = useState(false);
@@ -331,7 +333,7 @@ export function ScheduleExtractorDialog({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-head">
-          <strong id="sched-extract-title">Extract Schedule / Table</strong>
+          <strong id="sched-extract-title">{tr("dlg.schedExt.title")}</strong>
           <span className="spacer" />
           <span className="hint">
             {schedules.length} detected ({scope === "current" ? `Page ${activePage + 1}` : `${pageCount} pages`})

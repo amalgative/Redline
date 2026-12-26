@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useT } from "./useT";
 import type { PageTextRun, TextRunStyleOverride } from "../engine/edit/pageText";
 import { FontPicker } from "./FontPicker";
 import { useModalEscape } from "./useModalEscape";
@@ -32,6 +33,7 @@ export function EditTextDialog({
   onApplyInFont: (text: string, family: string, style?: TextRunStyleOverride) => void;
   onClose: () => void;
 }) {
+  const tr = useT();
   const [text, setText] = useState("");
   const [family, setFamily] = useState("");
   const [fontSize, setFontSize] = useState<number>(12);
@@ -63,12 +65,12 @@ export function EditTextDialog({
         className="modal edit-text-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="Edit Text"
+        aria-label={tr("dlg.editText.title")}
         data-edit-text-dialog
         onClick={(e) => e.stopPropagation()}
       >
         <header className="modal-head">
-          <strong>Edit Text</strong>
+          <strong>{tr("dlg.editText.title")}</strong>
         </header>
         <div className="modal-body">
           <p className="hint">
@@ -143,7 +145,7 @@ export function EditTextDialog({
         <footer className="modal-foot">
           <span className="spacer" />
           <button className="tool" onClick={onClose} disabled={busy}>
-            Cancel
+            {tr("submittal.cancel")}
           </button>
           {missing ? (
             <button className="btn" onClick={() => onApplyInFont(text, family, buildStyle())} disabled={busy || !family}>

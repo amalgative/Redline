@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "./useT";
 import { docRegistry } from "../engine/documents/registry";
 import {
   buildFormResponsesXlsx,
@@ -38,6 +39,7 @@ const MIME: Record<FormResponseExportFormat, string> = {
 };
 
 export function FormResponseExportDialog({ open, onClose, onDone, onError }: Props) {
+  const tr = useT();
   const openDocs = useDocumentsStore((s) => s.documents);
   const [includeOpenDocs, setIncludeOpenDocs] = useState(true);
   const [extraFiles, setExtraFiles] = useState<ExtraResponseFile[]>([]);
@@ -181,11 +183,11 @@ export function FormResponseExportDialog({ open, onClose, onDone, onError }: Pro
         className="modal"
         role="dialog"
         aria-modal="true"
-        aria-label="Collect Form Data"
+        aria-label={tr("dlg.formData.title")}
         onClick={(e) => e.stopPropagation()}
       >
         <header className="modal-head">
-          <strong>Collect Form Data</strong>
+          <strong>{tr("dlg.formData.title")}</strong>
           <span className="hint">Aggregate form responses across PDF, XFDF, and FDF files</span>
         </header>
         <div className="modal-body">
@@ -320,10 +322,10 @@ export function FormResponseExportDialog({ open, onClose, onDone, onError }: Pro
         <footer className="modal-foot">
           <span className="spacer" />
           <button type="button" className="tool" disabled={busy} onClick={onClose}>
-            Cancel
+            {tr("submittal.cancel")}
           </button>
           <button type="button" className="btn" disabled={busy || sourceCount === 0} onClick={() => void exportAll()}>
-            {busy ? "Exporting…" : "Export…"}
+            {busy ? tr("dlg.export.running") : `${tr("dlg.export.title")}…`}
           </button>
         </footer>
       </div>

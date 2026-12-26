@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useT } from "./useT";
 import { ONBOARDING_TRACKS, getOnboardingTrack } from "../engine/settings/onboardingTour";
 import { bus } from "../ipc/bus";
 import { useProfilesStore } from "../state/profilesStore";
@@ -11,6 +12,7 @@ interface Props {
 }
 
 export function OnboardingTourDialog({ open, onClose }: Props) {
+  const tr = useT();
   const savedRole = useSettingsStore((s) => s.settings.behavior.onboardingRole);
   const [selectedTrackId, setSelectedTrackId] = useState<string>(() => getOnboardingTrack(savedRole).id);
   const [stepIndex, setStepIndex] = useState(0); // 0 = role picker, 1..N = track steps
@@ -60,11 +62,11 @@ export function OnboardingTourDialog({ open, onClose }: Props) {
         data-testid="onboarding-tour-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="Interactive Role Tour"
+        aria-label={tr("dlg.tour.title")}
         onClick={(e) => e.stopPropagation()}
       >
         <header className="modal-head">
-          <strong>{activeStep ? `${track.title} — Step ${stepIndex} of ${totalSteps}` : "Interactive Role Tour"}</strong>
+          <strong>{activeStep ? `${track.title} — Step ${stepIndex} of ${totalSteps}` : tr("dlg.tour.title")}</strong>
           <span className="spacer" />
           <button type="button" className="tool" onClick={onClose}>
             Close

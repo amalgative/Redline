@@ -170,7 +170,7 @@ import { allTargets } from "../engine/spell/targets";
 import { FILL_FAILURE_TEXT } from "../engine/measure/dynamicFill";
 import { CUTOUT_PROBLEM_TEXT, cutoutProblem, ellipseRing } from "../engine/measure/cutouts";
 import { cutoutDisabledBy } from "../engine/measure/cutoutDisabled";
-import { SUBJECT } from "../engine/tools/tools";
+import { SUBJECT } from "../engine/tools/shared";
 import { resolveToolStyle } from "../engine/settings/schema";
 import type { Layer } from "../engine/scene/layer";
 import { conductor } from "../engine/conductor/conductor";
@@ -3985,6 +3985,7 @@ export default function App() {
   // The REAL Open: native file dialog on desktop, browser file input in the web
   // preview (opens whichever real file the user chooses).
   const openDocument = useCallback(async () => {
+    void import("./panels/ViewportPanel");
     const src = await pickDocumentSource();
     if (!src) return;
     if (src.kind === "path") await openPath(src.path);

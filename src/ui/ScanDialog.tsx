@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "./useT";
 import {
   describeCameraError,
   listCameras,
@@ -108,6 +109,7 @@ function makeJpegEncoder(quality: number): ScanEncoder {
 const PREVIEW_W = 520;
 
 export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: ScanDialogProps) {
+  const tr = useT();
   const [sourceMode, setSourceMode] = useState<ScanSourceMode>("camera");
   const [scannerList, setScannerList] = useState<ScannerListResult | null>(null);
   const [selectedScannerId, setSelectedScannerId] = useState<string>("");
@@ -445,9 +447,9 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal modal-wide" role="dialog" aria-modal="true" aria-label="From Scanner or Camera" onClick={(e) => e.stopPropagation()} onKeyDown={onKey}>
+      <div className="modal modal-wide" role="dialog" aria-modal="true" aria-label={tr("dlg.scan.title")} onClick={(e) => e.stopPropagation()} onKeyDown={onKey}>
         <header className="modal-head">
-          <strong>From Scanner or Camera</strong>
+          <strong>{tr("dlg.scan.title")}</strong>
           <span className="spacer" />
           <div className="ai-chip-row" role="group" aria-label="Capture source">
             <button

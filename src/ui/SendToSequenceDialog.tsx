@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useT } from "./useT";
 import {
   appendSequenceTaskRow,
   attachSequenceMedia,
@@ -84,6 +85,7 @@ interface Props {
 }
 
 export function SendToSequenceDialog({ open, initial, onClose, onDone, onError }: Props) {
+  const tr = useT();
   const [serverUrl, setServerUrl] = useState("");
   const [roomId, setRoomId] = useState("");
   const [sheetId, setSheetId] = useState("");
@@ -221,11 +223,11 @@ export function SendToSequenceDialog({ open, initial, onClose, onDone, onError }
         data-testid="send-to-sequence-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="Send to Amalgative Sequence"
+        aria-label={tr("dlg.sendSeq.title")}
         onClick={(e) => e.stopPropagation()}
       >
         <header className="modal-head">
-          <strong>Send to Amalgative Sequence</strong>
+          <strong>{tr("dlg.sendSeq.title")}</strong>
           <span className="hint">Create a live schedule or punch-board task via Server MCP</span>
         </header>
         <div className="modal-body dlg-body dlg-form">

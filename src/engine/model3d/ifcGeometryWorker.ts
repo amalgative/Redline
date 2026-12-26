@@ -41,6 +41,15 @@ function ensureWorker(): Worker | null {
  * synchronously on the caller thread in headless/Node test environments.
  */
 export async function extractIfcMeshesAsync(bytes: Uint8Array): Promise<IfcGeometryResult> {
+  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+    try {
+      const { tryNativeExtractIfcMeshes } = await import("./ifcGeometryNative");
+      const native = await tryNativeExtractIfcMeshes(bytes);
+      if (native) return native;
+    } catch {
+      // Fall through cleanly to Web Worker / pure-TS.
+    }
+  }
   const w = ensureWorker();
   if (!w) return extractIfcMeshes(bytes);
   const id = nextId++;
