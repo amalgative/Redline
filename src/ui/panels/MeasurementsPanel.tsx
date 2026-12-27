@@ -22,6 +22,9 @@ import { formatLength, lengthUnitLabel } from "../../engine/measure/format";
 import { regionContains, type ScaleCalibration } from "../../engine/measure/calibration";
 import type { PageOrigin } from "../../engine/measure/pageOrigin";
 import { bus } from "../../ipc/bus";
+import { hasTauri, pickSaveAnyFile, writeFileBytes } from "../../ipc/commands";
+import { useAppStore } from "../../state/store";
+import { useSpacesStore } from "../../state/spacesStore";
 import { SCALE_GROUPS, visibleScalePresets, scaleFromDefinition, PAPER_UNITS } from "../../engine/measure/scalePresets";
 import type { RealUnit } from "../../engine/measure/units";
 import { measureAnchor } from "../../engine/measure/measurement";
@@ -437,6 +440,65 @@ export function MeasurementsPanel({ api }: { api: DockviewPanelApi }) {
               onClick={() => bus.emit("legend:place", { scope: "page" })}
             >
               Place Dynamic Legend
+            </button>
+            <button
+              type="button"
+              className="pnl-btn2 pnl-btn2--sm"
+              data-testid="meas-export-amqty"
+              disabled={!activeDocId || !markups?.length}
+              title={activeDocId ? "Export 2D takeoff quantities (.amqty) for Record or Draft" : "Open a document first"}
+              onClick={() => {
+                if (!activeDocId) return;
+                void (async () => {
+                  try {
+                    const { buildTakeoffAmqtyDocument } = await import("../../engine/export/quantityLink");
+                    const docMeta = useDocumentsStore.getState().documents.find((d) => d.id === activeDocId);
+                    const docName = docMeta?.name ?? "takeoff.pdf";
+                    const base = docName.replace(/\.pdf$/i, "");
+                    const settings = useSettingsStore.getState().settings;
+                    const { bytes, doc } = buildTakeoffAmqtyDocument([
+                      {
+                        docName,
+                        markups: markups ?? [],
+                        calibration: docCal ?? null,
+                        spaces: useSpacesStore.getState().ofDoc(activeDocId).spaces,
+                        customColumns: settings.markupCustomColumns,
+                        assemblies: settings.takeoffAssemblies,
+                      },
+                    ], { projectName: base });
+                    if (doc.links.length === 0) {
+                      useAppStore.getState().setNotice("No takeoff quantities found to export.");
+                      return;
+                    }
+                    const fileName = `${base}.amqty`;
+                    if (hasTauri()) {
+                      const target = await pickSaveAnyFile(fileName);
+                      if (!target) return;
+                      await writeFileBytes(target, bytes, "application/json");
+                    } else {
+                      const blob = new Blob([bytes], { type: "application/json" });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement("a");
+                      a.href = url;
+                      a.download = fileName;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                    }
+                    const { useProjectWorkspaceStore } = await import("../../state/projectWorkspaceStore");
+                    const hasRecordJob = Boolean(
+                      useProjectWorkspaceStore.getState().manifest?.assets.some((a) => a.kind === "record-doc"),
+                    );
+                    useAppStore.getState().setNotice(
+                      `Exported ${doc.links.length} takeoff quantit${doc.links.length === 1 ? "y" : "ies"} to ${fileName}.`,
+                      hasRecordJob ? "openRecord" : null,
+                    );
+                  } catch (e) {
+                    useAppStore.getState().setError(e instanceof Error ? e.message : String(e));
+                  }
+                })();
+              }}
+            >
+              {tr("markups.exportAmqty")}
             </button>
           </div>
         </section>

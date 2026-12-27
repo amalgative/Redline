@@ -4,6 +4,8 @@ import { effectSteps, replayMacro, type Macro, type StepOutcome } from "../macro
 import type { SecretRequest } from "../macro/secrets";
 import { stem } from "./stem";
 import type { BatchFileResult, BatchInput, BatchOutput } from "./batch";
+import { macroBatchHost, setMacroBatchHost, type MacroBatchHost } from "./macroBatchHostRegistry";
+export { macroBatchHost, setMacroBatchHost, type MacroBatchHost };
 
 /**
  * The Action Wizard's MULTI-DOCUMENT RUNNER — spec §39.0's other half, and
@@ -106,45 +108,7 @@ import type { BatchFileResult, BatchInput, BatchOutput } from "./batch";
  */
 
 /**
- * How a file becomes a document, and stops being one.
- *
- * ⚠⚠ **The host is the seam, and it exists so this module does not grow a
- * second way to open a PDF.** Opening one in this app means a renderer, a
- * scene, a page model, a calibration cascade, the embedded markup payload, the
- * PDF's own annotations and its named destinations — `App.tsx`'s `finishOpen`,
- * six hundred lines of decisions with their own defect history. A runner that
- * reimplemented any of it would produce documents that differ from the ones the
- * user opens, on exactly the files where it matters.
- *
- * ⚠ It is therefore deliberately THIN: three methods, all of which the app
- * already has. Anything a host has to invent is a sign the seam is in the wrong
- * place.
- */
-export interface MacroBatchHost {
-  /**
-   * Open `input` and make it the document conductor actions will target.
-   * Resolves with its document id.
-   */
-  open(input: BatchInput): Promise<string>;
-  /** The bytes to write for `docId`, with the macro's work in them. */
-  bake(docId: string): Promise<Uint8Array>;
-  /** Discard `docId` and everything hanging off it. */
-  close(docId: string): Promise<void>;
-}
-
-let host: MacroBatchHost | null = null;
-
-/** Install the host. Pass `null` on teardown. */
-export function setMacroBatchHost(h: MacroBatchHost | null): void {
-  host = h;
-}
-
-/** The installed host, or null where documents cannot be opened. */
-export function macroBatchHost(): MacroBatchHost | null {
-  return host;
-}
-
-/** What happened to one file, in the shape the batch results table renders. */
+ * What happened to one file, in the shape the batch results table renders. */
 export interface MacroBatchFileResult extends BatchFileResult {
   /** Every step that ran, in order — the audit record §39.0 asks for. */
   steps: StepOutcome[];

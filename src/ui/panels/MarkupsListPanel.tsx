@@ -3050,8 +3050,13 @@ export function MarkupsListPanel() {
                         a.click();
                         URL.revokeObjectURL(url);
                       }
+                      const { useProjectWorkspaceStore } = await import("../../state/projectWorkspaceStore");
+                      const hasRecordJob = Boolean(
+                        useProjectWorkspaceStore.getState().manifest?.assets.some((a) => a.kind === "record-doc"),
+                      );
                       useAppStore.getState().setNotice(
                         `Exported ${doc.links.length} takeoff quantit${doc.links.length === 1 ? "y" : "ies"} to ${fileName}.`,
+                        hasRecordJob ? "openRecord" : null,
                       );
                     } catch (e) {
                       useAppStore.getState().setError(e instanceof Error ? e.message : String(e));

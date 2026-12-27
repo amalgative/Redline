@@ -80,7 +80,7 @@ const ScheduleExtractorDialog = lazy(() =>
 );
 const LegendMarkupDialog = lazy(() => import("./LegendMarkupDialog").then((m) => ({ default: m.LegendMarkupDialog })));
 import { describeSubsetLosses, remapToPageSubset } from "../engine/pages/pageSubset";
-import { setMacroBatchHost } from "../engine/batch/batchMacro";
+import { setMacroBatchHost } from "../engine/batch/macroBatchHostRegistry";
 import type { BatchOp } from "../engine/batch/batch";
 const MacroRunnerDialog = lazy(() => import("./MacroRunnerDialog").then((m) => ({ default: m.MacroRunnerDialog })));
 const ScriptManagerDialog = lazy(() => import("./ScriptManagerDialog").then((m) => ({ default: m.ScriptManagerDialog })));
@@ -208,7 +208,6 @@ import { isPdfStale, isUnsaved, noteSaved, notePdfSaved } from "../engine/docume
 import { useSaveHealthStore, saveFailureMessage, saveFailureTooltip } from "../state/saveHealthStore";
 import { uniqueDocumentName } from "../engine/documents/uniqueName";
 import { discardQuestion, type StrandedDoc } from "../engine/documents/discardQuestion";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { usePageModelStore, identityModel, resolvePageEntry, resolvePageLabel } from "../state/pageModelStore";
 import { inverseRotateCropRect, normalizeCrop, type PageCrop } from "../engine/pages/crop";
@@ -1691,8 +1690,10 @@ export default function App() {
     let unlisten: (() => void) | undefined;
     let disposed = false;
     if (hasTauri()) {
-      void getCurrentWindow()
-        .onCloseRequested(async (event) => {
+      void import("@tauri-apps/api/window").then(({ getCurrentWindow }) => {
+        if (disposed) return;
+        void getCurrentWindow()
+          .onCloseRequested(async (event) => {
           /**
            * ⚠⚠ **`preventDefault()` UNCONDITIONALLY, AND THE REASON IS NOT THE
            * GUARD.** `@tauri-apps/api`'s own `onCloseRequested` ends:
@@ -1767,6 +1768,7 @@ export default function App() {
           },
           () => {},
         );
+      });
     }
     return () => {
       disposed = true;
@@ -3542,8 +3544,9 @@ export default function App() {
           } else if (activeId) {
             const snap = quantitySnapshotFromAmqty(parsed);
             useQuantityAuditStore.getState().appendSnapshot(activeId, snap);
-            setNotice(
+            useAppStore.getState().setNotice(
               `Loaded BIM .amqty baseline "${parsed.project.name || entry.name}" (${parsed.links.length} link${parsed.links.length === 1 ? "" : "s"}) for 2D variance comparison.`,
+              "openMarkupsBom",
             );
           } else {
             setNotice(
@@ -3594,8 +3597,9 @@ export default function App() {
             }
             const kindLabel = pkg.packageKind === "cd-set" ? "Draft CD Set" : "Draft package";
             const schedCount = Object.keys(pkg.scheduleCounts).length;
-            setNotice(
+            useAppStore.getState().setNotice(
               `Imported ${kindLabel} "${pkg.manifest.projectName || entry.name}" (${openedDocs} PDF${openedDocs === 1 ? "" : "s"}, ${pkg.sheets.length} sheet${pkg.sheets.length === 1 ? "" : "s"}${schedCount ? `, ${schedCount} schedules` : ""}${pkg.specBook ? `, .amspec loaded` : ""}).`,
+              pkg.specBook ? "openAi" : null,
             );
             continue;
           } catch {
@@ -3687,8 +3691,10 @@ export default function App() {
     if (hasTauri()) {
       let unlisten: (() => void) | null = null;
       let cancelled = false;
-      void getCurrentWindow()
-        .onDragDropEvent((event) => {
+      void import("@tauri-apps/api/window").then(({ getCurrentWindow }) => {
+        if (cancelled) return;
+        void getCurrentWindow()
+          .onDragDropEvent((event) => {
           const p = event.payload;
           if (p.type === "over" || p.type === "enter") {
             const overPages = "position" in p && p.position ? pagesDropTargetAt(p.position) !== null : false;
@@ -3735,6 +3741,7 @@ export default function App() {
           if (cancelled) fn();
           else unlisten = fn;
         });
+      });
       return () => {
         cancelled = true;
         unlisten?.();

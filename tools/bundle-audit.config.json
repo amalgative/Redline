@@ -5,7 +5,8 @@
     "RevuToolChest": "XML root element name (<RevuToolChest>) required to validate imported .btx tool chest files.",
     "procore": "Cloud/CDE connector identifier, UI label, and REST API host (https://api.procore.com) for truthful Procore Documents integration.",
     "autodesk": "Cloud/CDE connector UI label and REST API host (https://developer.api.autodesk.com) for truthful Autodesk Construction Cloud (ACC) integration.",
-    "SharePoint": "Cloud storage connector UI label for Microsoft SharePoint DAV and Microsoft Graph OneDrive/SharePoint integration."
+    "SharePoint": "Cloud storage connector UI label for Microsoft SharePoint DAV and Microsoft Graph OneDrive/SharePoint integration.",
+    "MacroBatch": "NOT the product: JS identifier substring 'm[acroBat]ch' in exported batchMacro.ts helpers (runMacroBatch, macroBatchProblem, etc.) emitted across chunk boundaries after lazy-splitting batchMacro out of the entry bundle."
   },
   "_comment": "ONE entry as of 2026-10-13, and it is not a string we wrote: see its reason. Before that, EMPTY as of 2026-08-19, and that was the finished state rather than an oversight. PLAN.md section 7 O-h was settled that day: every string a user READS names a format or a behaviour, never a product. The two entries here excused an export label and a line of help text, and both said the same thing better without the names - 'XFDF (annotation exchange)' tells a user what the format is FOR, which is what the product names were standing in for. Unlike Draft, this app has no magic-byte sentinels to exempt, so zero is the right number. If a mark ever has to come back, note that an exemption must now COVER the mark it silences, must still match something in the bundle, and must itself contain a term from the trademarks list."
 }

@@ -2042,6 +2042,58 @@ export function MenuBar() {
           Reload
         </button>
       )}
+      {noticeAction === "openAi" && (
+        <button
+          className="menubar-error-action menubar-notice-action"
+          data-testid="notice-action-open-ai"
+          onClick={() => {
+            bus.emit("panel:open", { id: "ai" });
+            useAppStore.getState().setNotice(null);
+          }}
+        >
+          {t("submittal.crossCheckSpec")}
+        </button>
+      )}
+      {noticeAction === "openMarkupsBom" && (
+        <button
+          className="menubar-error-action menubar-notice-action"
+          data-testid="notice-action-open-markups"
+          onClick={() => {
+            useLayoutStore.getState().setMarkupsCollapsed(false);
+            useAppStore.getState().setNotice(null);
+          }}
+        >
+          {t("markups.bom")}
+        </button>
+      )}
+      {noticeAction === "openRecord" && (
+        <button
+          className="menubar-error-action menubar-notice-action"
+          data-testid="notice-action-open-record"
+          onClick={() => {
+            void (async () => {
+              const [{ useProjectWorkspaceStore }, { buildRecordJobDeepLink }, { hasTauri, openSuiteUrl }] =
+                await Promise.all([
+                  import("../state/projectWorkspaceStore"),
+                  import("../engine/interop/recordBridge"),
+                  import("../ipc/commands"),
+                ]);
+              const asset = useProjectWorkspaceStore.getState().manifest?.assets.find((a) => a.kind === "record-doc");
+              const jobId = asset?.roomId || asset?.code || asset?.id;
+              if (jobId) {
+                const link = buildRecordJobDeepLink(jobId, {
+                  server: asset?.serverUrl,
+                  label: asset?.name,
+                });
+                await openSuiteUrl(hasTauri() ? link.appUrl : (link.webOpenUrl || link.universalUrl));
+              }
+              useAppStore.getState().setNotice(null);
+            })();
+          }}
+        >
+          {t("rec.openInRecord")}
+        </button>
+      )}
     </Fragment>
   ) : null;
 

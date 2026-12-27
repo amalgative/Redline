@@ -19,6 +19,26 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.41 R — 2026-12-26
+### Added
+
+- **CD Set & `.amqty` Quick-Open Notice Actions + Measurements Export**:
+  - Extended `noticeAction` (`store.ts`, `MenuBar.tsx`) with `"openAi"` (**Cross-Check Spec in AI** after dropping a Draft `0.9.30` Full CD Set `.zip` containing `.amspec`), `"openMarkupsBom"` (**BOM** after dropping an `.amqty` file onto an active drawing), and `"openRecord"` (**Open in Record** after exporting `.amqty` when a `record-doc` asset is linked in `.amproj`).
+  - Added **Export .amqty** (`meas-export-amqty`) to `MeasurementsPanel.tsx` right beside **Place Dynamic Legend**, reusing `buildTakeoffAmqtyDocument`.
+
+### Changed
+
+- **Cold-Boot Entry Chunk Optimization (`558.92 kB`, `-25.1%` since `v0.9.39`)**:
+  - Extracted `MacroBatchHost` / `setMacroBatchHost` / `macroBatchHost` into `src/engine/batch/macroBatchHostRegistry.ts` (re-exported from `batchMacro.ts`), allowing `App.tsx` to register the host without pulling `batchMacro.ts` / `macro.ts` into the cold-boot bundle (`index-*.js`: `746.68 kB` → `570.81 kB`).
+  - Removed static `@tauri-apps/api/window` imports from `src/ui/shell/popout.ts` (reading `window.__TAURI_INTERNALS__?.metadata?.currentWindow?.label` directly) and `src/ui/App.tsx` (lazy dynamic `import("@tauri-apps/api/window")` for `onCloseRequested` and `onDragDropEvent`), trimming the cold-boot entry chunk further to **`558.92 kB`** (`173.03 kB` gzip; `-187.76 kB` / `-25.1%` since `v0.9.39`, 0 Rollup circular chunk warnings).
+  - Recorded the explicit `MacroBatch` JS-identifier allowlist reason in `tools/bundle-audit.config.json` (`bundle-audit: clean - 278 files, 12.0 MB`).
+
+### Fixed
+
+### Removed
+
+---
+
 ## 0.9.40 R — 2026-12-26
 ### Added
 

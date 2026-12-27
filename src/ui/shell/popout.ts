@@ -1,4 +1,3 @@
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { hasTauri } from "../../ipc/commands";
 
 export interface PopoutMeta {
@@ -87,5 +86,10 @@ export function base64ToBytes(b64: string): Uint8Array {
 /** True when running inside a Tauri desktop detached pop-out window (`popout-*`). */
 export function isPopoutWindow(): boolean {
   if (!hasTauri()) return false;
-  return isPopoutWindowLabel(getCurrentWindow().label);
+  const internals = (
+    window as unknown as {
+      __TAURI_INTERNALS__?: { metadata?: { currentWindow?: { label?: string } } };
+    }
+  ).__TAURI_INTERNALS__;
+  return isPopoutWindowLabel(internals?.metadata?.currentWindow?.label);
 }

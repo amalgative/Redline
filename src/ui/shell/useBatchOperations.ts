@@ -1,8 +1,8 @@
 import { useCallback, useRef, useState } from "react";
 import type { BatchFileResult, BatchOp, BatchSecurityOptions, BatchSlipOptions } from "../../engine/batch/batch";
 import type { LinkHit, SheetRef, TextPiece } from "../../engine/batch/batchLink";
-import { macroBatchHost, macroBatchProblem, runMacroBatch, summarizeMacroBatch, type MacroBatchFileResult } from "../../engine/batch/batchMacro";
-import { parseMacro } from "../../engine/macro/macro";
+import { macroBatchHost } from "../../engine/batch/macroBatchHostRegistry";
+import type { MacroBatchFileResult } from "../../engine/batch/batchMacro";
 import { conductor } from "../../engine/conductor/conductor";
 import { docRegistry } from "../../engine/documents/registry";
 import { PdfJsRenderer } from "../../engine/render/PdfJsRenderer";
@@ -230,6 +230,10 @@ export function useBatchOperations({ setError }: BatchOperationsDeps) {
    */
   const runScriptBatch = useCallback(async () => {
     if (!macroFiles.length) return;
+    const [{ macroBatchProblem, runMacroBatch, summarizeMacroBatch }, { parseMacro }] = await Promise.all([
+      import("../../engine/batch/batchMacro"),
+      import("../../engine/macro/macro"),
+    ]);
     const parsed = parseMacro(macroText);
     if (!parsed.ok) {
       setError(parsed.error);

@@ -45,7 +45,7 @@ interface AppStore {
    * version has been deployed (`ipc/webUpdate.ts`). ⚠ A notice with an action does
    * not time out — it is waiting for the user, who may be mid-drawing.
    */
-  noticeAction: "reload" | null;
+  noticeAction: "reload" | "openAi" | "openMarkupsBom" | "openRecord" | null;
   /** Active non-blocking progress banner for long-running OCR / Batch / Export jobs. */
   jobProgress: JobProgress | null;
   /** Live viewport Total Area Coverage (TAC) heatmap overlay state. */
@@ -55,7 +55,7 @@ interface AppStore {
   setViewport: (vp: ViewportState) => void;
   setLoading: (loading: boolean) => void;
   setError: (error: string | null) => void;
-  setNotice: (notice: string | null, action?: "reload" | null) => void;
+  setNotice: (notice: string | null, action?: "reload" | "openAi" | "openMarkupsBom" | "openRecord" | null) => void;
   setJobProgress: (job: JobProgress | null) => void;
   setTacOverlay: (next: Partial<{ enabled: boolean; limitPct: number }>) => void;
   setTrapOverlay: (next: Partial<{ enabled: boolean; thresholdPct: number }>) => void;
