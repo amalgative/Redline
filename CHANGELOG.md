@@ -19,6 +19,25 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.42 R — 2026-12-26
+### Added
+
+- **20-Locale `MeasurementsPanel` Labels (`WAVE_0945_MESSAGES`)**:
+  - Localized **Place Dynamic Legend** (`meas-place-legend`) and tooltips for **Place Dynamic Legend** and **Export .amqty** (`meas-export-amqty`) across all 20 locales (`waveEnMessages.ts`, `waveMessages.ts`, `MeasurementsPanel.tsx`), and verified exact German (`de`) and Arabic (`ar` RTL) glyphs with zero overflow in `probe-0949-theme-rtl-locale.mjs`.
+
+### Changed
+
+- **Cold-Boot Entry Chunk Optimization (`549.86 kB`, `-26.4%` since `v0.9.39`)**:
+  - Extracted zero-dependency `src/engine/cloud/cloudPath.ts` (`CLOUD_PREFIX`, `isCloudPath`, `formatCloudPath`, `parseCloudPath`; re-exported from `src/engine/cloud/registry.ts`) so `App.tsx` no longer pulls `cloud/registry.ts`, `oauthProviders.ts`, and `webdav.ts` into the cold-boot bundle.
+  - Moved the dev-only `window.__amed.collab` assignment in `App.tsx` to a lazy `import("./useCollabSession")` inside `import.meta.env.DEV`, keeping `collabSync` / `collabProtocol` / `huddleClient` out of the entry chunk, and lazily imported non-boot handlers (`pageSubset`, `draftPdfMeta`, `dynamicFill`, `cutouts`, `cutoutDisabled`, `stitchDoc`, `flattenRecovery`, `crop`) inside `App.tsx`.
+  - Cold-boot entry chunk `index-*.js`: **`549.86 kB`** (`169.78 kB` gzip; `-9.06 kB` from `558.92 kB`, **`-196.82 kB` / `-26.4%`** since `v0.9.39`, 0 circular chunk warnings, `bundle-audit: clean - 280 files, 12.0 MB`).
+
+### Fixed
+
+### Removed
+
+---
+
 ## 0.9.41 R — 2026-12-26
 ### Added
 

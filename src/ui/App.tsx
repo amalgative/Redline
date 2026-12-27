@@ -79,7 +79,6 @@ const ScheduleExtractorDialog = lazy(() =>
   import("./ScheduleExtractorDialog").then((m) => ({ default: m.ScheduleExtractorDialog })),
 );
 const LegendMarkupDialog = lazy(() => import("./LegendMarkupDialog").then((m) => ({ default: m.LegendMarkupDialog })));
-import { describeSubsetLosses, remapToPageSubset } from "../engine/pages/pageSubset";
 import { setMacroBatchHost } from "../engine/batch/macroBatchHostRegistry";
 import type { BatchOp } from "../engine/batch/batch";
 const MacroRunnerDialog = lazy(() => import("./MacroRunnerDialog").then((m) => ({ default: m.MacroRunnerDialog })));
@@ -90,7 +89,6 @@ const LegendDialog = lazy(() => import("./LegendDialog").then((m) => ({ default:
 const QuantityLinkDialog = lazy(() => import("./QuantityLinkDialog").then((m) => ({ default: m.QuantityLinkDialog })));
 const SendToSequenceDialog = lazy(() => import("./SendToSequenceDialog").then((m) => ({ default: m.SendToSequenceDialog })));
 import type { SendToSequenceInitial } from "./SendToSequenceDialog";
-import { readDraftPlotPdfMeta, draftSheetToCalibration } from "../engine/interop/draftPdfMeta";
 import { consumeCollabHandoffFromWindow, parseCollabHandoffUrl, setPendingCollabHandoff, type CollabHandoffTarget } from "../engine/interop/collabHandoff";
 const FormResponseExportDialog = lazy(() =>
   import("./FormResponseExportDialog").then((m) => ({ default: m.FormResponseExportDialog })),
@@ -167,9 +165,6 @@ import { AddMarkupsCommand } from "../engine/commands/markupCommands";
 import { AddMarkupCommand, ModifyMarkupsCommand } from "../engine/commands/markupCommands";
 const SpellCheckDialog = lazy(() => import("./SpellCheckDialog").then((m) => ({ default: m.SpellCheckDialog })));
 import { allTargets } from "../engine/spell/targets";
-import { FILL_FAILURE_TEXT } from "../engine/measure/dynamicFill";
-import { CUTOUT_PROBLEM_TEXT, cutoutProblem, ellipseRing } from "../engine/measure/cutouts";
-import { cutoutDisabledBy } from "../engine/measure/cutoutDisabled";
 import { SUBJECT } from "../engine/tools/shared";
 import { resolveToolStyle } from "../engine/settings/schema";
 import type { Layer } from "../engine/scene/layer";
@@ -183,7 +178,6 @@ import { SpacesCommand } from "../engine/commands/spaceCommands";
 import { LinksCommand } from "../engine/commands/linkCommands";
 import { useStitchStore } from "../state/stitchStore";
 import { useModel3DStore } from "../state/model3dStore";
-import { isEmptyStitch, nextMatchlineName } from "../engine/pages/stitchDoc";
 import { EMPTY_DOC_SPACES, isEmptyDocSpaces, nextSpaceColor, nextSpaceName } from "../engine/spaces/spaces";
 import { EMPTY_DOC_LINKS, isEmptyDocLinks } from "../engine/links/links";
 import { EMPTY_DOC_FLAGS, isEmptyDocFlags } from "../engine/flags/flags";
@@ -192,7 +186,6 @@ import { useQuantityAuditStore } from "../state/quantityAuditStore";
 import { newId, markupBounds, type Markup } from "../engine/scene/markup";
 import { docRegistry, ensurePageLabels, registerAuxSource, exportSourcesFor, sourceRendererFor, replaceDocumentBytes, type DocRuntime } from "../engine/documents/registry";
 import { PageRasterCache } from "../engine/documents/pageCache";
-import { readFlattenRecovery } from "../engine/flatten/flattenRecovery";
 import { useFlattenStore } from "../state/flattenStore";
 import { ThumbnailCache } from "../engine/render/ThumbnailCache";
 import { history } from "../engine/commands/history";
@@ -210,7 +203,7 @@ import { uniqueDocumentName } from "../engine/documents/uniqueName";
 import { discardQuestion, type StrandedDoc } from "../engine/documents/discardQuestion";
 import { invoke } from "@tauri-apps/api/core";
 import { usePageModelStore, identityModel, resolvePageEntry, resolvePageLabel } from "../state/pageModelStore";
-import { inverseRotateCropRect, normalizeCrop, type PageCrop } from "../engine/pages/crop";
+import type { PageCrop } from "../engine/pages/crop";
 import { SHEET_SIZES } from "../engine/pages/sheetSizes";
 import { makeBlankThumb } from "../engine/render/blankPage";
 import { useSettingsStore } from "../state/settingsStore";
@@ -218,7 +211,7 @@ import { registerProfileDockBridge, useProfilesStore, type ProfilesFile } from "
 import { useRecentFilesStore, type RecentFile } from "../state/recentFilesStore";
 import { resolveBrowserOpen } from "../ipc/browserOpen";
 import { isHandlePath, saveHintOnce } from "../ipc/browserFiles";
-import { isCloudPath } from "../engine/cloud/registry";
+import { isCloudPath } from "../engine/cloud/cloudPath";
 const FileChooser = lazy(() => import("./common/FileChooser").then((m) => ({ default: m.FileChooser })));
 import { fileDialogShowing } from "./common/fileDialogRequest";
 import { chooserFs } from "../ipc/chooserFs";
@@ -253,7 +246,6 @@ import { useSessionStore } from "../state/sessionStore";
 import { parseSession, serializeSession } from "../engine/documents/session";
 import { useSecretsStore } from "../state/secretsStore";
 import { sessionPreApproved, useAiApprovalStore } from "../state/aiApprovalStore";
-import { useCollabStore } from "./useCollabSession";
 const ApprovalDialog = lazy(() => import("./ai/ApprovalDialog").then((m) => ({ default: m.ApprovalDialog })));
 const ConfirmDialog = lazy(() => import("./ConfirmDialog").then((m) => ({ default: m.ConfirmDialog })));
 const PromptDialog = lazy(() => import("./PromptDialog").then((m) => ({ default: m.PromptDialog })));
@@ -1189,18 +1181,14 @@ export default function App() {
         // network and the desktop app — so without this there is no way to see
         // it render at all until all three exist.
         aiApproval: useAiApprovalStore,
-        // ⚠⚠ §H12's session, exposed for the SAME reason as the two above and
-        // one more that is stronger: `displaced` is only ever populated by a
-        // `welcome` frame from a real collaboration server, so until the server
-        // product is running beside this app there is NO WAY to make the
-        // Markups List's Room badge appear at all — not by clicking, not by
-        // drawing, not by any sequence a probe can perform.
-        // ⚠ What driving it here proves is the RENDERING half: the column, the
-        // badge, the note and the Add button, against the real store the real
-        // client writes to. The WIRE half is `collabSync.test.ts` and
-        // §H12.7's two-client gate; this does not stand in for either.
-        collab: useCollabStore,
       };
+      // ⚠⚠ §H12's session, attached lazily so `useCollabSession` (and its
+      // collabSync / collabProtocol / huddleClient graph) stays out of the
+      // cold-boot entry chunk.
+      void import("./useCollabSession").then(({ useCollabStore }) => {
+        const w = window as unknown as { __amed?: Record<string, unknown> };
+        if (w.__amed) w.__amed.collab = useCollabStore;
+      });
       void import("../state/aiPanelStore").then(({ useAiPanelStore }) => {
         const w = window as unknown as { __AMED__?: Record<string, unknown> };
         if (w.__AMED__) w.__AMED__.aiPanel = useAiPanelStore;
@@ -2364,8 +2352,14 @@ export default function App() {
       if (now === prev) return;
       const was = prev;
       prev = now;
-      const hit = cutoutDisabledBy(was, now);
-      if (hit) setError(CUTOUT_PROBLEM_TEXT[hit.problem]);
+      if (!was.some((m) => m.type === "area") && !now.some((m) => m.type === "area")) return;
+      void Promise.all([
+        import("../engine/measure/cutoutDisabled"),
+        import("../engine/measure/cutouts"),
+      ]).then(([{ cutoutDisabledBy }, { CUTOUT_PROBLEM_TEXT }]) => {
+        const hit = cutoutDisabledBy(was, now);
+        if (hit) setError(CUTOUT_PROBLEM_TEXT[hit.problem]);
+      });
     });
   }, [activeDocIdReactive]);
 
@@ -2375,15 +2369,17 @@ export default function App() {
         const scene = sceneOf(useSceneStore.getState(), docId);
         const before = scene.markups.find((m) => m.id === markupId);
         if (!before || before.type !== "area") return;
-        const candidate = ring ?? ellipseRing(ellipse!.cx, ellipse!.cy, ellipse!.rx, ellipse!.ry);
-        const problem = cutoutProblem(before.points, candidate, before.cutouts ?? []);
-        if (problem) {
-          setError(CUTOUT_PROBLEM_TEXT[problem]);
-          return;
-        }
-        const after = { ...before, cutouts: [...(before.cutouts ?? []), candidate] };
-        history.execute(new ModifyMarkupsCommand(docId, [before], [after]));
-        useSceneStore.getState().setActiveTool("select");
+        void import("../engine/measure/cutouts").then(({ CUTOUT_PROBLEM_TEXT, cutoutProblem, ellipseRing }) => {
+          const candidate = ring ?? ellipseRing(ellipse!.cx, ellipse!.cy, ellipse!.rx, ellipse!.ry);
+          const problem = cutoutProblem(before.points, candidate, before.cutouts ?? []);
+          if (problem) {
+            setError(CUTOUT_PROBLEM_TEXT[problem]);
+            return;
+          }
+          const after = { ...before, cutouts: [...(before.cutouts ?? []), candidate] };
+          history.execute(new ModifyMarkupsCommand(docId, [before], [after]));
+          useSceneStore.getState().setActiveTool("select");
+        });
       }),
     [setError],
   );
@@ -2397,14 +2393,16 @@ export default function App() {
         // layout that looks plausible with every room on the wrong side of the
         // seam, which only a measurement across the join would catch.
         const doc = useStitchStore.getState().ofDoc(docId);
-        useStitchStore.getState().addMatchline(docId, {
-          id: crypto.randomUUID(),
-          page,
-          name: nextMatchlineName(doc),
-          a,
-          b,
+        void import("../engine/pages/stitchDoc").then(({ nextMatchlineName }) => {
+          useStitchStore.getState().addMatchline(docId, {
+            id: crypto.randomUUID(),
+            page,
+            name: nextMatchlineName(doc),
+            a,
+            b,
+          });
+          useSceneStore.getState().setActiveTool("select");
         });
-        useSceneStore.getState().setActiveTool("select");
       }),
     [],
   );
@@ -2450,6 +2448,7 @@ export default function App() {
           );
           const res = await runDynamicFill(docId, page, point, { gapClose }).catch(() => null);
           if (!res || !res.polygon) {
+            const { FILL_FAILURE_TEXT } = await import("../engine/measure/dynamicFill");
             const why = res?.failure && res.failure !== "no-document"
               ? FILL_FAILURE_TEXT[res.failure]
               : "That page could not be read for filling.";
@@ -2644,40 +2643,42 @@ export default function App() {
         const pageW = shown?.width ?? Number.MAX_SAFE_INTEGER;
         const pageH = shown?.height ?? Number.MAX_SAFE_INTEGER;
         const rawRect: PageCrop = { x0: rect.minX, y0: rect.minY, x1: rect.maxX, y1: rect.maxY };
-        const unrotated = entry?.rotate && shown
-          ? inverseRotateCropRect(rawRect, pageW, pageH, entry.rotate)
-          : rawRect;
-        const base = entry?.crop ? { x: entry.crop.x0, y: entry.crop.y0 } : { x: 0, y: 0 };
-        const limitW = entry?.crop ? entry.crop.x1 : pageW;
-        const limitH = entry?.crop ? entry.crop.y1 : pageH;
-        const crop = normalizeCrop(
-          {
-            x0: unrotated.x0 + base.x,
-            y0: unrotated.y0 + base.y,
-            x1: unrotated.x1 + base.x,
-            y1: unrotated.y1 + base.y,
-          },
-          limitW,
-          limitH,
-        );
-        if (!crop) {
-          setError("That crop is too small — drag a larger area.");
-          return;
-        }
-        const cw = crop.x1 - crop.x0;
-        const ch = crop.y1 - crop.y0;
-        const lo = Math.min(cw, ch);
-        const hi = Math.max(cw, ch);
-        const match = SHEET_SIZES.find((s) => Math.abs(s.width - lo) < 6 && Math.abs(s.height - hi) < 6);
-        const docPages = useDocumentsStore.getState().documents.find((d) => d.id === docId)?.pageCount ?? 1;
-        setCropDraft({
-          docId,
-          page,
-          pageCount: docPages,
-          crop,
-          hasExisting: !!entry?.crop,
-          scopeAll: false,
-          matchedLabel: match ? match.name : null,
+        void import("../engine/pages/crop").then(({ inverseRotateCropRect, normalizeCrop }) => {
+          const unrotated = entry?.rotate && shown
+            ? inverseRotateCropRect(rawRect, pageW, pageH, entry.rotate)
+            : rawRect;
+          const base = entry?.crop ? { x: entry.crop.x0, y: entry.crop.y0 } : { x: 0, y: 0 };
+          const limitW = entry?.crop ? entry.crop.x1 : pageW;
+          const limitH = entry?.crop ? entry.crop.y1 : pageH;
+          const crop = normalizeCrop(
+            {
+              x0: unrotated.x0 + base.x,
+              y0: unrotated.y0 + base.y,
+              x1: unrotated.x1 + base.x,
+              y1: unrotated.y1 + base.y,
+            },
+            limitW,
+            limitH,
+          );
+          if (!crop) {
+            setError("That crop is too small — drag a larger area.");
+            return;
+          }
+          const cw = crop.x1 - crop.x0;
+          const ch = crop.y1 - crop.y0;
+          const lo = Math.min(cw, ch);
+          const hi = Math.max(cw, ch);
+          const match = SHEET_SIZES.find((s) => Math.abs(s.width - lo) < 6 && Math.abs(s.height - hi) < 6);
+          const docPages = useDocumentsStore.getState().documents.find((d) => d.id === docId)?.pageCount ?? 1;
+          setCropDraft({
+            docId,
+            page,
+            pageCount: docPages,
+            crop,
+            hasExisting: !!entry?.crop,
+            scopeAll: false,
+            matchedLabel: match ? match.name : null,
+          });
         });
       }),
     [setError],
@@ -2998,6 +2999,7 @@ export default function App() {
         useLinksStore.getState().setDoc(id, payload.links);
       if (payload?.quantitySnapshots?.length)
         useQuantityAuditStore.getState().setDoc(id, payload.quantitySnapshots);
+      const { readFlattenRecovery } = await import("../engine/flatten/flattenRecovery");
       const flatRec = await readFlattenRecovery(pdfBytes.slice(0)).catch(() => null);
       if (flatRec) {
         useFlattenStore.getState().setDoc(id, {
@@ -3058,8 +3060,10 @@ export default function App() {
         useSpacesStore.getState().setDoc(id, payload.spaces);
       // §1742 — regions/matchlines are document data, so they have to come back
       // with the document. Without this the panel is empty after every reopen.
-      if (payload?.stitch && !isEmptyStitch(payload.stitch))
-        useStitchStore.getState().setDoc(id, payload.stitch);
+      if (payload?.stitch) {
+        const { isEmptyStitch } = await import("../engine/pages/stitchDoc");
+        if (!isEmptyStitch(payload.stitch)) useStitchStore.getState().setDoc(id, payload.stitch);
+      }
       if (payload?.model3d)
         useModel3DStore.getState().setDoc(id, payload.model3d);
       // R5 vault — a third party's annotations must survive a save/reopen too.
@@ -3075,7 +3079,8 @@ export default function App() {
       // Keywords (`amalgative:draft-meta=v1`). Apply them automatically unless
       // an .amed sidecar or saved payload already calibrated this document.
       if (!(calibration && hasCalibrationState(calibration))) {
-        void readDraftPlotPdfMeta(pdfBytes).then((meta) => {
+        void import("../engine/interop/draftPdfMeta").then(async ({ readDraftPlotPdfMeta, draftSheetToCalibration }) => {
+          const meta = await readDraftPlotPdfMeta(pdfBytes);
           if (!meta || !meta.sheets.length || !docRegistry.get(id)) return;
           const calStore = useCalibrationStore.getState();
           let firstCal: ReturnType<typeof draftSheetToCalibration> | null = null;
@@ -3847,6 +3852,7 @@ export default function App() {
          * it. Remap onto the surviving pages, drop what dangles, and SAY SO
          * (the owner's ruling, the §1634 shape).
          */
+        const { describeSubsetLosses, remapToPageSubset } = await import("../engine/pages/pageSubset");
         const { data: sub, report } = remapToPageSubset(
           {
             markups: scene.markups,

@@ -24,34 +24,13 @@ import {
 import { listS3, readS3, writeS3 } from "./s3";
 import { parentRemotePath, type CloudConnectionConfig, type CloudEntry, type CloudSecret } from "./types";
 import { listWebDav, readWebDav, testWebDav, writeWebDav } from "./webdav";
+import { CLOUD_PREFIX, formatCloudPath, isCloudPath, parseCloudPath } from "./cloudPath";
 
-export const CLOUD_PREFIX = "cloud:";
+export { CLOUD_PREFIX, formatCloudPath, isCloudPath, parseCloudPath };
 
 const memorySecrets = new Map<string, CloudSecret>();
 const etagCache = new Map<string, string>();
 const SESSION_KEY_PREFIX = "amalgative-cloud-secret:";
-
-export function isCloudPath(p: string): boolean {
-  return p.startsWith(CLOUD_PREFIX);
-}
-
-export function formatCloudPath(connId: string, remotePath: string): string {
-  const clean = remotePath.startsWith("/") ? remotePath : `/${remotePath}`;
-  return `${CLOUD_PREFIX}${encodeURIComponent(connId)}${clean}`;
-}
-
-export function parseCloudPath(uri: string): { connId: string; remotePath: string } | null {
-  if (!uri.startsWith(CLOUD_PREFIX)) return null;
-  const rest = uri.slice(CLOUD_PREFIX.length);
-  const slash = rest.indexOf("/");
-  if (slash === -1) {
-    return { connId: decodeURIComponent(rest), remotePath: "/" };
-  }
-  return {
-    connId: decodeURIComponent(rest.slice(0, slash)),
-    remotePath: rest.slice(slash) || "/",
-  };
-}
 
 export function cloudDisplayPath(
   uri: string,

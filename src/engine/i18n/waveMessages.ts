@@ -6814,9 +6814,132 @@ const WAVE_0944_MESSAGES: Record<Exclude<SupportedLocale, "en">, Record<Wave0944
   },
 };
 
+type Wave0945Key =
+  | "meas.placeDynamicLegend"
+  | "meas.placeLegendTitle"
+  | "meas.exportAmqtyTitle"
+  | "meas.openDocFirst";
+
+const WAVE_0945_MESSAGES: Record<Exclude<SupportedLocale, "en">, Record<Wave0945Key, string>> = {
+  es: {
+    "meas.placeDynamicLegend": "Colocar leyenda dinámica",
+    "meas.placeLegendTitle": "Colocar una leyenda dinámica en vivo en la página actual",
+    "meas.exportAmqtyTitle": "Exportar cantidades de medición 2D (.amqty) para Record o Draft",
+    "meas.openDocFirst": "Abra un documento primero",
+  },
+  fr: {
+    "meas.placeDynamicLegend": "Placer une légende dynamique",
+    "meas.placeLegendTitle": "Placer une légende dynamique active sur la page courante",
+    "meas.exportAmqtyTitle": "Exporter les quantités 2D (.amqty) pour Record ou Draft",
+    "meas.openDocFirst": "Ouvrez d’abord un document",
+  },
+  de: {
+    "meas.placeDynamicLegend": "Dynamische Legende platzieren",
+    "meas.placeLegendTitle": "Eine dynamische Live-Legende auf der aktuellen Seite platzieren",
+    "meas.exportAmqtyTitle": "2D-Aufmaßmengen (.amqty) für Record oder Draft exportieren",
+    "meas.openDocFirst": "Zuerst ein Dokument öffnen",
+  },
+  pt: {
+    "meas.placeDynamicLegend": "Inserir legenda dinâmica",
+    "meas.placeLegendTitle": "Inserir uma legenda dinâmica ativa na página atual",
+    "meas.exportAmqtyTitle": "Exportar quantidades 2D (.amqty) para Record ou Draft",
+    "meas.openDocFirst": "Abra um documento primeiro",
+  },
+  "zh-CN": {
+    "meas.placeDynamicLegend": "放置动态图例",
+    "meas.placeLegendTitle": "在当前页面放置实时动态图例",
+    "meas.exportAmqtyTitle": "将 2D 算量导出为 Record 或 Draft 的 .amqty",
+    "meas.openDocFirst": "请先打开文档",
+  },
+  "zh-TW": {
+    "meas.placeDynamicLegend": "放置動態圖例",
+    "meas.placeLegendTitle": "在目前頁面放置即時動態圖例",
+    "meas.exportAmqtyTitle": "將 2D 算量匯出為 Record 或 Draft 的 .amqty",
+    "meas.openDocFirst": "請先開啟文件",
+  },
+  ja: {
+    "meas.placeDynamicLegend": "動的凡例を配置",
+    "meas.placeLegendTitle": "現在のページにライブの動的凡例を配置",
+    "meas.exportAmqtyTitle": "Record または Draft 向けに 2D 拾い数量 (.amqty) を書き出し",
+    "meas.openDocFirst": "先にドキュメントを開いてください",
+  },
+  ko: {
+    "meas.placeDynamicLegend": "동적 범례 배치",
+    "meas.placeLegendTitle": "현재 페이지에 실시간 동적 범례 배치",
+    "meas.exportAmqtyTitle": "Record 또는 Draft용 2D 물량 (.amqty) 내보내기",
+    "meas.openDocFirst": "먼저 문서를 여세요",
+  },
+  it: {
+    "meas.placeDynamicLegend": "Inserisci legenda dinamica",
+    "meas.placeLegendTitle": "Inserisci una legenda dinamica attiva nella pagina corrente",
+    "meas.exportAmqtyTitle": "Esporta quantità 2D (.amqty) per Record o Draft",
+    "meas.openDocFirst": "Apri prima un documento",
+  },
+  nl: {
+    "meas.placeDynamicLegend": "Dynamische legenda plaatsen",
+    "meas.placeLegendTitle": "Plaats een live dynamische legenda op de huidige pagina",
+    "meas.exportAmqtyTitle": "Exporteer 2D-hoeveelheden (.amqty) voor Record of Draft",
+    "meas.openDocFirst": "Open eerst een document",
+  },
+  pl: {
+    "meas.placeDynamicLegend": "Wstaw dynamiczną legendę",
+    "meas.placeLegendTitle": "Wstaw aktywną dynamiczną legendę na bieżącej stronie",
+    "meas.exportAmqtyTitle": "Eksportuj ilości 2D (.amqty) dla Record lub Draft",
+    "meas.openDocFirst": "Najpierw otwórz dokument",
+  },
+  sv: {
+    "meas.placeDynamicLegend": "Placera dynamisk teckenförklaring",
+    "meas.placeLegendTitle": "Placera en aktiv dynamisk teckenförklaring på aktuell sida",
+    "meas.exportAmqtyTitle": "Exportera 2D-mängder (.amqty) för Record eller Draft",
+    "meas.openDocFirst": "Öppna ett dokument först",
+  },
+  no: {
+    "meas.placeDynamicLegend": "Plasser dynamisk tegnforklaring",
+    "meas.placeLegendTitle": "Plasser en aktiv dynamisk tegnforklaring på gjeldende side",
+    "meas.exportAmqtyTitle": "Eksporter 2D-mengder (.amqty) for Record eller Draft",
+    "meas.openDocFirst": "Åpne et dokument først",
+  },
+  da: {
+    "meas.placeDynamicLegend": "Placer dynamisk signaturforklaring",
+    "meas.placeLegendTitle": "Placer en aktiv dynamisk signaturforklaring på den aktuelle side",
+    "meas.exportAmqtyTitle": "Eksporter 2D-mængder (.amqty) til Record eller Draft",
+    "meas.openDocFirst": "Åbn et dokument først",
+  },
+  tr: {
+    "meas.placeDynamicLegend": "Dinamik lejant yerleştir",
+    "meas.placeLegendTitle": "Geçerli sayfaya canlı dinamik lejant yerleştir",
+    "meas.exportAmqtyTitle": "Record veya Draft için 2D metrajları (.amqty) dışa aktar",
+    "meas.openDocFirst": "Önce bir belge açın",
+  },
+  vi: {
+    "meas.placeDynamicLegend": "Đặt chú giải động",
+    "meas.placeLegendTitle": "Đặt chú giải động trực tiếp trên trang hiện tại",
+    "meas.exportAmqtyTitle": "Xuất khối lượng 2D (.amqty) cho Record hoặc Draft",
+    "meas.openDocFirst": "Hãy mở một tài liệu trước",
+  },
+  hi: {
+    "meas.placeDynamicLegend": "डायनेमिक लेजेंड रखें",
+    "meas.placeLegendTitle": "वर्तमान पृष्ठ पर लाइव डायनेमिक लेजेंड रखें",
+    "meas.exportAmqtyTitle": "Record या Draft के लिए 2D मात्राएँ (.amqty) निर्यात करें",
+    "meas.openDocFirst": "पहले एक दस्तावेज़ खोलें",
+  },
+  ar: {
+    "meas.placeDynamicLegend": "إدراج مفتاح ديناميكي",
+    "meas.placeLegendTitle": "إدراج مفتاح ديناميكي حي في الصفحة الحالية",
+    "meas.exportAmqtyTitle": "تصدير كميات الحصر ثنائية الأبعاد (.amqty) إلى Record أو Draft",
+    "meas.openDocFirst": "افتح مستندًا أولاً",
+  },
+  he: {
+    "meas.placeDynamicLegend": "הצב מקרא דינמי",
+    "meas.placeLegendTitle": "הצב מקרא דינמי חי בעמוד הנוכחי",
+    "meas.exportAmqtyTitle": "ייצא כמויות 2D (.amqty) עבור Record או Draft",
+    "meas.openDocFirst": "פתח מסמך תחילה",
+  },
+};
+
 function mergeLocale(
   loc: Exclude<SupportedLocale, "en">,
-  base: Record<Exclude<WaveMessageKey, WaveExtKey | PhaseCKey | Wave0931Key | Wave0932Key | Wave0933Key | Wave0934Key | Wave0935Key | Wave0936Key | Wave0937Key | Wave0938Key | Wave0939Key | Wave0940Key | Wave0941Key | Wave0942Key | Wave0943Key | Wave0944Key>, string>,
+  base: Record<Exclude<WaveMessageKey, WaveExtKey | PhaseCKey | Wave0931Key | Wave0932Key | Wave0933Key | Wave0934Key | Wave0935Key | Wave0936Key | Wave0937Key | Wave0938Key | Wave0939Key | Wave0940Key | Wave0941Key | Wave0942Key | Wave0943Key | Wave0944Key | Wave0945Key>, string>,
 ): Record<WaveMessageKey, string> {
   return {
     ...base,
@@ -6836,6 +6959,7 @@ function mergeLocale(
     ...WAVE_0942_MESSAGES[loc],
     ...WAVE_0943_MESSAGES[loc],
     ...WAVE_0944_MESSAGES[loc],
+    ...WAVE_0945_MESSAGES[loc],
   };
 }
 

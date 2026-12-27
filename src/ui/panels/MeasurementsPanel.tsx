@@ -436,17 +436,17 @@ export function MeasurementsPanel({ api }: { api: DockviewPanelApi }) {
               className="pnl-btn2 pnl-btn2--sm"
               data-testid="meas-place-legend"
               disabled={!activeDocId}
-              title={activeDocId ? "Place a live Dynamic Legend on the current page" : "Open a document first"}
+              title={activeDocId ? tr("meas.placeLegendTitle") : tr("meas.openDocFirst")}
               onClick={() => bus.emit("legend:place", { scope: "page" })}
             >
-              Place Dynamic Legend
+              {tr("meas.placeDynamicLegend")}
             </button>
             <button
               type="button"
               className="pnl-btn2 pnl-btn2--sm"
               data-testid="meas-export-amqty"
               disabled={!activeDocId || !markups?.length}
-              title={activeDocId ? "Export 2D takeoff quantities (.amqty) for Record or Draft" : "Open a document first"}
+              title={activeDocId ? tr("meas.exportAmqtyTitle") : tr("meas.openDocFirst")}
               onClick={() => {
                 if (!activeDocId) return;
                 void (async () => {

@@ -460,6 +460,11 @@ export const WAVE_EN_MESSAGES = {
   "markups.exportAmqty": "Export .amqty",
   "submittal.draftCdSet": "Draft CD Set",
   "submittal.schedulesCount": "{count} schedules",
+
+  "meas.placeDynamicLegend": "Place Dynamic Legend",
+  "meas.placeLegendTitle": "Place a live Dynamic Legend on the current page",
+  "meas.exportAmqtyTitle": "Export 2D takeoff quantities (.amqty) for Record or Draft",
+  "meas.openDocFirst": "Open a document first",
 } as const;
 
 export type WaveMessageKey = keyof typeof WAVE_EN_MESSAGES;
