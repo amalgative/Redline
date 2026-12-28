@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { Select } from "../common/Select";
 import { useSettingsStore } from "../../state/settingsStore";
 import { useSceneStore } from "../../state/sceneStore";
 import { useDocumentsStore } from "../../state/documentsStore";
@@ -414,33 +415,23 @@ export function MySignatures() {
           <div className="pnl-sig-grid">
             <label className="pnl-sig-field">
               <span className="pnl-sig-label">Style</span>
-              <select
+              <Select<SignatureTypeStyleId>
                 className="pnl-inp"
-                aria-label="Signature style"
+                ariaLabel="Signature style"
                 value={typeStyle}
-                onChange={(e) => setTypeStyle(e.target.value as SignatureTypeStyleId)}
-              >
-                {SIGNATURE_TYPE_STYLES.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
+                onChange={(v) => setTypeStyle(v)}
+                options={SIGNATURE_TYPE_STYLES.map((s) => ({ value: s.id, label: s.label }))}
+              />
             </label>
             <label className="pnl-sig-field">
               <span className="pnl-sig-label">Ink</span>
-              <select
+              <Select
                 className="pnl-inp"
-                aria-label="Ink color"
+                ariaLabel="Ink color"
                 value={inkColor}
-                onChange={(e) => setInkColor(e.target.value)}
-              >
-                {SIGNATURE_INK_COLORS.map((c) => (
-                  <option key={c.value} value={c.value}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
+                onChange={(v) => setInkColor(v)}
+                options={SIGNATURE_INK_COLORS.map((c) => ({ value: c.value, label: c.label }))}
+              />
             </label>
           </div>
         </>

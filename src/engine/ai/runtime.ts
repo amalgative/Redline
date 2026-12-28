@@ -16,6 +16,9 @@ import {
 import { runAgentTurn, type AgentTurn, type ConfirmFn } from "./agent";
 import { allProfiles, type AgentProfile } from "./profiles";
 import { isAgentAction } from "./gate";
+import { aiHost, setAiHost, type AiHost, type AiSendContext, type ChatSend } from "./aiHostRegistry";
+
+export { aiHost, setAiHost, type AiHost, type AiSendContext, type ChatSend };
 
 /**
  * What the app must supply before the AI can run, and the two entry points
@@ -39,73 +42,7 @@ import { isAgentAction } from "./gate";
  * configuring anything.
  */
 
-// ── The host seam ────────────────────────────────────────────────────────
-
-/**
- * Where a request is going.
- *
- * ⚠ **No API key.** §H1.2: the key lives in `secrets.json` and is read in Rust.
- * A key travelling through this struct would be a key in a webview-reachable
- * object, which §H1.6 gate 5 exists to prevent.
- */
-export interface AiSendContext {
-  provider: ProviderId;
-  /** The resolved endpoint, honouring any configured override. */
-  baseUrl: string;
-  /**
-   * Called with the assistant text accumulated SO FAR, as the stream arrives.
-   *
-   * ⚠ Optional, and a host that cannot stream simply never calls it — the
-   * response still resolves the same way. That is what keeps this additive: the
-   * browser build has no Tauri transport at all, and a required callback would
-   * have made every non-streaming path a special case.
-   * ⚠ The WHOLE text, not a fragment (see `Adapter.textSoFar`).
-   */
-  onText?: (soFar: string) => void;
-}
-
-/** One provider round-trip. The host owns the transport; this layer owns the shape. */
-export type ChatSend = (
-  req: ChatRequest,
-  ctx: AiSendContext,
-) => Promise<ChatResponse>;
-
-export interface AiHost {
-  send: ChatSend;
-  /**
-   * Why this host cannot serve a provider, or `null` if it can.
-   *
-   * ⚠⚠ **A host can exist and still not reach the configured provider**, which
-   * before the browser transport could not happen: there was one host and it
-   * served all six. `browserHost.ts` serves only the keyless local ones,
-   * because the others need a key and §H1.6 gate 5 forbids one in the webview.
-   * Without this seam that limit could only surface as a thrown error AFTER the
-   * user pressed Run — {@link blockingReasons} exists precisely so reasons are
-   * known before a turn starts, and a transport-shaped reason belongs in it.
-   *
-   * ⚠ Optional: a host that serves everything simply omits it.
-   */
-  unsupportedReason?: (provider: ProviderId) => string | null;
-  /**
-   * ⚠ §H1.3: shows the RESOLVED PARAMS, never the model's prose. Optional —
-   * and when it is absent, calls that need confirmation are refused with a
-   * reason saying exactly that (see {@link NO_APPROVAL_UI}), not run.
-   */
-  confirm?: ConfirmFn;
-  /** Action names the user pre-approved for this session. */
-  preApproved?: ReadonlySet<string>;
-}
-
-let installed: AiHost | null = null;
-
-/** Install (or, with `null`, remove) the transport and approval UI. */
-export function setAiHost(host: AiHost | null): void {
-  installed = host;
-}
-
-export function aiHost(): AiHost | null {
-  return installed;
-}
+// ── The host seam (re-exported from ./aiHostRegistry) ────────────────────
 
 /**
  * ⚠ Deliberately not phrased as a configuration problem. Adding an API key
@@ -146,7 +83,7 @@ export function currentAiEnv(): AiEnv {
   return {
     cfg,
     hasKey: useSecretsStore.getState().has(cfg.provider),
-    host: installed,
+    host: aiHost(),
   };
 }
 

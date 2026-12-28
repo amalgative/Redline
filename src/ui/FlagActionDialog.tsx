@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Select } from "./common/Select";
 import { useT } from "./useT";
 import { useModalEscape } from "./useModalEscape";
 import {
@@ -140,14 +141,16 @@ export function FlagActionDialog({ flag, dialogTitle, pageCount, pickedRect, onG
         <div className="modal-body">
           <label className="frow">
             <span>Action</span>
-            <select value={kind} onChange={(e) => setKind(e.target.value as FlagActionKind)}>
-              {KINDS.map((k) => (
-                <option key={k} value={k} disabled={!!FLAG_ACTION_DEFERRED[k]}>
-                  {FLAG_ACTION_LABELS[k]}
-                  {FLAG_ACTION_DEFERRED[k] ? " — not available" : ""}
-                </option>
-              ))}
-            </select>
+            <Select<FlagActionKind>
+              value={kind}
+              ariaLabel="Action"
+              onChange={(v) => setKind(v)}
+              options={KINDS.map((k) => ({
+                value: k,
+                disabled: !!FLAG_ACTION_DEFERRED[k],
+                label: `${FLAG_ACTION_LABELS[k]}${FLAG_ACTION_DEFERRED[k] ? " — not available" : ""}`,
+              }))}
+            />
           </label>
 
           {deferred && <p className="hint">{deferred}</p>}
@@ -166,12 +169,17 @@ export function FlagActionDialog({ flag, dialogTitle, pageCount, pickedRect, onG
               </label>
               <label className="frow">
                 <span>Scale</span>
-                <select value={zoom} onChange={(e) => setZoom(e.target.value as typeof zoom)}>
-                  <option value="inherit">Inherit Zoom</option>
-                  <option value="fitPage">Fit Page</option>
-                  <option value="actualSize">Actual Size</option>
-                  <option value="fitWidth">Fit Width</option>
-                </select>
+                <Select<typeof zoom>
+                  value={zoom}
+                  ariaLabel="Scale"
+                  onChange={(v) => setZoom(v)}
+                  options={[
+                    { value: "inherit", label: "Inherit Zoom" },
+                    { value: "fitPage", label: "Fit Page" },
+                    { value: "actualSize", label: "Actual Size" },
+                    { value: "fitWidth", label: "Fit Width" },
+                  ]}
+                />
               </label>
               <p className="hint">Jumps to the target page within this document.</p>
             </>
@@ -181,12 +189,16 @@ export function FlagActionDialog({ flag, dialogTitle, pageCount, pickedRect, onG
             <>
               <label className="frow">
                 <span>Place</span>
-                <select value={place} onChange={(e) => setPlace(e.target.value)} disabled={!places.length}>
-                  <option value="">{places.length ? "Choose a Place…" : "No Places defined"}</option>
-                  {places.map((p) => (
-                    <option key={p.id} value={p.name}>{p.name}</option>
-                  ))}
-                </select>
+                <Select
+                  value={place}
+                  ariaLabel="Place"
+                  disabled={!places.length}
+                  onChange={(v) => setPlace(v)}
+                  options={[
+                    { value: "", label: places.length ? "Choose a Place…" : "No Places defined" },
+                    ...places.map((p) => ({ value: p.name, label: p.name })),
+                  ]}
+                />
               </label>
               <p className="hint">
                 {places.length
@@ -200,12 +212,16 @@ export function FlagActionDialog({ flag, dialogTitle, pageCount, pickedRect, onG
             <>
               <label className="frow">
                 <span>Space</span>
-                <select value={space} onChange={(e) => setSpace(e.target.value)} disabled={!spaces.length}>
-                  <option value="">{spaces.length ? "Choose a Space…" : "No Spaces defined"}</option>
-                  {spaces.map((s) => (
-                    <option key={s.id} value={s.name}>{s.name}</option>
-                  ))}
-                </select>
+                <Select
+                  value={space}
+                  ariaLabel="Space"
+                  disabled={!spaces.length}
+                  onChange={(v) => setSpace(v)}
+                  options={[
+                    { value: "", label: spaces.length ? "Choose a Space…" : "No Spaces defined" },
+                    ...spaces.map((s) => ({ value: s.name, label: s.name })),
+                  ]}
+                />
               </label>
               <p className="hint">
                 {spaces.length

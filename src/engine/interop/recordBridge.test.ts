@@ -1,5 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { devDir, siblingRepo } from "../testing/devDir.ts";
 import type { Markup } from "../scene/markup.ts";
 import {
   RECORD_BLOBREF_SCHEMA,
@@ -225,4 +229,39 @@ test("pushRecordPromotionToServer emits valid Record v0.2.19 event-log union env
   );
   assert.equal(disabled.ok, false);
   if (!disabled.ok) assert.equal(disabled.status, 503);
+});
+
+test("buildRecordJobDeepLink URLs parse cleanly through Amalgative Record parseInboundDeepLink when sibling is present", async (t) => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const recordRepo = siblingRepo(devDir(join(here, "../../../..")), ["Amalgative Record", "amalgative_record"]);
+  if (!recordRepo) {
+    t.skip("Amalgative Record sibling checkout absent");
+    return;
+  }
+  const serverClientPath = join(recordRepo, "src", "ipc", "server-client.ts");
+  if (!existsSync(serverClientPath)) {
+    t.skip("Record src/ipc/server-client.ts absent");
+    return;
+  }
+  const src = readFileSync(serverClientPath, "utf8");
+  assert.match(src, /export function parseInboundDeepLink\s*\(/, "Record must export parseInboundDeepLink");
+  const mod = (await import(`file://${serverClientPath}`)) as {
+    parseInboundDeepLink: (search: string) => { kind: string; id: string; label?: string } | null;
+  };
+  const links = buildRecordJobDeepLink("job-42", {
+    server: "https://srv.example",
+    label: "Oak St",
+  });
+  for (const [name, url, expectLabel] of [
+    ["appUrl", links.appUrl, true],
+    ["universalUrl", links.universalUrl, false],
+    ["webOpenUrl", links.webOpenUrl, true],
+  ] as const) {
+    const q = url.slice(url.indexOf("?"));
+    const parsed = mod.parseInboundDeepLink(q);
+    assert.ok(parsed, `${name} should parse through Record parseInboundDeepLink: ${url}`);
+    assert.equal(parsed.kind, "record_job", `${name} kind`);
+    assert.equal(parsed.id, "job-42", `${name} id`);
+    if (expectLabel) assert.equal(parsed.label, "Oak St", `${name} label`);
+  }
 });

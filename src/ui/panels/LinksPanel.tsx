@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Select } from "../common/Select";
 import { useT } from "../useT";
 import { PanelTitle } from "./PanelTitle";
 import { revealOnPage } from "../../engine/viewport/revealOnPage";
@@ -990,29 +991,31 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
   const autoLinkDrawer = (
     <div className="pnl-autolink">
       <div className="pnl-toolbar">
-        <select
+        <Select<AutoLinkScopeKind>
           className="pnl-search-scope"
-          aria-label="Auto-link scope"
+          ariaLabel="Auto-link scope"
           value={autoScope}
           disabled={scanning}
-          onChange={(e) => {
-            const next = e.target.value as AutoLinkScopeKind;
+          onChange={(next) => {
             setAutoScope(next);
             setPreviewLinks(null);
             if (next === "folder" && !autoFolderPath) {
               void pickFolder().then((p) => { if (p) setAutoFolderPath(p); });
             }
           }}
-        >
-          {activeDocId && <option value="document">Current Document</option>}
-          {useDocumentsStore.getState().documents.length > 0 && (
-            <option value="open">All Open Documents ({useDocumentsStore.getState().documents.length})</option>
-          )}
-          <option value="set" disabled={!activeSet?.entries.length}>
-            Active Set{activeSet?.entries.length ? ` (${activeSet.entries.length})` : ""}
-          </option>
-          <option value="folder">Folder…</option>
-        </select>
+          options={[
+            ...(activeDocId ? [{ value: "document" as const, label: "Current Document" }] : []),
+            ...(useDocumentsStore.getState().documents.length > 0
+              ? [{ value: "open" as const, label: `All Open Documents (${useDocumentsStore.getState().documents.length})` }]
+              : []),
+            {
+              value: "set" as const,
+              disabled: !activeSet?.entries.length,
+              label: `Active Set${activeSet?.entries.length ? ` (${activeSet.entries.length})` : ""}`,
+            },
+            { value: "folder" as const, label: "Folder…" },
+          ]}
+        />
         {autoScope === "folder" && (
           <button
             type="button"

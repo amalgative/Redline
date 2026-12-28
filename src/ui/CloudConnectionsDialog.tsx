@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Select } from "./common/Select";
 import { useT } from "./useT";
 import { newId } from "../engine/scene/markup";
 import { useSettingsStore } from "../state/settingsStore";
@@ -199,13 +200,12 @@ export function CloudConnectionsDialog({ open, onClose, onSelectConnection }: Pr
           </label>
           <label className="frow">
             <span>Provider</span>
-            <select value={kind} onChange={(e) => setKind(e.target.value as CloudProviderKind)}>
-              {KINDS.map((k) => (
-                <option key={k} value={k}>
-                  {CLOUD_PROVIDER_LABELS[k]}
-                </option>
-              ))}
-            </select>
+            <Select<CloudProviderKind>
+              ariaLabel="Provider"
+              value={kind}
+              onChange={(v) => setKind(v)}
+              options={KINDS.map((k) => ({ value: k, label: CLOUD_PROVIDER_LABELS[k] }))}
+            />
           </label>
 
           {(kind === "webdav" || kind === "s3" || kind === "onedrive" || kind === "box" || kind === "procore" || kind === "acc" || kind === "projectwise") && (

@@ -17,7 +17,6 @@ import { componentsToHex } from "../bookmarks/outlineColor";
 import { MARKUPS_ATTACHMENT, parseMarkupsPayload, type MarkupsPayload } from "../export/pdf/payloadData";
 import { markupsAttachmentContent, type PdfJsAttachments } from "../documents/markupsAttachment";
 import { ALL_ALLOWED, permissionsFromPdfJs, type Permissions } from "../security/permissions";
-import { decryptPdfBytes } from "../security/decryptPdf";
 import { isEncryptedPdf } from "../documents/encryption";
 import {
   pointsFromOperatorList,
@@ -739,6 +738,7 @@ export class PdfJsRenderer implements PdfRenderer {
     );
     if (!content && this.raw && this.encrypted) {
       try {
+        const { decryptPdfBytes } = await import("../security/decryptPdf");
         const dec = await decryptPdfBytes(this.raw, this.openPassword ?? "");
         const files = await readEmbeddedFiles(dec.bytes);
         content = files?.get(MARKUPS_ATTACHMENT);

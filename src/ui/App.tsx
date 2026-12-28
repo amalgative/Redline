@@ -11,8 +11,6 @@ import { MenuBar } from "./MenuBar";
 import { PropertiesBar } from "./PropertiesBar";
 import { StatusBar } from "./StatusBar";
 import { ACTIVITY_PANELS, isPanelEnabled } from "./panels/activityPanels";
-import { adviseCommitBefore } from "../engine/version/cadence";
-import { versionStoreFor } from "../engine/version/amedStore";
 import { BottomSheet } from "./panels/BottomSheet";
 import { ShellContext, type ComparePrefill, type PanelId, type ShellApi } from "./shell/ShellContext";
 import {
@@ -89,7 +87,7 @@ const LegendDialog = lazy(() => import("./LegendDialog").then((m) => ({ default:
 const QuantityLinkDialog = lazy(() => import("./QuantityLinkDialog").then((m) => ({ default: m.QuantityLinkDialog })));
 const SendToSequenceDialog = lazy(() => import("./SendToSequenceDialog").then((m) => ({ default: m.SendToSequenceDialog })));
 import type { SendToSequenceInitial } from "./SendToSequenceDialog";
-import { consumeCollabHandoffFromWindow, parseCollabHandoffUrl, setPendingCollabHandoff, type CollabHandoffTarget } from "../engine/interop/collabHandoff";
+import type { CollabHandoffTarget } from "../engine/interop/collabHandoff";
 const FormResponseExportDialog = lazy(() =>
   import("./FormResponseExportDialog").then((m) => ({ default: m.FormResponseExportDialog })),
 );
@@ -259,7 +257,7 @@ const SignDocumentDialog = lazy(() => import("./SignDocumentDialog").then((m) =>
 const ManageDigitalIdsDialog = lazy(() => import("./ManageDigitalIdsDialog").then((m) => ({ default: m.ManageDigitalIdsDialog })));
 import { SignatureBanner } from "./SignatureBanner";
 import { askPassword, usePasswordStore } from "../state/passwordStore";
-import { setAiHost } from "../engine/ai/runtime";
+import { setAiHost } from "../engine/ai/aiHostRegistry";
 import { useAppStore } from "../state/store";
 import { useLayoutStore } from "../state/layoutStore";
 import { useFormsUiStore } from "../state/formsUiStore";
@@ -1190,8 +1188,8 @@ export default function App() {
         if (w.__amed) w.__amed.collab = useCollabStore;
       });
       void import("../state/aiPanelStore").then(({ useAiPanelStore }) => {
-        const w = window as unknown as { __AMED__?: Record<string, unknown> };
-        if (w.__AMED__) w.__AMED__.aiPanel = useAiPanelStore;
+        const w = window as unknown as { __amed?: Record<string, unknown> };
+        if (w.__amed) w.__amed.aiPanel = useAiPanelStore;
       });
     }
   }, []);
@@ -3383,52 +3381,58 @@ export default function App() {
   useEffect(() => {
     if (isPopout) return;
     let cancelled = false;
-    const openAll = (paths: readonly string[]) => {
+    const openAll = async (paths: readonly string[]) => {
       for (const p of paths) {
         if (cancelled) continue;
-        const handoff = parseCollabHandoffUrl(p);
-        if (handoff) {
-          if (handoff.kind === "connect") {
-            const normalized = handoff.server.trim().replace(/\/+$/, "");
-            if (normalized) {
-              useSettingsStore.getState().update((s) => ({
-                ...s,
-                collab: {
-                  ...s.collab,
-                  pairedServers: [...new Set([normalized, ...(s.collab.pairedServers ?? [])])],
-                },
-              }));
-              void import("../state/serverAuthStore").then(({ checkServerInfo }) => checkServerInfo(normalized));
-              setNotice(`Paired Amalgative Server: ${normalized}`);
+        const looksLikeHandoff = /^amalgative(-redline)?:\/\//i.test(p) || p.includes("/open/resource");
+        if (looksLikeHandoff) {
+          const { parseCollabHandoffUrl, setPendingCollabHandoff } = await import("../engine/interop/collabHandoff");
+          const handoff = parseCollabHandoffUrl(p);
+          if (handoff) {
+            if (handoff.kind === "connect") {
+              const normalized = handoff.server.trim().replace(/\/+$/, "");
+              if (normalized) {
+                useSettingsStore.getState().update((s) => ({
+                  ...s,
+                  collab: {
+                    ...s.collab,
+                    pairedServers: [...new Set([normalized, ...(s.collab.pairedServers ?? [])])],
+                  },
+                }));
+                void import("../state/serverAuthStore").then(({ checkServerInfo }) => checkServerInfo(normalized));
+                setNotice(`Paired Amalgative Server: ${normalized}`);
+              }
+              handoffRef.current = { ...handoff, server: normalized };
+              setPendingCollabHandoff({ ...handoff, server: normalized });
+              bus.emit("panel:open", { id: "collaboration" });
+              bus.emit("collab:handoff", { ...handoff, server: normalized });
+            } else if (handoff.kind === "sign") {
+              if (handoff.server && handoff.code) setPendingCollabHandoff(handoff);
+              bus.emit("sigreq:open", {
+                reqId: handoff.reqId,
+                signerEmail: handoff.signer,
+                signerToken: handoff.token,
+                server: handoff.server || undefined,
+                code: handoff.code || undefined,
+                fileId: handoff.fileId,
+                recordJobId: handoff.recordJobId,
+                recordWorkspace: handoff.recordWorkspace,
+              });
+            } else if (handoff.kind === "punch" && (!handoff.server || !handoff.code)) {
+              bus.emit("panel:open", { id: "flags" });
+              const active = useDocumentsStore.getState().activeDocId;
+              if (active && handoff.page !== undefined) useDocumentsStore.getState().setCurrentPage(active, handoff.page);
+              if (active && handoff.markupId) useSceneStore.getState().setSelection(active, [handoff.markupId]);
+            } else {
+              handoffRef.current = handoff;
+              setPendingCollabHandoff(handoff);
+              bus.emit("panel:open", { id: "collaboration" });
+              bus.emit("collab:handoff", handoff);
             }
-            handoffRef.current = { ...handoff, server: normalized };
-            setPendingCollabHandoff({ ...handoff, server: normalized });
-            bus.emit("panel:open", { id: "collaboration" });
-            bus.emit("collab:handoff", { ...handoff, server: normalized });
-          } else if (handoff.kind === "sign") {
-            if (handoff.server && handoff.code) setPendingCollabHandoff(handoff);
-            bus.emit("sigreq:open", {
-              reqId: handoff.reqId,
-              signerEmail: handoff.signer,
-              signerToken: handoff.token,
-              server: handoff.server || undefined,
-              code: handoff.code || undefined,
-              fileId: handoff.fileId,
-              recordJobId: handoff.recordJobId,
-              recordWorkspace: handoff.recordWorkspace,
-            });
-          } else if (handoff.kind === "punch" && (!handoff.server || !handoff.code)) {
-            bus.emit("panel:open", { id: "flags" });
-            const active = useDocumentsStore.getState().activeDocId;
-            if (active && handoff.page !== undefined) useDocumentsStore.getState().setCurrentPage(active, handoff.page);
-            if (active && handoff.markupId) useSceneStore.getState().setSelection(active, [handoff.markupId]);
-          } else {
-            handoffRef.current = handoff;
-            setPendingCollabHandoff(handoff);
-            bus.emit("panel:open", { id: "collaboration" });
-            bus.emit("collab:handoff", handoff);
+            continue;
           }
-        } else if (/\.amtc$/i.test(p)) {
+        }
+        if (/\.amtc$/i.test(p)) {
           void importAmtcPath(p);
         } else {
           void openPath(p);
@@ -5033,6 +5037,10 @@ export default function App() {
           const doc = useDocumentsStore.getState().documents.find((d) => d.id === id);
           const rt = id ? docRegistry.get(id) : null;
           if (id && doc?.amedPath && rt) {
+            const [{ versionStoreFor }, { adviseCommitBefore }] = await Promise.all([
+              import("../engine/version/amedStore"),
+              import("../engine/version/cadence"),
+            ]);
             const store = versionStoreFor(doc.amedPath);
             const markups = sceneOf(useSceneStore.getState(), id).markups;
             /**
@@ -5217,51 +5225,54 @@ export default function App() {
     addEmptyPanel(api, s.layout, uiScale);
     // Open the configured startup drawer (once settings have also loaded).
     tryOpenStartupPanel();
-    const handoff = handoffRef.current ?? consumeCollabHandoffFromWindow();
-    if (handoff) {
-      if (handoff.kind === "connect") {
-        const normalized = handoff.server.trim().replace(/\/+$/, "");
-        if (normalized) {
-          useSettingsStore.getState().update((s) => ({
-            ...s,
-            collab: {
-              ...s.collab,
-              pairedServers: [...new Set([normalized, ...(s.collab.pairedServers ?? [])])],
-            },
-          }));
-          void import("../state/serverAuthStore").then(({ checkServerInfo }) => checkServerInfo(normalized));
+    if (handoffRef.current || (typeof window !== "undefined" && window.location.search.length > 1)) {
+      void import("../engine/interop/collabHandoff").then(({ consumeCollabHandoffFromWindow, setPendingCollabHandoff }) => {
+        const handoff = handoffRef.current ?? consumeCollabHandoffFromWindow();
+        if (!handoff) return;
+        if (handoff.kind === "connect") {
+          const normalized = handoff.server.trim().replace(/\/+$/, "");
+          if (normalized) {
+            useSettingsStore.getState().update((s) => ({
+              ...s,
+              collab: {
+                ...s.collab,
+                pairedServers: [...new Set([normalized, ...(s.collab.pairedServers ?? [])])],
+              },
+            }));
+            void import("../state/serverAuthStore").then(({ checkServerInfo }) => checkServerInfo(normalized));
+          }
+          const nextHandoff = { ...handoff, server: normalized };
+          handoffRef.current = nextHandoff;
+          setPendingCollabHandoff(nextHandoff);
+          if (!api.getPanel("collaboration")) togglePanel("collaboration");
+          else api.getPanel("collaboration")!.api.setActive();
+          bus.emit("collab:handoff", nextHandoff);
+        } else if (handoff.kind === "sign") {
+          if (handoff.server && handoff.code) setPendingCollabHandoff(handoff);
+          bus.emit("sigreq:open", {
+            reqId: handoff.reqId,
+            signerEmail: handoff.signer,
+            signerToken: handoff.token,
+            server: handoff.server || undefined,
+            code: handoff.code || undefined,
+            fileId: handoff.fileId,
+            recordJobId: handoff.recordJobId,
+            recordWorkspace: handoff.recordWorkspace,
+          });
+        } else if (handoff.kind === "punch" && (!handoff.server || !handoff.code)) {
+          if (!api.getPanel("flags")) togglePanel("flags");
+          else api.getPanel("flags")!.api.setActive();
+          const active = useDocumentsStore.getState().activeDocId;
+          if (active && handoff.page !== undefined) useDocumentsStore.getState().setCurrentPage(active, handoff.page);
+          if (active && handoff.markupId) useSceneStore.getState().setSelection(active, [handoff.markupId]);
+        } else {
+          handoffRef.current = handoff;
+          setPendingCollabHandoff(handoff);
+          if (!api.getPanel("collaboration")) togglePanel("collaboration");
+          else api.getPanel("collaboration")!.api.setActive();
+          bus.emit("collab:handoff", handoff);
         }
-        const nextHandoff = { ...handoff, server: normalized };
-        handoffRef.current = nextHandoff;
-        setPendingCollabHandoff(nextHandoff);
-        if (!api.getPanel("collaboration")) togglePanel("collaboration");
-        else api.getPanel("collaboration")!.api.setActive();
-        bus.emit("collab:handoff", nextHandoff);
-      } else if (handoff.kind === "sign") {
-        if (handoff.server && handoff.code) setPendingCollabHandoff(handoff);
-        bus.emit("sigreq:open", {
-          reqId: handoff.reqId,
-          signerEmail: handoff.signer,
-          signerToken: handoff.token,
-          server: handoff.server || undefined,
-          code: handoff.code || undefined,
-          fileId: handoff.fileId,
-          recordJobId: handoff.recordJobId,
-          recordWorkspace: handoff.recordWorkspace,
-        });
-      } else if (handoff.kind === "punch" && (!handoff.server || !handoff.code)) {
-        if (!api.getPanel("flags")) togglePanel("flags");
-        else api.getPanel("flags")!.api.setActive();
-        const active = useDocumentsStore.getState().activeDocId;
-        if (active && handoff.page !== undefined) useDocumentsStore.getState().setCurrentPage(active, handoff.page);
-        if (active && handoff.markupId) useSceneStore.getState().setSelection(active, [handoff.markupId]);
-      } else {
-        handoffRef.current = handoff;
-        setPendingCollabHandoff(handoff);
-        if (!api.getPanel("collaboration")) togglePanel("collaboration");
-        else api.getPanel("collaboration")!.api.setActive();
-        bus.emit("collab:handoff", handoff);
-      }
+      });
     }
 
     // dockview's active viewport panel is the single source of truth for the

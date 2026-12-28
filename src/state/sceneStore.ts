@@ -3,7 +3,7 @@ import type { Markup, MarkupId, MarkupType } from "../engine/scene/markup";
 import type { MarkupFormat } from "../engine/scene/format";
 import type { CustomTool } from "../engine/settings/schema";
 import { defaultLayers, type Layer, type LayerId } from "../engine/scene/layer";
-import { getSymbol } from "../engine/symbols/symbols";
+import { lookupSymbolMeta } from "../engine/symbols/symbolLookup";
 
 /**
  * The active tool. Beyond Select + the markup-drawing tools, this includes the
@@ -280,7 +280,7 @@ export const useSceneStore = create<SceneStore>((set) => ({
 
   // Picking a plain symbol clears any armed group stamp, and vice-versa.
   setActiveSymbol: (id) => {
-    const def = getSymbol(id);
+    const def = lookupSymbolMeta(id);
     set({
       activeSymbolId: id,
       activeSymbolLabel: def?.hasLabel ? (def.defaultLabel ?? "") : null,
@@ -288,6 +288,17 @@ export const useSceneStore = create<SceneStore>((set) => ({
       activeStampGroup: null,
       activeTool: "stamp",
     });
+    if (def === undefined) {
+      void import("../engine/symbols/symbols").then(({ getSymbol }) => {
+        const loaded = getSymbol(id);
+        if (loaded && useSceneStore.getState().activeSymbolId === id) {
+          set({
+            activeSymbolLabel: loaded.hasLabel ? (loaded.defaultLabel ?? "") : null,
+            activeSymbolAutoIncrement: !!loaded.autoIncrement,
+          });
+        }
+      });
+    }
   },
   setActiveSymbolLabel: (activeSymbolLabel) => set({ activeSymbolLabel }),
   setActiveSymbolAutoIncrement: (activeSymbolAutoIncrement) => set({ activeSymbolAutoIncrement }),

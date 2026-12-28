@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Select } from "./common/Select";
 import {
   buildSigningAuditCertificatePdf,
   createSignatureRequest,
@@ -534,14 +535,17 @@ export function SignatureRequestDialog({
               </label>
               <label className="frow">
                 <span>Routing Order</span>
-                <select
-                  value={routingOrder}
-                  data-testid="sigreq-routing-select"
-                  onChange={(e) => setRoutingOrder(e.target.value as RoutingOrder)}
-                >
-                  <option value="sequential">Sequential (one after another)</option>
-                  <option value="parallel">Parallel (all at once)</option>
-                </select>
+                <span data-testid="sigreq-routing-select">
+                  <Select<RoutingOrder>
+                    ariaLabel="Routing Order"
+                    value={routingOrder}
+                    onChange={(v) => setRoutingOrder(v)}
+                    options={[
+                      { value: "sequential", label: "Sequential (one after another)" },
+                      { value: "parallel", label: "Parallel (all at once)" },
+                    ]}
+                  />
+                </span>
               </label>
 
               <div className="sigreq-card">
@@ -615,18 +619,17 @@ export function SignatureRequestDialog({
                   {widgets.map((w) => (
                     <div className="sigreq-row" key={w.fieldName}>
                       <span>{w.fieldName} (p.{w.page + 1})</span>
-                      <select
+                      <Select
+                        ariaLabel={`Assign ${w.fieldName}`}
                         value={String(fieldAssign[w.fieldName] ?? 0)}
-                        onChange={(e) =>
-                          setFieldAssign((p) => ({ ...p, [w.fieldName]: Number(e.target.value) || 0 }))
+                        onChange={(v) =>
+                          setFieldAssign((p) => ({ ...p, [w.fieldName]: Number(v) || 0 }))
                         }
-                      >
-                        {signers.map((s, i) => (
-                          <option key={i} value={String(i)}>
-                            {s.name.trim() || `Signer ${i + 1}`}
-                          </option>
-                        ))}
-                      </select>
+                        options={signers.map((s, i) => ({
+                          value: String(i),
+                          label: s.name.trim() || `Signer ${i + 1}`,
+                        }))}
+                      />
                     </div>
                   ))}
                 </div>

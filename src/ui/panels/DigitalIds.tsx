@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Select } from "../common/Select";
 import { bus } from "../../ipc/bus";
 import { pickBrowserFiles } from "../../ipc/browserFiles";
 import {
@@ -629,12 +630,17 @@ export function DigitalIds() {
                   value={pass}
                   onChange={(e) => setPass(e.target.value)}
                 />
-                <select aria-label="Sign or certify" value={certify} onChange={(e) => setCertify(e.target.value)}>
-                  <option value="">Sign</option>
-                  <option value="no-changes">Certify — no further changes</option>
-                  <option value="form-fill">Certify — allow form filling</option>
-                  <option value="form-fill-and-annotate">Certify — allow form filling and markup</option>
-                </select>
+                <Select
+                  ariaLabel="Sign or certify"
+                  value={certify}
+                  onChange={(v) => setCertify(v)}
+                  options={[
+                    { value: "", label: "Sign" },
+                    { value: "no-changes", label: "Certify — no further changes" },
+                    { value: "form-fill", label: "Certify — allow form filling" },
+                    { value: "form-fill-and-annotate", label: "Certify — allow form filling and markup" },
+                  ]}
+                />
                 <button
                   type="button"
                   className="tool"
@@ -896,30 +902,30 @@ export function DigitalIds() {
                   </label>
                   <label className="frow">
                     <span>Graphic / Seal</span>
-                    <select
+                    <Select
+                      ariaLabel="Graphic / Seal"
                       value={tplDraft.graphicId}
-                      onChange={(e) => setTplDraft((d) => ({ ...d, graphicId: e.target.value }))}
-                    >
-                      <option value="">None (text only)</option>
-                      {savedGraphics.map((g) => (
-                        <option key={g.id} value={g.id}>
-                          {g.label}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(v) => setTplDraft((d) => ({ ...d, graphicId: v }))}
+                      options={[
+                        { value: "", label: "None (text only)" },
+                        ...savedGraphics.map((g) => ({ value: g.id, label: g.label })),
+                      ]}
+                    />
                   </label>
                   {tplDraft.graphicId && (
                     <label className="frow">
                       <span>Graphic layout</span>
-                      <select
+                      <Select<GraphicLayout>
+                        ariaLabel="Graphic layout"
                         value={tplDraft.graphicLayout}
-                        onChange={(e) => setTplDraft((d) => ({ ...d, graphicLayout: e.target.value as GraphicLayout }))}
-                      >
-                        <option value="left">Graphic left</option>
-                        <option value="top">Graphic above</option>
-                        <option value="background">Watermark behind</option>
-                        <option value="only">Graphic only</option>
-                      </select>
+                        onChange={(v) => setTplDraft((d) => ({ ...d, graphicLayout: v }))}
+                        options={[
+                          { value: "left", label: "Graphic left" },
+                          { value: "top", label: "Graphic above" },
+                          { value: "background", label: "Watermark behind" },
+                          { value: "only", label: "Graphic only" },
+                        ]}
+                      />
                     </label>
                   )}
                   <div className="pnl-row-wrap">

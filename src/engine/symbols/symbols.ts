@@ -9,6 +9,8 @@
  * switch). Radii are a fraction of the box's short side so circles stay round.
  */
 
+import { registerSymbolLookup } from "./symbolLookup";
+
 export type SymGroup =
   | "callout"
   | "structural"
@@ -873,6 +875,7 @@ export const SYMBOLS: SymbolDef[] = [
 
 const BY_ID = new Map(SYMBOLS.map((s) => [s.id, s]));
 export const getSymbol = (id: string): SymbolDef | undefined => BY_ID.get(id);
+registerSymbolLookup(getSymbol);
 
 export const SYMBOL_GROUPS: { group: SymGroup; label: string }[] = [
   { group: "callout", label: "Callouts" },

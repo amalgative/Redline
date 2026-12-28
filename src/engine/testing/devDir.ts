@@ -157,6 +157,9 @@ export function siblingRepo(dev: string, names: readonly string[]): string | nul
  * @param self this repo's root; compared by real path, so a symlinked checkout
  *   is still recognised as itself
  */
+/** Sibling repos archived into another product (skip fetch/gate checks). */
+const ARCHIVED_SIBLINGS = new Set(["amalgative build", "amalgative_build", "amalgative-build"]);
+
 export function amalgativeSiblings(dev: string, self: string): string[] {
   if (!existsSync(dev)) return [];
   let selfReal: string;
@@ -166,7 +169,7 @@ export function amalgativeSiblings(dev: string, self: string): string[] {
     selfReal = self;
   }
   return readdirSync(dev, { withFileTypes: true })
-    .filter((d) => /^amalgative/i.test(d.name))
+    .filter((d) => /^amalgative/i.test(d.name) && !ARCHIVED_SIBLINGS.has(d.name.toLowerCase()))
     .filter((d) => {
       const p = join(dev, d.name);
       try {

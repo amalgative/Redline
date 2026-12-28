@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Select } from "../common/Select";
 import { useSettingsStore } from "../../state/settingsStore";
 import { checkServerAuthConfig, checkServerInfo, tokenForServer, useServerAuthStore } from "../../state/serverAuthStore";
 import { describeCloudCapabilities, fetchMySpaces, isServerServiceEnabled, normalizeMySpaces, type MySpacesResponse } from "../../ipc/serverAuthClient";
@@ -1508,21 +1509,22 @@ export function CollabPanel() {
                       value={inviteDrafts[proj.id] ?? ""}
                       onChange={(e) => setInviteDrafts((prev) => ({ ...prev, [proj.id]: e.target.value }))}
                     />
-                    <select
+                    <Select<"member" | "viewer" | "owner">
                       className="pnl-inp"
-                      aria-label={`Role for ${proj.name} invite`}
+                      ariaLabel={`Role for ${proj.name} invite`}
                       value={inviteRoles[proj.id] ?? "member"}
-                      onChange={(e) =>
+                      onChange={(v) =>
                         setInviteRoles((prev) => ({
                           ...prev,
-                          [proj.id]: e.target.value as "member" | "viewer" | "owner",
+                          [proj.id]: v,
                         }))
                       }
-                    >
-                      <option value="member">Member</option>
-                      <option value="viewer">Viewer</option>
-                      <option value="owner">Owner</option>
-                    </select>
+                      options={[
+                        { value: "member", label: "Member" },
+                        { value: "viewer", label: "Viewer" },
+                        { value: "owner", label: "Owner" },
+                      ]}
+                    />
                     <button
                       type="button"
                       className="pnl-btn2 pnl-btn2--sm"

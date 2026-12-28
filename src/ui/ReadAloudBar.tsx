@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Select } from "./common/Select";
 import {
   loadReadingOrderForPage,
   pauseOrResumeReadAloud,
@@ -150,35 +151,26 @@ export function ReadAloudBar() {
 
         <label className="read-aloud-field">
           <span>{t("raloud.speed")}</span>
-          <select
-            aria-label={t("raloud.speedLabel")}
-            value={st.rate}
-            onChange={(e) => setReadAloudRate(Number(e.target.value))}
-          >
-            {RATES.map((r) => (
-              <option key={r} value={r}>
-                {r}×
-              </option>
-            ))}
-          </select>
+          <Select
+            ariaLabel={t("raloud.speedLabel")}
+            value={String(st.rate)}
+            onChange={(v) => setReadAloudRate(Number(v))}
+            options={RATES.map((r) => ({ value: String(r), label: `${r}×` }))}
+          />
         </label>
 
         {voices.length > 0 && (
           <label className="read-aloud-field">
             <span>{t("raloud.voice")}</span>
-            <select
-              aria-label={t("raloud.voiceLabel")}
+            <Select
+              ariaLabel={t("raloud.voiceLabel")}
               value={st.voiceURI}
-              onChange={(e) => setReadAloudVoice(e.target.value)}
-              style={{ maxWidth: 160 }}
-            >
-              <option value="">{t("raloud.defaultVoice")}</option>
-              {voices.map((v) => (
-                <option key={v.voiceURI} value={v.voiceURI}>
-                  {v.name} ({v.lang})
-                </option>
-              ))}
-            </select>
+              onChange={(v) => setReadAloudVoice(v)}
+              options={[
+                { value: "", label: t("raloud.defaultVoice") },
+                ...voices.map((v) => ({ value: v.voiceURI, label: `${v.name} (${v.lang})` })),
+              ]}
+            />
           </label>
         )}
 

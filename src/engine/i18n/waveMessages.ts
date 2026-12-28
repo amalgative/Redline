@@ -6937,9 +6937,172 @@ const WAVE_0945_MESSAGES: Record<Exclude<SupportedLocale, "en">, Record<Wave0945
   },
 };
 
+type Wave0946Key =
+  | "punch.allStatuses"
+  | "punch.allTrades"
+  | "punch.priorityLow"
+  | "punch.priorityMedium"
+  | "punch.priorityHigh"
+  | "punch.priorityCritical";
+
+const WAVE_0946_MESSAGES: Record<Exclude<SupportedLocale, "en">, Record<Wave0946Key, string>> = {
+  es: {
+    "punch.allStatuses": "Todos los estados ({count})",
+    "punch.allTrades": "Todos los oficios",
+    "punch.priorityLow": "Baja",
+    "punch.priorityMedium": "Media",
+    "punch.priorityHigh": "Alta",
+    "punch.priorityCritical": "Crítica",
+  },
+  fr: {
+    "punch.allStatuses": "Tous les statuts ({count})",
+    "punch.allTrades": "Tous les corps d’état",
+    "punch.priorityLow": "Faible",
+    "punch.priorityMedium": "Moyenne",
+    "punch.priorityHigh": "Élevée",
+    "punch.priorityCritical": "Critique",
+  },
+  de: {
+    "punch.allStatuses": "Alle Status ({count})",
+    "punch.allTrades": "Alle Gewerke",
+    "punch.priorityLow": "Niedrig",
+    "punch.priorityMedium": "Mittel",
+    "punch.priorityHigh": "Hoch",
+    "punch.priorityCritical": "Kritisch",
+  },
+  pt: {
+    "punch.allStatuses": "Todos os status ({count})",
+    "punch.allTrades": "Todas as especialidades",
+    "punch.priorityLow": "Baixa",
+    "punch.priorityMedium": "Média",
+    "punch.priorityHigh": "Alta",
+    "punch.priorityCritical": "Crítica",
+  },
+  "zh-CN": {
+    "punch.allStatuses": "全部状态 ({count})",
+    "punch.allTrades": "全部专业",
+    "punch.priorityLow": "低",
+    "punch.priorityMedium": "中",
+    "punch.priorityHigh": "高",
+    "punch.priorityCritical": "严重",
+  },
+  "zh-TW": {
+    "punch.allStatuses": "全部狀態 ({count})",
+    "punch.allTrades": "全部工種",
+    "punch.priorityLow": "低",
+    "punch.priorityMedium": "中",
+    "punch.priorityHigh": "高",
+    "punch.priorityCritical": "嚴重",
+  },
+  ja: {
+    "punch.allStatuses": "すべてのステータス ({count})",
+    "punch.allTrades": "すべての工種",
+    "punch.priorityLow": "低",
+    "punch.priorityMedium": "中",
+    "punch.priorityHigh": "高",
+    "punch.priorityCritical": "緊急",
+  },
+  ko: {
+    "punch.allStatuses": "모든 상태 ({count})",
+    "punch.allTrades": "모든 공종",
+    "punch.priorityLow": "낮음",
+    "punch.priorityMedium": "보통",
+    "punch.priorityHigh": "높음",
+    "punch.priorityCritical": "긴급",
+  },
+  it: {
+    "punch.allStatuses": "Tutti gli stati ({count})",
+    "punch.allTrades": "Tutte le lavorazioni",
+    "punch.priorityLow": "Bassa",
+    "punch.priorityMedium": "Media",
+    "punch.priorityHigh": "Alta",
+    "punch.priorityCritical": "Critica",
+  },
+  nl: {
+    "punch.allStatuses": "Alle statussen ({count})",
+    "punch.allTrades": "Alle disciplines",
+    "punch.priorityLow": "Laag",
+    "punch.priorityMedium": "Gemiddeld",
+    "punch.priorityHigh": "Hoog",
+    "punch.priorityCritical": "Kritiek",
+  },
+  pl: {
+    "punch.allStatuses": "Wszystkie statusy ({count})",
+    "punch.allTrades": "Wszystkie branże",
+    "punch.priorityLow": "Niski",
+    "punch.priorityMedium": "Średni",
+    "punch.priorityHigh": "Wysoki",
+    "punch.priorityCritical": "Krytyczny",
+  },
+  sv: {
+    "punch.allStatuses": "Alla statusar ({count})",
+    "punch.allTrades": "Alla yrkesgrupper",
+    "punch.priorityLow": "Låg",
+    "punch.priorityMedium": "Medel",
+    "punch.priorityHigh": "Hög",
+    "punch.priorityCritical": "Kritisk",
+  },
+  no: {
+    "punch.allStatuses": "Alle statuser ({count})",
+    "punch.allTrades": "Alle fag",
+    "punch.priorityLow": "Lav",
+    "punch.priorityMedium": "Middels",
+    "punch.priorityHigh": "Høy",
+    "punch.priorityCritical": "Kritisk",
+  },
+  da: {
+    "punch.allStatuses": "Alle statusser ({count})",
+    "punch.allTrades": "Alle faggrupper",
+    "punch.priorityLow": "Lav",
+    "punch.priorityMedium": "Mellem",
+    "punch.priorityHigh": "Høj",
+    "punch.priorityCritical": "Kritisk",
+  },
+  tr: {
+    "punch.allStatuses": "Tüm durumlar ({count})",
+    "punch.allTrades": "Tüm ekipler",
+    "punch.priorityLow": "Düşük",
+    "punch.priorityMedium": "Orta",
+    "punch.priorityHigh": "Yüksek",
+    "punch.priorityCritical": "Kritik",
+  },
+  vi: {
+    "punch.allStatuses": "Tất cả trạng thái ({count})",
+    "punch.allTrades": "Tất cả bộ môn",
+    "punch.priorityLow": "Thấp",
+    "punch.priorityMedium": "Trung bình",
+    "punch.priorityHigh": "Cao",
+    "punch.priorityCritical": "Khẩn cấp",
+  },
+  hi: {
+    "punch.allStatuses": "सभी स्थितियाँ ({count})",
+    "punch.allTrades": "सभी ट्रेड",
+    "punch.priorityLow": "निम्न",
+    "punch.priorityMedium": "मध्यम",
+    "punch.priorityHigh": "उच्च",
+    "punch.priorityCritical": "गंभीर",
+  },
+  ar: {
+    "punch.allStatuses": "جميع الحالات ({count})",
+    "punch.allTrades": "جميع التخصصات",
+    "punch.priorityLow": "منخفضة",
+    "punch.priorityMedium": "متوسطة",
+    "punch.priorityHigh": "عالية",
+    "punch.priorityCritical": "حرجة",
+  },
+  he: {
+    "punch.allStatuses": "כל הסטטוסים ({count})",
+    "punch.allTrades": "כל התחומים",
+    "punch.priorityLow": "נמוכה",
+    "punch.priorityMedium": "בינונית",
+    "punch.priorityHigh": "גבוהה",
+    "punch.priorityCritical": "קריטית",
+  },
+};
+
 function mergeLocale(
   loc: Exclude<SupportedLocale, "en">,
-  base: Record<Exclude<WaveMessageKey, WaveExtKey | PhaseCKey | Wave0931Key | Wave0932Key | Wave0933Key | Wave0934Key | Wave0935Key | Wave0936Key | Wave0937Key | Wave0938Key | Wave0939Key | Wave0940Key | Wave0941Key | Wave0942Key | Wave0943Key | Wave0944Key | Wave0945Key>, string>,
+  base: Record<Exclude<WaveMessageKey, WaveExtKey | PhaseCKey | Wave0931Key | Wave0932Key | Wave0933Key | Wave0934Key | Wave0935Key | Wave0936Key | Wave0937Key | Wave0938Key | Wave0939Key | Wave0940Key | Wave0941Key | Wave0942Key | Wave0943Key | Wave0944Key | Wave0945Key | Wave0946Key>, string>,
 ): Record<WaveMessageKey, string> {
   return {
     ...base,
@@ -6960,6 +7123,7 @@ function mergeLocale(
     ...WAVE_0943_MESSAGES[loc],
     ...WAVE_0944_MESSAGES[loc],
     ...WAVE_0945_MESSAGES[loc],
+    ...WAVE_0946_MESSAGES[loc],
   };
 }
 

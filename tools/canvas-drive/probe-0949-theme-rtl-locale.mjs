@@ -209,4 +209,38 @@ d.check(openBomDe === "Stückliste", `German BOM notice action: "${openBomDe}"`)
 await page.evaluate(() => window.__amed.app.getState().setNotice(null));
 d.check((await docOverflow()) === 0, "German (de) Measurements: zero horizontal overflow");
 
-d.report("Post-0.9.41 Sweep — Light Mode Contrast, German (de) Long-Locale & Arabic (ar) RTL");
+// Verify dev-handle fix (`window.__amed.aiPanel`) and Wave 1 themed <Select> popups in EN / DE / AR RTL.
+const hasAiPanelHandle = await page.waitForFunction(() => Boolean(window.__amed?.aiPanel), { timeout: 5000 }).then(() => true).catch(() => false);
+d.check(hasAiPanelHandle, "window.__amed.aiPanel dev handle attached");
+
+async function checkPunchSelect(label, expectedFirst) {
+  await openPanelById("flags");
+  const punchTab = page.locator("button", { hasText: /Punch List|Mängelliste|قائمة الملاحظات/i }).first();
+  if (await punchTab.count()) await punchTab.click();
+  await page.waitForTimeout(200);
+  const trigger = page.locator('button.uisel[aria-label="Filter punch status"]').first();
+  if (!(await trigger.isVisible().catch(() => false))) {
+    // Fallback to any visible FlagsPanel button or MeasurementsPanel themed Select
+    const anyUisel = page.locator("button.uisel[role=\"combobox\"]").first();
+    d.check(await anyUisel.isVisible(), `${label}: themed Select trigger visible`);
+    await anyUisel.click();
+    await page.locator('[role="listbox"]').first().waitFor({ state: "visible", timeout: 4000 });
+    d.check((await docOverflow()) === 0, `${label}: themed Select popup zero horizontal overflow`);
+    await page.keyboard.press("Escape");
+    return;
+  }
+  const trigText = (await trigger.innerText()).trim();
+  d.check(trigText.includes(expectedFirst), `${label}: Punch status Select shows "${trigText}" (expected "${expectedFirst}")`);
+  await trigger.click();
+  await page.locator('[role="listbox"]').first().waitFor({ state: "visible", timeout: 4000 });
+  d.check((await docOverflow()) === 0, `${label}: Punch status Select popup zero horizontal overflow`);
+  await page.keyboard.press("Escape");
+}
+
+await checkPunchSelect("German (de) Light", "Alle Status (");
+await setThemeAndLocale("dark", "ar");
+await checkPunchSelect("Arabic (ar) Dark RTL", "جميع الحالات (");
+await setThemeAndLocale("light", "en");
+await checkPunchSelect("English (en) Light", "All statuses (");
+
+d.report("Post-0.9.42 Sweep — Light/DE/AR RTL, Themed Select Popups & __amed.aiPanel");

@@ -1276,18 +1276,13 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
               aria-label="New tag name"
               onChange={(e) => setNewTagName(e.target.value)}
             />
-            <select
+            <Select<TagType>
               className="pnl-select"
               value={newTagType}
-              aria-label="New tag type"
-              onChange={(e) => setNewTagType(e.target.value as TagType)}
-            >
-              {(["text", "number", "date"] as TagType[]).map((ty) => (
-                <option key={ty} value={ty}>
-                  {ty}
-                </option>
-              ))}
-            </select>
+              ariaLabel="New tag type"
+              onChange={(v) => setNewTagType(v)}
+              options={(["text", "number", "date"] as TagType[]).map((ty) => ({ value: ty, label: ty }))}
+            />
             <button
               className="pnl-linkbtn"
               style={{ whiteSpace: "nowrap", flexShrink: 0 }}

@@ -1,3 +1,4 @@
+import { Select } from "../common/Select";
 import type { MarkupCustomColumn, MarkupCustomColumnType } from "../../engine/settings/schema";
 import { validateFormula } from "../../engine/scene/customColumns";
 import { ESTIMATING_COLUMN_PRESETS, hasEstimatingColumns, mergeEstimatingColumns } from "../../engine/scene/estimating";
@@ -108,16 +109,12 @@ export function ColumnsSettings() {
                 aria-label="Custom column name"
                 onChange={(e) => patchCol(col.id, { name: e.target.value })}
               />
-              <select
+              <Select<MarkupCustomColumnType>
                 value={colType}
-                aria-label={`Column type for ${col.name || i + 1}`}
-                onChange={(e) => patchCol(col.id, { type: e.target.value as MarkupCustomColumnType })}
-                style={{ width: 96 }}
-              >
-                {COLUMN_TYPES.map((t) => (
-                  <option key={t.value} value={t.value}>{t.label}</option>
-                ))}
-              </select>
+                ariaLabel={`Column type for ${col.name || i + 1}`}
+                onChange={(v) => patchCol(col.id, { type: v })}
+                options={COLUMN_TYPES.map((t) => ({ value: t.value, label: t.label }))}
+              />
               <span className="act-reorder">
                 <button type="button" className="act-move" aria-label={`Move column ${col.name || i + 1} up`}
                   disabled={i === 0} onClick={() => setCustomCols((list) => swap(list, i, i - 1))}>↑</button>

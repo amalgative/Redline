@@ -19,6 +19,33 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.43 R — 2026-12-28
+### Added
+
+- **Record Inbound Deep-Link Parity (`5763997` / `3988fb7`)**:
+  - Added cross-repo contract test in `recordBridge.test.ts` verifying `buildRecordJobDeepLink` (`appUrl`, `universalUrl`, `webOpenUrl`) parses cleanly through `Amalgative Record`'s `parseInboundDeepLink`.
+- **Wave 1 Themeable `<Select>` Migration & Ratchet Test**:
+  - Replaced **24** native `<select>` controls across 12 panels and dialogs (`FlagsPanel`, `FlagActionDialog`, `DigitalIds`, `MySignatures`, `CollabPanel`, `SetsPanel`, `LinksPanel`, `MeasurementsPanel`, `CloudConnectionsDialog`, `ReadAloudBar`, `StatusesAndColumnsSettings`, `SignatureRequestDialog`) with the themeable `<Select>` component (`src/ui/common/Select.tsx` untouched, byte-identical to Draft).
+  - Added `src/ui/nativeSelectRatchet.test.ts` capping remaining native `<select>` elements in `src/ui/` at **80**.
+- **20-Locale Punch List Labels (`WAVE_0946_MESSAGES`)**:
+  - Localized punch filter and priority labels (`punch.allStatuses`, `punch.allTrades`, `punch.priorityLow`, `punch.priorityMedium`, `punch.priorityHigh`, `punch.priorityCritical`) across all 20 locales and wired them into `FlagsPanel.tsx` (verified in `probe-0949-theme-rtl-locale.mjs` across Light, `de`, and `ar` RTL with themed `<Select>` popups and zero overflow).
+
+### Changed
+
+- **Cold-Boot Entry Chunk Optimization (`522.62 kB`, `-30.0%` since `v0.9.39`)**:
+  - Extracted `src/engine/ai/aiHostRegistry.ts`, `src/engine/symbols/symbolLookup.ts`, and `src/ui/shell/batchOperationRunners.ts`, and lazily loaded `decryptPdfBytes` (`PdfJsRenderer.ts`), `collabHandoff` (`App.tsx`), and `cadence` / `amedStore` (`App.tsx`).
+  - Cold-boot entry chunk `index-*.js`: **`522.62 kB`** (`160.53 kB` gzip; `-27.24 kB` from `549.86 kB`, **`-224.06 kB` / `-30.0%`** since `v0.9.39`, 0 circular chunk warnings, `bundle-audit: clean - 287 files, 12.0 MB`); `engine-pdf` also dropped `760.06 kB` → `748.62 kB`.
+- **Archived `Amalgative Build` Gate Cleanup**:
+  - Excluded archived `Amalgative Build` (`amalgative build`, `amalgative_build`, `amalgative-build`, merged into Draft's BIM workspace) from `amalgativeSiblings` in `src/engine/testing/devDir.ts` so gates and releases stop emitting stale fetch warnings.
+
+### Fixed
+
+- Fixed dev-only `window.__AMED__.aiPanel` typo in `src/ui/App.tsx` → `window.__amed.aiPanel`.
+
+### Removed
+
+---
+
 ## 0.9.42 R — 2026-12-26
 ### Added
 

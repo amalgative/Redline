@@ -465,6 +465,13 @@ export const WAVE_EN_MESSAGES = {
   "meas.placeLegendTitle": "Place a live Dynamic Legend on the current page",
   "meas.exportAmqtyTitle": "Export 2D takeoff quantities (.amqty) for Record or Draft",
   "meas.openDocFirst": "Open a document first",
+
+  "punch.allStatuses": "All statuses ({count})",
+  "punch.allTrades": "All trades",
+  "punch.priorityLow": "Low",
+  "punch.priorityMedium": "Medium",
+  "punch.priorityHigh": "High",
+  "punch.priorityCritical": "Critical",
 } as const;
 
 export type WaveMessageKey = keyof typeof WAVE_EN_MESSAGES;

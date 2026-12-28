@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DockviewPanelApi } from "dockview-react";
+import { Select } from "../common/Select";
 import { PanelTitle } from "./PanelTitle";
 import { useDockOrientation } from "./useDockOrientation";
 import { history } from "../../engine/commands/history";
@@ -827,32 +828,29 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
             )}
           </div>
           <div className="pnl-toolbar">
-            <select
+            <Select<PunchStatus | "all">
               className="pnl-inp"
-              aria-label="Filter punch status"
+              ariaLabel="Filter punch status"
               value={punchStatusFilter}
-              onChange={(e) => setPunchStatusFilter(e.target.value as PunchStatus | "all")}
-            >
-              <option value="all">All statuses ({punchSummary.total})</option>
-              {PUNCH_STATUSES.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {punchStatusLabel(s.id, s.label)} ({punchSummary[s.id]})
-                </option>
-              ))}
-            </select>
-            <select
+              onChange={(v) => setPunchStatusFilter(v)}
+              options={[
+                { value: "all", label: tr("punch.allStatuses", { count: punchSummary.total }) },
+                ...PUNCH_STATUSES.map((s) => ({
+                  value: s.id,
+                  label: `${punchStatusLabel(s.id, s.label)} (${punchSummary[s.id]})`,
+                })),
+              ]}
+            />
+            <Select
               className="pnl-inp"
-              aria-label="Filter punch trade"
+              ariaLabel="Filter punch trade"
               value={punchTradeFilter}
-              onChange={(e) => setPunchTradeFilter(e.target.value)}
-            >
-              <option value="all">All trades</option>
-              {PUNCH_TRADES.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
+              onChange={(v) => setPunchTradeFilter(v)}
+              options={[
+                { value: "all", label: tr("punch.allTrades") },
+                ...PUNCH_TRADES.map((t) => ({ value: t, label: t })),
+              ]}
+            />
           </div>
           <div className="pnl-body pnl-scroll" onContextMenu={bgMenu.open}>
             {!activeDocId ? (
@@ -876,41 +874,35 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
                       >
                         <strong>{item.number}</strong> · p.{resolvePageLabel(activeDocId, item.page, null)}
                       </button>
-                      <select
+                      <Select<PunchStatus>
                         value={item.punchStatus}
-                        aria-label={`${item.number} status`}
-                        onChange={(e) => patchPunchMeta(item.id, { punchStatus: e.target.value as PunchStatus })}
-                      >
-                        {PUNCH_STATUSES.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {punchStatusLabel(s.id, s.label)}
-                          </option>
-                        ))}
-                      </select>
+                        ariaLabel={`${item.number} status`}
+                        onChange={(v) => patchPunchMeta(item.id, { punchStatus: v })}
+                        options={PUNCH_STATUSES.map((s) => ({
+                          value: s.id,
+                          label: punchStatusLabel(s.id, s.label),
+                        }))}
+                      />
                     </div>
                     <div className="hint">{item.title}</div>
                     <div className="punch-meta-grid">
-                      <select
+                      <Select
                         value={item.trade}
-                        aria-label={`${item.number} trade`}
-                        onChange={(e) => patchPunchMeta(item.id, { trade: e.target.value })}
-                      >
-                        {PUNCH_TRADES.map((t) => (
-                          <option key={t} value={t}>
-                            {t}
-                          </option>
-                        ))}
-                      </select>
-                      <select
+                        ariaLabel={`${item.number} trade`}
+                        onChange={(v) => patchPunchMeta(item.id, { trade: v })}
+                        options={PUNCH_TRADES.map((t) => ({ value: t, label: t }))}
+                      />
+                      <Select<PunchPriority>
                         value={item.priority}
-                        aria-label={`${item.number} ${tr("punch.priority")}`}
-                        onChange={(e) => patchPunchMeta(item.id, { priority: e.target.value as PunchPriority })}
-                      >
-                        <option value="low">Low</option>
-                        <option value="medium">Medium</option>
-                        <option value="high">High</option>
-                        <option value="critical">Critical</option>
-                      </select>
+                        ariaLabel={`${item.number} ${tr("punch.priority")}`}
+                        onChange={(v) => patchPunchMeta(item.id, { priority: v })}
+                        options={[
+                          { value: "low", label: tr("punch.priorityLow") },
+                          { value: "medium", label: tr("punch.priorityMedium") },
+                          { value: "high", label: tr("punch.priorityHigh") },
+                          { value: "critical", label: tr("punch.priorityCritical") },
+                        ]}
+                      />
                     </div>
                     <div className="punch-fields">
                       <input

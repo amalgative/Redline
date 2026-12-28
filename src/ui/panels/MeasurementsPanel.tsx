@@ -561,25 +561,20 @@ export function MeasurementsPanel({ api }: { api: DockviewPanelApi }) {
                 <label className="pnl-field">
                   <span>Slope</span>
                   <span className="slope-entry">
-                    <select
+                    <Select<SlopeUnit>
                       className="pnl-inp"
-                      aria-label="Slope unit"
+                      ariaLabel="Slope unit"
                       value={selMarkup.slope?.unit ?? "pitch"}
-                      onChange={(e) =>
+                      onChange={(v) =>
                         commit({
                           slope: convertSlope(
                             selMarkup.slope ?? { unit: "pitch", value: 0 },
-                            e.target.value as SlopeUnit,
+                            v,
                           ),
                         })
                       }
-                    >
-                      {SLOPE_UNITS.map((u) => (
-                        <option key={u.id} value={u.id} title={u.hint}>
-                          {u.label}
-                        </option>
-                      ))}
-                    </select>
+                      options={SLOPE_UNITS.map((u) => ({ value: u.id, label: u.label }))}
+                    />
                     <input
                       key={`${selId}-slope-${selMarkup.slope?.unit ?? "pitch"}-${selMarkup.slope?.value ?? ""}`}
                       className="pnl-inp"
