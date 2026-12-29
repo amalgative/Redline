@@ -19,6 +19,33 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.47 R — 2026-12-29
+### Added
+
+- **20-Locale `Model3DPanel` Empty-State & 4D Toolbar Strings (`WAVE_0954_MESSAGES`)**:
+  - Localized the `Model3DPanel` empty-state guidance, loading text, **4D Schedule…**, and **Sync 4D Sequence** buttons across all 20 supported languages.
+- **Model3D BCF 3.0 (Draft `.json`) Export & 20-Locale BCF Controls (`WAVE_0953_MESSAGES`)**:
+  - Added **BCF 3.0 (Draft .json)** to `Model3DPanel`'s BCF export format selector (`m3d-bcf-version`) so 3D Issue Pins can round-trip directly back to Amalgative Draft as `.bcf.json` from the UI, alongside `.bcfzip` 2.1/3.0 exports.
+  - Localized the Model3D BCF/coordination controls (`Export BCF`, `Import BCF…`, `BCF 3.0 (Draft .json)`, `Pins → Punch`, `Sync 2D→3D`, `Draft Qty`) across all 20 supported languages.
+- **Draft Clash-to-BCF 3.0 JSON Interop (`Model3DPanel` / `bcf.ts`)**:
+  - Added BCF 3.0 `.json` import/export (`importPinsFromBcf3Json`, `exportPinsToBcf3Json`, and auto-sniffing `importPinsFromBcfFile`) matching Amalgative Draft's clash-to-BCF 3.0 JSON export, converting BCF Z-up viewpoints, camera directions, FOV, priority, and IFC element GUIDs directly into Redline 3D Issue Pins (and back).
+  - Updated `Model3DPanel` **Import BCF…** to accept `.json` alongside `.bcfzip`/`.bcf`.
+- **20-Locale Portable Thumbnail, Settings Search & Drop-Overlay Strings (`WAVE_0952_MESSAGES`)**:
+  - Localized the 7 `ChooserThumbnail` labels (`useThumbnailText()` in `src/ui/thumbnailText.ts`, keeping portable `ChooserThumbnail.tsx` untouched and byte-identical to Draft), the Settings search no-matches message, and the file drop-overlay hint across all 20 supported languages.
+
+### Changed
+
+- **Large-Sheet Pickup, Annotation & Markups List Performance**:
+  - Indexed `previewDraftPickupReconcile` (`src/engine/interop/draftPickups.ts`) lazily per page with cached bounds/subject lookups (5,000 markups across 50 sheets reconcile in ~`50 ms`), replaced linear `indexOf` scanning in `importPdfAnnotations.ts` with a `Map`, and converted multi-select loops in `MarkupsListPanel.tsx` to `Set` lookups.
+- Extracted `importPdfAnnotations` into its own lazy module (`src/ui/shell/importPdfAnnotations.ts`) and lazy-loaded `summarizeDegrades` / `summarizeFontFallbacks` in `App.tsx`, trimming `dist/assets/index-*.js` from `450.01 kB` down to **`446.08 kB`** (`436 KiB` binary, **`135.58 kB`** gzip; **0 circular chunk warnings**, `bundle-audit: clean - 311 files, 12.1 MB`).
+- Hardened `probe-0949-theme-rtl-locale.mjs` and `probe-0950-dialogs-polish.mjs` with deterministic Playwright visibility/detachment waits instead of fixed sleeps so cold lazy-loaded dialogs and panels never race.
+
+### Fixed
+
+### Removed
+
+---
+
 ## 0.9.46 R — 2026-12-29
 ### Added
 

@@ -225,7 +225,8 @@ test("⚠⚠ ONE wording — neither caller writes the sentence itself", () => {
   // The same discipline as `signedRefusal`: two hand-written wordings for one
   // condition drift, and then the app and the assistant describe one file two
   // different ways.
-  assert.match(APP, /import \{ summarizeDegrades \}/);
+  assert.match(APP, /import\(["']\.\.\/engine\/export\/degradeSummary["']\)|import \{ summarizeDegrades \}/);
+  assert.match(APP, /summarizeDegrades\(degrades\)/);
   assert.match(ACTIONS, /import \{ countDegrades, summarizeDegrades \}/);
   for (const [name, src] of [["App.tsx", APP], ["actions.ts", ACTIONS]] as const) {
     assert.ok(!/could not be measured and/.test(src), `${name} hand-writes the degrade wording`);

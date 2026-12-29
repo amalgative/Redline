@@ -505,6 +505,29 @@ export const WAVE_EN_MESSAGES = {
   "colorField.none": "None",
   "colorField.custom": "Custom…",
   "colorField.customAria": "Custom {label}",
+
+  "thumb.previewUnavailable": "Preview unavailable",
+  "thumb.noPreview": "No preview",
+  "thumb.previousPage": "Previous page",
+  "thumb.nextPage": "Next page",
+  "thumb.previewZoom": "Preview zoom",
+  "thumb.fit": "Fit",
+  "thumb.noNamedPreview": "No {label} preview",
+  "settings.noMatches": "No setting matches “{query}”.",
+  "app.dropHint": "Drop PDF or images / text / CSV to open as PDF",
+
+  "m3d.bcfExport": "Export BCF",
+  "m3d.bcfImport": "Import BCF…",
+  "m3d.bcf3Json": "BCF 3.0 (Draft .json)",
+  "m3d.bcfSyncPunch": "Pins → Punch",
+  "m3d.sync2d": "Sync 2D→3D",
+  "m3d.exportDraftQty": "Draft Qty",
+
+  "m3d.emptyNoDoc": "Open a glTF, GLB, IFC, or Draft BIM (.ambd) file to view it.",
+  "m3d.emptyNoModel": "No 3D model in this document. Open a glTF, GLB, IFC, or Draft BIM (.ambd) file.",
+  "m3d.loading": "Loading…",
+  "m3d.load4d": "4D Schedule…",
+  "m3d.syncSeq4d": "Sync 4D Sequence",
 } as const;
 
 export type WaveMessageKey = keyof typeof WAVE_EN_MESSAGES;

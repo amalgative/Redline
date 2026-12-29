@@ -299,3 +299,174 @@ export function orbitFromCameraDirection(dir: [number, number, number]): { theta
   const theta = Math.atan2(-dir[0], -dir[2]);
   return { theta, phi };
 }
+
+/* ── BCF 3.0 JSON interop (matches Amalgative Draft's BIM BCF 3.0 format) ── */
+
+export interface Bcf3JsonVec3 {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+}
+
+export interface Bcf3JsonViewpoint {
+  readonly guid: string;
+  readonly perspective_camera?: {
+    readonly camera_view_point: Bcf3JsonVec3;
+    readonly camera_direction: Bcf3JsonVec3;
+    readonly camera_up_vector?: Bcf3JsonVec3;
+    readonly field_of_view?: number;
+  };
+  readonly components?: {
+    readonly selection?: readonly { readonly ifc_guid: string }[];
+  };
+}
+
+export interface Bcf3JsonTopic {
+  readonly guid: string;
+  readonly topic_type?: "Clash" | "Issue" | string;
+  readonly topic_status?: "Open" | "Resolved" | "Closed" | string;
+  readonly title: string;
+  readonly description?: string;
+  readonly priority?: string;
+  readonly creation_date?: string;
+  readonly viewpoints?: readonly Bcf3JsonViewpoint[];
+}
+
+export interface Bcf3JsonPackage {
+  readonly format: "bcf";
+  readonly version: "3.0";
+  readonly project: string;
+  readonly topics: Bcf3JsonTopic[];
+}
+
+/**
+ * Import Draft BCF 3.0 JSON clash/issue topics as Redline 3D Issue Pins.
+ * Returns `[]` on invalid JSON or payloads missing a `topics` array.
+ */
+export function importPinsFromBcf3Json(raw: string): Model3DPin[] {
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!json || typeof json !== "object") return [];
+  const topics = (json as { topics?: unknown }).topics;
+  if (!Array.isArray(topics)) return [];
+
+  const out: Model3DPin[] = [];
+  for (const item of topics) {
+    const t = item as Partial<Bcf3JsonTopic> | null;
+    if (!t || typeof t.guid !== "string" || !t.guid || typeof t.title !== "string" || !t.title) continue;
+    const notes = typeof t.description === "string" && t.description ? t.description : undefined;
+    const status: Model3DPin["status"] = /closed|resolved/i.test(t.topic_status ?? "") ? "resolved" : "open";
+    const priority = typeof t.priority === "string" && t.priority ? t.priority : undefined;
+    const parsedDate = typeof t.creation_date === "string" ? Date.parse(t.creation_date) : Number.NaN;
+    const createdAt = Number.isFinite(parsedDate) ? parsedDate : Date.now();
+
+    let pos: [number, number, number] = [0, 0, 0];
+    let cameraDirection: [number, number, number] | undefined;
+    let cameraFov: number | undefined;
+    let elementId: string | undefined;
+
+    const vp = Array.isArray(t.viewpoints) ? t.viewpoints[0] : undefined;
+    if (vp) {
+      const cam = vp.perspective_camera;
+      if (cam?.camera_view_point) {
+        const { x, y, z } = cam.camera_view_point;
+        if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {
+          // BCF Z-up -> Three.js Y-up
+          pos = [x, z, -y];
+        }
+      }
+      if (cam?.camera_direction) {
+        const { x, y, z } = cam.camera_direction;
+        if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z) && Math.hypot(x, y, z) > 1e-6) {
+          cameraDirection = [x, z, -y];
+        }
+      }
+      if (typeof cam?.field_of_view === "number" && Number.isFinite(cam.field_of_view) && cam.field_of_view > 0 && cam.field_of_view < 180) {
+        cameraFov = cam.field_of_view;
+      }
+      const firstGuid = vp.components?.selection?.[0]?.ifc_guid;
+      if (typeof firstGuid === "string" && firstGuid) elementId = firstGuid;
+    }
+
+    out.push({
+      id: t.guid,
+      title: t.title,
+      ...(notes ? { notes } : {}),
+      status,
+      pos,
+      ...(cameraDirection ? { cameraDirection } : {}),
+      ...(cameraFov !== undefined ? { cameraFov } : {}),
+      ...(elementId ? { elementId } : {}),
+      ...(priority ? { priority } : {}),
+      createdAt,
+    });
+  }
+  return out;
+}
+
+/**
+ * Export Redline 3D Issue Pins as a Draft-compatible BCF 3.0 JSON package.
+ * Converts Three.js Y-up coordinates `(x, y, z)` back to BCF Z-up `(x, -z, y)`.
+ */
+export function exportPinsToBcf3Json(
+  pins: readonly Model3DPin[],
+  opts: { projectName?: string } = {},
+): string {
+  const topics: Bcf3JsonTopic[] = pins.map((pin) => {
+    const dir = pin.cameraDirection ?? [-0.5774, -0.4157, -0.7026];
+    const dLen = Math.hypot(dir[0], dir[1], dir[2]) || 1;
+    return {
+      guid: pin.id,
+      topic_type: /clash/i.test(pin.title) ? "Clash" : "Issue",
+      topic_status: pin.status === "resolved" ? "Resolved" : "Open",
+      title: pin.title,
+      description: pin.notes ?? "",
+      priority: /critical|high/i.test(pin.priority ?? "") ? "Critical" : "Normal",
+      creation_date: new Date(pin.createdAt || Date.now()).toISOString(),
+      viewpoints: [
+        {
+          guid: `vp-${pin.id}`,
+          perspective_camera: {
+            camera_view_point: { x: pin.pos[0], y: -pin.pos[2], z: pin.pos[1] },
+            camera_direction: { x: dir[0] / dLen, y: -dir[2] / dLen, z: dir[1] / dLen },
+            camera_up_vector: { x: 0, y: 0, z: 1 },
+            field_of_view: pin.cameraFov ?? 45,
+          },
+          components: {
+            selection: pin.elementId ? [{ ifc_guid: pin.elementId }] : [],
+          },
+        },
+      ],
+    };
+  });
+
+  const pkg: Bcf3JsonPackage = {
+    format: "bcf",
+    version: "3.0",
+    project: opts.projectName || "Amalgative Redline",
+    topics,
+  };
+  return JSON.stringify(pkg, null, 2);
+}
+
+/**
+ * Auto-detect and import either a BCF 2.1/3.0 `.bcfzip` archive or a Draft
+ * BCF 3.0 `.json` clash/issue export into Redline 3D Issue Pins.
+ */
+export async function importPinsFromBcfFile(bytes: Uint8Array, fileName?: string): Promise<Model3DPin[]> {
+  const isZipMagic = bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b;
+  let firstNonWs = -1;
+  for (let i = 0; i < Math.min(bytes.length, 64); i++) {
+    const b = bytes[i]!;
+    if (b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d || b === 0xef || b === 0xbb || b === 0xbf) continue;
+    firstNonWs = b;
+    break;
+  }
+  const looksJson = !isZipMagic && (firstNonWs === 0x7b || Boolean(fileName?.toLowerCase().endsWith(".json")));
+  if (looksJson) return importPinsFromBcf3Json(utf8Dec.decode(bytes));
+  return importPinsFromBcfZip(bytes);
+}

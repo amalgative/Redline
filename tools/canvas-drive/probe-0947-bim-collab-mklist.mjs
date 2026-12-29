@@ -226,6 +226,52 @@ await page.waitForTimeout(120);
 const pinCardTxt = (await page.locator('[data-testid="m3d-pin-pin-q1"]').textContent()) ?? "";
 d.check(pinCardTxt.includes("Assigned: vdc@example.com"), `Inline pin assignee saves cleanly (${pinCardTxt.slice(0, 80)})`);
 
+// Verify BCF 3.0 (Draft .json) export option exists and Draft clash .json imports cleanly.
+const bcfSel = page.locator('[data-testid="m3d-bcf-version"] button.uisel').first();
+const bcfOpts = await d.readSelectOptions(bcfSel);
+d.check(
+  bcfOpts.some((o) => /BCF 3\.0.*json/i.test(o)),
+  `m3d-bcf-version offers BCF 3.0 (Draft .json) option (${bcfOpts.join(", ")})`,
+);
+const draftClashJson = JSON.stringify({
+  format: "bcf",
+  version: "3.0",
+  project: "Probe Hospital",
+  topics: [
+    {
+      guid: "bcf-clash-probe-1",
+      topic_type: "Clash",
+      topic_status: "Open",
+      title: "Draft Duct Clash",
+      description: "wall-1 duct-2 55000",
+      priority: "Critical",
+      creation_date: "2026-12-29T10:00:00.000Z",
+      viewpoints: [
+        {
+          guid: "vp-probe-1",
+          perspective_camera: {
+            camera_view_point: { x: 2500, y: -2500, z: 1800 },
+            camera_direction: { x: -0.6, y: 0.6, z: -0.5 },
+            field_of_view: 60,
+          },
+          components: { selection: [{ ifc_guid: "wall-1" }] },
+        },
+      ],
+    },
+  ],
+});
+await page.locator('[data-testid="m3d-bcf-file"]').setInputFiles({
+  name: "draft-clashes.json",
+  mimeType: "application/json",
+  buffer: Buffer.from(draftClashJson),
+});
+const draftPin = page.locator('[data-testid="m3d-pin-bcf-clash-probe-1"]');
+await draftPin.waitFor({ state: "visible", timeout: 5000 });
+d.check(
+  ((await draftPin.textContent()) ?? "").includes("Draft Duct Clash"),
+  "Draft BCF 3.0 .json clash imports directly into 3D Issue Pins",
+);
+
 /* ── 2. Markups List: This Page chip, inline Author edit, batch Copy TSV ─── */
 await page.evaluate(async () => {
   const { useDocumentsStore } = await import("/src/state/documentsStore.ts");

@@ -105,7 +105,7 @@ import {
   type AmbdDiffFilter,
   type AmbdDiffResult,
 } from "../../engine/model3d/ambdDiff";
-import { exportPinsToBcfZip, importPinsFromBcfZip, orbitFromCameraDirection } from "../../engine/model3d/bcf";
+import { exportPinsToBcf3Json, exportPinsToBcfZip, importPinsFromBcfFile, orbitFromCameraDirection } from "../../engine/model3d/bcf";
 import { bcfPinsToPunchMarkups, punchAndRfiToBcfPins } from "../../engine/model3d/bcfPunchBridge";
 import { collectPunchItems } from "../../engine/flags/punchList";
 import { useRfiLogStore } from "../../state/rfiLogStore";
@@ -284,7 +284,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
   const [propsFilter, setPropsFilter] = useState("");
   const [sectionOpen, setSectionOpen] = useState(false);
   const [section, setSection] = useState<SectionState>(DEFAULT_SECTION_STATE);
-  const [bcfVersion, setBcfVersion] = useState<"2.1" | "3.0">("2.1");
+  const [bcfVersion, setBcfVersion] = useState<"2.1" | "3.0" | "3.0-json">("2.1");
   const [sync2dEnabled, setSync2dEnabled] = useState(true);
   const [lastClashes, setLastClashes] = useState<BimClash[]>([]);
   const [clashFilter, setClashFilter] = useState<"all" | ClashStatus>("all");
@@ -821,7 +821,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
     e.target.value = "";
     if (!file || !active) return;
     try {
-      const imported = await importPinsFromBcfZip(new Uint8Array(await file.arrayBuffer()));
+      const imported = await importPinsFromBcfFile(new Uint8Array(await file.arrayBuffer()), file.name);
       if (imported.length === 0) {
         setStatus("No BCF topics found in archive.");
         return;
@@ -1437,7 +1437,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
         <input
           ref={bcfFileRef}
           type="file"
-          accept=".bcfzip,.bcf,.zip,application/zip"
+          accept=".bcfzip,.bcf,.json,.zip,application/zip,application/json"
           data-testid="m3d-bcf-file"
           className="pnl-hidden-file"
           onChange={(e) => void onPickBcf(e)}
@@ -1550,10 +1550,10 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
         {!active && !problem ? (
           <div className="m3d-placeholder" data-testid="model3d-empty">
             {!activeDocId
-              ? "Open a glTF, GLB, IFC, or Draft BIM (.ambd) file to view it."
+              ? tr("m3d.emptyNoDoc")
               : scanned && !models.length
-                ? "No 3D model in this document. Open a glTF, GLB, IFC, or Draft BIM (.ambd) file."
-                : "Loading…"}
+                ? tr("m3d.emptyNoModel")
+                : tr("m3d.loading")}
           </div>
         ) : null}
       </div>
@@ -1956,10 +1956,10 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
               title="Toggle camera & storey-cut synchronization from 2D sheet clicks"
               onClick={() => setSync2dEnabled((v) => !v)}
             >
-              Sync 2D→3D
+              {tr("m3d.sync2d")}
             </button>
             <span data-testid="m3d-bcf-version">
-              <Select<"2.1" | "3.0">
+              <Select<"2.1" | "3.0" | "3.0-json">
                 className="pnl-inp"
                 ariaLabel="BCF export version"
                 value={bcfVersion}
@@ -1967,6 +1967,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                 options={[
                   { value: "2.1", label: "BCF 2.1" },
                   { value: "3.0", label: "BCF 3.0" },
+                  { value: "3.0-json", label: tr("m3d.bcf3Json") },
                 ]}
               />
             </span>
@@ -1975,9 +1976,22 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
               className="pnl-btn2 pnl-btn2--sm"
               data-testid="m3d-bcf-export"
               disabled={pins.length === 0}
-              title={`Export 3D Issue Pins as a BCF ${bcfVersion} .bcfzip archive`}
+              title={
+                bcfVersion === "3.0-json"
+                  ? "Export 3D Issue Pins as Draft-compatible BCF 3.0 JSON (.bcf.json)"
+                  : `Export 3D Issue Pins as a BCF ${bcfVersion} .bcfzip archive`
+              }
               onClick={() => {
                 void (async () => {
+                  const base = active.label.replace(/\.[^.]+$/, "") || "model";
+                  if (bcfVersion === "3.0-json") {
+                    const json = exportPinsToBcf3Json(pins, { projectName: active.label });
+                    const target = await pickSaveAnyFile(`${base}-issues.bcf.json`);
+                    if (!target) return;
+                    await writeFileBytes(target, new TextEncoder().encode(json), "application/json");
+                    setStatus(`Exported ${pins.length} issue${pins.length === 1 ? "" : "s"} (BCF 3.0 JSON) to ${target}.`);
+                    return;
+                  }
                   const zipBytes = exportPinsToBcfZip(pins, {
                     modelName: active.label,
                     viewpoints,
@@ -1985,7 +1999,6 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                     modelBox: viewRef.current?.getModelBox() ?? undefined,
                     version: bcfVersion,
                   });
-                  const base = active.label.replace(/\.[^.]+$/, "") || "model";
                   const target = await pickSaveAnyFile(`${base}-issues.bcfzip`);
                   if (!target) return;
                   await writeFileBytes(target, zipBytes, "application/zip");
@@ -1993,7 +2006,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                 })();
               }}
             >
-              Export BCF
+              {tr("m3d.bcfExport")}
             </button>
             <button
               type="button"
@@ -2034,16 +2047,16 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                 }
               }}
             >
-              Pins → Punch
+              {tr("m3d.bcfSyncPunch")}
             </button>
             <button
               type="button"
               className="pnl-btn2 pnl-btn2--sm"
               data-testid="m3d-bcf-import"
-              title="Import BCF 2.1 .bcfzip issues as 3D Issue Pins"
+              title="Import BCF 2.1/3.0 (.bcfzip or Draft BCF 3.0 .json) issues as 3D Issue Pins"
               onClick={() => bcfFileRef.current?.click()}
             >
-              Import BCF…
+              {tr("m3d.bcfImport")}
             </button>
             <button
               type="button"
@@ -2062,7 +2075,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                 })();
               }}
             >
-              Draft Qty
+              {tr("m3d.exportDraftQty")}
             </button>
             <button
               type="button"
@@ -2071,7 +2084,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
               title="Load a Draft / Sequence .amsts 4D schedule status file to color elements by date"
               onClick={() => schedFileRef.current?.click()}
             >
-              4D Schedule…
+              {tr("m3d.load4d")}
             </button>
             <button
               type="button"
@@ -2110,7 +2123,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                 })();
               }}
             >
-              Sync 4D Sequence
+              {tr("m3d.syncSeq4d")}
             </button>
             <button
               type="button"

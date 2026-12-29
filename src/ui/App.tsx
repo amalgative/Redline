@@ -155,8 +155,6 @@ import {
   onPopoutReattach,
 } from "../ipc/commands";
 import { parseMarkupsPayload, MARKUPS_FORMAT_VERSION, type MarkupsPayload } from "../engine/export/pdf/payloadData";
-import { summarizeDegrades } from "../engine/export/degradeSummary";
-import { summarizeFontFallbacks } from "../engine/fonts/fontFallbackSummary";
 import type { FontFallback } from "../engine/fonts/prepareFace";
 import { exportFontsNow, pdfaFontSourceNow, useFontStore } from "../state/fontStore";
 import { consumePwaShortcutAction, initPwaLaunchQueue } from "../state/pwaStore";
@@ -215,32 +213,25 @@ import { isCloudPath } from "../engine/cloud/cloudPath";
 const FileChooser = lazy(() => import("./common/FileChooser").then((m) => ({ default: m.FileChooser })));
 import { fileDialogShowing } from "./common/fileDialogRequest";
 import { chooserFs } from "../ipc/chooserFs";
-import type { ThumbnailText } from "./common/ChooserThumbnail";
+import { useThumbnailText } from "./thumbnailText";
+import { useT } from "./useT";
 const ChooserThumbnail = lazy(() =>
   import("./common/ChooserThumbnail").then((m) => ({ default: m.ChooserThumbnail })),
 );
 
-/**
- * ⚠⚠ **Redline's words for the portable thumbnail.**
- *
- * `ChooserThumbnail` is byte-identity gated against Draft's copy (`chooserDrift`
- * in both repos), so it may import nothing outside `ui/common` — a string
- * catalogue least of all. Draft supplies these from its catalogue; Redline has
- * no catalogue yet, so they are LITERALS here.
- *
- * ⚠ That is the point of the contract rather than a shortcut: the portable file
- * is identical in both repos and each host answers for its own words. When
- * Redline gains an i18n layer, only this object changes.
- */
-const THUMBNAIL_TEXT: ThumbnailText = {
-  previewUnavailable: "Preview unavailable",
-  noPreview: "No preview",
-  previousPage: "Previous page",
-  nextPage: "Next page",
-  previewZoom: "Preview zoom",
-  fit: "Fit",
-  noNamedPreview: (label) => `No ${label} preview`,
-};
+function PdfChooserThumbnail({ path }: { path: string }) {
+  const text = useThumbnailText();
+  return <ChooserThumbnail path={path} render={pdfThumbnail} label="PDF" text={text} />;
+}
+
+function DropOverlay() {
+  const tr = useT();
+  return (
+    <div className="drop-overlay" aria-hidden="true">
+      <div className="drop-overlay-card">{tr("app.dropHint")}</div>
+    </div>
+  );
+}
 import { pdfThumbnail } from "../ipc/pdfThumbnail";
 import { useSessionStore } from "../state/sessionStore";
 import { parseSession, serializeSession } from "../engine/documents/session";
@@ -270,7 +261,7 @@ import { useUpdaterStore } from "../state/updaterStore";
 const UpdatePanel = lazy(() => import("../updater/ui/UpdatePanel").then((m) => ({ default: m.UpdatePanel })));
 import { currentAuthor } from "../state/authorStore";
 import { startMarkupListMemory } from "./panels/markupListMemory";
-import { fileNameOf, importPdfAnnotations } from "./shell/appDocumentHelpers";
+import { fileNameOf } from "./shell/appDocumentHelpers";
 import { revealOnPage } from "../engine/viewport/revealOnPage";
 import { usePrintActions } from "./shell/usePrintActions";
 import { useShell } from "./shell/ShellContext";
@@ -2018,6 +2009,10 @@ export default function App() {
       // written is worse than silence. And the success word is the caller's —
       // `summarizeDegrades` owns only the facts.
       // §62.3 — a font fallback is said in the same "Saved — but" as a degrade.
+      const [{ summarizeDegrades }, { summarizeFontFallbacks }] = await Promise.all([
+        import("../engine/export/degradeSummary"),
+        import("../engine/fonts/fontFallbackSummary"),
+      ]);
       const degraded = [summarizeDegrades(degrades), summarizeFontFallbacks(fontFallbacks)].filter(Boolean).join("; ") || null;
       if (degraded) setNotice(`Saved — but ${degraded}`);
       // ⚠ In Firefox/Safari this save was a DOWNLOAD — point to Chromium, once.
@@ -2076,6 +2071,10 @@ export default function App() {
       // Missing it here would prompt to save a PDF that was JUST written.
       notePdfSaved(active.id, markupsEnvelope(active.id));
       // §62.3 — a font fallback is said in the same "Saved — but" as a degrade.
+      const [{ summarizeDegrades }, { summarizeFontFallbacks }] = await Promise.all([
+        import("../engine/export/degradeSummary"),
+        import("../engine/fonts/fontFallbackSummary"),
+      ]);
       const degraded = [summarizeDegrades(degrades), summarizeFontFallbacks(fontFallbacks)].filter(Boolean).join("; ") || null;
       if (degraded) setNotice(`Saved — but ${degraded}`);
       // ⚠ In Firefox/Safari this save was a DOWNLOAD — point to Chromium, once.
@@ -3119,13 +3118,10 @@ export default function App() {
       // Runs for every document: annotations a reviewer added in Revu land as
       // markups, while the ones we wrote ourselves are recognised by /NM and
       // skipped rather than duplicated.
-      void importPdfAnnotations(
-        id,
-        renderer,
-        pageCount,
-        markups,
-        activeLayerId,
-      )
+      void import("./shell/importPdfAnnotations")
+        .then(({ importPdfAnnotations }) =>
+          importPdfAnnotations(id, renderer, pageCount, markups, activeLayerId),
+        )
         .then((res) => {
           if (!res.added && !res.skipped.length && !res.failedPages.length) return;
           const parts: string[] = [];
@@ -5431,11 +5427,7 @@ export default function App() {
           </Suspense>
         )}
         <StatusBar />
-        {fileDropActive && (
-          <div className="drop-overlay" aria-hidden="true">
-            <div className="drop-overlay-card">Drop PDF or images / text / CSV to open as PDF</div>
-          </div>
-        )}
+        {fileDropActive && <DropOverlay />}
 
         <Suspense fallback={null}>
           {settingsOpen && (
@@ -7036,14 +7028,7 @@ export default function App() {
           neutralButtonClass="tool"
           affirmingButtonClass="btn"
           dangerButtonClass="btn btn-danger"
-          preview={(path) => (
-            <ChooserThumbnail
-              path={path}
-              render={pdfThumbnail}
-              label="PDF"
-              text={THUMBNAIL_TEXT}
-            />
-          )}
+          preview={(path) => <PdfChooserThumbnail path={path} />}
         />
         {/* §H1.3 & modal overlays — mounted LAST so Confirm/Prompt/Password/Approval
             never render underneath another `.modal-backdrop` dialog (e.g. Delete Digital ID). */}

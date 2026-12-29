@@ -629,7 +629,8 @@ export function MarkupsListPanel() {
   const setLabel = (m: Markup, text: string) => {
     // ⚠ "Edit Label" on several selected rows: one label typed, all of them labelled.
     const many = editing?.col === "label" && editing.id === m.id && editing.ids.length > 1 ? editing.ids : null;
-    const ts = many ? markups.filter((x) => many.includes(x.id)) : [m];
+    const manySet = many ? new Set(many) : null;
+    const ts = manySet ? markups.filter((x) => manySet.has(x.id)) : [m];
     modifyMany(ts.filter((t) => markupLabel(t) !== text.trim()), (t) => ({ ...t, ...labelPatch(t, text) }) as Markup);
   };
   const setSubject = (m: Markup, text: string) =>
@@ -1064,7 +1065,9 @@ export function MarkupsListPanel() {
     const ids = selected.has(m.id) && selection.length > 1 ? selection : [m.id];
     const n = ids.length;
     const suffix = n > 1 ? ` (${n})` : "";
-    const targets = () => sortedMarkups.filter((x) => ids.includes(x.id));
+    const idSet = new Set(ids);
+    const targetList = sortedMarkups.filter((x) => idSet.has(x.id));
+    const targets = () => targetList;
     const patchAll = (p: Parameters<typeof patch>[1]) => { for (const t of targets()) patch(t, p); };
     // ⚠ A locked markup is locked against edits — the same rule the canvas menu
     // applies by returning no items at all for one.
@@ -1946,7 +1949,7 @@ export function MarkupsListPanel() {
         </div>
       ) : null}
       {conflictMarkups.length > 0 && (() => {
-        const curIdx = Math.max(0, conflictMarkups.findIndex((m) => selection.includes(m.id)));
+        const curIdx = Math.max(0, conflictMarkups.findIndex((m) => selected.has(m.id)));
         const activeConflict = conflictMarkups[curIdx]!;
         const jumpConflict = (nextIdx: number) => {
           if (!activeDocId) return;

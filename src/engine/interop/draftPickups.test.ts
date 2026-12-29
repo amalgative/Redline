@@ -340,3 +340,70 @@ test("Record exportAnchorsToPickups round-trips cleanly preserving rec-anchor-* 
   assert.equal(second.patches[0]?.after.status, PICKUP_STATUS_BACK_CHECKED);
   assert.equal((second.patches[0]?.after as { content?: string }).content, "Firestop installed and inspected");
 });
+
+test("previewDraftPickupReconcile scales cleanly on 5,000 markups across 50 sheets (O(N) spatial index)", () => {
+  const existing: Markup[] = [];
+  for (let i = 0; i < 5000; i++) {
+    const page = i % 50;
+    const slot = Math.floor(i / 50);
+    existing.push({
+      id: `m-${i}`,
+      type: "rectangle",
+      page,
+      layerId: null,
+      x: (slot % 10) * 60,
+      y: Math.floor(slot / 10) * 60,
+      width: 24,
+      height: 24,
+      strokeColor: "#e11d48",
+      strokeWidth: 2,
+      strokeOpacity: 1,
+      fillColor: null,
+      fillOpacity: 0.2,
+      lineStyle: "solid",
+      subject: `Item ${i}`,
+      status: PICKUP_STATUS_FOR_PICKUP,
+    } as unknown as Markup);
+  }
+  const incoming = [];
+  // 250 exact ID matches + 250 spatial matches (no id) across all 50 sheets
+  for (let k = 0; k < 250; k++) {
+    const idx = k * 10;
+    incoming.push({
+      id: `m-${idx}`,
+      page: idx % 50,
+      kind: "rectangle",
+      subject: `Item ${idx}`,
+      status: PICKUP_STATUS_PICKED_UP,
+    });
+  }
+  for (let k = 0; k < 250; k++) {
+    const idx = k * 10 + 1;
+    const slot = Math.floor(idx / 50);
+    const x = (slot % 10) * 60;
+    const y = Math.floor(slot / 10) * 60;
+    incoming.push({
+      page: idx % 50,
+      kind: "rectangle",
+      subject: `Item ${idx}`,
+      rect: [x, y, x + 24, y + 24] as const,
+      status: PICKUP_STATUS_BACK_CHECKED,
+    });
+  }
+  const pkg = parseDraftPickupPackage(
+    JSON.stringify({
+      schema: "amalgative.redline.pickups.v1",
+      document: "LargeSet.pdf",
+      exportedAt: "2026-12-29T00:00:00Z",
+      count: incoming.length,
+      markups: incoming,
+    }),
+  );
+  const t0 = performance.now();
+  const preview = previewDraftPickupReconcile(existing, pkg);
+  const elapsedMs = performance.now() - t0;
+  assert.equal(preview.matched, 500);
+  assert.equal(preview.changedCount, 500);
+  assert.equal(preview.createCount, 0);
+  assert.ok(elapsedMs < 1000, `5k-markup reconcile took ${elapsedMs.toFixed(1)}ms (expected < 1000ms)`);
+});

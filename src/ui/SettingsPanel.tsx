@@ -430,7 +430,7 @@ export function SettingsPanel({
           <div className="modal-body" ref={bodyRef}>
             {searching && hits === 0 && (
               <p className="hint" data-settings-nohits>
-                No setting matches “{query.trim()}”.
+                {tr("settings.noMatches", { query: query.trim() })}
               </p>
             )}
             {groupSubs.length > 1 && !searching && (

@@ -15,10 +15,11 @@ import { open } from "./drive.mjs";
 const d = await open({ expandMarkups: false });
 const { page } = d;
 await page.setViewportSize({ width: 1280, height: 800 });
-await page.waitForTimeout(350);
 
 async function setThemeAndLocale(preset, language) {
   await page.evaluate(async ({ preset, language }) => {
+    const { ensureLocaleLoaded } = await import("/src/engine/i18n/runtime.ts");
+    if (language !== "en") await ensureLocaleLoaded(language);
     const { useSettingsStore } = await import("/src/state/settingsStore.ts");
     useSettingsStore.getState().update((s) => ({
       ...s,
@@ -26,7 +27,17 @@ async function setThemeAndLocale(preset, language) {
       behavior: { ...s.behavior, language },
     }));
   }, { preset, language });
-  await page.waitForTimeout(350);
+  const expectedDir = language === "ar" ? "rtl" : "ltr";
+  await page.waitForFunction(
+    (dir) => document.documentElement.dir === dir,
+    expectedDir,
+    { timeout: 10000 },
+  );
+  const expectedFile = language === "de" ? "Datei" : language === "ar" ? "ملف" : "File";
+  await page.getByRole("button", { name: expectedFile, exact: true }).waitFor({
+    state: "visible",
+    timeout: 10000,
+  });
 }
 
 const docOverflow = () =>
@@ -87,10 +98,10 @@ for (const r of lightChecks) {
 d.check((await docOverflow()) === 0, "Light mode (en): zero horizontal overflow");
 d.check(await d.openPanel("Bookmarks"), "Bookmarks panel opens (light/en)");
 await page.getByTestId("bmk-audit-btn").click();
-await page.waitForTimeout(150);
+await page.getByTestId("bmk-audit-card").waitFor({ state: "visible", timeout: 5000 });
 d.check(await page.getByTestId("bmk-audit-card").isVisible(), "Bookmarks audit card visible in light mode");
 d.check(await d.openPanel("Print Production"), "Print Production panel opens (light/en)");
-await page.waitForTimeout(200);
+await page.getByTestId("pp-analyze-ink").waitFor({ state: "visible", timeout: 5000 });
 d.check(await page.getByTestId("pp-analyze-ink").isVisible(), "Print Production Analyze button visible (light/en)");
 await page.getByTestId("pp-analyze-ink").click();
 await page.getByTestId("pp-trap-summary").waitFor({ state: "visible", timeout: 10000 });
@@ -103,14 +114,26 @@ await page.evaluate(async () => {
 await page.getByTestId("submittal-builder-dialog").waitFor({ state: "visible", timeout: 10000 });
 d.check(await page.getByTestId("submittal-draft-zip-import").isVisible(), "Submittal dialog visible in light mode");
 await page.keyboard.press("Escape");
-await page.waitForTimeout(200);
+await page.getByTestId("submittal-builder-dialog").waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
 
 async function openPanelById(id) {
+  const readySelector = {
+    bookmarks: '[data-testid="bmk-audit-btn"]',
+    "print-production": '[data-testid="pp-output-preview"]',
+    layers: '[data-testid="layers-preset-apply"]',
+    properties: '.props-panel, .panel, [data-testid="properties-panel"]',
+    measurements: '[data-testid="meas-place-legend"]',
+    flags: '[data-testid="flags-mode-punch"]',
+    ai: '[data-testid="ai-spec-toggle"]',
+    forms: '.pnl-body',
+  }[id];
   await page.evaluate(async (panelId) => {
     const { bus } = await import("/src/ipc/bus.ts");
     bus.emit("panel:open", { id: panelId });
   }, id);
-  await page.waitForTimeout(450);
+  if (readySelector) {
+    await page.locator(readySelector).first().waitFor({ state: "visible", timeout: 10000 }).catch(() => {});
+  }
 }
 
 /* ── 2. German (de) Long-Locale Layout ─────────────────────────────────────── */
@@ -136,7 +159,7 @@ const zipBtnDe = await page.getByTestId("submittal-draft-zip-import").innerText(
 d.check(zipBtnDe.includes("Draft-.zip importieren"), `German Draft zip button: "${zipBtnDe}"`);
 d.check((await docOverflow()) === 0, "German (de) Submittal dialog: zero horizontal overflow");
 await page.keyboard.press("Escape");
-await page.waitForTimeout(200);
+await page.getByTestId("submittal-builder-dialog").waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
 
 /* ── 3. Arabic (ar) RTL Layout ─────────────────────────────────────────────── */
 await setThemeAndLocale("dark", "ar");
@@ -218,9 +241,8 @@ async function checkPunchSelect(label, expectedFirst) {
   const punchTab = page.getByTestId("flags-mode-punch");
   await punchTab.waitFor({ state: "visible", timeout: 4000 });
   await punchTab.click();
-  await page.waitForTimeout(200);
   const trigger = page.locator('button.uisel[aria-label="Filter punch status"]').first();
-  await trigger.waitFor({ state: "visible", timeout: 4000 });
+  await trigger.waitFor({ state: "visible", timeout: 5000 });
   const trigText = (await trigger.innerText()).trim();
   d.check(trigText.includes(expectedFirst), `${label}: Punch status Select shows "${trigText}" (expected "${expectedFirst}")`);
   await trigger.click();
@@ -259,8 +281,11 @@ async function checkAiModeSelect(label, expectedFirst) {
 
 async function checkFormsEditLabel(label, expected) {
   await openPanelById("forms");
-  const body = await page.evaluate(() => document.body.innerText);
-  d.check(body.includes(expected), `${label}: Forms Edit Fields shows "${expected}"`);
+  const found = await page
+    .waitForFunction((exp) => document.body.innerText.includes(exp), expected, { timeout: 5000 })
+    .then(() => true)
+    .catch(() => false);
+  d.check(found, `${label}: Forms Edit Fields shows "${expected}"`);
   d.check((await docOverflow()) === 0, `${label}: Forms panel zero horizontal overflow`);
 }
 
@@ -274,7 +299,7 @@ async function checkColorFieldPopup(label, expectedNone, expectedCustom) {
       const id = useDocumentsStore.getState().activeDocId;
       if (id) useSceneStore.getState().addLayer(id, "ColorProbe");
     });
-    await page.waitForTimeout(200);
+    await sw.waitFor({ state: "visible", timeout: 5000 });
   }
   await sw.waitFor({ state: "visible", timeout: 4000 });
   await sw.click();
@@ -314,7 +339,6 @@ async function checkModalColorFieldHitTest(label, expectedNone, expectedCustom) 
   await dlg.waitFor({ state: "visible", timeout: 5000 });
   const toolsGroup = dlg.getByRole("button", { name: "Defaults", exact: true }).first();
   await toolsGroup.click();
-  await page.waitForTimeout(150);
   const sw = dlg.locator("button.colorfield").first();
   await sw.waitFor({ state: "visible", timeout: 5000 });
   await sw.click();

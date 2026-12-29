@@ -331,6 +331,54 @@ export function previewDraftPickupReconcile(
   opts?: { maxPage?: number },
 ): DraftPickupPreview {
   const byId = new Map(existing.map((m) => [m.id, m]));
+  type SpatialEntry = { m: Markup; sub: string; com: string; cx: number | null; cy: number | null };
+  let spatialIndex: {
+    byPage: Map<number, SpatialEntry[]>;
+    byPageSub: Map<number, Map<string, Markup[]>>;
+  } | null = null;
+  const ensureSpatialIndex = () => {
+    if (spatialIndex) return spatialIndex;
+    const byPage = new Map<number, SpatialEntry[]>();
+    const byPageSub = new Map<number, Map<string, Markup[]>>();
+    for (const m of existing) {
+      const sub = (m.subject ?? "").trim().toLowerCase();
+      const com = (m.comments ?? "").trim().toLowerCase();
+      const b = markupBounds(m);
+      const cx = b ? (b.minX + b.maxX) / 2 : null;
+      const cy = b ? (b.minY + b.maxY) / 2 : null;
+      let list = byPage.get(m.page);
+      if (!list) {
+        list = [];
+        byPage.set(m.page, list);
+      }
+      list.push({ m, sub, com, cx, cy });
+      if (sub || com) {
+        let subMap = byPageSub.get(m.page);
+        if (!subMap) {
+          subMap = new Map<string, Markup[]>();
+          byPageSub.set(m.page, subMap);
+        }
+        if (sub) {
+          let arr = subMap.get(sub);
+          if (!arr) {
+            arr = [];
+            subMap.set(sub, arr);
+          }
+          arr.push(m);
+        }
+        if (com && com !== sub) {
+          let arr = subMap.get(com);
+          if (!arr) {
+            arr = [];
+            subMap.set(com, arr);
+          }
+          arr.push(m);
+        }
+      }
+    }
+    spatialIndex = { byPage, byPageSub };
+    return spatialIndex;
+  };
   const rows: DraftPickupPreviewRow[] = [];
   const touched = new Set<string>();
   let matched = 0;
@@ -346,40 +394,38 @@ export function previewDraftPickupReconcile(
     if (target) {
       matchBy = "id";
     } else {
+      const idx = ensureSpatialIndex();
+      const pageEntries = idx.byPage.get(itemPage);
       const wantSub = (item.subject ?? "").trim().toLowerCase();
       const ic = itemCentroid(item);
       let bestDist = Infinity;
-      for (const m of existing) {
-        if (m.page !== itemPage || touched.has(m.id)) continue;
-        const mSub = (m.subject ?? "").trim().toLowerCase();
-        if (wantSub && mSub && wantSub !== mSub) continue;
-        if (!ic) {
-          if (wantSub && wantSub === mSub) {
-            target = m;
-            break;
+      if (pageEntries) {
+        for (const e of pageEntries) {
+          if (touched.has(e.m.id)) continue;
+          if (wantSub && e.sub && wantSub !== e.sub) continue;
+          if (!ic) {
+            if (wantSub && wantSub === e.sub) {
+              target = e.m;
+              break;
+            }
+            continue;
           }
-          continue;
-        }
-        const b = markupBounds(m);
-        if (!b) continue;
-        const mx = (b.minX + b.maxX) / 2;
-        const my = (b.minY + b.maxY) / 2;
-        const d = Math.hypot(mx - ic.x, my - ic.y);
-        if (d <= 24 && d < bestDist) {
-          bestDist = d;
-          target = m;
+          if (e.cx === null || e.cy === null) continue;
+          const d = Math.hypot(e.cx - ic.x, e.cy - ic.y);
+          if (d <= 24 && d < bestDist) {
+            bestDist = d;
+            target = e.m;
+          }
         }
       }
       if (target) {
         matchBy = "spatial";
       } else if (wantSub) {
-        target = existing.find((m) => {
-          if (m.page !== itemPage || touched.has(m.id)) return false;
-          const mSub = (m.subject ?? "").trim().toLowerCase();
-          const mCom = (m.comments ?? "").trim().toLowerCase();
-          return mSub === wantSub || mCom === wantSub;
-        });
-        if (target) matchBy = "spatial";
+        const candidates = idx.byPageSub.get(itemPage)?.get(wantSub);
+        if (candidates) {
+          target = candidates.find((m) => !touched.has(m.id));
+          if (target) matchBy = "spatial";
+        }
       }
     }
 

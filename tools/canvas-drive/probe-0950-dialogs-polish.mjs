@@ -1,10 +1,14 @@
 /**
  * Live Playwright modal & dialog polish audit (`probe-0950-dialogs-polish.mjs`):
  *   - Light Mode at 1024×768: SettingsPanel, PreflightDialog, CompareDocumentsDialog,
- *     SummaryReportDialog, and BatchDialog fit cleanly inside viewport bounds with
- *     zero horizontal document overflow.
- *   - German (`de`): confirms lazy locale pack loads and dialogs stay unclipped.
+ *     and SummaryReportDialog fit cleanly inside viewport bounds with zero horizontal
+ *     document overflow.
+ *   - German (`de`): confirms lazy locale pack loads, Settings search no-matches text
+ *     is localized, and dialogs stay unclipped.
  *   - Arabic (`ar`, `dir="rtl"`): confirms `dir === "rtl"` and dialogs stay inside bounds.
+ *
+ * Uses deterministic Playwright visibility/detachment waits (no fixed sleeps) so cold
+ * lazy-chunk compiles never race `Escape`.
  *
  *   PW_MODULES=$HOME/.cache/pw/node_modules node tools/canvas-drive/probe-0950-dialogs-polish.mjs
  */
@@ -13,10 +17,13 @@ import { open } from "./drive.mjs";
 const d = await open({ expandMarkups: false });
 const { page } = d;
 await page.setViewportSize({ width: 1024, height: 768 });
-await page.waitForTimeout(350);
 
-async function setThemeAndLang(preset, language) {
+const MODAL_SEL = '[role="dialog"], .modal, .settings-panel';
+
+async function setThemeAndLang(preset, language, expectedMenuLabel) {
   await page.evaluate(async ({ preset, language }) => {
+    const { ensureLocaleLoaded } = await import("/src/engine/i18n/runtime.ts");
+    if (language !== "en") await ensureLocaleLoaded(language);
     const { useSettingsStore } = await import("/src/state/settingsStore.ts");
     useSettingsStore.getState().update((s) => ({
       ...s,
@@ -24,13 +31,25 @@ async function setThemeAndLang(preset, language) {
       behavior: { ...s.behavior, language },
     }));
   }, { preset, language });
-  await page.waitForTimeout(450);
+  const expectedDir = language === "ar" ? "rtl" : "ltr";
+  await page.waitForFunction(
+    (dir) => document.documentElement.dir === dir,
+    expectedDir,
+    { timeout: 10000 },
+  );
+  if (expectedMenuLabel) {
+    await page.getByRole("button", { name: expectedMenuLabel, exact: true }).waitFor({
+      state: "visible",
+      timeout: 10000,
+    });
+  }
 }
 
 async function checkActiveModal(label) {
-  const info = await page.evaluate(() => {
+  await page.locator(MODAL_SEL).last().waitFor({ state: "visible", timeout: 15000 });
+  const info = await page.evaluate((sel) => {
     const docOverflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
-    const dialogs = [...document.querySelectorAll('[role="dialog"], .modal, .settings-panel')].filter((el) => {
+    const dialogs = [...document.querySelectorAll(sel)].filter((el) => {
       const r = el.getBoundingClientRect();
       return r.width > 50 && r.height > 50;
     });
@@ -47,102 +66,98 @@ async function checkActiveModal(label) {
       w: window.innerWidth,
       h: window.innerHeight,
     };
-  });
+  }, MODAL_SEL);
   d.check(
     info.found && info.docOverflow === 0 && info.left >= -2 && info.right <= info.w + 2 && info.top >= -2 && info.bottom <= info.h + 2,
     `${label} fits cleanly (${JSON.stringify(info)})`,
   );
 }
 
-async function openMenuItem(menuName, itemText) {
+async function openMenuItem(menuName, itemRe) {
   await page.getByRole("button", { name: menuName, exact: true }).click();
-  await page.waitForTimeout(120);
-  await page.getByRole("menuitem", { name: itemText }).first().click();
-  await page.waitForTimeout(350);
+  await page.locator(".menu-dropdown").first().waitFor({ state: "visible", timeout: 5000 });
+  await page.getByRole("menuitem", { name: itemRe }).first().click();
+  await page.locator(MODAL_SEL).last().waitFor({ state: "visible", timeout: 15000 });
+}
+
+async function closeModal() {
+  await page.keyboard.press("Escape");
+  await page.locator(".modal-backdrop").waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
+  await page.waitForFunction(
+    (sel) => {
+      const visible = [...document.querySelectorAll(sel)].some((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 50 && r.height > 50;
+      });
+      return !visible;
+    },
+    MODAL_SEL,
+    { timeout: 5000 },
+  );
 }
 
 /* ── 1. Light Mode @ 1024×768 ──────────────────────────────────────────────── */
-await setThemeAndLang("light", "en");
+await setThemeAndLang("light", "en", "File");
 
-// Settings
-await page.getByRole("button", { name: "File", exact: true }).click();
-await page.waitForTimeout(100);
-await page.getByRole("menuitem", { name: /Settings/i }).first().click();
-await page.waitForTimeout(350);
+await openMenuItem("File", /Settings/i);
 await checkActiveModal("Light 1024×768 SettingsPanel");
-await page.keyboard.press("Escape");
-await page.waitForTimeout(200);
+await closeModal();
 
-// Preflight
 await openMenuItem("Document", /Preflight/i);
 await checkActiveModal("Light 1024×768 PreflightDialog");
-await page.keyboard.press("Escape");
-await page.waitForTimeout(200);
+await closeModal();
 
-// Compare Documents
 await openMenuItem("Document", /Compare Documents/i);
 await checkActiveModal("Light 1024×768 CompareDocumentsDialog");
-await page.keyboard.press("Escape");
-await page.waitForTimeout(200);
+await closeModal();
 
-// Batch / Summary via bus or menu
-await page.getByRole("button", { name: "Automate", exact: true }).click();
-await page.waitForTimeout(100);
-await page.getByRole("menuitem", { name: /Summary Report/i }).first().click();
-await page.waitForTimeout(350);
+await openMenuItem("Automate", /Summary Report/i);
 await checkActiveModal("Light 1024×768 Batch/SummaryDialog");
-await page.keyboard.press("Escape");
-await page.waitForTimeout(200);
+await closeModal();
 
 /* ── 2. German (de) lazy pack + modal fit ──────────────────────────────────── */
-await setThemeAndLang("light", "de");
-await page.evaluate(async () => {
-  const { ensureLocaleLoaded, tRuntime } = await import("/src/engine/i18n/runtime.ts");
-  await ensureLocaleLoaded("de");
-  window.__deFile = tRuntime("de", "menu.file");
+await setThemeAndLang("light", "de", "Datei");
+const deFile = await page.evaluate(async () => {
+  const { tRuntime } = await import("/src/engine/i18n/runtime.ts");
+  return tRuntime("de", "menu.file");
 });
-const deFile = await page.evaluate(() => window.__deFile);
 d.check(deFile === "Datei", `Lazy German pack loaded cleanly ("${deFile}")`);
 
-await page.getByRole("button", { name: "Datei", exact: true }).click();
-await page.waitForTimeout(100);
-await page.getByRole("menuitem", { name: /Einstellungen/i }).first().click();
-await page.waitForTimeout(350);
+await openMenuItem("Datei", /Einstellungen/i);
 await checkActiveModal("German (de) 1024×768 SettingsPanel");
-await page.keyboard.press("Escape");
-await page.waitForTimeout(200);
+const searchBox = page.locator('[role="dialog"] input[type="search"], [role="dialog"] .settings-search input').first();
+if (await searchBox.isVisible().catch(() => false)) {
+  await searchBox.fill("zzzzzz_no_match");
+  const noHits = page.locator("[data-settings-nohits]").first();
+  await noHits.waitFor({ state: "visible", timeout: 4000 });
+  const noHitsText = (await noHits.innerText()).trim();
+  d.check(
+    noHitsText.includes("Keine Einstellung entspricht"),
+    `German Settings no-matches text localized ("${noHitsText}")`,
+  );
+  await searchBox.fill("");
+}
+await closeModal();
 
-// Localized German dialog title check on Compare Documents
-await page.getByRole("button", { name: "Dokument", exact: true }).click();
-await page.waitForTimeout(120);
-await page.getByRole("menuitem", { name: /Dokumente vergleichen/i }).first().click();
-await page.waitForTimeout(350);
+await openMenuItem("Dokument", /Dokumente vergleichen/i);
 const deCmpTitle = await page.locator('[role="dialog"] .modal-head strong').last().textContent();
 d.check(deCmpTitle?.trim() === "Dokumente vergleichen", `German CompareDocumentsDialog title localized ("${deCmpTitle?.trim()}")`);
 await checkActiveModal("German (de) 1024×768 CompareDocumentsDialog");
-await page.keyboard.press("Escape");
-await page.waitForTimeout(200);
+await closeModal();
 
 /* ── 3. Arabic (ar) RTL + modal fit ────────────────────────────────────────── */
-await setThemeAndLang("dark", "ar");
+await setThemeAndLang("dark", "ar", "ملف");
 const dir = await page.evaluate(() => document.documentElement.dir);
 d.check(dir === "rtl", `Arabic sets dir="rtl" (got "${dir}")`);
-await page.getByRole("button", { name: "ملف", exact: true }).click();
-await page.waitForTimeout(100);
-await page.getByRole("menuitem", { name: /الإعدادات/i }).first().click();
-await page.waitForTimeout(350);
-await checkActiveModal("Arabic (ar) RTL 1024×768 SettingsPanel");
-await page.keyboard.press("Escape");
-await page.waitForTimeout(200);
 
-// Localized Arabic dialog title check on Preflight
-await page.getByRole("button", { name: "مستند", exact: true }).click();
-await page.waitForTimeout(120);
-await page.getByRole("menuitem", { name: /Preflight|فحص/i }).first().click();
-await page.waitForTimeout(350);
+await openMenuItem("ملف", /الإعدادات/i);
+await checkActiveModal("Arabic (ar) RTL 1024×768 SettingsPanel");
+await closeModal();
+
+await openMenuItem("مستند", /Preflight|فحص/i);
 const arPfTitle = await page.locator('[role="dialog"] .modal-head strong').last().textContent();
 d.check(Boolean(arPfTitle?.trim() && arPfTitle.trim() !== "Preflight"), `Arabic PreflightDialog title localized ("${arPfTitle?.trim()}")`);
 await checkActiveModal("Arabic (ar) RTL 1024×768 PreflightDialog");
-await page.keyboard.press("Escape");
+await closeModal();
 
-d.report("Post-0.9.36 Modal & Dialog Polish — Light 1024×768, German (de) & Arabic (ar) RTL");
+d.report("Post-0.9.36 Modal & Dialog Polish — Deterministic Waits, Light 1024×768, DE & AR RTL");

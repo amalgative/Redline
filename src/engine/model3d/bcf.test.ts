@@ -1,8 +1,21 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { readZip } from "../export/zipArchive";
-import { exportPinsToBcfZip, importPinsFromBcfZip, orbitFromCameraDirection } from "./bcf";
+import {
+  exportPinsToBcf3Json,
+  exportPinsToBcfZip,
+  importPinsFromBcf3Json,
+  importPinsFromBcfFile,
+  importPinsFromBcfZip,
+  orbitFromCameraDirection,
+} from "./bcf";
 import { DEFAULT_SECTION_STATE, type Model3DPin } from "./section";
+
+const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
+const DRAFT_BCF3 = join(ROOT, "..", "Amalgative Draft", "src", "bim", "io", "bcf3.ts");
 
 describe("BCF 2.1 export and import", () => {
   it("round-trips 3D issue pins, status, notes, element GUID, and coordinates through .bcfzip", async () => {
@@ -186,5 +199,135 @@ describe("BCF 2.1 export and import", () => {
     assert.ok(Math.abs(derived!.theta - theta) < 1e-2, `theta mismatch: ${derived!.theta} vs ${theta}`);
     assert.ok(Math.abs(derived!.phi - phi) < 1e-2, `phi mismatch: ${derived!.phi} vs ${phi}`);
     assert.equal(orbitFromCameraDirection([0, 0, 0]), null);
+  });
+});
+
+describe("BCF 3.0 JSON interop (Amalgative Draft clash export)", () => {
+  it("round-trips pins through exportPinsToBcf3Json, importPinsFromBcf3Json, and importPinsFromBcfFile", async () => {
+    const pins: Model3DPin[] = [
+      {
+        id: "pin-clash-1",
+        title: "Duct clash with girder",
+        notes: "A-101 B-204 42000",
+        status: "open",
+        pos: [1250, 3200, -4500],
+        cameraDirection: [-0.5774, -0.4157, -0.7026],
+        cameraFov: 60,
+        elementId: "ifc-duct-01",
+        priority: "Critical",
+        createdAt: Date.UTC(2026, 11, 29, 10, 0, 0),
+      },
+      {
+        id: "pin-iss-2",
+        title: "Missing sleeve",
+        status: "resolved",
+        pos: [0, 1200, 0],
+        priority: "Normal",
+        createdAt: Date.UTC(2026, 11, 29, 11, 0, 0),
+      },
+    ];
+
+    const json = exportPinsToBcf3Json(pins, { projectName: "Clinic" });
+    const parsed = importPinsFromBcf3Json(json);
+    assert.equal(parsed.length, 2);
+
+    const a = parsed.find((p) => p.id === "pin-clash-1")!;
+    assert.equal(a.title, "Duct clash with girder");
+    assert.equal(a.notes, "A-101 B-204 42000");
+    assert.equal(a.status, "open");
+    assert.equal(a.priority, "Critical");
+    assert.equal(a.elementId, "ifc-duct-01");
+    assert.equal(a.cameraFov, 60);
+    assert.ok(Math.abs(a.pos[0] - 1250) < 1e-3);
+    assert.ok(Math.abs(a.pos[1] - 3200) < 1e-3);
+    assert.ok(Math.abs(a.pos[2] - -4500) < 1e-3);
+
+    const b = parsed.find((p) => p.id === "pin-iss-2")!;
+    assert.equal(b.status, "resolved");
+    assert.equal(b.priority, "Normal");
+
+    const viaAuto = await importPinsFromBcfFile(new TextEncoder().encode(json), "clashes.json");
+    assert.equal(viaAuto.length, 2);
+
+    const zipBytes = exportPinsToBcfZip(pins, { version: "3.0" });
+    const viaZip = await importPinsFromBcfFile(zipBytes, "issues.bcfzip");
+    assert.equal(viaZip.length, 2);
+
+    assert.deepEqual(importPinsFromBcf3Json("{bad json"), []);
+    assert.deepEqual(importPinsFromBcf3Json(JSON.stringify({ version: "3.0" })), []);
+  });
+
+  it("interoperates directly with Amalgative Draft exportBimClashesToBcf3 and parseBcf3Topics", async (t) => {
+    if (!existsSync(DRAFT_BCF3)) {
+      return t.skip(`Amalgative Draft checkout not present at ${DRAFT_BCF3}`);
+    }
+    const draftBcf = (await import(pathToFileURL(DRAFT_BCF3).href)) as {
+      exportBimClashesToBcf3: (
+        clashes: readonly {
+          id: string;
+          elementA: string;
+          elementB: string;
+          volumeMm3: number;
+          summary: string;
+          at: { x: number; y: number; z: number };
+        }[],
+        issues: readonly {
+          kind: string;
+          message: string;
+          subject?: string;
+          at?: { x: number; y: number };
+        }[],
+        projectName?: string,
+      ) => string;
+      parseBcf3Topics: (raw: string) => { ok: true; topics: Array<{ guid: string; title: string; topic_status: string; viewpoints: Array<{ components: { selection: Array<{ ifc_guid: string }> } }> }> } | { ok: false; error: string };
+    };
+
+    const raw = draftBcf.exportBimClashesToBcf3(
+      [
+        {
+          id: "c-42",
+          elementA: "wall-101",
+          elementB: "duct-202",
+          volumeMm3: 185000.4,
+          summary: "HVAC duct intersects shear wall",
+          at: { x: 1000, y: 2000, z: 3000 },
+        },
+      ],
+      [
+        {
+          kind: "untagged_door",
+          message: "Door missing fire rating",
+          subject: "door-9",
+          at: { x: 500, y: 800 },
+        },
+      ],
+      "Hospital Wing B",
+    );
+
+    const imported = await importPinsFromBcfFile(new TextEncoder().encode(raw), "draft-clashes.json");
+    assert.equal(imported.length, 2);
+
+    const clash = imported.find((p) => p.id === "bcf-clash-c-42")!;
+    assert.equal(clash.title, "HVAC duct intersects shear wall");
+    assert.equal(clash.notes, "wall-101 duct-202 185000");
+    assert.equal(clash.priority, "Critical");
+    assert.equal(clash.elementId, "wall-101");
+    assert.equal(clash.cameraFov, 60);
+    // Draft makeCamera offsets eye by (+2500, -2500, +1800) in BCF Z-up -> Three Y-up (x, z, -y)
+    assert.equal(clash.pos[0], 3500);
+    assert.equal(clash.pos[1], 4800);
+    assert.equal(clash.pos[2], 500);
+    assert.ok(clash.cameraDirection, "expected converted cameraDirection");
+
+    const backJson = exportPinsToBcf3Json(imported, { projectName: "Hospital Wing B" });
+    const reparsed = draftBcf.parseBcf3Topics(backJson);
+    assert.equal(reparsed.ok, true);
+    if (reparsed.ok) {
+      assert.equal(reparsed.topics.length, 2);
+      const t0 = reparsed.topics.find((x) => x.guid === "bcf-clash-c-42")!;
+      assert.equal(t0.title, "HVAC duct intersects shear wall");
+      assert.equal(t0.topic_status, "Open");
+      assert.equal(t0.viewpoints[0]?.components.selection[0]?.ifc_guid, "wall-101");
+    }
   });
 });
