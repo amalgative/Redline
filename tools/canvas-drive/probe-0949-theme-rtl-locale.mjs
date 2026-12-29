@@ -215,20 +215,12 @@ d.check(hasAiPanelHandle, "window.__amed.aiPanel dev handle attached");
 
 async function checkPunchSelect(label, expectedFirst) {
   await openPanelById("flags");
-  const punchTab = page.locator("button", { hasText: /Punch List|Mängelliste|قائمة الملاحظات/i }).first();
-  if (await punchTab.count()) await punchTab.click();
+  const punchTab = page.getByTestId("flags-mode-punch");
+  await punchTab.waitFor({ state: "visible", timeout: 4000 });
+  await punchTab.click();
   await page.waitForTimeout(200);
   const trigger = page.locator('button.uisel[aria-label="Filter punch status"]').first();
-  if (!(await trigger.isVisible().catch(() => false))) {
-    // Fallback to any visible FlagsPanel button or MeasurementsPanel themed Select
-    const anyUisel = page.locator("button.uisel[role=\"combobox\"]").first();
-    d.check(await anyUisel.isVisible(), `${label}: themed Select trigger visible`);
-    await anyUisel.click();
-    await page.locator('[role="listbox"]').first().waitFor({ state: "visible", timeout: 4000 });
-    d.check((await docOverflow()) === 0, `${label}: themed Select popup zero horizontal overflow`);
-    await page.keyboard.press("Escape");
-    return;
-  }
+  await trigger.waitFor({ state: "visible", timeout: 4000 });
   const trigText = (await trigger.innerText()).trim();
   d.check(trigText.includes(expectedFirst), `${label}: Punch status Select shows "${trigText}" (expected "${expectedFirst}")`);
   await trigger.click();
@@ -237,10 +229,22 @@ async function checkPunchSelect(label, expectedFirst) {
   await page.keyboard.press("Escape");
 }
 
+async function checkLayersPresetSelect(label) {
+  await openPanelById("layers");
+  const trigger = page.locator('[data-testid="layers-preset-select"] button.uisel').first();
+  await trigger.waitFor({ state: "visible", timeout: 4000 });
+  await trigger.click();
+  await page.locator('[role="listbox"]').first().waitFor({ state: "visible", timeout: 4000 });
+  d.check((await docOverflow()) === 0, `${label}: Layers preset Select popup zero horizontal overflow`);
+  await page.keyboard.press("Escape");
+}
+
 await checkPunchSelect("German (de) Light", "Alle Status (");
+await checkLayersPresetSelect("German (de) Light");
 await setThemeAndLocale("dark", "ar");
 await checkPunchSelect("Arabic (ar) Dark RTL", "جميع الحالات (");
+await checkLayersPresetSelect("Arabic (ar) Dark RTL");
 await setThemeAndLocale("light", "en");
 await checkPunchSelect("English (en) Light", "All statuses (");
 
-d.report("Post-0.9.42 Sweep — Light/DE/AR RTL, Themed Select Popups & __amed.aiPanel");
+d.report("Post-0.9.43 Sweep — Light/DE/AR RTL, Wave 2 Themed Select Popups & __amed.aiPanel");

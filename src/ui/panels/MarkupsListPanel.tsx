@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { Select } from "../common/Select";
 import { revealOnPage } from "../../engine/viewport/revealOnPage";
 import { markupBounds, type Markup } from "../../engine/scene/markup";
 import { AddMarkupsCommand, DeleteMarkupsCommand, ModifyMarkupsCommand, ReorderMarkupsCommand } from "../../engine/commands/markupCommands";
@@ -279,19 +280,19 @@ export function MarkupsListPanel() {
           if (colType === "choice") {
             const opts = cc.choices ?? [];
             return (
-              <select
-                className="mk-edit-input"
-                value={raw}
-                aria-label={cc.name || "Choice"}
-                onClick={(e) => e.stopPropagation()}
-                onChange={(e) => c.setCustom(m, cc.id, e.target.value)}
-              >
-                <option value="">—</option>
-                {opts.map((opt) => (
-                  <option key={opt} value={opt}>{opt}</option>
-                ))}
-                {raw && !opts.includes(raw) && <option value={raw}>{raw}</option>}
-              </select>
+              <span onClick={(e) => e.stopPropagation()}>
+                <Select
+                  className="mk-edit-input"
+                  value={raw}
+                  ariaLabel={cc.name || "Choice"}
+                  onChange={(v) => c.setCustom(m, cc.id, v)}
+                  options={[
+                    { value: "", label: "—" },
+                    ...opts.map((opt) => ({ value: opt, label: opt })),
+                    ...(raw && !opts.includes(raw) ? [{ value: raw, label: raw }] : []),
+                  ]}
+                />
+              </span>
             );
           }
           if (colType === "date") {
@@ -2672,30 +2673,25 @@ export function MarkupsListPanel() {
             value={batchAssignee}
             onChange={(e) => setBatchAssignee(e.target.value)}
           />
-          <select
+          <Select
             className="pnl-select"
-            aria-label="Batch status"
-            defaultValue="__keep__"
-            onChange={(e) => {
-              const val = e.target.value;
+            ariaLabel="Batch status"
+            value="__keep__"
+            buttonLabel={tr("mk.batchStatus")}
+            onChange={(val) => {
               if (val === "__keep__") return;
               const lm = layerMap(scene.layers);
               const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
               setStatusFor(unlocked, val);
-              e.target.value = "__keep__";
             }}
-          >
-            <option value="__keep__">Status…</option>
-            {statusValues.map((s) => (
-              <option key={s || "__none__"} value={s}>{s || "(Clear)"}</option>
-            ))}
-          </select>
-          <select
+            options={statusValues.map((s) => ({ value: s, label: s || "(Clear)" }))}
+          />
+          <Select
             className="pnl-select"
-            aria-label="Batch layer"
-            defaultValue="__keep__"
-            onChange={(e) => {
-              const val = e.target.value;
+            ariaLabel="Batch layer"
+            value="__keep__"
+            buttonLabel={tr("mk.batchLayer")}
+            onChange={(val) => {
               if (val === "__keep__" || !activeDocId) return;
               const targetLayerId = val === "__none__" ? null : val;
               const lm = layerMap(scene.layers);
@@ -2703,31 +2699,28 @@ export function MarkupsListPanel() {
               if (unlocked.length > 0) {
                 history.execute(new AssignMarkupsToLayerCommand(activeDocId, unlocked.map((m) => m.id), targetLayerId));
               }
-              e.target.value = "__keep__";
             }}
-          >
-            <option value="__keep__">Layer…</option>
-            <option value="__none__">(None)</option>
-            {scene.layers.map((l) => (
-              <option key={l.id} value={l.id}>{l.name}</option>
-            ))}
-          </select>
+            options={[
+              { value: "__none__", label: "(None)" },
+              ...scene.layers.map((l) => ({ value: l.id, label: l.name })),
+            ]}
+          />
           {customCols.some((c) => (c.type ?? "text") !== "formula") && (
             <>
-              <select
-                className="pnl-select"
-                data-testid="mk-batch-custom-col"
-                aria-label="Batch custom column"
-                value={batchCustomCol}
-                onChange={(e) => setBatchCustomCol(e.target.value)}
-              >
-                <option value="">Custom field…</option>
-                {customCols
-                  .filter((c) => (c.type ?? "text") !== "formula")
-                  .map((c) => (
-                    <option key={c.id} value={c.id}>{c.name || "(unnamed)"}</option>
-                  ))}
-              </select>
+              <span data-testid="mk-batch-custom-col">
+                <Select
+                  className="pnl-select"
+                  ariaLabel="Batch custom column"
+                  value={batchCustomCol}
+                  onChange={(v) => setBatchCustomCol(v)}
+                  options={[
+                    { value: "", label: "Custom field…" },
+                    ...customCols
+                      .filter((c) => (c.type ?? "text") !== "formula")
+                      .map((c) => ({ value: c.id, label: c.name || "(unnamed)" })),
+                  ]}
+                />
+              </span>
               {batchCustomCol && (
                 <input
                   type="text"
@@ -2769,27 +2762,27 @@ export function MarkupsListPanel() {
               modifyMany(unlocked, (m) => ({ ...m, fillColor: color }));
             }}
           />
-          <select
-            className="pnl-select"
-            data-testid="mk-batch-opacity"
-            aria-label="Batch opacity"
-            defaultValue="__keep__"
-            onChange={(e) => {
-              const val = e.target.value;
-              if (val === "__keep__") return;
-              const op = Number(val);
-              const lm = layerMap(scene.layers);
-              const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
-              modifyMany(unlocked, (m) => ({ ...m, strokeOpacity: op, fillOpacity: op }));
-              e.target.value = "__keep__";
-            }}
-          >
-            <option value="__keep__">Opacity…</option>
-            <option value="1">100%</option>
-            <option value="0.75">75%</option>
-            <option value="0.5">50%</option>
-            <option value="0.25">25%</option>
-          </select>
+          <span data-testid="mk-batch-opacity">
+            <Select
+              className="pnl-select"
+              ariaLabel="Batch opacity"
+              value="__keep__"
+              buttonLabel={tr("mk.batchOpacity")}
+              onChange={(val) => {
+                if (val === "__keep__") return;
+                const op = Number(val);
+                const lm = layerMap(scene.layers);
+                const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
+                modifyMany(unlocked, (m) => ({ ...m, strokeOpacity: op, fillOpacity: op }));
+              }}
+              options={[
+                { value: "1", label: "100%" },
+                { value: "0.75", label: "75%" },
+                { value: "0.5", label: "50%" },
+                { value: "0.25", label: "25%" },
+              ]}
+            />
+          </span>
           <button
             type="button"
             className="tool"
@@ -2924,18 +2917,20 @@ export function MarkupsListPanel() {
               >
                 Export Bid CSV
               </button>
-              <select
-                className="pnl-inp"
-                aria-label="Revision snapshot phase"
-                data-testid="bom-snapshot-phase"
-                value={snapshotPhase}
-                onChange={(e) => setSnapshotPhase(e.target.value)}
-              >
-                <option value="Bid">Bid</option>
-                <option value="Addendum 1">Addendum 1</option>
-                <option value="Addendum 2">Addendum 2</option>
-                <option value="IFC">IFC</option>
-              </select>
+              <span data-testid="bom-snapshot-phase">
+                <Select
+                  className="pnl-inp"
+                  ariaLabel="Revision snapshot phase"
+                  value={snapshotPhase}
+                  onChange={(v) => setSnapshotPhase(v)}
+                  options={[
+                    { value: "Bid", label: "Bid" },
+                    { value: "Addendum 1", label: "Addendum 1" },
+                    { value: "Addendum 2", label: "Addendum 2" },
+                    { value: "IFC", label: "IFC" },
+                  ]}
+                />
+              </span>
               <input
                 ref={bomRatesInputRef}
                 type="file"
@@ -3169,34 +3164,34 @@ export function MarkupsListPanel() {
           ))}
           {snapshots.length > 0 && (
             <div className="pnl-row-wrap" data-testid="bom-variance-bar">
-              <select
-                className="pnl-inp"
-                aria-label="Compare variance from snapshot"
-                data-testid="bom-compare-from"
-                value={resolvedFromSnap?.id ?? ""}
-                onChange={(e) => setCompareFromId(e.target.value)}
-              >
-                {snapshots.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.phase ? `${s.phase} · ${s.label}` : s.label}
-                  </option>
-                ))}
-              </select>
+              <span data-testid="bom-compare-from">
+                <Select
+                  className="pnl-inp"
+                  ariaLabel="Compare variance from snapshot"
+                  value={resolvedFromSnap?.id ?? ""}
+                  onChange={(v) => setCompareFromId(v)}
+                  options={snapshots.map((s) => ({
+                    value: s.id,
+                    label: s.phase ? `${s.phase} · ${s.label}` : s.label,
+                  }))}
+                />
+              </span>
               <span className="hint">→</span>
-              <select
-                className="pnl-inp"
-                aria-label="Compare variance to snapshot"
-                data-testid="bom-compare-to"
-                value={compareToId}
-                onChange={(e) => setCompareToId(e.target.value)}
-              >
-                <option value="__live__">Live</option>
-                {snapshots.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.phase ? `${s.phase} · ${s.label}` : s.label}
-                  </option>
-                ))}
-              </select>
+              <span data-testid="bom-compare-to">
+                <Select
+                  className="pnl-inp"
+                  ariaLabel="Compare variance to snapshot"
+                  value={compareToId}
+                  onChange={(v) => setCompareToId(v)}
+                  options={[
+                    { value: "__live__", label: tr("bom.liveSnapshot") },
+                    ...snapshots.map((s) => ({
+                      value: s.id,
+                      label: s.phase ? `${s.phase} · ${s.label}` : s.label,
+                    })),
+                  ]}
+                />
+              </span>
               {costVariance && (
                 <>
                   <span className="hint">

@@ -1063,22 +1063,20 @@ export function BatchDialog({
                         {slipPreviewOpen && slipPairPreview.pairs.length > 0 && (
                           <>
                             {slipPairPreview.pairs.length > 1 && (
-                              <select
+                              <Select
                                 className="pnl-inp"
-                                aria-label="Slip-sheet preview pair"
-                                value={slipPreviewIdx}
-                                onChange={(e) => {
-                                  const idx = Number(e.target.value) || 0;
+                                ariaLabel="Slip-sheet preview pair"
+                                value={String(slipPreviewIdx)}
+                                onChange={(v) => {
+                                  const idx = Number(v) || 0;
                                   setSlipPreviewIdx(idx);
                                   loadPair(idx);
                                 }}
-                              >
-                                {slipPairPreview.pairs.map((p, i) => (
-                                  <option key={`${p.target.name}-${p.replacement.name}`} value={i}>
-                                    {p.target.name} → {p.replacement.name}
-                                  </option>
-                                ))}
-                              </select>
+                                options={slipPairPreview.pairs.map((p, i) => ({
+                                  value: String(i),
+                                  label: `${p.target.name} → ${p.replacement.name}`,
+                                }))}
+                              />
                             )}
                             <SlipSheetVisualPreview
                               oldBytes={slipPreviewBytes?.oldBytes ?? null}
@@ -1209,23 +1207,28 @@ export function BatchDialog({
                 <>
                   <label className="frow">
                     <span>Stamp</span>
-                    <select value={stampId} onChange={(e) => setStampId(e.target.value)}>
-                      {SYMBOLS.filter((sym) => sym.group === "stamp" || sym.group === "dynamic").map((sym) => (
-                        <option key={sym.id} value={sym.id}>{sym.name}</option>
-                      ))}
-                    </select>
+                    <Select
+                      ariaLabel="Stamp"
+                      value={stampId}
+                      onChange={(v) => setStampId(v)}
+                      options={SYMBOLS.filter((sym) => sym.group === "stamp" || sym.group === "dynamic").map((sym) => ({
+                        value: sym.id,
+                        label: sym.name,
+                      }))}
+                    />
                   </label>
                   <label className="frow">
                     <span>Position</span>
-                    <select value={anchor} onChange={(e) => setAnchor(e.target.value as StampAnchor)}>
-                      {([
+                    <Select<StampAnchor>
+                      ariaLabel="Position"
+                      value={anchor}
+                      onChange={(v) => setAnchor(v)}
+                      options={([
                         ["topLeft", "Top left"], ["topCenter", "Top center"], ["topRight", "Top right"],
                         ["midLeft", "Middle left"], ["center", "Center"], ["midRight", "Middle right"],
                         ["bottomLeft", "Bottom left"], ["bottomCenter", "Bottom center"], ["bottomRight", "Bottom right"],
-                      ] as [StampAnchor, string][]).map(([v, l]) => (
-                        <option key={v} value={v}>{l}</option>
-                      ))}
-                    </select>
+                      ] as [StampAnchor, string][]).map(([v, l]) => ({ value: v, label: l }))}
+                    />
                   </label>
                   <label className="frow">
                     <span>Width (pt)</span>

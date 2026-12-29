@@ -19,6 +19,28 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.44 R — 2026-12-28
+### Added
+
+- **Wave 2 Themeable `<Select>` Migration & Ratchet (`80` → `53`)**:
+  - Migrated **27** additional native `<select>` controls across 11 panels and dialogs (`MarkupsListPanel`, `markupsList/menus`, `SignDocumentDialog`, `FormsPanel`, `FolderPanel`, `BatchDialog`, `ViewportOverlays`, `ManageStructuresDialog`, `InsertTextBlockDialog`, `LayersPanel`, `LinksPanel`) onto the themeable `<Select>` component (`src/ui/common/Select.tsx` untouched, byte-identical to Draft).
+  - Lowered `src/ui/nativeSelectRatchet.test.ts` ceiling from **80** down to **53** (`51` total controls migrated across Waves 1–2).
+- **20-Locale `MarkupsListPanel` Batch & BOM Labels (`WAVE_0947_MESSAGES`)**:
+  - Added localized strings (`mk.batchStatus`, `mk.batchLayer`, `mk.batchOpacity`, `bom.liveSnapshot`) across all 20 locales and wired them into `MarkupsListPanel.tsx`.
+  - Tightened `probe-0949-theme-rtl-locale.mjs` to assert exact German Light (`"Alle Status (0)"`), Arabic Dark RTL (`"جميع الحالات (0)"`), English Light (`"All statuses (0)"`), and `Layers preset` `<Select>` popups with zero horizontal overflow.
+
+### Changed
+
+- **Cold-Boot Entry Chunk Under `500 kB` (`492.99 kB`, `-34.0%` since `v0.9.39`)**:
+  - Extracted non-boot async action bodies from `useOcrActions`, `useDocumentActions`, `useTextEditAndMarkupsIo`, `usePrintActions`, and `usePageLabelActions` into lazily imported `src/ui/shell/shellActionRunners.ts` (`24.28 kB` lazy chunk).
+  - Cold-boot entry chunk `index-*.js`: **`492.99 kB`** (`149.77 kB` gzip; `-29.63 kB` from `522.62 kB`, **`-253.69 kB` / `-34.0%`** since `v0.9.39`, 0 circular chunk warnings, `bundle-audit: clean - 293 files, 12.0 MB`).
+
+### Fixed
+
+### Removed
+
+---
+
 ## 0.9.43 R — 2026-12-28
 ### Added
 

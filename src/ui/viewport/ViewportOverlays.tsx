@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
+import { Select } from "../common/Select";
 import {
   decodeImageFileForPdf,
   runDeletePageImage,
@@ -520,17 +521,19 @@ export function ViewportOverlays({
                   onChange={(e) => setVecOpacity(Math.max(5, Math.min(100, Number(e.target.value) || 100)))}
                 />
               </label>
-              <select
-                className="pnl-inp"
-                aria-label="Vector dash pattern"
-                data-testid="edit-vectors-dash"
-                value={vecDash}
-                onChange={(e) => setVecDash(e.target.value as "solid" | "dashed" | "dotted")}
-              >
-                <option value="solid">Solid</option>
-                <option value="dashed">Dashed</option>
-                <option value="dotted">Dotted</option>
-              </select>
+              <span data-testid="edit-vectors-dash">
+                <Select<"solid" | "dashed" | "dotted">
+                  className="pnl-inp"
+                  ariaLabel="Vector dash pattern"
+                  value={vecDash}
+                  onChange={(v) => setVecDash(v)}
+                  options={[
+                    { value: "solid", label: "Solid" },
+                    { value: "dashed", label: "Dashed" },
+                    { value: "dotted", label: "Dotted" },
+                  ]}
+                />
+              </span>
               <button
                 type="button"
                 className="btn"

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { Select } from "../../common/Select";
 import type { MarkupCustomColumnType } from "../../../engine/settings/schema";
 import { validateFormula } from "../../../engine/scene/customColumns";
 import { Tooltip } from "../../common/Tooltip";
@@ -192,19 +193,19 @@ export function ColumnsMenu({
                     }}
                   />
                   <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
-                    <select
-                      aria-label="New column type"
+                    <Select<MarkupCustomColumnType>
+                      ariaLabel="New column type"
                       value={addingType}
-                      onChange={(e) => setAddingType(e.target.value as MarkupCustomColumnType)}
-                      style={{ flex: 1, fontSize: 11 }}
-                    >
-                      <option value="text">Text</option>
-                      <option value="number">Number</option>
-                      <option value="choice">Choice</option>
-                      <option value="checkbox">Checkbox</option>
-                      <option value="date">Date</option>
-                      <option value="formula">Formula</option>
-                    </select>
+                      onChange={(v) => setAddingType(v)}
+                      options={[
+                        { value: "text", label: "Text" },
+                        { value: "number", label: "Number" },
+                        { value: "choice", label: "Choice" },
+                        { value: "checkbox", label: "Checkbox" },
+                        { value: "date", label: "Date" },
+                        { value: "formula", label: "Formula" },
+                      ]}
+                    />
                     <button type="button" className="mk-cols-addbtn" style={{ marginLeft: "auto" }} onClick={commitAdd}>
                       Add
                     </button>

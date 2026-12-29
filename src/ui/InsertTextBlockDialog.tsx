@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Select } from "./common/Select";
 import { useT } from "./useT";
 import { useModalEscape } from "./useModalEscape";
 
@@ -91,16 +92,17 @@ export function InsertTextBlockDialog({
           <div className="dlg-row-inline--wrap">
             <label className="pnl-check">
               Font
-              <select
+              <Select<"helvetica" | "times" | "courier">
                 className="pnl-inp"
-                aria-label="Text font family"
+                ariaLabel="Text font family"
                 value={fontFamily}
-                onChange={(e) => setFontFamily(e.target.value as "helvetica" | "times" | "courier")}
-              >
-                <option value="helvetica">Helvetica</option>
-                <option value="times">Times Roman</option>
-                <option value="courier">Courier</option>
-              </select>
+                onChange={(v) => setFontFamily(v)}
+                options={[
+                  { value: "helvetica", label: "Helvetica" },
+                  { value: "times", label: "Times Roman" },
+                  { value: "courier", label: "Courier" },
+                ]}
+              />
             </label>
             <label className="pnl-check">
               Size (pt)

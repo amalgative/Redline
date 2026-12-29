@@ -5,7 +5,7 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const CEILING = 80;
+const CEILING = 53;
 
 function stripComments(src: string): string {
   return src

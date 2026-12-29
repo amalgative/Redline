@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Select } from "../common/Select";
 import { PanelTitle } from "./PanelTitle";
 import { useT } from "../useT";
 import { revealOnPage } from "../../engine/viewport/revealOnPage";
@@ -1070,16 +1071,16 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
             the panel inputs use covers a select too, so this needs no CSS —
             which matters, because `tokens.css` is shared byte-for-byte with
             `amalgative_draft` and a new rule would mean a second commit there. */}
-        <select
+        <Select<FormField["type"]>
           className="pnl-inp"
           value={addType}
-          aria-label="Field type"
-          onChange={(e) => setAddType(e.target.value as FormField["type"])}
-        >
-          {(Object.keys(TYPE_LABEL) as FormField["type"][]).map((t) => (
-            <option key={t} value={t}>{TYPE_LABEL[t]}</option>
-          ))}
-        </select>
+          ariaLabel="Field type"
+          onChange={(v) => setAddType(v)}
+          options={(Object.keys(TYPE_LABEL) as FormField["type"][]).map((t) => ({
+            value: t,
+            label: TYPE_LABEL[t],
+          }))}
+        />
         <button
           className="tool"
           disabled={!activeDocId || busy || !!formsDenied}
@@ -1769,19 +1770,21 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
                 </button>
                 <div className="pnl-kv">
                   <span>Trigger</span>
-                  <select
-                    className="pnl-inp"
-                    data-testid="forms-doc-trigger-select"
-                    aria-label="Document lifecycle trigger"
-                    value={docTriggerKind}
-                    onChange={(e) => setDocTriggerKind(e.target.value as DocTriggerKind)}
-                  >
-                    <option value="OpenAction">Open Document (/OpenAction)</option>
-                    <option value="WillSave">Will Save (/WS)</option>
-                    <option value="WillPrint">Will Print (/WP)</option>
-                    <option value="DidSave">Did Save (/DS)</option>
-                    <option value="DidPrint">Did Print (/DP)</option>
-                  </select>
+                  <span data-testid="forms-doc-trigger-select">
+                    <Select<DocTriggerKind>
+                      className="pnl-inp"
+                      ariaLabel="Document lifecycle trigger"
+                      value={docTriggerKind}
+                      onChange={(v) => setDocTriggerKind(v)}
+                      options={[
+                        { value: "OpenAction", label: "Open Document (/OpenAction)" },
+                        { value: "WillSave", label: "Will Save (/WS)" },
+                        { value: "WillPrint", label: "Will Print (/WP)" },
+                        { value: "DidSave", label: "Did Save (/DS)" },
+                        { value: "DidPrint", label: "Did Print (/DP)" },
+                      ]}
+                    />
+                  </span>
                 </div>
                 <textarea
                   rows={2}

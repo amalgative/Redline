@@ -537,15 +537,15 @@ export function SignDocumentDialog({
             {mode === "field" && unsignedFields.length > 0 && (
               <label className="frow">
                 <span>Signature field</span>
-                <select value={targetField} onChange={(e) => setTargetField(e.target.value)}>
-                  {unsignedFields.map((f) => (
-                    <option key={f.fieldName} value={f.fieldName}>
-                      {f.fieldName}
-                      {f.page !== null ? ` (page ${f.page + 1})` : ""}
-                      {f.required ? " — required" : ""}
-                    </option>
-                  ))}
-                </select>
+                <Select
+                  ariaLabel="Signature field"
+                  value={targetField}
+                  onChange={(v) => setTargetField(v)}
+                  options={unsignedFields.map((f) => ({
+                    value: f.fieldName,
+                    label: `${f.fieldName}${f.page !== null ? ` (page ${f.page + 1})` : ""}${f.required ? " — required" : ""}`,
+                  }))}
+                />
               </label>
             )}
 
@@ -617,7 +617,8 @@ export function SignDocumentDialog({
 
             <label className="frow">
               <span>Signature type</span>
-              <select
+              <Select
+                ariaLabel="Signature type"
                 value={alreadySigned || alreadyCertified ? "" : certify}
                 disabled={alreadySigned || alreadyCertified}
                 title={
@@ -627,13 +628,14 @@ export function SignDocumentDialog({
                       ? "Certification must be the first signature on a document"
                       : "Sign normally or certify permissions"
                 }
-                onChange={(e) => setCertify(e.target.value)}
-              >
-                <option value="">Approval signature</option>
-                <option value="no-changes">Certify — no further changes allowed</option>
-                <option value="form-fill">Certify — allow form filling and signatures</option>
-                <option value="form-fill-and-annotate">Certify — allow form filling, signatures, and markups</option>
-              </select>
+                onChange={(v) => setCertify(v)}
+                options={[
+                  { value: "", label: "Approval signature" },
+                  { value: "no-changes", label: "Certify — no further changes allowed" },
+                  { value: "form-fill", label: "Certify — allow form filling and signatures" },
+                  { value: "form-fill-and-annotate", label: "Certify — allow form filling, signatures, and markups" },
+                ]}
+              />
             </label>
 
             <label className="frow">
@@ -685,14 +687,15 @@ export function SignDocumentDialog({
               <div className="frow">
                 <span>Template</span>
                 <span className="act-reorder">
-                  <select value={templateId} onChange={(e) => applyTemplate(e.target.value)}>
-                    <option value="">Standard Signature</option>
-                    {templates.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name}
-                      </option>
-                    ))}
-                  </select>
+                  <Select
+                    ariaLabel="Signature template"
+                    value={templateId}
+                    onChange={(v) => applyTemplate(v)}
+                    options={[
+                      { value: "", label: "Standard Signature" },
+                      ...templates.map((t) => ({ value: t.id, label: t.name })),
+                    ]}
+                  />
                   {!savingTpl ? (
                     <button type="button" className="tool" onClick={() => setSavingTpl(true)}>
                       Save template…
@@ -718,31 +721,31 @@ export function SignDocumentDialog({
 
               <label className="frow">
                 <span>Graphic / Seal</span>
-                <select
+                <Select
+                  ariaLabel="Graphic / Seal"
                   value={draft.graphicId}
-                  onChange={(e) => setDraft((d) => ({ ...d, graphicId: e.target.value }))}
-                >
-                  <option value="">None (text only)</option>
-                  {savedGraphics.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.label}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(v) => setDraft((d) => ({ ...d, graphicId: v }))}
+                  options={[
+                    { value: "", label: "None (text only)" },
+                    ...savedGraphics.map((g) => ({ value: g.id, label: g.label })),
+                  ]}
+                />
               </label>
 
               {draft.graphicId && (
                 <label className="frow">
                   <span>Graphic layout</span>
-                  <select
+                  <Select<GraphicLayout>
+                    ariaLabel="Graphic layout"
                     value={draft.graphicLayout}
-                    onChange={(e) => setDraft((d) => ({ ...d, graphicLayout: e.target.value as GraphicLayout }))}
-                  >
-                    <option value="left">Graphic left, details right</option>
-                    <option value="top">Graphic above details</option>
-                    <option value="background">Watermark behind details</option>
-                    <option value="only">Graphic only</option>
-                  </select>
+                    onChange={(v) => setDraft((d) => ({ ...d, graphicLayout: v }))}
+                    options={[
+                      { value: "left", label: "Graphic left, details right" },
+                      { value: "top", label: "Graphic above details" },
+                      { value: "background", label: "Watermark behind details" },
+                      { value: "only", label: "Graphic only" },
+                    ]}
+                  />
                 </label>
               )}
 

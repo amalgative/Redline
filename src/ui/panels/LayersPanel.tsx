@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { Select } from "../common/Select";
 import { useT } from "../useT";
 import type { DockviewPanelApi } from "dockview-react";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
@@ -340,19 +341,15 @@ export function LayersPanel({ api }: { api: DockviewPanelApi }) {
       </div>
       <div className="pnl-search-opts" data-testid="layers-presets-bar">
         <div className="pnl-toolbar">
-          <select
-            className="pnl-inp"
-            data-testid="layers-preset-select"
-            aria-label="Layer preset"
-            value={presetId}
-            onChange={(e) => setPresetId(e.target.value)}
-          >
-            {allPresets.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+          <span data-testid="layers-preset-select">
+            <Select
+              className="pnl-inp"
+              ariaLabel="Layer preset"
+              value={presetId}
+              onChange={(v) => setPresetId(v)}
+              options={allPresets.map((p) => ({ value: p.id, label: p.name }))}
+            />
+          </span>
           <button
             type="button"
             className="pnl-btn2 pnl-btn2--sm"

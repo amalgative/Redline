@@ -472,6 +472,11 @@ export const WAVE_EN_MESSAGES = {
   "punch.priorityMedium": "Medium",
   "punch.priorityHigh": "High",
   "punch.priorityCritical": "Critical",
+
+  "mk.batchStatus": "Status…",
+  "mk.batchLayer": "Layer…",
+  "mk.batchOpacity": "Opacity…",
+  "bom.liveSnapshot": "Live",
 } as const;
 
 export type WaveMessageKey = keyof typeof WAVE_EN_MESSAGES;

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Select } from "./common/Select";
 import { useT } from "./useT";
 import { useSettingsStore } from "../state/settingsStore";
 import { Toggle } from "./common/Toggle";
@@ -119,13 +120,12 @@ export function ManageStructuresDialog({ open, onClose }: Props) {
           <label className="frow">
             <span>Structure</span>
             <span className="act-reorder">
-              <select
-                aria-label="Structure"
+              <Select
+                ariaLabel="Structure"
                 value={selectedId ?? ""}
-                onChange={(e) => { setSelectedId(e.target.value); setSelectedNode(null); }}
-              >
-                {structures.map((s) => <option key={s.id} value={s.id}>{s.title}</option>)}
-              </select>
+                onChange={(v) => { setSelectedId(v); setSelectedNode(null); }}
+                options={structures.map((s) => ({ value: s.id, label: s.title }))}
+              />
               <button className="tool" aria-label="Add structure"
                 onClick={() => { const s = newStructure(); write([...structures, s]); setSelectedId(s.id); }}>
                 + New

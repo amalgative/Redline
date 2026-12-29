@@ -27,7 +27,8 @@ import { fileURLToPath } from "node:url";
 
 const APP = readFileSync(fileURLToPath(new URL("./App.tsx", import.meta.url)), "utf8");
 const DOC_ACTIONS = readFileSync(fileURLToPath(new URL("./shell/useDocumentActions.ts", import.meta.url)), "utf8");
-const MANUFACTURED_SRC = `${APP}\n${DOC_ACTIONS}`;
+const SHELL_RUNNERS = readFileSync(fileURLToPath(new URL("./shell/shellActionRunners.ts", import.meta.url)), "utf8");
+const MANUFACTURED_SRC = `${APP}\n${DOC_ACTIONS}\n${SHELL_RUNNERS}`;
 
 /** The `addPanel({…})` object literal containing each `component: "viewport"`. */
 function viewportPanelBlocks(): string[] {

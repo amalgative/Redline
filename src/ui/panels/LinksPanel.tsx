@@ -1391,25 +1391,23 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
             {autoOpen && autoLinkDrawer}
             <div className="pnl-search-opts" data-testid="links-spec-audit-section">
               <div className="pnl-toolbar">
-                <select
-                  className="pnl-inp"
-                  data-testid="links-spec-book-select"
-                  aria-label="Spec Book document"
-                  value={specBookDocId}
-                  onChange={(e) => setSpecBookDocId(e.target.value)}
-                >
-                  <option value="">Same doc (Spec Book)</option>
-                  {amspecTargets && (
-                    <option value="__amspec__">.amspec: {amspecTargets.label} ({amspecTargets.targets.length})</option>
-                  )}
-                  {allDocs
-                    .filter((d) => d.id !== activeDocId)
-                    .map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name}
-                      </option>
-                    ))}
-                </select>
+                <span data-testid="links-spec-book-select">
+                  <Select
+                    className="pnl-inp"
+                    ariaLabel="Spec Book document"
+                    value={specBookDocId}
+                    onChange={(v) => setSpecBookDocId(v)}
+                    options={[
+                      { value: "", label: "Same doc (Spec Book)" },
+                      ...(amspecTargets
+                        ? [{ value: "__amspec__", label: `.amspec: ${amspecTargets.label} (${amspecTargets.targets.length})` }]
+                        : []),
+                      ...allDocs
+                        .filter((d) => d.id !== activeDocId)
+                        .map((d) => ({ value: d.id, label: d.name })),
+                    ]}
+                  />
+                </span>
                 <input
                   ref={amspecInputRef}
                   type="file"

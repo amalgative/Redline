@@ -1,3 +1,4 @@
+import { Select } from "../common/Select";
 import { useLinksStore } from "../../state/linksStore";
 import { useT } from "../useT";
 import { PanelTitle } from "./PanelTitle";
@@ -442,23 +443,19 @@ export function FolderPanel({ api }: { api: DockviewPanelApi }) {
       ) : mode === "cloud" ? (
         <>
           <div className="pnl-toolbar">
-            <select
+            <Select
               className="pnl-search-scope"
               value={selectedCloudId}
-              aria-label="Cloud connection"
-              onChange={(e) => {
-                const nextId = e.target.value;
+              ariaLabel="Cloud connection"
+              onChange={(nextId) => {
                 setSelectedCloudId(nextId);
                 if (nextId) void browse(formatCloudPath(nextId, "/"));
               }}
-            >
-              {cloudConnections.length === 0 && <option value="">No connections…</option>}
-              {cloudConnections.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} ({c.kind})
-                </option>
-              ))}
-            </select>
+              options={[
+                ...(cloudConnections.length === 0 ? [{ value: "", label: "No connections…" }] : []),
+                ...cloudConnections.map((c) => ({ value: c.id, label: `${c.name} (${c.kind})` })),
+              ]}
+            />
             <button className="tool" onClick={() => setCloudManageOpen(true)}>
               Manage…
             </button>
@@ -542,32 +539,30 @@ export function FolderPanel({ api }: { api: DockviewPanelApi }) {
             )}
             {planroomPhase === "in" && planroomFiles && planroomFiles.length > 0 && (
               <div className="pnl-toolbar" data-testid="folder-version-picker">
-                <select
+                <Select
                   className="pnl-search-scope"
-                  aria-label="Plan Room file for version history"
+                  ariaLabel="Plan Room file for version history"
                   value={versionFileId}
-                  onChange={(e) => void handleSelectVersionFile(e.target.value)}
-                >
-                  <option value="">Select file version…</option>
-                  {planroomFiles.map((f) => (
-                    <option key={f.fileId} value={f.fileId}>
-                      {f.folder ? `${f.folder}/${f.name}` : f.name} (v{f.currentVersion})
-                    </option>
-                  ))}
-                </select>
+                  onChange={(v) => void handleSelectVersionFile(v)}
+                  options={[
+                    { value: "", label: "Select file version…" },
+                    ...planroomFiles.map((f) => ({
+                      value: f.fileId,
+                      label: `${f.folder ? `${f.folder}/${f.name}` : f.name} (v${f.currentVersion})`,
+                    })),
+                  ]}
+                />
                 {activeVersionHistory && activeVersionHistory.versions.length > 0 && (
-                  <select
+                  <Select
                     className="pnl-search-scope"
-                    aria-label="Select version"
-                    value={versionNum ?? activeVersionHistory.currentVersion}
-                    onChange={(e) => setVersionNum(Number(e.target.value))}
-                  >
-                    {activeVersionHistory.versions.map((v) => (
-                      <option key={v.version} value={v.version}>
-                        v{v.version}{v.current ? " (current)" : ""} · {v.author}
-                      </option>
-                    ))}
-                  </select>
+                    ariaLabel="Select version"
+                    value={String(versionNum ?? activeVersionHistory.currentVersion)}
+                    onChange={(v) => setVersionNum(Number(v))}
+                    options={activeVersionHistory.versions.map((v) => ({
+                      value: String(v.version),
+                      label: `v${v.version}${v.current ? " (current)" : ""} · ${v.author}`,
+                    }))}
+                  />
                 )}
                 <button
                   type="button"

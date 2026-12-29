@@ -7100,9 +7100,132 @@ const WAVE_0946_MESSAGES: Record<Exclude<SupportedLocale, "en">, Record<Wave0946
   },
 };
 
+type Wave0947Key =
+  | "mk.batchStatus"
+  | "mk.batchLayer"
+  | "mk.batchOpacity"
+  | "bom.liveSnapshot";
+
+const WAVE_0947_MESSAGES: Record<Exclude<SupportedLocale, "en">, Record<Wave0947Key, string>> = {
+  es: {
+    "mk.batchStatus": "Estado…",
+    "mk.batchLayer": "Capa…",
+    "mk.batchOpacity": "Opacidad…",
+    "bom.liveSnapshot": "En vivo",
+  },
+  fr: {
+    "mk.batchStatus": "Statut…",
+    "mk.batchLayer": "Calque…",
+    "mk.batchOpacity": "Opacité…",
+    "bom.liveSnapshot": "Actuel",
+  },
+  de: {
+    "mk.batchStatus": "Status…",
+    "mk.batchLayer": "Ebene…",
+    "mk.batchOpacity": "Deckkraft…",
+    "bom.liveSnapshot": "Live",
+  },
+  pt: {
+    "mk.batchStatus": "Status…",
+    "mk.batchLayer": "Camada…",
+    "mk.batchOpacity": "Opacidade…",
+    "bom.liveSnapshot": "Atual",
+  },
+  "zh-CN": {
+    "mk.batchStatus": "状态…",
+    "mk.batchLayer": "图层…",
+    "mk.batchOpacity": "不透明度…",
+    "bom.liveSnapshot": "实时",
+  },
+  "zh-TW": {
+    "mk.batchStatus": "狀態…",
+    "mk.batchLayer": "圖層…",
+    "mk.batchOpacity": "不透明度…",
+    "bom.liveSnapshot": "即時",
+  },
+  ja: {
+    "mk.batchStatus": "ステータス…",
+    "mk.batchLayer": "レイヤー…",
+    "mk.batchOpacity": "不透明度…",
+    "bom.liveSnapshot": "ライブ",
+  },
+  ko: {
+    "mk.batchStatus": "상태…",
+    "mk.batchLayer": "레이어…",
+    "mk.batchOpacity": "불투명도…",
+    "bom.liveSnapshot": "실시간",
+  },
+  it: {
+    "mk.batchStatus": "Stato…",
+    "mk.batchLayer": "Livello…",
+    "mk.batchOpacity": "Opacità…",
+    "bom.liveSnapshot": "Live",
+  },
+  nl: {
+    "mk.batchStatus": "Status…",
+    "mk.batchLayer": "Laag…",
+    "mk.batchOpacity": "Dekking…",
+    "bom.liveSnapshot": "Actueel",
+  },
+  pl: {
+    "mk.batchStatus": "Status…",
+    "mk.batchLayer": "Warstwa…",
+    "mk.batchOpacity": "Krycie…",
+    "bom.liveSnapshot": "Na żywo",
+  },
+  sv: {
+    "mk.batchStatus": "Status…",
+    "mk.batchLayer": "Lager…",
+    "mk.batchOpacity": "Opacitet…",
+    "bom.liveSnapshot": "Live",
+  },
+  no: {
+    "mk.batchStatus": "Status…",
+    "mk.batchLayer": "Lag…",
+    "mk.batchOpacity": "Dekkevne…",
+    "bom.liveSnapshot": "Live",
+  },
+  da: {
+    "mk.batchStatus": "Status…",
+    "mk.batchLayer": "Lag…",
+    "mk.batchOpacity": "Opacitet…",
+    "bom.liveSnapshot": "Live",
+  },
+  tr: {
+    "mk.batchStatus": "Durum…",
+    "mk.batchLayer": "Katman…",
+    "mk.batchOpacity": "Opaklık…",
+    "bom.liveSnapshot": "Canlı",
+  },
+  vi: {
+    "mk.batchStatus": "Trạng thái…",
+    "mk.batchLayer": "Lớp…",
+    "mk.batchOpacity": "Độ mờ…",
+    "bom.liveSnapshot": "Trực tiếp",
+  },
+  hi: {
+    "mk.batchStatus": "स्थिति…",
+    "mk.batchLayer": "परत…",
+    "mk.batchOpacity": "अपारदर्शिता…",
+    "bom.liveSnapshot": "लाइव",
+  },
+  ar: {
+    "mk.batchStatus": "الحالة…",
+    "mk.batchLayer": "الطبقة…",
+    "mk.batchOpacity": "الشفافية…",
+    "bom.liveSnapshot": "مباشر",
+  },
+  he: {
+    "mk.batchStatus": "סטטוס…",
+    "mk.batchLayer": "שכבה…",
+    "mk.batchOpacity": "אטימות…",
+    "bom.liveSnapshot": "חי",
+  },
+};
+
 function mergeLocale(
   loc: Exclude<SupportedLocale, "en">,
-  base: Record<Exclude<WaveMessageKey, WaveExtKey | PhaseCKey | Wave0931Key | Wave0932Key | Wave0933Key | Wave0934Key | Wave0935Key | Wave0936Key | Wave0937Key | Wave0938Key | Wave0939Key | Wave0940Key | Wave0941Key | Wave0942Key | Wave0943Key | Wave0944Key | Wave0945Key | Wave0946Key>, string>,
+  base: Record<Exclude<WaveMessageKey, WaveExtKey | PhaseCKey | Wave0931Key | Wave0932Key | Wave0933Key | Wave0934Key | Wave0935Key | Wave0936Key | Wave0937Key | Wave0938Key | Wave0939Key | Wave0940Key | Wave0941Key | Wave0942Key | Wave0943Key | Wave0944Key | Wave0945Key | Wave0946Key | Wave0947Key>, string>,
 ): Record<WaveMessageKey, string> {
   return {
     ...base,
@@ -7124,6 +7247,7 @@ function mergeLocale(
     ...WAVE_0944_MESSAGES[loc],
     ...WAVE_0945_MESSAGES[loc],
     ...WAVE_0946_MESSAGES[loc],
+    ...WAVE_0947_MESSAGES[loc],
   };
 }
 
