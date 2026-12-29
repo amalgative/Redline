@@ -26,6 +26,7 @@ import { useLinksStore } from "../../state/linksStore";
 import { resolvePageLabel } from "../../state/pageModelStore";
 import { applySpaceDelete, markupsInSpace, spaceBounds, type Space } from "../../engine/spaces/spaces";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
+import { Select } from "../common/Select";
 import { promptAction } from "../../state/promptStore";
 import { conductor } from "../../engine/conductor/conductor";
 import { PanelMenu, actionItem, usePanelMenu } from "./panelMenu";
@@ -597,24 +598,24 @@ export function SpacesPanel({ api }: { api: DockviewPanelApi }) {
                   </button>
                   {s.id === sel && bimRooms.length > 0 && (
                     <div className="pnl-row-wrap">
-                      <select
-                        className="pnl-inp"
-                        aria-label="Link to 3D BIM room"
-                        data-testid="space-bim-room-select"
-                        value={s.bimRoomId ?? ""}
-                        onChange={(ev) => {
-                          const target = bimRooms.find((r) => r.nodeId === ev.target.value) ?? null;
-                          linkSpaceToRoom(s, target);
-                        }}
-                      >
-                        <option value="">Link to 3D room…</option>
-                        {bimRooms.map((r) => (
-                          <option key={r.nodeId} value={r.nodeId}>
-                            {r.name}
-                            {r.areaSqM > 0 ? ` (${r.areaSqM} m²)` : ""}
-                          </option>
-                        ))}
-                      </select>
+                      <span data-testid="space-bim-room-select">
+                        <Select
+                          className="pnl-inp"
+                          ariaLabel="Link to 3D BIM room"
+                          value={s.bimRoomId ?? ""}
+                          onChange={(v) => {
+                            const target = bimRooms.find((r) => r.nodeId === v) ?? null;
+                            linkSpaceToRoom(s, target);
+                          }}
+                          options={[
+                            { value: "", label: "Link to 3D room…" },
+                            ...bimRooms.map((r) => ({
+                              value: r.nodeId,
+                              label: `${r.name}${r.areaSqM > 0 ? ` (${r.areaSqM} m²)` : ""}`,
+                            })),
+                          ]}
+                        />
+                      </span>
                     </div>
                   )}
                 </li>

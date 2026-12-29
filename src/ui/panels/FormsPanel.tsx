@@ -1140,31 +1140,34 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
           <input type="checkbox" checked={showAllPages} onChange={(e) => setShowAllPages(e.target.checked)} />
           All pages
         </label>
-        <select
-          className="pnl-inp"
-          data-testid="forms-tab-order"
-          aria-label="Order Tabs"
-          title="List sort & PDF page /Tabs order"
-          value={order}
-          onChange={async (e) => {
-            const nextOrder = e.target.value as typeof order;
-            setOrder(nextOrder);
-            if (!activeDocId || formsDenied) return;
-            const rt = docRegistry.get(activeDocId);
-            if (!rt) return;
-            const pdfTabs = nextOrder === "row" ? "R" : nextOrder === "column" ? "C" : null;
-            try {
-              const nextBytes = await setPageTabOrder(rt.pdfBytes.slice(0), currentPage, pdfTabs);
-              await replaceDocumentBytes(activeDocId, nextBytes.buffer.slice(nextBytes.byteOffset, nextBytes.byteOffset + nextBytes.byteLength) as ArrayBuffer);
-            } catch {
-              /* signed or read-only documents retain display sort only */
-            }
-          }}
-        >
-          <option value="unspecified">Order: Default</option>
-          <option value="row">Order: By Row (/Tabs /R)</option>
-          <option value="column">Order: By Column (/Tabs /C)</option>
-        </select>
+        <span data-testid="forms-tab-order">
+          <Select<typeof order>
+            className="pnl-inp"
+            ariaLabel="Order Tabs"
+            title="List sort & PDF page /Tabs order"
+            value={order}
+            onChange={(nextOrder) => {
+              setOrder(nextOrder);
+              if (!activeDocId || formsDenied) return;
+              const rt = docRegistry.get(activeDocId);
+              if (!rt) return;
+              const pdfTabs = nextOrder === "row" ? "R" : nextOrder === "column" ? "C" : null;
+              void (async () => {
+                try {
+                  const nextBytes = await setPageTabOrder(rt.pdfBytes.slice(0), currentPage, pdfTabs);
+                  await replaceDocumentBytes(activeDocId, nextBytes.buffer.slice(nextBytes.byteOffset, nextBytes.byteOffset + nextBytes.byteLength) as ArrayBuffer);
+                } catch {
+                  /* signed or read-only documents retain display sort only */
+                }
+              })();
+            }}
+            options={[
+              { value: "unspecified", label: "Order: Default" },
+              { value: "row", label: "Order: By Row (/Tabs /R)" },
+              { value: "column", label: "Order: By Column (/Tabs /C)" },
+            ]}
+          />
+        </span>
         <button
           type="button"
           className={`pnl-btn2 pnl-btn2--sm${showTabOrder ? " active on" : ""}`}

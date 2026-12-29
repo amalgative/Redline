@@ -404,20 +404,22 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
             {specOpen && (
               <>
                 <div className="pnl-row-wrap">
-                  <select
-                    className="pnl-input"
-                    aria-label="QA audit mode"
-                    data-testid="ai-spec-mode"
-                    value={specMode}
-                    onChange={(ev) => {
-                      setSpecSheetFilter(null);
-                      setSpecMode(ev.target.value as SpecAuditMode);
-                    }}
-                  >
-                    <option value="drawing">Spec vs. Drawing</option>
-                    <option value="submittal">Spec vs. Submittal</option>
-                    <option value="qa">Set Sheet QA</option>
-                  </select>
+                  <span data-testid="ai-spec-mode">
+                    <Select<SpecAuditMode>
+                      className="pnl-input"
+                      ariaLabel="QA audit mode"
+                      value={specMode}
+                      onChange={(next) => {
+                        setSpecSheetFilter(null);
+                        setSpecMode(next);
+                      }}
+                      options={[
+                        { value: "drawing", label: tr("ai.modeDrawing") },
+                        { value: "submittal", label: tr("ai.modeSubmittal") },
+                        { value: "qa", label: tr("ai.modeQa") },
+                      ]}
+                    />
+                  </span>
                 </div>
                 {specMode !== "qa" && (
                   <>
@@ -541,20 +543,22 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
                 )}
                 <div className="pnl-row-wrap">
                   {specMode !== "submittal" && (
-                    <select
-                      className="pnl-input"
-                      aria-label="Spec cross-check scope"
-                      data-testid="ai-spec-scope"
-                      value={specScope}
-                      onChange={(ev) => {
-                        setSpecSheetFilter(null);
-                        setSpecScope(ev.target.value as "sheet" | "openDocs" | "set");
-                      }}
-                    >
-                      <option value="sheet">Scope: Active Sheet</option>
-                      <option value="openDocs">Scope: All Open Docs</option>
-                      <option value="set">Scope: Current Set</option>
-                    </select>
+                    <span data-testid="ai-spec-scope">
+                      <Select<"sheet" | "openDocs" | "set">
+                        className="pnl-input"
+                        ariaLabel="Spec cross-check scope"
+                        value={specScope}
+                        onChange={(next) => {
+                          setSpecSheetFilter(null);
+                          setSpecScope(next);
+                        }}
+                        options={[
+                          { value: "sheet", label: "Scope: Active Sheet" },
+                          { value: "openDocs", label: "Scope: All Open Docs" },
+                          { value: "set", label: "Scope: Current Set" },
+                        ]}
+                      />
+                    </span>
                   )}
                   <button
                     type="button"

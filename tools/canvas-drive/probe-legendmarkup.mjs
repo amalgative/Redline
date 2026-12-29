@@ -127,7 +127,7 @@ await page.waitForTimeout(500);
 const dialog = page.locator("[data-legend-dialog]");
 d.check((await dialog.count()) === 1, "…which opens the settings dialog");
 await page.getByLabel("Legend title").fill("Takeoff summary");
-await page.getByLabel("Legend totals").selectOption("document");
+await d.pickSelect(page.getByRole("combobox", { name: "Legend totals" }), "Every sheet");
 await page.getByRole("button", { name: "Apply", exact: true }).click();
 await page.waitForTimeout(600);
 ls = await legends();

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useT } from "./useT";
 import { Toggle } from "./common/Toggle";
+import { Select } from "./common/Select";
 import { MAX_LEGEND_ROWS, type LegendMarkupScope } from "../engine/measure/legendMarkup";
 import type { LegendMarkup } from "../engine/scene/markup";
 import { useModalEscape } from "./useModalEscape";
@@ -62,10 +63,15 @@ export function LegendMarkupDialog({
           ) : (
             <label className="frow">
               <span>Totals</span>
-              <select aria-label="Legend totals" value={scope} onChange={(e) => setScope(e.target.value as LegendMarkupScope)}>
-                <option value="page">This sheet</option>
-                <option value="document">Every sheet</option>
-              </select>
+              <Select<LegendMarkupScope>
+                ariaLabel="Legend totals"
+                value={scope}
+                onChange={setScope}
+                options={[
+                  { value: "page", label: "This sheet" },
+                  { value: "document", label: "Every sheet" },
+                ]}
+              />
             </label>
           )}
           <Toggle

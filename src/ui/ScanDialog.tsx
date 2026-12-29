@@ -50,6 +50,7 @@ import {
   type ScannerListResult,
 } from "../ipc/commands";
 import { useModalEscape } from "./useModalEscape";
+import { Select } from "./common/Select";
 
 /**
  * Document ▸ Insert ▸ From Scanner/Camera…
@@ -487,55 +488,42 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
               </p>
               <label className="frow">
                 <span>Scanner device</span>
-                <select
+                <Select
                   value={selectedScannerId}
                   disabled={!scannerList || scannerList.devices.length === 0}
-                  onChange={(e) => setSelectedScannerId(e.target.value)}
-                >
-                  {!scannerList || scannerList.devices.length === 0 ? (
-                    <option value="">No scanner devices detected</option>
-                  ) : (
-                    scannerList.devices.map((dev) => (
-                      <option key={dev.id} value={dev.id}>
-                        {dev.name}
-                      </option>
-                    ))
-                  )}
-                </select>
+                  onChange={setSelectedScannerId}
+                  options={
+                    !scannerList || scannerList.devices.length === 0
+                      ? [{ value: "", label: "No scanner devices detected" }]
+                      : scannerList.devices.map((dev) => ({ value: dev.id, label: dev.name }))
+                  }
+                />
               </label>
               <label className="frow">
                 <span>Resolution (DPI)</span>
-                <select value={String(scannerDpi)} onChange={(e) => setScannerDpi(Number(e.target.value) || 300)}>
-                  {SCANNER_DPI_CHOICES.map((d) => (
-                    <option key={d} value={String(d)}>
-                      {d} DPI
-                    </option>
-                  ))}
-                </select>
+                <Select
+                  value={String(scannerDpi)}
+                  onChange={(v) => setScannerDpi(Number(v) || 300)}
+                  options={SCANNER_DPI_CHOICES.map((d) => ({ value: String(d), label: `${d} DPI` }))}
+                />
               </label>
               <label className="frow">
                 <span>Color mode</span>
-                <select value={scannerColor} onChange={(e) => setScannerColor(e.target.value)}>
-                  {SCANNER_COLOR_MODES.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
+                <Select
+                  value={scannerColor}
+                  onChange={setScannerColor}
+                  options={SCANNER_COLOR_MODES.map((m) => ({ value: m, label: m }))}
+                />
               </label>
               <label className="frow">
                 <span>Source</span>
-                <select
-                  data-testid="scan-source"
-                  value={scannerSource}
-                  onChange={(e) => setScannerSource(e.target.value)}
-                >
-                  {SCANNER_SOURCES.map((src) => (
-                    <option key={src} value={src}>
-                      {src}
-                    </option>
-                  ))}
-                </select>
+                <span data-testid="scan-source">
+                  <Select
+                    value={scannerSource}
+                    onChange={setScannerSource}
+                    options={SCANNER_SOURCES.map((src) => ({ value: src, label: src }))}
+                  />
+                </span>
               </label>
               <div className="pnl-btnrow">
                 <button type="button" className="tool" onClick={() => void refreshScanners()}>
@@ -669,18 +657,17 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
 
               <label className="frow">
                 <span>Camera</span>
-                <select
-                  data-testid="scan-device"
-                  value={state.deviceId ?? activeDeviceId ?? ""}
-                  disabled={devices.length === 0}
-                  onChange={(e) => setState((p) => ({ ...p, deviceId: e.target.value }))}
-                >
-                  {devices.map((d, i) => (
-                    <option key={d.id} value={d.id}>
-                      {d.label === "" ? `Camera ${i + 1}` : d.label}
-                    </option>
-                  ))}
-                </select>
+                <span data-testid="scan-device">
+                  <Select
+                    value={state.deviceId ?? activeDeviceId ?? ""}
+                    disabled={devices.length === 0}
+                    onChange={(v) => setState((p) => ({ ...p, deviceId: v }))}
+                    options={devices.map((d, i) => ({
+                      value: d.id,
+                      label: d.label === "" ? `Camera ${i + 1}` : d.label,
+                    }))}
+                  />
+                </span>
               </label>
               {!labelsKnown && devices.length > 0 ? (
                 <p className="hint" data-testid="scan-labels-hint">
@@ -690,17 +677,13 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
 
               <label className="frow">
                 <span>Sheet size</span>
-                <select
-                  data-testid="scan-sheet"
-                  value={state.sheetId}
-                  onChange={(e) => setState((p) => ({ ...p, sheetId: e.target.value }))}
-                >
-                  {SHEET_CHOICES.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
+                <span data-testid="scan-sheet">
+                  <Select
+                    value={state.sheetId}
+                    onChange={(v) => setState((p) => ({ ...p, sheetId: v }))}
+                    options={SHEET_CHOICES.map((c) => ({ value: c.id, label: c.label }))}
+                  />
+                </span>
               </label>
               <p className={resolution.verdict === "ocr" ? "hint" : "hint warn"} data-testid="scan-resolution">
                 {resolution.sentence}
@@ -740,18 +723,18 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
               </label>
               <label className="frow">
                 <span>Filter</span>
-                <select
-                  data-testid="scan-filter-select"
-                  value={state.post.filter ?? "original"}
-                  onChange={(e) =>
-                    setState((p) => ({ ...p, post: { ...p.post, filter: e.target.value as ScanFilter } }))
-                  }
-                >
-                  <option value="original">Original (preserves colored redlines)</option>
-                  <option value="enhance">Enhance Whitepaper &amp; Ink</option>
-                  <option value="grayscale">Grayscale</option>
-                  <option value="bw">Black &amp; White (Binarize)</option>
-                </select>
+                <span data-testid="scan-filter-select">
+                  <Select<ScanFilter>
+                    value={state.post.filter ?? "original"}
+                    onChange={(v) => setState((p) => ({ ...p, post: { ...p.post, filter: v } }))}
+                    options={[
+                      { value: "original", label: "Original (preserves colored redlines)" },
+                      { value: "enhance", label: "Enhance Whitepaper & Ink" },
+                      { value: "grayscale", label: "Grayscale" },
+                      { value: "bw", label: "Black & White (Binarize)" },
+                    ]}
+                  />
+                </span>
               </label>
               <label className="frow">
                 <span>Brightness ({state.post.brightness ?? 0})</span>
@@ -786,40 +769,41 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
 
           <label className="frow">
             <span>Add</span>
-            <select
-              data-testid="scan-target"
-              value={state.target.kind}
-              onChange={(e) =>
-                setState((p) => ({
-                  ...p,
-                  target:
-                    e.target.value === "new-document"
-                      ? { kind: "new-document" }
-                      : { kind: "insert-pages", after: currentPage },
-                }))
-              }
-            >
-              <option value="new-document">As a new document</option>
-              <option value="insert-pages" disabled={pageCount === 0}>
-                {`After page ${currentPage + 1} of this document`}
-              </option>
-            </select>
+            <span data-testid="scan-target">
+              <Select
+                value={state.target.kind}
+                onChange={(v) =>
+                  setState((p) => ({
+                    ...p,
+                    target:
+                      v === "new-document"
+                        ? { kind: "new-document" }
+                        : { kind: "insert-pages", after: currentPage },
+                  }))
+                }
+                options={[
+                  { value: "new-document", label: "As a new document" },
+                  {
+                    value: "insert-pages",
+                    label: `After page ${currentPage + 1} of this document`,
+                    disabled: pageCount === 0,
+                  },
+                ]}
+              />
+            </span>
           </label>
           <label className="frow">
             <span>Compression</span>
-            <select
-              data-testid="scan-compression"
-              value={state.compression}
-              onChange={(e) =>
-                setState((p) => ({
-                  ...p,
-                  compression: e.target.value === "jpeg" ? "jpeg" : "png",
-                }))
-              }
-            >
-              <option value="png">Lossless PNG (best for drawings &amp; OCR)</option>
-              <option value="jpeg">JPEG (smaller file size)</option>
-            </select>
+            <span data-testid="scan-compression">
+              <Select<"png" | "jpeg">
+                value={state.compression}
+                onChange={(v) => setState((p) => ({ ...p, compression: v }))}
+                options={[
+                  { value: "png", label: "Lossless PNG (best for drawings & OCR)" },
+                  { value: "jpeg", label: "JPEG (smaller file size)" },
+                ]}
+              />
+            </span>
           </label>
           {state.compression === "jpeg" && (
             <label className="frow">

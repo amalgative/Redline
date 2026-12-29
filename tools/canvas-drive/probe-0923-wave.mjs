@@ -132,15 +132,14 @@ await page.evaluate(async () => {
 await page.locator('[data-testid="send-to-sequence-dialog"]').waitFor({ state: "visible", timeout: 5000 });
 
 // Verify Sequence 0.9.25 controls inside the dialog
-const seqInfo = await page.evaluate(() => {
-  const sel = document.querySelector('[data-testid="seq-push-target"]');
-  const snap = document.querySelector('[data-testid="seq-attach-snapshot"]');
-  const values = sel ? Array.from(sel.querySelectorAll("option")).map((o) => o.value) : [];
-  return { values, hasSnap: Boolean(snap) };
-});
+const targetOpts = await d.readSelectOptions(page.locator('[data-testid="seq-push-target"]').first());
+const hasSnap = (await page.locator('[data-testid="seq-attach-snapshot"]').count()) > 0;
 d.check(
-  seqInfo.values.includes("row") && seqInfo.values.includes("newKanbanSheet") && seqInfo.values.includes("moodboard") && seqInfo.hasSnap,
-  `SendToSequence exposes target modes (${seqInfo.values.join(",")}) and snapshot checkbox`,
+  targetOpts.some((t) => /Sheet Row/i.test(t)) &&
+    targetOpts.some((t) => /Kanban/i.test(t)) &&
+    targetOpts.some((t) => /Mood Board/i.test(t)) &&
+    hasSnap,
+  `SendToSequence exposes target modes (${targetOpts.join(", ")}) and snapshot checkbox`,
 );
 
 // Press Tab several times and assert focus stays trapped inside the open dialog
@@ -236,7 +235,7 @@ const pickupsBundle = JSON.stringify({
 
 const chooserPromise = page.waitForEvent("filechooser");
 await page.locator(".mk-table thead th").first().click({ button: "right" });
-await page.getByRole("menuitem", { name: /Import Draft Pickups/i }).click();
+await page.getByRole("menuitem", { name: /Import Draft(?: \/ Record)? Pickups/i }).click();
 const chooser = await chooserPromise;
 await chooser.setFiles({
   name: "sample.pickups.json",

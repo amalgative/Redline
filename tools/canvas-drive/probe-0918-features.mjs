@@ -193,7 +193,7 @@ const tagTreeBox = a11yDlg.locator('[data-testid="a11y-tag-tree"]').first();
 await tagTreeBox.waitFor({ state: "visible", timeout: 5000 });
 const roleSel1 = tagTreeBox.locator('[data-testid="a11y-tag-role-1"]').first();
 await roleSel1.waitFor({ state: "visible", timeout: 5000 });
-await roleSel1.selectOption("H2");
+await d.pickSelect(roleSel1, "/H2");
 await tagTreeBox.locator('[data-testid="a11y-apply-tags"]').first().click();
 await page.waitForTimeout(300);
 d.check(/Updated 1 structure tag role/i.test(await tagTreeBox.innerText()), "Accessibility Tag Tree Inspector renames /StructElem /S role live");

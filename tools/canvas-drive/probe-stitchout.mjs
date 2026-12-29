@@ -58,10 +58,10 @@ for (const p of ["PAGE 1", "PAGE 2"]) {
     await d.page.waitForTimeout(400);
   }
 }
-const matchTo = d.page.locator('select[aria-label^="Match "]').first();
-const options = await matchTo.locator("option").evaluateAll((os) => os.map((o) => o.value).filter(Boolean));
+const matchTo = d.page.locator('button.uisel[aria-label^="Match "]').first();
+const options = (await d.readSelectOptions(matchTo)).filter((t) => t && !/^Match to/i.test(t));
 d.check(options.length > 0, `the Match-to dropdown offers the other sheet's matchline (${options.length})`);
-if (options.length) await matchTo.selectOption(options[0]);
+if (options.length) await d.pickSelect(matchTo, options[0]);
 await d.page.waitForTimeout(1500);
 // ⚠ Placement is proved POSITIVELY further down — page 2's blue ink on the stitched sheet — and
 // by the panel's report naming nothing left out; an absence check here could pass on any text.

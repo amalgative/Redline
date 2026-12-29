@@ -313,18 +313,20 @@ export function SendToSequenceDialog({ open, initial, onClose, onDone, onError }
           )}
           <label className="frow">
             <span>Destination</span>
-            <select
-              className="pnl-inp"
-              data-testid="seq-push-target"
-              aria-label="Sequence destination"
-              value={pushTarget}
-              disabled={busy}
-              onChange={(e) => setPushTarget(e.target.value as "row" | "newKanbanSheet" | "moodboard")}
-            >
-              <option value="row">Sheet Row (Server MCP)</option>
-              <option value="newKanbanSheet">New Kanban Sheet (Desktop MCP)</option>
-              <option value="moodboard">Studio Mood Board (Desktop MCP)</option>
-            </select>
+            <span data-testid="seq-push-target">
+              <Select<"row" | "newKanbanSheet" | "moodboard">
+                className="pnl-inp"
+                ariaLabel="Sequence destination"
+                value={pushTarget}
+                disabled={busy}
+                onChange={setPushTarget}
+                options={[
+                  { value: "row", label: "Sheet Row (Server MCP)" },
+                  { value: "newKanbanSheet", label: "New Kanban Sheet (Desktop MCP)" },
+                  { value: "moodboard", label: "Studio Mood Board (Desktop MCP)" },
+                ]}
+              />
+            </span>
           </label>
           <div className="dlg-section">
             <label className="dlg-check">

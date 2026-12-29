@@ -97,6 +97,7 @@ import { useRecentFilesStore } from "../../state/recentFilesStore";
 import { useShell } from "../shell/ShellContext";
 import { useSetsStore } from "../../state/setsStore";
 import { Toggle } from "../common/Toggle";
+import { Select } from "../common/Select";
 import { sortSetEntries } from "../../engine/sets/sets";
 
 /**
@@ -1117,22 +1118,22 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
             </button>
           </div>
 
-          <select
+          <Select<SearchScope>
             className="pnl-search-scope"
             value={scope}
-            onChange={(e) => setScope(e.target.value as SearchScope)}
-          >
-            {SCOPES.map((s) => (
-              <option key={s} value={s} disabled={!!SEARCH_SCOPE_DEFERRED[s] || s === "recents" || s === "folder"}>
-                {SEARCH_SCOPE_LABELS[s]}
-                {s === "recents" || s === "folder"
+            onChange={setScope}
+            options={SCOPES.map((s) => ({
+              value: s,
+              disabled: !!SEARCH_SCOPE_DEFERRED[s] || s === "recents" || s === "folder",
+              label:
+                SEARCH_SCOPE_LABELS[s] +
+                (s === "recents" || s === "folder"
                   ? " — text search only"
                   : SEARCH_SCOPE_DEFERRED[s]
                     ? " — not available"
-                    : ""}
-              </option>
-            ))}
-          </select>
+                    : ""),
+            }))}
+          />
 
           <button
             className="pnl-disclosure"
@@ -1221,18 +1222,15 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
             <div className="pnl-search-opts pnl-visual-opts">
               <label title="Pre-populate Subject, Label and Colour from Takeoff Hanger count presets">
                 <span>Preset</span>
-                <select
+                <Select
                   className="pnl-search-scope"
                   value={countPresetId}
-                  onChange={(e) => applyTakeoffPreset(e.target.value)}
-                >
-                  <option value="">Custom count…</option>
-                  {TAKEOFF_COUNT_PRESETS.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={applyTakeoffPreset}
+                  options={[
+                    { value: "", label: tr("search.customCount") },
+                    ...TAKEOFF_COUNT_PRESETS.map((t) => ({ value: t.id, label: t.name })),
+                  ]}
+                />
               </label>
               <label title="Subject written to generated Count measurements">
                 <span>Subject</span>
@@ -1256,17 +1254,12 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
               </label>
               <label title="Marker glyph shape">
                 <span>Style</span>
-                <select
+                <Select<CountStyle>
                   className="pnl-search-scope"
                   value={countStyle}
-                  onChange={(e) => setCountStyle(e.target.value as CountStyle)}
-                >
-                  {COUNT_STYLE_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setCountStyle}
+                  options={COUNT_STYLE_OPTIONS}
+                />
               </label>
               <label title="Count marker colour">
                 <span>Colour</span>
@@ -1278,20 +1271,17 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
               </label>
               <label title="Link generated count markups to a Takeoff Assembly for BOM rollups" style={{ flex: "1 1 100%", minWidth: 0 }}>
                 <span>Assembly</span>
-                <select
-                  className="pnl-search-scope"
-                  data-testid="visual-autocount-assembly"
-                  style={{ flex: 1, minWidth: 0 }}
-                  value={countAssemblyId}
-                  onChange={(e) => setCountAssemblyId(e.target.value)}
-                >
-                  <option value="">None</option>
-                  {availableAssemblies.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-                </select>
+                <span data-testid="visual-autocount-assembly" style={{ flex: 1, minWidth: 0, display: "inline-flex" }}>
+                  <Select
+                    className="pnl-search-scope"
+                    value={countAssemblyId}
+                    onChange={setCountAssemblyId}
+                    options={[
+                      { value: "", label: "None" },
+                      ...availableAssemblies.map((a) => ({ value: a.id, label: a.name })),
+                    ]}
+                  />
+                </span>
               </label>
               <label title="Link applied count markers in one shared markup group">
                 <input
@@ -1351,19 +1341,16 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
           {showTemplates && (
             <div className="pnl-search-opts pnl-visual-opts" data-testid="visual-count-templates">
               <div className="pnl-toolbar">
-                <select
+                <Select
                   className="pnl-search-scope"
                   value={activeTemplateId}
-                  onChange={(e) => setActiveVisualTemplate(e.target.value)}
-                  aria-label="Saved visual count template"
-                >
-                  <option value="">New template…</option>
-                  {templates.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name} ({t.symbols.length})
-                    </option>
-                  ))}
-                </select>
+                  onChange={setActiveVisualTemplate}
+                  ariaLabel="Saved visual count template"
+                  options={[
+                    { value: "", label: tr("search.newTemplate") },
+                    ...templates.map((t) => ({ value: t.id, label: `${t.name} (${t.symbols.length})` })),
+                  ]}
+                />
                 <button
                   className="tool"
                   disabled={!template || !activeDocId}
@@ -1381,19 +1368,15 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                 placeholder={activeTemplate ? `Rename or new template (${activeTemplate.name})` : "Template name (e.g. Electrical)"}
               />
               <div className="pnl-toolbar">
-                <select
-                  className="pnl-search-scope"
-                  data-testid="visual-trade-pack-select"
-                  value={selectedTradePack}
-                  onChange={(e) => setSelectedTradePack(e.target.value)}
-                  aria-label="Trade starter pack"
-                >
-                  {BUILTIN_TRADE_VISUAL_PACKS.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
+                <span data-testid="visual-trade-pack-select">
+                  <Select
+                    className="pnl-search-scope"
+                    value={selectedTradePack}
+                    onChange={setSelectedTradePack}
+                    ariaLabel="Trade starter pack"
+                    options={BUILTIN_TRADE_VISUAL_PACKS.map((p) => ({ value: p.id, label: p.name }))}
+                  />
+                </span>
                 <button
                   type="button"
                   className="pnl-btn2 pnl-btn2--sm"
@@ -1513,15 +1496,16 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                 <span className="pnl-search-page">{minScorePct ? `${minScorePct}%` : "All"}</span>
               </label>
               <div className="pnl-toolbar">
-                <select
+                <Select<VisualSortMode>
                   className="pnl-search-scope"
                   value={visualSort}
-                  onChange={(e) => setVisualSort(e.target.value as VisualSortMode)}
+                  onChange={setVisualSort}
                   title="Sort matches within each page"
-                >
-                  <option value="page">Sort: By Page</option>
-                  <option value="score">Sort: Best Score</option>
-                </select>
+                  options={[
+                    { value: "page", label: tr("search.sortByPage") },
+                    { value: "score", label: tr("search.sortBestScore") },
+                  ]}
+                />
                 <button
                   className="tool"
                   onClick={() => checkAboveScore(minScorePct || 80)}
@@ -1624,19 +1608,17 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
             }
           }}
         />
-        <select
+        <Select<SearchScope>
           className="pnl-search-scope"
           value={scope}
-          onChange={(e) => setScope(e.target.value as SearchScope)}
+          onChange={setScope}
           title="Where to search"
-        >
-          {SCOPES.map((s) => (
-            <option key={s} value={s} disabled={!!SEARCH_SCOPE_DEFERRED[s]}>
-              {SEARCH_SCOPE_LABELS[s]}
-              {SEARCH_SCOPE_DEFERRED[s] ? " — not available" : ""}
-            </option>
-          ))}
-        </select>
+          options={SCOPES.map((s) => ({
+            value: s,
+            disabled: !!SEARCH_SCOPE_DEFERRED[s],
+            label: SEARCH_SCOPE_LABELS[s] + (SEARCH_SCOPE_DEFERRED[s] ? " — not available" : ""),
+          }))}
+        />
         {scope !== "recents" && scope !== "folder" && targets.length > 0 && (
           <div className="pnl-toolbar">
             <button

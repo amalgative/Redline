@@ -118,10 +118,11 @@ d.check(
   asked.length === 2 && asked.includes("Helvetica") && asked.includes("Helvetica-Bold"),
   `⚠⚠ it asks about both Helvetica faces, ONCE each (${JSON.stringify(asked)})`,
 );
-const offered = await page.locator('select[aria-label="Instead of Helvetica"] option').allInnerTexts();
+const helvSel = page.getByRole("combobox", { name: "Instead of Helvetica" });
+const offered = await d.readSelectOptions(helvSel);
 d.check(offered[0] === "Use Liberation Sans" && offered.some((o) => /Don't substitute/.test(o)), `the offer names the installed lookalike, and a no (${JSON.stringify(offered)})`);
 
-await page.locator('select[aria-label="Instead of Helvetica"]').selectOption({ label: "Don't substitute — stop" });
+await d.pickSelect(helvSel, { label: "Don't substitute — stop" });
 await page.getByRole("button", { name: "Convert", exact: true }).click();
 d.check(await waitState("refused"), `⚠ CONTROL — declining REFUSES the copy (state: ${await state()})`);
 const refusedText = await dialogText();

@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { useT } from "../useT";
+import { Select } from "../common/Select";
 import type { DockviewPanelApi } from "dockview-react";
 import { PanelTitle } from "./PanelTitle";
 import { useDockOrientation } from "./useDockOrientation";
@@ -574,19 +575,15 @@ export function TakeoffHangerPanel({ api }: { api: DockviewPanelApi }) {
         </div>
         <div className="pnl-section" data-testid="tko-discipline-pack-bar">
           <div className="pnl-row-wrap">
-            <select
-              className="pnl-inp dlg-grow"
-              aria-label="AEC discipline tool pack"
-              data-testid="tko-discipline-pack-select"
-              value={packId}
-              onChange={(e) => setPackId(e.target.value)}
-            >
-              {DISCIPLINE_PACKS.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
+            <span data-testid="tko-discipline-pack-select" className="dlg-grow" style={{ display: "inline-flex" }}>
+              <Select
+                className="pnl-inp dlg-grow"
+                ariaLabel="AEC discipline tool pack"
+                value={packId}
+                onChange={setPackId}
+                options={DISCIPLINE_PACKS.map((p) => ({ value: p.id, label: p.name }))}
+              />
+            </span>
             <button
               type="button"
               className="pnl-btn2 pnl-btn2--sm"

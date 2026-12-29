@@ -41,6 +41,7 @@ import {
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { useDockOrientation } from "./useDockOrientation";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
+import { Select } from "../common/Select";
 import { PanelMenu, uiItem, usePanelMenu } from "./panelMenu";
 import { extractBimRooms } from "../../engine/model3d/roomLink";
 import { buildClashPunchReportPdf, projectClashesTo2DPunchMarkups } from "../../engine/model3d/clashReport";
@@ -1957,16 +1958,18 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
             >
               Sync 2D→3D
             </button>
-            <select
-              className="pnl-inp"
-              aria-label="BCF export version"
-              data-testid="m3d-bcf-version"
-              value={bcfVersion}
-              onChange={(e) => setBcfVersion(e.target.value as "2.1" | "3.0")}
-            >
-              <option value="2.1">BCF 2.1</option>
-              <option value="3.0">BCF 3.0</option>
-            </select>
+            <span data-testid="m3d-bcf-version">
+              <Select<"2.1" | "3.0">
+                className="pnl-inp"
+                ariaLabel="BCF export version"
+                value={bcfVersion}
+                onChange={setBcfVersion}
+                options={[
+                  { value: "2.1", label: "BCF 2.1" },
+                  { value: "3.0", label: "BCF 3.0" },
+                ]}
+              />
+            </span>
             <button
               type="button"
               className="pnl-btn2 pnl-btn2--sm"
@@ -2428,12 +2431,11 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
           ) : null}
           {active.storeys.length > 0 ? (
             <div className="pnl-kv" data-testid="model3d-storey-cut">
-              <span>Storey Cut</span>
-              <select
-                aria-label="Storey quick cut"
+              <span>{tr("m3d.storeyCut")}</span>
+              <Select
+                ariaLabel="Storey quick cut"
                 value={storeyCutId}
-                onChange={(e) => {
-                  const id = e.target.value;
+                onChange={(id) => {
                   setStoreyCutId(id);
                   if (!id) {
                     const next = { ...section, yEnabled: false, yPct: 100 };
@@ -2455,14 +2457,11 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                   viewRef.current?.setSectionState(next);
                   persistEntry(active.label, { section: next });
                 }}
-              >
-                <option value="">All Storeys (uncut)</option>
-                {active.storeys.map((st) => (
-                  <option key={st.nodeId} value={st.nodeId}>
-                    {st.label}
-                  </option>
-                ))}
-              </select>
+                options={[
+                  { value: "", label: tr("m3d.allStoreys") },
+                  ...active.storeys.map((st) => ({ value: st.nodeId, label: st.label })),
+                ]}
+              />
             </div>
           ) : null}
           {sectionOpen ? (
@@ -3429,17 +3428,18 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
               >
                 {clashGroupsOpen ? "▾" : "▸"} Clashes ({lastClashes.length})
               </button>
-              <select
+              <Select<"all" | ClashStatus>
                 className="pnl-inp"
-                aria-label="Filter clashes by status"
+                ariaLabel="Filter clashes by status"
                 value={clashFilter}
-                onChange={(e) => setClashFilter(e.target.value as "all" | ClashStatus)}
-              >
-                <option value="all">All</option>
-                <option value="open">Open</option>
-                <option value="approved">Approved</option>
-                <option value="resolved">Resolved</option>
-              </select>
+                onChange={setClashFilter}
+                options={[
+                  { value: "all", label: "All" },
+                  { value: "open", label: "Open" },
+                  { value: "approved", label: "Approved" },
+                  { value: "resolved", label: "Resolved" },
+                ]}
+              />
             </div>
             {clashGroupsOpen && visibleGroups.map((g) => (
               <div className="m3d-clash-group" key={g.key}>
@@ -3464,12 +3464,11 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                       >
                         {c.aName} × {c.bName}
                       </button>
-                      <select
+                      <Select<ClashStatus>
                         className="pnl-inp"
-                        aria-label={`Status for ${c.aName} vs ${c.bName}`}
+                        ariaLabel={`Status for ${c.aName} vs ${c.bName}`}
                         value={st}
-                        onChange={(e) => {
-                          const nextSt = e.target.value as ClashStatus;
+                        onChange={(nextSt) => {
                           const nextStatuses = { ...clashStatuses, [c.id]: nextSt };
                           setClashStatuses(nextStatuses);
                           const nextPins = pins.map((p) =>
@@ -3484,11 +3483,12 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                           }
                           persistEntry(active.label, { clashStatuses: nextStatuses, pins: nextPins });
                         }}
-                      >
-                        <option value="open">Open</option>
-                        <option value="approved">Approved</option>
-                        <option value="resolved">Resolved</option>
-                      </select>
+                        options={[
+                          { value: "open", label: "Open" },
+                          { value: "approved", label: "Approved" },
+                          { value: "resolved", label: "Resolved" },
+                        ]}
+                      />
                     </div>
                   );
                 })}

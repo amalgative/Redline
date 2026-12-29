@@ -22,6 +22,7 @@ import { rasterizeSheets } from "../../engine/pages/stitchRaster";
 import { createStitchedDrawing } from "../../engine/pages/stitchRun";
 import { resolvePageLabel } from "../../state/pageModelStore";
 import { Toggle } from "../common/Toggle";
+import { Select } from "../common/Select";
 import { StitchAppearanceDialog } from "../StitchAppearanceDialog";
 import { matchlineStyle, regionStyle } from "../../engine/pages/stitchStyle";
 import { confirmAction } from "../../state/confirmStore";
@@ -533,22 +534,22 @@ export function StitchingPanel({ api }: { api: DockviewPanelApi }) {
                         {/* §1755 — "The Match to dropdown allows you to select a
                             matchline on another page." Same-page targets are not
                             offered: they can only ever produce a problem. */}
-                        <select
+                        <Select
                           className="pnl-select"
-                          aria-label={`Match ${m.name} to`}
+                          ariaLabel={`Match ${m.name} to`}
                           value={partnerOf(doc, m.id) ?? ""}
-                          onChange={(e) =>
+                          onChange={(v) =>
                             activeDocId &&
-                            store.setPair(activeDocId, m.id, e.target.value || null)
+                            store.setPair(activeDocId, m.id, v || null)
                           }
-                        >
-                          <option value="">Match to…</option>
-                          {matchToOptions(doc, m.id).map((o) => (
-                            <option key={o.id} value={o.id}>
-                              {o.name} — {label(o.page)}
-                            </option>
-                          ))}
-                        </select>
+                          options={[
+                            { value: "", label: "Match to…" },
+                            ...matchToOptions(doc, m.id).map((o) => ({
+                              value: o.id,
+                              label: `${o.name} — ${label(o.page)}`,
+                            })),
+                          ]}
+                        />
 
                         <button
                           className="tool stitch-swatch"

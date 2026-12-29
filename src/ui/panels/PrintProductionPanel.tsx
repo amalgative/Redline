@@ -662,16 +662,18 @@ export function PrintProductionPanel(_props?: { api?: unknown }) {
             <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => batchPdfaInputRef.current?.click()}>
               Add PDFs… ({batchPdfaFiles.length})
             </button>
-            <select
-              className="pnl-inp"
-              aria-label="Batch PDF/A standard"
-              data-testid="pp-batch-pdfa-std"
-              value={batchPdfaStd}
-              onChange={(e) => setBatchPdfaStd(e.target.value as PdfaStandard)}
-            >
-              <option value="PDF/A-2b">PDF/A-2b</option>
-              <option value="PDF/A-3b">PDF/A-3b</option>
-            </select>
+            <span data-testid="pp-batch-pdfa-std">
+              <Select<PdfaStandard>
+                className="pnl-inp"
+                ariaLabel="Batch PDF/A standard"
+                value={batchPdfaStd}
+                onChange={setBatchPdfaStd}
+                options={[
+                  { value: "PDF/A-2b", label: "PDF/A-2b" },
+                  { value: "PDF/A-3b", label: "PDF/A-3b" },
+                ]}
+              />
+            </span>
             <button
               type="button"
               className="pnl-btn2 pnl-btn2--sm"

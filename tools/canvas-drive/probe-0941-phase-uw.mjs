@@ -126,7 +126,7 @@ const newNameInput = page.getByLabel("New custom toolbar name");
 await newNameInput.fill("Site Walk");
 await page.locator('[data-testid="custom-toolbar-create-btn"]').click();
 await page.waitForTimeout(150);
-await page.getByLabel("Add item to Site Walk").selectOption("tool:flag");
+await d.pickSelect(page.getByRole("combobox", { name: "Add item to Site Walk" }), /^Tool: Flag$/i);
 await page.locator('[data-testid="settings-custom-toolbars"]').getByRole("button", { name: "+ Item" }).click();
 await page.waitForTimeout(150);
 await page.getByRole("dialog").getByRole("button", { name: /^Done$/ }).click();

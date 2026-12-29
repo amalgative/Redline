@@ -420,6 +420,62 @@ export async function menuRowDisabled(row) {
   return ((await row.getAttribute("class")) ?? "").split(/\s+/).includes("disabled");
 }
 
+async function resolveSelectTrigger(locator) {
+  const inner = locator.locator("button.uisel");
+  if ((await inner.count()) > 0) return inner.first();
+  return locator.first();
+}
+
+/**
+ * Pick an option from a themeable `<Select>` (`src/ui/common/Select.tsx`) — accepts either
+ * a wrapper locator (`<span data-testid="…"><Select /></span>`) or the `button.uisel`
+ * combobox directly. `match` may be a string (exact label first, then substring), a RegExp,
+ * a 0-based numeric index, or `{ index }` / `{ label }`.
+ */
+export async function pickSelect(page, locator, match) {
+  const trigger = await resolveSelectTrigger(locator);
+  await trigger.scrollIntoViewIfNeeded().catch(() => {});
+  await trigger.click();
+  const popup = page.locator(".uisel-popup").last();
+  await popup.waitFor({ state: "visible", timeout: 5000 });
+  await page.waitForTimeout(40);
+  const opts = popup.locator('[role="option"]');
+  let target;
+  if (typeof match === "number") {
+    target = opts.nth(match);
+  } else if (match && typeof match === "object" && "index" in match) {
+    target = opts.nth(match.index);
+  } else {
+    const want = match && typeof match === "object" && "label" in match ? match.label : match;
+    if (want instanceof RegExp) {
+      target = opts.filter({ hasText: want }).first();
+    } else {
+      const wantStr = String(want);
+      const texts = (await opts.allInnerTexts()).map((t) => t.trim());
+      const exactIdx = texts.findIndex((t) => t === wantStr);
+      target = exactIdx >= 0 ? opts.nth(exactIdx) : opts.filter({ hasText: wantStr }).first();
+    }
+  }
+  await target.dispatchEvent("mousedown");
+  await popup.waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
+  await page.waitForTimeout(150);
+}
+
+/** Open a `<Select>`, read all option labels (trimmed), and dismiss with Escape. */
+export async function readSelectOptions(page, locator) {
+  const trigger = await resolveSelectTrigger(locator);
+  await trigger.scrollIntoViewIfNeeded().catch(() => {});
+  await trigger.click();
+  const popup = page.locator(".uisel-popup").last();
+  await popup.waitFor({ state: "visible", timeout: 5000 });
+  await page.waitForTimeout(40);
+  const texts = (await popup.locator('[role="option"]').allInnerTexts()).map((t) => t.trim());
+  await page.keyboard.press("Escape");
+  await popup.waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
+  await page.waitForTimeout(100);
+  return texts;
+}
+
 export async function open({ measurementColumn = false, sample = "sample.pdf", fakeCamera = false, expectSheet = true, expandMarkups = true } = {}) {
   const { chromium } = await loadPlaywright();
   /**
@@ -1107,6 +1163,9 @@ export async function open({ measurementColumn = false, sample = "sample.pdf", f
 
     /** Open the bundled sample again — a second tab, for probes that need two. */
     openSample,
+
+    pickSelect: (locator, match) => pickSelect(page, locator, match),
+    readSelectOptions: (locator) => readSelectOptions(page, locator),
 
     text: () => page.evaluate(() => document.body.innerText),
 

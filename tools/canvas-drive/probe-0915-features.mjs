@@ -44,8 +44,8 @@ d.check(await d.openPanel("Forms"), "Forms panel opens");
 const tabOrderSel = page.locator('[data-testid="forms-tab-order"]').first();
 await tabOrderSel.waitFor({ state: "visible", timeout: 8000 });
 d.check((await tabOrderSel.count()) === 1, "Forms panel renders /Tabs order selector");
-await tabOrderSel.selectOption("column");
-d.check((await tabOrderSel.inputValue()) === "column", "Forms /Tabs selector updates to Column order (/C)");
+await d.pickSelect(tabOrderSel, /By Column/);
+d.check(/By Column/.test(await tabOrderSel.innerText()), "Forms /Tabs selector updates to Column order (/C)");
 d.check(
   (await page.locator('[data-testid="forms-calc-order"]').count()) === 1,
   "Forms panel renders /CO Calculation Order section",
@@ -115,8 +115,8 @@ await importPhotoBtn.waitFor({ state: "visible", timeout: 8000 });
 d.check((await importPhotoBtn.count()) === 1, "Scan dialog shows Import Photo… button");
 const filterSel = page.locator('[data-testid="scan-filter-select"]').first();
 d.check((await filterSel.count()) === 1, "Scan dialog shows Filter selector");
-await filterSel.selectOption("enhance");
-d.check((await filterSel.inputValue()) === "enhance", "Scan Filter switches cleanly to Enhance");
+await d.pickSelect(filterSel, /Enhance/i);
+d.check(/Enhance/i.test(await filterSel.innerText()), "Scan Filter switches cleanly to Enhance");
 await page.keyboard.press("Escape");
 await page.waitForTimeout(250);
 

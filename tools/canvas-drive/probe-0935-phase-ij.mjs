@@ -108,7 +108,7 @@ await bomToggle.click();
 await page.waitForTimeout(200);
 const groupSel = page.locator('[data-testid="bid-rollup-groupby"]');
 await groupSel.waitFor({ state: "visible", timeout: 5000 });
-const csiOpt = await groupSel.locator('option[value="csi"]').count();
-d.check(csiOpt === 1, "Bid Rollup includes By CSI Division option");
+const groupOpts = await d.readSelectOptions(groupSel);
+d.check(groupOpts.some((t) => /CSI Division/i.test(t)), "Bid Rollup includes By CSI Division option");
 
 await d.report("Phases I & J");

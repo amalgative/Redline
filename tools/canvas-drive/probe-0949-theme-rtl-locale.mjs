@@ -239,12 +239,33 @@ async function checkLayersPresetSelect(label) {
   await page.keyboard.press("Escape");
 }
 
+async function checkAiModeSelect(label, expectedFirst) {
+  await openPanelById("ai");
+  const specToggle = page.getByTestId("ai-spec-toggle");
+  await specToggle.waitFor({ state: "visible", timeout: 4000 });
+  const modeWrap = page.getByTestId("ai-spec-mode");
+  if (!(await modeWrap.isVisible().catch(() => false))) {
+    await specToggle.click();
+    await modeWrap.waitFor({ state: "visible", timeout: 4000 });
+  }
+  const trigger = modeWrap.locator("button.uisel").first();
+  const trigText = (await trigger.innerText()).trim();
+  d.check(trigText.includes(expectedFirst), `${label}: AI Spec QA mode Select shows "${trigText}" (expected "${expectedFirst}")`);
+  await trigger.click();
+  await page.locator('[role="listbox"]').first().waitFor({ state: "visible", timeout: 4000 });
+  d.check((await docOverflow()) === 0, `${label}: AI Spec QA mode Select popup zero horizontal overflow`);
+  await page.keyboard.press("Escape");
+}
+
 await checkPunchSelect("German (de) Light", "Alle Status (");
 await checkLayersPresetSelect("German (de) Light");
+await checkAiModeSelect("German (de) Light", "LV vs. Zeichnung");
 await setThemeAndLocale("dark", "ar");
 await checkPunchSelect("Arabic (ar) Dark RTL", "جميع الحالات (");
 await checkLayersPresetSelect("Arabic (ar) Dark RTL");
+await checkAiModeSelect("Arabic (ar) Dark RTL", "المواصفات مقابل المخطط");
 await setThemeAndLocale("light", "en");
 await checkPunchSelect("English (en) Light", "All statuses (");
+await checkAiModeSelect("English (en) Light", "Spec vs. Drawing");
 
-d.report("Post-0.9.43 Sweep — Light/DE/AR RTL, Wave 2 Themed Select Popups & __amed.aiPanel");
+d.report("Post-0.9.44 Sweep — Light/DE/AR RTL, Wave 3 Themed Select Popups & WAVE_0949 Labels");

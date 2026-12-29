@@ -79,7 +79,7 @@ d.check(await d.openPanel("Measurements"), "Measurements panel opens");
 const assemblySel = page.locator('[data-testid="measure-assembly-select"]').first();
 await assemblySel.waitFor({ state: "visible", timeout: 8000 });
 d.check((await assemblySel.count()) === 1, "Measurements panel exposes Parametric Assembly selector");
-await assemblySel.selectOption({ index: 1 });
+await d.pickSelect(assemblySel, { index: 1 });
 const assemblyBom = page.locator('[data-testid="measure-assembly-bom"]').first();
 await assemblyBom.waitFor({ state: "visible", timeout: 5000 });
 d.check((await assemblyBom.count()) === 1, "Measurements panel exposes Assembly BOM preview");

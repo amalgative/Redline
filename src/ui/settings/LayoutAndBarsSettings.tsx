@@ -352,18 +352,13 @@ export function ToolbarSettingsTab() {
                 </span>
               </div>
               <div className="dlg-row-inline">
-                <select
+                <Select
                   className="pnl-inp dlg-grow"
-                  aria-label={`Add item to ${tb.label}`}
+                  ariaLabel={`Add item to ${tb.label}`}
                   value={picked}
-                  onChange={(e) => setAddItemRef((p) => ({ ...p, [tb.id]: e.target.value }))}
-                >
-                  {allItemChoices.map((ch) => (
-                    <option key={ch.ref} value={ch.ref}>
-                      {ch.label}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(v) => setAddItemRef((p) => ({ ...p, [tb.id]: v }))}
+                  options={allItemChoices.map((ch) => ({ value: ch.ref, label: ch.label }))}
+                />
                 <button
                   type="button"
                   className="tool"

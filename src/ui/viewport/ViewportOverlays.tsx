@@ -1117,31 +1117,29 @@ export function ViewportOverlays({
             </div>
             {selectedPunch.subject && <div className="hint">{selectedPunch.subject}</div>}
             <div className="pnl-btnrow">
-              <select
-                className="pnl-inp"
-                data-testid="punch-card-status"
-                aria-label="Punch item status"
-                value={pm.punchStatus ?? "open"}
-                onChange={(e) => patchPunch({ punchStatus: e.target.value as PunchStatus })}
-              >
-                {PUNCH_STATUSES.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
-              <select
-                className="pnl-inp"
-                data-testid="punch-card-priority"
-                aria-label="Punch item priority"
-                value={pm.priority ?? "medium"}
-                onChange={(e) => patchPunch({ priority: e.target.value as PunchPriority })}
-              >
-                <option value="low">Low</option>
-                <option value="medium">Medium</option>
-                <option value="high">High</option>
-                <option value="critical">Critical</option>
-              </select>
+              <span data-testid="punch-card-status">
+                <Select<PunchStatus>
+                  className="pnl-inp"
+                  ariaLabel="Punch item status"
+                  value={pm.punchStatus ?? "open"}
+                  onChange={(v) => patchPunch({ punchStatus: v })}
+                  options={PUNCH_STATUSES.map((s) => ({ value: s.id, label: s.label }))}
+                />
+              </span>
+              <span data-testid="punch-card-priority">
+                <Select<PunchPriority>
+                  className="pnl-inp"
+                  ariaLabel="Punch item priority"
+                  value={pm.priority ?? "medium"}
+                  onChange={(v) => patchPunch({ priority: v })}
+                  options={[
+                    { value: "low", label: "Low" },
+                    { value: "medium", label: "Medium" },
+                    { value: "high", label: "High" },
+                    { value: "critical", label: "Critical" },
+                  ]}
+                />
+              </span>
             </div>
             <input
               className="pnl-inp"

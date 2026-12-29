@@ -112,8 +112,9 @@ d.check(
   `THE CONTROL — the dialog asked Rust for the ID list (${onMount.map((i) => i.cmd).join(", ") || "nothing"})`,
 );
 
+const signAsOpts = await d.readSelectOptions(page.getByRole("combobox", { name: "Sign as" }));
 d.check(
-  (await page.locator(".modal option", { hasText: /CN=Probe Signer/ }).count()) > 0,
+  signAsOpts.some((t) => /CN=Probe Signer/.test(t)),
   "the ID from Rust is listed in the Sign Document dialog",
 );
 

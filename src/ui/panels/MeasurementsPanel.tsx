@@ -722,20 +722,18 @@ export function MeasurementsPanel({ api }: { api: DockviewPanelApi }) {
               </button>
               <label className="pnl-field">
                 <span>Takeoff Assembly</span>
-                <select
-                  className="pnl-inp"
-                  data-testid="measure-assembly-select"
-                  aria-label="Takeoff Assembly"
-                  value={selMarkup.assemblyId ?? ""}
-                  onChange={(e) => commit({ assemblyId: e.target.value || null })}
-                >
-                  <option value="">None</option>
-                  {assemblies.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-                </select>
+                <span data-testid="measure-assembly-select">
+                  <Select
+                    className="pnl-inp"
+                    ariaLabel="Takeoff Assembly"
+                    value={selMarkup.assemblyId ?? ""}
+                    onChange={(v) => commit({ assemblyId: v || null })}
+                    options={[
+                      { value: "", label: "None" },
+                      ...assemblies.map((a) => ({ value: a.id, label: a.name })),
+                    ]}
+                  />
+                </span>
               </label>
               {(() => {
                 const asm = assemblies.find((a) => a.id === selMarkup.assemblyId);

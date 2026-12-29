@@ -52,7 +52,7 @@ await page.evaluate(async () => {
 await page.waitForTimeout(220);
 const testTrigger = page.locator('[data-testid="form-js-test-trigger"]').first();
 if (await testTrigger.isVisible().catch(() => false)) {
-  await testTrigger.selectOption("calculate");
+  await d.pickSelect(testTrigger, /Calculate/i);
   await page.locator('[data-testid="form-js-test-input"]').fill("10");
   await page.locator('[data-testid="form-js-test-run"]').click();
   await page.waitForTimeout(180);
@@ -175,10 +175,10 @@ await page.locator('[data-testid="ai-spec-toggle"]').click();
 await page.waitForTimeout(180);
 const modeSel = page.locator('[data-testid="ai-spec-mode"]').first();
 await modeSel.waitFor({ state: "visible", timeout: 5000 });
-await modeSel.selectOption("submittal");
+await d.pickSelect(modeSel, /Submittal/i);
 await page.waitForTimeout(150);
 d.check(await page.locator('[data-testid="ai-submittal-textarea"]').isVisible(), "Spec vs. Submittal shows submittal textarea");
-await modeSel.selectOption("qa");
+await d.pickSelect(modeSel, /Set Sheet QA/i);
 await page.waitForTimeout(150);
 await page.locator('[data-testid="ai-spec-run"]').click();
 await page.waitForTimeout(350);

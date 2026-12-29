@@ -272,17 +272,15 @@ for (const p of ["PAGE 1", "PAGE 2"]) {
   }
 }
 
-const matchTo = d.page.locator('select[aria-label^="Match "]').first();
+const matchTo = d.page.locator('button.uisel[aria-label^="Match "]').first();
 d.check((await matchTo.count()) > 0, "the §1755 Match-to dropdown is there");
-const options = await matchTo.locator("option").evaluateAll((os) =>
-  os.map((o) => ({ value: o.value, text: o.text })).filter((o) => o.value),
-);
+const options = (await d.readSelectOptions(matchTo)).filter((t) => t && !/^Match to/i.test(t));
 // ⚠ Same-page and self targets are never offered — the panel refuses them
 // outright rather than storing a pairing for the solver to reject.
-d.check(options.length > 0, `it offers the matchline on the other page (${options.map((o) => o.text).join(", ")})`);
+d.check(options.length > 0, `it offers the matchline on the other page (${options.join(", ")})`);
 
 if (options.length) {
-  await matchTo.selectOption(options[0].value);
+  await d.pickSelect(matchTo, options[0]);
   // Re-rasterizing both sheets through the new plan.
   await d.page.waitForTimeout(12000);
 
@@ -331,14 +329,12 @@ await d.page.waitForTimeout(400);
 await d.dragCanonical(120, 10, 120, 300, { size: PAGE_2 }); // 290 long, against 580
 await d.page.waitForTimeout(1500);
 
-const firstSelect = d.page.locator('select[aria-label="Match Matchline 1 to"]').first();
-const shortOption = await firstSelect.locator("option").evaluateAll((os) =>
-  os.map((o) => ({ value: o.value, text: o.text })).filter((o) => o.value && /Matchline 3/.test(o.text)),
-);
+const firstSelect = d.page.locator('button.uisel[aria-label="Match Matchline 1 to"]').first();
+const shortOption = (await d.readSelectOptions(firstSelect)).filter((t) => /Matchline 3/.test(t));
 d.check(shortOption.length === 1, "the new matchline is offered as a target");
 
 if (shortOption.length) {
-  await firstSelect.selectOption(shortOption[0].value);
+  await d.pickSelect(firstSelect, shortOption[0]);
   await d.page.waitForTimeout(3000);
 
   const said = await d.page.locator(".pnl-stitching").innerText();

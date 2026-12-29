@@ -107,7 +107,7 @@ await page.waitForTimeout(160);
 const scopeSel = page.locator('[data-testid="ai-spec-scope"]').first();
 await scopeSel.waitFor({ state: "visible", timeout: 5000 });
 d.check(await scopeSel.isVisible(), "AI Spec Cross-Check exposes multi-sheet Scope selector");
-await scopeSel.selectOption("openDocs");
+await d.pickSelect(scopeSel, /All Open Docs/i);
 await page
   .locator('[data-testid="ai-spec-textarea"]')
   .fill("SECTION 09 29 00 Gypsum Board. Comply with ASTM C1396 and UL 263 for a 2-hr fire rating.");

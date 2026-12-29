@@ -156,7 +156,7 @@ await page.waitForTimeout(350);
 const tagText = await tagTreeBox.innerText();
 d.check(/Updated \d+ structure tag change/i.test(tagText), "Applying Tag Tree /Alt edit and move reports updated count");
 d.check(
-  (await tagTreeBox.locator('[data-testid="a11y-tag-role-0"]').inputValue()) === "P" &&
+  /\/P\b/.test(await tagTreeBox.locator('[data-testid="a11y-tag-role-0"]').innerText()) &&
     (await tagTreeBox.locator('[data-testid="a11y-tag-alt-1"]').inputValue()) === "North elevation detail",
   "Reordered Tag Tree reloads /P first and persists /Alt on moved /Figure node",
 );
@@ -188,7 +188,7 @@ await rfiLogBox.waitFor({ state: "visible", timeout: 5000 });
 d.check((await rfiLogBox.locator('[data-testid="rfi-export-csv"]').count()) === 1, "RFI Log renders CSV export button");
 d.check((await rfiLogBox.locator('[data-testid="rfi-export-pdf"]').count()) === 1, "RFI Log renders PDF export button");
 const statusSel0 = rfiLogBox.locator('[data-testid="rfi-status-0"]').first();
-await statusSel0.selectOption("answered");
+await d.pickSelect(statusSel0, /Answered/i);
 await page.waitForTimeout(150);
 const persistedStatus = await page.evaluate(async () => {
   const { useRfiLogStore } = await import("/src/state/rfiLogStore.ts");

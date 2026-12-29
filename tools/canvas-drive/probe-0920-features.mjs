@@ -121,7 +121,7 @@ d.check(
 
 const tagTreeBox = a11yDlg.locator('[data-testid="a11y-tag-tree"]').first();
 d.check((await tagTreeBox.locator('[data-testid="a11y-sync-reading-order"]').count()) === 1, "Accessibility Tag Tree exposes Sync Reading Order button");
-await tagTreeBox.locator('[data-testid="a11y-tag-add-role"]').selectOption("H1");
+await d.pickSelect(tagTreeBox.locator('[data-testid="a11y-tag-add-role"]'), "/H1");
 await tagTreeBox.locator('[data-testid="a11y-tag-add-title"]').fill("Sheet Header");
 await tagTreeBox.locator('[data-testid="a11y-tag-add-btn"]').click();
 await page.waitForTimeout(400);

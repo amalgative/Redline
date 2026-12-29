@@ -577,14 +577,15 @@ export function SignDocumentDialog({
             ) : (
               <label className="frow">
                 <span>Sign as</span>
-                <select value={selectedId} onChange={(e) => setSelectedId(e.target.value)}>
-                  {ids.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.commonName || d.subject}
-                      {d.selfSigned ? " (self-signed)" : ""}
-                    </option>
-                  ))}
-                </select>
+                <Select
+                  ariaLabel="Sign as"
+                  value={selectedId}
+                  onChange={setSelectedId}
+                  options={ids.map((d) => ({
+                    value: d.id,
+                    label: `${d.commonName || d.subject}${d.selfSigned ? " (self-signed)" : ""}`,
+                  }))}
+                />
               </label>
             )}
             {selectedIdentity?.dn && (

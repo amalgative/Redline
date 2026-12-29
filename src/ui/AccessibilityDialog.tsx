@@ -3,6 +3,7 @@ import { startReadAloud, toggleReadingOrderOverlay } from "../engine/a11y/speech
 import { useDocumentsStore } from "../state/documentsStore";
 import { useReadAloudStore } from "../state/readAloudStore";
 import { useModalEscape } from "./useModalEscape";
+import { Select } from "./common/Select";
 import { useT } from "./useT";
 import {
   authorA11yMetadata,
@@ -538,20 +539,16 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
               </div>
             </div>
             <div className="dlg-row-inline--wrap">
-              <select
-                className="pnl-inp"
-                data-testid="a11y-tag-add-role"
-                aria-label="New tag role"
-                value={newTagRole}
-                disabled={busy || !bytes}
-                onChange={(e) => setNewTagRole(e.target.value)}
-              >
-                {STRUCT_TAG_ROLES.map((role) => (
-                  <option key={role} value={role}>
-                    /{role}
-                  </option>
-                ))}
-              </select>
+              <span data-testid="a11y-tag-add-role">
+                <Select
+                  className="pnl-inp"
+                  ariaLabel="New tag role"
+                  value={newTagRole}
+                  disabled={busy || !bytes}
+                  onChange={setNewTagRole}
+                  options={STRUCT_TAG_ROLES.map((role) => ({ value: role, label: `/${role}` }))}
+                />
+              </span>
               <input
                 type="text"
                 className="pnl-inp dlg-grow"
@@ -666,28 +663,23 @@ export function AccessibilityDialog({ open, documentName, bytes, onApply, onClos
                       )}
                     </span>
                     <div className="pnl-btnrow">
-                      <select
-                        className="pnl-select"
-                        data-testid={`a11y-tag-role-${i}`}
-                        aria-label={`Tag role for node ${i + 1}`}
-                        value={currentRole}
-                        disabled={busy}
-                        onChange={(e) => {
-                          const nextRole = e.target.value;
-                          setTagEdits((prev) => {
-                            const next = { ...prev };
-                            if (nextRole === node.role) delete next[origPath];
-                            else next[origPath] = nextRole;
-                            return next;
-                          });
-                        }}
-                      >
-                        {roleChoices.map((role) => (
-                          <option key={role} value={role}>
-                            /{role}
-                          </option>
-                        ))}
-                      </select>
+                      <span data-testid={`a11y-tag-role-${i}`}>
+                        <Select
+                          className="pnl-select"
+                          ariaLabel={`Tag role for node ${i + 1}`}
+                          value={currentRole}
+                          disabled={busy}
+                          onChange={(nextRole) => {
+                            setTagEdits((prev) => {
+                              const next = { ...prev };
+                              if (nextRole === node.role) delete next[origPath];
+                              else next[origPath] = nextRole;
+                              return next;
+                            });
+                          }}
+                          options={roleChoices.map((role) => ({ value: role, label: `/${role}` }))}
+                        />
+                      </span>
                       <input
                         type="text"
                         data-testid={`a11y-tag-title-${i}`}

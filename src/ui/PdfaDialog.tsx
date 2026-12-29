@@ -4,6 +4,7 @@ import { convertToPdfA, convertToPdfA3b, type PdfaOutcome, type PdfaReport, type
 import type { FontProblem, PdfaFontSource } from "../engine/pdfa/pdfaFonts";
 import { describeDocumentRefusal, describeFontProblem, describeReport, pageList } from "../engine/pdfa/pdfaText";
 import { useModalEscape } from "./useModalEscape";
+import { Select } from "./common/Select";
 
 /**
  * File ▸ Save a Copy as PDF/A… — `spec.md` §58.1.
@@ -117,22 +118,23 @@ export function PdfaDialog({ open, documentName, bake, fonts, producer, onSave, 
           </p>
           <label className="frow">
             <span>Archival Standard</span>
-            <select
-              data-testid="pdfa-standard-select"
-              aria-label="Archival Standard"
-              disabled={busy}
-              value={standard}
-              onChange={(e) => {
-                const next = (e.target.value === "PDF/A-2b" ? "PDF/A-2b" : "PDF/A-3b") as PdfaStandard;
-                setStandard(next);
-                if (loadedRef.current) {
-                  void run(loadedRef.current.input, loadedRef.current.source, {}, next);
-                }
-              }}
-            >
-              <option value="PDF/A-3b">PDF/A-3b (Preserves editable markups &amp; attachments)</option>
-              <option value="PDF/A-2b">PDF/A-2b (Strict ISO 19005-2, strips non-PDF/A attachments)</option>
-            </select>
+            <span data-testid="pdfa-standard-select">
+              <Select<PdfaStandard>
+                ariaLabel="Archival Standard"
+                disabled={busy}
+                value={standard}
+                onChange={(next) => {
+                  setStandard(next);
+                  if (loadedRef.current) {
+                    void run(loadedRef.current.input, loadedRef.current.source, {}, next);
+                  }
+                }}
+                options={[
+                  { value: "PDF/A-3b", label: "PDF/A-3b (Preserves editable markups & attachments)" },
+                  { value: "PDF/A-2b", label: "PDF/A-2b (Strict ISO 19005-2, strips non-PDF/A attachments)" },
+                ]}
+              />
+            </span>
           </label>
 
           {phase.kind === "working" && <p className="hint" data-pdfa-state="working">Converting…</p>}
@@ -149,18 +151,15 @@ export function PdfaDialog({ open, documentName, bake, fonts, producer, onSave, 
                   <span>
                     <strong>{f.use.name}</strong> <em className="hint">({pageList(f.use.pages)})</em>
                   </span>
-                  <select
-                    aria-label={`Instead of ${f.use.name}`}
+                  <Select
+                    ariaLabel={`Instead of ${f.use.name}`}
                     value={answers[f.use.name] ?? NO}
-                    onChange={(e) => setAnswers((a) => ({ ...a, [f.use.name]: e.target.value }))}
-                  >
-                    {f.lookalikes.map((l) => (
-                      <option key={l} value={l}>
-                        Use {l}
-                      </option>
-                    ))}
-                    <option value={NO}>Don't substitute — stop</option>
-                  </select>
+                    onChange={(v) => setAnswers((a) => ({ ...a, [f.use.name]: v }))}
+                    options={[
+                      ...f.lookalikes.map((l) => ({ value: l, label: `Use ${l}` })),
+                      { value: NO, label: "Don't substitute — stop" },
+                    ]}
+                  />
                 </label>
               ))}
               <p className="hint">

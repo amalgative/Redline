@@ -1094,18 +1094,14 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
                         </button>
                       </div>
                       <div className="pnl-btnrow pnl-btnrow--wrap">
-                        <select
-                          data-testid={`rfi-status-${idx}`}
-                          aria-label={`${entry.rfiNumber} status`}
-                          value={entry.status}
-                          onChange={(e) => setRfiStatus(entry.id, e.target.value as RfiStatus)}
-                        >
-                          {RFI_STATUSES.map((st) => (
-                            <option key={st.id} value={st.id}>
-                              {st.label}
-                            </option>
-                          ))}
-                        </select>
+                        <span data-testid={`rfi-status-${idx}`}>
+                          <Select<RfiStatus>
+                            ariaLabel={`${entry.rfiNumber} status`}
+                            value={entry.status}
+                            onChange={(v) => setRfiStatus(entry.id, v)}
+                            options={RFI_STATUSES.map((st) => ({ value: st.id, label: st.label }))}
+                          />
+                        </span>
                         <button
                           type="button"
                           className="tool"

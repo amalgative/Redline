@@ -2893,18 +2893,20 @@ export function MarkupsListPanel() {
           <div className="sigreq-row">
             <strong>{tr("markups.baselineHeader")} ({bomRows.length} BOM · {snapshots.length} snap)</strong>
             <div className="pnl-row-wrap">
-              <select
-                className="pnl-inp"
-                aria-label="Bid rollup group by"
-                data-testid="bid-rollup-groupby"
-                value={bidGroupBy}
-                onChange={(e) => setBidGroupBy(e.target.value as BidRollupGroupBy)}
-              >
-                <option value="assembly">By Assembly</option>
-                <option value="space">By Space</option>
-                <option value="subject">By Subject</option>
-                <option value="csi">By CSI Division</option>
-              </select>
+              <span data-testid="bid-rollup-groupby">
+                <Select<BidRollupGroupBy>
+                  className="pnl-inp"
+                  ariaLabel="Bid rollup group by"
+                  value={bidGroupBy}
+                  onChange={setBidGroupBy}
+                  options={[
+                    { value: "assembly", label: tr("bom.groupAssembly") },
+                    { value: "space", label: tr("bom.groupSpace") },
+                    { value: "subject", label: tr("bom.groupSubject") },
+                    { value: "csi", label: tr("bom.groupCsi") },
+                  ]}
+                />
+              </span>
               <button
                 type="button"
                 className="pnl-btn2 pnl-btn2--sm"

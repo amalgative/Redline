@@ -187,9 +187,9 @@ await page.waitForTimeout(250);
 
 const dpiSel = tid("ocr-dpi");
 d.check((await dpiSel.count()) > 0, "there is a resolution control");
-const opts = await dpiSel.evaluate((el) => [...el.options].map((o) => o.value));
+const opts = (await d.readSelectOptions(dpiSel)).map((t) => t.replace(/\s*DPI$/i, ""));
 d.check(opts.join(",") === "150,200,300,400", `it offers §H4d's choices (${opts.join(", ")})`);
-d.check(await dpiSel.inputValue() === "300", "and opens on 300 — what §H4c asks for");
+d.check(/\b300 DPI\b/.test(await dpiSel.innerText()), "and opens on 300 — what §H4c asks for");
 
 /*
  * ⚠⚠ THE CLAMPED BRANCH, over the whole document. Page 8 is 2160 × 3024 pt and
@@ -207,7 +207,7 @@ d.check(/capped in pixels/.test(wholeDoc300), "…and says why, so 146 does not 
  * `72 × 6144 / 3024 = 146.3` — and 150, 200, 300 and 400 are one run. This is
  * the reason the note exists at all; without it the control looks like it works.
  */
-await dpiSel.selectOption("400");
+await d.pickSelect(dpiSel, "400 DPI");
 await page.waitForTimeout(250);
 d.check(
   /\b146 DPI\b/.test(await textOf("ocr-dpi-note")),
@@ -222,14 +222,14 @@ d.check(
  */
 await range.fill("1");
 await page.waitForTimeout(250);
-await dpiSel.selectOption("300");
+await d.pickSelect(dpiSel, "300 DPI");
 await page.waitForTimeout(250);
 const p1at300 = await textOf("ocr-dpi-note");
 d.check(
   /Every selected page will be recogni[sz]ed at 300 DPI\./.test(p1at300),
   `⚠ an unclamped page reports the chosen figure exactly (${JSON.stringify(p1at300)})`,
 );
-await dpiSel.selectOption("150");
+await d.pickSelect(dpiSel, "150 DPI");
 await page.waitForTimeout(250);
 const p1at150 = await textOf("ocr-dpi-note");
 d.check(
@@ -237,7 +237,7 @@ d.check(
   `⚠⚠⚠ the figure FOLLOWS the chooser (${JSON.stringify(p1at150)})`,
 );
 d.check(p1at150 !== p1at300, "…and the two readings differ, so the note is not a constant");
-await dpiSel.selectOption("300");
+await d.pickSelect(dpiSel, "300 DPI");
 await range.fill("");
 await page.waitForTimeout(250);
 d.check((await textOf("ocr-dpi-note")) === wholeDoc300, "…and it goes back — the note is derived, not accumulated");
@@ -249,7 +249,7 @@ d.check((await langSel.count()) > 0, "there is a language control");
 /* ⚠ DISABLED here rather than empty-and-clickable: the preview's engine reports
    no languages, and a chooser you can open onto nothing is worse than one you
    cannot. */
-d.check(await langSel.isDisabled(), "…and with no engine it is disabled rather than offering an empty list");
+d.check(await langSel.locator("button.uisel").first().isDisabled(), "…and with no engine it is disabled rather than offering an empty list");
 
 const deskewBox = tid("ocr-deskew");
 d.check((await deskewBox.count()) > 0, "there is a deskew-first control");
@@ -308,7 +308,7 @@ await page.locator(".menu-dropdown .menu-item", { hasText: /^Recogni[sz]e Text \
 await modal.waitFor({ state: "visible", timeout: 20_000 });
 d.check((await textOf("ocr-confirm")) === whole, "re-opening resets the range — the count is the whole document again");
 d.check(await tid("ocr-deskew").isChecked(), "…and deskew-first is back on");
-d.check((await tid("ocr-dpi").inputValue()) === "300", "…and the resolution is back to 300");
+d.check(/\b300 DPI\b/.test(await tid("ocr-dpi").innerText()), "…and the resolution is back to 300");
 
 await page.keyboard.press("Escape");
 await page.waitForTimeout(300);

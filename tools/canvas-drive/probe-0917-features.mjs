@@ -44,12 +44,12 @@ await page.waitForTimeout(600);
 d.check(await d.openPanel("Measurements"), "Measurements panel opens");
 const asmSelect = page.locator('[data-testid="measure-assembly-select"]').first();
 await asmSelect.waitFor({ state: "visible", timeout: 8000 });
-const asmOptionTexts = await asmSelect.locator("option").allTextContents();
+const asmOptionTexts = await d.readSelectOptions(asmSelect);
 d.check(
   asmOptionTexts.some((t) => /Probe Custom Partition/.test(t)),
   "Custom assembly created in Settings appears in Measurements dropdown",
 );
-await asmSelect.selectOption({ label: "Probe Custom Partition" });
+await d.pickSelect(asmSelect, { label: "Probe Custom Partition" });
 await page.locator('[data-testid="measure-assembly-bom"]').first().waitFor({ state: "visible", timeout: 5000 });
 d.check((await page.locator('[data-testid="measure-assembly-bom"]').count()) === 1, "Measurements BOM renders for selected custom assembly");
 
@@ -72,9 +72,9 @@ d.check((await quickCard.count()) === 1, "Floating Punch Quick-Card renders in v
 const statusSel = quickCard.locator('[data-testid="punch-card-status"]').first();
 const prioritySel = quickCard.locator('[data-testid="punch-card-priority"]').first();
 d.check((await statusSel.count()) === 1 && (await prioritySel.count()) === 1, "Punch Quick-Card exposes inline status and priority controls");
-await prioritySel.selectOption("high");
+await d.pickSelect(prioritySel, "High");
 await page.waitForTimeout(150);
-d.check((await prioritySel.inputValue()) === "high", "Punch Quick-Card updates priority cleanly");
+d.check(/High/i.test(await prioritySel.innerText()), "Punch Quick-Card updates priority cleanly");
 
 /* ── 3. Track 3: 3D Section Box, 3D Measure & Save Viewpoint ───────────── */
 d.check(await d.openPanel("3D Model"), "3D Model panel opens");

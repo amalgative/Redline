@@ -95,9 +95,9 @@ if (await newColBtn.isVisible().catch(() => false)) {
 const colNameInp = page.locator('input[aria-label="New column name"]');
 if (await colNameInp.isVisible().catch(() => false)) {
   await colNameInp.fill("Unit Cost");
-  const typeSel = page.locator('select[aria-label="New column type"]');
+  const typeSel = page.getByRole("combobox", { name: "New column type" });
   if (await typeSel.isVisible().catch(() => false)) {
-    await typeSel.selectOption("number").catch(() => {});
+    await d.pickSelect(typeSel, /^Number$/i).catch(() => {});
   }
   await page.locator(".mk-cols-menu button").filter({ hasText: /^Add$/i }).first().click();
   await page.waitForTimeout(200);
@@ -180,11 +180,11 @@ await page.waitForTimeout(350);
 const a11yModal = page.locator('[data-testid="a11y-tag-tree"]');
 await a11yModal.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 d.check(await a11yModal.isVisible(), "AccessibilityDialog structure tag tree section opens");
-await page.locator('[data-testid="a11y-tag-add-role"]').selectOption("H1");
+await d.pickSelect(page.locator('[data-testid="a11y-tag-add-role"]'), "/H1");
 await page.locator('[data-testid="a11y-tag-add-title"]').fill("Cover");
 await page.locator('[data-testid="a11y-tag-add-btn"]').click();
 await page.waitForTimeout(300);
-await page.locator('[data-testid="a11y-tag-add-role"]').selectOption("H3");
+await d.pickSelect(page.locator('[data-testid="a11y-tag-add-role"]'), "/H3");
 await page.locator('[data-testid="a11y-tag-add-title"]').fill("Skipped");
 await page.locator('[data-testid="a11y-tag-add-btn"]').click();
 await page.waitForTimeout(300);

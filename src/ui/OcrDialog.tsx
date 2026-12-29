@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useT } from "./useT";
 import { useModalEscape } from "./useModalEscape";
+import { Select } from "./common/Select";
 import { estimateOcr } from "../engine/ocr/pipeline";
 import {
   DEFAULT_OCR_DPI,
@@ -199,33 +200,29 @@ export function OcrDialog({
 
           <label className="frow">
             <span>Language</span>
-            <select
-              data-testid="ocr-lang"
-              value={lang}
-              disabled={languages.length === 0}
-              onChange={(e) => setLang(e.target.value)}
-            >
-              {languages.length === 0 ? (
-                <option value="">Unavailable</option>
-              ) : (
-                languages.map((l) => (
-                  <option key={l} value={l}>
-                    {l}
-                  </option>
-                ))
-              )}
-            </select>
+            <span data-testid="ocr-lang">
+              <Select
+                value={lang}
+                disabled={languages.length === 0}
+                onChange={setLang}
+                options={
+                  languages.length === 0
+                    ? [{ value: "", label: "Unavailable" }]
+                    : languages.map((l) => ({ value: l, label: l }))
+                }
+              />
+            </span>
           </label>
 
           <label className="frow">
             <span>Resolution</span>
-            <select data-testid="ocr-dpi" value={dpi} onChange={(e) => setDpi(Number(e.target.value))}>
-              {OCR_DPI_CHOICES.map((d) => (
-                <option key={d} value={d}>
-                  {d} DPI
-                </option>
-              ))}
-            </select>
+            <span data-testid="ocr-dpi">
+              <Select
+                value={String(dpi)}
+                onChange={(v) => setDpi(Number(v))}
+                options={OCR_DPI_CHOICES.map((d) => ({ value: String(d), label: `${d} DPI` }))}
+              />
+            </span>
           </label>
           {/*
             ⚠⚠⚠ THE DISCLOSURE THIS DIALOG EXISTS TO MAKE. The raster is capped

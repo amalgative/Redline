@@ -172,9 +172,9 @@ d.check((await pdfaItem.count()) === 1, "File ▸ Save a Copy as PDF/A… menu i
 await pdfaItem.click();
 const pdfaSel = page.locator('[data-testid="pdfa-standard-select"]').first();
 await pdfaSel.waitFor({ state: "visible", timeout: 8000 });
-d.check((await pdfaSel.inputValue()) === "PDF/A-3b", "PDF/A dialog defaults to PDF/A-3b");
-await pdfaSel.selectOption("PDF/A-2b");
-d.check((await pdfaSel.inputValue()) === "PDF/A-2b", "PDF/A dialog switches cleanly to PDF/A-2b");
+d.check(/PDF\/A-3b/.test(await pdfaSel.innerText()), "PDF/A dialog defaults to PDF/A-3b");
+await d.pickSelect(pdfaSel, /PDF\/A-2b/);
+d.check(/PDF\/A-2b/.test(await pdfaSel.innerText()), "PDF/A dialog switches cleanly to PDF/A-2b");
 await page.keyboard.press("Escape");
 
 process.exit(await d.report("0.9.14 features"));

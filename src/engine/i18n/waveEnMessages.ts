@@ -477,6 +477,21 @@ export const WAVE_EN_MESSAGES = {
   "mk.batchLayer": "Layer…",
   "mk.batchOpacity": "Opacity…",
   "bom.liveSnapshot": "Live",
+
+  "search.customCount": "Custom count…",
+  "search.newTemplate": "New template…",
+  "search.sortByPage": "Sort: By Page",
+  "search.sortBestScore": "Sort: Best Score",
+  "m3d.storeyCut": "Storey Cut",
+  "m3d.allStoreys": "All Storeys (uncut)",
+
+  "ai.modeDrawing": "Spec vs. Drawing",
+  "ai.modeSubmittal": "Spec vs. Submittal",
+  "ai.modeQa": "Set Sheet QA",
+  "bom.groupAssembly": "By Assembly",
+  "bom.groupSpace": "By Space",
+  "bom.groupSubject": "By Subject",
+  "bom.groupCsi": "By CSI Division",
 } as const;
 
 export type WaveMessageKey = keyof typeof WAVE_EN_MESSAGES;

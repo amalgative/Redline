@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Select } from "../common/Select";
 import { executeAcroScript } from "../../engine/forms/acroJs";
 import type { FormField } from "../../engine/forms/forms";
 import type { FieldProperties } from "../../engine/forms/formWrite";
@@ -113,39 +114,37 @@ export function FormFieldProperties({
         <label className="pnl-ctl">
           Value
           {isRadio ? (
-            <select
+            <Select
               key={`${f.id}-rad-${radioCurrent}`}
               className="pnl-inp"
               value={radioCurrent}
               disabled={dis || radioOpts.length === 0}
               title={dis ? disReason : radioOpts.length === 0 ? "No radio option names found" : "Pick selected radio option"}
-              onChange={(e) => void onApplyValue(f, e.target.value)}
-            >
-              <option value="">(cleared)</option>
-              {radioOpts.map((opt) => (
-                <option key={opt} value={opt}>{opt}</option>
-              ))}
-              {radioCurrent && !radioOpts.includes(radioCurrent) && (
-                <option value={radioCurrent}>{radioCurrent}</option>
-              )}
-            </select>
+              onChange={(v) => void onApplyValue(f, v)}
+              options={[
+                { value: "", label: "(cleared)" },
+                ...radioOpts.map((opt) => ({ value: opt, label: opt })),
+                ...(radioCurrent && !radioOpts.includes(radioCurrent)
+                  ? [{ value: radioCurrent, label: radioCurrent }]
+                  : []),
+              ]}
+            />
           ) : isChoice ? (
-            <select
+            <Select
               key={`${f.id}-ch-${f.value}`}
               className="pnl-inp"
               value={f.value}
               disabled={dis || !(f.options?.length)}
               title={dis ? disReason : !(f.options?.length) ? "Add options below first" : "Pick selected option"}
-              onChange={(e) => void onApplyValue(f, e.target.value)}
-            >
-              <option value="">(cleared)</option>
-              {(f.options ?? []).map((opt) => (
-                <option key={opt} value={opt}>{opt}</option>
-              ))}
-              {f.value && !(f.options ?? []).includes(f.value) && (
-                <option value={f.value}>{f.value}</option>
-              )}
-            </select>
+              onChange={(v) => void onApplyValue(f, v)}
+              options={[
+                { value: "", label: "(cleared)" },
+                ...(f.options ?? []).map((opt) => ({ value: opt, label: opt })),
+                ...(f.value && !(f.options ?? []).includes(f.value)
+                  ? [{ value: f.value, label: f.value }]
+                  : []),
+              ]}
+            />
           ) : f.multiline ? (
             <textarea
               key={`${f.id}-val-${f.value}`}
@@ -311,49 +310,46 @@ export function FormFieldProperties({
           </label>
           <label className="pnl-ctl">
             Display format
-            <select
+            <Select
               className="pnl-inp"
               value={fmtMode}
               disabled={dis || !f.name}
               title={dis ? disReason : "Format displayed numbers, currency, percentages, or dates"}
-              onChange={(e) => setFmtMode(e.target.value)}
-            >
-              <option value="none">None</option>
-              <option value="number">Number (1,234.56)</option>
-              <option value="currency">Currency ($1,234.56)</option>
-              <option value="percent">Percent (12.5%)</option>
-              <option value="date:yyyy-mm-dd">Date (YYYY-MM-DD)</option>
-              <option value="date:mm/dd/yyyy">Date (MM/DD/YYYY)</option>
-              <option value="date:dd/mm/yyyy">Date (DD/MM/YYYY)</option>
-            </select>
+              onChange={setFmtMode}
+              options={[
+                { value: "none", label: "None" },
+                { value: "number", label: "Number (1,234.56)" },
+                { value: "currency", label: "Currency ($1,234.56)" },
+                { value: "percent", label: "Percent (12.5%)" },
+                { value: "date:yyyy-mm-dd", label: "Date (YYYY-MM-DD)" },
+                { value: "date:mm/dd/yyyy", label: "Date (MM/DD/YYYY)" },
+                { value: "date:dd/mm/yyyy", label: "Date (DD/MM/YYYY)" },
+              ]}
+            />
           </label>
           {(fmt.kind === "number" || fmt.kind === "percent") && (
             <label className="pnl-ctl">
               Decimals
-              <select
+              <Select
                 className="pnl-inp pnl-num"
-                value={fmt.decimals}
+                value={String(fmt.decimals)}
                 disabled={dis || !f.name}
-                onChange={(e) => {
-                  const decimals = Number(e.target.value);
+                onChange={(v) => {
+                  const decimals = Number(v);
                   void onApplyProps(f, { format: { ...fmt, decimals } }, "Decimals updated");
                 }}
-              >
-                {[0, 1, 2, 3, 4].map((d) => (
-                  <option key={d} value={d}>{d}</option>
-                ))}
-              </select>
+                options={[0, 1, 2, 3, 4].map((d) => ({ value: String(d), label: String(d) }))}
+              />
             </label>
           )}
           <label className="pnl-ctl">
             Calculate
-            <select
+            <Select
               className="pnl-inp"
               value={calcOp}
               disabled={dis || !f.name}
               title={dis ? disReason : "Compute value from other numeric text fields"}
-              onChange={(e) => {
-                const nextOp = e.target.value;
+              onChange={(nextOp) => {
                 if (nextOp === "NONE") {
                   void onApplyProps(f, { calc: null }, "Calculation cleared");
                 } else {
@@ -365,14 +361,15 @@ export function FormFieldProperties({
                   void onApplyProps(f, { calc: { op: nextOp as FormCalcOp, sources } }, "Calculation set");
                 }
               }}
-            >
-              <option value="NONE">None</option>
-              <option value="SUM">Sum (+)</option>
-              <option value="AVG">Average</option>
-              <option value="PRD">Product (×)</option>
-              <option value="MIN">Minimum</option>
-              <option value="MAX">Maximum</option>
-            </select>
+              options={[
+                { value: "NONE", label: "None" },
+                { value: "SUM", label: "Sum (+)" },
+                { value: "AVG", label: "Average" },
+                { value: "PRD", label: "Product (×)" },
+                { value: "MIN", label: "Minimum" },
+                { value: "MAX", label: "Maximum" },
+              ]}
+            />
           </label>
           {f.calc && (
             <div className="pnl-ctl-stack">
@@ -495,18 +492,20 @@ export function FormFieldProperties({
                 />
               </label>
               <div className="pnl-row-wrap">
-                <select
-                  className="pnl-inp"
-                  data-testid="form-js-test-trigger"
-                  aria-label="Test trigger"
-                  value={testTrigger}
-                  onChange={(e) => setTestTrigger(e.target.value as "C" | "F" | "V" | "K")}
-                >
-                  <option value="C">Test /C Calculate</option>
-                  <option value="F">Test /F Format</option>
-                  <option value="V">Test /V Validate</option>
-                  <option value="K">Test /K Keystroke</option>
-                </select>
+                <span data-testid="form-js-test-trigger">
+                  <Select<"C" | "F" | "V" | "K">
+                    className="pnl-inp"
+                    ariaLabel="Test trigger"
+                    value={testTrigger}
+                    onChange={setTestTrigger}
+                    options={[
+                      { value: "C", label: "Test /C Calculate" },
+                      { value: "F", label: "Test /F Format" },
+                      { value: "V", label: "Test /V Validate" },
+                      { value: "K", label: "Test /K Keystroke" },
+                    ]}
+                  />
+                </span>
                 <input
                   type="text"
                   className="pnl-inp"

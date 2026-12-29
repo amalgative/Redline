@@ -19,6 +19,29 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.45 R — 2026-12-28
+### Added
+
+- **Wave 3 Complete Themeable `<Select>` Migration (`53` → `3` Ratchet Floor) & Shared Playwright Helper**:
+  - Migrated all **50** remaining migratable native `<select>` controls across **21** panels and dialogs (`ScanDialog`, `SearchPanel`, `FormFieldProperties`, `Model3DPanel`, `ViewportOverlays`, `PdfaDialog`, `FormsPanel`, `AiPanel`, `OcrDialog`, `AccessibilityDialog`, `SignDocumentDialog`, `LayoutAndBarsSettings`, `SendToSequenceDialog`, `TakeoffHangerPanel`, `StitchingPanel`, `SpacesPanel`, `PrintProductionPanel`, `MeasurementsPanel`, `MarkupsListPanel`, `FlagsPanel`, `LegendMarkupDialog`) onto themeable `<Select>` (`src/ui/common/Select.tsx` untouched, byte-identical to Draft).
+  - Lowered `src/ui/nativeSelectRatchet.test.ts` ceiling from **53** down to the intentional floor of **3** (`FormFieldEditor.tsx` [2: `<select multiple>` + inline AcroForm widget] and `ShortcutsSettings.tsx` [1: `<optgroup>` tool selector]).
+  - Added shared `pickSelect` / `readSelectOptions` helpers to `tools/canvas-drive/drive.mjs` and updated all **21** affected Playwright probes (`probe-0914` through `probe-0945`, `probe-legendmarkup`, `probe-ocrdialog`, `probe-pdfa`, `probe-scandialog`, `probe-signui`, `probe-stitching`, `probe-stitchout`) to drive themeable `<Select>` comboboxes.
+- **20-Locale Wave 3 Search, 3D, AI & BOM Labels (`WAVE_0948_MESSAGES` & `WAVE_0949_MESSAGES`)**:
+  - Added 13 localized strings across all 20 locales (`search.customCount`, `search.newTemplate`, `search.sortByPage`, `search.sortBestScore`, `m3d.storeyCut`, `m3d.allStoreys`, `ai.modeDrawing`, `ai.modeSubmittal`, `ai.modeQa`, `bom.groupAssembly`, `bom.groupSpace`, `bom.groupSubject`, `bom.groupCsi`) wired into `SearchPanel.tsx`, `Model3DPanel.tsx`, `AiPanel.tsx`, and `MarkupsListPanel.tsx`, verified in `probe-0949-theme-rtl-locale.mjs` across Light (`en`/`de`) and Dark (`ar` RTL) with zero horizontal overflow.
+
+### Changed
+
+- **Every App JS Chunk Under `500 kB` (`engine-pdf` `748.63 kB` → `447.48 kB`, `-40.2%`)**:
+  - Split pure PDF form & signing modules into `engine-forms-sign` (`227.09 kB` / `69.76 kB` gzip), XFDF/XLSX/quantity-link export modules into `engine-export-data` (`62.66 kB` / `18.84 kB` gzip), and `@tauri-apps/api/*` into `vendor-tauri`, dropping `engine-pdf` from **`748.63 kB`** (`245.33 kB` gzip) down to **`447.48 kB`** (`151.95 kB` gzip) with **0 Rollup circular chunk warnings**, `index-*.js` at **`497.12 kB`** (`151.12 kB` gzip), and `bundle-audit: clean - 296 files, 12.0 MB`.
+
+### Fixed
+
+- Updated `probe-0923-wave.mjs` to match the renamed `"Import Draft / Record Pickups (.json)…"` menu item and fixed `probe-ocrdialog.mjs` / `probe-scandialog.mjs` for themeable `<Select>` popups.
+
+### Removed
+
+---
+
 ## 0.9.44 R — 2026-12-28
 ### Added
 

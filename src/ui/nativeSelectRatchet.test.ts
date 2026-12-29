@@ -5,7 +5,10 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const CEILING = 53;
+// Only 3 intentional native <select> elements remain:
+// - viewport/FormFieldEditor.tsx (2: <select multiple> + inline AcroForm PDF widget)
+// - settings/ShortcutsSettings.tsx (1: <optgroup>-grouped tool selector)
+const CEILING = 3;
 
 function stripComments(src: string): string {
   return src

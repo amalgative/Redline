@@ -188,8 +188,12 @@ d.check((await textOf("scan-deskew-caveat")) === "", "⚠⚠ …and the caveat i
  * unit-tested; what is checked here is that the SENTENCE MOVES.
  */
 const said = {};
-for (const [id, inches] of [["a4", 11.7], ["archd", 36], ["arche", 48]]) {
-  await tid("scan-sheet").selectOption(id);
+for (const [id, label, inches] of [
+  ["a4", /A4 \/ Letter/, 11.7],
+  ["archd", /ARCH-D/, 36],
+  ["arche", /ARCH-E/, 48],
+]) {
+  await d.pickSelect(tid("scan-sheet"), label);
   await page.waitForTimeout(150);
   said[id] = await textOf("scan-resolution");
   const expected = Math.round(frame.w / inches);
@@ -261,12 +265,15 @@ d.check((await page.locator('[data-testid="scan-shot"]').count()) === 1, "a shot
  * can still see them is the difference between a hint and a post-mortem.
  */
 d.check((await textOf("scan-quad-problem")) === "", "no complaint about a sane quad");
+await tid("scan-preview").scrollIntoViewIfNeeded();
+await page.waitForTimeout(150);
+const c0 = await cornerAt(0);
 const c1 = await cornerAt(1);
 const c3 = await cornerAt(3);
 /* Drag handle 1 onto the line through 0 and 3 — three corners collinear. */
 await page.mouse.move(c1.x, c1.y);
 await page.mouse.down();
-await page.mouse.move(moved.x + (c3.x - moved.x) / 2, moved.y + (c3.y - moved.y) / 2, { steps: 8 });
+await page.mouse.move(c0.x + (c3.x - c0.x) / 2, c0.y + (c3.y - c0.y) / 2, { steps: 8 });
 await page.mouse.up();
 await page.waitForTimeout(200);
 const problem = await textOf("scan-quad-problem");

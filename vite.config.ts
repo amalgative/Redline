@@ -62,19 +62,34 @@ export default defineConfig(async () => ({
             return "engine-office";
           }
           if (
+            (id.includes("/src/engine/export/") || id.includes("\\src\\engine\\export\\")) &&
+            (/[/\\]export[/\\]xfdf[/\\]/.test(id) ||
+              /[/\\]export[/\\](xfdf|markupsExport|exportXlsx|quantityLink)\.ts$/.test(id))
+          ) {
+            return "engine-export-data";
+          }
+          if (
             ((id.includes("/src/engine/model3d/") || id.includes("\\src\\engine\\model3d\\")) &&
-              !/[/\\]model3d[/\\](window|section|embed|embedded|camera)\.ts$/.test(id)) ||
+              !/[/\\]model3d[/\\](window|section|embedded|camera)\.ts$/.test(id)) ||
             /[/\\]src[/\\]engine[/\\]interop[/\\]draftBimInterop\.ts$/.test(id)
           ) {
             return "engine-model3d";
           }
           if (
-            id.includes("/src/engine/export/") || id.includes("\\src\\engine\\export\\") ||
-            id.includes("/src/engine/forms/") || id.includes("\\src\\engine\\forms\\") ||
-            id.includes("/src/engine/sign/") || id.includes("\\src\\engine\\sign\\") ||
-            id.includes("/src/engine/model3d/") || id.includes("\\src\\engine\\model3d\\") ||
-            id.includes("/src/engine/pages/") || id.includes("\\src\\engine\\pages\\") ||
-            id.includes("/src/engine/measure/") || id.includes("\\src\\engine\\measure\\")
+            (id.includes("/src/engine/forms/") || id.includes("\\src\\engine\\forms\\") ||
+              id.includes("/src/engine/sign/") || id.includes("\\src\\engine\\sign\\")) &&
+            !/[/\\](forms[/\\](fieldPlacement|formScan)|sign[/\\](signatures|signPlacement))\.ts$/.test(id)
+          ) {
+            return "engine-forms-sign";
+          }
+          if (
+            (id.includes("/src/engine/export/") || id.includes("\\src\\engine\\export\\") ||
+              id.includes("/src/engine/model3d/") || id.includes("\\src\\engine\\model3d\\") ||
+              id.includes("/src/engine/pages/") || id.includes("\\src\\engine\\pages\\") ||
+              id.includes("/src/engine/measure/") || id.includes("\\src\\engine\\measure\\") ||
+              /[/\\]src[/\\]engine[/\\](pdfText|pdfDate)\.ts$/.test(id) ||
+              /[/\\]src[/\\]engine[/\\]documents[/\\](objectGraph|nameTree)\.ts$/.test(id)) &&
+            !/[/\\]measure[/\\]dynamicFillNative\.ts$/.test(id)
           ) {
             return "engine-pdf";
           }
@@ -86,6 +101,7 @@ export default defineConfig(async () => ({
           if (id.includes("node_modules/dockview")) return "vendor-dockview";
           if (id.includes("node_modules/zod/") || id.includes("node_modules/zod-to-json-schema/")) return "vendor-zod";
           if (id.includes("node_modules/react/") || id.includes("node_modules/react-dom/")) return "vendor-react";
+          if (id.includes("node_modules/@tauri-apps/api/")) return "vendor-tauri";
           return undefined;
         },
       },
