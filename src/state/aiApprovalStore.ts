@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { NEVER_AUTO } from "../engine/ai/gate";
+import { NEVER_AUTO } from "../engine/ai/neverAuto";
 import type { ConfirmFn } from "../engine/ai/agent";
 
 /**

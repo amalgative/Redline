@@ -4,7 +4,7 @@ import { Select } from "./common/Select";
 import { useModalEscape } from "./useModalEscape";
 import { Toggle } from "./common/Toggle";
 import { ColorField } from "./common/ColorField";
-import { COLOR_FIELD_TEXT } from "./colorFieldText";
+import { useColorFieldText } from "./colorFieldText";
 import {
   allMarkups,
   pairByIndex,
@@ -99,6 +99,7 @@ export function CompareDocumentsDialog({
   onStartRegistration,
 }: Props) {
   const tr = useT();
+  const colorFieldText = useColorFieldText();
   const [originalId, setOriginalId] = useState<string | null>(null);
   const [revisedId, setRevisedId] = useState<string | null>(null);
   // Explicit page numbers rather than each document's current page.
@@ -462,21 +463,21 @@ export function CompareDocumentsDialog({
             <span>Cloud colors</span>
             <span className="compare-swatches">
               <ColorField
-                text={COLOR_FIELD_TEXT}
+                text={colorFieldText}
                 value={style.added}
                 allowNone={false}
                 ariaLabel="Color for added content"
                 onChange={(v) => setStyle((s) => ({ ...s, added: v ?? s.added }))}
               />
               <ColorField
-                text={COLOR_FIELD_TEXT}
+                text={colorFieldText}
                 value={style.removed}
                 allowNone={false}
                 ariaLabel="Color for deleted content"
                 onChange={(v) => setStyle((s) => ({ ...s, removed: v ?? s.removed }))}
               />
               <ColorField
-                text={COLOR_FIELD_TEXT}
+                text={colorFieldText}
                 value={style.changed}
                 allowNone={false}
                 ariaLabel="Color for modified content"

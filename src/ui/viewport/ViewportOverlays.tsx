@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
 import { Select } from "../common/Select";
+import { ColorField } from "../common/ColorField";
+import { useColorFieldText } from "../colorFieldText";
 import {
   decodeImageFileForPdf,
   runDeletePageImage,
@@ -166,6 +168,7 @@ export function ViewportOverlays({
   const [vecStroke, setVecStroke] = useState("#0ea5e9");
   const [vecFill, setVecFill] = useState("#e0f2fe");
   const [vecWidth, setVecWidth] = useState(1.5);
+  const colorFieldText = useColorFieldText();
   const [vecOpacity, setVecOpacity] = useState(100);
   const [vecDash, setVecDash] = useState<"solid" | "dashed" | "dotted">("solid");
   const [quickReplyText, setQuickReplyText] = useState("");
@@ -473,26 +476,28 @@ export function ViewportOverlays({
                 </span>
               )}
               {(selVectors.length > 1 || selVector.hasStroke) && (
-                <label className="pnl-check">
+                <span className="pnl-check">
                   Stroke
-                  <input
-                    type="color"
-                    aria-label="Vector stroke color"
+                  <ColorField
+                    text={colorFieldText}
+                    allowNone={false}
+                    ariaLabel="Vector stroke color"
                     value={vecStroke}
-                    onChange={(e) => setVecStroke(e.target.value)}
+                    onChange={(v) => v && setVecStroke(v)}
                   />
-                </label>
+                </span>
               )}
               {(selVectors.length > 1 || selVector.hasFill) && (
-                <label className="pnl-check">
+                <span className="pnl-check">
                   Fill
-                  <input
-                    type="color"
-                    aria-label="Vector fill color"
+                  <ColorField
+                    text={colorFieldText}
+                    allowNone={false}
+                    ariaLabel="Vector fill color"
                     value={vecFill}
-                    onChange={(e) => setVecFill(e.target.value)}
+                    onChange={(v) => v && setVecFill(v)}
                   />
-                </label>
+                </span>
               )}
               <label className="pnl-check">
                 W

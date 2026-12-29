@@ -199,7 +199,7 @@ export function OcrDialog({
           </p>
 
           <label className="frow">
-            <span>Language</span>
+            <span>{tr("ocr.language")}</span>
             <span data-testid="ocr-lang">
               <Select
                 value={lang}
@@ -215,7 +215,7 @@ export function OcrDialog({
           </label>
 
           <label className="frow">
-            <span>Resolution</span>
+            <span>{tr("ocr.resolution")}</span>
             <span data-testid="ocr-dpi">
               <Select
                 value={String(dpi)}

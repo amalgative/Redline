@@ -3,7 +3,7 @@ import { markupBounds, type Markup } from "../../../engine/scene/markup";
 import { markupLabel } from "../../../engine/scene/markupLabel";
 import type { OutlineNode } from "../../../engine/render/PdfRenderer";
 import { ColorField } from "../../common/ColorField";
-import { COLOR_FIELD_TEXT } from "../../colorFieldText";
+import { useColorFieldText } from "../../colorFieldText";
 import { Select } from "../../common/Select";
 import type { ScaleCalibration } from "../../../engine/measure/calibration";
 import { formatSlope, hasSlope } from "../../../engine/measure/slope";
@@ -64,29 +64,34 @@ export function formatDate(ms: number): string {
 const fmtPt = (v: number) => (Math.round(v * 10) / 10).toString();
 
 /** A small stroke/fill colour chip for a markup row. Read-only unless `onColor`
- *  is given, in which case clicking it opens a native colour picker that edits
+ *  is given, in which case clicking it opens a themed ColorField popup that edits
  *  the markup's stroke color. */
 function ColorSwatch({ m, onColor }: { m: Markup; onColor?: (color: string) => void }) {
+  const colorFieldText = useColorFieldText();
   const fill = m.fillColor ?? "transparent";
   const style = { background: fill, borderColor: m.strokeColor } as const;
   if (!onColor) {
     return <span className="mk-swatch" title={m.strokeColor} style={style} />;
   }
   return (
-    <label
-      className="mk-swatch mk-swatch-edit"
-      title={`${m.strokeColor} — click to change`}
-      style={style}
-      onClick={(e) => e.stopPropagation()}
-    >
-      <input
-        type="color"
+    <span onClick={(e) => e.stopPropagation()} style={{ display: "inline-flex" }}>
+      <ColorField
+        text={colorFieldText}
+        allowNone={false}
+        ariaLabel="Stroke color"
         value={m.strokeColor}
-        onClick={(e) => e.stopPropagation()}
-        onChange={(e) => onColor(e.target.value)}
-        style={{ position: "absolute", width: 0, height: 0, opacity: 0 }}
+        onChange={(v) => v && onColor(v)}
       />
-    </label>
+    </span>
+  );
+}
+
+function FillColorSwatch({ value, onChange }: { value: string | null; onChange: (v: string | null) => void }) {
+  const colorFieldText = useColorFieldText();
+  return (
+    <span onClick={(e) => e.stopPropagation()}>
+      <ColorField text={colorFieldText} value={value} ariaLabel="Fill color" onChange={onChange} />
+    </span>
   );
 }
 
@@ -547,9 +552,7 @@ export const BUILTIN_COLUMNS: ColumnDef[] = [
     thClass: "mk-color",
     tdClass: "mk-color",
     render: (m, c) => (
-      <span onClick={(e) => e.stopPropagation()}>
-        <ColorField text={COLOR_FIELD_TEXT} value={m.fillColor} ariaLabel="Fill color" onChange={(v) => c.patch(m, { fillColor: v })} />
-      </span>
+      <FillColorSwatch value={m.fillColor} onChange={(v) => c.patch(m, { fillColor: v })} />
     ),
   },
   {

@@ -117,7 +117,7 @@ export function PdfaDialog({ open, documentName, bake, fonts, producer, onSave, 
             stays unchanged.
           </p>
           <label className="frow">
-            <span>Archival Standard</span>
+            <span>{tr("pdfa.archivalStd")}</span>
             <span data-testid="pdfa-standard-select">
               <Select<PdfaStandard>
                 ariaLabel="Archival Standard"

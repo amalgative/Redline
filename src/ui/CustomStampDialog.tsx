@@ -2,6 +2,8 @@ import { useMemo, useRef, useState } from "react";
 import { useT } from "./useT";
 import { useModalEscape } from "./useModalEscape";
 import { Select } from "./common/Select";
+import { ColorField } from "./common/ColorField";
+import { useColorFieldText } from "./colorFieldText";
 import { GroupSwatch } from "./panels/toolboxParts";
 import { addToMyTools } from "../engine/toolbox/toolbox";
 import { useSceneStore } from "../state/sceneStore";
@@ -81,6 +83,7 @@ async function importStampFile(file: File): Promise<{ src: string; width: number
  */
 export function CustomStampDialog({ open, onClose }: Props) {
   const tr = useT();
+  const colorFieldText = useColorFieldText();
   const [tab, setTab] = useState<"text" | "image" | "review" | "qr">("text");
   const [qrName, setQrName] = useState("Sheet QR Link");
   const [qrPayload, setQrPayload] = useState("amalgative://open?kind=planroom");
@@ -468,11 +471,12 @@ export function CustomStampDialog({ open, onClose }: Props) {
                       aria-label={`Color ${c}`}
                     />
                   ))}
-                  <input
-                    type="color"
-                    aria-label="Custom text and border color"
+                  <ColorField
+                    text={colorFieldText}
+                    allowNone={false}
+                    ariaLabel="Custom text and border color"
                     value={color}
-                    onChange={(e) => setColor(e.target.value)}
+                    onChange={(v) => v && setColor(v)}
                   />
                 </div>
               </div>
@@ -511,13 +515,15 @@ export function CustomStampDialog({ open, onClose }: Props) {
                       aria-label={`Background color ${c}`}
                     />
                   ))}
-                  <input
-                    type="color"
-                    aria-label="Custom background color"
+                  <ColorField
+                    text={colorFieldText}
+                    allowNone={false}
+                    ariaLabel="Custom background color"
                     value={bgMode === "custom" ? bgColor : color}
-                    onChange={(e) => {
+                    onChange={(v) => {
+                      if (!v) return;
                       setBgMode("custom");
-                      setBgColor(e.target.value);
+                      setBgColor(v);
                       if (bgOpacity === "0.12") setBgOpacity("1");
                     }}
                   />

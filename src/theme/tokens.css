@@ -2192,7 +2192,10 @@ body {
   background: var(--bg-panel);
   border: 1px solid var(--border);
   padding: 6px;
-  z-index: 100;
+  /* Matches `.uisel-popup` so portaled colour popups out-stack modals,
+     `.tooltip` (9000), and the licence gate (9999), while staying under
+     `.context-menu-backdrop` (10001) and `.uisel-popup.context-menu` (10002). */
+  z-index: 10000;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
   display: flex;
   flex-direction: column;

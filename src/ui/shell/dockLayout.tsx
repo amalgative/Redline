@@ -7,7 +7,9 @@ const ViewportPanel = lazy(() =>
 );
 import { ToolsPanel } from "../panels/ToolsPanel";
 import { ActivityBar } from "../panels/ActivityBar";
-import { StartScreen } from "../StartScreen";
+const StartScreen = lazy(() =>
+  import("../StartScreen").then((m) => ({ default: m.StartScreen })),
+);
 
 const PagesPanel = lazy(() => import("../panels/PagesPanel").then((m) => ({ default: m.PagesPanel })));
 const BookmarksPanel = lazy(() => import("../panels/BookmarksPanel").then((m) => ({ default: m.BookmarksPanel })));
@@ -116,7 +118,7 @@ export const DOCK_COMPONENTS: Record<string, React.FunctionComponent<IDockviewPa
   "print-production": (props) => lazyPanel(<PrintProductionPanel api={props.api} />),
   "field-media": (props) => lazyPanel(<FieldMediaPanel api={props.api} />),
   compare: (props) => lazyPanel(<ComparePanel api={props.api} />),
-  empty: () => <StartScreen />,
+  empty: () => lazyPanel(<StartScreen />, ""),
 };
 
 // Grip "tab" for chrome panels — no title/close, just a short full-width drag

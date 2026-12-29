@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { ColorField } from "./common/ColorField";
+import { useColorFieldText } from "./colorFieldText";
 import { useT } from "./useT";
 import {
   DEFAULT_WATERMARK, isEmptyWatermark, type WatermarkConfig,
@@ -60,6 +62,7 @@ const ANGLES = [0, 45, 90] as const;
 
 export function WatermarkDialog({ open, initial, onClose, onApply }: Props) {
   const tr = useT();
+  const colorFieldText = useColorFieldText();
   const [cfg, setCfg] = useState<WatermarkConfig>(initial ?? DEFAULT_WATERMARK);
   useModalEscape(open, onClose);
   if (!open) return null;
@@ -134,15 +137,16 @@ export function WatermarkDialog({ open, initial, onClose, onApply }: Props) {
             />
           </label>
 
-          <label className="frow">
+          <div className="frow">
             <span>Color</span>
-            <input
-              type="color"
+            <ColorField
+              text={colorFieldText}
+              allowNone={false}
+              ariaLabel="Watermark color"
               value={cfg.color}
-              aria-label="Watermark color"
-              onChange={(e) => set("color", e.target.value)}
+              onChange={(v) => v && set("color", v)}
             />
-          </label>
+          </div>
 
           <label className="frow"><span>Behind the page</span>
             <input

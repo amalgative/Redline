@@ -3,6 +3,8 @@ import { useT } from "./useT";
 import type { TextRunStyleOverride } from "../engine/edit/pageText";
 import type { ParagraphSelection } from "../state/editParagraphStore";
 import { FontPicker } from "./FontPicker";
+import { ColorField } from "./common/ColorField";
+import { useColorFieldText } from "./colorFieldText";
 import { useModalEscape } from "./useModalEscape";
 
 /**
@@ -43,6 +45,7 @@ export function EditParagraphDialog({
   onClose: () => void;
 }) {
   const tr = useT();
+  const colorFieldText = useColorFieldText();
   const [text, setText] = useState("");
   const [family, setFamily] = useState("");
   const [fontSize, setFontSize] = useState<number>(12);
@@ -147,12 +150,12 @@ export function EditParagraphDialog({
               Override color
             </label>
             {overrideColor && (
-              <input
-                type="color"
-                aria-label="Text color"
+              <ColorField
+                text={colorFieldText}
+                allowNone={false}
+                ariaLabel="Text color"
                 value={colorHex}
-                disabled={busy}
-                onChange={(e) => setColorHex(e.target.value)}
+                onChange={(v) => !busy && v && setColorHex(v)}
               />
             )}
           </div>

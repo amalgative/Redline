@@ -261,3 +261,55 @@ test("⚠⚠ NO inline zIndex on anything carrying .uisel-popup — the hole thi
       "are aimed at nothing and this file needs rewriting, not deleting",
   );
 });
+
+const APPLIES_COLORFIELD_POP = /className=(?:"[^"]*colorfield-pop|\{[^}]*colorfield-pop)/;
+
+function sourcesUsingColorFieldPopup(): { path: string; text: string }[] {
+  const out: { path: string; text: string }[] = [];
+  const walk = (dir: string) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) {
+        if (e.name !== "node_modules" && e.name !== "generated") walk(p);
+      } else if (/\.tsx?$/.test(e.name) && !/\.test\.tsx?$/.test(e.name)) {
+        const raw = readFileSync(p, "utf8");
+        if (APPLIES_COLORFIELD_POP.test(raw)) out.push({ path: relative(SRC_ROOT, p), text: raw });
+      }
+    }
+  };
+  walk(SRC_ROOT);
+  return out;
+}
+
+test("⛔ LIVE: .colorfield-pop out-stacks modals, inline text editor, tooltip, and licence gate", () => {
+  const cf = zIndexOf(TOKENS, ".colorfield-pop");
+  const modal = zIndexOf(TOKENS, ".modal-backdrop");
+  const inlineEditor = zIndexOf(TOKENS, ".text-editor-overlay");
+  const tip = zIndexOf(TOKENS, ".tooltip");
+  const gate = zIndexOf(GATE_CSS, ".lic-overlay");
+  const menuBack = zIndexOf(TOKENS, ".context-menu-backdrop");
+  const menu = zIndexOf(TOKENS, ".uisel-popup.context-menu");
+
+  assert.ok(cf > modal, `.colorfield-pop is ${cf}, .modal-backdrop is ${modal}`);
+  assert.ok(cf > inlineEditor, `.colorfield-pop is ${cf}, .text-editor-overlay is ${inlineEditor}`);
+  assert.ok(cf > tip, `.colorfield-pop is ${cf}, .tooltip is ${tip}`);
+  assert.ok(cf > gate, `.colorfield-pop is ${cf}, .lic-overlay is ${gate}`);
+  assert.ok(cf < menuBack, `.colorfield-pop is ${cf}, .context-menu-backdrop is ${menuBack}`);
+  assert.ok(cf < menu, `.colorfield-pop is ${cf}, .uisel-popup.context-menu is ${menu}`);
+});
+
+test("⚠ NO inline zIndex on anything carrying .colorfield-pop", () => {
+  const files = sourcesUsingColorFieldPopup();
+  assert.ok(files.length >= 1, `only ${files.length} files APPLY .colorfield-pop — the sweep is not reading src/`);
+
+  const offenders = files
+    .map((f) => ({ ...f, src: f.text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "") }))
+    .filter((f) => /zIndex/.test(f.src))
+    .map((f) => f.path);
+
+  assert.deepEqual(
+    offenders,
+    [],
+    "these carry .colorfield-pop AND set an inline zIndex. Keep the stacking value in tokens.css.",
+  );
+});

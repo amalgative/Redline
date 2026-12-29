@@ -8,10 +8,12 @@ import {
   type IDockviewPanelHeaderProps,
 } from "dockview-react";
 import { MenuBar } from "./MenuBar";
-import { PropertiesBar } from "./PropertiesBar";
+const PropertiesBar = lazy(() => import("./PropertiesBar").then((m) => ({ default: m.PropertiesBar })));
 import { StatusBar } from "./StatusBar";
 import { ACTIVITY_PANELS, isPanelEnabled } from "./panels/activityPanels";
-import { BottomSheet } from "./panels/BottomSheet";
+const BottomSheet = lazy(() =>
+  import("./panels/BottomSheet").then((m) => ({ default: m.BottomSheet })),
+);
 import { ShellContext, type ComparePrefill, type PanelId, type ShellApi } from "./shell/ShellContext";
 import {
   ACTIVITY_PANEL_ID,
@@ -255,7 +257,7 @@ const DraftRevisionDialog = lazy(() => import("./DraftRevisionDialog").then((m) 
 const TitleBlockWizardDialog = lazy(() => import("./TitleBlockWizardDialog").then((m) => ({ default: m.TitleBlockWizardDialog })));
 const SignDocumentDialog = lazy(() => import("./SignDocumentDialog").then((m) => ({ default: m.SignDocumentDialog })));
 const ManageDigitalIdsDialog = lazy(() => import("./ManageDigitalIdsDialog").then((m) => ({ default: m.ManageDigitalIdsDialog })));
-import { SignatureBanner } from "./SignatureBanner";
+const SignatureBanner = lazy(() => import("./SignatureBanner").then((m) => ({ default: m.SignatureBanner })));
 import { askPassword, usePasswordStore } from "../state/passwordStore";
 import { setAiHost } from "../engine/ai/aiHostRegistry";
 import { useAppStore } from "../state/store";
@@ -1021,6 +1023,7 @@ export default function App() {
   const quickSettingsEdge = useSettingsStore((s) => s.settings.layout.quickSettings);
   const fieldMode = useSettingsStore((s) => s.settings.behavior.fieldMode);
   const fieldDockPos = useLayoutStore((s) => s.fieldDockPos);
+  const markupsCollapsed = useLayoutStore((s) => s.markupsCollapsed);
   const readAloudOpen = useReadAloudStore((s) => s.open);
   const activeFillDocId = useFormsUiStore((s) => s.activeFillField?.docId ?? null);
   const showFormContextTop = quickSettingsEdge === "off" && activeFillDocId !== null;
@@ -2841,6 +2844,8 @@ export default function App() {
       pdfBytes: ArrayBuffer,
       opts: { path: string | null; amedPath: string | null; name: string; markupsRaw: string | null; preferRawMarkups?: boolean },
     ) => {
+      void import("./PropertiesBar");
+      void import("./panels/ViewportPanel");
       /**
        * §H11.3 — refuse a rights-managed file BEFORE anything renders.
        *
@@ -4083,6 +4088,7 @@ export default function App() {
   // preview (opens whichever real file the user chooses).
   const openDocument = useCallback(async () => {
     void import("./panels/ViewportPanel");
+    void import("./PropertiesBar");
     const src = await pickDocumentSource();
     if (!src) return;
     if (src.kind === "path") await openPath(src.path);
@@ -5362,11 +5368,21 @@ export default function App() {
     <ShellContext.Provider value={shell}>
       <div className="app">
         <MenuBar />
-        {(quickSettingsEdge === "top" || showFormContextTop) && <PropertiesBar />}
-        <SignatureBanner />
+        {(quickSettingsEdge === "top" || showFormContextTop) && (
+          <Suspense fallback={null}>
+            <PropertiesBar />
+          </Suspense>
+        )}
+        <Suspense fallback={null}>
+          <SignatureBanner />
+        </Suspense>
 
         <div className="stage-row">
-          {quickSettingsEdge === "left" && <PropertiesBar />}
+          {quickSettingsEdge === "left" && (
+            <Suspense fallback={null}>
+              <PropertiesBar />
+            </Suspense>
+          )}
           {fieldMode && fieldDockPos === "left" && (
             <Suspense fallback={null}>
               <FieldQuickBar onNotice={setNotice} onError={setError} />
@@ -5387,11 +5403,23 @@ export default function App() {
               <FieldQuickBar onNotice={setNotice} onError={setError} />
             </Suspense>
           )}
-          {quickSettingsEdge === "right" && <PropertiesBar />}
+          {quickSettingsEdge === "right" && (
+            <Suspense fallback={null}>
+              <PropertiesBar />
+            </Suspense>
+          )}
         </div>
 
-        {quickSettingsEdge === "bottom" && <PropertiesBar />}
-        <BottomSheet />
+        {quickSettingsEdge === "bottom" && (
+          <Suspense fallback={null}>
+            <PropertiesBar />
+          </Suspense>
+        )}
+        {!markupsCollapsed && (
+          <Suspense fallback={null}>
+            <BottomSheet />
+          </Suspense>
+        )}
         {fieldMode && fieldDockPos === "bottom" && (
           <Suspense fallback={null}>
             <FieldQuickBar onNotice={setNotice} onError={setError} />

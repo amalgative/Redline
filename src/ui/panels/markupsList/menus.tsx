@@ -46,6 +46,7 @@ function useAnchoredMenu() {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
       const t = e.target as Node;
+      if (t instanceof Element && t.closest(".uisel-popup, .colorfield-pop")) return;
       if (!btnRef.current?.contains(t) && !popRef.current?.contains(t)) setOpen(false);
     };
     // ⚠⚠ A scroll INSIDE the menu is not a reason to close it. The listener is on the capture

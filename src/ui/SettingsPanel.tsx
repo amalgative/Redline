@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, useMemo } from "react";
 import { applySettingsSearch, queryTerms, SUB_ATTR } from "./settingsSearch";
 import { Toggle } from "./common/Toggle";
+import { ColorField } from "./common/ColorField";
+import { useColorFieldText } from "./colorFieldText";
 import { BACKGROUND_CHECK_HINT, DESKTOP_ONLY_COLLAB } from "./huddles/huddlesModel";
 import { HuddleCacheSettings } from "./huddles/HuddleCacheSettings";
 import { ServerAccountSection } from "./settings/ServerAccountSection";
@@ -86,6 +88,7 @@ export function SettingsPanel({
   const settings = useSettingsStore((s) => s.settings);
   const update = useSettingsStore((s) => s.update);
   const tr = useT();
+  const colorFieldText = useColorFieldText();
   const setSettings = useSettingsStore((s) => s.setSettings);
   const serverInfos = useServerAuthStore((s) => s.infos);
   const serverSessions = useServerAuthStore((s) => s.sessions);
@@ -656,8 +659,8 @@ export function SettingsPanel({
             {is("Drawing") && (
               <section>
                 <p className="hint">Default style for new drawing markups (shapes, lines, pen).</p>
-                <label className="frow"><span>Stroke color</span>
-                  <input type="color" value={g.strokeColor} onChange={(e) => setGlobal({ strokeColor: e.target.value })} /></label>
+                <div className="frow"><span>Stroke color</span>
+                  <ColorField text={colorFieldText} allowNone={false} ariaLabel="Drawing stroke color" value={g.strokeColor} onChange={(v) => v && setGlobal({ strokeColor: v })} /></div>
                 <label className="frow"><span>Stroke width (pt)</span>
                   <input type="number" min={0.25} step={0.25} value={g.strokeWidth} onChange={(e) => setGlobal({ strokeWidth: Number(e.target.value) })} /></label>
                 <label className="frow"><span>Line style</span>
@@ -681,8 +684,8 @@ export function SettingsPanel({
                   <input type="checkbox" checked={g.fillColor !== null} onChange={(e) => setGlobal({ fillColor: e.target.checked ? "#ffff00" : null })} /></label>
                 {g.fillColor !== null && (
                   <>
-                    <label className="frow"><span>Fill color</span>
-                      <input type="color" value={g.fillColor} onChange={(e) => setGlobal({ fillColor: e.target.value })} /></label>
+                    <div className="frow"><span>Fill color</span>
+                      <ColorField text={colorFieldText} allowNone={false} ariaLabel="Drawing fill color" value={g.fillColor} onChange={(v) => v && setGlobal({ fillColor: v })} /></div>
                     <label className="frow"><span>Hatch</span>
                       <Select<string>
                         value={hatchChoiceValue(g, settings.hatchPatternSets)}
@@ -711,8 +714,8 @@ export function SettingsPanel({
                 <p className="hint">
                   Defaults for measurement markups (unset fields inherit Drawing defaults).
                 </p>
-                <label className="frow"><span>Stroke color</span>
-                  <input type="color" value={em.strokeColor} onChange={(e) => setMeasure({ strokeColor: e.target.value })} /></label>
+                <div className="frow"><span>Stroke color</span>
+                  <ColorField text={colorFieldText} allowNone={false} ariaLabel="Measurement stroke color" value={em.strokeColor} onChange={(v) => v && setMeasure({ strokeColor: v })} /></div>
                 <label className="frow"><span>Stroke width (pt)</span>
                   <input type="number" min={0.25} step={0.25} value={em.strokeWidth} onChange={(e) => setMeasure({ strokeWidth: Number(e.target.value) })} /></label>
                 <label className="frow"><span>Line style</span>
@@ -736,8 +739,8 @@ export function SettingsPanel({
                   <input type="checkbox" checked={em.fillColor !== null} onChange={(e) => setMeasure({ fillColor: e.target.checked ? "#1e88e5" : null })} /></label>
                 {em.fillColor !== null && (
                   <>
-                    <label className="frow"><span>Fill color</span>
-                      <input type="color" value={em.fillColor} onChange={(e) => setMeasure({ fillColor: e.target.value })} /></label>
+                    <div className="frow"><span>Fill color</span>
+                      <ColorField text={colorFieldText} allowNone={false} ariaLabel="Measurement fill color" value={em.fillColor} onChange={(v) => v && setMeasure({ fillColor: v })} /></div>
                     <label className="frow"><span>Hatch</span>
                       <Select<string>
                         value={hatchChoiceValue(em, settings.hatchPatternSets)}
@@ -795,15 +798,17 @@ export function SettingsPanel({
                     />
                   </div>
                 </div>
-                <label className="frow">
+                <div className="frow">
                   <span>Selection highlight &amp; grab box color</span>
-                  <input
-                    type="color"
+                  <ColorField
+                    text={colorFieldText}
+                    allowNone={false}
+                    ariaLabel="Selection highlight and grab box color"
                     value={resolveTheme(settings.theme).grip}
-                    onChange={(e) =>
+                    onChange={(hex) => {
+                      if (!hex) return;
                       update((s) => {
                         const base = s.theme.preset === "custom" ? s.theme.colors : THEME_PRESETS[s.theme.preset];
-                        const hex = e.target.value;
                         return {
                           ...s,
                           theme: {
@@ -812,21 +817,21 @@ export function SettingsPanel({
                             colors: { ...base, selection: hex, grip: hex },
                           },
                         };
-                      })
-                    }
+                      });
+                    }}
                   />
-                </label>
+                </div>
 
                 <h4>Marquee (rubber-band) select</h4>
                 <p className="hint">
                   Drag on empty space with Select: left→right selects fully enclosed markups (window); right→left selects touched markups (crossing).
                 </p>
-                <label className="frow"><span>Window box color (fully enclosed)</span>
-                  <input type="color" value={settings.behavior.marqueeWindowColor}
-                    onChange={(e) => setBehavior({ marqueeWindowColor: e.target.value })} /></label>
-                <label className="frow"><span>Crossing box color (anything touched)</span>
-                  <input type="color" value={settings.behavior.marqueeCrossingColor}
-                    onChange={(e) => setBehavior({ marqueeCrossingColor: e.target.value })} /></label>
+                <div className="frow"><span>Window box color (fully enclosed)</span>
+                  <ColorField text={colorFieldText} allowNone={false} ariaLabel="Window box color" value={settings.behavior.marqueeWindowColor}
+                    onChange={(v) => v && setBehavior({ marqueeWindowColor: v })} /></div>
+                <div className="frow"><span>Crossing box color (anything touched)</span>
+                  <ColorField text={colorFieldText} allowNone={false} ariaLabel="Crossing box color" value={settings.behavior.marqueeCrossingColor}
+                    onChange={(v) => v && setBehavior({ marqueeCrossingColor: v })} /></div>
                 <label className="frow"><span>Flip drag direction (right→left = window)</span>
                   <input type="checkbox" checked={settings.behavior.marqueeFlip}
                     onChange={(e) => setBehavior({ marqueeFlip: e.target.checked })} /></label>
@@ -905,8 +910,8 @@ export function SettingsPanel({
                   <FontPicker value={t.fontFamily} onChange={(v) => setText({ fontFamily: v })} /></label>
                 <label className="frow"><span>Size (pt)</span>
                   <input type="number" min={4} step={1} value={t.fontSize} onChange={(e) => setText({ fontSize: Number(e.target.value) })} /></label>
-                <label className="frow"><span>Color</span>
-                  <input type="color" value={t.color} onChange={(e) => setText({ color: e.target.value })} /></label>
+                <div className="frow"><span>Color</span>
+                  <ColorField text={colorFieldText} allowNone={false} ariaLabel="Text color" value={t.color} onChange={(v) => v && setText({ color: v })} /></div>
                 <label className="frow"><span>Bold</span>
                   <input type="checkbox" checked={t.bold} onChange={(e) => setText({ bold: e.target.checked })} /></label>
                 <label className="frow"><span>Italic</span>
@@ -932,8 +937,8 @@ export function SettingsPanel({
                   <Select<DimensionStyle["dimensionType"]> value={d.dimensionType} ariaLabel="Dimension type"
                     onChange={(v) => setDim({ dimensionType: v })}
                     options={[{ value: "linear", label: "Linear" }, { value: "aligned", label: "Aligned" }, { value: "angular", label: "Angular" }, { value: "radial", label: "Radial" }, { value: "diameter", label: "Diameter" }]} /></label>
-                <label className="frow"><span>Color</span>
-                  <input type="color" value={d.color} onChange={(e) => setDim({ color: e.target.value })} /></label>
+                <div className="frow"><span>Color</span>
+                  <ColorField text={colorFieldText} allowNone={false} ariaLabel="Dimension color" value={d.color} onChange={(v) => v && setDim({ color: v })} /></div>
                 <label className="frow"><span>Line width (pt)</span>
                   <input type="number" min={0.25} step={0.25} value={d.lineWidth} onChange={(e) => setDim({ lineWidth: Number(e.target.value) })} /></label>
                 <label className="frow"><span>Terminator</span>

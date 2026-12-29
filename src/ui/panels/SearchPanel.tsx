@@ -98,6 +98,8 @@ import { useShell } from "../shell/ShellContext";
 import { useSetsStore } from "../../state/setsStore";
 import { Toggle } from "../common/Toggle";
 import { Select } from "../common/Select";
+import { ColorField } from "../common/ColorField";
+import { useColorFieldText } from "../colorFieldText";
 import { sortSetEntries } from "../../engine/sets/sets";
 
 /**
@@ -145,6 +147,7 @@ const TAKEOFF_COUNT_PRESETS = TAKEOFF_TOOLS.filter((t) => t.baseTool === "count"
 
 export function SearchPanel({ api }: { api: DockviewPanelApi }) {
   const tr = useT();
+  const colorFieldText = useColorFieldText();
   const wrapRef = useRef<HTMLDivElement>(null);
   const orientation = useDockOrientation(api, wrapRef);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -1261,14 +1264,16 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                   options={COUNT_STYLE_OPTIONS}
                 />
               </label>
-              <label title="Count marker colour">
+              <div title="Count marker colour" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                 <span>Colour</span>
-                <input
-                  type="color"
+                <ColorField
+                  text={colorFieldText}
+                  allowNone={false}
+                  ariaLabel="Count marker colour"
                   value={countColor}
-                  onChange={(e) => setCountColor(e.target.value)}
+                  onChange={(v) => v && setCountColor(v)}
                 />
-              </label>
+              </div>
               <label title="Link generated count markups to a Takeoff Assembly for BOM rollups" style={{ flex: "1 1 100%", minWidth: 0 }}>
                 <span>Assembly</span>
                 <span data-testid="visual-autocount-assembly" style={{ flex: 1, minWidth: 0, display: "inline-flex" }}>

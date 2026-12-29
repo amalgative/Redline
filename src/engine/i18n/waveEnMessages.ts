@@ -492,6 +492,19 @@ export const WAVE_EN_MESSAGES = {
   "bom.groupSpace": "By Space",
   "bom.groupSubject": "By Subject",
   "bom.groupCsi": "By CSI Division",
+
+  "pdfa.archivalStd": "Archival Standard",
+  "ocr.language": "Language",
+  "ocr.resolution": "Resolution",
+  "scan.sheetSize": "Sheet size",
+  "scan.filter": "Filter",
+  "scan.compression": "Compression",
+  "legend.totals": "Totals",
+  "forms.editFields": "Edit Fields",
+
+  "colorField.none": "None",
+  "colorField.custom": "Custom…",
+  "colorField.customAria": "Custom {label}",
 } as const;
 
 export type WaveMessageKey = keyof typeof WAVE_EN_MESSAGES;

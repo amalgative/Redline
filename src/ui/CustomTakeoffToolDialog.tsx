@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useT } from "./useT";
 import { useModalEscape } from "./useModalEscape";
 import { Select } from "./common/Select";
+import { ColorField } from "./common/ColorField";
+import { useColorFieldText } from "./colorFieldText";
 import { FontPicker } from "./FontPicker";
 import { ToolSwatch } from "./panels/toolboxParts";
 import { LINE_STYLE_OPTS } from "./lineStyles";
@@ -111,6 +113,7 @@ const ALIGN_OPTS: readonly { value: "left" | "center" | "right"; label: string }
  */
 export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, onClose }: Props) {
   const tr = useT();
+  const colorFieldText = useColorFieldText();
   const sections = useSettingsStore((s) => s.settings.toolbox.sections);
   const defaultFont = useSettingsStore((s) => s.settings.text.fontFamily);
 
@@ -529,11 +532,12 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
                   aria-label={`Stroke color ${c}`}
                 />
               ))}
-              <input
-                type="color"
-                aria-label="Custom stroke color"
+              <ColorField
+                text={colorFieldText}
+                allowNone={false}
+                ariaLabel="Custom stroke color"
                 value={strokeColor}
-                onChange={(e) => setStrokeColor(e.target.value)}
+                onChange={(v) => v && setStrokeColor(v)}
               />
               {supportsNoStroke && (
                 <label className="dlg-check">
@@ -646,11 +650,12 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
                         aria-label={`Fill color ${c}`}
                       />
                     ))}
-                    <input
-                      type="color"
-                      aria-label="Custom fill color"
+                    <ColorField
+                      text={colorFieldText}
+                      allowNone={false}
+                      ariaLabel="Custom fill color"
                       value={fillColor}
-                      onChange={(e) => setFillColor(e.target.value)}
+                      onChange={(v) => v && setFillColor(v)}
                     />
                     <input
                       type="number"

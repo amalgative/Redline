@@ -476,6 +476,36 @@ export async function readSelectOptions(page, locator) {
   return texts;
 }
 
+/**
+ * Pick a colour on a themeable `<ColorField>` (`src/ui/common/ColorField.tsx`).
+ * Accepts either a wrapper containing `button.colorfield` or the button directly.
+ */
+export async function pickColor(page, locator, hex) {
+  const inner = locator.locator("button.colorfield");
+  const trigger = (await inner.count()) > 0 ? inner.first() : locator.first();
+  await trigger.scrollIntoViewIfNeeded().catch(() => {});
+  await trigger.click();
+  const popup = page.locator(".colorfield-pop").last();
+  await popup.waitFor({ state: "visible", timeout: 5000 });
+  const norm = hex.toLowerCase();
+  const preset = popup.locator(`button.colorfield-sw[aria-label="${norm}"]`).first();
+  if ((await preset.count()) > 0) {
+    await preset.click();
+  } else {
+    const inp = popup.locator('input[type="color"]').first();
+    await inp.evaluate((el, val) => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+      setter.call(el, val);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    }, norm);
+    // Dismiss popup by clicking outside on body corner.
+    await page.mouse.click(2, 2);
+  }
+  await popup.waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
+  await page.waitForTimeout(150);
+}
+
 export async function open({ measurementColumn = false, sample = "sample.pdf", fakeCamera = false, expectSheet = true, expandMarkups = true } = {}) {
   const { chromium } = await loadPlaywright();
   /**
@@ -1166,6 +1196,7 @@ export async function open({ measurementColumn = false, sample = "sample.pdf", f
 
     pickSelect: (locator, match) => pickSelect(page, locator, match),
     readSelectOptions: (locator) => readSelectOptions(page, locator),
+    pickColor: (locator, hex) => pickColor(page, locator, hex),
 
     text: () => page.evaluate(() => document.body.innerText),
 

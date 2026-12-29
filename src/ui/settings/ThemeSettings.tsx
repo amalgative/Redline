@@ -1,4 +1,6 @@
 import { type UserSettings } from "../../engine/settings/schema";
+import { ColorField } from "../common/ColorField";
+import { useColorFieldText } from "../colorFieldText";
 import { useSettingsStore } from "../../state/settingsStore";
 import {
   resolveTheme,
@@ -28,6 +30,7 @@ const RULER_UNITS: { value: UserSettings["behavior"]["rulerUnit"]; label: string
 
 /** Theme presets, sheet display, viewport aids, interface scale, and custom color tokens. */
 export function ThemeSettings() {
+  const colorFieldText = useColorFieldText();
   const settings = useSettingsStore((s) => s.settings);
   const update = useSettingsStore((s) => s.update);
   const themeColors = resolveTheme(settings.theme);
@@ -71,10 +74,10 @@ export function ThemeSettings() {
       </p>
 
       <h4>Viewport aids</h4>
-      <label className="frow">
+      <div className="frow">
         <span>Crosshair color</span>
-        <input type="color" value={settings.behavior.crosshairColor}
-          onChange={(e) => setBehavior({ crosshairColor: e.target.value })} /></label>
+        <ColorField text={colorFieldText} allowNone={false} ariaLabel="Crosshair color" value={settings.behavior.crosshairColor}
+          onChange={(v) => v && setBehavior({ crosshairColor: v })} /></div>
       <label className="frow">
         <span>Ruler units</span>
         <Select<UserSettings["behavior"]["rulerUnit"]>
@@ -127,14 +130,16 @@ export function ThemeSettings() {
 
       <h4>Colors</h4>
       {THEME_TOKENS.map(({ key, label }) => (
-        <label className="frow" key={key}>
+        <div className="frow" key={key}>
           <span>{label}</span>
-          <input
-            type="color"
+          <ColorField
+            text={colorFieldText}
+            allowNone={false}
+            ariaLabel={label}
             value={themeColors[key]}
-            onChange={(e) => setThemeColor(key, e.target.value)}
+            onChange={(v) => v && setThemeColor(key, v)}
           />
-        </label>
+        </div>
       ))}
       <p className="hint">
         Colors apply live and travel with your settings; editing any color switches the preset to Custom.

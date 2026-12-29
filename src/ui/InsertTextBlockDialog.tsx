@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Select } from "./common/Select";
+import { ColorField } from "./common/ColorField";
+import { useColorFieldText } from "./colorFieldText";
 import { useT } from "./useT";
 import { useModalEscape } from "./useModalEscape";
 
@@ -31,6 +33,7 @@ export function InsertTextBlockDialog({
   onPickOnSheet?: () => void;
 }) {
   const tr = useT();
+  const colorFieldText = useColorFieldText();
   const dialogRef = useRef<HTMLDivElement>(null);
   const [text, setText] = useState("");
   const [fontSize, setFontSize] = useState(12);
@@ -116,15 +119,16 @@ export function InsertTextBlockDialog({
                 onChange={(e) => setFontSize(Number(e.target.value) || 12)}
               />
             </label>
-            <label className="pnl-check">
+            <span className="pnl-check">
               Color
-              <input
-                type="color"
-                aria-label="Text color"
+              <ColorField
+                text={colorFieldText}
+                allowNone={false}
+                ariaLabel="Text color"
                 value={colorHex}
-                onChange={(e) => setColorHex(e.target.value)}
+                onChange={(v) => v && setColorHex(v)}
               />
-            </label>
+            </span>
           </div>
           <div className="dlg-row-inline--wrap">
             <label className="pnl-check">

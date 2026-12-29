@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { ColorField } from "./common/ColorField";
+import { useColorFieldText } from "./colorFieldText";
 import { useT } from "./useT";
 import {
   DEFAULT_HEADER_FOOTER, isEmptyHeaderFooter, resolveSlot,
@@ -47,6 +49,7 @@ function parsePageRange(raw: string, maxPages: number): number[] | undefined {
 
 export function HeaderFooterDialog({ open, initial, sample, onClose, onApply }: Props) {
   const tr = useT();
+  const colorFieldText = useColorFieldText();
   const [cfg, setCfg] = useState<HeaderFooterConfig>(initial ?? DEFAULT_HEADER_FOOTER);
   const [rangeText, setRangeText] = useState(() =>
     initial?.pages && initial.pages.length > 0 ? initial.pages.map((p) => p + 1).join(", ") : "",
@@ -199,14 +202,16 @@ export function HeaderFooterDialog({ open, initial, sample, onClose, onApply }: 
                 onChange={(e) => setCfg((c) => ({ ...c, margin: Math.max(0, Number(e.target.value) || 0) }))}
               />
             </label>
-            <label className="frow">
+            <div className="frow">
               <span>Color</span>
-              <input
-                type="color"
+              <ColorField
+                text={colorFieldText}
+                allowNone={false}
+                ariaLabel="Color"
                 value={cfg.color}
-                onChange={(e) => setCfg((c) => ({ ...c, color: e.target.value }))}
+                onChange={(v) => v && setCfg((c) => ({ ...c, color: v }))}
               />
-            </label>
+            </div>
           </div>
 
           <div className="hf-preview-col">

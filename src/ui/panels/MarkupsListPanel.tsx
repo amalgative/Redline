@@ -1,5 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Select } from "../common/Select";
+import { ColorField } from "../common/ColorField";
+import { useColorFieldText } from "../colorFieldText";
 import { revealOnPage } from "../../engine/viewport/revealOnPage";
 import { markupBounds, type Markup } from "../../engine/scene/markup";
 import { AddMarkupsCommand, DeleteMarkupsCommand, ModifyMarkupsCommand, ReorderMarkupsCommand } from "../../engine/commands/markupCommands";
@@ -97,6 +99,7 @@ export { addReply, canEditReply, deleteReply, editReply, replyRows };
  */
 export function MarkupsListPanel() {
   const tr = useT();
+  const colorFieldText = useColorFieldText();
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
   const activePage = useDocumentsStore((s) =>
     activeDocId ? s.documents.find((d) => d.id === activeDocId)?.currentPage ?? 0 : 0,
@@ -398,6 +401,8 @@ export function MarkupsListPanel() {
   const [batchAssignee, setBatchAssignee] = useState("");
   const [batchCustomCol, setBatchCustomCol] = useState("");
   const [batchCustomVal, setBatchCustomVal] = useState("");
+  const [batchStrokeColor, setBatchStrokeColor] = useState("#ef4a4a");
+  const [batchFillColor, setBatchFillColor] = useState<string | null>("#3b82f6");
   const [editingCustomColId, setEditingCustomColId] = useState<string | null>(null);
   const [editColDraft, setEditColDraft] = useState<{
     name: string;
@@ -2734,34 +2739,43 @@ export function MarkupsListPanel() {
               )}
             </>
           )}
-          <input
-            type="color"
+          <span
             data-testid="mk-batch-stroke-color"
-            aria-label="Batch stroke color"
             title="Apply stroke color to selected unlocked markups"
-            defaultValue="#ef4a4a"
-            style={{ width: 24, height: 22, padding: 0, border: "1px solid var(--border)", background: "transparent", cursor: "pointer" }}
-            onChange={(e) => {
-              const color = e.target.value;
-              const lm = layerMap(scene.layers);
-              const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
-              modifyMany(unlocked, (m) => ({ ...m, strokeColor: color }));
-            }}
-          />
-          <input
-            type="color"
+            style={{ display: "inline-flex" }}
+          >
+            <ColorField
+              text={colorFieldText}
+              allowNone={false}
+              ariaLabel="Batch stroke color"
+              value={batchStrokeColor}
+              onChange={(color) => {
+                if (!color) return;
+                setBatchStrokeColor(color);
+                const lm = layerMap(scene.layers);
+                const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
+                modifyMany(unlocked, (m) => ({ ...m, strokeColor: color }));
+              }}
+            />
+          </span>
+          <span
             data-testid="mk-batch-fill-color"
-            aria-label="Batch fill color"
             title="Apply fill color to selected unlocked markups"
-            defaultValue="#3b82f6"
-            style={{ width: 24, height: 22, padding: 0, border: "1px solid var(--border)", background: "transparent", cursor: "pointer" }}
-            onChange={(e) => {
-              const color = e.target.value;
-              const lm = layerMap(scene.layers);
-              const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
-              modifyMany(unlocked, (m) => ({ ...m, fillColor: color }));
-            }}
-          />
+            style={{ display: "inline-flex" }}
+          >
+            <ColorField
+              text={colorFieldText}
+              allowNone={true}
+              ariaLabel="Batch fill color"
+              value={batchFillColor}
+              onChange={(color) => {
+                setBatchFillColor(color);
+                const lm = layerMap(scene.layers);
+                const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
+                modifyMany(unlocked, (m) => ({ ...m, fillColor: color }));
+              }}
+            />
+          </span>
           <span data-testid="mk-batch-opacity">
             <Select
               className="pnl-select"

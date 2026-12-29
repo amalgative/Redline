@@ -37,7 +37,7 @@ import {
 import { CameraCaptureButton, VideoClipsSection, VoiceNotesSection } from "../MediaCaptureControls";
 import { useModalEscape } from "../useModalEscape";
 import { ColorField } from "../common/ColorField";
-import { COLOR_FIELD_TEXT } from "../colorFieldText";
+import { useColorFieldText } from "../colorFieldText";
 import { SizeSelect } from "../common/SizeSelect";
 import { Select } from "../common/Select";
 import type { HatchId } from "../../engine/scene/hatch";
@@ -94,6 +94,7 @@ function toolSlot(tool: string): "measure" | "line" | "rectangle" | "ellipse" | 
 
 export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
   const tr = useT();
+  const colorFieldText = useColorFieldText();
   const wrapRef = useRef<HTMLDivElement>(null);
   const orientation = useDockOrientation(api, wrapRef);
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
@@ -269,7 +270,7 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
         <label className="pnl-field">
           <span>Text color</span>
           <ColorField
-            text={COLOR_FIELD_TEXT}
+            text={colorFieldText}
             value={tv.color}
             ariaLabel="Text color"
             onChange={(v) => { if (v) onLiveColor(v); }}
@@ -388,7 +389,7 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
               <label className="pnl-field">
                 <span>Stroke</span>
                 <ColorField
-                  text={COLOR_FIELD_TEXT}
+                  text={colorFieldText}
                   value={ts.noStroke ? null : ((ts.strokeColor as string) ?? "#000000")}
                   ariaLabel="Stroke color"
                   allowNone={hasFill}
@@ -456,7 +457,7 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
                 <label className="pnl-field">
                   <span>Fill</span>
                   <ColorField
-                    text={COLOR_FIELD_TEXT}
+                    text={colorFieldText}
                     value={(ts.fillColor as string | null) ?? null}
                     ariaLabel="Fill color"
                     allowNone
@@ -739,7 +740,7 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
           <label className="pnl-field">
             <span>Stroke</span>
             <ColorField
-              text={COLOR_FIELD_TEXT}
+              text={colorFieldText}
               value={first.noStroke ? null : ((first.strokeColor as string) ?? "#000000")}
               ariaLabel="Stroke color"
               onChange={(v) => {
@@ -805,7 +806,7 @@ export function PropertiesPanel({ api }: { api: DockviewPanelApi }) {
           <label className="pnl-field">
             <span>Fill</span>
             <ColorField
-              text={COLOR_FIELD_TEXT}
+              text={colorFieldText}
               value={(first.fillColor as string | null) ?? null}
               ariaLabel="Fill color"
               allowNone

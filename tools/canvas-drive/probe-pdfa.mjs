@@ -118,7 +118,7 @@ d.check(
   asked.length === 2 && asked.includes("Helvetica") && asked.includes("Helvetica-Bold"),
   `⚠⚠ it asks about both Helvetica faces, ONCE each (${JSON.stringify(asked)})`,
 );
-const helvSel = page.getByRole("combobox", { name: "Instead of Helvetica" });
+const helvSel = page.getByRole("combobox", { name: "Instead of Helvetica", exact: true });
 const offered = await d.readSelectOptions(helvSel);
 d.check(offered[0] === "Use Liberation Sans" && offered.some((o) => /Don't substitute/.test(o)), `the offer names the installed lookalike, and a no (${JSON.stringify(offered)})`);
 

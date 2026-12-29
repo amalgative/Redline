@@ -63,12 +63,8 @@ import {
 } from "./shell/multiView";
 import { SYNC_MODES, toggleSyncMode } from "../engine/viewport/viewSync";
 import { useViewSyncStore } from "../state/viewSyncStore";
-import {
-  compareAlignedPages,
-  overlayAlignedPages,
-  prepareViewSyncDocs,
-  saveCurrentPairOffsets,
-} from "./shell/alignedCompare";
+
+const loadAlignedCompare = () => import("./shell/alignedCompare");
 import { TOOL_GROUPS, isEnabled, orderToolGroups, toolIdOf } from "./toolList";
 import { displayShortcutForTool, toolChords } from "../engine/input/keymap";
 import { selectionBoundsOnPage } from "../engine/scene/nudge";
@@ -101,7 +97,6 @@ import { useEditTextStore } from "../state/editTextStore";
 import { useEditImageStore } from "../state/editImageStore";
 import { useEditVectorStore } from "../state/editVectorStore";
 import { useReadAloudStore } from "../state/readAloudStore";
-import { startReadAloud, stopReadAloud, toggleReadingOrderOverlay } from "../engine/a11y/speechController";
 import { canCaptureTool, saveMarkupAsTool, canCaptureStamp, saveMarkupAsStamp, activateHangerTool } from "../engine/toolbox/toolbox";
 import { LOOKING_TOOLS, useReadOnlyStore } from "../state/readOnlyStore";
 const CarryOfferBar = lazy(() =>
@@ -1421,7 +1416,9 @@ export function MenuBar() {
               action: () => {
                 const next = toggleSyncMode(useSettingsStore.getState().settings.behavior.viewSync, m.mode);
                 if (next === "document") {
-                  prepareViewSyncDocs(useViewSyncStore.getState().alignByLabel);
+                  void loadAlignedCompare().then((m) =>
+                    m.prepareViewSyncDocs(useViewSyncStore.getState().alignByLabel),
+                  );
                 }
                 useSettingsStore.getState().update((st) => ({
                   ...st,
@@ -1439,7 +1436,7 @@ export function MenuBar() {
                 useViewSyncStore.getState().setAlignByLabel(next);
                 if (next) {
                   if (shell.paneCount() < 2) shell.splitView("right");
-                  prepareViewSyncDocs(true);
+                  void loadAlignedCompare().then((m) => m.prepareViewSyncDocs(true));
                   useSettingsStore.getState().update((s) => ({
                     ...s,
                     behavior: { ...s.behavior, viewSync: "document" },
@@ -1454,7 +1451,7 @@ export function MenuBar() {
                 const st = useDocumentsStore.getState();
                 useViewSyncStore.getState().setAlignByLabel(false);
                 useViewSyncStore.getState().alignFromCurrentPages(st.documents, st.activeDocId);
-                saveCurrentPairOffsets();
+                void loadAlignedCompare().then((m) => m.saveCurrentPairOffsets());
                 if (shell.paneCount() < 2) shell.splitView("right");
                 useSettingsStore.getState().update((s) => ({
                   ...s,
@@ -1468,7 +1465,7 @@ export function MenuBar() {
               action: () => {
                 if (activeDocId) {
                   useViewSyncStore.getState().nudgeOffset(activeDocId, 1);
-                  saveCurrentPairOffsets();
+                  void loadAlignedCompare().then((m) => m.saveCurrentPairOffsets());
                 }
               },
             },
@@ -1478,7 +1475,7 @@ export function MenuBar() {
               action: () => {
                 if (activeDocId) {
                   useViewSyncStore.getState().nudgeOffset(activeDocId, -1);
-                  saveCurrentPairOffsets();
+                  void loadAlignedCompare().then((m) => m.saveCurrentPairOffsets());
                 }
               },
             },
@@ -1488,19 +1485,19 @@ export function MenuBar() {
               action: () => {
                 useViewSyncStore.getState().setAlignByLabel(false);
                 useViewSyncStore.getState().resetOffsets();
-                saveCurrentPairOffsets();
+                void loadAlignedCompare().then((m) => m.saveCurrentPairOffsets());
               },
             },
             {
               label: "Compare Aligned Pages…",
               separatorBefore: true,
               disabled: !hasDoc || useDocumentsStore.getState().documents.length < 2,
-              action: () => compareAlignedPages(shell),
+              action: () => void loadAlignedCompare().then((m) => m.compareAlignedPages(shell)),
             },
             {
               label: "Overlay Aligned Pages",
               disabled: !hasDoc || useDocumentsStore.getState().documents.length < 2,
-              action: () => void overlayAlignedPages(),
+              action: () => void loadAlignedCompare().then((m) => m.overlayAlignedPages()),
             },
           ],
         },
@@ -1621,7 +1618,9 @@ export function MenuBar() {
           disabled: !hasDoc,
           action: () => {
             if (!activeDoc) return;
-            toggleReadingOrderOverlay(activeDoc.id, activeDoc.currentPage);
+            void import("../engine/a11y/speechController").then((m) =>
+              m.toggleReadingOrderOverlay(activeDoc.id, activeDoc.currentPage),
+            );
           },
         },
         {
@@ -1633,21 +1632,31 @@ export function MenuBar() {
               label: "Read Current Page",
               disabled: !hasDoc,
               action: () => {
-                if (activeDoc) void startReadAloud(activeDoc.id, activeDoc.currentPage, "page");
+                if (activeDoc) {
+                  void import("../engine/a11y/speechController").then((m) =>
+                    m.startReadAloud(activeDoc.id, activeDoc.currentPage, "page"),
+                  );
+                }
               },
             },
             {
               label: "Read to End of Document",
               disabled: !hasDoc,
               action: () => {
-                if (activeDoc) void startReadAloud(activeDoc.id, activeDoc.currentPage, "document");
+                if (activeDoc) {
+                  void import("../engine/a11y/speechController").then((m) =>
+                    m.startReadAloud(activeDoc.id, activeDoc.currentPage, "document"),
+                  );
+                }
               },
             },
             {
               label: "Stop Reading",
               separatorBefore: true,
               disabled: readAloudStatus === "idle",
-              action: () => stopReadAloud(false),
+              action: () => {
+                void import("../engine/a11y/speechController").then((m) => m.stopReadAloud(false));
+              },
             },
           ],
         },

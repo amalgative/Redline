@@ -283,14 +283,7 @@ d.check(await clickByLabel("Color bookmark names"), "the colour toggle was switc
  * directly and the React onChange fired; everything downstream of it — the
  * write to settings, the add, the render — is driven for real below.
  */
-await d.page.evaluate(() => {
-  const el = document.querySelector('input[aria-label="Leaf color"]');
-  if (!el) return;
-  const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
-  setter.call(el, "#ff6b35");
-  el.dispatchEvent(new Event("input", { bubbles: true }));
-  el.dispatchEvent(new Event("change", { bubbles: true }));
-});
+await d.pickColor(d.page.getByRole("button", { name: "Leaf color" }), "#ff6b35");
 await d.page.waitForTimeout(600);
 
 await d.page.evaluate(() => {

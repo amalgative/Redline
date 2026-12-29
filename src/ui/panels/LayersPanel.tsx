@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Select } from "../common/Select";
+import { ColorField } from "../common/ColorField";
+import { useColorFieldText } from "../colorFieldText";
 import { useT } from "../useT";
 import type { DockviewPanelApi } from "dockview-react";
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
@@ -81,6 +83,7 @@ function PrintIcon({ off }: { off: boolean }) {
  */
 export function LayersPanel({ api }: { api: DockviewPanelApi }) {
   const tr = useT();
+  const colorFieldText = useColorFieldText();
   const wrapRef = useRef<HTMLDivElement>(null);
   const orientation = useDockOrientation(api, wrapRef);
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
@@ -468,13 +471,12 @@ export function LayersPanel({ api }: { api: DockviewPanelApi }) {
               >
                 <LockIcon locked={l.locked} />
               </button>
-              <input
-                type="color"
-                className="lyr-swatch"
+              <ColorField
+                text={colorFieldText}
+                allowNone={false}
+                ariaLabel={`${l.name} color`}
                 value={l.colorHint ?? "#8a8f98"}
-                onChange={(e) => setColor(l, e.target.value)}
-                title="Layer color"
-                aria-label={`${l.name} color`}
+                onChange={(v) => v && setColor(l, v)}
               />
               {editingId === l.id ? (
                 <input

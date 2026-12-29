@@ -23,7 +23,7 @@ import { clearBoxOwnedOverrides } from "../engine/scene/textSpan";
 import { Select } from "./common/Select";
 import { SizeSelect } from "./common/SizeSelect";
 import { ColorField } from "./common/ColorField";
-import { COLOR_FIELD_TEXT } from "./colorFieldText";
+import { useColorFieldText } from "./colorFieldText";
 import { Tooltip } from "./common/Tooltip";
 import { FontPicker } from "./FontPicker";
 import { useFontStore } from "../state/fontStore";
@@ -200,6 +200,7 @@ function controlsFor(type: string): Controls {
 
 export function PropertiesBar() {
   const tr = useT();
+  const colorFieldText = useColorFieldText();
   const activeTool = useSceneStore((s) => s.activeTool);
   const formatArmed = useSceneStore((s) => s.formatBrush != null);
   // ⚠ A primitive-free object selector is fine here: the store replaces the
@@ -510,7 +511,7 @@ export function PropertiesBar() {
             <label className="props-ctl">
               <span className="props-ico">{tr("pbar.leader")}</span>
               <ColorField
-                text={COLOR_FIELD_TEXT}
+                text={colorFieldText}
                 value={shape.leaderColor ?? shape.strokeColor}
                 ariaLabel="Leader color"
                 defaultColor={shape.strokeColor}
@@ -540,7 +541,7 @@ export function PropertiesBar() {
             <label className="props-ctl">
               <span className="props-ico">{type === "callout" ? tr("pbar.callout") : tr("pbar.line")}</span>
               <ColorField
-                text={COLOR_FIELD_TEXT}
+                text={colorFieldText}
                 value={shape.noStroke ? null : shape.strokeColor}
                 ariaLabel={type === "callout" ? "Callout box color" : "Stroke color"}
                 defaultColor={shape.strokeColor}
@@ -787,7 +788,7 @@ export function PropertiesBar() {
             <label className="props-ctl">
               <span className="props-ico">{tr("pbar.fill")}</span>
               <ColorField
-                text={COLOR_FIELD_TEXT}
+                text={colorFieldText}
                 value={shape.fillColor}
                 ariaLabel="Fill color"
                 defaultColor={shape.strokeColor ?? "#ffff00"}
@@ -1023,7 +1024,7 @@ export function PropertiesBar() {
               <label className="props-ctl">
                 <span className="props-ico">A</span>
                 <ColorField
-                  text={COLOR_FIELD_TEXT}
+                  text={colorFieldText}
                   value={shape.labelColor ?? "#111111"}
                   allowNone={false}
                   defaultColor="#111111"
@@ -1037,7 +1038,7 @@ export function PropertiesBar() {
               <label className="props-ctl">
                 <span className="props-ico">H</span>
                 <ColorField
-                  text={COLOR_FIELD_TEXT}
+                  text={colorFieldText}
                   value={shape.labelBg === undefined ? shape.strokeColor : shape.labelBg}
                   defaultColor={shape.strokeColor}
                   ariaLabel="Label highlight color"
@@ -1184,16 +1185,16 @@ export function PropertiesBar() {
               </label>
             </Tooltip>
             <Tooltip placement={tip} content="Text color">
-              <label className="props-ctl">
-                <span className="props-swatch" style={{ background: textView.color }} />
-                <input
-                  type="color"
-                  aria-label="Text color"
+              <span className="props-ctl">
+                <ColorField
+                  text={colorFieldText}
+                  allowNone={false}
+                  ariaLabel="Text color"
                   value={textView.color}
-                  onChange={(e) => edit({ textColor: e.target.value } as Partial<Markup>, () => setTextDefault({ color: e.target.value }), false)}
-                  onBlur={() => hasSel && commit()}
+                  onChange={(v) => v && edit({ textColor: v } as Partial<Markup>, () => setTextDefault({ color: v }), false)}
+                  onCommit={() => hasSel && commit()}
                 />
-              </label>
+              </span>
             </Tooltip>
           </span>
           <span className="props-group">
@@ -1253,7 +1254,7 @@ export function PropertiesBar() {
                 <label className="props-ctl">
                   <span className="props-ico">{tr("pbar.highlight")}</span>
                   <ColorField
-                    text={COLOR_FIELD_TEXT}
+                    text={colorFieldText}
                     value={textView.highlight}
                     ariaLabel="Highlight color"
                     onChange={(fillColor) => edit({ fillColor } as Partial<Markup>, () => setTextDefault({ highlight: fillColor }), false)}

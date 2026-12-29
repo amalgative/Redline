@@ -257,15 +257,115 @@ async function checkAiModeSelect(label, expectedFirst) {
   await page.keyboard.press("Escape");
 }
 
+async function checkFormsEditLabel(label, expected) {
+  await openPanelById("forms");
+  const body = await page.evaluate(() => document.body.innerText);
+  d.check(body.includes(expected), `${label}: Forms Edit Fields shows "${expected}"`);
+  d.check((await docOverflow()) === 0, `${label}: Forms panel zero horizontal overflow`);
+}
+
+async function checkColorFieldPopup(label, expectedNone, expectedCustom) {
+  await openPanelById("layers");
+  const sw = page.locator(".lyr-wrap button.colorfield").first();
+  if ((await sw.count()) === 0) {
+    await page.evaluate(async () => {
+      const { useDocumentsStore } = await import("/src/state/documentsStore.ts");
+      const { useSceneStore } = await import("/src/state/sceneStore.ts");
+      const id = useDocumentsStore.getState().activeDocId;
+      if (id) useSceneStore.getState().addLayer(id, "ColorProbe");
+    });
+    await page.waitForTimeout(200);
+  }
+  await sw.waitFor({ state: "visible", timeout: 4000 });
+  await sw.click();
+  const pop = page.locator(".colorfield-pop").last();
+  await pop.waitFor({ state: "visible", timeout: 4000 });
+  const popText = (await pop.innerText()).trim();
+  d.check(popText.includes(expectedCustom), `${label}: Layers ColorField popup shows "${expectedCustom}" (got "${popText.replace(/\n/g, " | ")}")`);
+  d.check((await docOverflow()) === 0, `${label}: ColorField popup zero horizontal overflow`);
+  await page.mouse.click(2, 2);
+  await pop.waitFor({ state: "detached", timeout: 4000 }).catch(() => {});
+
+  // Also verify an allowNone ColorField ("None" / "Keine" / "بلا") inside PropertiesPanel for rectangle tool.
+  await page.evaluate(async () => {
+    const { useSceneStore } = await import("/src/state/sceneStore.ts");
+    useSceneStore.getState().setActiveTool("rectangle");
+  });
+  await openPanelById("properties");
+  const fillSw = page.locator('button.colorfield[aria-label="Fill color"]').first();
+  if (await fillSw.isVisible().catch(() => false)) {
+    await fillSw.click();
+    const fillPop = page.locator(".colorfield-pop").last();
+    await fillPop.waitFor({ state: "visible", timeout: 4000 });
+    const noneText = (await fillPop.locator(".colorfield-none").innerText()).trim();
+    const fillPopText = (await fillPop.innerText()).trim();
+    d.check(noneText.includes(expectedNone), `${label}: Fill ColorField None row shows "${noneText}" (expected "${expectedNone}")`);
+    d.check(fillPopText.includes(expectedCustom), `${label}: Fill ColorField popup shows "${expectedCustom}"`);
+    await page.mouse.click(2, 2);
+    await fillPop.waitFor({ state: "detached", timeout: 4000 }).catch(() => {});
+  }
+}
+
+async function checkModalColorFieldHitTest(label, expectedNone, expectedCustom) {
+  await page.getByRole("button", { name: "File", exact: true }).click();
+  await page.locator(".menu-dropdown").waitFor({ state: "visible", timeout: 5000 });
+  await page.locator(".menu-dropdown").getByRole("menuitem", { name: /^Settings/i }).first().click();
+  const dlg = page.locator('.modal-backdrop [role="dialog"]').first();
+  await dlg.waitFor({ state: "visible", timeout: 5000 });
+  const toolsGroup = dlg.getByRole("button", { name: "Defaults", exact: true }).first();
+  await toolsGroup.click();
+  await page.waitForTimeout(150);
+  const sw = dlg.locator("button.colorfield").first();
+  await sw.waitFor({ state: "visible", timeout: 5000 });
+  await sw.click();
+  const pop = page.locator(".colorfield-pop").last();
+  await pop.waitFor({ state: "visible", timeout: 4000 });
+  const hit = await page.evaluate(() => {
+    const p = Array.from(document.querySelectorAll(".colorfield-pop")).pop();
+    if (!p) return { ok: false, z: 0, reason: "no popup" };
+    const z = Number(getComputedStyle(p).zIndex);
+    const swatch = p.querySelector(".colorfield-sw");
+    if (!swatch) return { ok: false, z, reason: "no swatch" };
+    const r = swatch.getBoundingClientRect();
+    const topEl = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return {
+      ok: topEl === swatch || swatch.contains(topEl),
+      z,
+      topTag: topEl?.tagName ?? "null",
+      topClass: topEl?.className ?? "",
+      text: p.innerText,
+    };
+  });
+  d.check(hit.z >= 10000, `${label}: modal .colorfield-pop z-index is ${hit.z} (>= 10000)`);
+  d.check(hit.ok, `${label}: modal .colorfield-pop swatch receives pointer hit (top=<${hit.topTag} class="${hit.topClass}">)`);
+  if (expectedNone) {
+    d.check(hit.text.includes(expectedNone), `${label}: modal ColorField shows "${expectedNone}"`);
+  }
+  if (expectedCustom) {
+    d.check(hit.text.includes(expectedCustom), `${label}: modal ColorField shows "${expectedCustom}"`);
+  }
+  await pop.locator(".colorfield-sw").first().click();
+  await pop.waitFor({ state: "detached", timeout: 4000 }).catch(() => {});
+  await page.keyboard.press("Escape");
+  await dlg.waitFor({ state: "detached", timeout: 4000 }).catch(() => {});
+}
+
 await checkPunchSelect("German (de) Light", "Alle Status (");
 await checkLayersPresetSelect("German (de) Light");
+await checkColorFieldPopup("German (de) Light", "Keine", "Benutzerdefiniert…");
+await checkFormsEditLabel("German (de) Light", "Felder bearbeiten");
 await checkAiModeSelect("German (de) Light", "LV vs. Zeichnung");
 await setThemeAndLocale("dark", "ar");
 await checkPunchSelect("Arabic (ar) Dark RTL", "جميع الحالات (");
 await checkLayersPresetSelect("Arabic (ar) Dark RTL");
+await checkColorFieldPopup("Arabic (ar) Dark RTL", "بلا", "مخصّص…");
+await checkFormsEditLabel("Arabic (ar) Dark RTL", "تحرير الحقول");
 await checkAiModeSelect("Arabic (ar) Dark RTL", "المواصفات مقابل المخطط");
 await setThemeAndLocale("light", "en");
 await checkPunchSelect("English (en) Light", "All statuses (");
+await checkColorFieldPopup("English (en) Light", "None", "Custom…");
+await checkModalColorFieldHitTest("English (en) Light", "", "Custom…");
+await checkFormsEditLabel("English (en) Light", "Edit Fields");
 await checkAiModeSelect("English (en) Light", "Spec vs. Drawing");
 
-d.report("Post-0.9.44 Sweep — Light/DE/AR RTL, Wave 3 Themed Select Popups & WAVE_0949 Labels");
+d.report("Post-0.9.45 Sweep — Light/DE/AR RTL, ColorField Popups, WAVE_0950 & Forms");

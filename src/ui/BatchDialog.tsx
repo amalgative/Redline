@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { SlipSheetVisualPreview } from "./SlipSheetVisualPreview";
 import { Select } from "./common/Select";
+import { ColorField } from "./common/ColorField";
+import { useColorFieldText } from "./colorFieldText";
 import { Toggle } from "./common/Toggle";
 import { describeOp, matchSlipSheets, pageScopeProblem, RUN_SUMMARY, scopedPages, type BatchFileResult, type BatchOp, type BatchSecurityOptions, type BatchSlipOptions, type Quarter90 } from "../engine/batch/batch";
 import { matchComparePairs } from "../engine/batch/batchCompare";
@@ -149,6 +151,7 @@ export function BatchDialog({
   replacements = [], onPickReplacements, onRunSlip, onRunLink, onRunCompare, onRunOverlay, onRunOcr, onRunSign, onRunSecurity, previewOp, readBytes,
 }: Props) {
   const tr = useT();
+  const colorFieldText = useColorFieldText();
   const titleText = tr(`batch.${kind}` as MessageKey);
   // The shared Select is string-keyed, so the quarter turn round-trips as text.
   const [by, setBy] = useState<"90" | "180" | "270">("90");
@@ -914,10 +917,10 @@ export function BatchDialog({
                     <span>Rotation (°)</span>
                     <input type="number" value={wmRotation} onChange={(e) => setWmRotation(e.target.value)} />
                   </label>
-                  <label className="frow">
+                  <div className="frow">
                     <span>Color</span>
-                    <input type="color" value={wmColor} onChange={(e) => setWmColor(e.target.value)} />
-                  </label>
+                    <ColorField text={colorFieldText} allowNone={false} ariaLabel="Watermark color" value={wmColor} onChange={(v) => v && setWmColor(v)} />
+                  </div>
                   <label className="frow">
                     <span>Opacity</span>
                     <input
@@ -1288,11 +1291,11 @@ export function BatchDialog({
                     <input type="number" min={0} value={hf.margin}
                       onChange={(e) => setHf({ ...hf, margin: Math.max(0, Number(e.target.value) || 0) })} />
                   </label>
-                  <label className="frow">
+                  <div className="frow">
                     <span>Color</span>
-                    <input type="color" aria-label="Color" value={hf.color}
-                      onChange={(e) => setHf({ ...hf, color: e.target.value })} />
-                  </label>
+                    <ColorField text={colorFieldText} allowNone={false} ariaLabel="Color" value={hf.color}
+                      onChange={(v) => v && setHf({ ...hf, color: v })} />
+                  </div>
                   {/* ⚠ Asked for once, here, because there is nowhere else to
                       get them: these files were never opened, so `{user}` and
                       `{title}` resolve to nothing unless they ride on the op. */}

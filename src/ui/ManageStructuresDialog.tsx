@@ -3,6 +3,8 @@ import { Select } from "./common/Select";
 import { useT } from "./useT";
 import { useSettingsStore } from "../state/settingsStore";
 import { Toggle } from "./common/Toggle";
+import { ColorField } from "./common/ColorField";
+import { useColorFieldText } from "./colorFieldText";
 import { useModalEscape } from "./useModalEscape";
 import type { BookmarkStructure, StructureNode } from "../engine/bookmarks/structures";
 import {
@@ -55,6 +57,7 @@ interface Props {
 
 export function ManageStructuresDialog({ open, onClose }: Props) {
   const tr = useT();
+  const colorFieldText = useColorFieldText();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const structures = useSettingsStore((s) => s.settings.bookmarkStructures);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -179,13 +182,24 @@ export function ManageStructuresDialog({ open, onClose }: Props) {
                       })))
                     }
                   />
-                  <input
-                    type="color"
-                    aria-label="Leaf color"
-                    disabled={!selected.leafColor}
-                    value={selected.leafColor || "#e6e8ec"}
-                    onChange={(e) => write(updateStructure(structures, selected.id, (s) => ({ ...s, leafColor: e.target.value })))}
-                  />
+                  {selected.leafColor ? (
+                    <ColorField
+                      text={colorFieldText}
+                      allowNone={false}
+                      ariaLabel="Leaf color"
+                      value={selected.leafColor}
+                      onChange={(v) =>
+                        v && write(updateStructure(structures, selected.id, (s) => ({ ...s, leafColor: v })))
+                      }
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      className="colorfield colorfield--none"
+                      aria-label="Leaf color"
+                      disabled
+                    />
+                  )}
                 </span>
               </label>
 

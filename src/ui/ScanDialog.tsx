@@ -676,7 +676,7 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
               ) : null}
 
               <label className="frow">
-                <span>Sheet size</span>
+                <span>{tr("scan.sheetSize")}</span>
                 <span data-testid="scan-sheet">
                   <Select
                     value={state.sheetId}
@@ -722,7 +722,7 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
                 />
               </label>
               <label className="frow">
-                <span>Filter</span>
+                <span>{tr("scan.filter")}</span>
                 <span data-testid="scan-filter-select">
                   <Select<ScanFilter>
                     value={state.post.filter ?? "original"}
@@ -793,7 +793,7 @@ export function ScanDialog({ open, pageCount, currentPage, onClose, onInsert }: 
             </span>
           </label>
           <label className="frow">
-            <span>Compression</span>
+            <span>{tr("scan.compression")}</span>
             <span data-testid="scan-compression">
               <Select<"png" | "jpeg">
                 value={state.compression}

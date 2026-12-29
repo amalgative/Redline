@@ -1124,7 +1124,7 @@ export function FormsPanel({ api }: { api: DockviewPanelApi }) {
         </label>
         <label className="pnl-check" title="Select, drag, and resize form fields directly on the sheet">
           <input type="checkbox" checked={editFieldsMode} onChange={(e) => setEditFieldsMode(e.target.checked)} />
-          Edit Fields
+          {tr("forms.editFields")}
         </label>
       </div>
 

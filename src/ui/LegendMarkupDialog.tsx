@@ -62,7 +62,7 @@ export function LegendMarkupDialog({
             </p>
           ) : (
             <label className="frow">
-              <span>Totals</span>
+              <span>{tr("legend.totals")}</span>
               <Select<LegendMarkupScope>
                 ariaLabel="Legend totals"
                 value={scope}

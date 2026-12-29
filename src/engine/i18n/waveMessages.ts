@@ -7569,9 +7569,312 @@ const WAVE_0949_MESSAGES: Record<Exclude<SupportedLocale, "en">, Record<Wave0949
   },
 };
 
+type Wave0950Key =
+  | "pdfa.archivalStd"
+  | "ocr.language"
+  | "ocr.resolution"
+  | "scan.sheetSize"
+  | "scan.filter"
+  | "scan.compression"
+  | "legend.totals"
+  | "forms.editFields";
+
+const WAVE_0950_MESSAGES: Record<Exclude<SupportedLocale, "en">, Record<Wave0950Key, string>> = {
+  es: {
+    "pdfa.archivalStd": "Estándar de archivo",
+    "ocr.language": "Idioma",
+    "ocr.resolution": "Resolución",
+    "scan.sheetSize": "Tamaño de plano",
+    "scan.filter": "Filtro",
+    "scan.compression": "Compresión",
+    "legend.totals": "Totales",
+    "forms.editFields": "Editar campos",
+  },
+  fr: {
+    "pdfa.archivalStd": "Norme d'archivage",
+    "ocr.language": "Langue",
+    "ocr.resolution": "Résolution",
+    "scan.sheetSize": "Format de feuille",
+    "scan.filter": "Filtre",
+    "scan.compression": "Compression",
+    "legend.totals": "Totaux",
+    "forms.editFields": "Modifier les champs",
+  },
+  de: {
+    "pdfa.archivalStd": "Archivstandard",
+    "ocr.language": "Sprache",
+    "ocr.resolution": "Auflösung",
+    "scan.sheetSize": "Blattgröße",
+    "scan.filter": "Filter",
+    "scan.compression": "Komprimierung",
+    "legend.totals": "Summen",
+    "forms.editFields": "Felder bearbeiten",
+  },
+  pt: {
+    "pdfa.archivalStd": "Padrão de arquivamento",
+    "ocr.language": "Idioma",
+    "ocr.resolution": "Resolução",
+    "scan.sheetSize": "Tamanho da folha",
+    "scan.filter": "Filtro",
+    "scan.compression": "Compressão",
+    "legend.totals": "Totais",
+    "forms.editFields": "Editar campos",
+  },
+  "zh-CN": {
+    "pdfa.archivalStd": "归档标准",
+    "ocr.language": "语言",
+    "ocr.resolution": "分辨率",
+    "scan.sheetSize": "图纸尺寸",
+    "scan.filter": "滤镜",
+    "scan.compression": "压缩",
+    "legend.totals": "合计范围",
+    "forms.editFields": "编辑表单域",
+  },
+  "zh-TW": {
+    "pdfa.archivalStd": "歸檔標準",
+    "ocr.language": "語言",
+    "ocr.resolution": "解析度",
+    "scan.sheetSize": "圖紙尺寸",
+    "scan.filter": "濾鏡",
+    "scan.compression": "壓縮",
+    "legend.totals": "合計範圍",
+    "forms.editFields": "編輯表單欄位",
+  },
+  ja: {
+    "pdfa.archivalStd": "アーカイブ規格",
+    "ocr.language": "言語",
+    "ocr.resolution": "解像度",
+    "scan.sheetSize": "用紙サイズ",
+    "scan.filter": "フィルター",
+    "scan.compression": "圧縮",
+    "legend.totals": "集計範囲",
+    "forms.editFields": "フィールド編集",
+  },
+  ko: {
+    "pdfa.archivalStd": "보관 표준",
+    "ocr.language": "언어",
+    "ocr.resolution": "해상도",
+    "scan.sheetSize": "시트 크기",
+    "scan.filter": "필터",
+    "scan.compression": "압축",
+    "legend.totals": "합계 범위",
+    "forms.editFields": "필드 편집",
+  },
+  it: {
+    "pdfa.archivalStd": "Standard di archiviazione",
+    "ocr.language": "Lingua",
+    "ocr.resolution": "Risoluzione",
+    "scan.sheetSize": "Formato tavola",
+    "scan.filter": "Filtro",
+    "scan.compression": "Compressione",
+    "legend.totals": "Totali",
+    "forms.editFields": "Modifica campi",
+  },
+  nl: {
+    "pdfa.archivalStd": "Archiefstandaard",
+    "ocr.language": "Taal",
+    "ocr.resolution": "Resolutie",
+    "scan.sheetSize": "Bladformaat",
+    "scan.filter": "Filter",
+    "scan.compression": "Compressie",
+    "legend.totals": "Totalen",
+    "forms.editFields": "Velden bewerken",
+  },
+  pl: {
+    "pdfa.archivalStd": "Standard archiwizacji",
+    "ocr.language": "Język",
+    "ocr.resolution": "Rozdzielczość",
+    "scan.sheetSize": "Format arkusza",
+    "scan.filter": "Filtr",
+    "scan.compression": "Kompresja",
+    "legend.totals": "Sumy",
+    "forms.editFields": "Edytuj pola",
+  },
+  sv: {
+    "pdfa.archivalStd": "Arkivstandard",
+    "ocr.language": "Språk",
+    "ocr.resolution": "Upplösning",
+    "scan.sheetSize": "Bladstorlek",
+    "scan.filter": "Filter",
+    "scan.compression": "Komprimering",
+    "legend.totals": "Summor",
+    "forms.editFields": "Redigera fält",
+  },
+  no: {
+    "pdfa.archivalStd": "Arkivstandard",
+    "ocr.language": "Språk",
+    "ocr.resolution": "Oppløsning",
+    "scan.sheetSize": "Arkstørrelse",
+    "scan.filter": "Filter",
+    "scan.compression": "Komprimering",
+    "legend.totals": "Sum",
+    "forms.editFields": "Rediger felter",
+  },
+  da: {
+    "pdfa.archivalStd": "Arkivstandard",
+    "ocr.language": "Sprog",
+    "ocr.resolution": "Opløsning",
+    "scan.sheetSize": "Arkstørrelse",
+    "scan.filter": "Filter",
+    "scan.compression": "Komprimering",
+    "legend.totals": "Totaler",
+    "forms.editFields": "Rediger felter",
+  },
+  tr: {
+    "pdfa.archivalStd": "Arşiv Standardı",
+    "ocr.language": "Dil",
+    "ocr.resolution": "Çözünürlük",
+    "scan.sheetSize": "Pafta boyutu",
+    "scan.filter": "Filtre",
+    "scan.compression": "Sıkıştırma",
+    "legend.totals": "Toplamlar",
+    "forms.editFields": "Alanları Düzenle",
+  },
+  vi: {
+    "pdfa.archivalStd": "Chuẩn lưu trữ",
+    "ocr.language": "Ngôn ngữ",
+    "ocr.resolution": "Độ phân giải",
+    "scan.sheetSize": "Khổ bản vẽ",
+    "scan.filter": "Bộ lọc",
+    "scan.compression": "Nén",
+    "legend.totals": "Tổng cộng",
+    "forms.editFields": "Sửa trường",
+  },
+  hi: {
+    "pdfa.archivalStd": "संग्रहण मानक",
+    "ocr.language": "भाषा",
+    "ocr.resolution": "रिज़ॉल्यूशन",
+    "scan.sheetSize": "शीट आकार",
+    "scan.filter": "फ़िल्टर",
+    "scan.compression": "संपीड़न",
+    "legend.totals": "कुल",
+    "forms.editFields": "फ़ील्ड संपादित करें",
+  },
+  ar: {
+    "pdfa.archivalStd": "معيار الأرشفة",
+    "ocr.language": "اللغة",
+    "ocr.resolution": "الدقة",
+    "scan.sheetSize": "حجم اللوحة",
+    "scan.filter": "المرشح",
+    "scan.compression": "الضغط",
+    "legend.totals": "الإجماليات",
+    "forms.editFields": "تحرير الحقول",
+  },
+  he: {
+    "pdfa.archivalStd": "תקן ארכיון",
+    "ocr.language": "שפה",
+    "ocr.resolution": "רזולוציה",
+    "scan.sheetSize": "גודל גיליון",
+    "scan.filter": "מסנן",
+    "scan.compression": "דחיסה",
+    "legend.totals": "סיכומים",
+    "forms.editFields": "ערוך שדות",
+  },
+};
+
+type Wave0951Key = "colorField.none" | "colorField.custom" | "colorField.customAria";
+
+const WAVE_0951_MESSAGES: Record<Exclude<SupportedLocale, "en">, Record<Wave0951Key, string>> = {
+  de: {
+    "colorField.none": "Keine",
+    "colorField.custom": "Benutzerdefiniert…",
+    "colorField.customAria": "Benutzerdefiniert: {label}",
+  },
+  es: {
+    "colorField.none": "Ninguno",
+    "colorField.custom": "Personalizado…",
+    "colorField.customAria": "Personalizado: {label}",
+  },
+  fr: {
+    "colorField.none": "Aucune",
+    "colorField.custom": "Personnalisée…",
+    "colorField.customAria": "Personnalisée : {label}",
+  },
+  it: {
+    "colorField.none": "Nessuno",
+    "colorField.custom": "Personalizzato…",
+    "colorField.customAria": "Personalizzato: {label}",
+  },
+  pt: {
+    "colorField.none": "Nenhuma",
+    "colorField.custom": "Personalizada…",
+    "colorField.customAria": "Personalizada: {label}",
+  },
+  nl: {
+    "colorField.none": "Geen",
+    "colorField.custom": "Aangepast…",
+    "colorField.customAria": "Aangepast: {label}",
+  },
+  pl: {
+    "colorField.none": "Brak",
+    "colorField.custom": "Niestandardowy…",
+    "colorField.customAria": "Niestandardowy: {label}",
+  },
+  sv: {
+    "colorField.none": "Ingen",
+    "colorField.custom": "Anpassad…",
+    "colorField.customAria": "Anpassad: {label}",
+  },
+  da: {
+    "colorField.none": "Ingen",
+    "colorField.custom": "Tilpasset…",
+    "colorField.customAria": "Tilpasset: {label}",
+  },
+  no: {
+    "colorField.none": "Ingen",
+    "colorField.custom": "Tilpasset…",
+    "colorField.customAria": "Tilpasset: {label}",
+  },
+  tr: {
+    "colorField.none": "Yok",
+    "colorField.custom": "Özel…",
+    "colorField.customAria": "Özel: {label}",
+  },
+  vi: {
+    "colorField.none": "Không có",
+    "colorField.custom": "Tùy chỉnh…",
+    "colorField.customAria": "Tùy chỉnh: {label}",
+  },
+  "zh-CN": {
+    "colorField.none": "无",
+    "colorField.custom": "自定义…",
+    "colorField.customAria": "自定义 {label}",
+  },
+  "zh-TW": {
+    "colorField.none": "無",
+    "colorField.custom": "自訂…",
+    "colorField.customAria": "自訂 {label}",
+  },
+  ja: {
+    "colorField.none": "なし",
+    "colorField.custom": "カスタム…",
+    "colorField.customAria": "カスタム {label}",
+  },
+  ko: {
+    "colorField.none": "없음",
+    "colorField.custom": "사용자 지정…",
+    "colorField.customAria": "사용자 지정 {label}",
+  },
+  hi: {
+    "colorField.none": "कोई नहीं",
+    "colorField.custom": "कस्टम…",
+    "colorField.customAria": "कस्टम {label}",
+  },
+  ar: {
+    "colorField.none": "بلا",
+    "colorField.custom": "مخصّص…",
+    "colorField.customAria": "مخصّص: {label}",
+  },
+  he: {
+    "colorField.none": "ללא",
+    "colorField.custom": "מותאם אישית…",
+    "colorField.customAria": "מותאם אישית: {label}",
+  },
+};
+
 function mergeLocale(
   loc: Exclude<SupportedLocale, "en">,
-  base: Record<Exclude<WaveMessageKey, WaveExtKey | PhaseCKey | Wave0931Key | Wave0932Key | Wave0933Key | Wave0934Key | Wave0935Key | Wave0936Key | Wave0937Key | Wave0938Key | Wave0939Key | Wave0940Key | Wave0941Key | Wave0942Key | Wave0943Key | Wave0944Key | Wave0945Key | Wave0946Key | Wave0947Key | Wave0948Key | Wave0949Key>, string>,
+  base: Record<Exclude<WaveMessageKey, WaveExtKey | PhaseCKey | Wave0931Key | Wave0932Key | Wave0933Key | Wave0934Key | Wave0935Key | Wave0936Key | Wave0937Key | Wave0938Key | Wave0939Key | Wave0940Key | Wave0941Key | Wave0942Key | Wave0943Key | Wave0944Key | Wave0945Key | Wave0946Key | Wave0947Key | Wave0948Key | Wave0949Key | Wave0950Key | Wave0951Key>, string>,
 ): Record<WaveMessageKey, string> {
   return {
     ...base,
@@ -7596,6 +7899,8 @@ function mergeLocale(
     ...WAVE_0947_MESSAGES[loc],
     ...WAVE_0948_MESSAGES[loc],
     ...WAVE_0949_MESSAGES[loc],
+    ...WAVE_0950_MESSAGES[loc],
+    ...WAVE_0951_MESSAGES[loc],
   };
 }
 

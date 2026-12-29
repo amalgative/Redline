@@ -29,13 +29,9 @@ const LazyOfflineSyncIndicator = lazy(() =>
   import("./StatusBarOfflineIndicator").then((m) => ({ default: m.OfflineSyncIndicator })),
 );
 import { useViewSyncStore } from "../state/viewSyncStore";
-import {
-  compareAlignedPages,
-  overlayAlignedPages,
-  prepareViewSyncDocs,
-  saveCurrentPairOffsets,
-} from "./shell/alignedCompare";
 import { useT } from "./useT";
+
+const loadAlignedCompare = () => import("./shell/alignedCompare");
 
 // Log-mapped zoom slider: even feel across the whole 0.1×–64× range.
 const SLIDER_MAX = 1000;
@@ -159,7 +155,9 @@ export function StatusBar() {
       shell.splitView("right");
     }
     if (next === "document") {
-      prepareViewSyncDocs(useViewSyncStore.getState().alignByLabel);
+      void loadAlignedCompare().then((m) =>
+        m.prepareViewSyncDocs(useViewSyncStore.getState().alignByLabel),
+      );
     }
     useSettingsStore.getState().update((s) => ({
       ...s,
@@ -474,7 +472,7 @@ export function StatusBar() {
               title="Decrease cover-page offset by 1"
               onClick={() => {
                 useViewSyncStore.getState().nudgeOffset(activeDocId, -1);
-                saveCurrentPairOffsets();
+                void loadAlignedCompare().then((m) => m.saveCurrentPairOffsets());
               }}
             >
               −
@@ -485,7 +483,7 @@ export function StatusBar() {
               title="Reset cover-page offset to 0"
               onClick={() => {
                 useViewSyncStore.getState().resetOffsets();
-                saveCurrentPairOffsets();
+                void loadAlignedCompare().then((m) => m.saveCurrentPairOffsets());
               }}
             >
               {activeSyncOffset > 0 ? `+${activeSyncOffset}` : activeSyncOffset}
@@ -496,7 +494,7 @@ export function StatusBar() {
               title="Increase cover-page offset by 1"
               onClick={() => {
                 useViewSyncStore.getState().nudgeOffset(activeDocId, 1);
-                saveCurrentPairOffsets();
+                void loadAlignedCompare().then((m) => m.saveCurrentPairOffsets());
               }}
             >
               +
@@ -507,7 +505,7 @@ export function StatusBar() {
               title="Match current pages across split views"
               onClick={() => {
                 useViewSyncStore.getState().alignFromCurrentPages(useDocumentsStore.getState().documents, activeDocId);
-                saveCurrentPairOffsets();
+                void loadAlignedCompare().then((m) => m.saveCurrentPairOffsets());
               }}
             >
               Match
@@ -587,7 +585,7 @@ export function StatusBar() {
                   const docs = useDocumentsStore.getState().documents;
                   useViewSyncStore.getState().setAlignByLabel(false);
                   useViewSyncStore.getState().alignFromCurrentPages(docs, activeDocId);
-                  saveCurrentPairOffsets();
+                  void loadAlignedCompare().then((m) => m.saveCurrentPairOffsets());
                   setViewSyncMode("document");
                 },
               },
@@ -595,14 +593,14 @@ export function StatusBar() {
                 label: `Page Offset +1 (This Doc)${activeSyncOffset ? ` [${activeSyncOffset > 0 ? `+${activeSyncOffset}` : activeSyncOffset}]` : ""}`,
                 onClick: () => {
                   useViewSyncStore.getState().nudgeOffset(activeDocId, 1);
-                  saveCurrentPairOffsets();
+                  void loadAlignedCompare().then((m) => m.saveCurrentPairOffsets());
                 },
               },
               {
                 label: "Page Offset −1 (This Doc)",
                 onClick: () => {
                   useViewSyncStore.getState().nudgeOffset(activeDocId, -1);
-                  saveCurrentPairOffsets();
+                  void loadAlignedCompare().then((m) => m.saveCurrentPairOffsets());
                 },
               },
               {
@@ -611,19 +609,19 @@ export function StatusBar() {
                 onClick: () => {
                   useViewSyncStore.getState().setAlignByLabel(false);
                   useViewSyncStore.getState().resetOffsets();
-                  saveCurrentPairOffsets();
+                  void loadAlignedCompare().then((m) => m.saveCurrentPairOffsets());
                 },
               },
               {
                 label: t("status.compareAligned"),
                 separatorBefore: true,
                 disabled: useDocumentsStore.getState().documents.length < 2,
-                onClick: () => compareAlignedPages(shell),
+                onClick: () => void loadAlignedCompare().then((m) => m.compareAlignedPages(shell)),
               },
               {
                 label: t("status.overlayAligned"),
                 disabled: useDocumentsStore.getState().documents.length < 2,
-                onClick: () => void overlayAlignedPages(),
+                onClick: () => void loadAlignedCompare().then((m) => m.overlayAlignedPages()),
               },
             ]}
             onClose={() => setSyncMenu(null)}

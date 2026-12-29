@@ -4,6 +4,8 @@ import { FLAG_DEFAULT_COLOR, FLAG_GREEN, type FlagView } from "../engine/flags/f
 import type { MarkupAudio, MarkupPhoto, MarkupVideo } from "../engine/scene/markup";
 import { CameraCaptureButton, VideoClipsSection, VoiceNotesSection } from "./MediaCaptureControls";
 import { useModalEscape } from "./useModalEscape";
+import { ColorField } from "./common/ColorField";
+import { useColorFieldText } from "./colorFieldText";
 
 /**
  * Flag Properties (Feature_list.md §1600-1613). DISTINCT from a linked flag's
@@ -57,6 +59,7 @@ export function FlagPropertiesDialog({
   onRenameVideo,
 }: Props) {
   const tr = useT();
+  const colorFieldText = useColorFieldText();
   const [title, setTitle] = useState("");
   const [color, setColor] = useState(FLAG_DEFAULT_COLOR);
   const [bold, setBold] = useState(false);
@@ -118,12 +121,12 @@ export function FlagPropertiesDialog({
                   onClick={() => setColor(c)}
                 />
               ))}
-              <input
-                type="color"
-                className="flag-color-input"
+              <ColorField
+                text={colorFieldText}
+                allowNone={false}
+                ariaLabel="Custom color"
                 value={color}
-                onChange={(e) => setColor(e.target.value)}
-                title="Custom color"
+                onChange={(v) => v && setColor(v)}
               />
             </div>
           </div>

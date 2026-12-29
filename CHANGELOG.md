@@ -19,6 +19,35 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.46 R — 2026-12-29
+### Added
+
+- **20-Locale `<ColorField>` Popup Strings (`WAVE_0951_MESSAGES` & `useColorFieldText()`)**:
+  - Localized `"None"`, `"Custom…"`, and `"Custom {label}"` across all 20 supported languages and wired `useColorFieldText()` into all 22 UI panels/dialogs using `<ColorField>` (including `LayersPanel`, `PropertiesBar`, `PropertiesPanel`, `MarkupsListPanel`, `markupsList/columns`, `SettingsPanel`, `ThemeSettings`, `ViewportOverlays`, and all color-picking dialogs) while keeping portable `src/ui/common/ColorField.tsx` untouched and byte-identical to Draft.
+- **Themeable `<ColorField>` Migration (`34` → `1` Ratchet Floor) & Shared `pickColor` Helper**:
+  - Migrated **33** native `<input type="color">` controls across **19** panels and dialogs (`FlagPropertiesDialog`, `HeaderFooterDialog`, `LayersPanel`, `SearchPanel`, `MarkupsListPanel`, `markupsList/columns`, `ManageStructuresDialog`, `WatermarkDialog`, `EditTextDialog`, `EditParagraphDialog`, `SettingsPanel`, `PropertiesBar`, `SignDocumentDialog`, `ViewportOverlays`, `ThemeSettings`, `CustomStampDialog`, `BatchDialog`, `CustomTakeoffToolDialog`, `InsertTextBlockDialog`) onto themeable `<ColorField>` (`src/ui/common/ColorField.tsx` untouched, byte-identical to Draft).
+  - Added `src/ui/nativeColorRatchet.test.ts` capping remaining native `<input type="color">` controls in `src/ui/` at **1** (only the `+` swatch button in `PalettesPanel.tsx` that appends OS-picked colors to a palette).
+  - Added shared `pickColor` helper to `tools/canvas-drive/drive.mjs` and updated `probe-bookmarkstructures.mjs` to drive the migrated `Leaf color` `<ColorField>`.
+- **20-Locale Dialog Labels (`WAVE_0950_MESSAGES`) & RTL Sweep**:
+  - Added 8 localized strings (`pdfa.archivalStd`, `ocr.language`, `ocr.resolution`, `scan.sheetSize`, `scan.filter`, `scan.compression`, `legend.totals`, `forms.editFields`) across all 20 locales and wired them into `PdfaDialog.tsx`, `OcrDialog.tsx`, `ScanDialog.tsx`, `LegendMarkupDialog.tsx`, and `FormsPanel.tsx`.
+  - Extended `probe-0949-theme-rtl-locale.mjs` to verify `forms.editFields` and `<ColorField>` popup layout across Light (`de`) and Dark (`ar` RTL) with zero horizontal overflow.
+
+### Changed
+
+- **Cold-Boot Entry Chunk Headroom (`497.12 kB` → `449.23 kB` / `137.15 kB` gzip)**:
+  - Lazy-loaded `PropertiesBar`, `SignatureBanner` (`App.tsx`, preloading `PropertiesBar` in parallel inside `openDocument` / `finishOpen`), `BottomSheet` (`App.tsx`), `StartScreen` (`dockLayout.tsx`), `alignedCompare` (`StatusBar.tsx` / `MenuBar.tsx`), and `speechController` (`MenuBar.tsx`), and split `NEVER_AUTO` out of `gate.ts` into `src/engine/ai/neverAuto.ts` — trimming `dist/assets/index-*.js` from **`497.12 kB`** (`151.12 kB` gzip) down to **`449.23 kB`** (`439 KiB`, `137.15 kB` gzip; **`-47.89 kB`** this wave, **`-297.45 kB` / `-39.8%`** since `v0.9.39`), with **0 Rollup circular chunk warnings** and `bundle-audit: clean - 308 files, 12.1 MB`.
+
+### Fixed
+
+- **Modal & Tooltip `<ColorField>` Popup Stacking (`.colorfield-pop` `z-index: 100` → `10000`)**:
+  - Raised `.colorfield-pop` in `src/theme/tokens.css` to match `.uisel-popup` (`10000`) so portaled color pickers opened inside dialogs (`SettingsPanel`, `WatermarkDialog`, `HeaderFooterDialog`, `SignDocumentDialog`, `CustomStampDialog`, etc.) or beneath hover tooltips always paint above modal backdrops, inline text editors, `.tooltip` (`9000`), and the licence gate (`9999`), while staying under context menus (`10001`/`10002`).
+  - Added `.colorfield-pop` stacking and inline-`zIndex` guards to `src/ui/uiselPopupZIndex.test.ts` and a live modal `elementFromPoint` hit-test + DE/AR/EN popup text assertions to `tools/canvas-drive/probe-0949-theme-rtl-locale.mjs`.
+- Fixed `probe-pdfa.mjs` combobox locator to pass `exact: true` for `"Instead of Helvetica"` so it declines `Helvetica` rather than matching `"Instead of Helvetica-Bold"` first.
+
+### Removed
+
+---
+
 ## 0.9.45 R — 2026-12-28
 ### Added
 

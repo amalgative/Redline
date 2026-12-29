@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "./useT";
 import { useModalEscape } from "./useModalEscape";
 import { Select } from "./common/Select";
+import { ColorField } from "./common/ColorField";
+import { useColorFieldText } from "./colorFieldText";
 import { bus, type AppEvents } from "../ipc/bus";
 import { hasTauri, idList, pickSavePdf, pkcs11Probe, type DigitalId, type Pkcs11ProbeResult } from "../ipc/commands";
 import { loadPeStampTemplates, peStampSvgDataUrl, savePeStampTemplates, type PeSealStyle, type PeStampTemplate } from "../engine/sign/peStampTemplates";
@@ -55,6 +57,7 @@ export function SignDocumentDialog({
   onClose: () => void;
 }) {
   const tr = useT();
+  const colorFieldText = useColorFieldText();
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
   const activeDocName = useDocumentsStore((s) => (s.activeDocId ? s.getActive()?.name : null)) ?? "document.pdf";
   const settings = useSettingsStore((s) => s.settings);
@@ -855,7 +858,7 @@ export function SignDocumentDialog({
                   { value: "rectangular", label: "Rectangular" },
                 ]}
               />
-              <input type="color" aria-label="PE seal color" value={peColor} onChange={(e) => setPeColor(e.target.value)} />
+              <ColorField text={colorFieldText} allowNone={false} ariaLabel="PE seal color" value={peColor} onChange={(v) => v && setPeColor(v)} />
               <button
                 type="button"
                 className="pnl-btn2 pnl-btn2--sm"

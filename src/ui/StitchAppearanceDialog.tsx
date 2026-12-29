@@ -3,7 +3,7 @@ import { useT } from "./useT";
 import { Select } from "./common/Select";
 import { Toggle } from "./common/Toggle";
 import { useModalEscape } from "./useModalEscape";
-import { COLOR_FIELD_TEXT } from "./colorFieldText";
+import { useColorFieldText } from "./colorFieldText";
 import { LINE_STYLE_OPTS } from "./lineStyles";
 import { HATCH_IDS, HATCH_LABEL, type HatchId } from "../engine/scene/hatch";
 import {
@@ -52,6 +52,7 @@ const fromPct = (raw: string, fallback: number) => {
 
 export function StitchAppearanceDialog({ kind, name, style, onChange, onClose }: Props) {
   const tr = useT();
+  const colorFieldText = useColorFieldText();
   useModalEscape(true, onClose);
   const region = kind === "region";
   const base = region ? DEFAULT_REGION_STYLE : DEFAULT_MATCHLINE_STYLE;
@@ -72,7 +73,7 @@ export function StitchAppearanceDialog({ kind, name, style, onChange, onClose }:
 
           <label className="frow">
             <span>Color</span>
-            <ColorField text={COLOR_FIELD_TEXT} value={style.strokeColor} ariaLabel="Line color" allowNone={false}
+            <ColorField text={colorFieldText} value={style.strokeColor} ariaLabel="Line color" allowNone={false}
               defaultColor={base.strokeColor} onChange={(v) => v && set({ strokeColor: v })} />
           </label>
           <label className="frow">
@@ -102,7 +103,7 @@ export function StitchAppearanceDialog({ kind, name, style, onChange, onClose }:
             <>
               <label className="frow">
                 <span>Fill color</span>
-                <ColorField text={COLOR_FIELD_TEXT} value={style.fillColor} ariaLabel="Fill color"
+                <ColorField text={colorFieldText} value={style.fillColor} ariaLabel="Fill color"
                   defaultColor={base.fillColor ?? style.strokeColor} onChange={(v) => set({ fillColor: v })} />
               </label>
               <label className="frow">
