@@ -550,6 +550,7 @@ export type AppEvents = {
     pageH: number;
     sheetLabel?: string;
     spaceName?: string;
+    storeyName?: string;
   };
   /** Open the multi-signer Request Signatures workflow dialog. */
   "sigreq:open": {

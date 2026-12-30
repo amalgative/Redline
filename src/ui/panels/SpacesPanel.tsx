@@ -131,7 +131,20 @@ export function SpacesPanel({ api }: { api: DockviewPanelApi }) {
   const goTo = (s: Space) => {
     if (!activeDocId) return;
     setSel(s.id);
-    revealOnPage({ docId: activeDocId, page: s.page, rect: spaceBounds(s), mode: "fit" });
+    const bounds = spaceBounds(s);
+    revealOnPage({ docId: activeDocId, page: s.page, rect: bounds, mode: "fit" });
+    const cx = (bounds.minX + bounds.maxX) / 2;
+    const cy = (bounds.minY + bounds.maxY) / 2;
+    const sheetLabel = resolvePageLabel(activeDocId, s.page, null);
+    bus.emit("model3d:syncFrom2D", {
+      xPt: cx,
+      yPt: cy,
+      pageW: Math.max(612, bounds.maxX),
+      pageH: Math.max(792, bounds.maxY),
+      sheetLabel: sheetLabel || `Page ${s.page + 1}`,
+      spaceName: s.name,
+      ...(s.bimStorey ? { storeyName: s.bimStorey } : {}),
+    });
   };
 
   useEffect(() => {

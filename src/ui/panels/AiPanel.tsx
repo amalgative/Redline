@@ -225,6 +225,28 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
   const drawingGraphMd = useAiPanelStore((s) => s.drawingGraphMd);
   const runDrawingGraphQa = useAiPanelStore((s) => s.runDrawingGraphQa);
   const clearDrawingGraphQa = useAiPanelStore((s) => s.clearDrawingGraphQa);
+  const vectorTraceMode = useAiPanelStore((s) => s.vectorTraceMode);
+  const vectorTraceCandidates = useAiPanelStore((s) => s.vectorTraceCandidates);
+  const vectorTraceBusy = useAiPanelStore((s) => s.vectorTraceBusy);
+  const setVectorTraceMode = useAiPanelStore((s) => s.setVectorTraceMode);
+  const scanVectorTraceCandidates = useAiPanelStore((s) => s.scanVectorTraceCandidates);
+  const applyVectorTraceCandidate = useAiPanelStore((s) => s.applyVectorTraceCandidate);
+  const clearVectorTraceCandidates = useAiPanelStore((s) => s.clearVectorTraceCandidates);
+  const subQuotes = useAiPanelStore((s) => s.subQuotes);
+  const bidLeveling = useAiPanelStore((s) => s.bidLeveling);
+  const bidLevelingMd = useAiPanelStore((s) => s.bidLevelingMd);
+  const importSubQuoteCsv = useAiPanelStore((s) => s.importSubQuoteCsv);
+  const removeSubQuote = useAiPanelStore((s) => s.removeSubQuote);
+  const clearSubQuotes = useAiPanelStore((s) => s.clearSubQuotes);
+  const exportBidLevelingXlsxBytes = useAiPanelStore((s) => s.exportBidLevelingXlsxBytes);
+  const fieldProgressPct = useAiPanelStore((s) => s.fieldProgressPct);
+  const fieldStoredMaterials = useAiPanelStore((s) => s.fieldStoredMaterials);
+  const fieldCsiDivision = useAiPanelStore((s) => s.fieldCsiDivision);
+  const setFieldProgressInput = useAiPanelStore((s) => s.setFieldProgressInput);
+  const applyFieldProgressToSelection = useAiPanelStore((s) => s.applyFieldProgressToSelection);
+  const placeFieldProgressPin = useAiPanelStore((s) => s.placeFieldProgressPin);
+  const stampSubmittalCoverSheet = useAiPanelStore((s) => s.stampSubmittalCoverSheet);
+  const promoteSubmittalToRecord = useAiPanelStore((s) => s.promoteSubmittalToRecord);
   const inPlanroom = usePlanroomStore((s) => s.phase === "in");
 
   const [docRev, setDocRev] = useState(0);
@@ -243,6 +265,7 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
   const [autoRoomAreas, setAutoRoomAreas] = useState(true);
   const [autoRoomWalls, setAutoRoomWalls] = useState(true);
   const addendumFileRef = useRef<HTMLInputElement | null>(null);
+  const subQuoteFileRef = useRef<HTMLInputElement | null>(null);
 
   const [contextPickerOpen, setContextPickerOpen] = useState(false);
   const [specOpen, setSpecOpen] = useState(true);
@@ -1944,6 +1967,81 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
                 G703 SOV CSV
               </button>
             </div>
+            {/* Field Progress Walk & Pay-App % Complete Loop (Track 4) */}
+            <div
+              data-testid="ai-field-progress-row"
+              style={{ paddingTop: 6, marginTop: 4, borderTop: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 4 }}
+            >
+              <div className="pnl-subhead">
+                <span>Field Progress Walk (% Complete)</span>
+              </div>
+              <div className="pnl-row-wrap" style={{ fontSize: "0.84em" }}>
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 4, flex: "1 1 76px", minWidth: 68 }}>
+                  <span>%</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    className="pnl-input"
+                    data-testid="ai-field-pct-input"
+                    aria-label={tr("ai.fieldPctAria")}
+                    value={fieldProgressPct}
+                    onChange={(e) => setFieldProgressInput({ pct: Number(e.target.value) })}
+                  />
+                </label>
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 4, flex: "1 1 96px", minWidth: 86 }}>
+                  <span>Stored $</span>
+                  <input
+                    type="number"
+                    min={0}
+                    className="pnl-input"
+                    data-testid="ai-field-stored-input"
+                    aria-label={tr("ai.fieldStoredAria")}
+                    value={fieldStoredMaterials}
+                    onChange={(e) => setFieldProgressInput({ stored: Number(e.target.value) })}
+                  />
+                </label>
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 4, flex: "0 1 72px", minWidth: 62 }}>
+                  <span>CSI</span>
+                  <input
+                    type="text"
+                    className="pnl-input"
+                    data-testid="ai-field-csi-input"
+                    aria-label={tr("ai.fieldCsiAria")}
+                    value={fieldCsiDivision}
+                    onChange={(e) => setFieldProgressInput({ csi: e.target.value })}
+                  />
+                </label>
+              </div>
+              <div className="pnl-btnrow pnl-btnrow--wrap">
+                <button
+                  type="button"
+                  className="pnl-btn2"
+                  data-testid="ai-field-tag-sel"
+                  disabled={!hasDoc || selectedIds.length === 0}
+                  title={tr("ai.fieldTagSelTitle")}
+                  onClick={() => {
+                    const n = applyFieldProgressToSelection();
+                    if (n > 0) flashCiteNotice(`Tagged ${n} markup${n === 1 ? "" : "s"} at ${fieldProgressPct}% complete.`);
+                  }}
+                >
+                  Tag Selected %
+                </button>
+                <button
+                  type="button"
+                  className="pnl-btn2"
+                  data-testid="ai-field-photo-pin"
+                  disabled={!hasDoc}
+                  title={tr("ai.fieldPhotoPinTitle")}
+                  onClick={() => {
+                    if (placeFieldProgressPin()) flashCiteNotice(`Placed ${fieldProgressPct}% Field Progress Photo Pin.`);
+                  }}
+                >
+                  Place Photo Pin
+                </button>
+              </div>
+            </div>
+
             {bimReconcile && bimReconcileMd ? (
               <>
                 <div className="pnl-row-wrap">
@@ -1999,6 +2097,177 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
             ) : (
               <p className="hint">
                 Compare 2D sheet takeoff against loaded 3D BIM/IFC quantities, export formula-driven AIA G702/G703 .xlsx, or draft Scope Clarifications.
+              </p>
+            )}
+          </div>
+
+          {/* 10. Vector-Native Auto-Trace Takeoff Card (Leapfrog v2 Track 1) */}
+          <div data-testid="ai-vector-trace-card" style={CARD_STYLE}>
+            <div className="pnl-subhead">
+              <span>Vector Auto-Trace</span>
+              {vectorTraceCandidates.length > 0 && (
+                <button
+                  type="button"
+                  className="pnl-head-btn"
+                  aria-label={tr("ai.vectorTraceDismissAria")}
+                  onClick={clearVectorTraceCandidates}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+            <div className="pnl-row-wrap">
+              <span data-testid="ai-vector-trace-mode">
+                <Select<"auto" | "polylength" | "area">
+                  className="pnl-input"
+                  ariaLabel={tr("ai.vectorTraceModeAria")}
+                  value={vectorTraceMode}
+                  onChange={setVectorTraceMode}
+                  options={[
+                    { value: "auto", label: "Mode: Auto" },
+                    { value: "polylength", label: "Mode: Polylength" },
+                    { value: "area", label: "Mode: Area" },
+                  ]}
+                />
+              </span>
+              <button
+                type="button"
+                className="pnl-btn2"
+                data-testid="ai-vector-trace-scan"
+                disabled={!hasDoc || vectorTraceBusy}
+                title={tr("ai.vectorTraceScanTitle")}
+                onClick={() => void scanVectorTraceCandidates()}
+              >
+                {vectorTraceBusy ? "Tracing…" : "Scan Vector Runs"}
+              </button>
+            </div>
+            {vectorTraceCandidates.length > 0 ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                {vectorTraceCandidates.slice(0, 8).map((trc) => (
+                  <div key={trc.id} className="pnl-row-wrap" style={{ fontSize: "0.84em", minWidth: 0 }}>
+                    <span style={{ flex: "1 1 auto", minWidth: 0, overflowWrap: "anywhere" }}>
+                      <strong>{trc.recommendedKind === "area" ? "Area" : "Run"}</strong> · {trc.label} ({trc.segmentCount} segs)
+                    </span>
+                    <button
+                      type="button"
+                      className="pnl-btn2 pnl-btn2--sm"
+                      data-testid="ai-vector-trace-apply"
+                      onClick={() => {
+                        if (applyVectorTraceCandidate(trc.id)) {
+                          flashCiteNotice(`Placed auto-traced ${trc.recommendedKind} (${trc.label}).`);
+                        }
+                      }}
+                    >
+                      Place
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="hint">
+                Follows connected CAD vector walls, pipes, ducts, and closed boundaries into calibrated Polylength or Area markups.
+              </p>
+            )}
+          </div>
+
+          {/* 11. Subcontractor Bid Leveling Matrix Card (Leapfrog v2 Track 3) */}
+          <div data-testid="ai-bid-leveling-card" style={CARD_STYLE}>
+            <div className="pnl-subhead">
+              <span>Subcontractor Bid Leveling</span>
+              {subQuotes.length > 0 && (
+                <button
+                  type="button"
+                  className="pnl-head-btn"
+                  aria-label={tr("ai.bidLevelingDismissAria")}
+                  onClick={clearSubQuotes}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+            <input
+              ref={subQuoteFileRef}
+              type="file"
+              accept=".csv,text/csv"
+              className="sr-only"
+              data-testid="ai-sub-quote-input"
+              onChange={(ev) => {
+                const file = ev.target.files?.[0];
+                ev.target.value = "";
+                if (!file) return;
+                const bidderName = file.name.replace(/\.csv$/i, "");
+                void file.text().then(async (txt) => {
+                  const ok = await importSubQuoteCsv(bidderName, txt);
+                  flashCiteNotice(
+                    ok
+                      ? `Imported subcontractor quote "${bidderName}".`
+                      : `No valid quote rows found in "${file.name}".`,
+                  );
+                });
+              }}
+            />
+            <div className="pnl-btnrow pnl-btnrow--wrap">
+              <button
+                type="button"
+                className="pnl-btn2"
+                data-testid="ai-sub-quote-import"
+                disabled={!hasDoc}
+                title={tr("ai.subQuoteImportTitle")}
+                onClick={() => subQuoteFileRef.current?.click()}
+              >
+                Import Sub CSV…
+              </button>
+              <button
+                type="button"
+                className="pnl-btn2"
+                data-testid="ai-bid-leveling-xlsx"
+                disabled={!hasDoc || !bidLeveling}
+                title={tr("ai.bidLevelingXlsxTitle")}
+                onClick={() => {
+                  void exportBidLevelingXlsxBytes().then(async (bytes) => {
+                    if (!bytes) return;
+                    const dest = await pickSaveAnyFile("bid-leveling-matrix.xlsx");
+                    if (dest) {
+                      await writeFileBytes(dest, bytes);
+                      flashCiteNotice("Exported Bid Leveling spreadsheet workbook (.xlsx).");
+                    } else if (typeof document !== "undefined") {
+                      const blob = new Blob([bytes.buffer as ArrayBuffer], {
+                        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                      });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement("a");
+                      a.href = url;
+                      a.download = "bid-leveling-matrix.xlsx";
+                      a.click();
+                      URL.revokeObjectURL(url);
+                      flashCiteNotice("Downloaded Bid Leveling spreadsheet workbook (.xlsx).");
+                    }
+                  });
+                }}
+              >
+                Leveling .xlsx
+              </button>
+            </div>
+            {subQuotes.length > 0 && (
+              <div className="pnl-row-wrap" style={{ fontSize: "0.84em" }}>
+                {subQuotes.map((q) => (
+                  <button
+                    key={q.id}
+                    type="button"
+                    className="ai-chip"
+                    title="Click to remove bidder quote"
+                    onClick={() => void removeSubQuote(q.id)}
+                  >
+                    {q.bidderName} ({q.lines.length}) ×
+                  </button>
+                ))}
+              </div>
+            )}
+            {bidLeveling && bidLevelingMd ? (
+              <AiMarkdown text={bidLevelingMd} onCite={handleCite} />
+            ) : (
+              <p className="hint">
+                Import 2–5 subcontractor CSV quotes against Redline&apos;s 5D baseline to flag scope gaps, &gt;15% outliers, and export a formula-driven .xlsx matrix.
               </p>
             )}
           </div>
@@ -2256,6 +2525,67 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
                   >
                     {specBusy ? "Checking…" : specMode === "qa" ? "Run Sheet QA" : "Run Cross-Check"}
                   </button>
+                  {specMode === "submittal" && (
+                    <div
+                      data-testid="ai-submittal-stamp-bar"
+                      className="pnl-btnrow pnl-btnrow--wrap"
+                      style={{ paddingTop: 4, borderTop: "1px solid var(--border)" }}
+                    >
+                      <button
+                        type="button"
+                        className="pnl-btn2 pnl-btn2--sm"
+                        data-testid="ai-submittal-stamp-approved"
+                        disabled={!hasDoc}
+                        title={tr("ai.submittalStampTitle")}
+                        onClick={() =>
+                          void stampSubmittalCoverSheet("approved").then((r) =>
+                            flashCiteNotice(r.ok ? `Stamped cover sheet: ${r.label}.` : r.label),
+                          )
+                        }
+                      >
+                        Stamp: Approved
+                      </button>
+                      <button
+                        type="button"
+                        className="pnl-btn2 pnl-btn2--sm"
+                        data-testid="ai-submittal-stamp-noted"
+                        disabled={!hasDoc}
+                        title={tr("ai.submittalStampTitle")}
+                        onClick={() =>
+                          void stampSubmittalCoverSheet("approved-as-noted").then((r) =>
+                            flashCiteNotice(r.ok ? `Stamped cover sheet: ${r.label}.` : r.label),
+                          )
+                        }
+                      >
+                        As Noted
+                      </button>
+                      <button
+                        type="button"
+                        className="pnl-btn2 pnl-btn2--sm"
+                        data-testid="ai-submittal-stamp-revise"
+                        disabled={!hasDoc}
+                        title={tr("ai.submittalStampTitle")}
+                        onClick={() =>
+                          void stampSubmittalCoverSheet("revise-and-resubmit").then((r) =>
+                            flashCiteNotice(r.ok ? `Stamped cover sheet: ${r.label}.` : r.label),
+                          )
+                        }
+                      >
+                        Revise &amp; Resubmit
+                      </button>
+                      <button
+                        type="button"
+                        className="pnl-btn2 pnl-btn2--sm"
+                        data-testid="ai-submittal-push-record"
+                        title={tr("ai.submittalRecordTitle")}
+                        onClick={() =>
+                          void promoteSubmittalToRecord().then((r) => flashCiteNotice(r.message))
+                        }
+                      >
+                        Push to Record
+                      </button>
+                    </div>
+                  )}
                   {specError && <span className="hint">{specError}</span>}
                 </div>
                 {specMatrix.length > 0 && (

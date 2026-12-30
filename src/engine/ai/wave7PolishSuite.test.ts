@@ -209,7 +209,7 @@ describe("Tracks 1–4 Polish & Suite Wave", () => {
 
     const sheet2 = dec.decode(entries.get("xl/worksheets/sheet2.xml")!);
     assert.match(sheet2, /<f>SUM\(D2:D/);
-    assert.match(sheet2, /<f>ROUND\(D2\*/);
+    assert.match(sheet2, /<f>ROUND\((?:IF\(\(I2\+J2\)&gt;0,\(I2\+J2\),D2\)|D2)\*/);
   });
 
   it("Track 4: Suite Broadcast guards offline Plan Room and pushes Sequence/Record deltas via fetchImpl", async () => {

@@ -451,6 +451,10 @@ test("⚠ Linux Arch packaging script builds valid .pkg.tar.zst for x86_64 and a
   const flatpakManifest = readFileSync(join(repoRoot, "src-tauri", "linux", "com.amalgative.redline.yml"), "utf8");
   assert.match(flatpakManifest, /^app-id:\s*com\.amalgative\.redline$/m);
   assert.match(flatpakManifest, /^command:\s*amalgative-redline$/m);
+  assert.match(flatpakManifest, /no-debuginfo:\s*true/);
+  assert.match(flatpakManifest, /strip:\s*false/);
+  const linuxWorkflow = readFileSync(join(repoRoot, ".github", "workflows", "linux.yml"), "utf8");
+  assert.match(linuxWorkflow, /\belfutils\b/);
   assert.ok(existsSync(flatpakScript));
 
   const work = mkdtempSync(join(tmpdir(), "amed-arch-test-"));

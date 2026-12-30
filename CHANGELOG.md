@@ -19,6 +19,29 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.49 R — 2026-12-30
+### Added
+
+- **Competitive Leapfrog v2 (Vector Auto-Trace, 2D↔3D Storey Mirror, Bid Leveling `.xlsx`, Field Progress Pay-App Loop, Submittal Cover Stamp)**:
+  - **Vector-Native Auto-Trace Takeoff** (`src/engine/measure/vectorAutoTrace.ts`): Traces connected PDF CAD vector walls, pipes, ducts, and closed boundaries into calibrated `Polylength` or `Area` markups offline (filtering text/hatch noise and simplifying collinear vertices), with a **Vector Auto-Trace** card in AI Takeoff (`Auto` / `Polylength` / `Area` modes).
+  - **Live 2D Floor-Plan ↔ 3D BIM Storey Sync** (`src/engine/model3d/storeySectionSync.ts`, `SpacesPanel.tsx`, `Model3DPanel.tsx`): Selecting a 2D Space automatically slices the 3D BIM model's 6-plane Section Box to that storey's floor-to-ceiling elevation and frames the room; right-clicking any 3D BIM element now offers **Drop Linked 2D+3D RFI Pin** to place a synchronized 2D Callout RFI + 3D Issue Pin pair.
+  - **Subcontractor Bid Leveling Matrix (→ `.xlsx`)** (`src/engine/measure/bidLeveling.ts`): Import 1–5 subcontractor CSV quotes side-by-side against Redline's 5D CSI MasterFormat takeoff baseline, automatically flag scope gaps (auto-plugging baseline values for apples-to-apples totals) and >15% unit-price outliers, identify the apparent low qualified bidder, and export a 2-tab formula-driven **Bid Leveling `.xlsx`** spreadsheet workbook.
+  - **Field Progress Walk & Pay-App `% Complete` Loop** (`src/engine/measure/fieldProgress.ts`, `src/engine/measure/bidWorkbook5d.ts`): Tag selected takeoff markups or drop directional **Field Progress Photo Pins** (`% Complete`, `Stored Materials $`, CSI division) that automatically roll up into live `Work Completed`, `Stored Materials`, `% Complete`, `Balance to Finish`, and `Retainage` formulas in the 3-tab AIA G702/G703 `.xlsx` and G703 CSV exports.
+  - **Spec-Driven Submittal Review & Auto-Cover-Sheet Stamp** (`src/engine/ai/submittalStamp.ts`, `AiPanel.tsx`): In QA `Spec vs. Submittal` mode, 1-click **Stamp: Approved / As Noted / Revise & Resubmit** stamps an undoable cover-sheet review block with numbered deviation comments directly onto page 1, alongside 1-click **Push to Record** handoff.
+
+### Changed
+
+### Fixed
+
+- **Linux CI Packaging (`x86_64` & `aarch64`)**:
+  - Disabled Flatpak debuginfo extraction/stripping (`build-options: { strip: false, no-debuginfo: true }`) in `src-tauri/linux/com.amalgative.redline.yml` and installed `elfutils` in `.github/workflows/linux.yml` so Flatpak packaging no longer fails on missing `eu-strip` when repacking the pre-relocated AppImage.
+  - Credited 6 Ubuntu 24.04 ARM64 OCR sidecar transitive libraries (`libgmp`, `libgnutls`, `libhogweed`, `libp11-kit`, `librtmp`, `libtasn1`) in `tools/vendored.json` and regenerated third-party notices so the `aarch64` OCR staging step passes licence checks.
+- **Intel macOS CI (`macos-15-intel`)**: Cached the staged macOS OCR sidecar and built runtime-only Tesseract against Homebrew's prebuilt `leptonica` bottle on Intel macOS instead of compiling training-tool dependencies (`icu4c`/`cairo`/`pango`) from source.
+
+### Removed
+
+---
+
 ## 0.9.48 R — 2026-12-30
 ### Added
 

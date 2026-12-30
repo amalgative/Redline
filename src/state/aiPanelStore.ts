@@ -478,6 +478,31 @@ interface AiPanelStore {
   drawingGraphMd: string | null;
   runDrawingGraphQa: () => Promise<number>;
   clearDrawingGraphQa: () => void;
+  // ── Competitive Leapfrog v2 (Tracks 1, 3, 4, 5) ───────────────────────────
+  vectorTraceMode: import("../engine/measure/vectorAutoTrace").VectorTraceMode;
+  vectorTraceCandidates: import("../engine/measure/vectorAutoTrace").VectorTraceResult[];
+  vectorTraceBusy: boolean;
+  setVectorTraceMode: (mode: import("../engine/measure/vectorAutoTrace").VectorTraceMode) => void;
+  scanVectorTraceCandidates: () => Promise<number>;
+  traceVectorAtPoint: (point: { x: number; y: number }) => Promise<boolean>;
+  applyVectorTraceCandidate: (traceId: string, kindOverride?: "polylength" | "area") => boolean;
+  clearVectorTraceCandidates: () => void;
+  subQuotes: import("../engine/measure/bidLeveling").SubcontractorQuote[];
+  bidLeveling: import("../engine/measure/bidLeveling").BidLevelingMatrix | null;
+  bidLevelingMd: string | null;
+  importSubQuoteCsv: (bidderName: string, csvText: string) => Promise<boolean>;
+  removeSubQuote: (bidderId: string) => Promise<void>;
+  clearSubQuotes: () => void;
+  recomputeBidLeveling: () => Promise<number>;
+  exportBidLevelingXlsxBytes: () => Promise<Uint8Array | null>;
+  fieldProgressPct: number;
+  fieldStoredMaterials: number;
+  fieldCsiDivision: string;
+  setFieldProgressInput: (patch: { pct?: number; stored?: number; csi?: string }) => void;
+  applyFieldProgressToSelection: () => number;
+  placeFieldProgressPin: (opts?: { x?: number; y?: number; note?: string }) => boolean;
+  stampSubmittalCoverSheet: (disposition?: import("../engine/ai/submittalStamp").SubmittalDisposition) => Promise<{ ok: boolean; label: string }>;
+  promoteSubmittalToRecord: (disposition?: import("../engine/ai/submittalStamp").SubmittalDisposition) => Promise<{ ok: boolean; message: string; payload?: import("../engine/ai/submittalStamp").SubmittalRecordPromotionPayload }>;
 }
 
 let batchAbort: AbortController | null = null;
@@ -2109,13 +2134,19 @@ export const useAiPanelStore = create<AiPanelStore>((set, get) => ({
   exportAiaSovCsvText: async (opts) => {
     const doc = useDocumentsStore.getState().getActive();
     if (!doc) return null;
-    const [{ resolveAssemblies, rollupAssemblies }, { computeBidRollup }, { buildAiaG703Schedule, exportAiaG703Csv }, { useCalibrationStore }] =
-      await Promise.all([
-        import("../engine/measure/assemblies"),
-        import("../engine/measure/bidRollup"),
-        import("../engine/measure/bidWorkbook5d"),
-        import("./calibrationStore"),
-      ]);
+    const [
+      { resolveAssemblies, rollupAssemblies },
+      { computeBidRollup },
+      { buildAiaG703Schedule, exportAiaG703Csv },
+      { summarizeFieldProgress },
+      { useCalibrationStore },
+    ] = await Promise.all([
+      import("../engine/measure/assemblies"),
+      import("../engine/measure/bidRollup"),
+      import("../engine/measure/bidWorkbook5d"),
+      import("../engine/measure/fieldProgress"),
+      import("./calibrationStore"),
+    ]);
     const sc = sceneOf(useSceneStore.getState(), doc.id);
     const cal = useCalibrationStore.getState().byDoc[doc.id] ?? null;
     const assemblies = resolveAssemblies(useSettingsStore.getState().settings.takeoffAssemblies);
@@ -2127,22 +2158,29 @@ export const useAiPanelStore = create<AiPanelStore>((set, get) => ({
       taxPct: 0,
       spaces: useSpacesStore.getState().byDoc[doc.id]?.spaces ?? [],
     });
+    const fieldSummary = summarizeFieldProgress(sc.markups);
     const sov = buildAiaG703Schedule(rollup, {
       projectTitle: doc.name,
       ...(opts?.regionalFactor !== undefined ? { regionalFactor: opts.regionalFactor } : {}),
       ...(opts?.retainagePct !== undefined ? { retainagePct: opts.retainagePct } : {}),
+      ...(fieldSummary.taggedCount > 0 ? { progressByKey: fieldSummary.progressByKey } : {}),
     });
     return exportAiaG703Csv(sov);
   },
   exportAiaSovXlsxBytes: async (opts) => {
     const doc = useDocumentsStore.getState().getActive();
     if (!doc) return null;
-    const [{ resolveAssemblies }, { buildAiaG703Schedule, buildAiaG702G703Xlsx, computeAlternateBidBreakouts }, { useCalibrationStore }] =
-      await Promise.all([
-        import("../engine/measure/assemblies"),
-        import("../engine/measure/bidWorkbook5d"),
-        import("./calibrationStore"),
-      ]);
+    const [
+      { resolveAssemblies },
+      { buildAiaG703Schedule, buildAiaG702G703Xlsx, computeAlternateBidBreakouts },
+      { summarizeFieldProgress },
+      { useCalibrationStore },
+    ] = await Promise.all([
+      import("../engine/measure/assemblies"),
+      import("../engine/measure/bidWorkbook5d"),
+      import("../engine/measure/fieldProgress"),
+      import("./calibrationStore"),
+    ]);
     const sc = sceneOf(useSceneStore.getState(), doc.id);
     const cal = useCalibrationStore.getState().byDoc[doc.id] ?? null;
     const assemblies = resolveAssemblies(useSettingsStore.getState().settings.takeoffAssemblies);
@@ -2157,10 +2195,12 @@ export const useAiPanelStore = create<AiPanelStore>((set, get) => ({
       profitPct: 5,
       taxPct: 0,
     });
+    const fieldSummary = summarizeFieldProgress(sc.markups);
     const sov = buildAiaG703Schedule(breakout.baseRollup, {
       projectTitle: doc.name,
       ...(opts?.regionalFactor !== undefined ? { regionalFactor: opts.regionalFactor } : {}),
       ...(opts?.retainagePct !== undefined ? { retainagePct: opts.retainagePct } : {}),
+      ...(fieldSummary.taggedCount > 0 ? { progressByKey: fieldSummary.progressByKey } : {}),
     });
     return buildAiaG702G703Xlsx(sov, {
       alternates: breakout.alternates.map((a) => ({
@@ -2248,6 +2288,308 @@ export const useAiPanelStore = create<AiPanelStore>((set, get) => ({
     return graph.edges.length;
   },
   clearDrawingGraphQa: () => set({ drawingGraph: null, drawingGraphMd: null }),
+
+  // ── Competitive Leapfrog v2 (Tracks 1, 3, 4, 5) ───────────────────────────
+  vectorTraceMode: "auto",
+  vectorTraceCandidates: [],
+  vectorTraceBusy: false,
+  setVectorTraceMode: (vectorTraceMode) => set({ vectorTraceMode }),
+  scanVectorTraceCandidates: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    const rt = doc ? docRegistry.get(doc.id) : undefined;
+    if (!doc || !rt) return 0;
+    const page = Math.max(0, doc.currentPage ?? 0);
+    set({ vectorTraceBusy: true });
+    try {
+      const [{ tracePageVectorCandidates }, { useCalibrationStore }] = await Promise.all([
+        import("../engine/measure/vectorAutoTrace"),
+        import("./calibrationStore"),
+      ]);
+      const cal = useCalibrationStore.getState().byDoc[doc.id] ?? null;
+      const subRes = rt.renderer.getPageSubpaths
+        ? await rt.renderer.getPageSubpaths(page, { minX: -1e6, minY: -1e6, maxX: 1e6, maxY: 1e6 })
+        : { subpaths: [] };
+      const candidates = tracePageVectorCandidates(subRes.subpaths, {
+        mode: get().vectorTraceMode,
+        calibration: cal,
+        page,
+      });
+      set((s) => ({
+        vectorTraceBusy: false,
+        vectorTraceCandidates: candidates,
+        entries: [
+          ...s.entries,
+          {
+            id: id(),
+            kind: "status",
+            text: `Vector Auto-Trace found ${candidates.length} CAD contour${candidates.length === 1 ? "" : "s"} on page ${page + 1}.`,
+          },
+        ],
+      }));
+      return candidates.length;
+    } catch (err) {
+      set((s) => ({
+        vectorTraceBusy: false,
+        entries: [
+          ...s.entries,
+          { id: id(), kind: "error", text: `Vector Auto-Trace failed: ${err instanceof Error ? err.message : String(err)}` },
+        ],
+      }));
+      return 0;
+    }
+  },
+  traceVectorAtPoint: async (point) => {
+    const doc = useDocumentsStore.getState().getActive();
+    const rt = doc ? docRegistry.get(doc.id) : undefined;
+    if (!doc || !rt) return false;
+    const page = Math.max(0, doc.currentPage ?? 0);
+    const [{ traceVectorFromPoint, buildAutoTraceMarkup }, { useCalibrationStore }] = await Promise.all([
+      import("../engine/measure/vectorAutoTrace"),
+      import("./calibrationStore"),
+    ]);
+    const cal = useCalibrationStore.getState().byDoc[doc.id] ?? null;
+    const subRes = rt.renderer.getPageSubpaths
+      ? await rt.renderer.getPageSubpaths(page, { minX: -1e6, minY: -1e6, maxX: 1e6, maxY: 1e6 })
+      : { subpaths: [] };
+    const traced = traceVectorFromPoint(subRes.subpaths, point, {
+      mode: get().vectorTraceMode,
+      calibration: cal,
+      page,
+    });
+    if (!traced) return false;
+    const sc = sceneOf(useSceneStore.getState(), doc.id);
+    const markup = buildAutoTraceMarkup(traced, {
+      page,
+      author: currentAuthor(),
+      layerId: sc.activeLayerId,
+    });
+    history.execute(new AddMarkupsCommand(doc.id, [markup], "Vector Auto-Trace"));
+    useSceneStore.getState().setSelection(doc.id, [markup.id]);
+    return true;
+  },
+  applyVectorTraceCandidate: (traceId, kindOverride) => {
+    const doc = useDocumentsStore.getState().getActive();
+    if (!doc) return false;
+    const found = get().vectorTraceCandidates.find((c) => c.id === traceId);
+    if (!found) return false;
+    const page = Math.max(0, doc.currentPage ?? 0);
+    const sc = sceneOf(useSceneStore.getState(), doc.id);
+    void import("../engine/measure/vectorAutoTrace").then(({ buildAutoTraceMarkup }) => {
+      const markup = buildAutoTraceMarkup(found, {
+        page,
+        author: currentAuthor(),
+        layerId: sc.activeLayerId,
+        ...(kindOverride ? { kindOverride } : {}),
+      });
+      history.execute(new AddMarkupsCommand(doc.id, [markup], "Apply Vector Auto-Trace"));
+      useSceneStore.getState().setSelection(doc.id, [markup.id]);
+    });
+    return true;
+  },
+  clearVectorTraceCandidates: () => set({ vectorTraceCandidates: [] }),
+
+  subQuotes: [],
+  bidLeveling: null,
+  bidLevelingMd: null,
+  importSubQuoteCsv: async (bidderName, csvText) => {
+    const { parseSubcontractorQuoteCsv } = await import("../engine/measure/bidLeveling");
+    const quote = parseSubcontractorQuoteCsv(bidderName, csvText);
+    if (quote.lines.length === 0) return false;
+    set((s) => ({
+      subQuotes: [...s.subQuotes.filter((q) => q.bidderName.toLowerCase() !== quote.bidderName.toLowerCase()), quote].slice(0, 5),
+    }));
+    await get().recomputeBidLeveling();
+    return true;
+  },
+  removeSubQuote: async (bidderId) => {
+    set((s) => ({ subQuotes: s.subQuotes.filter((q) => q.id !== bidderId) }));
+    if (get().subQuotes.length === 0) {
+      set({ bidLeveling: null, bidLevelingMd: null });
+    } else {
+      await get().recomputeBidLeveling();
+    }
+  },
+  clearSubQuotes: () => set({ subQuotes: [], bidLeveling: null, bidLevelingMd: null }),
+  recomputeBidLeveling: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    const quotes = get().subQuotes;
+    if (!doc || quotes.length === 0) {
+      set({ bidLeveling: null, bidLevelingMd: null });
+      return 0;
+    }
+    const [
+      { resolveAssemblies, rollupAssemblies },
+      { computeBidRollup },
+      { buildAiaG703Schedule },
+      { buildBidLevelingMatrix, formatBidLevelingMarkdown },
+      { useCalibrationStore },
+    ] = await Promise.all([
+      import("../engine/measure/assemblies"),
+      import("../engine/measure/bidRollup"),
+      import("../engine/measure/bidWorkbook5d"),
+      import("../engine/measure/bidLeveling"),
+      import("./calibrationStore"),
+    ]);
+    const sc = sceneOf(useSceneStore.getState(), doc.id);
+    const cal = useCalibrationStore.getState().byDoc[doc.id] ?? null;
+    const assemblies = resolveAssemblies(useSettingsStore.getState().settings.takeoffAssemblies);
+    const bom = rollupAssemblies(sc.markups, assemblies, cal);
+    const rollup = computeBidRollup(bom, sc.markups, {
+      groupBy: "csi",
+      overheadPct: 10,
+      profitPct: 5,
+      taxPct: 0,
+      spaces: useSpacesStore.getState().byDoc[doc.id]?.spaces ?? [],
+    });
+    const baseline = buildAiaG703Schedule(rollup, { projectTitle: doc.name });
+    const matrix = buildBidLevelingMatrix(baseline, quotes);
+    const md = formatBidLevelingMarkdown(matrix);
+    set({ bidLeveling: matrix, bidLevelingMd: md });
+    return matrix.rows.length;
+  },
+  exportBidLevelingXlsxBytes: async () => {
+    let matrix = get().bidLeveling;
+    if (!matrix && get().subQuotes.length > 0) {
+      await get().recomputeBidLeveling();
+      matrix = get().bidLeveling;
+    }
+    if (!matrix) return null;
+    const { buildBidLevelingXlsx } = await import("../engine/measure/bidLeveling");
+    return buildBidLevelingXlsx(matrix);
+  },
+
+  fieldProgressPct: 50,
+  fieldStoredMaterials: 0,
+  fieldCsiDivision: "09",
+  setFieldProgressInput: (patch) =>
+    set((s) => ({
+      fieldProgressPct: patch.pct !== undefined ? Math.max(0, Math.min(100, patch.pct)) : s.fieldProgressPct,
+      fieldStoredMaterials: patch.stored !== undefined ? Math.max(0, patch.stored) : s.fieldStoredMaterials,
+      fieldCsiDivision: patch.csi !== undefined ? patch.csi : s.fieldCsiDivision,
+    })),
+  applyFieldProgressToSelection: () => {
+    const doc = useDocumentsStore.getState().getActive();
+    if (!doc) return 0;
+    const sc = sceneOf(useSceneStore.getState(), doc.id);
+    const selSet = new Set(sc.selection);
+    const targets = sc.markups.filter((m) => selSet.has(m.id));
+    if (targets.length === 0) return 0;
+    const { fieldProgressPct, fieldStoredMaterials, fieldCsiDivision } = get();
+    const afters = targets.map((m) => ({
+      ...m,
+      status: fieldProgressPct >= 100 ? "Completed" : "In Progress",
+      custom: {
+        ...(m.custom ?? {}),
+        percentComplete: String(fieldProgressPct),
+        storedMaterials: String(fieldStoredMaterials),
+        ...(fieldCsiDivision.trim() ? { csiDivision: fieldCsiDivision.trim() } : {}),
+      },
+    }));
+    history.execute(new ModifyMarkupsCommand(doc.id, targets, afters));
+    set((s) => ({
+      entries: [
+        ...s.entries,
+        {
+          id: id(),
+          kind: "status",
+          text: `Updated ${targets.length} markup${targets.length === 1 ? "" : "s"} to ${fieldProgressPct}% complete (Stored: $${fieldStoredMaterials.toFixed(2)}).`,
+        },
+      ],
+    }));
+    return targets.length;
+  },
+  placeFieldProgressPin: (opts) => {
+    const doc = useDocumentsStore.getState().getActive();
+    if (!doc) return false;
+    const page = Math.max(0, doc.currentPage ?? 0);
+    const sc = sceneOf(useSceneStore.getState(), doc.id);
+    const { fieldProgressPct, fieldStoredMaterials, fieldCsiDivision } = get();
+    void import("../engine/measure/fieldProgress").then(({ buildFieldProgressPhotoPin }) => {
+      const pin = buildFieldProgressPhotoPin({
+        page,
+        x: opts?.x ?? 140,
+        y: opts?.y ?? 240,
+        author: currentAuthor(),
+        layerId: sc.activeLayerId,
+        percentComplete: fieldProgressPct,
+        storedMaterials: fieldStoredMaterials,
+        csiDivision: fieldCsiDivision,
+        note: opts?.note,
+      });
+      history.execute(new AddMarkupsCommand(doc.id, [pin], "Place Field Progress Photo Pin"));
+      useSceneStore.getState().setSelection(doc.id, [pin.id]);
+    });
+    return true;
+  },
+
+  stampSubmittalCoverSheet: async (dispositionOverride) => {
+    const doc = useDocumentsStore.getState().getActive();
+    if (!doc) return { ok: false, label: "Open a submittal PDF first." };
+    const { specFindings, specLabel, submittalLabel } = get();
+    const { recommendSubmittalDisposition, buildSubmittalCoverStampMarkups } = await import(
+      "../engine/ai/submittalStamp"
+    );
+    const disposition = dispositionOverride ?? recommendSubmittalDisposition(specFindings);
+    const sc = sceneOf(useSceneStore.getState(), doc.id);
+    const stampMarkups = buildSubmittalCoverStampMarkups({
+      disposition,
+      findings: specFindings,
+      specLabel,
+      submittalLabel,
+      author: currentAuthor(),
+      layerId: sc.activeLayerId,
+      page: 0,
+    });
+    history.execute(new AddMarkupsCommand(doc.id, stampMarkups, `Submittal Stamp (${disposition})`));
+    useDocumentsStore.getState().setCurrentPage(doc.id, 0);
+    useSceneStore.getState().setSelection(doc.id, stampMarkups.map((m) => m.id));
+    const label = disposition.replace(/-/g, " ").toUpperCase();
+    set((s) => ({
+      entries: [
+        ...s.entries,
+        { id: id(), kind: "status", text: `Stamped submittal cover sheet (page 1) as ${label}.` },
+      ],
+    }));
+    return { ok: true, label };
+  },
+  promoteSubmittalToRecord: async (dispositionOverride) => {
+    const { specFindings, specLabel, submittalLabel } = get();
+    const { recommendSubmittalDisposition, buildSubmittalRecordPayload } = await import(
+      "../engine/ai/submittalStamp"
+    );
+    const disposition = dispositionOverride ?? recommendSubmittalDisposition(specFindings);
+    const payload = buildSubmittalRecordPayload({
+      disposition,
+      findings: specFindings,
+      specLabel,
+      submittalLabel,
+      author: currentAuthor(),
+    });
+    const collab = useSettingsStore.getState().settings.collab;
+    const serverUrl = collab?.pairedServers?.[0] ?? collab?.rooms?.[0]?.url ?? "";
+    if (!serverUrl) {
+      const msg = `Prepared Record submittal package (${payload.dispositionLabel}, ${payload.items.length} items). Pair an Amalgative Server to push live.`;
+      set((s) => ({ entries: [...s.entries, { id: id(), kind: "status", text: msg }] }));
+      return { ok: true, message: msg, payload };
+    }
+    try {
+      const url = `${serverUrl.replace(/\/+$/, "")}/record/workspaces/default/submittals`;
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const msg = res.ok
+        ? `Pushed ${payload.dispositionLabel} submittal review (${payload.items.length} items) to Amalgative Record.`
+        : `Record server returned HTTP ${res.status}; review payload prepared locally.`;
+      set((s) => ({ entries: [...s.entries, { id: id(), kind: "status", text: msg }] }));
+      return { ok: res.ok, message: msg, payload };
+    } catch {
+      const msg = `Prepared Record submittal review (${payload.dispositionLabel}, ${payload.items.length} items) offline.`;
+      set((s) => ({ entries: [...s.entries, { id: id(), kind: "status", text: msg }] }));
+      return { ok: true, message: msg, payload };
+    }
+  },
 
   /**
    * Ask the running turn to stop.

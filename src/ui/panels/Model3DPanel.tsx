@@ -44,6 +44,11 @@ import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
 import { Select } from "../common/Select";
 import { PanelMenu, uiItem, usePanelMenu } from "./panelMenu";
 import { extractBimRooms } from "../../engine/model3d/roomLink";
+import {
+  buildLinked2D3DRfiPinPayload,
+  computeStoreySectionBox,
+  match2DSpaceTo3DStorey,
+} from "../../engine/model3d/storeySectionSync";
 import { buildClashPunchReportPdf, projectClashesTo2DPunchMarkups } from "../../engine/model3d/clashReport";
 import { getDocPdfBytes } from "../../state/model3dActions";
 import { useDocumentsStore } from "../../state/documentsStore";
@@ -1086,6 +1091,44 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
     [],
   );
 
+  const dropLinked2D3DRfi = useCallback(
+    (targetNode?: BimNode | null) => {
+      if (!activeDocId || !active) return;
+      const node = targetNode ?? selectedNode;
+      if (!node) return;
+      const doc = useDocumentsStore.getState().documents.find((d) => d.id === activeDocId);
+      const page = Math.max(0, doc?.currentPage ?? 0);
+      const box = viewRef.current?.getModelBox();
+      const pos3d: Point3 = box
+        ? [
+            (box.min[0] + box.max[0]) / 2,
+            (box.min[1] + box.max[1]) / 2,
+            (box.min[2] + box.max[2]) / 2,
+          ]
+        : [0, 0, 0];
+      const sc = sceneOf(useSceneStore.getState(), activeDocId);
+      const { markup, pin } = buildLinked2D3DRfiPinPayload({
+        elementId: node.id,
+        elementName: node.label,
+        pos3d,
+        page,
+        x2d: 180,
+        y2d: 260,
+        author: currentAuthor(),
+        layerId: sc.activeLayerId,
+      });
+      history.execute(new AddMarkupCommand(activeDocId, markup));
+      useSceneStore.getState().setSelection(activeDocId, [markup.id]);
+      const updated = [...pinsRef.current, pin];
+      setPins(updated);
+      setSelectedPinId(pin.id);
+      viewRef.current?.setPins(updated, pin.id);
+      persistEntry(active.label, { pins: updated });
+      setStatus(`Dropped linked 2D+3D RFI for "${node.label}" on page ${page + 1}.`);
+    },
+    [activeDocId, active, selectedNode, persistEntry],
+  );
+
   const linkCurrent2DSheet = useCallback(
     (targetNode?: BimNode | null) => {
       if (!activeDocId || !active) return;
@@ -1208,6 +1251,8 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
       const box = viewRef.current?.getModelBox();
       if (!box) return;
       const storeys = active?.storeys ?? [];
+      const storeyInfos = storeys.map((s) => ({ id: s.nodeId, label: s.label, elevation: s.elevation }));
+      const rooms = activeDocId ? (useModel3DStore.getState().activeRoomsByDoc[activeDocId] ?? []) : [];
       const mapped = map2DPointTo3DTarget({
         xPt: payload.xPt,
         yPt: payload.yPt,
@@ -1219,7 +1264,26 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
         storeys: storeys.map((s) => ({ id: s.nodeId, name: s.label, elevation: s.elevation })),
       });
       viewRef.current?.framePoint(mapped.target, { animate: true });
-      if (mapped.storeyId && mapped.cutElevation !== undefined) {
+      const spaceMatch = payload.spaceName
+        ? match2DSpaceTo3DStorey(
+            { name: payload.spaceName, bimStorey: payload.storeyName },
+            storeyInfos,
+            rooms,
+          )
+        : { storey: null, room: null };
+      const targetStoreyLabel =
+        payload.storeyName ||
+        spaceMatch.storey?.label ||
+        storeys.find((s) => s.nodeId === mapped.storeyId)?.label ||
+        "";
+      const boxSync = targetStoreyLabel
+        ? computeStoreySectionBox(storeyInfos, targetStoreyLabel, { min: box.min, max: box.max }, section)
+        : null;
+      if (boxSync) {
+        setStoreyCutId(boxSync.matchedStorey.id);
+        setSection(boxSync.section);
+        viewRef.current?.setSectionState(boxSync.section);
+      } else if (mapped.storeyId && mapped.cutElevation !== undefined) {
         setStoreyCutId(mapped.storeyId);
         const spanY = Math.max(1e-3, box.max[1] - box.min[1]);
         const pct = Math.max(0, Math.min(100, Math.round(((mapped.cutElevation - box.min[1]) / spanY) * 100)));
@@ -1227,9 +1291,11 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
         setSection(nextSection);
         viewRef.current?.setSectionState(nextSection);
       }
-      setStatus(`Synced camera from 2D sheet${payload.sheetLabel ? ` (${payload.sheetLabel})` : ""}.`);
+      setStatus(
+        `Synced camera${boxSync ? ` & sliced ${boxSync.matchedStorey.label}` : ""} from 2D${payload.spaceName ? ` Space "${payload.spaceName}"` : payload.sheetLabel ? ` (${payload.sheetLabel})` : ""}.`,
+      );
     });
-  }, [sync2dEnabled, active?.storeys, section]);
+  }, [sync2dEnabled, active?.storeys, activeDocId, section]);
 
   useEffect(() => {
     return bus.on("model3d:focusPin", ({ pinId, isolate }) => {
@@ -1351,6 +1417,12 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
       "panel-local bookmark tying this 3D element to the active 2D PDF viewport location for quick navigation — no document bytes change",
       () => linkCurrent2DSheet(node),
       { separatorBefore: true, disabled: !activeDocId },
+    ),
+    uiItem(
+      "Drop Linked 2D+3D RFI Pin",
+      "places a synchronized 2D callout RFI on the active PDF sheet and a linked 3D issue pin on this element",
+      () => dropLinked2D3DRfi(node),
+      { disabled: !activeDocId },
     ),
     uiItem(
       "Copy properties",

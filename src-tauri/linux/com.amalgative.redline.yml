@@ -3,6 +3,9 @@ runtime: org.gnome.Platform
 runtime-version: '47'
 sdk: org.gnome.Sdk
 command: amalgative-redline
+build-options:
+  strip: false
+  no-debuginfo: true
 finish-args:
   - --share=ipc
   - --share=network
@@ -17,6 +20,9 @@ finish-args:
 modules:
   - name: amalgative-redline
     buildsystem: simple
+    build-options:
+      strip: false
+      no-debuginfo: true
     build-commands:
       - mkdir -p /app/opt/amalgative-redline /app/bin
       - cp -a squashfs-root/. /app/opt/amalgative-redline/

@@ -990,6 +990,19 @@ export const WAVE_EN_MESSAGES = {
   "ai.addendumPubRecordTitle": "Push impacted takeoff markups as RFI issues to Amalgative Record",
   "ai.addendumPubSequenceTitle": "Sync Addendum quantity and cost deltas to Amalgative Sequence",
   "ai.bulkAlternateAria": "Bulk assign bid alternate",
+  "ai.fieldPctAria": "Field progress percent complete",
+  "ai.fieldStoredAria": "Field stored materials amount",
+  "ai.fieldCsiAria": "Field progress CSI division",
+  "ai.fieldTagSelTitle": "Tag selected takeoff markups with field progress % and stored materials for pay-app export",
+  "ai.fieldPhotoPinTitle": "Place a Field Progress Photo Pin on the active sheet with % complete and stored materials",
+  "ai.vectorTraceDismissAria": "Dismiss vector auto-trace candidates",
+  "ai.vectorTraceModeAria": "Vector auto-trace mode",
+  "ai.vectorTraceScanTitle": "Trace connected CAD vector runs and closed boundaries on the active sheet",
+  "ai.bidLevelingDismissAria": "Dismiss subcontractor bid leveling",
+  "ai.subQuoteImportTitle": "Import a subcontractor quote CSV to level against the 5D takeoff baseline",
+  "ai.bidLevelingXlsxTitle": "Export 2-sheet formula-driven Subcontractor Bid Leveling spreadsheet workbook (.xlsx)",
+  "ai.submittalStampTitle": "Stamp submittal review disposition and numbered findings onto page 1",
+  "ai.submittalRecordTitle": "Push submittal review findings and disposition to Amalgative Record",
 } as const;
 
 export type WaveMessageKey = keyof typeof WAVE_EN_MESSAGES;

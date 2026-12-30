@@ -15,6 +15,12 @@ export interface CostSplitProfile {
   subPct: number;
 }
 
+export interface ProgressOverride {
+  percentComplete?: number;
+  storedMaterials?: number;
+  previousCompleted?: number;
+}
+
 export interface AiaG703Row {
   itemNo: string;
   csiCode: string;
@@ -24,6 +30,10 @@ export interface AiaG703Row {
   materialCost: number;
   equipmentCost: number;
   subCost: number;
+  percentComplete: number;
+  workCompletedPrevious: number;
+  workCompletedThisPeriod: number;
+  storedMaterials: number;
   workCompleted: number;
   balanceToFinish: number;
   retainage: number;
@@ -40,6 +50,9 @@ export interface AiaG703Schedule {
   totalMaterial: number;
   totalEquipment: number;
   totalSub: number;
+  totalWorkCompleted: number;
+  totalStoredMaterials: number;
+  totalBalanceToFinish: number;
   totalRetainage: number;
 }
 
@@ -90,6 +103,7 @@ export function buildAiaG703Schedule(
     projectTitle?: string;
     regionalFactor?: number;
     retainagePct?: number;
+    progressByKey?: Record<string, ProgressOverride>;
   } = {},
 ): AiaG703Schedule {
   const regionalFactor =
@@ -112,7 +126,11 @@ export function buildAiaG703Schedule(
   let totalMaterial = 0;
   let totalEquipment = 0;
   let totalSub = 0;
+  let totalWorkCompleted = 0;
+  let totalStoredMaterials = 0;
+  let totalBalanceToFinish = 0;
   let totalRetainage = 0;
+  const progressMap = opts.progressByKey ?? {};
 
   for (let i = 0; i < summary.lines.length; i++) {
     const line = summary.lines[i]!;
@@ -125,13 +143,35 @@ export function buildAiaG703Schedule(
     const materialCost = round2(scheduledValue * split.materialPct);
     const equipmentCost = round2(scheduledValue * split.equipmentPct);
     const subCost = round2(Math.max(0, scheduledValue - laborCost - materialCost - equipmentCost));
-    const retainage = round2((scheduledValue * retainagePct) / 100);
+
+    const prog = progressMap[line.key] ?? progressMap[`csi:${div}`] ?? progressMap["all"];
+    const pct =
+      typeof prog?.percentComplete === "number" && Number.isFinite(prog.percentComplete)
+        ? Math.max(0, Math.min(100, prog.percentComplete))
+        : 0;
+    const storedMaterials =
+      typeof prog?.storedMaterials === "number" && Number.isFinite(prog.storedMaterials)
+        ? round2(Math.max(0, prog.storedMaterials))
+        : 0;
+    const workCompletedPrevious =
+      typeof prog?.previousCompleted === "number" && Number.isFinite(prog.previousCompleted)
+        ? round2(Math.max(0, prog.previousCompleted))
+        : 0;
+    const targetCompleted = round2((scheduledValue * pct) / 100);
+    const workCompletedThisPeriod = round2(Math.max(0, targetCompleted - workCompletedPrevious));
+    const workCompleted = round2(Math.min(scheduledValue, workCompletedPrevious + workCompletedThisPeriod + storedMaterials));
+    const balanceToFinish = round2(Math.max(0, scheduledValue - workCompleted));
+    const retainageBase = workCompleted > 0 ? workCompleted : scheduledValue;
+    const retainage = round2((retainageBase * retainagePct) / 100);
 
     totalScheduledValue = round2(totalScheduledValue + scheduledValue);
     totalLabor = round2(totalLabor + laborCost);
     totalMaterial = round2(totalMaterial + materialCost);
     totalEquipment = round2(totalEquipment + equipmentCost);
     totalSub = round2(totalSub + subCost);
+    totalWorkCompleted = round2(totalWorkCompleted + workCompleted);
+    totalStoredMaterials = round2(totalStoredMaterials + storedMaterials);
+    totalBalanceToFinish = round2(totalBalanceToFinish + balanceToFinish);
     totalRetainage = round2(totalRetainage + retainage);
 
     rows.push({
@@ -143,8 +183,12 @@ export function buildAiaG703Schedule(
       materialCost,
       equipmentCost,
       subCost,
-      workCompleted: 0,
-      balanceToFinish: scheduledValue,
+      percentComplete: pct,
+      workCompletedPrevious,
+      workCompletedThisPeriod,
+      storedMaterials,
+      workCompleted,
+      balanceToFinish,
       retainage,
     });
   }
@@ -160,6 +204,9 @@ export function buildAiaG703Schedule(
     totalMaterial,
     totalEquipment,
     totalSub,
+    totalWorkCompleted,
+    totalStoredMaterials,
+    totalBalanceToFinish,
     totalRetainage,
   };
 }
@@ -217,8 +264,8 @@ export function exportAiaG703Csv(schedule: AiaG703Schedule): string {
       schedule.totalMaterial.toFixed(2),
       schedule.totalEquipment.toFixed(2),
       schedule.totalSub.toFixed(2),
-      "0.00",
-      schedule.totalScheduledValue.toFixed(2),
+      schedule.totalWorkCompleted.toFixed(2),
+      schedule.totalBalanceToFinish.toFixed(2),
       schedule.totalRetainage.toFixed(2),
     ]
       .map(csvCell)
@@ -417,9 +464,9 @@ function buildWorksheetXml(rows: readonly (readonly XCell[])[], widths: readonly
 }
 
 /**
- * Build a 3-tab formula-driven OOXML Excel workbook (`.xlsx`):
+ * Build a 3-tab formula-driven OOXML spreadsheet workbook (`.xlsx`):
  * 1. `G702 Summary` — cross-sheet live formulas referencing `G703 Continuation` + Alternates schedule
- * 2. `G703 Continuation` — per-row `Balance to Finish` & `Retainage` formulas + `=SUM(...)` totals
+ * 2. `G703 Continuation` — per-row `Work Completed`, `Stored Materials`, `Balance to Finish`, & `Retainage` formulas + `=SUM(...)` totals
  * 3. `5D Cost Split` — CSI Labor / Material / Equipment / Subcontractor parameters & totals
  */
 export function buildAiaG702G703Xlsx(
@@ -442,6 +489,8 @@ export function buildAiaG702G703Xlsx(
       { t: "s", v: "Equipment", s: 1 },
       { t: "s", v: "Subcontractor", s: 1 },
       { t: "s", v: "Work Completed", s: 1 },
+      { t: "s", v: "Stored Materials", s: 1 },
+      { t: "s", v: "% Complete", s: 1 },
       { t: "s", v: "Balance to Finish", s: 1 },
       { t: "s", v: `Retainage (${schedule.retainagePct}%)`, s: 1 },
     ],
@@ -451,6 +500,7 @@ export function buildAiaG702G703Xlsx(
   for (let i = 0; i < schedule.rows.length; i++) {
     const r = schedule.rows[i]!;
     const rowNum = firstDataRow + i;
+    const workOnly = round2(Math.max(0, r.workCompleted - r.storedMaterials));
     g703Rows.push([
       { t: "s", v: r.itemNo },
       { t: "s", v: r.csiCode },
@@ -460,15 +510,22 @@ export function buildAiaG702G703Xlsx(
       { t: "n", v: r.materialCost, s: 2 },
       { t: "n", v: r.equipmentCost, s: 2 },
       { t: "n", v: r.subCost, s: 2 },
-      { t: "n", v: r.workCompleted, s: 2 },
-      { t: "f", f: `D${rowNum}-I${rowNum}`, v: r.balanceToFinish, s: 2 },
-      { t: "f", f: `ROUND(D${rowNum}*${retRate.toFixed(4)},2)`, v: r.retainage, s: 2 },
+      { t: "n", v: workOnly, s: 2 },
+      { t: "n", v: r.storedMaterials, s: 2 },
+      { t: "f", f: `IF(D${rowNum}>0,ROUND((I${rowNum}+J${rowNum})/D${rowNum}*100,1),0)`, v: r.percentComplete },
+      { t: "f", f: `MAX(0,D${rowNum}-I${rowNum}-J${rowNum})`, v: r.balanceToFinish, s: 2 },
+      { t: "f", f: `ROUND(IF((I${rowNum}+J${rowNum})>0,(I${rowNum}+J${rowNum}),D${rowNum})*${retRate.toFixed(4)},2)`, v: r.retainage, s: 2 },
     ]);
   }
   const lastDataRow = Math.max(firstDataRow, firstDataRow + schedule.rows.length - 1);
   const totalRow = g703Rows.length + 1;
   const sumFormula = (col: string) =>
     schedule.rows.length > 0 ? `SUM(${col}${firstDataRow}:${col}${lastDataRow})` : "0";
+  const totalWorkOnly = round2(Math.max(0, schedule.totalWorkCompleted - schedule.totalStoredMaterials));
+  const overallPct =
+    schedule.totalScheduledValue > 0
+      ? round2((schedule.totalWorkCompleted / schedule.totalScheduledValue) * 100)
+      : 0;
 
   g703Rows.push([
     { t: "s", v: "TOTAL", s: 1 },
@@ -479,9 +536,11 @@ export function buildAiaG702G703Xlsx(
     { t: "f", f: sumFormula("F"), v: schedule.totalMaterial, s: 3 },
     { t: "f", f: sumFormula("G"), v: schedule.totalEquipment, s: 3 },
     { t: "f", f: sumFormula("H"), v: schedule.totalSub, s: 3 },
-    { t: "f", f: sumFormula("I"), v: 0, s: 3 },
-    { t: "f", f: sumFormula("J"), v: schedule.totalScheduledValue, s: 3 },
-    { t: "f", f: sumFormula("K"), v: schedule.totalRetainage, s: 3 },
+    { t: "f", f: sumFormula("I"), v: totalWorkOnly, s: 3 },
+    { t: "f", f: sumFormula("J"), v: schedule.totalStoredMaterials, s: 3 },
+    { t: "f", f: `IF(D${totalRow}>0,ROUND((I${totalRow}+J${totalRow})/D${totalRow}*100,1),0)`, v: overallPct, s: 1 },
+    { t: "f", f: sumFormula("L"), v: schedule.totalBalanceToFinish, s: 3 },
+    { t: "f", f: sumFormula("M"), v: schedule.totalRetainage, s: 3 },
   ]);
 
   const g702Rows: XCell[][] = [
@@ -490,9 +549,9 @@ export function buildAiaG702G703Xlsx(
     [{ t: "s", v: "Regional Cost Factor" }, { t: "n", v: schedule.regionalFactor }],
     [{ t: "s", v: "Retainage %" }, { t: "n", v: schedule.retainagePct }],
     [{ t: "s", v: "1. Original Contract Sum (Base Bid)", s: 1 }, { t: "f", f: `'G703 Continuation'!D${totalRow}`, v: schedule.totalScheduledValue, s: 3 }],
-    [{ t: "s", v: "2. Total Completed & Stored to Date" }, { t: "f", f: `'G703 Continuation'!I${totalRow}`, v: 0, s: 2 }],
-    [{ t: "s", v: "3. Total Retainage" }, { t: "f", f: `'G703 Continuation'!K${totalRow}`, v: schedule.totalRetainage, s: 2 }],
-    [{ t: "s", v: "4. Balance to Finish (Including Retainage)", s: 1 }, { t: "f", f: "B5-B6", v: schedule.totalScheduledValue, s: 3 }],
+    [{ t: "s", v: "2. Total Completed & Stored to Date" }, { t: "f", f: `'G703 Continuation'!I${totalRow}+'G703 Continuation'!J${totalRow}`, v: schedule.totalWorkCompleted, s: 2 }],
+    [{ t: "s", v: "3. Total Retainage" }, { t: "f", f: `'G703 Continuation'!M${totalRow}`, v: schedule.totalRetainage, s: 2 }],
+    [{ t: "s", v: "4. Balance to Finish (Including Retainage)", s: 1 }, { t: "f", f: "B5-B6", v: schedule.totalBalanceToFinish, s: 3 }],
   ];
   if (opts.alternates && opts.alternates.length > 0) {
     g702Rows.push([{ t: "s", v: "" }, { t: "s", v: "" }]);
@@ -514,7 +573,7 @@ export function buildAiaG702G703Xlsx(
 
   const sheets = [
     { name: "G702 Summary", partPath: "xl/worksheets/sheet1.xml", relTarget: "worksheets/sheet1.xml", rId: "rId1", sheetId: 1, xml: buildWorksheetXml(g702Rows, [44, 24]) },
-    { name: "G703 Continuation", partPath: "xl/worksheets/sheet2.xml", relTarget: "worksheets/sheet2.xml", rId: "rId2", sheetId: 2, xml: buildWorksheetXml(g703Rows, [10, 12, 38, 16, 14, 14, 14, 14, 16, 16, 16]) },
+    { name: "G703 Continuation", partPath: "xl/worksheets/sheet2.xml", relTarget: "worksheets/sheet2.xml", rId: "rId2", sheetId: 2, xml: buildWorksheetXml(g703Rows, [10, 12, 38, 16, 14, 14, 14, 14, 16, 16, 12, 16, 16]) },
     { name: "5D Cost Split", partPath: "xl/worksheets/sheet3.xml", relTarget: "worksheets/sheet3.xml", rId: "rId3", sheetId: 3, xml: buildWorksheetXml(splitRows, [24, 18, 12]) },
   ];
 

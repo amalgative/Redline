@@ -68,16 +68,60 @@ jobs:
           key: cargo-macos-${{ matrix.arch }}-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}
           restore-keys: cargo-macos-${{ matrix.arch }}-${{ runner.os }}-
 
+      - name: Cache staged macOS OCR sidecar
+        id: ocr-cache
+        uses: actions/cache@v6
+        with:
+          path: src-tauri/binaries
+          key: ocr-sidecar-macos-${{ matrix.arch }}-5.5.2-v1
+
       - name: Install Tesseract
+        if: steps.ocr-cache.outputs.cache-hit != 'true'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
         run: |
-          brew install tesseract
+          set -euo pipefail
+          if [ "${{ matrix.arch }}" = "aarch64" ]; then
+            brew install tesseract
+          else
+            # Homebrew discontinued x86_64 Sequoia bottles for tesseract/icu4c/pango/cairo;
+            # use leptonica's prebuilt Intel bottle and compile tesseract runtime-only (no training tools).
+            brew install leptonica
+            command -v cmake >/dev/null 2>&1 || brew install cmake
+            command -v pkg-config >/dev/null 2>&1 || brew install pkgconf
+            curl -fsSL https://github.com/tesseract-ocr/tesseract/archive/refs/tags/5.5.2.tar.gz -o "$RUNNER_TEMP/tesseract.tar.gz"
+            tar -xzf "$RUNNER_TEMP/tesseract.tar.gz" -C "$RUNNER_TEMP"
+            PKG_CONFIG_PATH="/usr/local/lib/pkgconfig:/usr/local/opt/leptonica/lib/pkgconfig:${PKG_CONFIG_PATH:-}" \
+            cmake -S "$RUNNER_TEMP/tesseract-5.5.2" -B "$RUNNER_TEMP/tesseract-build" \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+              -DCMAKE_INSTALL_PREFIX=/usr/local \
+              -DCMAKE_INSTALL_RPATH=/usr/local/lib \
+              -DBUILD_TRAINING_TOOLS=OFF \
+              -DBUILD_TESTS=OFF \
+              -DDISABLE_ARCHIVE=ON \
+              -DDISABLE_CURL=ON \
+              -DOPENMP_BUILD=OFF
+            cmake --build "$RUNNER_TEMP/tesseract-build" -j"$(sysctl -n hw.ncpu)"
+            sudo cmake --install "$RUNNER_TEMP/tesseract-build"
+            sudo mkdir -p /usr/local/share/tessdata
+            sudo curl -fsSL https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata \
+              -o /usr/local/share/tessdata/eng.traineddata
+          fi
           which tesseract
           tesseract --version
 
       - run: npm ci
 
       - name: Stage and verify the OCR sidecar
-        run: npm run ocr:sidecar
+        run: |
+          if [ "${{ steps.ocr-cache.outputs.cache-hit }}" = "true" ]; then
+            node tools/ocr-sidecar.mjs --verify --target "${{ matrix.target }}"
+          else
+            npm run ocr:sidecar
+          fi
 
       - name: Build the unsigned macOS bundles
         env:

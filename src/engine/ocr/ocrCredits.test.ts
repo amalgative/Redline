@@ -275,6 +275,25 @@ test("⛔⛔ it refuses an EMPTY or half-written directory — the bundler would
   assert.match(packageLicenceRefusal({ ...OK, files: ["SOURCE-OFFER.txt", "a.LICENSE"] }), /has no INDEX\.tsv/);
 });
 
+test("⚠⚠ Ubuntu 24.04 ARM64 OCR sidecar transitive libraries are credited", () => {
+  assert.deepEqual(
+    uncredited(
+      [
+        "libgmp.so.10",
+        "libgnutls.so.30",
+        "libhogweed.so.6",
+        "libp11-kit.so.0",
+        "librtmp.so.1",
+        "libtasn1.so.6",
+        "tesseract-aarch64-unknown-linux-gnu",
+        "eng.traineddata",
+      ],
+      VENDORED,
+    ),
+    [],
+  );
+});
+
 test("⚠⚠ it refuses a STALE directory — right-looking files about the wrong bytes", () => {
   const stale = packageLicenceRefusal({ ...OK, libNewestMs: 5000, licNewestMs: 2000 });
   assert.match(stale, /is NEWER than/);
