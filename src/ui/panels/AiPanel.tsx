@@ -199,6 +199,9 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
   const applyLegendProposalsToMyTools = useAiPanelStore((s) => s.applyLegendProposalsToMyTools);
   const autoRoomProposals = useAiPanelStore((s) => s.autoRoomProposals);
   const autoRoomBusy = useAiPanelStore((s) => s.autoRoomBusy);
+  const autoRoomGapClose = useAiPanelStore((s) => s.autoRoomGapClose);
+  const setAutoRoomGapClose = useAiPanelStore((s) => s.setAutoRoomGapClose);
+  const selectAutoRoomProposalsMode = useAiPanelStore((s) => s.selectAutoRoomProposalsMode);
   const setHoveredAutoRoomId = useAiPanelStore((s) => s.setHoveredAutoRoomId);
   const scanAutoRooms = useAiPanelStore((s) => s.scanAutoRooms);
   const toggleAutoRoomProposal = useAiPanelStore((s) => s.toggleAutoRoomProposal);
@@ -228,10 +231,66 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
   const vectorTraceMode = useAiPanelStore((s) => s.vectorTraceMode);
   const vectorTraceCandidates = useAiPanelStore((s) => s.vectorTraceCandidates);
   const vectorTraceBusy = useAiPanelStore((s) => s.vectorTraceBusy);
+  const calloutVectorFilter = useAiPanelStore((s) => s.calloutVectorFilter);
+  const setCalloutVectorFilter = useAiPanelStore((s) => s.setCalloutVectorFilter);
+  const calloutVectorSummaryMd = useAiPanelStore((s) => s.calloutVectorSummaryMd);
+  const autoTraceFromCallouts = useAiPanelStore((s) => s.autoTraceFromCallouts);
+  const scheduleAutoCountMd = useAiPanelStore((s) => s.scheduleAutoCountMd);
+  const runScheduleEquipmentAutoCount = useAiPanelStore((s) => s.runScheduleEquipmentAutoCount);
+  const alternatesRoomPivotMd = useAiPanelStore((s) => s.alternatesRoomPivotMd);
+  const runAlternatesAndRoomPivot = useAiPanelStore((s) => s.runAlternatesAndRoomPivot);
+  const submittalRegisterMd = useAiPanelStore((s) => s.submittalRegisterMd);
+  const runExtractSubmittalRegister = useAiPanelStore((s) => s.runExtractSubmittalRegister);
+  const syncSubmittalRegisterToSequence = useAiPanelStore((s) => s.syncSubmittalRegisterToSequence);
+  const guidedAutoTakeoffBusy = useAiPanelStore((s) => s.guidedAutoTakeoffBusy);
+  const lastAutoTakeoffSummary = useAiPanelStore((s) => s.lastAutoTakeoffSummary);
+  const lastAutoTakeoffMarkupIds = useAiPanelStore((s) => s.lastAutoTakeoffMarkupIds);
+  const runGuidedSheetAutoTakeoff = useAiPanelStore((s) => s.runGuidedSheetAutoTakeoff);
+  const undoLastAutoTakeoff = useAiPanelStore((s) => s.undoLastAutoTakeoff);
+  const clearTradeResult = useAiPanelStore((s) => s.clearTradeResult);
+  const tradeResultsRef = useRef<HTMLDivElement | null>(null);
+  const vectorTraceArmed = useAiPanelStore((s) => s.vectorTraceArmed);
   const setVectorTraceMode = useAiPanelStore((s) => s.setVectorTraceMode);
+  const setVectorTraceArmed = useAiPanelStore((s) => s.setVectorTraceArmed);
   const scanVectorTraceCandidates = useAiPanelStore((s) => s.scanVectorTraceCandidates);
   const applyVectorTraceCandidate = useAiPanelStore((s) => s.applyVectorTraceCandidate);
   const clearVectorTraceCandidates = useAiPanelStore((s) => s.clearVectorTraceCandidates);
+  const mepNetworkSummaryMd = useAiPanelStore((s) => s.mepNetworkSummaryMd);
+  const detectMepFittingsAndRisers = useAiPanelStore((s) => s.detectMepFittingsAndRisers);
+  const syncSovToSequence = useAiPanelStore((s) => s.syncSovToSequence);
+  const syncBidLevelingToSequence = useAiPanelStore((s) => s.syncBidLevelingToSequence);
+  const pullRateBookFromSequence = useAiPanelStore((s) => s.pullRateBookFromSequence);
+  const bidInviteCsiFilter = useAiPanelStore((s) => s.bidInviteCsiFilter);
+  const setBidInviteCsiFilter = useAiPanelStore((s) => s.setBidInviteCsiFilter);
+  const exportTradeBidInviteZipBytes = useAiPanelStore((s) => s.exportTradeBidInviteZipBytes);
+  const exportRevisionVisualBinderPdfBytes = useAiPanelStore((s) => s.exportRevisionVisualBinderPdfBytes);
+  const exportRevisionChangeOrderXlsxBytes = useAiPanelStore((s) => s.exportRevisionChangeOrderXlsxBytes);
+  const pullPayAppFromSequence = useAiPanelStore((s) => s.pullPayAppFromSequence);
+  const pullAwardsFromSequence = useAiPanelStore((s) => s.pullAwardsFromSequence);
+  const earthworkSummaryMd = useAiPanelStore((s) => s.earthworkSummaryMd);
+  const runEarthworkAndSlopeTakeoff = useAiPanelStore((s) => s.runEarthworkAndSlopeTakeoff);
+  const scheduleTakeoffMd = useAiPanelStore((s) => s.scheduleTakeoffMd);
+  const runScheduleDrivenRoomTakeoff = useAiPanelStore((s) => s.runScheduleDrivenRoomTakeoff);
+  const typicalMultipliers = useAiPanelStore((s) => s.typicalMultipliers);
+  const scanTypicalMultipliers = useAiPanelStore((s) => s.scanTypicalMultipliers);
+  const setTypicalMultiplierValue = useAiPanelStore((s) => s.setTypicalMultiplierValue);
+  const applyTypicalMultipliers = useAiPanelStore((s) => s.applyTypicalMultipliers);
+  const clearTypicalMultipliers = useAiPanelStore((s) => s.clearTypicalMultipliers);
+  const exportTradeTakeoffPlanPdfBytes = useAiPanelStore((s) => s.exportTradeTakeoffPlanPdfBytes);
+  const carbon6dMd = useAiPanelStore((s) => s.carbon6dMd);
+  const lowCarbonAlternate = useAiPanelStore((s) => s.lowCarbonAlternate);
+  const setLowCarbonAlternate = useAiPanelStore((s) => s.setLowCarbonAlternate);
+  const runCarbon6dRollup = useAiPanelStore((s) => s.runCarbon6dRollup);
+  const exportCarbon6dXlsxBytes = useAiPanelStore((s) => s.exportCarbon6dXlsxBytes);
+  const syncCarbon6dToSequence = useAiPanelStore((s) => s.syncCarbon6dToSequence);
+  const structuralSummaryMd = useAiPanelStore((s) => s.structuralSummaryMd);
+  const runStructuralTakeoff = useAiPanelStore((s) => s.runStructuralTakeoff);
+  const exportSetMaster5dXlsxBytes = useAiPanelStore((s) => s.exportSetMaster5dXlsxBytes);
+  const exportPreconTurnoverZipBytes = useAiPanelStore((s) => s.exportPreconTurnoverZipBytes);
+  const takeoffStageFilter = useAiPanelStore((s) => s.takeoffStageFilter);
+  const setTakeoffStageFilter = useAiPanelStore((s) => s.setTakeoffStageFilter);
+  const showStage = (stage: "scaleQa" | "autoTakeoff" | "bim5d6d" | "bidsRevs") =>
+    takeoffStageFilter === "all" || takeoffStageFilter === stage;
   const subQuotes = useAiPanelStore((s) => s.subQuotes);
   const bidLeveling = useAiPanelStore((s) => s.bidLeveling);
   const bidLevelingMd = useAiPanelStore((s) => s.bidLevelingMd);
@@ -901,7 +960,93 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
             </div>
           )}
 
+          {/* Workflow Stage Filter Bar (sticky at top of Takeoff tab) */}
+          <div
+            data-testid="ai-takeoff-stage-bar"
+            style={{
+              position: "sticky",
+              top: 0,
+              zIndex: 2,
+              background: "var(--surface)",
+              paddingTop: 4,
+              paddingBottom: 6,
+              borderBottom: "1px solid var(--border)",
+            }}
+          >
+            <div className="pnl-row-wrap">
+              {(
+                [
+                  { id: "all", label: "All" },
+                  { id: "scaleQa", label: "1. Scale & QA" },
+                  { id: "autoTakeoff", label: "2. Auto-Takeoff" },
+                  { id: "bim5d6d", label: "3. 5D/6D & BIM" },
+                  { id: "bidsRevs", label: "4. Bids & Revs" },
+                ] as const
+              ).map((st) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  className={takeoffStageFilter === st.id ? "pnl-btn pnl-btn--sm" : "ai-chip"}
+                  data-testid={`ai-stage-${st.id}`}
+                  onClick={() => setTakeoffStageFilter(st.id)}
+                >
+                  {st.label}
+                </button>
+              ))}
+            </div>
+            <div style={{ display: "flex", gap: 4, marginTop: 4, alignItems: "center" }}>
+              <button
+                type="button"
+                className="pnl-btn pnl-btn--sm"
+                data-testid="ai-guided-takeoff-btn"
+                disabled={!hasDoc || guidedAutoTakeoffBusy}
+                title="Detect sheet discipline (Arch/Struct/MEP/Civil) and run the matching Auto-Takeoff pipeline in 1 click"
+                style={{ flex: "1 1 auto" }}
+                onClick={() => {
+                  void runGuidedSheetAutoTakeoff().then((r) => {
+                    flashCiteNotice(`Auto-Takeoff: ${r.summary}`);
+                  });
+                }}
+              >
+                {guidedAutoTakeoffBusy ? "Running Auto-Takeoff…" : "Auto-Takeoff This Sheet"}
+              </button>
+            </div>
+            {lastAutoTakeoffSummary && (
+              <div
+                data-testid="ai-last-autotakeoff-bar"
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 4,
+                  marginTop: 4,
+                  fontSize: "0.8em",
+                  color: "var(--text-muted)",
+                }}
+              >
+                <span style={{ flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {lastAutoTakeoffSummary}
+                </span>
+                {lastAutoTakeoffMarkupIds.length > 0 && (
+                  <button
+                    type="button"
+                    className="pnl-head-btn"
+                    onClick={() => {
+                      const doc = useDocumentsStore.getState().getActive();
+                      if (doc) useSceneStore.getState().setSelection(doc.id, lastAutoTakeoffMarkupIds);
+                    }}
+                  >
+                    Select ({lastAutoTakeoffMarkupIds.length})
+                  </button>
+                )}
+                <button type="button" className="pnl-head-btn" onClick={undoLastAutoTakeoff}>
+                  Undo
+                </button>
+              </div>
+            )}
+          </div>
+
           {/* 1. Sheet Scale Card */}
+          {showStage("scaleQa") && (
           <div data-testid="ai-takeoff-scale-card" style={CARD_STYLE}>
             <div className="pnl-subhead">
               <span>Sheet Scale</span>
@@ -1064,8 +1209,10 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
               </div>
             )}
           </div>
+          )}
 
           {/* 2. Pre-Bid Takeoff QA Card */}
+          {showStage("scaleQa") && (
           <div data-testid="ai-takeoff-qa-card" style={CARD_STYLE}>
             <div className="pnl-subhead">
               <span>Pre-Bid Takeoff QA</span>
@@ -1161,8 +1308,10 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
               </p>
             )}
           </div>
+          )}
 
           {/* 3. Schedule / Takeoff Reconcile Card */}
+          {showStage("scaleQa") && (
           <div data-testid="ai-takeoff-reconcile-card" style={CARD_STYLE}>
             <div className="pnl-subhead">
               <span>Schedule / Takeoff</span>
@@ -1214,8 +1363,10 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
               </p>
             )}
           </div>
+          )}
 
           {/* 4. Bid Breakdown Card */}
+          {showStage("bim5d6d") && (
           <div data-testid="ai-bid-bar" style={CARD_STYLE}>
             <div className="pnl-subhead">
               <span>Bid Breakdown</span>
@@ -1316,8 +1467,10 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
               </p>
             )}
           </div>
+          )}
 
           {/* 5. Revision & Addendum Autopilot Card */}
+          {showStage("bidsRevs") && (
           <div data-testid="ai-takeoff-revision-card" style={CARD_STYLE}>
             <div className="pnl-subhead">
               <span>Revision &amp; Addendum</span>
@@ -1463,6 +1616,62 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
                     <button
                       type="button"
                       className="pnl-btn2 pnl-btn2--sm"
+                      data-testid="ai-rev-visual-pdf"
+                      title={tr("ai.revVisualPdfTitle")}
+                      onClick={() => {
+                        void exportRevisionVisualBinderPdfBytes().then(async (bytes) => {
+                          if (!bytes) return;
+                          const dest = await pickSaveAnyFile("addendum-visual-co-binder.pdf");
+                          if (dest) {
+                            await writeFileBytes(dest, bytes);
+                            flashCiteNotice("Exported Executive Revision Visual CO Binder (PDF).");
+                          } else if (typeof document !== "undefined") {
+                            const blob = new Blob([bytes.buffer as ArrayBuffer], { type: "application/pdf" });
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement("a");
+                            a.href = url;
+                            a.download = "addendum-visual-co-binder.pdf";
+                            a.click();
+                            URL.revokeObjectURL(url);
+                            flashCiteNotice("Downloaded Executive Revision Visual CO Binder (PDF).");
+                          }
+                        });
+                      }}
+                    >
+                      Visual CO PDF
+                    </button>
+                    <button
+                      type="button"
+                      className="pnl-btn2 pnl-btn2--sm"
+                      data-testid="ai-rev-co-xlsx"
+                      title={tr("ai.revCoXlsxTitle")}
+                      onClick={() => {
+                        void exportRevisionChangeOrderXlsxBytes().then(async (bytes) => {
+                          if (!bytes) return;
+                          const dest = await pickSaveAnyFile("addendum-change-order.xlsx");
+                          if (dest) {
+                            await writeFileBytes(dest, bytes);
+                            flashCiteNotice("Exported Change-Order Delta spreadsheet workbook (.xlsx).");
+                          } else if (typeof document !== "undefined") {
+                            const blob = new Blob([bytes.buffer as ArrayBuffer], {
+                              type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            });
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement("a");
+                            a.href = url;
+                            a.download = "addendum-change-order.xlsx";
+                            a.click();
+                            URL.revokeObjectURL(url);
+                            flashCiteNotice("Downloaded Change-Order Delta spreadsheet workbook (.xlsx).");
+                          }
+                        });
+                      }}
+                    >
+                      CO .xlsx
+                    </button>
+                    <button
+                      type="button"
+                      className="pnl-btn2 pnl-btn2--sm"
                       title={tr("ai.copyTitle")}
                       onClick={() => {
                         void navigator.clipboard?.writeText(revisionImpactMd);
@@ -1510,8 +1719,10 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
               </p>
             )}
           </div>
+          )}
 
           {/* 6. Assemblies Builder & Auto-Assign Card */}
+          {showStage("bim5d6d") && (
           <div data-testid="ai-takeoff-assemblies-card" style={CARD_STYLE}>
             <div className="pnl-subhead">
               <span>Assemblies</span>
@@ -1601,8 +1812,10 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
               </div>
             )}
           </div>
+          )}
 
           {/* 7. Legend -> My Tools & Auto-Count Card */}
+          {showStage("autoTakeoff") && (
           <div data-testid="ai-takeoff-legend-card" style={CARD_STYLE}>
             <div className="pnl-subhead">
               <span>Legend &amp; Auto-Count</span>
@@ -1785,8 +1998,10 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
               </div>
             )}
           </div>
+          )}
 
           {/* 8. Full-Floor Auto-Room & Wall Takeoff Card (Track 1 & Track 2) */}
+          {showStage("autoTakeoff") && (
           <div data-testid="ai-auto-room-card" style={CARD_STYLE}>
             <div className="pnl-subhead">
               <span>Auto-Room &amp; Wall Takeoff</span>
@@ -1801,7 +2016,20 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
                 </button>
               )}
             </div>
-            <div className="pnl-btnrow">
+            <div className="pnl-btnrow pnl-btnrow--wrap">
+              <span style={{ flex: "1 1 92px", minWidth: 82 }}>
+                <Select
+                  className="pnl-input"
+                  ariaLabel="Doorway gap-close sensitivity"
+                  value={String(autoRoomGapClose)}
+                  onChange={(v) => setAutoRoomGapClose((Number(v) === 7 ? 7 : Number(v) === 4 ? 4 : 2) as 2 | 4 | 7)}
+                  options={[
+                    { value: "2", label: "Gap: Tight (2px)" },
+                    { value: "4", label: "Gap: Std (4px)" },
+                    { value: "7", label: "Gap: Wide (7px)" },
+                  ]}
+                />
+              </span>
               <button
                 type="button"
                 className="pnl-btn2"
@@ -1812,7 +2040,85 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
               >
                 {autoRoomBusy ? "Scanning Rooms…" : "Scan Floor Plan Rooms"}
               </button>
+              <button
+                type="button"
+                className="pnl-btn2"
+                data-testid="ai-finish-schedule-apply"
+                disabled={!hasDoc}
+                title={tr("ai.finishScheduleApplyTitle")}
+                onClick={() => {
+                  void runScheduleDrivenRoomTakeoff().then((r) => {
+                    flashCiteNotice(`Matched ${r.roomsMatched} room${r.roomsMatched === 1 ? "" : "s"}, created ${r.markupsCreated} finish takeoff${r.markupsCreated === 1 ? "" : "s"}.`);
+                  });
+                }}
+              >
+                Apply Finish Schedule
+              </button>
+              <button
+                type="button"
+                className="pnl-btn2"
+                data-testid="ai-typical-detect-btn"
+                disabled={!hasDoc}
+                title={tr("ai.typicalDetectTitle")}
+                onClick={() => {
+                  void scanTypicalMultipliers().then((n) => {
+                    flashCiteNotice(
+                      n > 0
+                        ? `Detected ${n} Typical-Floor / Unit multiplier${n === 1 ? "" : "s"}.`
+                        : "No Typical-Floor or repeating Unit-Type multipliers detected.",
+                    );
+                  });
+                }}
+              >
+                Detect Typical ×
+              </button>
             </div>
+            {scheduleTakeoffMd && (
+              <AiMarkdown
+                text={scheduleTakeoffMd}
+                onCite={handleCite}
+                onClear={() => clearTradeResult("scheduleFinish")}
+              />
+            )}
+            {typicalMultipliers.length > 0 && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 4, paddingTop: 4, borderTop: "1px solid var(--border)" }}>
+                <div className="pnl-subhead">
+                  <span>Typical Floors &amp; Units</span>
+                  <button type="button" className="pnl-head-btn" onClick={clearTypicalMultipliers}>×</button>
+                </div>
+                {typicalMultipliers.slice(0, 8).map((tm) => (
+                  <div key={tm.id} className="pnl-row-wrap" style={{ fontSize: "0.84em", minWidth: 0 }}>
+                    <span style={{ flex: "1 1 auto", minWidth: 0, overflowWrap: "anywhere" }}>{tm.label}</span>
+                    <label style={{ display: "inline-flex", alignItems: "center", gap: 3, flex: "0 0 64px" }}>
+                      <span>×</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={500}
+                        className="pnl-input"
+                        aria-label={tr("ai.typicalMultAria")}
+                        value={tm.multiplier}
+                        onChange={(e) => setTypicalMultiplierValue(tm.id, Number(e.target.value))}
+                      />
+                    </label>
+                  </div>
+                ))}
+                <div className="pnl-btnrow">
+                  <button
+                    type="button"
+                    className="pnl-btn pnl-btn--sm"
+                    data-testid="ai-typical-apply-btn"
+                    title={tr("ai.typicalApplyTitle")}
+                    onClick={() => {
+                      applyTypicalMultipliers();
+                      flashCiteNotice("Applied Typical-Floor / Unit multipliers to takeoff markups.");
+                    }}
+                  >
+                    Apply × Multipliers
+                  </button>
+                </div>
+              </div>
+            )}
             {autoRoomProposals.length > 0 ? (
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                 <div className="pnl-row-wrap" style={{ fontSize: "0.85em" }}>
@@ -1828,6 +2134,17 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
                     <input type="checkbox" checked={autoRoomWalls} onChange={(e) => setAutoRoomWalls(e.target.checked)} />
                     Walls (LF)
                   </label>
+                </div>
+                <div className="pnl-row-wrap">
+                  <button type="button" className="ai-chip" onClick={() => selectAutoRoomProposalsMode("named")}>
+                    Named Only
+                  </button>
+                  <button type="button" className="ai-chip" onClick={() => selectAutoRoomProposalsMode("all")}>
+                    All ({autoRoomProposals.length})
+                  </button>
+                  <button type="button" className="ai-chip" onClick={() => selectAutoRoomProposalsMode("none")}>
+                    None
+                  </button>
                 </div>
                 {autoRoomProposals.slice(0, 12).map((rm) => (
                   <label
@@ -1883,8 +2200,10 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
               </p>
             )}
           </div>
+          )}
 
           {/* 9. 2D / 3D BIM Reconciliation & 5D Bid Workbook Card (Track 3) */}
+          {showStage("bim5d6d") && (
           <div data-testid="ai-bim-5d-card" style={CARD_STYLE}>
             <div className="pnl-subhead">
               <span>2D / 3D &amp; 5D Bid Workbook</span>
@@ -1966,7 +2285,229 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
               >
                 G703 SOV CSV
               </button>
+              <button
+                type="button"
+                className="pnl-btn2"
+                data-testid="ai-sync-sequence-sov"
+                disabled={!hasDoc}
+                title={tr("ai.syncSequenceSovTitle")}
+                onClick={() => void syncSovToSequence().then((r) => flashCiteNotice(r.message))}
+              >
+                Sync Sequence SOV
+              </button>
+              <button
+                type="button"
+                className="pnl-btn2"
+                data-testid="ai-pull-sequence-rates"
+                title={tr("ai.pullSequenceRatesTitle")}
+                onClick={() => void pullRateBookFromSequence().then((r) => flashCiteNotice(r.message))}
+              >
+                Pull Sequence Rates
+              </button>
+              <button
+                type="button"
+                className="pnl-btn2"
+                data-testid="ai-pull-sequence-payapp"
+                disabled={!hasDoc}
+                title={tr("ai.pullSequencePayAppTitle")}
+                onClick={() => void pullPayAppFromSequence().then((r) => flashCiteNotice(r.message))}
+              >
+                Pull Pay-App
+              </button>
+              <button
+                type="button"
+                className="pnl-btn2"
+                data-testid="ai-export-takeoff-plan-pdf"
+                disabled={!hasDoc}
+                title={tr("ai.exportTakeoffPlanPdfTitle")}
+                onClick={() => {
+                  void exportTradeTakeoffPlanPdfBytes().then(async (res) => {
+                    if (!res) return;
+                    const dest = await pickSaveAnyFile(res.filename);
+                    if (dest) {
+                      await writeFileBytes(dest, res.pdfBytes);
+                      flashCiteNotice(`Exported Takeoff Plan PDF (${res.stampedSheetCount} sheet${res.stampedSheetCount === 1 ? "" : "s"}, ${res.legendRowCount} legend rows).`);
+                    } else if (typeof document !== "undefined") {
+                      const blob = new Blob([res.pdfBytes.buffer as ArrayBuffer], { type: "application/pdf" });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement("a");
+                      a.href = url;
+                      a.download = res.filename;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                      flashCiteNotice(`Downloaded Takeoff Plan PDF (${res.stampedSheetCount} sheet${res.stampedSheetCount === 1 ? "" : "s"}).`);
+                    }
+                  });
+                }}
+              >
+                Takeoff Plan PDF
+              </button>
+              <button
+                type="button"
+                className="pnl-btn2"
+                data-testid="ai-carbon-6d-run"
+                disabled={!hasDoc}
+                title={tr("ai.carbon6dRunTitle")}
+                onClick={() => void runCarbon6dRollup().then((r) => flashCiteNotice(`6D Embodied Carbon: ${r.totalTCo2e.toFixed(2)} tCO2e.`))}
+              >
+                6D Carbon Audit
+              </button>
+              <button
+                type="button"
+                className="pnl-btn2"
+                data-testid="ai-carbon-6d-xlsx"
+                disabled={!hasDoc}
+                title={tr("ai.carbon6dXlsxTitle")}
+                onClick={() => {
+                  void exportCarbon6dXlsxBytes().then(async (bytes) => {
+                    if (!bytes) return;
+                    const dest = await pickSaveAnyFile("uniformat-6d-carbon.xlsx");
+                    if (dest) {
+                      await writeFileBytes(dest, bytes);
+                      flashCiteNotice("Exported UNIFORMAT II 6D Carbon spreadsheet workbook (.xlsx).");
+                    } else if (typeof document !== "undefined") {
+                      const blob = new Blob([bytes.buffer as ArrayBuffer], {
+                        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                      });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement("a");
+                      a.href = url;
+                      a.download = "uniformat-6d-carbon.xlsx";
+                      a.click();
+                      URL.revokeObjectURL(url);
+                      flashCiteNotice("Downloaded UNIFORMAT II 6D Carbon spreadsheet workbook (.xlsx).");
+                    }
+                  });
+                }}
+              >
+                6D Carbon .xlsx
+              </button>
+              <button
+                type="button"
+                className="pnl-btn2"
+                data-testid="ai-sync-sequence-6d"
+                disabled={!hasDoc}
+                title={tr("ai.syncSequence6dTitle")}
+                onClick={() => void syncCarbon6dToSequence().then((r) => flashCiteNotice(r.message))}
+              >
+                Sync 6D Sequence
+              </button>
+              <button
+                type="button"
+                className="pnl-btn2"
+                data-testid="ai-set-master-xlsx"
+                disabled={!hasDoc}
+                title={tr("ai.setMasterXlsxTitle")}
+                onClick={() => {
+                  void exportSetMaster5dXlsxBytes().then(async (res) => {
+                    if (!res) return;
+                    const dest = await pickSaveAnyFile(res.filename);
+                    if (dest) {
+                      await writeFileBytes(dest, res.bytes);
+                      flashCiteNotice(`Exported Set Master 5D/6D workbook (${res.docCount} PDF${res.docCount === 1 ? "" : "s"}).`);
+                    } else if (typeof document !== "undefined") {
+                      const blob = new Blob([res.bytes.buffer as ArrayBuffer], {
+                        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                      });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement("a");
+                      a.href = url;
+                      a.download = res.filename;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                      flashCiteNotice(`Downloaded Set Master 5D/6D workbook (${res.docCount} PDFs).`);
+                    }
+                  });
+                }}
+              >
+                Set Master .xlsx
+              </button>
+              <button
+                type="button"
+                className="pnl-btn2"
+                data-testid="ai-precon-turnover-zip"
+                disabled={!hasDoc}
+                title={tr("ai.preconTurnoverZipTitle")}
+                onClick={() => {
+                  void exportPreconTurnoverZipBytes().then(async (res) => {
+                    if (!res) return;
+                    const dest = await pickSaveAnyFile(res.filename);
+                    if (dest) {
+                      await writeFileBytes(dest, res.zipBytes);
+                      flashCiteNotice(`Exported Precon Turnover .zip (${res.fileCount} deliverables).`);
+                    } else if (typeof document !== "undefined") {
+                      const blob = new Blob([res.zipBytes.buffer as ArrayBuffer], { type: "application/zip" });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement("a");
+                      a.href = url;
+                      a.download = res.filename;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                      flashCiteNotice(`Downloaded Precon Turnover .zip (${res.fileCount} deliverables).`);
+                    }
+                  });
+                }}
+              >
+                Turnover .zip
+              </button>
+              <button
+                type="button"
+                className="pnl-btn2"
+                data-testid="ai-alternates-room-pivot"
+                disabled={!hasDoc}
+                title="Compare Base Bid vs. Add/Deduct Alternates and Cost by Room / Space"
+                onClick={() => {
+                  void runAlternatesAndRoomPivot().then((r) => {
+                    flashCiteNotice(`Base/Alternates (${r.alternates}) & ${r.rooms} room${r.rooms === 1 ? "" : "s"} rolled up.`);
+                  });
+                }}
+              >
+                Alternates &amp; Rooms
+              </button>
+              <button
+                type="button"
+                className="pnl-btn2"
+                data-testid="ai-submittal-register-btn"
+                disabled={!hasDoc}
+                title="Extract CSI MasterFormat Submittal Register from spec & sheet notes"
+                onClick={() => {
+                  void runExtractSubmittalRegister().then((r) => {
+                    flashCiteNotice(`Extracted ${r.sections} CSI submittal section${r.sections === 1 ? "" : "s"} across ${r.divisions} division${r.divisions === 1 ? "" : "s"}.`);
+                  });
+                }}
+              >
+                Submittal Register
+              </button>
+              <button
+                type="button"
+                className="pnl-btn2"
+                data-testid="ai-submittal-sync-seq"
+                disabled={!hasDoc}
+                title="Push extracted CSI Submittal Register to Amalgative Sequence"
+                onClick={() => void syncSubmittalRegisterToSequence().then((r) => flashCiteNotice(r.message))}
+              >
+                Submittals → Sequence
+              </button>
             </div>
+            <div className="pnl-row-wrap" style={{ fontSize: "0.84em" }}>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                <input
+                  type="checkbox"
+                  checked={lowCarbonAlternate}
+                  onChange={(e) => setLowCarbonAlternate(e.target.checked)}
+                />
+                Low-Carbon Alternate (High-SCM / Recycled Steel)
+              </label>
+            </div>
+            {carbon6dMd && (
+              <AiMarkdown text={carbon6dMd} onCite={handleCite} onClear={() => clearTradeResult("carbon6d")} />
+            )}
+            {alternatesRoomPivotMd && (
+              <AiMarkdown text={alternatesRoomPivotMd} onCite={handleCite} onClear={() => clearTradeResult("alternates")} />
+            )}
+            {submittalRegisterMd && (
+              <AiMarkdown text={submittalRegisterMd} onCite={handleCite} onClear={() => clearTradeResult("submittals")} />
+            )}
             {/* Field Progress Walk & Pay-App % Complete Loop (Track 4) */}
             <div
               data-testid="ai-field-progress-row"
@@ -2100,8 +2641,10 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
               </p>
             )}
           </div>
+          )}
 
           {/* 10. Vector-Native Auto-Trace Takeoff Card (Leapfrog v2 Track 1) */}
+          {showStage("autoTakeoff") && (
           <div data-testid="ai-vector-trace-card" style={CARD_STYLE}>
             <div className="pnl-subhead">
               <span>Vector Auto-Trace</span>
@@ -2140,6 +2683,137 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
               >
                 {vectorTraceBusy ? "Tracing…" : "Scan Vector Runs"}
               </button>
+              <span style={{ flex: "1 1 92px", minWidth: 82 }}>
+                <Select
+                  className="pnl-input"
+                  ariaLabel="Callout trade filter"
+                  value={calloutVectorFilter}
+                  onChange={(v) =>
+                    setCalloutVectorFilter(
+                      v as "all" | "structural-steel" | "mep-duct" | "mep-pipe" | "roof-slope",
+                    )
+                  }
+                  options={[
+                    { value: "all", label: "Callouts: All" },
+                    { value: "structural-steel", label: "Steel (W/HSS)" },
+                    { value: "mep-duct", label: "HVAC Ducts" },
+                    { value: "mep-pipe", label: "Pipes" },
+                    { value: "roof-slope", label: "Roof Slopes" },
+                  ]}
+                />
+              </span>
+              <button
+                type="button"
+                className="pnl-btn2"
+                data-testid="ai-callout-vector-btn"
+                disabled={!hasDoc || vectorTraceBusy}
+                title="Snap structural steel (W/HSS), MEP duct/pipe, and roof slope callouts directly to underlying CAD vectors"
+                onClick={() => {
+                  void autoTraceFromCallouts().then((r) => {
+                    flashCiteNotice(`Auto-traced ${r.created} markup${r.created === 1 ? "" : "s"} from CAD callouts.`);
+                    tradeResultsRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                  });
+                }}
+              >
+                Auto-Trace Callouts
+              </button>
+              <button
+                type="button"
+                className={vectorTraceArmed ? "pnl-btn" : "pnl-btn2"}
+                data-testid="ai-vector-trace-pick"
+                disabled={!hasDoc}
+                title={tr("ai.vectorTracePickTitle")}
+                onClick={() => setVectorTraceArmed(!vectorTraceArmed)}
+              >
+                {vectorTraceArmed ? "Picking on Sheet" : "Pick on Sheet"}
+              </button>
+            </div>
+            <details className="pnl-collapsible" open>
+              <summary className="pnl-subhead">Specialty Trade Analyzers</summary>
+              <div className="pnl-btnrow pnl-btnrow--wrap">
+                <button
+                  type="button"
+                  className="pnl-btn2"
+                  data-testid="ai-schedule-autocount-btn"
+                  disabled={!hasDoc}
+                  title="Auto-count Door, Plumbing Fixture, and Mechanical Equipment schedule tags across the active floor plan"
+                  onClick={() => {
+                    void runScheduleEquipmentAutoCount().then((r) => {
+                      flashCiteNotice(`Auto-counted ${r.placed} tag${r.placed === 1 ? "" : "s"} across ${r.tagTypes} schedule type${r.tagTypes === 1 ? "" : "s"}.`);
+                      tradeResultsRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                    });
+                  }}
+                >
+                  Count Schedule Tags
+                </button>
+                <button
+                  type="button"
+                  className="pnl-btn2"
+                  data-testid="ai-mep-detect-btn"
+                  disabled={!hasDoc}
+                  title={tr("ai.mepDetectTitle")}
+                  onClick={() => {
+                    void detectMepFittingsAndRisers().then((r) => {
+                      flashCiteNotice(`Detected ${r.fittings} MEP fitting${r.fittings === 1 ? "" : "s"} & ${r.risers} riser${r.risers === 1 ? "" : "s"}.`);
+                      tradeResultsRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                    });
+                  }}
+                >
+                  MEP Fittings &amp; Risers
+                </button>
+                <button
+                  type="button"
+                  className="pnl-btn2"
+                  data-testid="ai-earthwork-slope-btn"
+                  disabled={!hasDoc}
+                  title={tr("ai.earthworkSlopeTitle")}
+                  onClick={() => {
+                    void runEarthworkAndSlopeTakeoff().then((r) => {
+                      flashCiteNotice(`Analyzed ${r.earthworkZones} grading zone${r.earthworkZones === 1 ? "" : "s"} & ${r.slopedRoofs} pitched roof${r.slopedRoofs === 1 ? "" : "s"}.`);
+                      tradeResultsRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                    });
+                  }}
+                >
+                  Cut/Fill &amp; Roof Slope
+                </button>
+                <button
+                  type="button"
+                  className="pnl-btn2"
+                  data-testid="ai-structural-takeoff-btn"
+                  disabled={!hasDoc}
+                  title={tr("ai.structuralTakeoffTitle")}
+                  onClick={() => {
+                    void runStructuralTakeoff().then((r) => {
+                      flashCiteNotice(`Structural: ${r.concreteCy.toFixed(1)} CY, ${r.rebarTons.toFixed(2)} T rebar, ${r.steelTons.toFixed(2)} T steel.`);
+                      tradeResultsRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                    });
+                  }}
+                >
+                  Concrete / Rebar / Steel
+                </button>
+              </div>
+            </details>
+            {vectorTraceArmed && (
+              <p className="hint">
+                Click any CAD line or room on the sheet to trace · Shift+Click to branch · Esc to exit.
+              </p>
+            )}
+            <div ref={tradeResultsRef}>
+              {calloutVectorSummaryMd && (
+                <AiMarkdown text={calloutVectorSummaryMd} onCite={handleCite} onClear={() => clearTradeResult("callout")} />
+              )}
+              {scheduleAutoCountMd && (
+                <AiMarkdown text={scheduleAutoCountMd} onCite={handleCite} onClear={() => clearTradeResult("scheduleCount")} />
+              )}
+              {mepNetworkSummaryMd && (
+                <AiMarkdown text={mepNetworkSummaryMd} onCite={handleCite} onClear={() => clearTradeResult("mep")} />
+              )}
+              {earthworkSummaryMd && (
+                <AiMarkdown text={earthworkSummaryMd} onCite={handleCite} onClear={() => clearTradeResult("earthwork")} />
+              )}
+              {structuralSummaryMd && (
+                <AiMarkdown text={structuralSummaryMd} onCite={handleCite} onClear={() => clearTradeResult("structural")} />
+              )}
             </div>
             {vectorTraceCandidates.length > 0 ? (
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
@@ -2169,8 +2843,10 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
               </p>
             )}
           </div>
+          )}
 
           {/* 11. Subcontractor Bid Leveling Matrix Card (Leapfrog v2 Track 3) */}
+          {showStage("bidsRevs") && (
           <div data-testid="ai-bid-leveling-card" style={CARD_STYLE}>
             <div className="pnl-subhead">
               <span>Subcontractor Bid Leveling</span>
@@ -2247,6 +2923,67 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
               >
                 Leveling .xlsx
               </button>
+              <button
+                type="button"
+                className="pnl-btn2"
+                data-testid="ai-bid-leveling-sequence"
+                disabled={!hasDoc || !bidLeveling}
+                title={tr("ai.bidLevelingSequenceTitle")}
+                onClick={() => void syncBidLevelingToSequence().then((r) => flashCiteNotice(r.message))}
+              >
+                Sync Sequence
+              </button>
+              <button
+                type="button"
+                className="pnl-btn2"
+                data-testid="ai-pull-sequence-awards"
+                disabled={!hasDoc}
+                title={tr("ai.pullSequenceAwardsTitle")}
+                onClick={() => void pullAwardsFromSequence().then((r) => flashCiteNotice(r.message))}
+              >
+                Pull Awards
+              </button>
+              <button
+                type="button"
+                className="pnl-btn2"
+                data-testid="ai-bid-invite-zip"
+                disabled={!hasDoc}
+                title={tr("ai.bidInviteZipTitle")}
+                onClick={() => {
+                  void exportTradeBidInviteZipBytes().then(async (res) => {
+                    if (!res) return;
+                    const dest = await pickSaveAnyFile(res.filename);
+                    if (dest) {
+                      await writeFileBytes(dest, res.zipBytes);
+                      flashCiteNotice(`Exported Bid Invite .zip (${res.sheetCount} sheet${res.sheetCount === 1 ? "" : "s"}, ${res.lineCount} items).`);
+                    } else if (typeof document !== "undefined") {
+                      const blob = new Blob([res.zipBytes.buffer as ArrayBuffer], { type: "application/zip" });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement("a");
+                      a.href = url;
+                      a.download = res.filename;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                      flashCiteNotice(`Downloaded Bid Invite .zip (${res.sheetCount} sheet${res.sheetCount === 1 ? "" : "s"}).`);
+                    }
+                  });
+                }}
+              >
+                Bid Invite .zip
+              </button>
+            </div>
+            <div className="pnl-row-wrap" style={{ fontSize: "0.84em" }}>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 4, flex: "1 1 110px", minWidth: 96 }}>
+                <span>Invite CSI</span>
+                <input
+                  type="text"
+                  className="pnl-input"
+                  data-testid="ai-bid-invite-csi"
+                  value={bidInviteCsiFilter}
+                  onChange={(e) => setBidInviteCsiFilter(e.target.value)}
+                  placeholder="all or 09"
+                />
+              </label>
             </div>
             {subQuotes.length > 0 && (
               <div className="pnl-row-wrap" style={{ fontSize: "0.84em" }}>
@@ -2271,6 +3008,7 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
               </p>
             )}
           </div>
+          )}
           </div>
         </div>
       )}

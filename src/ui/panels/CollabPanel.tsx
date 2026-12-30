@@ -39,7 +39,17 @@ import { openHuddlesDialog } from "../huddles/huddlesDialogStore";
 import { currentHuddleSession, jumpToHuddleChatRef, openHuddleDocument, useHuddleStore } from "../huddleSession";
 import { BACKGROUND_CHECK_HINT } from "../huddles/huddlesModel";
 import { openPlanroomDialog } from "../planroom/planroomDialogStore";
-import { currentPlanroomSession, jumpToPlanroomChatRef, openPlanroomFile, refreshPlanroom, usePlanroomStore } from "../planroomSession";
+import { currentPlanroomSession, jumpToPlanroomChatRef, openPlanroomFile, refreshPlanroom, sendPlanroomChat, usePlanroomStore } from "../planroomSession";
+import { useCalibrationStore } from "../../state/calibrationStore";
+import { currentAuthor } from "../../state/authorStore";
+import { resolveAssemblies } from "../../engine/measure/assemblies";
+import {
+  STANDARD_BID_DIVISIONS,
+  analyzeBidDayDivisionBoard,
+  parseBidDayClaimsFromChat,
+  serializeBidDayClaimChatTag,
+  type BidDayDivisionClaim,
+} from "../../engine/measure/bidDayBoard";
 import { mayTakePlanroom } from "../../ipc/planroomProtocol";
 const HuddlesPanel = lazy(() =>
   import("../huddles/HuddlesPanel").then((m) => ({ default: m.HuddlesPanel })),
@@ -255,6 +265,57 @@ export function CollabPanel() {
   const [seqBusy, setSeqBusy] = useState(false);
   const [seqStatus, setSeqStatus] = useState<string | null>(null);
   const [seqError, setSeqError] = useState<string | null>(null);
+  const [bidClaimDiv, setBidClaimDiv] = useState<string>("09");
+  const [localBidClaims, setLocalBidClaims] = useState<BidDayDivisionClaim[]>(() => {
+    try {
+      const raw = localStorage.getItem("amalgative-bid-day-claims");
+      return raw ? (JSON.parse(raw) as BidDayDivisionClaim[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const activeCal = useCalibrationStore((s) => (activeDocId ? (s.byDoc[activeDocId] ?? null) : null));
+  const customAssemblies = useSettingsStore((s) => s.settings.takeoffAssemblies);
+
+  const bidDayBoard = useMemo(() => {
+    const chatClaims = parseBidDayClaimsFromChat(
+      planroomChat.map((m) => ({
+        author: typeof m.author === "string" ? m.author : undefined,
+        text: typeof m.text === "string" ? m.text : undefined,
+        ts: typeof m.ts === "number" ? m.ts : undefined,
+      })),
+    );
+    return analyzeBidDayDivisionBoard({
+      markups: activeMarkups,
+      assemblies: resolveAssemblies(customAssemblies),
+      calibration: activeCal,
+      claims: [...localBidClaims, ...chatClaims],
+    });
+  }, [activeMarkups, customAssemblies, activeCal, localBidClaims, planroomChat]);
+
+  const handleClaimBidDivision = () => {
+    const divInfo = STANDARD_BID_DIVISIONS.find((d) => d.csiDivision === bidClaimDiv) ?? STANDARD_BID_DIVISIONS[0]!;
+    const ownerName = currentAuthor()?.trim() || "Estimator";
+    const claim: BidDayDivisionClaim = {
+      csiDivision: divInfo.csiDivision,
+      csiLabel: divInfo.csiLabel,
+      ownerName,
+      status: "in-progress",
+      updatedAt: Date.now(),
+    };
+    setLocalBidClaims((prev) => {
+      const next = [...prev.filter((c) => c.csiDivision !== claim.csiDivision), claim];
+      try {
+        localStorage.setItem("amalgative-bid-day-claims", JSON.stringify(next));
+      } catch {
+        /* ignore storage error */
+      }
+      return next;
+    });
+    if (planroomPhase === "in") {
+      void sendPlanroomChat(serializeBidDayClaimChatTag(claim));
+    }
+  };
   const projManifest = useProjectWorkspaceStore((s) => s.manifest);
   const projDirty = useProjectWorkspaceStore((s) => s.dirty);
   const projInputRef = useRef<HTMLInputElement | null>(null);
@@ -1956,6 +2017,72 @@ export function CollabPanel() {
 
       {tab === "planroom" ? (
         <div data-testid="planroom-host">
+          <details
+            className="pnl-collapsible"
+            data-testid="collab-bid-day-board"
+            open={bidDayBoard.collisions.length > 0 || bidDayBoard.divisions.length > 0}
+          >
+            <summary className="pnl-subhead">
+              Bid-Day Division Board ({bidDayBoard.divisions.length} divs
+              {bidDayBoard.collisions.length > 0 ? ` · ${bidDayBoard.collisions.length} collision` : ""})
+            </summary>
+            <p className="hint">
+              Claim CSI divisions across estimators in a Plan Room and catch same-sheet double-count collisions before SOV export.
+            </p>
+            <div className="pnl-row-wrap">
+              <span style={{ flex: "1 1 130px", minWidth: 110 }}>
+                <Select
+                  className="pnl-inp"
+                  ariaLabel="CSI Division to claim"
+                  value={bidClaimDiv}
+                  onChange={setBidClaimDiv}
+                  options={STANDARD_BID_DIVISIONS.map((d) => ({ value: d.csiDivision, label: d.csiLabel }))}
+                />
+              </span>
+              <button
+                type="button"
+                className="pnl-btn2 pnl-btn2--sm"
+                data-testid="collab-bid-claim-btn"
+                onClick={handleClaimBidDivision}
+              >
+                Claim Division
+              </button>
+            </div>
+            {bidDayBoard.divisions.length > 0 && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 3, marginTop: 6 }}>
+                {bidDayBoard.divisions.map((row) => (
+                  <div key={row.csiDivision} className="pnl-kv">
+                    <span>
+                      <strong>{row.csiLabel}</strong>
+                      {row.ownerName ? ` · ${row.ownerName}` : " · Unclaimed"}
+                    </span>
+                    <span>
+                      {row.markupCount} mk · ${row.directCost.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {bidDayBoard.collisions.length > 0 && (
+              <div data-testid="collab-bid-collisions" style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 6 }}>
+                {bidDayBoard.collisions.map((col, idx) => (
+                  <button
+                    key={`${col.page}:${col.csiDivision}:${idx}`}
+                    type="button"
+                    className="pnl-note pnl-note--warn"
+                    style={{ textAlign: "left" }}
+                    onClick={() => {
+                      if (!activeDocId) return;
+                      useDocumentsStore.getState().setCurrentPage(activeDocId, col.page);
+                      useSceneStore.getState().setSelection(activeDocId, col.markupIds);
+                    }}
+                  >
+                    <strong>Double-Count Guard:</strong> {col.reason}
+                  </button>
+                ))}
+              </div>
+            )}
+          </details>
           <Suspense fallback={null}>
             <PlanroomView />
           </Suspense>

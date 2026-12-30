@@ -58,6 +58,11 @@ import {
 } from "../../engine/sets/setBidSummary";
 import { pushSetBidSummaryToSequence } from "../../engine/sets/setSequencePush";
 import {
+  buildSetMaster5dRollup,
+  buildSetMaster5dXlsx,
+  type SetMasterDocInput,
+} from "../../engine/sets/setMaster5dWorkbook";
+import {
   defaultSequenceServerUrl,
   loadStoredSequenceTarget,
   tokenForSequenceServer,
@@ -450,8 +455,74 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
         roomId: target.roomId,
         sheetId: target.sheetId,
         summary,
+        atomicUpsert: true,
       });
-      setNotice(`Pushed ${res.pushed} Set Bid row${res.pushed === 1 ? "" : "s"} to Sequence sheet ${target.sheetId}.`);
+      setNotice(`Pushed ${res.pushed} Set Bid row${res.pushed === 1 ? "" : "s"} to Sequence sheet ${target.sheetId}${res.mode ? ` (${res.mode})` : ""}.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const exportSetMaster5d6dXlsx = async () => {
+    const s = store.getState().set;
+    if (!s?.entries.length) return;
+    try {
+      setError(null);
+      setNotice(null);
+      const supersededSet = new Set(previousRevisions(sorted, revInfo));
+      const payloadCache = new Map<string, Awaited<ReturnType<typeof readMarkupsPayload>>>();
+      const byFile = new Map<string, SetMasterDocInput>();
+      for (const e of sorted) {
+        const key = e.docId ?? e.path ?? e.fileName;
+        let markups = e.docId ? sceneOf(useSceneStore.getState(), e.docId).markups : undefined;
+        let calibration = e.docId ? useCalibrationStore.getState().ofDoc(e.docId) : null;
+        if (!markups) {
+          const pKey = e.path ?? e.fileName;
+          if (!payloadCache.has(pKey)) {
+            try {
+              const bytes = await readSetEntrySource(e);
+              payloadCache.set(pKey, bytes ? await readMarkupsPayload(bytes) : null);
+            } catch {
+              payloadCache.set(pKey, null);
+            }
+          }
+          const loaded = payloadCache.get(pKey);
+          markups = loaded?.markups ?? [];
+          calibration = loaded?.calibration ?? null;
+        }
+        const cur = byFile.get(key) ?? {
+          docId: key,
+          docName: e.fileName,
+          markups: [],
+          calibration,
+          spaces: [],
+          supersededPages: new Set<number>(),
+        };
+        if (supersededSet.has(e)) {
+          (cur.supersededPages as Set<number>).add(e.pageIndex);
+        } else {
+          const pageMarkups = markups.filter((m) => m.page === e.pageIndex);
+          cur.markups = [...cur.markups, ...pageMarkups];
+        }
+        byFile.set(key, cur);
+      }
+      const assemblies = resolveAssemblies(useSettingsStore.getState().settings.takeoffAssemblies);
+      const master = buildSetMaster5dRollup({
+        setName: s.name,
+        docs: [...byFile.values()],
+        assemblies,
+      });
+      const bytes = buildSetMaster5dXlsx(master);
+      const target = await pickSaveAnyFile(`${s.name} — Master 5D-6D.xlsx`);
+      if (!target) return;
+      await writeFileBytes(
+        target,
+        bytes,
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      );
+      setNotice(
+        `Exported Set Master 5D/6D (${master.docCount} PDFs, $${master.schedule.totalScheduledValue.toFixed(2)}, ${master.carbon.totalTCo2e.toFixed(2)} tCO2e) to ${target}.`,
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -559,6 +630,12 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
       "Publish ▸ Export Set Bid Summary (.xlsx)…",
       "reads open Set documents and assembly pricing to build a multi-sheet .xlsx workbook via a save picker and reports totals in the Sets panel notice",
       () => void exportBidSummaryXlsx(),
+      { disabled: !set?.entries.length },
+    ),
+    uiItem(
+      "Publish ▸ Export Set Master 5D/6D (.xlsx)…",
+      "aggregates active Set documents into a 4-tab 5D SOV and 6D UNIFORMAT II Embodied Carbon .xlsx workbook via a save picker",
+      () => void exportSetMaster5d6dXlsx(),
       { disabled: !set?.entries.length },
     ),
     uiItem(

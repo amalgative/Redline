@@ -19,6 +19,47 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.50 R — 2026-12-30
+### Added
+
+- **Competitive Leapfrog v3 + Suite 5D Integration**:
+  - **Live Sequence 5D Workbook Sync & Shared Rate Book Pull**: Atomic `sheet.upsertGrid` client with automatic `-32601` fallback to `sheet.readSnapshot` / `sheet.writeCell` / `sheet.addRow`, 1-based `amalgative-redline://punch` provenance jump links, 1-click **Sync Sequence SOV** and **Sync Sequence** (Bid Leveling) push actions, and **Pull Sequence Rates** to apply shared company unit rates (reading typed `rawValue` when present) straight into Redline takeoff assemblies.
+  - **Interactive Canvas Click-to-Trace (`Pick on Sheet`)**: Toggleable live canvas hover preview (glowing cyan CAD contour + calibrated measurement badge), 1-click commit to calibrated `Polylength` or `Area` markups, `Shift+Click` branching onto the selected `Polylength` run, and `Esc` to disarm.
+  - **MEP Linear Network, Fitting & Riser Auto-Takeoff**: Built-in HVAC Ductwork (CSI 23), Copper Piping (CSI 22), and EMT Conduit (CSI 26) assemblies plus **MEP Fittings & Risers** analysis that detects 90° elbows, 45° bends, tees, crosses, and adjacent `UP`/`DN`/`RISER` text callouts, emitting grouped fitting `Count` markups and setting vertical `riseDrop` allowances via `setRiseDrop`.
+  - **1-Click Trade Bid-Invite Package (`.zip`)**: Exports CSI-filtered `drawings-subset.pdf`, `scope-summary.md` (with optional spec excerpt and Plan Room invite URL), and a pre-keyed `subcontractor-quote-template.csv` that round-trips directly back into Subcontractor Bid Leveling.
+  - **Executive Revision & Change-Order Visual Binder (PDF + `.xlsx`)**: Generates an Owner/PM-ready Addendum Impact PDF pairing 5D cost/quantity delta tables with clouded drawing region crops and clickable `/URI` deep links back into Redline, plus a companion formula-driven Change-Order `.xlsx` summary.
+- **Competitive Leapfrog v4 + Closed-Loop 5D Suite**:
+  - **Bidirectional Sequence Pay-App Roll-Forward & Award Pull-Back**: **Pull Pay-App** reads approved Sequence SOV rows (`rawValue`-aware) to roll completed work forward into `previousCompleted` and sync `% Complete` / `storedMaterials` onto linked markups; **Pull Awards** imports leveled subcontractor quotes and winning CSI award amounts from Sequence back into Redline.
+  - **Civil Cut/Fill Earthwork & Pitched-Roof Slope Auto-Takeoff**: **Cut/Fill & Roof Slope** parses existing (`EX`/`EG`) vs. proposed (`FG`/`FF`/`TW`) spot elevations inside `Area` polygons via 12×12 sub-grid integration into Cut CY, Fill CY, and swell/shrink Haul/Import CY, and auto-applies detected roof pitch/grade callouts (`4:12`, `6:12`, `2% slope`) onto `AreaMarkup.slope` (plus built-in CSI 31 Grading and CSI 07 Pitched Roof assemblies).
+  - **Room Finish & Door/Window Schedule-Driven Auto-Takeoff**: **Apply Finish Schedule** parses on-sheet Room Finish and Door/Window schedules, matches rooms to `Spaces`, deducts scheduled opening areas from wall paint/GWB height, and generates non-duplicate Floor, Ceiling, Baseboard, and Wall Finish markups.
+  - **Typical-Floor & Repeating Unit-Type Multiplier Matrix**: **Detect Typical ×** auto-detects multi-storey headers (`LEVELS 4–18 TYPICAL`) and repeating unit `Spaces` (`UNIT B1 × 8`), applying editable multipliers directly into `rollupAssemblies` so Assembly BOM, AIA G702/G703 `.xlsx`, Bid Leveling, and Sequence SOV sync scale without duplicating markups on canvas.
+  - **Color-Coded Estimator Takeoff Plan PDF**: **Takeoff Plan PDF** exports a field- and owner-ready PDF with color-coded takeoff overlays, non-overlapping per-sheet Quantity & Cost Legends (avoiding bottom-right title blocks), and clickable `/URI` deep links back into Redline.
+- **Competitive Leapfrog v5 (6D Carbon, Structural Concrete/Steel, Set-Wide 5D, Precon Turnover & MCP Autonomy)**:
+  - **5D/6D Conductor & MCP Autonomy**: Exposed `takeoff.autoTrace`, `takeoff.detectMepFittings`, `takeoff.analyzeEarthworkSlope`, `takeoff.analyzeStructural`, `takeoff.embodiedCarbon`, and `takeoff.syncSequenceBid` on `AppConductor` and granted deterministic takeoff tools to the **Takeoff Assistant** profile.
+  - **6D Embodied Carbon (`kgCO2e` / `tCO2e`) & UNIFORMAT II Rollup**: Added A1–A3 cradle-to-gate GWP factors, Low-Carbon Alternate comparison, 2-tab UNIFORMAT II 6D `.xlsx` export, and Sequence `ENERGYAUDIT` `sheet.upsertGrid` sync.
+  - **Structural Concrete Formwork (SFCA), Rebar Tonnage & `W`-Shape Steel Auto-Takeoff**: Parses slab thickness (`8" CONC SLAB`), ASTM `#3`–`#11` rebar grids (`#5 @ 12" EW`), and `W`-shape steel callouts (`W18x35`) into Concrete CY, Formwork SFCA, Rebar Tons, and Steel Tons.
+  - **Set-Wide Multi-PDF Master 5D/6D Bid Workbook**: Rolls up takeoffs across all open discipline PDFs (skipping superseded sheets) into a 4-tab formula-driven Master AIA G702/G703 + Discipline Breakdown + UNIFORMAT II 6D Carbon `.xlsx`.
+  - **1-Click Precon-to-Operations Turnover Package (`.zip`)**: Bundles annotated color-coded takeoff plans PDF, 5D SOV `.xlsx`, 6D Carbon `.xlsx`, Subcontractor Bid Leveling `.xlsx`, Turnover Brief Markdown, and locked assemblies/unit-rate JSON in one archive.
+- **Competitive Leapfrog v6 (Workflow Stage UX, Native Cross-Panel 5D/6D, Draft Drift & Multi-Estimator Bid Day)**:
+  - **AI Takeoff Workflow Stage Filter**: Added a compact stage filter bar (`All`, `1. Scale & QA`, `2. Auto-Takeoff`, `3. 5D/6D & BIM`, `4. Bids & Revs`) to the AI Takeoff tab so estimators focus on one stage at a time without scroll fatigue.
+  - **Native Sets Panel 5D/6D Master & Atomic Sequence Upsert**: Added `Publish ▸ Export Set Master 5D/6D (.xlsx)…` directly to the Sets panel (aggregating active open & unopened Set PDFs) and upgraded `Push Set Bid to Sequence` to atomic `sheet.upsertGrid` with `amalgative-redline://` provenance links.
+  - **Native Measurements & Markups List 5D/6D Inspector**: Added live **Typical Multiplier (`×`)**, **Field `% Complete`**, **6D Embodied Carbon (`kgCO2e`)**, and Structural/Earthwork readouts in `MeasurementsPanel` plus live `tCO2e` totals in the Markups List BOM header.
+  - **Draft ↔ Redline `.amqty` BIM Drift Detector & 1-Click Re-Anchor**: Added synced/drifted/unlinked/orphaned reconciliation, 1-click undoable `draftLinkId` re-anchoring, and dual-key `DATALINK` Sequence upsert inside `QuantityLinkDialog`.
+  - **Multi-Estimator Plan Room Bid-Day Division Board**: Added CSI division claiming (synced via Plan Room chat tags), live per-division subtotals, and a cross-author Double-Count Collision Guard inside `CollabPanel`.
+- **Guided Auto-Takeoff & Real-Drawing Polish**: Added 1-click **Auto-Takeoff This Sheet** (auto-detecting sheet discipline from NCS numbers and plan text to run Scale Sanity + the matching takeoff pipeline) with an inline **Select (N) / Undo** receipt bar, Auto-Room **Gap-Close Sensitivity** (`Tight 2px`, `Std 4px`, `Wide 7px`) and `Named Only / All / None` filters, a collapsible **Specialty Trade Analyzers** drawer, horizontally scrollable AI tables with 1-click **CSV** and **Clear (`×`)** buttons, and promoted the **Bid-Day Division Board** to the top of the Collaboration **Plan Room** tab.
+- **Callout-to-Vector Auto-Takeoff, Cross-Sheet Schedule Auto-Count, Base/Alternates & CSI Submittal Register**: Added discipline-filtered callout-to-vector tracing, automatic cross-sheet schedule equipment counting, Base Bid vs. Add/Deduct Alternates + a 4th **Room & Level Pivot** tab in the 5D Bid Workbook, and automatic CSI Submittal Register extraction.
+
+### Changed
+
+### Fixed
+
+- **Rotated CAD Sheet Coordinates & Real-Drawing Alignment**: Fixed rotated PDF (`/Rotate 270`) text-run coordinates via canonical coordinate transforms, filtered Auto-Room titleblocks/notes boxes, added automatic cross-sheet Room Finish Schedule lookup, and upgraded CAD Vector Auto-Trace to exclude sheet borders/titleblocks and snap parallel double-line walls/ducts to their centerline.
+- **Linux Release Packaging (`x86_64` & `aarch64`)**: Updated Flatpak builds to the supported GNOME 50 runtime with `appstream-compose: false` for Ubuntu 22.04 `flatpak-builder` compatibility, and fixed the Arch `.pkg.tar.zst` verification step to avoid `tar | grep -q` SIGPIPE failures under `pipefail`.
+
+### Removed
+
+---
+
 ## 0.9.49 R — 2026-12-30
 ### Added
 

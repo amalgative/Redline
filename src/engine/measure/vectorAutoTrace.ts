@@ -1,4 +1,4 @@
-import { segmentsFromSubpaths, type ContentSegment, type SubpathBounds } from "../geometry/contentPoints";
+import type { ContentSegment, SubpathBounds } from "../geometry/contentPoints";
 import { newId, type AreaMarkup, type Point, type PolylengthMarkup } from "../scene/markup";
 import type { DocCalibration } from "./calibration";
 import { resolveCalibration } from "./calibration";
@@ -56,6 +56,10 @@ export interface VectorTraceOptions {
   closeTolerancePt?: number;
   /** Force open polylength, closed area, or auto-detect from loop closure. */
   mode?: VectorTraceMode;
+  /** Page dimensions (pt) used to exclude outer sheet borders and titleblock frames. */
+  pageSize?: { width: number; height: number } | null;
+  /** Snap parallel double-line CAD walls/ducts (within 2..16 pt) onto their centerline. Default true. */
+  snapDoubleLineCenterline?: boolean;
 }
 
 export interface VectorTraceResult {
@@ -123,22 +127,121 @@ function boundsOf(points: readonly Point[]): { x: number; y: number; width: numb
   return { x: minX, y: minY, width: Math.max(0, maxX - minX), height: Math.max(0, maxY - minY) };
 }
 
-function filterCadSegments(subpaths: readonly SubpathBounds[], minLenPt: number): ContentSegment[] {
-  const raw = segmentsFromSubpaths(subpaths, 20_000);
+function isSheetBorderOrTitleblockSegment(
+  a: Point,
+  b: Point,
+  pageSize: { width: number; height: number } | null | undefined,
+): boolean {
+  if (!pageSize || pageSize.width < 200 || pageSize.height < 200) return false;
+  const w = pageSize.width;
+  const h = pageSize.height;
+  const marginX = Math.max(24, w * 0.035);
+  const marginY = Math.max(24, h * 0.035);
+  const dx = Math.abs(b.x - a.x);
+  const dy = Math.abs(b.y - a.y);
+
+  // Full-width or full-height outer sheet border lines
+  if (dx > w * 0.82 && dy < 4) return true;
+  if (dy > h * 0.82 && dx < 4) return true;
+  // Segments lying strictly inside the outer page margin frame
+  if (a.x <= marginX && b.x <= marginX) return true;
+  if (a.x >= w - marginX && b.x >= w - marginX) return true;
+  if (a.y <= marginY && b.y <= marginY) return true;
+  if (a.y >= h - marginY && b.y >= h - marginY) return true;
+  // Landscape right-edge titleblock divider strip (>91% of sheet width)
+  if (w > h * 1.15 && a.x >= w * 0.91 && b.x >= w * 0.91) return true;
+  return false;
+}
+
+function filterCadSegments(
+  subpaths: readonly SubpathBounds[],
+  minLenPt: number,
+  pageSize?: { width: number; height: number } | null,
+): ContentSegment[] {
+  const MAX_KEPT_SEGMENTS = 60_000;
   const out: ContentSegment[] = [];
   const seen = new Set<string>();
-  for (const seg of raw) {
-    if (dist(seg.a, seg.b) < minLenPt) continue;
-    const ax = Math.round(seg.a.x * 2);
-    const ay = Math.round(seg.a.y * 2);
-    const bx = Math.round(seg.b.x * 2);
-    const by = Math.round(seg.b.y * 2);
-    const key = ax < bx || (ax === bx && ay <= by) ? `${ax},${ay}:${bx},${by}` : `${bx},${by}:${ax},${ay}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(seg);
+  for (const sp of subpaths) {
+    const pts = sp.points ?? [];
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const a = pts[i]!;
+      const b = pts[i + 1]!;
+      if (dist(a, b) < minLenPt) continue;
+      if (isSheetBorderOrTitleblockSegment(a, b, pageSize)) continue;
+      const ax = Math.round(a.x * 2);
+      const ay = Math.round(a.y * 2);
+      const bx = Math.round(b.x * 2);
+      const by = Math.round(b.y * 2);
+      const key = ax < bx || (ax === bx && ay <= by) ? `${ax},${ay}:${bx},${by}` : `${bx},${by}:${ax},${ay}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ a, b });
+      if (out.length >= MAX_KEPT_SEGMENTS) return out;
+    }
   }
   return out;
+}
+
+/**
+ * When a traced CAD line is one edge of a parallel double-line wall or duct
+ * (another parallel segment sits 2..16 pt across with >=50% longitudinal overlap),
+ * shift vertices halfway toward the partner line to snap onto the true centerline.
+ */
+function snapPointsToDoubleLineCenterline(
+  points: readonly Point[],
+  segments: readonly ContentSegment[],
+): Point[] {
+  if (points.length < 2 || segments.length === 0) return points.map((p) => ({ x: p.x, y: p.y }));
+  const shifts: { dx: number; dy: number; count: number }[] = points.map(() => ({ dx: 0, dy: 0, count: 0 }));
+
+  for (let i = 0; i + 1 < points.length; i++) {
+    const a = points[i]!;
+    const b = points[i + 1]!;
+    const vx = b.x - a.x;
+    const vy = b.y - a.y;
+    const len = Math.hypot(vx, vy);
+    if (len < 12) continue;
+    const ux = vx / len;
+    const uy = vy / len;
+    const nx = -uy;
+    const ny = ux;
+
+    let bestOffset = 0;
+    let bestAbsGap = Infinity;
+    for (let s = 0; s < segments.length; s++) {
+      const seg = segments[s]!;
+      const sx = seg.b.x - seg.a.x;
+      const sy = seg.b.y - seg.a.y;
+      const sLen = Math.hypot(sx, sy);
+      if (sLen < len * 0.45) continue;
+      const dot = Math.abs((ux * sx + uy * sy) / sLen);
+      if (dot < 0.985) continue;
+      const signedGap = (seg.a.x - a.x) * nx + (seg.a.y - a.y) * ny;
+      const absGap = Math.abs(signedGap);
+      if (absGap < 2 || absGap > 16 || absGap >= bestAbsGap) continue;
+      const t0 = (seg.a.x - a.x) * ux + (seg.a.y - a.y) * uy;
+      const t1 = (seg.b.x - a.x) * ux + (seg.b.y - a.y) * uy;
+      const lo = Math.max(0, Math.min(t0, t1));
+      const hi = Math.min(len, Math.max(t0, t1));
+      if (hi - lo < len * 0.5) continue;
+      bestAbsGap = absGap;
+      bestOffset = signedGap * 0.5;
+    }
+
+    if (bestOffset !== 0) {
+      shifts[i]!.dx += nx * bestOffset;
+      shifts[i]!.dy += ny * bestOffset;
+      shifts[i]!.count++;
+      shifts[i + 1]!.dx += nx * bestOffset;
+      shifts[i + 1]!.dy += ny * bestOffset;
+      shifts[i + 1]!.count++;
+    }
+  }
+
+  return points.map((p, idx) => {
+    const sh = shifts[idx]!;
+    return sh.count > 0 ? { x: p.x + sh.dx / sh.count, y: p.y + sh.dy / sh.count } : { x: p.x, y: p.y };
+  });
 }
 
 function chainFromSegmentIndex(
@@ -267,7 +370,7 @@ export function traceVectorFromPoint(
   const connectTol = opts.connectTolerancePt ?? 6;
   const maxSegs = opts.maxSegments ?? 400;
 
-  const segments = filterCadSegments(subpaths, minLen);
+  const segments = filterCadSegments(subpaths, minLen, opts.pageSize);
   if (segments.length === 0) return null;
 
   let bestIdx = -1;
@@ -282,9 +385,13 @@ export function traceVectorFromPoint(
   if (bestIdx < 0 || bestDist > pickTol) return null;
 
   const { points, usedIndices } = chainFromSegmentIndex(segments, bestIdx, new Set<number>(), connectTol, maxSegs);
+  const snappedPoints =
+    opts.snapDoubleLineCenterline !== false && opts.mode !== "area"
+      ? snapPointsToDoubleLineCenterline(points, segments)
+      : points;
   return finalizeTrace(
     `vtrace-${bestIdx}`,
-    points,
+    snappedPoints,
     usedIndices.length,
     opts,
     opts.calibration ?? null,
@@ -311,7 +418,7 @@ export function tracePageVectorCandidates(
   const maxCandidates = opts.maxCandidates ?? 12;
   const minTotalLengthPt = opts.minTotalLengthPt ?? 48;
 
-  const segments = filterCadSegments(subpaths, minLen);
+  const segments = filterCadSegments(subpaths, minLen, opts.pageSize);
   if (segments.length === 0) return [];
 
   // Sort seed candidates longest-first so major walls/boundaries claim their chains first.
@@ -394,5 +501,57 @@ export function buildAutoTraceMarkup(
     type: "polylength",
     closed: trace.isClosed,
     points: trace.points.map((p) => ({ x: p.x, y: p.y })),
+  };
+}
+
+/**
+ * Append a newly traced vector branch onto an existing `PolylengthMarkup`
+ * (`Shift+Click` branching), orienting the branch so its nearest endpoint
+ * connects cleanly without duplicating the join vertex.
+ */
+export function appendBranchToPolylength(
+  existing: PolylengthMarkup,
+  branch: VectorTraceResult,
+): PolylengthMarkup {
+  if (branch.points.length < 2) return existing;
+  const basePts = existing.points.map((p) => ({ x: p.x, y: p.y }));
+  if (basePts.length === 0) {
+    return { ...existing, points: branch.points.map((p) => ({ x: p.x, y: p.y })) };
+  }
+  const tail = basePts[basePts.length - 1]!;
+  const head = basePts[0]!;
+  const bStart = branch.points[0]!;
+  const bEnd = branch.points[branch.points.length - 1]!;
+
+  const dTailStart = dist(tail, bStart);
+  const dTailEnd = dist(tail, bEnd);
+  const dHeadStart = dist(head, bStart);
+  const dHeadEnd = dist(head, bEnd);
+
+  const minTail = Math.min(dTailStart, dTailEnd);
+  const minHead = Math.min(dHeadStart, dHeadEnd);
+
+  let merged: Point[];
+  if (minTail <= minHead) {
+    const ordered = dTailStart <= dTailEnd ? [...branch.points] : [...branch.points].reverse();
+    const dropFirst = dist(tail, ordered[0]!) <= 1.5;
+    merged = [...basePts, ...(dropFirst ? ordered.slice(1) : ordered).map((p) => ({ x: p.x, y: p.y }))];
+  } else {
+    const ordered = dHeadEnd <= dHeadStart ? [...branch.points] : [...branch.points].reverse();
+    const dropLast = dist(head, ordered[ordered.length - 1]!) <= 1.5;
+    merged = [...(dropLast ? ordered.slice(0, -1) : ordered).map((p) => ({ x: p.x, y: p.y })), ...basePts];
+  }
+
+  const prevSegs = Number(existing.custom?.segmentCount ?? "0") || 0;
+  const nextSegs = prevSegs + branch.segmentCount;
+  return {
+    ...existing,
+    points: merged,
+    comments: `Auto-traced (${nextSegs} segments, branched)`,
+    custom: {
+      ...(existing.custom ?? {}),
+      source: "vector-auto-trace",
+      segmentCount: String(nextSegs),
+    },
   };
 }

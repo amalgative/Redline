@@ -975,15 +975,45 @@ export class PdfJsRenderer implements PdfRenderer {
     }
     const page = await this.doc.getPage(index + 1); // pdf.js is 1-based
     const content = await page.getTextContent();
+    const view = page.view as [number, number, number, number];
+    const box: PdfBox = { x0: view[0], y0: view[1], x1: view[2], y1: view[3] };
+    const toCanonical = userToCanonical(box, normalizeQuarter(page.rotate ?? 0));
+    const identity = isIdentity(toCanonical);
     const runs: TextRun[] = [];
     for (const it of content.items) {
       if (!("str" in it) || !it.str) continue;
-      // pdf.js item transforms are already in PDF user space (points, Y-up,
-      // origin bottom-left) — the same canonical space markups use, so nothing
-      // is flipped here. `transform[3]` is the vertical scale, a sane fallback
-      // when an item reports no height.
-      const h = it.height || Math.abs(it.transform[3]) || 10;
-      runs.push({ str: it.str, x: it.transform[4], y: it.transform[5], width: it.width ?? 0, height: h });
+      const tx = it.transform;
+      if (identity) {
+        const h = it.height || Math.abs(tx[3]) || 10;
+        runs.push({ str: it.str, x: tx[4], y: tx[5], width: it.width ?? 0, height: h });
+      } else {
+        // Transform the 4 glyph-box corners from PDF user space into canonical
+        // display space so rotated (/Rotate 90/180/270) and offset-CropBox CAD
+        // sheets align with markups, Spaces, and vector paths.
+        const w = it.width ?? 0;
+        const h = it.height || Math.hypot(tx[2], tx[3]) || 10;
+        const advLen = Math.hypot(tx[0], tx[1]) || 1;
+        const ascLen = Math.hypot(tx[2], tx[3]) || 1;
+        const ux = tx[0] / advLen;
+        const uy = tx[1] / advLen;
+        const vx = tx[2] / ascLen;
+        const vy = tx[3] / ascLen;
+        const p0 = applyMatrix(toCanonical, tx[4], tx[5]);
+        const p1 = applyMatrix(toCanonical, tx[4] + ux * w, tx[5] + uy * w);
+        const p2 = applyMatrix(toCanonical, tx[4] + vx * h, tx[5] + vy * h);
+        const p3 = applyMatrix(toCanonical, tx[4] + ux * w + vx * h, tx[5] + uy * w + vy * h);
+        const minX = Math.min(p0.x, p1.x, p2.x, p3.x);
+        const maxX = Math.max(p0.x, p1.x, p2.x, p3.x);
+        const minY = Math.min(p0.y, p1.y, p2.y, p3.y);
+        const maxY = Math.max(p0.y, p1.y, p2.y, p3.y);
+        runs.push({
+          str: it.str,
+          x: minX,
+          y: minY,
+          width: Math.max(0, maxX - minX),
+          height: Math.max(1, maxY - minY),
+        });
+      }
     }
     page.cleanup();
     this.textRuns.set(index, runs);
@@ -1000,25 +1030,17 @@ export class PdfJsRenderer implements PdfRenderer {
     rect: { x: number; y: number; width: number; height: number },
   ): Promise<string> {
     if (!this.doc) return "";
-    const page = await this.doc.getPage(index + 1);
-    const content = await page.getTextContent();
-    // pdf.js item transforms are in PDF user space (points, Y-up, origin
-    // bottom-left) — the same canonical space as `rect`. Keep a glyph run if its
-    // CENTER falls inside the region.
+    const runs = await this.getPageTextRuns(index);
     const x0 = rect.x;
     const y0 = rect.y;
     const x1 = rect.x + rect.width;
     const y1 = rect.y + rect.height;
     const hits: { str: string; x: number; y: number }[] = [];
-    for (const it of content.items) {
-      if (!("str" in it) || !it.str) continue;
-      const tx = it.transform[4];
-      const ty = it.transform[5];
-      const cx = tx + (it.width ?? 0) / 2;
-      const cy = ty + (it.height ?? 0) / 2;
-      if (cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1) hits.push({ str: it.str, x: tx, y: ty });
+    for (const r of runs) {
+      const cx = r.x + r.width / 2;
+      const cy = r.y + r.height / 2;
+      if (cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1) hits.push({ str: r.str, x: r.x, y: r.y });
     }
-    page.cleanup();
     // Reading order: rows top→bottom (Y descends), then left→right within a row.
     hits.sort((a, b) => (Math.abs(a.y - b.y) > 2 ? b.y - a.y : a.x - b.x));
     return hits

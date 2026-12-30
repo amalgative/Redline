@@ -99,7 +99,7 @@ jobs:
           app=$(ls "$bundle/appimage/"*.AppImage | head -1)
           ver=$(node -p "require('./version.json').version")
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak install --user -y --noninteractive flathub org.gnome.Platform//47 org.gnome.Sdk//47
+          flatpak install --user -y --noninteractive flathub org.gnome.Platform//50 org.gnome.Sdk//50
           bash src-tauri/linux/build-arch.sh "$app" "$ver" "${{ matrix.arch }}" "$bundle/arch"
           bash src-tauri/linux/build-flatpak.sh "$app" "$ver" "${{ matrix.arch }}" "$bundle/flatpak"
 
@@ -175,8 +175,9 @@ jobs:
             grep -qxF "$want" "$RUNNER_TEMP/rpm-files.txt"
           done
           archpkg=$(ls "$bundle/arch/"*.pkg.tar.zst | head -1)
-          tar --zstd -tf "$archpkg" | grep -q '^\.PKGINFO$'
-          tar --zstd -tf "$archpkg" | grep -q '^usr/bin/amalgative-redline$'
+          tar --zstd -tf "$archpkg" > "$RUNNER_TEMP/arch-files.txt"
+          grep -qx '\.PKGINFO' "$RUNNER_TEMP/arch-files.txt"
+          grep -qx 'usr/bin/amalgative-redline' "$RUNNER_TEMP/arch-files.txt"
           fp=$(ls "$bundle/flatpak/"*.flatpak | head -1)
           test -s "$fp"
           ver=$(node -p "require('./version.json').version")

@@ -1,5 +1,11 @@
+import type { SequenceUpsertColumnSpec, SequenceUpsertGridOptions } from "../../ipc/sequenceClient";
+import type { DocCalibration } from "../measure/calibration";
+import { buildRedlineMarkupJumpUrl } from "../measure/sequence5dSync";
+import { effectiveMarkupMultiplier } from "../measure/typicalFloorMatrix";
 import { extractBimTakeoffItems } from "../model3d/bimTakeoff";
 import { flattenNodes, type BimNode } from "../model3d/tree";
+import { markupMetricValues } from "../scene/customColumns";
+import type { Markup } from "../scene/markup";
 
 export const QUANTITY_LINK_SCHEMA_VERSION = 1;
 export const QUANTITY_LINK_MEASURES = ["length", "area", "volume", "count"] as const;
@@ -240,4 +246,270 @@ export function resolveNode4DColors(
     if (matched) out.set(n.id, STATUS_RGB[matched]);
   }
   return out;
+}
+
+export type DraftQuantityDriftStatus = "synced" | "drifted" | "orphaned" | "unlinked";
+
+export interface DraftQuantityDriftRow {
+  linkId: string;
+  name: string;
+  measure: QuantityLinkMeasure;
+  bimValue: number;
+  bimUnit: string;
+  redlineValue: number;
+  driftPct: number;
+  status: DraftQuantityDriftStatus;
+  matchedMarkupIds: string[];
+  firstPage: number;
+}
+
+export interface DraftQuantityDriftReport {
+  projectName: string;
+  tolerancePct: number;
+  rows: DraftQuantityDriftRow[];
+  syncedCount: number;
+  driftedCount: number;
+  orphanedCount: number;
+  unlinkedCount: number;
+}
+
+function normTokens(s: string): string[] {
+  return s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w.length >= 2);
+}
+
+function measureValueForLink(
+  m: Markup,
+  measure: QuantityLinkMeasure,
+  cal: DocCalibration | null,
+): number {
+  const mult = effectiveMarkupMultiplier(m);
+  const vars = markupMetricValues(m, cal);
+  switch (measure) {
+    case "area":
+      return (vars.area || 0) * mult;
+    case "length":
+      return (vars.length || 0) * mult;
+    case "volume":
+      return (vars.volume || 0) * mult;
+    case "count":
+      return 1 * mult;
+  }
+}
+
+function isMeasureCompatible(m: Markup, measure: QuantityLinkMeasure): boolean {
+  if (measure === "area") return m.type === "area";
+  if (measure === "length") return m.type === "length" || m.type === "polylength";
+  if (measure === "volume") return m.type === "area" || m.type === "polylength";
+  return m.type === "count";
+}
+
+function findMatchingMarkupsForDraftLink(
+  link: DraftExportedQuantityLink,
+  markups: readonly Markup[],
+): { markups: Markup[]; explicit: boolean } {
+  const explicit = markups.filter(
+    (m) =>
+      m.custom?.draftLinkId === link.id ||
+      m.custom?.bimElementId === link.id,
+  );
+  if (explicit.length > 0) return { markups: explicit, explicit: true };
+
+  const linkToks = new Set(normTokens(link.name));
+  if (linkToks.size === 0) return { markups: [], explicit: false };
+
+  const fuzzy = markups.filter((m) => {
+    if (!isMeasureCompatible(m, link.measure)) return false;
+    const mToks = normTokens(`${m.subject ?? ""} ${m.comments ?? ""}`);
+    let hits = 0;
+    for (const t of mToks) {
+      if (linkToks.has(t)) hits++;
+    }
+    return hits >= 1;
+  });
+  return { markups: fuzzy, explicit: false };
+}
+
+/**
+ * Reconcile an Amalgative Draft `.amqty` BIM QuantityLinkDocument against live
+ * Redline 2D takeoff markups — flagging synced, drifted (`>tolerancePct`),
+ * orphaned (missing 2D markups), and unlinked (fuzzy-matched) items.
+ */
+export function reconcileDraftQuantityLinksWithMarkups(
+  doc: DraftQuantityLinkDocument,
+  markups: readonly Markup[],
+  calibration: DocCalibration | null,
+  tolerancePct = 10,
+): DraftQuantityDriftReport {
+  const rows: DraftQuantityDriftRow[] = [];
+  let syncedCount = 0;
+  let driftedCount = 0;
+  let orphanedCount = 0;
+  let unlinkedCount = 0;
+
+  for (const link of doc.links) {
+    const match = findMatchingMarkupsForDraftLink(link, markups);
+    if (match.markups.length === 0) {
+      orphanedCount++;
+      rows.push({
+        linkId: link.id,
+        name: link.name,
+        measure: link.measure,
+        bimValue: link.value,
+        bimUnit: link.unit,
+        redlineValue: 0,
+        driftPct: 100,
+        status: "orphaned",
+        matchedMarkupIds: [],
+        firstPage: 0,
+      });
+      continue;
+    }
+
+    const redlineVal =
+      Math.round(
+        match.markups.reduce(
+          (acc, m) => acc + measureValueForLink(m, link.measure, calibration),
+          0,
+        ) * 100,
+      ) / 100;
+    const denom = Math.max(Math.abs(link.value), 1e-6);
+    const driftPct = Math.round((Math.abs(redlineVal - link.value) / denom) * 1000) / 10;
+
+    let status: DraftQuantityDriftStatus;
+    if (!match.explicit) {
+      status = "unlinked";
+      unlinkedCount++;
+    } else if (driftPct > tolerancePct) {
+      status = "drifted";
+      driftedCount++;
+    } else {
+      status = "synced";
+      syncedCount++;
+    }
+
+    rows.push({
+      linkId: link.id,
+      name: link.name,
+      measure: link.measure,
+      bimValue: link.value,
+      bimUnit: link.unit,
+      redlineValue: redlineVal,
+      driftPct,
+      status,
+      matchedMarkupIds: match.markups.map((m) => m.id),
+      firstPage: match.markups[0]!.page ?? 0,
+    });
+  }
+
+  return {
+    projectName: doc.project.name,
+    tolerancePct,
+    rows,
+    syncedCount,
+    driftedCount,
+    orphanedCount,
+    unlinkedCount,
+  };
+}
+
+/**
+ * 1-click Re-Anchor: bind fuzzy-matched 2D markups to Draft `.amqty` link IDs
+ * (`custom.draftLinkId`, `custom.bimQuantity`, `custom.bimUnit`) undoably.
+ */
+export function reanchorDraftQuantityLinksToMarkups(
+  doc: DraftQuantityLinkDocument,
+  markups: readonly Markup[],
+  calibration: DocCalibration | null,
+): { before: Markup[]; after: Markup[]; linkedCount: number } {
+  const report = reconcileDraftQuantityLinksWithMarkups(doc, markups, calibration);
+  const byId = new Map(markups.map((m) => [m.id, m]));
+  const seen = new Set<string>();
+  const before: Markup[] = [];
+  const after: Markup[] = [];
+
+  for (const row of report.rows) {
+    for (const mId of row.matchedMarkupIds) {
+      if (seen.has(mId)) continue;
+      const m = byId.get(mId);
+      if (!m) continue;
+      if (
+        m.custom?.draftLinkId === row.linkId &&
+        m.custom?.bimQuantity === String(row.bimValue)
+      ) {
+        continue;
+      }
+      seen.add(mId);
+      before.push(m);
+      after.push({
+        ...m,
+        custom: {
+          ...(m.custom ?? {}),
+          draftLinkId: row.linkId,
+          bimElementId: row.linkId,
+          bimQuantity: String(row.bimValue),
+          bimUnit: row.bimUnit,
+        },
+      });
+    }
+  }
+
+  return { before, after, linkedCount: after.length };
+}
+
+/**
+ * Build a dual-key (`elementId` + `markupId` + 1-based `redlineUrl`) Sequence
+ * `sheet.upsertGrid` payload for Draft/Sequence `DATALINK` workbooks.
+ */
+export function buildDraftDatalinkSequenceUpsertPayload(
+  report: DraftQuantityDriftReport,
+  docName?: string,
+  sheetId = "draft-datalink",
+): SequenceUpsertGridOptions {
+  const columns: SequenceUpsertColumnSpec[] = [
+    { id: "elementId", name: "Element / Link ID", type: "text", locked: true },
+    { id: "name", name: "BIM Item", type: "text", locked: true },
+    { id: "measure", name: "Measure", type: "text", locked: true },
+    { id: "bimValue", name: "Draft BIM Qty", type: "number" },
+    { id: "redlineValue", name: "Redline 2D Qty", type: "number" },
+    { id: "driftPct", name: "Drift %", type: "percent" },
+    { id: "status", name: "Link Status", type: "text" },
+    { id: "markupId", name: "Markup ID", type: "text", locked: true },
+    { id: "redlineUrl", name: "Redline Link", type: "url", locked: true },
+  ];
+
+  const rows = report.rows.map((r) => {
+    const firstId = r.matchedMarkupIds[0] ?? "";
+    const redlineUrl = firstId
+      ? buildRedlineMarkupJumpUrl({ markupId: firstId, page: r.firstPage, docName })
+      : "";
+    return {
+      elementId: r.linkId,
+      name: r.name,
+      measure: r.measure,
+      bimValue: r.bimValue,
+      redlineValue: r.redlineValue,
+      driftPct: r.driftPct,
+      status: r.status,
+      markupId: firstId,
+      redlineUrl,
+    };
+  });
+
+  return {
+    sheetId: sheetId.trim() || "draft-datalink",
+    keyColumn: "elementId",
+    columns,
+    rows,
+    summary: {
+      projectName: report.projectName,
+      syncedCount: report.syncedCount,
+      driftedCount: report.driftedCount,
+      orphanedCount: report.orphanedCount,
+    },
+  };
 }

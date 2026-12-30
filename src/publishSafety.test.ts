@@ -451,10 +451,24 @@ test("⚠ Linux Arch packaging script builds valid .pkg.tar.zst for x86_64 and a
   const flatpakManifest = readFileSync(join(repoRoot, "src-tauri", "linux", "com.amalgative.redline.yml"), "utf8");
   assert.match(flatpakManifest, /^app-id:\s*com\.amalgative\.redline$/m);
   assert.match(flatpakManifest, /^command:\s*amalgative-redline$/m);
+  assert.match(flatpakManifest, /^appstream-compose:\s*false$/m);
   assert.match(flatpakManifest, /no-debuginfo:\s*true/);
   assert.match(flatpakManifest, /strip:\s*false/);
+  const runtimeVer = flatpakManifest.match(/^runtime-version:\s*['"]?([^'"\s]+)['"]?$/m)?.[1];
+  assert.ok(runtimeVer, "flatpak manifest must declare runtime-version");
   const linuxWorkflow = readFileSync(join(repoRoot, ".github", "workflows", "linux.yml"), "utf8");
   assert.match(linuxWorkflow, /\belfutils\b/);
+  assert.ok(
+    linuxWorkflow.includes(`org.gnome.Platform//${runtimeVer}`) &&
+      linuxWorkflow.includes(`org.gnome.Sdk//${runtimeVer}`),
+    `linux.yml must install org.gnome.Platform//${runtimeVer} and org.gnome.Sdk//${runtimeVer}`,
+  );
+  assert.doesNotMatch(
+    linuxWorkflow,
+    /tar\s+--zstd\s+-tf\b[^|\n]*\|\s*grep\s+-q/,
+    "linux.yml must not pipe tar --zstd -tf directly into grep -q under pipefail (SIGPIPE exit 2)",
+  );
+  assert.match(linuxWorkflow, /arch-files\.txt/);
   assert.ok(existsSync(flatpakScript));
 
   const work = mkdtempSync(join(tmpdir(), "amed-arch-test-"));

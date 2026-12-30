@@ -473,6 +473,7 @@ export function buildAiaG702G703Xlsx(
   schedule: AiaG703Schedule,
   opts: {
     alternates?: readonly { name: string; kind: "add" | "deduct"; total: number }[];
+    rooms?: readonly { spaceName: string; areaSqFt: number; directCost: number; costPerSqFt: number }[];
   } = {},
 ): Uint8Array {
   const enc = new TextEncoder();
@@ -577,6 +578,45 @@ export function buildAiaG702G703Xlsx(
     { name: "5D Cost Split", partPath: "xl/worksheets/sheet3.xml", relTarget: "worksheets/sheet3.xml", rId: "rId3", sheetId: 3, xml: buildWorksheetXml(splitRows, [24, 18, 12]) },
   ];
 
+  if (opts.rooms && opts.rooms.length > 0) {
+    const roomRows: XCell[][] = [
+      [
+        { t: "s", v: "Room / Space", s: 1 },
+        { t: "s", v: "Area (SF)", s: 1 },
+        { t: "s", v: "Direct Cost", s: 1 },
+        { t: "s", v: "Cost / SF", s: 1 },
+      ],
+    ];
+    for (let i = 0; i < opts.rooms.length; i++) {
+      const r = opts.rooms[i]!;
+      const rn = i + 2;
+      roomRows.push([
+        { t: "s", v: r.spaceName },
+        { t: "n", v: r.areaSqFt },
+        { t: "n", v: r.directCost, s: 2 },
+        { t: "f", f: `IF(B${rn}>0,ROUND(C${rn}/B${rn},2),0)`, v: r.costPerSqFt, s: 2 },
+      ]);
+    }
+    const lastRm = opts.rooms.length + 1;
+    const totArea = round2(opts.rooms.reduce((s, r) => s + r.areaSqFt, 0));
+    const totCost = round2(opts.rooms.reduce((s, r) => s + r.directCost, 0));
+    roomRows.push([
+      { t: "s", v: "TOTAL", s: 1 },
+      { t: "f", f: `SUM(B2:B${lastRm})`, v: totArea, s: 1 },
+      { t: "f", f: `SUM(C2:C${lastRm})`, v: totCost, s: 3 },
+      { t: "f", f: `IF(B${lastRm + 1}>0,ROUND(C${lastRm + 1}/B${lastRm + 1},2),0)`, v: totArea > 0 ? round2(totCost / totArea) : 0, s: 3 },
+    ]);
+    sheets.push({
+      name: "Room & Level Pivot",
+      partPath: "xl/worksheets/sheet4.xml",
+      relTarget: "worksheets/sheet4.xml",
+      rId: "rId4",
+      sheetId: 4,
+      xml: buildWorksheetXml(roomRows, [30, 14, 18, 14]),
+    });
+  }
+  const stylesRId = `rId${sheets.length + 1}`;
+
   const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
@@ -602,7 +642,7 @@ export function buildAiaG702G703Xlsx(
   const workbookRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   ${sheets.map((s) => `<Relationship Id="${s.rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="${s.relTarget}"/>`).join("\n  ")}
-  <Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  <Relationship Id="${stylesRId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
 </Relationships>`;
 
   const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>

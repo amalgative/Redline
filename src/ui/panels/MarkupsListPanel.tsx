@@ -25,6 +25,7 @@ import { useSpacesStore } from "../../state/spacesStore";
 import { EMPTY_DOC_SPACES } from "../../engine/spaces/spaces";
 import { saveTextViaPicker } from "../../ipc/commands";
 import { resolveAssemblies, rollupAssemblies } from "../../engine/measure/assemblies";
+import { computeEmbodiedCarbon6dReport } from "../../engine/measure/embodiedCarbon6d";
 import { useT } from "../useT";
 import {
   buildRevisionVarianceXlsxSheets,
@@ -213,6 +214,13 @@ export function MarkupsListPanel() {
   const bomRows = useMemo(
     () => (bomOpen ? rollupAssemblies(markups, resolveAssemblies(customAssemblies), docCal) : []),
     [bomOpen, markups, customAssemblies, docCal],
+  );
+  const bomCarbon = useMemo(
+    () =>
+      bomOpen && (bomRows.length > 0 || markups.length > 0)
+        ? computeEmbodiedCarbon6dReport({ projectTitle: "Active Document", bom: bomRows, markups })
+        : null,
+    [bomOpen, bomRows, markups],
   );
   const bidSummary = useMemo(
     () =>
@@ -2908,7 +2916,10 @@ export function MarkupsListPanel() {
           data-testid="markups-bom-drawer"
         >
           <div className="sigreq-row">
-            <strong>{tr("markups.baselineHeader")} ({bomRows.length} BOM · {snapshots.length} snap)</strong>
+            <strong>
+              {tr("markups.baselineHeader")} ({bomRows.length} BOM · {snapshots.length} snap
+              {bomCarbon && bomCarbon.totalTCo2e > 0 ? ` · ${bomCarbon.totalTCo2e.toFixed(2)} tCO2e` : ""})
+            </strong>
             <div className="pnl-row-wrap">
               <span data-testid="bid-rollup-groupby">
                 <Select<BidRollupGroupBy>

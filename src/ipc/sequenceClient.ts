@@ -13,6 +13,12 @@ export interface SequenceSheetRow {
   readonly parentId?: string | null;
 }
 
+export interface SequenceSnapshotCellMeta {
+  readonly value: string;
+  readonly rawValue?: string | number | boolean | null;
+  readonly formula?: string;
+}
+
 export interface SequenceSheetSnapshot {
   readonly roomId: string;
   readonly sheetId: string;
@@ -20,6 +26,32 @@ export interface SequenceSheetSnapshot {
   readonly columns: readonly SequenceSheetColumn[];
   readonly rows: readonly SequenceSheetRow[];
   readonly grid: readonly (readonly string[])[];
+  /** Optional typed cell metadata (`rawValue` & `formula`) keyed by `${rowId}::${columnId}`. */
+  readonly cellMeta?: Readonly<Record<string, SequenceSnapshotCellMeta>>;
+  /** Optional sheet-level named summary variables (e.g. Retainage %, OH&P %). */
+  readonly summary?: Readonly<Record<string, string | number | boolean | null>>;
+}
+
+export interface SequenceUpsertColumnSpec {
+  readonly id?: string;
+  readonly name: string;
+  readonly type?: "text" | "number" | "currency" | "percent" | "date" | "checkbox" | "url";
+  readonly locked?: boolean;
+}
+
+export interface SequenceUpsertGridOptions {
+  readonly sheetId: string;
+  readonly keyColumn: string;
+  readonly columns: readonly SequenceUpsertColumnSpec[];
+  readonly rows: readonly Record<string, string | number | boolean | null>[];
+  readonly summary?: Readonly<Record<string, string | number | boolean | null>>;
+}
+
+export interface SequenceUpsertGridResult {
+  readonly upserted: number;
+  readonly created: number;
+  readonly updated: number;
+  readonly mode: "upsertGrid" | "fallback";
 }
 
 export interface SequenceCellWrite {
@@ -131,7 +163,21 @@ interface RawSnapshot {
   readonly name?: string;
   readonly columns?: readonly { id?: string; columnId?: string; name?: string; title?: string; system?: string }[];
   readonly rows?: readonly { id?: string; rowId?: string; parentId?: string | null; cells?: Record<string, unknown> }[];
-  readonly cells?: readonly { rowId?: string; columnId?: string; value?: unknown; display?: unknown }[];
+  readonly cells?: readonly {
+    rowId?: string;
+    columnId?: string;
+    value?: unknown;
+    rawValue?: unknown;
+    display?: unknown;
+    formula?: unknown;
+  }[];
+  readonly summary?: Record<string, unknown>;
+}
+
+function toScalar(v: unknown): string | number | boolean | null | undefined {
+  if (v === null) return null;
+  if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") return v;
+  return undefined;
 }
 
 /** Normalize a raw `sheet.readSnapshot` payload into columns, rows, and display grid. */
@@ -155,20 +201,59 @@ export function normalizeSequenceSnapshot(
   }));
 
   const cellMap = new Map<string, string>();
+  const cellMeta: Record<string, SequenceSnapshotCellMeta> = {};
   if (Array.isArray(raw.cells)) {
     for (const c of raw.cells) {
       if (!c.rowId || !c.columnId) continue;
-      cellMap.set(`${c.rowId}::${c.columnId}`, String(c.display ?? c.value ?? ""));
+      const key = `${c.rowId}::${c.columnId}`;
+      const display = String(c.display ?? c.value ?? "");
+      cellMap.set(key, display);
+      const rawVal = toScalar(c.rawValue !== undefined ? c.rawValue : c.value);
+      const formula = typeof c.formula === "string" ? c.formula : undefined;
+      if (rawVal !== undefined || formula) {
+        cellMeta[key] = {
+          value: display,
+          ...(rawVal !== undefined ? { rawValue: rawVal } : {}),
+          ...(formula ? { formula } : {}),
+        };
+      }
     }
   }
   rowsRaw.forEach((r, rIdx) => {
     const rId = rows[rIdx]!.id;
     if (r.cells && typeof r.cells === "object") {
       for (const [cId, val] of Object.entries(r.cells)) {
-        cellMap.set(`${rId}::${cId}`, val === null || val === undefined ? "" : String(val));
+        const key = `${rId}::${cId}`;
+        if (val && typeof val === "object" && !Array.isArray(val)) {
+          const obj = val as { display?: unknown; value?: unknown; rawValue?: unknown; formula?: unknown };
+          const display = String(obj.display ?? obj.value ?? "");
+          cellMap.set(key, display);
+          const rawVal = toScalar(obj.rawValue !== undefined ? obj.rawValue : obj.value);
+          const formula = typeof obj.formula === "string" ? obj.formula : undefined;
+          cellMeta[key] = {
+            value: display,
+            ...(rawVal !== undefined ? { rawValue: rawVal } : {}),
+            ...(formula ? { formula } : {}),
+          };
+        } else {
+          const display = val === null || val === undefined ? "" : String(val);
+          cellMap.set(key, display);
+          const rawVal = toScalar(val);
+          if (rawVal !== undefined) {
+            cellMeta[key] = { value: display, rawValue: rawVal };
+          }
+        }
       }
     }
   });
+
+  const summary: Record<string, string | number | boolean | null> = {};
+  if (raw.summary && typeof raw.summary === "object") {
+    for (const [k, v] of Object.entries(raw.summary)) {
+      const scalar = toScalar(v);
+      if (scalar !== undefined) summary[k] = scalar;
+    }
+  }
 
   const grid: string[][] = [];
   if (columns.length > 0) grid.push(columns.map((c) => c.name));
@@ -182,6 +267,8 @@ export function normalizeSequenceSnapshot(
     columns,
     rows,
     grid,
+    ...(Object.keys(cellMeta).length > 0 ? { cellMeta } : {}),
+    ...(Object.keys(summary).length > 0 ? { summary } : {}),
   };
 }
 
@@ -247,6 +334,116 @@ export async function appendSequenceTaskRow(
     },
     fetchImpl,
   );
+}
+
+/**
+ * Atomically upsert a batch of keyed rows into a live Sequence sheet via
+ * `sheet.upsertGrid`. When connected to an older Sequence server that does not
+ * expose `sheet.upsertGrid`, automatically falls back to `sheet.readSnapshot` +
+ * `sheet.writeCell` / `sheet.addRow` matching by `keyColumn`.
+ */
+export async function upsertSequenceGrid(
+  serverUrl: string,
+  token: string,
+  roomId: string,
+  opts: SequenceUpsertGridOptions,
+  fetchImpl: typeof fetch = fetch,
+): Promise<SequenceUpsertGridResult> {
+  const cleanRoom = roomId.trim();
+  const cleanSheet = opts.sheetId.trim();
+  try {
+    const res = await callMcpTool<{ upserted?: number; created?: number; updated?: number }>(
+      serverUrl,
+      token,
+      "sheet.upsertGrid",
+      {
+        roomId: cleanRoom,
+        sheetId: cleanSheet,
+        keyColumn: opts.keyColumn,
+        columns: opts.columns,
+        rows: opts.rows,
+        ...(opts.summary ? { summary: opts.summary } : {}),
+      },
+      fetchImpl,
+    );
+    const created = typeof res.created === "number" ? res.created : 0;
+    const updated = typeof res.updated === "number" ? res.updated : 0;
+    const upserted =
+      typeof res.upserted === "number" ? res.upserted : created + updated || opts.rows.length;
+    return { upserted, created, updated, mode: "upsertGrid" };
+  } catch (err) {
+    const isMissingTool =
+      err instanceof SequenceClientError &&
+      (err.status === -32601 ||
+        err.status === 404 ||
+        /unknown tool|method not found|not registered|not found|unsupported/i.test(err.message));
+    if (!isMissingTool) throw err;
+
+    // Fallback path: read current snapshot, update matched rows by keyColumn, append new rows.
+    const snap = await readSequenceSheet(serverUrl, token, { roomId: cleanRoom, sheetId: cleanSheet }, fetchImpl);
+    const hasHeader = snap.columns.length > 0 && snap.grid.length > snap.rows.length;
+    const dataOffset = hasHeader ? 1 : 0;
+
+    const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "");
+    const keyTarget = norm(opts.keyColumn);
+    const colByKey = new Map<string, string>();
+    for (const c of snap.columns) {
+      colByKey.set(norm(c.id), c.id);
+      colByKey.set(norm(c.name), c.id);
+    }
+    const keyColIdx = snap.columns.findIndex(
+      (c) => norm(c.id) === keyTarget || norm(c.name) === keyTarget,
+    );
+
+    const existingRowByKey = new Map<string, string>();
+    if (keyColIdx >= 0) {
+      snap.rows.forEach((r, idx) => {
+        const val = (snap.grid[dataOffset + idx]?.[keyColIdx] ?? "").trim();
+        if (val) existingRowByKey.set(val, r.id);
+      });
+    }
+
+    const writes: SequenceCellWrite[] = [];
+    let created = 0;
+    let updated = 0;
+
+    for (const row of opts.rows) {
+      const keyVal = row[opts.keyColumn];
+      const keyStr = keyVal === null || keyVal === undefined ? "" : String(keyVal).trim();
+      const matchedRowId = keyStr ? existingRowByKey.get(keyStr) : undefined;
+      if (matchedRowId) {
+        for (const [k, v] of Object.entries(row)) {
+          const colId = colByKey.get(norm(k));
+          if (colId) writes.push({ rowId: matchedRowId, columnId: colId, value: v });
+        }
+        updated++;
+      } else {
+        const mappedCells: Record<string, string | number | boolean | null> = {};
+        for (const [k, v] of Object.entries(row)) {
+          const colId = colByKey.get(norm(k)) ?? k;
+          mappedCells[colId] = v;
+        }
+        await appendSequenceTaskRow(
+          serverUrl,
+          token,
+          { roomId: cleanRoom, sheetId: cleanSheet, cells: mappedCells },
+          fetchImpl,
+        );
+        created++;
+      }
+    }
+
+    if (writes.length > 0) {
+      await writeSequenceCells(
+        serverUrl,
+        token,
+        { roomId: cleanRoom, sheetId: cleanSheet, writes },
+        fetchImpl,
+      );
+    }
+
+    return { upserted: created + updated, created, updated, mode: "fallback" };
+  }
 }
 
 /** Attach a PNG/snapshot asset to a Sequence sheet row or mood board via `media.attach`. */

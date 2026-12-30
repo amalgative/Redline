@@ -1,6 +1,6 @@
 import { Fragment, useState, type ReactNode } from "react";
 import { splitCitations, type AiCitation } from "../../engine/ai/aiCitations";
-import { isNumericCell, parseMarkdownTableAt } from "../../engine/ai/markdownTableCsv";
+import { isNumericCell, markdownToCsv, parseMarkdownTableAt } from "../../engine/ai/markdownTableCsv";
 
 function renderWithCitations(
   text: string,
@@ -91,10 +91,13 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
 export function AiMarkdown({
   text,
   onCite,
+  onClear,
 }: {
   text: string;
   onCite?: (cite: AiCitation) => void;
+  onClear?: () => void;
 }) {
+  const [copiedCsv, setCopiedCsv] = useState(false);
   const lines = text.replace(/\r\n/g, "\n").split("\n");
   const blocks: ReactNode[] = [];
   let i = 0;
@@ -175,11 +178,12 @@ export function AiMarkdown({
       blocks.push(
         <div
           key={key++}
-          style={{ minWidth: 0, maxWidth: "100%", width: "100%", overflowX: "auto", fontSize: "0.85em" }}
+          style={{ minWidth: 0, maxWidth: "100%", width: "100%", overflowX: "auto", fontSize: "0.84em" }}
         >
           <table
             className="pnl-table"
             data-testid="ai-md-table"
+            style={{ minWidth: "max-content" }}
           >
             <thead>
               <tr>
@@ -190,7 +194,8 @@ export function AiMarkdown({
                       key={ci}
                       className={align === "right" ? "num" : undefined}
                       style={{
-                        padding: "3px 4px",
+                        padding: "3px 5px",
+                        whiteSpace: "nowrap",
                         ...(align === "center" ? { textAlign: "center" } : {}),
                       }}
                     >
@@ -211,7 +216,8 @@ export function AiMarkdown({
                         key={ci}
                         className={num ? "num" : undefined}
                         style={{
-                          padding: "3px 4px",
+                          padding: "3px 5px",
+                          whiteSpace: num ? "nowrap" : undefined,
                           ...(align === "center" ? { textAlign: "center" } : {}),
                         }}
                       >
@@ -250,5 +256,37 @@ export function AiMarkdown({
     );
   }
 
-  return <div className="ai-md" style={{ minWidth: 0, maxWidth: "100%" }}>{blocks}</div>;
+  const csvText = onClear ? markdownToCsv(text) : null;
+  return (
+    <div className="ai-md" style={{ minWidth: 0, maxWidth: "100%" }}>
+      {onClear && (
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 4, marginBottom: 2 }}>
+          {csvText && (
+            <button
+              type="button"
+              className="pnl-head-btn"
+              title="Copy table as CSV"
+              onClick={() => {
+                void navigator.clipboard?.writeText(csvText);
+                setCopiedCsv(true);
+                setTimeout(() => setCopiedCsv(false), 1400);
+              }}
+            >
+              {copiedCsv ? "Copied" : "CSV"}
+            </button>
+          )}
+          <button
+            type="button"
+            className="pnl-head-btn"
+            aria-label="Clear result"
+            title="Clear result"
+            onClick={onClear}
+          >
+            ×
+          </button>
+        </div>
+      )}
+      {blocks}
+    </div>
+  );
 }

@@ -35,7 +35,10 @@ import { setDepth, setRiseDrop } from "../../engine/measure/riseDrop";
 import {
   evaluateAssemblyForMarkup,
   resolveAssemblies,
+  rollupAssemblies,
 } from "../../engine/measure/assemblies";
+import { computeEmbodiedCarbon6dReport } from "../../engine/measure/embodiedCarbon6d";
+import { effectiveMarkupMultiplier } from "../../engine/measure/typicalFloorMatrix";
 import { PanelTitle } from "./PanelTitle";
 
 /**
@@ -751,6 +754,84 @@ export function MeasurementsPanel({ api }: { api: DockviewPanelApi }) {
                         </span>
                       </div>
                     ))}
+                  </div>
+                );
+              })()}
+              {(() => {
+                const mult = effectiveMarkupMultiplier(selMarkup);
+                const pct = Number(selMarkup.custom?.percentComplete ?? "0") || 0;
+                const singleBom = rollupAssemblies([selMarkup], assemblies, docCal ?? null);
+                const carbon = computeEmbodiedCarbon6dReport({
+                  projectTitle: "Selected",
+                  bom: singleBom,
+                  markups: [selMarkup],
+                });
+                const c = selMarkup.custom ?? {};
+                return (
+                  <div className="pnl-section" data-testid="measure-5d-6d-inspector">
+                    <div className="pnl-subhead">5D / 6D Field &amp; Carbon</div>
+                    <label className="pnl-field">
+                      <span>Typical Multiplier (×)</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={500}
+                        step={1}
+                        className="pnl-inp"
+                        data-testid="measure-typical-mult-input"
+                        value={mult}
+                        onChange={(e) => {
+                          const v = Math.max(1, Math.min(500, Number(e.target.value) || 1));
+                          const nextCustom = { ...(selMarkup.custom ?? {}) };
+                          if (v === 1) delete nextCustom.takeoffMultiplier;
+                          else nextCustom.takeoffMultiplier = String(v);
+                          commit({ custom: nextCustom });
+                        }}
+                      />
+                    </label>
+                    <label className="pnl-field">
+                      <span>Field % Complete</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        step={5}
+                        className="pnl-inp"
+                        data-testid="measure-field-pct-input"
+                        value={pct}
+                        onChange={(e) => {
+                          const v = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+                          commit({
+                            status: v >= 100 ? "Completed" : v > 0 ? "In Progress" : selMarkup.status,
+                            custom: { ...(selMarkup.custom ?? {}), percentComplete: String(v) },
+                          });
+                        }}
+                      />
+                    </label>
+                    {carbon.totalKgCo2e > 0 && (
+                      <div className="pnl-kv">
+                        <span>6D Carbon (A1–A3)</span>
+                        <span>{carbon.totalKgCo2e.toFixed(1)} kgCO2e</span>
+                      </div>
+                    )}
+                    {c.concreteCy && (
+                      <div className="pnl-kv">
+                        <span>Concrete / Formwork</span>
+                        <span>{c.concreteCy} CY · {c.formworkSfca ?? "0"} SFCA</span>
+                      </div>
+                    )}
+                    {(c.rebarTons || c.steelTons) && (
+                      <div className="pnl-kv">
+                        <span>Rebar / Steel</span>
+                        <span>{c.rebarTons ?? "0"} T / {c.steelTons ?? "0"} T</span>
+                      </div>
+                    )}
+                    {(c.cutCy || c.fillCy) && (
+                      <div className="pnl-kv">
+                        <span>Earthwork Cut / Fill</span>
+                        <span>{c.cutCy ?? "0"} / {c.fillCy ?? "0"} CY</span>
+                      </div>
+                    )}
                   </div>
                 );
               })()}

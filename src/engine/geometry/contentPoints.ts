@@ -352,11 +352,13 @@ export function subpathsFromOperatorList(
         // A rectangle is a complete subpath in one operator.
         flush();
         const [x, y, w, h] = [coords[c], coords[c + 1], coords[c + 2], coords[c + 3]];
-        for (const [px, py] of [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]) {
+        for (const [px, py] of [[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]]) {
           extend(apply(ctm, px, py));
         }
         flush();
         c += 4;
+      } else if (po === ops.closePath) {
+        if (keep && pts.length > 1) pts.push(pts[0]!);
       }
     }
     flush();

@@ -622,7 +622,15 @@ export function Viewport({
     proposals: readonly { id: string; name: string; page: number; polygon: readonly Point[]; selected: boolean }[];
     hoveredRoomId: string | null;
     graphEdges: readonly { fromPage: number; toPage: number; calloutText: string; detailCode?: string; rect?: { x: number; y: number; width: number; height: number } }[];
-  }>({ proposals: [], hoveredRoomId: null, graphEdges: [] });
+    vectorTraceArmed: boolean;
+    hoveredVectorTrace: {
+      page: number;
+      points: readonly Point[];
+      isClosed: boolean;
+      recommendedKind: "polylength" | "area";
+      label: string;
+    } | null;
+  }>({ proposals: [], hoveredRoomId: null, graphEdges: [], vectorTraceArmed: false, hoveredVectorTrace: null });
   const [hoverSigField, setHoverSigField] = useState<string | null>(null);
   /** Where the pointer went down, to tell a click from a drag when following a link. */
   const downScreenRef = useRef<{ x: number; y: number } | null>(null);
@@ -2301,6 +2309,47 @@ export function Viewport({
           }
           ctx.restore();
         }
+      }
+      // Track 2 (Leapfrog v3): Live glowing cyan hover preview for armed Vector Auto-Trace pick mode.
+      const hvTrace = aiOv.vectorTraceArmed ? aiOv.hoveredVectorTrace : null;
+      if (hvTrace && hvTrace.page === pageIndexRef.current && hvTrace.points.length >= 2) {
+        const curPg = pageIndexRef.current;
+        ctx.save();
+        ctx.beginPath();
+        let sxSum = 0;
+        let sySum = 0;
+        hvTrace.points.forEach((pt, idx) => {
+          const sp = canonToScreen(pt.x, pt.y, curPg);
+          sxSum += sp.x;
+          sySum += sp.y;
+          if (idx === 0) ctx.moveTo(sp.x, sp.y);
+          else ctx.lineTo(sp.x, sp.y);
+        });
+        if (hvTrace.recommendedKind === "area" && hvTrace.points.length >= 3) {
+          ctx.closePath();
+          ctx.fillStyle = "rgba(6, 182, 212, 0.14)";
+          ctx.fill();
+        }
+        ctx.strokeStyle = "rgba(6, 182, 212, 0.32)";
+        ctx.lineWidth = 7;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.stroke();
+        ctx.strokeStyle = "#06b6d4";
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+        const cx = sxSum / hvTrace.points.length;
+        const cy = sySum / hvTrace.points.length;
+        const badge = `${hvTrace.recommendedKind === "area" ? "Area" : "Run"}: ${hvTrace.label}`;
+        ctx.font = "600 11px system-ui, sans-serif";
+        const tw = ctx.measureText(badge).width;
+        ctx.fillStyle = "rgba(8, 145, 178, 0.94)";
+        ctx.fillRect(cx - tw / 2 - 6, cy - 10, tw + 12, 20);
+        ctx.fillStyle = "#ffffff";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(badge, cx, cy);
+        ctx.restore();
       }
       drawSearchHits(ctx);
       drawReplyIndicators(ctx);
@@ -4615,7 +4664,12 @@ export function Viewport({
         return;
       }
       if (e.key === "Escape") {
-        // Cancel active gesture/marquee, disarm Format Painter, revert to Select, and clear all selections.
+        // Cancel active gesture/marquee, disarm Format Painter & Vector Trace, revert to Select, and clear all selections.
+        if (aiOverlayRef.current.vectorTraceArmed) {
+          void import("../state/aiPanelStore").then(({ useAiPanelStore }) => {
+            useAiPanelStore.getState().setVectorTraceArmed(false);
+          });
+        }
         getTool(useSceneStore.getState().activeTool).cancel?.();
         useSceneStore.getState().setFormatBrush(null);
         useSceneStore.getState().setActiveTool("select");
@@ -5147,6 +5201,18 @@ export function Viewport({
           drawGhostRef.current();
           return;
         }
+      }
+    }
+    if (e.button === 0 && aiOverlayRef.current.vectorTraceArmed) {
+      const ptTrace = docPoint(e);
+      if (ptTrace) {
+        e.preventDefault();
+        e.stopPropagation();
+        const appendToSelected = e.shiftKey;
+        void import("../state/aiPanelStore").then(({ useAiPanelStore }) => {
+          void useAiPanelStore.getState().traceVectorAtPoint(ptTrace, { appendToSelected });
+        });
+        return;
       }
     }
     if (useSceneStore.getState().activeTool === "editvectors") {
@@ -5760,6 +5826,13 @@ export function Viewport({
       }
     }
     const aids = useSettingsStore.getState().settings.behavior;
+    if (aiOverlayRef.current.vectorTraceArmed) {
+      const ptTrace = docPoint(e);
+      const curPg = pageIndexRef.current;
+      void import("../state/aiPanelStore").then(({ useAiPanelStore }) => {
+        void useAiPanelStore.getState().previewVectorTraceAtPoint(curPg, ptTrace);
+      });
+    }
     if (aids.showCrosshair || aids.showRulers) requestAidRepaint();
     if (zoomBoxRef.current) {
       const rect = (e.currentTarget as Element).getBoundingClientRect();
@@ -7065,6 +7138,8 @@ export function Viewport({
           proposals: st.autoRoomProposals,
           hoveredRoomId: st.hoveredAutoRoomId,
           graphEdges: st.drawingGraph?.edges ?? [],
+          vectorTraceArmed: st.vectorTraceArmed,
+          hoveredVectorTrace: st.hoveredVectorTrace,
         };
         drawGhostRef.current();
       };

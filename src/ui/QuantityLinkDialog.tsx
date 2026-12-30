@@ -20,12 +20,21 @@ import { useSpacesStore } from "../state/spacesStore";
 import { Select } from "./common/Select";
 import { resolveAssemblies } from "../engine/measure/assemblies";
 import { useModalEscape } from "./useModalEscape";
-import { parseDraftQuantityLinks } from "../engine/interop/draftBimInterop";
+import {
+  buildDraftDatalinkSequenceUpsertPayload,
+  parseDraftQuantityLinks,
+  reanchorDraftQuantityLinksToMarkups,
+  reconcileDraftQuantityLinksWithMarkups,
+  type DraftQuantityLinkDocument,
+} from "../engine/interop/draftBimInterop";
 import {
   readSequenceSheet,
+  upsertSequenceGrid,
   writeSequenceCells,
   type SequenceSheetSnapshot,
 } from "../ipc/sequenceClient";
+import { history } from "../engine/commands/history";
+import { ModifyMarkupsCommand } from "../engine/commands/markupCommands";
 import { defaultSequenceServerUrl, saveStoredSequenceTarget, tokenForSequenceServer } from "./SendToSequenceDialog";
 
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -118,6 +127,14 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
   const [seqRoomId, setSeqRoomId] = useState("");
   const [seqSheetId, setSeqSheetId] = useState("");
   const [seqSnapshot, setSeqSnapshot] = useState<SequenceSheetSnapshot | null>(null);
+  const [loadedDraftDoc, setLoadedDraftDoc] = useState<DraftQuantityLinkDocument | null>(null);
+
+  const activeMarkups = activeDoc ? (scenes[activeDoc.id] ?? EMPTY_SCENE).markups : [];
+  const activeCal = activeDoc ? (calByDoc[activeDoc.id] ?? null) : null;
+  const draftDrift = useMemo(
+    () => (loadedDraftDoc ? reconcileDraftQuantityLinksWithMarkups(loadedDraftDoc, activeMarkups, activeCal) : null),
+    [loadedDraftDoc, activeMarkups, activeCal],
+  );
   const [seqRowByBinding, setSeqRowByBinding] = useState<Record<string, string>>({});
   const [seqColByBinding, setSeqColByBinding] = useState<Record<string, string>>({});
 
@@ -339,6 +356,7 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
         onError("No quantity links found in the selected Draft file.");
         return;
       }
+      setLoadedDraftDoc(parsed);
       let nextRowIdx = bindings.length + 2;
       for (const link of parsed.links) {
         const mappedMetric: QuantityMetric =
@@ -565,6 +583,63 @@ export function QuantityLinkDialog({ open, onClose, onDone, onError }: Props) {
                   ? `Loaded “${seqSnapshot.title || seqSnapshot.sheetId}” (${seqSnapshot.rows.length} rows, ${seqSnapshot.columns.length} columns)`
                   : "Push live Redline takeoff totals directly into Amalgative Sequence cells via Server MCP."}
               </span>
+            </div>
+          )}
+
+          {loadedDraftDoc && draftDrift && (
+            <div className="dlg-card" data-testid="qlink-draft-drift-card">
+              <span className="pnl-sub">Draft BIM Drift Audit — {loadedDraftDoc.project.name}</span>
+              <div className="pnl-row-wrap" style={{ fontSize: "0.86em" }}>
+                <span><strong>{draftDrift.syncedCount}</strong> synced</span>
+                <span><strong>{draftDrift.driftedCount}</strong> drifted (&gt;{draftDrift.tolerancePct}%)</span>
+                <span><strong>{draftDrift.unlinkedCount}</strong> unlinked</span>
+                <span><strong>{draftDrift.orphanedCount}</strong> orphaned</span>
+              </div>
+              <div className="dlg-row-inline--wrap">
+                <button
+                  type="button"
+                  className="tool"
+                  data-testid="qlink-draft-reanchor"
+                  disabled={!activeDoc}
+                  onClick={() => {
+                    if (!activeDoc) return;
+                    const res = reanchorDraftQuantityLinksToMarkups(loadedDraftDoc, activeMarkups, activeCal);
+                    if (res.after.length > 0) {
+                      history.execute(new ModifyMarkupsCommand(activeDoc.id, res.before, res.after));
+                      onDone(`Re-anchored ${res.linkedCount} 2D markup${res.linkedCount === 1 ? "" : "s"} to Draft BIM IDs.`);
+                    } else {
+                      onDone("All matched markups are already anchored to Draft BIM IDs.");
+                    }
+                  }}
+                >
+                  1-Click Re-Anchor Markups
+                </button>
+                <button
+                  type="button"
+                  className="tool"
+                  data-testid="qlink-draft-push-datalink"
+                  disabled={busy || !seqRoomId.trim()}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      const srv = seqServerUrl.trim() || defaultSequenceServerUrl();
+                      const payload = buildDraftDatalinkSequenceUpsertPayload(
+                        draftDrift,
+                        activeDoc?.name,
+                        seqSheetId.trim() || "draft-datalink",
+                      );
+                      const res = await upsertSequenceGrid(srv, tokenForSequenceServer(srv), seqRoomId.trim(), payload);
+                      onDone(`Pushed ${res.upserted} dual-key DATALINK rows to Sequence (${res.mode}).`);
+                    } catch (e) {
+                      onError(e instanceof Error ? e.message : String(e));
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  Push DATALINK to Sequence
+                </button>
+              </div>
             </div>
           )}
 

@@ -2,7 +2,7 @@ import { docRegistry, sourceRendererFor } from "../documents/registry";
 import { resolvePageEntry } from "../../state/pageModelStore";
 import { toGray } from "../search/visualMatch";
 import { newId, type AreaMarkup, type Markup, type Point, type PolylengthMarkup } from "../scene/markup";
-import type { Space } from "../spaces/spaces";
+import { pointInPolygon, type Space } from "../spaces/spaces";
 import type { DocCalibration } from "./calibration";
 import { resolveCalibration } from "./calibration";
 import { computeMeasurement } from "./measurement";
@@ -106,15 +106,48 @@ export async function runAutoRoomTakeoff(
 
   const taken: { name: string }[] = [...(opts.existingSpaces ?? [])];
   const cal = resolveCalibration(opts.calibration ?? null, page);
-  const proposals: AutoRoomProposal[] = [];
+  const proposals: (AutoRoomProposal & { _isNamed?: boolean })[] = [];
+
+const GENUINE_ROOM_RX =
+  /\b(office|conf(?:erence)?|lobby|corridor|hall(?:way)?|restroom|toilet|bath|mech(?:anical)?|elec(?:trical)?|janitor|storage|stor|kitchen|break|entry|vest(?:ibule)?|stair|elev(?:ator)?|lab|class(?:room)?|flex|bed(?:room)?|living|dining|garage|closet|utility|data|server|workroom)\b/i;
+const TITLEBLOCK_OR_NOTES_RX =
+  /\b(GENERAL\s+NOTES|FINISH\s+SCHEDULE|FOOTING\s+SCHEDULE|DOOR\s+SCHEDULE|SHEET\s+KEYNOTES|REQUIREMENTS|COPYRIGHT|ISSUE\s+DATE|PROJECT\s+NO)\b/i;
+
+function polygonBbox(poly: readonly Point[]) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const p of poly) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  return { minX, minY, maxX, maxY, bw: Math.max(0, maxX - minX), bh: Math.max(0, maxY - minY) };
+}
 
   for (let i = 0; i < rooms.length; i++) {
     const r = rooms[i]!;
     const poly = ringToCanonical(r.polygon, rendered.height, FILL_SCALE);
     if (poly.length < 3) continue;
 
+    // Filter out thin schedule-row banners and right-hand titleblock/notes boxes
+    const bb = polygonBbox(poly);
+    const aspect = Math.max(bb.bw / Math.max(1, bb.bh), bb.bh / Math.max(1, bb.bw));
+    if (aspect > 10) continue;
+
     const suggestion = suggestSpaceNameFromTextRuns(runs, poly);
     const rawName = suggestion?.name ?? `Room ${i + 1}`;
+    const isGenuineRoom = Boolean(suggestion && GENUINE_ROOM_RX.test(suggestion.name));
+    if (!isGenuineRoom) {
+      if (rendered.width > rendered.height * 1.15 && bb.minX >= rendered.width * 0.73) {
+        continue;
+      }
+      const insideText = runs
+        .filter((tr) => pointInPolygon({ x: tr.x + tr.width / 2, y: tr.y + tr.height / 2 }, poly))
+        .map((tr) => tr.str)
+        .join(" ");
+      if (TITLEBLOCK_OR_NOTES_RX.test(insideText)) continue;
+    }
+
     const name = deduplicateSpaceName(rawName, taken);
     taken.push({ name });
 
@@ -189,10 +222,17 @@ export async function runAutoRoomTakeoff(
       openingGaps: r.openingGaps,
       deductionRatio,
       selected: true,
+      _isNamed: isGenuineRoom || Boolean(suggestion?.code),
     });
   }
 
-  return proposals;
+  // When a sheet has real detected room labels/numbers, default-check only those
+  // genuine rooms so unlabeled exterior pockets aren't bulk-committed by accident.
+  const anyNamed = proposals.some((p) => p._isNamed);
+  return proposals.map(({ _isNamed, ...rest }) => ({
+    ...rest,
+    selected: anyNamed ? Boolean(_isNamed) : true,
+  }));
 }
 
 /**

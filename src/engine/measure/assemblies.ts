@@ -1,6 +1,7 @@
 import type { DocCalibration } from "./calibration";
 import { evaluateFormulaExpression, markupMetricValues, validateFormula } from "../scene/customColumns";
 import type { Markup } from "../scene/markup";
+import { effectiveMarkupMultiplier } from "./typicalFloorMatrix";
 
 export interface AssemblyComponent {
   id: string;
@@ -92,6 +93,55 @@ export const BUILTIN_TAKEOFF_ASSEMBLIES: readonly TakeoffAssembly[] = [
       { id: "wires", name: "12ga Hanger Wires", unit: "ea", formula: "CEIL(Area / 16)", unitCost: 0.55 },
     ],
   },
+  {
+    id: "mep-duct-galv",
+    name: "HVAC Galvanized Ductwork (CSI 23)",
+    description: "Linear ductwork run with hangers, insulation wrap, and sealant allowance",
+    components: [
+      { id: "duct-lf", name: "Galvanized Sheet Metal Duct", unit: "LF", formula: "ROUND(Length * 1.05, 1)", unitCost: 24.5 },
+      { id: "duct-hangers", name: "Trapeze Hangers @ 8' OC", unit: "ea", formula: "CEIL(Length / 8) + 1", unitCost: 14.0 },
+      { id: "duct-insul", name: "2\" FSK Duct Wrap Insulation", unit: "LF", formula: "ROUND(Length * 1.08, 1)", unitCost: 5.25 },
+    ],
+  },
+  {
+    id: "mep-pipe-copper",
+    name: "Plumbing Copper Piping (CSI 22)",
+    description: "Type L copper pipe run with clevis hangers and fiberglass pipe insulation",
+    components: [
+      { id: "pipe-lf", name: "Type L Copper Pipe (5% waste)", unit: "LF", formula: "ROUND(Length * 1.05, 1)", unitCost: 16.8 },
+      { id: "pipe-hangers", name: "Clevis Hangers @ 6' OC", unit: "ea", formula: "CEIL(Length / 6) + 1", unitCost: 8.5 },
+      { id: "pipe-insul", name: "1\" Fiberglass Pipe Insulation", unit: "LF", formula: "ROUND(Length, 1)", unitCost: 3.4 },
+    ],
+  },
+  {
+    id: "mep-conduit-emt",
+    name: "Electrical EMT Conduit & Wire (CSI 26)",
+    description: "3/4\" EMT conduit run with couplings, straps, and 3x #12 THHN conductors",
+    components: [
+      { id: "emt-lf", name: "3/4\" EMT Conduit", unit: "LF", formula: "ROUND(Length * 1.05, 1)", unitCost: 3.9 },
+      { id: "thhn-lf", name: "#12 THHN Copper Wire (3 conductors)", unit: "LF", formula: "ROUND(Length * 3.15, 1)", unitCost: 0.45 },
+      { id: "emt-straps", name: "EMT Straps & Couplings @ 10' OC", unit: "ea", formula: "CEIL(Length / 10) + 1", unitCost: 2.75 },
+    ],
+  },
+  {
+    id: "civil-earthwork-grading",
+    name: "Sitework Cut/Fill Grading (CSI 31)",
+    description: "Grading & excavation area allowance with fine grading & compaction",
+    components: [
+      { id: "fine-grade", name: "Fine Grading & Compaction", unit: "SF", formula: "ROUND(Area, 1)", unitCost: 0.65 },
+      { id: "base-stone", name: "6\" Crushed Aggregate Base", unit: "CY", formula: "ROUND(Area * 0.5 / 27 * 1.08, 2)", unitCost: 48.0 },
+    ],
+  },
+  {
+    id: "roofing-pitched-shingle",
+    name: "Pitched Asphalt Shingle / Membrane Roof (CSI 07)",
+    description: "Pitched roof surface (uses AreaMarkup.slope automatically) with underlayment & ridge cap",
+    components: [
+      { id: "roof-sq", name: "Roofing Squares (10% pitch/hip waste)", unit: "SQ", formula: "ROUND(Area / 100 * 1.1, 2)", unitCost: 345.0 },
+      { id: "underlayment", name: "Synthetic Underlayment", unit: "SF", formula: "ROUND(Area * 1.08, 1)", unitCost: 0.55 },
+      { id: "ridge-cap", name: "Ridge & Starter Strip", unit: "LF", formula: "ROUND(IF(Length > 0, Length, Area * 0.12) * 0.35, 1)", unitCost: 4.25 },
+    ],
+  },
 ];
 
 export function resolveAssemblies(custom?: readonly TakeoffAssembly[]): TakeoffAssembly[] {
@@ -138,8 +188,11 @@ export function rollupAssemblies(
     if (!m.assemblyId) continue;
     const asm = byId.get(m.assemblyId);
     if (!asm) continue;
+    const mult = effectiveMarkupMultiplier(m);
     const lines = evaluateAssemblyForMarkup(asm, m, cal);
     for (const line of lines) {
+      const scaledQty = Number((line.quantity * mult).toFixed(4));
+      const scaledCost = Number(((line.totalCost ?? 0) * mult).toFixed(2));
       const k = `${line.assemblyId}::${line.componentId}`;
       const existing = rows.get(k);
       if (!existing) {
@@ -149,20 +202,20 @@ export function rollupAssemblies(
           componentId: line.componentId,
           componentName: line.componentName,
           unit: line.unit,
-          quantity: line.quantity,
-          totalCost: line.totalCost ?? 0,
+          quantity: scaledQty,
+          totalCost: scaledCost,
           markupIds: [m.id],
-          perMarkup: { [m.id]: { quantity: line.quantity, totalCost: line.totalCost ?? 0 } },
+          perMarkup: { [m.id]: { quantity: scaledQty, totalCost: scaledCost } },
         });
       } else {
-        existing.quantity = Number((existing.quantity + line.quantity).toFixed(4));
-        existing.totalCost = Number((existing.totalCost + (line.totalCost ?? 0)).toFixed(2));
+        existing.quantity = Number((existing.quantity + scaledQty).toFixed(4));
+        existing.totalCost = Number((existing.totalCost + scaledCost).toFixed(2));
         if (!existing.markupIds.includes(m.id)) existing.markupIds.push(m.id);
         const pm = (existing.perMarkup ??= {});
         const prev = pm[m.id];
         pm[m.id] = {
-          quantity: Number(((prev?.quantity ?? 0) + line.quantity).toFixed(4)),
-          totalCost: Number(((prev?.totalCost ?? 0) + (line.totalCost ?? 0)).toFixed(2)),
+          quantity: Number(((prev?.quantity ?? 0) + scaledQty).toFixed(4)),
+          totalCost: Number(((prev?.totalCost ?? 0) + scaledCost).toFixed(2)),
         };
       }
     }

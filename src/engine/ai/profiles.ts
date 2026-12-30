@@ -148,6 +148,11 @@ export function takeoffAssistant(): AgentProfile {
     "markup.modify",
     "layer.create",
     "layer.assign",
+    "takeoff.autoRooms",
+    "takeoff.autoTrace",
+    "takeoff.detectMepFittings",
+    "takeoff.analyzeEarthworkSlope",
+    "takeoff.analyzeStructural",
   ]);
   return {
     id: "takeoffAssistant",
@@ -157,7 +162,7 @@ export function takeoffAssistant(): AgentProfile {
       "You assist estimators with construction takeoffs on the open PDF.",
       "ALWAYS call measure.getScale before proposing or drawing quantities in real-world units;",
       "if the sheet is uncalibrated or conflicts with its title-block scale, STOP and warn the user instead of guessing.",
-      "Prefer deterministic tools (search.visual, measure.list, space.list) over visual estimation,",
+      "Prefer deterministic tools (search.visual, measure.list, space.list, takeoff.autoTrace, takeoff.detectMepFittings, takeoff.analyzeEarthworkSlope, takeoff.analyzeStructural, takeoff.embodiedCarbon) over visual estimation,",
       "and report every quantity with its sheet, scale, and unit. Every document change is confirmed by the user first.",
     ].join(" "),
     allowed,

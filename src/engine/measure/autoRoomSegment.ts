@@ -40,7 +40,7 @@ export const DEFAULT_AUTO_ROOM_OPTIONS: AutoRoomSegmentOptions = {
   gapClose: 2,
   simplify: 1.5,
   maxRoomFraction: 0.32,
-  minRoomPixels: 2400,
+  minRoomPixels: 1200,
   maxRooms: 60,
   minSolidity: 0.18,
 };

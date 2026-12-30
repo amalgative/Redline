@@ -451,6 +451,9 @@ interface AiPanelStore {
   hoveredAutoRoomId: string | null;
   setHoveredAutoRoomId: (id: string | null) => void;
   scanAutoRooms: () => Promise<number>;
+  autoRoomGapClose: 2 | 4 | 7;
+  setAutoRoomGapClose: (gap: 2 | 4 | 7) => void;
+  selectAutoRoomProposalsMode: (mode: "named" | "all" | "none") => void;
   toggleAutoRoomProposal: (proposalId: string) => void;
   mergeCheckedAutoRooms: () => Promise<boolean>;
   clearAutoRoomProposals: () => void;
@@ -482,11 +485,79 @@ interface AiPanelStore {
   vectorTraceMode: import("../engine/measure/vectorAutoTrace").VectorTraceMode;
   vectorTraceCandidates: import("../engine/measure/vectorAutoTrace").VectorTraceResult[];
   vectorTraceBusy: boolean;
+  vectorTraceArmed: boolean;
+  hoveredVectorTrace: {
+    page: number;
+    points: readonly { x: number; y: number }[];
+    isClosed: boolean;
+    recommendedKind: "polylength" | "area";
+    label: string;
+  } | null;
   setVectorTraceMode: (mode: import("../engine/measure/vectorAutoTrace").VectorTraceMode) => void;
+  setVectorTraceArmed: (armed: boolean) => void;
+  previewVectorTraceAtPoint: (page: number, point: { x: number; y: number } | null) => Promise<void>;
   scanVectorTraceCandidates: () => Promise<number>;
-  traceVectorAtPoint: (point: { x: number; y: number }) => Promise<boolean>;
+  calloutVectorFilter: import("../engine/measure/calloutVectorAutoTakeoff").CalloutTakeoffCategory | "all";
+  setCalloutVectorFilter: (f: import("../engine/measure/calloutVectorAutoTakeoff").CalloutTakeoffCategory | "all") => void;
+  calloutVectorSummaryMd: string | null;
+  autoTraceFromCallouts: () => Promise<{ created: number }>;
+  scheduleAutoCountMd: string | null;
+  runScheduleEquipmentAutoCount: () => Promise<{ placed: number; tagTypes: number }>;
+  alternatesRoomPivotMd: string | null;
+  runAlternatesAndRoomPivot: () => Promise<{ alternates: number; rooms: number; netTotal: number }>;
+  submittalRegisterMd: string | null;
+  runExtractSubmittalRegister: () => Promise<{ sections: number; divisions: number }>;
+  syncSubmittalRegisterToSequence: () => Promise<{ ok: boolean; message: string }>;
+  guidedAutoTakeoffBusy: boolean;
+  lastAutoTakeoffSummary: string | null;
+  lastAutoTakeoffMarkupIds: string[];
+  runGuidedSheetAutoTakeoff: () => Promise<{ discipline: string; summary: string }>;
+  undoLastAutoTakeoff: () => void;
+  clearTradeResult: (
+    key: "callout" | "scheduleCount" | "mep" | "earthwork" | "structural" | "scheduleFinish" | "carbon6d" | "alternates" | "submittals",
+  ) => void;
+  traceVectorAtPoint: (point: { x: number; y: number }, opts?: { appendToSelected?: boolean }) => Promise<boolean>;
   applyVectorTraceCandidate: (traceId: string, kindOverride?: "polylength" | "area") => boolean;
   clearVectorTraceCandidates: () => void;
+  // ── Competitive Leapfrog v3 + Suite 5D Integration (Tracks 1–5) ───────────
+  mepNetworkSummaryMd: string | null;
+  detectMepFittingsAndRisers: () => Promise<{ fittings: number; risers: number }>;
+  syncSovToSequence: () => Promise<{ ok: boolean; message: string }>;
+  syncBidLevelingToSequence: () => Promise<{ ok: boolean; message: string }>;
+  pullRateBookFromSequence: () => Promise<{ ok: boolean; updated: number; message: string }>;
+  bidInviteCsiFilter: string;
+  setBidInviteCsiFilter: (csi: string) => void;
+  exportTradeBidInviteZipBytes: () => Promise<{ zipBytes: Uint8Array; filename: string; sheetCount: number; lineCount: number } | null>;
+  exportRevisionVisualBinderPdfBytes: () => Promise<Uint8Array | null>;
+  exportRevisionChangeOrderXlsxBytes: () => Promise<Uint8Array | null>;
+  // ── Competitive Leapfrog v4 + Closed-Loop 5D Suite (Tracks 1–5) ───────────
+  pullPayAppFromSequence: (opts?: { rollForwardPeriod?: boolean }) => Promise<{ ok: boolean; updated: number; message: string }>;
+  pullAwardsFromSequence: () => Promise<{ ok: boolean; updated: number; message: string }>;
+  earthworkSummaryMd: string | null;
+  runEarthworkAndSlopeTakeoff: () => Promise<{ earthworkZones: number; slopedRoofs: number }>;
+  scheduleTakeoffMd: string | null;
+  runScheduleDrivenRoomTakeoff: () => Promise<{ roomsMatched: number; markupsCreated: number }>;
+  typicalMultipliers: import("../engine/measure/typicalFloorMatrix").TypicalMultiplierEntry[];
+  scanTypicalMultipliers: () => Promise<number>;
+  setTypicalMultiplierValue: (entryId: string, multiplier: number) => void;
+  applyTypicalMultipliers: () => number;
+  clearTypicalMultipliers: () => void;
+  exportTradeTakeoffPlanPdfBytes: () => Promise<{ pdfBytes: Uint8Array; filename: string; stampedSheetCount: number; legendRowCount: number } | null>;
+  // ── Competitive Leapfrog v5: 6D Carbon, Structural, Set Master & Turnover ──
+  carbon6dMd: string | null;
+  lowCarbonAlternate: boolean;
+  setLowCarbonAlternate: (v: boolean) => void;
+  runCarbon6dRollup: () => Promise<{ totalTCo2e: number; savedPct: number }>;
+  exportCarbon6dXlsxBytes: () => Promise<Uint8Array | null>;
+  syncCarbon6dToSequence: () => Promise<{ ok: boolean; message: string }>;
+  structuralSummaryMd: string | null;
+  runStructuralTakeoff: () => Promise<{ elements: number; concreteCy: number; rebarTons: number; steelTons: number }>;
+  exportSetMaster5dXlsxBytes: () => Promise<{ bytes: Uint8Array; filename: string; docCount: number } | null>;
+  exportPreconTurnoverZipBytes: () => Promise<{ zipBytes: Uint8Array; filename: string; fileCount: number } | null>;
+  takeoffStageFilter: "all" | "scaleQa" | "autoTakeoff" | "bim5d6d" | "bidsRevs";
+  collapsedTakeoffCards: Record<string, boolean>;
+  setTakeoffStageFilter: (stage: "all" | "scaleQa" | "autoTakeoff" | "bim5d6d" | "bidsRevs") => void;
+  toggleTakeoffCardCollapsed: (cardId: string) => void;
   subQuotes: import("../engine/measure/bidLeveling").SubcontractorQuote[];
   bidLeveling: import("../engine/measure/bidLeveling").BidLevelingMatrix | null;
   bidLevelingMd: string | null;
@@ -506,6 +577,10 @@ interface AiPanelStore {
 }
 
 let batchAbort: AbortController | null = null;
+let cachedPageSubpaths: {
+  key: string;
+  subpaths: readonly import("../engine/geometry/contentPoints").SubpathBounds[];
+} | null = null;
 
 export type Dispatch = (name: string, params: unknown) => Promise<DispatchResult>;
 
@@ -1767,6 +1842,20 @@ export const useAiPanelStore = create<AiPanelStore>((set, get) => ({
   autoRoomBusy: false,
   hoveredAutoRoomId: null,
   setHoveredAutoRoomId: (hoveredAutoRoomId) => set({ hoveredAutoRoomId }),
+  autoRoomGapClose: 2,
+  setAutoRoomGapClose: (autoRoomGapClose) => set({ autoRoomGapClose }),
+  selectAutoRoomProposalsMode: (mode) =>
+    set((s) => ({
+      autoRoomProposals: s.autoRoomProposals.map((p) => ({
+        ...p,
+        selected:
+          mode === "all"
+            ? true
+            : mode === "none"
+              ? false
+              : !/^Room \d+(?: \(\d+\))?$/i.test(p.name.trim()),
+      })),
+    })),
   scanAutoRooms: async () => {
     const doc = useDocumentsStore.getState().getActive();
     if (!doc) return 0;
@@ -1783,6 +1872,7 @@ export const useAiPanelStore = create<AiPanelStore>((set, get) => ({
       const proposals = await runAutoRoomTakeoff(doc.id, page, {
         calibration,
         existingSpaces,
+        segmentOptions: { gapClose: get().autoRoomGapClose },
       });
       set((s) => ({
         autoRoomProposals: proposals,
@@ -2173,11 +2263,13 @@ export const useAiPanelStore = create<AiPanelStore>((set, get) => ({
     const [
       { resolveAssemblies },
       { buildAiaG703Schedule, buildAiaG702G703Xlsx, computeAlternateBidBreakouts },
+      { computeBidAlternatesAndRoomPivot },
       { summarizeFieldProgress },
       { useCalibrationStore },
     ] = await Promise.all([
       import("../engine/measure/assemblies"),
       import("../engine/measure/bidWorkbook5d"),
+      import("../engine/measure/bidAlternatesAndRoomPivot"),
       import("../engine/measure/fieldProgress"),
       import("./calibrationStore"),
     ]);
@@ -2202,12 +2294,22 @@ export const useAiPanelStore = create<AiPanelStore>((set, get) => ({
       ...(opts?.retainagePct !== undefined ? { retainagePct: opts.retainagePct } : {}),
       ...(fieldSummary.taggedCount > 0 ? { progressByKey: fieldSummary.progressByKey } : {}),
     });
+    const roomPivot = computeBidAlternatesAndRoomPivot({
+      markups: sc.markups,
+      spaces: useSpacesStore.getState().byDoc[doc.id]?.spaces ?? [],
+      assemblies,
+      calibration: cal,
+      overheadPct: 10,
+      profitPct: 5,
+      taxPct: 0,
+    });
     return buildAiaG702G703Xlsx(sov, {
       alternates: breakout.alternates.map((a) => ({
         name: a.name,
         kind: a.kind,
         total: a.rollup.grandTotal,
       })),
+      rooms: roomPivot.rooms,
     });
   },
   generateScopeProposalInChat: async () => {
@@ -2293,7 +2395,319 @@ export const useAiPanelStore = create<AiPanelStore>((set, get) => ({
   vectorTraceMode: "auto",
   vectorTraceCandidates: [],
   vectorTraceBusy: false,
+  calloutVectorFilter: "all",
+  setCalloutVectorFilter: (calloutVectorFilter) => set({ calloutVectorFilter }),
+  calloutVectorSummaryMd: null,
+  scheduleAutoCountMd: null,
+  alternatesRoomPivotMd: null,
+  submittalRegisterMd: null,
+  guidedAutoTakeoffBusy: false,
+  lastAutoTakeoffSummary: null,
+  lastAutoTakeoffMarkupIds: [],
   setVectorTraceMode: (vectorTraceMode) => set({ vectorTraceMode }),
+  clearTradeResult: (key) => {
+    if (key === "callout") set({ calloutVectorSummaryMd: null });
+    else if (key === "scheduleCount") set({ scheduleAutoCountMd: null });
+    else if (key === "mep") set({ mepNetworkSummaryMd: null });
+    else if (key === "earthwork") set({ earthworkSummaryMd: null });
+    else if (key === "structural") set({ structuralSummaryMd: null });
+    else if (key === "scheduleFinish") set({ scheduleTakeoffMd: null });
+    else if (key === "carbon6d") set({ carbon6dMd: null });
+    else if (key === "alternates") set({ alternatesRoomPivotMd: null });
+    else if (key === "submittals") set({ submittalRegisterMd: null });
+  },
+  undoLastAutoTakeoff: () => {
+    if (history.canUndo()) {
+      history.undo();
+      set({ lastAutoTakeoffSummary: null, lastAutoTakeoffMarkupIds: [] });
+    }
+  },
+  runGuidedSheetAutoTakeoff: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    const rt = doc ? docRegistry.get(doc.id) : undefined;
+    if (!doc || !rt) return { discipline: "general", summary: "Open a PDF document first." };
+    const page = Math.max(0, doc.currentPage ?? 0);
+    set({ guidedAutoTakeoffBusy: true });
+    try {
+      const { detectSheetDiscipline } = await import("../engine/measure/guidedSheetTakeoff");
+      const sheetLabel = rt.pageLabels?.[page] ?? `Page ${page + 1}`;
+      const runs = rt.renderer.getPageTextRuns ? await rt.renderer.getPageTextRuns(page).catch(() => []) : [];
+      const pageText = Array.isArray(runs) ? runs.map((r) => r.str).join(" ") : "";
+      const detected = detectSheetDiscipline(sheetLabel, pageText);
+
+      // Always run scale sanity first
+      await get().runScaleSanityCheck().catch(() => {});
+      const notes: string[] = [`${detected.label} (${sheetLabel})`];
+      const beforeIds = new Set(sceneOf(useSceneStore.getState(), doc.id).markups.map((m) => m.id));
+
+      if (detected.discipline === "architectural") {
+        const rooms = await get().scanAutoRooms();
+        if (rooms > 0) {
+          const applied = get().applyAutoRooms({ createSpaces: true, createAreas: false, createWalls: false });
+          const sched = await get().runScheduleDrivenRoomTakeoff();
+          notes.push(`${applied.spaces} rooms → ${sched.markupsCreated} finish markups`);
+        } else {
+          const traced = await get().scanVectorTraceCandidates();
+          notes.push(`${traced} CAD runs scanned`);
+        }
+      } else if (detected.discipline === "structural") {
+        const prevFilter = get().calloutVectorFilter;
+        set({ calloutVectorFilter: "structural-steel" });
+        const callouts = await get().autoTraceFromCallouts();
+        set({ calloutVectorFilter: prevFilter });
+        const struct = await get().runStructuralTakeoff();
+        notes.push(`${callouts.created} steel traced, ${struct.concreteCy.toFixed(1)} CY, ${struct.steelTons.toFixed(2)} T steel`);
+      } else if (detected.discipline === "mechanical" || detected.discipline === "plumbing") {
+        const counted = await get().runScheduleEquipmentAutoCount();
+        const prevFilter = get().calloutVectorFilter;
+        set({ calloutVectorFilter: detected.discipline === "plumbing" ? "mep-pipe" : "mep-duct" });
+        const callouts = await get().autoTraceFromCallouts();
+        set({ calloutVectorFilter: prevFilter });
+        const mep = await get().detectMepFittingsAndRisers();
+        notes.push(`${counted.placed} tags counted, ${callouts.created} runs traced, ${mep.fittings} fittings`);
+      } else if (detected.discipline === "civil") {
+        const ew = await get().runEarthworkAndSlopeTakeoff();
+        notes.push(`${ew.earthworkZones} grading zones, ${ew.slopedRoofs} slopes`);
+      } else {
+        const traced = await get().scanVectorTraceCandidates();
+        const counted = await get().runScheduleEquipmentAutoCount();
+        notes.push(`${traced} CAD runs, ${counted.placed} schedule tags`);
+      }
+
+      const afterMarkups = sceneOf(useSceneStore.getState(), doc.id).markups;
+      const placedIds = afterMarkups.filter((m) => !beforeIds.has(m.id)).map((m) => m.id);
+      const summary = notes.join(" · ");
+      set((s) => ({
+        guidedAutoTakeoffBusy: false,
+        lastAutoTakeoffSummary: summary,
+        lastAutoTakeoffMarkupIds: placedIds,
+        entries: [...s.entries, { id: id(), kind: "status", text: `Auto-Takeoff: ${summary}` }],
+      }));
+      return { discipline: detected.discipline, summary };
+    } catch (err) {
+      const msg = `Auto-Takeoff failed: ${err instanceof Error ? err.message : String(err)}`;
+      set((s) => ({
+        guidedAutoTakeoffBusy: false,
+        entries: [...s.entries, { id: id(), kind: "error", text: msg }],
+      }));
+      return { discipline: "general", summary: msg };
+    }
+  },
+  autoTraceFromCallouts: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    const rt = doc ? docRegistry.get(doc.id) : undefined;
+    if (!doc || !rt) return { created: 0 };
+    const page = Math.max(0, doc.currentPage ?? 0);
+    set({ vectorTraceBusy: true });
+    try {
+      const [{ autoTraceMarkupsFromCallouts }, { useCalibrationStore }] = await Promise.all([
+        import("../engine/measure/calloutVectorAutoTakeoff"),
+        import("./calibrationStore"),
+      ]);
+      const cal = useCalibrationStore.getState().byDoc[doc.id] ?? null;
+      const [subRes, rawRuns, pageSize] = await Promise.all([
+        rt.renderer.getPageSubpaths
+          ? rt.renderer.getPageSubpaths(page, { minX: -1e6, minY: -1e6, maxX: 1e6, maxY: 1e6 })
+          : Promise.resolve({ subpaths: [] }),
+        rt.renderer.getPageTextRuns ? rt.renderer.getPageTextRuns(page).catch(() => []) : Promise.resolve([]),
+        rt.renderer.pageSize ? rt.renderer.pageSize(page).catch(() => null) : Promise.resolve(null),
+      ]);
+      const sc = sceneOf(useSceneStore.getState(), doc.id);
+      const res = autoTraceMarkupsFromCallouts({
+        textRuns: Array.isArray(rawRuns) ? rawRuns : [],
+        subpaths: subRes.subpaths,
+        page,
+        calibration: cal,
+        author: currentAuthor(),
+        layerId: sc.activeLayerId,
+        categoryFilter: get().calloutVectorFilter,
+        pageSize,
+      });
+      if (res.markups.length > 0) {
+        history.execute(new AddMarkupsCommand(doc.id, res.markups, "Callout-to-Vector Auto-Takeoff"));
+        useSceneStore.getState().setSelection(doc.id, res.markups.map((m) => m.id));
+      }
+      set((s) => ({
+        vectorTraceBusy: false,
+        calloutVectorSummaryMd: res.summaryMd,
+        lastAutoTakeoffSummary:
+          res.markups.length > 0
+            ? `Auto-Traced ${res.markups.length} markup${res.markups.length === 1 ? "" : "s"} from CAD callouts`
+            : s.lastAutoTakeoffSummary,
+        lastAutoTakeoffMarkupIds: res.markups.length > 0 ? res.markups.map((m) => m.id) : s.lastAutoTakeoffMarkupIds,
+        entries: [
+          ...s.entries,
+          {
+            id: id(),
+            kind: "status",
+            text: `Callout-to-Vector Auto-Takeoff snapped ${res.markups.length} markup${res.markups.length === 1 ? "" : "s"} on page ${page + 1}.`,
+          },
+        ],
+      }));
+      return { created: res.markups.length };
+    } catch (err) {
+      set((s) => ({
+        vectorTraceBusy: false,
+        entries: [
+          ...s.entries,
+          {
+            id: id(),
+            kind: "error",
+            text: `Callout-to-Vector Auto-Takeoff failed: ${err instanceof Error ? err.message : String(err)}`,
+          },
+        ],
+      }));
+      return { created: 0 };
+    }
+  },
+  runScheduleEquipmentAutoCount: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    const rt = doc ? docRegistry.get(doc.id) : undefined;
+    if (!doc || !rt || !rt.renderer.getPageTextRuns) return { placed: 0, tagTypes: 0 };
+    const page = Math.max(0, doc.currentPage ?? 0);
+    const { parseEquipmentAndFixtureSchedules, autoCountScheduledTagsOnPlan } = await import(
+      "../engine/measure/scheduleEquipmentAutoCount"
+    );
+    const limit = Math.min(doc.pageCount || 1, 70);
+    const schedulePages: { page: number; textRuns: import("../engine/render/PdfRenderer").TextRun[] }[] = [];
+    const planRuns = await rt.renderer.getPageTextRuns(page).catch(() => []);
+    for (let p = 0; p < limit; p++) {
+      if (p === page) continue;
+      const runs = await rt.renderer.getPageTextRuns(p).catch(() => []);
+      if (runs.length === 0) continue;
+      const joined = runs.map((r) => r.str).join(" ");
+      if (/\b(?:DOOR|PLUMBING\s+FIXTURE|FAN|EQUIPMENT|AIR\s+TERMINAL|DIFFUSER|MECHANICAL)\s+SCHEDULE\b/i.test(joined)) {
+        schedulePages.push({ page: p, textRuns: runs });
+      }
+    }
+    const scheduleItems = parseEquipmentAndFixtureSchedules(schedulePages);
+    const sc = sceneOf(useSceneStore.getState(), doc.id);
+    const res = autoCountScheduledTagsOnPlan({
+      scheduleItems,
+      planTextRuns: planRuns,
+      page,
+      author: currentAuthor(),
+      layerId: sc.activeLayerId,
+    });
+    if (res.markups.length > 0) {
+      history.execute(new AddMarkupsCommand(doc.id, res.markups, "Schedule Equipment Auto-Count"));
+      useSceneStore.getState().setSelection(doc.id, res.markups.map((m) => m.id));
+    }
+    set((s) => ({
+      scheduleAutoCountMd: res.summaryMd,
+      entries: [
+        ...s.entries,
+        {
+          id: id(),
+          kind: "status",
+          text: `Schedule Auto-Count placed ${res.totalPlaced} count${res.totalPlaced === 1 ? "" : "s"} across ${res.rows.length} tag type${res.rows.length === 1 ? "" : "s"} on page ${page + 1}.`,
+        },
+      ],
+    }));
+    return { placed: res.totalPlaced, tagTypes: res.rows.length };
+  },
+  runAlternatesAndRoomPivot: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    if (!doc) return { alternates: 0, rooms: 0, netTotal: 0 };
+    const [{ resolveAssemblies }, { computeBidAlternatesAndRoomPivot }, { useCalibrationStore }] = await Promise.all([
+      import("../engine/measure/assemblies"),
+      import("../engine/measure/bidAlternatesAndRoomPivot"),
+      import("./calibrationStore"),
+    ]);
+    const sc = sceneOf(useSceneStore.getState(), doc.id);
+    const cal = useCalibrationStore.getState().byDoc[doc.id] ?? null;
+    const spaces = useSpacesStore.getState().byDoc[doc.id]?.spaces ?? [];
+    const assemblies = resolveAssemblies(useSettingsStore.getState().settings.takeoffAssemblies);
+    const res = computeBidAlternatesAndRoomPivot({
+      markups: sc.markups,
+      spaces,
+      assemblies,
+      calibration: cal,
+      overheadPct: 10,
+      profitPct: 5,
+      taxPct: 0,
+    });
+    set({ alternatesRoomPivotMd: res.summaryMd });
+    return { alternates: res.alternates.length, rooms: res.rooms.length, netTotal: res.netAdjustedGrandTotal };
+  },
+  runExtractSubmittalRegister: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    const rt = doc ? docRegistry.get(doc.id) : undefined;
+    if (!doc) return { sections: 0, divisions: 0 };
+    const { extractCsiSubmittalRegister } = await import("../engine/ai/submittalRegisterExtractor");
+    const sources: { label: string; text: string }[] = [];
+    const specTxt = get().specText?.trim();
+    if (specTxt) sources.push({ label: "Attached Spec", text: specTxt });
+    if (rt?.renderer.getPageTextRuns) {
+      const limit = Math.min(doc.pageCount || 1, 70);
+      for (let p = 0; p < limit; p++) {
+        const runs = await rt.renderer.getPageTextRuns(p).catch(() => []);
+        if (runs.length === 0) continue;
+        const txt = runs.map((r) => r.str).join(" ");
+        if (/\b\d{2}\s+\d{2}\s+\d{2}\b/.test(txt)) {
+          sources.push({ label: rt.pageLabels?.[p] || `p.${p + 1}`, text: txt });
+        }
+      }
+    }
+    const res = extractCsiSubmittalRegister({ sources });
+    set((s) => ({
+      submittalRegisterMd: res.summaryMd,
+      entries: [
+        ...s.entries,
+        {
+          id: id(),
+          kind: "status",
+          text: `Extracted ${res.items.length} CSI submittal section${res.items.length === 1 ? "" : "s"} across ${res.divisionsCovered.length} division${res.divisionsCovered.length === 1 ? "" : "s"}.`,
+        },
+      ],
+    }));
+    return { sections: res.items.length, divisions: res.divisionsCovered.length };
+  },
+  syncSubmittalRegisterToSequence: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    const rt = doc ? docRegistry.get(doc.id) : undefined;
+    if (!doc) return { ok: false, message: "Open a PDF document first." };
+    const [
+      { extractCsiSubmittalRegister, buildSubmittalRegisterSequencePayload },
+      { upsertSequenceGrid },
+      { loadStoredSequenceTarget, defaultSequenceServerUrl, tokenForSequenceServer },
+    ] = await Promise.all([
+      import("../engine/ai/submittalRegisterExtractor"),
+      import("../ipc/sequenceClient"),
+      import("../ui/SendToSequenceDialog"),
+    ]);
+    const sources: { label: string; text: string }[] = [];
+    const specTxt = get().specText?.trim();
+    if (specTxt) sources.push({ label: "Attached Spec", text: specTxt });
+    if (rt?.renderer.getPageTextRuns) {
+      const limit = Math.min(doc.pageCount || 1, 70);
+      for (let p = 0; p < limit; p++) {
+        const runs = await rt.renderer.getPageTextRuns(p).catch(() => []);
+        if (runs.length === 0) continue;
+        const txt = runs.map((r) => r.str).join(" ");
+        if (/\b\d{2}\s+\d{2}\s+\d{2}\b/.test(txt)) {
+          sources.push({ label: rt.pageLabels?.[p] || `p.${p + 1}`, text: txt });
+        }
+      }
+    }
+    const reg = extractCsiSubmittalRegister({ sources });
+    if (reg.items.length === 0) return { ok: false, message: "No CSI submittal sections found to sync." };
+    const stored = loadStoredSequenceTarget();
+    const serverUrl = stored.serverUrl || defaultSequenceServerUrl();
+    const roomId = stored.roomId?.trim();
+    if (!roomId) return { ok: false, message: "Configure a Sequence Room ID in Collaboration ▸ Sequence first." };
+    try {
+      const payload = buildSubmittalRegisterSequencePayload(reg, { projectTitle: doc.name });
+      await upsertSequenceGrid(serverUrl, tokenForSequenceServer(serverUrl), roomId, payload);
+      const msg = `Synced ${reg.items.length} CSI submittal sections to Sequence (${roomId}).`;
+      set((s) => ({ submittalRegisterMd: reg.summaryMd, entries: [...s.entries, { id: id(), kind: "status", text: msg }] }));
+      return { ok: true, message: msg };
+    } catch (err) {
+      const msg = `Submittal Register sync failed: ${err instanceof Error ? err.message : String(err)}`;
+      set((s) => ({ entries: [...s.entries, { id: id(), kind: "error", text: msg }] }));
+      return { ok: false, message: msg };
+    }
+  },
   scanVectorTraceCandidates: async () => {
     const doc = useDocumentsStore.getState().getActive();
     const rt = doc ? docRegistry.get(doc.id) : undefined;
@@ -2306,13 +2720,17 @@ export const useAiPanelStore = create<AiPanelStore>((set, get) => ({
         import("./calibrationStore"),
       ]);
       const cal = useCalibrationStore.getState().byDoc[doc.id] ?? null;
-      const subRes = rt.renderer.getPageSubpaths
-        ? await rt.renderer.getPageSubpaths(page, { minX: -1e6, minY: -1e6, maxX: 1e6, maxY: 1e6 })
-        : { subpaths: [] };
+      const [subRes, pageSize] = await Promise.all([
+        rt.renderer.getPageSubpaths
+          ? rt.renderer.getPageSubpaths(page, { minX: -1e6, minY: -1e6, maxX: 1e6, maxY: 1e6 })
+          : Promise.resolve({ subpaths: [] }),
+        rt.renderer.pageSize ? rt.renderer.pageSize(page).catch(() => null) : Promise.resolve(null),
+      ]);
       const candidates = tracePageVectorCandidates(subRes.subpaths, {
         mode: get().vectorTraceMode,
         calibration: cal,
         page,
+        pageSize,
       });
       set((s) => ({
         vectorTraceBusy: false,
@@ -2338,26 +2756,93 @@ export const useAiPanelStore = create<AiPanelStore>((set, get) => ({
       return 0;
     }
   },
-  traceVectorAtPoint: async (point) => {
+  vectorTraceArmed: false,
+  hoveredVectorTrace: null,
+  setVectorTraceArmed: (armed) =>
+    set({
+      vectorTraceArmed: armed,
+      ...(armed ? {} : { hoveredVectorTrace: null }),
+    }),
+  previewVectorTraceAtPoint: async (page, point) => {
+    if (!point || !get().vectorTraceArmed) {
+      if (get().hoveredVectorTrace !== null) set({ hoveredVectorTrace: null });
+      return;
+    }
     const doc = useDocumentsStore.getState().getActive();
     const rt = doc ? docRegistry.get(doc.id) : undefined;
-    if (!doc || !rt) return false;
-    const page = Math.max(0, doc.currentPage ?? 0);
-    const [{ traceVectorFromPoint, buildAutoTraceMarkup }, { useCalibrationStore }] = await Promise.all([
+    if (!doc || !rt) return;
+    const cacheKey = `${doc.id}:${page}`;
+    let subpaths = cachedPageSubpaths?.key === cacheKey ? cachedPageSubpaths.subpaths : null;
+    if (!subpaths) {
+      const subRes = rt.renderer.getPageSubpaths
+        ? await rt.renderer.getPageSubpaths(page, { minX: -1e6, minY: -1e6, maxX: 1e6, maxY: 1e6 })
+        : { subpaths: [] };
+      subpaths = subRes.subpaths;
+      cachedPageSubpaths = { key: cacheKey, subpaths };
+    }
+    const [{ traceVectorFromPoint }, { useCalibrationStore }] = await Promise.all([
       import("../engine/measure/vectorAutoTrace"),
       import("./calibrationStore"),
     ]);
     const cal = useCalibrationStore.getState().byDoc[doc.id] ?? null;
-    const subRes = rt.renderer.getPageSubpaths
-      ? await rt.renderer.getPageSubpaths(page, { minX: -1e6, minY: -1e6, maxX: 1e6, maxY: 1e6 })
-      : { subpaths: [] };
-    const traced = traceVectorFromPoint(subRes.subpaths, point, {
+    const traced = traceVectorFromPoint(subpaths, point, {
+      mode: get().vectorTraceMode,
+      calibration: cal,
+      page,
+    });
+    const prev = get().hoveredVectorTrace;
+    if (!traced) {
+      if (prev !== null) set({ hoveredVectorTrace: null });
+      return;
+    }
+    if (prev && prev.page === page && prev.label === traced.label && prev.points.length === traced.points.length) {
+      return;
+    }
+    set({
+      hoveredVectorTrace: {
+        page,
+        points: traced.points,
+        isClosed: traced.isClosed,
+        recommendedKind: traced.recommendedKind,
+        label: traced.label,
+      },
+    });
+  },
+  traceVectorAtPoint: async (point, opts) => {
+    const doc = useDocumentsStore.getState().getActive();
+    const rt = doc ? docRegistry.get(doc.id) : undefined;
+    if (!doc || !rt) return false;
+    const page = Math.max(0, doc.currentPage ?? 0);
+    const [{ traceVectorFromPoint, buildAutoTraceMarkup, appendBranchToPolylength }, { useCalibrationStore }] =
+      await Promise.all([
+        import("../engine/measure/vectorAutoTrace"),
+        import("./calibrationStore"),
+      ]);
+    const cal = useCalibrationStore.getState().byDoc[doc.id] ?? null;
+    const cacheKey = `${doc.id}:${page}`;
+    let subpaths = cachedPageSubpaths?.key === cacheKey ? cachedPageSubpaths.subpaths : null;
+    if (!subpaths) {
+      const subRes = rt.renderer.getPageSubpaths
+        ? await rt.renderer.getPageSubpaths(page, { minX: -1e6, minY: -1e6, maxX: 1e6, maxY: 1e6 })
+        : { subpaths: [] };
+      subpaths = subRes.subpaths;
+      cachedPageSubpaths = { key: cacheKey, subpaths };
+    }
+    const traced = traceVectorFromPoint(subpaths, point, {
       mode: get().vectorTraceMode,
       calibration: cal,
       page,
     });
     if (!traced) return false;
     const sc = sceneOf(useSceneStore.getState(), doc.id);
+    if (opts?.appendToSelected && sc.selection.length === 1) {
+      const sel = sc.markups.find((m) => m.id === sc.selection[0] && m.page === page);
+      if (sel && sel.type === "polylength") {
+        const merged = appendBranchToPolylength(sel, traced);
+        history.execute(new ModifyMarkupsCommand(doc.id, [sel], [merged]));
+        return true;
+      }
+    }
     const markup = buildAutoTraceMarkup(traced, {
       page,
       author: currentAuthor(),
@@ -2367,6 +2852,936 @@ export const useAiPanelStore = create<AiPanelStore>((set, get) => ({
     useSceneStore.getState().setSelection(doc.id, [markup.id]);
     return true;
   },
+
+  mepNetworkSummaryMd: null,
+  detectMepFittingsAndRisers: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    if (!doc) return { fittings: 0, risers: 0 };
+    const page = Math.max(0, doc.currentPage ?? 0);
+    const sc = sceneOf(useSceneStore.getState(), doc.id);
+    const [{ analyzeMepLinearNetwork, formatMepNetworkMarkdown }, { useCalibrationStore }] = await Promise.all([
+      import("../engine/measure/mepNetworkTakeoff"),
+      import("./calibrationStore"),
+    ]);
+    const cal = useCalibrationStore.getState().byDoc[doc.id] ?? null;
+    const rt = docRegistry.get(doc.id);
+    let textRuns: { str: string; x: number; y: number; width?: number; height?: number }[] = [];
+    if (rt?.renderer.getPageTextRuns) {
+      try {
+        const rawText = await rt.renderer.getPageTextRuns(page);
+        if (Array.isArray(rawText)) {
+          textRuns = rawText.map((t) => ({
+            str: String(t.str ?? ""),
+            x: Number(t.x ?? 0),
+            y: Number(t.y ?? 0),
+            width: Number(t.width ?? 0),
+            height: Number(t.height ?? 0),
+          }));
+        }
+      } catch {
+        /* ignore text extraction failures */
+      }
+    }
+    const result = analyzeMepLinearNetwork({
+      markups: sc.markups,
+      page,
+      selectedIds: sc.selection.length > 0 ? sc.selection : undefined,
+      textRuns,
+      calibration: cal,
+      author: currentAuthor(),
+      layerId: sc.activeLayerId,
+    });
+    if (result.fittingMarkups.length > 0) {
+      history.execute(new AddMarkupsCommand(doc.id, result.fittingMarkups, "MEP Fittings Auto-Takeoff"));
+    }
+    if (result.runUpdates.length > 0) {
+      history.execute(
+        new ModifyMarkupsCommand(
+          doc.id,
+          result.runUpdates.map((u) => u.before),
+          result.runUpdates.map((u) => u.after),
+        ),
+      );
+    }
+    const md = formatMepNetworkMarkdown(result);
+    set((s) => ({
+      mepNetworkSummaryMd: md,
+      entries: [
+        ...s.entries,
+        {
+          id: id(),
+          kind: "status",
+          text: `MEP Network Takeoff: ${result.fittings.length} fitting${result.fittings.length === 1 ? "" : "s"} & ${result.countsByKind.riser} riser${result.countsByKind.riser === 1 ? "" : "s"} across ${result.analyzedRuns} run${result.analyzedRuns === 1 ? "" : "s"}.`,
+        },
+      ],
+    }));
+    return { fittings: result.fittings.length, risers: result.countsByKind.riser };
+  },
+
+  syncSovToSequence: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    if (!doc) return { ok: false, message: "Open a PDF document first." };
+    const [
+      { resolveAssemblies, rollupAssemblies },
+      { computeBidRollup },
+      { buildAiaG703Schedule },
+      { summarizeFieldProgress },
+      { buildSequenceSovUpsertPayload },
+      { upsertSequenceGrid },
+      { loadStoredSequenceTarget, defaultSequenceServerUrl, tokenForSequenceServer },
+      { useCalibrationStore },
+    ] = await Promise.all([
+      import("../engine/measure/assemblies"),
+      import("../engine/measure/bidRollup"),
+      import("../engine/measure/bidWorkbook5d"),
+      import("../engine/measure/fieldProgress"),
+      import("../engine/measure/sequence5dSync"),
+      import("../ipc/sequenceClient"),
+      import("../ui/SendToSequenceDialog"),
+      import("./calibrationStore"),
+    ]);
+    const sc = sceneOf(useSceneStore.getState(), doc.id);
+    const cal = useCalibrationStore.getState().byDoc[doc.id] ?? null;
+    const assemblies = resolveAssemblies(useSettingsStore.getState().settings.takeoffAssemblies);
+    const bom = rollupAssemblies(sc.markups, assemblies, cal);
+    const rollup = computeBidRollup(bom, sc.markups, {
+      groupBy: "csi",
+      overheadPct: 10,
+      profitPct: 5,
+      taxPct: 0,
+      spaces: useSpacesStore.getState().byDoc[doc.id]?.spaces ?? [],
+    });
+    const { progressByKey } = summarizeFieldProgress(sc.markups);
+    const schedule = buildAiaG703Schedule(rollup, { projectTitle: doc.name, progressByKey });
+    const target = loadStoredSequenceTarget();
+    const serverUrl = target.serverUrl.trim() || defaultSequenceServerUrl();
+    const roomId = target.roomId.trim();
+    const sheetId = target.sheetId.trim() || "sov-5d";
+    const payload = buildSequenceSovUpsertPayload(schedule, sc.markups, { sheetId, docName: doc.name });
+    if (!roomId) {
+      const msg = `Prepared ${payload.rows.length} SOV rows for Sequence (${sheetId}). Configure a Sequence Room in Send to Sequence to sync live.`;
+      set((s) => ({ entries: [...s.entries, { id: id(), kind: "status", text: msg }] }));
+      return { ok: true, message: msg };
+    }
+    try {
+      const res = await upsertSequenceGrid(serverUrl, tokenForSequenceServer(serverUrl), roomId, payload);
+      const msg = `Synced ${res.upserted} 5D SOV row${res.upserted === 1 ? "" : "s"} to Sequence (${res.mode}).`;
+      set((s) => ({ entries: [...s.entries, { id: id(), kind: "status", text: msg }] }));
+      return { ok: true, message: msg };
+    } catch (err) {
+      const msg = `Sequence SOV sync failed: ${err instanceof Error ? err.message : String(err)}`;
+      set((s) => ({ entries: [...s.entries, { id: id(), kind: "error", text: msg }] }));
+      return { ok: false, message: msg };
+    }
+  },
+
+  syncBidLevelingToSequence: async () => {
+    let matrix = get().bidLeveling;
+    if (!matrix && get().subQuotes.length > 0) {
+      await get().recomputeBidLeveling();
+      matrix = get().bidLeveling;
+    }
+    if (!matrix) return { ok: false, message: "Import subcontractor quotes first." };
+    const doc = useDocumentsStore.getState().getActive();
+    const [
+      { buildSequenceBidLevelingUpsertPayload },
+      { upsertSequenceGrid },
+      { loadStoredSequenceTarget, defaultSequenceServerUrl, tokenForSequenceServer },
+    ] = await Promise.all([
+      import("../engine/measure/sequence5dSync"),
+      import("../ipc/sequenceClient"),
+      import("../ui/SendToSequenceDialog"),
+    ]);
+    const target = loadStoredSequenceTarget();
+    const serverUrl = target.serverUrl.trim() || defaultSequenceServerUrl();
+    const roomId = target.roomId.trim();
+    const sheetId = target.sheetId.trim() || "bid-leveling";
+    const payload = buildSequenceBidLevelingUpsertPayload(matrix, { sheetId, docName: doc?.name });
+    if (!roomId) {
+      const msg = `Prepared ${payload.rows.length} bid-leveling rows for Sequence. Configure a Sequence Room to sync live.`;
+      set((s) => ({ entries: [...s.entries, { id: id(), kind: "status", text: msg }] }));
+      return { ok: true, message: msg };
+    }
+    try {
+      const res = await upsertSequenceGrid(serverUrl, tokenForSequenceServer(serverUrl), roomId, payload);
+      const msg = `Pushed ${res.upserted} bid-leveling row${res.upserted === 1 ? "" : "s"} to Sequence (${res.mode}).`;
+      set((s) => ({ entries: [...s.entries, { id: id(), kind: "status", text: msg }] }));
+      return { ok: true, message: msg };
+    } catch (err) {
+      const msg = `Sequence Bid Leveling sync failed: ${err instanceof Error ? err.message : String(err)}`;
+      set((s) => ({ entries: [...s.entries, { id: id(), kind: "error", text: msg }] }));
+      return { ok: false, message: msg };
+    }
+  },
+
+  pullRateBookFromSequence: async () => {
+    const [
+      { resolveAssemblies },
+      { applyUnitRatesToAssemblies },
+      { extractUnitRatePackFromSequenceSnapshot },
+      { readSequenceSheet },
+      { loadStoredSequenceTarget, defaultSequenceServerUrl, tokenForSequenceServer },
+    ] = await Promise.all([
+      import("../engine/measure/assemblies"),
+      import("../engine/measure/unitRates"),
+      import("../engine/measure/sequence5dSync"),
+      import("../ipc/sequenceClient"),
+      import("../ui/SendToSequenceDialog"),
+    ]);
+    const target = loadStoredSequenceTarget();
+    const serverUrl = target.serverUrl.trim() || defaultSequenceServerUrl();
+    const roomId = target.roomId.trim();
+    const sheetId = target.sheetId.trim() || "rate-book";
+    if (!roomId) {
+      const msg = "Configure a Sequence Room & Rate Book sheet in Send to Sequence first.";
+      set((s) => ({ entries: [...s.entries, { id: id(), kind: "status", text: msg }] }));
+      return { ok: false, updated: 0, message: msg };
+    }
+    try {
+      const snap = await readSequenceSheet(serverUrl, tokenForSequenceServer(serverUrl), { roomId, sheetId });
+      const pack = extractUnitRatePackFromSequenceSnapshot(snap);
+      const current = resolveAssemblies(useSettingsStore.getState().settings.takeoffAssemblies);
+      const applied = applyUnitRatesToAssemblies(current, pack);
+      if (applied.matchedCount > 0) {
+        useSettingsStore.getState().update((s) => ({
+          ...s,
+          takeoffAssemblies: applied.assemblies.map((a) => ({ ...a, components: [...a.components] })),
+        }));
+      }
+      const msg = `Pulled ${pack.rates.length} rate${pack.rates.length === 1 ? "" : "s"} from Sequence (${applied.matchedCount} assembly component${applied.matchedCount === 1 ? "" : "s"} updated).`;
+      set((s) => ({ entries: [...s.entries, { id: id(), kind: "status", text: msg }] }));
+      return { ok: true, updated: applied.matchedCount, message: msg };
+    } catch (err) {
+      const msg = `Pull Sequence Rate Book failed: ${err instanceof Error ? err.message : String(err)}`;
+      set((s) => ({ entries: [...s.entries, { id: id(), kind: "error", text: msg }] }));
+      return { ok: false, updated: 0, message: msg };
+    }
+  },
+
+  bidInviteCsiFilter: "all",
+  setBidInviteCsiFilter: (bidInviteCsiFilter) => set({ bidInviteCsiFilter }),
+  exportTradeBidInviteZipBytes: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    const rt = doc ? docRegistry.get(doc.id) : undefined;
+    if (!doc || !rt) return null;
+    const [
+      { resolveAssemblies, rollupAssemblies },
+      { computeBidRollup },
+      { buildAiaG703Schedule },
+      { buildTradeBidInviteZip },
+      { useCalibrationStore },
+    ] = await Promise.all([
+      import("../engine/measure/assemblies"),
+      import("../engine/measure/bidRollup"),
+      import("../engine/measure/bidWorkbook5d"),
+      import("../engine/measure/bidInvitePackage"),
+      import("./calibrationStore"),
+    ]);
+    const sc = sceneOf(useSceneStore.getState(), doc.id);
+    const cal = useCalibrationStore.getState().byDoc[doc.id] ?? null;
+    const assemblies = resolveAssemblies(useSettingsStore.getState().settings.takeoffAssemblies);
+    const bom = rollupAssemblies(sc.markups, assemblies, cal);
+    const rollup = computeBidRollup(bom, sc.markups, {
+      groupBy: "csi",
+      overheadPct: 10,
+      profitPct: 5,
+      taxPct: 0,
+      spaces: useSpacesStore.getState().byDoc[doc.id]?.spaces ?? [],
+    });
+    const schedule = buildAiaG703Schedule(rollup, { projectTitle: doc.name });
+    const csiFilter = get().bidInviteCsiFilter;
+    const collab = useSettingsStore.getState().settings.collab;
+    const planRoomUrl = collab?.planrooms?.[0]?.server;
+    const res = await buildTradeBidInviteZip({
+      pdfBytes: new Uint8Array(rt.pdfBytes),
+      projectTitle: doc.name,
+      csiFilter,
+      schedule,
+      markups: sc.markups,
+      assemblies,
+      calibration: cal,
+      specExcerpt: get().specText || undefined,
+      planRoomInviteUrl: planRoomUrl,
+    });
+    const safeTag = csiFilter && csiFilter !== "all" ? `csi-${csiFilter.replace(/[^0-9a-z]+/gi, "")}` : "all-trades";
+    return {
+      zipBytes: res.zipBytes,
+      filename: `bid-invite-${safeTag}.zip`,
+      sheetCount: res.sheetCount,
+      lineCount: res.lineCount,
+    };
+  },
+
+  exportRevisionVisualBinderPdfBytes: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    const report = get().revisionImpact;
+    if (!doc || !report) return null;
+    const [
+      { buildRevisionVisualBinderPdf },
+      { buildRedlineMarkupJumpUrl },
+      { pageRegionSnapshotDataUrl },
+      { markupBounds },
+    ] = await Promise.all([
+      import("../engine/ai/revisionVisualBinder"),
+      import("../engine/measure/sequence5dSync"),
+      import("../engine/pages/pageSnapshot"),
+      import("../engine/scene/markup"),
+    ]);
+    const sc = sceneOf(useSceneStore.getState(), doc.id);
+    const byId = new Map(sc.markups.map((m) => [m.id, m]));
+    const snapshots = [];
+    for (const item of report.impactedMarkups.slice(0, 8)) {
+      let pngDataUrl: string | undefined;
+      const m = byId.get(item.markupId);
+      const b = m ? markupBounds(m) : null;
+      if (b && typeof document !== "undefined") {
+        try {
+          const pad = 36;
+          const snap = await pageRegionSnapshotDataUrl(
+            doc.id,
+            item.page,
+            { minX: b.minX - pad, minY: b.minY - pad, maxX: b.maxX + pad, maxY: b.maxY + pad },
+            { includeMarkups: true, scale: 1.8, maxDim: 640 },
+          );
+          if (snap) pngDataUrl = snap;
+        } catch {
+          /* skip crop in headless environments */
+        }
+      }
+      snapshots.push({
+        label: item.label,
+        sheetLabel: item.sheetLabel,
+        page: item.page,
+        markupId: item.markupId,
+        kind: item.diffKinds.join(", ") || "changed",
+        pngDataUrl,
+        jumpUrl: buildRedlineMarkupJumpUrl({ markupId: item.markupId, page: item.page, docName: doc.name }),
+      });
+    }
+    return await buildRevisionVisualBinderPdf({
+      projectTitle: doc.name,
+      docName: doc.name,
+      report,
+      snapshots,
+    });
+  },
+
+  exportRevisionChangeOrderXlsxBytes: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    const report = get().revisionImpact;
+    if (!doc || !report) return null;
+    const { buildRevisionChangeOrderXlsx } = await import("../engine/ai/revisionVisualBinder");
+    return buildRevisionChangeOrderXlsx({ projectTitle: doc.name, report });
+  },
+
+  // ── Competitive Leapfrog v4 + Closed-Loop 5D Suite (Tracks 1–5) ───────────
+  pullPayAppFromSequence: async (opts) => {
+    const doc = useDocumentsStore.getState().getActive();
+    if (!doc) return { ok: false, updated: 0, message: "Open a PDF document first." };
+    const [
+      { extractPayAppRollForwardFromSequenceSnapshot },
+      { readSequenceSheet },
+      { loadStoredSequenceTarget, defaultSequenceServerUrl, tokenForSequenceServer },
+    ] = await Promise.all([
+      import("../engine/measure/sequence5dSync"),
+      import("../ipc/sequenceClient"),
+      import("../ui/SendToSequenceDialog"),
+    ]);
+    const target = loadStoredSequenceTarget();
+    const serverUrl = target.serverUrl.trim() || defaultSequenceServerUrl();
+    const roomId = target.roomId.trim();
+    const sheetId = target.sheetId.trim() || "sov-5d";
+    if (!roomId) {
+      const msg = "Configure a Sequence Room & SOV sheet in Send to Sequence first.";
+      set((s) => ({ entries: [...s.entries, { id: id(), kind: "status", text: msg }] }));
+      return { ok: false, updated: 0, message: msg };
+    }
+    try {
+      const snap = await readSequenceSheet(serverUrl, tokenForSequenceServer(serverUrl), { roomId, sheetId });
+      const sc = sceneOf(useSceneStore.getState(), doc.id);
+      const pulled = extractPayAppRollForwardFromSequenceSnapshot(snap, sc.markups, opts);
+      if (pulled.markupUpdates.length > 0) {
+        history.execute(
+          new ModifyMarkupsCommand(
+            doc.id,
+            pulled.markupUpdates.map((u) => u.before),
+            pulled.markupUpdates.map((u) => u.after),
+          ),
+        );
+      }
+      const msg = `Pulled ${pulled.rows.length} Pay-App row${pulled.rows.length === 1 ? "" : "s"} from Sequence (${pulled.markupUpdates.length} markup${pulled.markupUpdates.length === 1 ? "" : "s"} rolled forward).`;
+      set((s) => ({ entries: [...s.entries, { id: id(), kind: "status", text: msg }] }));
+      return { ok: true, updated: pulled.markupUpdates.length, message: msg };
+    } catch (err) {
+      const msg = `Pull Sequence Pay-App failed: ${err instanceof Error ? err.message : String(err)}`;
+      set((s) => ({ entries: [...s.entries, { id: id(), kind: "error", text: msg }] }));
+      return { ok: false, updated: 0, message: msg };
+    }
+  },
+
+  pullAwardsFromSequence: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    if (!doc) return { ok: false, updated: 0, message: "Open a PDF document first." };
+    const [
+      { extractAwardedSubQuotesFromSequenceSnapshot },
+      { readSequenceSheet },
+      { loadStoredSequenceTarget, defaultSequenceServerUrl, tokenForSequenceServer },
+    ] = await Promise.all([
+      import("../engine/measure/sequence5dSync"),
+      import("../ipc/sequenceClient"),
+      import("../ui/SendToSequenceDialog"),
+    ]);
+    const target = loadStoredSequenceTarget();
+    const serverUrl = target.serverUrl.trim() || defaultSequenceServerUrl();
+    const roomId = target.roomId.trim();
+    const sheetId = target.sheetId.trim() || "bid-leveling";
+    if (!roomId) {
+      const msg = "Configure a Sequence Room & Bid Leveling sheet in Send to Sequence first.";
+      set((s) => ({ entries: [...s.entries, { id: id(), kind: "status", text: msg }] }));
+      return { ok: false, updated: 0, message: msg };
+    }
+    try {
+      const snap = await readSequenceSheet(serverUrl, tokenForSequenceServer(serverUrl), { roomId, sheetId });
+      const sc = sceneOf(useSceneStore.getState(), doc.id);
+      const pulled = extractAwardedSubQuotesFromSequenceSnapshot(snap, sc.markups);
+      if (pulled.quotes.length > 0) {
+        set({ subQuotes: pulled.quotes.slice(0, 5) });
+        await get().recomputeBidLeveling();
+      }
+      if (pulled.markupUpdates.length > 0) {
+        history.execute(
+          new ModifyMarkupsCommand(
+            doc.id,
+            pulled.markupUpdates.map((u) => u.before),
+            pulled.markupUpdates.map((u) => u.after),
+          ),
+        );
+      }
+      const msg = `Pulled ${pulled.awards.length} awarded CSI line${pulled.awards.length === 1 ? "" : "s"} ($${pulled.totalAwarded.toFixed(2)}) from Sequence.`;
+      set((s) => ({ entries: [...s.entries, { id: id(), kind: "status", text: msg }] }));
+      return { ok: true, updated: pulled.awards.length, message: msg };
+    } catch (err) {
+      const msg = `Pull Sequence Awards failed: ${err instanceof Error ? err.message : String(err)}`;
+      set((s) => ({ entries: [...s.entries, { id: id(), kind: "error", text: msg }] }));
+      return { ok: false, updated: 0, message: msg };
+    }
+  },
+
+  earthworkSummaryMd: null,
+  runEarthworkAndSlopeTakeoff: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    if (!doc) return { earthworkZones: 0, slopedRoofs: 0 };
+    const page = Math.max(0, doc.currentPage ?? 0);
+    const sc = sceneOf(useSceneStore.getState(), doc.id);
+    const [{ analyzeEarthworkAndRoofSlope, formatEarthworkAndSlopeMarkdown }, { useCalibrationStore }] =
+      await Promise.all([
+        import("../engine/measure/earthworkAndSlopeTakeoff"),
+        import("./calibrationStore"),
+      ]);
+    const cal = useCalibrationStore.getState().byDoc[doc.id] ?? null;
+    const rt = docRegistry.get(doc.id);
+    let textRuns: { str: string; x: number; y: number; width?: number; height?: number }[] = [];
+    if (rt?.renderer.getPageTextRuns) {
+      try {
+        const raw = await rt.renderer.getPageTextRuns(page);
+        if (Array.isArray(raw)) {
+          textRuns = raw.map((t) => ({
+            str: String(t.str ?? ""),
+            x: Number(t.x ?? 0),
+            y: Number(t.y ?? 0),
+            width: Number(t.width ?? 0),
+            height: Number(t.height ?? 0),
+          }));
+        }
+      } catch {
+        /* ignore text extraction failures */
+      }
+    }
+    const res = analyzeEarthworkAndRoofSlope({
+      markups: sc.markups,
+      page,
+      selectedIds: sc.selection.length > 0 ? sc.selection : undefined,
+      textRuns,
+      calibration: cal,
+    });
+    if (res.markupUpdates.length > 0) {
+      history.execute(
+        new ModifyMarkupsCommand(
+          doc.id,
+          res.markupUpdates.map((u) => u.before),
+          res.markupUpdates.map((u) => u.after),
+        ),
+      );
+    }
+    const md = formatEarthworkAndSlopeMarkdown(res);
+    set((s) => ({
+      earthworkSummaryMd: md,
+      entries: [
+        ...s.entries,
+        {
+          id: id(),
+          kind: "status",
+          text: `Earthwork & Slope Takeoff: ${res.earthworkZones.length} grading zone${res.earthworkZones.length === 1 ? "" : "s"}, ${res.slopedRoofs.length} pitched roof${res.slopedRoofs.length === 1 ? "" : "s"}.`,
+        },
+      ],
+    }));
+    return { earthworkZones: res.earthworkZones.length, slopedRoofs: res.slopedRoofs.length };
+  },
+
+  scheduleTakeoffMd: null,
+  runScheduleDrivenRoomTakeoff: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    if (!doc) return { roomsMatched: 0, markupsCreated: 0 };
+    const page = Math.max(0, doc.currentPage ?? 0);
+    const sc = sceneOf(useSceneStore.getState(), doc.id);
+    const spaces = useSpacesStore.getState().byDoc[doc.id]?.spaces ?? [];
+    const [{ generateScheduleDrivenRoomTakeoffs, formatScheduleTakeoffMarkdown }, { useCalibrationStore }] =
+      await Promise.all([
+        import("../engine/measure/scheduleDrivenTakeoff"),
+        import("./calibrationStore"),
+      ]);
+    const cal = useCalibrationStore.getState().byDoc[doc.id] ?? null;
+    const rt = docRegistry.get(doc.id);
+    let textRuns: { str: string; x: number; y: number; width?: number; height?: number }[] = [];
+    if (rt?.renderer.getPageTextRuns) {
+      try {
+        const raw = await rt.renderer.getPageTextRuns(page);
+        if (Array.isArray(raw)) {
+          textRuns = raw.map((t) => ({
+            str: String(t.str ?? ""),
+            x: Number(t.x ?? 0),
+            y: Number(t.y ?? 0),
+            width: Number(t.width ?? 0),
+            height: Number(t.height ?? 0),
+          }));
+        }
+      } catch {
+        /* ignore text extraction failures */
+      }
+    }
+    let res = generateScheduleDrivenRoomTakeoffs({
+      spaces,
+      existingMarkups: sc.markups,
+      textRuns,
+      page,
+      calibration: cal,
+      author: currentAuthor(),
+      layerId: sc.activeLayerId,
+    });
+    // Cross-sheet schedule lookup: commercial architectural sets place the Floor Plan
+    // (e.g. A-121) and Room Finish / Door Schedules (e.g. A-171 / A-601) on different sheets.
+    if (res.matchedRooms.length === 0 && (doc.pageCount ?? 1) > 1 && rt?.renderer.getPageTextRuns) {
+      const limit = Math.min(doc.pageCount, 60);
+      const priority: number[] = [];
+      const fallback: number[] = [];
+      for (let p = 0; p < limit; p++) {
+        if (p === page) continue;
+        const lbl = rt.pageLabels?.[p] ?? "";
+        if (/FINISH|SCHED|INTERIOR|DOOR|A-17|A-60|I-60/i.test(lbl)) priority.push(p);
+        else fallback.push(p);
+      }
+      const combinedRuns = [...textRuns];
+      let addedSchedulePages = 0;
+      for (const candPage of [...priority, ...fallback]) {
+        try {
+          const runs = await rt.renderer.getPageTextRuns(candPage);
+          if (!Array.isArray(runs) || runs.length === 0) continue;
+          const joined = runs.map((r) => r.str).join(" ");
+          if (!/\b(ROOM\s*FINISH\s*SCHEDULE|FINISH\s*SCHEDULE|DOOR\s*SCHEDULE)\b/i.test(joined)) continue;
+          addedSchedulePages++;
+          const yShift = addedSchedulePages * 10_000;
+          for (const t of runs) {
+            combinedRuns.push({
+              str: String(t.str ?? ""),
+              x: Number(t.x ?? 0),
+              y: Number(t.y ?? 0) + yShift,
+              width: Number(t.width ?? 0),
+              height: Number(t.height ?? 0),
+            });
+          }
+          if (addedSchedulePages >= 3) break;
+        } catch {
+          /* skip unreadable sheet */
+        }
+      }
+      if (addedSchedulePages > 0) {
+        res = generateScheduleDrivenRoomTakeoffs({
+          spaces,
+          existingMarkups: sc.markups,
+          textRuns: combinedRuns,
+          page,
+          calibration: cal,
+          author: currentAuthor(),
+          layerId: sc.activeLayerId,
+        });
+      }
+    }
+    if (res.markups.length > 0) {
+      history.execute(new AddMarkupsCommand(doc.id, res.markups, "Schedule-Driven Finish Takeoff"));
+    }
+    const md = formatScheduleTakeoffMarkdown(res);
+    set((s) => ({
+      scheduleTakeoffMd: md,
+      entries: [
+        ...s.entries,
+        {
+          id: id(),
+          kind: "status",
+          text: `Schedule-Driven Finish Takeoff: matched ${res.matchedRooms.length} room${res.matchedRooms.length === 1 ? "" : "s"}, created ${res.markups.length} markup${res.markups.length === 1 ? "" : "s"}.`,
+        },
+      ],
+    }));
+    return { roomsMatched: res.matchedRooms.length, markupsCreated: res.markups.length };
+  },
+
+  typicalMultipliers: [],
+  scanTypicalMultipliers: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    if (!doc) return 0;
+    const { detectTypicalMultipliers } = await import("../engine/measure/typicalFloorMatrix");
+    const spaces = useSpacesStore.getState().byDoc[doc.id]?.spaces ?? [];
+    const rt = docRegistry.get(doc.id);
+    const totalPages = Math.min(doc.pageCount || 1, 24);
+    const pages: { page: number; sheetLabel: string; textRuns: { str: string }[] }[] = [];
+    for (let pg = 0; pg < totalPages; pg++) {
+      let runs: { str: string }[] = [];
+      if (rt?.renderer.getPageTextRuns) {
+        try {
+          const raw = await rt.renderer.getPageTextRuns(pg);
+          if (Array.isArray(raw)) {
+            runs = raw.slice(0, 120).map((t) => ({
+              str: String(t.str ?? ""),
+            }));
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+      pages.push({ page: pg, sheetLabel: rt?.pageLabels?.[pg] ?? `Sheet ${pg + 1}`, textRuns: runs });
+    }
+    const found = detectTypicalMultipliers({ pages, spaces });
+    set({ typicalMultipliers: found });
+    return found.length;
+  },
+  setTypicalMultiplierValue: (entryId, multiplier) => {
+    const clean = Number.isFinite(multiplier) && multiplier >= 1 ? Math.min(500, Math.round(multiplier * 100) / 100) : 1;
+    set((s) => ({
+      typicalMultipliers: s.typicalMultipliers.map((e) => (e.id === entryId ? { ...e, multiplier: clean } : e)),
+    }));
+  },
+  applyTypicalMultipliers: () => {
+    const doc = useDocumentsStore.getState().getActive();
+    if (!doc) return 0;
+    const entries = get().typicalMultipliers;
+    if (entries.length === 0) return 0;
+    const sc = sceneOf(useSceneStore.getState(), doc.id);
+    const spaces = useSpacesStore.getState().byDoc[doc.id]?.spaces ?? [];
+    let touched = 0;
+    void import("../engine/measure/typicalFloorMatrix").then(({ applyTypicalMultipliersToMarkups }) => {
+      const res = applyTypicalMultipliersToMarkups(sc.markups, spaces, entries);
+      touched = res.touchedCount;
+      if (res.after.length > 0) {
+        history.execute(new ModifyMarkupsCommand(doc.id, res.before, res.after));
+      }
+      set((s) => ({
+        entries: [
+          ...s.entries,
+          {
+            id: id(),
+            kind: "status",
+            text: `Applied Typical-Floor / Unit multipliers to ${res.touchedCount} takeoff markup${res.touchedCount === 1 ? "" : "s"}.`,
+          },
+        ],
+      }));
+    });
+    return touched;
+  },
+  clearTypicalMultipliers: () => set({ typicalMultipliers: [] }),
+
+  exportTradeTakeoffPlanPdfBytes: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    const rt = doc ? docRegistry.get(doc.id) : undefined;
+    if (!doc || !rt) return null;
+    const [{ buildTradeTakeoffPlanPdf }, { resolveAssemblies }, { useCalibrationStore }] = await Promise.all([
+      import("../engine/measure/tradeTakeoffPlanPdf"),
+      import("../engine/measure/assemblies"),
+      import("./calibrationStore"),
+    ]);
+    const sc = sceneOf(useSceneStore.getState(), doc.id);
+    const cal = useCalibrationStore.getState().byDoc[doc.id] ?? null;
+    const assemblies = resolveAssemblies(useSettingsStore.getState().settings.takeoffAssemblies);
+    const res = await buildTradeTakeoffPlanPdf({
+      pdfBytes: new Uint8Array(rt.pdfBytes),
+      projectTitle: doc.name,
+      docName: doc.name,
+      markups: sc.markups,
+      assemblies,
+      calibration: cal,
+      onlyTakenOffSheets: true,
+    });
+    return {
+      pdfBytes: res.pdfBytes,
+      filename: `${doc.name.replace(/\.pdf$/i, "")}-takeoff-plan.pdf`,
+      stampedSheetCount: res.stampedSheetCount,
+      legendRowCount: res.legendRowCount,
+    };
+  },
+
+  // ── Competitive Leapfrog v5: 6D Carbon, Structural, Set Master & Turnover ──
+  carbon6dMd: null,
+  lowCarbonAlternate: false,
+  setLowCarbonAlternate: (lowCarbonAlternate) => set({ lowCarbonAlternate }),
+  runCarbon6dRollup: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    if (!doc) return { totalTCo2e: 0, savedPct: 0 };
+    const [
+      { resolveAssemblies, rollupAssemblies },
+      { computeEmbodiedCarbon6dReport, formatEmbodiedCarbon6dMarkdown },
+      { useCalibrationStore },
+    ] = await Promise.all([
+      import("../engine/measure/assemblies"),
+      import("../engine/measure/embodiedCarbon6d"),
+      import("./calibrationStore"),
+    ]);
+    const sc = sceneOf(useSceneStore.getState(), doc.id);
+    const cal = useCalibrationStore.getState().byDoc[doc.id] ?? null;
+    const assemblies = resolveAssemblies(useSettingsStore.getState().settings.takeoffAssemblies);
+    const bom = rollupAssemblies(sc.markups, assemblies, cal);
+    const report = computeEmbodiedCarbon6dReport({
+      projectTitle: doc.name,
+      bom,
+      markups: sc.markups,
+      lowCarbonAlternate: get().lowCarbonAlternate,
+    });
+    const md = formatEmbodiedCarbon6dMarkdown(report);
+    set((s) => ({
+      carbon6dMd: md,
+      entries: [
+        ...s.entries,
+        {
+          id: id(),
+          kind: "status",
+          text: `6D Embodied Carbon: ${report.totalTCo2e.toFixed(2)} tCO2e across ${report.elements.length} UNIFORMAT II element${report.elements.length === 1 ? "" : "s"} (${report.savedPct.toFixed(1)}% low-carbon reduction potential).`,
+        },
+      ],
+    }));
+    return { totalTCo2e: report.totalTCo2e, savedPct: report.savedPct };
+  },
+  exportCarbon6dXlsxBytes: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    if (!doc) return null;
+    const [
+      { resolveAssemblies, rollupAssemblies },
+      { computeEmbodiedCarbon6dReport, buildEmbodiedCarbon6dXlsx },
+      { useCalibrationStore },
+    ] = await Promise.all([
+      import("../engine/measure/assemblies"),
+      import("../engine/measure/embodiedCarbon6d"),
+      import("./calibrationStore"),
+    ]);
+    const sc = sceneOf(useSceneStore.getState(), doc.id);
+    const cal = useCalibrationStore.getState().byDoc[doc.id] ?? null;
+    const assemblies = resolveAssemblies(useSettingsStore.getState().settings.takeoffAssemblies);
+    const bom = rollupAssemblies(sc.markups, assemblies, cal);
+    const report = computeEmbodiedCarbon6dReport({
+      projectTitle: doc.name,
+      bom,
+      markups: sc.markups,
+      lowCarbonAlternate: get().lowCarbonAlternate,
+    });
+    return buildEmbodiedCarbon6dXlsx(report);
+  },
+  syncCarbon6dToSequence: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    if (!doc) return { ok: false, message: "Open a PDF document first." };
+    const [
+      { resolveAssemblies, rollupAssemblies },
+      { computeEmbodiedCarbon6dReport, buildSequenceEnergyAuditUpsertPayload },
+      { upsertSequenceGrid },
+      { loadStoredSequenceTarget, defaultSequenceServerUrl, tokenForSequenceServer },
+      { useCalibrationStore },
+    ] = await Promise.all([
+      import("../engine/measure/assemblies"),
+      import("../engine/measure/embodiedCarbon6d"),
+      import("../ipc/sequenceClient"),
+      import("../ui/SendToSequenceDialog"),
+      import("./calibrationStore"),
+    ]);
+    const sc = sceneOf(useSceneStore.getState(), doc.id);
+    const cal = useCalibrationStore.getState().byDoc[doc.id] ?? null;
+    const assemblies = resolveAssemblies(useSettingsStore.getState().settings.takeoffAssemblies);
+    const bom = rollupAssemblies(sc.markups, assemblies, cal);
+    const report = computeEmbodiedCarbon6dReport({
+      projectTitle: doc.name,
+      bom,
+      markups: sc.markups,
+      lowCarbonAlternate: get().lowCarbonAlternate,
+    });
+    const target = loadStoredSequenceTarget();
+    const serverUrl = target.serverUrl.trim() || defaultSequenceServerUrl();
+    const roomId = target.roomId.trim();
+    const sheetId = target.sheetId.trim() || "energy-audit-6d";
+    const payload = buildSequenceEnergyAuditUpsertPayload(report, sheetId);
+    if (!roomId) {
+      const msg = `Prepared ${payload.rows.length} UNIFORMAT II 6D Carbon rows for Sequence. Configure a Sequence Room to sync live.`;
+      set((s) => ({ entries: [...s.entries, { id: id(), kind: "status", text: msg }] }));
+      return { ok: true, message: msg };
+    }
+    try {
+      const res = await upsertSequenceGrid(serverUrl, tokenForSequenceServer(serverUrl), roomId, payload);
+      const msg = `Synced ${res.upserted} UNIFORMAT II 6D Carbon row${res.upserted === 1 ? "" : "s"} to Sequence (${res.mode}).`;
+      set((s) => ({ entries: [...s.entries, { id: id(), kind: "status", text: msg }] }));
+      return { ok: true, message: msg };
+    } catch (err) {
+      const msg = `Sequence 6D Carbon sync failed: ${err instanceof Error ? err.message : String(err)}`;
+      set((s) => ({ entries: [...s.entries, { id: id(), kind: "error", text: msg }] }));
+      return { ok: false, message: msg };
+    }
+  },
+
+  structuralSummaryMd: null,
+  runStructuralTakeoff: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    if (!doc) return { elements: 0, concreteCy: 0, rebarTons: 0, steelTons: 0 };
+    const page = Math.max(0, doc.currentPage ?? 0);
+    const sc = sceneOf(useSceneStore.getState(), doc.id);
+    const [{ analyzeStructuralConcreteAndSteel, formatStructuralTakeoffMarkdown }, { useCalibrationStore }] =
+      await Promise.all([
+        import("../engine/measure/structuralConcreteTakeoff"),
+        import("./calibrationStore"),
+      ]);
+    const cal = useCalibrationStore.getState().byDoc[doc.id] ?? null;
+    const rt = docRegistry.get(doc.id);
+    let textRuns: { str: string; x: number; y: number; width?: number; height?: number }[] = [];
+    if (rt?.renderer.getPageTextRuns) {
+      try {
+        const raw = await rt.renderer.getPageTextRuns(page);
+        if (Array.isArray(raw)) {
+          textRuns = raw.map((t) => ({
+            str: String(t.str ?? ""),
+            x: Number(t.x ?? 0),
+            y: Number(t.y ?? 0),
+            width: Number(t.width ?? 0),
+            height: Number(t.height ?? 0),
+          }));
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    const res = analyzeStructuralConcreteAndSteel({
+      markups: sc.markups,
+      page,
+      selectedIds: sc.selection.length > 0 ? sc.selection : undefined,
+      textRuns,
+      calibration: cal,
+    });
+    if (res.markupUpdates.length > 0) {
+      history.execute(
+        new ModifyMarkupsCommand(
+          doc.id,
+          res.markupUpdates.map((u) => u.before),
+          res.markupUpdates.map((u) => u.after),
+        ),
+      );
+    }
+    const md = formatStructuralTakeoffMarkdown(res);
+    set((s) => ({
+      structuralSummaryMd: md,
+      entries: [
+        ...s.entries,
+        {
+          id: id(),
+          kind: "status",
+          text: `Structural Takeoff: ${res.totalConcreteCy.toFixed(1)} CY conc, ${res.totalFormworkSfca.toFixed(0)} SFCA, ${res.totalRebarTons.toFixed(2)} T rebar, ${res.totalSteelTons.toFixed(2)} T steel.`,
+        },
+      ],
+    }));
+    return {
+      elements: res.rows.length,
+      concreteCy: res.totalConcreteCy,
+      rebarTons: res.totalRebarTons,
+      steelTons: res.totalSteelTons,
+    };
+  },
+
+  exportSetMaster5dXlsxBytes: async () => {
+    const docs = useDocumentsStore.getState().documents;
+    if (docs.length === 0) return null;
+    const [
+      { resolveAssemblies },
+      { buildSetMaster5dRollup, buildSetMaster5dXlsx },
+      { useCalibrationStore },
+    ] = await Promise.all([
+      import("../engine/measure/assemblies"),
+      import("../engine/sets/setMaster5dWorkbook"),
+      import("./calibrationStore"),
+    ]);
+    const assemblies = resolveAssemblies(useSettingsStore.getState().settings.takeoffAssemblies);
+    const calByDoc = useCalibrationStore.getState().byDoc;
+    const spacesByDoc = useSpacesStore.getState().byDoc;
+    const sceneState = useSceneStore.getState();
+
+    const master = buildSetMaster5dRollup({
+      setName: docs.length > 1 ? `Set Master (${docs.length} PDFs)` : docs[0]!.name,
+      docs: docs.map((d) => ({
+        docId: d.id,
+        docName: d.name,
+        markups: sceneOf(sceneState, d.id).markups,
+        calibration: calByDoc[d.id] ?? null,
+        spaces: spacesByDoc[d.id]?.spaces ?? [],
+      })),
+      assemblies,
+      lowCarbonAlternate: get().lowCarbonAlternate,
+    });
+    return {
+      bytes: buildSetMaster5dXlsx(master),
+      filename: "set-master-5d-6d-workbook.xlsx",
+      docCount: master.docCount,
+    };
+  },
+
+  exportPreconTurnoverZipBytes: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    const rt = doc ? docRegistry.get(doc.id) : undefined;
+    if (!doc || !rt) return null;
+    const [{ resolveAssemblies }, { buildPreconTurnoverZip }, { useCalibrationStore }] = await Promise.all([
+      import("../engine/measure/assemblies"),
+      import("../engine/measure/preconTurnoverPackage"),
+      import("./calibrationStore"),
+    ]);
+    const sc = sceneOf(useSceneStore.getState(), doc.id);
+    const cal = useCalibrationStore.getState().byDoc[doc.id] ?? null;
+    const spaces = useSpacesStore.getState().byDoc[doc.id]?.spaces ?? [];
+    const assemblies = resolveAssemblies(useSettingsStore.getState().settings.takeoffAssemblies);
+    const res = await buildPreconTurnoverZip({
+      pdfBytes: new Uint8Array(rt.pdfBytes),
+      projectTitle: doc.name,
+      docName: doc.name,
+      markups: sc.markups,
+      spaces,
+      assemblies,
+      calibration: cal,
+      subQuotes: get().subQuotes,
+      qaMarkdown: get().preBidQaMd,
+      lowCarbonAlternate: get().lowCarbonAlternate,
+    });
+    return {
+      zipBytes: res.zipBytes,
+      filename: `${doc.name.replace(/\.pdf$/i, "")}-precon-turnover.zip`,
+      fileCount: res.fileCount,
+    };
+  },
+  takeoffStageFilter: "all",
+  collapsedTakeoffCards: {},
+  setTakeoffStageFilter: (takeoffStageFilter) => set({ takeoffStageFilter }),
+  toggleTakeoffCardCollapsed: (cardId) =>
+    set((s) => ({
+      collapsedTakeoffCards: {
+        ...s.collapsedTakeoffCards,
+        [cardId]: !s.collapsedTakeoffCards[cardId],
+      },
+    })),
   applyVectorTraceCandidate: (traceId, kindOverride) => {
     const doc = useDocumentsStore.getState().getActive();
     if (!doc) return false;

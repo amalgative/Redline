@@ -1,8 +1,9 @@
 app-id: com.amalgative.redline
 runtime: org.gnome.Platform
-runtime-version: '47'
+runtime-version: '50'
 sdk: org.gnome.Sdk
 command: amalgative-redline
+appstream-compose: false
 build-options:
   strip: false
   no-debuginfo: true

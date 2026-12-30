@@ -374,7 +374,12 @@ const REGISTERED: Record<string, string> = {
  * (`docs/PUBLIC_REPO_SETUP.md` excluded), and one `existsSync(XFDF_DOC)` check in
  * `xfdfSkipReason.test.ts` (`docs/XFDF_CONFORMANCE.md` excluded).
  */
-const BASELINE_SITES = 363;
+/*
+ * ▶ **363 → 367, 2026-12-30: real-drawing takeoff fixture tests** — canonical `NO_FHES` /
+ * `NO_CHARLES` guards replacing ad-hoc `!hasFhes` checks in `realDrawingsTakeoff.test.ts`,
+ * `wave13RealDrawingPolish.test.ts`, and `wave14SchedulesAlternatesSubmittals.test.ts`.
+ */
+const BASELINE_SITES = 367;
 
 test("⚠⚠ the census sees the suite — a scan of nothing registers everything", () => {
   const c = census();
