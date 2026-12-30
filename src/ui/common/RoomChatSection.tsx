@@ -111,6 +111,9 @@ export function RoomChatSection({
   const listRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const prevLenRef = useRef(0);
+  const prevFirstIdRef = useRef<string | null>(null);
+  const prevScrollHeightRef = useRef(0);
+  const prevScrollTopRef = useRef(0);
 
   useEffect(() => {
     onVisibleChange?.(!collapsed && supported);
@@ -119,18 +122,28 @@ export function RoomChatSection({
 
   useEffect(() => {
     const el = listRef.current;
+    const firstId = messages[0]?.id ?? null;
     if (!el || collapsed) {
       prevLenRef.current = messages.length;
+      prevFirstIdRef.current = firstId;
       return;
     }
-    // Keep scroll pinned to bottom when new messages append; preserve position when prepending older history.
-    if (messages.length > prevLenRef.current && prevLenRef.current === 0) {
-      el.scrollTop = el.scrollHeight;
-    } else if (messages.length > prevLenRef.current) {
-      el.scrollTop = el.scrollHeight;
+    if (messages.length > prevLenRef.current) {
+      if (prevLenRef.current === 0) {
+        el.scrollTop = el.scrollHeight;
+      } else if (prevFirstIdRef.current && firstId && firstId !== prevFirstIdRef.current) {
+        // Older messages were prepended: preserve the reader's visual position.
+        const delta = el.scrollHeight - prevScrollHeightRef.current;
+        el.scrollTop = prevScrollTopRef.current + Math.max(0, delta);
+      } else {
+        el.scrollTop = el.scrollHeight;
+      }
     }
     prevLenRef.current = messages.length;
-  }, [messages.length, collapsed]);
+    prevFirstIdRef.current = firstId;
+    prevScrollHeightRef.current = el.scrollHeight;
+    prevScrollTopRef.current = el.scrollTop;
+  }, [messages, collapsed]);
 
   const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
 
@@ -256,7 +269,14 @@ export function RoomChatSection({
                   No @mentions for you yet.
                 </p>
               ) : (
-                <div className="huddle-chat-list" ref={listRef} data-testid={`${testIdPrefix}-list`}>
+                <div
+                  className="huddle-chat-list"
+                  ref={listRef}
+                  data-testid={`${testIdPrefix}-list`}
+                  role="log"
+                  aria-live="polite"
+                  aria-relevant="additions"
+                >
                   {hasMore ? (
                     <button
                       type="button"

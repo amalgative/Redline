@@ -22,6 +22,16 @@ import { join } from "node:path";
 import { open } from "./drive.mjs";
 
 const d = await open();
+const waitFrames = (n = 2) =>
+  d.page.evaluate(
+    (count) =>
+      new Promise((resolve) => {
+        let left = count;
+        const tick = () => (--left <= 0 ? resolve() : requestAnimationFrame(tick));
+        requestAnimationFrame(tick);
+      }),
+    n,
+  );
 
 /* ── put a known misspelling on the sheet ─────────────────────────────────── */
 
@@ -29,14 +39,8 @@ const armed = await d.arm("Text", { group: /^Markup|^Annotate|^Text/ });
 d.check(armed, "the Text tool armed");
 
 await d.clickCanonical(160, 620);
-await d.page.waitForTimeout(500);
-
-/**
- * ⚠ The editor is a PORTALED `<textarea>` (`Viewport` renders it through
- * `createPortal`), so it is not inside the canvas's subtree and a locator
- * scoped to the viewport would not find it.
- */
 const editor = d.page.locator("textarea.text-editor-overlay");
+await editor.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 d.check((await editor.count()) > 0, "the text editor opened where the click landed");
 await editor.fill("Verify the wall thicknes");
 /**
@@ -49,7 +53,7 @@ await editor.fill("Verify the wall thicknes");
  * dispatched, it simply did not mean what the probe assumed.
  */
 await d.page.keyboard.press("Control+Enter");
-await d.page.waitForTimeout(800);
+await editor.waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
 
 /**
  * ⚠ No check here on the markup's text. It is drawn on the canvas and is in no
@@ -62,24 +66,18 @@ await d.page.waitForTimeout(800);
 /* ── open Document ▸ Check Spelling ───────────────────────────────────────── */
 
 await d.page.getByRole("button", { name: "Document", exact: true }).click();
-await d.page.waitForTimeout(400);
 const item = d.page.getByRole("menuitem", { name: /Check Spelling/ });
+await item.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 d.check((await item.count()) > 0, "§356 — the Document menu offers Check Spelling");
 await item.click();
-await d.page.waitForTimeout(1800); // the ~1 MB dictionary chunk loads on first use
-
-/* ── ⚠⚠ IS IT ACTUALLY A MODAL? The check the invented classes would fail ─── */
-
-/**
- * ⚠⚠ **Located by ROLE, not by class — the probe must survive the defect it
- * hunts.** An earlier version selected `.modal-backdrop .modal`, so when the
- * class names were mutated back to the broken ones it did not report "the
- * backdrop is not positioned": it **timed out after 30 seconds and threw a
- * stack trace**, which tells a reader nothing about which check failed. Rule
- * 59's family — an instrument that cannot express the failure it exists to
- * catch. `role="dialog"` is on the element regardless of styling.
- */
+// the ~1 MB dictionary chunk loads on first use
 const modal = d.page.getByRole("dialog", { name: /Check Spelling/ });
+await modal.waitFor({ state: "visible", timeout: 15000 }).catch(() => {});
+await d.page.waitForFunction(
+  () => /thicknes/i.test(document.querySelector('[role="dialog"][aria-label="Check Spelling"]')?.textContent ?? ""),
+  null,
+  { timeout: 15000 },
+).catch(() => {});
 d.check((await modal.count()) > 0, "the dialog is in the DOM");
 
 const style = await d.page.evaluate(() => {
@@ -136,42 +134,31 @@ d.check(hasSuggestion, "an edit-distance-1 suggestion is offered");
 
 const changeBtn = d.page.getByRole("button", { name: /^Change$/ });
 await modal.locator("input").fill("");
-await d.page.waitForTimeout(200);
+await waitFrames(2);
 d.check(await changeBtn.isDisabled(),
   "THE CONTROL — Change is disabled with an empty replacement (a STATE, so no feature has to stay unbuilt for this probe to mean something)");
 
 /* ── Change actually edits the markup ─────────────────────────────────────── */
 
 if (hasSuggestion) await suggestion.click();
-await d.page.waitForTimeout(200);
+await d.page.waitForFunction(
+  () => {
+    const b = [...document.querySelectorAll("button")].find((x) => /^Change$/.test(x.textContent?.trim() ?? ""));
+    return !!b && !b.disabled;
+  },
+  null,
+  { timeout: 5000 },
+).catch(() => {});
 await changeBtn.click();
-await d.page.waitForTimeout(800);
+await waitFrames(3);
 
-/**
- * ⚠⚠ **The oracle is the markup's OWN EDITOR, re-opened.**
- *
- * A text markup is drawn on the CANVAS, so its content is in no DOM node — the
- * first version asserted `document.body.innerText.includes("thickness")` and
- * failed against a correction that had landed perfectly. Rule 28: ask what the
- * oracle is computed FROM before trusting it to report a fault.
- *
- * ⚠ The second attempt read the "Markups" panel, which **does not exist** —
- * `activityPanels.ts` has no such entry. Re-opening the editor is better
- * anyway: it reads the model through a subsystem that knows nothing about spell
- * checking, where re-running Check Spelling to confirm its own correction would
- * be close to circular.
- *
- * ⚠ The dialog is closed FIRST. A modal backdrop covers the sheet, so the
- * double-click would land on the backdrop — the app would be fine and the probe
- * would report the correction missing.
- */
 await d.page.getByRole("button", { name: /^(Close|Cancel)$/ }).last().click();
-await d.page.waitForTimeout(400);
+await d.page.getByRole("dialog", { name: /Check Spelling/ }).waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
 d.check((await d.page.getByRole("dialog", { name: /Check Spelling/ }).count()) === 0, "the dialog closed");
 
 await d.doubleClickCanonical(160, 620);
-await d.page.waitForTimeout(700);
 const reopened = d.page.locator("textarea.text-editor-overlay");
+await reopened.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 const value = (await reopened.count()) ? await reopened.inputValue() : "";
 d.check(value.includes("thickness"), `the correction reached the document (editor reads: ${JSON.stringify(value)})`);
 d.check(!/thicknes(?!s)/.test(value), "and the misspelling is gone rather than duplicated");
@@ -245,7 +232,7 @@ async function openPanelMenu() {
   });
   if (!at) return false;
   await d.page.mouse.click(at.x, at.y, { button: "right" });
-  await d.page.waitForTimeout(600);
+  await d.page.locator('[role="menu"] [role="menuitem"], .context-menu button').first().waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
   return (await menuRows()).length > 0;
 }
 
@@ -263,7 +250,7 @@ async function chooseRow(match) {
   }, match);
   if (!at || !at.on) return false;
   await d.page.mouse.click(at.x, at.y);
-  await d.page.waitForTimeout(900);
+  await waitFrames(4);
   return true;
 }
 
@@ -286,7 +273,11 @@ const formsOpen = () =>
   );
 async function ensureForms(why) {
   if (!(await formsOpen())) await d.openPanel("Forms");
-  await d.page.waitForTimeout(700);
+  await d.page.waitForFunction(
+    () => [...document.querySelectorAll(".pnl-wrap")].some((w) => /Forms/.test(w.querySelector(".pnl-title")?.textContent ?? "")),
+    null,
+    { timeout: 5000 },
+  ).catch(() => {});
   d.check(await formsOpen(), why);
 }
 await ensureForms("the Forms panel is on screen");
@@ -306,13 +297,25 @@ if (surface) {
   await d.page.mouse.down();
   await d.page.mouse.move(surface.x + surface.w * 0.6, surface.y + surface.h * 0.45, { steps: 12 });
   await d.page.mouse.up();
-  await d.page.waitForTimeout(2500);
+  await d.page.waitForFunction(
+    () => {
+      const p = [...document.querySelectorAll(".pnl-wrap")].find((w) => /Forms/.test(w.querySelector(".pnl-title")?.textContent ?? ""));
+      const cnt = Number.parseInt(p?.querySelector(".pnl-count")?.textContent ?? "0", 10);
+      return cnt >= 1;
+    },
+    null,
+    { timeout: 10000 },
+  );
 }
 
 /* Learn the field's generated name from a §603 export. */
 d.check(await openPanelMenu(), "the menu opened with a field present");
 d.check(await chooseRow("Export Data \\(FDF\\)"), "Export Data (FDF) was chosen");
-await d.page.waitForTimeout(900);
+await d.page.waitForFunction(
+  () => (window.__files ?? []).some((x) => /\.fdf$/.test(x.name) && !!x.text),
+  null,
+  { timeout: 10000 },
+).catch(() => {});
 const exported = (await files()).find((x) => /\.fdf$/.test(x.name));
 const fieldName = (exported?.text ?? "").match(/\/T\(([^)]*)\)/)?.[1] ?? "";
 d.check(!!fieldName, `the placed field has a name (${fieldName})`);
@@ -332,17 +335,27 @@ const fc = await chooser.catch(() => null);
 d.check(!!fc, "the file picker opened");
 if (fc) {
   await fc.setFiles(fdfPath);
-  await d.page.waitForTimeout(3500);
+  await waitFrames(8);
+  await d.page.waitForFunction(
+    (ty) => {
+      const p = [...document.querySelectorAll(".pnl-wrap")].find((w) => /Forms/.test(w.querySelector(".pnl-title")?.textContent ?? ""));
+      if (!p) return false;
+      if ((p.textContent ?? "").includes(ty)) return true;
+      return [...p.querySelectorAll("input, textarea")].some((el) => (el.value ?? "").includes(ty));
+    },
+    TYPO,
+    { timeout: 10000 },
+  ).catch(() => {});
 }
 
 /* ── the walker must now offer the FIELD's mistake ────────────────────────── */
 
 await d.page.getByRole("button", { name: "Document", exact: true }).click();
-await d.page.waitForTimeout(400);
+await d.page.getByRole("menuitem", { name: /Check Spelling/ }).waitFor({ state: "visible", timeout: 5000 });
 await d.page.getByRole("menuitem", { name: /Check Spelling/ }).click();
-await d.page.waitForTimeout(2000);
 
 const dlg = d.page.getByRole("dialog", { name: /Check Spelling/ });
+await dlg.waitFor({ state: "visible", timeout: 15000 });
 let seen = "";
 let corrected = false;
 for (let i = 0; i < 8; i++) {
@@ -352,13 +365,17 @@ for (let i = 0; i < 8; i++) {
     await dlg.locator("input").fill("Concrete");
     await d.page.getByRole("button", { name: /^Change$/ }).click();
     corrected = true;
-    await d.page.waitForTimeout(400);
+    await d.page.waitForFunction(
+      () => /will be written when you close/i.test(document.querySelector('[role="dialog"][aria-label="Check Spelling"]')?.textContent ?? ""),
+      null,
+      { timeout: 5000 },
+    ).catch(() => {});
     break;
   }
   const ignore = d.page.getByRole("button", { name: /^Ignore$/ });
   if (!(await ignore.count())) break;
   await ignore.click();
-  await d.page.waitForTimeout(250);
+  await waitFrames(3);
 }
 d.check(corrected, `the walker offered the FIELD's misspelling (saw: ${seen.replace(/\n/g, " ").slice(0, 120)})`);
 d.check(/Field/.test(seen), "…and said it was a field rather than a markup");
@@ -373,7 +390,17 @@ d.check(/will be written when you close/.test(pending),
   "the field correction is QUEUED, not written per word");
 
 await d.page.getByRole("button", { name: /^(Close|Cancel)$/ }).last().click();
-await d.page.waitForTimeout(3000);
+await dlg.waitFor({ state: "detached", timeout: 10000 }).catch(() => {});
+await d.page.waitForFunction(
+  () => {
+    const p = [...document.querySelectorAll(".pnl-wrap")].find((w) => /Forms/.test(w.querySelector(".pnl-title")?.textContent ?? ""));
+    if (!p) return false;
+    if ((p.textContent ?? "").includes("Concrete")) return true;
+    return [...p.querySelectorAll("input, textarea")].some((el) => (el.value ?? "").includes("Concrete"));
+  },
+  null,
+  { timeout: 10000 },
+).catch(() => {});
 
 /**
  * ⚠ The oracle is a fresh §603 EXPORT — the document's own bytes, read back
@@ -384,7 +411,11 @@ await d.page.evaluate(() => { window.__files = []; });
 await ensureForms("the Forms panel is still on screen for the re-export");
 d.check(await openPanelMenu(), "the menu opened for the re-export");
 d.check(await chooseRow("Export Data \\(FDF\\)"), "Export Data (FDF) was chosen again");
-await d.page.waitForTimeout(1200);
+await d.page.waitForFunction(
+  () => (window.__files ?? []).some((x) => /\.fdf$/.test(x.name) && !!x.text),
+  null,
+  { timeout: 10000 },
+).catch(() => {});
 const after = (await files()).find((x) => /\.fdf$/.test(x.name))?.text ?? "";
 d.check(/Concrete/.test(after), `the batch reached the document's bytes (${after.slice(0, 0) || "FDF re-read"})`);
 d.check(!/Concrte(?!e)/.test(after), "…and the misspelling is gone from them");

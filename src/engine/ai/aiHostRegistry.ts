@@ -13,6 +13,8 @@ export interface AiSendContext {
   baseUrl: string;
   /** Called with the assistant text accumulated SO FAR, as the stream arrives. */
   onText?: (soFar: string) => void;
+  /** Optional abort signal triggered immediately when the user clicks Stop. */
+  abortSignal?: AbortSignal;
 }
 
 /** One provider round-trip. The host owns the transport; this layer owns the shape. */

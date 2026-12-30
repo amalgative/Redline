@@ -1,6 +1,7 @@
-# Build the Windows installers — the NSIS setup `.exe` and the `.msi`, with the OCR
-# sidecar — sign them, verify the installed sidecar, and on a release tag publish them
-# to that tag's GitHub Release with the Windows update feed.
+# Build the Windows installers (x64 and ARM64) — NSIS setup `.exe` on both
+# architectures plus `.msi` on x64, with the OCR sidecar — sign them, verify
+# the installed sidecar on each runner, and on a release tag publish both
+# architectures to that tag's GitHub Release with their Windows update feeds.
 
 name: windows installers
 
@@ -19,10 +20,22 @@ permissions:
 
 jobs:
   build:
-    name: build .exe and .msi
+    name: build Windows installers (${{ matrix.arch }})
     if: github.repository == 'amalgative/Redline' || github.event_name == 'workflow_dispatch'
-    runs-on: windows-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            target: x86_64-pc-windows-msvc
+            bundles: nsis,msi
+            runner: windows-latest
+          - arch: arm64
+            target: aarch64-pc-windows-msvc
+            bundles: nsis
+            runner: windows-11-arm
     defaults:
       run:
         shell: pwsh
@@ -44,21 +57,32 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             src-tauri/target
-          key: cargo-windows-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}
-          restore-keys: cargo-windows-${{ runner.os }}-
+          key: cargo-windows-${{ matrix.arch }}-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: cargo-windows-${{ matrix.arch }}-${{ runner.os }}-
 
       - run: npm ci
 
       - name: Install Tesseract
         run: |
-          choco install tesseract --yes --no-progress
           $dir = 'C:\Program Files\Tesseract-OCR'
+          if (-not (Test-Path "$dir\tesseract.exe")) {
+            if (Get-Command choco -ErrorAction SilentlyContinue) {
+              choco install tesseract --yes --no-progress
+            } else {
+              $inst = Join-Path $env:RUNNER_TEMP 'tesseract-setup.exe'
+              Invoke-WebRequest -Uri 'https://github.com/tesseract-ocr/tesseract/releases/download/5.5.0/tesseract-ocr-w64-setup-5.5.0.20241111.exe' -OutFile $inst
+              $p = Start-Process -Wait -PassThru -FilePath $inst -ArgumentList '/S', "/D=$dir"
+              if ($p.ExitCode -ne 0) { throw "Tesseract installer exited $($p.ExitCode)" }
+            }
+          }
           if (-not (Test-Path "$dir\tesseract.exe")) { throw "Tesseract did not install to $dir" }
           if (-not (Test-Path "$dir\tessdata\eng.traineddata")) { throw "Tesseract install has no eng.traineddata" }
           $dir | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           & "$dir\tesseract.exe" --version
 
       - name: Stage and verify the OCR sidecar
+        env:
+          AMED_TARGET_TRIPLE: ${{ matrix.target }}
         run: npm run ocr:sidecar
 
       - name: Build the Windows installers
@@ -73,12 +97,13 @@ jobs:
           } elseif (-not $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) {
             Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
           }
-          npm run tauri build -- --config src-tauri/tauri.ocr.conf.json --config src-tauri/tauri.ocr.windows.conf.json
+          rustup target add "${{ matrix.target }}"
+          npm run tauri build -- --target "${{ matrix.target }}" --bundles "${{ matrix.bundles }}" --config src-tauri/tauri.ocr.conf.json --config src-tauri/tauri.ocr.windows.conf.json
 
       - name: Install it, and run the INSTALLED sidecar with a stripped PATH
         run: |
-          $setup = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
-          if (-not $setup) { throw "no NSIS installer was produced" }
+          $setup = Get-ChildItem "src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe" | Select-Object -First 1
+          if (-not $setup) { throw "no ${{ matrix.arch }} NSIS installer was produced" }
           $root = 'C:\amed-install'
           $p = Start-Process -Wait -PassThru -FilePath $setup.FullName -ArgumentList '/S', "/D=$root"
           if ($p.ExitCode -ne 0) { throw "the installer exited $($p.ExitCode)" }
@@ -100,18 +125,18 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: amalgative-redline-windows
+          name: amalgative-redline-windows-${{ matrix.arch }}
           if-no-files-found: error
           path: |
-            src-tauri/target/release/bundle/nsis/*-setup.exe
-            src-tauri/target/release/bundle/nsis/*-setup.exe.sig
-            src-tauri/target/release/bundle/msi/*.msi
-            src-tauri/target/release/bundle/msi/*.msi.sig
+            src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe
+            src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe.sig
+            src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi
+            src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi.sig
 
       - name: Upload what the publish reads
         uses: actions/upload-artifact@v7
         with:
-          name: publish-inputs-windows
+          name: publish-inputs-windows-${{ matrix.arch }}
           if-no-files-found: error
           path: src/version.ts
 
@@ -139,12 +164,17 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: amalgative-redline-windows
+          name: amalgative-redline-windows-x64
           path: src-tauri/target/release/bundle
 
       - uses: actions/download-artifact@v8
         with:
-          name: publish-inputs-windows
+          name: amalgative-redline-windows-arm64
+          path: src-tauri/target/release/bundle
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: publish-inputs-windows-x64
           path: src
 
       - run: node tools/publish.mjs --dry-run

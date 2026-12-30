@@ -1,16 +1,46 @@
 import { Fragment, useState, type ReactNode } from "react";
+import { splitCitations, type AiCitation } from "../../engine/ai/aiCitations";
+import { isNumericCell, parseMarkdownTableAt } from "../../engine/ai/markdownTableCsv";
 
-function renderInline(text: string): ReactNode[] {
+function renderWithCitations(
+  text: string,
+  onCite: ((cite: AiCitation) => void) | undefined,
+  keyRef: { k: number },
+): ReactNode[] {
+  if (!onCite) return [<Fragment key={keyRef.k++}>{text}</Fragment>];
+  return splitCitations(text).map((seg) =>
+    seg.type === "text" ? (
+      <Fragment key={keyRef.k++}>{seg.text}</Fragment>
+    ) : (
+      <button
+        key={keyRef.k++}
+        type="button"
+        className="ai-chip"
+        data-testid={`ai-cite-${seg.cite.kind}`}
+        title={
+          seg.cite.kind === "sheet"
+            ? `Jump to sheet ${seg.cite.sheet}`
+            : `Select markup ${seg.cite.id}`
+        }
+        onClick={() => onCite(seg.cite)}
+      >
+        {seg.cite.label}
+      </button>
+    ),
+  );
+}
+
+function renderInline(text: string, onCite?: (cite: AiCitation) => void): ReactNode[] {
   // Split inline code spans first so **bold** / *italic* inside code stay literal.
   const codeParts = text.split(/(`[^`]+`)/g);
   const out: ReactNode[] = [];
-  let key = 0;
+  const keyRef = { k: 0 };
 
   for (const part of codeParts) {
     if (!part) continue;
     if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
       out.push(
-        <code key={key++} className="ai-md-code">
+        <code key={keyRef.k++} className="ai-md-code">
           {part.slice(1, -1)}
         </code>,
       );
@@ -20,11 +50,11 @@ function renderInline(text: string): ReactNode[] {
     for (const tok of tokens) {
       if (!tok) continue;
       if (tok.startsWith("**") && tok.endsWith("**") && tok.length >= 4) {
-        out.push(<strong key={key++}>{tok.slice(2, -2)}</strong>);
+        out.push(<strong key={keyRef.k++}>{renderWithCitations(tok.slice(2, -2), onCite, keyRef)}</strong>);
       } else if (tok.startsWith("*") && tok.endsWith("*") && tok.length >= 2) {
-        out.push(<em key={key++}>{tok.slice(1, -1)}</em>);
+        out.push(<em key={keyRef.k++}>{renderWithCitations(tok.slice(1, -1), onCite, keyRef)}</em>);
       } else {
-        out.push(<Fragment key={key++}>{tok}</Fragment>);
+        out.push(...renderWithCitations(tok, onCite, keyRef));
       }
     }
   }
@@ -58,7 +88,13 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
  * Lightweight zero-dependency Markdown renderer for AI assistant responses.
  * Produces pure React nodes (zero `dangerouslySetInnerHTML`).
  */
-export function AiMarkdown({ text }: { text: string }) {
+export function AiMarkdown({
+  text,
+  onCite,
+}: {
+  text: string;
+  onCite?: (cite: AiCitation) => void;
+}) {
   const lines = text.replace(/\r\n/g, "\n").split("\n");
   const blocks: ReactNode[] = [];
   let i = 0;
@@ -92,7 +128,7 @@ export function AiMarkdown({ text }: { text: string }) {
     if (hMatch) {
       blocks.push(
         <div key={key++} className="ai-md-h">
-          {renderInline(hMatch[2]!)}
+          {renderInline(hMatch[2]!, onCite)}
         </div>,
       );
       i++;
@@ -109,7 +145,7 @@ export function AiMarkdown({ text }: { text: string }) {
       blocks.push(
         <ul key={key++} className="ai-md-list">
           {items.map((item, idx) => (
-            <li key={idx}>{renderInline(item)}</li>
+            <li key={idx}>{renderInline(item, onCite)}</li>
           ))}
         </ul>,
       );
@@ -126,10 +162,70 @@ export function AiMarkdown({ text }: { text: string }) {
       blocks.push(
         <ol key={key++} className="ai-md-list">
           {items.map((item, idx) => (
-            <li key={idx}>{renderInline(item)}</li>
+            <li key={idx}>{renderInline(item, onCite)}</li>
           ))}
         </ol>,
       );
+      continue;
+    }
+
+    // GFM pipe table
+    const tbl = parseMarkdownTableAt(lines, i);
+    if (tbl) {
+      blocks.push(
+        <div
+          key={key++}
+          style={{ minWidth: 0, maxWidth: "100%", width: "100%", overflowX: "auto", fontSize: "0.85em" }}
+        >
+          <table
+            className="pnl-table"
+            data-testid="ai-md-table"
+          >
+            <thead>
+              <tr>
+                {tbl.headers.map((h, ci) => {
+                  const align = tbl.aligns[ci] ?? "left";
+                  return (
+                    <th
+                      key={ci}
+                      className={align === "right" ? "num" : undefined}
+                      style={{
+                        padding: "3px 4px",
+                        ...(align === "center" ? { textAlign: "center" } : {}),
+                      }}
+                    >
+                      {renderInline(h, onCite)}
+                    </th>
+                  );
+                })}
+              </tr>
+            </thead>
+            <tbody>
+              {tbl.rows.map((row, ri) => (
+                <tr key={ri}>
+                  {row.map((cell, ci) => {
+                    const align = tbl.aligns[ci] ?? "left";
+                    const num = align === "right" || (align === "left" && isNumericCell(cell));
+                    return (
+                      <td
+                        key={ci}
+                        className={num ? "num" : undefined}
+                        style={{
+                          padding: "3px 4px",
+                          ...(align === "center" ? { textAlign: "center" } : {}),
+                        }}
+                      >
+                        {renderInline(cell, onCite)}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
+      );
+      i = tbl.nextIndex;
       continue;
     }
 
@@ -141,17 +237,18 @@ export function AiMarkdown({ text }: { text: string }) {
       lines[i]!.trim() !== "" &&
       !lines[i]!.trimStart().startsWith("```") &&
       !/^(#{1,3})\s+/.test(lines[i]!.trim()) &&
-      !/^\s*([-*]|\d+\.)\s+/.test(lines[i]!)
+      !/^\s*([-*]|\d+\.)\s+/.test(lines[i]!) &&
+      !parseMarkdownTableAt(lines, i)
     ) {
       para.push(lines[i]!);
       i++;
     }
     blocks.push(
       <p key={key++} className="ai-md-p">
-        {renderInline(para.join(" "))}
+        {renderInline(para.join(" "), onCite)}
       </p>,
     );
   }
 
-  return <div className="ai-md">{blocks}</div>;
+  return <div className="ai-md" style={{ minWidth: 0, maxWidth: "100%" }}>{blocks}</div>;
 }

@@ -19,13 +19,25 @@ npm run gate    # every check the project's gate runs, on this machine
 `npm test` runs the test suite on its own; `npm run tauri dev` starts the
 desktop app.
 
+## Downloads and documentation
+
+- **Product overview:** <https://amalgative.com/software/redline/>
+- **Web app (no install):** <https://redline.amalgative.com/>
+- **Documentation:** <https://amalgative.com/docs/redline/>
+- **Desktop installers (GitHub Releases):** <https://github.com/amalgative/Redline/releases/latest>
+  - **macOS:** Apple Silicon (`.dmg`) · Intel (`.dmg`)
+  - **Windows:** x64 (`.exe`, `.msi`) · ARM64 (`.exe`)
+  - **Linux x64:** AppImage · `.deb` · `.rpm` · Flatpak · Arch (`.pkg.tar.zst`)
+  - **Linux ARM64:** AppImage · `.deb` · `.rpm` · Flatpak · Arch (`.pkg.tar.zst`)
+
 ## Source, issues and releases
 
 The source is at <https://github.com/amalgative/Redline>. Report a problem or
 ask for a feature in its [issues](https://github.com/amalgative/Redline/issues),
 or from the app under Help. Releases are built from this repository and
 published to [GitHub Releases](https://github.com/amalgative/Redline/releases),
-where the installed app looks for updates.
+where the installed app looks for updates and where release highlights are
+published alongside the full [`CHANGELOG.md`](CHANGELOG.md).
 
 ## License
 

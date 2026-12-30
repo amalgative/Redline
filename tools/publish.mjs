@@ -39,6 +39,7 @@ import {
   uploadName,
   versionTag,
 } from "./releaseLayout.mjs";
+import { buildGithubReleaseNotes } from "./releaseHighlights.mjs";
 
 /**
  * ⚠ Unknown arguments are REFUSED. A misspelt `--dry-run` would otherwise be a REAL
@@ -94,8 +95,14 @@ const canonical = canonicalOf(v);
  * only `windows-x86_64-msi`.
  */
 const UPDATABLE = [
+  [/_(aarch64|arm64)\.AppImage\.tar\.gz$/i, "linux-aarch64", ["linux-aarch64"]],
+  [/_(aarch64|arm64)\.AppImage$/i, "linux-aarch64", ["linux-aarch64"]],
   [/\.AppImage\.tar\.gz$/, "linux-x86_64", ["linux-x86_64"]],
   [/\.AppImage$/, "linux-x86_64", ["linux-x86_64"]],
+  [/_(arm64|aarch64)-setup\.nsis\.zip$/i, "windows-aarch64", ["windows-aarch64-nsis", "windows-aarch64"]],
+  [/_(arm64|aarch64)_[A-Za-z-]+\.msi\.zip$/i, "windows-aarch64", ["windows-aarch64-msi"]],
+  [/_(arm64|aarch64)-setup\.exe$/i, "windows-aarch64", ["windows-aarch64-nsis", "windows-aarch64"]],
+  [/_(arm64|aarch64)_[A-Za-z-]+\.msi$/i, "windows-aarch64", ["windows-aarch64-msi"]],
   [/_x64-setup\.nsis\.zip$/, "windows-x86_64", ["windows-x86_64-nsis", "windows-x86_64"]],
   [/_x64\.msi\.zip$/, "windows-x86_64", ["windows-x86_64-msi"]],
   [/_x64-setup\.exe$/, "windows-x86_64", ["windows-x86_64-nsis", "windows-x86_64"]],
@@ -103,7 +110,7 @@ const UPDATABLE = [
   [/_x64\.app\.tar\.gz$/, "darwin-x86_64", ["darwin-x86_64"]],
   [/_aarch64\.app\.tar\.gz$/, "darwin-aarch64", ["darwin-aarch64"]],
 ];
-const ALSO_UPLOAD = [/\.AppImage$/, /\.deb$/, /\.rpm$/, /\.msi$/, /-setup\.exe$/, /\.dmg$/];
+const ALSO_UPLOAD = [/\.AppImage$/, /\.deb$/, /\.rpm$/, /\.flatpak$/, /\.pkg\.tar\.zst$/, /\.msi$/, /-setup\.exe$/, /\.dmg$/];
 
 /* Overridable for a build whose target directory is not the default. */
 const BUNDLE_DIR = (process.env.AMED_BUNDLE_DIR ?? "").trim() || "src-tauri/target/release/bundle";
@@ -468,7 +475,7 @@ const feeds = feedsFor(v.channel);
 const hasFeeds = uploads.some((u) => u.feed);
 ensureRelease(tag, {
   title: `Amalgative Redline ${display}`,
-  notes: `Amalgative Redline ${display} (${canonical}). What changed: https://github.com/${REPO}/blob/${tag}/CHANGELOG.md`,
+  notes: buildGithubReleaseNotes({ display, canonical, repo: REPO, tag, changelog }),
   verifyTag: true,
 });
 if (hasFeeds) {

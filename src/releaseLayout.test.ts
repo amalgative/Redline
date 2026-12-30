@@ -21,17 +21,33 @@ import { feedsFor } from "../tools/releasePlan.mjs";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "..");
 const PRODUCT_REPO = "amalgative/Redline"; // self-repo-name-ok
-const FEED_FILES = ["linux-x86_64.json", "windows-x86_64.json", "darwin-x86_64.json", "darwin-aarch64.json"];
+const FEED_FILES = [
+  "linux-x86_64.json",
+  "linux-aarch64.json",
+  "windows-x86_64.json",
+  "windows-aarch64.json",
+  "darwin-x86_64.json",
+  "darwin-aarch64.json",
+];
 
 test("⛔ uploadName: an AppImage loses its `_X.Y.Z_`, and nothing else does", () => {
   const v = "0.7.5";
   assert.equal(uploadName("Amalgative Redline_0.7.5_amd64.AppImage", v), "Amalgative-Redline_amd64.AppImage");
+  assert.equal(uploadName("Amalgative Redline_0.7.5_aarch64.AppImage", v), "Amalgative-Redline_aarch64.AppImage");
   for (const [local, key] of [
     ["Amalgative Redline_0.7.5_amd64.deb", "Amalgative-Redline_0.7.5_amd64.deb"],
+    ["Amalgative Redline_0.7.5_arm64.deb", "Amalgative-Redline_0.7.5_arm64.deb"],
     ["Amalgative Redline-0.7.5-1.x86_64.rpm", "Amalgative-Redline-0.7.5-1.x86_64.rpm"],
+    ["Amalgative Redline-0.7.5-1.aarch64.rpm", "Amalgative-Redline-0.7.5-1.aarch64.rpm"],
+    ["Amalgative-Redline_0.7.5_x86_64.flatpak", "Amalgative-Redline_0.7.5_x86_64.flatpak"],
+    ["Amalgative-Redline_0.7.5_aarch64.flatpak", "Amalgative-Redline_0.7.5_aarch64.flatpak"],
+    ["amalgative-redline-0.7.5-1-x86_64.pkg.tar.zst", "amalgative-redline-0.7.5-1-x86_64.pkg.tar.zst"],
+    ["amalgative-redline-0.7.5-1-aarch64.pkg.tar.zst", "amalgative-redline-0.7.5-1-aarch64.pkg.tar.zst"],
     ["Amalgative Redline_0.7.5_x64-setup.exe", "Amalgative-Redline_0.7.5_x64-setup.exe"],
+    ["Amalgative Redline_0.7.5_arm64-setup.exe", "Amalgative-Redline_0.7.5_arm64-setup.exe"],
     ["Amalgative Redline_0.7.5_x64_en-US.msi", "Amalgative-Redline_0.7.5_x64_en-US.msi"],
     ["Amalgative Redline_0.7.5_aarch64.dmg", "Amalgative-Redline_0.7.5_aarch64.dmg"],
+    ["Amalgative Redline_0.7.5_x64.dmg", "Amalgative-Redline_0.7.5_x64.dmg"],
     ["Amalgative Redline_aarch64.app.tar.gz", "Amalgative-Redline_aarch64.app.tar.gz"],
     ["Amalgative Redline_0.7.5_amd64.AppImage.tar.gz", "Amalgative-Redline_0.7.5_amd64.AppImage.tar.gz"],
   ] as const) {

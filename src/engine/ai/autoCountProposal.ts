@@ -59,6 +59,63 @@ export function buildAutoCountVerifyPrompt(
   ].join("\n");
 }
 
+export interface AutoCountCropAttachment {
+  hitId: string;
+  page: number;
+  score: number;
+  dataUrl: string;
+  mediaType: "image/png" | "image/jpeg";
+}
+
+export interface AutoCountVisionPromptResult {
+  prompt: string;
+  images: { data: string; mediaType: "image/png" | "image/jpeg" }[];
+  includedIds: string[];
+}
+
+const stripDataUrl = (url: string): string => {
+  const idx = url.indexOf(",");
+  return idx >= 0 ? url.slice(idx + 1) : url;
+};
+
+/**
+ * Build a vision-verified auto-count prompt pairing a reference symbol crop
+ * (image #1) with up to 12 borderline candidate crops (images #2..N).
+ * Never auto-places markups — caller applies keep/reject to review checkboxes only.
+ */
+export function buildAutoCountVisionPrompt(
+  referenceCrop: { dataUrl: string; mediaType: "image/png" | "image/jpeg" },
+  candidateCrops: readonly AutoCountCropAttachment[],
+  symbolLabel = "target symbol",
+  maxCandidates = 12,
+): AutoCountVisionPromptResult {
+  const capped = candidateCrops.slice(0, Math.max(1, maxCandidates));
+  const images: { data: string; mediaType: "image/png" | "image/jpeg" }[] = [
+    { data: stripDataUrl(referenceCrop.dataUrl), mediaType: referenceCrop.mediaType },
+  ];
+  const manifest = capped.map((c, idx) => {
+    images.push({ data: stripDataUrl(c.dataUrl), mediaType: c.mediaType });
+    return {
+      imageIndex: idx + 2,
+      id: c.hitId,
+      page: c.page + 1,
+      score: Number(c.score.toFixed(3)),
+    };
+  });
+  const prompt = [
+    `Image #1 is the reference symbol crop for "${symbolLabel}".`,
+    `Images #2..#${images.length} are borderline candidate matches from drawing sheets.`,
+    "Compare shape, orientation, and surrounding linework to reject false positives (notes, partial boxes, wrong symbols).",
+    "Return ONLY a JSON object mapping each hit id to true (keep) or false (reject).",
+    JSON.stringify(manifest),
+  ].join("\n");
+  return {
+    prompt,
+    images,
+    includedIds: capped.map((c) => c.hitId),
+  };
+}
+
 /** Tolerantly parse JSON keep/reject decisions from AI output (strips markdown fences/prose). */
 export function parseAutoCountVerifyDecisions(
   rawText: string,

@@ -25,6 +25,27 @@ import { open, PAGE_2 } from "./drive.mjs";
 
 const d = await open();
 
+const waitFrames = (n = 2) =>
+  d.page.evaluate(
+    (count) =>
+      new Promise((resolve) => {
+        let left = count;
+        const tick = () => (--left <= 0 ? resolve() : requestAnimationFrame(tick));
+        requestAnimationFrame(tick);
+      }),
+    n,
+  );
+
+const waitUntil = async (fn, predicate, timeoutMs = 10000) => {
+  const deadline = Date.now() + timeoutMs;
+  let last = await fn();
+  while (!predicate(last) && Date.now() < deadline) {
+    await waitFrames(3);
+    last = await fn();
+  }
+  return last;
+};
+
 /**
  * ⚠ The Markups List's Page column, found by its HEADER. This probe read it as cell 6 until
  * 2026-10-03, when the Label column was added before it: every "which page was it filed
@@ -85,18 +106,23 @@ d.check((await shownPage()) === 1, "single mode: the chrome says page 1");
 /* ── switch to the column, through the menu a person uses ─────────────────── */
 
 await d.page.getByRole("button", { name: "View", exact: true }).click();
-await d.page.waitForTimeout(300);
 // ⚠⚠ A LOCATOR, not a `.click()` inside `evaluate` — the raw form reports
 // success from having found *an* element and clicks it sighted or not.
 const scrollItem = d.page.locator("button", { hasText: /^Scroll Through Pages/ }).first();
+await scrollItem.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 const switched = await scrollItem.isVisible().catch(() => false);
 if (switched) await scrollItem.click();
 d.check(switched, "View ▸ Scroll Through Pages exists and was clicked");
 // Every page's size is fetched before the column can be laid out at all.
-await d.page.waitForTimeout(5000);
+await d.page.waitForFunction(
+  () => document.querySelectorAll("canvas").length >= 4,
+  null,
+  { timeout: 10000 },
+);
+await waitFrames(4);
 
 await d.page.locator('button[aria-label="Fit page"]').click();
-await d.page.waitForTimeout(1200);
+await waitUntil(ink, (x) => x.red > 100, 8000);
 
 /**
  * The RASTER canvas's own client rect, and the scale from its backing pixels to
@@ -145,7 +171,7 @@ let seam = await ink();
 let steps = 0;
 while (steps < 40 && !(seam.red > 100 && seam.blue > 100)) {
   await d.page.mouse.wheel(0, 90);
-  await d.page.waitForTimeout(140);
+  await waitFrames(3);
   seam = await ink();
   steps++;
 }
@@ -250,17 +276,24 @@ if (runs.length >= 2) {
  * measurements now rule out.
  */
 await d.page.locator('button[aria-label="Fit page"]').click();
-await d.page.waitForTimeout(1200);
+await waitUntil(ink, (x) => x.red > 100, 8000);
 await d.page.mouse.move(centre.x, centre.y);
 // One notch OUT (~3.3×), so page 1's text and page 2's text are on screen together.
 await d.page.keyboard.down("Control");
 await d.page.mouse.wheel(0, 120);
 await d.page.keyboard.up("Control");
-await d.page.waitForTimeout(3000);
+await d.page.waitForFunction(
+  () => [0, 1].every((pg) => {
+    const h = document.querySelector(`.text-layer[data-page="${pg}"]`);
+    return !!h && [...h.querySelectorAll("span")].some((x) => x.textContent?.trim());
+  }),
+  null,
+  { timeout: 10000 },
+).catch(() => {});
 
 const armedHl = await d.arm("Highlight", { group: /^Annotate/ });
 d.check(armedHl, "the Highlight tool armed");
-await d.page.waitForTimeout(800);
+await waitFrames(3);
 
 /** The lowest text run on page 1 and the highest on page 2, in client px. */
 const ends = await d.page.evaluate(() => {
@@ -337,7 +370,11 @@ if (ends) {
     dnd.native.every((prevented) => prevented === true),
     `…and every NATIVE dragstart the browser raised was cancelled too (${dnd.native.length} raised on this host)`,
   );
-  await d.page.waitForTimeout(2000);
+  await d.page.waitForFunction(
+    () => [...document.querySelectorAll("tbody tr")].filter((r) => r.innerText.split("\t")[2]?.trim() === "Highlight").length >= 2,
+    null,
+    { timeout: 5000 },
+  ).catch(() => {});
 
   const rows = await d.page.locator("tbody tr").evaluateAll((rs) =>
     rs.map((r) => r.innerText.split("\t").map((x) => x.trim())),
@@ -372,12 +409,12 @@ if (ends) {
   await d.page.mouse.move(ends.from.x, ends.from.y);
   await d.page.mouse.down();
   await d.page.mouse.move(ends.from.x + 4, ends.from.y + 6);
-  await d.page.waitForTimeout(60);
+  await waitFrames(2);
   for (let i = 1; i <= 6; i++) {
     await d.page.mouse.move(ends.from.x, ends.from.y + ((outside.y - ends.from.y) * i) / 6);
     await d.page.waitForTimeout(30);
   }
-  await d.page.waitForTimeout(400);
+  await waitFrames(4);
   const midway = await d.page.evaluate(() => ({ collapsed: window.getSelection()?.isCollapsed ?? true }));
   const rowsWhileOutside = (await highlightRows()).length;
   d.check(
@@ -390,7 +427,11 @@ if (ends) {
     await d.page.waitForTimeout(30);
   }
   await d.page.mouse.up();
-  await d.page.waitForTimeout(2000);
+  await d.page.waitForFunction(
+    (prev) => [...document.querySelectorAll("tbody tr")].filter((r) => r.innerText.split("\t")[2]?.trim() === "Highlight").length >= prev + 2,
+    beforeExcursion,
+    { timeout: 5000 },
+  ).catch(() => {});
   const addedRows = (await highlightRows()).slice(beforeExcursion).map((r) => r[PAGE_COL]);
   d.check(
     addedRows.length >= 2 && new Set(addedRows).size >= 2,
@@ -419,19 +460,19 @@ if (ends) {
 // which is where the text check leaves this pane, and Playwright waits 30s on a
 // disabled control before failing with a timeout that reads like a hung app.
 await d.page.locator('button[aria-label="Fit page"]').click();
-await d.page.waitForTimeout(1200);
+await waitUntil(ink, (x) => x.red > 100, 8000);
 await d.page.mouse.move(centre.x, centre.y);
 {
   let seen = await ink();
   let n = 0;
   while (n < 40 && !(seen.red > 100 && seen.blue > 100)) {
     await d.page.mouse.wheel(0, 90);
-    await d.page.waitForTimeout(140);
+    await waitFrames(3);
     seen = await ink();
     n++;
   }
 }
-await d.page.waitForTimeout(1500);
+await waitFrames(4);
 /**
  * ⚠ Keep scrolling until page 2's band is big enough to DRAW in. The ink test
  * above is satisfied by a 13 px sliver of page 2 — enough blue to prove the
@@ -443,7 +484,7 @@ await d.page.waitForTimeout(1500);
 let bands = await measureRuns();
 for (let n = 0; n < 20 && (bands.length < 2 || bands[1].y1 - bands[1].y0 < 60); n++) {
   await d.page.mouse.wheel(0, 90);
-  await d.page.waitForTimeout(160);
+  await waitFrames(3);
   bands = await measureRuns();
 }
 d.check(
@@ -477,7 +518,11 @@ if (bands.length >= 2) {
       await d.page.waitForTimeout(25);
     }
     await d.page.mouse.up();
-    await d.page.waitForTimeout(1500);
+    await d.page.waitForFunction(
+      () => [...document.querySelectorAll("tbody tr")].some((r) => r.innerText.split("\t")[2]?.trim() === "Rectangle"),
+      null,
+      { timeout: 5000 },
+    ).catch(() => {});
     // ⚠ The RECTANGLE's row, not row 1. The text check above has already put two
     // highlights in this list, and `.first()` reads one of those — which reported
     // "filed against page 1" about a markup this check never drew.
@@ -499,7 +544,7 @@ let seen = await shownPage();
 let more = 0;
 while (more < 40 && seen === 1) {
   await d.page.mouse.wheel(0, 160);
-  await d.page.waitForTimeout(110);
+  await waitFrames(3);
   seen = await shownPage();
   more++;
 }
@@ -566,13 +611,11 @@ const paperPct = () =>
 
 await d.page.mouse.move(centre.x, centre.y);
 for (let i = 0; i < 30; i++) await d.page.mouse.wheel(0, 1200);
-await d.page.waitForTimeout(2500);
-const atBottom = await paperPct();
+const atBottom = await waitUntil(paperPct, (p) => p > 20, 6000);
 d.check(atBottom > 20, `scrolling far past the LAST sheet leaves paper on screen (${atBottom}% drawn)`);
 
 for (let i = 0; i < 40; i++) await d.page.mouse.wheel(0, -1200);
-await d.page.waitForTimeout(2500);
-const atTop = await paperPct();
+const atTop = await waitUntil(paperPct, (p) => p > 20, 6000);
 d.check(atTop > 20, `…and scrolling far past the FIRST sheet does too (${atTop}% drawn)`);
 
 /**
@@ -586,11 +629,15 @@ const topShot = await d.page.evaluate(() => {
   return c.getContext("2d").getImageData(0, 0, c.width, Math.min(60, c.height)).data.join(",").length;
 });
 for (let i = 0; i < 6; i++) await d.page.mouse.wheel(0, 1200);
-await d.page.waitForTimeout(2000);
-const movedShot = await d.page.evaluate(() => {
-  const c = document.querySelector("canvas");
-  return c.getContext("2d").getImageData(0, 0, c.width, Math.min(60, c.height)).data.join(",").length;
-});
+const movedShot = await waitUntil(
+  () =>
+    d.page.evaluate(() => {
+      const c = document.querySelector("canvas");
+      return c.getContext("2d").getImageData(0, 0, c.width, Math.min(60, c.height)).data.join(",").length;
+    }),
+  (len) => len !== topShot,
+  6000,
+);
 d.check(topShot !== movedShot, "…and the column still SCROLLS between the two ends — the clamp is not a pin");
 
 
@@ -599,14 +646,14 @@ d.check(topShot !== movedShot, "…and the column still SCROLLS between the two 
    minimum zoom: the first version sat inside the text section, and a later check
    ("scrolling alone moved the chrome to page 2") then read "Page 3". */
 d.check(await d.arm("Highlight", { group: /^Annotate/ }), "the Highlight tool armed again, for the zoomed-out drag");
-await d.page.waitForTimeout(800);
+await waitFrames(3);
 /* The scroll checks above leave the column anywhere, so start from the TOP: page 1
    and page 2 must both have text layers before the drag can mean anything. */
 await d.page.mouse.move(centre.x, centre.y);
 for (let i = 0; i < 40; i++) await d.page.mouse.wheel(0, -1200);
-await d.page.waitForTimeout(1500);
+await waitUntil(ink, (x) => x.red > 100, 6000);
 await d.page.locator('button[aria-label="Fit page"]').click();
-await d.page.waitForTimeout(1200);
+await waitUntil(ink, (x) => x.red > 100, 6000);
 
 /*
  * ⚠⚠⚠ ZOOMED OUT, ON PURPOSE — and the precondition is the SCALE, not the zoom.
@@ -624,7 +671,15 @@ await d.page.mouse.move(centre.x, centre.y);
 await d.page.keyboard.down("Control");
 for (let i = 0; i < 2; i++) await d.page.mouse.wheel(0, 120);
 await d.page.keyboard.up("Control");
-await d.page.waitForTimeout(2500);
+await d.page.waitForFunction(
+  () => {
+    const h = document.querySelector('.text-layer[data-page="0"]');
+    const m = h && /matrix\(([^,]+)/.exec(getComputedStyle(h).transform);
+    return !!m && Number(m[1]) < 0.2;
+  },
+  null,
+  { timeout: 8000 },
+).catch(() => {});
 /* Nudge down until BOTH sheets have text on screen — zoomed out, a few notches at most. */
 for (let n = 0; n < 20; n++) {
   const both = await d.page.evaluate(() =>
@@ -635,7 +690,7 @@ for (let n = 0; n < 20; n++) {
   );
   if (both) break;
   await d.page.mouse.wheel(0, 90);
-  await d.page.waitForTimeout(300);
+  await waitFrames(4);
 }
 const small = await d.page.evaluate(() => {
   const scaleOf = (pg) => {
@@ -671,7 +726,11 @@ if (small.from && small.to) {
     await d.page.waitForTimeout(30);
   }
   await d.page.mouse.up();
-  await d.page.waitForTimeout(2000);
+  await d.page.waitForFunction(
+    (prev) => [...document.querySelectorAll("tbody tr")].filter((r) => r.innerText.split("\t")[2]?.trim() === "Highlight").length >= prev + 2,
+    before,
+    { timeout: 5000 },
+  ).catch(() => {});
   const rows2 = await d.page.locator("tbody tr").evaluateAll((rs) =>
     rs.map((r) => r.innerText.split("\t").map((x) => x.trim())),
   );

@@ -1,5 +1,10 @@
-import { useEffect, useRef, useState, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
+import { useLinksStore } from "../../state/linksStore";
+
+const LazyDetailPeekOverlay = lazy(() =>
+  import("./DetailPeekOverlay").then((m) => ({ default: m.DetailPeekOverlay })),
+);
 import { Select } from "../common/Select";
 import { ColorField } from "../common/ColorField";
 import { useColorFieldText } from "../colorFieldText";
@@ -8,7 +13,7 @@ import {
   runDeletePageImage,
   runInsertPageImage,
   runReplacePageImage,
-} from "../../engine/edit/editImageRun";
+} from "../../engine/edit/editImageRunLazy";
 import { cssFontFamily } from "../../engine/fonts/cssFamily";
 import type { Point } from "../../engine/geometry/hitTest";
 import { displayLengthUnit } from "../../engine/measure/format";
@@ -43,7 +48,7 @@ import {
   runSplitSelectedVector,
   runStylePageVectors,
   undoVectorEdit,
-} from "../../engine/edit/editVectorRun";
+} from "../../engine/edit/editVectorRunLazy";
 import { useFormsUiStore } from "../../state/formsUiStore";
 import { replaceDocumentBytes } from "../../engine/documents/registry";
 import {
@@ -58,6 +63,7 @@ import { moveResizeFormFields } from "../../engine/forms/formWrite";
 import { useSearchStore } from "../../state/searchStore";
 import { usePlanroomStore } from "../planroomSession";
 import { useHuddleStore } from "../huddleSession";
+import { useT } from "../useT";
 import { useLayoutStore } from "../../state/layoutStore";
 import { useSceneStore } from "../../state/sceneStore";
 import { useSettingsStore } from "../../state/settingsStore";
@@ -80,6 +86,7 @@ export interface HoverReplyState {
   id: string;
   x: number;
   y: number;
+  implicitTarget?: { targetPage: number; title?: string; detailCode?: string };
 }
 
 export interface ViewportOverlaysProps {
@@ -105,6 +112,8 @@ export interface ViewportOverlaysProps {
   setHoverReply: Dispatch<SetStateAction<HoverReplyState | null>>;
   pinnedReply?: HoverReplyState | null;
   setPinnedReply?: Dispatch<SetStateAction<HoverReplyState | null>>;
+  hoverLinkPeek?: HoverReplyState | null;
+  setHoverLinkPeek?: Dispatch<SetStateAction<HoverReplyState | null>>;
   ctxMenu: { x: number; y: number; items: ContextMenuItem[] } | null;
   setCtxMenu: Dispatch<SetStateAction<{ x: number; y: number; items: ContextMenuItem[] } | null>>;
   editor: EditorState | null;
@@ -144,6 +153,8 @@ export function ViewportOverlays({
   setHoverReply,
   pinnedReply,
   setPinnedReply,
+  hoverLinkPeek,
+  setHoverLinkPeek,
   ctxMenu,
   setCtxMenu,
   editor,
@@ -154,6 +165,7 @@ export function ViewportOverlays({
   onCommitFormField,
   onCancelFormField,
 }: ViewportOverlaysProps) {
+  const tr = useT();
   const editImageState = useEditImageStore();
   const editVectorState = useEditVectorStore();
   const editFieldsMode = useFormsUiStore((s) => s.editFieldsMode);
@@ -298,7 +310,7 @@ export function ViewportOverlays({
       {activeTool === "editimage" && (
         <div
           role="toolbar"
-          aria-label="Embedded image tools"
+          aria-label={tr("vpo.embeddedImgToolsAria")}
           style={{
             position: "absolute",
             top: 10,
@@ -344,7 +356,7 @@ export function ViewportOverlays({
               >
                 Replace…
               </button>
-              <label className="pnl-check" title="Fit replacement image within the existing frame while keeping its aspect ratio">
+              <label className="pnl-check" title={tr("vpo.fitAspectTitle")}>
                 <input
                   type="checkbox"
                   checked={keepAspect}
@@ -405,29 +417,29 @@ export function ViewportOverlays({
         return (
           <div
             role="toolbar"
-            aria-label="Form Designer tools"
+            aria-label={tr("vpo.formDesignerToolsAria")}
             className="vp-float-bar"
             data-testid="form-designer-bar"
           >
             <span>
               Forms: <strong>{selectedFieldIds.length}</strong> sel
             </span>
-            <button type="button" className="tool" disabled={selTargets.length < 2} onClick={() => doAlign("left")} title="Align Left">L</button>
-            <button type="button" className="tool" disabled={selTargets.length < 2} onClick={() => doAlign("centerH")} title="Align Center Horizontally">CH</button>
-            <button type="button" className="tool" disabled={selTargets.length < 2} onClick={() => doAlign("right")} title="Align Right">R</button>
-            <button type="button" className="tool" disabled={selTargets.length < 2} onClick={() => doAlign("top")} title="Align Top">T</button>
-            <button type="button" className="tool" disabled={selTargets.length < 2} onClick={() => doAlign("centerV")} title="Align Middle Vertically">CV</button>
-            <button type="button" className="tool" disabled={selTargets.length < 2} onClick={() => doAlign("bottom")} title="Align Bottom">B</button>
-            <button type="button" className="tool" disabled={selTargets.length < 3} onClick={() => doDist("h")} title="Distribute Horizontally">DH</button>
-            <button type="button" className="tool" disabled={selTargets.length < 3} onClick={() => doDist("v")} title="Distribute Vertically">DV</button>
-            <button type="button" className="tool" disabled={selTargets.length < 2} onClick={() => doMatch("width")} title="Match Width">MW</button>
-            <button type="button" className="tool" disabled={selTargets.length < 2} onClick={() => doMatch("height")} title="Match Height">MH</button>
+            <button type="button" className="tool" disabled={selTargets.length < 2} onClick={() => doAlign("left")} title={tr("vpo.alignLeftTitle")}>L</button>
+            <button type="button" className="tool" disabled={selTargets.length < 2} onClick={() => doAlign("centerH")} title={tr("vpo.alignCenterHTitle")}>CH</button>
+            <button type="button" className="tool" disabled={selTargets.length < 2} onClick={() => doAlign("right")} title={tr("vpo.alignRightTitle")}>R</button>
+            <button type="button" className="tool" disabled={selTargets.length < 2} onClick={() => doAlign("top")} title={tr("vpo.alignTopTitle")}>T</button>
+            <button type="button" className="tool" disabled={selTargets.length < 2} onClick={() => doAlign("centerV")} title={tr("vpo.alignMiddleVTitle")}>CV</button>
+            <button type="button" className="tool" disabled={selTargets.length < 2} onClick={() => doAlign("bottom")} title={tr("vpo.alignBottomTitle")}>B</button>
+            <button type="button" className="tool" disabled={selTargets.length < 3} onClick={() => doDist("h")} title={tr("vpo.distHTitle")}>DH</button>
+            <button type="button" className="tool" disabled={selTargets.length < 3} onClick={() => doDist("v")} title={tr("vpo.distVTitle")}>DV</button>
+            <button type="button" className="tool" disabled={selTargets.length < 2} onClick={() => doMatch("width")} title={tr("vpo.matchWidthTitle")}>MW</button>
+            <button type="button" className="tool" disabled={selTargets.length < 2} onClick={() => doMatch("height")} title={tr("vpo.matchHeightTitle")}>MH</button>
             <button
               type="button"
               className={`tool${snapToGuides ? " sel" : ""}`}
               aria-pressed={snapToGuides}
               onClick={() => setSnapToGuides(!snapToGuides)}
-              title="Snap dragging/resizing to sibling guides"
+              title={tr("vpo.snapGuidesTitle")}
             >
               Snap
             </button>
@@ -438,7 +450,7 @@ export function ViewportOverlays({
       {activeTool === "inserttext" && (
         <div
           role="toolbar"
-          aria-label="Insert text placement"
+          aria-label={tr("vpo.insertTextPlacementAria")}
           className="vp-float-bar"
           data-testid="insert-text-bar"
         >
@@ -455,7 +467,7 @@ export function ViewportOverlays({
       {activeTool === "editvectors" && (
         <div
           role="toolbar"
-          aria-label="PDF vector editing tools"
+          aria-label={tr("vpo.vectorToolsAria")}
           className="vp-float-bar"
           data-testid="edit-vectors-bar"
         >
@@ -507,7 +519,7 @@ export function ViewportOverlays({
                   max={24}
                   step={0.25}
                   className="pnl-inp dlg-num-xs"
-                  aria-label="Vector line width"
+                  aria-label={tr("vpo.vectorLineWidthAria")}
                   value={vecWidth}
                   onChange={(e) => setVecWidth(Math.max(0.25, Number(e.target.value) || 1))}
                 />
@@ -520,7 +532,7 @@ export function ViewportOverlays({
                   max={100}
                   step={5}
                   className="pnl-inp dlg-num-xs"
-                  aria-label="Vector opacity percent"
+                  aria-label={tr("vpo.vectorOpacityAria")}
                   data-testid="edit-vectors-opacity"
                   value={vecOpacity}
                   onChange={(e) => setVecOpacity(Math.max(5, Math.min(100, Number(e.target.value) || 100)))}
@@ -564,7 +576,7 @@ export function ViewportOverlays({
                 data-testid="edit-vectors-duplicate"
                 disabled={editVectorState.busy || editableSelVectors.length === 0}
                 onClick={() => void runDuplicatePageVectors(docIdRef.current, editableSelVectors)}
-                title="Duplicate vector(s) offset (+12, -12 pt) · Ctrl/Cmd+D"
+                title={tr("vpo.dupVectorTitle")}
               >
                 Duplicate
               </button>
@@ -583,7 +595,7 @@ export function ViewportOverlays({
                 data-testid="edit-vectors-nodes"
                 disabled={editVectorState.busy || editableSelVectors.length !== 1}
                 onClick={() => editVectorState.setNodeEditMode(!editVectorState.nodeEditMode)}
-                title="Toggle anchor vertex/node editing mode"
+                title={tr("vpo.toggleNodesTitle")}
               >
                 Nodes
               </button>
@@ -604,7 +616,7 @@ export function ViewportOverlays({
                     data-testid="edit-vectors-split-seg"
                     disabled={editVectorState.busy}
                     onClick={() => void runSplitSelectedVector(docIdRef.current, editableSelVectors[0]!)}
-                    title="Split segment midpoint"
+                    title={tr("vpo.splitSegTitle")}
                   >
                     Split Seg
                   </button>
@@ -614,7 +626,7 @@ export function ViewportOverlays({
                     data-testid="edit-vectors-snap-node"
                     disabled={editVectorState.busy}
                     onClick={() => void runSnapVectorNodes(docIdRef.current, editableSelVectors[0]!, editVectorState.snapGridPt)}
-                    title="Snap anchor node to grid"
+                    title={tr("vpo.snapNodeGridTitle")}
                   >
                     Snap Node
                   </button>
@@ -622,18 +634,18 @@ export function ViewportOverlays({
               )}
               {editableSelVectors.length >= 2 && (
                 <>
-                  <button type="button" className="tool" data-testid="edit-vectors-align-left" disabled={editVectorState.busy} onClick={() => void runAlignPageVectors(docIdRef.current, editableSelVectors, "left")} title="Align left edges">⇤</button>
-                  <button type="button" className="tool" disabled={editVectorState.busy} onClick={() => void runAlignPageVectors(docIdRef.current, editableSelVectors, "centerH")} title="Align horizontal centers">↔</button>
-                  <button type="button" className="tool" disabled={editVectorState.busy} onClick={() => void runAlignPageVectors(docIdRef.current, editableSelVectors, "right")} title="Align right edges">⇥</button>
-                  <button type="button" className="tool" disabled={editVectorState.busy} onClick={() => void runAlignPageVectors(docIdRef.current, editableSelVectors, "top")} title="Align top edges">⤒</button>
-                  <button type="button" className="tool" disabled={editVectorState.busy} onClick={() => void runAlignPageVectors(docIdRef.current, editableSelVectors, "centerV")} title="Align vertical centers">↕</button>
-                  <button type="button" className="tool" disabled={editVectorState.busy} onClick={() => void runAlignPageVectors(docIdRef.current, editableSelVectors, "bottom")} title="Align bottom edges">⤓</button>
+                  <button type="button" className="tool" data-testid="edit-vectors-align-left" disabled={editVectorState.busy} onClick={() => void runAlignPageVectors(docIdRef.current, editableSelVectors, "left")} title={tr("vpo.alignLeftEdgesTitle")}>⇤</button>
+                  <button type="button" className="tool" disabled={editVectorState.busy} onClick={() => void runAlignPageVectors(docIdRef.current, editableSelVectors, "centerH")} title={tr("vpo.alignCenterHLowTitle")}>↔</button>
+                  <button type="button" className="tool" disabled={editVectorState.busy} onClick={() => void runAlignPageVectors(docIdRef.current, editableSelVectors, "right")} title={tr("vpo.alignRightEdgesTitle")}>⇥</button>
+                  <button type="button" className="tool" disabled={editVectorState.busy} onClick={() => void runAlignPageVectors(docIdRef.current, editableSelVectors, "top")} title={tr("vpo.alignTopEdgesTitle")}>⤒</button>
+                  <button type="button" className="tool" disabled={editVectorState.busy} onClick={() => void runAlignPageVectors(docIdRef.current, editableSelVectors, "centerV")} title={tr("vpo.alignCenterVLowTitle")}>↕</button>
+                  <button type="button" className="tool" disabled={editVectorState.busy} onClick={() => void runAlignPageVectors(docIdRef.current, editableSelVectors, "bottom")} title={tr("vpo.alignBottomEdgesTitle")}>⤓</button>
                 </>
               )}
               {editableSelVectors.length >= 3 && (
                 <>
-                  <button type="button" className="tool" data-testid="edit-vectors-dist-h" disabled={editVectorState.busy} onClick={() => void runDistributePageVectors(docIdRef.current, editableSelVectors, "h")} title="Distribute horizontally">Dist H</button>
-                  <button type="button" className="tool" disabled={editVectorState.busy} onClick={() => void runDistributePageVectors(docIdRef.current, editableSelVectors, "v")} title="Distribute vertically">Dist V</button>
+                  <button type="button" className="tool" data-testid="edit-vectors-dist-h" disabled={editVectorState.busy} onClick={() => void runDistributePageVectors(docIdRef.current, editableSelVectors, "h")} title={tr("vpo.distHLowTitle")}>Dist H</button>
+                  <button type="button" className="tool" disabled={editVectorState.busy} onClick={() => void runDistributePageVectors(docIdRef.current, editableSelVectors, "v")} title={tr("vpo.distVLowTitle")}>Dist V</button>
                 </>
               )}
             </>
@@ -671,7 +683,7 @@ export function ViewportOverlays({
           return (
             <div
               role="toolbar"
-              aria-label="Visual auto-count review"
+              aria-label={tr("vpo.autoCountReviewAria")}
               className="vp-float-bar vp-autocount-bar"
               data-testid="vp-autocount-bar"
             >
@@ -700,7 +712,7 @@ export function ViewportOverlays({
                     .getState()
                     .setCheckedIds(new Set(visible.filter((h) => h.score >= cutoff).map((h) => h.id)));
                 }}
-                title="Check only high-confidence matches"
+                title={tr("vpo.highConfTitle")}
               >
                 High Only
               </button>
@@ -741,7 +753,7 @@ export function ViewportOverlays({
           <div
             className="vp-presence-strip"
             data-testid="vp-planroom-presence"
-            aria-label="Teammates viewing this Plan Room sheet"
+            aria-label={tr("vpo.planroomPeersAria")}
           >
             {prRoom.peers.map((peer) => (
               <button
@@ -889,7 +901,7 @@ export function ViewportOverlays({
                 ref={precisionRef}
                 autoFocus
                 data-testid="vp-precision-input"
-                placeholder="@10<45 · 12'-6&quot; · @x,y"
+                placeholder={tr("vpo.precisionPlaceholder")}
                 value={precision.text}
                 onChange={(ev) => setPrecision((q) => (q ? { ...q, text: ev.target.value } : q))}
                 onKeyDown={(ev) => {
@@ -913,7 +925,7 @@ export function ViewportOverlays({
             <button
               type="button"
               aria-pressed={ortho}
-              title="Ortho constrains a typed segment to the nearest quarter turn. Hold Shift to invert it for one segment."
+              title={tr("vpo.orthoTooltip")}
               onMouseDown={(ev) => ev.preventDefault()}
               onClick={() =>
                 useSettingsStore.getState().update((st) => ({
@@ -1021,7 +1033,7 @@ export function ViewportOverlays({
             className="vp-reply-popover"
             data-testid="vp-reply-popover"
             role="dialog"
-            aria-label="Markup replies"
+            aria-label={tr("vpo.markupRepliesAria")}
             style={{ left: pinnedReply.x, top: pinnedReply.y }}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
@@ -1031,7 +1043,7 @@ export function ViewportOverlays({
               <button
                 type="button"
                 className="tool"
-                aria-label="Close replies popover"
+                aria-label={tr("vpo.closeRepliesAria")}
                 onClick={() => setPinnedReply?.(null)}
               >
                 ×
@@ -1047,8 +1059,8 @@ export function ViewportOverlays({
               <input
                 type="text"
                 className="pnl-search-input"
-                placeholder="Write a reply…"
-                aria-label="Write a reply"
+                placeholder={tr("vpo.writeReplyPlaceholder")}
+                aria-label={tr("vpo.writeReplyAria")}
                 value={quickReplyText}
                 onChange={(e) => setQuickReplyText(e.target.value)}
                 onKeyDown={(e) => {
@@ -1114,7 +1126,7 @@ export function ViewportOverlays({
               <button
                 type="button"
                 className="tool"
-                aria-label="Close punch card"
+                aria-label={tr("vpo.closePunchAria")}
                 onClick={() => liveDocId && useSceneStore.getState().setSelection(liveDocId, [])}
               >
                 ×
@@ -1149,8 +1161,8 @@ export function ViewportOverlays({
             <input
               className="pnl-inp"
               type="text"
-              placeholder="Assignee"
-              aria-label="Punch item assignee"
+              placeholder={tr("vpo.assigneePlaceholder")}
+              aria-label={tr("vpo.assigneeAria")}
               value={pm.assignee ?? ""}
               onChange={(e) => patchPunch({ assignee: e.target.value })}
             />
@@ -1259,6 +1271,43 @@ export function ViewportOverlays({
         onCommit={onCommitFormField}
         onCancel={onCancelFormField}
       />
+      {hoverLinkPeek && (() => {
+        const dId = docIdRef.current;
+        const allLinks = useLinksStore.getState().ofDoc(dId).hyperlinks;
+        let peekTarget: { targetPage: number; title?: string; detailCode?: string; placeName?: string } | null = null;
+        if (hoverLinkPeek.implicitTarget) {
+          peekTarget = hoverLinkPeek.implicitTarget;
+        } else {
+          const lk = allLinks.find((h) => h.id === hoverLinkPeek.id && h.action.kind === "jumpPage");
+          if (lk && lk.action.kind === "jumpPage" && typeof lk.action.page === "number") {
+            peekTarget = {
+              targetPage: lk.action.page,
+              ...(lk.title ? { title: lk.title } : {}),
+            };
+          }
+        }
+        if (!peekTarget) return null;
+        const targetPg = peekTarget.targetPage;
+        const backRefCount = allLinks.filter(
+          (h) => h.action.kind === "jumpPage" && h.action.page === targetPg && h.page !== targetPg,
+        ).length;
+        return (
+          <Suspense fallback={null}>
+            <LazyDetailPeekOverlay
+              docId={dId}
+              peek={peekTarget}
+              anchorX={hoverLinkPeek.x}
+              anchorY={hoverLinkPeek.y}
+              backRefCount={backRefCount}
+              onJump={(pg) => {
+                setHoverLinkPeek?.(null);
+                useDocumentsStore.getState().setCurrentPage(dId, pg);
+              }}
+              onClose={() => setHoverLinkPeek?.(null)}
+            />
+          </Suspense>
+        );
+      })()}
     </>
   );
 }

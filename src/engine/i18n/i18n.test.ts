@@ -12,7 +12,7 @@ import {
   translatePanelTitle,
   type MessageKey,
 } from "./i18n.ts";
-import { MENU_LABEL_TO_KEY } from "./extraMessages.ts";
+import { MENU_LABEL_TO_KEY } from "./extraEnMessages.ts";
 import { ensureLocaleLoaded, tRuntime } from "./runtime.ts";
 import { ACTIVITY_PANELS } from "../../ui/panels/activityPanels.ts";
 
@@ -115,5 +115,6 @@ test("runtime lazy locale loader serves English immediately and loads non-Englis
   assert.equal(tRuntime("en", "menu.file"), "File");
   await ensureLocaleLoaded("de");
   assert.equal(tRuntime("de", "menu.file"), "Datei");
+  await ensureLocaleLoaded("ar");
   assert.equal(tRuntime("ar", "bmk.audit"), "تدقيق");
 });

@@ -16,11 +16,11 @@ import { open } from "./drive.mjs";
 const d = await open({ expandMarkups: true });
 const { page } = d;
 await page.setViewportSize({ width: 1440, height: 900 });
-await page.waitForTimeout(500);
+await page.waitForFunction(() => !!window.__amed?.documents?.getState()?.activeDocId, null, { timeout: 10000 });
 
 /* ── 1. 3D Model panel: Draft v0.9.21 .ambd + MEP chips + Show All reset ─── */
 d.check(await d.openPanel("3D Model"), "3D Model panel opens");
-await page.waitForTimeout(250);
+await page.locator('[data-testid="model3d-file"]').waitFor({ state: "attached", timeout: 10000 });
 
 const syntheticAmbd = {
   version: 2,
@@ -144,13 +144,17 @@ d.check(await cwChip.isVisible(), "Cold Water MEP chip is visible");
 const legendToggle = page.locator('[data-testid="m3d-mep-legend-toggle"]');
 d.check(await legendToggle.isVisible(), "MEP color legend toggle button is visible");
 await legendToggle.click();
-await page.waitForTimeout(100);
+await page.locator('[data-testid="m3d-mep-legend"]').waitFor({ state: "visible", timeout: 5000 });
 d.check(await page.locator('[data-testid="m3d-mep-legend"]').isVisible(), "MEP color legend opens when toggled");
 await legendToggle.click();
-await page.waitForTimeout(80);
+await page.locator('[data-testid="m3d-mep-legend"]').waitFor({ state: "hidden", timeout: 5000 });
 
 await saChip.click();
-await page.waitForTimeout(150);
+await page.waitForFunction(
+  () => (document.querySelector('[data-testid="m3d-showall-btn"]')?.textContent ?? "").includes("Show All ("),
+  null,
+  { timeout: 5000 },
+);
 const showAllBtn = page.locator('[data-testid="m3d-showall-btn"]');
 const showAllTxt = (await showAllBtn.textContent()) ?? "";
 d.check(showAllTxt.includes("Show All ("), `Show All displays active filter count badge (${showAllTxt.trim()})`);
@@ -161,7 +165,11 @@ const clashPresetBtn = page.locator('[data-testid="m3d-clash-mep-preset"]');
 if (await clashPresetBtn.isVisible().catch(() => false)) {
   const beforePreset = ((await clashPresetBtn.textContent()) ?? "").trim();
   await clashPresetBtn.click();
-  await page.waitForTimeout(120);
+  await page.waitForFunction(
+    (prev) => (document.querySelector('[data-testid="m3d-clash-mep-preset"]')?.textContent ?? "").trim() !== prev,
+    beforePreset,
+    { timeout: 5000 },
+  );
   const afterPreset = ((await clashPresetBtn.textContent()) ?? "").trim();
   d.check(beforePreset !== afterPreset, `MEP clash preset toggles label (${beforePreset} -> ${afterPreset})`);
 } else {
@@ -169,7 +177,11 @@ if (await clashPresetBtn.isVisible().catch(() => false)) {
 }
 
 await showAllBtn.click();
-await page.waitForTimeout(150);
+await page.waitForFunction(
+  () => document.querySelector('[data-testid="m3d-showall-btn"]')?.hasAttribute("disabled") ?? false,
+  null,
+  { timeout: 5000 },
+);
 const allChipClass = (await page.locator('[data-testid="m3d-mep-chip-all"]').getAttribute("class")) ?? "";
 d.check(allChipClass.includes("active"), "Show All resets MEP chip filter back to All");
 d.check(await showAllBtn.isDisabled(), "Show All button disables once all visibility filters are cleared");
@@ -178,12 +190,20 @@ d.check(await showAllBtn.isDisabled(), "Show All button disables once all visibi
 const treeFilter = page.locator('[data-testid="m3d-tree-filter"]');
 d.check(await treeFilter.isVisible(), "3D tree quick-search input is visible");
 await treeFilter.fill("IfcSanitaryTerminal");
-await page.waitForTimeout(120);
+await page.waitForFunction(
+  () => (document.querySelector('[data-testid="m3d-tree-filter-count"]')?.textContent ?? "").startsWith("1/"),
+  null,
+  { timeout: 5000 },
+);
 const filteredTreeText = (await page.locator('[data-testid="model3d-tree"]').textContent()) ?? "";
 const treeCountText = (await page.locator('[data-testid="m3d-tree-filter-count"]').textContent()) ?? "";
 d.check(filteredTreeText.includes("Corner Lavatory") && treeCountText.startsWith("1/"), `3D tree filter matches IFC property (${treeCountText.trim()})`);
 await page.locator('[data-testid="m3d-tree-filter-clear"]').click();
-await page.waitForTimeout(100);
+await page.waitForFunction(
+  () => (document.querySelector('[data-testid="m3d-tree-filter"]')?.value ?? "") === "",
+  null,
+  { timeout: 5000 },
+);
 d.check((await treeFilter.inputValue()) === "", "3D tree filter clear button empties input");
 
 // Import synthetic BCF 3.0 issue pin and test priority filter/cycle + inline assignee edit.
@@ -215,14 +235,22 @@ await priFilter.waitFor({ state: "visible", timeout: 5000 });
 d.check(await priFilter.isVisible(), "3D pin priority filter chips render after BCF 3.0 import");
 const priBtn = page.locator('[data-testid="m3d-pin-priority-pin-q1"]');
 await priBtn.click();
-await page.waitForTimeout(100);
+await page.waitForFunction(
+  () => (document.querySelector('[data-testid="m3d-pin-priority-pin-q1"]')?.textContent ?? "").trim() === "Critical",
+  null,
+  { timeout: 5000 },
+);
 d.check(((await priBtn.textContent()) ?? "").trim() === "Critical", `Priority cycle advances High -> Critical (${((await priBtn.textContent()) ?? "").trim()})`);
 await page.locator('[data-testid="m3d-pin-assign-pin-q1"]').click();
-await page.waitForTimeout(80);
 const assignInput = page.locator('[data-testid="m3d-pin-assign-input-pin-q1"]');
+await assignInput.waitFor({ state: "visible", timeout: 5000 });
 await assignInput.fill("vdc@example.com");
 await assignInput.press("Enter");
-await page.waitForTimeout(120);
+await page.waitForFunction(
+  () => (document.querySelector('[data-testid="m3d-pin-pin-q1"]')?.textContent ?? "").includes("Assigned: vdc@example.com"),
+  null,
+  { timeout: 5000 },
+);
 const pinCardTxt = (await page.locator('[data-testid="m3d-pin-pin-q1"]').textContent()) ?? "";
 d.check(pinCardTxt.includes("Assigned: vdc@example.com"), `Inline pin assignee saves cleanly (${pinCardTxt.slice(0, 80)})`);
 
@@ -331,19 +359,28 @@ await page.evaluate(async () => {
     height: 50,
   });
 });
-await page.waitForTimeout(250);
+await page.waitForFunction(() => document.querySelectorAll("tbody tr[data-markup-id]").length === 3, null, { timeout: 5000 });
 
 const thisPageChip = page.locator('[data-testid="mk-chip-this-page"]');
 d.check(await thisPageChip.isVisible(), "Markups List This Page filter chip is visible");
 await thisPageChip.click();
-await page.waitForTimeout(150);
+await page.waitForFunction(() => document.querySelectorAll("tbody tr[data-markup-id]").length === 2, null, { timeout: 5000 });
 const page0Count = await page.locator("tbody tr[data-markup-id]").count();
 d.check(page0Count === 2, `This Page chip filters table to 2 rows on page 1 (got ${page0Count})`);
 
 // Verify Ctrl+A inside .mk-list selects only the 2 filtered rows, not the hidden page-2 markup.
 await page.locator(".mk-list").focus();
 await page.keyboard.press("Control+a");
-await page.waitForTimeout(150);
+await page.waitForFunction(
+  async () => {
+    const { useDocumentsStore } = await import("/src/state/documentsStore.ts");
+    const { useSceneStore } = await import("/src/state/sceneStore.ts");
+    const docId = useDocumentsStore.getState().activeDocId;
+    return (useSceneStore.getState().scenes[docId]?.selection ?? []).length === 2;
+  },
+  null,
+  { timeout: 5000 },
+);
 const ctrlASelection = await page.evaluate(async () => {
   const { useDocumentsStore } = await import("/src/state/documentsStore.ts");
   const { useSceneStore } = await import("/src/state/sceneStore.ts");
@@ -356,7 +393,7 @@ d.check(
 );
 
 await thisPageChip.click();
-await page.waitForTimeout(150);
+await page.waitForFunction(() => document.querySelectorAll("tbody tr[data-markup-id]").length === 3, null, { timeout: 5000 });
 const allCount = await page.locator("tbody tr[data-markup-id]").count();
 d.check(allCount === 3, `Clearing This Page chip restores all 3 rows (got ${allCount})`);
 
@@ -369,11 +406,20 @@ d.check(authorColIdx >= 0, `Author column is visible in Markups List (col ${auth
 if (authorColIdx >= 0) {
   const cell = page.locator('tbody tr[data-markup-id="w6-p0-a"] td').nth(authorColIdx).locator(".mk-editable");
   await cell.dblclick();
-  await page.waitForTimeout(100);
   const inp = page.locator('tbody tr[data-markup-id="w6-p0-a"] input.mk-edit-input');
+  await inp.waitFor({ state: "visible", timeout: 5000 });
   await inp.fill("QA Engineer");
   await inp.press("Enter");
-  await page.waitForTimeout(150);
+  await page.waitForFunction(
+    async () => {
+      const { useDocumentsStore } = await import("/src/state/documentsStore.ts");
+      const { useSceneStore } = await import("/src/state/sceneStore.ts");
+      const docId = useDocumentsStore.getState().activeDocId;
+      return useSceneStore.getState().scenes[docId]?.markups.find((m) => m.id === "w6-p0-a")?.author === "QA Engineer";
+    },
+    null,
+    { timeout: 5000 },
+  );
   const updatedAuthor = await page.evaluate(async () => {
     const { useDocumentsStore } = await import("/src/state/documentsStore.ts");
     const { useSceneStore } = await import("/src/state/sceneStore.ts");
@@ -390,18 +436,18 @@ await page.evaluate(async () => {
   const docId = useDocumentsStore.getState().activeDocId;
   useSceneStore.getState().setSelection(docId, ["w6-p0-a", "w6-p0-b"]);
 });
-await page.waitForTimeout(200);
 const copyTsvBtn = page.locator('[data-testid="mk-batch-copy-tsv"]');
+await copyTsvBtn.waitFor({ state: "visible", timeout: 5000 });
 d.check(await copyTsvBtn.isVisible(), "Batch bar Copy TSV button is visible for multi-select");
 await copyTsvBtn.click();
-await page.waitForTimeout(150);
 const tsvStatus = page.locator('[data-testid="mk-copy-tsv-status"]');
+await tsvStatus.waitFor({ state: "visible", timeout: 5000 });
 d.check(await tsvStatus.isVisible(), `Copy TSV displays status confirmation (${(await tsvStatus.textContent()) ?? ""})`);
 
 /* ── 3. Collaboration panel: Server tab & My Spaces section ──────────────── */
 d.check(await d.openPanel("Collaboration"), "Collaboration panel opens");
 await page.locator('[data-testid="collab-tab-server"]').click();
-await page.waitForTimeout(200);
+await page.locator('[data-testid="collab-my-spaces"]').waitFor({ state: "visible", timeout: 5000 });
 d.check(await page.locator('[data-testid="collab-my-spaces"]').isVisible(), "Collaboration Server tab renders My Spaces section");
 
 d.report("Track 4 E2E — 3D BIM MEP/Custom Families, Markups List This Page/Author/TSV & Collab");

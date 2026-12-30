@@ -1,7 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { hasTauri } from "../../ipc/commands";
 import { MemoryVersionStore, type Blob, type Commit, type CommitEntry, type VersionStore } from "./repo";
+import { versionStores } from "./storeCache";
 import { bus } from "../../ipc/bus";
+
+export { cachedVersionStoreCountForTest, forgetVersionStore } from "./storeCache";
 
 /**
  * A {@link VersionStore} backed by the `.amed` SQLite file
@@ -66,32 +69,6 @@ export class AmedVersionStore implements VersionStore {
  * degrades to `localStorage`. The persistence itself is proven by the Rust
  * tests, which run the real SQLite.
  */
-const stores = new Map<string, VersionStore>();
-
-/**
- * Wrap a store so every WRITE announces itself.
- *
- * ⚠⚠ **The Version Control panel loads its commit list once and refreshed only
- * when IT was the one committing.** `version.commit` dispatched from the
- * conductor — the AI, the MCP bridge, an Action Wizard macro — therefore wrote a
- * real commit and left the panel reading *"No versions yet — commit to create a
- * restore point you can come back to."* Measured in the browser on
- * `BB_test.pdf`: `v0.00.001` with 74 markups, `version.list` agreeing, panel
- * unchanged. It is the `bookmarks:changed` / `document:bytesChanged` shape a
- * third time, and worse than a stale list — a user who believes the commit
- * failed commits again.
- *
- * ⚠ Wrapped HERE rather than at each call site, because `versionStoreFor` is the
- * one door: the panel and all five `version.*` actions come through it, so an
- * action added later cannot forget to announce its write.
- *
- * ⚠ Only the two MUTATORS are wrapped. `listCommits`/`getBlobs`/… are reads, and
- * announcing those would loop: the panel's refresh calls `listCommits`.
- *
- * ⚠ Announced AFTER the write resolves. A subscriber re-reads the history in its
- * handler, so emitting first would hand the panel the list it already had —
- * exactly the fix that looks right and changes nothing on screen.
- */
 function announcing(store: VersionStore, amedPath: string): VersionStore {
   return {
     listCommits: () => store.listCommits(),
@@ -112,32 +89,13 @@ function announcing(store: VersionStore, amedPath: string): VersionStore {
 }
 
 export function versionStoreFor(amedPath: string): VersionStore {
-  let store = stores.get(amedPath);
+  let store = versionStores.get(amedPath);
   if (!store) {
     // ⚠ The wrapper goes on ONCE, around the cached instance, and the CACHE
     // holds the wrapped one. Wrapping on every call would be harmless here but
     // would make `forgetVersionStore` the only thing keeping identity stable.
     store = announcing(hasTauri() ? new AmedVersionStore(amedPath) : new MemoryVersionStore(), amedPath);
-    stores.set(amedPath, store);
+    versionStores.set(amedPath, store);
   }
   return store;
-}
-
-/**
- * How many stores are cached.
- *
- * ⚠ Exists so a test can prove the cache is PRUNED on close. The map is module
- * state; without this there is nothing to assert against, and the leak it
- * guards was invisible for exactly that reason — `forgetVersionStore` had no
- * caller at all, while `App.tsx`'s close handler dropped thirteen other kinds
- * of per-document state.
- */
-export function cachedVersionStoreCountForTest(): number {
-  return stores.size;
-}
-
-/** Drop cached stores. For tests, and for closing a document. */
-export function forgetVersionStore(amedPath?: string): void {
-  if (amedPath === undefined) stores.clear();
-  else stores.delete(amedPath);
 }

@@ -509,17 +509,24 @@ export function createCollabSync(
     });
   };
 
+  const FLUSH_BATCH_SIZE = 40;
+
   function flush(): boolean {
     if (queue.size === 0) return true;
-    const left = send([...queue.values()]);
-    /* ⚠⚠ Only clear on success. An op that never left has to survive to the next
-       attempt — `collabClient.send` returns false while reconnecting, and a
-       caller that assumed delivery would drop markups silently. */
-    if (left) {
-      queue.clear();
-      notifyQueue();
+    const entries = [...queue.entries()];
+    // Send in bounded chunks so a long offline edit burst does not trip a single
+    // oversized-frame `bad_message` refusal, and drop only chunks that were accepted.
+    for (let i = 0; i < entries.length; i += FLUSH_BATCH_SIZE) {
+      const chunk = entries.slice(i, i + FLUSH_BATCH_SIZE);
+      const ok = send(chunk.map(([, op]) => op));
+      if (!ok) {
+        if (i > 0) notifyQueue();
+        return false;
+      }
+      for (const [k] of chunk) queue.delete(k);
     }
-    return left;
+    notifyQueue();
+    return true;
   }
 
   /** Apply without minting. ⚠ The counter is restored in a `finally`: a throw

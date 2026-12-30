@@ -13,7 +13,21 @@ import { open } from "./drive.mjs";
 
 const d = await open();
 const { page } = d;
-await page.waitForTimeout(800);
+const waitFrames = (n = 2) =>
+  page.evaluate(
+    (count) =>
+      new Promise((resolve) => {
+        let left = count;
+        const step = () => {
+          if (--left <= 0) resolve();
+          else requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      }),
+    n,
+  );
+await page.locator("canvas").first().waitFor({ state: "visible", timeout: 5000 });
+await waitFrames(3);
 
 /* ── 1. Track 2: Office Export Options & Conductor Actions ───────────────── */
 const hasOfficeConductor = await page.evaluate(async () => {
@@ -27,9 +41,9 @@ async function openExportFormat(menuRegex) {
   await page.locator(".menu-dropdown").waitFor({ state: "visible", timeout: 5000 });
   const exportItem = page.locator(".menu-dropdown").getByRole("menuitem", { name: /^Export/i }).first();
   await exportItem.hover();
-  await page.waitForTimeout(200);
-  await page.getByRole("menuitem", { name: menuRegex }).first().click();
-  await page.waitForTimeout(200);
+  const fmtItem = page.getByRole("menuitem", { name: menuRegex }).first();
+  await fmtItem.waitFor({ state: "visible", timeout: 5000 });
+  await fmtItem.click();
 }
 
 await openExportFormat(/Presentation \(\.pptx\)/i);
@@ -39,21 +53,21 @@ for (const tid of ["export-pptx-aspect", "export-pptx-cover", "export-pptx-notes
   d.check((await loc.count()) === 1, `PPTX export renders ${tid}`);
 }
 await page.keyboard.press("Escape");
-await page.waitForTimeout(200);
+await page.locator('[data-testid="export-pptx-aspect"]').waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
 
 await openExportFormat(/Document \(\.docx\)/i);
 const docxMarkups = page.locator('[data-testid="export-docx-markups"] [role="switch"]').first();
 await docxMarkups.waitFor({ state: "visible", timeout: 5000 });
 d.check((await docxMarkups.count()) === 1, "DOCX export renders Include markups & comments table toggle");
 await page.keyboard.press("Escape");
-await page.waitForTimeout(200);
+await docxMarkups.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
 
 await openExportFormat(/Spreadsheet \(\.xlsx\)/i);
 const xlsxSchedules = page.locator('[data-testid="export-xlsx-schedules"] [role="switch"]').first();
 await xlsxSchedules.waitFor({ state: "visible", timeout: 5000 });
 d.check((await xlsxSchedules.count()) === 1, "XLSX export renders Include detected PDF schedules toggle");
 await page.keyboard.press("Escape");
-await page.waitForTimeout(200);
+await xlsxSchedules.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
 
 /* ── 2. Track 3: Forms Panel Live Validation Warning Summary ─────────────── */
 d.check(await d.openPanel("Forms"), "Forms panel opens");
@@ -80,7 +94,7 @@ await page.evaluate(async (id) => {
   const { useFormsUiStore } = await import("/src/state/formsUiStore.ts");
   if (id) useFormsUiStore.getState().clearDocWarnings(id);
 }, docIdForWarn);
-await page.waitForTimeout(150);
+await warnBanner.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
 d.check((await page.locator('[data-testid="forms-warning-summary"]').count()) === 0, "Clearing form warnings dismisses summary banner");
 
 /* ── 3. Track 4: Accessibility PDF/UA Pre-Check & Tag Tree CRUD ─────────── */
@@ -104,7 +118,12 @@ await page.evaluate(async (arr) => {
     bytes: u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength),
   });
 }, taggedBytes);
-await page.waitForTimeout(700);
+await page
+  .waitForFunction(async () => {
+    const { useDocumentsStore } = await import("/src/state/documentsStore.ts");
+    return useDocumentsStore.getState().getActive()?.name === "tag-crud-probe.pdf";
+  }, null, { timeout: 8000 })
+  .catch(() => {});
 
 await page.getByRole("button", { name: "Document", exact: true }).click();
 await page.locator(".menu-dropdown").waitFor({ state: "visible", timeout: 5000 });
@@ -120,43 +139,100 @@ d.check(
 );
 
 const tagTreeBox = a11yDlg.locator('[data-testid="a11y-tag-tree"]').first();
+await page
+  .waitForFunction(
+    () => /Structure Tag Tree \(3\)/.test(document.querySelector('[data-testid="a11y-tag-tree"]')?.textContent ?? ""),
+    null,
+    { timeout: 8000 },
+  )
+  .catch(() => {});
 d.check((await tagTreeBox.locator('[data-testid="a11y-sync-reading-order"]').count()) === 1, "Accessibility Tag Tree exposes Sync Reading Order button");
 await d.pickSelect(tagTreeBox.locator('[data-testid="a11y-tag-add-role"]'), "/H1");
 await tagTreeBox.locator('[data-testid="a11y-tag-add-title"]').fill("Sheet Header");
 await tagTreeBox.locator('[data-testid="a11y-tag-add-btn"]').click();
-await page.waitForTimeout(400);
+await page
+  .waitForFunction(
+    () => /Added \/H1 tag node/i.test(document.querySelector('[data-testid="a11y-tag-tree"]')?.textContent ?? ""),
+    null,
+    { timeout: 5000 },
+  )
+  .catch(() => {});
 d.check(/Added \/H1 tag node/i.test(await tagTreeBox.innerText()), "Add Tag Node inserts new /H1 node");
 
+await page.waitForFunction(
+  () => {
+    const b = document.querySelector('[data-testid="a11y-tag-artifact-0"]');
+    return !!b && !b.hasAttribute("disabled");
+  },
+  null,
+  { timeout: 5000 },
+);
 await tagTreeBox.locator('[data-testid="a11y-tag-artifact-0"]').click();
-await page.waitForTimeout(400);
+await page
+  .waitForFunction(
+    () => /Marked tag #1 as \/Artifact/i.test(document.querySelector('[data-testid="a11y-tag-tree"]')?.textContent ?? ""),
+    null,
+    { timeout: 5000 },
+  )
+  .catch(() => {});
 d.check(/Marked tag #1 as \/Artifact/i.test(await tagTreeBox.innerText()), "Artifact button converts tag node to /Artifact");
 
+await page.waitForFunction(
+  () => {
+    const b = document.querySelector('[data-testid="a11y-tag-delete-0"]');
+    return !!b && !b.hasAttribute("disabled");
+  },
+  null,
+  { timeout: 5000 },
+);
 await tagTreeBox.locator('[data-testid="a11y-tag-delete-0"]').click();
-await page.waitForTimeout(400);
+await page
+  .waitForFunction(
+    () => /Removed \/Artifact tag node/i.test(document.querySelector('[data-testid="a11y-tag-tree"]')?.textContent ?? ""),
+    null,
+    { timeout: 5000 },
+  )
+  .catch(() => {});
 d.check(/Removed \/Artifact tag node/i.test(await tagTreeBox.innerText()), "Delete button removes tag node");
 
+await page.waitForFunction(
+  () => {
+    const b = document.querySelector('[data-testid="a11y-sync-reading-order"]');
+    return !!b && !b.hasAttribute("disabled");
+  },
+  null,
+  { timeout: 8000 },
+);
 await tagTreeBox.locator('[data-testid="a11y-sync-reading-order"]').click();
-await page.waitForTimeout(400);
+await page
+  .waitForFunction(
+    () => {
+      const txt = document.querySelector('[data-testid="a11y-tag-tree"]')?.textContent ?? "";
+      return /Synced \d+ tag/i.test(txt) || /Structure tags already match page reading order/i.test(txt);
+    },
+    null,
+    { timeout: 5000 },
+  )
+  .catch(() => {});
 d.check(
   /Synced \d+ tag/i.test(await tagTreeBox.innerText()) || /Structure tags already match page reading order/i.test(await tagTreeBox.innerText()),
   "Sync Reading Order -> Tag Tree executes cleanly",
 );
 
 await page.keyboard.press("Escape");
-await page.waitForTimeout(250);
+await a11yDlg.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
 
 /* ── 4. Track 5: Field Quick Bar Fit Page & Collab Universal Link ────────── */
 await page.getByRole("button", { name: "View", exact: true }).click();
 await page.locator(".menu-dropdown").waitFor({ state: "visible", timeout: 5000 });
 await page.locator(".menu-dropdown").getByRole("menuitem", { name: /Field Quick Bar/i }).first().click();
-await page.waitForTimeout(300);
 const fitBtn = page.locator('[data-testid="field-zoom-fit"]').first();
 await fitBtn.waitFor({ state: "visible", timeout: 5000 });
 d.check((await fitBtn.count()) === 1, "Field Quick Bar renders Fit Page button");
 await page.getByRole("button", { name: "View", exact: true }).click();
 await page.locator(".menu-dropdown").waitFor({ state: "visible", timeout: 5000 });
 await page.locator(".menu-dropdown").getByRole("menuitem", { name: /Field Quick Bar/i }).first().click();
-await page.waitForTimeout(200);
+await fitBtn.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
 
 d.check(await d.openPanel("Collaboration"), "Collaboration panel opens");
 await page.evaluate(async () => {
@@ -173,7 +249,7 @@ await copyUniversalBtn.waitFor({ state: "visible", timeout: 5000 });
 d.check((await copyUniversalBtn.count()) === 1, "Collaboration panel banner exposes Copy Universal Link");
 // Dismiss the auto-opened join modal if present
 await page.keyboard.press("Escape");
-await page.waitForTimeout(200);
+await waitFrames(2);
 
 /* ── 5. Track 6: RFI Closeout Controls & Action Wizard Multi-Doc Sources ── */
 d.check(await d.openPanel("Flags"), "Flags panel opens");
@@ -192,13 +268,18 @@ await page.evaluate(async () => {
     status: "open",
   });
 });
-await page.waitForTimeout(200);
+const rfiNote0 = page.locator('[data-testid="rfi-note-0"]').first();
+await rfiNote0.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 d.check((await page.locator('[data-testid="rfi-export-closeout"]').count()) === 1, "RFI Log renders Export Closeout button");
 d.check((await page.locator('[data-testid="rfi-attach-0"]').count()) === 1, "RFI row renders Attach button");
-const rfiNote0 = page.locator('[data-testid="rfi-note-0"]').first();
 d.check((await rfiNote0.count()) === 1, "RFI row renders Closeout response note input");
 await rfiNote0.fill("Issued ASI-04 structural detail.");
-await page.waitForTimeout(150);
+await page
+  .waitForFunction(async () => {
+    const { useRfiLogStore } = await import("/src/state/rfiLogStore.ts");
+    return useRfiLogStore.getState().entries.find((e) => e.id === "rfi-probe-closeout")?.responseNotes === "Issued ASI-04 structural detail.";
+  }, null, { timeout: 5000 })
+  .catch(() => {});
 const savedNote = await page.evaluate(async () => {
   const { useRfiLogStore } = await import("/src/state/rfiLogStore.ts");
   return useRfiLogStore.getState().entries.find((e) => e.id === "rfi-probe-closeout")?.responseNotes;

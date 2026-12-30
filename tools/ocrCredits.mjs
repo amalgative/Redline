@@ -82,7 +82,7 @@ export function libraryKey(file) {
   n = n.replace(/\.exe$/, "");
   n = n.replace(/\.so(\.\d+)*$/, ""); // libwebp.so.7.1.8
   n = n.replace(/(\.\d+)*\.dylib$/, ""); // libwebp.7.dylib
-  n = n.replace(/\.dll$/, "").replace(/-x64$/, "").replace(/(-\d+)+$/, ""); // libpng16-16.dll, libcrypto-3-x64.dll
+  n = n.replace(/\.dll$/, "").replace(/-(x64|arm64|aarch64)$/, "").replace(/(-\d+)+$/, ""); // libpng16-16.dll, libcrypto-3-x64.dll
   n = n.replace(/-(aarch64|x86_64|i686)-[a-z0-9_-]+$/, ""); // tesseract-aarch64-apple-darwin
   return n;
 }

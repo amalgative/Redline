@@ -27,6 +27,16 @@ import { open, PAGE } from "./drive.mjs";
 
 const d = await open({ measurementColumn: true });
 const { page } = d;
+const waitFrames = (n = 2) =>
+  page.evaluate(
+    (count) =>
+      new Promise((resolve) => {
+        let left = count;
+        const tick = () => (--left <= 0 ? resolve() : requestAnimationFrame(tick));
+        requestAnimationFrame(tick);
+      }),
+    n,
+  );
 
 /** 0.5 ft per canonical point — the scale the calibration below sets. */
 const FT_PER_PT = 0.5;
@@ -35,12 +45,13 @@ const FT_PER_PT = 0.5;
 
 d.check(await d.arm("Set Scale"), "the Set Scale tool armed");
 await d.dragCanonical(100, 700, 300, 700, { size: PAGE });
-await page.waitForTimeout(1200);
 const feet = page.getByLabel("Feet");
+await feet.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 d.check((await feet.count()) > 0, "the calibration dialog asks for a real distance");
 await feet.fill("100");
 await page.getByRole("button", { name: "Set scale", exact: true }).click();
-await page.waitForTimeout(1000);
+await feet.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
+await waitFrames(3);
 
 /* ── turn the cursor readout on — DRIVEN through Settings, not seeded ────────── */
 
@@ -48,11 +59,11 @@ await page.waitForTimeout(1000);
    element at all: the first run of this probe reported "<no readout element>" five
    times over a feature that worked. Enabled the way a user would. */
 await page.getByRole("button", { name: "File", exact: true }).click();
-await page.waitForTimeout(400);
 const settingsBtn = page.locator("button", { hasText: /^Settings/ }).first();
+await settingsBtn.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 d.check(await settingsBtn.isVisible().catch(() => false), "File ▸ Settings… is there");
 await settingsBtn.click();
-await page.waitForTimeout(900);
+await page.getByRole("dialog").waitFor({ state: "visible", timeout: 5000 });
 /* ⚠ By visible TEXT, as probe-precision finds its Settings tabs — the group
    buttons carry more than their word in their accessible name, so a role+name
    lookup found nothing on the first run. */
@@ -66,18 +77,19 @@ const clickByText = (label) =>
     return true;
   }, label);
 const groupOpened = await clickByText("Interface");
-await page.waitForTimeout(500);
+await page.getByRole("button", { name: "Status Bar", exact: true }).waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 const statusTab = groupOpened && (await clickByText("Status Bar"));
 d.check(statusTab, "Settings ▸ Status Bar opened");
-await page.waitForTimeout(500);
 const cursorBox = page.getByLabel("Cursor location (x, y)").first();
+await cursorBox.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 d.check((await cursorBox.count()) > 0, "the Cursor location toggle is there");
 await cursorBox.check().catch(() => {});
-await page.waitForTimeout(300);
+await waitFrames(2);
 const doneBtn = page.getByRole("button", { name: "Done", exact: true }).first();
 if (await doneBtn.isVisible().catch(() => false)) await doneBtn.click();
 else await page.keyboard.press("Escape");
-await page.waitForTimeout(700);
+await page.getByRole("dialog").waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
+await page.locator(".sb-cursor").first().waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 
 /** The status bar's cursor readout, as displayed. */
 const readout = () =>
@@ -112,7 +124,7 @@ function xyOf(text) {
 async function hover(x, y) {
   const c = await d.toClient(x, y, PAGE);
   await page.mouse.move(c.x, c.y);
-  await page.waitForTimeout(350);
+  await waitFrames(3);
 }
 
 /* ── the control: no origin, so a digit over the sheet opens nothing ────────── */
@@ -121,7 +133,7 @@ d.check(await d.arm("Length"), "the Length tool armed");
 await hover(300, 300);
 d.check(/ pt$/.test(await readout()), `with no origin the readout stays in PDF points (${JSON.stringify(await readout())})`);
 await page.keyboard.press("7");
-await page.waitForTimeout(500);
+await waitFrames(3);
 const openedWithoutOrigin = (await focusedValue()) === "7";
 d.check(
   !openedWithoutOrigin,
@@ -129,16 +141,23 @@ d.check(
     "(the gate below must be the origin, not the digit)",
 );
 await page.keyboard.press("Escape");
-await page.waitForTimeout(300);
+await waitFrames(2);
 
 /* ── Set Origin: click, Enter ─────────────────────────────────────────────── */
 
 d.check(await d.arm("Set Origin"), "⚠ the Set Origin tool is REACHABLE from the toolbar");
 const O_CLICK = { x: 100, y: 300 };
 await d.clickCanonical(O_CLICK.x, O_CLICK.y, { size: PAGE });
-await page.waitForTimeout(400);
+await waitFrames(3);
 await page.keyboard.press("Enter");
-await page.waitForTimeout(900);
+await page.waitForFunction(
+  () => {
+    const t = document.querySelector(".sb-cursor")?.textContent ?? "";
+    return /from origin/.test(t);
+  },
+  null,
+  { timeout: 5000 },
+).catch(() => {});
 d.check((await d.error()) === "", `setting the origin raised no error (${JSON.stringify(await d.error())})`);
 
 /* ── oracle 1: the readout, against the probe's own geometry ──────────────── */
@@ -173,14 +192,19 @@ d.check(
 d.check(await d.arm("Length"), "the Length tool armed again");
 await hover(300, 300);
 await page.keyboard.press("2");
-await page.waitForTimeout(600);
+await page.waitForFunction(
+  () => document.activeElement instanceof HTMLInputElement && document.activeElement.value === "2",
+  null,
+  { timeout: 5000 },
+).catch(() => {});
 const opened = (await focusedValue()) === "2";
 d.check(opened, `⚠⚠ with an origin, a digit typed with NO shape in progress OPENS the field, focused, holding it (${JSON.stringify(await focusedValue())})`);
 await page.keyboard.type("0,10");
-await page.waitForTimeout(500);
-/* ⚠ Read off the FIELD's own echo line, not the page: `probeAssertionShape` flagged
-   the first version, which matched the whole page's text — where "point" and
-   "origin" could come from anywhere, including this feature's own tool hint. */
+await page.waitForFunction(
+  () => document.activeElement instanceof HTMLInputElement && document.activeElement.value === "20,10",
+  null,
+  { timeout: 5000 },
+).catch(() => {});
 const echo = await page.evaluate(() => {
   const el = document.activeElement;
   if (!(el instanceof HTMLInputElement)) return "<the field is not focused>";
@@ -191,15 +215,23 @@ d.check(
   `⚠⚠ the field says it understood a POINT from the origin before Enter — the decimal-comma rule (${JSON.stringify(echo)})`,
 );
 await page.keyboard.press("Enter");
-await page.waitForTimeout(700);
+await waitFrames(4);
 d.check((await d.countRows()) === 0, "a typed first point alone draws nothing");
 
 await page.keyboard.press("@");
-await page.waitForTimeout(500);
+await page.waitForFunction(
+  () => document.activeElement instanceof HTMLInputElement && document.activeElement.value === "@",
+  null,
+  { timeout: 5000 },
+).catch(() => {});
 await page.keyboard.type("60,0");
-await page.waitForTimeout(400);
+await page.waitForFunction(
+  () => document.activeElement instanceof HTMLInputElement && document.activeElement.value === "@60,0",
+  null,
+  { timeout: 5000 },
+).catch(() => {});
 await page.keyboard.press("Enter");
-await page.waitForTimeout(1200);
+await page.waitForFunction(() => document.querySelectorAll("tbody tr").length === 1, null, { timeout: 5000 }).catch(() => {});
 d.check((await d.countRows()) === 1, `the second typed point finished ONE measurement (${await d.countRows()} rows)`);
 const row = await page.locator("tbody tr").first().innerText();
 const measured = feetOf(row);
@@ -218,11 +250,11 @@ const mid = { x: O.x + 40 + 60, y: O.y + 20 };
 
 d.check(await d.arm("Select", { group: /^Tools|^Select|^Measure/ }), "the Select tool armed");
 await d.clickCanonical(mid.x, mid.y + 25, { size: PAGE });
-await page.waitForTimeout(600);
+await waitFrames(3);
 const beside = await page.locator(".mk-selected").count();
 d.check(beside === 0, `⚠ CONTROL — a click 25 pt BESIDE where the line should be selects nothing (${beside})`);
 await d.clickCanonical(mid.x, mid.y, { size: PAGE });
-await page.waitForTimeout(600);
+await page.locator(".mk-selected").first().waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 const onLine = await page.locator(".mk-selected").count();
 d.check(
   onLine === 1,

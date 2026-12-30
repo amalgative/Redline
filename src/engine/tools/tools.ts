@@ -45,6 +45,7 @@ const registry: Record<string, Tool> = {
   labelregion: new RegionPickTool("labelregion", (ctx, r) => ctx.beginLabelRegion?.(r)),
   titleblockregion: new RegionPickTool("titleblockregion", (ctx, r) => ctx.beginTitleBlockRegion?.(r)),
   scheduleregion: new RegionPickTool("scheduleregion", (ctx, r) => ctx.beginScheduleRegion?.(r)),
+  airegion: new RegionPickTool("airegion", (ctx, r) => ctx.beginAiRegion?.(r)),
   snapshotregion: new RegionPickTool("snapshotregion", (ctx, r) => ctx.beginSnapshotRegion?.(r)),
   hyperlink: new RegionPickTool("hyperlink", (ctx, r) => ctx.beginHyperlink?.(r)),
   space: new RegionPickTool("space", (ctx, r) => ctx.beginSpace?.(r)),

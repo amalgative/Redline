@@ -100,6 +100,9 @@ export interface ToolContext {
   /** Schedule-region tool finished dragging a rectangle (canonical bounds) —
    *  hand it to the Schedule Extractor dialog. */
   beginScheduleRegion?: (rect: { minX: number; minY: number; maxX: number; maxY: number }) => void;
+  /** AI-region tool finished dragging a rectangle (canonical bounds) — crop it
+   *  at high DPI and attach it to the AI Assistant. */
+  beginAiRegion?: (rect: { minX: number; minY: number; maxX: number; maxY: number }) => void;
   /** Snapshot-region tool finished dragging a rectangle (canonical bounds) — hand
    *  it to the app as an unlinked flag's Snapshot View target. */
   beginSnapshotRegion?: (rect: { minX: number; minY: number; maxX: number; maxY: number }) => void;

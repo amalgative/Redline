@@ -109,10 +109,13 @@ await shot("conflict-queue-dark.png");
 
 /* ── 3. Track 4: AI Spec vs. Drawing Cross-Check + Visual Auto-Count Bar ─ */
 d.check(await d.openPanel("AI"), "Opened AI panel");
+await page.locator('[data-testid="ai-tab-qa"]').click();
 const specBox = page.locator('[data-testid="ai-spec-crosscheck"]').first();
 await specBox.waitFor({ state: "visible", timeout: 5000 });
-await page.locator('[data-testid="ai-spec-toggle"]').click();
-await page.waitForTimeout(160);
+if (!(await page.locator('[data-testid="ai-spec-textarea"]').isVisible().catch(() => false))) {
+  await page.locator('[data-testid="ai-spec-toggle"]').click();
+  await page.waitForTimeout(160);
+}
 await page
   .locator('[data-testid="ai-spec-textarea"]')
   .fill("SECTION 09 29 00 Gypsum Board. Comply with ASTM C1396 and UL 263 for a 2-hr fire rating.");

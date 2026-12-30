@@ -18,7 +18,7 @@ import { open } from "./drive.mjs";
 
 const d = await open();
 const { page } = d;
-await page.waitForTimeout(600);
+await page.waitForFunction(() => !!window.__amed?.documents?.getState()?.activeDocId, null, { timeout: 10000 });
 
 await page.evaluate(() => {
   const a = window.__amed;
@@ -28,7 +28,7 @@ await page.evaluate(() => {
   a.scene.getState().addMarkup(id, { ...base, id: "r2", page: 0, x: 200, y: 600, subject: "Window", custom: { label: "Window" } });
   a.scene.getState().addMarkup(id, { ...base, id: "r3", page: 1, x: 300, y: 300, subject: "Door two", custom: { label: "Door" } });
 });
-await page.waitForTimeout(700);
+await page.waitForFunction(() => document.querySelectorAll(".mk-table tbody tr.mk-row").length === 3, null, { timeout: 5000 });
 
 /** The list as drawn: its headers, its group headings, its row subjects, and the search box. */
 const list = () =>
@@ -48,7 +48,7 @@ const viewsBtn = page.getByRole("button", { name: "Saved views", exact: true });
 /** Open the Views menu and read it: each view's name and mark, and what the footer offers. */
 async function openViews() {
   if ((await page.locator(".mk-views-menu").count()) === 0) await viewsBtn.click();
-  await page.waitForTimeout(300);
+  await page.locator(".mk-views-menu").waitFor({ state: "visible", timeout: 5000 });
   return page.evaluate(() => {
     const m = document.querySelector(".mk-views-menu");
     const text = (el) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
@@ -62,34 +62,48 @@ async function openViews() {
 }
 const closeViews = async () => {
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(250);
+  await page.locator(".mk-views-menu").waitFor({ state: "hidden", timeout: 5000 });
 };
 async function saveAs(name) {
   await openViews();
   await page.locator(".mk-views-menu .mk-cols-addbtn", { hasText: "Save view as…" }).click();
-  await page.waitForTimeout(200);
-  await page.locator('.mk-views-menu input[aria-label="New view name"]').fill(name);
+  const inp = page.locator('.mk-views-menu input[aria-label="New view name"]');
+  await inp.waitFor({ state: "visible", timeout: 5000 });
+  await inp.fill(name);
   await page.keyboard.press("Enter");
-  await page.waitForTimeout(400);
+  await page.waitForFunction(
+    (n) => window.__amed.settings.getState().settings.markupListViews.some((v) => v.name === n),
+    name,
+    { timeout: 5000 },
+  );
 }
 const applyView = async (name) => {
   await openViews();
   await page.locator('.mk-views-menu .mk-views-item:not([data-testid^="mk-builtin-view-"]) .mk-views-apply', { hasText: name }).click();
-  await page.waitForTimeout(500);
+  await page.waitForFunction(
+    (n) => {
+      const s = window.__amed.settings.getState().settings;
+      return s.markupListViews.find((v) => v.id === s.markupListActiveView)?.name === n;
+    },
+    name,
+    { timeout: 5000 },
+  );
 };
 const groupBy = async (label) => {
   await page.getByRole("button", { name: "Group by", exact: true }).click();
-  await page.waitForTimeout(300);
-  await page.locator('.context-menu [role="menuitem"]', { hasText: new RegExp(`^${label}$`) }).click();
-  await page.waitForTimeout(400);
+  const mi = page.locator('.context-menu [role="menuitem"]', { hasText: new RegExp(`^${label}$`) });
+  await mi.waitFor({ state: "visible", timeout: 5000 });
+  await mi.click();
+  await page.locator(".context-menu").waitFor({ state: "hidden", timeout: 5000 });
 };
 const toggleColumn = async (label) => {
   await page.getByRole("button", { name: "Choose columns", exact: true }).click();
-  await page.waitForTimeout(300);
-  await page.locator(".mk-cols-menu .mk-cols-item", { hasText: new RegExp(`^${label}$`) }).locator("input").click();
-  await page.waitForTimeout(300);
+  const item = page.locator(".mk-cols-menu .mk-cols-item", { hasText: new RegExp(`^${label}$`) }).locator("input");
+  await item.waitFor({ state: "visible", timeout: 5000 });
+  await item.click();
+  await page.waitForFunction(() => document.querySelectorAll(".mk-table thead th").length > 0, null, { timeout: 5000 });
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(250);
+  await page.locator(".mk-cols-menu").waitFor({ state: "hidden", timeout: 5000 });
 };
 const stored = () =>
   page.evaluate(() => {
@@ -111,9 +125,9 @@ d.check(start.headers.includes("Author") && start.groups.length === 0 && start.s
 await toggleColumn("Author");
 await groupBy("Label");
 await page.getByRole("button", { name: "Search markups", exact: true }).click();
-await page.waitForTimeout(250);
+await page.locator(".mk-search-input").waitFor({ state: "visible", timeout: 5000 });
 await page.locator(".mk-search-input").fill("door");
-await page.waitForTimeout(400);
+await page.waitForFunction(() => document.querySelectorAll(".mk-table tbody tr.mk-row").length === 2, null, { timeout: 5000 });
 const arranged = await list();
 d.check(!arranged.headers.includes("Author") && arranged.headers.includes("Label") && JSON.stringify(arranged.groups) === '["Label: Door"]' && arranged.subjects.length === 2, `arranged: Author hidden, grouped by Label, searching "door" — one group, two rows (${JSON.stringify(arranged.groups)}, ${arranged.subjects.length} rows)`);
 
@@ -134,7 +148,11 @@ await toggleColumn("Author");
 const drifted = await openViews();
 d.check(JSON.stringify(drifted.views) === '[{"name":"Doors","state":"changed"}]' && drifted.footer.includes("Update “Doors”"), `⚠⚠ change the list and the view is marked CHANGED, with Update “Doors” offered (${JSON.stringify(drifted)})`);
 await page.locator(".mk-views-menu .mk-views-apply", { hasText: "Doors" }).click();
-await page.waitForTimeout(500);
+await page.waitForFunction(
+  () => document.querySelector(".mk-search-input")?.value === "door" && document.querySelectorAll(".mk-table tbody tr.mk-row").length === 2,
+  null,
+  { timeout: 5000 },
+);
 const back = await list();
 d.check(!back.headers.includes("Author") && JSON.stringify(back.groups) === '["Label: Door"]' && back.search === "door" && back.subjects.length === 2, `⛔⛔ clicking the view puts the list BACK: Author hidden, grouped, "door" in the search box (${JSON.stringify({ groups: back.groups, search: back.search })})`);
 await closeViews();
@@ -142,7 +160,7 @@ await closeViews();
 /* ── a second view, switching, and Update ──────────────────────────────────── */
 
 await page.locator(".mk-search-clear").click();
-await page.waitForTimeout(300);
+await page.waitForFunction(() => document.querySelectorAll(".mk-table tbody tr.mk-row").length === 3, null, { timeout: 5000 });
 await groupBy("Page");
 await saveAs("By page");
 d.check(JSON.stringify((await stored()).names) === '["Doors","By page"]' && (await stored()).active === "By page", `a second view is added — two now (${JSON.stringify((await stored()).names)})`);
@@ -158,7 +176,11 @@ await closeViews();
 await toggleColumn("Bookmark");
 await openViews();
 await page.locator(".mk-views-menu .mk-cols-addbtn", { hasText: "Update “By page”" }).click();
-await page.waitForTimeout(400);
+await page.waitForFunction(
+  () => window.__amed.settings.getState().settings.markupListViews.find((v) => v.name === "By page")?.colVis?.bookmark === false,
+  null,
+  { timeout: 5000 },
+);
 const updated = await page.evaluate(() => window.__amed.settings.getState().settings.markupListViews.find((v) => v.name === "By page"));
 d.check(updated?.colVis.bookmark === false && updated?.groupBy === "page" && (await openViews()).views.find((v) => v.name === "By page")?.state === "active", `Update overwrites the view with the list as it is now, and it is ticked again (${JSON.stringify(updated?.colVis)})`);
 await closeViews();
@@ -167,17 +189,22 @@ await closeViews();
 
 await openViews();
 await page.getByRole("button", { name: "Delete view Doors", exact: true }).click();
-await page.waitForTimeout(400);
+await page.waitForFunction(
+  () => !window.__amed.settings.getState().settings.markupListViews.some((v) => v.name === "Doors"),
+  null,
+  { timeout: 5000 },
+);
 const fewer = await stored();
 d.check(JSON.stringify(fewer.names) === '["By page"]' && fewer.active === "By page", `⛔ × removes a view — one left, and the active one is untouched (${JSON.stringify(fewer)})`);
 await closeViews();
 
 /* ── after a restart, the list opens in the view last chosen ───────────────── */
 
+await page.waitForTimeout(1200); // settings are written to disk 800 ms after they last changed
 await page.reload();
-await page.waitForTimeout(2500);
+await page.waitForFunction(() => !!window.__amed?.settings?.getState()?.settings?.markupListViews?.length, null, { timeout: 15000 });
 await d.setMarkupsOpen(true);
-await page.waitForTimeout(400);
+await page.locator(".mk-table thead th").first().waitFor({ state: "visible", timeout: 10000 });
 const reopened = await page.evaluate(() => {
   const text = (el) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
   return {
@@ -197,9 +224,9 @@ d.check(
 await toggleColumn("Fill");
 await page.waitForTimeout(1600); // settings are written to disk 800 ms after they last changed
 await page.reload();
-await page.waitForTimeout(2500);
+await page.waitForFunction(() => !!window.__amed?.settings?.getState()?.settings?.markupListViews?.length, null, { timeout: 15000 });
 await d.setMarkupsOpen(true);
-await page.waitForTimeout(400);
+await page.locator(".mk-table thead th").first().waitFor({ state: "visible", timeout: 10000 });
 const unsaved = await page.evaluate(() => {
   const text = (el) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
   return {

@@ -497,6 +497,14 @@ function bindRoom(docId: string, localDocId: string): void {
     if (sync.flush()) void clearCollabQueue(queueKey);
     setRoom({ queuedCount: sync.queued(), queuedOps: sync.queuedOps() });
   };
+  let hydrationDone = typeof indexedDB === "undefined";
+  let deferredWelcome: Parameters<typeof sync.applyWelcome>[0] | null = null;
+  const applyWelcomeFrame = (frame: Parameters<typeof sync.applyWelcome>[0]) => {
+    const rep = sync.applyWelcome(frame, everJoined || sync.queued() > 0 ? { keepQueue: true } : {});
+    pendingLost.push(...rep.unresolved);
+    setRoom({ peers: rosterFrom(frame, clientId), queuedCount: sync.queued(), queuedOps: sync.queuedOps() });
+    afterFirstFrame();
+  };
   const client: CollabClient = createCollabClient(
     {
       url: socketUrl(s.base),
@@ -519,10 +527,12 @@ function bindRoom(docId: string, localDocId: string): void {
       },
       onFrame: (frame) => {
         if (frame.t === "welcome") {
-          /* A RE-join's snapshot (or hydrated offline queue) keeps what can honestly be carried. */
-          const rep = sync.applyWelcome(frame, everJoined || sync.queued() > 0 ? { keepQueue: true } : {});
-          pendingLost.push(...rep.unresolved);
-          setRoom({ peers: rosterFrom(frame, clientId), queuedCount: sync.queued() });
+          if (!hydrationDone) {
+            deferredWelcome = frame;
+            return;
+          }
+          applyWelcomeFrame(frame);
+          return;
         } else if (frame.t === "op") {
           const rep = sync.applyOps(frame);
           if (downSince !== null) pendingLost.push(...rep.lost);
@@ -543,16 +553,26 @@ function bindRoom(docId: string, localDocId: string): void {
     now: () => Date.now(),
   });
   bindings.set(docId, { clientId, client, sync, stopSync: sync.start(), presence, queueKey });
-  void loadCollabQueue(queueKey).then((persisted) => {
-    if (!persisted?.ops.length) return;
-    if (bindings.get(docId)?.sync !== sync) return;
-    sync.hydrateQueue(persisted.ops, persisted.lamport);
-    setRoom({ queuedCount: sync.queued() });
-    if (client.state().phase === "joined" && !flushAfterFirstFrame) {
-      if (sync.flush()) void clearCollabQueue(queueKey);
-      setRoom({ queuedCount: sync.queued() });
-    }
-  });
+  void loadCollabQueue(queueKey)
+    .then((persisted) => {
+      if (bindings.get(docId)?.sync !== sync) return;
+      if (persisted?.ops.length) {
+        sync.hydrateQueue(persisted.ops, persisted.lamport);
+        setRoom({ queuedCount: sync.queued(), queuedOps: sync.queuedOps() });
+      }
+    })
+    .finally(() => {
+      hydrationDone = true;
+      if (bindings.get(docId)?.sync !== sync) return;
+      if (deferredWelcome) {
+        const w = deferredWelcome;
+        deferredWelcome = null;
+        applyWelcomeFrame(w);
+      } else if (client.state().phase === "joined" && !flushAfterFirstFrame && sync.queued() > 0) {
+        if (sync.flush()) void clearCollabQueue(queueKey);
+        setRoom({ queuedCount: sync.queued(), queuedOps: sync.queuedOps() });
+      }
+    });
   /* ⚠ Markups made in this document are by the person's HUDDLE identity, not their app's
      signature — or the round's report cannot say who said what (`state/authorStore.ts`). */
   if (identity) setDocumentAuthor(localDocId, identity);
@@ -651,11 +671,17 @@ export function reportPresenceFor(localDocId: string, p: Partial<Presence>): voi
 export function reportHuddlePresence(docId: string, p: Partial<Presence>): void {
   const b = bindings.get(docId);
   if (!b) return;
-  /* ⚠ Kept as reported (it replaces, never merges — `reportPresence`'s rule); whether it
-     is SENT as reported is `docPresence`'s call — not from a document behind another. */
-  b.last = p;
+  const prev = b.last;
+  const pageChanged = p.page !== undefined && prev?.page !== undefined && p.page !== prev.page;
+  /* Preserve active selection on pointer moves, but drop stale cursor on page turn. */
+  const merged: Partial<Presence> = {
+    ...(pageChanged ? {} : prev?.cursor ? { cursor: prev.cursor } : {}),
+    ...(prev?.selection ? { selection: prev.selection } : {}),
+    ...p,
+  };
+  b.last = merged;
   const local = useHuddleStore.getState().rooms[docId]?.localDocId;
-  b.presence.update(local ? docPresence(b.clientId, local, p, true) : ({ ...presenceFor(b.clientId), ...p } as Presence));
+  b.presence.update(local ? docPresence(b.clientId, local, merged, true) : ({ ...presenceFor(b.clientId), ...merged } as Presence));
 }
 
 /** The session this module is using — for the panel's host actions. `null` when not in one. */

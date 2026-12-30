@@ -265,3 +265,33 @@ export const INVITE_ONLY_EMPTY =
 /** What deleting a Plan Room deletes, said BEFORE it is done (§63.9's rule: the consequence). */
 export const deletePlanroomMessage = (title: string): string =>
   `Delete the Plan Room "${title}" now? Every file, every version, every markup, every share link and every markup set in it is deleted for everyone, and cannot be brought back. Huddles started from it are not deleted.`;
+
+/**
+ * Lightweight PDF page-count reader for offline packing without allocating a full `pdf-lib`
+ * document graph. Scans `/Type /Pages` dictionaries for the highest `/Count N`, falling
+ * back to counting `/Type /Page` leaf dictionaries and finally `1`.
+ */
+export function fastPdfPageCount(bytes: Uint8Array): number {
+  if (bytes.byteLength < 16) return 1;
+  const text = new TextDecoder("latin1").decode(bytes);
+  let maxCount = 0;
+  let idx = 0;
+  while ((idx = text.indexOf("/Pages", idx)) !== -1) {
+    const start = Math.max(0, text.lastIndexOf("<<", idx));
+    const end = text.indexOf(">>", idx);
+    if (end > start && end - start < 4000) {
+      const dict = text.slice(start, end + 2);
+      if (/\/Type\s*\/Pages\b/.test(dict)) {
+        const m = /\/Count\s+(\d+)\b/.exec(dict);
+        if (m) {
+          const n = Number.parseInt(m[1]!, 10);
+          if (Number.isFinite(n) && n > maxCount) maxCount = n;
+        }
+      }
+    }
+    idx += 6;
+  }
+  if (maxCount >= 1) return maxCount;
+  const leafMatches = text.match(/\/Type\s*\/Page(?![A-Za-z0-9])/g);
+  return leafMatches && leafMatches.length >= 1 ? leafMatches.length : 1;
+}

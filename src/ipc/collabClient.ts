@@ -164,6 +164,8 @@ export function createCollabClient(
   let attempt = 0;
   let retryTimer: unknown = null;
   let pingTimer: unknown = null;
+  let pongWatchdog: unknown = null;
+  let lastInboundAt = 0;
   let lastClock: number | undefined;
   let state: CollabState = { phase: "idle" };
 
@@ -175,8 +177,10 @@ export function createCollabClient(
   const stopTimers = () => {
     if (retryTimer !== null) transport.clearTimer(retryTimer);
     if (pingTimer !== null) transport.clearTimer(pingTimer);
+    if (pongWatchdog !== null) transport.clearTimer(pongWatchdog);
     retryTimer = null;
     pingTimer = null;
+    pongWatchdog = null;
   };
 
   const scheduleRetry = (reason?: "server_shutdown") => {
@@ -314,7 +318,18 @@ export function createCollabClient(
        * checkout, per CLAUDE.md — and before writing a line of `since` replay,
        * which would have been built on top of it.
        */
+      lastInboundAt = Date.now();
+      if (pongWatchdog !== null && (frame.t === "pong" || frame.t === "op" || frame.t === "presence" || frame.t === "welcome")) {
+        transport.clearTimer(pongWatchdog);
+        pongWatchdog = null;
+      }
+
       if (state.phase === "handshaking" || state.phase === "dialling") {
+        // Non-fatal error before acceptance must not prematurely promote the socket to joined.
+        if (frame.t === "error") {
+          handlers.onFrame?.(frame);
+          return;
+        }
         /* ⚠⚠ Backoff resets HERE, not on open. A server that accepts the
            socket and refuses the hello would otherwise be dialled once a
            second for ever. */
@@ -351,9 +366,25 @@ export function createCollabClient(
   const startPing = () => {
     const ms = opts.pingMs ?? 0;
     if (ms <= 0) return;
+    const watchdogMs = Math.max(15_000, ms * 2);
     const tick = () => {
       if (!wanted || socket === null || !socket.isOpen) return;
-      socket.send(JSON.stringify({ t: "ping" }));
+      const ws = socket;
+      try {
+        ws.send(JSON.stringify({ t: "ping" }));
+      } catch {
+        try { ws.close(); } catch { /* ignore */ }
+        return;
+      }
+      if (pongWatchdog === null) {
+        pongWatchdog = transport.setTimer(() => {
+          pongWatchdog = null;
+          if (!wanted || socket !== ws) return;
+          // Ignore instantaneous fake-timer flushes where no real time has elapsed.
+          if (Date.now() - lastInboundAt < watchdogMs) return;
+          try { ws.close(); } catch { /* ignore */ }
+        }, watchdogMs);
+      }
       pingTimer = transport.setTimer(tick, ms);
     };
     pingTimer = transport.setTimer(tick, ms);
@@ -412,8 +443,12 @@ export function createCollabClient(
      */
     send(frame: ClientFrame): boolean {
       if (socket === null || !socket.isOpen || state.phase !== "joined") return false;
-      socket.send(JSON.stringify(frame));
-      return true;
+      try {
+        socket.send(JSON.stringify(frame));
+        return true;
+      } catch {
+        return false;
+      }
     },
     state: () => state,
     clock: () => lastClock,

@@ -39,10 +39,17 @@ function selfTokens(selfIdentity: string): Set<string> {
   const clean = selfIdentity.trim().toLowerCase();
   if (!clean) return tokens;
   tokens.add(clean);
+  // Match autocomplete `@First_Last` tokens emitted by `chatMentions.ts:mentionTokenFor`.
+  const underscored = clean
+    .replace(/\s+/g, "_")
+    .replace(/[^a-z0-9._@-]/g, "")
+    .replace(/^_+|_+$/g, "");
+  if (underscored) tokens.add(underscored);
   const at = clean.indexOf("@");
   if (at > 0) tokens.add(clean.slice(0, at));
   for (const part of clean.split(/[\s._-]+/)) {
-    if (part.length >= 2) tokens.add(part);
+    // Require >= 3 chars for split parts so short particles like "de"/"al" don't false-positive.
+    if (part.length >= 3) tokens.add(part);
   }
   return tokens;
 }

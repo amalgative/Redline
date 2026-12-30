@@ -11,8 +11,9 @@
  * the server — and on it, the folder — is named, because that is where the drawings are.
  */
 
-import { useState } from "react";
-import { create } from "zustand";
+import { Suspense, lazy, useState } from "react";
+import { openPlanroomDialog, usePlanroomDialog, type PlanroomDialog } from "./planroomDialogStore";
+export { openPlanroomDialog, type PlanroomDialog };
 import { useT } from "../useT";
 import { bus } from "../../ipc/bus";
 import { useSettingsStore } from "../../state/settingsStore";
@@ -64,15 +65,46 @@ import {
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
 import { formatDownloadProgress, mergeReportSentence } from "../huddles/huddlesModel";
 import { InviteCard } from "../huddles/collabSetupHelpers";
-import { CreatePlanroomDialog, JoinPlanroomDialog, type PlanroomJoinPrefill } from "./PlanroomJoinDialogs";
-import { AddFilesDialog, BreakLockDialog, CheckInDialog, CheckOutDialog, MoveFileDialog, MoveFolderDialog, PlanroomPromptDialog } from "./PlanroomFileDialogs";
-import { PlanroomShareDialog } from "./PlanroomShareDialog";
-import { PlanroomHuddleDialog } from "./PlanroomHuddleDialog";
+import type { PlanroomJoinPrefill } from "./PlanroomJoinDialogs";
+const CreatePlanroomDialog = lazy(() =>
+  import("./PlanroomJoinDialogs").then((m) => ({ default: m.CreatePlanroomDialog })),
+);
+const JoinPlanroomDialog = lazy(() =>
+  import("./PlanroomJoinDialogs").then((m) => ({ default: m.JoinPlanroomDialog })),
+);
+const AddFilesDialog = lazy(() =>
+  import("./PlanroomFileDialogs").then((m) => ({ default: m.AddFilesDialog })),
+);
+const BreakLockDialog = lazy(() =>
+  import("./PlanroomFileDialogs").then((m) => ({ default: m.BreakLockDialog })),
+);
+const CheckInDialog = lazy(() =>
+  import("./PlanroomFileDialogs").then((m) => ({ default: m.CheckInDialog })),
+);
+const CheckOutDialog = lazy(() =>
+  import("./PlanroomFileDialogs").then((m) => ({ default: m.CheckOutDialog })),
+);
+const MoveFileDialog = lazy(() =>
+  import("./PlanroomFileDialogs").then((m) => ({ default: m.MoveFileDialog })),
+);
+const MoveFolderDialog = lazy(() =>
+  import("./PlanroomFileDialogs").then((m) => ({ default: m.MoveFolderDialog })),
+);
+const PlanroomPromptDialog = lazy(() =>
+  import("./PlanroomFileDialogs").then((m) => ({ default: m.PlanroomPromptDialog })),
+);
+const PlanroomShareDialog = lazy(() =>
+  import("./PlanroomShareDialog").then((m) => ({ default: m.PlanroomShareDialog })),
+);
+const PlanroomHuddleDialog = lazy(() =>
+  import("./PlanroomHuddleDialog").then((m) => ({ default: m.PlanroomHuddleDialog })),
+);
 import { PlanroomPeopleSection, PlanroomSettingsSection } from "./PlanroomPeople";
 import { PlanroomChatSection } from "./PlanroomChatSection";
 import {
   PLANROOM_NAME_NOT_PROOF,
   checkoutLine,
+  fastPdfPageCount,
   flattenTree,
   folderIsEmpty,
   forgetPlanroom,
@@ -84,24 +116,6 @@ import {
   storedAtLine,
   versionStatus,
 } from "./planroomModel";
-
-/** The panel's dialogs, opened from anywhere — its buttons, its rows, its background menu. */
-export type PlanroomDialog =
-  | null
-  | { kind: "create" }
-  | { kind: "join"; prefill?: PlanroomJoinPrefill }
-  | { kind: "add"; folder: string }
-  | { kind: "checkout"; fileId: string }
-  | { kind: "checkin"; fileId: string; initialSlipSheet?: boolean }
-  | { kind: "break"; fileId: string }
-  | { kind: "newFolder"; parent: string }
-  | { kind: "moveFolder"; path: string }
-  | { kind: "renameFile"; fileId: string }
-  | { kind: "moveFile"; fileId: string }
-  | { kind: "share"; fileId: string; version?: number }
-  | { kind: "huddle"; pinned?: { fileId: string; version: number } };
-const usePlanroomDialog = create<{ dialog: PlanroomDialog }>(() => ({ dialog: null }));
-export const openPlanroomDialog = (d: PlanroomDialog): void => usePlanroomDialog.setState({ dialog: d });
 
 export function PlanroomView() {
   const collab = useSettingsStore((s) => s.settings.collab);
@@ -208,46 +222,54 @@ function Dialogs({ dialog, servers }: { dialog: NonNullable<PlanroomDialog>; ser
   const fileOf = (id: string) => summary?.files.find((f) => f.fileId === id);
   const msg = (r: { ok: boolean; message?: string } | undefined) => (r && !r.ok ? (r.message ?? "Refused.") : null);
   switch (dialog.kind) {
-    case "create": return <CreatePlanroomDialog servers={servers} onClose={close} />;
-    case "join": return <JoinPlanroomDialog servers={servers} prefill={dialog.prefill ?? {}} onClose={close} />;
-    case "add": return <AddFilesDialog folder={dialog.folder} onClose={close} />;
-    case "checkout": { const f = fileOf(dialog.fileId); return f && summary ? <CheckOutDialog file={f} setting={summary.lockMode} onClose={close} /> : null; }
-    case "checkin": { const f = fileOf(dialog.fileId); return f ? <CheckInDialog file={f} initialSlipSheet={!!dialog.initialSlipSheet} onClose={close} /> : null; }
-    case "break": { const f = fileOf(dialog.fileId); return f ? <BreakLockDialog file={f} onClose={close} /> : null; }
-    case "share": { const f = fileOf(dialog.fileId); return f ? <PlanroomShareDialog file={f} {...(dialog.version !== undefined ? { version: dialog.version } : {})} onClose={close} /> : null; }
-    case "huddle": return summary ? <PlanroomHuddleDialog files={summary.files} {...(dialog.pinned ? { pinned: dialog.pinned } : {})} onClose={close} /> : null;
+    case "create": return <Suspense fallback={null}><CreatePlanroomDialog servers={servers} onClose={close} /></Suspense>;
+    case "join": return <Suspense fallback={null}><JoinPlanroomDialog servers={servers} prefill={dialog.prefill ?? {}} onClose={close} /></Suspense>;
+    case "add": return <Suspense fallback={null}><AddFilesDialog folder={dialog.folder} onClose={close} /></Suspense>;
+    case "checkout": { const f = fileOf(dialog.fileId); return f && summary ? <Suspense fallback={null}><CheckOutDialog file={f} setting={summary.lockMode} onClose={close} /></Suspense> : null; }
+    case "checkin": { const f = fileOf(dialog.fileId); return f ? <Suspense fallback={null}><CheckInDialog file={f} initialSlipSheet={!!dialog.initialSlipSheet} onClose={close} /></Suspense> : null; }
+    case "break": { const f = fileOf(dialog.fileId); return f ? <Suspense fallback={null}><BreakLockDialog file={f} onClose={close} /></Suspense> : null; }
+    case "share": { const f = fileOf(dialog.fileId); return f ? <Suspense fallback={null}><PlanroomShareDialog file={f} {...(dialog.version !== undefined ? { version: dialog.version } : {})} onClose={close} /></Suspense> : null; }
+    case "huddle": return summary ? <Suspense fallback={null}><PlanroomHuddleDialog files={summary.files} {...(dialog.pinned ? { pinned: dialog.pinned } : {})} onClose={close} /></Suspense> : null;
     case "newFolder":
       return (
-        <PlanroomPromptDialog title={`New folder in ${dialog.parent}`} label="Name" initial="" go="Create" testid="planroom-newfolder"
-          hint="Folders are how files are laid out here — not a register: no metadata, no permissions of their own."
-          onSubmit={async (name) => msg(await session?.createFolder(`${dialog.parent === "/" ? "" : dialog.parent}/${name}`))} onClose={close} />
+        <Suspense fallback={null}>
+          <PlanroomPromptDialog title={`New folder in ${dialog.parent}`} label="Name" initial="" go="Create" testid="planroom-newfolder"
+            hint="Folders are how files are laid out here — not a register: no metadata, no permissions of their own."
+            onSubmit={async (name) => msg(await session?.createFolder(`${dialog.parent === "/" ? "" : dialog.parent}/${name}`))} onClose={close} />
+        </Suspense>
       );
     case "moveFolder":
       return (
-        <MoveFolderDialog
-          path={dialog.path}
-          folders={summary?.folders ?? []}
-          onSubmit={async (to) => msg(await session?.moveFolder(dialog.path, to))}
-          onClose={close}
-        />
+        <Suspense fallback={null}>
+          <MoveFolderDialog
+            path={dialog.path}
+            folders={summary?.folders ?? []}
+            onSubmit={async (to) => msg(await session?.moveFolder(dialog.path, to))}
+            onClose={close}
+          />
+        </Suspense>
       );
     case "renameFile": {
       const f = fileOf(dialog.fileId);
       return f ? (
-        <PlanroomPromptDialog title={`Rename ${f.name}`} label="Name" initial={f.name} go="Rename" testid="planroom-rename"
-          hint="Its markups and its history stay with it — only the name changes."
-          onSubmit={async (name) => msg(await session?.patchFile(f.fileId, { name }))} onClose={close} />
+        <Suspense fallback={null}>
+          <PlanroomPromptDialog title={`Rename ${f.name}`} label="Name" initial={f.name} go="Rename" testid="planroom-rename"
+            hint="Its markups and its history stay with it — only the name changes."
+            onSubmit={async (name) => msg(await session?.patchFile(f.fileId, { name }))} onClose={close} />
+        </Suspense>
       ) : null;
     }
     case "moveFile": {
       const f = fileOf(dialog.fileId);
       return f ? (
-        <MoveFileDialog
-          file={f}
-          folders={summary?.folders ?? []}
-          onSubmit={async (folder) => msg(await session?.patchFile(f.fileId, { folder }))}
-          onClose={close}
-        />
+        <Suspense fallback={null}>
+          <MoveFileDialog
+            file={f}
+            folders={summary?.folders ?? []}
+            onSubmit={async (folder) => msg(await session?.patchFile(f.fileId, { folder }))}
+            onClose={close}
+          />
+        </Suspense>
       ) : null;
     }
   }
@@ -344,20 +366,16 @@ function OpenPlanroom() {
     let savedCount = 0;
     let failedCount = 0;
     try {
-      const { PDFDocument } = await import("pdf-lib");
+      const openDocs = useDocumentsStore.getState().documents;
       for (const f of files) {
         const got = await fetchVersionBytes(f.fileId, f.currentVersion);
         if (!got.ok) {
           failedCount++;
           continue;
         }
-        let pageCount = 1;
-        try {
-          const loaded = await PDFDocument.load(got.bytes, { ignoreEncryption: true });
-          pageCount = Math.max(1, loaded.getPageCount());
-        } catch {
-          pageCount = 1;
-        }
+        const localDocId = rooms[f.fileId]?.localDocId;
+        const openCount = localDocId ? openDocs.find((d) => d.id === localDocId)?.pageCount : undefined;
+        const pageCount = openCount && openCount >= 1 ? openCount : fastPdfPageCount(got.bytes);
         await saveOfflineFieldPack({
           id: `planroom:${summary.planroomId}:${f.fileId}`,
           name: f.name,
@@ -559,7 +577,7 @@ function OpenPlanroom() {
       a.href = url;
       a.download = fileName;
       a.click();
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
     setNote(`Exported ${pkg.count} open pickup${pkg.count === 1 ? "" : "s"} for Amalgative Draft.`);
   };
@@ -696,18 +714,13 @@ function OpenPlanroom() {
               setSyncingFolder("jobsite-pack");
               let saved = 0;
               try {
-                const { PDFDocument } = await import("pdf-lib");
+                const openDocs = useDocumentsStore.getState().documents;
                 for (const f of summary.files) {
                   const got = await fetchVersionBytes(f.fileId, f.currentVersion);
                   if (!got.ok) continue;
-                  let pageCount = 1;
-                  try {
-                    const loaded = await PDFDocument.load(got.bytes, { ignoreEncryption: true });
-                    pageCount = Math.max(1, loaded.getPageCount());
-                  } catch {
-                    pageCount = 1;
-                  }
                   const localDocId = rooms[f.fileId]?.localDocId;
+                  const openCount = localDocId ? openDocs.find((d) => d.id === localDocId)?.pageCount : undefined;
+                  const pageCount = openCount && openCount >= 1 ? openCount : fastPdfPageCount(got.bytes);
                   const markups = localDocId ? useSceneStore.getState().scenes[localDocId]?.markups : undefined;
                   await saveJobsiteOfflinePack({
                     id: `planroom:${summary.planroomId}:${f.fileId}`,

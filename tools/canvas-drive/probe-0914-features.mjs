@@ -151,6 +151,9 @@ d.check((await m3dPanel.locator('[data-testid="m3d-4d-scrub"]').count()) === 0, 
 
 /* ── 3. Track 3: AI Panel BIM & Schedules context scopes + AEC quick prompts ── */
 d.check(await d.openPanel("AI"), "AI Assistant panel opens");
+const ctxToggle = page.locator('[data-testid="ai-context-toggle"]').first();
+await ctxToggle.waitFor({ state: "visible", timeout: 8000 });
+await ctxToggle.click();
 const bimScopeChip = page.locator('[data-testid="ai-scope-bim"]').first();
 const schedScopeChip = page.locator('[data-testid="ai-scope-schedules"]').first();
 await bimScopeChip.waitFor({ state: "visible", timeout: 8000 });

@@ -7,9 +7,9 @@ import {
   type DockviewReadyEvent,
   type IDockviewPanelHeaderProps,
 } from "dockview-react";
-import { MenuBar } from "./MenuBar";
+const MenuBar = lazy(() => import("./MenuBar").then((m) => ({ default: m.MenuBar })));
 const PropertiesBar = lazy(() => import("./PropertiesBar").then((m) => ({ default: m.PropertiesBar })));
-import { StatusBar } from "./StatusBar";
+const StatusBar = lazy(() => import("./StatusBar").then((m) => ({ default: m.StatusBar })));
 import { ACTIVITY_PANELS, isPanelEnabled } from "./panels/activityPanels";
 const BottomSheet = lazy(() =>
   import("./panels/BottomSheet").then((m) => ({ default: m.BottomSheet })),
@@ -999,6 +999,16 @@ export default function App() {
         setScheduleRegion({ page, rect });
         useSceneStore.getState().setActiveTool("select");
         setScheduleExtractorOpen(true);
+      }),
+    [],
+  );
+  useEffect(
+    () =>
+      bus.on("ai:regionPicked", ({ docId, page, rect }) => {
+        useSceneStore.getState().setActiveTool("select");
+        void import("../state/aiPanelStore")
+          .then(({ useAiPanelStore }) => useAiPanelStore.getState().handleAiRegionPicked(docId, page, rect))
+          .then(() => bus.emit("panel:open", { id: "ai" }));
       }),
     [],
   );
@@ -2479,6 +2489,22 @@ export default function App() {
           // Captured outside the closure: the narrowing on `res.polygon` does
           // not survive into it.
           const polygon = res.polygon;
+          let autoName: string | null = null;
+          try {
+            const rt = docRegistry.get(docId);
+            const runs = rt ? await rt.renderer.getPageTextRuns(page) : [];
+            if (runs.length > 0) {
+              const { suggestSpaceNameFromTextRuns, deduplicateSpaceName } = await import(
+                "../engine/ai/spaceAutoName"
+              );
+              const suggested = suggestSpaceNameFromTextRuns(runs, polygon);
+              if (suggested && suggested.confidence >= 0.4) {
+                autoName = deduplicateSpaceName(suggested.name, spaces);
+              }
+            }
+          } catch {
+            autoName = null;
+          }
           // ⚠ Through the history, not straight to the store. `SpacesCommand`
           // snapshots, so it is only correct while it is the ONLY writer.
           history.execute(
@@ -2487,7 +2513,7 @@ export default function App() {
                 .getState()
                 .add(
                   docId,
-                  spaceFromFill(polygon, page, nextSpaceName(spaces), nextSpaceColor(spaces.length)),
+                  spaceFromFill(polygon, page, autoName ?? nextSpaceName(spaces), nextSpaceColor(spaces.length)),
                 );
             }),
           );
@@ -5363,7 +5389,9 @@ export default function App() {
   return (
     <ShellContext.Provider value={shell}>
       <div className="app">
-        <MenuBar />
+        <Suspense fallback={null}>
+          <MenuBar />
+        </Suspense>
         {(quickSettingsEdge === "top" || showFormContextTop) && (
           <Suspense fallback={null}>
             <PropertiesBar />
@@ -5426,7 +5454,9 @@ export default function App() {
             <ReadAloudBar />
           </Suspense>
         )}
-        <StatusBar />
+        <Suspense fallback={null}>
+          <StatusBar />
+        </Suspense>
         {fileDropActive && <DropOverlay />}
 
         <Suspense fallback={null}>
@@ -5542,31 +5572,6 @@ export default function App() {
               onDone={(m) => setNotice(m)}
               onError={(m) => setError(m)}
               onClose={() => setSigReqOpen(null)}
-            />
-          )}
-        </Suspense>
-        <Suspense fallback={null}>
-          {sanitizeOpen && (
-            <SanitizeDialog
-              open
-              documentName={useDocumentsStore.getState().getActive()?.name ?? "document"}
-              bytes={(() => {
-                const a = useDocumentsStore.getState().getActive();
-                return a ? (docRegistry.get(a.id)?.pdfBytes ?? null) : null;
-              })()}
-              onClose={() => setSanitizeOpen(false)}
-              onSave={(out, name) => {
-                void (async () => {
-                  try {
-                    const target = await pickSavePdf(name);
-                    if (!target) return;
-                    await writeFileBytes(target, out);
-                    setNotice("Saved sanitized PDF copy.");
-                  } catch (e) {
-                    setError(e instanceof Error ? e.message : String(e));
-                  }
-                })();
-              }}
             />
           )}
         </Suspense>
@@ -5775,31 +5780,6 @@ export default function App() {
           )}
         </Suspense>
         <Suspense fallback={null}>
-          {sanitizeOpen && (
-            <SanitizeDialog
-              open
-              documentName={useDocumentsStore.getState().getActive()?.name ?? "document"}
-              bytes={(() => {
-                const a = useDocumentsStore.getState().getActive();
-                return a ? (docRegistry.get(a.id)?.pdfBytes ?? null) : null;
-              })()}
-              onClose={() => setSanitizeOpen(false)}
-              onSave={(out, name) => {
-                void (async () => {
-                  try {
-                    const target = await pickSavePdf(name);
-                    if (!target) return;
-                    await writeFileBytes(target, out);
-                    setNotice("Saved sanitized PDF copy.");
-                  } catch (e) {
-                    setError(e instanceof Error ? e.message : String(e));
-                  }
-                })();
-              }}
-            />
-          )}
-        </Suspense>
-        <Suspense fallback={null}>
           {scanOpen && (
             <ScanDialog
               open
@@ -5822,31 +5802,6 @@ export default function App() {
               onClose={() => setOcrReq(null)}
               onRun={(o) => void runOcrJob(o)}
               onPreview={previewOcrPage}
-            />
-          )}
-        </Suspense>
-        <Suspense fallback={null}>
-          {sanitizeOpen && (
-            <SanitizeDialog
-              open
-              documentName={useDocumentsStore.getState().getActive()?.name ?? "document"}
-              bytes={(() => {
-                const a = useDocumentsStore.getState().getActive();
-                return a ? (docRegistry.get(a.id)?.pdfBytes ?? null) : null;
-              })()}
-              onClose={() => setSanitizeOpen(false)}
-              onSave={(out, name) => {
-                void (async () => {
-                  try {
-                    const target = await pickSavePdf(name);
-                    if (!target) return;
-                    await writeFileBytes(target, out);
-                    setNotice("Saved sanitized PDF copy.");
-                  } catch (e) {
-                    setError(e instanceof Error ? e.message : String(e));
-                  }
-                })();
-              }}
             />
           )}
         </Suspense>
@@ -5899,31 +5854,6 @@ export default function App() {
           )}
         </Suspense>
         <Suspense fallback={null}>
-          {sanitizeOpen && (
-            <SanitizeDialog
-              open
-              documentName={useDocumentsStore.getState().getActive()?.name ?? "document"}
-              bytes={(() => {
-                const a = useDocumentsStore.getState().getActive();
-                return a ? (docRegistry.get(a.id)?.pdfBytes ?? null) : null;
-              })()}
-              onClose={() => setSanitizeOpen(false)}
-              onSave={(out, name) => {
-                void (async () => {
-                  try {
-                    const target = await pickSavePdf(name);
-                    if (!target) return;
-                    await writeFileBytes(target, out);
-                    setNotice("Saved sanitized PDF copy.");
-                  } catch (e) {
-                    setError(e instanceof Error ? e.message : String(e));
-                  }
-                })();
-              }}
-            />
-          )}
-        </Suspense>
-        <Suspense fallback={null}>
           {preflightOpen && (
             <PreflightDialog
               open
@@ -5952,31 +5882,6 @@ export default function App() {
                 setA11yOpen(true);
               }}
               onClose={() => setPreflightOpen(false)}
-            />
-          )}
-        </Suspense>
-        <Suspense fallback={null}>
-          {sanitizeOpen && (
-            <SanitizeDialog
-              open
-              documentName={useDocumentsStore.getState().getActive()?.name ?? "document"}
-              bytes={(() => {
-                const a = useDocumentsStore.getState().getActive();
-                return a ? (docRegistry.get(a.id)?.pdfBytes ?? null) : null;
-              })()}
-              onClose={() => setSanitizeOpen(false)}
-              onSave={(out, name) => {
-                void (async () => {
-                  try {
-                    const target = await pickSavePdf(name);
-                    if (!target) return;
-                    await writeFileBytes(target, out);
-                    setNotice("Saved sanitized PDF copy.");
-                  } catch (e) {
-                    setError(e instanceof Error ? e.message : String(e));
-                  }
-                })();
-              }}
             />
           )}
         </Suspense>
@@ -6114,31 +6019,6 @@ export default function App() {
           )}
         </Suspense>
         <Suspense fallback={null}>
-          {sanitizeOpen && (
-            <SanitizeDialog
-              open
-              documentName={useDocumentsStore.getState().getActive()?.name ?? "document"}
-              bytes={(() => {
-                const a = useDocumentsStore.getState().getActive();
-                return a ? (docRegistry.get(a.id)?.pdfBytes ?? null) : null;
-              })()}
-              onClose={() => setSanitizeOpen(false)}
-              onSave={(out, name) => {
-                void (async () => {
-                  try {
-                    const target = await pickSavePdf(name);
-                    if (!target) return;
-                    await writeFileBytes(target, out);
-                    setNotice("Saved sanitized PDF copy.");
-                  } catch (e) {
-                    setError(e instanceof Error ? e.message : String(e));
-                  }
-                })();
-              }}
-            />
-          )}
-        </Suspense>
-        <Suspense fallback={null}>
           {pdfaOpen && (
             <PdfaDialog
               open
@@ -6194,31 +6074,6 @@ export default function App() {
           )}
         </Suspense>
         <Suspense fallback={null}>
-          {sanitizeOpen && (
-            <SanitizeDialog
-              open
-              documentName={useDocumentsStore.getState().getActive()?.name ?? "document"}
-              bytes={(() => {
-                const a = useDocumentsStore.getState().getActive();
-                return a ? (docRegistry.get(a.id)?.pdfBytes ?? null) : null;
-              })()}
-              onClose={() => setSanitizeOpen(false)}
-              onSave={(out, name) => {
-                void (async () => {
-                  try {
-                    const target = await pickSavePdf(name);
-                    if (!target) return;
-                    await writeFileBytes(target, out);
-                    setNotice("Saved sanitized PDF copy.");
-                  } catch (e) {
-                    setError(e instanceof Error ? e.message : String(e));
-                  }
-                })();
-              }}
-            />
-          )}
-        </Suspense>
-        <Suspense fallback={null}>
           {legendEdit && (
             <LegendMarkupDialog
               legend={(() => {
@@ -6232,31 +6087,6 @@ export default function App() {
                 setLegendEdit(null);
               }}
               onClose={() => setLegendEdit(null)}
-            />
-          )}
-        </Suspense>
-        <Suspense fallback={null}>
-          {sanitizeOpen && (
-            <SanitizeDialog
-              open
-              documentName={useDocumentsStore.getState().getActive()?.name ?? "document"}
-              bytes={(() => {
-                const a = useDocumentsStore.getState().getActive();
-                return a ? (docRegistry.get(a.id)?.pdfBytes ?? null) : null;
-              })()}
-              onClose={() => setSanitizeOpen(false)}
-              onSave={(out, name) => {
-                void (async () => {
-                  try {
-                    const target = await pickSavePdf(name);
-                    if (!target) return;
-                    await writeFileBytes(target, out);
-                    setNotice("Saved sanitized PDF copy.");
-                  } catch (e) {
-                    setError(e instanceof Error ? e.message : String(e));
-                  }
-                })();
-              }}
             />
           )}
         </Suspense>
@@ -6365,31 +6195,6 @@ export default function App() {
           )}
         </Suspense>
         <Suspense fallback={null}>
-          {sanitizeOpen && (
-            <SanitizeDialog
-              open
-              documentName={useDocumentsStore.getState().getActive()?.name ?? "document"}
-              bytes={(() => {
-                const a = useDocumentsStore.getState().getActive();
-                return a ? (docRegistry.get(a.id)?.pdfBytes ?? null) : null;
-              })()}
-              onClose={() => setSanitizeOpen(false)}
-              onSave={(out, name) => {
-                void (async () => {
-                  try {
-                    const target = await pickSavePdf(name);
-                    if (!target) return;
-                    await writeFileBytes(target, out);
-                    setNotice("Saved sanitized PDF copy.");
-                  } catch (e) {
-                    setError(e instanceof Error ? e.message : String(e));
-                  }
-                })();
-              }}
-            />
-          )}
-        </Suspense>
-        <Suspense fallback={null}>
           {optimize && (
             <OptimizeDialog
               open
@@ -6422,31 +6227,6 @@ export default function App() {
               onClose={() => setLegendOpen(false)}
               onApply={(cfg) => {
                 if (activeDocIdReactive) useLegendStore.getState().setDoc(activeDocIdReactive, cfg);
-              }}
-            />
-          )}
-        </Suspense>
-        <Suspense fallback={null}>
-          {sanitizeOpen && (
-            <SanitizeDialog
-              open
-              documentName={useDocumentsStore.getState().getActive()?.name ?? "document"}
-              bytes={(() => {
-                const a = useDocumentsStore.getState().getActive();
-                return a ? (docRegistry.get(a.id)?.pdfBytes ?? null) : null;
-              })()}
-              onClose={() => setSanitizeOpen(false)}
-              onSave={(out, name) => {
-                void (async () => {
-                  try {
-                    const target = await pickSavePdf(name);
-                    if (!target) return;
-                    await writeFileBytes(target, out);
-                    setNotice("Saved sanitized PDF copy.");
-                  } catch (e) {
-                    setError(e instanceof Error ? e.message : String(e));
-                  }
-                })();
               }}
             />
           )}
@@ -6564,31 +6344,6 @@ export default function App() {
           )}
         </Suspense>
         <Suspense fallback={null}>
-          {sanitizeOpen && (
-            <SanitizeDialog
-              open
-              documentName={useDocumentsStore.getState().getActive()?.name ?? "document"}
-              bytes={(() => {
-                const a = useDocumentsStore.getState().getActive();
-                return a ? (docRegistry.get(a.id)?.pdfBytes ?? null) : null;
-              })()}
-              onClose={() => setSanitizeOpen(false)}
-              onSave={(out, name) => {
-                void (async () => {
-                  try {
-                    const target = await pickSavePdf(name);
-                    if (!target) return;
-                    await writeFileBytes(target, out);
-                    setNotice("Saved sanitized PDF copy.");
-                  } catch (e) {
-                    setError(e instanceof Error ? e.message : String(e));
-                  }
-                })();
-              }}
-            />
-          )}
-        </Suspense>
-        <Suspense fallback={null}>
           {securityOpen && (
             <SecurityDialog
               open
@@ -6678,31 +6433,6 @@ export default function App() {
           )}
         </Suspense>
         <Suspense fallback={null}>
-          {sanitizeOpen && (
-            <SanitizeDialog
-              open
-              documentName={useDocumentsStore.getState().getActive()?.name ?? "document"}
-              bytes={(() => {
-                const a = useDocumentsStore.getState().getActive();
-                return a ? (docRegistry.get(a.id)?.pdfBytes ?? null) : null;
-              })()}
-              onClose={() => setSanitizeOpen(false)}
-              onSave={(out, name) => {
-                void (async () => {
-                  try {
-                    const target = await pickSavePdf(name);
-                    if (!target) return;
-                    await writeFileBytes(target, out);
-                    setNotice("Saved sanitized PDF copy.");
-                  } catch (e) {
-                    setError(e instanceof Error ? e.message : String(e));
-                  }
-                })();
-              }}
-            />
-          )}
-        </Suspense>
-        <Suspense fallback={null}>
           {printOpen && (
             <PrintDialog
               open
@@ -6745,31 +6475,6 @@ export default function App() {
           )}
         </Suspense>
         <Suspense fallback={null}>
-          {sanitizeOpen && (
-            <SanitizeDialog
-              open
-              documentName={useDocumentsStore.getState().getActive()?.name ?? "document"}
-              bytes={(() => {
-                const a = useDocumentsStore.getState().getActive();
-                return a ? (docRegistry.get(a.id)?.pdfBytes ?? null) : null;
-              })()}
-              onClose={() => setSanitizeOpen(false)}
-              onSave={(out, name) => {
-                void (async () => {
-                  try {
-                    const target = await pickSavePdf(name);
-                    if (!target) return;
-                    await writeFileBytes(target, out);
-                    setNotice("Saved sanitized PDF copy.");
-                  } catch (e) {
-                    setError(e instanceof Error ? e.message : String(e));
-                  }
-                })();
-              }}
-            />
-          )}
-        </Suspense>
-        <Suspense fallback={null}>
           {flattenOpen && (
             <FlattenDialog
               open
@@ -6779,31 +6484,6 @@ export default function App() {
               selectionIds={activeSelection}
               onClose={() => setFlattenOpen(false)}
               onFlatten={(scope, allowRecovery) => void flattenMarkups(scope, allowRecovery)}
-            />
-          )}
-        </Suspense>
-        <Suspense fallback={null}>
-          {sanitizeOpen && (
-            <SanitizeDialog
-              open
-              documentName={useDocumentsStore.getState().getActive()?.name ?? "document"}
-              bytes={(() => {
-                const a = useDocumentsStore.getState().getActive();
-                return a ? (docRegistry.get(a.id)?.pdfBytes ?? null) : null;
-              })()}
-              onClose={() => setSanitizeOpen(false)}
-              onSave={(out, name) => {
-                void (async () => {
-                  try {
-                    const target = await pickSavePdf(name);
-                    if (!target) return;
-                    await writeFileBytes(target, out);
-                    setNotice("Saved sanitized PDF copy.");
-                  } catch (e) {
-                    setError(e instanceof Error ? e.message : String(e));
-                  }
-                })();
-              }}
             />
           )}
         </Suspense>
@@ -6892,31 +6572,6 @@ export default function App() {
           )}
         </Suspense>
         <Suspense fallback={null}>
-          {sanitizeOpen && (
-            <SanitizeDialog
-              open
-              documentName={useDocumentsStore.getState().getActive()?.name ?? "document"}
-              bytes={(() => {
-                const a = useDocumentsStore.getState().getActive();
-                return a ? (docRegistry.get(a.id)?.pdfBytes ?? null) : null;
-              })()}
-              onClose={() => setSanitizeOpen(false)}
-              onSave={(out, name) => {
-                void (async () => {
-                  try {
-                    const target = await pickSavePdf(name);
-                    if (!target) return;
-                    await writeFileBytes(target, out);
-                    setNotice("Saved sanitized PDF copy.");
-                  } catch (e) {
-                    setError(e instanceof Error ? e.message : String(e));
-                  }
-                })();
-              }}
-            />
-          )}
-        </Suspense>
-        <Suspense fallback={null}>
           {numberOpen && (
             <NumberPagesDialog
               open
@@ -6957,29 +6612,6 @@ export default function App() {
           )}
         </Suspense>
         <Suspense fallback={null}>
-          {sanitizeOpen && (
-            <SanitizeDialog
-              open
-              documentName={useDocumentsStore.getState().getActive()?.name ?? "document"}
-              bytes={(() => {
-                const a = useDocumentsStore.getState().getActive();
-                return a ? (docRegistry.get(a.id)?.pdfBytes ?? null) : null;
-              })()}
-              onClose={() => setSanitizeOpen(false)}
-              onSave={(out, name) => {
-                void (async () => {
-                  try {
-                    const target = await pickSavePdf(name);
-                    if (!target) return;
-                    await writeFileBytes(target, out);
-                    setNotice("Saved sanitized PDF copy.");
-                  } catch (e) {
-                    setError(e instanceof Error ? e.message : String(e));
-                  }
-                })();
-              }}
-            />
-          )}
           <CalibrationDialog />
         </Suspense>
         {/**

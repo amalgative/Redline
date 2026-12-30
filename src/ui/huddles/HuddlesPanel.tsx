@@ -29,7 +29,7 @@ import { describeState } from "../useCollabSession";
 import { buildCollabHandoffUrls } from "../../engine/interop/collabHandoff";
 import { Select } from "../common/Select";
 import { StartHuddleDialog } from "./StartHuddleDialog";
-import { JoinHuddleDialog, type JoinPrefill } from "./JoinHuddleDialog";
+import { JoinHuddleDialog } from "./JoinHuddleDialog";
 import { InviteCard } from "./collabSetupHelpers";
 import { FinishHuddleDialog } from "./FinishHuddleDialog";
 import { InvitesSection } from "./InvitesSection";
@@ -40,17 +40,10 @@ import { ReopenHuddleDialog } from "./ReopenHuddleDialog";
 import { AddDocumentsDialog } from "./AddDocumentsDialog";
 import { confirmAction } from "../../state/confirmStore";
 import { formatDownloadProgress, reusedNote, NAME_NOT_PROOF, STATUS_LABELS, docCountsLabel, entryStateLabel, forgetHuddle, hereLabel, hostLabel, lookingLabel, lostTo, mergeReportSentence, personProof, roleLabel, stateLabel } from "./huddlesModel";
-import { create } from "zustand";
+import { openHuddlesDialog, useHuddlesDialog } from "./huddlesDialogStore";
+export { openHuddlesDialog };
 import { ContextMenu, type ContextMenuItem } from "../common/ContextMenu";
 import { Toggle } from "../common/Toggle";
-
-/**
- * Start / Join, opened from anywhere — the panel's own buttons, and its background
- * right-click menu (which the host panel file owns, `CollabPanel.tsx`).
- */
-type DialogRequest = null | { kind: "start" } | { kind: "join"; prefill?: JoinPrefill };
-const useHuddlesDialog = create<{ dialog: DialogRequest }>(() => ({ dialog: null }));
-export const openHuddlesDialog = (d: DialogRequest): void => useHuddlesDialog.setState({ dialog: d });
 
 export function HuddlesPanel() {
   const collab = useSettingsStore((s) => s.settings.collab);
@@ -106,7 +99,7 @@ export function HuddlesPanel() {
         <span>Huddles</span>
         {phase !== "in" ? (
           <span className="pnl-btnrow pnl-btnrow--wrap">
-            <button type="button" className="pnl-btn pnl-btn--sm" data-testid="huddle-open-start" onClick={() => setDialog({ kind: "start" })}>Start</button>
+            <button type="button" className="pnl-btn2 pnl-btn2--sm active" data-testid="huddle-open-start" onClick={() => setDialog({ kind: "start" })}>Start</button>
             <button type="button" className="pnl-btn2 pnl-btn2--sm" data-testid="huddle-open-join" onClick={() => setDialog({ kind: "join" })}>Join</button>
           </span>
         ) : null}

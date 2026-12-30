@@ -4,7 +4,7 @@ import { subscribeAiStream } from "../engine/ai/stream";
 import { conductor, type DispatchResult } from "../engine/conductor/conductor";
 import type { TurnEvent } from "../engine/ai/agent";
 import { docRegistry } from "../engine/documents/registry";
-import { pageSnapshotDataUrl } from "../engine/pages/pageSnapshot";
+import { pageRegionSnapshotDataUrl, pageSnapshotDataUrl } from "../engine/pages/pageSnapshot";
 import { base64Of } from "../engine/ocr/pipeline";
 import { extractSchedulesFromPage } from "../engine/schedule/extractSchedules";
 import {
@@ -16,6 +16,97 @@ import {
   type SpecFinding,
 } from "../engine/ai/specCrossCheck";
 import { runSheetQaAudit } from "../engine/ai/sheetQaAudit";
+import { extractResultIds, summarizeToolCallsForHistory, type ToolCallSummaryInput } from "../engine/ai/aiHistory";
+import {
+  extractScheduleItemCounts,
+  formatReconcileMarkdown,
+  reconcileScheduleAndTakeoff,
+  summarizeTakeoffMarkups,
+  type ReconcileDelta,
+} from "../engine/ai/takeoffReconcile";
+import {
+  auditSheetScales,
+  compareDeclaredToCalibration,
+  formatScaleAuditMarkdown,
+  parseDeclaredScaleNotation,
+  type ScaleSanityResult,
+  type SheetScaleAuditRow,
+  type SheetScaleAuditSummary,
+} from "../engine/ai/scaleSanityCheck";
+import {
+  autoMatchAssembliesToMarkups,
+  buildAssemblyExtractPrompt,
+  parseAssemblyProposals,
+  proposalToTakeoffAssembly,
+  type AssemblyProposal,
+} from "../engine/ai/assemblyProposal";
+import {
+  formatPreBidQaMarkdown,
+  runPreBidTakeoffQa,
+  type PreBidQaReport,
+} from "../engine/ai/preBidTakeoffQa";
+import { resolveAssemblies, rollupAssemblies } from "../engine/measure/assemblies";
+import { computeBidRollup } from "../engine/measure/bidRollup";
+import { captureQuantitySnapshot } from "../engine/measure/quantityAudit";
+import {
+  analyzeRevisionTakeoffImpact,
+  buildChangeOrderNarrativePrompt,
+  formatRevisionImpactMarkdown,
+  type RevisionImpactReport,
+} from "../engine/ai/revisionTakeoffImpact";
+import {
+  buildLegendAutoCountQueue,
+  filterLegendHitsWithVisionDecisions,
+  type LegendCountQueueItem,
+} from "../engine/ai/legendAutoCountLoop";
+import {
+  bucketAutoCountByConfidence,
+  buildAutoCountVerifyPrompt,
+  buildAutoCountVisionPrompt,
+  parseAutoCountVerifyDecisions,
+} from "../engine/ai/autoCountProposal";
+import {
+  captureVisualTemplatePatch,
+  runMultiSymbolVisualSearch,
+  type VisualHit,
+} from "../engine/search/visualSearch";
+import {
+  buildMultiSymbolAutoCountMarkups,
+  type AutoCountConfig,
+} from "../engine/search/visualGroup";
+import { AddMarkupsCommand, ModifyMarkupsCommand } from "../engine/commands/markupCommands";
+import { history } from "../engine/commands/history";
+import {
+  decodeGrayPatch,
+  encodeGrayPatch,
+  saveSymbolToVisualTemplate,
+} from "./visualTemplateStore";
+import { useQuantityAuditStore } from "./quantityAuditStore";
+import { useSpacesStore } from "./spacesStore";
+import { resolvePageLabel, usePageModelStore } from "./pageModelStore";
+import {
+  formatBidQueryMarkdown,
+  parseBidQuerySpec,
+  runBidQuery,
+  type BidQueryRow,
+} from "../engine/ai/bidQueryHelper";
+import {
+  formatBatchSheetMarkdown,
+  runBatchSheetPrompt,
+  type BatchSheetProgress,
+} from "../engine/ai/batchSheetPrompt";
+import {
+  buildLegendToolPrompt,
+  legendProposalToToolPreset,
+  parseLegendToolProposals,
+  type LegendToolProposal,
+} from "../engine/ai/legendTakeoffMap";
+import { addMyToolsSection, addToMyTools } from "../engine/toolbox/toolbox";
+import { useSettingsStore } from "./settingsStore";
+import { useCalibrationStore } from "./calibrationStore";
+import { sceneOf, useSceneStore } from "./sceneStore";
+import { currentAuthor } from "./authorStore";
+import { newId } from "../engine/scene/markup";
 import { getMultiSheetTextsForCrossCheck, getSheetsForQaAudit } from "./aiSpecActions";
 import { useDocumentsStore } from "./documentsStore";
 import { useModel3DStore } from "./model3dStore";
@@ -49,6 +140,7 @@ export const ASK_MODE = "ask";
 export type ContextScope = "none" | "page" | "selection" | "markups" | "bim" | "schedules" | "visual";
 export type AiEffort = "low" | "medium" | "high";
 export type SpecAuditMode = "drawing" | "submittal" | "qa";
+export type AiPanelTab = "chat" | "takeoff" | "qa";
 
 export interface CustomAiPromptPreset {
   id: string;
@@ -152,6 +244,13 @@ export const AI_QUICK_PROMPTS: readonly {
     prompt: "Normalize the extracted schedule tables: standardize headers, flag missing values or wrapped cells, and summarize total quantities by mark or type.",
   },
   {
+    id: "reconcile-takeoff",
+    label: "Reconcile Schedule ↔ Takeoff",
+    mode: "takeoffAssistant",
+    scope: "schedules",
+    prompt: "Check measure.getScale first, then compare the sheet's schedule quantities against measure.list takeoff counts and report any missing or mismatched items.",
+  },
+  {
     id: "action-items",
     label: "Extract Action Items",
     mode: "docExplainer",
@@ -190,6 +289,8 @@ export type TranscriptEntry =
   | { id: number; kind: "stopped"; reason: string }
   /** A dispatch that failed, or threw. Shown, never swallowed. */
   | { id: number; kind: "error"; text: string }
+  /** Lightweight action receipt (no action footer, excluded from model history). */
+  | { id: number; kind: "status"; text: string }
   /** Steps / changes / why it stopped, after a turn. */
   | { id: number; kind: "summary"; text: string };
 
@@ -204,6 +305,14 @@ export function resetTranscriptIds(): void {
 interface AiPanelStore {
   /** Oldest first — the panel renders it top to bottom. */
   entries: TranscriptEntry[];
+  /** Active AI workspace tab (`chat`, `takeoff`, or `qa`). */
+  activeTab: AiPanelTab;
+  setActiveTab: (tab: AiPanelTab) => void;
+  /** Latest offline reconcile/bid Markdown snapshots for the Takeoff tab. */
+  lastReconcileMd: string | null;
+  lastBidMd: string | null;
+  lastReconcileDeltas: ReconcileDelta[];
+  lastBidRows: BidQueryRow[];
   /** `ASK_MODE`, or a profile id from `PROFILE_IDS`. */
   mode: string;
   draft: string;
@@ -246,6 +355,17 @@ interface AiPanelStore {
   setEffort: (effort: AiEffort) => void;
   setPendingImage: (img: (ImageAttachment & { dataUrl: string }) | null) => void;
   captureSheetImage: () => Promise<boolean>;
+  startRegionCapture: () => void;
+  captureRegionImage: (
+    docId: string,
+    page: number,
+    rect: { minX: number; minY: number; maxX: number; maxY: number },
+  ) => Promise<boolean>;
+  handleAiRegionPicked: (
+    docId: string,
+    page: number,
+    rect: { minX: number; minY: number; maxX: number; maxY: number },
+  ) => Promise<boolean>;
   clear: () => void;
   /** ⚠ `dispatch` is injectable so a turn can be tested without a key. */
   send: (dispatch?: Dispatch) => Promise<void>;
@@ -275,7 +395,92 @@ interface AiPanelStore {
   addCustomPrompt: (preset: Omit<CustomAiPromptPreset, "id">) => void;
   removeCustomPrompt: (id: string) => void;
   runSpecCrossCheck: (dispatch?: Dispatch) => Promise<void>;
+  scaleSanity: ScaleSanityResult | null;
+  runScaleSanityCheck: () => Promise<ScaleSanityResult | null>;
+  applyDetectedScale: (dispatch?: Dispatch) => Promise<boolean>;
+  scaleAudit: SheetScaleAuditSummary | null;
+  scaleAuditBusy: boolean;
+  clearScaleAudit: () => void;
+  runSetScaleAudit: () => Promise<SheetScaleAuditSummary | null>;
+  applyScaleAuditRows: (rows?: readonly SheetScaleAuditRow[], dispatch?: Dispatch) => Promise<{ applied: number; failed: number }>;
+  assemblyProposals: AssemblyProposal[];
+  clearAssemblyProposals: () => void;
+  runAssemblyExtract: () => Promise<void>;
+  saveAssemblyProposalsToLibrary: (indices: readonly number[]) => { saved: number; updated: number };
+  autoAssignAssembliesToMarkups: (dispatch?: Dispatch) => Promise<{ assigned: number; failed: number }>;
+  preBidQa: PreBidQaReport | null;
+  preBidQaMd: string | null;
+  clearPreBidQa: () => void;
+  runPreBidQa: () => Promise<PreBidQaReport | null>;
+  revisionImpact: RevisionImpactReport | null;
+  revisionImpactMd: string | null;
+  clearRevisionImpact: () => void;
+  captureRevisionBaseline: (label?: string) => boolean;
+  runRevisionImpactAudit: (compareDocId?: string) => RevisionImpactReport | null;
+  selectImpactedRevisionMarkups: () => number;
+  draftChangeOrderInChat: () => void;
+  legendCountQueue: LegendCountQueueItem[];
+  pendingLegendSampleKey: string | null;
+  legendCountBusy: boolean;
+  legendCountHits: VisualHit[];
+  legendVisionDecisions: Record<string, boolean>;
+  clearLegendCountQueue: () => void;
+  startLegendSymbolSample: (key: string) => void;
+  runLegendBatchAutoCount: () => Promise<number>;
+  verifyLegendAutoCountWithVision: (dispatch?: Dispatch) => Promise<{ kept: number; rejected: number }>;
+  placeLegendAutoCountHits: () => number;
+  selectTakeoffGroup: (markupIds: readonly string[], label?: string) => number;
+  bulkTagMarkups: (
+    opts: { ids?: readonly string[]; assemblyId?: string; status?: string; layerName?: string; bidAlternate?: string },
+    dispatch?: Dispatch,
+  ) => Promise<{ updated: number }>;
+  runScheduleTakeoffReconcile: () => Promise<void>;
+  runBidQueryOffline: (query?: string) => void;
+  batchPromptBusy: boolean;
+  batchPromptProgress: BatchSheetProgress | null;
+  runBatchPromptAcrossSheets: (prompt?: string, dispatch?: Dispatch) => Promise<void>;
+  cancelBatchPrompt: () => void;
+  runLegendToolExtract: () => Promise<void>;
+  legendProposals: LegendToolProposal[];
+  clearScaleSanity: () => void;
+  clearLegendProposals: () => void;
+  applyLegendProposalsToMyTools: (indices: readonly number[]) => { added: number; skipped: number };
+  // ── Competitive Leapfrog Wave (Tracks 1–5) ────────────────────────────────
+  autoRoomProposals: import("../engine/measure/autoRoomRun").AutoRoomProposal[];
+  autoRoomBusy: boolean;
+  hoveredAutoRoomId: string | null;
+  setHoveredAutoRoomId: (id: string | null) => void;
+  scanAutoRooms: () => Promise<number>;
+  toggleAutoRoomProposal: (proposalId: string) => void;
+  mergeCheckedAutoRooms: () => Promise<boolean>;
+  clearAutoRoomProposals: () => void;
+  applyAutoRooms: (opts: { createSpaces: boolean; createAreas: boolean; createWalls: boolean; deductOpenings?: boolean }) => { spaces: number; markups: number };
+  autoCropLegendIcons: () => Promise<number>;
+  addendumBusy: boolean;
+  lastAddendumCsv: string | null;
+  lastAddendumName: string | null;
+  lastAddendumBytes: Uint8Array | null;
+  lastAddendumRecordPkg: import("../engine/interop/recordBridge").RecordPromotionPackage | null;
+  ingestAddendumPdf: (name: string, bytes: Uint8Array) => Promise<boolean>;
+  broadcastAddendumToPlanroomAction: () => Promise<{ ok: boolean; message: string }>;
+  broadcastAddendumToRecordAction: () => Promise<{ ok: boolean; message: string }>;
+  broadcastAddendumToSequenceAction: () => Promise<{ ok: boolean; message: string }>;
+  bimReconcile: import("../engine/model3d/bimReconcile2d3d").BimReconcileReport | null;
+  bimReconcileMd: string | null;
+  runBimReconcile: () => Promise<number>;
+  clearBimReconcile: () => void;
+  isolateBimReconcileRow: (rowKey: string) => { markups: number; focused3d: boolean };
+  exportBimReconcileCsvText: () => Promise<string | null>;
+  exportAiaSovCsvText: (opts?: { regionalFactor?: number; retainagePct?: number }) => Promise<string | null>;
+  exportAiaSovXlsxBytes: (opts?: { regionalFactor?: number; retainagePct?: number }) => Promise<Uint8Array | null>;
+  generateScopeProposalInChat: () => Promise<string | null>;
+  drawingGraph: import("../engine/links/drawingGraph").DrawingKnowledgeGraph | null;
+  drawingGraphMd: string | null;
+  runDrawingGraphQa: () => Promise<number>;
+  clearDrawingGraphQa: () => void;
 }
+
+let batchAbort: AbortController | null = null;
 
 export type Dispatch = (name: string, params: unknown) => Promise<DispatchResult>;
 
@@ -389,15 +594,56 @@ let adopted: string | null = null;
  */
 function historyFrom(entries: TranscriptEntry[]): HistoryTurn[] {
   const out: HistoryTurn[] = [];
+  let pendingTools: ToolCallSummaryInput[] = [];
+  const flushTools = () => {
+    if (pendingTools.length === 0) return;
+    const summary = summarizeToolCallsForHistory(pendingTools);
+    pendingTools = [];
+    if (!summary) return;
+    const prev = out[out.length - 1];
+    if (prev && prev.role === "assistant") {
+      prev.text = `${prev.text}\n${summary}`;
+    } else {
+      out.push({ role: "assistant", text: summary });
+    }
+  };
+
   for (const e of entries) {
-    if (e.kind === "prompt") out.push({ role: "user", text: e.text });
-    else if (e.kind === "text") out.push({ role: "assistant", text: e.text });
+    if (e.kind === "prompt") {
+      flushTools();
+      out.push({ role: "user", text: e.text });
+    } else if (e.kind === "tool") {
+      pendingTools.push({
+        action: e.name,
+        ok: e.ok,
+        ids: extractResultIds(e.result),
+      });
+    } else if (e.kind === "blocked") {
+      pendingTools.push({
+        action: e.name,
+        ok: false,
+        refused: true,
+      });
+    } else if (e.kind === "text") {
+      const summary = pendingTools.length > 0 ? summarizeToolCallsForHistory(pendingTools) : "";
+      pendingTools = [];
+      out.push({
+        role: "assistant",
+        text: summary ? `${summary}\n${e.text}` : e.text,
+      });
+    }
   }
+  flushTools();
   return out.slice(-MAX_HISTORY_TURNS);
 }
 
 export const useAiPanelStore = create<AiPanelStore>((set, get) => ({
   entries: [],
+  activeTab: "chat",
+  lastReconcileMd: null,
+  lastBidMd: null,
+  lastReconcileDeltas: [],
+  lastBidRows: [],
   streaming: "",
   runId: null,
   mode: ASK_MODE,
@@ -417,6 +663,955 @@ export const useAiPanelStore = create<AiPanelStore>((set, get) => ({
   specBusy: false,
   specError: null,
   customPrompts: loadCustomPrompts(),
+  scaleSanity: null,
+  scaleAudit: null,
+  scaleAuditBusy: false,
+  assemblyProposals: [],
+  preBidQa: null,
+  preBidQaMd: null,
+  revisionImpact: null,
+  revisionImpactMd: null,
+  legendCountQueue: [],
+  pendingLegendSampleKey: null,
+  legendCountBusy: false,
+  legendCountHits: [],
+  legendVisionDecisions: {},
+  legendProposals: [],
+  batchPromptBusy: false,
+  batchPromptProgress: null,
+
+  setActiveTab: (activeTab) => set({ activeTab }),
+  clearScaleSanity: () => set({ scaleSanity: null }),
+  clearScaleAudit: () => set({ scaleAudit: null }),
+  clearAssemblyProposals: () => set({ assemblyProposals: [] }),
+  clearPreBidQa: () => set({ preBidQa: null, preBidQaMd: null }),
+  clearRevisionImpact: () => set({ revisionImpact: null, revisionImpactMd: null }),
+  clearLegendCountQueue: () =>
+    set({
+      legendCountQueue: [],
+      pendingLegendSampleKey: null,
+      legendCountHits: [],
+      legendVisionDecisions: {},
+    }),
+  clearLegendProposals: () => set({ legendProposals: [] }),
+
+  applyLegendProposalsToMyTools: (indices) => {
+    const proposals = get().legendProposals;
+    if (proposals.length === 0 || indices.length === 0) return { added: 0, skipped: 0 };
+    const selected = [...new Set(indices)]
+      .filter((idx) => idx >= 0 && idx < proposals.length)
+      .map((idx) => proposals[idx]!);
+    if (selected.length === 0) return { added: 0, skipped: 0 };
+
+    const section = "Legend Takeoff";
+    addMyToolsSection(section, "toolbox");
+    const existingNames = new Set(
+      useSettingsStore.getState().settings.customTools.map((t) => t.name.trim().toLowerCase()),
+    );
+
+    let added = 0;
+    let skipped = 0;
+    for (const p of selected) {
+      const preset = legendProposalToToolPreset(p);
+      const key = preset.name.trim().toLowerCase();
+      if (existingNames.has(key)) {
+        skipped++;
+        continue;
+      }
+      const baseTool: "count" | "length" | "area" =
+        p.measureType === "volume" ? "area" : p.measureType;
+      addToMyTools({
+        id: "",
+        name: preset.name,
+        baseTool,
+        style: {},
+        subject: preset.subject,
+        label: preset.tag,
+        section,
+        ...(p.measureType === "volume" ? { depth: 1 } : {}),
+      });
+      existingNames.add(key);
+      added++;
+    }
+
+    if (added > 0) {
+      const queuedNew = buildLegendAutoCountQueue(selected);
+      set((s) => {
+        const existingKeys = new Set(s.legendCountQueue.map((q) => q.key));
+        const mergedQueue = [
+          ...s.legendCountQueue,
+          ...queuedNew.filter((q) => !existingKeys.has(q.key)),
+        ];
+        return {
+          legendProposals: [],
+          legendCountQueue: mergedQueue,
+          entries: [
+            ...s.entries,
+            {
+              id: id(),
+              kind: "status",
+              text: `Added ${added} takeoff tool${added === 1 ? "" : "s"} to My Tools ▸ ${section}${skipped > 0 ? ` (${skipped} duplicate${skipped === 1 ? "" : "s"} skipped)` : ""}.`,
+            },
+          ],
+        };
+      });
+    } else if (skipped > 0) {
+      set((s) => ({
+        entries: [
+          ...s.entries,
+          {
+            id: id(),
+            kind: "status",
+            text: `Skipped ${skipped} duplicate tool${skipped === 1 ? "" : "s"} already in My Tools.`,
+          },
+        ],
+      }));
+    }
+    return { added, skipped };
+  },
+
+  cancelBatchPrompt: () => {
+    batchAbort?.abort();
+  },
+
+  runBatchPromptAcrossSheets: async (prompt, dispatch = defaultDispatch) => {
+    const q = (prompt ?? get().draft).trim();
+    if (!q || get().batchPromptBusy) return;
+    const sheetsRaw = await getSheetsForQaAudit("openDocs");
+    if (sheetsRaw.length === 0) {
+      set((s) => ({
+        entries: [...s.entries, { id: id(), kind: "error", text: "Open at least one PDF before running a batch sheet prompt." }],
+      }));
+      return;
+    }
+    const sheets = sheetsRaw.map((sh) => ({
+      docId: sh.docId,
+      page: sh.page,
+      sheetLabel: sh.sheetLabel,
+      text: sh.sheetText,
+    }));
+    batchAbort = new AbortController();
+    set({ batchPromptBusy: true, batchPromptProgress: { done: 0, total: sheets.length, current: sheets[0]!.sheetLabel } });
+    try {
+      const { results, cancelled } = await runBatchSheetPrompt(
+        sheets,
+        q,
+        async (sheet, p) => {
+          const res = await dispatch("ai.ask", {
+            prompt: `${p}\n\nSheet ${sheet.sheetLabel}:\n${sheet.text.slice(0, 6000)}`,
+          });
+          if (!res.ok) throw new Error(res.error ?? "Dispatch failed");
+          return typeof (res.result as { text?: unknown } | undefined)?.text === "string"
+            ? (res.result as { text: string }).text
+            : "";
+        },
+        {
+          signal: batchAbort.signal,
+          onProgress: (prog) => set({ batchPromptProgress: prog }),
+        },
+      );
+      set((s) => ({
+        entries: [
+          ...s.entries,
+          { id: id(), kind: "prompt", text: `Batch (${results.length}/${sheets.length} sheets): ${q}`, mode: ASK_MODE },
+          { id: id(), kind: "text", text: formatBatchSheetMarkdown(q, results, cancelled) },
+        ],
+      }));
+    } finally {
+      batchAbort = null;
+      set({ batchPromptBusy: false, batchPromptProgress: null });
+    }
+  },
+
+  runLegendToolExtract: async () => {
+    const active = useDocumentsStore.getState().getActive();
+    if (!active) {
+      set((s) => ({
+        entries: [...s.entries, { id: id(), kind: "error", text: "Open a PDF sheet containing a legend first." }],
+      }));
+      return;
+    }
+    const page = active.currentPage ?? 0;
+    const rt = docRegistry.get(active.id);
+    let legendText = "";
+    try {
+      const runs = await rt?.renderer.getPageTextRuns(page);
+      if (Array.isArray(runs)) legendText = runs.map((r) => r.str).join(" ");
+    } catch {
+      legendText = "";
+    }
+    const lastText = [...get().entries].reverse().find((e) => e.kind === "text")?.text ?? "";
+    const existing = parseLegendToolProposals(lastText);
+    if (existing.length > 0) {
+      const lines = [
+        `### Parsed ${existing.length} Legend Tool Proposal${existing.length === 1 ? "" : "s"}`,
+        ``,
+        `| Symbol | Code | Type | Unit | Discipline |`,
+        `| --- | --- | --- | --- | --- |`,
+        ...existing.map((p) => `| ${p.symbolName} | ${p.code || "—"} | ${p.measureType} | ${p.unit} | ${p.discipline} |`),
+      ];
+      set((s) => ({
+        legendProposals: existing,
+        entries: [...s.entries, { id: id(), kind: "text", text: lines.join("\n") }],
+      }));
+      return;
+    }
+    set({ mode: "takeoffAssistant", draft: buildLegendToolPrompt(legendText), activeTab: "chat" });
+  },
+
+  applyDetectedScale: async (dispatch = defaultDispatch) => {
+    const active = useDocumentsStore.getState().getActive();
+    const target = get().scaleSanity?.declared.find(
+      (d) => d.kind !== "nts" && typeof d.unitsPerPt === "number" && d.unitsPerPt > 0 && d.unit,
+    );
+    if (!active || !target || !target.unitsPerPt || !target.unit) return false;
+    const page = active.currentPage ?? 0;
+    const pointsDistance = 72;
+    const realDistance = Number((target.unitsPerPt * 72).toFixed(6));
+    const res = await dispatch("measure.setScale", {
+      docId: active.id,
+      scope: "page",
+      page,
+      pointsDistance,
+      realDistance,
+      unit: target.unit,
+      name: target.raw,
+    });
+    if (!res.ok) {
+      set((s) => ({
+        entries: [...s.entries, { id: id(), kind: "error", text: res.error }],
+      }));
+      return false;
+    }
+    await get().runScaleSanityCheck();
+    set((s) => ({
+      entries: [
+        ...s.entries,
+        { id: id(), kind: "status", text: `Applied detected scale ${target.raw} to page ${page + 1}.` },
+      ],
+    }));
+    return true;
+  },
+
+  runSetScaleAudit: async () => {
+    const active = useDocumentsStore.getState().getActive();
+    if (!active) {
+      set({ scaleAudit: null });
+      return null;
+    }
+    const rt = docRegistry.get(active.id);
+    const rtLabels = rt?.pageLabels ?? [];
+    usePageModelStore.getState().modelOf(active.id);
+    const pageLimit = Math.min(active.pageCount, 100);
+    set({ scaleAuditBusy: true });
+    try {
+      const inputs = [];
+      for (let page = 0; page < pageLimit; page++) {
+        let text = "";
+        try {
+          const runs = await rt?.renderer.getPageTextRuns(page);
+          if (Array.isArray(runs)) text = runs.map((r) => r.str).join(" ");
+        } catch {
+          text = "";
+        }
+        const sheetLabel = resolvePageLabel(active.id, page, rtLabels) || `p.${page + 1}`;
+        const calibration = useCalibrationStore.getState().resolve(active.id, page) ?? null;
+        inputs.push({ docId: active.id, page, sheetLabel, text, calibration });
+      }
+      const summary = auditSheetScales(inputs);
+      const curRow = summary.rows.find((r) => r.page === (active.currentPage ?? 0));
+      set((s) => ({
+        scaleAudit: summary,
+        scaleSanity: curRow ? curRow.result : s.scaleSanity,
+        entries: [
+          ...s.entries,
+          { id: id(), kind: "prompt", text: `Set-Wide Scale Audit (${summary.rows.length} sheets)`, mode: "takeoffAssistant" },
+          { id: id(), kind: "text", text: formatScaleAuditMarkdown(summary) },
+        ],
+      }));
+      return summary;
+    } finally {
+      set({ scaleAuditBusy: false });
+    }
+  },
+
+  applyScaleAuditRows: async (rows, dispatch = defaultDispatch) => {
+    const active = useDocumentsStore.getState().getActive();
+    const candidates = (rows ?? get().scaleAudit?.rows ?? []).filter(
+      (r) => r.applicableScale && typeof r.applicableScale.unitsPerPt === "number" && r.applicableScale.unitsPerPt > 0 && r.applicableScale.unit,
+    );
+    if (!active || candidates.length === 0) return { applied: 0, failed: 0 };
+
+    let applied = 0;
+    let failed = 0;
+    for (const row of candidates) {
+      const sc = row.applicableScale!;
+      const res = await dispatch("measure.setScale", {
+        docId: row.docId || active.id,
+        scope: "page",
+        page: row.page,
+        pointsDistance: 72,
+        realDistance: Number((sc.unitsPerPt! * 72).toFixed(6)),
+        unit: sc.unit!,
+        name: sc.raw,
+      });
+      if (res.ok) applied++;
+      else failed++;
+    }
+
+    if (dispatch === defaultDispatch && applied > 0) {
+      const updatedRows = (get().scaleAudit?.rows ?? []).map((r) => {
+        if (!candidates.some((c) => c.docId === r.docId && c.page === r.page)) return r;
+        const cal = useCalibrationStore.getState().resolve(r.docId || active.id, r.page);
+        return {
+          ...r,
+          result: compareDeclaredToCalibration(r.result.declared, cal),
+          applicableScale: null,
+        };
+      });
+      const actionableCount = updatedRows.filter((r) => r.applicableScale !== null).length;
+      const okCount = updatedRows.filter((r) => r.result.status === "ok" || r.result.status === "no_notation").length;
+      const uncalibratedNoScaleCount = updatedRows.filter((r) => r.result.status === "uncalibrated" && !r.applicableScale).length;
+      const ntsCount = updatedRows.filter((r) => r.result.status === "nts").length;
+      const multiScaleCount = updatedRows.filter((r) => r.result.status === "multi_scale").length;
+      set({
+        scaleAudit: get().scaleAudit
+          ? { rows: updatedRows, okCount, actionableCount, uncalibratedNoScaleCount, ntsCount, multiScaleCount }
+          : null,
+      });
+      await get().runScaleSanityCheck();
+    }
+
+    set((s) => ({
+      entries: [
+        ...s.entries,
+        {
+          id: id(),
+          kind: "status",
+          text: `Applied detected scales to ${applied} sheet${applied === 1 ? "" : "s"}${failed > 0 ? ` (${failed} failed)` : ""}.`,
+        },
+      ],
+    }));
+    return { applied, failed };
+  },
+
+  runAssemblyExtract: async () => {
+    const active = useDocumentsStore.getState().getActive();
+    if (!active) {
+      set((s) => ({
+        entries: [...s.entries, { id: id(), kind: "error", text: "Open a PDF sheet with wall-type/spec details first." }],
+      }));
+      return;
+    }
+    const lastText = [...get().entries].reverse().find((e) => e.kind === "text")?.text ?? "";
+    const parsed = parseAssemblyProposals(lastText);
+    if (parsed.length > 0) {
+      set((s) => ({
+        assemblyProposals: parsed,
+        entries: [
+          ...s.entries,
+          { id: id(), kind: "status", text: `Parsed ${parsed.length} assembly proposal${parsed.length === 1 ? "" : "s"} — review and save to library.` },
+        ],
+      }));
+      return;
+    }
+    const page = active.currentPage ?? 0;
+    const rt = docRegistry.get(active.id);
+    let sourceText = "";
+    try {
+      const runs = await rt?.renderer.getPageTextRuns(page);
+      if (Array.isArray(runs)) sourceText = runs.map((r) => r.str).join(" ");
+    } catch {
+      sourceText = "";
+    }
+    set({ mode: "takeoffAssistant", draft: buildAssemblyExtractPrompt(sourceText), activeTab: "chat" });
+  },
+
+  saveAssemblyProposalsToLibrary: (indices) => {
+    const proposals = get().assemblyProposals;
+    if (proposals.length === 0 || indices.length === 0) return { saved: 0, updated: 0 };
+    const selected = [...new Set(indices)]
+      .filter((idx) => idx >= 0 && idx < proposals.length)
+      .map((idx) => proposals[idx]!);
+    if (selected.length === 0) return { saved: 0, updated: 0 };
+
+    const cur = useSettingsStore.getState().settings.takeoffAssemblies ?? [];
+    const next = cur.map((a) => ({ ...a, components: a.components.map((c) => ({ ...c })) }));
+    let saved = 0;
+    let updated = 0;
+    for (const p of selected) {
+      const asm = {
+        ...proposalToTakeoffAssembly(p),
+        components: p.components.map((c) => ({ ...c })),
+      };
+      const existingIdx = next.findIndex((x) => x.id === asm.id);
+      if (existingIdx >= 0) {
+        next[existingIdx] = asm;
+        updated++;
+      } else {
+        next.push(asm);
+        saved++;
+      }
+    }
+    useSettingsStore.getState().update((s) => ({ ...s, takeoffAssemblies: next }));
+    set((s) => ({
+      assemblyProposals: [],
+      entries: [
+        ...s.entries,
+        {
+          id: id(),
+          kind: "status",
+          text: `Saved ${saved} new and updated ${updated} takeoff assembl${saved + updated === 1 ? "y" : "ies"} in Library.`,
+        },
+      ],
+    }));
+    return { saved, updated };
+  },
+
+  autoAssignAssembliesToMarkups: async (dispatch = defaultDispatch) => {
+    const active = useDocumentsStore.getState().getActive();
+    if (!active) {
+      set((s) => ({
+        entries: [...s.entries, { id: id(), kind: "error", text: "Open a PDF before auto-assigning assemblies." }],
+      }));
+      return { assigned: 0, failed: 0 };
+    }
+    const markups = useSceneStore.getState().scenes[active.id]?.markups ?? [];
+    const custom = useSettingsStore.getState().settings.takeoffAssemblies ?? [];
+    const assemblies = resolveAssemblies(custom);
+    const matches = autoMatchAssembliesToMarkups(markups, assemblies);
+    if (matches.length === 0) {
+      set((s) => ({
+        entries: [
+          ...s.entries,
+          { id: id(), kind: "status", text: "No unassigned takeoff markups matched available assemblies." },
+        ],
+      }));
+      return { assigned: 0, failed: 0 };
+    }
+    let assigned = 0;
+    let failed = 0;
+    for (const match of matches) {
+      const res = await dispatch("markup.modify", {
+        docId: active.id,
+        id: match.markupId,
+        patch: { assemblyId: match.assemblyId },
+      });
+      if (res.ok) assigned++;
+      else failed++;
+    }
+    set((s) => ({
+      entries: [
+        ...s.entries,
+        {
+          id: id(),
+          kind: "status",
+          text: `Auto-assigned assemblies to ${assigned} markup${assigned === 1 ? "" : "s"}${failed > 0 ? ` (${failed} failed)` : ""}.`,
+        },
+      ],
+    }));
+    return { assigned, failed };
+  },
+
+  runPreBidQa: async () => {
+    const active = useDocumentsStore.getState().getActive();
+    if (!active) {
+      set((s) => ({
+        entries: [...s.entries, { id: id(), kind: "error", text: "Open a PDF before running Pre-Bid Takeoff QA." }],
+      }));
+      return null;
+    }
+    const page = active.currentPage ?? 0;
+    const rt = docRegistry.get(active.id);
+    const rtLabels = rt?.pageLabels ?? [];
+    usePageModelStore.getState().modelOf(active.id);
+    const sheetLabels: Record<number, string> = {};
+    for (let i = 0; i < Math.min(active.pageCount, 200); i++) {
+      sheetLabels[i] = resolvePageLabel(active.id, i, rtLabels) || `p.${i + 1}`;
+    }
+
+    let reconcile = null;
+    try {
+      if (rt) {
+        const runs = await rt.renderer.getPageTextRuns(page);
+        if (runs.length > 0) {
+          const subpathsRes = rt.renderer.getPageSubpaths ? await rt.renderer.getPageSubpaths(page) : { subpaths: [] };
+          const tables = extractSchedulesFromPage(runs, subpathsRes.subpaths, page);
+          const schedItems = extractScheduleItemCounts(tables);
+          if (schedItems.length > 0) {
+            const markups = useSceneStore.getState().scenes[active.id]?.markups ?? [];
+            reconcile = reconcileScheduleAndTakeoff(schedItems, summarizeTakeoffMarkups(markups));
+          }
+        }
+      }
+    } catch {
+      reconcile = null;
+    }
+
+    const markups = useSceneStore.getState().scenes[active.id]?.markups ?? [];
+    const spaces = useSpacesStore.getState().ofDoc(active.id).spaces;
+    const calibration = useCalibrationStore.getState().ofDoc(active.id);
+    const report = runPreBidTakeoffQa({
+      markups,
+      spaces,
+      calibration,
+      scaleAudit: get().scaleAudit,
+      reconcile,
+      sheetLabels,
+    });
+    const md = formatPreBidQaMarkdown(report);
+    set((s) => ({
+      preBidQa: report,
+      preBidQaMd: md,
+      entries: [
+        ...s.entries,
+        { id: id(), kind: "prompt", text: "Pre-Bid Takeoff QA", mode: "takeoffAssistant" },
+        { id: id(), kind: "text", text: md },
+      ],
+    }));
+    return report;
+  },
+
+  captureRevisionBaseline: (label) => {
+    const active = useDocumentsStore.getState().getActive();
+    if (!active) {
+      set((s) => ({
+        entries: [...s.entries, { id: id(), kind: "error", text: "Open a PDF before saving a revision baseline." }],
+      }));
+      return false;
+    }
+    const markups = useSceneStore.getState().scenes[active.id]?.markups ?? [];
+    const cal = useCalibrationStore.getState().ofDoc(active.id);
+    const assemblies = resolveAssemblies(useSettingsStore.getState().settings.takeoffAssemblies ?? []);
+    const bom = rollupAssemblies(markups, assemblies, cal);
+    const bidSummary = computeBidRollup(bom, markups, {
+      groupBy: "subject",
+      overheadPct: 0,
+      profitPct: 0,
+      taxPct: 0,
+    });
+    const existing = useQuantityAuditStore.getState().ofDoc(active.id);
+    const snapLabel = label?.trim() || `Baseline ${existing.length + 1}`;
+    const snap = captureQuantitySnapshot({
+      label: snapLabel,
+      phase: "Revision",
+      reason: "manual",
+      markups,
+      calibration: cal,
+      bidSummary,
+    });
+    useQuantityAuditStore.getState().appendSnapshot(active.id, snap);
+    set((s) => ({
+      entries: [...s.entries, { id: id(), kind: "status", text: `Saved revision baseline "${snapLabel}" (${markups.length} markups).` }],
+    }));
+    return true;
+  },
+
+  runRevisionImpactAudit: (compareDocId) => {
+    const active = useDocumentsStore.getState().getActive();
+    if (!active) {
+      set((s) => ({
+        entries: [...s.entries, { id: id(), kind: "error", text: "Open a PDF before analyzing revision impact." }],
+      }));
+      return null;
+    }
+    const markups = useSceneStore.getState().scenes[active.id]?.markups ?? [];
+    const cal = useCalibrationStore.getState().ofDoc(active.id);
+    const assemblies = resolveAssemblies(useSettingsStore.getState().settings.takeoffAssemblies ?? []);
+    const rtLabels = docRegistry.get(active.id)?.pageLabels ?? [];
+    usePageModelStore.getState().modelOf(active.id);
+    const sheetLabels: Record<number, string> = {};
+    for (let i = 0; i < Math.min(active.pageCount, 200); i++) {
+      sheetLabels[i] = resolvePageLabel(active.id, i, rtLabels) || `p.${i + 1}`;
+    }
+
+    const otherDoc =
+      compareDocId && compareDocId !== active.id
+        ? useDocumentsStore.getState().documents.find((d) => d.id === compareDocId)
+        : undefined;
+    const snapshots = useQuantityAuditStore.getState().ofDoc(active.id);
+    const baseline = otherDoc ? null : (snapshots.length > 0 ? snapshots[snapshots.length - 1]! : null);
+    const report = analyzeRevisionTakeoffImpact({
+      markups,
+      calibration: cal,
+      assemblies,
+      baseline,
+      otherDocMarkups: otherDoc ? (useSceneStore.getState().scenes[otherDoc.id]?.markups ?? []) : undefined,
+      otherDocCalibration: otherDoc ? useCalibrationStore.getState().ofDoc(otherDoc.id) : null,
+      otherDocLabel: otherDoc?.name,
+      sheetLabels,
+    });
+    const md = formatRevisionImpactMarkdown(report);
+    set((s) => ({
+      revisionImpact: report,
+      revisionImpactMd: md,
+      entries: [
+        ...s.entries,
+        { id: id(), kind: "prompt", text: "Revision / Addendum Impact Analysis", mode: "takeoffAssistant" },
+        { id: id(), kind: "text", text: md },
+      ],
+    }));
+    return report;
+  },
+
+  selectImpactedRevisionMarkups: () => {
+    const ids = (get().revisionImpact?.impactedMarkups ?? []).map((m) => m.markupId);
+    return get().selectTakeoffGroup(ids, "impacted revision takeoffs");
+  },
+
+  draftChangeOrderInChat: () => {
+    const report = get().revisionImpact;
+    if (!report) return;
+    set({
+      draft: buildChangeOrderNarrativePrompt(report),
+      mode: "docExplainer",
+      activeTab: "chat",
+    });
+  },
+
+  startLegendSymbolSample: (key) => {
+    set({ pendingLegendSampleKey: key });
+    useSceneStore.getState().setActiveTool("airegion");
+  },
+
+  runLegendBatchAutoCount: async () => {
+    const active = useDocumentsStore.getState().getActive();
+    const sampled = get().legendCountQueue.filter(
+      (q) => q.sampled && q.patchWidth && q.patchHeight && q.patchGrayBase64,
+    );
+    if (!active || sampled.length === 0) {
+      set((s) => ({
+        entries: [...s.entries, { id: id(), kind: "status", text: "Sample at least one legend symbol before scanning sheets." }],
+      }));
+      return 0;
+    }
+    const symbols = sampled.map((q) => ({
+      id: q.templateSymbolId ?? q.key,
+      gray: decodeGrayPatch({
+        patchWidth: q.patchWidth!,
+        patchHeight: q.patchHeight!,
+        patchGrayBase64: q.patchGrayBase64!,
+      }),
+    }));
+    const pages = Array.from({ length: Math.min(active.pageCount, 50) }, (_, i) => i);
+    set({ legendCountBusy: true, legendCountHits: [], legendVisionDecisions: {} });
+    const collected: VisualHit[] = [];
+    try {
+      await new Promise<void>((resolve) => {
+        runMultiSymbolVisualSearch(
+          active.id,
+          symbols,
+          pages,
+          { sensitivity: 0.72, rotations: false, searchMarkups: false, color: null },
+          {
+            onHits: (hits) => collected.push(...hits),
+            onProgress: () => {},
+            onDone: () => resolve(),
+          },
+        );
+      });
+      set((s) => ({
+        legendCountHits: collected,
+        entries: [
+          ...s.entries,
+          { id: id(), kind: "status", text: `Legend scan found ${collected.length} candidate hit${collected.length === 1 ? "" : "s"} across ${pages.length} sheet${pages.length === 1 ? "" : "s"}.` },
+        ],
+      }));
+      return collected.length;
+    } finally {
+      set({ legendCountBusy: false });
+    }
+  },
+
+  verifyLegendAutoCountWithVision: async (dispatch = defaultDispatch) => {
+    const active = useDocumentsStore.getState().getActive();
+    const hits = get().legendCountHits;
+    if (!active || hits.length === 0) return { kept: 0, rejected: 0 };
+    const buckets = bucketAutoCountByConfidence(hits);
+    if (buckets.medium.length === 0) {
+      set((s) => ({
+        entries: [...s.entries, { id: id(), kind: "status", text: "No borderline candidates require vision verification." }],
+      }));
+      return { kept: buckets.high.length, rejected: 0 };
+    }
+
+    const medium = buckets.medium.slice(0, 8);
+    const refUrl = get().legendCountQueue.find((q) => q.sampled && q.previewDataUrl)?.previewDataUrl;
+    const crops = [];
+    if (refUrl) {
+      for (const h of medium) {
+        const pad = 8;
+        const rect = {
+          minX: h.bounds.minX - pad,
+          minY: h.bounds.minY - pad,
+          maxX: h.bounds.maxX + pad,
+          maxY: h.bounds.maxY + pad,
+        };
+        const url = await pageRegionSnapshotDataUrl(active.id, h.page, rect, {
+          includeMarkups: false,
+          scale: 2,
+          maxDim: 256,
+        });
+        if (url) {
+          crops.push({
+            hitId: h.id,
+            page: h.page,
+            score: h.score,
+            dataUrl: url,
+            mediaType: "image/png" as const,
+          });
+        }
+      }
+    }
+
+    const visionPayload =
+      refUrl && crops.length > 0
+        ? buildAutoCountVisionPrompt({ dataUrl: refUrl, mediaType: "image/png" }, crops, "legend symbol")
+        : null;
+    const res = await dispatch("ai.ask", {
+      prompt: visionPayload ? visionPayload.prompt : buildAutoCountVerifyPrompt(medium, "legend symbol"),
+      ...(visionPayload ? { images: visionPayload.images } : {}),
+    });
+    if (!res.ok) {
+      set((s) => ({
+        entries: [...s.entries, { id: id(), kind: "error", text: res.error }],
+      }));
+      return { kept: hits.length, rejected: 0 };
+    }
+    const rawText =
+      typeof (res.result as { text?: unknown } | undefined)?.text === "string"
+        ? (res.result as { text: string }).text
+        : "";
+    const parsed = parseAutoCountVerifyDecisions(rawText, new Set(medium.map((h) => h.id)));
+    const nextDec: Record<string, boolean> = { ...get().legendVisionDecisions };
+    for (const [k, v] of parsed.entries()) nextDec[k] = v;
+    const filtered = filterLegendHitsWithVisionDecisions(hits, new Map(Object.entries(nextDec)));
+    set((s) => ({
+      legendVisionDecisions: nextDec,
+      entries: [
+        ...s.entries,
+        { id: id(), kind: "status", text: `Vision verify reviewed ${parsed.size} borderline hit${parsed.size === 1 ? "" : "s"} — ${filtered.kept.length} kept, ${filtered.rejectedCount} rejected.` },
+      ],
+    }));
+    return { kept: filtered.kept.length, rejected: filtered.rejectedCount };
+  },
+
+  placeLegendAutoCountHits: () => {
+    const active = useDocumentsStore.getState().getActive();
+    const hits = get().legendCountHits;
+    if (!active || hits.length === 0) return 0;
+    const decisions = new Map(Object.entries(get().legendVisionDecisions));
+    const { kept } = filterLegendHitsWithVisionDecisions(hits, decisions);
+    if (kept.length === 0) {
+      set((s) => ({
+        entries: [...s.entries, { id: id(), kind: "status", text: "No kept legend hits left to place." }],
+      }));
+      return 0;
+    }
+    const bySymbol = new Map<string, AutoCountConfig>();
+    for (const q of get().legendCountQueue) {
+      const symKey = q.templateSymbolId ?? q.key;
+      bySymbol.set(symKey, {
+        subject: q.symbolName,
+        ...(q.code ? { label: q.code } : {}),
+        color: q.color,
+        countStyle: "dot",
+        groupAsOne: false,
+      });
+    }
+    const fallback: AutoCountConfig = {
+      subject: "Legend Count",
+      color: "#1e88e5",
+      countStyle: "dot",
+      groupAsOne: false,
+    };
+    const created = buildMultiSymbolAutoCountMarkups(kept, bySymbol, fallback, () => null);
+    if (created.length > 0) {
+      history.execute(new AddMarkupsCommand(active.id, created));
+    }
+    set((s) => ({
+      legendCountHits: [],
+      legendVisionDecisions: {},
+      entries: [
+        ...s.entries,
+        { id: id(), kind: "status", text: `Placed ${created.length} auto-count markup${created.length === 1 ? "" : "s"} from legend queue (one Undo reverses).` },
+      ],
+    }));
+    return created.length;
+  },
+
+  selectTakeoffGroup: (markupIds, label) => {
+    const active = useDocumentsStore.getState().getActive();
+    if (!active || markupIds.length === 0) return 0;
+    const scene = useSceneStore.getState().scenes[active.id];
+    if (!scene) return 0;
+    const wanted = new Set(markupIds);
+    const matched = scene.markups.filter((m) => wanted.has(m.id));
+    if (matched.length === 0) return 0;
+    useDocumentsStore.getState().setCurrentPage(active.id, matched[0]!.page ?? 0);
+    useSceneStore.getState().setSelection(active.id, matched.map((m) => m.id));
+    set((s) => ({
+      entries: [
+        ...s.entries,
+        { id: id(), kind: "status", text: `Selected ${matched.length} markup${matched.length === 1 ? "" : "s"}${label ? ` (${label})` : ""}.` },
+      ],
+    }));
+    return matched.length;
+  },
+
+  bulkTagMarkups: async (opts, dispatch = defaultDispatch) => {
+    const active = useDocumentsStore.getState().getActive();
+    if (!active) return { updated: 0 };
+    const scene = useSceneStore.getState().scenes[active.id];
+    const ids = opts.ids?.length ? [...opts.ids] : [...(scene?.selection ?? [])];
+    if (ids.length === 0) return { updated: 0 };
+
+    let updated = 0;
+    const layerName = opts.layerName?.trim() ?? "";
+    if (layerName) {
+      const existing = scene?.layers.find((l) => l.name.trim().toLowerCase() === layerName.toLowerCase());
+      let layerId: string | null = existing?.id ?? null;
+      if (!layerId) {
+        const created = await dispatch("layer.create", { docId: active.id, name: layerName });
+        if (created.ok && typeof (created.result as { id?: unknown } | undefined)?.id === "string") {
+          layerId = (created.result as { id: string }).id;
+        }
+      }
+      if (layerId) {
+        const assignRes = await dispatch("layer.assign", { docId: active.id, markupIds: ids, layerId });
+        if (assignRes.ok) updated = Math.max(updated, ids.length);
+      }
+    }
+
+    const patch: Record<string, unknown> = {};
+    if (opts.assemblyId) patch.assemblyId = opts.assemblyId;
+    if (opts.status !== undefined && opts.status !== "__keep__") patch.status = opts.status;
+    if (Object.keys(patch).length > 0) {
+      let modified = 0;
+      for (const mkId of ids) {
+        const res = await dispatch("markup.modify", { docId: active.id, id: mkId, patch });
+        if (res.ok) modified++;
+      }
+      updated = Math.max(updated, modified);
+    }
+
+    if (opts.bidAlternate !== undefined && opts.bidAlternate !== "__keep__") {
+      const latestScene = useSceneStore.getState().scenes[active.id];
+      const altVal = opts.bidAlternate.trim();
+      const befores: import("../engine/scene/markup").Markup[] = [];
+      const afters: import("../engine/scene/markup").Markup[] = [];
+      for (const mkId of ids) {
+        const mk = latestScene?.markups.find((m) => m.id === mkId);
+        if (!mk) continue;
+        const nextCustom = { ...(mk.custom ?? {}) };
+        if (!altVal) delete nextCustom.bidAlternate;
+        else nextCustom.bidAlternate = altVal;
+        befores.push(mk);
+        afters.push({ ...mk, custom: nextCustom });
+      }
+      if (befores.length > 0) {
+        history.execute(new ModifyMarkupsCommand(active.id, befores, afters));
+        updated = Math.max(updated, befores.length);
+      }
+    }
+
+    set((s) => ({
+      entries: [
+        ...s.entries,
+        { id: id(), kind: "status", text: `Updated tags on ${updated} selected markup${updated === 1 ? "" : "s"}.` },
+      ],
+    }));
+    return { updated };
+  },
+
+  runScaleSanityCheck: async () => {
+    const active = useDocumentsStore.getState().getActive();
+    if (!active) {
+      set({ scaleSanity: null });
+      return null;
+    }
+    const page = active.currentPage ?? 0;
+    const rt = docRegistry.get(active.id);
+    let pageText = "";
+    try {
+      const runs = await rt?.renderer.getPageTextRuns(page);
+      if (Array.isArray(runs)) {
+        pageText = runs.map((r) => r.str).join(" ");
+      }
+    } catch {
+      pageText = "";
+    }
+    const declared = parseDeclaredScaleNotation(pageText);
+    const cal = useCalibrationStore.getState().resolve(active.id, page);
+    const result = compareDeclaredToCalibration(declared, cal);
+    set({ scaleSanity: result });
+    return result;
+  },
+
+  runScheduleTakeoffReconcile: async () => {
+    const active = useDocumentsStore.getState().getActive();
+    if (!active) {
+      set((s) => ({
+        entries: [...s.entries, { id: id(), kind: "error", text: "Open a PDF before reconciling schedule vs. takeoff." }],
+      }));
+      return;
+    }
+    const page = active.currentPage ?? 0;
+    const rt = docRegistry.get(active.id);
+    let tables: ReturnType<typeof extractSchedulesFromPage> = [];
+    try {
+      if (rt) {
+        const runs = await rt.renderer.getPageTextRuns(page);
+        if (runs.length > 0) {
+          const subpathsRes = rt.renderer.getPageSubpaths ? await rt.renderer.getPageSubpaths(page) : { subpaths: [] };
+          tables = extractSchedulesFromPage(runs, subpathsRes.subpaths, page);
+        }
+      }
+    } catch {
+      tables = [];
+    }
+    const schedItems = extractScheduleItemCounts(tables);
+    const markups = useSceneStore.getState().scenes[active.id]?.markups ?? [];
+    const takeoffItems = summarizeTakeoffMarkups(markups);
+    const report = reconcileScheduleAndTakeoff(schedItems, takeoffItems);
+    const scaleCheck = await get().runScaleSanityCheck();
+    const md = [
+      formatReconcileMarkdown(report),
+      ...(scaleCheck ? ["", `**Scale check (p.${page + 1}):** ${scaleCheck.message}`] : []),
+    ].join("\n");
+    set((s) => ({
+      lastReconcileMd: md,
+      lastReconcileDeltas: report.deltas,
+      entries: [
+        ...s.entries,
+        { id: id(), kind: "prompt", text: `Reconcile Schedule ↔ Takeoff (p.${page + 1})`, mode: "takeoffAssistant" },
+        { id: id(), kind: "text", text: md },
+      ],
+    }));
+  },
+
+  runBidQueryOffline: (query = "Break down takeoff by label with 10% waste") => {
+    const active = useDocumentsStore.getState().getActive();
+    if (!active) {
+      set((s) => ({
+        entries: [...s.entries, { id: id(), kind: "error", text: "Open a PDF before running a takeoff breakdown." }],
+      }));
+      return;
+    }
+    const spec = parseBidQuerySpec(query);
+    const markups = useSceneStore.getState().scenes[active.id]?.markups ?? [];
+    const report = runBidQuery(markups, spec);
+    const md = formatBidQueryMarkdown(report);
+    set((s) => ({
+      lastBidMd: md,
+      lastBidRows: report.rows,
+      entries: [
+        ...s.entries,
+        { id: id(), kind: "prompt", text: query, mode: "takeoffAssistant" },
+        { id: id(), kind: "text", text: md },
+      ],
+    }));
+  },
 
   setMode: (mode) => set({ mode }),
   setDraft: (draft) => set({ draft }),
@@ -443,7 +1638,616 @@ export const useAiPanelStore = create<AiPanelStore>((set, get) => ({
     });
     return true;
   },
-  clear: () => set({ entries: [], pendingImage: null }),
+  startRegionCapture: () => {
+    useSceneStore.getState().setActiveTool("airegion");
+  },
+  captureRegionImage: async (docId, page, rect) => {
+    const active = useDocumentsStore.getState().documents.find((d) => d.id === docId);
+    const dataUrl = await pageRegionSnapshotDataUrl(docId, page, rect, { includeMarkups: true, scale: 2.5 });
+    if (!dataUrl) {
+      set((s) => ({
+        entries: [...s.entries, { id: id(), kind: "error", text: "Could not capture the selected region." }],
+      }));
+      return false;
+    }
+    const b64 = base64Of(dataUrl);
+    if (!b64) return false;
+    const mimeMatch = /^data:(image\/(?:png|jpeg|webp));base64,/i.exec(dataUrl);
+    const mediaType = (mimeMatch?.[1]?.toLowerCase() ?? "image/png") as "image/png" | "image/jpeg" | "image/webp";
+    const label = `${active?.name ?? "Sheet"} · Page ${page + 1} (Crop)`;
+    set((s) => ({
+      activeTab: "chat",
+      pendingImage: { mediaType, data: b64, dataUrl, label },
+      entries: [...s.entries, { id: id(), kind: "status", text: `Attached cropped region from page ${page + 1}.` }],
+    }));
+    return true;
+  },
+  handleAiRegionPicked: async (docId, page, rect) => {
+    const sampleKey = get().pendingLegendSampleKey;
+    if (!sampleKey) {
+      return get().captureRegionImage(docId, page, rect);
+    }
+    const item = get().legendCountQueue.find((q) => q.key === sampleKey);
+    if (!item) {
+      set({ pendingLegendSampleKey: null });
+      return get().captureRegionImage(docId, page, rect);
+    }
+    const captured = await captureVisualTemplatePatch(docId, page, rect, { searchMarkups: false });
+    if (!captured) {
+      set((s) => ({
+        pendingLegendSampleKey: null,
+        entries: [...s.entries, { id: id(), kind: "error", text: `Could not capture template sample for "${item.symbolName}".` }],
+      }));
+      return false;
+    }
+    const enc = encodeGrayPatch(captured.gray);
+    const saved = saveSymbolToVisualTemplate("Legend Auto-Count", {
+      subject: item.symbolName,
+      label: item.code,
+      color: item.color,
+      countStyle: "dot",
+      groupAsOne: false,
+      previewDataUrl: captured.previewDataUrl,
+      patchWidth: enc.width,
+      patchHeight: enc.height,
+      patchGrayBase64: enc.base64,
+    });
+    const savedSym = saved.symbols.find((sy) => sy.subject.toLowerCase() === item.symbolName.toLowerCase());
+    set((s) => ({
+      pendingLegendSampleKey: null,
+      activeTab: "takeoff",
+      legendCountQueue: s.legendCountQueue.map((q) =>
+        q.key === sampleKey
+          ? {
+              ...q,
+              sampled: true,
+              ...(captured.previewDataUrl ? { previewDataUrl: captured.previewDataUrl } : {}),
+              templateSymbolId: savedSym?.id ?? q.key,
+              patchWidth: enc.width,
+              patchHeight: enc.height,
+              patchGrayBase64: enc.base64,
+            }
+          : q,
+      ),
+      entries: [...s.entries, { id: id(), kind: "status", text: `Sampled legend symbol "${item.symbolName}" from page ${page + 1}.` }],
+    }));
+    return true;
+  },
+  clear: () =>
+    set({
+      entries: [],
+      pendingImage: null,
+      lastReconcileMd: null,
+      lastBidMd: null,
+      lastReconcileDeltas: [],
+      lastBidRows: [],
+      scaleAudit: null,
+      assemblyProposals: [],
+      preBidQa: null,
+      preBidQaMd: null,
+      revisionImpact: null,
+      revisionImpactMd: null,
+      legendCountHits: [],
+      legendVisionDecisions: {},
+      autoRoomProposals: [],
+      lastAddendumCsv: null,
+      bimReconcile: null,
+      bimReconcileMd: null,
+      drawingGraph: null,
+      drawingGraphMd: null,
+    }),
+
+  // ── Competitive Leapfrog Wave (Tracks 1–5) ────────────────────────────────
+  autoRoomProposals: [],
+  autoRoomBusy: false,
+  hoveredAutoRoomId: null,
+  setHoveredAutoRoomId: (hoveredAutoRoomId) => set({ hoveredAutoRoomId }),
+  scanAutoRooms: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    if (!doc) return 0;
+    const page = Math.max(0, doc.currentPage ?? 0);
+    set({ autoRoomBusy: true });
+    try {
+      const [{ runAutoRoomTakeoff }, { useSpacesStore }, { useCalibrationStore }] = await Promise.all([
+        import("../engine/measure/autoRoomRun"),
+        import("./spacesStore"),
+        import("./calibrationStore"),
+      ]);
+      const existingSpaces = useSpacesStore.getState().byDoc[doc.id]?.spaces ?? [];
+      const calibration = useCalibrationStore.getState().byDoc[doc.id] ?? null;
+      const proposals = await runAutoRoomTakeoff(doc.id, page, {
+        calibration,
+        existingSpaces,
+      });
+      set((s) => ({
+        autoRoomProposals: proposals,
+        autoRoomBusy: false,
+        entries: [
+          ...s.entries,
+          {
+            id: id(),
+            kind: "status",
+            text:
+              proposals.length > 0
+                ? `Auto-Room scan found ${proposals.length} enclosed room${proposals.length === 1 ? "" : "s"} on page ${page + 1}.`
+                : `Auto-Room scan found no enclosed rooms on page ${page + 1}.`,
+          },
+        ],
+      }));
+      return proposals.length;
+    } catch {
+      set({ autoRoomBusy: false });
+      return 0;
+    }
+  },
+  toggleAutoRoomProposal: (proposalId) =>
+    set((s) => ({
+      autoRoomProposals: s.autoRoomProposals.map((p) =>
+        p.id === proposalId ? { ...p, selected: !p.selected } : p,
+      ),
+    })),
+  mergeCheckedAutoRooms: async () => {
+    const cur = get().autoRoomProposals;
+    if (cur.filter((p) => p.selected).length < 2) return false;
+    const { mergeAutoRoomProposals } = await import("../engine/measure/autoRoomRun");
+    const next = mergeAutoRoomProposals(cur);
+    if (next.length === cur.length) return false;
+    set((s) => ({
+      autoRoomProposals: next,
+      hoveredAutoRoomId: null,
+      entries: [
+        ...s.entries,
+        { id: id(), kind: "status", text: `Merged selected rooms into "${next.find((r) => r.selected)?.name ?? "Room"}".` },
+      ],
+    }));
+    return true;
+  },
+  clearAutoRoomProposals: () => set({ autoRoomProposals: [], hoveredAutoRoomId: null }),
+  applyAutoRooms: (opts) => {
+    const doc = useDocumentsStore.getState().getActive();
+    const proposals = get().autoRoomProposals.filter((p) => p.selected);
+    if (!doc || proposals.length === 0) return { spaces: 0, markups: 0 };
+    const page = proposals[0]!.page;
+    const sc = sceneOf(useSceneStore.getState(), doc.id);
+    // Synchronous build using inline logic matching `buildAutoRoomTakeoffArtifacts`
+    const PALETTE = ["#2563eb", "#059669", "#d97706", "#7c3aed", "#0891b2", "#db2777", "#4f46e5", "#0d9488"];
+    const now = Date.now();
+    let spacesAdded = 0;
+    const newMarkups: import("../engine/scene/markup").Markup[] = [];
+    const author = currentAuthor();
+    proposals.forEach((p, idx) => {
+      const color = PALETTE[idx % PALETTE.length]!;
+      if (opts.createSpaces) {
+        useSpacesStore.getState().add(doc.id, {
+          id: newId(),
+          name: p.name,
+          page,
+          points: p.polygon.map((pt) => ({ ...pt })),
+          color,
+        });
+        spacesAdded++;
+      }
+      if (opts.createAreas) {
+        newMarkups.push({
+          id: newId(),
+          type: "area",
+          page,
+          layerId: sc.activeLayerId,
+          author,
+          createdAt: now,
+          subject: `Floor Area — ${p.name}`,
+          custom: { label: p.name },
+          comments: `Auto-Room Takeoff (${p.areaLabel})`,
+          strokeColor: color,
+          fillColor: color,
+          strokeWidth: 1.5,
+          strokeOpacity: 0.9,
+          fillOpacity: 0.14,
+          lineStyle: "solid",
+          points: p.polygon.map((pt) => ({ ...pt })),
+        });
+      }
+      if (opts.createWalls) {
+        const closed = [...p.polygon.map((pt) => ({ ...pt })), { ...p.polygon[0]! }];
+        newMarkups.push({
+          id: newId(),
+          type: "polylength",
+          page,
+          layerId: sc.activeLayerId,
+          author,
+          createdAt: now,
+          subject: `Wall Perimeter — ${p.name}`,
+          custom: { label: `${p.name} Walls` },
+          comments:
+            opts.deductOpenings && p.openingGaps > 0
+              ? `Auto-Wall Perimeter (${p.openingGaps} opening${p.openingGaps === 1 ? "" : "s"} deducted)`
+              : `Auto-Wall Perimeter (${p.perimeterLabel})`,
+          strokeColor: color,
+          fillColor: "transparent",
+          strokeWidth: 2,
+          strokeOpacity: 0.95,
+          fillOpacity: 0,
+          lineStyle: "solid",
+          closed: true,
+          points: closed,
+        });
+      }
+    });
+    if (newMarkups.length > 0) {
+      history.execute(new AddMarkupsCommand(doc.id, newMarkups, "Auto-Room Takeoff"));
+      useSceneStore.getState().setSelection(doc.id, newMarkups.map((m) => m.id));
+    }
+    set((s) => ({
+      autoRoomProposals: [],
+      entries: [
+        ...s.entries,
+        {
+          id: id(),
+          kind: "status",
+          text: `Applied Auto-Room takeoff: ${spacesAdded} space${spacesAdded === 1 ? "" : "s"}, ${newMarkups.length} markup${newMarkups.length === 1 ? "" : "s"}.`,
+        },
+      ],
+    }));
+    return { spaces: spacesAdded, markups: newMarkups.length };
+  },
+  autoCropLegendIcons: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    const queue = get().legendCountQueue;
+    if (!doc || queue.length === 0) return 0;
+    const page = Math.max(0, doc.currentPage ?? 0);
+    const { runAutoCropLegendQueue } = await import("../engine/ai/legendAutoCrop");
+    const res = await runAutoCropLegendQueue(doc.id, page, queue);
+    set((s) => ({
+      legendCountQueue: res.queue,
+      entries: [
+        ...s.entries,
+        {
+          id: id(),
+          kind: "status",
+          text: `Auto-cropped ${res.croppedCount} legend symbol icon${res.croppedCount === 1 ? "" : "s"} on page ${page + 1}.`,
+        },
+      ],
+    }));
+    return res.croppedCount;
+  },
+  addendumBusy: false,
+  lastAddendumCsv: null,
+  lastAddendumName: null,
+  lastAddendumBytes: null,
+  lastAddendumRecordPkg: null,
+  ingestAddendumPdf: async (name, bytes) => {
+    const doc = useDocumentsStore.getState().getActive();
+    if (!doc) return false;
+    const rt = docRegistry.get(doc.id);
+    if (!rt) return false;
+    set({ addendumBusy: true });
+    try {
+      const [{ runAddendumAutopilot }, { replaceDocumentBytes }, { useCalibrationStore }, { resolveAssemblies }] =
+        await Promise.all([
+          import("../engine/ai/addendumAutopilot"),
+          import("../engine/documents/registry"),
+          import("./calibrationStore"),
+          import("../engine/measure/assemblies"),
+        ]);
+      const sc = sceneOf(useSceneStore.getState(), doc.id);
+      const calibration = useCalibrationStore.getState().byDoc[doc.id] ?? null;
+      const assemblies = resolveAssemblies(useSettingsStore.getState().settings.takeoffAssemblies);
+      const baseLabels: string[] = [];
+      for (let i = 0; i < doc.pageCount; i++) {
+        baseLabels.push(resolvePageLabel(doc.id, i, rt.pageLabels));
+      }
+      const res = await runAddendumAutopilot({
+        documentName: doc.name,
+        baseBytes: new Uint8Array(rt.pdfBytes),
+        addendumName: name,
+        addendumBytes: bytes,
+        currentMarkups: sc.markups,
+        calibration,
+        assemblies,
+        baseLabels,
+      });
+      await replaceDocumentBytes(doc.id, res.bytes);
+      set((s) => ({
+        addendumBusy: false,
+        revisionImpact: res.impact,
+        revisionImpactMd: res.summaryMarkdown,
+        lastAddendumCsv: res.changeOrderCsv,
+        lastAddendumName: res.addendumName,
+        lastAddendumBytes: res.bytes,
+        lastAddendumRecordPkg: res.recordPackage,
+        entries: [
+          ...s.entries,
+          {
+            id: id(),
+            kind: "status",
+            text: `Addendum "${name}" ingested: ${res.replacedCount} sheet${res.replacedCount === 1 ? "" : "s"} replaced, ${res.cloudsAdded} cloud${res.cloudsAdded === 1 ? "" : "s"}, ${res.impact.impactedMarkups.length} impacted takeoff${res.impact.impactedMarkups.length === 1 ? "" : "s"}.`,
+          },
+        ],
+      }));
+      return true;
+    } catch (err) {
+      set((s) => ({
+        addendumBusy: false,
+        entries: [
+          ...s.entries,
+          { id: id(), kind: "error", text: `Addendum ingest failed: ${err instanceof Error ? err.message : String(err)}` },
+        ],
+      }));
+      return false;
+    }
+  },
+  broadcastAddendumToPlanroomAction: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    const rt = doc ? docRegistry.get(doc.id) : undefined;
+    const pdfBytes = get().lastAddendumBytes ?? (rt ? new Uint8Array(rt.pdfBytes) : null);
+    if (!doc || !pdfBytes) {
+      return { ok: false, message: "Open a PDF document first." };
+    }
+    const { publishAddendumToPlanroom } = await import("../engine/ai/addendumSuiteBroadcast");
+    const imp = get().revisionImpact;
+    const res = await publishAddendumToPlanroom({
+      localDocId: doc.id,
+      fileName: doc.name,
+      pdfBytes,
+      addendumName: get().lastAddendumName ?? "Revision Update",
+      impactedCount: imp?.impactedMarkups.length ?? 0,
+      costDelta: imp?.costDelta ?? null,
+    });
+    set((s) => ({ entries: [...s.entries, { id: id(), kind: "status", text: res.message }] }));
+    return res;
+  },
+  broadcastAddendumToRecordAction: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    const imp = get().revisionImpact;
+    if (!doc || !imp) return { ok: false, message: "Run Revision Impact or Ingest Addendum first." };
+    let pkg = get().lastAddendumRecordPkg;
+    if (!pkg && imp.impactedMarkups.length > 0) {
+      const { promoteMarkupsToRecordBundle } = await import("../engine/interop/recordBridge");
+      const sc = sceneOf(useSceneStore.getState(), doc.id);
+      const ids = new Set(imp.impactedMarkups.map((it) => it.markupId));
+      pkg = promoteMarkupsToRecordBundle(
+        sc.markups.filter((m) => ids.has(m.id)),
+        { documentName: doc.name, issueType: "rfi", revision: get().lastAddendumName ?? "current" },
+      );
+    }
+    const { broadcastAddendumToRecord } = await import("../engine/ai/addendumSuiteBroadcast");
+    const collab = useSettingsStore.getState().settings.collab;
+    const serverUrl = collab?.pairedServers?.[0] ?? collab?.rooms?.[0]?.url ?? "";
+    const res = await broadcastAddendumToRecord({
+      serverUrl,
+      workspace: "default",
+      recordPackage: pkg,
+    });
+    set((s) => ({ entries: [...s.entries, { id: id(), kind: "status", text: res.message }] }));
+    return res;
+  },
+  broadcastAddendumToSequenceAction: async () => {
+    const imp = get().revisionImpact;
+    if (!imp) return { ok: false, message: "Run Revision Impact or Ingest Addendum first." };
+    const { broadcastAddendumToSequence } = await import("../engine/ai/addendumSuiteBroadcast");
+    const collab = useSettingsStore.getState().settings.collab;
+    const serverUrl = collab?.pairedServers?.[0] ?? collab?.rooms?.[0]?.url ?? "";
+    const res = await broadcastAddendumToSequence({
+      serverUrl,
+      token: "",
+      roomId: "",
+      sheetId: "",
+      addendumName: get().lastAddendumName ?? "Addendum",
+      impact: imp,
+    });
+    set((s) => ({ entries: [...s.entries, { id: id(), kind: "status", text: res.message }] }));
+    return res;
+  },
+  bimReconcile: null,
+  bimReconcileMd: null,
+  runBimReconcile: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    if (!doc) return 0;
+    const [{ reconcile2dAnd3dTakeoff, formatBimReconcileMarkdown }, { useModel3DStore }, { useCalibrationStore }] =
+      await Promise.all([
+        import("../engine/model3d/bimReconcile2d3d"),
+        import("./model3dStore"),
+        import("./calibrationStore"),
+      ]);
+    const sc = sceneOf(useSceneStore.getState(), doc.id);
+    const calibration = useCalibrationStore.getState().byDoc[doc.id] ?? null;
+    const spaces = useSpacesStore.getState().byDoc[doc.id]?.spaces ?? [];
+    const bimRoots = useModel3DStore.getState().activeRootsByDoc[doc.id] ?? [];
+    const report = reconcile2dAnd3dTakeoff({
+      markups: sc.markups,
+      bimRoots,
+      calibration,
+      spaces,
+    });
+    const md = formatBimReconcileMarkdown(report);
+    set((s) => ({
+      bimReconcile: report,
+      bimReconcileMd: md,
+      entries: [
+        ...s.entries,
+        {
+          id: id(),
+          kind: "status",
+          text: `2D ↔ 3D Reconciliation: ${report.matchedCount} matched, ${report.varianceCount} variance, ${report.bimOnlyCount} BIM-only, ${report.twoDOnlyCount} 2D-only.`,
+        },
+      ],
+    }));
+    return report.rows.length;
+  },
+  clearBimReconcile: () => set({ bimReconcile: null, bimReconcileMd: null }),
+  isolateBimReconcileRow: (rowKey) => {
+    const doc = useDocumentsStore.getState().getActive();
+    const rep = get().bimReconcile;
+    if (!doc || !rep) return { markups: 0, focused3d: false };
+    const row = rep.rows.find((r) => r.key === rowKey);
+    if (!row) return { markups: 0, focused3d: false };
+    if (row.markupIds.length > 0) {
+      const sc = sceneOf(useSceneStore.getState(), doc.id);
+      const firstMk = sc.markups.find((m) => m.id === row.markupIds[0]);
+      if (firstMk && typeof firstMk.page === "number") {
+        useDocumentsStore.getState().setCurrentPage(doc.id, firstMk.page);
+      }
+      useSceneStore.getState().setSelection(doc.id, row.markupIds);
+    }
+    let focused3d = false;
+    if (row.bimNodeIds.length > 0) {
+      useModel3DStore.getState().setPendingFocus({
+        docId: doc.id,
+        elementId: row.bimNodeIds[0],
+        isolate: true,
+      });
+      focused3d = true;
+    }
+    return { markups: row.markupIds.length, focused3d };
+  },
+  exportBimReconcileCsvText: async () => {
+    const rep = get().bimReconcile;
+    if (!rep) return null;
+    const { exportBimReconcileCsv } = await import("../engine/model3d/bimReconcile2d3d");
+    return exportBimReconcileCsv(rep);
+  },
+  exportAiaSovCsvText: async (opts) => {
+    const doc = useDocumentsStore.getState().getActive();
+    if (!doc) return null;
+    const [{ resolveAssemblies, rollupAssemblies }, { computeBidRollup }, { buildAiaG703Schedule, exportAiaG703Csv }, { useCalibrationStore }] =
+      await Promise.all([
+        import("../engine/measure/assemblies"),
+        import("../engine/measure/bidRollup"),
+        import("../engine/measure/bidWorkbook5d"),
+        import("./calibrationStore"),
+      ]);
+    const sc = sceneOf(useSceneStore.getState(), doc.id);
+    const cal = useCalibrationStore.getState().byDoc[doc.id] ?? null;
+    const assemblies = resolveAssemblies(useSettingsStore.getState().settings.takeoffAssemblies);
+    const bom = rollupAssemblies(sc.markups, assemblies, cal);
+    const rollup = computeBidRollup(bom, sc.markups, {
+      groupBy: "csi",
+      overheadPct: 10,
+      profitPct: 5,
+      taxPct: 0,
+      spaces: useSpacesStore.getState().byDoc[doc.id]?.spaces ?? [],
+    });
+    const sov = buildAiaG703Schedule(rollup, {
+      projectTitle: doc.name,
+      ...(opts?.regionalFactor !== undefined ? { regionalFactor: opts.regionalFactor } : {}),
+      ...(opts?.retainagePct !== undefined ? { retainagePct: opts.retainagePct } : {}),
+    });
+    return exportAiaG703Csv(sov);
+  },
+  exportAiaSovXlsxBytes: async (opts) => {
+    const doc = useDocumentsStore.getState().getActive();
+    if (!doc) return null;
+    const [{ resolveAssemblies }, { buildAiaG703Schedule, buildAiaG702G703Xlsx, computeAlternateBidBreakouts }, { useCalibrationStore }] =
+      await Promise.all([
+        import("../engine/measure/assemblies"),
+        import("../engine/measure/bidWorkbook5d"),
+        import("./calibrationStore"),
+      ]);
+    const sc = sceneOf(useSceneStore.getState(), doc.id);
+    const cal = useCalibrationStore.getState().byDoc[doc.id] ?? null;
+    const assemblies = resolveAssemblies(useSettingsStore.getState().settings.takeoffAssemblies);
+    const spaces = useSpacesStore.getState().byDoc[doc.id]?.spaces ?? [];
+    const breakout = computeAlternateBidBreakouts({
+      markups: sc.markups,
+      assemblies,
+      calibration: cal,
+      layers: sc.layers,
+      spaces,
+      overheadPct: 10,
+      profitPct: 5,
+      taxPct: 0,
+    });
+    const sov = buildAiaG703Schedule(breakout.baseRollup, {
+      projectTitle: doc.name,
+      ...(opts?.regionalFactor !== undefined ? { regionalFactor: opts.regionalFactor } : {}),
+      ...(opts?.retainagePct !== undefined ? { retainagePct: opts.retainagePct } : {}),
+    });
+    return buildAiaG702G703Xlsx(sov, {
+      alternates: breakout.alternates.map((a) => ({
+        name: a.name,
+        kind: a.kind,
+        total: a.rollup.grandTotal,
+      })),
+    });
+  },
+  generateScopeProposalInChat: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    if (!doc) return null;
+    const [{ resolveAssemblies, rollupAssemblies }, { computeBidRollup }, { generateScopeClarifications }, { useCalibrationStore }] =
+      await Promise.all([
+        import("../engine/measure/assemblies"),
+        import("../engine/measure/bidRollup"),
+        import("../engine/measure/bidWorkbook5d"),
+        import("./calibrationStore"),
+      ]);
+    const sc = sceneOf(useSceneStore.getState(), doc.id);
+    const cal = useCalibrationStore.getState().byDoc[doc.id] ?? null;
+    const assemblies = resolveAssemblies(useSettingsStore.getState().settings.takeoffAssemblies);
+    const bom = rollupAssemblies(sc.markups, assemblies, cal);
+    const rollup = computeBidRollup(bom, sc.markups, {
+      groupBy: "csi",
+      overheadPct: 10,
+      profitPct: 5,
+      taxPct: 0,
+      spaces: useSpacesStore.getState().byDoc[doc.id]?.spaces ?? [],
+    });
+    const md = generateScopeClarifications({
+      summary: rollup,
+      qaReport: get().preBidQa,
+      bimReconcile: get().bimReconcile,
+      projectTitle: doc.name,
+    });
+    set((s) => ({
+      activeTab: "chat",
+      entries: [...s.entries, { id: id(), kind: "text", text: md }],
+    }));
+    return md;
+  },
+  drawingGraph: null,
+  drawingGraphMd: null,
+  runDrawingGraphQa: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    if (!doc) return 0;
+    const rt = docRegistry.get(doc.id);
+    const [{ buildDrawingKnowledgeGraph, formatDrawingGraphMarkdown }, { useLinksStore }] =
+      await Promise.all([
+        import("../engine/links/drawingGraph"),
+        import("./linksStore"),
+      ]);
+    const pageLabels: string[] = [];
+    const pageRuns: { page: number; runs: import("../engine/render/PdfRenderer").TextRun[] }[] = [];
+    const maxPages = Math.min(doc.pageCount, 40);
+    for (let p = 0; p < maxPages; p++) {
+      pageLabels.push(resolvePageLabel(doc.id, p, rt?.pageLabels));
+      if (rt?.renderer.getPageTextRuns) {
+        const runs = await rt.renderer.getPageTextRuns(p).catch(() => []);
+        pageRuns.push({ page: p, runs });
+      }
+    }
+    const lk = useLinksStore.getState().ofDoc(doc.id);
+    const graph = buildDrawingKnowledgeGraph({
+      pageRuns,
+      pageLabels,
+      pageCount: doc.pageCount,
+      existingLinks: lk.hyperlinks,
+      places: lk.places,
+    });
+    const md = formatDrawingGraphMarkdown(graph);
+    set((s) => ({
+      drawingGraph: graph,
+      drawingGraphMd: md,
+      entries: [
+        ...s.entries,
+        {
+          id: id(),
+          kind: "status",
+          text: `Drawing Graph QA: ${graph.edges.length} cross-sheet links, ${graph.orphanDetailPages.length} orphan detail sheets, ${graph.deadCallouts.length} broken callouts.`,
+        },
+      ],
+    }));
+    return graph.edges.length;
+  },
+  clearDrawingGraphQa: () => set({ drawingGraph: null, drawingGraphMd: null }),
 
   /**
    * Ask the running turn to stop.
@@ -828,6 +2632,9 @@ export function formatTranscriptMarkdown(entries: readonly TranscriptEntry[]): s
         break;
       case "error":
         lines.push(`> **Error:** ${e.text}`, "");
+        break;
+      case "status":
+        lines.push(`- *${e.text}*`, "");
         break;
       case "summary":
         lines.push(`*${e.text}*`, "");

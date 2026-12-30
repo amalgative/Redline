@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { BimRoomInfo } from "../engine/model3d/roomLink";
+import type { BimNode } from "../engine/model3d/tree";
 import {
   DEFAULT_SECTION_STATE,
   type Model3DEntry,
@@ -34,11 +35,14 @@ interface Model3DStoreState {
   byDoc: Record<string, Model3DPersistedState>;
   /** Transient loaded 3D BIM rooms (`IfcSpace` / `.ambd` rooms / storeys) per document. */
   activeRoomsByDoc: Record<string, BimRoomInfo[]>;
+  /** Transient loaded 3D BIM tree roots per document (for 2D ↔ 3D reconciliation). */
+  activeRootsByDoc: Record<string, BimNode[]>;
   /** Transient selected BIM node summary per document (shared with PropertiesPanel & Viewport context menu). */
   selectedNodeByDoc: Record<string, SelectedBimNodeSummary | null>;
   /** Pending 2D -> 3D focus request consumed by Model3DPanel when mounted/loaded. */
   pendingFocus: PendingModel3DFocus | null;
   setActiveRooms: (docId: string, rooms: BimRoomInfo[]) => void;
+  setActiveRoots: (docId: string, roots: BimNode[]) => void;
   setSelectedNode: (docId: string, node: SelectedBimNodeSummary | null) => void;
   setPendingFocus: (req: PendingModel3DFocus | null) => void;
   consumePendingFocus: (docId: string) => PendingModel3DFocus | null;
@@ -75,10 +79,13 @@ function isEmptyEntry(entry: Model3DEntry): boolean {
 export const useModel3DStore = create<Model3DStoreState>((set, get) => ({
   byDoc: {},
   activeRoomsByDoc: {},
+  activeRootsByDoc: {},
   selectedNodeByDoc: {},
   pendingFocus: null,
   setActiveRooms: (docId, rooms) =>
     set((st) => ({ activeRoomsByDoc: { ...st.activeRoomsByDoc, [docId]: rooms } })),
+  setActiveRoots: (docId, roots) =>
+    set((st) => ({ activeRootsByDoc: { ...st.activeRootsByDoc, [docId]: roots } })),
   setSelectedNode: (docId, node) =>
     set((st) => ({ selectedNodeByDoc: { ...st.selectedNodeByDoc, [docId]: node } })),
   setPendingFocus: (pendingFocus) => set({ pendingFocus }),
@@ -135,9 +142,11 @@ export const useModel3DStore = create<Model3DStoreState>((set, get) => ({
   },
   clearDoc: (docId) =>
     set((st) => {
-      if (!st.byDoc[docId]) return st;
+      if (!st.byDoc[docId] && !st.activeRootsByDoc[docId]) return st;
       const next = { ...st.byDoc };
       delete next[docId];
-      return { byDoc: next };
+      const nextRoots = { ...st.activeRootsByDoc };
+      delete nextRoots[docId];
+      return { byDoc: next, activeRootsByDoc: nextRoots };
     }),
 }));

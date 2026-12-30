@@ -561,7 +561,7 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
             className="pnl-linkbtn"
             data-testid="bmk-audit-repair-btn"
             onClick={runRepair}
-            title="Trim titles, remove broken/blank leaf bookmarks, clear out-of-range parent targets, and deduplicate sibling titles"
+            title={tr("bmk.cleanTitle")}
           >
             {tr("bmk.fixIssues")}
           </button>
@@ -569,7 +569,7 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
         <button
           type="button"
           className="pnl-linkbtn"
-          aria-label="Close bookmark audit"
+          aria-label={tr("bmk.closeAuditAria")}
           onClick={() => setAuditReport(null)}
         >
           {tr("bmk.close")}
@@ -625,8 +625,8 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
       <div className="pnl-toolbar">
         <span className="pnl-title">{openStructure.title}</span>
         <span className="spacer" style={{ flex: 1 }} />
-        <button className="tool" onClick={() => setManageOpen(true)} title="Add, edit and delete structures">Manage…</button>
-        <button className="tool" onClick={() => setOpenStructureId(null)} aria-label="Close structure">Close</button>
+        <button className="tool" onClick={() => setManageOpen(true)} title={tr("bmk.editStructuresTitle")}>Manage…</button>
+        <button className="tool" onClick={() => setOpenStructureId(null)} aria-label={tr("bmk.closeStructureAria")}>Close</button>
       </div>
       {openStructure.nodes.length === 0 ? (
         <p className="pnl-note">No items. Use <strong>Manage…</strong> to add some.</p>
@@ -665,26 +665,26 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
   const toolbar = (
     <>
       <div className="pnl-toolbar">
-        <button className="tool" onClick={addBookmark} disabled={!activeDocId} title="Add bookmark on current page">Add</button>
-        <button className="tool" onClick={renameBookmark} disabled={!hasSel} title="Rename selected (F2)">Rename</button>
-        <button className="tool" onClick={() => void deleteBookmark()} disabled={!hasSel} title="Delete selected">Delete</button>
-        <button className="tool" onClick={setDestination} disabled={!hasSel} title="Point at current page">Target</button>
-        <button className="tool" onClick={saveCollapseState} disabled={!outline?.length} title="Save expand/collapse state into document">Save State</button>
+        <button className="tool" onClick={addBookmark} disabled={!activeDocId} title={tr("bmk.addTitle")}>Add</button>
+        <button className="tool" onClick={renameBookmark} disabled={!hasSel} title={tr("bmk.renameTitle")}>Rename</button>
+        <button className="tool" onClick={() => void deleteBookmark()} disabled={!hasSel} title={tr("bmk.deleteTitle")}>Delete</button>
+        <button className="tool" onClick={setDestination} disabled={!hasSel} title={tr("bmk.pointCurrentTitle")}>Target</button>
+        <button className="tool" onClick={saveCollapseState} disabled={!outline?.length} title={tr("bmk.saveOpenStateTitle")}>Save State</button>
         <button
           className="tool"
           data-testid="bm-auto-titleblock"
           disabled={!activeDocId}
-          title="Auto-generate bookmarks from sheet title blocks"
+          title={tr("bmk.autoGenTitle")}
           onClick={() => bus.emit("titleblockWizard:open", undefined)}
         >
           Auto…
         </button>
       </div>
       <div className="pnl-toolbar">
-        <button className="tool" onClick={() => nudge(-1)} disabled={!hasSel} title="Move up">↑</button>
-        <button className="tool" onClick={() => nudge(1)} disabled={!hasSel} title="Move down">↓</button>
-        <button className="tool" onClick={outdent} disabled={!hasSel} title="Outdent">←</button>
-        <button className="tool" onClick={indent} disabled={!hasSel} title="Indent">→</button>
+        <button className="tool" onClick={() => nudge(-1)} disabled={!hasSel} title={tr("bmk.moveUpTitle")}>↑</button>
+        <button className="tool" onClick={() => nudge(1)} disabled={!hasSel} title={tr("bmk.moveDownTitle")}>↓</button>
+        <button className="tool" onClick={outdent} disabled={!hasSel} title={tr("bmk.outdentTitle")}>←</button>
+        <button className="tool" onClick={indent} disabled={!hasSel} title={tr("bmk.indentTitle")}>→</button>
         <button
           className="tool"
           onClick={toggleAllCollapsed}
@@ -699,7 +699,7 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
           data-testid="bmk-audit-btn"
           onClick={runAudit}
           disabled={!activeDocId}
-          title="Audit bookmarks for blank titles, missing targets, out-of-range pages, and duplicates"
+          title={tr("bmk.auditBtnTitle")}
         >
           {tr("bmk.audit")}
         </button>
@@ -711,14 +711,14 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
             setExportMenu({ x: r.left, y: r.bottom + 2 });
           }}
           disabled={!activeDocId}
-          title="Export bookmark outline as Markdown/CSV or generate from page labels"
+          title={tr("bmk.exportMenuTitle")}
         >
           {tr("bmk.export")}
         </button>
         <button
           className="tool"
-          aria-label="Structures"
-          title="Bookmark structures"
+          aria-label={tr("bmk.structuresAria")}
+          title={tr("bmk.structuresTitle")}
           onClick={() => setOpenStructureId((cur) => (cur ? null : structures[0]?.id ?? null))}
           disabled={!structures.length}
         >
@@ -731,8 +731,8 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
             className="pnl-inp"
             type="text"
             value={filter}
-            placeholder="Filter bookmarks…"
-            aria-label="Filter bookmarks"
+            placeholder={tr("bmk.filterPlaceholder")}
+            aria-label={tr("bmk.filterAria")}
             onChange={(e) => setFilter(e.target.value)}
           />
         </div>
@@ -927,7 +927,7 @@ export function BookmarksPanel({ api }: { api: DockviewPanelApi }) {
         className="bmk-panel"
         ref={scrollRef}
         role="tree"
-        aria-label="Bookmarks"
+        aria-label={tr("bmk.bookmarksAria")}
         onKeyDown={onKeyDown}
         onContextMenu={bgMenu.open}
       >

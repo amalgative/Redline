@@ -54,6 +54,8 @@ export type ToolId =
   | "titleblockregion"
   // Transient mode: drag a rectangle around a drawing schedule for Schedule Extractor.
   | "scheduleregion"
+  // Transient mode: drag a rectangle to crop a high-DPI region for the AI Assistant.
+  | "airegion"
   // Transient mode: drag a rectangle to set an unlinked flag's Snapshot View
   // action target (Feature_list.md §1635). Creates no markup.
   | "snapshotregion"

@@ -353,6 +353,167 @@ pub fn match_template(image: &Gray, template: &Gray, opts: &MatchOptions) -> Vec
     kept
 }
 
+/// Match multiple symbol templates against one page raster, sharing the image's
+/// coarse pyramid + integral tables and running templates in parallel via
+/// `std::thread::scope`.
+pub fn match_templates_batch(
+    image: &Gray,
+    templates: &[Gray],
+    opts: &MatchOptions,
+) -> Vec<Vec<Match>> {
+    if templates.is_empty() {
+        return Vec::new();
+    }
+    let threshold = threshold_for(opts.sensitivity);
+    let limit = opts.limit.unwrap_or(2000);
+    let max_candidates = opts.max_candidates.unwrap_or(3000);
+    let angles: &[f64] = if opts.rotations { &ROTATIONS } else { &[0.0] };
+
+    // Build shared pyramid levels once across all templates.
+    let mut pyramid: HashMap<usize, (Gray, Integral)> = HashMap::new();
+    for tpl_base in templates {
+        for &angle in angles {
+            let tpl = rotate_template(tpl_base, angle);
+            if tpl.width > image.width || tpl.height > image.height {
+                continue;
+            }
+            let cap = (tpl.width.min(tpl.height) / 4).max(1);
+            let factor = opts.coarse.unwrap_or(4).min(cap).max(1);
+            pyramid.entry(factor).or_insert_with(|| {
+                let img = downsample(image, factor);
+                let ii = integral_image(&img);
+                (img, ii)
+            });
+        }
+    }
+
+    let match_one = |template: &Gray| -> Vec<Match> {
+        let mut out = Vec::<Match>::new();
+        for &angle in angles {
+            let tpl = rotate_template(template, angle);
+            if tpl.width > image.width || tpl.height > image.height {
+                continue;
+            }
+            let (ft_mean, ft_sd) = stats(&tpl);
+            if ft_sd < FLAT_SD {
+                continue;
+            }
+            let cap = (tpl.width.min(tpl.height) / 4).max(1);
+            let factor = opts.coarse.unwrap_or(4).min(cap).max(1);
+            let Some((small_img, ii)) = pyramid.get(&factor) else { continue };
+            let small_tpl = center_template(&downsample(&tpl, factor));
+            if small_tpl.width > small_img.width || small_tpl.height > small_img.height {
+                continue;
+            }
+            let coarse_cut = threshold - 0.2;
+            let mut cands = Vec::<(usize, usize, f64)>::new();
+            for y in 0..=(small_img.height - small_tpl.height) {
+                for x in 0..=(small_img.width - small_tpl.width) {
+                    let s = zncc_integral(small_img, ii, &small_tpl, x, y);
+                    if s >= coarse_cut {
+                        cands.push((x, y, s));
+                    }
+                }
+            }
+            if cands.len() > max_candidates {
+                cands.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
+                cands.truncate(max_candidates);
+            }
+            let fi = factor as isize;
+            for (cx, cy, _) in cands {
+                let (mut best, mut bx, mut by) = (-1.0_f64, 0_usize, 0_usize);
+                let x0 = (cx * factor) as isize;
+                let y0 = (cy * factor) as isize;
+                for dy in -fi..=fi {
+                    for dx in -fi..=fi {
+                        let s = zncc_at(image, &tpl, ft_mean, ft_sd, x0 + dx, y0 + dy);
+                        if s > best {
+                            best = s;
+                            bx = (x0 + dx) as usize;
+                            by = (y0 + dy) as usize;
+                        }
+                    }
+                }
+                if best >= threshold {
+                    out.push(Match {
+                        x: bx,
+                        y: by,
+                        width: tpl.width,
+                        height: tpl.height,
+                        score: best,
+                        rotation: angle,
+                    });
+                }
+            }
+        }
+        let mut kept = suppress_overlaps(out, 0.3);
+        kept.truncate(limit);
+        kept
+    };
+
+    let threads = raw_ipc::thread_count(templates.len(), 1);
+    if threads > 1 && image.width * image.height >= 16_384 {
+        let chunk_size = (templates.len() + threads - 1) / threads;
+        let parts: Vec<Vec<Vec<Match>>> = std::thread::scope(|s| {
+            let handles: Vec<_> = templates
+                .chunks(chunk_size)
+                .map(|chunk| s.spawn(move || chunk.iter().map(match_one).collect::<Vec<_>>()))
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap_or_default()).collect()
+        });
+        parts.into_iter().flatten().collect()
+    } else {
+        templates.iter().map(match_one).collect()
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BatchTemplateSpec {
+    width: usize,
+    height: usize,
+    byte_len: usize,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MatchBatchHeader {
+    img_width: usize,
+    img_height: usize,
+    img_byte_len: usize,
+    templates: Vec<BatchTemplateSpec>,
+    options: MatchOptions,
+}
+
+#[tauri::command]
+pub fn search_visual_match_batch(req: Request<'_>) -> Result<Vec<Vec<Match>>, String> {
+    let body = raw_ipc::raw_body(&req)?;
+    let meta: MatchBatchHeader = raw_ipc::header_json(&req, "x-opts")?;
+    if meta.img_byte_len > body.len() {
+        return Err(format!("visual match batch payload truncated: {} > {}", meta.img_byte_len, body.len()));
+    }
+    let image = Gray {
+        data: raw_ipc::decode_f32_le_bytes(&body[..meta.img_byte_len], meta.img_width * meta.img_height)?,
+        width: meta.img_width,
+        height: meta.img_height,
+    };
+    let mut offset = meta.img_byte_len;
+    let mut templates = Vec::with_capacity(meta.templates.len());
+    for spec in &meta.templates {
+        let end = offset.checked_add(spec.byte_len).ok_or("template offset overflow")?;
+        if end > body.len() {
+            return Err(format!("template slice out of bounds: {end} > {}", body.len()));
+        }
+        templates.push(Gray {
+            data: raw_ipc::decode_f32_le_bytes(&body[offset..end], spec.width * spec.height)?,
+            width: spec.width,
+            height: spec.height,
+        });
+        offset = end;
+    }
+    Ok(match_templates_batch(&image, &templates, &meta.options))
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct MatchHeader {
@@ -425,5 +586,34 @@ mod tests {
             &MatchOptions { sensitivity: 0.5, rotations: false, coarse: None, limit: None, max_candidates: None },
         );
         assert!(hits.is_empty());
+    }
+
+    #[test]
+    fn match_templates_batch_matches_single_template_results() {
+        let mut img = Gray { data: vec![255.0; 128 * 128], width: 128, height: 128 };
+        let mut tpl1 = Gray { data: vec![255.0; 16 * 16], width: 16, height: 16 };
+        draw_cross(&mut tpl1, 0, 0);
+        draw_cross(&mut img, 12, 16);
+        draw_cross(&mut img, 72, 64);
+
+        let mut tpl2 = Gray { data: vec![255.0; 16 * 16], width: 16, height: 16 };
+        for i in 3..13 {
+            tpl2.data[3 * 16 + i] = 0.0;
+            tpl2.data[12 * 16 + i] = 0.0;
+            tpl2.data[i * 16 + 3] = 0.0;
+            tpl2.data[i * 16 + 12] = 0.0;
+            img.data[(20 + 3) * 128 + (80 + i)] = 0.0;
+            img.data[(20 + 12) * 128 + (80 + i)] = 0.0;
+            img.data[(20 + i) * 128 + (80 + 3)] = 0.0;
+            img.data[(20 + i) * 128 + (80 + 12)] = 0.0;
+        }
+
+        let opts = MatchOptions { sensitivity: 0.9, rotations: false, coarse: Some(2), limit: Some(100), max_candidates: Some(500) };
+        let batch = match_templates_batch(&img, &[tpl1.clone(), tpl2.clone()], &opts);
+        assert_eq!(batch.len(), 2);
+        assert_eq!(batch[0], match_template(&img, &tpl1, &opts));
+        assert_eq!(batch[1], match_template(&img, &tpl2, &opts));
+        assert_eq!(batch[0].len(), 2);
+        assert_eq!(batch[1].len(), 1);
     }
 }

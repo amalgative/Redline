@@ -6,6 +6,7 @@ import {
   type CollabState,
 } from "../ipc/collabClient";
 import { createCollabSync, animationFrames, sceneStoreBridge, type CollabSync } from "../ipc/collabSync";
+import { clearCollabQueue, loadCollabQueue } from "../ipc/collabQueueStore";
 import {
   createPresenceSender,
   rosterFrom,
@@ -118,6 +119,7 @@ let sync: CollabSync | null = null;
 let presence: PresenceSender | null = null;
 let stopSync: (() => void) | null = null;
 let basePresence: Presence = { name: "", color: "" } as Presence;
+let lastPresence: Partial<Presence> = {};
 
 /**
  * Leave the room.
@@ -150,6 +152,7 @@ export function connectCollab(room: CollabRoom, doc: string): void {
     name: room.identity.trim() === "" ? "Anonymous" : room.identity.trim(),
     color: colorForClient(clientId),
   } as Presence;
+  lastPresence = {};
 
   /**
    * ## ⚠⚠⚠ THE WIRE'S DOCUMENT IDENTITY COMES FROM THE ROOM, NOT FROM THE APP
@@ -175,6 +178,16 @@ export function connectCollab(room: CollabRoom, doc: string): void {
   const httpServer = room.url.trim().replace(/^ws/i, "http");
   const vouchedIdentity = sessionForServer(httpServer)?.identity ?? "";
   const effectiveIdentity = room.identity.trim() || vouchedIdentity;
+  let flushAfterFirstFrame = false;
+  let everJoined = false;
+  const queueKey = `standalone:${room.url.trim()}:${room.room.trim()}`;
+  const afterFirstFrame = () => {
+    if (!flushAfterFirstFrame) return;
+    flushAfterFirstFrame = false;
+    everJoined = true;
+    if (s.flush()) void clearCollabQueue(queueKey);
+  };
+
   const c = createCollabClient(
     {
       url: room.url.trim(),
@@ -190,20 +203,20 @@ export function connectCollab(room: CollabRoom, doc: string): void {
     {
       onStateChange: (st) => {
         useCollabStore.setState({ state: st });
-        /* ⚠ Anything queued while the socket was down goes out on rejoin —
-           `collabSync.flush` keeps a refused batch rather than dropping it, and
-           this is the caller that batch was waiting for. */
-        if (st.phase === "joined") sync?.flush();
+        /* Flush queued ops only AFTER the join's first server frame (welcome/delta)
+           is applied so local edits never race ahead of server state reconciliation. */
+        if (st.phase === "joined") flushAfterFirstFrame = true;
       },
       onFrame: (frame) => {
         if (frame.t === "welcome") {
-          const report = s.applyWelcome(frame);
+          const report = s.applyWelcome(frame, everJoined || s.queued() > 0 ? { keepQueue: true } : {});
           useCollabStore.setState({ displaced: report.displaced, peers: rosterFrom(frame, clientId) });
         } else if (frame.t === "op") {
           s.applyOps(frame);
         } else if (frame.t === "presence") {
           useCollabStore.setState({ peers: rosterFrom(frame, clientId) });
         }
+        afterFirstFrame();
       },
     },
   );
@@ -217,12 +230,31 @@ export function connectCollab(room: CollabRoom, doc: string): void {
     now: () => Date.now(),
   });
   useCollabStore.setState({ docId: doc, displaced: [] });
-  c.connect();
+  lastPresence = {};
+  void loadCollabQueue(queueKey)
+    .then((persisted) => {
+      if (sync !== s) return;
+      if (persisted?.ops.length) {
+        s.hydrateQueue(persisted.ops, persisted.lamport);
+      }
+    })
+    .finally(() => {
+      if (sync === s) c.connect();
+    });
 }
 
 /** Where the pointer is, for the presence channel. ⚠ Throttled downstream. */
 export function reportPresence(p: Partial<Presence>): void {
-  presence?.update({ ...basePresence, ...p } as Presence);
+  const prev = lastPresence;
+  const pageChanged = p.page !== undefined && prev.page !== undefined && p.page !== prev.page;
+  // Preserve active selection on pointer moves, but drop stale cursor on page turn.
+  const next: Partial<Presence> = {
+    ...(pageChanged ? {} : prev.cursor ? { cursor: prev.cursor } : {}),
+    ...(prev.selection ? { selection: prev.selection } : {}),
+    ...p,
+  };
+  lastPresence = next;
+  presence?.update({ ...basePresence, ...next } as Presence);
 }
 
 /**

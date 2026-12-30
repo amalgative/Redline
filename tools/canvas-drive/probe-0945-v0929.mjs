@@ -14,7 +14,7 @@ import { open } from "./drive.mjs";
 const d = await open({ expandMarkups: true });
 const { page } = d;
 await page.setViewportSize({ width: 1440, height: 900 });
-await page.waitForTimeout(700);
+await page.locator('[data-testid="sb-page-size"]').waitFor({ state: "visible", timeout: 10000 });
 
 /* ── 1. Seed 3 markups for Markups List checks ────────────────────────────── */
 await page.evaluate(async () => {
@@ -70,27 +70,25 @@ await page.evaluate(async () => {
     height: 60,
   });
 });
-await page.waitForTimeout(300);
+await page.locator('tr[data-markup-id="v29-m1"]').waitFor({ state: "visible", timeout: 5000 });
 
 /* ── 2. StatusBar clickable Page Size -> Page Setup dialog ────────────────── */
 const pageSizeBtn = page.locator('[data-testid="sb-page-size"]');
 d.check(await pageSizeBtn.isVisible(), "StatusBar clickable Page Size button is visible");
 await pageSizeBtn.click();
-await page.waitForTimeout(250);
 const pageSetupDialog = page.locator('[role="dialog"][aria-label="Page Setup"]');
-await pageSetupDialog.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
+await pageSetupDialog.waitFor({ state: "visible", timeout: 10000 }).catch(() => {});
 d.check(await pageSetupDialog.isVisible(), "Clicking StatusBar Page Size opens Page Setup dialog");
 await page.keyboard.press("Escape");
-await pageSetupDialog.waitFor({ state: "hidden", timeout: 3000 }).catch(() => {});
-await page.waitForTimeout(150);
+await pageSetupDialog.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
 
 /* ── 3. Markups List inline column/formula editor ─────────────────────────── */
 await page.locator('button[aria-label="Choose columns"]').first().click();
-await page.waitForTimeout(150);
+await page.locator(".mk-cols-menu").first().waitFor({ state: "visible", timeout: 5000 });
 const newColBtn = page.locator(".mk-cols-menu button").filter({ hasText: /New column|\+ Add|Add column/i }).first();
 if (await newColBtn.isVisible().catch(() => false)) {
   await newColBtn.click();
-  await page.waitForTimeout(120);
+  await page.locator('input[aria-label="New column name"]').waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 }
 const colNameInp = page.locator('input[aria-label="New column name"]');
 if (await colNameInp.isVisible().catch(() => false)) {
@@ -100,26 +98,26 @@ if (await colNameInp.isVisible().catch(() => false)) {
     await d.pickSelect(typeSel, /^Number$/i).catch(() => {});
   }
   await page.locator(".mk-cols-menu button").filter({ hasText: /^Add$/i }).first().click();
-  await page.waitForTimeout(200);
+  await page.locator(".mk-table thead th").filter({ hasText: "Unit Cost" }).first().waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 }
 await page.keyboard.press("Escape");
-await page.waitForTimeout(150);
+await page.locator(".mk-cols-menu").waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
 
 const unitColHeader = page.locator(".mk-table thead th").filter({ hasText: "Unit Cost" }).first();
 const colCreated = await unitColHeader.isVisible().catch(() => false);
 d.check(colCreated, "Custom column 'Unit Cost' added to Markups List");
 if (colCreated) {
   await unitColHeader.click({ button: "right" });
-  await page.waitForTimeout(150);
   const editItem = page.locator(".pnl-menu button, [role='menuitem']").filter({ hasText: /Edit Column/i }).first();
+  await editItem.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
   d.check(await editItem.isVisible(), "Custom column context menu offers Edit Column / Formula…");
   await editItem.click();
-  await page.waitForTimeout(150);
   const colEditor = page.locator('[data-testid="mk-col-editor"]');
+  await colEditor.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
   d.check(await colEditor.isVisible(), "Inline mk-col-editor bar opens");
   await colEditor.locator('input[type="text"]').first().fill("Unit Price");
   await colEditor.getByRole("button", { name: /^Save$/i }).click();
-  await page.waitForTimeout(150);
+  await page.locator(".mk-table thead th").filter({ hasText: "Unit Price" }).first().waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
   d.check(
     await page.locator(".mk-table thead th").filter({ hasText: "Unit Price" }).first().isVisible(),
     "Saving mk-col-editor updates column header to 'Unit Price'",
@@ -128,10 +126,17 @@ if (colCreated) {
 
 /* ── 4. Keyboard ArrowDown + Space toggle + batch Fill/Opacity/Check ──────── */
 await page.locator('tr[data-markup-id="v29-m1"]').click();
-await page.waitForTimeout(120);
 await page.locator(".mk-list").focus();
 await page.keyboard.press("ArrowDown");
-await page.waitForTimeout(120);
+await page.waitForFunction(
+  () => {
+    const docId = window.__amed?.documents?.getState()?.activeDocId;
+    const sel = docId ? window.__amed?.scene?.getState()?.scenes[docId]?.selection ?? [] : [];
+    return sel.includes("v29-m2");
+  },
+  undefined,
+  { timeout: 5000 },
+).catch(() => {});
 const selAfterDown = await page.evaluate(async () => {
   const { useDocumentsStore } = await import("/src/state/documentsStore.ts");
   const { useSceneStore } = await import("/src/state/sceneStore.ts");
@@ -141,7 +146,14 @@ const selAfterDown = await page.evaluate(async () => {
 d.check(selAfterDown.includes("v29-m2"), `ArrowDown advances Markups List selection to v29-m2 (${JSON.stringify(selAfterDown)})`);
 
 await page.keyboard.press("Space");
-await page.waitForTimeout(120);
+await page.waitForFunction(
+  () => {
+    const docId = window.__amed?.documents?.getState()?.activeDocId;
+    return docId ? window.__amed?.scene?.getState()?.scenes[docId]?.markups?.find((m) => m.id === "v29-m2")?.checked === true : false;
+  },
+  undefined,
+  { timeout: 5000 },
+).catch(() => {});
 const checkedAfterSpace = await page.evaluate(async () => {
   const { useDocumentsStore } = await import("/src/state/documentsStore.ts");
   const { useSceneStore } = await import("/src/state/sceneStore.ts");
@@ -156,13 +168,21 @@ await page.evaluate(async () => {
   const docId = useDocumentsStore.getState().activeDocId;
   useSceneStore.getState().setSelection(docId, ["v29-m1", "v29-m2"]);
 });
-await page.waitForTimeout(200);
 const batchBar = page.locator('[data-testid="mk-batch-edit-bar"]');
+await batchBar.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 d.check(await batchBar.isVisible(), "Multi-select batch edit bar is visible");
 d.check(await page.locator('[data-testid="mk-batch-fill-color"]').isVisible(), "Batch Fill Color control is visible");
 d.check(await page.locator('[data-testid="mk-batch-opacity"]').isVisible(), "Batch Opacity control is visible");
 await page.locator('[data-testid="mk-batch-uncheck"]').click();
-await page.waitForTimeout(150);
+await page.waitForFunction(
+  () => {
+    const docId = window.__amed?.documents?.getState()?.activeDocId;
+    const ms = docId ? window.__amed?.scene?.getState()?.scenes[docId]?.markups ?? [] : [];
+    return ms.filter((m) => m.id === "v29-m1" || m.id === "v29-m2").every((m) => !m.checked);
+  },
+  undefined,
+  { timeout: 5000 },
+).catch(() => {});
 const uncheckedBatch = await page.evaluate(async () => {
   const { useDocumentsStore } = await import("/src/state/documentsStore.ts");
   const { useSceneStore } = await import("/src/state/sceneStore.ts");
@@ -174,28 +194,26 @@ d.check(uncheckedBatch === true, "Batch Uncheck clears checked flag on selected 
 
 /* ── 5. AccessibilityDialog: add H1 & H3 -> verify /T, /Pg & heading jump ─── */
 await page.locator(".menubar button").filter({ hasText: /^Document$/ }).first().click();
-await page.waitForTimeout(150);
+await page.locator(".menu-dropdown").first().waitFor({ state: "visible", timeout: 5000 });
 await page.locator('[role="menuitem"], .mb-item').filter({ hasText: /Accessibility…/ }).first().click();
-await page.waitForTimeout(350);
 const a11yModal = page.locator('[data-testid="a11y-tag-tree"]');
-await a11yModal.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
+await a11yModal.waitFor({ state: "visible", timeout: 10000 }).catch(() => {});
 d.check(await a11yModal.isVisible(), "AccessibilityDialog structure tag tree section opens");
 await d.pickSelect(page.locator('[data-testid="a11y-tag-add-role"]'), "/H1");
 await page.locator('[data-testid="a11y-tag-add-title"]').fill("Cover");
 await page.locator('[data-testid="a11y-tag-add-btn"]').click();
-await page.waitForTimeout(300);
+await page.locator('[data-testid="a11y-tag-title-0"]').waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 await d.pickSelect(page.locator('[data-testid="a11y-tag-add-role"]'), "/H3");
 await page.locator('[data-testid="a11y-tag-add-title"]').fill("Skipped");
 await page.locator('[data-testid="a11y-tag-add-btn"]').click();
-await page.waitForTimeout(300);
+const jumpBtn = page.locator('[data-testid="a11y-heading-jump"]');
+await jumpBtn.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 d.check(await page.locator('[data-testid="a11y-tag-title-0"]').isVisible(), "Inline /T title input renders on structure tag row");
 d.check(await page.locator('[data-testid="a11y-tag-page-0"]').isVisible(), "Clickable /Pg badge button renders on newly added tag row");
-const jumpBtn = page.locator('[data-testid="a11y-heading-jump"]');
 d.check(await jumpBtn.isVisible(), "a11y-heading-jump button appears on skipped H1->H3 heading warning");
 await jumpBtn.click();
-await page.waitForTimeout(150);
 await page.keyboard.press("Escape");
-await page.waitForTimeout(200);
+await a11yModal.waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
 
 /* ── 6. FormsPanel: /CO cyclic calculation reference warning + auto-sort ──── */
 await page.evaluate(async () => {
@@ -219,13 +237,12 @@ await page.evaluate(async () => {
   bytes = await setCalculationOrder(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), ["CalcA", "CalcB"]);
   await replaceDocumentBytes(docId, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
 });
-await page.waitForTimeout(300);
 d.check(await d.openPanel("Forms"), "Forms panel opens");
-await page.waitForTimeout(350);
 const coSection = page.locator('[data-testid="forms-calc-order"]');
+await coSection.waitFor({ state: "visible", timeout: 10000 }).catch(() => {});
 d.check(await coSection.isVisible(), "FormsPanel /CO section is visible");
 await coSection.locator("button").first().click();
-await page.waitForTimeout(250);
+await page.locator('[data-testid="forms-calc-cycles"]').waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 d.check(await page.locator('[data-testid="forms-calc-cycles"]').isVisible(), "FormsPanel /CO shows circular calculation reference warning");
 d.check(await page.locator('[data-testid="forms-calc-autosort"]').isVisible(), "FormsPanel /CO renders Sort by Dependencies button");
 

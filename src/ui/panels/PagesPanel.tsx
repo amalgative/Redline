@@ -750,9 +750,9 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
 
   return (
     <div ref={wrapRef} className={`pages-panel-wrap pages-panel-wrap--${orientation}`}>
-      <div className="pages-toolbar" role="toolbar" aria-label="Page actions">
+      <div className="pages-toolbar" role="toolbar" aria-label={tr("pages.actionsAria")}>
         <Tooltip content="Insert blank page" placement="bottom">
-          <button className="pages-tool-btn" onClick={insertBlank} aria-label="Insert blank page">
+          <button className="pages-tool-btn" onClick={insertBlank} aria-label={tr("pages.insertBlankAria")}>
             <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
               <rect x="3" y="1.5" width="8" height="11" fill="none" stroke="currentColor" strokeWidth="1.2" />
               <line x1="10.5" y1="10.5" x2="14.5" y2="14.5" stroke="currentColor" strokeWidth="1.2" />
@@ -762,7 +762,7 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
           </button>
         </Tooltip>
         <Tooltip content={selIdx.length > 1 ? `Rotate ${selIdx.length} pages 90° CW` : "Rotate 90° CW"} placement="bottom">
-          <button className="pages-tool-btn" onClick={rotatePage} aria-label="Rotate page 90°">
+          <button className="pages-tool-btn" onClick={rotatePage} aria-label={tr("pages.rotateAria")}>
             <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
               <path
                 d="M12.5 5.5a5 5 0 1 0 1 3"
@@ -776,7 +776,7 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
           </button>
         </Tooltip>
         <Tooltip content="Insert from PDF…" placement="bottom">
-          <button className="pages-tool-btn" onClick={insertExternal} aria-label="Insert from PDF">
+          <button className="pages-tool-btn" onClick={insertExternal} aria-label={tr("pages.insertPdfAria")}>
             <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
               <rect x="2.5" y="1.5" width="7" height="10" fill="none" stroke="currentColor" strokeWidth="1.2" />
               <line x1="12" y1="6" x2="12" y2="13.5" stroke="currentColor" strokeWidth="1.2" />
@@ -789,7 +789,7 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
           <button
             className="pages-tool-btn pages-tool-danger"
             onClick={deletePage}
-            aria-label="Delete page"
+            aria-label={tr("pages.deleteAria")}
             aria-disabled={!canDelete}
             disabled={!canDelete}
           >
@@ -804,7 +804,7 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
           <button
             className="pages-tool-btn pages-tool-menu"
             onClick={openPagesMenu}
-            aria-label="Pages menu"
+            aria-label={tr("pages.menuAria")}
             aria-haspopup="menu"
           >
             <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
@@ -816,7 +816,7 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
         </Tooltip>
       </div>
       {availableDisciplines.length > 0 && (
-        <div className="mk-chip-bar" data-testid="pages-discipline-chips" role="group" aria-label="Filter pages by discipline">
+        <div className="mk-chip-bar" data-testid="pages-discipline-chips" role="group" aria-label={tr("pages.filterDisciplineAria")}>
           <button
             type="button"
             className={`ai-chip${!disciplineFilter ? " ai-chip--active" : ""}`}
@@ -839,13 +839,13 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
       {selIdx.length > 1 && (
         <div className="pnl-toolbar" data-testid="pages-batch-bar">
           <span className="pnl-count">{selIdx.length} selected</span>
-          <button type="button" className="tool" onClick={rotatePage} title="Rotate selected pages 90° clockwise">
+          <button type="button" className="tool" onClick={rotatePage} title={tr("pages.rotateSelectedTitle")}>
             {tr("pages.rotate")}
           </button>
-          <button type="button" className="tool" onClick={() => shell.numberPages()} title="Renumber selected pages">
+          <button type="button" className="tool" onClick={() => shell.numberPages()} title={tr("pages.renumberTitle")}>
             {tr("pages.renumber")}
           </button>
-          <button type="button" className="tool" onClick={() => shell.extractPages()} title="Extract selected pages">
+          <button type="button" className="tool" onClick={() => shell.extractPages()} title={tr("pages.extractTitle")}>
             {tr("pages.extract")}
           </button>
           <button type="button" className="tool" disabled={!canDelete} onClick={deletePage} title={canDelete ? "Delete selected pages" : "Document must keep at least 1 page"}>
@@ -1027,7 +1027,7 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
                         <span
                           className="pg-ocr-badge"
                           data-testid={`page-txt-badge-${index}`}
-                          title="Searchable OCR text layer added"
+                          title={tr("pages.ocrAddedTitle")}
                         >
                           TXT
                         </span>
@@ -1086,7 +1086,7 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
                     className="page-insert-after"
                     onClick={() => insertBlankAt(index + 1)}
                     aria-label={`Insert blank page after page ${label}`}
-                    title="Insert blank page"
+                    title={tr("pages.insertBlankTitle")}
                   >
                     <span className="page-insert-plus">+</span>
                   </button>
@@ -1103,8 +1103,8 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
           className="pages-size-btn"
           onClick={() => setThumbSize(thumbW - STEP)}
           disabled={thumbW <= PAGES_THUMB_MIN}
-          aria-label="Smaller thumbnails"
-          title="Smaller"
+          aria-label={tr("pages.smallerThumbsAria")}
+          title={tr("pages.smallerTitle")}
         >
           <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
             <rect x="5" y="5" width="6" height="6" fill="currentColor" />
@@ -1117,14 +1117,14 @@ export function PagesPanel({ api }: { api: DockviewPanelApi }) {
           max={PAGES_THUMB_MAX}
           value={thumbW}
           onChange={(e) => setThumbSize(Number(e.target.value))}
-          aria-label="Thumbnail size"
+          aria-label={tr("pages.thumbSizeAria")}
         />
         <button
           className="pages-size-btn"
           onClick={() => setThumbSize(thumbW + STEP)}
           disabled={thumbW >= PAGES_THUMB_MAX}
-          aria-label="Larger thumbnails"
-          title="Larger"
+          aria-label={tr("pages.largerThumbsAria")}
+          title={tr("pages.largerTitle")}
         >
           <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
             <rect x="2" y="2" width="12" height="12" fill="currentColor" />

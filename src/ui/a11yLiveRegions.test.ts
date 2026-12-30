@@ -14,7 +14,7 @@ test("primary workspace landmarks and ARIA live regions are wired", () => {
   assert.match(app, /<main className="stage" aria-label="Document workspace">/);
 
   const statusBar = read("src/ui/StatusBar.tsx");
-  assert.match(statusBar, /<footer className="statusbar" aria-label="Status bar" ref=\{footerRef\}>/);
+  assert.match(statusBar, /<footer className="statusbar" aria-label=\{t\("sb\.statusBarAria"\)\} ref=\{footerRef\}>/);
   const srLiveMatch = statusBar.match(/data-testid="status-sr-live"[\s\S]*?<\/span>/);
   assert.ok(srLiveMatch, "StatusBar must expose status-sr-live screen-reader region");
   assert.match(statusBar, /role="status"\s+aria-live="polite"\s+aria-atomic="true"\s+data-testid="status-sr-live"/);

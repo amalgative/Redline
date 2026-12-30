@@ -1,9 +1,9 @@
 /**
- * Signed organization audit-log export (`Track F4`).
+ * Hash-chained organization audit-log export (`Track F4`).
  *
  * Normalizes Plan Room, Huddle, and Cloud organization audit records into a
- * SHA-256 hash-chained bundle (`amalgative.audit-log.v1`) with JSON, CSV, and
- * tamper-evident PDF summary exports.
+ * canonical JSON SHA-256 hash-chained bundle (`amalgative.audit-log.v1`) with
+ * JSON, formula-safe CSV, and wrapped PDF summary exports.
  */
 
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
@@ -38,9 +38,42 @@ async function sha256Hex(text: string): Promise<string> {
 }
 
 function csvCell(val: string): string {
-  const s = String(val ?? "");
+  let s = String(val ?? "");
+  // Neutralize spreadsheet formula injection (`=`, `+`, `-`, `@`, tab, CR).
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
   if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
   return s;
+}
+
+function canonicalAuditPayload(prevHash: string, r: Omit<OrgAuditRecord, "entryHash">): string {
+  return JSON.stringify([prevHash, r.ts, r.source, r.actor, r.action, r.detail]);
+}
+
+function wrapTextLines(text: string, maxChars: number): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [""];
+  const lines: string[] = [];
+  let cur = "";
+  for (const w of words) {
+    if (!cur) {
+      cur = w.length > maxChars ? w.slice(0, maxChars) : w;
+      let rem = w.length > maxChars ? w.slice(maxChars) : "";
+      while (rem.length > 0) {
+        lines.push(cur);
+        cur = rem.slice(0, maxChars);
+        rem = rem.slice(maxChars);
+      }
+      continue;
+    }
+    if (cur.length + 1 + w.length <= maxChars) {
+      cur += ` ${w}`;
+    } else {
+      lines.push(cur);
+      cur = w;
+    }
+  }
+  if (cur) lines.push(cur);
+  return lines;
 }
 
 export async function buildSignedAuditBundle(
@@ -52,7 +85,7 @@ export async function buildSignedAuditBundle(
   let prevHash = "0".repeat(64);
   const entries: OrgAuditRecord[] = [];
   for (const r of sorted) {
-    const payload = `${prevHash}|${r.ts}|${r.source}|${r.actor}|${r.action}|${r.detail}`;
+    const payload = canonicalAuditPayload(prevHash, r);
     const entryHash = await sha256Hex(payload);
     entries.push({ ...r, entryHash });
     prevHash = entryHash;
@@ -72,7 +105,7 @@ export async function verifyAuditBundleHashChain(bundle: SignedAuditBundle): Pro
   if (bundle.entryCount !== bundle.entries.length) return false;
   let prevHash = "0".repeat(64);
   for (const r of bundle.entries) {
-    const payload = `${prevHash}|${r.ts}|${r.source}|${r.actor}|${r.action}|${r.detail}`;
+    const payload = canonicalAuditPayload(prevHash, r);
     const expected = await sha256Hex(payload);
     if (r.entryHash !== expected) return false;
     prevHash = expected;
@@ -110,7 +143,7 @@ export async function buildSignedAuditReportPdf(bundle: SignedAuditBundle): Prom
   let page = doc.addPage([pageW, pageH]);
   let y = pageH - margin;
 
-  page.drawText(winAnsiSafe("Amalgative Organization Audit Log"), {
+  page.drawText(winAnsiSafe("Amalgative Organization Audit Log (Hash-Chained)"), {
     x: margin,
     y,
     size: 16,
@@ -125,7 +158,7 @@ export async function buildSignedAuditReportPdf(bundle: SignedAuditBundle): Prom
     { x: margin, y, size: 9, font, color: rgb(0.3, 0.3, 0.35) },
   );
   y -= 14;
-  page.drawText(winAnsiSafe(`SHA-256 Chain Root: ${bundle.chainRootSha256}`), {
+  page.drawText(winAnsiSafe(`SHA-256 Chain Root (unkeyed): ${bundle.chainRootSha256}`), {
     x: margin,
     y,
     size: 8,
@@ -135,16 +168,28 @@ export async function buildSignedAuditReportPdf(bundle: SignedAuditBundle): Prom
   y -= 22;
 
   for (const e of bundle.entries) {
-    if (y < margin + 36) {
+    const headLines = wrapTextLines(
+      `${new Date(e.ts).toISOString()}  [${e.source.toUpperCase()}]  ${e.actor}  —  ${e.action}`,
+      100,
+    );
+    const detailLines = wrapTextLines(
+      `${e.detail || "—"}   (sha256: ${(e.entryHash ?? "").slice(0, 16)}…)`,
+      112,
+    );
+    const needed = headLines.length * 11 + detailLines.length * 10 + 6;
+    if (y < margin + needed) {
       page = doc.addPage([pageW, pageH]);
       y = pageH - margin;
     }
-    const line1 = `${new Date(e.ts).toISOString()}  [${e.source.toUpperCase()}]  ${e.actor}  —  ${e.action}`;
-    page.drawText(winAnsiSafe(line1.slice(0, 105)), { x: margin, y, size: 8.5, font: bold, color: rgb(0.1, 0.1, 0.12) });
-    y -= 11;
-    const detail = `${e.detail || "—"}   (sha256: ${(e.entryHash ?? "").slice(0, 16)}…)`;
-    page.drawText(winAnsiSafe(detail.slice(0, 118)), { x: margin + 8, y, size: 7.5, font, color: rgb(0.35, 0.35, 0.4) });
-    y -= 14;
+    for (const ln of headLines) {
+      page.drawText(winAnsiSafe(ln), { x: margin, y, size: 8.5, font: bold, color: rgb(0.1, 0.1, 0.12) });
+      y -= 11;
+    }
+    for (const ln of detailLines) {
+      page.drawText(winAnsiSafe(ln), { x: margin + 8, y, size: 7.5, font, color: rgb(0.35, 0.35, 0.4) });
+      y -= 10;
+    }
+    y -= 4;
   }
 
   return doc.save();

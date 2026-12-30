@@ -1,6 +1,8 @@
-# Build the Linux bundles — AppImage, .deb and .rpm, with the OCR sidecar and bundled
-# licences — sign the AppImage, and on a release tag publish them to that tag's GitHub
-# Release with the Linux update feed.
+# Build the Linux bundles (x86_64 and aarch64) — AppImage, .deb, .rpm, Arch
+# .pkg.tar.zst, and Flatpak .flatpak, with the OCR sidecar and bundled licences
+# — sign each AppImage, verify all formats on each architecture, and on a
+# release tag publish both architectures to that tag's GitHub Release with their
+# Linux update feeds.
 
 name: linux bundles
 
@@ -19,10 +21,22 @@ permissions:
 
 jobs:
   build:
-    name: build AppImage, deb, rpm
+    name: build AppImage, deb, rpm, flatpak, arch (${{ matrix.arch }})
     if: github.repository == 'amalgative/Redline' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-22.04
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            deb_arch: amd64
+            target: x86_64-unknown-linux-gnu
+            runner: ubuntu-22.04
+          - arch: aarch64
+            deb_arch: arm64
+            target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
 
     steps:
       - uses: actions/checkout@v5
@@ -41,20 +55,22 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             src-tauri/target
-          key: cargo-linux-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}
-          restore-keys: cargo-linux-${{ runner.os }}-
+          key: cargo-linux-${{ matrix.arch }}-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: cargo-linux-${{ matrix.arch }}-${{ runner.os }}-
 
       - name: System dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev \
-            build-essential file patchelf rpm \
+            build-essential file patchelf rpm zstd flatpak flatpak-builder dpkg-dev createrepo-c \
             tesseract-ocr tesseract-ocr-eng
 
       - run: npm ci
 
       - name: Stage and verify the OCR sidecar
+        env:
+          AMED_TARGET_TRIPLE: ${{ matrix.target }}
         run: npm run ocr:sidecar
 
       - name: Stage OCR library licence texts for .deb and .rpm
@@ -65,6 +81,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
+          set -euo pipefail
           if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
             echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not a repository secret." \
                  "The bundles are still built and uploaded; only the updater signature is missing."
@@ -72,18 +89,31 @@ jobs:
           elif [ -z "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" ]; then
             unset TAURI_SIGNING_PRIVATE_KEY_PASSWORD
           fi
-          npm run tauri build -- --config src-tauri/tauri.ocr.conf.json --config src-tauri/tauri.ocr.linux.conf.json
+          rustup target add "${{ matrix.target }}"
+          npm run tauri build -- --target "${{ matrix.target }}" --config src-tauri/tauri.ocr.conf.json --config src-tauri/tauri.ocr.linux.conf.json
+
+      - name: Build Arch (.pkg.tar.zst) and Flatpak (.flatpak) bundles
+        run: |
+          set -euo pipefail
+          bundle="src-tauri/target/${{ matrix.target }}/release/bundle"
+          app=$(ls "$bundle/appimage/"*.AppImage | head -1)
+          ver=$(node -p "require('./version.json').version")
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub org.gnome.Platform//47 org.gnome.Sdk//47
+          bash src-tauri/linux/build-arch.sh "$app" "$ver" "${{ matrix.arch }}" "$bundle/arch"
+          bash src-tauri/linux/build-flatpak.sh "$app" "$ver" "${{ matrix.arch }}" "$bundle/flatpak"
 
       - name: What was produced
         if: always()
         run: |
-          find src-tauri/target/release/bundle -maxdepth 2 -type f \
-            \( -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' -o -name '*.sig' \) \
+          bundle="src-tauri/target/${{ matrix.target }}/release/bundle"
+          find "$bundle" -maxdepth 2 -type f \
+            \( -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' -o -name '*.flatpak' -o -name '*.sig' \) \
             -printf '  %10s  %p\n' | sort -k2 || true
-          if ! ls src-tauri/target/release/bundle/appimage/*.AppImage >/dev/null 2>&1; then
-            echo "::error::no AppImage was produced"
-          elif ! ls src-tauri/target/release/bundle/appimage/*.AppImage.sig >/dev/null 2>&1; then
-            echo "::warning::the AppImage is UNSIGNED — the updater will refuse it"
+          if ! ls "$bundle/appimage/"*.AppImage >/dev/null 2>&1; then
+            echo "::error::no ${{ matrix.arch }} AppImage was produced"
+          elif ! ls "$bundle/appimage/"*.AppImage.sig >/dev/null 2>&1; then
+            echo "::warning::the ${{ matrix.arch }} AppImage is UNSIGNED — the updater will refuse it"
           fi
 
       - name: Purge the runner's Tesseract so nothing can mask the bundle
@@ -102,7 +132,7 @@ jobs:
         run: |
           set -euo pipefail
           product=$(node -p "require('./src-tauri/tauri.conf.json').productName")
-          deb=$(ls src-tauri/target/release/bundle/deb/*.deb | head -1)
+          deb=$(ls "src-tauri/target/${{ matrix.target }}/release/bundle/deb/"*.deb | head -1)
           root="$RUNNER_TEMP/deb-root"
           dpkg-deb -x "$deb" "$root"
           res="$root/usr/lib/$product"
@@ -122,7 +152,7 @@ jobs:
         run: |
           set -euo pipefail
           product=$(node -p "require('./src-tauri/tauri.conf.json').productName")
-          app=$(ls src-tauri/target/release/bundle/appimage/*.AppImage | head -1)
+          app=$(ls "src-tauri/target/${{ matrix.target }}/release/bundle/appimage/"*.AppImage | head -1)
           cd "$RUNNER_TEMP"
           chmod +x "$GITHUB_WORKSPACE/$app"
           "$GITHUB_WORKSPACE/$app" --appimage-extract > /dev/null
@@ -134,32 +164,45 @@ jobs:
           env -i PATH=/usr/bin:/bin TESSDATA_PREFIX="$res/tessdata" squashfs-root/usr/bin/tesseract --list-langs > langs-appimage.txt 2>&1
           grep -qx 'eng' langs-appimage.txt
 
-      - name: Verify .rpm manifest carries OCR sidecar and licences
+      - name: Verify .rpm, Arch, and Flatpak bundles
         run: |
           set -euo pipefail
           product=$(node -p "require('./src-tauri/tauri.conf.json').productName")
-          rpmf=$(ls src-tauri/target/release/bundle/rpm/*.rpm | head -1)
+          bundle="src-tauri/target/${{ matrix.target }}/release/bundle"
+          rpmf=$(ls "$bundle/rpm/"*.rpm | head -1)
           rpm -qlp "$rpmf" > "$RUNNER_TEMP/rpm-files.txt"
           for want in "/usr/bin/tesseract" "/usr/lib/$product/tessdata/eng.traineddata" "/usr/lib/$product/tessdata/configs/tsv" "/usr/lib/$product/licences/INDEX.tsv"; do
             grep -qxF "$want" "$RUNNER_TEMP/rpm-files.txt"
           done
+          archpkg=$(ls "$bundle/arch/"*.pkg.tar.zst | head -1)
+          tar --zstd -tf "$archpkg" | grep -q '^\.PKGINFO$'
+          tar --zstd -tf "$archpkg" | grep -q '^usr/bin/amalgative-redline$'
+          fp=$(ls "$bundle/flatpak/"*.flatpak | head -1)
+          test -s "$fp"
+          ver=$(node -p "require('./version.json').version")
+          bash src-tauri/linux/build-repo-site.sh "$bundle" "$RUNNER_TEMP/repo-site" "$ver"
+          test -s "$RUNNER_TEMP/repo-site/apt/Packages.gz"
+          test -s "$RUNNER_TEMP/repo-site/apt/Release"
+          test -s "$RUNNER_TEMP/repo-site/rpm/repodata/repomd.xml"
 
       - name: Upload the bundles
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: amalgative-redline-linux
+          name: amalgative-redline-linux-${{ matrix.arch }}
           if-no-files-found: error
           path: |
-            src-tauri/target/release/bundle/appimage/*.AppImage
-            src-tauri/target/release/bundle/appimage/*.AppImage.sig
-            src-tauri/target/release/bundle/deb/*.deb
-            src-tauri/target/release/bundle/rpm/*.rpm
+            src-tauri/target/${{ matrix.target }}/release/bundle/appimage/*.AppImage
+            src-tauri/target/${{ matrix.target }}/release/bundle/appimage/*.AppImage.sig
+            src-tauri/target/${{ matrix.target }}/release/bundle/deb/*.deb
+            src-tauri/target/${{ matrix.target }}/release/bundle/rpm/*.rpm
+            src-tauri/target/${{ matrix.target }}/release/bundle/arch/*.pkg.tar.zst
+            src-tauri/target/${{ matrix.target }}/release/bundle/flatpak/*.flatpak
 
       - name: Upload what the publish reads
         uses: actions/upload-artifact@v7
         with:
-          name: publish-inputs-linux
+          name: publish-inputs-linux-${{ matrix.arch }}
           if-no-files-found: error
           path: src/version.ts
 
@@ -187,12 +230,17 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: amalgative-redline-linux
+          name: amalgative-redline-linux-x86_64
           path: src-tauri/target/release/bundle
 
       - uses: actions/download-artifact@v8
         with:
-          name: publish-inputs-linux
+          name: amalgative-redline-linux-aarch64
+          path: src-tauri/target/release/bundle
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: publish-inputs-linux-x86_64
           path: src
 
       - run: node tools/publish.mjs --dry-run

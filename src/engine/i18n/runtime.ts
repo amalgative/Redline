@@ -2,9 +2,10 @@
  * Lightweight runtime i18n loader.
  *
  * English (`en`) is bundled eagerly via `enMessages.ts`, `extraEnMessages.ts`,
- * and `waveEnMessages.ts` so cold startups avoid parsing all 19 non-English
- * locale packs. Non-English packs are fetched on demand via dynamic `import("./i18n")`
- * and cached in memory; subscribers re-render immediately once loaded.
+ * and `waveEnMessages.ts` so cold startups avoid parsing any non-English locale
+ * pack. Non-English packs are fetched individually on demand from
+ * `./bundles/<locale>.ts` (~25 kB each instead of one ~470 kB bundle) and cached
+ * in memory; subscribers re-render immediately once loaded.
  */
 import {
   EN_ALL_MESSAGES,
@@ -36,8 +37,31 @@ const loadedPacks: Partial<Record<SupportedLocale, Record<MessageKey, string>>> 
   en: EN_ALL_MESSAGES as Record<MessageKey, string>,
 };
 
-let allLoaded = false;
-let loadPromise: Promise<void> | null = null;
+type PackModule = { default: Record<MessageKey, string> };
+
+const LOCALE_LOADERS: Record<Exclude<SupportedLocale, "en">, () => Promise<PackModule>> = {
+  es: () => import("./bundles/es"),
+  fr: () => import("./bundles/fr"),
+  de: () => import("./bundles/de"),
+  ja: () => import("./bundles/ja"),
+  pt: () => import("./bundles/pt"),
+  "zh-CN": () => import("./bundles/zh-CN"),
+  "zh-TW": () => import("./bundles/zh-TW"),
+  ko: () => import("./bundles/ko"),
+  it: () => import("./bundles/it"),
+  nl: () => import("./bundles/nl"),
+  pl: () => import("./bundles/pl"),
+  ar: () => import("./bundles/ar"),
+  sv: () => import("./bundles/sv"),
+  no: () => import("./bundles/no"),
+  da: () => import("./bundles/da"),
+  tr: () => import("./bundles/tr"),
+  vi: () => import("./bundles/vi"),
+  hi: () => import("./bundles/hi"),
+  he: () => import("./bundles/he"),
+};
+
+const inflight = new Map<SupportedLocale, Promise<void>>();
 let loadVersion = 0;
 const listeners = new Set<() => void>();
 
@@ -52,22 +76,28 @@ export function getLocalePackVersion(): number {
   return loadVersion;
 }
 
-/** Dynamically load the non-English locale packs once if `locale !== "en"`. */
+/** Dynamically load a single non-English locale pack on demand if `locale !== "en"`. */
 export function ensureLocaleLoaded(locale: SupportedLocale): Promise<void> {
-  if (locale === "en" || allLoaded || loadedPacks[locale]) {
+  if (locale === "en" || loadedPacks[locale]) {
     return Promise.resolve();
   }
-  if (!loadPromise) {
-    loadPromise = import("./i18n").then((mod) => {
-      for (const loc of SUPPORTED_LOCALES) {
-        loadedPacks[loc] = mod.MESSAGES[loc];
-      }
-      allLoaded = true;
+  const existing = inflight.get(locale);
+  if (existing) return existing;
+  const loader = LOCALE_LOADERS[locale];
+  if (!loader) return Promise.resolve();
+  const promise = loader()
+    .then((mod) => {
+      loadedPacks[locale] = mod.default;
+      inflight.delete(locale);
       loadVersion += 1;
       for (const fn of listeners) fn();
+    })
+    .catch((err) => {
+      inflight.delete(locale);
+      throw err;
     });
-  }
-  return loadPromise;
+  inflight.set(locale, promise);
+  return promise;
 }
 
 /** Synchronous lookup against cached packs (falls back to English and triggers lazy load). */

@@ -19,6 +19,117 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.48 R — 2026-12-30
+### Added
+
+- **Full Cross-Platform Release Matrix (macOS Apple Silicon/Intel, Windows x64/ARM64, Linux x64/ARM64 incl. Flatpak & Arch) & Release Highlights**:
+  - **Linux x64 & ARM64 (`AppImage`, `.deb`, `.rpm`, `Flatpak`, `Arch`) & APT/DNF Repo Builder**: Expanded `.github/workflows/linux.yml` to build and verify native `x86_64` and `aarch64` bundles, added `src-tauri/linux/com.amalgative.redline.yml`, `build-flatpak.sh`, `build-arch.sh`, and `build-repo-site.sh` (optionally GPG-signed APT & DNF repository generator across `amd64`/`arm64` and `x86_64`/`aarch64`), and taught `src-tauri/src/updater.rs` to classify Flatpak `/app/` installs as package-managed.
+  - **Windows ARM64 (`aarch64-pc-windows-msvc`)**: Expanded `.github/workflows/windows.yml` to build, sign, and verify native Windows ARM64 NSIS `.exe` installers alongside Windows x64 `.exe` and `.msi`, with `windows-aarch64.json` and `linux-aarch64.json` Tauri updater feeds in `tools/publish.mjs`.
+  - **Release-Agnostic Highlights & Docs Sync**: Added `tools/releaseHighlights.mjs` (`npm run release:highlights`) to extract concise top-level highlights from `CHANGELOG.md` into GitHub Release notes alongside direct documentation links while keeping the main product webpage release-agnostic.
+- **5D CSV Unit-Rate Book UI, Bid Alternate Bulk-Tagging & Cross-Panel Alignment**:
+  - Added **Export 5D Rates CSV** and `.csv`/`.amrates.json` unit-rate book import in **Settings ▸ Tools ▸ Assemblies** (`AssembliesSettings.tsx`) and an undoable **Bid Scope / Alternate** (`Base Bid`, `Alt 1–3`, `Deduct Alt 1`, `Option A`) selector in the AI Takeoff Bulk-Tag bar (`AiPanel.tsx`, `aiPanelStore.ts`, 20-locale i18n).
+  - Swept button heights and inline style overrides across `Model3DPanel.tsx`, `CollabPanel.tsx`, `LinksPanel.tsx`, and `SetsPanel.tsx`, verified by `probe-cross-panel-alignment.mjs` across `1440×900` and `1024×720` in Dark & Light themes.
+- **Competitive Leapfrog Polish & 5D/Suite Wave (Tracks 1–4 + UI Alignment)**:
+  - **Track 1 — Startup Bundle Headroom, Lint Gates & 3-Zone UI Card Alignment**: Lazy-loaded `MenuBar` and `StatusBar` in `App.tsx` (trimming `index-*.js` from `399.94 kB` to `284.34 kB`), cleared all `inlineOverridesClass`, `classNames`, and `panelWiring` lint findings across `AiPanel.tsx`, `AiMarkdown.tsx`, `LinksPanel.tsx`, `SearchPanel.tsx`, and `DetailPeekOverlay.tsx`, and unified every AI Takeoff/QA card onto a crisp 3-zone layout (full-width `.pnl-subhead` header with right-aligned `×` dismiss, equal-column `.pnl-btnrow` grids with matched button heights, and horizontally scrollable tables).
+  - **Track 2 — Interactive Auto-Room Canvas Preview, Implicit Callout Hover Peek & 2D/3D Isolate**: Painted live translucent Auto-Room preview polygons and hovered room badges on the canvas, added **Merge Checked** adjacent room polygon merging (`mergeAutoRoomProposals`), enabled zero-setup implicit Drawing Graph callout hover peeks with 2.2× regional `Place` zoom in `DetailPeekOverlay.tsx`, and wired clickable **Isolate** buttons on 2D/3D BIM Reconciliation categories.
+  - **Track 3 — 5D Multi-Tab Formula-Driven AIA G702/G703 `.xlsx`, Alternates & CSV Rate Books**: Added 3-sheet formula-driven OOXML workbook export (`buildAiaG702G703Xlsx` — `G702 Summary`, `G703 Continuation`, `5D Cost Split` with live `=SUM(...)` and cross-sheet formulas, wired to **G702/G703 .xlsx** and `redline-cli sov --xlsx`), Base Bid vs. Add/Deduct Alternate breakouts (`computeAlternateBidBreakouts`), and CSV Labor/Material/Equipment/Sub unit-rate book import/export (`unitRates.ts`).
+  - **Track 4 — Closed-Loop Suite Broadcast**: Added `addendumSuiteBroadcast.ts` and aligned **Plan Room**, **Record RFIs**, and **Sequence** 1-click broadcast buttons in the Revision & Addendum card to publish slip-sheeted addendum PDFs, push Record RFI promotions, and queue Sequence handoffs.
+- **Competitive Leapfrog Wave (Tracks 1–6)**:
+  - **Track 1 — Full-Floor Auto-Room, Auto-Wall & Auto-Crop Legend Symbols**: Added single-pass O(W×H) floor-plan room segmentation (`autoRoomSegment.ts` + Rust `dynamic_fill::measure_segment_rooms` with `std::thread::scope` parallel boundary tracing), room auto-naming + Spaces/Floor Area/Wall LF artifact builder with doorway opening deduction (`autoRoomRun.ts`), and 1-click **Auto-Crop Icons** for parsed Legend Auto-Count queues (`legendAutoCrop.ts`).
+  - **Track 2 — One-Click Addendum Autopilot**: Added `addendumAutopilot.ts` chaining `/PageLabels` sheet matching, `slipSheetDocument` (`keepSuperseded`, `preserveMarkups`, `autoCloudDiffs`), `analyzeRevisionTakeoffImpact`, Change-Order CSV export, and Amalgative Record issue promotion, wired to **Ingest Addendum…** in `AiPanel.tsx`.
+  - **Track 3 — 2D ↔ 3D BIM Quantity Reconciliation & 5D Estimator Bid Workbook**: Added `bimReconcile2d3d.ts` (matching 2D takeoffs against loaded 3D IFC/BIM trees with matched/variance/3D-only/2D-only reporting and `Model3DPanel.tsx` **Reconcile 2D** button) plus `bidWorkbook5d.ts` (5D CSI MasterFormat Labor/Material/Equipment/Sub **AIA G703 SOV CSV** export and grounded **Scope Clarifications & Exclusions** generator).
+  - **Track 4 — Giant-Sheet Speed & Multi-Threaded Rust Batch**: Added bounded 64 MB LRU adjacent & linked-sheet idle base-raster prefetch cache (`sheetPrefetchCache.ts`) plus parallel Rust `visual_match::search_visual_match_batch` (shared coarse pyramid + `std::thread::scope` multi-template matching wired into `runMultiSymbolVisualSearch`).
+  - **Track 5 — Live Drawing Knowledge Graph & Hover Detail Peek**: Added `drawingGraph.ts` (cross-sheet callout graph, inbound back-references, orphan detail sheets, and dead callout audit), lazy-loaded `DetailPeekOverlay.tsx` floating hover preview on `jumpPage` hyperlinks, **Referenced by** back-ref pills in `LinksPanel.tsx`, and **Drawing Knowledge Graph** QA card in `AiPanel.tsx`.
+  - **Track 6 — Conductor/MCP VDC Actions & Headless CLI**: Registered `takeoff.autoRooms`, `takeoff.reconcileBim`, `takeoff.exportSov`, and `qa.drawingGraph` on the Conductor/MCP bridge (`vdcActions.ts`), added headless VDC pipeline engine (`vdcPipeline.ts`), and shipped `tools/redline-cli.ts` (`npm run cli -- qa|sov|slip-sheet|pipeline`).
+- **Dual-Arch macOS CI (`arm64` + Intel `x86_64`)**:
+  - Updated `.github/workflows/macos.yml` to build and verify native Apple Silicon (`macos-15`, `aarch64-apple-darwin`) and Intel (`macos-15-intel`, `x86_64-apple-darwin`) `.dmg` and signed `.app.tar.gz` updater bundles with relocated Tesseract OCR sidecars.
+- **20-Locale `Model3DPanel` View Gizmo & Toolbar Strings (`WAVE_0955_MESSAGES`)**:
+  - Localized the `Model3DPanel` View/Inspect headings, camera/projection/grid/measure/section/hide buttons, and view-gizmo tooltips across all 20 supported languages.
+- **3-Way Draft ↔ Redline ↔ Sequence BCF 3.0 Drift Coverage**:
+  - Added a direct Redline → Sequence BCF 3.0 JSON compatibility test to `src/engine/model3d/bcf.test.ts` alongside Draft round-trip checks.
+- **20-Locale `SearchPanel`, `FlagsPanel` & `DigitalIds` Strings (`WAVE_0956_MESSAGES`)**:
+  - Localized 45 primary placeholders, ARIA labels, and toolbar tooltips (15 each across Search, Flags/Punch, and Digital IDs) across all 20 supported languages.
+- **20-Locale `FlagsPanel`, `DigitalIds` & `MarkupsListPanel` Completion (`WAVE_0957_MESSAGES`)**:
+  - Localized 41 additional strings across all 20 supported languages (clearing all remaining hardcoded `title`/`aria-label`/`placeholder` attributes in `FlagsPanel.tsx` and `DigitalIds.tsx` down to `0`, plus the top 10 in `MarkupsListPanel.tsx`).
+- **20-Locale `Model3DPanel`, `SearchPanel` & `MarkupsListPanel` Cleanup (`WAVE_0958_MESSAGES`)**:
+  - Localized 77 remaining strings across all 20 supported languages, bringing `Model3DPanel.tsx`, `SearchPanel.tsx`, and `MarkupsListPanel.tsx` (alongside `FlagsPanel.tsx` and `DigitalIds.tsx`) down to `0` hardcoded `title`/`aria-label`/`placeholder` attributes.
+- **20-Locale `BookmarksPanel`, `AiPanel`, `PagesPanel` & `CollabPanel` Cleanup (`WAVE_0959`)**:
+  - Localized 72 remaining strings across all 20 supported languages (`BookmarksPanel` 21, `AiPanel` 18, `PagesPanel` 17, `CollabPanel` 16), bringing the top 9 UI panels down to `0` hardcoded `title`/`aria-label`/`placeholder` attributes.
+- **20-Locale `ViewportOverlays`, `StatusBar`, Dialogs & Panels (`WAVE_0960` / `WAVE_0961`)**:
+  - Localized 139 unique keys (142 attribute sites) across all 20 supported languages, clearing `ViewportOverlays.tsx` (42), `StatusBar.tsx` (33), `BatchDialog.tsx` (21), `CustomTakeoffToolDialog.tsx` (16), `MySignatures.tsx` (15), and `SpacesPanel.tsx` (15) down to `0` hardcoded `title`/`aria-label`/`placeholder` attributes (top **15** UI panels/chrome/dialogs now at `0`).
+- **AI-Assisted Takeoff & AI Panel Wave 1**:
+  - Added the `takeoffAssistant` agent profile (`measure.setScale`, `measure.setRegionScale`, `measure.draw`, `space.create`, `markup.draw`/`modify`, `layer.create`/`assign`, with every mutation gated behind `ApprovalDialog`).
+  - Added offline **Schedule ↔ Takeoff Reconciliation** (`takeoffReconcile.ts`), **Scale Sanity Check** (`scaleSanityCheck.ts` comparing declared title-block scales against active calibration), **Clickable Sheet & `#markup:<id>` Citations** (`aiCitations.ts` + `AiMarkdown.tsx`), **Context Token / Image Meter** (`contextMeter.ts`), **Compact Tool-Call History Memory** (`aiHistory.ts`), and **Vision Crop Verify Prompt Builder** (`buildAutoCountVisionPrompt` in `autoCountProposal.ts`).
+- **AI-Assisted Takeoff & AI Panel Wave 2**:
+  - Added **Legend → Takeoff Tool Mapping** (`legendTakeoffMap.ts`), offline **Bid / Estimate Breakdown** (`bidQueryHelper.ts`, wired as **Bid Breakdown** in `AiPanel.tsx`), and **Markdown Table → CSV** export (`markdownTableCsv.ts`, with spreadsheet formula escaping).
+  - Wired **Vision Crop Verify** (`autoCountCrop.ts` + `SearchPanel.tsx`) to attach reference and borderline candidate crop images from rendered canvases during auto-count review.
+  - Added **AbortSignal** in-flight cancel in `runtime.ts` / `aiHostRegistry.ts` / `browserHost.ts` so clicking **Stop** aborts active browser HTTP streams immediately without retry delays.
+  - Added one-click **CSV** export and **Pin to Room** (when connected to a Plan Room) actions on AI transcript entries.
+- **AI-Assisted Takeoff & AI Panel Wave 3**:
+  - Added cancellable **Multi-Sheet Batch Prompt Runner** (`batchSheetPrompt.ts`, wired as **Batch All Sheets** inside Saved Prompts in `AiPanel.tsx`).
+  - Added **Dynamic Fill Space Auto-Naming** helper (`spaceAutoName.ts`, scoring room codes/labels inside closed polygons while ignoring dimensions).
+  - Wired **Legend → Tools** chip in `AiPanel.tsx` to build a legend extraction prompt or parse JSON tool proposals from the latest reply.
+- **AI-Assisted Takeoff Wave 4 & AI Panel Usability Overhaul**:
+  - Wired **Dynamic Fill space auto-naming** (`spaceAutoName.ts` + `App.tsx`) using enclosed sheet room labels with case-insensitive collision deduplication and fallback numbering.
+  - Added desktop Rust stream cancellation (`ai_cancel_request` in `src-tauri/src/ai/mod.rs` / `src-tauri/src/lib.rs`) wired to `AbortSignal` in `src/engine/ai/tauriHost.ts` so clicking **Stop** aborts in-flight desktop HTTP streams immediately.
+  - Added interactive **Legend → My Tools** checklist card in `AiPanel.tsx` / `aiPanelStore.ts` to review and add extracted legend tools into a deduplicated `"Legend Takeoff"` My Tools section.
+  - Overhauled AI Panel usability: separated Context vs. Takeoff action rows, added offline Bid Breakdown controls (Group By + Waste %), dismissible inline Scale Sanity warning, live citation feedback for both matched and missing sheet/markup targets, vertical-stacked transcript entries with wrapping actions, scrollable card layout preserving narrow-viewport composer visibility, 20-locale `WAVE_0962` localization (`0` hardcoded attributes in `AiPanel.tsx`), and Playwright usability probe (`tools/canvas-drive/probe-ai-takeoff-usability.mjs`).
+- **AI Panel Part 1 UI Overhaul (`Chat | Takeoff | QA`)**:
+  - Rendered GFM pipe tables in `AiMarkdown.tsx` as horizontally scrollable `.pnl-table` HTML `<table>` elements with alignment, right-aligned numeric cells, and clickable sheet/`#markup:` citations inside table cells (`markdownTableCsv.ts`).
+  - Split the AI Assistant panel into 3 sub-tabs (**Chat** / **Takeoff** / **QA**), reclaiming vertical space in Chat while giving offline Takeoff tools (Sheet Scale, Schedule ↔ Takeoff Reconcile, Bid Breakdown, Legend → My Tools) and QA tools (Spec vs. Drawing Cross-Check, Saved Prompts, Batch All Sheets) dedicated workspaces.
+  - Added 1-click **Apply Detected Scale** (`measure.setScale` through the conductor) on the Sheet Scale card, auto-cleared stale scale notices on doc/page switch, replaced the tall unconfigured wall with a compact **Offline** banner offering **Open Takeoff**, collapsed Context chips behind a toggle pill paired with **Attach Sheet**, and decluttered transcript entries with compact `status` receipts, table-only **CSV** export, and an expandable **Actions ▾** strip (`WAVE_0963` localized across all 20 languages).
+- **AI-Assisted Takeoff Part 2 (Wave 5)**:
+  - Added **Marquee Region Capture (`Crop Region → AI`)**: new `airegion` picker tool wired through `Viewport`, `bus` (`ai:regionPicked`), and `pageRegionSnapshotDataUrl` (`computeCropPixelRect` high-DPI white-backed crop) with compact single-line thumbnail preview and **Crop Detail** shortcut inside Assemblies.
+  - Added **Set-Wide Multi-Sheet Scale Audit & Batch Auto-Calibrate** (`auditSheetScales`, `formatScaleAuditMarkdown`, **Audit All** / **Apply** / **Apply All** dispatching `measure.setScale` per sheet, green `OK` badges and clickable sheet jump).
+  - Added **Wall-Type / Spec → Parametric Assembly Builder & Offline Auto-Assigner** (`assemblyProposal.ts` with tolerant JSON parsing, `validateAssemblyFormula` fallback sanitization, user-keyword priority matching, **Save to Library**, and conductor-routed `markup.modify` **Auto-Assign**).
+  - Added **Pre-Bid Takeoff QA Checklist** (`preBidTakeoffQa.ts` — 100% offline checks for uncalibrated/mismatched/N.T.S. scales, duplicate counts/overlapping takeoffs, empty or partial Spaces, zero-depth volume/slab markups, unassigned assemblies, and schedule shortages with severity pills, real `<table>`, `#markup:` citations, and CSV export), localized across all 20 languages (`WAVE_0964`).
+- **AI-Assisted Takeoff Part 2 (Wave 6 — Complete)**:
+  - Added **Addendum / Revision Takeoff Impact & Change-Order Delta** (`revisionTakeoffImpact.ts` intersecting Compare/revision/addendum clouds against placed takeoff markups, computing live vs. saved-baseline or cross-doc quantity and direct-cost deltas, with **Save Baseline**, **Select Impacted**, **Draft CO**, real `<table>`, and CSV export).
+  - Added **Legend → Batch Auto-Count → Vision Verify Loop** (`legendAutoCountLoop.ts`, queuing confirmed `count` legend tools for symbol sampling via `airegion` → `captureVisualTemplatePatch`, multi-sheet `runMultiSymbolVisualSearch`, optional Vision Verify filtering, and one-undo `AddMarkupsCommand` placement).
+  - Added **Click-to-Select-All & Bulk-Tagging Bar** in the Takeoff tab (group select chips on Bid Breakdown and Pre-Bid QA findings, plus an inline **Selected (N)** bar assigning Assembly, Status, and/or Layer through the conductor), localized across all 20 languages (`WAVE_0965`).
+
+### Changed
+
+- **Per-Locale Lazy i18n Bundles (`engine-i18n-locales` `470.0 kB` → `24–40 kB` per locale)**:
+  - Split the 19 non-English locale packs into `src/engine/i18n/bundles/<locale>.ts` so switching language downloads only the selected locale pack (`24–40 kB`, e.g., `de` **`26 kB`** — **`-94.5%`**) instead of all 19 together.
+- **Hardened Top Fixed-Sleep Playwright Probes**:
+  - Replaced fixed `waitForTimeout` sleeps in `probe-0942-chrome-field-rails.mjs`, `probe-palettes.mjs`, `probe-0945-v0929.mjs`, `probe-0941-phase-uw.mjs`, `probe-stitching.mjs`, `probe-precision.mjs`, `probe-continuous.mjs`, `probe-markupviews.mjs`, `probe-markupmenus.mjs`, `probe-tools.mjs`, `probe-registersurfaces.mjs`, `probe-spellcheck.mjs`, `probe-pageorigin.mjs`, `probe-0947-bim-collab-mklist.mjs`, `probe-startscreen.mjs`, `probe-pageorigin-rotated.mjs`, `probe-markuplabels.mjs`, `probe-editparagraph.mjs`, `probe-0928-wave.mjs`, `probe-0911-features.mjs`, `probe-0920-features.mjs`, `probe-0944-phase-yz-chrome.mjs`, and `probe-0919-features.mjs` with deterministic Playwright waits.
+- **Settings & Plan Room Cold-Path Lazy Splits**:
+  - Lazy-loaded `AssembliesSettings`, `AiSettingsTab`, `McpSettingsTab`, `DocusignSettings`, `ShortcutsSettings`, `ServerAccountSection`, and `StorageSettingsTab` inside `SettingsPanel.tsx` (`121.09 kB` → **`84.81 kB`**, **`-30.0%`**).
+  - Lazy-loaded `PlanroomJoinDialogs`, `PlanroomFileDialogs`, `PlanroomShareDialog`, and `PlanroomHuddleDialog` inside `PlanroomView.tsx` (`93.39 kB` → **`48.14 kB`**, **`-48.5%`**).
+- **Collab Cold-Path Splits & Audit/Offline Performance**:
+  - Extracted `huddlesDialogStore.ts` and `planroomDialogStore.ts` so `CollabPanel.tsx` (`54.59 kB`) lazy-loads `HuddlesPanel` (`65.06 kB`) and `PlanroomView` (`93.39 kB`).
+  - Added lazy dynamic-import wrappers (`editImageRunLazy.ts`, `editVectorRunLazy.ts`) in `Viewport.tsx` and `ViewportOverlays.tsx`.
+  - Replaced full `PDFDocument.load()` page-count checks during offline folder packing and Jobsite Offline Pack (`PlanroomView.tsx`) with open-doc lookup and a lightweight `/Pages` `/Count` byte scan (`fastPdfPageCount`).
+  - Paginated full server-side Huddle and Plan Room chat history (`before` cursor, up to 20 pages) when exporting the Organization Audit Log in `CollabPanel.tsx`.
+- **Cold-Path Lazy Splits (`PromptedStampDialog` & `ServerAccountSection`)**:
+  - Lazy-loaded `PromptedStampDialog` (`2.6K`) in `Viewport.tsx` (`ViewportPanel` `223.51 → 221.87 kB`) and `ServerAccountSection` (`12K`) in `CollabPanel.tsx`.
+- **Multi-Server `My Spaces` & Deferred Blob Revoke**:
+  - Added a server selector for `My Spaces` when signed into multiple Amalgative Servers so opening a space targets the server it came from; surfaced `.amproj` parse errors; deferred `URL.revokeObjectURL` in `CollabPanel.tsx` and `PlanroomView.tsx` web downloads so slow browsers finish reading exported blobs.
+- **Collaboration Panel & Audit Export Hardening**:
+  - Collapsed the Project Hub inbox section by default so the `Huddles | Plan Room | Review | Server` tabs stay immediately visible; switched `auditLogExport.ts` to canonical JSON SHA-256 hash chaining, CSV formula-injection escaping, wrapped PDF lines, and an honest "Hash-Chained" report label; added `role="log"` / `role="status"` `aria-live="polite"` regions to chat, audit export status, and offline sync indicator.
+- **Startup Bundle Trim (`index-*.js` `446.08 kB` → `397.40 kB`, `-48.68 kB`)**:
+  - Decoupled the `.amed` version-store cache into a zero-dependency leaf (`src/engine/version/storeCache.ts`) and lazy-loaded `ToolsPanel` and `ActivityBar` in `src/ui/shell/dockLayout.tsx`, bringing the main startup chunk below 400 kB (`122.54 kB` gzip, 0 circular warnings).
+
+### Fixed
+
+- **Duplicate `SanitizeDialog` Mounts in `App.tsx`**:
+  - Removed 16 accidentally duplicated `<SanitizeDialog>` blocks so opening Sanitize mounts a single dialog instead of 17 simultaneously.
+- **Unused `pnl-row` Class in `CollabPanel.tsx`**:
+  - Replaced `pnl-row` with `pnl-field` in the multi-server My Spaces selector so `classNames.test.ts` passes cleanly.
+- **Stale Page-Scale Selector in `probe-precision.mjs`**:
+  - Updated the probe's scale-button check from `[title^="Page scale"]` to `[data-testid="sb-scale-btn"]` (matching `StatusBar.tsx`).
+- **Collaboration Sync, Presence, Chat, Handoff & Record Bridge Fixes**:
+  - Preserved scroll position when prepending older messages in `RoomChatSection.tsx`.
+  - Matched autocomplete `@First_Last` mentions in `mentionInbox.ts` while ignoring short `< 3`-char split tokens.
+  - Scoped `useCollabStore.peers` rendering to the active `docId` in `Viewport.tsx`, preserved peer selection on pointer moves while dropping stale cursors on page turns across Huddles and standalone rooms, and guarded deep-link opening against racing before downloads finish.
+  - Opened Plan Room's control WebSocket on transient chat HTTP errors (skipping only on 404), cleared `flushFileRoom`'s timeout timer on early `pong`, chunked `collabSync.flush()` into 40-op batches, reused a singleton `IDBDatabase` with `MarkupOpSchema` validation and storage-error surfacing in `collabQueueStore.ts`, added a wall-clock `pong` watchdog + `try/catch` sends in `collabClient.ts`, and deferred browser `welcome` handling until IndexedDB hydration finishes.
+  - Stripped `doc` in `consumeCollabHandoffFromWindow()`, validated `?server=` URL schemes, preserved `recordJobId`/`recordWorkspace` across all sign handoff URL shapes, generated unique per-client `deviceId` + ms clocks in `recordBridge.ts`, and percent-encoded `x-record-hint` headers.
+
+### Removed
+
+---
+
 ## 0.9.47 R — 2026-12-29
 ### Added
 

@@ -2270,7 +2270,7 @@ test("⚠ ai.runProfile's schema ENUMERATES the profiles rather than taking a fr
   const t = conductor.manifest().find((x) => x.name === "ai.runProfile");
   assert.ok(t);
   const props = (t.inputSchema as { properties?: Record<string, { enum?: string[] }> }).properties ?? {};
-  assert.deepEqual(props.profile?.enum, ["docExplainer", "markupAuditor", "autoDrafter"]);
+  assert.deepEqual(props.profile?.enum, ["docExplainer", "markupAuditor", "autoDrafter", "takeoffAssistant"]);
   // A free-string profile would be validated only inside the handler, after the
   // model had already spent a round-trip guessing at a name.
   const bad = await conductor.dispatch("ai.runProfile", { profile: "explainer", prompt: "hi" });

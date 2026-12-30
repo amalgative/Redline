@@ -23,8 +23,16 @@
 //! a bad trade".
 
 use serde::Serialize;
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, Manager};
+use tokio::task::AbortHandle;
+
+fn active_streams() -> &'static Mutex<HashMap<String, AbortHandle>> {
+    static MAP: OnceLock<Mutex<HashMap<String, AbortHandle>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 /// The six providers `settings.ai.provider` allows (§H1.2b).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -541,7 +549,60 @@ pub async fn ai_chat_stream(
         }
     };
 
-    pump(req, &key, id, emit).await
+    let task = tokio::spawn({
+        let app = app.clone();
+        let id_c = id.clone();
+        async move {
+            pump(req, &key, id_c, move |d| {
+                let _ = app.emit("ai://delta", d);
+            })
+            .await
+        }
+    });
+    if let Ok(mut guard) = active_streams().lock() {
+        guard.insert(id.clone(), task.abort_handle());
+    }
+    let joined = task.await;
+    if let Ok(mut guard) = active_streams().lock() {
+        guard.remove(&id);
+    }
+    match joined {
+        Ok(res) => res,
+        Err(e) if e.is_cancelled() => {
+            emit(Delta {
+                id,
+                data: None,
+                done: true,
+                error: Some("Request cancelled.".to_string()),
+                truncated: None,
+            });
+            Err("Request cancelled.".to_string())
+        }
+        Err(e) => {
+            let msg = format!("AI stream task failed: {e}");
+            emit(Delta {
+                id,
+                data: None,
+                done: true,
+                error: Some(msg.clone()),
+                truncated: None,
+            });
+            Err(msg)
+        }
+    }
+}
+
+/// Abort an in-flight `ai_chat_stream` task by request id. Returns `true` if a
+/// matching stream was active and aborted.
+#[tauri::command]
+pub fn ai_cancel_request(id: String) -> bool {
+    let handle = active_streams().lock().ok().and_then(|mut g| g.remove(&id));
+    if let Some(h) = handle {
+        h.abort();
+        true
+    } else {
+        false
+    }
 }
 
 /// Send, and stream the response out as [`Delta`]s through `emit`.
@@ -977,5 +1038,24 @@ mod tests {
         assert!(r.is_err(), "an unreachable server reported success");
         assert_eq!(dead.len(), 1, "an unreachable server must produce exactly one delta");
         assert!(dead[0].done && dead[0].error.is_some(), "…and it must be done WITH an error");
+    }
+
+    #[test]
+    fn ai_cancel_request_handles_unknown_and_active_handles() {
+        assert!(!ai_cancel_request("does-not-exist-test-id".to_string()));
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let handle = tokio::spawn(async {
+                std::future::pending::<()>().await;
+            });
+            let id = "cancel-unit-test-1".to_string();
+            active_streams().lock().unwrap().insert(id.clone(), handle.abort_handle());
+            assert!(ai_cancel_request(id.clone()));
+            assert!(!ai_cancel_request(id));
+            let res = handle.await;
+            assert!(res.is_err() && res.unwrap_err().is_cancelled());
+        });
     }
 }

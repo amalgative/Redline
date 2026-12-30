@@ -465,10 +465,28 @@ export function runMultiSymbolVisualSearch(
         const raster = await rasterPage(target.docId, page, { searchMarkups: opts.searchMarkups, color: opts.color });
         if (cancelled) break;
         if (raster) {
-          for (const sym of symbols) {
+          // Desktop fast-path: single native Rust multi-template batch call sharing
+          // the page's coarse pyramid across all symbols in parallel.
+          let nativeBatch: Match[][] | null = null;
+          if (symbols.length > 1 && raster.gray.width <= 4096 && raster.gray.height <= 4096) {
+            try {
+              const { tryNativeMatchTemplatesBatch } = await import("./visualMatchNative");
+              nativeBatch = await tryNativeMatchTemplatesBatch(
+                raster.gray,
+                symbols.map((s) => s.gray),
+                { sensitivity: opts.sensitivity, rotations: opts.rotations },
+              );
+            } catch {
+              nativeBatch = null;
+            }
+          }
+          for (let symIdx = 0; symIdx < symbols.length; symIdx++) {
+            const sym = symbols[symIdx]!;
             if (cancelled) break;
             let matches: Match[] = [];
-            if (raster.gray.width > 2048 || raster.gray.height > 2048) {
+            if (nativeBatch && nativeBatch[symIdx]) {
+              matches = nativeBatch[symIdx]!;
+            } else if (raster.gray.width > 2048 || raster.gray.height > 2048) {
               const overlap = Math.max(sym.gray.width, sym.gray.height) + 24;
               const tiles = tileGridForImage(raster.gray.width, raster.gray.height, 1536, overlap);
               const collected: Match[] = [];

@@ -765,12 +765,12 @@ export function BatchDialog({
         <input
           type="text"
           value={pageRange}
-          aria-label="Pages"
+          aria-label={tr("batch.pagesAria")}
           /* ⚠ Short enough to SURVIVE the field. "every page — or 1-3,7,12-"
              was clipped to "every page — or 1-3,7" in the built app, which
              reads as a syntax that stops at commas. The example belongs in the
              hint, where there is room for it. */
-          placeholder="every page"
+          placeholder={tr("batch.everyPagePlaceholder")}
           spellCheck={false}
           onChange={(e) => setPageRange(e.target.value)}
         />
@@ -859,7 +859,7 @@ export function BatchDialog({
                         <input
                           type="text"
                           value={savingPresetName}
-                          aria-label="New batch preset name"
+                          aria-label={tr("batch.newPresetAria")}
                           onChange={(e) => setSavingPresetName(e.target.value)}
                           onKeyDown={(e) => { if (e.key === "Enter") commitSavePreset(); }}
                         />
@@ -1106,8 +1106,8 @@ export function BatchDialog({
                     <input
                       type="text"
                       value={overlayName}
-                      placeholder="overlay.pdf"
-                      aria-label="Overlay output filename"
+                      placeholder={tr("batch.overlayFilePlaceholder")}
+                      aria-label={tr("batch.overlayFileAria")}
                       onChange={(e) => setOverlayName(e.target.value)}
                     />
                   </label>
@@ -1169,8 +1169,8 @@ export function BatchDialog({
                     <input
                       type="text"
                       value={compareSuffix}
-                      placeholder="_compared"
-                      aria-label="Compare output filename suffix"
+                      placeholder={tr("batch.compareSuffixPlaceholder")}
+                      aria-label={tr("batch.compareSuffixAria")}
                       onChange={(e) => setCompareSuffix(e.target.value)}
                     />
                   </label>
@@ -1301,12 +1301,12 @@ export function BatchDialog({
                       `{title}` resolve to nothing unless they ride on the op. */}
                   <label className="frow">
                     <span>{"{user}"}</span>
-                    <input type="text" value={hfUser} placeholder="(blank)"
+                    <input type="text" value={hfUser} placeholder={tr("batch.blankPlaceholder")}
                       onChange={(e) => setHfUser(e.target.value)} />
                   </label>
                   <label className="frow">
                     <span>{"{title}"}</span>
-                    <input type="text" value={hfTitle} placeholder="(blank)"
+                    <input type="text" value={hfTitle} placeholder={tr("batch.blankPlaceholder")}
                       onChange={(e) => setHfTitle(e.target.value)} />
                   </label>
                   {/* ⚠ Under the slots, where the emptiness is — and it also
@@ -1436,8 +1436,8 @@ export function BatchDialog({
                   <label className="frow">
                     <span>Pages</span>
                     <input
-                      type="text" value={printRanges} placeholder="All pages — or 1-3, 7, 12-"
-                      aria-label="Page range"
+                      type="text" value={printRanges} placeholder={tr("batch.pageRangePlaceholder")}
+                      aria-label={tr("batch.pageRangeAria")}
                       onChange={(e) => setPrintRanges(e.target.value)}
                     />
                   </label>
@@ -1567,7 +1567,7 @@ export function BatchDialog({
                     <input
                       type="text"
                       value={summaryTitle}
-                      placeholder="Default per file name"
+                      placeholder={tr("batch.defaultPerFilePlaceholder")}
                       onChange={(e) => setSummaryTitle(e.target.value)}
                     />
                   </label>
@@ -1649,7 +1649,7 @@ export function BatchDialog({
                     <input
                       type="password"
                       value={signPassphrase}
-                      placeholder="Digital ID passphrase"
+                      placeholder={tr("batch.passphrasePlaceholder")}
                       onChange={(e) => setSignPassphrase(e.target.value)}
                     />
                   </label>
@@ -1672,7 +1672,7 @@ export function BatchDialog({
                     <input
                       type="text"
                       value={signName}
-                      placeholder="Defaults to Digital ID subject"
+                      placeholder={tr("batch.subjectPlaceholder")}
                       onChange={(e) => setSignName(e.target.value)}
                     />
                   </label>
@@ -1681,7 +1681,7 @@ export function BatchDialog({
                     <input
                       type="text"
                       value={signReason}
-                      placeholder="Optional (e.g. Issued for Construction)"
+                      placeholder={tr("batch.reasonPlaceholder")}
                       onChange={(e) => setSignReason(e.target.value)}
                     />
                   </label>
@@ -1690,7 +1690,7 @@ export function BatchDialog({
                     <input
                       type="text"
                       value={signLocation}
-                      placeholder="Optional"
+                      placeholder={tr("batch.optionalPlaceholder")}
                       onChange={(e) => setSignLocation(e.target.value)}
                     />
                   </label>
@@ -1699,7 +1699,7 @@ export function BatchDialog({
                     <input
                       type="text"
                       value={signTimestampUrl}
-                      placeholder="Optional RFC 3161 TSA URL"
+                      placeholder={tr("batch.tsaPlaceholder")}
                       onChange={(e) => setSignTimestampUrl(e.target.value)}
                     />
                   </label>
@@ -1719,7 +1719,7 @@ export function BatchDialog({
                     <input
                       type="password"
                       value={secOwnerPassword}
-                      aria-label="Owner password"
+                      aria-label={tr("batch.ownerPwdAria")}
                       onChange={(e) => setSecOwnerPassword(e.target.value)}
                     />
                   </label>
@@ -1729,7 +1729,7 @@ export function BatchDialog({
                     <input
                       type="password"
                       value={secUserPassword}
-                      aria-label="Open password"
+                      aria-label={tr("batch.openPwdAria")}
                       onChange={(e) => setSecUserPassword(e.target.value)}
                     />
                   </label>
@@ -1801,7 +1801,7 @@ export function BatchDialog({
                         <button
                           className="tool"
                           disabled={previewPage <= 0}
-                          aria-label="Previous page"
+                          aria-label={tr("sb.prevPageAria")}
                           onClick={() => setPreviewPage((p) => Math.max(0, p - 1))}
                         >
                           ‹
@@ -1812,7 +1812,7 @@ export function BatchDialog({
                         <button
                           className="tool"
                           disabled={previewPage >= shotPages - 1}
-                          aria-label="Next page"
+                          aria-label={tr("sb.nextPageAria")}
                           onClick={() => setPreviewPage((p) => Math.min(shotPages - 1, p + 1))}
                         >
                           ›

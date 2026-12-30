@@ -1,11 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState, useMemo } from "react";
+import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, useMemo } from "react";
 import { applySettingsSearch, queryTerms, SUB_ATTR } from "./settingsSearch";
 import { Toggle } from "./common/Toggle";
 import { ColorField } from "./common/ColorField";
 import { useColorFieldText } from "./colorFieldText";
 import { BACKGROUND_CHECK_HINT, DESKTOP_ONLY_COLLAB } from "./huddles/huddlesModel";
 import { HuddleCacheSettings } from "./huddles/HuddleCacheSettings";
-import { ServerAccountSection } from "./settings/ServerAccountSection";
+const ServerAccountSection = lazy(() =>
+  import("./settings/ServerAccountSection").then((m) => ({ default: m.ServerAccountSection })),
+);
 import { ACTIVITY_PANELS, isPanelVisible } from "./panels/activityPanels";
 import { LicensePanel } from "../licensing/ui/LicensePanel";
 import { LANGUAGE_OPTIONS, type LanguageSetting, type MessageKey } from "../engine/i18n/runtime";
@@ -30,10 +32,14 @@ import { usePwaStore } from "../state/pwaStore";
 import { bus } from "../ipc/bus";
 import { hasTauri } from "../ipc/commands";
 import { toggleSnapKind } from "../engine/settings/snapToggle";
-import { DocusignSettings } from "./settings/DocusignSettings";
+const DocusignSettings = lazy(() =>
+  import("./settings/DocusignSettings").then((m) => ({ default: m.DocusignSettings })),
+);
 import { ProfilesSettings } from "./settings/ProfilesSettings";
 import { StatusesSettings, ColumnsSettings } from "./settings/StatusesAndColumnsSettings";
-import { AssembliesSettings } from "./settings/AssembliesSettings";
+const AssembliesSettings = lazy(() =>
+  import("./settings/AssembliesSettings").then((m) => ({ default: m.AssembliesSettings })),
+);
 import { ThemeSettings } from "./settings/ThemeSettings";
 import { resolveTheme, THEME_PRESETS } from "../theme/themes";
 import { StampsSettings } from "./settings/StampsSettings";
@@ -43,8 +49,15 @@ import {
   StatusBarSettingsTab,
   ToolbarSettingsTab,
 } from "./settings/LayoutAndBarsSettings";
-import { AiSettingsTab, McpSettingsTab } from "./settings/AiAndMcpSettings";
-import { StorageSettingsTab } from "./settings/StorageSettingsTab";
+const AiSettingsTab = lazy(() =>
+  import("./settings/AiAndMcpSettings").then((m) => ({ default: m.AiSettingsTab })),
+);
+const McpSettingsTab = lazy(() =>
+  import("./settings/AiAndMcpSettings").then((m) => ({ default: m.McpSettingsTab })),
+);
+const StorageSettingsTab = lazy(() =>
+  import("./settings/StorageSettingsTab").then((m) => ({ default: m.StorageSettingsTab })),
+);
 import {
   pickOpenJson,
   pickSaveJson,
@@ -53,7 +66,9 @@ import {
 } from "../ipc/commands";
 import { Select } from "./common/Select";
 import { ScalesSettings } from "./settings/ScalesSettings";
-import { ShortcutsSettings } from "./settings/ShortcutsSettings";
+const ShortcutsSettings = lazy(() =>
+  import("./settings/ShortcutsSettings").then((m) => ({ default: m.ShortcutsSettings })),
+);
 import { SYMBOL_GROUPS } from "../engine/symbols/symbols";
 import { TAKEOFF_GROUPS } from "../engine/toolbox/takeoffCatalog";
 import { orderByKeys, setMaxRecents, toolBelongsToPanel } from "../engine/toolbox/toolbox";
@@ -602,7 +617,7 @@ export function SettingsPanel({
             {is("Columns") && <ColumnsSettings />}
 
             {tabHeading("Assemblies")}
-            {is("Assemblies") && <AssembliesSettings />}
+            {is("Assemblies") && <Suspense fallback={null}><AssembliesSettings /></Suspense>}
 
             {tabHeading("Theme")}
             {is("Theme") && <ThemeSettings />}
@@ -620,10 +635,10 @@ export function SettingsPanel({
             {is("Activity Bar") && <ActivityBarSettingsTab />}
 
             {tabHeading("AI")}
-            {is("AI") && <AiSettingsTab open={open} />}
+            {is("AI") && <Suspense fallback={null}><AiSettingsTab open={open} /></Suspense>}
 
             {tabHeading("MCP")}
-            {is("MCP") && <McpSettingsTab />}
+            {is("MCP") && <Suspense fallback={null}><McpSettingsTab /></Suspense>}
 
             {tabHeading("Units")}
             {is("Units") && (
@@ -1036,7 +1051,7 @@ export function SettingsPanel({
                     Manage Digital IDs &amp; Trusted Certs (.cer)…
                   </button>
                 </div>
-                <DocusignSettings />
+                <Suspense fallback={null}><DocusignSettings /></Suspense>
               </section>
             )}
 
@@ -1061,7 +1076,7 @@ export function SettingsPanel({
             {is("Stamps") && <StampsSettings />}
 
             {tabHeading("Shortcuts")}
-            {is("Shortcuts") && <ShortcutsSettings />}
+            {is("Shortcuts") && <Suspense fallback={null}><ShortcutsSettings /></Suspense>}
 
             {/*
               ⚠ Was a "coming soon" placeholder with a disabled checkbox and button until
@@ -1126,12 +1141,12 @@ export function SettingsPanel({
                 <p className="hint">
                   Huddles and Plan Rooms live on a server your firm runs. Start or join one from the Collaboration panel.
                 </p>
-                <ServerAccountSection />
+                <Suspense fallback={null}><ServerAccountSection /></Suspense>
               </section>
             )}
 
             {tabHeading("Storage")}
-            {is("Storage") && <StorageSettingsTab />}
+            {is("Storage") && <Suspense fallback={null}><StorageSettingsTab /></Suspense>}
 
             {tabHeading("Developer")}
             {is("Developer") && (

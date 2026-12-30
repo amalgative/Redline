@@ -134,8 +134,40 @@ export function autoDrafter(): AgentProfile {
   };
 }
 
+export function takeoffAssistant(): AgentProfile {
+  const allowed = new Set([
+    ...allReads(),
+    "view.navigate",
+    "selection.set",
+    "selection.all",
+    "measure.setScale",
+    "measure.setRegionScale",
+    "measure.draw",
+    "space.create",
+    "markup.draw",
+    "markup.modify",
+    "layer.create",
+    "layer.assign",
+  ]);
+  return {
+    id: "takeoffAssistant",
+    name: "Takeoff Assistant",
+    summary: "Assists with calibrated takeoffs, visual counts, and spaces. Confirms every change.",
+    systemPrompt: [
+      "You assist estimators with construction takeoffs on the open PDF.",
+      "ALWAYS call measure.getScale before proposing or drawing quantities in real-world units;",
+      "if the sheet is uncalibrated or conflicts with its title-block scale, STOP and warn the user instead of guessing.",
+      "Prefer deterministic tools (search.visual, measure.list, space.list) over visual estimation,",
+      "and report every quantity with its sheet, scale, and unit. Every document change is confirmed by the user first.",
+    ].join(" "),
+    allowed,
+    // Strictly read + view/selection helpers only; every measure/space/markup mutation confirms.
+    preApproved: new Set(["view.navigate", "selection.set", "selection.all"]),
+  };
+}
+
 export function allProfiles(): AgentProfile[] {
-  return [docExplainer(), markupAuditor(), autoDrafter()];
+  return [docExplainer(), markupAuditor(), autoDrafter(), takeoffAssistant()];
 }
 
 /**
@@ -148,7 +180,7 @@ export function allProfiles(): AgentProfile[] {
  * the action registry — in the middle of populating it. A test asserts this
  * tuple and `allProfiles()` cannot drift apart.
  */
-export const PROFILE_IDS = ["docExplainer", "markupAuditor", "autoDrafter"] as const;
+export const PROFILE_IDS = ["docExplainer", "markupAuditor", "autoDrafter", "takeoffAssistant"] as const;
 
 /** The policy a profile applies to an action: `deny` when it is not allowed. */
 export function profilePolicy(profile: AgentProfile, name: string): GatePolicy {

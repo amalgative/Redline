@@ -422,6 +422,12 @@ export type AppEvents = {
     page: number;
     rect: { minX: number; minY: number; maxX: number; maxY: number };
   };
+  /** User dragged a high-DPI region crop for the AI Assistant. */
+  "ai:regionPicked": {
+    docId: string;
+    page: number;
+    rect: { minX: number; minY: number; maxX: number; maxY: number };
+  };
   /**
    * Erase Content (`Feature_list.md:340`) — a region was dragged; take the text,
    * vectors and images under it out of the page.

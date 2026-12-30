@@ -1,4 +1,4 @@
-import type { MarkupOp } from "./collabProtocol";
+import { MarkupOpSchema, type MarkupOp } from "./collabProtocol";
 
 export interface PersistedCollabQueue {
   key: string;
@@ -29,11 +29,22 @@ export function serializeQueueEntry(
   };
 }
 
+let sharedDbPromise: Promise<IDBDatabase | null> | null = null;
+let lastPersistError: string | null = null;
+
+export function lastCollabQueueError(): string | null {
+  return lastPersistError;
+}
+
 export function deserializeQueueEntry(raw: unknown): PersistedCollabQueue | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
   if (typeof r.key !== "string" || !Array.isArray(r.ops)) return null;
-  const ops = r.ops.filter((o): o is MarkupOp => Boolean(o && typeof o === "object" && "kind" in o));
+  const ops: MarkupOp[] = [];
+  for (const candidate of r.ops) {
+    const parsed = MarkupOpSchema.safeParse(candidate);
+    if (parsed.success) ops.push(parsed.data);
+  }
   const lamport = typeof r.lamport === "number" && Number.isFinite(r.lamport) ? r.lamport : 0;
   const lastClock = typeof r.lastClock === "number" && Number.isFinite(r.lastClock) ? r.lastClock : undefined;
   const updatedAt = typeof r.updatedAt === "number" ? r.updatedAt : Date.now();
@@ -48,7 +59,8 @@ export function deserializeQueueEntry(raw: unknown): PersistedCollabQueue | null
 
 function openQueueDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === "undefined") return Promise.resolve(null);
-  return new Promise((resolve) => {
+  if (sharedDbPromise) return sharedDbPromise;
+  sharedDbPromise = new Promise((resolve) => {
     try {
       const req = indexedDB.open(DB_NAME, DB_VERSION);
       req.onupgradeneeded = () => {
@@ -57,12 +69,33 @@ function openQueueDb(): Promise<IDBDatabase | null> {
           db.createObjectStore(STORE_NAME, { keyPath: "key" });
         }
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
-    } catch {
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onclose = () => {
+          sharedDbPromise = null;
+        };
+        db.onversionchange = () => {
+          try {
+            db.close();
+          } catch {
+            /* ignore */
+          }
+          sharedDbPromise = null;
+        };
+        resolve(db);
+      };
+      req.onerror = () => {
+        lastPersistError = req.error?.message ?? "IndexedDB unavailable";
+        sharedDbPromise = null;
+        resolve(null);
+      };
+    } catch (err) {
+      lastPersistError = err instanceof Error ? err.message : "IndexedDB unavailable";
+      sharedDbPromise = null;
       resolve(null);
     }
   });
+  return sharedDbPromise;
 }
 
 export async function loadCollabQueue(key: string): Promise<PersistedCollabQueue | null> {
@@ -98,9 +131,16 @@ export async function saveCollabQueue(
     try {
       const tx = db.transaction(STORE_NAME, "readwrite");
       tx.objectStore(STORE_NAME).put(entry);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    } catch {
+      tx.oncomplete = () => {
+        lastPersistError = null;
+        resolve();
+      };
+      tx.onerror = () => {
+        lastPersistError = tx.error?.message ?? "Failed to persist offline markup queue";
+        resolve();
+      };
+    } catch (err) {
+      lastPersistError = err instanceof Error ? err.message : "Failed to persist offline markup queue";
       resolve();
     }
   });
@@ -114,9 +154,16 @@ export async function clearCollabQueue(key: string): Promise<void> {
     try {
       const tx = db.transaction(STORE_NAME, "readwrite");
       tx.objectStore(STORE_NAME).delete(key);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    } catch {
+      tx.oncomplete = () => {
+        lastPersistError = null;
+        resolve();
+      };
+      tx.onerror = () => {
+        lastPersistError = tx.error?.message ?? "Failed to persist offline markup queue";
+        resolve();
+      };
+    } catch (err) {
+      lastPersistError = err instanceof Error ? err.message : "Failed to persist offline markup queue";
       resolve();
     }
   });

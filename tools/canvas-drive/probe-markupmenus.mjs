@@ -19,7 +19,7 @@ import { open } from "./drive.mjs";
 
 const d = await open();
 const { page } = d;
-await page.waitForTimeout(600);
+await page.waitForFunction(() => !!window.__amed?.documents?.getState()?.activeDocId, null, { timeout: 10000 });
 
 // Four rectangles: three on page 1, one on page 2. Subjects name them so rows can be found.
 await page.evaluate(async () => {
@@ -33,7 +33,7 @@ await page.evaluate(async () => {
   a.scene.getState().addMarkup(id, { ...base, layerId: layer, id: "r4", page: 1, x: 100, y: 300, subject: "Four" });
   await a.conductor.dispatch("layer.create", { name: "Electrical" });
 });
-await page.waitForTimeout(700);
+await page.waitForFunction(() => document.querySelectorAll(".mk-table tbody tr.mk-row").length === 4, null, { timeout: 5000 });
 
 /** The document as the app holds it: every markup, in drawing order, and the selection. */
 const doc = () =>
@@ -78,22 +78,32 @@ const menu = (sel = MAIN) =>
   );
 const labels = (items) => items.map((i) => i.label);
 const item = (label, sel = MAIN) => page.locator(sel).locator(ITEM).filter({ hasText: new RegExp(`^[✓\\s]*${label.replace(/[()]/g, "\\$&")}\\s*▸?$`) });
+const waitFrames = (n = 2) =>
+  page.evaluate(
+    (count) =>
+      new Promise((resolve) => {
+        let left = count;
+        const tick = () => (--left <= 0 ? resolve() : requestAnimationFrame(tick));
+        requestAnimationFrame(tick);
+      }),
+    n,
+  );
 const openRowMenu = async (subject) => {
   await rowOf(subject).locator("td.mk-num").click({ button: "right" });
-  await page.waitForTimeout(300);
+  await page.locator(MAIN).waitFor({ state: "visible", timeout: 5000 });
 };
 /** Rest the pointer on a fly-out's item and wait for the second list. */
 const fly = async (label) => {
   await item(label).hover();
-  await page.waitForTimeout(500);
+  await page.locator(SUB).waitFor({ state: "visible", timeout: 5000 });
 };
 const pick = async (label, sel = MAIN) => {
   await item(label, sel).click();
-  await page.waitForTimeout(450);
+  await waitFrames(3);
 };
 const undo = async () => {
   await page.keyboard.press("Control+z");
-  await page.waitForTimeout(400);
+  await waitFrames(3);
 };
 
 /* ── the hints on the four header buttons ──────────────────────────────────── */
@@ -101,10 +111,10 @@ const undo = async () => {
 const hints = [];
 for (const name of ["Choose columns", "Saved views", "Group by", "Search markups"]) {
   await page.getByRole("button", { name, exact: true }).hover();
-  await page.waitForTimeout(700);
+  await page.locator('.tooltip[role="tooltip"]').first().waitFor({ state: "visible", timeout: 5000 });
   hints.push(await page.locator('.tooltip[role="tooltip"]').evaluateAll((els) => els.map((e) => e.textContent.trim()).join(" | ")));
   await page.mouse.move(700, 300);
-  await page.waitForTimeout(250);
+  await page.locator('.tooltip[role="tooltip"]').first().waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
 }
 d.check(
   JSON.stringify(hints) === JSON.stringify(["Choose columns", "Saved views", "Group by", "Search markups"]),
@@ -116,9 +126,9 @@ d.check(
 // The Group by menu lists every column — thirty-odd. In a short window it cannot all fit.
 const full = page.viewportSize();
 await page.setViewportSize({ width: full.width, height: 620 });
-await page.waitForTimeout(500);
+await waitFrames(3);
 await page.getByRole("button", { name: "Group by", exact: true }).click();
-await page.waitForTimeout(400);
+await page.locator(MAIN).waitFor({ state: "visible", timeout: 5000 });
 const tall = await page.locator(MAIN).evaluate((m) => {
   const r = m.getBoundingClientRect();
   return { items: m.querySelectorAll('[role="menuitem"]').length, top: Math.round(r.top), bottom: Math.round(r.bottom), win: window.innerHeight, content: m.scrollHeight, box: m.clientHeight };
@@ -130,13 +140,13 @@ d.check(
 const box = await page.locator(MAIN).boundingBox();
 await page.mouse.move(box.x + 40, box.y + 80);
 await page.mouse.wheel(0, 5000);
-await page.waitForTimeout(500);
+await page.waitForFunction((sel) => (document.querySelector(sel)?.scrollTop ?? 0) > 100, MAIN, { timeout: 5000 });
 const scrolled = await page.locator(MAIN).evaluateAll((ms) => ms.map((m) => Math.round(m.scrollTop)));
 d.check(scrolled.length === 1 && scrolled[0] > 100, `⛔⛔ it SCROLLS under the wheel and stays open (scrollTop ${JSON.stringify(scrolled)})`);
 // The last item was out of reach before; click it and the list is grouped by that column.
 const lastName = (await menu()).at(-1).label;
 await page.locator(MAIN).locator(ITEM).last().click();
-await page.waitForTimeout(500);
+await page.locator(MAIN).waitFor({ state: "hidden", timeout: 5000 });
 const groupedBy = await page.evaluate(() => {
   const a = window.__amed;
   return a.layout.getState().markupsGroupBy;
@@ -145,13 +155,13 @@ d.check(typeof groupedBy === "string" && groupedBy !== "", `…and its LAST item
 await page.evaluate(() => window.__amed.layout.getState().setMarkupsGroupBy(null));
 // A scroll of the list BEHIND an open menu still closes it — the menu would be left pointing at nothing.
 await page.getByRole("button", { name: "Group by", exact: true }).click();
-await page.waitForTimeout(300);
+await page.locator(MAIN).waitFor({ state: "visible", timeout: 5000 });
 const openBefore = await page.locator(MAIN).count();
 await page.evaluate(() => document.querySelector(".mk-scroll").dispatchEvent(new Event("scroll")));
-await page.waitForTimeout(300);
+await page.locator(MAIN).waitFor({ state: "hidden", timeout: 5000 });
 d.check(openBefore === 1 && (await page.locator(MAIN).count()) === 0, `⚠ a scroll of the list BEHIND the menu still closes it (${openBefore} → ${await page.locator(MAIN).count()})`);
 await page.setViewportSize(full);
-await page.waitForTimeout(500);
+await waitFrames(3);
 
 /* ── the row menu ──────────────────────────────────────────────────────────── */
 
@@ -159,7 +169,7 @@ await openRowMenu("Two");
 const row = await menu();
 d.check(
   JSON.stringify(labels(row)) ===
-    JSON.stringify(["Go to markup", "Properties", "Reply…", "Rename", "Edit Label", "Set Status", "Check", "Copy", "Duplicate", "Delete", "Move to Layer", "Group", "Ungroup", "Order", "Select All Like This", "Hide", "Lock", "Mark “For Pickup”", "Mark “Back-Checked”", "Send to Sequence…", "Open in Draft…", "Export Open Pickups for Draft (.json)…"]),
+    JSON.stringify(["Go to markup", "Properties", "Reply…", "Rename", "Edit Label", "Set Status", "Check", "Copy", "Duplicate", "Delete", "Move to Layer", "Group", "Ungroup", "Order", "Select All Like This", "Hide", "Lock", "Mark “For Pickup”", "Mark “Back-Checked”", "Send to Sequence…", "Promote to Record Issue (.json)…", "Open in Draft…", "Copy Deep Link", "Export Open Pickups for Draft (.json)…"]),
   `⛔ a row's menu, in order (${JSON.stringify(labels(row))})`,
 );
 d.check(
@@ -175,7 +185,14 @@ const renameBox = page.locator(".mk-table tbody tr.mk-row").nth(1).locator("td.m
 d.check((await renameBox.count()) === 1 && (await renameBox.inputValue()) === "Two" && (await renameBox.evaluate((el) => el === document.activeElement)), "⛔ Rename opens THAT row's Subject for typing, holding the name it has");
 await renameBox.fill("Second");
 await page.keyboard.press("Enter");
-await page.waitForTimeout(400);
+await page.waitForFunction(
+  () => {
+    const a = window.__amed;
+    return a.scene.getState().scenes[a.documents.getState().activeDocId]?.markups.find((m) => m.id === "r2")?.subject === "Second";
+  },
+  null,
+  { timeout: 5000 },
+);
 d.check((await by("r2")).subject === "Second" && (await list()).rows[1] === "Second", `…and Enter renames the markup (${(await by("r2")).subject})`);
 await undo();
 d.check((await by("r2")).subject === "Two", "⚠ Undo gives the old name back");
@@ -204,7 +221,8 @@ await openRowMenu("Two");
 await fly("Set Status");
 d.check(JSON.stringify(labels((await menu(SUB)).filter((s) => s.ticked))) === '["Rejected"]', "…and the tick has moved to it");
 await page.keyboard.press("Escape");
-await page.waitForTimeout(300);
+if ((await page.locator(".context-menu").count()) > 0) await page.keyboard.press("Escape");
+await page.locator(".context-menu").first().waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
 
 // Select All Like This ▸ Same Page: the three on page 1.
 await openRowMenu("Two");
@@ -228,7 +246,14 @@ const labelBox = rowOf("Three").locator("input.mk-edit-input");
 d.check((await labelBox.count()) === 1 && (await labelBox.evaluate((el) => el === document.activeElement)), "Edit Label opens the Label cell of the row that was clicked");
 await labelBox.fill("Level 2");
 await page.keyboard.press("Enter");
-await page.waitForTimeout(450);
+await page.waitForFunction(
+  () => {
+    const a = window.__amed;
+    return a.scene.getState().scenes[a.documents.getState().activeDocId]?.markups.filter((m) => m.custom?.label === "Level 2").length === 3;
+  },
+  null,
+  { timeout: 5000 },
+);
 const lab = (await doc()).markups.map((m) => m.label);
 d.check(JSON.stringify(lab) === '["Level 2","Level 2","Level 2",""]', `⛔⛔ the label typed there is on ALL three selected markups, and not the fourth (${JSON.stringify(lab)})`);
 await undo();
@@ -246,7 +271,7 @@ d.check((await doc()).markups.every((m) => m.group === null), "Ungroup frees the
 
 // Move to Layer, Order, Duplicate and Properties — one row.
 await rowOf("Four").locator("td.mk-num").click();
-await page.waitForTimeout(250);
+await waitFrames(2);
 await openRowMenu("Four");
 await fly("Move to Layer");
 const layers = await menu(SUB);
@@ -269,15 +294,15 @@ await undo();
 
 await openRowMenu("One");
 await pick("Properties");
-await page.waitForTimeout(600);
 const propSubject = page.locator(".pnl-field", { has: page.locator("span", { hasText: /^Label$/ }) }).locator("input");
+await propSubject.waitFor({ state: "visible", timeout: 5000 });
 d.check((await propSubject.count()) === 1 && JSON.stringify((await doc()).selection) === '["r1"]', "Properties opens the Properties panel on that markup");
 
 /* ── the column header's menu ──────────────────────────────────────────────── */
 
 const openHeaderMenu = async (name) => {
   await header(name).click({ button: "right" });
-  await page.waitForTimeout(300);
+  await page.locator(MAIN).waitFor({ state: "visible", timeout: 5000 });
 };
 await openHeaderMenu("Subject");
 const head = await menu();
@@ -313,32 +338,34 @@ await page.evaluate(() => {
   a.settings.getState().update((st) => ({ ...st, markupCustomColumns: [...st.markupCustomColumns, { id: "spec", name: "Spec" }] }));
   a.layout.getState().setMarkupColVis("custom:spec", true);
 });
-await page.waitForTimeout(500);
+await header("Spec").waitFor({ state: "visible", timeout: 5000 });
 await openHeaderMenu("Spec");
-d.check(JSON.stringify(labels(await menu()).slice(-2)) === '["Rename Column","Delete Column"]', "a column you added also offers Rename Column and Delete Column");
+d.check(JSON.stringify(labels(await menu()).slice(-3)) === '["Rename Column","Edit Column / Formula…","Delete Column"]', "a column you added also offers Rename Column, Edit Column / Formula…, and Delete Column");
 await pick("Rename Column");
 const nameBox = page.locator(".mk-table thead th input.mk-edit-input");
 d.check((await nameBox.count()) === 1 && (await nameBox.inputValue()) === "Spec", "Rename Column opens the header itself for typing");
 await nameBox.fill("Spec section");
 await page.keyboard.press("Enter");
-await page.waitForTimeout(450);
+await header("Spec section").waitFor({ state: "visible", timeout: 5000 });
 const savedNames = await page.evaluate(() => window.__amed.settings.getState().settings.markupCustomColumns.map((c) => c.name));
 d.check((await list()).headers.includes("Spec section") && savedNames.includes("Spec section"), `⛔ …and the new name is on the header and in Settings (${JSON.stringify(savedNames)})`);
 
 // Type a value into the column the way a person does: double-click the cell, type, Enter.
 const specCell = rowOf("One").locator("td").nth((await list()).headers.indexOf("Spec section"));
 await specCell.locator(".mk-editable").dblclick();
-await page.waitForTimeout(200);
-await specCell.locator("input").fill("08 11 13");
+const specInput = specCell.locator("input");
+await specInput.waitFor({ state: "visible", timeout: 5000 });
+await specInput.fill("08 11 13");
 await page.keyboard.press("Enter");
-await page.waitForTimeout(400);
+await waitFrames(3);
 await openHeaderMenu("Spec section");
 await pick("Delete Column");
 const ask = page.locator(".modal .modal-body");
+await ask.first().waitFor({ state: "visible", timeout: 5000 });
 const asked = (await ask.count()) ? (await ask.first().textContent()).replace(/\s+/g, " ").trim() : "";
 d.check(/Spec section/.test(asked) && /1 markup /.test(asked) && (await list()).headers.includes("Spec section"), `⛔⛔ deleting a column that HOLDS something asks first, saying how many markups — and nothing is gone yet ("${asked}")`);
 await page.getByRole("button", { name: "Delete Column", exact: true }).click();
-await page.waitForTimeout(500);
+await header("Spec section").waitFor({ state: "detached", timeout: 5000 });
 const goneNames = await page.evaluate(() => window.__amed.settings.getState().settings.markupCustomColumns.map((c) => c.id));
 d.check(goneNames.filter((n) => n === "spec").length === 0 && (await list()).headers.filter((h) => h === "Spec section").length === 0 && (await list()).rows.length === 4, `…and on Delete Column the column goes; the rows stay (${JSON.stringify(goneNames)})`);
 

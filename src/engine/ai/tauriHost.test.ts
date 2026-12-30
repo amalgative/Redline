@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { anthropicAdapter } from "./providers/anthropic.ts";
 import { aiHost, setAiHost } from "./runtime.ts";
-import { aiKeyPresent, applyDelta, installTauriAiHost, type DeltaEvent } from "./tauriHost.ts";
+import { aiKeyPresent, applyDelta, installTauriAiHost, makeSend, type DeltaEvent } from "./tauriHost.ts";
 
 /** ⚠ These tests drive the delta plumbing, which is adapter-agnostic; Anthropic
  *  is the stand-in. The ADAPTERS themselves are covered, all three at once, by
@@ -251,4 +251,57 @@ test("⚠ a done delta from a binary that predates the field is not a truncation
   assert.equal(out.kind, "done");
   if (out.kind !== "done") return;
   assert.notEqual(out.response.stopReason, "error");
+});
+
+test("makeSend rejects immediately when abortSignal is already aborted", async () => {
+  let listenCalls = 0;
+  let invokeCalls = 0;
+  const send = makeSend({
+    listen: async () => {
+      listenCalls++;
+      return () => {};
+    },
+    invoke: async () => {
+      invokeCalls++;
+      return undefined as never;
+    },
+  });
+  const ac = new AbortController();
+  ac.abort();
+  await assert.rejects(
+    () =>
+      send(
+        { model: "m", system: [], messages: [], tools: [], maxTokens: 100 },
+        { provider: "anthropic", baseUrl: "https://example.invalid", abortSignal: ac.signal },
+      ),
+    /Request cancelled\./,
+  );
+  assert.equal(listenCalls, 0);
+  assert.equal(invokeCalls, 0);
+});
+
+test("makeSend invokes ai_cancel_request with matching id when aborted mid-stream", async () => {
+  const invokes: { cmd: string; args: Record<string, unknown> }[] = [];
+  const send = makeSend({
+    listen: async () => () => {},
+    invoke: async (cmd, args) => {
+      invokes.push({ cmd, args: (args ?? {}) as Record<string, unknown> });
+      if (cmd === "ai_chat_stream") {
+        await new Promise(() => {});
+      }
+      return true as never;
+    },
+  });
+  const ac = new AbortController();
+  const promise = send(
+    { model: "m", system: [], messages: [], tools: [], maxTokens: 100 },
+    { provider: "anthropic", baseUrl: "https://example.invalid", abortSignal: ac.signal },
+  );
+  await new Promise((r) => setTimeout(r, 10));
+  ac.abort();
+  await assert.rejects(() => promise, /Request cancelled\./);
+  const streamCall = invokes.find((c) => c.cmd === "ai_chat_stream");
+  const cancelCall = invokes.find((c) => c.cmd === "ai_cancel_request");
+  assert.ok(streamCall && cancelCall, "expected both ai_chat_stream and ai_cancel_request");
+  assert.equal(cancelCall.args.id, streamCall.args.id);
 });

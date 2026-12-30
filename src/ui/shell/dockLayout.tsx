@@ -5,8 +5,12 @@ import type { PanelId } from "./ShellContext";
 const ViewportPanel = lazy(() =>
   import("../panels/ViewportPanel").then((m) => ({ default: m.ViewportPanel })),
 );
-import { ToolsPanel } from "../panels/ToolsPanel";
-import { ActivityBar } from "../panels/ActivityBar";
+const ToolsPanel = lazy(() =>
+  import("../panels/ToolsPanel").then((m) => ({ default: m.ToolsPanel })),
+);
+const ActivityBar = lazy(() =>
+  import("../panels/ActivityBar").then((m) => ({ default: m.ActivityBar })),
+);
 const StartScreen = lazy(() =>
   import("../StartScreen").then((m) => ({ default: m.StartScreen })),
 );
@@ -89,8 +93,8 @@ export const TOGGLEABLE: Record<PanelId, { title: string; component: string }> =
 // BottomSheet.)
 export const DOCK_COMPONENTS: Record<string, React.FunctionComponent<IDockviewPanelProps>> = {
   viewport: (props) => lazyPanel(<ViewportPanel docId={props.params.docId as string} panelApi={props.api} />, "Loading sheet…"),
-  tools: (props) => <ToolsPanel api={props.api} />,
-  activity: (props) => <ActivityBar api={props.api} />,
+  tools: (props) => lazyPanel(<ToolsPanel api={props.api} />),
+  activity: (props) => lazyPanel(<ActivityBar api={props.api} />),
   pages: (props) => lazyPanel(<PagesPanel api={props.api} />),
   bookmarks: (props) => lazyPanel(<BookmarksPanel api={props.api} />),
   layers: (props) => lazyPanel(<LayersPanel api={props.api} />),

@@ -1358,10 +1358,10 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
           <div className="pnl-section">
             <p className="pnl-note">No Set open. Create or open a Set to view multiple PDFs together.</p>
             <div className="pnl-btnrow">
-              <button className="btn" onClick={() => store.getState().newSet()}>
+              <button type="button" className="pnl-btn" onClick={() => store.getState().newSet()}>
                 New Set
               </button>
-              <button className="tool" onClick={() => void openSetFile()}>
+              <button type="button" className="pnl-btn2" onClick={() => void openSetFile()}>
                 Open Set…
               </button>
             </div>
@@ -1373,7 +1373,7 @@ export function SetsPanel({ api }: { api: DockviewPanelApi }) {
             </p>
             {activeDocId && (
               <div className="pnl-btnrow">
-                <button className="btn" onClick={addActiveDoc}>
+                <button type="button" className="pnl-btn" onClick={addActiveDoc}>
                   Add Open Document
                 </button>
               </div>

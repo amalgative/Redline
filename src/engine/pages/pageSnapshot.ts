@@ -72,6 +72,121 @@ export async function pageSnapshotDataUrl(
   return toPng(raster.bitmap, raster.widthPx, raster.heightPx);
 }
 
+export interface CropPixelRect {
+  sx: number;
+  sy: number;
+  sw: number;
+  sh: number;
+  outW: number;
+  outH: number;
+}
+
+/**
+ * Convert a canonical PDF Y-up rectangle into a top-down pixel crop box,
+ * clamping to the raster bounds and downscaling so the longest side is at most
+ * `maxDim` px.
+ */
+export function computeCropPixelRect(
+  rect: { minX: number; minY: number; maxX: number; maxY: number },
+  widthPx: number,
+  heightPx: number,
+  scale: number,
+  maxDim = 1536,
+): CropPixelRect | null {
+  if (
+    !Number.isFinite(widthPx) ||
+    !Number.isFinite(heightPx) ||
+    !Number.isFinite(scale) ||
+    widthPx <= 0 ||
+    heightPx <= 0 ||
+    scale <= 0
+  ) {
+    return null;
+  }
+  const heightPt = heightPx / scale;
+  const rMinX = Math.min(rect.minX, rect.maxX);
+  const rMaxX = Math.max(rect.minX, rect.maxX);
+  const rMinY = Math.min(rect.minY, rect.maxY);
+  const rMaxY = Math.max(rect.minY, rect.maxY);
+
+  const clampX = (v: number) => Math.max(0, Math.min(widthPx, v));
+  const clampY = (v: number) => Math.max(0, Math.min(heightPx, v));
+  const sx = clampX(Math.floor(rMinX * scale));
+  const ex = clampX(Math.ceil(rMaxX * scale));
+  const sy = clampY(Math.floor((heightPt - rMaxY) * scale));
+  const ey = clampY(Math.ceil((heightPt - rMinY) * scale));
+  const sw = ex - sx;
+  const sh = ey - sy;
+  if (sw < 2 || sh < 2) return null;
+
+  const cap = Math.max(64, maxDim);
+  const ratio = Math.min(1, cap / Math.max(sw, sh));
+  const outW = Math.max(1, Math.round(sw * ratio));
+  const outH = Math.max(1, Math.round(sh * ratio));
+  return { sx, sy, sw, sh, outW, outH };
+}
+
+/**
+ * Render a high-DPI rectangular crop of a logical page as a PNG data URL
+ * (canonical Y-up PDF points). Ideal for sending dense legends, wall types,
+ * or schedules to AI without losing sharpness to full-sheet downscaling.
+ */
+export async function pageRegionSnapshotDataUrl(
+  docId: string,
+  page: number,
+  rect: { minX: number; minY: number; maxX: number; maxY: number },
+  opts: { includeMarkups?: boolean; scale?: number; maxDim?: number } = {},
+): Promise<string | null> {
+  const scale = opts.scale ?? 2.5;
+  const includeMarkups = opts.includeMarkups ?? true;
+  const maxDim = opts.maxDim ?? 1536;
+
+  let source: CanvasImageSource | null = null;
+  let widthPx = 0;
+  let heightPx = 0;
+  let effScale = scale;
+
+  const rasters = await rasterizeSheets(docId, [page], { includeMarkups, scale });
+  const raster = rasters.get(page);
+  if (raster) {
+    source = raster.bitmap;
+    widthPx = raster.widthPx;
+    heightPx = raster.heightPx;
+    effScale = raster.scale;
+  } else {
+    const entry = resolvePageEntry(docId, page);
+    if (!entry?.blank) return null;
+    const canvas = blankSheetCanvas(entry.blank.width, entry.blank.height, scale);
+    if (!canvas) return null;
+    source = canvas;
+    widthPx = canvas.width;
+    heightPx = canvas.height;
+    effScale = scale;
+  }
+
+  const crop = computeCropPixelRect(rect, widthPx, heightPx, effScale, maxDim);
+  if (!crop || !source) return null;
+  const out = document.createElement("canvas");
+  out.width = crop.outW;
+  out.height = crop.outH;
+  const ctx = out.getContext("2d");
+  if (!ctx) return null;
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, crop.outW, crop.outH);
+  ctx.drawImage(
+    source,
+    crop.sx,
+    crop.sy,
+    crop.sw,
+    crop.sh,
+    0,
+    0,
+    crop.outW,
+    crop.outH,
+  );
+  return out.toDataURL("image/png");
+}
+
 /**
  * A `PageRaster`'s bitmap as a PNG data URL.
  *

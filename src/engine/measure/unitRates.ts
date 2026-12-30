@@ -5,6 +5,11 @@ export interface UnitRateEntry {
   componentId: string;
   unitCost: number;
   label?: string;
+  /** Optional 5D cost-component breakdown (Labor / Material / Equipment / Subcontractor). */
+  laborCost?: number;
+  materialCost?: number;
+  equipmentCost?: number;
+  subCost?: number;
 }
 
 export interface UnitRatePack {
@@ -143,4 +148,138 @@ export function applyUnitRatesToAssemblies(
     }),
   }));
   return { assemblies: next, matchedCount };
+}
+
+function csvCell(v: string | number): string {
+  const s = String(v);
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function parseCsvLine(line: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  let inQ = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]!;
+    if (inQ) {
+      if (ch === '"' && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else if (ch === '"') {
+        inQ = false;
+      } else {
+        cur += ch;
+      }
+    } else if (ch === '"') {
+      inQ = true;
+    } else if (ch === ",") {
+      out.push(cur.trim());
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur.trim());
+  return out;
+}
+
+/**
+ * Export a `UnitRatePack` as an estimator-friendly CSV rate book with explicit
+ * Labor, Material, Equipment, Subcontractor, and Total Unit Cost columns.
+ */
+export function exportUnitRatesCsv(pack: UnitRatePack): string {
+  const lines = [
+    ["assemblyId", "componentId", "label", "laborCost", "materialCost", "equipmentCost", "subCost", "unitCost"]
+      .map(csvCell)
+      .join(","),
+  ];
+  for (const r of pack.rates) {
+    lines.push(
+      [
+        r.assemblyId,
+        r.componentId,
+        r.label ?? "",
+        r.laborCost !== undefined ? r.laborCost.toFixed(4) : "",
+        r.materialCost !== undefined ? r.materialCost.toFixed(4) : "",
+        r.equipmentCost !== undefined ? r.equipmentCost.toFixed(4) : "",
+        r.subCost !== undefined ? r.subCost.toFixed(4) : "",
+        r.unitCost.toFixed(4),
+      ]
+        .map(csvCell)
+        .join(","),
+    );
+  }
+  return lines.join("\n");
+}
+
+/**
+ * Parse an imported RSMeans-style CSV rate book (`assemblyId,componentId,label,laborCost,materialCost,equipmentCost,subCost,unitCost`).
+ * When `unitCost` is omitted/0 and component costs are provided, `unitCost` is computed as their sum.
+ */
+export function parseUnitRatesCsv(raw: string, packName = "Imported CSV Rate Book"): UnitRatePack | null {
+  const rows = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (rows.length < 2) return null;
+  const header = parseCsvLine(rows[0]!).map((h) => h.toLowerCase().replace(/[^a-z0-9]/g, ""));
+  const col = (names: readonly string[]) => header.findIndex((h) => names.includes(h));
+  const iAsm = col(["assemblyid", "assembly"]);
+  const iComp = col(["componentid", "component"]);
+  if (iAsm < 0 || iComp < 0) return null;
+  const iLbl = col(["label", "name", "description"]);
+  const iLab = col(["laborcost", "labor"]);
+  const iMat = col(["materialcost", "material"]);
+  const iEq = col(["equipmentcost", "equipment"]);
+  const iSub = col(["subcost", "subcontractor", "sub"]);
+  const iUnit = col(["unitcost", "totalcost", "rate", "cost"]);
+
+  const numAt = (cells: string[], idx: number): number | undefined => {
+    if (idx < 0 || idx >= cells.length) return undefined;
+    const cleaned = cells[idx]!.replace(/[$,\s]/g, "");
+    if (!cleaned) return undefined;
+    const n = Number(cleaned);
+    return Number.isFinite(n) && n >= 0 ? Number(n.toFixed(4)) : undefined;
+  };
+
+  const rates: UnitRateEntry[] = [];
+  for (let i = 1; i < rows.length; i++) {
+    const cells = parseCsvLine(rows[i]!);
+    const assemblyId = cells[iAsm]?.trim() ?? "";
+    const componentId = cells[iComp]?.trim() ?? "";
+    if (!assemblyId || !componentId) continue;
+    const laborCost = numAt(cells, iLab);
+    const materialCost = numAt(cells, iMat);
+    const equipmentCost = numAt(cells, iEq);
+    const subCost = numAt(cells, iSub);
+    const splitSum =
+      (laborCost ?? 0) + (materialCost ?? 0) + (equipmentCost ?? 0) + (subCost ?? 0);
+    const explicitUnit = numAt(cells, iUnit);
+    const unitCost =
+      explicitUnit !== undefined && explicitUnit > 0
+        ? explicitUnit
+        : splitSum > 0
+          ? Number(splitSum.toFixed(4))
+          : explicitUnit ?? 0;
+    const label = iLbl >= 0 ? cells[iLbl]?.trim() : undefined;
+    rates.push({
+      assemblyId,
+      componentId,
+      unitCost,
+      ...(label ? { label } : {}),
+      ...(laborCost !== undefined ? { laborCost } : {}),
+      ...(materialCost !== undefined ? { materialCost } : {}),
+      ...(equipmentCost !== undefined ? { equipmentCost } : {}),
+      ...(subCost !== undefined ? { subCost } : {}),
+    });
+  }
+  if (rates.length === 0) return null;
+  return {
+    format: "amalgative-unit-rates",
+    version: 1,
+    name: packName,
+    currency: "USD",
+    updatedAt: Date.now(),
+    rates,
+  };
 }

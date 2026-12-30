@@ -209,52 +209,55 @@ export async function enterPlanroom(joined: PlanroomSession, runtime: PlanroomRu
         chatHasMore: r.value.hasMore,
         chatError: null,
       }));
-      const cid = rt.newClientId();
-      control = createCollabClient(
-        {
-          url: socketUrl(joined.base),
-          room: planroomControlRoom(joined.planroomId),
-          clientId: cid,
-          token: joined.ticket,
-          tokenFor: () => session?.ticket ?? "",
-          presence: presenceFor(cid),
-          ...(identity() ? { identity: identity() } : {}),
-          pingMs: 20_000,
-        },
-        rt.transport,
-        {
-          onFrame: (frame) => {
-            if (frame.t === "chatMessage") {
-              usePlanroomStore.setState((st) => {
-                const already = st.chat.some((m) => m.id === frame.message.id);
-                const me = identity();
-                const fromSelf = !!me && (frame.message.sender === me || frame.message.senderName === me);
-                const bump = !already && !planroomChatVisible && !fromSelf ? 1 : 0;
-                return {
-                  chat: mergeChatMessages(st.chat, [frame.message]),
-                  chatSupported: true,
-                  chatError: null,
-                  ...(bump ? { chatUnread: st.chatUnread + bump } : {}),
-                };
-              });
-              return;
-            }
-            if (frame.t === "welcome" || frame.t === "presence") {
-              usePlanroomStore.setState({ controlPeers: rosterFrom(frame, cid) });
-              return;
-            }
-            if (frame.t === "planroomState") {
-              applyPlanroomStateFrame(frame);
-            }
-          },
-        },
-      );
-      control.connect();
     } else if (r.status === 404) {
       usePlanroomStore.setState({ chatSupported: false, chatLoading: false, chatHasMore: false, chatError: null });
+      return;
     } else {
       usePlanroomStore.setState({ chatLoading: false, chatError: r.message });
     }
+    // Open the control WebSocket even on transient chat HTTP errors (only skip on 404
+    // older servers) so live `planroomState` push frames and `controlPeers` stay active.
+    const cid = rt.newClientId();
+    control = createCollabClient(
+      {
+        url: socketUrl(joined.base),
+        room: planroomControlRoom(joined.planroomId),
+        clientId: cid,
+        token: joined.ticket,
+        tokenFor: () => session?.ticket ?? "",
+        presence: presenceFor(cid),
+        ...(identity() ? { identity: identity() } : {}),
+        pingMs: 20_000,
+      },
+      rt.transport,
+      {
+        onFrame: (frame) => {
+          if (frame.t === "chatMessage") {
+            usePlanroomStore.setState((st) => {
+              const already = st.chat.some((m) => m.id === frame.message.id);
+              const me = identity();
+              const fromSelf = !!me && (frame.message.sender === me || frame.message.senderName === me);
+              const bump = !already && !planroomChatVisible && !fromSelf ? 1 : 0;
+              return {
+                chat: mergeChatMessages(st.chat, [frame.message]),
+                chatSupported: true,
+                chatError: null,
+                ...(bump ? { chatUnread: st.chatUnread + bump } : {}),
+              };
+            });
+            return;
+          }
+          if (frame.t === "welcome" || frame.t === "presence") {
+            usePlanroomStore.setState({ controlPeers: rosterFrom(frame, cid) });
+            return;
+          }
+          if (frame.t === "planroomState") {
+            applyPlanroomStateFrame(frame);
+          }
+        },
+      },
+    );
+    control.connect();
   });
   renew = rt.setInterval(() => {
     void session?.rejoin().then((r) => {
@@ -503,6 +506,14 @@ function bindRoom(fileId: string, localDocId: string, version: number): void {
     setRoom({ queuedCount: sync.queued(), queuedOps: sync.queuedOps() });
   };
   const binding: Partial<Binding> & { pongWaiters: (() => void)[] } = { pongWaiters: [], synced: () => synced };
+  let hydrationDone = typeof indexedDB === "undefined";
+  let deferredWelcome: Parameters<typeof sync.applyWelcome>[0] | null = null;
+  const applyWelcomeFrame = (frame: Parameters<typeof sync.applyWelcome>[0]) => {
+    const rep = sync.applyWelcome(frame, everJoined || sync.queued() > 0 ? { keepQueue: true } : {});
+    pendingLost.push(...rep.unresolved);
+    setRoom({ peers: rosterFrom(frame, clientId), queuedCount: sync.queued(), queuedOps: sync.queuedOps() });
+    afterFirstFrame();
+  };
   const client: CollabClient = createCollabClient(
     {
       url: socketUrl(s.base),
@@ -530,9 +541,12 @@ function bindRoom(fileId: string, localDocId: string, version: number): void {
       },
       onFrame: (frame) => {
         if (frame.t === "welcome") {
-          const rep = sync.applyWelcome(frame, everJoined || sync.queued() > 0 ? { keepQueue: true } : {});
-          pendingLost.push(...rep.unresolved);
-          setRoom({ peers: rosterFrom(frame, clientId), queuedCount: sync.queued(), queuedOps: sync.queuedOps() });
+          if (!hydrationDone) {
+            deferredWelcome = frame;
+            return;
+          }
+          applyWelcomeFrame(frame);
+          return;
         } else if (frame.t === "op") {
           const rep = sync.applyOps(frame);
           if (downSince !== null) pendingLost.push(...rep.lost);
@@ -558,16 +572,26 @@ function bindRoom(fileId: string, localDocId: string, version: number): void {
   });
   Object.assign(binding, { clientId, client, sync, stopSync: sync.start(), presence, queueKey });
   bindings.set(fileId, binding as Binding);
-  void loadCollabQueue(queueKey).then((persisted) => {
-    if (!persisted?.ops.length) return;
-    if (bindings.get(fileId)?.sync !== sync) return;
-    sync.hydrateQueue(persisted.ops, persisted.lamport);
-    setRoom({ queuedCount: sync.queued(), queuedOps: sync.queuedOps() });
-    if (client.state().phase === "joined" && !flushAfterFirstFrame) {
-      if (sync.flush()) void clearCollabQueue(queueKey);
-      setRoom({ queuedCount: sync.queued(), queuedOps: sync.queuedOps() });
-    }
-  });
+  void loadCollabQueue(queueKey)
+    .then((persisted) => {
+      if (bindings.get(fileId)?.sync !== sync) return;
+      if (persisted?.ops.length) {
+        sync.hydrateQueue(persisted.ops, persisted.lamport);
+        setRoom({ queuedCount: sync.queued(), queuedOps: sync.queuedOps() });
+      }
+    })
+    .finally(() => {
+      hydrationDone = true;
+      if (bindings.get(fileId)?.sync !== sync) return;
+      if (deferredWelcome) {
+        const w = deferredWelcome;
+        deferredWelcome = null;
+        applyWelcomeFrame(w);
+      } else if (client.state().phase === "joined" && !flushAfterFirstFrame && sync.queued() > 0) {
+        if (sync.flush()) void clearCollabQueue(queueKey);
+        setRoom({ queuedCount: sync.queued(), queuedOps: sync.queuedOps() });
+      }
+    });
   /* Markups are by the person's Plan Room identity, not their app's signature. */
   if (identity()) setDocumentAuthor(localDocId, identity());
   client.connect();
@@ -597,8 +621,16 @@ export async function flushFileRoom(fileId: string, timeoutMs = 10_000): Promise
   usePlanroomStore.setState((st) => (st.rooms[fileId] ? { rooms: { ...st.rooms, [fileId]: { ...st.rooms[fileId]!, refused: undefined } } } : st));
   if (!b.sync.flush()) return { ok: false, message: "Your markups on this file could not be sent. Try again." };
   const ponged = new Promise<boolean>((res) => {
-    b.pongWaiters.push(() => res(true));
-    rt!.transport.setTimer(() => res(false), Math.max(1, deadline - Date.now()));
+    let done = false;
+    let timer: unknown = null;
+    const finish = (ok: boolean) => {
+      if (done) return;
+      done = true;
+      if (timer !== null) rt?.transport.clearTimer(timer);
+      res(ok);
+    };
+    b.pongWaiters.push(() => finish(true));
+    timer = rt!.transport.setTimer(() => finish(false), Math.max(1, deadline - Date.now()));
   });
   b.client.send({ t: "ping" });
   if (!(await ponged)) return { ok: false, message: "The Plan Room did not confirm it received your markups. Try again." };

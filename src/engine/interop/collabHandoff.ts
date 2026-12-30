@@ -141,6 +141,19 @@ export function parseCollabHandoffUrl(rawUrl: string): CollabHandoffTarget | nul
   return parseCollabHandoffUrlInner(rawUrl, 0);
 }
 
+function sanitizeHandoffServer(raw: string): string {
+  const s = raw.trim();
+  if (!s) return "";
+  try {
+    const parsed = new URL(s);
+    const p = parsed.protocol.toLowerCase();
+    if (p === "http:" || p === "https:" || p === "ws:" || p === "wss:") return s;
+    return "";
+  } catch {
+    return "";
+  }
+}
+
 function parseCollabHandoffUrlInner(rawUrl: string, depth: number): CollabHandoffTarget | null {
   try {
     const u = new URL(rawUrl, "http://localhost");
@@ -158,7 +171,7 @@ function parseCollabHandoffUrlInner(rawUrl: string, depth: number): CollabHandof
         }
       }
     }
-    const server = params.get("server")?.trim() ?? "";
+    const server = sanitizeHandoffServer(params.get("server")?.trim() ?? "");
     const code = params.get("code")?.trim() ?? "";
     const fileId = params.get("fileId")?.trim() || undefined;
     const rawPage = params.get("page")?.trim();
@@ -244,6 +257,8 @@ function parseCollabHandoffUrlInner(rawUrl: string, depth: number): CollabHandof
           ...(rawIdParam ? { resourceId: rawIdParam } : {}),
           ...(signer ? { signer } : {}),
           ...(token ? { token } : {}),
+          ...(recordJobId ? { recordJobId } : {}),
+          ...(recordWorkspace ? { recordWorkspace } : {}),
           ...(doc || rawLabelParam ? { doc: doc || rawLabelParam } : {}),
         };
       }
@@ -279,14 +294,17 @@ function parseCollabHandoffUrlInner(rawUrl: string, depth: number): CollabHandof
       if (rawKindParam === "sign_request") {
         const resolvedReq = reqId || rawIdParam || code;
         if (!resolvedReq) return null;
+        const isHttpOrigin = (u.protocol === "http:" || u.protocol === "https:") && u.origin !== "null";
         return {
           kind: "sign",
-          server,
+          server: server || (isHttpOrigin ? u.origin : ""),
           code,
           reqId: resolvedReq,
           ...(rawIdParam ? { resourceId: rawIdParam } : {}),
           ...(signer ? { signer } : {}),
           ...(token ? { token } : {}),
+          ...(recordJobId ? { recordJobId } : {}),
+          ...(recordWorkspace ? { recordWorkspace } : {}),
           ...(doc || rawLabelParam ? { doc: doc || rawLabelParam } : {}),
         };
       }
@@ -315,7 +333,7 @@ function parseCollabHandoffUrlInner(rawUrl: string, depth: number): CollabHandof
     const isHttpOrigin = (u.protocol === "http:" || u.protocol === "https:") && u.origin !== "null";
     const finalServer =
       kind === "connect"
-        ? params.get("url")?.trim() || server
+        ? sanitizeHandoffServer(params.get("url")?.trim() ?? "") || server
         : server || (isResourcePath && isHttpOrigin ? u.origin : "");
     const finalCode = code || (isResourcePath ? resourceId ?? "" : kind !== "sign" && kind !== "connect" ? trailCode ?? "" : "");
     const finalReqId = reqId || (kind === "sign" ? trailCode : undefined);
@@ -385,6 +403,7 @@ export function consumeCollabHandoffFromWindow(): CollabHandoffTarget | null {
     u.searchParams.delete("kind");
     u.searchParams.delete("id");
     u.searchParams.delete("label");
+    u.searchParams.delete("doc");
     u.searchParams.delete("open");
     const isHandoffPath =
       parseWebPathParts(u.pathname) !== null ||

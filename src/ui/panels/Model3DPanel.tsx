@@ -510,6 +510,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
         setModelDims(mbox ? formatBoxDimensions(mbox) : null);
         if (activeDocId) {
           useModel3DStore.getState().setActiveRooms(activeDocId, extractBimRooms(viewRef.current.getMeshParts(), read.roots, read.storeys));
+          useModel3DStore.getState().setActiveRoots(activeDocId, read.roots);
         }
         setActive({
           label,
@@ -564,6 +565,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
         setModelDims(mbox ? formatBoxDimensions(mbox) : null);
         if (activeDocId) {
           useModel3DStore.getState().setActiveRooms(activeDocId, extractBimRooms(viewRef.current.getMeshParts(), read.roots, geo.storeys));
+          useModel3DStore.getState().setActiveRoots(activeDocId, read.roots);
         }
         setActive({
           label,
@@ -1402,19 +1404,6 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
     <div ref={wrapRef} className={`pnl-wrap pnl-wrap--${orientation}`} data-testid="model3d-panel">
       <div className="pnl-head">
         <span className="pnl-title"><PanelTitle id="panel.3d-model" /></span>
-        <button className="pnl-btn pnl-btn--sm" onClick={() => fileRef.current?.click()}>
-          Open model…
-        </button>
-        {/* ⚠ `Feature_list.md:354`'s first clause. Disabled with no document —
-            "add to an existing PDF" needs the existing PDF. */}
-        <button
-          className="pnl-btn2 pnl-btn2--sm"
-          data-testid="model3d-add"
-          disabled={busy}
-          onClick={() => embedRef.current?.click()}
-        >
-          {busy ? "Adding…" : activeDocId ? "Add to PDF…" : "New 3D PDF…"}
-        </button>
         <input
           ref={embedRef}
           type="file"
@@ -1464,6 +1453,20 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
           already `preventDefault`ed, so a right-click on a tree row opens the
           row menu and this one stays shut — see `panelMenu.tsx`. */}
       <div className="pnl-body pnl-scroll" onContextMenu={bgMenu.open}>
+        <div className="pnl-btnrow pnl-btnrow--wrap">
+          <button type="button" className="pnl-btn2 pnl-btn2--sm active" onClick={() => fileRef.current?.click()}>
+            Open model…
+          </button>
+          <button
+            type="button"
+            className="pnl-btn2 pnl-btn2--sm"
+            data-testid="model3d-add"
+            disabled={busy}
+            onClick={() => embedRef.current?.click()}
+          >
+            {busy ? "Adding…" : activeDocId ? "Add to PDF…" : "New 3D PDF…"}
+          </button>
+        </div>
       <div
         className="m3d-stage"
         style={hideStage ? { height: 0, minHeight: 0, overflow: "hidden", border: "none", padding: 0 } : undefined}
@@ -1528,14 +1531,14 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                 );
               })()}
               <div className="m3d-gizmo-bar">
-                <button type="button" className="m3d-gizmo-btn" title="Top view" onClick={() => viewRef.current?.setView("top", { animate: true })}>T</button>
-                <button type="button" className="m3d-gizmo-btn" title="Front view" onClick={() => viewRef.current?.setView("front", { animate: true })}>F</button>
-                <button type="button" className="m3d-gizmo-btn" title="Right side view" onClick={() => viewRef.current?.setView("side", { animate: true })}>R</button>
+                <button type="button" className="m3d-gizmo-btn" title={tr("m3d.titleTop")} onClick={() => viewRef.current?.setView("top", { animate: true })}>T</button>
+                <button type="button" className="m3d-gizmo-btn" title={tr("m3d.titleFront")} onClick={() => viewRef.current?.setView("front", { animate: true })}>F</button>
+                <button type="button" className="m3d-gizmo-btn" title={tr("m3d.titleSide")} onClick={() => viewRef.current?.setView("side", { animate: true })}>R</button>
                 <button
                   type="button"
                   className="m3d-gizmo-home"
                   data-testid="m3d-gizmo-home"
-                  title="Reset home isometric view"
+                  title={tr("m3d.titleHome")}
                   onClick={() => {
                     viewRef.current?.frame();
                     viewRef.current?.setView("iso", { animate: true });
@@ -1561,13 +1564,13 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
       {active?.hasGeometry ? (
         <>
           <div className="m3d-toolgroup">
-            <span className="m3d-toolgroup-lbl">View</span>
+            <span className="m3d-toolgroup-lbl">{tr("m3d.viewGroup")}</span>
             <div className="pnl-btnrow pnl-btnrow--wrap">
-              <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => viewRef.current?.frame()} title="Fit model in view">Fit</button>
-              <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => viewRef.current?.setView("iso", { animate: true })} title="Isometric view">Iso</button>
-              <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => viewRef.current?.setView("top", { animate: true })} title="Top view">Top</button>
-              <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => viewRef.current?.setView("front", { animate: true })} title="Front view">Front</button>
-              <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => viewRef.current?.setView("side", { animate: true })} title="Side view">Side</button>
+              <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => viewRef.current?.frame()} title={tr("m3d.titleFit")}>{tr("m3d.viewFit")}</button>
+              <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => viewRef.current?.setView("iso", { animate: true })} title={tr("m3d.titleIso")}>{tr("m3d.viewIso")}</button>
+              <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => viewRef.current?.setView("top", { animate: true })} title={tr("m3d.titleTop")}>{tr("m3d.viewTop")}</button>
+              <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => viewRef.current?.setView("front", { animate: true })} title={tr("m3d.titleFront")}>{tr("m3d.viewFront")}</button>
+              <button type="button" className="pnl-btn2 pnl-btn2--sm" onClick={() => viewRef.current?.setView("side", { animate: true })} title={tr("m3d.titleSide")}>{tr("m3d.viewSide")}</button>
               <button
                 type="button"
                 className={`pnl-btn2 pnl-btn2--sm${projection === "orthographic" ? " active" : ""}`}
@@ -1578,9 +1581,9 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                   viewRef.current?.setProjection(next);
                   persistEntry(active.label, { projection: next });
                 }}
-                title="Toggle Perspective / Orthographic camera projection"
+                title={tr("m3d.titleProj")}
               >
-                {projection === "orthographic" ? "Ortho" : "Persp"}
+                {projection === "orthographic" ? tr("m3d.projOrtho") : tr("m3d.projPersp")}
               </button>
               <button
                 type="button"
@@ -1591,15 +1594,15 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                   setGridVisible(next);
                   viewRef.current?.setGridVisible(next);
                 }}
-                title="Toggle 3D reference ground grid"
+                title={tr("m3d.titleGrid")}
               >
-                Grid
+                {tr("m3d.grid")}
               </button>
             </div>
           </div>
 
           <div className="m3d-toolgroup">
-            <span className="m3d-toolgroup-lbl">Inspect</span>
+            <span className="m3d-toolgroup-lbl">{tr("m3d.inspectGroup")}</span>
             <div className="pnl-btnrow pnl-btnrow--wrap">
               <button
                 type="button"
@@ -1608,18 +1611,18 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                 onClick={() => {
                   setMeasureActive((v) => !v);
                 }}
-                title="Measure point-to-point distance in 3D"
+                title={tr("m3d.titleMeasure")}
               >
-                Measure 3D
+                {tr("m3d.measure3d")}
               </button>
               <button
                 type="button"
                 className={`pnl-btn2 pnl-btn2--sm${sectionOpen ? " active" : ""}`}
                 data-testid="model3d-section-toggle"
                 onClick={() => setSectionOpen((v) => !v)}
-                title="Toggle X / Y / Z section planes"
+                title={tr("m3d.titleSection")}
               >
-                Section
+                {tr("m3d.section")}
               </button>
               <button
                 type="button"
@@ -1641,9 +1644,9 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                   viewRef.current?.setSectionState(next);
                   persistEntry(active.label, { section: next });
                 }}
-                title="Toggle 6-plane interactive 3D Section Box"
+                title={tr("m3d.titleSectionBox")}
               >
-                Section Box
+                {tr("m3d.sectionBox")}
               </button>
               <button
                 type="button"
@@ -1656,9 +1659,9 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                   next.add(selected);
                   applyVis(next, null, xray, selected);
                 }}
-                title="Hide selected element"
+                title={tr("m3d.titleHide")}
               >
-                Hide
+                {tr("m3d.hide")}
               </button>
               <button
                 type="button"
@@ -1670,7 +1673,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                   setActiveMepFilter(null);
                   applyVis(new Set(), new Set([selected]), xray, selected);
                 }}
-                title="Isolate selected element"
+                title={tr("m3d.isolateTitle")}
               >
                 Isolate
               </button>
@@ -1687,7 +1690,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                       setActiveMepFilter(null);
                       applyVis(new Set(), null, false, selected);
                     }}
-                    title="Reset hidden, isolated, MEP system filter, and X-Ray visibility"
+                    title={tr("m3d.showAllTitle")}
                   >
                     {activeFilterCount > 0 ? `${tr("m3d.showAll")} (${activeFilterCount})` : tr("m3d.showAll")}
                   </button>
@@ -1698,7 +1701,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                 className={`pnl-btn2 pnl-btn2--sm${xray ? " active" : ""}`}
                 data-testid="m3d-xray-btn"
                 onClick={() => applyVis(hiddenIds, isolatedIds, !xray, selected)}
-                title="Toggle semi-transparent X-Ray shading on unselected elements"
+                title={tr("m3d.xrayTitle")}
               >
                 X-Ray
               </button>
@@ -1767,7 +1770,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                 setMeasureActive(false);
                 setPinMode((v) => !v);
               }}
-              title="Click a 3D surface to drop an issue pin"
+              title={tr("m3d.dropPinTitle")}
             >
               {pinMode ? "Click Surface…" : "Pin Issue"}
             </button>
@@ -1810,8 +1813,27 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
             <button
               type="button"
               className="pnl-btn2 pnl-btn2--sm"
+              data-testid="m3d-reconcile-2d-btn"
+              disabled={!activeDocId || nodes.length === 0}
+              title={tr("m3d.reconcile2dTitle")}
+              onClick={() => {
+                if (!activeDocId) return;
+                useModel3DStore.getState().setActiveRoots(activeDocId, active.roots);
+                void import("../../state/aiPanelStore").then(async ({ useAiPanelStore }) => {
+                  const st = useAiPanelStore.getState();
+                  st.setActiveTab("takeoff");
+                  const count = await st.runBimReconcile();
+                  setStatus(`Reconciled ${count} 2D ↔ 3D BIM categor${count === 1 ? "y" : "ies"} in AI Takeoff tab.`);
+                });
+              }}
+            >
+              Reconcile 2D
+            </button>
+            <button
+              type="button"
+              className="pnl-btn2 pnl-btn2--sm"
               data-testid="m3d-clash-btn"
-              title="Run cross-discipline AABB clash check and pin intersections"
+              title={tr("m3d.clashCheckTitle")}
               onClick={() => {
                 const parts = viewRef.current?.getMeshParts() ?? [];
                 const clashes = runBimClashCheck(parts, {
@@ -1846,7 +1868,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                   type="button"
                   className="pnl-btn2 pnl-btn2--sm"
                   data-testid="m3d-clash-project-2d"
-                  title="Project detected 3D clashes onto the active floor plan as linked punch pins"
+                  title={tr("m3d.projectClashesTitle")}
                   onClick={() => {
                     if (!activeDocId) return;
                     const doc = useDocumentsStore.getState().documents.find((d) => d.id === activeDocId);
@@ -1874,7 +1896,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                   type="button"
                   className="pnl-btn2 pnl-btn2--sm"
                   data-testid="m3d-clash-report-pdf"
-                  title="Export a combined 3D Clash Summary and linked Punch List PDF report"
+                  title={tr("m3d.clashPdfTitle")}
                   onClick={() => {
                     void (async () => {
                       const punchItems = activeDocId ? collectPunchItems(sceneOf(useSceneStore.getState(), activeDocId).markups) : [];
@@ -1898,7 +1920,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                   type="button"
                   className="pnl-btn2 pnl-btn2--sm"
                   data-testid="m3d-coord-report-pdf"
-                  title="Export a combined 2D markup, 3D snapshot, and BCF Coordination Issue PDF report"
+                  title={tr("m3d.coordPdfTitle")}
                   onClick={() => {
                     void (async () => {
                       const { buildCoordinationReportPdf } = await import("../../engine/model3d/coordinationReport");
@@ -1953,7 +1975,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
               className={`pnl-btn2 pnl-btn2--sm${sync2dEnabled ? " active on" : ""}`}
               data-testid="m3d-sync-2d"
               aria-pressed={sync2dEnabled}
-              title="Toggle camera & storey-cut synchronization from 2D sheet clicks"
+              title={tr("m3d.sync2dTitle")}
               onClick={() => setSync2dEnabled((v) => !v)}
             >
               {tr("m3d.sync2d")}
@@ -2013,7 +2035,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
               className="pnl-btn2 pnl-btn2--sm"
               data-testid="m3d-bcf-sync-punch"
               disabled={!activeDocIdRef.current}
-              title="Sync 3D Issue Pins ↔ Punch List / RFI Log"
+              title={tr("m3d.syncPinsTitle")}
               onClick={() => {
                 const docId = activeDocIdRef.current;
                 if (!docId) return;
@@ -2053,7 +2075,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
               type="button"
               className="pnl-btn2 pnl-btn2--sm"
               data-testid="m3d-bcf-import"
-              title="Import BCF 2.1/3.0 (.bcfzip or Draft BCF 3.0 .json) issues as 3D Issue Pins"
+              title={tr("m3d.importBcfTitle")}
               onClick={() => bcfFileRef.current?.click()}
             >
               {tr("m3d.bcfImport")}
@@ -2063,7 +2085,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
               className="pnl-btn2 pnl-btn2--sm"
               data-testid="m3d-draft-qty-export"
               disabled={nodes.length === 0}
-              title="Export BIM quantities in Amalgative Draft QuantityLink JSON format"
+              title={tr("m3d.exportQtyTitle")}
               onClick={() => {
                 void (async () => {
                   const { bytes, doc } = buildDraftQuantityLinks(active.roots, active.label, active.unitLabel);
@@ -2081,7 +2103,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
               type="button"
               className={`pnl-btn2 pnl-btn2--sm${schedDoc ? " active" : ""}`}
               data-testid="m3d-4d-load"
-              title="Load a Draft / Sequence .amsts 4D schedule status file to color elements by date"
+              title={tr("m3d.load4dTitle")}
               onClick={() => schedFileRef.current?.click()}
             >
               {tr("m3d.load4d")}
@@ -2090,7 +2112,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
               type="button"
               className="pnl-btn2 pnl-btn2--sm"
               data-testid="m3d-4d-sync-seq"
-              title="Pull live 4D schedule status from linked Sequence sheet with Field Punch % Complete overlay"
+              title={tr("m3d.syncSeq4dTitle")}
               onClick={() => {
                 void (async () => {
                   const target = loadStoredSequenceTarget();
@@ -2130,7 +2152,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
               className={`pnl-btn2 pnl-btn2--sm${watchAmbd ? " active on" : ""}`}
               data-testid="m3d-watch-ambd"
               aria-pressed={watchAmbd}
-              title="Watch a local .ambd file and hot-reload changes automatically (desktop or Chromium)"
+              title={tr("m3d.watchAmbdTitle")}
               onClick={() => {
                 void (async () => {
                   if (activeModelPathRef.current) {
@@ -2174,7 +2196,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
               className="pnl-btn2 pnl-btn2--sm"
               data-testid="m3d-save-offline"
               disabled={!activeRawBytesRef.current}
-              title="Cache this 3D model locally in IndexedDB for offline field viewing"
+              title={tr("m3d.cacheOfflineTitle")}
               onClick={() => {
                 void (async () => {
                   const raw = activeRawBytesRef.current;
@@ -2200,7 +2222,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
               type="button"
               className="pnl-btn2 pnl-btn2--sm"
               data-testid="m3d-open-draft-bim"
-              title="Open selected element or pin directly in Amalgative Draft BIM Workspace"
+              title={tr("m3d.openInDraftTitle")}
               onClick={() => {
                 const urls = buildDraftHandoffUrls({
                   docName: active.label,
@@ -2219,7 +2241,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
               className="pnl-btn2 pnl-btn2--sm"
               data-testid="m3d-project-cut-2d"
               disabled={!activeDocId || !active.hasGeometry}
-              title="Project the current horizontal 3D section cut into 2D PDF linework"
+              title={tr("m3d.projectCutTitle")}
               onClick={() => {
                 if (!activeDocId) return;
                 const parts = viewRef.current?.getMeshParts() ?? [];
@@ -2275,7 +2297,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
               type="button"
               className="pnl-btn2 pnl-btn2--sm"
               data-testid="m3d-ambd-diff-btn"
-              title="Compare loaded BIM against another Draft .ambd revision file"
+              title={tr("m3d.compareAmbdTitle")}
               onClick={() => ambdDiffFileRef.current?.click()}
             >
               Compare .ambd…
@@ -2311,7 +2333,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                     style={{ width: 64 }}
                     value={clashClearanceMm}
                     onChange={(e) => setClashClearanceMm(Number(e.target.value) || 0)}
-                    title="Negative = penetration tolerance; positive = minimum clearance buffer"
+                    title={tr("m3d.clashTolTitle")}
                   />
                 </label>
                 {(() => {
@@ -2650,7 +2672,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
               ) : null}
             </div>
           ) : null}
-          <div className="pnl-btnrow" style={{ flexWrap: "wrap", alignItems: "center" }} data-testid="model3d-viewpoints">
+          <div className="pnl-btnrow pnl-btnrow--wrap" data-testid="model3d-viewpoints">
             <button
               type="button"
               className="pnl-btn2 pnl-btn2--sm"
@@ -2876,7 +2898,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                     <div className="m3d-pin-head">
                       <span className="m3d-pin-title">{pin.title}</span>
                       {pin.comments && pin.comments.length > 0 && (
-                        <span className="m3d-pin-comments" title="BCF comments">
+                        <span className="m3d-pin-comments" title={tr("m3d.bcfCommentsTitle")}>
                           {pin.comments.length} cmt
                         </span>
                       )}
@@ -2900,7 +2922,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                           className="pnl-inp"
                           autoFocus
                           data-testid={`m3d-pin-assign-input-${pin.id}`}
-                          placeholder="Assignee email or name…"
+                          placeholder={tr("m3d.assigneePlaceholder")}
                           value={pinAssigneeDraft}
                           onChange={(e) => setPinAssigneeDraft(e.target.value)}
                           onKeyDown={(e) => {
@@ -2940,7 +2962,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                         type="button"
                         className="pnl-btn2 pnl-btn2--sm"
                         data-testid={`m3d-pin-priority-${pin.id}`}
-                        title="Cycle issue priority (Low / Normal / High / Critical)"
+                        title={tr("m3d.cyclePriorityTitle")}
                         onClick={() => {
                           const curIdx = priorityLevels.findIndex(
                             (l) => l.toLowerCase() === (pin.priority ?? "Normal").toLowerCase(),
@@ -2958,7 +2980,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                         type="button"
                         className="pnl-btn2 pnl-btn2--sm"
                         data-testid={`m3d-pin-assign-${pin.id}`}
-                        title="Edit pin assignee"
+                        title={tr("m3d.editAssigneeTitle")}
                         onClick={() => {
                           if (editingPinAssigneeId === pin.id) {
                             setEditingPinAssigneeId(null);
@@ -3372,7 +3394,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
             type="text"
             value={treeFilter}
             placeholder={tr("m3d.filterTreePlaceholder")}
-            aria-label="Filter model tree"
+            aria-label={tr("m3d.filterTreeAria")}
             onChange={(e) => setTreeFilter(e.target.value)}
           />
           {treeFilter ? (
@@ -3384,7 +3406,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
                 type="button"
                 className="pnl-btn2 pnl-btn2--sm"
                 data-testid="m3d-tree-filter-clear"
-                aria-label="Clear tree filter"
+                aria-label={tr("m3d.clearTreeAria")}
                 onClick={() => setTreeFilter("")}
               >
                 ×
@@ -3395,7 +3417,7 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
       ) : null}
 
       {nodes.length ? (
-        <ul className="m3d-tree" ref={treeRef} data-testid="model3d-tree" aria-label="Model tree">
+        <ul className="m3d-tree" ref={treeRef} data-testid="model3d-tree" aria-label={tr("m3d.treeAria")}>
           {visibleNodes.map(({ node, depth }) => (
             <li key={node.id}>
               <button
@@ -3551,8 +3573,8 @@ export function Model3DPanel({ api }: { api: DockviewPanelApi }) {
             type="search"
             className="pnl-input"
             data-testid="m3d-props-filter"
-            placeholder="Filter IFC properties…"
-            aria-label="Filter IFC properties"
+            placeholder={tr("m3d.filterPropsPlaceholder")}
+            aria-label={tr("m3d.filterPropsAria")}
             value={propsFilter}
             onChange={(e) => setPropsFilter(e.target.value)}
           />

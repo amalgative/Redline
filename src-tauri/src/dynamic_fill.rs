@@ -352,6 +352,218 @@ struct FillHeader {
     options: FillOptions,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomSegmentOptions {
+    pub gap_close: Option<i32>,
+    pub outset: Option<f64>,
+    pub simplify: Option<f64>,
+    pub max_room_fraction: Option<f64>,
+    pub min_room_pixels: Option<usize>,
+    pub max_rooms: Option<usize>,
+    pub min_solidity: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SegmentedRoom {
+    pub polygon: Vec<Point>,
+    pub pixels: usize,
+    pub bbox: [usize; 4],
+    pub opening_gaps: usize,
+}
+
+/// Segment all enclosed rooms on a floor-plan raster in a single O(W×H) pass
+/// over the dilated ink mask, rejecting border-touching exterior margins,
+/// tiny text holes, and thin titleblock slivers, then tracing polygons in
+/// parallel across worker threads.
+pub fn segment_rooms_from_ink(
+    raw_ink: &[u8],
+    width: usize,
+    height: usize,
+    opts: &RoomSegmentOptions,
+) -> Vec<SegmentedRoom> {
+    if width < 16 || height < 16 || raw_ink.len() != width * height {
+        return Vec::new();
+    }
+    let gap_close = opts.gap_close.unwrap_or(2);
+    let outset = opts.outset.unwrap_or((gap_close as f64) + INK_EDGE_PX);
+    let simplify = opts.simplify.unwrap_or(1.5);
+    let max_fraction = opts.max_room_fraction.unwrap_or(0.32).clamp(0.02, 0.95);
+    let min_pixels = opts.min_room_pixels.unwrap_or(2400).max(64);
+    let max_rooms = opts.max_rooms.unwrap_or(60).clamp(1, 200);
+    let min_solidity = opts.min_solidity.unwrap_or(0.18).clamp(0.05, 0.95);
+    let max_pixels = ((width * height) as f64 * max_fraction).floor() as usize;
+
+    let ink = if gap_close > 0 {
+        dilate_mask(raw_ink, width, height, gap_close)
+    } else {
+        raw_ink.to_vec()
+    };
+
+    let len = width * height;
+    let mut visited = vec![0_u8; len];
+    let mut stack = Vec::<usize>::with_capacity(4096);
+
+    struct Comp {
+        pixels: Vec<usize>,
+        min_x: usize,
+        min_y: usize,
+        max_x: usize,
+        max_y: usize,
+        opening_gaps: usize,
+    }
+    let mut comps = Vec::<Comp>::new();
+
+    for start in 0..len {
+        if ink[start] != 0 || visited[start] != 0 {
+            continue;
+        }
+        visited[start] = 1;
+        stack.clear();
+        stack.push(start);
+        let mut pts = Vec::<usize>::new();
+        let mut touches_border = false;
+        let mut min_x = width;
+        let mut min_y = height;
+        let mut max_x = 0_usize;
+        let mut max_y = 0_usize;
+        let mut gap_pixels = 0_usize;
+
+        while let Some(i) = stack.pop() {
+            let x = i % width;
+            let y = i / width;
+            if x == 0 || y == 0 || x + 1 == width || y + 1 == height {
+                touches_border = true;
+            }
+            if x < min_x { min_x = x; }
+            if x > max_x { max_x = x; }
+            if y < min_y { min_y = y; }
+            if y > max_y { max_y = y; }
+            pts.push(i);
+
+            let nbrs = [
+                if x > 0 { Some(i - 1) } else { None },
+                if x + 1 < width { Some(i + 1) } else { None },
+                if y > 0 { Some(i - width) } else { None },
+                if y + 1 < height { Some(i + width) } else { None },
+            ];
+            for n in nbrs.into_iter().flatten() {
+                if ink[n] == 0 {
+                    if visited[n] == 0 {
+                        visited[n] = 1;
+                        stack.push(n);
+                    }
+                } else if raw_ink[n] == 0 {
+                    // Boundary pixel sealed by dilation (likely a doorway/opening gap).
+                    gap_pixels += 1;
+                }
+            }
+        }
+
+        if touches_border {
+            continue;
+        }
+        let count = pts.len();
+        if count < min_pixels || count > max_pixels {
+            continue;
+        }
+        let bw = max_x - min_x + 1;
+        let bh = max_y - min_y + 1;
+        if bw < 16 || bh < 16 {
+            continue;
+        }
+        let solidity = (count as f64) / ((bw * bh) as f64);
+        if solidity < min_solidity {
+            continue;
+        }
+        // Approximate distinct opening gap clusters along perimeter.
+        let gap_cluster_span = ((gap_close.max(1) * 4) as usize).max(6);
+        let opening_gaps = if gap_pixels >= gap_cluster_span {
+            (gap_pixels / (gap_cluster_span * 2)).clamp(1, 12)
+        } else {
+            0
+        };
+        comps.push(Comp {
+            pixels: pts,
+            min_x,
+            min_y,
+            max_x,
+            max_y,
+            opening_gaps,
+        });
+    }
+
+    comps.sort_by(|a, b| b.pixels.len().cmp(&a.pixels.len()));
+    comps.truncate(max_rooms);
+
+    let trace_one = |c: &Comp| -> Option<SegmentedRoom> {
+        let bw = c.max_x - c.min_x + 1;
+        let bh = c.max_y - c.min_y + 1;
+        let pad = 1_usize;
+        let lw = bw + pad * 2;
+        let lh = bh + pad * 2;
+        let mut local_mask = vec![0_u8; lw * lh];
+        for &idx in &c.pixels {
+            let x = (idx % width) - c.min_x + pad;
+            let y = (idx / width) - c.min_y + pad;
+            local_mask[y * lw + x] = 1;
+        }
+        let ring = trace_boundary(&local_mask, lw, lh);
+        let simplified = simplify_ring(&ring, simplify);
+        if simplified.len() < 3 {
+            return None;
+        }
+        let mut poly = if outset > 0.0 { outset_ring(&simplified, outset) } else { simplified };
+        let ox = (c.min_x as f64) - (pad as f64);
+        let oy = (c.min_y as f64) - (pad as f64);
+        for p in &mut poly {
+            p.x += ox;
+            p.y += oy;
+        }
+        Some(SegmentedRoom {
+            polygon: poly,
+            pixels: c.pixels.len(),
+            bbox: [c.min_x, c.min_y, bw, bh],
+            opening_gaps: c.opening_gaps,
+        })
+    };
+
+    let threads = raw_ipc::thread_count(comps.len(), 2);
+    if threads > 1 && width * height >= 65_536 {
+        let chunk_size = (comps.len() + threads - 1) / threads;
+        let parts: Vec<Vec<SegmentedRoom>> = std::thread::scope(|s| {
+            let handles: Vec<_> = comps
+                .chunks(chunk_size)
+                .map(|chunk| s.spawn(move || chunk.iter().filter_map(trace_one).collect::<Vec<_>>()))
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap_or_default()).collect()
+        });
+        parts.into_iter().flatten().collect()
+    } else {
+        comps.iter().filter_map(trace_one).collect()
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SegmentRoomsHeader {
+    width: usize,
+    height: usize,
+    options: RoomSegmentOptions,
+}
+
+#[tauri::command]
+pub fn measure_segment_rooms(req: Request<'_>) -> Result<Vec<SegmentedRoom>, String> {
+    let raw = raw_ipc::raw_body(&req)?;
+    let meta: SegmentRoomsHeader = raw_ipc::header_json(&req, "x-opts")?;
+    let expected = meta.width.checked_mul(meta.height).ok_or("dimensions overflow")?;
+    if raw.len() != expected {
+        return Err(format!("ink mask length mismatch: got {}, expected {expected}", raw.len()));
+    }
+    Ok(segment_rooms_from_ink(raw, meta.width, meta.height, &meta.options))
+}
+
 #[tauri::command]
 pub fn measure_dynamic_fill(req: Request<'_>) -> Result<FillResult, String> {
     let raw = raw_ipc::raw_body(&req)?;
@@ -413,5 +625,37 @@ mod tests {
         };
         let leaked = dynamic_fill_from_ink(&ink, w, h, 50.0, 50.0, &opts);
         assert_eq!(leaked.failure, Some("leaked"));
+    }
+
+    #[test]
+    fn segment_rooms_finds_multiple_rooms_rejects_exterior_and_slivers() {
+        let (w, h) = (240, 160);
+        let mut ink = vec![0_u8; w * h];
+        // Room A: 60x60 with a 3px doorway gap sealed by gap_close=2
+        draw_box(&mut ink, w, 15, 20, 75, 80);
+        for x in 42..=44 {
+            ink[80 * w + x] = 0;
+        }
+        // Room B: 50x50 closed
+        draw_box(&mut ink, w, 90, 20, 140, 70);
+        // Room C: 70x45 closed
+        draw_box(&mut ink, w, 155, 20, 225, 65);
+        // Thin sliver (should be rejected: height = 8 < 16)
+        draw_box(&mut ink, w, 15, 110, 180, 118);
+
+        let opts = RoomSegmentOptions {
+            gap_close: Some(2),
+            outset: None,
+            simplify: Some(1.5),
+            max_room_fraction: Some(0.32),
+            min_room_pixels: Some(400),
+            max_rooms: Some(20),
+            min_solidity: Some(0.18),
+        };
+        let rooms = segment_rooms_from_ink(&ink, w, h, &opts);
+        assert_eq!(rooms.len(), 3);
+        assert!(rooms[0].pixels >= rooms[1].pixels);
+        assert!(rooms.iter().all(|r| r.polygon.len() >= 4));
+        assert!(rooms.iter().any(|r| r.opening_gaps >= 1));
     }
 }

@@ -220,6 +220,7 @@ const STARTED = Date.now();
  */
 const env = { ...process.env };
 if (process.platform === "linux" && env.NO_STRIP === undefined) env.NO_STRIP = "true";
+if (process.platform === "linux" && env.APPIMAGE_EXTRACT_AND_RUN === undefined) env.APPIMAGE_EXTRACT_AND_RUN = "1";
 
 /*
  * ⛔ **A BUILD THAT PACKS THE OCR ENGINE PACKS ONLY CREDITED LIBRARIES** — asked HERE as

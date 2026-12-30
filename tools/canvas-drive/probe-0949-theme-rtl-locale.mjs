@@ -124,7 +124,7 @@ async function openPanelById(id) {
     properties: '.props-panel, .panel, [data-testid="properties-panel"]',
     measurements: '[data-testid="meas-place-legend"]',
     flags: '[data-testid="flags-mode-punch"]',
-    ai: '[data-testid="ai-spec-toggle"]',
+    ai: '[data-testid="ai-tabs"]',
     forms: '.pnl-body',
   }[id];
   await page.evaluate(async (panelId) => {
@@ -263,6 +263,7 @@ async function checkLayersPresetSelect(label) {
 
 async function checkAiModeSelect(label, expectedFirst) {
   await openPanelById("ai");
+  await page.getByTestId("ai-tab-qa").click();
   const specToggle = page.getByTestId("ai-spec-toggle");
   await specToggle.waitFor({ state: "visible", timeout: 4000 });
   const modeWrap = page.getByTestId("ai-spec-mode");

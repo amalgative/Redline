@@ -241,6 +241,7 @@ pub fn run() {
             db::version::version_put_tag,
             ai::ai_chat,
             ai::ai_chat_stream,
+            ai::ai_cancel_request,
             ai::ai_key_present,
             ai::ai_list_local_models,
             commands::take_pending_opens,
@@ -267,10 +268,12 @@ pub fn run() {
             prepress::prepress_render_tac_heatmap,
             compare::compare_diff_rasters,
             visual_match::search_visual_match,
+            visual_match::search_visual_match_batch,
             ocr_preprocess::ocr_detect_skew,
             ocr_preprocess::ocr_deskew,
             ocr_preprocess::ocr_despeckle,
             dynamic_fill::measure_dynamic_fill,
+            dynamic_fill::measure_segment_rooms,
             ifc_geometry::model3d_extract_ifc_meshes,
         ])
         .build(tauri::generate_context!())

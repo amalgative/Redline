@@ -47,6 +47,8 @@ export default defineConfig(async () => ({
           ) {
             return "engine-i18n-en";
           }
+          const localeMatch = /[/\\]i18n[/\\]bundles[/\\]([A-Za-z-]+)\.ts$/.exec(id);
+          if (localeMatch) return `engine-i18n-${localeMatch[1]}`;
           if (id.includes("/src/engine/i18n/") || id.includes("\\src\\engine\\i18n\\")) return "engine-i18n-locales";
           if (id.includes("/src/engine/redaction/") || id.includes("\\src\\engine\\redaction\\")) return "engine-redaction";
           if (

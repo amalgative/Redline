@@ -28,17 +28,41 @@ import { open, PAGE } from "./drive.mjs";
 const d = await open({ measurementColumn: true });
 const { page } = d;
 
+const waitFrames = (n = 2) =>
+  page.evaluate(
+    (count) =>
+      new Promise((resolve) => {
+        let left = count;
+        const tick = () => (--left <= 0 ? resolve() : requestAnimationFrame(tick));
+        requestAnimationFrame(tick);
+      }),
+    n,
+  );
+
+const waitUntilText = (re, timeoutMs = 5000) =>
+  page.waitForFunction((pattern) => new RegExp(pattern, "i").test(document.body.innerText), re.source, {
+    timeout: timeoutMs,
+  });
+
 /* ── calibrate: 200 pt = 100 ft, so 1 pt = 0.5 ft ─────────────────────────── */
 
 d.check(await d.arm("Set Scale"), "the Set Scale tool armed");
 await d.dragCanonical(100, 700, 300, 700, { size: PAGE });   // 200 canonical pt
-await page.waitForTimeout(1200);
 
 const feet = page.getByLabel("Feet");
+await feet.waitFor({ state: "visible", timeout: 5000 });
 d.check((await feet.count()) > 0, "the calibration dialog asks for a real distance");
 await feet.fill("100");
 await page.getByRole("button", { name: "Set scale", exact: true }).click();
-await page.waitForTimeout(1000);
+await feet.waitFor({ state: "hidden", timeout: 5000 });
+await page.waitForFunction(
+  () => {
+    const el = document.querySelector('[data-testid="sb-scale-btn"], [title^="Page scale"]');
+    return !!el && /1"\s*=\s*[\d,]+/.test(el.textContent ?? "");
+  },
+  null,
+  { timeout: 5000 },
+);
 /*
  * ⚠⚠⚠ **THIS WAS `!/Uncalibrated/i.test(await d.text())` AND MUTATION PROVED IT
  * COULD NOT FAIL.** Driven with `StatusBar.tsx` rendering `""` in place of the
@@ -52,7 +76,7 @@ await page.waitForTimeout(1000);
  * (72 × 0.5). A number that is READ BACK cannot be satisfied by an absence.
  */
 const scaleText = await page.evaluate(() => {
-  const el = document.querySelector('[title^="Page scale"]');
+  const el = document.querySelector('[data-testid="sb-scale-btn"], [title^="Page scale"]');
   return el ? el.textContent.trim() : "<no scale element>";
 });
 const perInch = scaleText.match(/1"\s*=\s*([\d,]+(?:\.\d+)?)/);
@@ -83,11 +107,15 @@ const a = await d.toClient(150, 400, PAGE);
 await page.mouse.move(a.x, a.y);
 await page.mouse.down();
 await page.mouse.up();
-await page.waitForTimeout(600);
+await waitFrames(3);
 
 // Typing a digit on the canvas is what opens the field.
 await page.keyboard.press("5");
-await page.waitForTimeout(600);
+await page.waitForFunction(
+  () => [...document.querySelectorAll("input")].some((e) => e.value === "5"),
+  null,
+  { timeout: 5000 },
+);
 
 const fieldOpen = await page.locator("input").evaluateAll((els) => els.some((e) => e.value === "5"));
 d.check(fieldOpen, "⚠ typing a digit mid-draw OPENED the precision field with that digit in it");
@@ -118,11 +146,19 @@ d.check(
 );
 
 await page.keyboard.type("0 @0");   // → 50 @0
-await page.waitForTimeout(400);
+await page.waitForFunction(
+  () => document.activeElement instanceof HTMLInputElement && document.activeElement.value === "50 @0",
+  null,
+  { timeout: 5000 },
+);
 d.check(/50/.test(await d.text()), "the field echoes what it understood");
 
 await page.keyboard.press("Enter");
-await page.waitForTimeout(1200);
+await page.waitForFunction(
+  () => document.querySelectorAll("tbody tr").length === 1,
+  null,
+  { timeout: 5000 },
+);
 
 /* ── the oracle: the length the sheet reports ─────────────────────────────── */
 
@@ -180,7 +216,7 @@ async function clickCanonical(x, y) {
   await page.mouse.move(c.x, c.y);
   await page.mouse.down();
   await page.mouse.up();
-  await page.waitForTimeout(400);
+  await waitFrames(3);
 }
 
 /* ── the direction: `50` follows where you are POINTING, not due east ─────── */
@@ -196,10 +232,14 @@ await clickCanonical(100, 250);
  */
 const north = await d.toClient(100, 400, PAGE);
 await page.mouse.move(north.x, north.y);
-await page.waitForTimeout(400);
+await waitFrames(3);
 
 await page.keyboard.press("5");
-await page.waitForTimeout(400);
+await page.waitForFunction(
+  () => /at\s*-?[\d.]+°\s*—\s*the way you are pointing/i.test(document.body.innerText),
+  null,
+  { timeout: 5000 },
+);
 /*
  * ⚠⚠⚠ **THE ANGLE IS READ, NOT THE PHRASE — AND MUTATION IS WHY.** This check
  * was `/the way you are pointing/` and it SURVIVED the mutant that restores the
@@ -217,18 +257,26 @@ d.check(
 );
 await page.keyboard.type("0");
 await page.keyboard.press("Enter");
-await page.waitForTimeout(700);
+await waitFrames(4);
 
 // The second leg carries its own angle: after a typed vertex the cursor sits ON
 // the anchor, so there is no direction to follow and the field would refuse.
 await page.keyboard.press("5");
-await page.waitForTimeout(300);
+await page.waitForFunction(
+  () => document.activeElement instanceof HTMLInputElement && document.activeElement.value === "5",
+  null,
+  { timeout: 5000 },
+);
 await page.keyboard.type("0 @0");
 await page.keyboard.press("Enter");
-await page.waitForTimeout(700);
+await waitFrames(4);
 
 await page.keyboard.press("Enter"); // close the polygon
-await page.waitForTimeout(1200);
+await page.waitForFunction(
+  () => [...document.querySelectorAll("tbody tr")].some((r) => /[\d,]+(?:\.\d+)?\s*SF/.test(r.innerText)),
+  null,
+  { timeout: 5000 },
+);
 
 const tri = await areasSF();
 /*
@@ -251,7 +299,11 @@ d.check(
 d.check(await d.arm("Area"), "the Area tool armed again");
 await clickCanonical(350, 250);
 await page.keyboard.press("5");
-await page.waitForTimeout(500);
+await page.waitForFunction(
+  () => [...document.querySelectorAll("button")].some((b) => /^Ortho o(n|ff)/.test(b.innerText.trim())),
+  null,
+  { timeout: 5000 },
+);
 
 /*
  * ⚠ Rule 81's second instrument: `classNames.test.ts` proves a class RESOLVES;
@@ -274,7 +326,7 @@ d.check(!!orthoAt && orthoAt.on, "…and nothing is painted over it — it can a
 d.check(!!orthoAt && /^Ortho off/.test(orthoAt.text), `…and it starts off (${orthoAt?.text})`);
 
 await page.mouse.click(orthoAt.x, orthoAt.y);
-await page.waitForTimeout(500);
+await waitUntilText(/Ortho on/);
 d.check(/Ortho on/.test(await d.text()), "⚠⚠ clicking it turns ortho ON, in the field, mid-gesture");
 
 /*
@@ -284,7 +336,11 @@ d.check(/Ortho on/.test(await d.text()), "⚠⚠ clicking it turns ortho ON, in 
  * instead would switch tools.
  */
 await page.keyboard.type("0 @30");
-await page.waitForTimeout(500);
+await page.waitForFunction(
+  () => /ortho, not the 30. typed/i.test(document.body.innerText),
+  null,
+  { timeout: 5000 },
+);
 const echo = await d.text();
 /*
  * ⚠⚠ **THE FIELD'S OWN VALUE, NOT THE PAGE'S TEXT — AND MUTATION IS WHY.** This
@@ -312,14 +368,22 @@ d.check(
 );
 
 await page.keyboard.press("Enter");
-await page.waitForTimeout(700);
+await waitFrames(4);
 await page.keyboard.press("5");
-await page.waitForTimeout(300);
+await page.waitForFunction(
+  () => document.activeElement instanceof HTMLInputElement && document.activeElement.value === "5",
+  null,
+  { timeout: 5000 },
+);
 await page.keyboard.type("0 @90");
 await page.keyboard.press("Enter");
-await page.waitForTimeout(700);
+await waitFrames(4);
 await page.keyboard.press("Enter"); // close
-await page.waitForTimeout(1200);
+await page.waitForFunction(
+  () => [...document.querySelectorAll("tbody tr")].filter((r) => /[\d,]+(?:\.\d+)?\s*SF/.test(r.innerText)).length === 2,
+  null,
+  { timeout: 5000 },
+);
 
 const both = await areasSF();
 const second = both.find((v) => !tri.includes(v)) ?? both[both.length - 1];
@@ -341,11 +405,15 @@ const r0 = await d.toClient(450, 600, PAGE);
 await page.mouse.move(r0.x, r0.y);
 await page.mouse.down();
 await page.mouse.up();
-await page.waitForTimeout(500);
+await waitFrames(3);
 await page.keyboard.press("d");
-await page.waitForTimeout(300);
+await page.waitForFunction(
+  () => document.activeElement instanceof HTMLInputElement && document.activeElement.value === "d",
+  null,
+  { timeout: 5000 },
+);
 await page.keyboard.type("=12'");
-await page.waitForTimeout(500);
+await waitUntilText(/does not place the next point/);
 /*
  * ⚠⚠⚠ **THE FAILURE THIS CHECK EXISTS FOR IS SILENCE.** `d=12'` parses
  * perfectly and the PROJECTION refuses it — a diameter is not a next point. The
@@ -360,10 +428,14 @@ d.check(
 );
 const before = await d.countRows();
 await page.keyboard.press("Enter");
-await page.waitForTimeout(700);
+await waitFrames(4);
 d.check((await d.countRows()) === before, "…and Enter drew nothing, with the field still open to correct");
 await page.keyboard.press("Escape");
-await page.waitForTimeout(300);
+await page.waitForFunction(
+  () => !(document.activeElement instanceof HTMLInputElement),
+  null,
+  { timeout: 5000 },
+).catch(() => {});
 
 /* ── the field must not swallow a keyup that is not its business ──────────── */
 
@@ -384,7 +456,7 @@ async function dragAndMeasure() {
   await page.mouse.down();
   await page.mouse.move(from.x + 120, from.y + 80, { steps: 8 });
   await page.mouse.up();
-  await page.waitForTimeout(600);
+  await waitFrames(4);
   const b1 = await d.pageBox();
   return Math.hypot(b1.left - b0.left, b1.top - b0.top);
 }
@@ -402,11 +474,11 @@ async function dragAndMeasure() {
 d.check(await d.arm("Length"), "the Length tool armed for the space-pan check");
 await page.mouse.move((await d.toClient(200, 400, PAGE)).x, (await d.toClient(200, 400, PAGE)).y);
 await page.keyboard.down("Space");
-await page.waitForTimeout(300);
+await waitFrames(2);
 const panned = await dragAndMeasure();
 d.check(panned > 20, `CONTROL: holding Space pans the sheet here (${panned.toFixed(1)} px) — without this the rest proves nothing`);
 await page.keyboard.up("Space");
-await page.waitForTimeout(300);
+await waitFrames(2);
 const stopped = await dragAndMeasure();
 d.check(stopped < 3, `CONTROL: releasing Space over the canvas stops it (${stopped.toFixed(1)} px)`);
 
@@ -431,20 +503,24 @@ const s0 = await d.toClient(200, 300, PAGE);
 await page.mouse.move(s0.x, s0.y);
 await page.mouse.down();
 await page.mouse.up();
-await page.waitForTimeout(400);
+await waitFrames(3);
 
 await page.keyboard.down("Space");   // the viewport arms space-pan
-await page.waitForTimeout(200);
+await waitFrames(2);
 await page.keyboard.press("5");      // …and the field opens over it
-await page.waitForTimeout(400);
+await page.waitForFunction(
+  () => document.activeElement instanceof HTMLInputElement && document.activeElement.value === "5",
+  null,
+  { timeout: 5000 },
+);
 const heldOpen = await page.evaluate(() =>
   document.activeElement instanceof HTMLInputElement ? document.activeElement.value : "<none>",
 );
 d.check(heldOpen === "5", `CONTROL: the field really did open over the held Space (${JSON.stringify(heldOpen)})`);
 await page.keyboard.up("Space");     // released INTO the field
-await page.waitForTimeout(200);
+await waitFrames(2);
 await page.keyboard.press("Escape");
-await page.waitForTimeout(400);
+await waitFrames(3);
 
 const moved = await dragAndMeasure();
 d.check(
@@ -469,7 +545,8 @@ d.check(
    which is how the Zoom control below first "failed". */
 const hintFor = async (label) => {
   if (!(await d.arm(label))) return "<the tool never armed>";
-  await page.waitForTimeout(500);
+  await page.locator(".tool-hint").first().waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
+  await waitFrames(2);
   return page.evaluate(() => document.querySelector(".tool-hint")?.textContent ?? "<no hint>");
 };
 
@@ -497,16 +574,18 @@ d.check(
 
 async function openSettings() {
   await page.getByRole("button", { name: "File", exact: true }).click();
-  await page.waitForTimeout(400);
   // ⚠⚠ A LOCATOR, not a `.click()` inside `evaluate`. The raw form clicks
   // whatever matched FIRST in document order, sighted or not, and reports
   // success from having found *an* element — a false defect report on 2026-09-03.
   const __btn = page.locator("button", {
     hasText: new RegExp("^" + "Settings".replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
   }).first();
+  await __btn.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
   const ok = await __btn.isVisible().catch(() => false);
-  if (ok) await __btn.click();
-  await page.waitForTimeout(900);
+  if (ok) {
+    await __btn.click();
+    await page.getByRole("dialog").waitFor({ state: "visible", timeout: 5000 });
+  }
   return ok;
 }
 
@@ -523,7 +602,8 @@ d.check(
   })(),
   "the Defaults group opened",
 );
-await page.waitForTimeout(600);
+const sketchTabBtn = page.getByRole("button", { name: "Sketch to Scale", exact: true }).first();
+await sketchTabBtn.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 const tabHit = await page.evaluate(() => {
   const b = [...document.querySelectorAll("button")].find((x) => x.innerText.trim() === "Sketch to Scale");
   if (!b) return null;
@@ -536,7 +616,7 @@ d.check(
   !!tabHit && tabHit.visible,
   "⚠⚠⚠ Settings names the feature — a group of its own, which is the surface the census reads",
 );
-await page.waitForTimeout(700);
+await waitUntilText(/Ortho/);
 const body = await d.text();
 d.check(/Ortho/.test(body) && /12'-6"/.test(body), "…and the panel explains the grammar and the ortho mode");
 
@@ -566,7 +646,7 @@ d.check(
   `⚠⚠ the checkbox already carried what the FIELD's toggle set, and flips it back (${JSON.stringify(box)})`,
 );
 await page.getByRole("button", { name: "Done", exact: true }).click();
-await page.waitForTimeout(900);
+await page.getByRole("dialog").waitFor({ state: "hidden", timeout: 5000 });
 
 d.check((await d.error()) === "", "and nothing errored on the way");
 d.check(d.pageErrors.length === 0, `no page errors (${d.pageErrors.length})`);

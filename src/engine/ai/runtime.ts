@@ -218,7 +218,7 @@ export async function aiAsk(
   ];
 
   const runId = newRunId();
-  const handle = { aborted: false };
+  const handle = { aborted: false, controller: new AbortController() };
   running.set(runId, handle);
   emitAiStream({ kind: "start", runId });
 
@@ -292,7 +292,7 @@ export async function aiAsk(
  * turn can stop it. Inventing a second identifier would have meant the panel
  * showing one id and cancelling by another.
  */
-const running = new Map<string, { aborted: boolean }>();
+const running = new Map<string, { aborted: boolean; controller: AbortController }>();
 
 /** Ids of the turns currently in flight. */
 export function runningTurns(): string[] {
@@ -319,6 +319,7 @@ export function cancelTurn(runId: string): boolean {
   const h = running.get(runId);
   if (!h) return false;
   h.aborted = true;
+  h.controller.abort();
   return true;
 }
 
@@ -412,7 +413,7 @@ export async function aiRunProfile(
   // before any text arrives. A subscriber that waited for the first `text`
   // event could not tell whose text it was.
   const runId = newRunId();
-  const handle = { aborted: false };
+  const handle = { aborted: false, controller: new AbortController() };
   running.set(runId, handle);
   emitAiStream({ kind: "start", runId });
 
@@ -485,6 +486,7 @@ export async function aiRunProfile(
         send: (req) =>
           host.send(req, {
             ...ctx,
+            abortSignal: handle.controller.signal,
             onText: (text) => emitAiStream({ kind: "text", runId, text }),
           }),
         confirm: host.confirm ?? NO_APPROVAL_UI,

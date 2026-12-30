@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { Select } from "../common/Select";
 import { useSettingsStore } from "../../state/settingsStore";
 import { checkServerAuthConfig, checkServerInfo, tokenForServer, useServerAuthStore } from "../../state/serverAuthStore";
@@ -35,13 +35,21 @@ import { Toggle } from "../common/Toggle";
 import { PanelMenu, usePanelMenu } from "./panelMenu";
 import { useT } from "../useT";
 import type { ContextMenuItem } from "../common/ContextMenu";
-import { HuddlesPanel, openHuddlesDialog } from "../huddles/HuddlesPanel";
+import { openHuddlesDialog } from "../huddles/huddlesDialogStore";
 import { currentHuddleSession, jumpToHuddleChatRef, openHuddleDocument, useHuddleStore } from "../huddleSession";
 import { BACKGROUND_CHECK_HINT } from "../huddles/huddlesModel";
-import { PlanroomView, openPlanroomDialog } from "../planroom/PlanroomView";
+import { openPlanroomDialog } from "../planroom/planroomDialogStore";
 import { currentPlanroomSession, jumpToPlanroomChatRef, openPlanroomFile, refreshPlanroom, usePlanroomStore } from "../planroomSession";
 import { mayTakePlanroom } from "../../ipc/planroomProtocol";
-import { ServerAccountSection } from "../settings/ServerAccountSection";
+const HuddlesPanel = lazy(() =>
+  import("../huddles/HuddlesPanel").then((m) => ({ default: m.HuddlesPanel })),
+);
+const PlanroomView = lazy(() =>
+  import("../planroom/PlanroomView").then((m) => ({ default: m.PlanroomView })),
+);
+const ServerAccountSection = lazy(() =>
+  import("../settings/ServerAccountSection").then((m) => ({ default: m.ServerAccountSection })),
+);
 import { bus } from "../../ipc/bus";
 import { hasTauri } from "../../ipc/commands";
 import { readSequenceSheet, sequenceSnapshotToScheduleModel } from "../../ipc/sequenceClient";
@@ -135,7 +143,8 @@ export function CollabPanel() {
   const [guestName, setGuestName] = useState(() => readSavedGuestName());
   const [mentionsOpen, setMentionsOpen] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
-  const [hubOpen, setHubOpen] = useState(true);
+  const [hubOpen, setHubOpen] = useState(false);
+  const openingHandoffRef = useRef(false);
   const [cloudOrg, setCloudOrg] = useState<CloudOrg | null>(null);
   const [cloudOrgDetails, setCloudOrgDetails] = useState<CloudOrgDetails | null>(null);
   const [cloudActor, setCloudActor] = useState<CloudMeResponse["actor"] | null>(null);
@@ -145,6 +154,7 @@ export function CollabPanel() {
   const [cloudBrowserQuery, setCloudBrowserQuery] = useState("");
   const [cloudBrowserKind, setCloudBrowserKind] = useState<"all" | "planroom" | "huddle" | "draft_space" | "sequence_room" | "mail_thread" | "record_job" | "active_file">("all");
   const [mySpaces, setMySpaces] = useState<MySpacesResponse | null>(null);
+  const [mySpacesServer, setMySpacesServer] = useState<string>("");
   const [mySpacesStatus, setMySpacesStatus] = useState<string | null>(null);
   const [mySpacesBusy, setMySpacesBusy] = useState(false);
   const [cloudSseState, setCloudSseState] = useState<"off" | "connecting" | "live" | "error">("off");
@@ -231,7 +241,7 @@ export function CollabPanel() {
       a.href = url;
       a.download = fileName;
       a.click();
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
     setSignoffNote("Exported Approval Cover Sheet PDF.");
   };
@@ -318,50 +328,60 @@ export function CollabPanel() {
   useEffect(() => {
     if (planroomPhase !== "in" || !pendingHandoffFileId) return;
     const fid = pendingHandoffFileId;
+    openingHandoffRef.current = true;
     setPendingHandoffFileId(null);
-    void openPlanroomFile(fid).then(() => {
-      const dl = pendingDeepLink;
-      if (!dl) return;
-      setPendingDeepLink(null);
-      const docId = usePlanroomStore.getState().rooms[fid]?.localDocId ?? useDocumentsStore.getState().activeDocId;
-      if (docId && dl.page !== undefined) {
-        revealOnPage({ docId, page: dl.page, mode: "center" });
-      }
-      if (docId && dl.markupId) {
-        useSceneStore.getState().setSelection(docId, [dl.markupId]);
-      }
-      if (dl.pinId) {
-        bus.emit("panel:open", { id: "3d-model" });
-        setTimeout(() => bus.emit("model3d:focusPin", { pinId: dl.pinId! }), 80);
-      }
-    });
+    void openPlanroomFile(fid)
+      .then(() => {
+        const dl = pendingDeepLink;
+        if (!dl) return;
+        setPendingDeepLink(null);
+        const docId = usePlanroomStore.getState().rooms[fid]?.localDocId ?? useDocumentsStore.getState().activeDocId;
+        if (docId && dl.page !== undefined) {
+          revealOnPage({ docId, page: dl.page, mode: "center" });
+        }
+        if (docId && dl.markupId) {
+          useSceneStore.getState().setSelection(docId, [dl.markupId]);
+        }
+        if (dl.pinId) {
+          bus.emit("panel:open", { id: "3d-model" });
+          requestAnimationFrame(() => bus.emit("model3d:focusPin", { pinId: dl.pinId! }));
+        }
+      })
+      .finally(() => {
+        openingHandoffRef.current = false;
+      });
   }, [planroomPhase, pendingHandoffFileId, pendingDeepLink]);
 
   useEffect(() => {
     if (huddlePhase !== "in" || !pendingHuddleDocId || !huddleState) return;
     const docEntry = huddleState.documents.find((d) => d.docId === pendingHuddleDocId) ?? huddleState.documents[0];
     if (!docEntry) return;
+    openingHandoffRef.current = true;
     setPendingHuddleDocId(null);
-    void openHuddleDocument(docEntry.docId, docEntry.name).then(() => {
-      const dl = pendingDeepLink;
-      if (!dl) return;
-      setPendingDeepLink(null);
-      const docId = useHuddleStore.getState().rooms[docEntry.docId]?.localDocId ?? useDocumentsStore.getState().activeDocId;
-      if (docId && dl.page !== undefined) {
-        revealOnPage({ docId, page: dl.page, mode: "center" });
-      }
-      if (docId && dl.markupId) {
-        useSceneStore.getState().setSelection(docId, [dl.markupId]);
-      }
-      if (dl.pinId) {
-        bus.emit("panel:open", { id: "3d-model" });
-        setTimeout(() => bus.emit("model3d:focusPin", { pinId: dl.pinId! }), 80);
-      }
-    });
+    void openHuddleDocument(docEntry.docId, docEntry.name)
+      .then(() => {
+        const dl = pendingDeepLink;
+        if (!dl) return;
+        setPendingDeepLink(null);
+        const docId = useHuddleStore.getState().rooms[docEntry.docId]?.localDocId ?? useDocumentsStore.getState().activeDocId;
+        if (docId && dl.page !== undefined) {
+          revealOnPage({ docId, page: dl.page, mode: "center" });
+        }
+        if (docId && dl.markupId) {
+          useSceneStore.getState().setSelection(docId, [dl.markupId]);
+        }
+        if (dl.pinId) {
+          bus.emit("panel:open", { id: "3d-model" });
+          requestAnimationFrame(() => bus.emit("model3d:focusPin", { pinId: dl.pinId! }));
+        }
+      })
+      .finally(() => {
+        openingHandoffRef.current = false;
+      });
   }, [huddlePhase, pendingHuddleDocId, huddleState, pendingDeepLink]);
 
   useEffect(() => {
-    if (!pendingDeepLink || pendingHandoffFileId || pendingHuddleDocId) return;
+    if (!pendingDeepLink || pendingHandoffFileId || pendingHuddleDocId || openingHandoffRef.current) return;
     if (!pendingDeepLink.pinId && pendingDeepLink.page === undefined && !pendingDeepLink.markupId) return;
     const dl = pendingDeepLink;
     setPendingDeepLink(null);
@@ -370,7 +390,7 @@ export function CollabPanel() {
     if (docId && dl.markupId) useSceneStore.getState().setSelection(docId, [dl.markupId]);
     if (dl.pinId) {
       bus.emit("panel:open", { id: "3d-model" });
-      setTimeout(() => bus.emit("model3d:focusPin", { pinId: dl.pinId! }), 80);
+      requestAnimationFrame(() => bus.emit("model3d:focusPin", { pinId: dl.pinId! }));
     }
   }, [pendingDeepLink, pendingHandoffFileId, pendingHuddleDocId]);
 
@@ -733,7 +753,7 @@ export function CollabPanel() {
                 type="button"
                 className="pnl-btn2 pnl-btn2--sm"
                 onClick={() => { setWebHandoffAppUrl(null); setWebHandoffTarget(null); }}
-                aria-label="Dismiss desktop app banner"
+                aria-label={t("collab.dismissBannerAria")}
               >
                 ×
               </button>
@@ -745,7 +765,7 @@ export function CollabPanel() {
                 type="text"
                 className="collab-guest-input"
                 value={guestName}
-                placeholder="Your display name"
+                placeholder={t("collab.displayNamePlaceholder")}
                 onChange={(e) => setGuestName(e.target.value)}
               />
               <button type="button" className="pnl-btn pnl-btn--sm" onClick={openGuestJoinFromBanner}>
@@ -819,7 +839,11 @@ export function CollabPanel() {
               if (!file) return;
               void file.text().then((txt) => {
                 const parsed = parseAmproj(txt);
-                if (parsed) useProjectWorkspaceStore.getState().loadManifest(parsed, null);
+                if (parsed) {
+                  useProjectWorkspaceStore.getState().loadManifest(parsed, null);
+                } else {
+                  setAuditStatus("Invalid .amproj workspace manifest.");
+                }
               });
             }}
           />
@@ -928,15 +952,41 @@ export function CollabPanel() {
                   setAuditBusy(true);
                   setAuditStatus(null);
                   try {
+                    const fetchAllChat = async (
+                      sess: { listChat: (opts?: { before?: number; limit?: number }) => Promise<{ ok: true; value: { messages: typeof huddleChat; hasMore: boolean } } | { ok: false }> } | null,
+                      fallback: typeof huddleChat,
+                    ) => {
+                      if (!sess) return fallback;
+                      const seen = new Map<string, (typeof huddleChat)[number]>();
+                      for (const m of fallback) seen.set(m.id, m);
+                      let before: number | undefined;
+                      for (let page = 0; page < 20; page++) {
+                        const r = await sess.listChat({ ...(before !== undefined ? { before } : {}), limit: 100 });
+                        if (!r.ok) break;
+                        if (r.value.messages.length === 0) break;
+                        let oldest = Number.POSITIVE_INFINITY;
+                        for (const m of r.value.messages) {
+                          seen.set(m.id, m);
+                          if (m.at < oldest) oldest = m.at;
+                        }
+                        if (!r.value.hasMore || !Number.isFinite(oldest) || oldest === before) break;
+                        before = oldest;
+                      }
+                      return [...seen.values()].sort((a, b) => a.at - b.at);
+                    };
+                    const [allHuddleChat, allPlanroomChat] = await Promise.all([
+                      fetchAllChat(currentHuddleSession(), huddleChat),
+                      fetchAllChat(currentPlanroomSession(), planroomChat),
+                    ]);
                     const records: Omit<OrgAuditRecord, "entryHash">[] = [
-                      ...huddleChat.map((m) => ({
+                      ...allHuddleChat.map((m) => ({
                         ts: m.at,
                         source: "huddle" as const,
                         actor: m.senderName || m.sender,
                         action: "chat",
                         detail: m.body,
                       })),
-                      ...planroomChat.map((m) => ({
+                      ...allPlanroomChat.map((m) => ({
                         ts: m.at,
                         source: "planroom" as const,
                         actor: m.senderName || m.sender,
@@ -986,7 +1036,7 @@ export function CollabPanel() {
             </button>
           ))}
         </div>
-        {auditStatus ? <p className="hint">{auditStatus}</p> : null}
+        {auditStatus ? <p className="hint" role="status" aria-live="polite">{auditStatus}</p> : null}
       </details>
 
       {cloudOrg && (() => {
@@ -1114,8 +1164,8 @@ export function CollabPanel() {
                     <input
                       type="search"
                       className="pnl-inp"
-                      placeholder="Filter links & active files…"
-                      aria-label="Filter Cloud resources and files"
+                      placeholder={t("collab.filterCloudPlaceholder")}
+                      aria-label={t("collab.filterCloudAria")}
                       value={cloudBrowserQuery}
                       onChange={(e) => setCloudBrowserQuery(e.target.value)}
                     />
@@ -1458,7 +1508,7 @@ export function CollabPanel() {
                             <button
                               type="button"
                               className="pnl-btn2 pnl-btn2--sm"
-                              title="Open or download in browser"
+                              title={t("collab.openBrowserTitle")}
                               onClick={() => {
                                 const dlUrl = lk.webOpenUrl || lk.openUrl!;
                                 if (hasTauri()) void openSuiteUrl(dlUrl);
@@ -1504,7 +1554,7 @@ export function CollabPanel() {
                     <input
                       type="email"
                       className="pnl-inp dlg-grow"
-                      placeholder="Invite teammate email…"
+                      placeholder={t("collab.inviteEmailPlaceholder")}
                       aria-label={`Invite member to ${proj.name}`}
                       value={inviteDrafts[proj.id] ?? ""}
                       onChange={(e) => setInviteDrafts((prev) => ({ ...prev, [proj.id]: e.target.value }))}
@@ -1581,7 +1631,7 @@ export function CollabPanel() {
                   <input
                     type="text"
                     className="pnl-inp dlg-grow"
-                    aria-label="Organization display name"
+                    aria-label={t("collab.orgNameAria")}
                     value={orgDisplayDraft}
                     onChange={(e) => setOrgDisplayDraft(e.target.value)}
                   />
@@ -1610,8 +1660,8 @@ export function CollabPanel() {
                   <input
                     type="text"
                     className="pnl-inp dlg-grow"
-                    placeholder="New project name…"
-                    aria-label="New project name"
+                    placeholder={t("collab.newProjPlaceholder")}
+                    aria-label={t("collab.newProjAria")}
                     value={newProjectName}
                     onChange={(e) => setNewProjectName(e.target.value)}
                   />
@@ -1839,7 +1889,7 @@ export function CollabPanel() {
           </div>
         );
       })()}
-      <div className="pnl-sig-tabs collab-tabs" role="tablist" aria-label="Collaboration sections">
+      <div className="pnl-sig-tabs collab-tabs" role="tablist" aria-label={t("collab.sectionsAria")}>
         <button
           type="button"
           role="tab"
@@ -1886,7 +1936,9 @@ export function CollabPanel() {
 
       {tab === "huddles" ? (
         <>
-          <HuddlesPanel />
+          <Suspense fallback={null}>
+            <HuddlesPanel />
+          </Suspense>
           {huddlePhase !== "in" ? (
             <div className="pnl-section" data-testid="collab-enabled">
               {/* ⚠ The explanation is a HINT LINE, not the toggle's `note`: a note never shrinks,
@@ -1904,7 +1956,9 @@ export function CollabPanel() {
 
       {tab === "planroom" ? (
         <div data-testid="planroom-host">
-          <PlanroomView />
+          <Suspense fallback={null}>
+            <PlanroomView />
+          </Suspense>
           <details className="pnl-collapsible" data-testid="collab-signoff-matrix">
             <summary className="pnl-subhead">Discipline Sign-Off Matrix (Local / Standalone)</summary>
             <p className="hint">Track discipline approvals on the active sheet set even without an active Plan Room.</p>
@@ -1970,8 +2024,8 @@ export function CollabPanel() {
           <input
             type="search"
             className="pnl-inp"
-            aria-label="Filter review stream"
-            placeholder="Search comments, authors…"
+            aria-label={t("collab.filterReviewAria")}
+            placeholder={t("collab.searchCommentsPlaceholder")}
             value={reviewQuery}
             onChange={(e) => setReviewQuery(e.target.value)}
           />
@@ -2008,7 +2062,7 @@ export function CollabPanel() {
                           ↳ {rep.author}: {rep.text}
                         </p>
                       ))}
-                      <div className="pnl-btnrow pnl-btnrow--wrap" style={{ marginTop: 4 }}>
+                      <div className="pnl-btnrow pnl-btnrow--wrap">
                         {item.page !== undefined && (
                           <button
                             type="button"
@@ -2050,7 +2104,7 @@ export function CollabPanel() {
                             <input
                               type="text"
                               className="pnl-inp dlg-grow"
-                              placeholder="Quick reply…"
+                              placeholder={t("collab.quickReplyPlaceholder")}
                               aria-label={`Reply to ${item.subject}`}
                               value={draft}
                               onChange={(e) => setReplyDrafts((p) => ({ ...p, [item.id]: e.target.value }))}
@@ -2093,9 +2147,21 @@ export function CollabPanel() {
               Web browsers connect to HTTPS (https:// / wss://) Amalgative Servers. To reach an http:// LAN server, use the desktop app.
             </p>
           ) : null}
-          <ServerAccountSection />
+          <Suspense fallback={<p className="hint">Loading server settings…</p>}>
+            <ServerAccountSection />
+          </Suspense>
           <details className="pnl-collapsible" data-testid="collab-my-spaces">
             <summary className="pnl-subhead">My Spaces</summary>
+            {Object.keys(authSessions).length > 1 && (
+              <div className="pnl-field">
+                <Select
+                  ariaLabel="Server for My Spaces"
+                  value={mySpacesServer && authSessions[mySpacesServer] ? mySpacesServer : (Object.keys(authSessions)[0] ?? "")}
+                  onChange={(v) => setMySpacesServer(v)}
+                  options={Object.keys(authSessions).map((srv) => ({ value: srv, label: srv }))}
+                />
+              </div>
+            )}
             <div className="pnl-btnrow">
               <button
                 type="button"
@@ -2104,16 +2170,18 @@ export function CollabPanel() {
                 disabled={mySpacesBusy}
                 onClick={() => {
                   const sessions = Object.entries(authSessions);
-                  const first = sessions[0];
-                  if (!first) {
+                  const chosenUrl = mySpacesServer && authSessions[mySpacesServer] ? mySpacesServer : sessions[0]?.[0];
+                  const chosen = chosenUrl ? authSessions[chosenUrl] : undefined;
+                  if (!chosenUrl || !chosen) {
                     setMySpacesStatus("Sign in to an Amalgative Server above first.");
                     return;
                   }
+                  setMySpacesServer(chosenUrl);
                   setMySpacesBusy(true);
                   setMySpacesStatus("Loading accessible spaces…");
                   void (async () => {
                     try {
-                      const res = await fetchMySpaces(first[0], first[1].token);
+                      const res = await fetchMySpaces(chosenUrl, chosen.token);
                       if (res.ok) {
                         const list = normalizeMySpaces(res.value);
                         setMySpaces(res.value);
@@ -2132,10 +2200,11 @@ export function CollabPanel() {
                 {mySpacesBusy ? "Loading…" : "Load My Spaces"}
               </button>
             </div>
-            {mySpacesStatus ? <p className="hint">{mySpacesStatus}</p> : null}
+            {mySpacesStatus ? <p className="hint" role="status" aria-live="polite">{mySpacesStatus}</p> : null}
             {mySpaces && (() => {
               const items = normalizeMySpaces(mySpaces);
               if (items.length === 0) return null;
+              const targetServer = mySpacesServer && authSessions[mySpacesServer] ? mySpacesServer : (Object.keys(authSessions)[0] ?? "");
               const kindLabel = (k: string) =>
                 k === "planroom"
                   ? "Plan Room"
@@ -2157,10 +2226,9 @@ export function CollabPanel() {
                           type="button"
                           className="collab-mention-row"
                           onClick={() => {
-                            const srv = Object.keys(authSessions)[0] ?? "";
                             bus.emit("collab:handoff", {
                               kind: sp.kind as "planroom" | "huddle",
-                              server: srv,
+                              server: targetServer,
                               code: sp.id,
                               resourceId: sp.id,
                             });
@@ -2193,7 +2261,7 @@ export function CollabPanel() {
                 className="pnl-inp"
                 value={seqServer}
                 onChange={(e) => setSeqServer(e.target.value)}
-                placeholder="Uses paired server or https://..."
+                placeholder={t("collab.seqServerPlaceholder")}
               />
             </div>
             <div className="frow">
@@ -2203,7 +2271,7 @@ export function CollabPanel() {
                 className="pnl-inp"
                 value={seqRoomId}
                 onChange={(e) => setSeqRoomId(e.target.value)}
-                placeholder="Sequence room / project ID"
+                placeholder={t("collab.seqRoomPlaceholder")}
               />
             </div>
             <div className="frow">
@@ -2213,7 +2281,7 @@ export function CollabPanel() {
                 className="pnl-inp"
                 value={seqSheetId}
                 onChange={(e) => setSeqSheetId(e.target.value)}
-                placeholder="Schedule sheet ID"
+                placeholder={t("collab.seqSheetPlaceholder")}
               />
             </div>
             <div className="pnl-btnrow">

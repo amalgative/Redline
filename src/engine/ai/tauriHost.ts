@@ -136,6 +136,9 @@ export interface TauriHostDeps {
 
 export function makeSend(deps: TauriHostDeps): ChatSend {
   return async (req, ctx) => {
+    if (ctx.abortSignal?.aborted) {
+      throw new Error("Request cancelled.");
+    }
     // ⚠ All six providers are served, by three adapters (§H1.2b). The provider is
     // not named here — `gateway.ts`'s ADAPTER_FOR is the one mapping.
     const adapter = adapterFor(ctx.provider);
@@ -182,6 +185,12 @@ export function makeSend(deps: TauriHostDeps): ChatSend {
       else if (out.kind === "applied") ctx.onText?.(adapter.textSoFar(state));
     });
 
+    const onAbort = () => {
+      void deps.invoke<boolean>("ai_cancel_request", { id }).catch(() => {});
+      fail(new Error("Request cancelled."));
+    };
+    ctx.abortSignal?.addEventListener("abort", onAbort, { once: true });
+
     try {
       // ⚠ BOTH are awaited. `ai_chat_stream` resolves when the HTTP response
       // ends; the `done` delta is what says the last frame has been folded in.
@@ -193,6 +202,7 @@ export function makeSend(deps: TauriHostDeps): ChatSend {
       ]);
       return res;
     } finally {
+      ctx.abortSignal?.removeEventListener("abort", onAbort);
       // ⚠ No longer optional. `unlisten?.()` existed only because registration
       // might not have finished — the bug wearing a safe-looking `?.`.
       unlisten();

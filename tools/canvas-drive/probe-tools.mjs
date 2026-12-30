@@ -38,6 +38,16 @@ import { open, PAGE } from "./drive.mjs";
 
 const d = await open();
 const { page } = d;
+const waitFrames = (n = 2) =>
+  page.evaluate(
+    (count) =>
+      new Promise((resolve) => {
+        let left = count;
+        const tick = () => (--left <= 0 ? resolve() : requestAnimationFrame(tick));
+        requestAnimationFrame(tick);
+      }),
+    n,
+  );
 
 /**
  * ⚠ Coordinates are CANONICAL points on page 1, mapped through the MEASURED
@@ -124,31 +134,21 @@ const countOf = (type) =>
  */
 async function arm(label, group) {
   await page.getByRole("button", { name: "Tools", exact: true }).click();
-  await page.waitForTimeout(250);
-  // ⚠⚠ A REAL HOVER, not a synthetic `mouseover` inside `evaluate`.
-  // A dispatched event fires on ANY element — hidden, covered, detached — so
-  // the submenu "opening" proved only that a node existed. `hover()` moves the
-  // mouse and requires actionability, which is the question a probe is asking.
-  // Same family as the raw `.click()` sweep of 2026-09-03, which turned up both
-  // a false defect report and a real product bug.
+  await page.locator(".menu-dropdown").first().waitFor({ state: "visible", timeout: 5000 });
   const __parent = page.locator(".menu-dropdown .menu-parent", {
     has: page.getByText(group, { exact: true }),
   }).first();
   if (await __parent.isVisible().catch(() => false)) await __parent.hover();
-  await page.waitForTimeout(250);
-  // ⚠⚠ A LOCATOR, not a `.click()` inside `evaluate`. The raw form clicks
-  // whatever matched FIRST in document order, sighted or not, and reports success
-  // from having found *an* element — which cost a false defect report on 2026-09-03.
-  // ⚠ `getByText(…, { exact: true })` keeps the EXACT label match the old
-  // `.menu-label` textContent comparison had, without a hand-rolled regex escape.
-  // ⚠ `:not(.disabled)` replaces the old classList check, so a disabled row
-  // still reports false rather than being clicked.
   const __item = page.locator(".menu-dropdown .menu-item:not(.disabled)", {
     has: page.getByText(label, { exact: true }),
   }).first();
+  await __item.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
   const ok = await __item.isVisible().catch(() => false);
-  if (ok) await __item.click();
-  await page.waitForTimeout(400);
+  if (ok) {
+    await __item.click();
+    await page.locator(".menu-dropdown").first().waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
+  }
+  await waitFrames(2);
   return ok;
 }
 
@@ -156,11 +156,11 @@ async function arm(label, group) {
 async function poly(pts) {
   for (const [x, y] of pts) {
     await d.clickCanonical(x, y, { size: PAGE });
-    await page.waitForTimeout(200);
+    await waitFrames(2);
   }
   const [lx, ly] = pts[pts.length - 1];
   await d.doubleClickCanonical(lx, ly, { size: PAGE });
-  await page.waitForTimeout(500);
+  await waitFrames(3);
 }
 
 /**
@@ -169,15 +169,15 @@ async function poly(pts) {
  */
 async function typeInto(a, b, text) {
   await d.dragCanonical(a[0], a[1], b[0], b[1], { size: PAGE });
-  await page.waitForTimeout(700);
   const ta = page.locator("textarea");
+  await ta.first().waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
   if (!(await ta.count())) return false;
   await ta.first().click();
   await page.keyboard.type(text);
-  await page.waitForTimeout(300);
+  await waitFrames(2);
   // ⚠ Blur by clicking far from the box, on paper this probe has left empty.
   await d.clickCanonical(560, 120, { size: PAGE });
-  await page.waitForTimeout(800);
+  await ta.first().waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
   return true;
 }
 
@@ -185,31 +185,38 @@ async function typeInto(a, b, text) {
 async function callout(pts, text) {
   for (const [x, y] of pts) {
     await d.clickCanonical(x, y, { size: PAGE });
-    await page.waitForTimeout(200);
+    await waitFrames(2);
   }
   const [lx, ly] = pts[pts.length - 1];
   await d.doubleClickCanonical(lx, ly, { size: PAGE });
-  await page.waitForTimeout(700);
   const ta = page.locator("textarea");
+  await ta.first().waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
   if (await ta.count()) {
     await ta.first().click();
     await page.keyboard.type(text);
-    await page.waitForTimeout(300);
+    await waitFrames(2);
     await d.clickCanonical(560, 120, { size: PAGE });
-    await page.waitForTimeout(800);
+    await ta.first().waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
   }
   return true;
 }
 
 /** Insert Image: click, then answer the file chooser the tool opens. */
-async function insertImage(x, y) {
+async function insertImage(x, y, before) {
   const chooser = page.waitForEvent("filechooser");
   await d.clickCanonical(x, y, { size: PAGE });
   const fixtures =
     process.env.AMED_FIXTURES ||
     fileURLToPath(import.meta.url).replace(/tools\/canvas-drive\/probe-tools\.mjs$/, "fixtures");
   await (await chooser).setFiles(`${fixtures}/BB_TEST_P1.png`);
-  await page.waitForTimeout(2500);
+  await page.waitForFunction(
+    (expected) =>
+      [...document.querySelectorAll("tbody tr")]
+        .map((r) => r.innerText.split("\t")[2]?.trim())
+        .filter((x) => x === "Image").length >= expected,
+    before + 1,
+    { timeout: 10000 },
+  ).catch(() => {});
 }
 
 /** Freehand: a pressed path of many small moves, which is what a pen expects. */
@@ -223,7 +230,7 @@ async function freehand(ax, ay, bx, by) {
     await page.waitForTimeout(20);
   }
   await page.mouse.up();
-  await page.waitForTimeout(500);
+  await waitFrames(3);
 }
 
 const failures = [];
@@ -239,16 +246,23 @@ for (const t of TOOLS) {
   else if (kind === "click") await d.clickCanonical(args[0], args[1], { size: PAGE });
   else if (kind === "poly") await poly(args[0]);
   else if (kind === "type") await typeInto(args[0], args[1], args[2]);
-  else if (kind === "image") await insertImage(args[0], args[1]);
+  else if (kind === "image") await insertImage(args[0], args[1], before);
   else if (kind === "callout") await callout(args[0], args[1]);
   else if (kind === "clicks") {
     for (const [x, y] of args[0]) {
       await d.clickCanonical(x, y, { size: PAGE });
-      await page.waitForTimeout(250);
+      await waitFrames(2);
     }
   }
   else if (kind === "freehand") await freehand(args[0], args[1], args[2], args[3]);
-  await page.waitForTimeout(700);
+  await page.waitForFunction(
+    ([type, target]) =>
+      [...document.querySelectorAll("tbody tr")]
+        .map((r) => r.innerText.split("\t")[2]?.trim())
+        .filter((x) => x === type).length === target,
+    [t.type, before + 1],
+    { timeout: 5000 },
+  ).catch(() => {});
   const after = await countOf(t.type);
   d.check(after === before + 1, `${t.label} drew a ${t.type} (${before} → ${after})`);
   if (after !== before + 1) failures.push(`${t.label}: expected one more "${t.type}", got ${before} → ${after}`);
@@ -274,19 +288,23 @@ d.check(/uncalibrat/i.test(beforeScale), `the sheet starts UNCALIBRATED ("${befo
 if (await arm("Set Scale", "Measure")) {
   // A drag of a known canonical span, then the dialog's own fields.
   await d.dragCanonical(80, 60, 224, 60, { size: PAGE }); // 144 pt = 2 inches
-  await page.waitForTimeout(900);
   const dialog = page.locator('input[aria-label="Feet"]');
+  await dialog.first().waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
   const opened = (await dialog.count()) > 0;
   d.check(opened, "Set Scale opened the calibration dialog");
   if (opened) {
     await dialog.first().fill("10");
     await page.locator('input[aria-label="Inches"]').first().fill("0");
-    // ⚠ `button.btn`, not the accessible name. The TOOL is `aria-label="Set
-    // Scale"` and the dialog's confirm is `"Set scale"` — Playwright's strict
-    // mode refuses the ambiguity rather than clicking the wrong one, which is
-    // the good outcome and only because the two spellings differ by one letter.
     await page.locator("button.btn", { hasText: /^Set scale$/ }).first().click();
-    await page.waitForTimeout(1200);
+    await dialog.first().waitFor({ state: "hidden", timeout: 5000 });
+    await page.waitForFunction(
+      () => {
+        const t = document.querySelector(".sb-scale")?.textContent ?? "";
+        return t.length > 0 && !/uncalibrat/i.test(t);
+      },
+      null,
+      { timeout: 5000 },
+    );
     const afterScale = (await scaleText()).trim();
     d.check(
       !/uncalibrat/i.test(afterScale) && afterScale.length > 0,
@@ -310,14 +328,15 @@ if (await arm("Set Scale", "Measure")) {
  */
 if (await arm("Region Scale", "Measure")) {
   await d.dragCanonical(300, 640, 520, 560, { size: PAGE }); // phase 1: the region
-  await page.waitForTimeout(700);
+  await waitFrames(3);
   await d.dragCanonical(320, 600, 460, 600, { size: PAGE }); // phase 2: a span inside it
-  await page.waitForTimeout(900);
-  const opened = (await page.locator('input[aria-label="Feet"]').count()) > 0;
+  const feet = page.locator('input[aria-label="Feet"]');
+  await feet.first().waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
+  const opened = (await feet.count()) > 0;
   d.check(opened, "Region Scale's two-phase gesture opened the calibration dialog");
   if (opened) {
     await page.locator("button.tool", { hasText: /^Cancel$/ }).first().click().catch(() => {});
-    await page.waitForTimeout(400);
+    await feet.first().waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
   }
 }
 
@@ -365,13 +384,13 @@ const dashScale = () => d.page.locator(".props-ico", { hasText: "⇔" }).count()
 d.check((await dashScale()) === 0, "THE CONTROL — with a SOLID line there is no dash-scale control");
 
 await lineStyle.click();
-await d.page.waitForTimeout(400);
+await page.locator('[role="option"]').first().waitFor({ state: "visible", timeout: 5000 });
 const styleOpts = await d.page.locator('[role="option"]').allInnerTexts();
 const dashed = styleOpts.map((t) => t.trim()).find((t) => /dash/i.test(t));
 d.check(!!dashed, `a dashed style is on offer (${styleOpts.map((t) => t.trim()).join(" · ")})`);
 if (dashed) {
   await d.page.locator('[role="option"]', { hasText: new RegExp(`^${dashed}$`) }).first().click();
-  await d.page.waitForTimeout(700);
+  await d.page.locator(".props-ico", { hasText: "⇔" }).first().waitFor({ state: "visible", timeout: 5000 });
   d.check(
     (await dashScale()) > 0,
     `⚠⚠ …and choosing ${JSON.stringify(dashed)} reveals the dash-scale control (${await dashScale()})`,

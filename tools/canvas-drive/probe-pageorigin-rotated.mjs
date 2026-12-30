@@ -55,18 +55,33 @@ d.check(
     `(${JSON.stringify(rotation)}); on a build that ignored rotation this probe would be measuring an ordinary page`,
 );
 
+const waitFrames = (n = 2) =>
+  page.evaluate(
+    (count) =>
+      new Promise((resolve) => {
+        let left = count;
+        const step = () => {
+          if (--left <= 0) resolve();
+          else requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      }),
+    n,
+  );
+
 /* ── calibrate: 200 canonical pt = 100 ft ────────────────────────────────── */
 
 d.check(await d.arm("Set Scale"), "the Set Scale tool armed");
 await d.dragCanonical(200, 300, 400, 300, { size: SHEET });
-await page.waitForTimeout(1200);
 const feet = page.getByLabel("Feet");
+await feet.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 d.check((await feet.count()) > 0, "the calibration dialog asks for a real distance");
 await feet.fill("100");
 /* ⚠ "Set scale", exactly as `probe-pageorigin.mjs` clicks it — my first draft guessed
    /^(Apply|OK|Set)$/ and timed out after three checks, which reads as a broken probe. */
 await page.getByRole("button", { name: "Set scale", exact: true }).click();
-await page.waitForTimeout(1000);
+await feet.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
+await waitFrames(3);
 
 /* ── the status-bar readout has to be switched on ─────────────────────────── */
 
@@ -74,11 +89,17 @@ await page.waitForTimeout(1000);
    by default (`statusBar.cursorLocation`), so without this there is no readout element
    at all and every reading below would report "<no readout element>". */
 await page.getByRole("button", { name: "File", exact: true }).click();
-await page.waitForTimeout(400);
 const settingsBtn = page.locator("button", { hasText: /^Settings/ }).first();
+await settingsBtn.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 d.check(await settingsBtn.isVisible().catch(() => false), "File ▸ Settings… is there");
 await settingsBtn.click();
-await page.waitForTimeout(900);
+await page
+  .waitForFunction(
+    () => [...document.querySelectorAll("button")].some((x) => x.innerText.trim() === "Interface"),
+    null,
+    { timeout: 5000 },
+  )
+  .catch(() => {});
 
 const clickByText = (label) =>
   page.evaluate((want) => {
@@ -90,16 +111,23 @@ const clickByText = (label) =>
     return true;
   }, label);
 await clickByText("Interface");
-await page.waitForTimeout(500);
+await page
+  .waitForFunction(
+    () => [...document.querySelectorAll("button")].some((x) => x.innerText.trim() === "Status Bar"),
+    null,
+    { timeout: 5000 },
+  )
+  .catch(() => {});
 await clickByText("Status Bar");
-await page.waitForTimeout(500);
 const cursorBox = page.getByLabel("Cursor location (x, y)").first();
+await cursorBox.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 await cursorBox.check().catch(() => {});
-await page.waitForTimeout(300);
+await waitFrames(2);
 const doneBtn = page.getByRole("button", { name: "Done", exact: true }).first();
 if (await doneBtn.isVisible().catch(() => false)) await doneBtn.click();
 else await page.keyboard.press("Escape");
-await page.waitForTimeout(700);
+await cursorBox.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
+await page.locator(".sb-cursor").first().waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 
 const readout = () =>
   page.evaluate(() => document.querySelector(".sb-cursor")?.textContent?.trim() ?? "<no readout element>");
@@ -118,7 +146,7 @@ function xyOf(text) {
 async function hover(x, y) {
   const c = await d.toClient(x, y, SHEET);
   await page.mouse.move(c.x, c.y);
-  await page.waitForTimeout(350);
+  await waitFrames(3);
 }
 
 /* ── Set Origin on the rotated sheet ──────────────────────────────────────── */
@@ -133,14 +161,24 @@ d.check(await d.arm("Set Origin"), "the Set Origin tool armed");
  */
 const O_CLICK = { x: 250, y: 180 };
 await d.clickCanonical(O_CLICK.x, O_CLICK.y, { size: SHEET });
-await page.waitForTimeout(400);
+await waitFrames(2);
 await page.keyboard.press("Enter");
-await page.waitForTimeout(900);
+await page
+  .waitForFunction(async () => {
+    const { usePageOriginStore } = await import("/src/state/pageOriginStore.ts");
+    const { useDocumentsStore } = await import("/src/state/documentsStore.ts");
+    const a = useDocumentsStore.getState().getActive();
+    return !!(a && usePageOriginStore.getState().getOrigin(a.id, 0));
+  }, null, { timeout: 5000 })
+  .catch(() => waitFrames(4));
 d.check((await d.error()) === "", `setting the origin on a rotated sheet raised no error (${JSON.stringify(await d.error())})`);
 
 /* ── oracle 1: the readout, against the probe's own geometry ──────────────── */
 
 await hover(O_CLICK.x, O_CLICK.y);
+await page
+  .waitForFunction(() => /from origin/.test(document.querySelector(".sb-cursor")?.textContent ?? ""), null, { timeout: 5000 })
+  .catch(() => {});
 const atOrigin = await readout();
 const z = xyOf(atOrigin);
 d.check(
@@ -155,6 +193,13 @@ d.check(snapFt <= 3, `the click point reads ~0,0 within snap (${snapFt.toFixed(2
 const DX_PT = 80;
 const DY_PT = 40;
 await hover(O_CLICK.x + DX_PT, O_CLICK.y + DY_PT);
+await page
+  .waitForFunction(
+    (prev) => (document.querySelector(".sb-cursor")?.textContent?.trim() ?? "") !== prev,
+    atOrigin,
+    { timeout: 5000 },
+  )
+  .catch(() => {});
 const away = xyOf(await readout());
 const wantX = (z?.x ?? 0) + DX_PT * FT_PER_PT;
 const wantY = (z?.y ?? 0) + DY_PT * FT_PER_PT;
@@ -171,18 +216,20 @@ d.check(
 d.check(await d.arm("Length"), "the Length tool armed");
 await hover(300, 300);
 await page.keyboard.press("2");
-await page.waitForTimeout(600);
+await page.waitForFunction(() => document.activeElement?.tagName === "INPUT", null, { timeout: 5000 }).catch(() => {});
 await page.keyboard.type("0,10");
-await page.waitForTimeout(400);
+await waitFrames(2);
 await page.keyboard.press("Enter");
-await page.waitForTimeout(700);
+await waitFrames(3);
 d.check((await d.countRows()) === 0, "a typed first point alone draws nothing");
 await page.keyboard.press("@");
-await page.waitForTimeout(400);
+await page.waitForFunction(() => document.activeElement?.tagName === "INPUT", null, { timeout: 5000 }).catch(() => {});
 await page.keyboard.type("60,0");
-await page.waitForTimeout(400);
+await waitFrames(2);
 await page.keyboard.press("Enter");
-await page.waitForTimeout(1200);
+await page
+  .waitForFunction(() => document.querySelectorAll("tbody tr").length >= 1, null, { timeout: 5000 })
+  .catch(() => {});
 d.check((await d.countRows()) === 1, `the second typed point finished ONE measurement (${await d.countRows()} rows)`);
 const measured = feetOf(await page.locator("tbody tr").first().innerText());
 d.check(measured !== null && Math.abs(measured - 60) < 0.5, `the measurement is 60 ft on the rotated sheet (${measured})`);
@@ -194,11 +241,11 @@ const mid = { x: O.x + 40 + 60, y: O.y + 20 };
 
 d.check(await d.arm("Select", { group: /^Tools|^Select|^Measure/ }), "the Select tool armed");
 await d.clickCanonical(mid.x, mid.y + 25, { size: SHEET });
-await page.waitForTimeout(600);
+await waitFrames(3);
 const beside = await page.locator(".mk-selected").count();
 d.check(beside === 0, `⚠ CONTROL — a click 25 pt BESIDE where the line should be selects nothing (${beside})`);
 await d.clickCanonical(mid.x, mid.y, { size: SHEET });
-await page.waitForTimeout(600);
+await page.locator(".mk-selected").first().waitFor({ state: "attached", timeout: 5000 }).catch(() => {});
 const onLine = await page.locator(".mk-selected").count();
 d.check(
   onLine === 1,

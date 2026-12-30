@@ -11,6 +11,7 @@ import {
   SHARE_REACH,
   checkoutLine,
   deletePlanroomMessage,
+  fastPdfPageCount,
   fileReadOnlyBanner,
   planroomInvitationText,
   planroomPeople,
@@ -110,4 +111,15 @@ test("the invitation carries the server and the code, never the password, and sa
   assert.match(t, /Password: ask me for it/);
   assert.match(t, /do not forward it/);
   assert.match(deletePlanroomMessage("Tower"), /deleted for everyone, and cannot be brought back/);
+});
+
+test("fastPdfPageCount reads root /Pages /Count, falls back to /Page leaves, then 1", () => {
+  const enc = new TextEncoder();
+  const multi = enc.encode("%PDF-1.7\n1 0 obj << /Type /Pages /Kids [2 0 R 3 0 R] /Count 14 >> endobj\n2 0 obj << /Type /Pages /Count 4 >> endobj\n");
+  assert.equal(fastPdfPageCount(multi), 14);
+  const leavesOnly = enc.encode("%PDF-1.7\n1 0 obj << /Type /Page /Parent 9 0 R >> endobj\n2 0 obj << /Type /Page /Parent 9 0 R >> endobj\n3 0 obj << /Type /Pages >> endobj\n");
+  assert.equal(fastPdfPageCount(leavesOnly), 2);
+  const garbage = enc.encode("not a pdf at all");
+  assert.equal(fastPdfPageCount(garbage), 1);
+  assert.equal(fastPdfPageCount(new Uint8Array(4)), 1);
 });

@@ -102,9 +102,12 @@ await page.evaluate(async () => {
 
 /* ── 4. Track 4: AI Multi-Sheet Spec Audit + Compliance Matrix ──────────── */
 d.check(await d.openPanel("AI"), "Opened AI panel");
-await page.locator('[data-testid="ai-spec-toggle"]').click();
-await page.waitForTimeout(160);
+await page.locator('[data-testid="ai-tab-qa"]').click();
 const scopeSel = page.locator('[data-testid="ai-spec-scope"]').first();
+if (!(await scopeSel.isVisible().catch(() => false))) {
+  await page.locator('[data-testid="ai-spec-toggle"]').click();
+  await page.waitForTimeout(160);
+}
 await scopeSel.waitFor({ state: "visible", timeout: 5000 });
 d.check(await scopeSel.isVisible(), "AI Spec Cross-Check exposes multi-sheet Scope selector");
 await d.pickSelect(scopeSel, /All Open Docs/i);

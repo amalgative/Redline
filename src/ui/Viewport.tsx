@@ -1,4 +1,6 @@
 import {
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
   useRef,
@@ -17,7 +19,9 @@ import { effectiveOrtho } from "../engine/measure/precisionInput";
 import { groupStampMarkups } from "../engine/tools/shared";
 import { consumeTokensIn } from "../engine/symbols/stampVars";
 import type { CustomTool } from "../engine/settings/schema";
-import { PromptedStampDialog } from "./PromptedStampDialog";
+const PromptedStampDialog = lazy(() =>
+  import("./PromptedStampDialog").then((m) => ({ default: m.PromptedStampDialog })),
+);
 import { snapFormRectToGuides } from "../engine/forms/formDesign";
 import { PointIndex, SegmentIndex, type ContentSegment } from "../engine/geometry/contentPoints";
 import {
@@ -115,7 +119,7 @@ import {
   runDeletePageImage,
   runTransformPageImage,
   scanDocumentImages,
-} from "../engine/edit/editImageRun";
+} from "../engine/edit/editImageRunLazy";
 import type { PageImageItem } from "../engine/edit/pageImages";
 import { useEditImageStore } from "../state/editImageStore";
 import {
@@ -124,7 +128,7 @@ import {
   runMovePageVectors,
   runTransformPageVector,
   scanDocumentVectors,
-} from "../engine/edit/editVectorRun";
+} from "../engine/edit/editVectorRunLazy";
 import type { PageVectorBox, PageVectorObject } from "../engine/edit/pageVectors";
 import { useEditVectorStore } from "../state/editVectorStore";
 import { pointInPolygon } from "../engine/spaces/spaces";
@@ -607,6 +611,18 @@ export function Viewport({
   const [pinnedReply, setPinnedReply] = useState<{ id: string; x: number; y: number } | null>(null);
   // Mirrored into state purely so the cursor style re-renders.
   const [hoverLink, setHoverLink] = useState<string | null>(null);
+  const [hoverLinkPeek, setHoverLinkPeek] = useState<{
+    id: string;
+    x: number;
+    y: number;
+    implicitTarget?: { targetPage: number; title?: string; detailCode?: string };
+  } | null>(null);
+  const hoverPeekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const aiOverlayRef = useRef<{
+    proposals: readonly { id: string; name: string; page: number; polygon: readonly Point[]; selected: boolean }[];
+    hoveredRoomId: string | null;
+    graphEdges: readonly { fromPage: number; toPage: number; calloutText: string; detailCode?: string; rect?: { x: number; y: number; width: number; height: number } }[];
+  }>({ proposals: [], hoveredRoomId: null, graphEdges: [] });
   const [hoverSigField, setHoverSigField] = useState<string | null>(null);
   /** Where the pointer went down, to tell a click from a drag when following a link. */
   const downScreenRef = useRef<{ x: number; y: number } | null>(null);
@@ -1426,6 +1442,12 @@ export function Viewport({
           page: pageIndexRef.current,
           rect,
         }),
+      beginAiRegion: (rect) =>
+        bus.emit("ai:regionPicked", {
+          docId: docIdRef.current,
+          page: pageIndexRef.current,
+          rect,
+        }),
       beginCutout: (opts) =>
         bus.emit("cutout:picked", { docId: docIdRef.current, ...opts }),
       beginRegistrationPoint: (point) =>
@@ -2235,6 +2257,51 @@ export function Viewport({
       );
       drawSignatureFields(ctx);
       drawHyperlinks(ctx);
+      // Track 2: Live Auto-Room candidate ghost overlay on canvas while reviewing proposals.
+      const aiOv = aiOverlayRef.current;
+      if (aiOv.proposals.length > 0) {
+        const curPg = pageIndexRef.current;
+        for (const rm of aiOv.proposals) {
+          if (rm.page !== curPg || rm.polygon.length < 3) continue;
+          const isHov = aiOv.hoveredRoomId === rm.id;
+          ctx.save();
+          ctx.beginPath();
+          let sxSum = 0;
+          let sySum = 0;
+          rm.polygon.forEach((pt, idx) => {
+            const sp = canonToScreen(pt.x, pt.y, curPg);
+            sxSum += sp.x;
+            sySum += sp.y;
+            if (idx === 0) ctx.moveTo(sp.x, sp.y);
+            else ctx.lineTo(sp.x, sp.y);
+          });
+          ctx.closePath();
+          ctx.fillStyle = isHov
+            ? "rgba(37, 99, 235, 0.24)"
+            : rm.selected
+              ? "rgba(14, 165, 233, 0.10)"
+              : "rgba(148, 163, 184, 0.06)";
+          ctx.fill();
+          ctx.strokeStyle = isHov ? "#2563eb" : rm.selected ? "#0ea5e9" : "#94a3b8";
+          ctx.lineWidth = isHov ? 2.5 : 1.5;
+          if (!isHov) ctx.setLineDash([5, 3]);
+          ctx.stroke();
+          if (isHov || rm.selected) {
+            const cx = sxSum / rm.polygon.length;
+            const cy = sySum / rm.polygon.length;
+            ctx.setLineDash([]);
+            ctx.font = "600 11px system-ui, sans-serif";
+            const tw = ctx.measureText(rm.name).width;
+            ctx.fillStyle = isHov ? "rgba(37, 99, 235, 0.92)" : "rgba(15, 23, 42, 0.78)";
+            ctx.fillRect(cx - tw / 2 - 5, cy - 9, tw + 10, 18);
+            ctx.fillStyle = "#ffffff";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(rm.name, cx, cy);
+          }
+          ctx.restore();
+        }
+      }
       drawSearchHits(ctx);
       drawReplyIndicators(ctx);
       paintPunchPinIndicators(
@@ -2338,8 +2405,9 @@ export function Viewport({
        */
       /* ⚠ The single-room session's peers AND, for a Huddle document, its room's — before
          2026-09-23 only the former was drawn, so nobody in a Huddle saw anybody's cursor. */
+      const collabState = useCollabStore.getState();
       const peers = [
-        ...useCollabStore.getState().peers,
+        ...(collabState.docId === docIdRef.current ? collabState.peers : []),
         ...huddlePeersFor(docIdRef.current),
         ...planroomPeersFor(docIdRef.current),
       ];
@@ -5605,6 +5673,53 @@ export function Viewport({
         setHoverSigField(overSig);
         setFormCursor(nextFormCursor);
         drawGhostRef.current();
+        if (hoverPeekTimerRef.current) {
+          clearTimeout(hoverPeekTimerRef.current);
+          hoverPeekTimerRef.current = null;
+        }
+        if (over) {
+          const px = e.clientX;
+          const py = e.clientY;
+          hoverPeekTimerRef.current = setTimeout(() => {
+            hoverPeekTimerRef.current = null;
+            if (hoverLinkRef.current === over) {
+              setHoverLinkPeek({ id: over, x: px, y: py });
+            }
+          }, 260);
+        } else {
+          // Zero-setup implicit Drawing Knowledge Graph callout hover peek
+          const edgeHit = hp
+            ? aiOverlayRef.current.graphEdges.find(
+                (ed) =>
+                  ed.fromPage === pageIndexRef.current &&
+                  ed.rect &&
+                  hp.x >= ed.rect.x - 4 &&
+                  hp.x <= ed.rect.x + ed.rect.width + 4 &&
+                  hp.y >= ed.rect.y - 4 &&
+                  hp.y <= ed.rect.y + ed.rect.height + 4,
+              )
+            : undefined;
+          if (edgeHit) {
+            const px = e.clientX;
+            const py = e.clientY;
+            const edgeKey = `edge:${edgeHit.fromPage}:${edgeHit.toPage}:${edgeHit.calloutText}`;
+            hoverPeekTimerRef.current = setTimeout(() => {
+              hoverPeekTimerRef.current = null;
+              setHoverLinkPeek({
+                id: edgeKey,
+                x: px,
+                y: py,
+                implicitTarget: {
+                  targetPage: edgeHit.toPage,
+                  title: edgeHit.calloutText,
+                  ...(edgeHit.detailCode ? { detailCode: edgeHit.detailCode } : {}),
+                },
+              });
+            }, 260);
+          } else {
+            setHoverLinkPeek(null);
+          }
+        }
       }
     }
     /**
@@ -6913,6 +7028,55 @@ export function Viewport({
     TOOL_HINTS[activeTool],
     typeof getTool(activeTool).precisionCommit === "function" ? PRECISION_HINT : null,
   ].filter(Boolean).join(" · ") || undefined;
+  // Track 4: idle adjacent & linked-detail base-raster sheet prefetch warmup.
+  useEffect(() => {
+    const pCount = useDocumentsStore.getState().documents.find((d) => d.id === docId)?.pageCount ?? 0;
+    if (!docId || pCount <= 1) return;
+    let cancelled = false;
+    const linksOnPage = useLinksStore.getState().ofDoc(docId).hyperlinks.filter(
+      (h) => h.page === currentPageIdx && h.action.kind === "jumpPage",
+    );
+    const linkedTargets = linksOnPage
+      .map((h) => (h.action.kind === "jumpPage" ? h.action.page : undefined))
+      .filter((p): p is number => typeof p === "number" && p >= 0 && p < pCount);
+    void import("../engine/render/sheetPrefetchCache").then((m) => {
+      if (!cancelled) m.scheduleAdjacentSheetPrefetch(docId, currentPageIdx, pCount, linkedTargets);
+    });
+    return () => {
+      cancelled = true;
+      if (hoverPeekTimerRef.current) {
+        clearTimeout(hoverPeekTimerRef.current);
+        hoverPeekTimerRef.current = null;
+      }
+      setHoverLinkPeek(null);
+      void import("../engine/render/sheetPrefetchCache").then((m) => m.cancelAdjacentSheetPrefetch());
+    };
+  }, [docId, currentPageIdx]);
+
+  // Lazily subscribe to AI panel Auto-Room proposals & Drawing Graph edges for canvas ghost preview
+  // without pulling `aiPanelStore` into the startup `index-*.js` chunk.
+  useEffect(() => {
+    let unsub: (() => void) | null = null;
+    let alive = true;
+    void import("../state/aiPanelStore").then(({ useAiPanelStore }) => {
+      if (!alive) return;
+      const sync = (st: ReturnType<typeof useAiPanelStore.getState>) => {
+        aiOverlayRef.current = {
+          proposals: st.autoRoomProposals,
+          hoveredRoomId: st.hoveredAutoRoomId,
+          graphEdges: st.drawingGraph?.edges ?? [],
+        };
+        drawGhostRef.current();
+      };
+      sync(useAiPanelStore.getState());
+      unsub = useAiPanelStore.subscribe(sync);
+    });
+    return () => {
+      alive = false;
+      unsub?.();
+    };
+  }, []);
+
   return (
     <>
       <div className="viewport-wrap">
@@ -7065,6 +7229,8 @@ export function Viewport({
         setHoverReply={setHoverReply}
         pinnedReply={pinnedReply}
         setPinnedReply={setPinnedReply}
+        hoverLinkPeek={hoverLinkPeek}
+        setHoverLinkPeek={setHoverLinkPeek}
         ctxMenu={ctxMenu}
         setCtxMenu={setCtxMenu}
         editor={editor}
@@ -7075,24 +7241,27 @@ export function Viewport({
         onCommitFormField={(f, val, tabDelta) => void commitFormFieldValue(f, val, tabDelta)}
         onCancelFormField={() => setFormEditor(null)}
       />
-      <PromptedStampDialog
-        open={promptedStamp !== null}
-        tool={promptedStamp?.tool ?? null}
-        onClose={() => setPromptedStamp(null)}
-        onConfirm={(values) => {
-          if (!promptedStamp) return;
-          const ctx = makeToolCtx();
-          const ms = groupStampMarkups(ctx, promptedStamp.at, promptedStamp.tool, values);
-          setPromptedStamp(null);
-          if (ms.length) {
-            ctx.commitMarkups(ms);
-            consumeTokensIn(
-              ((promptedStamp.tool.markups ?? []) as Markup[]).map((m) => (m as Markup & { content?: string }).content),
-            );
-          }
-          ctx.requestRedrawGhost();
-        }}
-      />
+      {promptedStamp !== null && (
+        <Suspense fallback={null}>
+          <PromptedStampDialog
+            open
+            tool={promptedStamp.tool}
+            onClose={() => setPromptedStamp(null)}
+            onConfirm={(values) => {
+              const ctx = makeToolCtx();
+              const ms = groupStampMarkups(ctx, promptedStamp.at, promptedStamp.tool, values);
+              setPromptedStamp(null);
+              if (ms.length) {
+                ctx.commitMarkups(ms);
+                consumeTokensIn(
+                  ((promptedStamp.tool.markups ?? []) as Markup[]).map((m) => (m as Markup & { content?: string }).content),
+                );
+              }
+              ctx.requestRedrawGhost();
+            }}
+          />
+        </Suspense>
+      )}
     </>
   );
 }

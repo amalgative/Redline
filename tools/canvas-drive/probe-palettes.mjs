@@ -86,17 +86,33 @@ const fill = page.locator('[data-testid="pal-target-fill"]');
 d.check((await stroke.getAttribute("aria-pressed")) === "true", "Stroke is the channel on open");
 d.check((await fill.getAttribute("aria-pressed")) === "false", "…and Fill is not");
 await fill.click();
-await page.waitForTimeout(250);
+await page.waitForFunction(
+  () => document.querySelector('[data-testid="pal-target-fill"]')?.getAttribute("aria-pressed") === "true",
+  undefined,
+  { timeout: 5000 },
+).catch(() => {});
 d.check((await fill.getAttribute("aria-pressed")) === "true", "clicking Fill switches the channel");
 await stroke.click();
-await page.waitForTimeout(250);
+await page.waitForFunction(
+  () => document.querySelector('[data-testid="pal-target-stroke"]')?.getAttribute("aria-pressed") === "true",
+  undefined,
+  { timeout: 5000 },
+).catch(() => {});
 d.check((await stroke.getAttribute("aria-pressed")) === "true", "…and clicking Stroke switches it back");
 
 /* ── draw and select a rectangle ──────────────────────────────────────────── */
 
 d.check(await d.arm("Rectangle"), "the Rectangle tool armed");
 await d.dragCanonical(120, 500, 300, 380, { size: PAGE });
-await page.waitForTimeout(700);
+await page.waitForFunction(
+  () => {
+    const st = window.__amed?.scene?.getState();
+    const id = window.__amed?.documents?.getState()?.activeDocId;
+    return !!st && !!id && (st.scenes[id]?.markups ?? []).some((m) => m.type === "rectangle");
+  },
+  undefined,
+  { timeout: 5000 },
+).catch(() => {});
 
 /**
  * ⚠ The scene comes off `window.__amed.scene`, the dev store bridge — a dynamic
@@ -117,7 +133,15 @@ d.check(drawn === 1, `one rectangle is on the sheet (${drawn})`);
 
 const selectAll = async () => {
   await page.keyboard.press(`${d.accel}+a`);
-  await page.waitForTimeout(400);
+  await page.waitForFunction(
+    () => {
+      const st = window.__amed?.scene?.getState();
+      const id = window.__amed?.documents?.getState()?.activeDocId;
+      return !!st && !!id && (st.scenes[id]?.selection ?? []).length >= 1;
+    },
+    undefined,
+    { timeout: 5000 },
+  ).catch(() => {});
 };
 await d.arm("Select", { group: /^Tools/ }).catch(() => {});
 await selectAll();
@@ -142,7 +166,16 @@ d.check(
 );
 
 await swatches.nth(4).click();
-await page.waitForTimeout(600);
+await page.waitForFunction(
+  (want) => {
+    const st = window.__amed?.scene?.getState();
+    const id = window.__amed?.documents?.getState()?.activeDocId;
+    const r = st && id ? (st.scenes[id]?.markups ?? []).find((m) => m.type === "rectangle") : null;
+    return (r?.strokeColor ?? "").toLowerCase() === want;
+  },
+  target,
+  { timeout: 5000 },
+).catch(() => {});
 const after = await strokeOf();
 d.check(
   (after ?? "").toLowerCase() === target,
@@ -154,19 +187,32 @@ d.check(
  * there are markups, which a user reads as an undo that is broken.
  */
 await page.keyboard.press(`${d.accel}+z`);
-await page.waitForTimeout(600);
+await page.waitForFunction(
+  (want) => {
+    const st = window.__amed?.scene?.getState();
+    const id = window.__amed?.documents?.getState()?.activeDocId;
+    const r = st && id ? (st.scenes[id]?.markups ?? []).find((m) => m.type === "rectangle") : null;
+    return (r?.strokeColor ?? null) === want;
+  },
+  before,
+  { timeout: 5000 },
+).catch(() => {});
 const undone = await strokeOf();
 d.check(undone === before, `one Ctrl+Z restores the colour — ${after} → ${undone}, wanted ${before}`);
 
 /* ── authoring: a new palette, and a colour in it ─────────────────────────── */
 
 await page.locator('[data-testid="pal-new"]').click();
-await page.waitForTimeout(300);
 const nameInput = page.locator('[data-testid="pal-new-name"]');
+await nameInput.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 d.check(await nameInput.isVisible(), "the New palette name field appeared");
 await nameInput.fill("Probe set");
 await page.locator('[data-testid="pal-new-ok"]').click();
-await page.waitForTimeout(500);
+await page.waitForFunction(
+  () => (window.__amed?.settings?.getState()?.settings?.colorPalettes ?? []).length === 1,
+  undefined,
+  { timeout: 5000 },
+).catch(() => {});
 
 const userPalettes = () => page.evaluate(() => window.__amed?.settings?.getState()?.settings?.colorPalettes ?? null);
 const created = await userPalettes();
@@ -188,7 +234,11 @@ d.check(
 const addInput = page.locator(`[data-testid="pal-add-${created?.[0]?.id}"]`);
 d.check((await addInput.count()) === 1, "the new palette offers a + to add a colour");
 await addInput.fill("#123456");
-await page.waitForTimeout(500);
+await page.waitForFunction(
+  () => (window.__amed?.settings?.getState()?.settings?.colorPalettes?.[0]?.colors ?? []).includes("#123456"),
+  undefined,
+  { timeout: 5000 },
+).catch(() => {});
 const withColour = await userPalettes();
 d.check(
   withColour?.[0]?.colors?.length === 1 && withColour[0].colors[0] === "#123456",
@@ -208,14 +258,18 @@ const lineSets = () => page.evaluate(() => window.__amed?.settings?.getState()?.
 const hatchSets = () => page.evaluate(() => window.__amed?.settings?.getState()?.settings?.hatchPatternSets ?? null);
 
 await page.getByRole("tab", { name: "Line Styles" }).click();
-await page.waitForTimeout(250);
+await page.locator('[data-testid="pal-new-linestyle-set"]').waitFor({ state: "visible", timeout: 5000 });
 d.check((await lineSets())?.length === 0, "⚠⚠ THE CONTROL — no line-style set exists before the probe makes one");
 
 await page.locator('[data-testid="pal-new-linestyle-set"]').click();
-await page.waitForTimeout(250);
+await page.locator('[data-testid="pal-new-linestyle-set-name"]').waitFor({ state: "visible", timeout: 5000 });
 await page.locator('[data-testid="pal-new-linestyle-set-name"]').fill("Probe styles");
 await page.locator('[data-testid="pal-new-linestyle-set-ok"]').click();
-await page.waitForTimeout(450);
+await page.waitForFunction(
+  () => (window.__amed?.settings?.getState()?.settings?.lineStyleSets ?? []).length === 1,
+  undefined,
+  { timeout: 5000 },
+).catch(() => {});
 const lsMade = await lineSets();
 d.check(
   lsMade?.length === 1 && lsMade[0].name === "Probe styles",
@@ -225,10 +279,14 @@ const setId = lsMade?.[0]?.id;
 d.check(await page.locator(`[data-testid="pal-ls-set-${setId}"]`).isVisible(), "…and its block rendered");
 
 await page.locator(`[data-testid="pal-new-linestyle-${setId}"]`).click();
-await page.waitForTimeout(250);
+await page.locator('[data-testid="pal-new-linestyle-name"]').waitFor({ state: "visible", timeout: 5000 });
 await page.locator('[data-testid="pal-new-linestyle-name"]').fill("Gas line");
 await page.locator('[data-testid="pal-new-linestyle-ok"]').click();
-await page.waitForTimeout(450);
+await page.waitForFunction(
+  () => (window.__amed?.settings?.getState()?.settings?.lineStyleSets?.[0]?.styles ?? []).length === 1,
+  undefined,
+  { timeout: 5000 },
+).catch(() => {});
 const styleId = (await lineSets())?.[0]?.styles?.[0]?.id;
 d.check(!!styleId, `a style was created — ${styleId}`);
 d.check(
@@ -243,10 +301,15 @@ d.check(
  * spec, which is the Flag failure this panel's first commit was written against.
  */
 await page.locator(`[data-testid="pal-ls-edit-${styleId}"]`).click();
-await page.waitForTimeout(250);
+await page.locator('[data-testid="pal-ls-add-text"]').waitFor({ state: "visible", timeout: 5000 });
 for (const kind of ["text", "vector"]) {
+  const beforeLen = ((await lineSets())?.[0]?.styles?.[0]?.elements ?? []).length;
   await page.locator(`[data-testid="pal-ls-add-${kind}"]`).click();
-  await page.waitForTimeout(350);
+  await page.waitForFunction(
+    (want) => (window.__amed?.settings?.getState()?.settings?.lineStyleSets?.[0]?.styles?.[0]?.elements ?? []).length === want,
+    beforeLen + 1,
+    { timeout: 5000 },
+  ).catch(() => {});
 }
 const els = (await lineSets())?.[0]?.styles?.[0]?.elements ?? [];
 d.check(
@@ -277,7 +340,11 @@ const dashField = page.locator(`[data-testid="pal-el-dash-${els[0].id}"]`);
 d.check((await dashField.inputValue()) === storedDash, "the dash field shows what is stored");
 await dashField.fill("9 3 1 3");
 await dashField.press("Enter");
-await page.waitForTimeout(450);
+await page.waitForFunction(
+  () => (window.__amed?.settings?.getState()?.settings?.lineStyleSets?.[0]?.styles?.[0]?.elements?.[0]?.dash ?? []).join(" ") === "9 3 1 3",
+  undefined,
+  { timeout: 5000 },
+).catch(() => {});
 const afterEdit = (await lineSets())?.[0]?.styles?.[0]?.elements?.[0]?.dash ?? [];
 d.check(
   afterEdit.join(" ") === "9 3 1 3",
@@ -296,7 +363,11 @@ d.check(
  */
 await dashField.fill("9 x 3");
 await dashField.press("Enter");
-await page.waitForTimeout(450);
+await page.waitForFunction(
+  (sel) => document.querySelector(sel)?.value === "9 3 1 3",
+  `[data-testid="pal-el-dash-${els[0].id}"]`,
+  { timeout: 5000 },
+).catch(() => {});
 const afterJunk = (await lineSets())?.[0]?.styles?.[0]?.elements?.[0]?.dash ?? [];
 d.check(
   afterJunk.join(" ") === "9 3 1 3",
@@ -325,7 +396,7 @@ d.check(
 );
 
 await page.getByRole("tab", { name: "Hatches" }).click();
-await page.waitForTimeout(250);
+await page.locator('[data-testid="pal-new-hatch-set"]').waitFor({ state: "visible", timeout: 5000 });
 d.check((await hatchSets())?.length === 0, "⚠⚠ THE CONTROL — no hatch set exists before the probe makes one");
 const importBtn = page.locator('[data-testid="pal-import-pat"]');
 d.check(await importBtn.isDisabled(), "⚠ Import .pat is disabled with nowhere to import INTO…");
@@ -335,10 +406,14 @@ d.check(
 );
 
 await page.locator('[data-testid="pal-new-hatch-set"]').click();
-await page.waitForTimeout(250);
+await page.locator('[data-testid="pal-new-hatch-set-name"]').waitFor({ state: "visible", timeout: 5000 });
 await page.locator('[data-testid="pal-new-hatch-set-name"]').fill("Probe patterns");
 await page.locator('[data-testid="pal-new-hatch-set-ok"]').click();
-await page.waitForTimeout(450);
+await page.waitForFunction(
+  () => (window.__amed?.settings?.getState()?.settings?.hatchPatternSets ?? []).length === 1,
+  undefined,
+  { timeout: 5000 },
+).catch(() => {});
 const hsId = (await hatchSets())?.[0]?.id;
 d.check(!!hsId, `the hatch SET reached settings — ${hsId}`);
 d.check(!(await importBtn.isDisabled()), "…and Import .pat is now enabled");
@@ -366,7 +441,7 @@ await page.locator('[data-testid="pal-pat-file"]').setInputFiles({
   mimeType: "text/plain",
   buffer: Buffer.from(PAT, "utf8"),
 });
-await page.waitForTimeout(800);
+await page.locator('[data-testid="pal-pat-report"]').waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 
 const imported = (await hatchSets())?.[0]?.patterns ?? [];
 d.check(
@@ -405,12 +480,16 @@ d.check(
 /* ── the family editor, and its refusal ───────────────────────────────────── */
 
 await page.locator(`[data-testid="pal-hp-edit-${imported[0].id}"]`).click();
-await page.waitForTimeout(300);
 const delta = page.locator('[data-testid="pal-fam-delta-0"]');
+await delta.waitFor({ state: "visible", timeout: 5000 });
 d.check((await delta.inputValue()) === "0 3", `the family editor shows the imported spacing — ${await delta.inputValue()}`);
 await delta.fill("0 0");
 await delta.press("Enter");
-await page.waitForTimeout(450);
+await page.waitForFunction(
+  () => document.querySelector('[data-testid="pal-fam-delta-0"]')?.value === "0 3",
+  undefined,
+  { timeout: 5000 },
+).catch(() => {});
 d.check(
   JSON.stringify((await hatchSets())?.[0]?.patterns?.[0]?.families?.[0]?.delta) === "[0,3]",
   "⚠⚠ a spacing of ZERO is refused in the editor too — the store is unchanged",
@@ -419,7 +498,11 @@ d.check((await delta.inputValue()) === "0 3", "…and the field reverted");
 
 await delta.fill("0 6");
 await delta.press("Enter");
-await page.waitForTimeout(450);
+await page.waitForFunction(
+  () => JSON.stringify(window.__amed?.settings?.getState()?.settings?.hatchPatternSets?.[0]?.patterns?.[0]?.families?.[0]?.delta) === "[0,6]",
+  undefined,
+  { timeout: 5000 },
+).catch(() => {});
 d.check(
   JSON.stringify((await hatchSets())?.[0]?.patterns?.[0]?.families?.[0]?.delta) === "[0,6]",
   "⚠ THE CONTROL — a VALID spacing is taken, so the refusal above is not a field that refuses everything",

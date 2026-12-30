@@ -33,6 +33,6 @@
     "types": ["node"],
     "noEmit": true
   },
-  "include": ["tools/bake-audit/**/*.ts", "tools/interop-audit/**/*.ts"],
+  "include": ["tools/bake-audit/**/*.ts", "tools/interop-audit/**/*.ts", "tools/redline-cli.ts"],
   "exclude": []
 }

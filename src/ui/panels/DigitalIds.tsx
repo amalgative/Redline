@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useT } from "../useT";
 import { Select } from "../common/Select";
 import { bus } from "../../ipc/bus";
 import { pickBrowserFiles } from "../../ipc/browserFiles";
@@ -47,6 +48,7 @@ import { ALL_FILES, requestFilePath, requestFilePaths } from "../common/fileDial
  * buries a document's own signatures.
  */
 export function DigitalIds() {
+  const tr = useT();
   const [tab, setTab] = useState<"ids" | "trusted" | "appearances">("ids");
   const [ids, setIds] = useState<DigitalId[]>([]);
   const [trusted, setTrusted] = useState<DigitalId[]>([]);
@@ -253,7 +255,7 @@ export function DigitalIds() {
 
   return (
     <div className="modal-main">
-      <nav className="tabbar-v" aria-label="Digital identity sections">
+      <nav className="tabbar-v" aria-label={tr("did.navAria")}>
         <button
           type="button"
           className={tab === "ids" ? "tab active" : "tab"}
@@ -333,7 +335,7 @@ export function DigitalIds() {
                       type="button"
                       className="tool"
                       disabled={busy}
-                      title="Copy the PUBLIC certificate. The private key never leaves the store."
+                      title={tr("did.copyPublicCert")}
                       onClick={() =>
                         run(async () => {
                           await navigator.clipboard.writeText(await idExport(d.id));
@@ -348,7 +350,7 @@ export function DigitalIds() {
                         type="button"
                         className="tool"
                         disabled={busy}
-                        title="Export a passphrase-protected .p12 backup of this identity (certificate + private key)"
+                        title={tr("did.exportP12Title")}
                         onClick={() => {
                           clear();
                           setBackupId(d.id);
@@ -382,7 +384,7 @@ export function DigitalIds() {
                 type="button"
                 className="tool"
                 disabled={busy}
-                title="Generate a new self-signed digital ID"
+                title={tr("did.generateIdTitle")}
                 onClick={() => toggle("generate")}
               >
                 Generate ID…
@@ -406,8 +408,8 @@ export function DigitalIds() {
               <div className="pnl-toolbar">
                 <input
                   type="password"
-                  aria-label="Passphrase for .p12 backup"
-                  placeholder="Identity passphrase (required)"
+                  aria-label={tr("did.backupPassAria")}
+                  placeholder={tr("did.backupPassPlaceholder")}
                   value={pass}
                   onChange={(e) => setPass(e.target.value)}
                 />
@@ -415,7 +417,7 @@ export function DigitalIds() {
                   type="button"
                   className="tool"
                   disabled={busy || !pass}
-                  title="Encrypt and save a portable PKCS#12 (.p12) backup"
+                  title={tr("did.saveP12Title")}
                   onClick={() => {
                     const [targetId, pw] = [backupId, pass];
                     run(async () => {
@@ -448,8 +450,8 @@ export function DigitalIds() {
                   </button>
                   <input
                     type="password"
-                    aria-label="Passphrase for the digital ID file"
-                    placeholder="Passphrase (optional)"
+                    aria-label={tr("did.filePassAria")}
+                    placeholder={tr("did.filePassPlaceholder")}
                     value={pass}
                     onChange={(e) => setPass(e.target.value)}
                   />
@@ -541,8 +543,8 @@ export function DigitalIds() {
                   <span>Common Name (CN)</span>
                   <input
                     type="text"
-                    aria-label="Name for the new digital ID"
-                    placeholder="Jane Doe, PE"
+                    aria-label={tr("did.newNameAria")}
+                    placeholder={tr("did.namePlaceholder")}
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                   />
@@ -551,8 +553,8 @@ export function DigitalIds() {
                   <span>Email (E)</span>
                   <input
                     type="email"
-                    aria-label="Email for the new digital ID"
-                    placeholder="Optional (e.g. name@example.org)"
+                    aria-label={tr("did.newEmailAria")}
+                    placeholder={tr("did.emailPlaceholder")}
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                   />
@@ -561,8 +563,8 @@ export function DigitalIds() {
                   <span>Organization (O)</span>
                   <input
                     type="text"
-                    aria-label="Organization for the new digital ID"
-                    placeholder="Optional (e.g. Acme Engineering)"
+                    aria-label={tr("did.newOrgAria")}
+                    placeholder={tr("did.orgPlaceholder")}
                     value={org}
                     onChange={(e) => setOrg(e.target.value)}
                   />
@@ -571,8 +573,8 @@ export function DigitalIds() {
                   <span>Org. Unit (OU)</span>
                   <input
                     type="text"
-                    aria-label="Organizational unit for the new digital ID"
-                    placeholder="Optional (e.g. Structural)"
+                    aria-label={tr("did.newOuAria")}
+                    placeholder={tr("did.ouPlaceholder")}
                     value={orgUnit}
                     onChange={(e) => setOrgUnit(e.target.value)}
                   />
@@ -582,8 +584,8 @@ export function DigitalIds() {
                   <input
                     type="text"
                     maxLength={2}
-                    aria-label="Country code for the new digital ID"
-                    placeholder="Optional (e.g. US)"
+                    aria-label={tr("did.newCountryAria")}
+                    placeholder={tr("did.countryPlaceholder")}
                     value={country}
                     onChange={(e) => setCountry(e.target.value.toUpperCase())}
                   />
@@ -592,8 +594,8 @@ export function DigitalIds() {
                   <span>Passphrase</span>
                   <input
                     type="password"
-                    aria-label="Passphrase for the new digital ID"
-                    placeholder="Passphrase"
+                    aria-label={tr("did.passphrase")}
+                    placeholder={tr("did.passphrase")}
                     value={pass}
                     onChange={(e) => setPass(e.target.value)}
                   />
@@ -625,8 +627,8 @@ export function DigitalIds() {
               <div className="pnl-toolbar">
                 <input
                   type="password"
-                  aria-label="Passphrase for batch signing"
-                  placeholder="Passphrase"
+                  aria-label={tr("did.batchPassAria")}
+                  placeholder={tr("did.passphrase")}
                   value={pass}
                   onChange={(e) => setPass(e.target.value)}
                 />
@@ -731,7 +733,7 @@ export function DigitalIds() {
                     type="button"
                     className="act-move"
                     aria-label={`Copy ${t.subject}'s certificate`}
-                    title="Copy this trusted certificate as PEM"
+                    title={tr("did.copyTrustedTitle")}
                     disabled={busy}
                     onClick={() =>
                       run(async () => {
@@ -746,7 +748,7 @@ export function DigitalIds() {
                     type="button"
                     className="act-move"
                     aria-label={`Stop trusting ${t.subject}`}
-                    title="Stop trusting this certificate"
+                    title={tr("did.untrustTitle")}
                     disabled={busy}
                     onClick={() => run(() => idUntrust(t.id))}
                   >
@@ -761,7 +763,7 @@ export function DigitalIds() {
                 type="button"
                 className="tool"
                 disabled={busy}
-                title="Paste one or more PEM certificates to trust"
+                title={tr("did.pastePemTitle")}
                 onClick={() => toggle("trust")}
               >
                 Import trusted PEM…
@@ -771,7 +773,7 @@ export function DigitalIds() {
                 className="tool"
                 disabled={busy}
                 data-testid="import-trusted-cert-btn"
-                title="Import a certificate or CA bundle (.cer, .crt, .pem, .der, .p7b, .p7c)"
+                title={tr("did.importCertTitle")}
                 onClick={() => {
                   const pick = !desktop
                     ? pickBrowserFiles(
@@ -815,7 +817,7 @@ export function DigitalIds() {
             {mode === "trust" && (
               <div>
                 <textarea
-                  aria-label="Certificate to trust, as PEM"
+                  aria-label={tr("did.pemAria")}
                   placeholder="-----BEGIN CERTIFICATE-----"
                   rows={4}
                   style={{ width: "100%" }}
@@ -998,7 +1000,7 @@ export function DigitalIds() {
               <div className="pnl-toolbar">
                 <input
                   type="text"
-                  aria-label="Timestamp authority URL"
+                  aria-label={tr("did.tsaUrlAria")}
                   placeholder="http://timestamp.digicert.com"
                   value={timestampUrl}
                   onChange={(e) =>
@@ -1009,7 +1011,7 @@ export function DigitalIds() {
                   type="button"
                   className="tool"
                   disabled={busy || !activeDocId || !timestampUrl.trim()}
-                  title="Append an RFC 3161 document timestamp"
+                  title={tr("did.timestampDocTitle")}
                   onClick={() =>
                     void pickSavePdf("timestamped.pdf").then((outputPath) => {
                       if (outputPath) bus.emit("timestamp:document", { outputPath, timestampUrl });
@@ -1022,7 +1024,7 @@ export function DigitalIds() {
                   type="button"
                   className="tool"
                   disabled={busy || !activeDocId || !timestampUrl.trim()}
-                  title="Embed long-term validation data (/DSS) and timestamp"
+                  title={tr("did.addLtvTitle")}
                   onClick={() =>
                     void pickSavePdf("long-term-valid.pdf").then((outputPath) => {
                       if (outputPath) bus.emit("ltv:document", { outputPath, timestampUrl });
@@ -1036,7 +1038,7 @@ export function DigitalIds() {
                 <span>PKI CORS relay URL (web)</span>
                 <input
                   type="url"
-                  aria-label="PKI CORS relay URL"
+                  aria-label={tr("did.pkiRelayAria")}
                   placeholder="https://pki-relay.example.com"
                   value={pkiRelayUrl}
                   onChange={(e) =>

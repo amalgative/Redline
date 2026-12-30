@@ -1,0 +1,37 @@
+app-id: com.amalgative.redline
+runtime: org.gnome.Platform
+runtime-version: '47'
+sdk: org.gnome.Sdk
+command: amalgative-redline
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=cups
+  - --device=dri
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.freedesktop.secrets
+  - --filesystem=xdg-documents
+  - --filesystem=xdg-download
+modules:
+  - name: amalgative-redline
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/opt/amalgative-redline /app/bin
+      - cp -a squashfs-root/. /app/opt/amalgative-redline/
+      - chmod 755 /app/opt/amalgative-redline/AppRun /app/opt/amalgative-redline/usr/bin/amalgative-redline
+      - ln -s /app/opt/amalgative-redline/AppRun /app/bin/amalgative-redline
+      - install -Dm644 com.amalgative.redline.metainfo.xml /app/share/metainfo/com.amalgative.redline.metainfo.xml
+      - install -Dm644 com.amalgative.redline.desktop /app/share/applications/com.amalgative.redline.desktop
+      - install -Dm644 icon.png /app/share/icons/hicolor/256x256/apps/com.amalgative.redline.png
+    sources:
+      - type: dir
+        path: squashfs-root
+        dest: squashfs-root
+      - type: file
+        path: com.amalgative.redline.metainfo.xml
+      - type: file
+        path: com.amalgative.redline.desktop
+      - type: file
+        path: icon.png

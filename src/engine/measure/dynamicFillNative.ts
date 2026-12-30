@@ -15,6 +15,12 @@ import {
   type FillOptions,
   type FillResult,
 } from "./dynamicFill";
+import {
+  DEFAULT_AUTO_ROOM_OPTIONS,
+  segmentFloorPlanRooms,
+  type AutoRoomSegmentOptions,
+  type SegmentedRoom,
+} from "./autoRoomSegment";
 
 const MAX_NATIVE_PIXELS = 32_000_000;
 
@@ -70,4 +76,47 @@ export async function dynamicFillFast(
 ): Promise<FillResult> {
   const native = await tryNativeDynamicFill(img, seed, options);
   return native ?? dynamicFill(img, seed, options);
+}
+
+/** Attempt native Rust multi-room floor-plan segmentation; returns `null` when unavailable. */
+export async function tryNativeSegmentRooms(
+  img: Gray,
+  options: Partial<AutoRoomSegmentOptions> = {},
+): Promise<SegmentedRoom[] | null> {
+  if (!hasTauri() || img.width * img.height > MAX_NATIVE_PIXELS) return null;
+  const inkThreshold = options.inkThreshold ?? DEFAULT_AUTO_ROOM_OPTIONS.inkThreshold;
+  try {
+    return await invoke<SegmentedRoom[]>(
+      "measure_segment_rooms",
+      grayToInkMask(img.data, inkThreshold),
+      {
+        headers: {
+          "x-opts": JSON.stringify({
+            width: img.width,
+            height: img.height,
+            options: {
+              gapClose: options.gapClose ?? null,
+              outset: options.outset === undefined ? null : options.outset,
+              simplify: options.simplify ?? null,
+              maxRoomFraction: options.maxRoomFraction ?? null,
+              minRoomPixels: options.minRoomPixels ?? null,
+              maxRooms: options.maxRooms ?? null,
+              minSolidity: options.minSolidity ?? null,
+            },
+          }),
+        },
+      },
+    );
+  } catch {
+    return null;
+  }
+}
+
+/** Run native Rust room segmentation on desktop (≤32 MP) or fall back to pure-TS `segmentFloorPlanRooms`. */
+export async function segmentRoomsFast(
+  img: Gray,
+  options: Partial<AutoRoomSegmentOptions> = {},
+): Promise<SegmentedRoom[]> {
+  const native = await tryNativeSegmentRooms(img, options);
+  return native ?? segmentFloorPlanRooms(img, options);
 }

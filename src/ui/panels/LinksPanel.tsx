@@ -1190,11 +1190,11 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
       </div>
       {previewLinks && autoScope === "document" && (
         <div className="pnl-autolink-preview">
-          <div className="pnl-autolink-actions">
-            <button type="button" className="btn" onClick={applyPreviewLinks}>
+          <div className="pnl-btnrow pnl-btnrow--wrap">
+            <button type="button" className="pnl-btn" onClick={applyPreviewLinks}>
               Apply Selected ({previewLinks.filter((p) => p.selected).length})
             </button>
-            <button type="button" className="tool" onClick={() => setPreviewLinks(null)}>
+            <button type="button" className="pnl-btn2" onClick={() => setPreviewLinks(null)}>
               Discard
             </button>
           </div>
@@ -1486,6 +1486,32 @@ export function LinksPanel({ api }: { api: DockviewPanelApi }) {
                   </button>
                 )}
               </div>
+              {activeDocId && (() => {
+                const curPage = doc?.currentPage ?? 0;
+                const incoming = links.hyperlinks.filter(
+                  (h) => h.action.kind === "jumpPage" && h.action.page === curPage && h.page !== curPage,
+                );
+                if (incoming.length === 0) return null;
+                const uniqueFrom = [...new Set(incoming.map((h) => h.page))];
+                const srcLabels = cachedPageLabels(activeDocId);
+                return (
+                  <div style={{ marginTop: 4 }}>
+                    <div className="pnl-row-wrap" data-testid="links-backrefs-bar">
+                      <span className="hint">Referenced by:</span>
+                      {uniqueFrom.slice(0, 8).map((pg) => (
+                        <button
+                          key={pg}
+                          type="button"
+                          className="pnl-btn2 pnl-btn2--sm"
+                          onClick={() => useDocumentsStore.getState().setCurrentPage(activeDocId, pg)}
+                        >
+                          {resolvePageLabel(activeDocId, pg, srcLabels)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
               {auditReport && (
                 <div data-testid="links-callout-audit-results">
                   <div className="pnl-note" role="status" aria-live="polite">

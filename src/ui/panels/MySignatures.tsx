@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Select } from "../common/Select";
+import { useT } from "../useT";
 import { useSettingsStore } from "../../state/settingsStore";
 import { useSceneStore } from "../../state/sceneStore";
 import { useDocumentsStore } from "../../state/documentsStore";
@@ -43,6 +44,7 @@ export function MySignatures() {
   const activeId = useSettingsStore((s) => s.settings.activeSignatureId);
   const signerName = useSettingsStore((s) => s.settings.signature.name);
   const signerTitle = useSettingsStore((s) => s.settings.signature.title);
+  const tr = useT();
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
   const activeTool = useSceneStore((s) => s.activeTool);
   const setActiveTool = useSceneStore((s) => s.setActiveTool);
@@ -285,8 +287,8 @@ export function MySignatures() {
         <input
           type="text"
           className="pnl-inp"
-          aria-label="Signer full name"
-          placeholder="Your full name"
+          aria-label={tr("sig.fullNameAria")}
+          placeholder={tr("sig.fullNamePlaceholder")}
           value={signerName}
           onChange={(e) => updateIdentity({ name: e.target.value })}
         />
@@ -297,8 +299,8 @@ export function MySignatures() {
         <input
           type="text"
           className="pnl-inp"
-          aria-label="Signer title or role"
-          placeholder="e.g. Principal Engineer"
+          aria-label={tr("sig.roleAria")}
+          placeholder={tr("sig.rolePlaceholder")}
           value={signerTitle}
           onChange={(e) => updateIdentity({ title: e.target.value })}
         />
@@ -310,8 +312,8 @@ export function MySignatures() {
           <input
             type="text"
             className="pnl-inp"
-            aria-label="Signing reason"
-            placeholder="e.g. Approved"
+            aria-label={tr("sig.reasonAria")}
+            placeholder={tr("sig.reasonPlaceholder")}
             list={reasonListId}
             value={reason}
             onChange={(e) => setReason(e.target.value)}
@@ -328,8 +330,8 @@ export function MySignatures() {
           <input
             type="text"
             className="pnl-inp"
-            aria-label="Signing location"
-            placeholder="City / office"
+            aria-label={tr("sig.locationAria")}
+            placeholder={tr("sig.locationPlaceholder")}
             value={location}
             onChange={(e) => setLocation(e.target.value)}
           />
@@ -351,8 +353,8 @@ export function MySignatures() {
           <input
             type="text"
             className="pnl-inp"
-            aria-label="Signing date"
-            placeholder="YYYY-MM-DD"
+            aria-label={tr("sig.dateAria")}
+            placeholder={tr("sig.datePlaceholder")}
             value={signDate}
             onChange={(e) => setSignDate(e.target.value)}
           />
@@ -368,7 +370,7 @@ export function MySignatures() {
         <span>Show Amalgative Redline watermark</span>
       </label>
 
-      <div className="pnl-sig-tabs" role="tablist" aria-label="Signature input method">
+      <div className="pnl-sig-tabs" role="tablist" aria-label={tr("sig.methodAria")}>
         <button
           type="button"
           role="tab"
@@ -405,7 +407,7 @@ export function MySignatures() {
             <input
               type="text"
               className="pnl-inp"
-              aria-label="Signature text"
+              aria-label={tr("sig.textAria")}
               placeholder={signerName.trim() ? `Using “${signerName.trim()}” (or enter initials)` : "Type your signature…"}
               value={customTyped}
               onChange={(e) => setCustomTyped(e.target.value)}
@@ -444,7 +446,7 @@ export function MySignatures() {
             width={240}
             height={84}
             className="pnl-sig-canvas"
-            aria-label="Draw your signature"
+            aria-label={tr("sig.drawAria")}
             onPointerDown={(e) => {
               drawingRef.current = true;
               (e.target as HTMLCanvasElement).setPointerCapture(e.pointerId);
@@ -523,7 +525,7 @@ export function MySignatures() {
             type="file"
             accept="image/*"
             hidden
-            aria-label="Import a signature image"
+            aria-label={tr("sig.importAria")}
             onChange={(e) => {
               onFile(e.target.files?.[0] ?? null);
               // ⚠ Cleared so importing the SAME file twice fires `change` again.
@@ -557,7 +559,7 @@ export function MySignatures() {
               type="button"
               className="btn"
               disabled={!preview}
-              title="Save & Place on Sheet"
+              title={tr("sig.savePlaceTitle")}
               onClick={() => handleSave(true)}
             >
               Save &amp; Place

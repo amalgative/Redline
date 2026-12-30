@@ -9,6 +9,7 @@ import {
   isReadOnly,
   markupAuditor,
   profilePolicy,
+  takeoffAssistant,
   unattendedActions,
   unknownActions,
 } from "./profiles.ts";
@@ -133,15 +134,20 @@ test("⚠ Auto-Drafter's prompt requires calibration before real-world units", (
   assert.match(p.systemPrompt, /canonical PDF points/);
 });
 
-test("profiles cover the three §H1.4 names and each has a real prompt", () => {
+test("profiles cover the four names (including takeoffAssistant) and each has a real prompt", () => {
   ensure();
   const ids = allProfiles().map((p) => p.id);
-  assert.deepEqual(ids, ["docExplainer", "markupAuditor", "autoDrafter"]);
+  assert.deepEqual(ids, ["docExplainer", "markupAuditor", "autoDrafter", "takeoffAssistant"]);
   for (const p of allProfiles()) {
     assert.ok(p.systemPrompt.length > 150, `${p.id}'s prompt is too thin`);
     assert.ok(p.summary.length > 20, `${p.id} has no usable summary`);
     assert.ok(p.allowed.size > 10, `${p.id} allows only ${p.allowed.size} actions`);
   }
+  const ta = takeoffAssistant();
+  assert.ok(ta.allowed.has("measure.draw") && ta.allowed.has("measure.setScale") && ta.allowed.has("space.create"));
+  assert.equal(profilePolicy(ta, "markup.delete"), "deny");
+  assert.equal(profilePolicy(ta, "export.pdf"), "deny");
+  assert.match(ta.systemPrompt, /measure\.getScale/);
 });
 
 test("⚠ the read set is derived, so a new read action reaches Doc Explainer automatically", () => {

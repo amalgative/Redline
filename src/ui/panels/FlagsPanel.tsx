@@ -689,7 +689,7 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
               className="pnl-btn2 pnl-btn2--sm"
               data-testid="flags-voice-punch-btn"
               disabled={!activeDocId}
-              title="Dictate or type a punch item to drop a pin"
+              title={tr("flags.voicePunchTitle")}
               onClick={() => setVoicePunchOpen(true)}
             >
               Voice Punch
@@ -708,7 +708,7 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
               className="tool"
               data-testid="flags-daily-log-pdf"
               disabled={!activeDocId || exportingPunch}
-              title="Compile punch items, site photos, and inspection notes into a dated Daily Log PDF"
+              title={tr("flags.dailyLogTitle")}
               onClick={() => void exportDailyLog()}
             >
               Daily Log PDF
@@ -719,7 +719,7 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
               data-testid="punch-export-csv"
               disabled={!activeDocId || punchItems.length === 0}
               onClick={() => void exportPunchCsv()}
-              title="Export punch items to CSV for external tracking"
+              title={tr("flags.exportCsvTitle")}
             >
               Export CSV
             </button>
@@ -728,7 +728,7 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
                 type="button"
                 className="tool"
                 disabled={!activeDocId}
-                title="Open current sheet in Amalgative Draft"
+                title={tr("flags.openInDraftTitle")}
                 onClick={() => {
                   if (!activeDocId) return;
                   const urls = buildDraftHandoffUrls({
@@ -744,7 +744,7 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
                 type="button"
                 className="tool"
                 disabled={!activeDocId}
-                title="Jump to Amalgative Sequence schedule"
+                title={tr("flags.openInSeqTitle")}
                 onClick={() => {
                   const target = loadStoredSequenceTarget();
                   const url = hasTauri()
@@ -761,7 +761,7 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
               className="tool"
               data-testid="flags-sync-sequence"
               disabled={!activeDocId || punchItems.length === 0}
-              title="Push Field Punch % Complete updates to the linked Sequence sheet and update 4D BIM"
+              title={tr("flags.syncSeqTitle")}
               onClick={() => {
                 void (async () => {
                   const target = loadStoredSequenceTarget();
@@ -803,7 +803,7 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
               data-testid="punch-import-csv"
               disabled={!activeDocId}
               onClick={() => punchCsvInputRef.current?.click()}
-              title="Import status/assignee/due date updates from Punch CSV"
+              title={tr("flags.importCsvTitle")}
             >
               Import CSV
             </button>
@@ -811,7 +811,7 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
               ref={punchCsvInputRef}
               type="file"
               accept=".csv,text/csv"
-              aria-label="Import Punch CSV"
+              aria-label={tr("flags.importPunchCsvAria")}
               style={{ display: "none" }}
               onChange={(e) => {
                 const f = e.target.files?.[0];
@@ -908,7 +908,7 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
                       <input
                         type="text"
                         className="pnl-inp"
-                        placeholder="Assignee"
+                        placeholder={tr("flags.assignee")}
                         value={item.assignee}
                         onChange={(e) => patchPunchMeta(item.id, { assignee: e.target.value })}
                       />
@@ -923,13 +923,13 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
                     <div className="pnl-btnrow pnl-btnrow--wrap">
                       <CameraCaptureButton
                         label={pair.before ? "📷 Before ✓" : "📷 Before"}
-                        title="Capture or attach Before inspection photo"
+                        title={tr("flags.beforePhotoTitle")}
                         onCaptured={(ph) => addPunchPhoto(item.id, ph, "before")}
                         onError={(msg) => setError(msg)}
                       />
                       <CameraCaptureButton
                         label={pair.after ? "📷 After ✓" : "📷 After"}
-                        title="Capture or attach After verification photo"
+                        title={tr("flags.afterPhotoTitle")}
                         onCaptured={(ph) => addPunchPhoto(item.id, ph, "after")}
                         onError={(msg) => setError(msg)}
                       />
@@ -938,7 +938,7 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
                           type="button"
                           className="tool"
                           data-testid="punch-annotate-photo"
-                          title="Draw arrows/callouts directly onto Before photo"
+                          title={tr("flags.annotateBeforeTitle")}
                           onClick={() => setAnnotatingPhoto({ markupId: item.id, photo: pair.before! })}
                         >
                           Annotate Before
@@ -949,7 +949,7 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
                           type="button"
                           className="tool"
                           data-testid="punch-annotate-after"
-                          title="Draw arrows/callouts directly onto After photo"
+                          title={tr("flags.annotateAfterTitle")}
                           onClick={() => setAnnotatingPhoto({ markupId: item.id, photo: pair.after! })}
                         >
                           Annotate After
@@ -959,7 +959,7 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
                         type="button"
                         className="tool"
                         data-testid="punch-rfi-btn"
-                        title="Generate a Field RFI PDF from this punch item"
+                        title={tr("flags.createRfiTitle")}
                         onClick={() => void exportItemRfi(item)}
                       >
                         Create RFI…
@@ -1005,7 +1005,7 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
                     className="tool"
                     data-testid="rfi-share-link"
                     disabled={rfiEntries.length === 0}
-                    title="Upload RFI log PDF as a 14-day Mail Share link and file to Cloud Project Hub when available"
+                    title={tr("flags.shareRfiTitle")}
                     onClick={() => {
                       void (async () => {
                         const authState = useServerAuthStore.getState();
@@ -1106,7 +1106,7 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
                           type="button"
                           className="tool"
                           data-testid={`rfi-attach-${idx}`}
-                          title="Attach PDF or image response exhibit"
+                          title={tr("flags.attachRfiTitle")}
                           onClick={() => {
                             attachTargetIdRef.current = entry.id;
                             rfiAttachInputRef.current?.click();
@@ -1119,7 +1119,7 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
                         type="text"
                         data-testid={`rfi-note-${idx}`}
                         aria-label={`${entry.rfiNumber} response notes`}
-                        placeholder="Closeout response note…"
+                        placeholder={tr("flags.closeoutNote")}
                         value={entry.responseNotes ?? ""}
                         onChange={(e) => setRfiResponseNotes(entry.id, e.target.value, currentAuthor())}
                       />
@@ -1157,10 +1157,10 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
         >
           Place Flag
         </button>
-        <button className="tool" onClick={addUnlinked} disabled={!activeDocId} title="Add panel-only flag for this page">
+        <button className="tool" onClick={addUnlinked} disabled={!activeDocId} title={tr("flags.pageFlagTitle")}>
           Page Flag
         </button>
-        <button className="tool" onClick={() => sel && remove(sel)} disabled={!sel} title="Delete selected flag">
+        <button className="tool" onClick={() => sel && remove(sel)} disabled={!sel} title={tr("flags.deleteFlagTitle")}>
           Delete
         </button>
         <button
@@ -1171,7 +1171,7 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
         >
           Action
         </button>
-        <button className="tool" onClick={() => sel && setPropsFor(sel)} disabled={!sel} title="Flag properties">
+        <button className="tool" onClick={() => sel && setPropsFor(sel)} disabled={!sel} title={tr("flags.propsTitle")}>
           Properties
         </button>
         <CameraCaptureButton
@@ -1210,10 +1210,10 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
         </button>
         {shownViews.length > 1 && (
           <>
-            <button className="tool" onClick={() => stepFlag(-1)} title="Previous flag">
+            <button className="tool" onClick={() => stepFlag(-1)} title={tr("flags.prevFlag")}>
               ‹
             </button>
-            <button className="tool" onClick={() => stepFlag(1)} title="Next flag">
+            <button className="tool" onClick={() => stepFlag(1)} title={tr("flags.nextFlag")}>
               ›
             </button>
           </>
@@ -1224,12 +1224,12 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
           <input
             type="text"
             className="pnl-inp"
-            placeholder="Flag label (optional) — click sheet to place…"
-            aria-label="Next flag label"
+            placeholder={tr("flags.nextFlagPlaceholder")}
+            aria-label={tr("flags.nextFlagLabelAria")}
             value={activeFlagDefaults.label}
             onChange={(e) => useSceneStore.getState().setActiveFlagDefaults({ label: e.target.value })}
           />
-          <div className="pnl-place-colors" role="group" aria-label="Next flag colour">
+          <div className="pnl-place-colors" role="group" aria-label={tr("flags.nextFlagColorAria")}>
             {FLAG_COLORS.map((c) => (
               <button
                 key={c}
@@ -1249,7 +1249,7 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
               type="button"
               className="tool"
               onClick={() => void conductor.dispatch("tool.setActive", { tool: "select" })}
-              title="Finish placing flags"
+              title={tr("flags.finishPlacingTitle")}
             >
               Done
             </button>
@@ -1261,17 +1261,17 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
           <input
             type="text"
             className="pnl-search-input"
-            placeholder="Filter flags…"
-            aria-label="Filter flags"
+            placeholder={tr("flags.filterPlaceholder")}
+            aria-label={tr("flags.filterAria")}
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
           />
           {filter && (
-            <button type="button" className="tool" onClick={() => setFilter("")} aria-label="Clear filter" title="Clear filter">
+            <button type="button" className="tool" onClick={() => setFilter("")} aria-label={tr("flags.clearFilter")} title={tr("flags.clearFilter")}>
               ×
             </button>
           )}
-          <label className="pnl-check" title="Show only flags on this page">
+          <label className="pnl-check" title={tr("flags.thisPageTitle")}>
             <input type="checkbox" checked={thisPageOnly} onChange={(e) => setThisPageOnly(e.target.checked)} />
             This page
           </label>
@@ -1351,7 +1351,7 @@ export function FlagsPanel({ api }: { api: DockviewPanelApi }) {
                     </span>
                   )}
                   {/* §1576: linked flags carry a symbol, unlinked ones don't. */}
-                  {v.linked && <span className="pnl-flag-link" title="Linked to page marker">⛓</span>}
+                  {v.linked && <span className="pnl-flag-link" title={tr("flags.linkedMarkerTitle")}>⛓</span>}
                 </button>
               </li>
             ))}

@@ -429,7 +429,7 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
               <input
                 type="text"
                 value={newSectionName}
-                placeholder="e.g. Concrete Takeoff"
+                placeholder={tr("ctk.namePlaceholder")}
                 onChange={(e) => setNewSectionName(e.target.value)}
               />
             </label>
@@ -451,7 +451,7 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
             <input
               type="text"
               value={label}
-              placeholder="Optional short tag on markup"
+              placeholder={tr("ctk.shortTagPlaceholder")}
               data-testid="tmk-label"
               onChange={(e) => setLabel(e.target.value)}
             />
@@ -465,7 +465,7 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
                 min={0}
                 step="any"
                 value={depthStr}
-                placeholder="Optional depth in calibrated units"
+                placeholder={tr("ctk.depthPlaceholder")}
                 onChange={(e) => setDepthStr(e.target.value)}
               />
             </label>
@@ -481,8 +481,8 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
                   min={0}
                   step="any"
                   value={unitCostStr}
-                  placeholder="Unit $"
-                  aria-label="Default Unit Cost ($)"
+                  placeholder={tr("ctk.unitCostPlaceholder")}
+                  aria-label={tr("ctk.unitCostAria")}
                   onChange={(e) => setUnitCostStr(e.target.value)}
                 />
                 <input
@@ -491,8 +491,8 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
                   min={0}
                   step="any"
                   value={wastePctStr}
-                  placeholder="Waste %"
-                  aria-label="Default Waste %"
+                  placeholder={tr("ctk.wastePlaceholder")}
+                  aria-label={tr("ctk.wasteAria")}
                   onChange={(e) => setWastePctStr(e.target.value)}
                 />
                 <input
@@ -501,8 +501,8 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
                   min={0}
                   step="any"
                   value={laborHrsStr}
-                  placeholder="Lab hrs"
-                  aria-label="Default Labor Hrs/Unit"
+                  placeholder={tr("ctk.labHrsPlaceholder")}
+                  aria-label={tr("ctk.labHrsAria")}
                   onChange={(e) => setLaborHrsStr(e.target.value)}
                 />
                 <input
@@ -511,8 +511,8 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
                   min={0}
                   step="any"
                   value={laborRateStr}
-                  placeholder="Lab $/hr"
-                  aria-label="Default Labor Rate ($)"
+                  placeholder={tr("ctk.labRatePlaceholder")}
+                  aria-label={tr("ctk.labRateAria")}
                   onChange={(e) => setLaborRateStr(e.target.value)}
                 />
               </div>
@@ -562,7 +562,7 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
                   min={0.5}
                   max={24}
                   step={0.5}
-                  aria-label="Stroke width (pt)"
+                  aria-label={tr("ctk.strokeWidthAria")}
                   value={strokeWidth}
                   onChange={(e) => setStrokeWidth(Number(e.target.value) || 1)}
                 />
@@ -573,7 +573,7 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
                   min={10}
                   max={100}
                   step={5}
-                  aria-label="Stroke opacity (%)"
+                  aria-label={tr("ctk.strokeOpacityAria")}
                   value={strokeOpacityPct}
                   onChange={(e) => setStrokeOpacityPct(Math.max(10, Math.min(100, Number(e.target.value) || 100)))}
                 />
@@ -663,7 +663,7 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
                       min={5}
                       max={100}
                       step={5}
-                      aria-label="Fill opacity (%)"
+                      aria-label={tr("ctk.fillOpacityAria")}
                       value={fillOpacityPct}
                       onChange={(e) => setFillOpacityPct(Math.max(5, Math.min(100, Number(e.target.value) || 25)))}
                     />
@@ -692,7 +692,7 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
                       min={0.25}
                       max={4}
                       step={0.25}
-                      aria-label="Hatch scale"
+                      aria-label={tr("ctk.hatchScaleAria")}
                       value={hatchScale}
                       onChange={(e) => setHatchScale(Math.max(0.25, Math.min(4, Number(e.target.value) || 1)))}
                     />
@@ -718,7 +718,7 @@ export function CustomTakeoffToolDialog({ open, editing = null, defaultSection, 
                     min={6}
                     max={96}
                     step={1}
-                    aria-label="Font size (pt)"
+                    aria-label={tr("ctk.fontSizeAria")}
                     value={fontSize}
                     onChange={(e) => setFontSize(Math.max(6, Math.min(96, Number(e.target.value) || 12)))}
                   />

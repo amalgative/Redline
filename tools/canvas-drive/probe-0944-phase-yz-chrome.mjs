@@ -19,13 +19,27 @@ async function shot(page, name) {
 
 const d = await open({ expandMarkups: false });
 const { page } = d;
+const waitFrames = (n = 2) =>
+  page.evaluate(
+    (count) =>
+      new Promise((resolve) => {
+        let left = count;
+        const step = () => {
+          if (--left <= 0) resolve();
+          else requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      }),
+    n,
+  );
 await page.setViewportSize({ width: 1440, height: 900 });
-await page.waitForTimeout(800);
+await page.locator('[data-testid="sb-otrack-toggle"]').waitFor({ state: "visible", timeout: 5000 });
+await waitFrames(3);
 
 /* ── 1. Tooltip wrapping & viewport containment (OTRACK + Scale) ─────────── */
 const otrackBtn = page.locator('[data-testid="sb-otrack-toggle"]');
 await otrackBtn.hover();
-await page.waitForTimeout(550);
+await page.locator(".tooltip").first().waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 const otrackTip = await page.evaluate(() => {
   const tip = document.querySelector(".tooltip");
   if (!tip) return null;
@@ -44,11 +58,11 @@ d.check(
 );
 await shot(page, "01-dark-otrack-tooltip.png");
 await page.mouse.move(720, 450);
-await page.waitForTimeout(150);
+await page.locator(".tooltip").first().waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
 
 const scaleBtn = page.locator('[data-testid="sb-scale-btn"]');
 await scaleBtn.hover();
-await page.waitForTimeout(550);
+await page.locator(".tooltip").first().waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 const scaleTip = await page.evaluate(() => {
   const tip = document.querySelector(".tooltip");
   if (!tip) return null;
@@ -66,13 +80,16 @@ d.check(
   `Scale tooltip wraps cleanly inside backdrop and viewport (${JSON.stringify(scaleTip)})`,
 );
 await page.mouse.move(720, 450);
-await page.waitForTimeout(150);
+await page.locator(".tooltip").first().waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
 
 /* ── 2. Scale button turns red (.active) when page scale is set ──────────── */
 await page.locator('[data-testid="sb-scale-caret"]').click();
-await page.waitForTimeout(150);
-await page.locator(".uisel-popup").first().getByText('1/4" = 1\'-0"', { exact: true }).first().click();
-await page.waitForTimeout(200);
+const scaleOpt = page.locator(".uisel-popup").first().getByText('1/4" = 1\'-0"', { exact: true }).first();
+await scaleOpt.waitFor({ state: "visible", timeout: 5000 });
+await scaleOpt.click();
+await page
+  .waitForFunction(() => document.querySelector('[data-testid="sb-scale-btn"]')?.classList.contains("active"), null, { timeout: 5000 })
+  .catch(() => {});
 const scaleActiveDark = await scaleBtn.evaluate((el) => ({
   active: el.classList.contains("active"),
   bg: getComputedStyle(el).backgroundColor,
@@ -95,7 +112,7 @@ await page.evaluate(async () => {
   ]);
   useFormsUiStore.getState().setActiveFillField(docId, "sf1");
 });
-await page.waitForTimeout(200);
+await page.locator('[data-testid="vp-form-next"]').waitFor({ state: "visible", timeout: 5000 });
 const readFormPos = () =>
   page.evaluate(() => {
     const prev = document.querySelector('[data-testid="vp-form-prev"]')?.getBoundingClientRect();
@@ -107,7 +124,7 @@ const readFormPos = () =>
   });
 const posShort = await readFormPos();
 await page.locator('[data-testid="vp-form-next"]').click();
-await page.waitForTimeout(150);
+await waitFrames(3);
 const posLong = await readFormPos();
 d.check(
   Math.abs(posShort.prevL - posLong.prevL) <= 0.5 &&
@@ -118,7 +135,7 @@ d.check(
 );
 await shot(page, "02-dark-form-bar-and-active-scale.png");
 await page.locator('[data-testid="vp-form-close"]').click();
-await page.waitForTimeout(150);
+await page.locator('[data-testid="vp-form-close"]').waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
 
 /* ── 4. All 10 built-in command toolbars exist ───────────────────────────── */
 const cmdTbCheck = await page.evaluate(async () => {
@@ -139,7 +156,7 @@ d.check(
 /* ── 5. Phase Y: Collab Mail chip, My Spaces & .ambd CD/Worksets ─────────── */
 d.check(await d.openPanel("Collaboration"), "Phase Y Collaboration panel opens");
 await page.locator('[data-testid="collab-tab-server"]').click();
-await page.waitForTimeout(150);
+await page.locator('[data-testid="collab-my-spaces"]').waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 d.check(await page.locator('[data-testid="collab-my-spaces"]').isVisible(), "Phase Y My Spaces section renders on Server tab");
 
 /* ── 6. Phase Z: Discipline chips, subtotal pill, status chips, reply popover */
@@ -168,7 +185,7 @@ await page.evaluate(async () => {
   useSceneStore.getState().addMarkup(docId, m);
   useSceneStore.getState().setSelection(docId, [m.id]);
 });
-await page.waitForTimeout(200);
+await page.locator('[data-testid="sb-measure-subtotal"]').waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 const subtotalText = (await page.locator('[data-testid="sb-measure-subtotal"]').textContent())?.trim() ?? "";
 d.check(subtotalText.startsWith("Σ "), `Phase Z StatusBar renders running measurement subtotal pill (${subtotalText})`);
 
@@ -188,17 +205,18 @@ await page.evaluate(async () => {
   const { useLayoutStore } = await import("/src/state/layoutStore.ts");
   useLayoutStore.getState().setMarkupsCollapsed(true);
 });
-await page.waitForTimeout(150);
+await waitFrames(2);
 
 // Light theme parity check + active red scale button + OTRACK wrapped tooltip
 await page.locator(".menubar-theme button").filter({ hasText: /Dark/i }).click();
-await page.waitForTimeout(150);
-await page.locator(".uisel-option").filter({ hasText: /^Light$/i }).click();
-await page.waitForTimeout(250);
+const lightOpt = page.locator(".uisel-option").filter({ hasText: /^Light$/i });
+await lightOpt.waitFor({ state: "visible", timeout: 5000 });
+await lightOpt.click();
+await waitFrames(3);
 const scaleActiveLight = await scaleBtn.evaluate((el) => el.classList.contains("active"));
 d.check(scaleActiveLight, "Scale button stays active red in Light theme");
 await otrackBtn.hover();
-await page.waitForTimeout(550);
+await page.locator(".tooltip").first().waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 await shot(page, "04-light-scale-active-otrack-tooltip.png");
 await page.mouse.move(720, 450);
 
@@ -214,7 +232,7 @@ await page.evaluate(async () => {
   usePageModelStore.getState().setModel(docId, base);
 });
 d.check(await d.openPanel("Pages"), "Phase Z Pages panel opens");
-await page.waitForTimeout(200);
+await page.locator('[data-testid="pages-discipline-chips"]').waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 const pagesChipsVis = await page.locator('[data-testid="pages-discipline-chips"]').isVisible().catch(() => false);
 d.check(pagesChipsVis, "Phase Z PagesPanel discipline filter chips render");
 await shot(page, "05-light-pages-discipline-chips.png");
@@ -227,7 +245,7 @@ await page.evaluate(async () => {
     behavior: { ...s.behavior, showLegend: true, showGrid: false, showRulers: false, showCrosshair: false, screenDim: 0 },
   }));
 });
-await page.waitForTimeout(250);
+await waitFrames(3);
 await page.evaluate(async () => {
   const { useSettingsStore } = await import("/src/state/settingsStore.ts");
   useSettingsStore.getState().update((s) => ({
@@ -235,6 +253,7 @@ await page.evaluate(async () => {
     behavior: { ...s.behavior, showLegend: false },
   }));
 });
+await waitFrames(2);
 
 // Cleanup seeded probe markup
 await page.evaluate(async () => {

@@ -27,11 +27,14 @@ import { AddMarkupsCommand, ModifyMarkupsCommand } from "../../engine/commands/m
 import {
   bucketAutoCountByConfidence,
   buildAutoCountVerifyPrompt,
+  buildAutoCountVisionPrompt,
   filterAndSelectAutoCountHits,
   parseAutoCountVerifyDecisions,
   summarizeAutoCountProposal,
   visualHitKey,
 } from "../../engine/ai/autoCountProposal";
+import { buildAutoCountCropsFromCanvases } from "../../engine/ai/autoCountCrop";
+import { docRegistry } from "../../engine/documents/registry";
 import { conductor } from "../../engine/conductor/conductor";
 import { history } from "../../engine/commands/history";
 import { LinksCommand } from "../../engine/commands/linkCommands";
@@ -162,8 +165,15 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
     elapsedMs: 0,
   });
 
+  const [docRev, setDocRev] = useState(0);
+  void docRev;
   useEffect(() => {
+    const bump = () => setDocRev((n) => n + 1);
+    const offBytes = bus.on("document:bytesChanged", bump);
+    const offPages = bus.on("pages:changed", bump);
     return () => {
+      offBytes();
+      offPages();
       preindexHandleRef.current?.cancel();
     };
   }, []);
@@ -440,8 +450,36 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
     };
     try {
       const validIds = new Set(buckets.medium.map((h) => h.id));
+      const activeDocId = activeDoc?.id;
+      const crops = buildAutoCountCropsFromCanvases(
+        buckets.medium,
+        (pg) => {
+          const canvas = document.querySelector<HTMLCanvasElement>(".viewport canvas");
+          const sz = activeDocId ? docRegistry.get(activeDocId)?.pageSizes.get(pg) : undefined;
+          if (!canvas || !sz || activeDoc?.currentPage !== pg) return null;
+          return { canvas, widthPt: sz.width, heightPt: sz.height };
+        },
+        12,
+      );
+      const refCrop = buckets.high[0]
+        ? buildAutoCountCropsFromCanvases(
+            [buckets.high[0]],
+            (pg) => {
+              const canvas = document.querySelector<HTMLCanvasElement>(".viewport canvas");
+              const sz = activeDocId ? docRegistry.get(activeDocId)?.pageSizes.get(pg) : undefined;
+              if (!canvas || !sz || activeDoc?.currentPage !== pg) return null;
+              return { canvas, widthPt: sz.width, heightPt: sz.height };
+            },
+            1,
+          )[0]
+        : undefined;
+      const visionPayload =
+        refCrop && crops.length > 0
+          ? buildAutoCountVisionPrompt(refCrop, crops, "matched symbol")
+          : null;
       const res = await conductor.dispatch("ai.ask", {
-        prompt: buildAutoCountVerifyPrompt(buckets.medium, "matched symbol"),
+        prompt: visionPayload ? visionPayload.prompt : buildAutoCountVerifyPrompt(buckets.medium, "matched symbol"),
+        ...(visionPayload ? { images: visionPayload.images } : {}),
       });
       if (res.ok) {
         const text =
@@ -1060,7 +1098,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
           aria-selected={mode === "visual"}
           className={`tool${mode === "visual" ? " sel" : ""}`}
           onClick={() => setMode("visual")}
-          title="Find repeated symbols by shape"
+          title={tr("search.visualTitle")}
         >
           Visual
         </button>
@@ -1089,7 +1127,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                       onChange={(e) =>
                         setVisual({ color: { ...visual.color!, tolerance: Number(e.target.value) } })
                       }
-                      title="Color tolerance"
+                      title={tr("search.colorTolerance")}
                     />
                   </span>
                 )}
@@ -1155,7 +1193,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
               while the options themselves never collapsed. Owner-reported. */}
           {showOptions && (
           <div className="pnl-search-opts pnl-visual-opts">
-            <label title="Higher = stricter match">
+            <label title={tr("search.accuracyTitle")}>
               <span>Accuracy</span>
               <input
                 type="range"
@@ -1174,7 +1212,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
               label="Search Markups"
               checked={visual.searchMarkups}
               onChange={(on) => setVisual({ searchMarkups: on })}
-              title="Include markups in search"
+              title={tr("search.includeMarkups")}
             />
             <Toggle
               label="Search multiple rotations"
@@ -1223,7 +1261,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
 
           {showAutoCount && (
             <div className="pnl-search-opts pnl-visual-opts">
-              <label title="Pre-populate Subject, Label and Colour from Takeoff Hanger count presets">
+              <label title={tr("search.presetTitle")}>
                 <span>Preset</span>
                 <Select
                   className="pnl-search-scope"
@@ -1235,7 +1273,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                   ]}
                 />
               </label>
-              <label title="Subject written to generated Count measurements">
+              <label title={tr("search.countSubjectTitle")}>
                 <span>Subject</span>
                 <input
                   type="text"
@@ -1245,17 +1283,17 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                   placeholder={tr("search.visualPlaceholder")}
                 />
               </label>
-              <label title="Optional Markups List Label">
+              <label title={tr("search.optLabelTitle")}>
                 <span>Label</span>
                 <input
                   type="text"
                   className="pnl-search-input"
                   value={countLabel}
                   onChange={(e) => setCountLabel(e.target.value)}
-                  placeholder="Optional"
+                  placeholder={tr("search.optional")}
                 />
               </label>
-              <label title="Marker glyph shape">
+              <label title={tr("search.glyphTitle")}>
                 <span>Style</span>
                 <Select<CountStyle>
                   className="pnl-search-scope"
@@ -1264,7 +1302,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                   options={COUNT_STYLE_OPTIONS}
                 />
               </label>
-              <div title="Count marker colour" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <div title={tr("search.countColorTitle")} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                 <span>Colour</span>
                 <ColorField
                   text={colorFieldText}
@@ -1274,7 +1312,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                   onChange={(v) => v && setCountColor(v)}
                 />
               </div>
-              <label title="Link generated count markups to a Takeoff Assembly for BOM rollups" style={{ flex: "1 1 100%", minWidth: 0 }}>
+              <label title={tr("search.assemblyLinkTitle")} style={{ flex: "1 1 100%", minWidth: 0 }}>
                 <span>Assembly</span>
                 <span data-testid="visual-autocount-assembly" style={{ flex: 1, minWidth: 0, display: "inline-flex" }}>
                   <Select
@@ -1288,7 +1326,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                   />
                 </span>
               </label>
-              <label title="Link applied count markers in one shared markup group">
+              <label title={tr("search.groupBatchTitle")}>
                 <input
                   type="checkbox"
                   checked={groupAsOne}
@@ -1296,7 +1334,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                 />
                 Group batch
               </label>
-              <label title="Automatically create or update a linked Dynamic Legend for counted subjects">
+              <label title={tr("search.autoLegendTitle")}>
                 <input
                   type="checkbox"
                   checked={autoLinkLegend}
@@ -1308,7 +1346,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                 <button
                   className="tool"
                   onClick={saveCountPresetToToolbox}
-                  title="Save these Auto-Count settings as a reusable Count preset in My Tools"
+                  title={tr("search.saveMyToolsTitle")}
                 >
                   Save to My Tools
                 </button>
@@ -1321,7 +1359,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                       activeTemplate?.symbols.map((s) => s.subject) ?? [countSubject.trim() || "Visual search"];
                     syncLinkedLegend(activeDocId, subjects);
                   }}
-                  title="Place or update a Dynamic Legend linked to these counted subjects"
+                  title={tr("search.syncLegendTitle")}
                 >
                   Place / Update Legend
                 </button>
@@ -1360,7 +1398,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                   className="tool"
                   disabled={!template || !activeDocId}
                   onClick={() => void saveSymbolToTemplate()}
-                  title="Save the picked symbol and current Auto-Count style into this template"
+                  title={tr("search.saveSymbolTitle")}
                 >
                   + Save Symbol
                 </button>
@@ -1488,7 +1526,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
 
           {visualResults.length > 0 && (
             <div className="pnl-search-opts pnl-visual-opts">
-              <label title="Hide visual matches below this confidence score">
+              <label title={tr("search.minScoreTitle")}>
                 <span>Min score</span>
                 <input
                   type="range"
@@ -1505,7 +1543,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                   className="pnl-search-scope"
                   value={visualSort}
                   onChange={setVisualSort}
-                  title="Sort matches within each page"
+                  title={tr("search.sortTitle")}
                   options={[
                     { value: "page", label: tr("search.sortByPage") },
                     { value: "score", label: tr("search.sortBestScore") },
@@ -1536,9 +1574,9 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                 const buckets = bucketAutoCountByConfidence(visibleVisualResults);
                 return (
                   <div className="pnl-toolbar" data-testid="visual-confidence-tiers">
-                    <span className="form-resp-pill" title="Score ≥ 85%">High: {buckets.high.length}</span>
-                    <span className="form-resp-pill" title="Score 65–84%">Med: {buckets.medium.length}</span>
-                    <span className="form-resp-pill" title="Score < 65%">Low: {buckets.low.length}</span>
+                    <span className="form-resp-pill" title={tr("search.scoreHighTitle")}>High: {buckets.high.length}</span>
+                    <span className="form-resp-pill" title={tr("search.scoreMedTitle")}>Med: {buckets.medium.length}</span>
+                    <span className="form-resp-pill" title={tr("search.scoreLowTitle")}>Low: {buckets.low.length}</span>
                     {buckets.medium.length > 0 && (
                       <button
                         type="button"
@@ -1546,7 +1584,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                         data-testid="visual-verify-borderline"
                         disabled={visualVerifying}
                         onClick={() => void verifyBorderlineVisualHits()}
-                        title="Use AI (or 75% cutoff offline) to filter borderline hits"
+                        title={tr("search.aiVerifyTitle")}
                       >
                         {visualVerifying ? "Verifying…" : "AI Verify Borderline"}
                       </button>
@@ -1560,7 +1598,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                         const hit = visibleVisualResults.find((h) => h.id === activeId);
                         if (hit) void markHitAsNegative(hit);
                       }}
-                      title="Mark the selected hit as a false positive so future searches reject similar shapes"
+                      title={tr("search.markNegativeTitle")}
                     >
                       Mark Not This
                     </button>
@@ -1570,7 +1608,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                         className="pnl-linkbtn"
                         data-testid="visual-clear-negatives"
                         onClick={() => setNegativePatches([])}
-                        title="Clear saved negative examples"
+                        title={tr("search.clearNegativesTitle")}
                       >
                         {negativePatches.length} excluded ×
                       </button>
@@ -1596,7 +1634,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
           ref={inputRef}
           type="text"
           className="pnl-search-input"
-          placeholder="Find text…"
+          placeholder={tr("search.findText")}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
@@ -1617,7 +1655,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
           className="pnl-search-scope"
           value={scope}
           onChange={setScope}
-          title="Where to search"
+          title={tr("search.whereToSearch")}
           options={SCOPES.map((s) => ({
             value: s,
             disabled: !!SEARCH_SCOPE_DEFERRED[s],
@@ -1630,7 +1668,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
               type="button"
               className="tool"
               data-testid="search-preindex-btn"
-              title="Pre-index sheets in the background worker for instant repeat search"
+              title={tr("search.preindexTitle")}
               onClick={() => {
                 if (preindexState.status === "indexing") {
                   preindexHandleRef.current?.cancel();
@@ -1664,7 +1702,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
             <button
               className="tool"
               onClick={() => void pickFolder().then((dir) => dir && setFolderPath(dir))}
-              title="Pick a folder of PDFs to search"
+              title={tr("search.pickFolderTitle")}
             >
               Choose Folder…
             </button>
@@ -1690,7 +1728,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
             `hidden` loses to `.pnl-search-opts { display: flex }`. */}
         {showOptions && (
         <div className="pnl-search-opts">
-          <label title="Search the PDF's own text">
+          <label title={tr("search.searchPagesTitle")}>
             <input
               type="checkbox"
               checked={options.searchPages}
@@ -1698,7 +1736,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
             />
             Pages
           </label>
-          <label title="Search text carried by markups">
+          <label title={tr("search.searchMarkupsTitle")}>
             <input
               type="checkbox"
               checked={options.searchMarkups}
@@ -1706,7 +1744,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
             />
             Markups
           </label>
-          <label title="Match the exact case typed">
+          <label title={tr("search.caseTitle")}>
             <input
               type="checkbox"
               checked={options.caseSensitive}
@@ -1714,7 +1752,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
             />
             Case
           </label>
-          <label title="Only whole words">
+          <label title={tr("search.wholeWordsTitle")}>
             <input
               type="checkbox"
               checked={options.wholeWords}
@@ -1728,7 +1766,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
             onChange={setIncludeSubfolders}
             disabled={scope !== "folder"}
             note={scope === "folder" ? undefined : "Folder scope"}
-            title="Recurse into nested subfolders when searching a Folder"
+            title={tr("search.subfoldersTitle")}
           />
         </div>)}
 
@@ -1747,10 +1785,10 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
           >
             Search
           </button>
-          <button className="tool" onClick={() => step(-1)} disabled={!results.length} title="Previous hit">
+          <button className="tool" onClick={() => step(-1)} disabled={!results.length} title={tr("search.prevHit")}>
             ‹
           </button>
-          <button className="tool" onClick={() => step(1)} disabled={!results.length} title="Next hit (Enter)">
+          <button className="tool" onClick={() => step(1)} disabled={!results.length} title={tr("search.nextHit")}>
             ›
           </button>
           <button
@@ -1784,7 +1822,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
       {/* Results toolbar (§1410-1420) — only once there is something to act on. */}
       {checkableCount > 0 && (
         <div className="pnl-toolbar pnl-toolbar--results">
-          <label className="pnl-check" title="Select every result that can be acted on">
+          <label className="pnl-check" title={tr("search.selectAllActionable")}>
             <input
               type="checkbox"
               checked={allChecked}
@@ -1801,7 +1839,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
               className="btn"
               disabled={!checkedActionCount}
               onClick={applyCountToChecked}
-              title="Place a Count measurement at every checked match"
+              title={tr("search.applyCountTitle")}
             >
               Apply Count ({checkedActionCount})
             </button>
@@ -1811,7 +1849,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
               className="tool"
               disabled={!checkedActionCount}
               onClick={() => setMenuOpen((v) => !v)}
-              title="Commands that act on checked results"
+              title={tr("search.checkOptsTitle")}
             >
               Check Options ▾
             </button>
@@ -1848,7 +1886,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
       )}
 
       {report && (
-        <p className="pnl-note" onClick={() => setReport(null)} title="Click to dismiss">
+        <p className="pnl-note" onClick={() => setReport(null)} title={tr("search.dismissReport")}>
           {report}
         </p>
       )}
@@ -1888,7 +1926,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
               return (
                 <div key={`${g.docId}:${g.page}`} className="pnl-search-group">
                   <div className="pnl-subhead pnl-toolbar">
-                    <label className="pnl-check" title="Check or uncheck all matches on this page">
+                    <label className="pnl-check" title={tr("search.pageCheckTitle")}>
                       <input
                         type="checkbox"
                         checked={allPageChecked}
@@ -1983,7 +2021,7 @@ export function SearchPanel({ api }: { api: DockviewPanelApi }) {
                         checked={checked.has(h.id)}
                         onChange={() => toggleChecked(h.id)}
                         onClick={(e) => e.stopPropagation()}
-                        title="Include in Check Options commands"
+                        title={tr("search.includeInCmdTitle")}
                       />
                     ) : (
                       <span

@@ -247,13 +247,17 @@ export function makeSend(deps: BrowserHostDeps): ChatSend {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: payload,
+          ...(ctx.abortSignal ? { signal: ctx.abortSignal } : {}),
         });
-        if (!res.ok && attempt < LOCAL_MODEL_DEFAULTS.maxRetries && isRetryableLocalError(res.status, "")) {
+        if (!res.ok && !ctx.abortSignal?.aborted && attempt < LOCAL_MODEL_DEFAULTS.maxRetries && isRetryableLocalError(res.status, "")) {
           await new Promise((r) => setTimeout(r, computeLocalRetryDelayMs(attempt)));
           continue;
         }
         break;
       } catch (e) {
+        if (ctx.abortSignal?.aborted) {
+          throw new Error("Request cancelled.");
+        }
         const msg = String(e);
         if (attempt < LOCAL_MODEL_DEFAULTS.maxRetries && isRetryableLocalError(0, msg)) {
           await new Promise((r) => setTimeout(r, computeLocalRetryDelayMs(attempt)));

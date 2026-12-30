@@ -6,6 +6,7 @@ import { registerSetsAndBatchActions } from "./actions/setsAndBatch";
 import { registerBatchActions } from "./actions/batchActions";
 import { registerExportActions } from "./actions/exportActions";
 import { registerDocumentAndExportActions } from "./actions/documentAndExport";
+import { registerVdcActions } from "./actions/vdcActions";
 
 /**
  * The concrete action set registered on the conductor (spec §33/§61). Reads are
@@ -30,4 +31,5 @@ export function registerConductorActions(): void {
   registerBatchActions();
   registerExportActions();
   registerDocumentAndExportActions();
+  registerVdcActions();
 }

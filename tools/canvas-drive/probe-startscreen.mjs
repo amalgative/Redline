@@ -56,12 +56,12 @@ async function closeDocumentTab() {
   const tab = page.locator(".dv-default-tab").filter({ hasText: /\.pdf$/i }).first();
   if (await tab.count()) await tab.locator(".dv-default-tab-action").first().click();
   else await page.locator(".dv-default-tab-action").first().click();
-  await page.waitForTimeout(400);
   const discard = page.locator(".modal button", { hasText: /^Discard$/ }).first();
+  await discard.waitFor({ state: "visible", timeout: 1500 }).catch(() => {});
   if (await discard.isVisible().catch(() => false)) {
     await discard.click();
   }
-  await page.waitForTimeout(1200);
+  await page.locator(".start-screen").waitFor({ state: "visible", timeout: 10000 }).catch(() => {});
 }
 
 const screen = () => page.locator(".start-screen");
@@ -73,7 +73,7 @@ const tabCount = () => page.evaluate(() => document.querySelectorAll(".dv-defaul
    on a first launch. */
 d.check((await tabCount()) === 1, "the harness opened its sample (the control for the close below)");
 await page.locator(".dv-default-tab-action").first().click();
-await page.waitForTimeout(1500);
+await page.locator(".start-screen").waitFor({ state: "visible", timeout: 10000 }).catch(() => {});
 d.check((await tabCount()) === 0, "…and closing it leaves no document open");
 
 d.check(await screen().isVisible(), "⚠⚠ the START SCREEN is on screen with no document open");
@@ -137,7 +137,7 @@ d.check((await action("Open").count()) > 0, "…and Open…");
  * that repeats the first one's error is not a second check.*
  */
 await action("New PDF").click();
-await page.waitForTimeout(900);
+await page.locator(".modal .modal-head").waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 const dlg = await page.evaluate(
   () => document.querySelector(".modal .modal-head")?.innerText?.trim() ?? "",
 );
@@ -160,9 +160,9 @@ d.check(!(await d.error()), `…without an error banner (${await d.error()})`);
 
 /* Back to the empty state for the checks below. */
 await page.locator(".dv-default-tab-action").first().click();
-await page.waitForTimeout(1500);
+await page.locator(".start-screen").waitFor({ state: "visible", timeout: 10000 }).catch(() => {});
 await action("New PDF").click();
-await page.waitForTimeout(900);
+await page.locator(".modal-foot button", { hasText: /^Cancel$/ }).first().waitFor({ state: "visible", timeout: 5000 });
 await page.locator(".modal-foot button", { hasText: /^Cancel$/ }).first().click();
 /**
  * ⚠⚠ **WAIT FOR THE MODAL TO BE GONE, NOT FOR A DURATION — a `waitForTimeout`
@@ -205,7 +205,7 @@ try {
   pickErr = e?.message ?? String(e);
 }
 d.check(!pickErr, `⚠⚠ Open… opens the app's own file picker — the same door File ▸ Open uses${pickErr ? ` — ${pickErr.split("\n")[0]}` : ""}`);
-await page.waitForTimeout(4000);
+await page.waitForFunction(() => document.querySelectorAll(".dv-default-tab").length === 1, null, { timeout: 15000 }).catch(() => {});
 d.check((await tabCount()) === 1, "…and the file it chose is open");
 d.check(!(await screen().isVisible()), "…and the start screen is gone, the state having ended");
 
@@ -233,28 +233,28 @@ d.check(
 );
 // Last layer's Delete action is disabled so orphaned markups always have a layer to move to.
 await page.locator('[aria-label="Actions for Layer 1"]').first().click();
-await page.waitForTimeout(250);
+await page.locator('[role="menu"].context-menu [role="menuitem"]', { hasText: /^Delete$/ }).first().waitFor({ state: "visible", timeout: 5000 });
 const lastDelOff = await page.locator('[role="menu"].context-menu [role="menuitem"]', { hasText: /^Delete$/ }).first().evaluate((el) => el.getAttribute("aria-disabled") === "true" || el.classList.contains("disabled"));
 d.check(lastDelOff, "Delete is disabled on the last remaining layer");
 await page.keyboard.press("Escape");
-await page.waitForTimeout(200);
+await page.locator('[role="menu"].context-menu').first().waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
 // Add a second layer, then delete it and undo.
 await page.locator('[aria-label="New layer"], button[title*="New layer" i], button[title*="Add layer" i]').first().click();
-await page.waitForTimeout(400);
+await page.waitForFunction(() => document.querySelectorAll(".lyr-row").length === 2, null, { timeout: 5000 }).catch(() => {});
 d.check((await layerRows()) === 2, `adding a layer makes two (${await layerRows()})`);
 await page.locator(".lyr-row").last().locator("button.lyr-act").first().click();
-await page.waitForTimeout(250);
+await page.locator('[role="menu"].context-menu [role="menuitem"]', { hasText: /^Delete$/ }).first().waitFor({ state: "visible", timeout: 5000 });
 await page.locator('[role="menu"].context-menu [role="menuitem"]', { hasText: /^Delete$/ }).first().click();
-await page.waitForTimeout(600);
+await page.waitForFunction(() => document.querySelectorAll(".lyr-row").length === 1, null, { timeout: 5000 }).catch(() => {});
 d.check((await layerRows()) === 1, `deleting the added layer returns to one (${await layerRows()})`);
 await page.keyboard.press("Control+z");
-await page.waitForTimeout(600);
+await page.waitForFunction(() => document.querySelectorAll(".lyr-row").length === 2, null, { timeout: 5000 }).catch(() => {});
 d.check(
   (await layerRows()) === 2,
   `…and Undo brings the layer back (${await layerRows()})`,
 );
 await page.keyboard.press("Control+z");
-await page.waitForTimeout(600);
+await page.waitForFunction(() => document.querySelectorAll(".lyr-row").length === 1, null, { timeout: 5000 }).catch(() => {});
 d.check(
   (await layerRows()) === 1,
   `…and a second Undo returns the document clean with the default layer (${await layerRows()})`,
@@ -295,7 +295,7 @@ await page.evaluate(async () => {
     { path: "/drawings/issue-C/A-101.pdf", name: "A-101.pdf", openedAt: Date.now() - 1000 },
   ]);
 });
-await page.waitForTimeout(700);
+await page.waitForFunction(() => document.querySelectorAll(".start-recent-row").length === 2, null, { timeout: 5000 }).catch(() => {});
 const rows = page.locator(".start-recent-row");
 d.check((await rows.count()) === 2, `the seeded entries render as rows (${await rows.count()})`);
 /**
@@ -340,7 +340,7 @@ const restOpacity = await dropFirst.evaluate((e) => Number(getComputedStyle(e).o
 d.check(restOpacity > 0.2, `…and it is legible at rest, not hover-only (opacity ${restOpacity})`);
 
 await dropFirst.click();
-await page.waitForTimeout(600);
+await page.waitForFunction(() => document.querySelectorAll(".start-recent-row").length === 1, null, { timeout: 5000 }).catch(() => {});
 d.check((await rows.count()) === 1, `⚠⚠ Remove drops exactly ONE row, not the list (${await rows.count()})`);
 const left = await rows.evaluateAll((es) => es.map((e) => e.getAttribute("title")));
 d.check(
@@ -356,13 +356,13 @@ await page.evaluate(async () => {
     { path: "/drawings/issue-C/A-101.pdf", name: "A-101.pdf", openedAt: Date.now() - 1000 },
   ]);
 });
-await page.waitForTimeout(500);
+await page.waitForFunction(() => document.querySelectorAll(".start-recent-row").length === 2, null, { timeout: 5000 }).catch(() => {});
 d.check((await rows.count()) === 2, "…and the list re-seeds for the Clear checks below (2)");
 
 const clear = page.locator(".start-recent-head button", { hasText: /^Clear$/ });
 d.check((await clear.count()) === 1, "Clear is offered once there is something to clear");
 await clear.click();
-await page.waitForTimeout(600);
+await page.waitForFunction(() => document.querySelectorAll(".start-recent-row").length === 0, null, { timeout: 5000 }).catch(() => {});
 d.check((await rows.count()) === 0, "…and it empties the list");
 d.check(
   (await page.locator(".start-recent-head button").count()) === 0,

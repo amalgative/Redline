@@ -350,7 +350,10 @@ export async function syncPlanroomBlobToRecord(
     "content-type": opts.contentType || "application/pdf",
     accept: "application/json",
   };
-  if (opts.fileName?.trim()) headers["x-record-hint"] = opts.fileName.trim();
+  if (opts.fileName?.trim()) {
+    // HTTP headers must be ISO-8859-1 / ASCII; percent-encode non-ASCII filenames so fetch() never throws.
+    headers["x-record-hint"] = encodeURIComponent(opts.fileName.trim());
+  }
   if (opts.bearerToken?.trim()) headers.authorization = `Bearer ${opts.bearerToken.trim()}`;
   if (opts.hostCode?.trim()) headers["x-host-code"] = opts.hostCode.trim();
 
@@ -404,10 +407,14 @@ export async function pushRecordPromotionToServer(
   if (!base || !ws) {
     return { ok: false, status: 0, error: "Valid server URL and Record workspace are required." };
   }
-  const device = opts.deviceId?.trim() || `redline-${ws.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 16) || "client"}`;
+  const randSuffix =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID().slice(0, 8)
+      : Math.random().toString(36).slice(2, 10);
+  const device = opts.deviceId?.trim() || `redline-${ws.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 12) || "client"}-${randSuffix}`;
   const wallClock = new Date().toISOString();
   const subject = `job/${opts.pkg.job}`;
-  let clock = Math.max(1, Math.floor(Date.now() / 1000));
+  let clock = Math.max(1, Date.now());
   const events: Array<{
     id: string;
     device: string;

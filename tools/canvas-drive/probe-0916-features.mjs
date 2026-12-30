@@ -53,6 +53,9 @@ await page.waitForTimeout(250);
 
 /* ── 2. AI Panel visual context scope + snapshot button ─────────────────── */
 d.check(await d.openPanel("AI"), "AI panel opens");
+const ctxToggle = page.locator('[data-testid="ai-context-toggle"]').first();
+await ctxToggle.waitFor({ state: "visible", timeout: 8000 });
+await ctxToggle.click();
 const visualScopeBtn = page.locator('[data-testid="ai-scope-visual"]').first();
 await visualScopeBtn.waitFor({ state: "visible", timeout: 8000 });
 await visualScopeBtn.click();

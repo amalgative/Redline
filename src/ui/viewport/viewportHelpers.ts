@@ -41,6 +41,7 @@ export const TOOL_HINTS: Record<string, string> = {
   editparagraph: "Click a line of the drawing's text to pick its paragraph · Shift-click adds or removes a line · click the paragraph again, or press Enter, to edit it",
   editimage: "Click an embedded image to select · drag to move or resize · use Replace… or right-click to swap · Delete removes · Esc finishes",
   formfield: "Drag a box to place the form field · Esc to cancel",
+  airegion: "Drag a rectangle on the sheet to crop a high-DPI region for AI · Esc to cancel",
 };
 
 /**
@@ -114,7 +115,7 @@ export const cursorForTool = (t: ToolId, isTextMark: (tool: string) => boolean, 
         : "zoom-in"
       : t === "textselect" || isTextMark(t)
         ? "text"
-        : t === "labelregion" || t === "titleblockregion" || t === "scheduleregion" || t === "regionscale" || t === "setscale" || t === "formfield"
+        : t === "labelregion" || t === "titleblockregion" || t === "scheduleregion" || t === "airegion" || t === "regionscale" || t === "setscale" || t === "formfield"
           ? "crosshair"
           : "default";
 

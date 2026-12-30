@@ -16,6 +16,7 @@ import { DEFAULT_SECTION_STATE, type Model3DPin } from "./section";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const DRAFT_BCF3 = join(ROOT, "..", "Amalgative Draft", "src", "bim", "io", "bcf3.ts");
+const SEQ_INTEROP = join(ROOT, "..", "Amalgative Sequence", "src", "model", "suiteInterop.ts");
 
 describe("BCF 2.1 export and import", () => {
   it("round-trips 3D issue pins, status, notes, element GUID, and coordinates through .bcfzip", async () => {
@@ -329,5 +330,49 @@ describe("BCF 3.0 JSON interop (Amalgative Draft clash export)", () => {
       assert.equal(t0.topic_status, "Open");
       assert.equal(t0.viewpoints[0]?.components.selection[0]?.ifc_guid, "wall-101");
     }
+  });
+
+  it("completes the 3-way Draft -> Redline -> Sequence BCF 3.0 triangle when sibling Sequence is present", async (t) => {
+    if (!existsSync(SEQ_INTEROP)) {
+      return t.skip(`Amalgative Sequence checkout not present at ${SEQ_INTEROP}`);
+    }
+    const seqMod = (await import(pathToFileURL(SEQ_INTEROP).href)) as {
+      parseBcf3JsonInput: (raw: string) =>
+        | { ok: true; project: string; topics: Array<{ guid: string; topicType: string; highPriority: boolean; status: string; ifcGuids: string[] }> }
+        | { ok: false; error: string };
+    };
+    const json = exportPinsToBcf3Json(
+      [
+        {
+          id: "tri-1",
+          title: "Clash: duct vs girder",
+          notes: "Shift duct 150 mm",
+          status: "open",
+          pos: [1, 2, 3],
+          priority: "Critical",
+          elementId: "IFC-DUCT-1",
+          createdAt: Date.UTC(2026, 11, 29, 12, 0, 0),
+        },
+        {
+          id: "tri-2",
+          title: "Anchor bolt verified",
+          status: "resolved",
+          pos: [4, 5, 6],
+          priority: "Normal",
+          createdAt: Date.UTC(2026, 11, 29, 13, 0, 0),
+        },
+      ],
+      { projectName: "Triangle Check" },
+    );
+    const parsed = seqMod.parseBcf3JsonInput(json);
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    assert.equal(parsed.project, "Triangle Check");
+    assert.equal(parsed.topics.length, 2);
+    assert.equal(parsed.topics[0]?.guid, "tri-1");
+    assert.equal(parsed.topics[0]?.topicType, "Clash");
+    assert.equal(parsed.topics[0]?.highPriority, true);
+    assert.deepEqual(parsed.topics[0]?.ifcGuids, ["IFC-DUCT-1"]);
+    assert.equal(parsed.topics[1]?.status, "Resolved");
   });
 });

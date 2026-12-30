@@ -194,21 +194,24 @@ d.check(
 await settings.dlg.getByRole("button", { name: "Tools", exact: true }).click();
 await page.waitForTimeout(150);
 await settings.dlg.getByRole("tab", { name: "Assemblies", exact: true }).click();
-await page.waitForTimeout(200);
+await settings.dlg.locator(".pnl-btnrow--wrap").first().waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
+await page.waitForTimeout(150);
 const asmInfo = await settings.dlg.evaluate((el) => {
   const wrapRows = el.querySelectorAll(".pnl-btnrow--wrap").length;
   const sel = el.querySelector("select");
+  const customSel = el.querySelector("[aria-haspopup='listbox'], .am-select");
   const cs = sel ? getComputedStyle(sel) : null;
   return {
     wrapRows,
-    hasSelect: !!sel,
-    appearance: cs?.appearance || "",
-    hasChevronBg: !!cs && cs.backgroundImage && cs.backgroundImage !== "none",
+    hasSelect: !!sel || !!customSel,
+    isCustomSelect: !sel && !!customSel,
+    appearance: cs?.appearance || (customSel ? "custom" : ""),
+    hasChevronBg: !!customSel || (!!cs && cs.backgroundImage && cs.backgroundImage !== "none"),
   };
 });
 d.check(asmInfo.wrapRows >= 2, `Settings Assemblies uses .pnl-btnrow--wrap (${asmInfo.wrapRows})`);
 d.check(
-  asmInfo.hasSelect && asmInfo.appearance === "none" && asmInfo.hasChevronBg,
+  asmInfo.hasSelect && (asmInfo.isCustomSelect || asmInfo.appearance === "none") && asmInfo.hasChevronBg,
   `Settings native <select> uses unified chevron (appearance=${asmInfo.appearance}, bg=${asmInfo.hasChevronBg})`,
 );
 await shot("settings-dark.png");
@@ -234,7 +237,11 @@ async function auditPanelOverflow(label, selector) {
 }
 
 d.check(await d.openPanel("AI"), "Opened AI panel");
-const aiPanel = await auditPanelOverflow("AI", '[data-testid="ai-panel"], [data-testid="ai-context-scope"]');
+const aiCtxToggle = page.locator('[data-testid="ai-context-toggle"]').first();
+await aiCtxToggle.waitFor({ state: "visible", timeout: 5000 });
+await aiCtxToggle.click();
+await page.locator('[data-testid="ai-context-scope"]').first().waitFor({ state: "visible", timeout: 5000 });
+const aiPanel = await auditPanelOverflow("AI", '[data-testid="ai-panel"], [data-testid="ai-tabs"]');
 const aiInfo = await page.evaluate(() => {
   const lbl = document.querySelector(".pnl-ctx-label");
   const scopePage = document.querySelector('[data-testid="ai-scope-page"]');
@@ -246,8 +253,8 @@ const aiInfo = await page.evaluate(() => {
   };
 });
 d.check(
-  aiInfo.ctxText === "Context" && aiInfo.scopePageText.length > 0 && aiInfo.snapText === "Capture Sheet",
-  `AI panel renders compact Context label and Capture Sheet chip (${JSON.stringify(aiInfo)})`,
+  aiInfo.ctxText === "Context" && aiInfo.scopePageText.length > 0 && aiInfo.snapText === "Attach Sheet",
+  `AI panel renders compact Context label and Attach Sheet chip (${JSON.stringify(aiInfo)})`,
 );
 await shot("ai-panel-dark.png");
 void aiPanel;

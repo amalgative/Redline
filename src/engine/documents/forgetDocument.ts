@@ -1,5 +1,5 @@
 import { forgetDoc } from "./unsaved.ts";
-import { forgetVersionStore } from "../version/amedStore.ts";
+import { forgetVersionStore } from "../version/storeCache.ts";
 
 /**
  * Drop the ENGINE-side state a closed document leaves behind.

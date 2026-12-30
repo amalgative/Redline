@@ -21,7 +21,8 @@ import { open } from "./drive.mjs";
 const d = await open({ expandMarkups: false });
 const { page } = d;
 await page.setViewportSize({ width: 1440, height: 900 });
-await page.waitForTimeout(800);
+await page.locator(".menubar .uisel").first().waitFor({ state: "visible", timeout: 10000 });
+await page.locator('[data-testid="tools-panel"]').waitFor({ state: "visible", timeout: 10000 });
 
 /* ── 1. MenuBar height parity ────────────────────────────────────────────── */
 async function checkMenuBarParity(label) {
@@ -48,11 +49,15 @@ const scaleInfo = await page.evaluate(() => {
 d.check(scaleInfo.btnHasSbBtn && scaleInfo.caretHasSbBtn, "StatusBar Scale button uses split .sb-btn + .sb-caret");
 
 await page.locator('[data-testid="sb-scale-caret"]').click();
-await page.waitForTimeout(150);
 const scalePopup = page.locator(".uisel-popup").first();
+await scalePopup.waitFor({ state: "visible", timeout: 5000 });
 d.check(await scalePopup.isVisible(), "StatusBar Scale preset popup opens");
 await scalePopup.getByText('1/8" = 1\'-0"', { exact: true }).first().click();
-await page.waitForTimeout(150);
+await page.waitForFunction(
+  () => (document.querySelector('[data-testid="sb-scale-btn"]')?.textContent ?? "").includes('1/8"'),
+  undefined,
+  { timeout: 5000 },
+).catch(() => {});
 const scaleText = (await page.locator('[data-testid="sb-scale-btn"]').textContent()) || "";
 d.check(scaleText.includes('1/8"'), `StatusBar Scale updated after menu pick (got "${scaleText.trim()}")`);
 
@@ -61,7 +66,6 @@ d.check(
   (await page.locator('[data-testid="vp-form-nav-bar"]').count()) === 0,
   "Form nav bar is hidden when no form field is active",
 );
-await page.waitForTimeout(600);
 await page.evaluate(async () => {
   const { useDocumentsStore } = await import("/src/state/documentsStore.ts");
   const { useFormsUiStore } = await import("/src/state/formsUiStore.ts");
@@ -72,7 +76,7 @@ await page.evaluate(async () => {
   ]);
   useFormsUiStore.getState().setActiveFillField(docId, "f1");
 });
-await page.waitForTimeout(250);
+await page.locator('[data-testid="vp-form-nav-bar"]').waitFor({ state: "visible", timeout: 5000 });
 const formGeom = await page.evaluate(() => {
   const bar = document.querySelector('[data-testid="vp-form-nav-bar"]');
   const props = bar?.closest(".props-bar");
@@ -98,20 +102,27 @@ await page.evaluate(async () => {
   });
 });
 await page.locator('[data-testid="vp-form-next"]').click();
-await page.waitForTimeout(150);
+await page.waitForFunction(
+  () => (document.querySelector('[data-testid="vp-form-nav-bar"]')?.textContent ?? "").includes("2 / 2"),
+  undefined,
+  { timeout: 5000 },
+).catch(() => {});
 const nextText = (await page.locator('[data-testid="vp-form-nav-bar"]').textContent()) || "";
 d.check(nextText.includes("2 / 2") && nextText.includes("SheetDate"), `vp-form-next advances to field 2 (${nextText.trim()})`);
 
 await page.locator('[data-testid="vp-form-prev"]').click();
-await page.waitForTimeout(150);
+await page.waitForFunction(
+  () => (document.querySelector('[data-testid="vp-form-nav-bar"]')?.textContent ?? "").includes("1 / 2"),
+  undefined,
+  { timeout: 5000 },
+).catch(() => {});
 const prevText = (await page.locator('[data-testid="vp-form-nav-bar"]').textContent()) || "";
 d.check(prevText.includes("1 / 2") && prevText.includes("ProjectName"), `vp-form-prev returns to field 1 (${prevText.trim()})`);
 await page.evaluate(() => { window.__offFormFocus?.(); delete window.__offFormFocus; });
 
 await page.locator('[data-testid="vp-form-validate"]').click();
-await page.waitForTimeout(150);
 await page.locator('[data-testid="vp-form-close"]').click();
-await page.waitForTimeout(150);
+await page.locator('[data-testid="vp-form-nav-bar"]').waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
 d.check(
   (await page.locator('[data-testid="vp-form-nav-bar"]').count()) === 0,
   "Clicking Done closes contextual Form Fill bar",
@@ -122,8 +133,8 @@ await page.evaluate(async () => {
   const { useSettingsStore } = await import("/src/state/settingsStore.ts");
   useSettingsStore.getState().update((s) => ({ ...s, behavior: { ...s.behavior, fieldMode: true } }));
 });
-await page.waitForTimeout(250);
 const fb = page.locator('[data-testid="field-quick-bar"]');
+await fb.waitFor({ state: "visible", timeout: 5000 });
 const fbStats = await fb.evaluate((el) => ({
   position: getComputedStyle(el).position,
   overflow: el.scrollWidth - el.clientWidth,
@@ -134,10 +145,15 @@ d.check(fbStats.minBtnH >= 40, `FieldQuickBar touch target >= 40px (${fbStats.mi
 d.check(fbStats.overflow <= 2, `FieldQuickBar fits at 1440px (overflow=${fbStats.overflow}px)`);
 
 for (const expectedDock of ["bottom", "left", "right"]) {
+  await page.waitForFunction(
+    (dock) => document.querySelector('[data-testid="field-quick-bar"]')?.getAttribute("data-dock") === dock,
+    expectedDock,
+    { timeout: 5000 },
+  ).catch(() => {});
   const curDock = await fb.getAttribute("data-dock");
   d.check(curDock === expectedDock, `FieldQuickBar docked at ${expectedDock} (got ${curDock})`);
   await page.getByRole("button", { name: "File", exact: true }).click();
-  await page.waitForTimeout(150);
+  await page.locator(".menu-dropdown").first().waitFor({ state: "visible", timeout: 5000 });
   const hit = await page.evaluate(() => {
     const dd = document.querySelector(".menu-dropdown");
     if (!dd) return { open: false, hitInDropdown: false, hitInFieldBar: false };
@@ -154,27 +170,34 @@ for (const expectedDock of ["bottom", "left", "right"]) {
     `File dropdown is never occluded when FieldQuickBar docked ${expectedDock}`,
   );
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(120);
+  await page.locator(".menu-dropdown").waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
   await page.locator('[data-testid="field-bar-dock-btn"]').click();
-  await page.waitForTimeout(180);
 }
 
 // Collapse & expand toggle
 await page.locator('[data-testid="field-quickbar-toggle"]').click();
-await page.waitForTimeout(120);
+await page.waitForFunction(
+  () => document.querySelector('[data-testid="field-quickbar-toggle"]')?.getAttribute("aria-expanded") === "false",
+  undefined,
+  { timeout: 5000 },
+).catch(() => {});
 d.check(
   (await page.locator('[data-testid="field-quickbar-toggle"]').getAttribute("aria-expanded")) === "false",
   "FieldQuickBar collapses cleanly",
 );
 await page.locator('[data-testid="field-quickbar-toggle"]').click();
-await page.waitForTimeout(120);
+await page.waitForFunction(
+  () => document.querySelector('[data-testid="field-quickbar-toggle"]')?.getAttribute("aria-expanded") === "true",
+  undefined,
+  { timeout: 5000 },
+).catch(() => {});
 
 // Disable Field Mode before checking standard desktop auto-fit rails
 await page.evaluate(async () => {
   const { useSettingsStore } = await import("/src/state/settingsStore.ts");
   useSettingsStore.getState().update((s) => ({ ...s, behavior: { ...s.behavior, fieldMode: false } }));
 });
-await page.waitForTimeout(300);
+await fb.waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
 
 /* ── 5. Activity Bar cluster dividers & grouped Settings ─────────────────── */
 d.check(
@@ -182,19 +205,23 @@ d.check(
   "Activity Bar displays 4 cluster separators",
 );
 await page.keyboard.press("Control+,");
-await page.waitForTimeout(300);
+await page.locator('.modal-backdrop [role="dialog"]').first().waitFor({ state: "visible", timeout: 10000 });
 await page.getByText("Interface", { exact: true }).first().click();
-await page.waitForTimeout(150);
+await page.getByText("Activity Bar", { exact: true }).first().waitFor({ state: "visible", timeout: 5000 });
 await page.getByText("Activity Bar", { exact: true }).first().click();
-await page.waitForTimeout(150);
+await page.locator('[data-testid="actbar-reset-btn"]').waitFor({ state: "visible", timeout: 5000 });
 d.check((await page.locator('[data-testid^="act-group-"]').count()) === 5, "Activity Bar Settings shows 5 group headings");
 d.check(await page.locator('[data-testid="actbar-reset-btn"]').isVisible(), "Reset to Grouped Default button visible");
 await page.keyboard.press("Escape");
-await page.waitForTimeout(200);
+await page.locator(".modal-backdrop").waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
 
 /* ── 6. Auto-fit rails across 1440x900, 1280x720, pinned 1 col & Light ───── */
 await page.setViewportSize({ width: 1440, height: 900 });
-await page.waitForTimeout(350);
+await page.waitForFunction(
+  () => document.querySelector('[data-testid="tools-panel"]')?.getAttribute("data-lanes") === "2",
+  undefined,
+  { timeout: 5000 },
+).catch(() => {});
 const rail900 = await page.evaluate(() => {
   const tp = document.querySelector('[data-testid="tools-panel"]');
   const ab = document.querySelector('[data-testid="activity-bar"]');
@@ -219,7 +246,13 @@ d.check(
 d.check(rail900.abLanes === "1" && rail900.abFit, `1440x900 ActivityBar stays 1 lane with zero scroll`);
 
 await page.setViewportSize({ width: 1280, height: 720 });
-await page.waitForTimeout(400);
+await page.waitForFunction(
+  () =>
+    document.querySelector('[data-testid="tools-panel"]')?.getAttribute("data-lanes") === "3" &&
+    document.querySelector('[data-testid="activity-bar"]')?.getAttribute("data-lanes") === "2",
+  undefined,
+  { timeout: 5000 },
+).catch(() => {});
 const rail720 = await page.evaluate(() => {
   const tp = document.querySelector('[data-testid="tools-panel"]');
   const ab = document.querySelector('[data-testid="activity-bar"]');
@@ -236,12 +269,15 @@ d.check(
 );
 
 await page.setViewportSize({ width: 1440, height: 900 });
-await page.waitForTimeout(300);
 await page.evaluate(async () => {
   const { useSettingsStore } = await import("/src/state/settingsStore.ts");
   useSettingsStore.getState().update((s) => ({ ...s, layout: { ...s.layout, toolbarColumns: 1 } }));
 });
-await page.waitForTimeout(300);
+await page.waitForFunction(
+  () => document.querySelector('[data-testid="tools-panel"]')?.getAttribute("data-lanes") === "1",
+  undefined,
+  { timeout: 5000 },
+).catch(() => {});
 const pinned = await page.evaluate(() => {
   const tp = document.querySelector('[data-testid="tools-panel"]');
   return { lanes: tp?.getAttribute("data-lanes"), overflowEnd: tp?.getAttribute("data-overflow-end") };
@@ -254,13 +290,21 @@ await page.evaluate(async () => {
   const { useSettingsStore } = await import("/src/state/settingsStore.ts");
   useSettingsStore.getState().update((s) => ({ ...s, layout: { ...s.layout, toolbarColumns: "auto" } }));
 });
-await page.waitForTimeout(300);
+await page.waitForFunction(
+  () => document.querySelector('[data-testid="tools-panel"]')?.getAttribute("data-lanes") === "2",
+  undefined,
+  { timeout: 5000 },
+).catch(() => {});
 
 // Light theme check
 await page.locator(".menubar-theme button").filter({ hasText: /Dark/i }).click();
-await page.waitForTimeout(150);
+await page.locator(".uisel-option").filter({ hasText: /^Light$/i }).waitFor({ state: "visible", timeout: 5000 });
 await page.locator(".uisel-option").filter({ hasText: /^Light$/i }).click();
-await page.waitForTimeout(250);
+await page.waitForFunction(
+  () => document.documentElement.dataset.theme === "light" || (document.querySelector(".menubar-theme")?.textContent ?? "").includes("Light"),
+  undefined,
+  { timeout: 5000 },
+).catch(() => {});
 await checkMenuBarParity("Light");
 const lightOverflow = await page.evaluate(
   () => document.documentElement.scrollWidth - document.documentElement.clientWidth,

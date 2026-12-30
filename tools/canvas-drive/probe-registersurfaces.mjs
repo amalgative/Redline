@@ -59,6 +59,16 @@
 import { open } from "./drive.mjs";
 const d = await open();
 const page = d.page;
+const waitFrames = (n = 2) =>
+  page.evaluate(
+    (count) =>
+      new Promise((resolve) => {
+        let left = count;
+        const tick = () => (--left <= 0 ? resolve() : requestAnimationFrame(tick));
+        requestAnimationFrame(tick);
+      }),
+    n,
+  );
 
 /**
  * ⚠⚠ **EVERY LOOKUP IS SCOPED TO THE SETTINGS MODAL, AND THAT IS NOT TIDINESS.**
@@ -89,16 +99,15 @@ const modalBody = () =>
 
 async function openSettings() {
   await page.getByRole("button", { name: "File", exact: true }).click();
-  await page.waitForTimeout(400);
-  // ⚠⚠ A LOCATOR, not a `.click()` inside `evaluate`. The raw form clicks
-  // whatever matched FIRST in document order, sighted or not, and reports
-  // success from having found *an* element — a false defect report on 2026-09-03.
   const __btn = page.locator("button", {
     hasText: new RegExp("^" + "Settings".replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
   }).first();
+  await __btn.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
   const ok = await __btn.isVisible().catch(() => false);
-  if (ok) await __btn.click();
-  await page.waitForTimeout(1200);
+  if (ok) {
+    await __btn.click();
+    await page.locator(".modal").first().waitFor({ state: "visible", timeout: 5000 });
+  }
   return ok;
 }
 
@@ -130,7 +139,11 @@ d.check(
 
 /* security.get — the Properties panel renders what the permission read returned. */
 d.check(await d.openPanel("Properties"), "the Properties panel opened");
-await page.waitForTimeout(1200);
+await page.waitForFunction(
+  () => (document.querySelector(".pnl-wrap")?.innerText ?? "").length > 40 && /placed no restrictions|author restricted this document/i.test(document.querySelector(".pnl-wrap")?.innerText ?? ""),
+  null,
+  { timeout: 8000 },
+).catch(() => {});
 const propsText = await page.evaluate(
   () => document.querySelector(".pnl-wrap")?.innerText ?? "",
 );
@@ -147,7 +160,7 @@ d.check(
   "⚠⚠ security.get REACHED THE SCREEN — the panel states the document's permissions",
 );
 await d.openPanel("Properties");
-await page.waitForTimeout(500);
+await waitFrames(2);
 
 /**
  * export.summaryReport — driven to the FILE, not to the dialog.
@@ -179,7 +192,7 @@ await page.evaluate(() => {
 
 d.check(await d.arm("Rectangle"), "a tool armed, so the sheet can carry a markup");
 await d.dragCanonical(140, 300, 320, 400);
-await page.waitForTimeout(900);
+await page.waitForFunction(() => document.querySelectorAll("tbody tr").length >= 1, null, { timeout: 5000 });
 d.check((await d.countRows()) >= 1, "…and one markup is on the sheet for the report to describe");
 
 /**
@@ -189,21 +202,10 @@ d.check((await d.countRows()) >= 1, "…and one markup is on the sheet for the r
  * submenu because that is where a user looks for it"*.
  */
 await page.getByRole("button", { name: "File", exact: true }).click();
-await page.waitForTimeout(400);
-/*
- * ⚠⚠⚠ **HOVER THE PARENT, THEN CLICK THE CHILD — and the old code did neither.**
- * It found both by `querySelectorAll("button")` and called `.click()` on them
- * inside `page.evaluate`. Measured 2026-09-03 during the click-site sweep:
- * *"Markups Summary (PDF)…" is **`visible: false` until the parent is hovered***
- * and `visible: true` after. So the probe was clicking a HIDDEN submenu row and
- * reporting *"was chosen"* — **the check passed without ever proving the path a
- * user takes.** ⚠ The block's own comment already said the submenu "has to be
- * opened first"; it clicked the parent, which does not open it.
- * ✅ The product was never at fault — hover → click → the dialog appears.
- */
 const mlParent = page
   .locator(".menu-dropdown .menu-parent", { has: page.getByText("Markup List", { exact: true }) })
   .first();
+await mlParent.waitFor({ state: "visible", timeout: 5000 });
 d.check(await mlParent.isVisible(), "File ▸ Markup List is on the File menu");
 const mlChild = page
   .locator(".menu-dropdown .menu-item", {
@@ -217,16 +219,16 @@ d.check(
   "…and its contents are HIDDEN while it is closed — the control for the hover",
 );
 await mlParent.hover();
-await page.waitForTimeout(500);
+await mlChild.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 const openedSummary = await mlChild.isVisible().catch(() => false);
 d.check(openedSummary, "…and hovering it REVEALS Markups Summary (PDF)…");
 if (openedSummary) await mlChild.click();
-await page.waitForTimeout(900);
 const gen = page.locator(".modal-foot button", { hasText: /^Generate$/ }).first();
+await gen.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 d.check((await gen.count()) > 0, "…and the dialog offers Generate");
 d.check(!(await gen.isDisabled()), "…enabled, because the sheet carries a markup");
 await gen.click();
-await page.waitForTimeout(4000);
+await page.waitForFunction(() => (window.__files?.length ?? 0) >= 1 && !!window.__files[0]?.head, null, { timeout: 15000 });
 
 const reportFiles = await page.evaluate(() => window.__files.map((f) => ({ ...f })));
 d.check(
@@ -254,11 +256,13 @@ d.check(
  * *"It touches the filesystem" is not the same as "it needs the filesystem".*
  */
 d.check(await d.openPanel("Sets"), "the Sets panel opened");
-await page.waitForTimeout(800);
-await page.locator("button", { hasText: /^Add$/ }).first().click();
-await page.waitForTimeout(1200);
-await page.locator("button.pnl-disclosure").first().click().catch(() => {});
-await page.waitForTimeout(300);
+const addSetBtn = page.locator("button", { hasText: /^Add$/ }).first();
+await addSetBtn.waitFor({ state: "visible", timeout: 5000 });
+await addSetBtn.click();
+const disc = page.locator("button.pnl-disclosure").first();
+await disc.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
+await disc.click().catch(() => {});
+await page.locator('[aria-label="Sort By"]').first().waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 d.check(
   (await page.locator('[aria-label="Sort By"]').count()) > 0,
   "…and a Set now exists, made from the open document",
@@ -267,7 +271,7 @@ d.check(
 await page.evaluate(() => { window.__files = []; });
 const setsMenu = page.locator('[aria-label="Sets menu"], button', { hasText: /^Sets ▾$/ }).first();
 await setsMenu.click();
-await page.waitForTimeout(500);
+await page.getByRole("menuitem", { name: /Package as Portfolio/ }).first().waitFor({ state: "visible", timeout: 5000 });
 
 /*
  * ⚠⚠ **A ROLE LOCATOR, NOT A `.click()` INSIDE `page.evaluate`** — and this one
@@ -319,7 +323,7 @@ d.check(
   `…and the panel reports it packaged the Set's one source (${JSON.stringify(settled)})`,
 );
 await d.openPanel("Sets");
-await page.waitForTimeout(500);
+await waitFrames(2);
 
 /* ── row: Cloud / revision cloud → line style: Revision cloud ─────────────── */
 
@@ -339,10 +343,10 @@ if (!(await page.evaluate(() => !!document.querySelector(".modal")))) {
    opened. `probe-precision` paid for that finding — reused, not rediscovered. */
 const defaults = await clickInModal("Defaults");
 d.check(!!defaults && defaults.visible, "the Defaults group opened");
-await page.waitForTimeout(500);
+await page.locator(".modal button", { hasText: /^Drawing$/ }).first().waitFor({ state: "visible", timeout: 5000 });
 const drawing = await clickInModal("Drawing");
 d.check(!!drawing && drawing.visible, "…and its Drawing sub-tab is on screen");
-await page.waitForTimeout(500);
+await page.locator('.modal [aria-label="Line style"]').first().waitFor({ state: "visible", timeout: 5000 });
 
 /**
  * ⚠⚠ **IT IS A CUSTOM SELECT, NOT A `<select>`** — a `BUTTON` that renders its
@@ -356,7 +360,7 @@ d.check(
   "the Line style control exists where the register says it does",
 );
 await page.evaluate(() => document.querySelector('.modal [aria-label="Line style"]')?.click());
-await page.waitForTimeout(600);
+await page.locator('[role="option"]').first().waitFor({ state: "visible", timeout: 5000 });
 const styleOptions = await page.evaluate(() =>
   [...document.querySelectorAll('[role="option"]')].map((e) => e.innerText.trim()),
 );
@@ -393,13 +397,13 @@ d.check(
   `⚠⚠ the UI offers EVERY style the module defines — the 7-vs-8 defect's guard (missing: ${missing.join(", ") || "none"})`,
 );
 await page.keyboard.press("Escape");
-await page.waitForTimeout(300);
+await page.locator('[role="option"]').first().waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
 
 /* ── rows: Bates → setting: bates · Custom columns → setting: markupCustomColumns ── */
 
 const tools = await clickInModal("Tools");
 d.check(!!tools && tools.visible, "the Tools group opened — the settings one, not the menu");
-await page.waitForTimeout(600);
+await page.locator(".modal button", { hasText: /^Stamps$/ }).first().waitFor({ state: "visible", timeout: 5000 });
 
 for (const [tab, heading, row] of [
   ["Stamps", /Bates numbering/i, "Bates numbering"],
@@ -407,7 +411,11 @@ for (const [tab, heading, row] of [
 ]) {
   const hit = await clickInModal(tab);
   d.check(!!hit && hit.visible, `Settings ▸ Tools ▸ ${tab} is on screen`);
-  await page.waitForTimeout(600);
+  await page.waitForFunction(
+    (pat) => new RegExp(pat, "i").test(document.querySelector(".modal-body")?.innerText ?? ""),
+    heading.source,
+    { timeout: 5000 },
+  ).catch(() => {});
   const body = await modalBody();
   d.check(body.length > 40, `…and its body is real text, not an empty read (${body.length} chars)`);
   d.check(heading.test(body), `⚠ …and it NAMES the feature the register credits it with — ${row}`);
@@ -484,20 +492,14 @@ const rulerBands = () =>
 /** Click one item on the View menu. */
 async function viewMenu(label) {
   await page.getByRole("button", { name: "View", exact: true }).click();
-  await page.waitForTimeout(350);
-  /**
-   * ⚠⚠ **MATCHED ON `.menu-label`, NOT ON THE ROW.** A CHECKED item renders a
-   * tick inside `.menu-item`, so its text is no longer exactly the label and an
-   * anchored `^Rulers$` against the row matches nothing — the second click found
-   * no item and the toggle-back check failed on a working menu. ⚠ The failure
-   * looks exactly like a missing menu item.
-   */
   const item = page.locator(".menu-dropdown .menu-item", {
     has: page.locator(".menu-label", { hasText: new RegExp(`^${label}$`) }),
   }).first();
+  await item.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
   if ((await item.count()) === 0) return false;
   await item.click();
-  await page.waitForTimeout(900);
+  await page.locator(".menu-dropdown").first().waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
+  await waitFrames(4);
   return true;
 }
 
@@ -524,7 +526,7 @@ async function viewMenu(label) {
  * one probe is not a mechanism for the next one.**
  */
 await page.getByRole("button", { name: "Done", exact: true }).click();
-await page.waitForTimeout(700);
+await page.locator(".modal-backdrop").first().waitFor({ state: "detached", timeout: 5000 });
 d.check(
   (await page.locator(".modal-backdrop").count()) === 0,
   "the settings modal is closed, so the menu below is reachable",

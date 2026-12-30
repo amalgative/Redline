@@ -19,7 +19,7 @@ import { open } from "./drive.mjs";
 const d = await open();
 const { page } = d;
 await page.setViewportSize({ width: 1440, height: 900 });
-await page.waitForTimeout(800);
+await page.locator('[data-testid="sb-otrack-toggle"]').waitFor({ state: "visible", timeout: 10000 });
 
 /* ── Phase U: Collaboration, LAN discovery & QR invite cards ─────────────── */
 d.check(await d.openPanel("Collaboration"), "Collaboration panel opens");
@@ -27,19 +27,21 @@ const collabPanel = page.locator('[data-testid="collab-panel"]');
 d.check(await collabPanel.isVisible(), "collab-panel is visible");
 
 await page.locator('[data-testid="collab-tab-server"]').click();
-await page.waitForTimeout(150);
+await page.locator('[data-testid="collab-server-tab"]').waitFor({ state: "visible", timeout: 5000 });
 const serverText = (await page.locator('[data-testid="collab-server-tab"]').innerText()) || "";
 d.check(
   serverText.trim().length > 0 && !/\bserver\s+v?\d+\.\d+\.\d+\b/i.test(serverText),
   "Collaboration Server tab does not display server version numbers",
 );
+const serverScanLan = page.locator('[data-testid="collab-server-tab"] [data-testid="server-scan-lan"]');
+await serverScanLan.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 d.check(
-  await page.locator('[data-testid="collab-server-tab"] [data-testid="server-scan-lan"]').isVisible(),
+  await serverScanLan.isVisible(),
   "Collaboration Server tab exposes Scan Network button",
 );
 
 await page.locator('[data-testid="collab-tab-huddles"]').click();
-await page.waitForTimeout(150);
+await collabPanel.getByRole("button", { name: /^Start$/ }).first().waitFor({ state: "visible", timeout: 5000 });
 await collabPanel.getByRole("button", { name: /^Start$/ }).first().click();
 const startDlg = page.locator('[data-testid="huddle-start"]');
 await startDlg.waitFor({ state: "visible", timeout: 5000 });
@@ -50,9 +52,13 @@ d.check(
 const adv = startDlg.locator('[data-testid="huddle-start-advanced"]');
 d.check(await adv.isVisible(), "Start Huddle dialog has Advanced options");
 await adv.locator("summary").click();
-await page.waitForTimeout(120);
+await startDlg.locator('[data-testid="huddle-start-gen-password"]').waitFor({ state: "visible", timeout: 5000 });
 await startDlg.locator('[data-testid="huddle-start-gen-password"]').click();
-await page.waitForTimeout(120);
+await page.waitForFunction(
+  () => (document.querySelector('[data-testid="huddle-start-password"]')?.value?.length ?? 0) === 14,
+  null,
+  { timeout: 5000 },
+);
 const generatedPw = await startDlg.locator('[data-testid="huddle-start-password"]').inputValue();
 d.check(
   generatedPw.length === 14,
@@ -101,38 +107,40 @@ d.check(
 
 const stampCaret = page.locator('[data-testid="tool-recent-stamp"]');
 await stampCaret.scrollIntoViewIfNeeded();
-await page.waitForTimeout(120);
+await stampCaret.waitFor({ state: "visible", timeout: 5000 });
 await stampCaret.click();
-await page.waitForTimeout(150);
+await page.locator(".uisel-popup").first().waitFor({ state: "visible", timeout: 5000 });
 const stampPopupText = (await page.locator(".uisel-popup").first().textContent()) || "";
 d.check(
   stampPopupText.includes("Open Stamp Collection"),
   "Stamp recent caret opens dropdown with Open Stamp Collection…",
 );
 await page.keyboard.press("Escape");
-await page.waitForTimeout(100);
+await page.locator(".uisel-popup").first().waitFor({ state: "hidden", timeout: 5000 });
 
 // Settings -> Interface -> Toolbar: export/import + custom toolbar lifecycle
 await page.keyboard.press("Control+,");
-await page.waitForTimeout(350);
+await page.getByRole("dialog").waitFor({ state: "visible", timeout: 5000 });
 await page.getByText("Interface", { exact: true }).first().click();
-await page.waitForTimeout(150);
+await page.getByText("Toolbar", { exact: true }).first().waitFor({ state: "visible", timeout: 5000 });
 await page.getByText("Toolbar", { exact: true }).first().click();
-await page.waitForTimeout(200);
+await page.locator('[data-testid="toolbar-export-btn"]').waitFor({ state: "visible", timeout: 5000 });
 d.check(await page.locator('[data-testid="toolbar-export-btn"]').isVisible(), "toolbar-export-btn visible");
 d.check(await page.locator('[data-testid="toolbar-import-btn"]').isVisible(), "toolbar-import-btn visible");
 
 const newNameInput = page.getByLabel("New custom toolbar name");
 await newNameInput.fill("Site Walk");
 await page.locator('[data-testid="custom-toolbar-create-btn"]').click();
-await page.waitForTimeout(150);
-await d.pickSelect(page.getByRole("combobox", { name: "Add item to Site Walk" }), /^Tool: Flag$/i);
+const addItemCombo = page.getByRole("combobox", { name: "Add item to Site Walk" });
+await addItemCombo.waitFor({ state: "visible", timeout: 5000 });
+await d.pickSelect(addItemCombo, /^Tool: Flag$/i);
 await page.locator('[data-testid="settings-custom-toolbars"]').getByRole("button", { name: "+ Item" }).click();
-await page.waitForTimeout(150);
+await page.locator('[data-testid="settings-custom-toolbars"]').getByText("Flag").first().waitFor({ state: "visible", timeout: 5000 });
 await page.getByRole("dialog").getByRole("button", { name: /^Done$/ }).click();
-await page.waitForTimeout(250);
+await page.getByRole("dialog").waitFor({ state: "hidden", timeout: 5000 });
 
 const customGroup = page.locator('[data-testid="custom-toolbar-group"]').first();
+await customGroup.waitFor({ state: "visible", timeout: 5000 });
 d.check(await customGroup.isVisible(), "Custom toolbar 'Site Walk' mounted on ToolsPanel");
 d.check(
   (await customGroup.locator('button[aria-label="Flag"]').count()) === 1,
@@ -141,15 +149,16 @@ d.check(
 
 // Delete custom toolbar cleanly
 await page.keyboard.press("Control+,");
-await page.waitForTimeout(300);
+await page.getByRole("dialog").waitFor({ state: "visible", timeout: 5000 });
 await page.getByText("Interface", { exact: true }).first().click();
-await page.waitForTimeout(150);
+await page.getByText("Toolbar", { exact: true }).first().waitFor({ state: "visible", timeout: 5000 });
 await page.getByText("Toolbar", { exact: true }).first().click();
-await page.waitForTimeout(200);
-await page.getByRole("button", { name: "Delete Site Walk" }).click();
-await page.waitForTimeout(150);
+const delSiteWalkBtn = page.getByRole("button", { name: "Delete Site Walk" });
+await delSiteWalkBtn.waitFor({ state: "visible", timeout: 5000 });
+await delSiteWalkBtn.click();
+await delSiteWalkBtn.waitFor({ state: "hidden", timeout: 5000 });
 await page.getByRole("dialog").getByRole("button", { name: /^Done$/ }).click();
-await page.waitForTimeout(200);
+await page.getByRole("dialog").waitFor({ state: "hidden", timeout: 5000 });
 d.check(
   (await page.locator('[data-testid="custom-toolbar-group"]').count()) === 0,
   "Deleted custom toolbar unmounts cleanly",
@@ -157,39 +166,46 @@ d.check(
 
 // Settings -> General -> Shortcuts: export/import .amkeys.json
 await page.keyboard.press("Control+,");
-await page.waitForTimeout(300);
 const dlg = page.getByRole("dialog");
+await dlg.waitFor({ state: "visible", timeout: 5000 });
 await dlg.getByText("General", { exact: true }).first().click();
-await page.waitForTimeout(150);
+await dlg.getByText("Shortcuts", { exact: true }).first().waitFor({ state: "visible", timeout: 5000 });
 await dlg.getByText("Shortcuts", { exact: true }).first().click();
-await page.waitForTimeout(200);
+await page.locator('[data-testid="shortcuts-export-btn"]').waitFor({ state: "visible", timeout: 5000 });
 d.check(await page.locator('[data-testid="shortcuts-export-btn"]').isVisible(), "shortcuts-export-btn visible");
 d.check(await page.locator('[data-testid="shortcuts-import-btn"]').isVisible(), "shortcuts-import-btn visible");
 await page.keyboard.press("Escape");
-await page.waitForTimeout(150);
+await dlg.waitFor({ state: "hidden", timeout: 5000 });
 
 /* ── Phase W: OTRACK toggle & ARCH-E render telemetry ────────────────────── */
 const otrackBtn = page.locator('[data-testid="sb-otrack-toggle"]');
 const wasPressed = (await otrackBtn.getAttribute("aria-pressed")) === "true";
 await otrackBtn.click();
-await page.waitForTimeout(120);
+await page.waitForFunction(
+  (expected) => document.querySelector('[data-testid="sb-otrack-toggle"]')?.getAttribute("aria-pressed") === expected,
+  wasPressed ? "false" : "true",
+  { timeout: 5000 },
+);
 d.check(
   ((await otrackBtn.getAttribute("aria-pressed")) === "true") !== wasPressed,
   "StatusBar OTRACK toggle changes aria-pressed",
 );
 await otrackBtn.click();
-await page.waitForTimeout(120);
+await page.waitForFunction(
+  (expected) => document.querySelector('[data-testid="sb-otrack-toggle"]')?.getAttribute("aria-pressed") === expected,
+  wasPressed ? "true" : "false",
+  { timeout: 5000 },
+);
 
 await page.keyboard.press("Control+,");
-await page.waitForTimeout(300);
 const dlgAdv = page.getByRole("dialog");
+await dlgAdv.waitFor({ state: "visible", timeout: 5000 });
 await dlgAdv.getByText("Advanced", { exact: true }).first().click();
-await page.waitForTimeout(150);
+await dlgAdv.getByText("Storage", { exact: true }).first().waitFor({ state: "visible", timeout: 5000 });
 await dlgAdv.getByText("Storage", { exact: true }).first().click();
-await page.waitForTimeout(200);
 const tel = page.locator('[data-testid="perf-tile-telemetry"]');
+await tel.waitFor({ state: "visible", timeout: 5000 });
 await tel.scrollIntoViewIfNeeded();
-await page.waitForTimeout(120);
 const telText = (await tel.locator("..").locator("..").textContent()) || "";
 d.check(telText.includes("ARCH-E"), "Storage telemetry card mentions ARCH-E tile limits");
 d.check(

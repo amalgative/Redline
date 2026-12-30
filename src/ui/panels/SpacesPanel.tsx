@@ -306,14 +306,14 @@ export function SpacesPanel({ api }: { api: DockviewPanelApi }) {
       </div>
 
       <div className="pnl-toolbar">
-        <button className="tool" onClick={draw} disabled={!activeDocId} title="Drag rectangle to define a Space">
+        <button className="tool" onClick={draw} disabled={!activeDocId} title={tr("spc.dragRectTitle")}>
           {tr("spaces.rectangle")}
         </button>
         <button
           className="tool"
           onClick={drawPoly}
           disabled={!activeDocId}
-          title="Draw a polygonal Space (click corners, double-click to close)"
+          title={tr("spc.drawPolyTitle")}
         >
           {tr("spaces.polygon")}
         </button>
@@ -342,7 +342,7 @@ export function SpacesPanel({ api }: { api: DockviewPanelApi }) {
           className={seqOpen ? "tool active" : "tool"}
           data-testid="spaces-sequence-sync-toggle"
           onClick={() => setSeqOpen((o) => !o)}
-          title="Sync Space colours to 4D task status in Amalgative Sequence"
+          title={tr("spc.sync4dTitle")}
         >
           4D Sync
         </button>
@@ -352,7 +352,7 @@ export function SpacesPanel({ api }: { api: DockviewPanelApi }) {
           type="button"
           className="tool"
           disabled={!activeDocId}
-          title="Open current space or sheet in Amalgative Draft"
+          title={tr("spc.openDraftTitle")}
           onClick={() => {
             if (!activeDocId) return;
             const picked = spaces.find((s) => s.id === sel);
@@ -370,7 +370,7 @@ export function SpacesPanel({ api }: { api: DockviewPanelApi }) {
           type="button"
           className="tool"
           disabled={!activeDocId}
-          title="Open current space or sheet in Amalgative Sequence"
+          title={tr("spc.openSequenceTitle")}
           onClick={() => {
             const picked = spaces.find((s) => s.id === sel);
             const target = loadStoredSequenceTarget();
@@ -422,8 +422,8 @@ export function SpacesPanel({ api }: { api: DockviewPanelApi }) {
               className="pnl-inp"
               value={seqServer}
               onChange={(e) => setSeqServer(e.target.value)}
-              placeholder="Sequence Server URL"
-              aria-label="Sequence server URL"
+              placeholder={tr("spc.seqServerPlaceholder")}
+              aria-label={tr("spc.seqServerAria")}
             />
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4 }}>
               <input
@@ -431,16 +431,16 @@ export function SpacesPanel({ api }: { api: DockviewPanelApi }) {
                 className="pnl-inp"
                 value={seqRoomId}
                 onChange={(e) => setSeqRoomId(e.target.value)}
-                placeholder="Room ID"
-                aria-label="Sequence room ID"
+                placeholder={tr("spc.roomIdPlaceholder")}
+                aria-label={tr("spc.roomIdAria")}
               />
               <input
                 type="text"
                 className="pnl-inp"
                 value={seqSheetId}
                 onChange={(e) => setSeqSheetId(e.target.value)}
-                placeholder="Sheet ID"
-                aria-label="Sequence sheet ID"
+                placeholder={tr("spc.sheetIdPlaceholder")}
+                aria-label={tr("spc.sheetIdAria")}
               />
             </div>
             <div className="pnl-btnrow pnl-btnrow--wrap">
@@ -529,13 +529,13 @@ export function SpacesPanel({ api }: { api: DockviewPanelApi }) {
           <input
             type="text"
             className="pnl-search-input"
-            placeholder="Filter spaces…"
-            aria-label="Filter spaces"
+            placeholder={tr("spc.filterPlaceholder")}
+            aria-label={tr("spc.filterAria")}
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
           />
           {filter && (
-            <button type="button" className="tool" onClick={() => setFilter("")} aria-label="Clear filter" title="Clear">
+            <button type="button" className="tool" onClick={() => setFilter("")} aria-label={tr("spc.clearFilterAria")} title={tr("spc.clearTitle")}>
               ×
             </button>
           )}

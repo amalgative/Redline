@@ -16,7 +16,9 @@ import {
 import {
   BUILTIN_UNIT_RATE_PRESETS,
   applyUnitRatesToAssemblies,
+  exportUnitRatesCsv,
   exportUnitRatesJson,
+  parseUnitRatesCsv,
   parseUnitRatesJson,
 } from "../../engine/measure/unitRates";
 import { pickSaveAnyFile, writeFileBytes } from "../../ipc/commands";
@@ -177,13 +179,28 @@ export function AssembliesSettings() {
     setStatusMsg(`Exported unit rates for ${resolved.length} assemblies.`);
   };
 
+  const exportRatesCsv = async () => {
+    const pack = parseUnitRatesJson(exportUnitRatesJson(resolved, { name: "Project Unit Rates", currency: "USD" }));
+    if (!pack) return;
+    const csv = exportUnitRatesCsv(pack);
+    const target = await pickSaveAnyFile("project-unit-rates-5d.csv");
+    if (!target) return;
+    await writeFileBytes(target, new TextEncoder().encode(csv), "text/csv;charset=utf-8");
+    setErrMsg(null);
+    setStatusMsg(`Exported 5D CSV unit-rate book for ${resolved.length} assemblies.`);
+  };
+
   const handleImportRatesFile = async (file: File) => {
     setErrMsg(null);
     setStatusMsg(null);
     try {
-      const pack = parseUnitRatesJson(await file.text());
+      const text = await file.text();
+      const isCsv = file.name.toLowerCase().endsWith(".csv") || !text.trimStart().startsWith("{");
+      const pack = isCsv
+        ? parseUnitRatesCsv(text, file.name.replace(/\.csv$/i, "") || "CSV Unit Rates")
+        : parseUnitRatesJson(text);
       if (!pack) {
-        setErrMsg("Invalid .amrates.json unit-rate library.");
+        setErrMsg("Invalid unit-rate library (.csv or .amrates.json).");
         return;
       }
       const applied = applyUnitRatesToAssemblies(resolved, pack);
@@ -245,7 +262,7 @@ export function AssembliesSettings() {
       </p>
 
       <div className="pnl-btnrow pnl-btnrow--wrap">
-        <button type="button" className="btn" data-testid="asm-new-btn" onClick={startNew}>
+        <button type="button" className="tool active" data-testid="asm-new-btn" onClick={startNew}>
           {tr("assemblies.new")}
         </button>
         <button
@@ -265,13 +282,16 @@ export function AssembliesSettings() {
         <button type="button" className="tool" data-testid="assemblies-rates-export" onClick={() => void exportRates()}>
           Export .amrates.json
         </button>
+        <button type="button" className="tool" data-testid="assemblies-rates-csv-export" onClick={() => void exportRatesCsv()}>
+          Export 5D Rates CSV
+        </button>
         <button
           type="button"
           className="tool"
           data-testid="assemblies-rates-import"
           onClick={() => ratesInputRef.current?.click()}
         >
-          Import .amrates.json
+          Import Rates (.csv/.amrates)
         </button>
         <Select<string>
           value=""
@@ -295,7 +315,7 @@ export function AssembliesSettings() {
         <input
           ref={ratesInputRef}
           type="file"
-          accept=".json,.amrates.json,application/json"
+          accept=".csv,.json,.amrates.json,text/csv,application/json"
           aria-label="Import unit rates library file"
           className="pnl-hidden-file"
           onChange={(e) => {

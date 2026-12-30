@@ -507,7 +507,7 @@ test("⚠⚠ history is the transcript's SPEECH — not its tool calls or its er
   assert.ok(sent, "no ai.runProfile dispatch");
   assert.deepEqual(sent.params.history, [
     { role: "user", text: "count the doors" },
-    { role: "assistant", text: "Fourteen." },
+    { role: "assistant", text: "[tools: markup.list->ok]\nFourteen." },
   ]);
   // ⚠ And the new question is the PROMPT, not part of the history: sending it
   // twice makes a model answer the first copy.
@@ -619,5 +619,328 @@ test("bim & schedules scopes and AEC quick prompts build grounded context", asyn
   } finally {
     useDocumentsStore.setState({ activeDocId: prevDocs.activeDocId });
     useModel3DStore.setState({ byDoc: prevModel });
+  }
+});
+
+test("status receipts, activeTab, lastReconcileMd/lastBidMd, and applyDetectedScale behave cleanly", async () => {
+  const prevDocs = useDocumentsStore.getState();
+  const prevSt = useAiPanelStore.getState();
+  const prevSettings = (await import("./settingsStore.ts")).useSettingsStore.getState().settings;
+  try {
+    reset();
+    useDocumentsStore.setState({
+      documents: [{ id: "doc-scale-1", path: null, amedPath: null, name: "plan.pdf", pageCount: 2, currentPage: 1, schemaVersion: null }],
+      activeDocId: "doc-scale-1",
+    });
+    useAiPanelStore.setState({
+      activeTab: "takeoff",
+      scaleSanity: {
+        status: "uncalibrated",
+        declared: [{ raw: `1/4" = 1'-0"`, kind: "arch_imperial", unitsPerPt: 1 / 18, unit: "foot" }],
+        expectedUnitsPerPt: 1 / 18,
+        message: `Sheet declares 1/4" = 1'-0", but no calibration is set.`,
+      },
+      legendProposals: [
+        { symbolName: "Test Outlet", code: "E-1", description: "", discipline: "Electrical", measureType: "count", unit: "ea", confidence: 0.9 },
+      ],
+    });
+    const calls: { name: string; params: Record<string, unknown> }[] = [];
+    const fakeDispatch: Dispatch = async (name, params) => {
+      calls.push({ name, params: params as Record<string, unknown> });
+      return { ok: true, result: {} };
+    };
+
+    const ok = await useAiPanelStore.getState().applyDetectedScale(fakeDispatch);
+    assert.equal(ok, true);
+    const setCall = calls.find((c) => c.name === "measure.setScale");
+    assert.ok(setCall);
+    assert.equal(setCall.params.docId, "doc-scale-1");
+    assert.equal(setCall.params.page, 1);
+    assert.equal(setCall.params.pointsDistance, 72);
+    assert.equal(setCall.params.realDistance, 4);
+    assert.equal(setCall.params.unit, "foot");
+    assert.equal(setCall.params.name, `1/4" = 1'-0"`);
+    assert.equal(useAiPanelStore.getState().entries.slice(-1)[0]?.kind, "status");
+
+    const applied = useAiPanelStore.getState().applyLegendProposalsToMyTools([0]);
+    assert.equal(applied.added, 1);
+    assert.equal(useAiPanelStore.getState().entries.slice(-1)[0]?.kind, "status");
+
+    const md = formatTranscriptMarkdown(useAiPanelStore.getState().entries);
+    assert.match(md, /- \*Applied detected scale 1\/4" = 1'-0" to page 2\.\*/);
+
+    // Confirm status entries are excluded from model history sent on next profile turn
+    const histCalls: { name: string; params: Record<string, unknown> }[] = [];
+    useAiPanelStore.setState({ mode: "docExplainer", draft: "Next question" });
+    await useAiPanelStore.getState().send(async (name, params) => {
+      histCalls.push({ name, params: params as Record<string, unknown> });
+      return { ok: true, result: { events: [], stopReason: "end_turn" } };
+    });
+    const sent = histCalls.find((c) => c.name === "ai.runProfile");
+    assert.ok(sent);
+    assert.equal("history" in sent.params, false);
+
+    useAiPanelStore.setState({ lastReconcileMd: "| a | b |", lastBidMd: "| c | d |" });
+    useAiPanelStore.getState().clear();
+    assert.equal(useAiPanelStore.getState().lastReconcileMd, null);
+    assert.equal(useAiPanelStore.getState().lastBidMd, null);
+    assert.equal(useAiPanelStore.getState().activeTab, "takeoff");
+  } finally {
+    useDocumentsStore.setState({ documents: prevDocs.documents, activeDocId: prevDocs.activeDocId });
+    useAiPanelStore.setState({
+      activeTab: prevSt.activeTab,
+      lastReconcileMd: prevSt.lastReconcileMd,
+      lastBidMd: prevSt.lastBidMd,
+      scaleSanity: prevSt.scaleSanity,
+      legendProposals: prevSt.legendProposals,
+      entries: [],
+      mode: ASK_MODE,
+      draft: "",
+      running: false,
+    });
+    (await import("./settingsStore.ts")).useSettingsStore.setState({ settings: prevSettings });
+  }
+});
+
+test("Wave 5 store actions: applyScaleAuditRows, saveAssemblyProposalsToLibrary, autoAssignAssembliesToMarkups, runPreBidQa", async () => {
+  const prevDocs = useDocumentsStore.getState();
+  const prevSt = useAiPanelStore.getState();
+  const { useSettingsStore } = await import("./settingsStore.ts");
+  const { useSceneStore } = await import("./sceneStore.ts");
+  const prevSettings = useSettingsStore.getState().settings;
+  const prevScenes = useSceneStore.getState().scenes;
+  try {
+    reset();
+    useDocumentsStore.setState({
+      documents: [{ id: "doc-w5", path: null, amedPath: null, name: "set.pdf", pageCount: 2, currentPage: 0, schemaVersion: null }],
+      activeDocId: "doc-w5",
+    });
+    useSceneStore.setState({
+      scenes: {
+        ...prevScenes,
+        "doc-w5": {
+          layers: [],
+          activeLayerId: null,
+          selection: [],
+          markups: [
+            {
+              id: "mk-w1",
+              layerId: null,
+              author: "test",
+              createdAt: 1,
+              page: 0,
+              type: "length",
+              subject: "W1 Partition",
+              x1: 0,
+              y1: 0,
+              x2: 100,
+              y2: 0,
+              strokeWidth: 2,
+              strokeOpacity: 1,
+              fillOpacity: 1,
+              lineStyle: "solid",
+              strokeColor: "#1e88e5",
+              fillColor: "#1e88e5",
+            } as never,
+          ],
+        },
+      },
+    });
+    useAiPanelStore.setState({
+      scaleAudit: {
+        rows: [
+          {
+            docId: "doc-w5",
+            page: 0,
+            sheetLabel: "A-101",
+            result: { status: "uncalibrated", declared: [{ raw: `1/4" = 1'-0"`, kind: "arch_imperial", unitsPerPt: 1 / 18, unit: "foot" }], message: "uncalibrated" },
+            applicableScale: { raw: `1/4" = 1'-0"`, kind: "arch_imperial", unitsPerPt: 1 / 18, unit: "foot" },
+          },
+          {
+            docId: "doc-w5",
+            page: 1,
+            sheetLabel: "A-102",
+            result: { status: "nts", declared: [{ raw: "N.T.S.", kind: "nts" }], message: "nts" },
+            applicableScale: null,
+          },
+        ],
+        okCount: 0,
+        actionableCount: 1,
+        uncalibratedNoScaleCount: 0,
+        ntsCount: 1,
+        multiScaleCount: 0,
+      },
+      assemblyProposals: [
+        {
+          id: "wall-type-w1",
+          name: "Wall Type W1 Partition",
+          description: "Test partition",
+          discipline: "Finishes",
+          matchKeywords: ["w1", "partition"],
+          confidence: 0.9,
+          components: [{ id: "studs", name: "Studs", unit: "ea", formula: "CEIL(Length / 1.3333)" }],
+        },
+      ],
+    });
+
+    const scaleCalls: { name: string; params: Record<string, unknown> }[] = [];
+    const scaleRes = await useAiPanelStore.getState().applyScaleAuditRows(undefined, async (name, params) => {
+      scaleCalls.push({ name, params: params as Record<string, unknown> });
+      return { ok: true, result: {} };
+    });
+    assert.deepEqual(scaleRes, { applied: 1, failed: 0 });
+    assert.equal(scaleCalls[0]!.name, "measure.setScale");
+    assert.equal(scaleCalls[0]!.params.page, 0);
+    assert.equal(useAiPanelStore.getState().entries.slice(-1)[0]?.kind, "status");
+
+    const saved = useAiPanelStore.getState().saveAssemblyProposalsToLibrary([0]);
+    assert.deepEqual(saved, { saved: 1, updated: 0 });
+    assert.ok(useSettingsStore.getState().settings.takeoffAssemblies.some((a) => a.id === "wall-type-w1"));
+
+    const assignCalls: { name: string; params: Record<string, unknown> }[] = [];
+    const assignRes = await useAiPanelStore.getState().autoAssignAssembliesToMarkups(async (name, params) => {
+      assignCalls.push({ name, params: params as Record<string, unknown> });
+      return { ok: true, result: {} };
+    });
+    assert.equal(assignRes.assigned, 1);
+    assert.equal(assignCalls[0]!.name, "markup.modify");
+    assert.equal((assignCalls[0]!.params.patch as { assemblyId: string }).assemblyId, "wall-type-w1");
+
+    const qa = await useAiPanelStore.getState().runPreBidQa();
+    assert.ok(qa && qa.counts.critical >= 1);
+    assert.match(useAiPanelStore.getState().preBidQaMd ?? "", /#markup:mk-w1/);
+  } finally {
+    useDocumentsStore.setState({ documents: prevDocs.documents, activeDocId: prevDocs.activeDocId });
+    useSettingsStore.setState({ settings: prevSettings });
+    useSceneStore.setState({ scenes: prevScenes });
+    useAiPanelStore.setState({
+      scaleAudit: prevSt.scaleAudit,
+      assemblyProposals: prevSt.assemblyProposals,
+      preBidQa: prevSt.preBidQa,
+      preBidQaMd: prevSt.preBidQaMd,
+      entries: [],
+      mode: ASK_MODE,
+      draft: "",
+      running: false,
+    });
+  }
+});
+
+test("Wave 6 store actions: revision baseline/impact/CO draft, select/bulk-tag, and legend auto-count placement", async () => {
+  const prevDocs = useDocumentsStore.getState();
+  const prevSt = useAiPanelStore.getState();
+  const { useSceneStore } = await import("./sceneStore.ts");
+  const { useQuantityAuditStore } = await import("./quantityAuditStore.ts");
+  const prevScenes = useSceneStore.getState().scenes;
+  const prevQty = useQuantityAuditStore.getState().byDoc;
+  try {
+    reset();
+    useDocumentsStore.setState({
+      documents: [{ id: "doc-w6", path: null, amedPath: null, name: "rev2.pdf", pageCount: 2, currentPage: 0, schemaVersion: null }],
+      activeDocId: "doc-w6",
+    });
+    const baseMk = {
+      layerId: null,
+      author: "test",
+      createdAt: 1,
+      strokeWidth: 2,
+      strokeOpacity: 1,
+      fillOpacity: 1,
+      strokeColor: "#1e88e5",
+      fillColor: "#1e88e5",
+    };
+    useSceneStore.setState({
+      scenes: {
+        ...prevScenes,
+        "doc-w6": {
+          layers: [],
+          activeLayerId: null,
+          selection: [],
+          markups: [
+            { ...baseMk, id: "mk-a", page: 0, type: "count", subject: "Duplex Outlet", x: 100, y: 100, count: 1, lineStyle: "solid" } as never,
+          ],
+        },
+      },
+    });
+    assert.equal(useAiPanelStore.getState().captureRevisionBaseline("Rev 1"), true);
+    assert.equal(useQuantityAuditStore.getState().ofDoc("doc-w6").length, 1);
+
+    // Add a revision cloud intersecting mk-a and a second outlet
+    useSceneStore.getState().addMarkup("doc-w6", {
+      ...baseMk,
+      id: "cld-asi1",
+      page: 0,
+      type: "rectangle",
+      subject: "Addendum 1",
+      x: 80,
+      y: 80,
+      width: 60,
+      height: 60,
+      lineStyle: "cloud",
+    } as never);
+    useSceneStore.getState().addMarkup("doc-w6", {
+      ...baseMk,
+      id: "mk-b",
+      page: 0,
+      type: "count",
+      subject: "Duplex Outlet",
+      x: 110,
+      y: 110,
+      count: 1,
+      lineStyle: "solid",
+    } as never);
+
+    const report = useAiPanelStore.getState().runRevisionImpactAudit();
+    assert.ok(report && report.impactedMarkups.length === 2);
+    assert.equal(useAiPanelStore.getState().selectImpactedRevisionMarkups(), 2);
+    assert.deepEqual(useSceneStore.getState().scenes["doc-w6"]?.selection, ["mk-a", "mk-b"]);
+
+    useAiPanelStore.getState().draftChangeOrderInChat();
+    assert.equal(useAiPanelStore.getState().activeTab, "chat");
+    assert.match(useAiPanelStore.getState().draft, /Change-Order \/ Addendum Scope Impact Summary/);
+
+    const dispatched: { name: string; params: Record<string, unknown> }[] = [];
+    const tagRes = await useAiPanelStore.getState().bulkTagMarkups(
+      { ids: ["mk-a", "mk-b"], assemblyId: "wall-interior-metal", status: "Approved", layerName: "Electrical" },
+      async (name, params) => {
+        dispatched.push({ name, params: params as Record<string, unknown> });
+        if (name === "layer.create") return { ok: true, result: { id: "lay-elec" } };
+        return { ok: true, result: {} };
+      },
+    );
+    assert.equal(tagRes.updated, 2);
+    assert.ok(dispatched.some((c) => c.name === "layer.create"));
+    assert.ok(dispatched.some((c) => c.name === "layer.assign" && c.params.layerId === "lay-elec"));
+    assert.equal(dispatched.filter((c) => c.name === "markup.modify").length, 2);
+
+    // Legend Auto-Count hit filtering & placement
+    useAiPanelStore.setState({
+      legendCountQueue: [
+        { key: "duplex outlet", symbolName: "Duplex Outlet", code: "E-1", discipline: "Electrical", color: "#f59e0b", sampled: true, templateSymbolId: "sym-e1" },
+      ],
+      legendCountHits: [
+        { id: "h1", docId: "doc-w6", page: 0, score: 0.91, rotation: 0, symbolId: "sym-e1", thumbnail: null, bounds: { minX: 10, minY: 10, maxX: 20, maxY: 20 } },
+        { id: "h2", docId: "doc-w6", page: 0, score: 0.72, rotation: 0, symbolId: "sym-e1", thumbnail: null, bounds: { minX: 30, minY: 30, maxX: 40, maxY: 40 } },
+      ],
+      legendVisionDecisions: { h2: false },
+    });
+    assert.equal(useAiPanelStore.getState().placeLegendAutoCountHits(), 1);
+    assert.equal(useAiPanelStore.getState().legendCountHits.length, 0);
+  } finally {
+    useDocumentsStore.setState({ documents: prevDocs.documents, activeDocId: prevDocs.activeDocId });
+    useSceneStore.setState({ scenes: prevScenes });
+    useQuantityAuditStore.setState({ byDoc: prevQty });
+    useAiPanelStore.setState({
+      revisionImpact: prevSt.revisionImpact,
+      revisionImpactMd: prevSt.revisionImpactMd,
+      legendCountQueue: prevSt.legendCountQueue,
+      legendCountHits: prevSt.legendCountHits,
+      legendVisionDecisions: prevSt.legendVisionDecisions,
+      entries: [],
+      mode: ASK_MODE,
+      draft: "",
+      running: false,
+      activeTab: prevSt.activeTab,
+    });
   }
 });

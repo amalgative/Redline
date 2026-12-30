@@ -16,12 +16,25 @@ if (captureDir) mkdirSync(captureDir, { recursive: true });
 
 const d = await open();
 const { page } = d;
+const waitFrames = (n = 2) =>
+  page.evaluate(
+    (count) =>
+      new Promise((resolve) => {
+        let left = count;
+        const step = () => {
+          if (--left <= 0) resolve();
+          else requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      }),
+    n,
+  );
 await page.setViewportSize({ width: 1440, height: 900 });
-await page.waitForTimeout(700);
+await waitFrames(3);
 
 async function shot(name) {
   if (!captureDir) return;
-  await page.waitForTimeout(180);
+  await waitFrames(2);
   await page.screenshot({ path: join(captureDir, name) });
 }
 
@@ -30,7 +43,7 @@ async function setTheme(preset) {
     const { useSettingsStore } = await import("/src/state/settingsStore.ts");
     useSettingsStore.getState().update((s) => ({ ...s, theme: { ...s.theme, preset: p } }));
   }, preset);
-  await page.waitForTimeout(220);
+  await waitFrames(3);
 }
 
 /* ── 1. Track 1: Forms Tab # Overlay + AcroJS Dry-Run Tester ────────────── */
@@ -38,7 +51,13 @@ d.check(await d.openPanel("Forms"), "Opened Forms panel");
 const tabOverlayBtn = page.locator('[data-testid="forms-tab-order-overlay"]').first();
 await tabOverlayBtn.waitFor({ state: "visible", timeout: 5000 });
 await tabOverlayBtn.click();
-await page.waitForTimeout(150);
+await page
+  .waitForFunction(
+    () => document.querySelector('[data-testid="forms-tab-order-overlay"]')?.getAttribute("aria-pressed") === "true",
+    null,
+    { timeout: 5000 },
+  )
+  .catch(() => {});
 d.check((await tabOverlayBtn.getAttribute("aria-pressed")) === "true", "Tab # overlay toggle activates aria-pressed");
 
 // Check AcroJS Dry-Run Tester via a synthetic selected form field if none present
@@ -49,14 +68,14 @@ await page.evaluate(async () => {
     st.setSelectedName(st.fields[0].name);
   }
 });
-await page.waitForTimeout(220);
+await waitFrames(2);
 const testTrigger = page.locator('[data-testid="form-js-test-trigger"]').first();
 if (await testTrigger.isVisible().catch(() => false)) {
   await d.pickSelect(testTrigger, /Calculate/i);
   await page.locator('[data-testid="form-js-test-input"]').fill("10");
   await page.locator('[data-testid="form-js-test-run"]').click();
-  await page.waitForTimeout(180);
   const testOut = page.locator('[data-testid="form-js-test-out"]').first();
+  await testOut.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
   d.check(await testOut.isVisible(), "AcroJS Dry-Run Tester renders output box");
 } else {
   d.check(true, "No form field selected on blank sample doc — Tab # overlay verified");
@@ -72,13 +91,13 @@ await dlg.waitFor({ state: "visible", timeout: 5000 });
 const dlgText = await dlg.innerText();
 d.check(/PPTX/i.test(dlgText), "Create PDF from Files dialog mentions PPTX support");
 await page.keyboard.press("Escape");
-await page.waitForTimeout(200);
+await dlg.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
 
 await page.evaluate(async () => {
   const { useSceneStore } = await import("/src/state/sceneStore.ts");
   useSceneStore.getState().setActiveTool("editvectors");
 });
-await page.waitForTimeout(450);
+await waitFrames(3);
 await page.evaluate(async () => {
   const { useEditVectorStore } = await import("/src/state/editVectorStore.ts");
   const st = useEditVectorStore.getState();
@@ -98,7 +117,6 @@ await page.evaluate(async () => {
     useEditVectorStore.setState({ vectors: [fake1, fake2], selectedIds: ["probe-vec-1", "probe-vec-2"], selectedId: "probe-vec-1" });
   }
 });
-await page.waitForTimeout(220);
 const alignLeft = page.locator('[data-testid="edit-vectors-align-left"]').first();
 await alignLeft.waitFor({ state: "visible", timeout: 5000 });
 d.check(await alignLeft.isVisible(), "Edit Vectors v3 shows Align Left when >= 2 vectors selected");
@@ -144,18 +162,16 @@ await m3dPanel.locator('[data-testid="model3d-file"]').setInputFiles({
     "utf8",
   ),
 });
-await page.waitForTimeout(800);
 const clashRules = m3dPanel.locator('[data-testid="m3d-clash-rules"]').first();
-await clashRules.waitFor({ state: "visible", timeout: 5000 });
+await clashRules.waitFor({ state: "visible", timeout: 6000 });
 d.check(await clashRules.isVisible(), "3D Model displays discipline-pair clash rules");
 d.check(await m3dPanel.locator('[data-testid="m3d-clash-clearance"]').isVisible(), "3D Model displays clash clearance tolerance input");
 
 await m3dPanel.locator('[data-testid="m3d-clash-btn"]').click();
-await page.waitForTimeout(400);
 const pinsBox = m3dPanel.locator('[data-testid="model3d-pins"]').first();
 await pinsBox.waitFor({ state: "visible", timeout: 5000 });
 await pinsBox.scrollIntoViewIfNeeded();
-await page.waitForTimeout(160);
+await waitFrames(2);
 const pinOverflow = await pinsBox.evaluate((el) => {
   const items = [...el.querySelectorAll(".m3d-pin-item")];
   return items.map((it) => ({ scrollW: it.scrollWidth, clientW: it.clientWidth }));
@@ -171,30 +187,43 @@ await setTheme("dark");
 
 /* ── 4. Track 4: AI QA Mode Switcher + Saved Prompts ────────────────────── */
 d.check(await d.openPanel("AI"), "Opened AI panel");
-await page.locator('[data-testid="ai-spec-toggle"]').click();
-await page.waitForTimeout(180);
+await page.locator('[data-testid="ai-tab-qa"]').click();
+const specToggle = page.locator('[data-testid="ai-spec-toggle"]');
+await specToggle.waitFor({ state: "visible", timeout: 5000 });
 const modeSel = page.locator('[data-testid="ai-spec-mode"]').first();
+if (!(await modeSel.isVisible().catch(() => false))) {
+  await specToggle.click();
+}
 await modeSel.waitFor({ state: "visible", timeout: 5000 });
 await d.pickSelect(modeSel, /Submittal/i);
-await page.waitForTimeout(150);
-d.check(await page.locator('[data-testid="ai-submittal-textarea"]').isVisible(), "Spec vs. Submittal shows submittal textarea");
+const subTa = page.locator('[data-testid="ai-submittal-textarea"]');
+await subTa.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
+d.check(await subTa.isVisible(), "Spec vs. Submittal shows submittal textarea");
 await d.pickSelect(modeSel, /Set Sheet QA/i);
-await page.waitForTimeout(150);
+await waitFrames(2);
 await page.locator('[data-testid="ai-spec-run"]').click();
-await page.waitForTimeout(350);
-d.check(await page.locator('[data-testid="ai-spec-findings"]').isVisible(), "Set Sheet QA renders findings");
+const specFindings = page.locator('[data-testid="ai-spec-findings"]');
+await specFindings.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
+d.check(await specFindings.isVisible(), "Set Sheet QA renders findings");
 
 await page.locator('[data-testid="ai-presets-toggle"]').click();
-await page.waitForTimeout(150);
+const presetNameInput = page.getByLabel("Saved prompt name");
+await presetNameInput.waitFor({ state: "visible", timeout: 5000 });
 // Composer textarea is disabled when AI provider is unconfigured; seed draft via store to test Save Prompt.
 await page.evaluate(async () => {
   const { useAiPanelStore } = await import("/src/state/aiPanelStore.ts");
   useAiPanelStore.getState().setDraft("Check all sheet callouts and missing dimensions.");
 });
-await page.waitForTimeout(120);
-await page.getByLabel("Saved prompt name").fill("Callout Check");
+await waitFrames(2);
+await presetNameInput.fill("Callout Check");
 await page.locator('[data-testid="ai-preset-save"]').click();
-await page.waitForTimeout(180);
+await page
+  .waitForFunction(
+    () => /Callout Check/.test(document.querySelector('[data-testid="ai-presets-list"]')?.textContent ?? ""),
+    null,
+    { timeout: 5000 },
+  )
+  .catch(() => {});
 const presetsText = await page.locator('[data-testid="ai-presets-list"]').innerText();
 d.check(/Callout Check/.test(presetsText), "Saved Prompts list renders newly saved preset");
 await page.locator('[data-testid="ai-presets-list"]').scrollIntoViewIfNeeded();

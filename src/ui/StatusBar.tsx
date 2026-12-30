@@ -296,7 +296,7 @@ export function StatusBar() {
   }, [hasDoc, pageCount, page, calibration, inheritedFromSet, pageSizeLabel, sb]);
 
   return (
-    <footer className="statusbar" aria-label="Status bar" ref={footerRef}>
+    <footer className="statusbar" aria-label={t("sb.statusBarAria")} ref={footerRef}>
       <span
         className="sr-only"
         role="status"
@@ -382,7 +382,7 @@ export function StatusBar() {
           }}
         />
         <Tooltip content="New view of the active document" placement="top">
-          <button className="sb-btn sb-icon" aria-disabled={!hasDoc} aria-label="New view"
+          <button className="sb-btn sb-icon" aria-disabled={!hasDoc} aria-label={t("sb.newViewAria")}
             onClick={() => hasDoc && shell.newView()}>
             <ViewIcon id="addView" />
           </button>
@@ -410,7 +410,7 @@ export function StatusBar() {
         >
           <button
             className={`sb-btn sb-icon${pageViewMode === "continuous" ? " active" : ""}`}
-            aria-label="Page view mode"
+            aria-label={t("sb.pageViewModeAria")}
             aria-pressed={pageViewMode === "continuous"}
             onClick={togglePageViewMode}
           >
@@ -423,7 +423,7 @@ export function StatusBar() {
         >
           <button
             className={`sb-btn sb-icon${sideBySide ? " active" : ""}`}
-            aria-label="Side-by-side pages"
+            aria-label={t("sb.sideBySideAria")}
             aria-pressed={sideBySide}
             aria-disabled={!hasDoc}
             onClick={() => hasDoc && toggleSideBySide()}
@@ -447,7 +447,7 @@ export function StatusBar() {
             type="button"
             data-testid="sb-viewsync-btn"
             className={`sb-btn sb-icon${viewSync !== "off" ? " active" : ""}`}
-            aria-label="Synchronize split views"
+            aria-label={t("sb.syncSplitViewsAria")}
             aria-pressed={viewSync !== "off"}
             aria-disabled={!hasDoc}
             onClick={() => hasDoc && cycleViewSync()}
@@ -469,7 +469,7 @@ export function StatusBar() {
             <button
               type="button"
               className="sb-btn"
-              title="Decrease cover-page offset by 1"
+              title={t("sb.coverOffsetDecTitle")}
               onClick={() => {
                 useViewSyncStore.getState().nudgeOffset(activeDocId, -1);
                 void loadAlignedCompare().then((m) => m.saveCurrentPairOffsets());
@@ -480,7 +480,7 @@ export function StatusBar() {
             <button
               type="button"
               className="sb-btn"
-              title="Reset cover-page offset to 0"
+              title={t("sb.coverOffsetResetTitle")}
               onClick={() => {
                 useViewSyncStore.getState().resetOffsets();
                 void loadAlignedCompare().then((m) => m.saveCurrentPairOffsets());
@@ -491,7 +491,7 @@ export function StatusBar() {
             <button
               type="button"
               className="sb-btn"
-              title="Increase cover-page offset by 1"
+              title={t("sb.coverOffsetIncTitle")}
               onClick={() => {
                 useViewSyncStore.getState().nudgeOffset(activeDocId, 1);
                 void loadAlignedCompare().then((m) => m.saveCurrentPairOffsets());
@@ -502,7 +502,7 @@ export function StatusBar() {
             <button
               type="button"
               className="sb-btn"
-              title="Match current pages across split views"
+              title={t("sb.matchCurrentPagesTitle")}
               onClick={() => {
                 useViewSyncStore.getState().alignFromCurrentPages(useDocumentsStore.getState().documents, activeDocId);
                 void loadAlignedCompare().then((m) => m.saveCurrentPairOffsets());
@@ -518,7 +518,7 @@ export function StatusBar() {
             className="sb-btn sb-caret"
             data-testid="sb-viewsync-menu"
             disabled={!hasDoc}
-            aria-label="View Sync options"
+            aria-label={t("sb.viewSyncOptsAria")}
             aria-haspopup="menu"
             aria-expanded={!!syncMenu}
             onClick={(e) => {
@@ -628,19 +628,19 @@ export function StatusBar() {
           />
         )}
         <Tooltip content="Actual size — zoom to 100% (1:1)" placement="top">
-          <button className="sb-btn sb-icon" aria-disabled={!hasDoc} aria-label="Actual size"
+          <button className="sb-btn sb-icon" aria-disabled={!hasDoc} aria-label={t("sb.actualSizeAria")}
             onClick={() => hasDoc && bus.emit("view:command", "actualSize")}>
             <ViewIcon id="actualSize" />
           </button>
         </Tooltip>
         <Tooltip content="Fit page — zoom so the whole page fits the view" placement="top">
-          <button className="sb-btn sb-icon" aria-disabled={!hasDoc} aria-label="Fit page"
+          <button className="sb-btn sb-icon" aria-disabled={!hasDoc} aria-label={t("sb.fitPageAria")}
             onClick={() => hasDoc && bus.emit("view:command", "fit")}>
             <ViewIcon id="fit" />
           </button>
         </Tooltip>
         <Tooltip content="Fit width — zoom so the page fills the view horizontally" placement="top">
-          <button className="sb-btn sb-icon" aria-disabled={!hasDoc} aria-label="Fit width"
+          <button className="sb-btn sb-icon" aria-disabled={!hasDoc} aria-label={t("sb.fitWidthAria")}
             onClick={() => hasDoc && bus.emit("view:command", "fitWidth")}>
             <ViewIcon id="fitWidth" />
           </button>
@@ -655,13 +655,13 @@ export function StatusBar() {
       {hasDoc && sb.pages && (
         <div className="sb-group sb-pages">
           <Tooltip content="First page" placement="top">
-            <button className="sb-btn" aria-disabled={page <= 0} aria-label="First page"
+            <button className="sb-btn" aria-disabled={page <= 0} aria-label={t("sb.firstPageAria")}
               onClick={() => activeDocId && page > 0 && setCurrentPage(activeDocId, 0)}>
               ⏮
             </button>
           </Tooltip>
           <Tooltip content="Previous page" placement="top">
-            <button className="sb-btn" aria-disabled={page <= 0} aria-label="Previous page"
+            <button className="sb-btn" aria-disabled={page <= 0} aria-label={t("sb.prevPageAria")}
               onClick={() => activeDocId && page > 0 && setCurrentPage(activeDocId, page - 1)}>
               ◀
             </button>
@@ -674,7 +674,7 @@ export function StatusBar() {
                 type="text"
                 autoFocus
                 onFocus={(e) => e.currentTarget.select()}
-                aria-label="Page number or sheet label"
+                aria-label={t("sb.pageNumLabelAria")}
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
                 onKeyDown={(e) => {
@@ -689,7 +689,7 @@ export function StatusBar() {
             <Tooltip content="Page — click to type a number or sheet label" placement="top">
               <button
                 className="sb-item sb-pagelabel sb-editable"
-                aria-label="Page number (click to edit)"
+                aria-label={t("sb.pageNumEditAria")}
                 onClick={() => beginEdit("page", sheetLabel || String(page + 1))}
               >
                 {sheetLabel && sheetLabel !== String(page + 1)
@@ -699,13 +699,13 @@ export function StatusBar() {
             </Tooltip>
           )}
           <Tooltip content="Next page" placement="top">
-            <button className="sb-btn" aria-disabled={page >= pageCount - 1} aria-label="Next page"
+            <button className="sb-btn" aria-disabled={page >= pageCount - 1} aria-label={t("sb.nextPageAria")}
               onClick={() => activeDocId && page < pageCount - 1 && setCurrentPage(activeDocId, page + 1)}>
               ▶
             </button>
           </Tooltip>
           <Tooltip content="Last page" placement="top">
-            <button className="sb-btn" aria-disabled={page >= pageCount - 1} aria-label="Last page"
+            <button className="sb-btn" aria-disabled={page >= pageCount - 1} aria-label={t("sb.lastPageAria")}
               onClick={() => activeDocId && page < pageCount - 1 && setCurrentPage(activeDocId, pageCount - 1)}>
               ⏭
             </button>
@@ -765,7 +765,7 @@ export function StatusBar() {
               type="button"
               className={`sb-btn sb-scale${calibration ? " active" : " sb-scale-off"}`}
               data-testid="sb-scale-btn"
-              aria-label="Page scale — click to change"
+              aria-label={t("sb.pageScaleBtnAria")}
               aria-pressed={!!calibration}
               aria-haspopup="menu"
               aria-expanded={!!scaleMenu}
@@ -789,7 +789,7 @@ export function StatusBar() {
               type="button"
               className="sb-btn sb-caret"
               data-testid="sb-scale-caret"
-              aria-label="Page scale presets"
+              aria-label={t("sb.pageScalePresetsAria")}
               aria-haspopup="menu"
               aria-expanded={!!scaleMenu}
               onClick={(e) => {
@@ -856,7 +856,7 @@ export function StatusBar() {
           max={SLIDER_MAX}
           value={scaleToSlider(scale)}
           disabled={!hasDoc}
-          title="Zoom"
+          title={t("sb.zoomTitle")}
           onChange={(e) => bus.emit("view:setZoom", sliderToScale(Number(e.target.value)))}
         />
         <Tooltip content="Zoom in" placement="top">
@@ -871,7 +871,7 @@ export function StatusBar() {
             type="number"
             autoFocus
             onFocus={(e) => e.currentTarget.select()}
-            aria-label="Zoom percent"
+            aria-label={t("sb.zoomPercentAria")}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
@@ -885,7 +885,7 @@ export function StatusBar() {
             <button
               className="sb-item sb-zoompct sb-editable"
               disabled={!hasDoc}
-              aria-label="Zoom percent (click to edit)"
+              aria-label={t("sb.zoomPercentEditAria")}
               onClick={() => beginEdit("zoom", String(Math.round(scale * 100)))}
             >
               {Math.round(scale * 100)}%
@@ -896,7 +896,7 @@ export function StatusBar() {
           <button
             className="sb-btn sb-caret"
             disabled={!hasDoc}
-            aria-label="Zoom presets"
+            aria-label={t("sb.zoomPresetsAria")}
             aria-haspopup="menu"
             aria-expanded={!!zoomMenu}
             data-testid="sb-zoom-presets"
@@ -945,7 +945,7 @@ export function StatusBar() {
             type="button"
             className={`sb-btn${snapOn || orthoOn || polarOn || otrackOn ? " active" : ""}`}
             data-testid="sb-cad-compact"
-            aria-label="CAD drafting aids"
+            aria-label={t("sb.cadDraftingAidsAria")}
             aria-haspopup="menu"
             aria-expanded={!!cadMenu}
             onClick={(e) => {
@@ -1019,7 +1019,7 @@ export function StatusBar() {
         <Tooltip content={snapSummary(snapKinds)} placement="top">
           <button
             className={`sb-btn sb-icon${snapOn ? " active" : ""}`}
-            aria-label="Snapping"
+            aria-label={t("sb.snappingAria")}
             aria-pressed={snapOn}
             onClick={() => writeSnap(toggleSnap)}
           >
@@ -1029,7 +1029,7 @@ export function StatusBar() {
         <Tooltip content="Choose what to snap to" placement="top">
           <button
             className="sb-btn sb-caret"
-            aria-label="Snap to…"
+            aria-label={t("sb.snapToAria")}
             aria-haspopup="menu"
             aria-expanded={!!snapMenu}
             onClick={(e) => {
@@ -1059,7 +1059,7 @@ export function StatusBar() {
             type="button"
             className={`sb-btn${orthoOn ? " active" : ""}`}
             data-testid="sb-ortho-toggle"
-            aria-label="Ortho mode"
+            aria-label={t("sb.orthoModeAria")}
             aria-pressed={orthoOn}
             onClick={() =>
               useSettingsStore.getState().update((s) => ({
@@ -1076,7 +1076,7 @@ export function StatusBar() {
             type="button"
             className={`sb-btn${polarOn ? " active" : ""}`}
             data-testid="sb-polar-toggle"
-            aria-label="Polar tracking"
+            aria-label={t("sb.polarTrackingAria")}
             aria-pressed={polarOn}
             onClick={() =>
               useSettingsStore.getState().update((s) => ({
@@ -1092,7 +1092,7 @@ export function StatusBar() {
           <button
             type="button"
             className="sb-btn sb-caret"
-            aria-label="Polar increment…"
+            aria-label={t("sb.polarIncAria")}
             aria-haspopup="menu"
             aria-expanded={!!polarMenu}
             onClick={(e) => {
@@ -1108,7 +1108,7 @@ export function StatusBar() {
             type="button"
             className={`sb-btn${otrackOn ? " active" : ""}`}
             data-testid="sb-otrack-toggle"
-            aria-label="Ortho Track"
+            aria-label={t("sb.otrackAria")}
             aria-pressed={otrackOn}
             onClick={() =>
               useSettingsStore.getState().update((s) => ({
@@ -1160,7 +1160,7 @@ export function StatusBar() {
           <button
             type="button"
             className="sb-toggle"
-            aria-label="Stop OCR keeping completed pages"
+            aria-label={t("sb.stopOcrAria")}
             onClick={() => useOcrQueueStore.getState().cancelKeepingCompleted()}
           >
             ■

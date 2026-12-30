@@ -1849,9 +1849,9 @@ export function MarkupsListPanel() {
             className="mk-search-input"
             type="text"
             autoFocus
-            placeholder="Search markups…"
+            placeholder={tr("mklist.searchPlaceholder")}
             value={search}
-            aria-label="Search markups"
+            aria-label={tr("mklist.searchAria")}
             onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Escape") {
@@ -1863,8 +1863,8 @@ export function MarkupsListPanel() {
           {search && (
             <button
               className="mk-search-clear"
-              aria-label="Clear search"
-              title="Clear"
+              aria-label={tr("mklist.clearSearchAria")}
+              title={tr("mklist.clearTitle")}
               onClick={() => {
                 setSearch("");
                 searchRef.current?.focus();
@@ -2039,7 +2039,7 @@ export function MarkupsListPanel() {
             <input
               type="text"
               className="pnl-inp"
-              aria-label="Column name"
+              aria-label={tr("mklist.colNameAria")}
               value={editColDraft.name}
               onChange={(e) => setEditColDraft((d) => ({ ...d, name: e.target.value }))}
             />
@@ -2048,8 +2048,8 @@ export function MarkupsListPanel() {
                 <input
                   type="text"
                   className="pnl-inp"
-                  aria-label="Column formula"
-                  placeholder="Formula (e.g. area * 12)"
+                  aria-label={tr("mklist.colFormulaAria")}
+                  placeholder={tr("mklist.colFormulaPlaceholder")}
                   value={editColDraft.formula}
                   onChange={(e) => setEditColDraft((d) => ({ ...d, formula: e.target.value }))}
                 />
@@ -2078,8 +2078,8 @@ export function MarkupsListPanel() {
                 <input
                   type="text"
                   className="pnl-inp"
-                  aria-label="Column unit"
-                  placeholder="Unit"
+                  aria-label={tr("mklist.colUnitAria")}
+                  placeholder={tr("mklist.colUnitPlaceholder")}
                   value={editColDraft.unit}
                   onChange={(e) => setEditColDraft((d) => ({ ...d, unit: e.target.value }))}
                 />
@@ -2088,7 +2088,7 @@ export function MarkupsListPanel() {
                   min={0}
                   max={6}
                   className="pnl-inp dlg-num-xs"
-                  aria-label="Decimals"
+                  aria-label={tr("mklist.decimalsAria")}
                   value={editColDraft.decimals}
                   onChange={(e) => setEditColDraft((d) => ({ ...d, decimals: e.target.value }))}
                 />
@@ -2148,7 +2148,7 @@ export function MarkupsListPanel() {
           </div>
         );
       })()}
-      <div className="mk-chip-bar" data-testid="mk-status-chips" role="group" aria-label="Status filters">
+      <div className="mk-chip-bar" data-testid="mk-status-chips" role="group" aria-label={tr("mklist.statusFiltersAria")}>
         {(
           [
             ["all", "All", !statusFilter && !uncheckedOnly && !measurementsOnly && !currentPageOnly],
@@ -2247,7 +2247,7 @@ export function MarkupsListPanel() {
                 <Tooltip content={groupCol ? `Grouped by ${groupCol.label} — click to change` : "Group by"} placement="bottom">
                   <button
                     className={`mk-search-btn${groupCol ? " active" : ""}`}
-                    aria-label="Group by"
+                    aria-label={tr("mklist.groupByAria")}
                     aria-haspopup="menu"
                     aria-expanded={!!groupMenu}
                     aria-description={groupCol ? `Grouped by ${groupCol.label}` : undefined}
@@ -2261,7 +2261,7 @@ export function MarkupsListPanel() {
                 <Tooltip content={searchOpen ? "Close search" : "Search markups"} placement="bottom">
                   <button
                     className={`mk-search-btn${searchOpen ? " active" : ""}`}
-                    aria-label="Search markups"
+                    aria-label={tr("mklist.searchAria")}
                     aria-pressed={searchOpen}
                     onClick={() =>
                       setSearchOpen((o) => {
@@ -2280,9 +2280,9 @@ export function MarkupsListPanel() {
                   type="button"
                   className={`mk-search-btn mk-search-btn--text${bomOpen ? " active" : ""}`}
                   data-testid="markups-bom-toggle"
-                  aria-label="Assembly BOM and Quantity Delta"
+                  aria-label={tr("mklist.bomDeltaAria")}
                   aria-pressed={bomOpen}
-                  title="Assembly BOM & Revision Quantity Delta"
+                  title={tr("mklist.bomDeltaTitle")}
                   onClick={() => setBomOpen((o) => !o)}
                 >
                   {tr("markups.bom")}
@@ -2292,7 +2292,7 @@ export function MarkupsListPanel() {
                     type="button"
                     className="mk-search-btn mk-search-btn--text"
                     data-testid="markup-focus-3d-btn"
-                    title="Focus linked element or pin in the 3D Model panel"
+                    title={tr("mklist.focus3dTitle")}
                     onClick={() => focusLinked3D(selFocus3d)}
                   >
                     3D
@@ -2358,7 +2358,7 @@ export function MarkupsListPanel() {
                     onPointerDown={handleColResizeDown}
                     onDoubleClick={handleColResizeDblClick}
                     onClick={stopColResizeClick}
-                    title="Drag to resize column · double-click to reset"
+                    title={tr("mklist.resizeColTitle")}
                   />
                 </th>
               );
@@ -2582,7 +2582,7 @@ export function MarkupsListPanel() {
                     <textarea
                       autoFocus
                       className="pnl-inp pnl-textarea"
-                      aria-label="Reply"
+                      aria-label={tr("mklist.replyAria")}
                       value={composer.text}
                       rows={3}
                       onClick={(ev) => ev.stopPropagation()}
@@ -2659,16 +2659,16 @@ export function MarkupsListPanel() {
           <input
             type="text"
             className="pnl-inp"
-            placeholder="Subject…"
-            aria-label="Batch subject"
+            placeholder={tr("mklist.batchSubjectPlaceholder")}
+            aria-label={tr("mklist.batchSubjectAria")}
             value={batchSubject}
             onChange={(e) => setBatchSubject(e.target.value)}
           />
           <input
             type="text"
             className="pnl-inp"
-            placeholder="Cost Code…"
-            aria-label="Batch cost code"
+            placeholder={tr("mklist.costCodePlaceholder")}
+            aria-label={tr("mklist.batchCostCodeAria")}
             value={batchCostCode}
             onChange={(e) => setBatchCostCode(e.target.value)}
           />
@@ -2677,7 +2677,7 @@ export function MarkupsListPanel() {
             className="pnl-inp"
             data-testid="mk-batch-assignee"
             placeholder="@Assignee…"
-            aria-label="Batch punch assignee"
+            aria-label={tr("mklist.batchAssigneeAria")}
             value={batchAssignee}
             onChange={(e) => setBatchAssignee(e.target.value)}
           />
@@ -2734,8 +2734,8 @@ export function MarkupsListPanel() {
                   type="text"
                   className="pnl-inp"
                   data-testid="mk-batch-custom-val"
-                  placeholder="Value…"
-                  aria-label="Batch custom field value"
+                  placeholder={tr("mklist.valuePlaceholder")}
+                  aria-label={tr("mklist.batchCustomValAria")}
                   value={batchCustomVal}
                   onChange={(e) => setBatchCustomVal(e.target.value)}
                 />
@@ -2744,7 +2744,7 @@ export function MarkupsListPanel() {
           )}
           <span
             data-testid="mk-batch-stroke-color"
-            title="Apply stroke color to selected unlocked markups"
+            title={tr("mklist.applyStrokeTitle")}
             style={{ display: "inline-flex" }}
           >
             <ColorField
@@ -2763,7 +2763,7 @@ export function MarkupsListPanel() {
           </span>
           <span
             data-testid="mk-batch-fill-color"
-            title="Apply fill color to selected unlocked markups"
+            title={tr("mklist.applyFillTitle")}
             style={{ display: "inline-flex" }}
           >
             <ColorField
@@ -2804,7 +2804,7 @@ export function MarkupsListPanel() {
             type="button"
             className="tool"
             data-testid="mk-batch-check"
-            title="Check selected unlocked markups"
+            title={tr("mklist.checkSelectedTitle")}
             onClick={() => {
               const lm = layerMap(scene.layers);
               const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
@@ -2817,7 +2817,7 @@ export function MarkupsListPanel() {
             type="button"
             className="tool"
             data-testid="mk-batch-uncheck"
-            title="Uncheck selected unlocked markups"
+            title={tr("mklist.uncheckSelectedTitle")}
             onClick={() => {
               const lm = layerMap(scene.layers);
               const unlocked = markups.filter((m) => selected.has(m.id) && !effectiveLocked(m, lm));
@@ -2830,7 +2830,7 @@ export function MarkupsListPanel() {
             type="button"
             className="pnl-btn2 pnl-btn2--sm"
             data-testid="mk-batch-copy-tsv"
-            title="Copy selected rows as tab-separated values (Ctrl+Shift+C)"
+            title={tr("mklist.copyTsvTitle")}
             onClick={copySelectedAsTsv}
           >
             {tr("markups.copyTsv")}
@@ -3114,7 +3114,7 @@ export function MarkupsListPanel() {
                   max={100}
                   step="0.5"
                   className="pnl-inp dlg-num-xs"
-                  aria-label="Overhead percentage"
+                  aria-label={tr("mklist.overheadPctAria")}
                   value={bidOverheadPct}
                   onChange={(e) => setBidOverheadPct(Number(e.target.value) || 0)}
                 />
@@ -3127,7 +3127,7 @@ export function MarkupsListPanel() {
                   max={100}
                   step="0.5"
                   className="pnl-inp dlg-num-xs"
-                  aria-label="Profit percentage"
+                  aria-label={tr("mklist.profitPctAria")}
                   value={bidProfitPct}
                   onChange={(e) => setBidProfitPct(Number(e.target.value) || 0)}
                 />
@@ -3140,7 +3140,7 @@ export function MarkupsListPanel() {
                   max={50}
                   step="0.25"
                   className="pnl-inp dlg-num-xs"
-                  aria-label="Tax percentage"
+                  aria-label={tr("mklist.taxPctAria")}
                   value={bidTaxPct}
                   onChange={(e) => setBidTaxPct(Number(e.target.value) || 0)}
                 />

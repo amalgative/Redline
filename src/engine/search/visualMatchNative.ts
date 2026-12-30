@@ -58,3 +58,54 @@ export async function tryNativeMatchTemplate(
     return null;
   }
 }
+
+/**
+ * Attempt native Rust batch multi-template visual match on one page raster.
+ * Shares the coarse pyramid and runs templates in parallel across Rust threads.
+ */
+export async function tryNativeMatchTemplatesBatch(
+  image: Gray,
+  templates: readonly Gray[],
+  opts: MatchOptions,
+): Promise<Match[][] | null> {
+  if (!hasTauri()) return null;
+  if (templates.length === 0) return [];
+  if (image.width * image.height > MAX_NATIVE_PIXELS) return null;
+  if (image.width <= 0 || image.height <= 0) return templates.map(() => []);
+  try {
+    const imgBytes = new Uint8Array(image.data.buffer, image.data.byteOffset, image.data.byteLength);
+    let totalBytes = imgBytes.length;
+    const tplSpecs: { width: number; height: number; byteLen: number }[] = [];
+    for (const t of templates) {
+      totalBytes += t.data.byteLength;
+      tplSpecs.push({ width: t.width, height: t.height, byteLen: t.data.byteLength });
+    }
+    const payload = new Uint8Array(totalBytes);
+    payload.set(imgBytes, 0);
+    let offset = imgBytes.length;
+    for (const t of templates) {
+      const tb = new Uint8Array(t.data.buffer, t.data.byteOffset, t.data.byteLength);
+      payload.set(tb, offset);
+      offset += tb.length;
+    }
+    return await invoke<Match[][]>("search_visual_match_batch", payload, {
+      headers: {
+        "x-opts": JSON.stringify({
+          imgWidth: image.width,
+          imgHeight: image.height,
+          imgByteLen: imgBytes.length,
+          templates: tplSpecs,
+          options: {
+            sensitivity: opts.sensitivity,
+            rotations: opts.rotations,
+            coarse: opts.coarse ?? null,
+            limit: opts.limit ?? null,
+            maxCandidates: opts.maxCandidates ?? null,
+          },
+        }),
+      },
+    });
+  } catch {
+    return null;
+  }
+}

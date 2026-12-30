@@ -89,6 +89,11 @@ const SYSTEM = ["/usr/lib/", "/System/Library/"];
  * `x86_64-apple-darwin` cross-build from a native arm64 one.
  */
 function triple() {
+  const idx = process.argv.indexOf("--target");
+  const fromArg = idx >= 0 ? (process.argv[idx + 1] ?? "").trim() : "";
+  const fromEnv = (process.env.AMED_TARGET_TRIPLE ?? "").trim();
+  if (fromArg) return fromArg;
+  if (fromEnv) return fromEnv;
   const out = execFileSync("rustc", ["-vV"], { encoding: "utf8" });
   const m = /^host:\s*(\S+)$/m.exec(out);
   if (!m) throw new Error("rustc -vV did not report a host triple");

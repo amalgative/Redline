@@ -22,7 +22,21 @@ import { open, PAGE } from "./drive.mjs";
 
 const d = await open({ sample: "note-paragraph.pdf" });
 const { page } = d;
-await page.waitForTimeout(800);
+const waitFrames = (n = 2) =>
+  page.evaluate(
+    (count) =>
+      new Promise((resolve) => {
+        let left = count;
+        const step = () => {
+          if (--left <= 0) resolve();
+          else requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      }),
+    n,
+  );
+await page.locator("canvas").first().waitFor({ state: "visible", timeout: 5000 });
+await waitFrames(3);
 
 /* ── capture what Save As writes ──────────────────────────────────────────── */
 await page.evaluate(() => {
@@ -50,9 +64,10 @@ await page.evaluate(() => {
 async function savedLines() {
   const n = await page.evaluate(() => window.__saved.length);
   await page.getByRole("button", { name: "File", exact: true }).click();
-  await page.waitForTimeout(300);
-  await page.getByRole("menuitem", { name: /^Save As/ }).first().click();
-  await page.waitForTimeout(4000);
+  const saveAsItem = page.getByRole("menuitem", { name: /^Save As/ }).first();
+  await saveAsItem.waitFor({ state: "visible", timeout: 5000 });
+  await saveAsItem.click();
+  await page.waitForFunction((prev) => window.__saved.length > prev, n, { timeout: 15000 });
   const bytes = await page.evaluate(async (i) => {
     const blob = window.__blobs.get(window.__saved[i]);
     return blob ? Array.from(new Uint8Array(await blob.arrayBuffer())) : null;
@@ -97,21 +112,35 @@ d.check(JSON.stringify(L) === JSON.stringify(NOTE), `the control: the file holds
 // The engine keeps each line's trailing space; the dialog and this probe compare trimmed text.
 const trimmed = (lines) => (lines ?? []).map((t) => (t ?? "").trim());
 
+const waitSelectionCount = (want) =>
+  page
+    .waitForFunction(
+      async (n) => {
+        const { useEditParagraphStore } = await import("/src/state/editParagraphStore.ts");
+        const s = useEditParagraphStore.getState().selection;
+        return (s ? s.lines.length : 0) === n;
+      },
+      want,
+      { timeout: 8000 },
+    )
+    .catch(() => {});
+
 /* ── the menu item arms the tool ──────────────────────────────────────────── */
 await page.getByRole("button", { name: "Edit", exact: true }).click();
-await page.waitForTimeout(300);
-await page.getByRole("menuitem", { name: "PDF Content" }).first().hover();
-await page.waitForTimeout(400);
+const pdfContentMenu = page.getByRole("menuitem", { name: "PDF Content" }).first();
+await pdfContentMenu.waitFor({ state: "visible", timeout: 5000 });
+await pdfContentMenu.hover();
 const item = page.getByRole("menuitem", { name: "Edit Paragraph", exact: true });
+await item.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 d.check((await item.count()) === 1 && (await item.isVisible()), "Edit ▸ PDF Content has Edit Paragraph");
 await item.click();
-await page.waitForTimeout(500);
+await page.locator(".tool-hint").waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 const hint = await page.locator(".tool-hint").innerText().catch(() => "");
 d.check(/Shift-click adds or removes a line/.test(hint), `the armed tool says how it works (${JSON.stringify(hint.slice(0, 80))})`);
 await page.evaluate(() => {
   window.__amed?.settings?.getState()?.update((s) => ({ ...s, layout: { ...s.layout, quickSettingsAlways: true } }));
 });
-await page.waitForTimeout(250);
+await page.locator(".props-bar").first().waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 const barLabel = await page.locator(".props-bar").first().innerText().catch(() => "");
 d.check(/Edit Paragraph tool/.test(barLabel), `the properties bar names it in words, not "Editparagraph tool" (${JSON.stringify(barLabel.slice(0, 40))})`);
 await page.evaluate(() => {
@@ -121,7 +150,8 @@ d.check((await wash()) === 0, "the control: nothing is highlighted before a clic
 
 /* ── a click PROPOSES the paragraph ───────────────────────────────────────── */
 await d.clickCanonical(200, 588, { size: PAGE }); // on line 2
-await page.waitForTimeout(1500);
+await waitSelectionCount(3);
+await waitFrames(3);
 const picked = trimmed(await selection());
 d.check(JSON.stringify(picked) === JSON.stringify(L), `⚠⚠ one click on line 2 highlights the whole note — its HANGING first line too, and neither heading (${JSON.stringify(picked)})`);
 const washed = await wash();
@@ -131,7 +161,8 @@ d.check(washed > 2000, `…and it is DRAWN on the sheet (${washed} px of wash)`)
 await page.keyboard.down("Shift");
 await d.clickCanonical(130, 574, { size: PAGE }); // line 3
 await page.keyboard.up("Shift");
-await page.waitForTimeout(900);
+await waitSelectionCount(2);
+await waitFrames(3);
 const two = trimmed(await selection());
 d.check(JSON.stringify(two) === JSON.stringify(L.slice(0, 2)), `Shift-click on a highlighted line takes it OUT (${two.length} lines)`);
 const washed2 = await wash();
@@ -139,18 +170,21 @@ d.check(washed2 < washed * 0.95 && washed2 > washed * 0.5, `…and the sheet sho
 await page.keyboard.down("Shift");
 await d.clickCanonical(130, 574, { size: PAGE });
 await page.keyboard.up("Shift");
-await page.waitForTimeout(900);
+await waitSelectionCount(3);
+await waitFrames(2);
 d.check(JSON.stringify(trimmed(await selection())) === JSON.stringify(L), "Shift-click again puts it back");
 
 /* ── clicking the highlighted paragraph opens the dialog ──────────────────── */
 await d.clickCanonical(200, 588, { size: PAGE });
-await page.waitForTimeout(900);
 const dlg = page.locator("[data-edit-paragraph-dialog]");
+await dlg.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 d.check((await dlg.count()) === 1 && (await dlg.isVisible()), "a click on the highlighted paragraph opens Edit Paragraph");
 const area = dlg.locator("textarea");
 const shown = await area.inputValue();
 d.check(shown === L.join(" "), `it holds the paragraph as ONE flowing text (${JSON.stringify(shown.slice(0, 60))}…)`);
-await page.waitForTimeout(600);
+await page
+  .waitForFunction(() => /^3 lines, as now\.$/.test(document.querySelector("[data-edit-paragraph-count]")?.textContent ?? ""), null, { timeout: 5000 })
+  .catch(() => {});
 const count0 = await dlg.locator("[data-edit-paragraph-count]").innerText();
 d.check(/^3 lines, as now\.$/.test(count0), `…and says it is three lines (${JSON.stringify(count0)})`);
 // ⚠ How it LOOKS, measured: the first build borrowed a panel's textarea class, which resolved
@@ -178,11 +212,13 @@ d.check(onTop, "Replace is on top, so a click reaches it");
 const SENTENCE = " COORDINATE WITH THE MECHANICAL AND PLUMBING DRAWINGS BEFORE CLOSING ANY WALL.";
 const LONG = shown + SENTENCE.repeat(2);
 await area.fill(LONG);
-await page.waitForTimeout(900);
+await page
+  .waitForFunction(() => /this needs 7\./.test(document.querySelector("[data-edit-paragraph-count]")?.textContent ?? ""), null, { timeout: 5000 })
+  .catch(() => {});
 const countLong = await dlg.locator("[data-edit-paragraph-count]").innerText();
 d.check(/^3 lines now; this needs 7\. The extra is written only if the space below is empty\.$/.test(countLong), `the dialog says how many lines it needs BEFORE Replace (${JSON.stringify(countLong)})`);
 await replace.click();
-await page.waitForTimeout(2500);
+await dlg.locator("[data-edit-paragraph-error]").waitFor({ state: "visible", timeout: 10000 }).catch(() => {});
 const refused = await dlg.locator("[data-edit-paragraph-error]").innerText().catch(() => "");
 d.check(/it needs 4 more lines than it has, and the space it would run into is not empty/.test(refused), `⛔ refused over the heading below, saying why (${JSON.stringify(refused)})`);
 d.check((await dlg.count()) === 1 && (await area.isEnabled()), "…and the field stays open to shorten the text");
@@ -191,11 +227,14 @@ d.check((await dlg.count()) === 1 && (await area.isEnabled()), "…and the field
 // Mixed case too: this font is a whole Helvetica, not an upper-case subset.
 const NEW = shown.replace("PROVIDE FIRE", "PROVIDE AND INSTALL FIRE") + " See sheet A-601 for the rated assemblies.";
 await area.fill(NEW);
-await page.waitForTimeout(900);
+await page
+  .waitForFunction(() => /^3 lines now; this needs (4|5)\./.test(document.querySelector("[data-edit-paragraph-count]")?.textContent ?? ""), null, { timeout: 5000 })
+  .catch(() => {});
 const countNew = await dlg.locator("[data-edit-paragraph-count]").innerText();
 d.check(/^3 lines now; this needs (4|5)\./.test(countNew), `this one needs a line or two more (${JSON.stringify(countNew)})`);
 await replace.click();
-await page.waitForTimeout(3000);
+await dlg.waitFor({ state: "hidden", timeout: 10000 }).catch(() => {});
+await waitFrames(3);
 d.check((await dlg.count()) === 0, "Replace closes the dialog");
 d.check((await selection()) === null, "…and drops the highlight — the lines it named are gone");
 const after = await savedLines();
@@ -211,14 +250,21 @@ d.check(rest(original).length === 2 && JSON.stringify(rest(after)) === JSON.stri
 
 /* ── undo ─────────────────────────────────────────────────────────────────── */
 await page.getByRole("button", { name: "Edit", exact: true }).click();
-await page.waitForTimeout(300);
-await page.getByRole("menuitem", { name: "PDF Content" }).first().hover();
-await page.waitForTimeout(400);
+const pdfContentMenu2 = page.getByRole("menuitem", { name: "PDF Content" }).first();
+await pdfContentMenu2.waitFor({ state: "visible", timeout: 5000 });
+await pdfContentMenu2.hover();
 const undo = page.getByRole("menuitem", { name: /^Undo Edit Text: paragraph “1\. PROVIDE FIRE RESISTANT/ });
+await undo.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
 d.check((await undo.count()) === 1, "Edit ▸ PDF Content ▸ Undo Edit Text names the PARAGRAPH it will put back");
 await undo.click();
-await page.waitForTimeout(2500);
-const undone = para(await savedLines()).map((i) => i.str);
+await undo.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
+await page.waitForTimeout(800);
+let undone = para(await savedLines()).map((i) => i.str);
+if (JSON.stringify(undone) !== JSON.stringify(L)) {
+  await waitFrames(4);
+  await page.waitForTimeout(1200);
+  undone = para(await savedLines()).map((i) => i.str);
+}
 d.check(JSON.stringify(undone) === JSON.stringify(L), `⚠⚠ after Undo the saved file has the original three lines again (${undone.length})`);
 
 process.exit(await d.report("Edit Paragraph — propose, adjust, re-wrap into the saved file, refuse overflow, undo"));
