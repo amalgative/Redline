@@ -472,7 +472,13 @@ test("⚠ Linux Arch packaging script builds valid .pkg.tar.zst for x86_64 and a
   assert.ok(existsSync(flatpakScript));
   const macosWorkflow = readFileSync(join(repoRoot, ".github", "workflows", "macos.yml"), "utf8");
   assert.match(macosWorkflow, /restore-keys:\s*ocr-sidecar-macos-/);
-  assert.match(macosWorkflow, /-DDISABLED_LEGACY_ENGINE=ON/);
+  assert.doesNotMatch(
+    macosWorkflow,
+    /-DDISABLED_LEGACY_ENGINE=ON/,
+    "Tesseract 5.5.2 fails to compile equationdetect.cpp/docqual.cpp when DISABLED_LEGACY_ENGINE=ON",
+  );
+  assert.match(macosWorkflow, /DanBloomberg\/leptonica\/archive\/refs\/tags\/1\.87\.0\.tar\.gz/);
+  assert.match(macosWorkflow, /-DLeptonica_DIR=\/usr\/local\/lib\/cmake\/leptonica/);
   const webDeployWorkflow = readFileSync(join(repoRoot, ".github", "workflows", "web-deploy.yml"), "utf8");
   assert.match(webDeployWorkflow, /build-repo-site\.sh[^\n]*dist\/repos/);
 

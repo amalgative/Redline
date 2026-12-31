@@ -88,24 +88,36 @@ jobs:
           if [ "${{ matrix.arch }}" = "aarch64" ]; then
             brew install tesseract
           else
-            # Homebrew discontinued x86_64 Sequoia bottles for tesseract/icu4c/pango/cairo;
-            # use leptonica's prebuilt Intel bottle and compile tesseract runtime-only (no training tools).
-            brew install leptonica
+            # Homebrew discontinued x86_64 Sequoia bottles and `brew install leptonica`
+            # triggers a 40-minute source rebuild of cmake/openjpeg; build Leptonica 1.87.0
+            # and Tesseract 5.5.2 directly against the runner's pre-installed /usr/local libs.
             command -v cmake >/dev/null 2>&1 || brew install cmake
             command -v pkg-config >/dev/null 2>&1 || brew install pkgconf
+            curl -fsSL https://github.com/DanBloomberg/leptonica/archive/refs/tags/1.87.0.tar.gz -o "$RUNNER_TEMP/leptonica.tar.gz"
+            tar -xzf "$RUNNER_TEMP/leptonica.tar.gz" -C "$RUNNER_TEMP"
+            cmake -S "$RUNNER_TEMP/leptonica-1.87.0" -B "$RUNNER_TEMP/leptonica-build" \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+              -DCMAKE_INSTALL_PREFIX=/usr/local \
+              -DCMAKE_INSTALL_RPATH=/usr/local/lib \
+              -DBUILD_SHARED_LIBS=ON \
+              -DBUILD_PROG=OFF \
+              -DENABLE_OPENJPEG=OFF
+            cmake --build "$RUNNER_TEMP/leptonica-build" -j"$(sysctl -n hw.ncpu)"
+            sudo cmake --install "$RUNNER_TEMP/leptonica-build"
             curl -fsSL https://github.com/tesseract-ocr/tesseract/archive/refs/tags/5.5.2.tar.gz -o "$RUNNER_TEMP/tesseract.tar.gz"
             tar -xzf "$RUNNER_TEMP/tesseract.tar.gz" -C "$RUNNER_TEMP"
-            PKG_CONFIG_PATH="/usr/local/lib/pkgconfig:/usr/local/opt/leptonica/lib/pkgconfig:${PKG_CONFIG_PATH:-}" \
+            PKG_CONFIG_PATH="/usr/local/lib/pkgconfig:${PKG_CONFIG_PATH:-}" \
             cmake -S "$RUNNER_TEMP/tesseract-5.5.2" -B "$RUNNER_TEMP/tesseract-build" \
               -DCMAKE_BUILD_TYPE=Release \
               -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
               -DCMAKE_INSTALL_PREFIX=/usr/local \
               -DCMAKE_INSTALL_RPATH=/usr/local/lib \
+              -DLeptonica_DIR=/usr/local/lib/cmake/leptonica \
               -DBUILD_TRAINING_TOOLS=OFF \
               -DBUILD_TESTS=OFF \
               -DDISABLE_ARCHIVE=ON \
               -DDISABLE_CURL=ON \
-              -DDISABLED_LEGACY_ENGINE=ON \
               -DENABLE_LTO=OFF \
               -DOPENMP_BUILD=OFF
             cmake --build "$RUNNER_TEMP/tesseract-build" -j"$(sysctl -n hw.ncpu)"
