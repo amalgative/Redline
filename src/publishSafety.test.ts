@@ -479,6 +479,10 @@ test("⚠ Linux Arch packaging script builds valid .pkg.tar.zst for x86_64 and a
   );
   assert.match(macosWorkflow, /DanBloomberg\/leptonica\/archive\/refs\/tags\/1\.87\.0\.tar\.gz/);
   assert.match(macosWorkflow, /-DLeptonica_DIR=\/usr\/local\/lib\/cmake\/leptonica/);
+  assert.match(macosWorkflow, /rm -rf "src-tauri\/target\/\$\{\{ matrix\.target \}\}\/release\/bundle"/);
+  assert.match(linuxWorkflow, /rm -rf "src-tauri\/target\/\$\{\{ matrix\.target \}\}\/release\/bundle"/);
+  const windowsWorkflow = readFileSync(join(repoRoot, ".github", "workflows", "windows.yml"), "utf8");
+  assert.match(windowsWorkflow, /Remove-Item -Recurse -Force "src-tauri\/target\/\$\{\{ matrix\.target \}\}\/release\/bundle"/);
   const webDeployWorkflow = readFileSync(join(repoRoot, ".github", "workflows", "web-deploy.yml"), "utf8");
   assert.match(webDeployWorkflow, /build-repo-site\.sh[^\n]*dist\/repos/);
 

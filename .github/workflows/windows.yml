@@ -98,6 +98,7 @@ jobs:
             Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
           }
           rustup target add "${{ matrix.target }}"
+          Remove-Item -Recurse -Force "src-tauri/target/${{ matrix.target }}/release/bundle" -ErrorAction SilentlyContinue
           npm run tauri build -- --target "${{ matrix.target }}" --bundles "${{ matrix.bundles }}" --config src-tauri/tauri.ocr.conf.json --config src-tauri/tauri.ocr.windows.conf.json
 
       - name: Install it, and run the INSTALLED sidecar with a stripped PATH

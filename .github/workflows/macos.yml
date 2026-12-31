@@ -153,9 +153,11 @@ jobs:
             unset TAURI_SIGNING_PRIVATE_KEY_PASSWORD
           fi
           rustup target add "${{ matrix.target }}"
+          rm -rf "src-tauri/target/${{ matrix.target }}/release/bundle"
           npm run tauri build -- --target "${{ matrix.target }}" --config src-tauri/tauri.ocr.conf.json --bundles app,dmg
           shopt -s nullglob
           for f in "src-tauri/target/${{ matrix.target }}/release/bundle/macos/"*.app.tar.gz; do
+            case "$f" in *"_${{ matrix.arch }}.app.tar.gz") continue ;; esac
             stem="${f%.app.tar.gz}"
             mv "$f" "${stem}_${{ matrix.arch }}.app.tar.gz"
             if [ -f "${f}.sig" ]; then
