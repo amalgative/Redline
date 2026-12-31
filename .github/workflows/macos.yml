@@ -68,12 +68,14 @@ jobs:
           key: cargo-macos-${{ matrix.arch }}-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}
           restore-keys: cargo-macos-${{ matrix.arch }}-${{ runner.os }}-
 
+      # Running workflow_dispatch on main seeds the default-branch cache inherited by future v* tags.
       - name: Cache staged macOS OCR sidecar
         id: ocr-cache
         uses: actions/cache@v6
         with:
           path: src-tauri/binaries
-          key: ocr-sidecar-macos-${{ matrix.arch }}-5.5.2-v1
+          key: ocr-sidecar-macos-${{ matrix.arch }}-5.5.2-v2
+          restore-keys: ocr-sidecar-macos-${{ matrix.arch }}-
 
       - name: Install Tesseract
         if: steps.ocr-cache.outputs.cache-hit != 'true'
@@ -103,6 +105,8 @@ jobs:
               -DBUILD_TESTS=OFF \
               -DDISABLE_ARCHIVE=ON \
               -DDISABLE_CURL=ON \
+              -DDISABLED_LEGACY_ENGINE=ON \
+              -DENABLE_LTO=OFF \
               -DOPENMP_BUILD=OFF
             cmake --build "$RUNNER_TEMP/tesseract-build" -j"$(sysctl -n hw.ncpu)"
             sudo cmake --install "$RUNNER_TEMP/tesseract-build"

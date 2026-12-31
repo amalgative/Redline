@@ -345,10 +345,12 @@ export function enterHuddle(joined: HuddleSession, who: string, runtime: HuddleR
       },
       onFrame: (frame) => {
         if (frame.t === "chatMessage") {
+          let shouldNotify = false;
           useHuddleStore.setState((st) => {
             const already = st.chat.some((m) => m.id === frame.message.id);
             const fromSelf = !!identity && (frame.message.sender === identity || frame.message.senderName === identity);
             const bumpUnread = !already && !chatVisible && !fromSelf ? 1 : 0;
+            if (bumpUnread) shouldNotify = true;
             return {
               chat: mergeChatMessages(st.chat, [frame.message]),
               chatSupported: true,
@@ -356,6 +358,22 @@ export function enterHuddle(joined: HuddleSession, who: string, runtime: HuddleR
               ...(bumpUnread ? { chatUnread: st.chatUnread + bumpUnread } : {}),
             };
           });
+          if (shouldNotify) {
+            const who = frame.message.senderName || frame.message.sender || "Teammate";
+            void import("../state/notificationsStore").then(({ useNotificationsStore }) => {
+              useNotificationsStore.getState().pushNotification({
+                severity: "info",
+                source: "chat",
+                message: `${who}: ${frame.message.body}`,
+                replyChannel: {
+                  kind: "huddle",
+                  replyToId: frame.message.id,
+                  senderName: who,
+                  placeholder: "Quick reply to Huddle…",
+                },
+              });
+            });
+          }
           return;
         }
         if (frame.t !== "huddleState") return;

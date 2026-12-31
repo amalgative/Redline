@@ -74,7 +74,7 @@ import {
   buildMultiSymbolAutoCountMarkups,
   type AutoCountConfig,
 } from "../engine/search/visualGroup";
-import { AddMarkupsCommand, ModifyMarkupsCommand } from "../engine/commands/markupCommands";
+import { AddMarkupsCommand, DeleteMarkupsCommand, ModifyMarkupsCommand } from "../engine/commands/markupCommands";
 import { history } from "../engine/commands/history";
 import {
   decodeGrayPatch,
@@ -513,8 +513,50 @@ interface AiPanelStore {
   lastAutoTakeoffMarkupIds: string[];
   runGuidedSheetAutoTakeoff: () => Promise<{ discipline: string; summary: string }>;
   undoLastAutoTakeoff: () => void;
+  // ── Wave 16: Batch Set Auto-Takeoff, Partitions, Slip-Sheet Re-Snap & Estimating Bench ──
+  batchTakeoffRunning: boolean;
+  batchTakeoffCancelRequested: boolean;
+  batchTakeoffProgress: { current: number; total: number; currentSheet: string } | null;
+  batchTakeoffDisciplines: import("../engine/measure/guidedSheetTakeoff").SheetDiscipline[];
+  batchTakeoffResults: import("../engine/measure/batchSheetTakeoff").BatchSheetRunEntry[];
+  toggleBatchTakeoffDiscipline: (d: import("../engine/measure/guidedSheetTakeoff").SheetDiscipline) => void;
+  cancelBatchAutoTakeoff: () => void;
+  runBatchSetAutoTakeoff: (opts?: { maxSheets?: number }) => Promise<import("../engine/measure/batchSheetTakeoff").BatchSheetRunEntry[]>;
+  selectBatchSheetMarkups: (page: number) => void;
+  undoBatchSheetTakeoff: (page: number) => void;
+  runInteriorWallPartitionTakeoff: () => Promise<{ created: number; totalLf: number }>;
+  slipSheetBusy: boolean;
+  slipSheetOverlayEnabled: boolean;
+  toggleSlipSheetOverlay: () => void;
+  slipSheetMatches: import("../engine/ai/slipSheetResnap").SlipSheetMatchResult | null;
+  slipSheetResnapItems: import("../engine/ai/slipSheetResnap").ResnapPreviewItem[];
+  runSlipSheetMatchAndResnapPreview: () => Promise<{ matchedSheets: number; resnapCandidates: number }>;
+  applySlipSheetResnap: (markupId?: string) => Promise<number>;
+  exteriorElevationSummaryMd: string | null;
+  electricalSummaryMd: string | null;
+  plumbingSlopeSummaryMd: string | null;
+  runExteriorElevationTakeoff: () => Promise<{ facades: number; cutouts: number; netSqFt: number }>;
+  runElectricalTakeoff: () => Promise<{ devices: number; conduitRuns: number; wireLf: number }>;
+  runPlumbingSlopeTakeoff: () => Promise<{ dwvRuns: number; domesticRuns: number; totalPipeLf: number }>;
+  estimatingBenchOpen: boolean;
+  estimatingBenchTab: "leveling" | "sov" | "pivot";
+  openEstimatingBench: (tab?: "leveling" | "sov" | "pivot") => void;
+  closeEstimatingBench: () => void;
+  setEstimatingBenchTab: (tab: "leveling" | "sov" | "pivot") => void;
   clearTradeResult: (
-    key: "callout" | "scheduleCount" | "mep" | "earthwork" | "structural" | "scheduleFinish" | "carbon6d" | "alternates" | "submittals",
+    key:
+      | "callout"
+      | "scheduleCount"
+      | "mep"
+      | "earthwork"
+      | "structural"
+      | "scheduleFinish"
+      | "carbon6d"
+      | "alternates"
+      | "submittals"
+      | "elevation"
+      | "electrical"
+      | "plumbingSlope",
   ) => void;
   traceVectorAtPoint: (point: { x: number; y: number }, opts?: { appendToSelected?: boolean }) => Promise<boolean>;
   applyVectorTraceCandidate: (traceId: string, kindOverride?: "polylength" | "area") => boolean;
@@ -2404,6 +2446,377 @@ export const useAiPanelStore = create<AiPanelStore>((set, get) => ({
   guidedAutoTakeoffBusy: false,
   lastAutoTakeoffSummary: null,
   lastAutoTakeoffMarkupIds: [],
+  batchTakeoffRunning: false,
+  batchTakeoffCancelRequested: false,
+  batchTakeoffProgress: null,
+  batchTakeoffDisciplines: ["architectural", "elevation", "structural", "mechanical", "plumbing", "electrical", "civil"],
+  batchTakeoffResults: [],
+  slipSheetBusy: false,
+  slipSheetOverlayEnabled: true,
+  toggleSlipSheetOverlay: () => set((s) => ({ slipSheetOverlayEnabled: !s.slipSheetOverlayEnabled })),
+  slipSheetMatches: null,
+  slipSheetResnapItems: [],
+  exteriorElevationSummaryMd: null,
+  electricalSummaryMd: null,
+  plumbingSlopeSummaryMd: null,
+  estimatingBenchOpen: false,
+  estimatingBenchTab: "leveling",
+  openEstimatingBench: (tab) =>
+    set((s) => ({ estimatingBenchOpen: true, estimatingBenchTab: tab ?? s.estimatingBenchTab })),
+  closeEstimatingBench: () => set({ estimatingBenchOpen: false }),
+  setEstimatingBenchTab: (estimatingBenchTab) => set({ estimatingBenchTab }),
+  toggleBatchTakeoffDiscipline: (d) =>
+    set((s) => {
+      const has = s.batchTakeoffDisciplines.includes(d);
+      const next = has
+        ? s.batchTakeoffDisciplines.filter((x) => x !== d)
+        : [...s.batchTakeoffDisciplines, d];
+      return { batchTakeoffDisciplines: next.length ? next : [d] };
+    }),
+  cancelBatchAutoTakeoff: () => set({ batchTakeoffCancelRequested: true }),
+  runBatchSetAutoTakeoff: async (opts) => {
+    const doc = useDocumentsStore.getState().getActive();
+    const rt = doc ? docRegistry.get(doc.id) : undefined;
+    if (!doc || !rt) return [];
+    const { planBatchSetTakeoff, formatBatchTakeoffMarkdown } = await import("../engine/measure/batchSheetTakeoff");
+    const pageCount = doc.pageCount ?? rt.pageLabels?.length ?? 1;
+    const sheets: { page: number; label: string; text: string }[] = [];
+    for (let p = 0; p < pageCount; p++) {
+      const label = rt.pageLabels?.[p] ?? `Page ${p + 1}`;
+      const runs = rt.renderer.getPageTextRuns ? await rt.renderer.getPageTextRuns(p).catch(() => []) : [];
+      const text = Array.isArray(runs) ? runs.map((r) => r.str).join(" ") : "";
+      sheets.push({ page: p, label, text });
+    }
+    const plan = planBatchSetTakeoff(sheets, get().batchTakeoffDisciplines);
+    const eligible = plan.filter((item) => item.eligible);
+    const capped = opts?.maxSheets ? eligible.slice(0, opts.maxSheets) : eligible;
+
+    set({
+      batchTakeoffRunning: true,
+      batchTakeoffCancelRequested: false,
+      batchTakeoffResults: [],
+      batchTakeoffProgress: { current: 0, total: capped.length, currentSheet: capped[0]?.sheetLabel ?? "" },
+    });
+
+    const results: import("../engine/measure/batchSheetTakeoff").BatchSheetRunEntry[] = [];
+    for (let i = 0; i < capped.length; i++) {
+      if (get().batchTakeoffCancelRequested) break;
+      const item = capped[i]!;
+      set({
+        batchTakeoffProgress: { current: i + 1, total: capped.length, currentSheet: item.sheetLabel },
+      });
+      useDocumentsStore.getState().setCurrentPage(doc.id, item.page);
+      const beforeIds = new Set(sceneOf(useSceneStore.getState(), doc.id).markups.map((m) => m.id));
+      try {
+        const res = await get().runGuidedSheetAutoTakeoff();
+        const afterIds = sceneOf(useSceneStore.getState(), doc.id)
+          .markups.filter((m) => !beforeIds.has(m.id))
+          .map((m) => m.id);
+        results.push({
+          page: item.page,
+          sheetLabel: item.sheetLabel,
+          discipline: item.discipline,
+          summary: res.summary,
+          markupIds: afterIds,
+          status: "done",
+        });
+      } catch (err) {
+        results.push({
+          page: item.page,
+          sheetLabel: item.sheetLabel,
+          discipline: item.discipline,
+          summary: err instanceof Error ? err.message : String(err),
+          markupIds: [],
+          status: "error",
+        });
+      }
+      set({ batchTakeoffResults: [...results] });
+    }
+
+    const md = formatBatchTakeoffMarkdown(results);
+    set((s) => ({
+      batchTakeoffRunning: false,
+      batchTakeoffCancelRequested: false,
+      batchTakeoffProgress: null,
+      entries: [...s.entries, { id: id(), kind: "text", text: `### Batch Full-Set Auto-Takeoff\n\n${md}` }],
+    }));
+    const placedTotal = results.reduce((sum, r) => sum + r.markupIds.length, 0);
+    void import("./notificationsStore").then(({ useNotificationsStore }) => {
+      useNotificationsStore.getState().pushNotification({
+        docId: doc.id,
+        severity: "info",
+        source: "ai",
+        message: `Batch Auto-Takeoff finished ${results.length} sheet(s) (${placedTotal} markup(s) placed).`,
+        actionId: "openAi",
+        actionLabel: "Open AI",
+        replyChannel: {
+          kind: "ai",
+          placeholder: "Follow up with AI Assistant…",
+        },
+      });
+    });
+    return results;
+  },
+  selectBatchSheetMarkups: (page) => {
+    const doc = useDocumentsStore.getState().getActive();
+    if (!doc) return;
+    const entry = get().batchTakeoffResults.find((r) => r.page === page);
+    useDocumentsStore.getState().setCurrentPage(doc.id, page);
+    if (entry && entry.markupIds.length > 0) {
+      useSceneStore.getState().setSelection(doc.id, entry.markupIds);
+    }
+  },
+  undoBatchSheetTakeoff: (page) => {
+    const doc = useDocumentsStore.getState().getActive();
+    if (!doc) return;
+    const entry = get().batchTakeoffResults.find((r) => r.page === page);
+    if (!entry || entry.markupIds.length === 0) return;
+    history.execute(new DeleteMarkupsCommand(doc.id, entry.markupIds));
+    set((s) => ({
+      batchTakeoffResults: s.batchTakeoffResults.map((r) =>
+        r.page === page ? { ...r, markupIds: [], status: "skipped", summary: "Undone" } : r,
+      ),
+    }));
+  },
+  runInteriorWallPartitionTakeoff: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    const rt = doc ? docRegistry.get(doc.id) : undefined;
+    if (!doc || !rt) return { created: 0, totalLf: 0 };
+    const page = Math.max(0, doc.currentPage ?? 0);
+    const [{ detectInteriorWallPartitions, buildWallPartitionMarkups }, { useCalibrationStore }] = await Promise.all([
+      import("../engine/measure/partitionAndCutoutTakeoff"),
+      import("./calibrationStore"),
+    ]);
+    const cal = useCalibrationStore.getState().byDoc[doc.id] ?? null;
+    const [subRes, rawRuns, pageSize] = await Promise.all([
+      rt.renderer.getPageSubpaths
+        ? rt.renderer.getPageSubpaths(page, { minX: -1e6, minY: -1e6, maxX: 1e6, maxY: 1e6 }).catch(() => null)
+        : Promise.resolve(null),
+      rt.renderer.getPageTextRuns ? rt.renderer.getPageTextRuns(page).catch(() => []) : Promise.resolve([]),
+      Promise.resolve(rt.renderer.pageSize ? rt.renderer.pageSize(page) : null),
+    ]);
+    const subpaths = subRes?.subpaths ?? [];
+    if (!subpaths.length) return { created: 0, totalLf: 0 };
+    const proposals = detectInteriorWallPartitions(subpaths, Array.isArray(rawRuns) ? rawRuns : [], cal, page, {
+      pageSize,
+    });
+    if (!proposals.length) return { created: 0, totalLf: 0 };
+    const markups = buildWallPartitionMarkups(proposals, page);
+    history.execute(new AddMarkupsCommand(doc.id, markups, "Trace Interior Wall Partitions"));
+    useSceneStore.getState().setSelection(doc.id, markups.map((m) => m.id));
+    const totalLf = proposals.reduce((s, p) => s + p.lengthFt, 0);
+    set({
+      lastAutoTakeoffSummary: `${markups.length} wall partition(s) traced (${Math.round(totalLf)} LF)`,
+      lastAutoTakeoffMarkupIds: markups.map((m) => m.id),
+    });
+    return { created: markups.length, totalLf };
+  },
+  runSlipSheetMatchAndResnapPreview: async () => {
+    const docs = useDocumentsStore.getState().documents;
+    const active = useDocumentsStore.getState().getActive();
+    const rt = active ? docRegistry.get(active.id) : undefined;
+    if (!active || !rt) return { matchedSheets: 0, resnapCandidates: 0 };
+    set({ slipSheetBusy: true });
+    try {
+      const [{ matchSlipSheetPages, computeTitleblockAlignmentOffset, resnapMarkupToRevisedVectors }, { useCalibrationStore }] =
+        await Promise.all([
+          import("../engine/ai/slipSheetResnap"),
+          import("./calibrationStore"),
+        ]);
+      const otherDoc = docs.find((d) => d.id !== active.id) ?? null;
+      const otherRt = otherDoc ? docRegistry.get(otherDoc.id) : undefined;
+      const activePages = Array.from({ length: active.pageCount ?? rt.pageLabels?.length ?? 1 }, (_, p) => ({
+        page: p,
+        label: rt.pageLabels?.[p] ?? `Page ${p + 1}`,
+      }));
+      const otherPages = otherDoc && otherRt
+        ? Array.from({ length: otherDoc.pageCount ?? otherRt.pageLabels?.length ?? 1 }, (_, p) => ({
+            page: p,
+            label: otherRt.pageLabels?.[p] ?? `Page ${p + 1}`,
+          }))
+        : activePages;
+
+      const matches = matchSlipSheetPages(activePages, otherPages);
+      const revRt = otherRt ?? rt;
+      const revPageMap = new Map(matches.matched.map((m) => [m.oldPage, m.newPage]));
+      const impactedIds = new Set((get().revisionImpact?.impactedMarkups ?? []).map((m) => m.markupId));
+      const allMarkups = sceneOf(useSceneStore.getState(), active.id).markups;
+      const targetMarkups = impactedIds.size > 0
+        ? allMarkups.filter((m) => impactedIds.has(m.id))
+        : allMarkups.filter((m) => m.type === "area" || m.type === "polylength" || m.type === "length");
+      const cal = useCalibrationStore.getState().byDoc[active.id] ?? null;
+
+      const pagesNeeded = new Set(targetMarkups.map((m) => m.page ?? 0));
+      const candidates: import("../engine/ai/slipSheetResnap").ResnapPreviewItem[] = [];
+      for (const oldPage of pagesNeeded) {
+        const revPage = revPageMap.get(oldPage) ?? oldPage;
+        const [oldRuns, revRuns, subRes, pageSize] = await Promise.all([
+          rt.renderer.getPageTextRuns ? rt.renderer.getPageTextRuns(oldPage).catch(() => []) : Promise.resolve([]),
+          revRt.renderer.getPageTextRuns ? revRt.renderer.getPageTextRuns(revPage).catch(() => []) : Promise.resolve([]),
+          revRt.renderer.getPageSubpaths
+            ? revRt.renderer.getPageSubpaths(revPage, { minX: -1e6, minY: -1e6, maxX: 1e6, maxY: 1e6 }).catch(() => null)
+            : Promise.resolve(null),
+          Promise.resolve(revRt.renderer.pageSize ? revRt.renderer.pageSize(revPage) : null),
+        ]);
+        const subpaths = subRes?.subpaths ?? [];
+        if (!subpaths.length) continue;
+        const offset = otherRt
+          ? computeTitleblockAlignmentOffset(Array.isArray(oldRuns) ? oldRuns : [], Array.isArray(revRuns) ? revRuns : [])
+          : { dx: 0, dy: 0, anchorCount: 0 };
+        for (const m of targetMarkups) {
+          if ((m.page ?? 0) !== oldPage) continue;
+          const item = resnapMarkupToRevisedVectors(m, subpaths, {
+            dx: offset.dx,
+            dy: offset.dy,
+            pageSize,
+            calibration: cal,
+          });
+          if (item) candidates.push(item);
+        }
+      }
+
+      set({
+        slipSheetBusy: false,
+        slipSheetOverlayEnabled: true,
+        slipSheetMatches: matches,
+        slipSheetResnapItems: candidates,
+      });
+      return { matchedSheets: matches.matched.length, resnapCandidates: candidates.length };
+    } catch {
+      set({ slipSheetBusy: false });
+      return { matchedSheets: 0, resnapCandidates: 0 };
+    }
+  },
+  runExteriorElevationTakeoff: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    const rt = doc ? docRegistry.get(doc.id) : undefined;
+    if (!doc || !rt) return { facades: 0, cutouts: 0, netSqFt: 0 };
+    const page = Math.max(0, doc.currentPage ?? 0);
+    const [{ analyzeExteriorElevationTakeoff }, { useCalibrationStore }] = await Promise.all([
+      import("../engine/measure/multiTradeAutoTakeoff"),
+      import("./calibrationStore"),
+    ]);
+    const cal = useCalibrationStore.getState().byDoc[doc.id] ?? null;
+    const [subRes, rawRuns, pageSize] = await Promise.all([
+      rt.renderer.getPageSubpaths
+        ? rt.renderer.getPageSubpaths(page, { minX: -1e6, minY: -1e6, maxX: 1e6, maxY: 1e6 }).catch(() => null)
+        : Promise.resolve(null),
+      rt.renderer.getPageTextRuns ? rt.renderer.getPageTextRuns(page).catch(() => []) : Promise.resolve([]),
+      Promise.resolve(rt.renderer.pageSize ? rt.renderer.pageSize(page) : null),
+    ]);
+    const res = analyzeExteriorElevationTakeoff(
+      subRes?.subpaths ?? [],
+      Array.isArray(rawRuns) ? rawRuns : [],
+      cal,
+      page,
+      { pageSize },
+    );
+    if (res.markups.length > 0) {
+      history.execute(new AddMarkupsCommand(doc.id, res.markups, "Exterior Siding / Elevation Auto-Takeoff"));
+      useSceneStore.getState().setSelection(doc.id, res.markups.map((m) => m.id));
+    }
+    set({
+      exteriorElevationSummaryMd: res.summaryMd,
+      lastAutoTakeoffSummary: `${res.facadeCount} facade(s) · ${res.netCladdingSqFt.toFixed(0)} SF net cladding`,
+      lastAutoTakeoffMarkupIds: res.markups.map((m) => m.id),
+    });
+    return { facades: res.facadeCount, cutouts: res.openingCutoutCount, netSqFt: res.netCladdingSqFt };
+  },
+  runElectricalTakeoff: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    const rt = doc ? docRegistry.get(doc.id) : undefined;
+    if (!doc || !rt) return { devices: 0, conduitRuns: 0, wireLf: 0 };
+    const page = Math.max(0, doc.currentPage ?? 0);
+    const [{ analyzeElectricalAndFireAlarmTakeoff }, { useCalibrationStore }] = await Promise.all([
+      import("../engine/measure/multiTradeAutoTakeoff"),
+      import("./calibrationStore"),
+    ]);
+    const cal = useCalibrationStore.getState().byDoc[doc.id] ?? null;
+    const [subRes, rawRuns] = await Promise.all([
+      rt.renderer.getPageSubpaths
+        ? rt.renderer.getPageSubpaths(page, { minX: -1e6, minY: -1e6, maxX: 1e6, maxY: 1e6 }).catch(() => null)
+        : Promise.resolve(null),
+      rt.renderer.getPageTextRuns ? rt.renderer.getPageTextRuns(page).catch(() => []) : Promise.resolve([]),
+    ]);
+    const res = analyzeElectricalAndFireAlarmTakeoff(
+      subRes?.subpaths ?? [],
+      Array.isArray(rawRuns) ? rawRuns : [],
+      cal,
+      page,
+    );
+    if (res.markups.length > 0) {
+      history.execute(new AddMarkupsCommand(doc.id, res.markups, "Electrical & Fire-Alarm Auto-Takeoff"));
+      useSceneStore.getState().setSelection(doc.id, res.markups.map((m) => m.id));
+    }
+    set({
+      electricalSummaryMd: res.summaryMd,
+      lastAutoTakeoffSummary: `${res.deviceCount} devices · ${res.conduitRuns} runs (${res.totalWireLf.toFixed(0)} LF wire)`,
+      lastAutoTakeoffMarkupIds: res.markups.map((m) => m.id),
+    });
+    return { devices: res.deviceCount, conduitRuns: res.conduitRuns, wireLf: res.totalWireLf };
+  },
+  runPlumbingSlopeTakeoff: async () => {
+    const doc = useDocumentsStore.getState().getActive();
+    const rt = doc ? docRegistry.get(doc.id) : undefined;
+    if (!doc || !rt) return { dwvRuns: 0, domesticRuns: 0, totalPipeLf: 0 };
+    const page = Math.max(0, doc.currentPage ?? 0);
+    const [{ analyzePlumbingSlopeAndFixtureTakeoff }, { useCalibrationStore }] = await Promise.all([
+      import("../engine/measure/multiTradeAutoTakeoff"),
+      import("./calibrationStore"),
+    ]);
+    const cal = useCalibrationStore.getState().byDoc[doc.id] ?? null;
+    const [subRes, rawRuns] = await Promise.all([
+      rt.renderer.getPageSubpaths
+        ? rt.renderer.getPageSubpaths(page, { minX: -1e6, minY: -1e6, maxX: 1e6, maxY: 1e6 }).catch(() => null)
+        : Promise.resolve(null),
+      rt.renderer.getPageTextRuns ? rt.renderer.getPageTextRuns(page).catch(() => []) : Promise.resolve([]),
+    ]);
+    const res = analyzePlumbingSlopeAndFixtureTakeoff(
+      subRes?.subpaths ?? [],
+      Array.isArray(rawRuns) ? rawRuns : [],
+      cal,
+      page,
+    );
+    if (res.markups.length > 0) {
+      history.execute(new AddMarkupsCommand(doc.id, res.markups, "Plumbing DWV & Domestic Pipe Auto-Takeoff"));
+      useSceneStore.getState().setSelection(doc.id, res.markups.map((m) => m.id));
+    }
+    set({
+      plumbingSlopeSummaryMd: res.summaryMd,
+      lastAutoTakeoffSummary: `${res.dwvRuns} DWV · ${res.domesticRuns} domestic (${res.totalPipeLf.toFixed(0)} LF)`,
+      lastAutoTakeoffMarkupIds: res.markups.map((m) => m.id),
+    });
+    return { dwvRuns: res.dwvRuns, domesticRuns: res.domesticRuns, totalPipeLf: res.totalPipeLf };
+  },
+  applySlipSheetResnap: async (markupId) => {
+    const active = useDocumentsStore.getState().getActive();
+    if (!active) return 0;
+    const all = get().slipSheetResnapItems;
+    const targets = markupId ? all.filter((x) => x.markupId === markupId) : all;
+    if (!targets.length) return 0;
+    const scene = sceneOf(useSceneStore.getState(), active.id);
+    const byId = new Map(scene.markups.map((m) => [m.id, m]));
+    const befores: import("../engine/scene/markup").Markup[] = [];
+    const afters: import("../engine/scene/markup").Markup[] = [];
+    for (const t of targets) {
+      const cur = byId.get(t.markupId);
+      if (!cur) continue;
+      befores.push(cur);
+      afters.push(t.updatedMarkup);
+    }
+    if (!befores.length) return 0;
+    history.execute(new ModifyMarkupsCommand(active.id, befores, afters));
+    const appliedIds = new Set(befores.map((b) => b.id));
+    set((s) => ({
+      slipSheetResnapItems: s.slipSheetResnapItems.filter((x) => !appliedIds.has(x.markupId)),
+    }));
+    try {
+      get().runRevisionImpactAudit();
+    } catch {
+      /* ignore audit error if no clouds exist */
+    }
+    return befores.length;
+  },
   setVectorTraceMode: (vectorTraceMode) => set({ vectorTraceMode }),
   clearTradeResult: (key) => {
     if (key === "callout") set({ calloutVectorSummaryMd: null });
@@ -2415,6 +2828,9 @@ export const useAiPanelStore = create<AiPanelStore>((set, get) => ({
     else if (key === "carbon6d") set({ carbon6dMd: null });
     else if (key === "alternates") set({ alternatesRoomPivotMd: null });
     else if (key === "submittals") set({ submittalRegisterMd: null });
+    else if (key === "elevation") set({ exteriorElevationSummaryMd: null });
+    else if (key === "electrical") set({ electricalSummaryMd: null });
+    else if (key === "plumbingSlope") set({ plumbingSlopeSummaryMd: null });
   },
   undoLastAutoTakeoff: () => {
     if (history.canUndo()) {
@@ -2450,6 +2866,12 @@ export const useAiPanelStore = create<AiPanelStore>((set, get) => ({
           const traced = await get().scanVectorTraceCandidates();
           notes.push(`${traced} CAD runs scanned`);
         }
+      } else if (detected.discipline === "elevation") {
+        const elev = await get().runExteriorElevationTakeoff();
+        notes.push(`${elev.facades} facade(s), ${elev.cutouts} cutouts, ${elev.netSqFt.toFixed(0)} SF net cladding`);
+      } else if (detected.discipline === "electrical") {
+        const elec = await get().runElectricalTakeoff();
+        notes.push(`${elec.devices} devices, ${elec.conduitRuns} runs, ${elec.wireLf.toFixed(0)} LF wire`);
       } else if (detected.discipline === "structural") {
         const prevFilter = get().calloutVectorFilter;
         set({ calloutVectorFilter: "structural-steel" });
@@ -2463,8 +2885,13 @@ export const useAiPanelStore = create<AiPanelStore>((set, get) => ({
         set({ calloutVectorFilter: detected.discipline === "plumbing" ? "mep-pipe" : "mep-duct" });
         const callouts = await get().autoTraceFromCallouts();
         set({ calloutVectorFilter: prevFilter });
-        const mep = await get().detectMepFittingsAndRisers();
-        notes.push(`${counted.placed} tags counted, ${callouts.created} runs traced, ${mep.fittings} fittings`);
+        if (detected.discipline === "plumbing") {
+          const pl = await get().runPlumbingSlopeTakeoff();
+          notes.push(`${counted.placed} fixtures, ${pl.dwvRuns} DWV, ${pl.domesticRuns} dom (${pl.totalPipeLf.toFixed(0)} LF)`);
+        } else {
+          const mep = await get().detectMepFittingsAndRisers();
+          notes.push(`${counted.placed} tags counted, ${callouts.created} runs traced, ${mep.fittings} fittings`);
+        }
       } else if (detected.discipline === "civil") {
         const ew = await get().runEarthworkAndSlopeTakeoff();
         notes.push(`${ew.earthworkZones} grading zones, ${ew.slopedRoofs} slopes`);
@@ -4084,9 +4511,39 @@ export const useAiPanelStore = create<AiPanelStore>((set, get) => ({
         // the other on the next attempt.
         append({ id: id(), kind: "error", text: res.error });
       } else if (mode === ASK_MODE) {
-        append(...entriesFromAsk(res.result));
+        const added = entriesFromAsk(res.result);
+        append(...added);
+        const firstText = added.find((e) => e.kind === "text");
+        if (firstText && "text" in firstText && firstText.text.trim()) {
+          const preview = firstText.text.replace(/\s+/g, " ").trim().slice(0, 140);
+          void import("./notificationsStore").then(({ useNotificationsStore }) => {
+            useNotificationsStore.getState().pushNotification({
+              severity: "info",
+              source: "ai",
+              message: `AI Assistant: ${preview}${firstText.text.length > 140 ? "…" : ""}`,
+              actionId: "openAi",
+              actionLabel: "Open AI",
+              replyChannel: { kind: "ai", placeholder: "Reply to AI Assistant…" },
+            });
+          });
+        }
       } else {
-        append(...entriesFromTurn(res.result));
+        const added = entriesFromTurn(res.result);
+        append(...added);
+        const firstText = added.find((e) => e.kind === "text");
+        if (firstText && "text" in firstText && firstText.text.trim()) {
+          const preview = firstText.text.replace(/\s+/g, " ").trim().slice(0, 140);
+          void import("./notificationsStore").then(({ useNotificationsStore }) => {
+            useNotificationsStore.getState().pushNotification({
+              severity: "info",
+              source: "ai",
+              message: `AI Assistant: ${preview}${firstText.text.length > 140 ? "…" : ""}`,
+              actionId: "openAi",
+              actionLabel: "Open AI",
+              replyChannel: { kind: "ai", placeholder: "Reply to AI Assistant…" },
+            });
+          });
+        }
       }
     } catch (err) {
       // ⚠ `dispatch` is documented never to throw, so this cannot fire today —

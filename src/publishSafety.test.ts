@@ -470,6 +470,11 @@ test("⚠ Linux Arch packaging script builds valid .pkg.tar.zst for x86_64 and a
   );
   assert.match(linuxWorkflow, /arch-files\.txt/);
   assert.ok(existsSync(flatpakScript));
+  const macosWorkflow = readFileSync(join(repoRoot, ".github", "workflows", "macos.yml"), "utf8");
+  assert.match(macosWorkflow, /restore-keys:\s*ocr-sidecar-macos-/);
+  assert.match(macosWorkflow, /-DDISABLED_LEGACY_ENGINE=ON/);
+  const webDeployWorkflow = readFileSync(join(repoRoot, ".github", "workflows", "web-deploy.yml"), "utf8");
+  assert.match(webDeployWorkflow, /build-repo-site\.sh[^\n]*dist\/repos/);
 
   const work = mkdtempSync(join(tmpdir(), "amed-arch-test-"));
   try {

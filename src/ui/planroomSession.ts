@@ -233,11 +233,13 @@ export async function enterPlanroom(joined: PlanroomSession, runtime: PlanroomRu
       {
         onFrame: (frame) => {
           if (frame.t === "chatMessage") {
+            let shouldNotify = false;
             usePlanroomStore.setState((st) => {
               const already = st.chat.some((m) => m.id === frame.message.id);
               const me = identity();
               const fromSelf = !!me && (frame.message.sender === me || frame.message.senderName === me);
               const bump = !already && !planroomChatVisible && !fromSelf ? 1 : 0;
+              if (bump) shouldNotify = true;
               return {
                 chat: mergeChatMessages(st.chat, [frame.message]),
                 chatSupported: true,
@@ -245,6 +247,22 @@ export async function enterPlanroom(joined: PlanroomSession, runtime: PlanroomRu
                 ...(bump ? { chatUnread: st.chatUnread + bump } : {}),
               };
             });
+            if (shouldNotify) {
+              const who = frame.message.senderName || frame.message.sender || "Teammate";
+              void import("../state/notificationsStore").then(({ useNotificationsStore }) => {
+                useNotificationsStore.getState().pushNotification({
+                  severity: "info",
+                  source: "chat",
+                  message: `${who}: ${frame.message.body}`,
+                  replyChannel: {
+                    kind: "planroom",
+                    replyToId: frame.message.id,
+                    senderName: who,
+                    placeholder: "Quick reply to Plan Room…",
+                  },
+                });
+              });
+            }
             return;
           }
           if (frame.t === "welcome" || frame.t === "presence") {

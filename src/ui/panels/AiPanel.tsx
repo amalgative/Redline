@@ -247,6 +247,30 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
   const lastAutoTakeoffMarkupIds = useAiPanelStore((s) => s.lastAutoTakeoffMarkupIds);
   const runGuidedSheetAutoTakeoff = useAiPanelStore((s) => s.runGuidedSheetAutoTakeoff);
   const undoLastAutoTakeoff = useAiPanelStore((s) => s.undoLastAutoTakeoff);
+  const batchTakeoffRunning = useAiPanelStore((s) => s.batchTakeoffRunning);
+  const batchTakeoffProgress = useAiPanelStore((s) => s.batchTakeoffProgress);
+  const batchTakeoffDisciplines = useAiPanelStore((s) => s.batchTakeoffDisciplines);
+  const batchTakeoffResults = useAiPanelStore((s) => s.batchTakeoffResults);
+  const toggleBatchTakeoffDiscipline = useAiPanelStore((s) => s.toggleBatchTakeoffDiscipline);
+  const cancelBatchAutoTakeoff = useAiPanelStore((s) => s.cancelBatchAutoTakeoff);
+  const runBatchSetAutoTakeoff = useAiPanelStore((s) => s.runBatchSetAutoTakeoff);
+  const selectBatchSheetMarkups = useAiPanelStore((s) => s.selectBatchSheetMarkups);
+  const undoBatchSheetTakeoff = useAiPanelStore((s) => s.undoBatchSheetTakeoff);
+  const runInteriorWallPartitionTakeoff = useAiPanelStore((s) => s.runInteriorWallPartitionTakeoff);
+  const slipSheetBusy = useAiPanelStore((s) => s.slipSheetBusy);
+  const slipSheetOverlayEnabled = useAiPanelStore((s) => s.slipSheetOverlayEnabled);
+  const toggleSlipSheetOverlay = useAiPanelStore((s) => s.toggleSlipSheetOverlay);
+  const slipSheetMatches = useAiPanelStore((s) => s.slipSheetMatches);
+  const slipSheetResnapItems = useAiPanelStore((s) => s.slipSheetResnapItems);
+  const runSlipSheetMatchAndResnapPreview = useAiPanelStore((s) => s.runSlipSheetMatchAndResnapPreview);
+  const applySlipSheetResnap = useAiPanelStore((s) => s.applySlipSheetResnap);
+  const exteriorElevationSummaryMd = useAiPanelStore((s) => s.exteriorElevationSummaryMd);
+  const electricalSummaryMd = useAiPanelStore((s) => s.electricalSummaryMd);
+  const plumbingSlopeSummaryMd = useAiPanelStore((s) => s.plumbingSlopeSummaryMd);
+  const runExteriorElevationTakeoff = useAiPanelStore((s) => s.runExteriorElevationTakeoff);
+  const runElectricalTakeoff = useAiPanelStore((s) => s.runElectricalTakeoff);
+  const runPlumbingSlopeTakeoff = useAiPanelStore((s) => s.runPlumbingSlopeTakeoff);
+  const openEstimatingBench = useAiPanelStore((s) => s.openEstimatingBench);
   const clearTradeResult = useAiPanelStore((s) => s.clearTradeResult);
   const tradeResultsRef = useRef<HTMLDivElement | null>(null);
   const vectorTraceArmed = useAiPanelStore((s) => s.vectorTraceArmed);
@@ -1043,6 +1067,107 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
                 </button>
               </div>
             )}
+            {(takeoffStageFilter === "all" || takeoffStageFilter === "autoTakeoff") && (
+              <details data-testid="ai-batch-set-takeoff" style={{ marginTop: 6 }}>
+                <summary className="pnl-subhead" style={{ cursor: "pointer" }}>
+                  <span>Batch Full-Set Auto-Takeoff</span>
+                  {batchTakeoffResults.length > 0 && (
+                    <span className="hint">{batchTakeoffResults.length} sheets</span>
+                  )}
+                </summary>
+                <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 4 }}>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 3 }}>
+                    {(
+                      [
+                        ["architectural", "Arch"],
+                        ["elevation", "Elev"],
+                        ["structural", "Struct"],
+                        ["mechanical", "Mech"],
+                        ["plumbing", "Plumb"],
+                        ["electrical", "Elec"],
+                        ["civil", "Civil"],
+                      ] as const
+                    ).map(([id, lbl]) => {
+                      const active = batchTakeoffDisciplines.includes(id);
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          className={`pnl-head-btn${active ? " is-active" : ""}`}
+                          aria-pressed={active}
+                          onClick={() => toggleBatchTakeoffDiscipline(id)}
+                        >
+                          {lbl}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="pnl-btnrow">
+                    <button
+                      type="button"
+                      className="pnl-btn2 pnl-btn2--sm"
+                      data-testid="ai-batch-set-run-btn"
+                      disabled={!hasDoc || batchTakeoffRunning}
+                      onClick={() => {
+                        void runBatchSetAutoTakeoff().then((rows) => {
+                          flashCiteNotice(`Batch Auto-Takeoff finished ${rows.length} sheet(s).`);
+                        });
+                      }}
+                    >
+                      {batchTakeoffRunning && batchTakeoffProgress
+                        ? `${batchTakeoffProgress.current}/${batchTakeoffProgress.total}…`
+                        : "Auto-Takeoff Set"}
+                    </button>
+                    {batchTakeoffRunning && (
+                      <button
+                        type="button"
+                        className="pnl-btn2 pnl-btn2--sm"
+                        onClick={cancelBatchAutoTakeoff}
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </div>
+                  {batchTakeoffResults.length > 0 && (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 2, maxHeight: 160, overflowY: "auto" }}>
+                      {batchTakeoffResults.map((r) => (
+                        <div
+                          key={r.page}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 4,
+                            fontSize: "0.78em",
+                            borderTop: "1px solid var(--border)",
+                            paddingTop: 2,
+                          }}
+                        >
+                          <span style={{ flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {r.sheetLabel} ({r.markupIds.length})
+                          </span>
+                          <button
+                            type="button"
+                            className="pnl-head-btn"
+                            onClick={() => selectBatchSheetMarkups(r.page)}
+                          >
+                            Jump
+                          </button>
+                          {r.markupIds.length > 0 && (
+                            <button
+                              type="button"
+                              className="pnl-head-btn"
+                              onClick={() => undoBatchSheetTakeoff(r.page)}
+                            >
+                              Undo
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </details>
+            )}
           </div>
 
           {/* 1. Sheet Scale Card */}
@@ -1522,7 +1647,7 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
                 Analyze
               </button>
             </div>
-            <div className="pnl-btnrow">
+            <div className="pnl-btnrow pnl-btnrow--wrap">
               <button
                 type="button"
                 className="pnl-btn2"
@@ -1533,7 +1658,77 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
               >
                 {addendumBusy ? "Ingesting Addendum…" : "Ingest Addendum PDF…"}
               </button>
+              <button
+                type="button"
+                className="pnl-btn2"
+                data-testid="ai-slip-sheet-match"
+                disabled={!hasDoc || slipSheetBusy}
+                title="Match sheet numbers across revisions and preview CAD wall re-snap deltas"
+                onClick={() => {
+                  void runSlipSheetMatchAndResnapPreview().then((r) => {
+                    flashCiteNotice(`Matched ${r.matchedSheets} sheet(s) · ${r.resnapCandidates} re-snap candidate(s).`);
+                  });
+                }}
+              >
+                {slipSheetBusy ? "Matching…" : "Slip-Sheet Match"}
+              </button>
             </div>
+            {(slipSheetMatches || slipSheetResnapItems.length > 0) && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: "0.8em" }}>
+                {slipSheetMatches && (
+                  <div className="pnl-subhead">
+                    <span>
+                      Matched {slipSheetMatches.matched.length} · +{slipSheetMatches.added.length} / −{slipSheetMatches.removed.length}
+                    </span>
+                    {slipSheetResnapItems.length > 0 && (
+                      <>
+                        <button
+                          type="button"
+                          className="pnl-head-btn"
+                          data-testid="ai-resnap-overlay-toggle"
+                          onClick={toggleSlipSheetOverlay}
+                        >
+                          {slipSheetOverlayEnabled ? "Hide Diff" : "Show Diff"}
+                        </button>
+                        <button
+                          type="button"
+                          className="pnl-head-btn"
+                          data-testid="ai-resnap-all-btn"
+                          onClick={() => {
+                            void applySlipSheetResnap().then((n) => {
+                              flashCiteNotice(`Re-snapped ${n} markup(s) to revised CAD walls.`);
+                            });
+                          }}
+                        >
+                          Re-Snap All ({slipSheetResnapItems.length})
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+                {slipSheetResnapItems.slice(0, 6).map((item) => (
+                  <div
+                    key={item.markupId}
+                    style={{ display: "flex", alignItems: "center", gap: 4, borderTop: "1px solid var(--border)", paddingTop: 2 }}
+                  >
+                    <span style={{ flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      <strong>{item.label}</strong> · {item.deltaLabel}
+                    </span>
+                    <button
+                      type="button"
+                      className="pnl-head-btn"
+                      onClick={() => {
+                        void applySlipSheetResnap(item.markupId).then((n) => {
+                          if (n > 0) flashCiteNotice(`Re-snapped ${item.label}.`);
+                        });
+                      }}
+                    >
+                      Re-Snap
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
             {(otherDocs.length > 0 || revSnapshots.length > 0) && (
               <div className="pnl-row-wrap">
                 {otherDocs.length > 0 && (
@@ -2072,6 +2267,24 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
               >
                 Detect Typical ×
               </button>
+              <button
+                type="button"
+                className="pnl-btn2"
+                data-testid="ai-trace-wall-partitions-btn"
+                disabled={!hasDoc}
+                title="Detect parallel double-line interior wall partitions, snap to centerline, and match P1/W2/1-HR tags"
+                onClick={() => {
+                  void runInteriorWallPartitionTakeoff().then((r) => {
+                    flashCiteNotice(
+                      r.created > 0
+                        ? `Traced ${r.created} wall partition(s) (${Math.round(r.totalLf)} LF).`
+                        : "No double-line wall partitions detected on this sheet.",
+                    );
+                  });
+                }}
+              >
+                Trace Wall Partitions
+              </button>
             </div>
             {scheduleTakeoffMd && (
               <AiMarkdown
@@ -2238,6 +2451,16 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
                 onClick={() => void generateScopeProposalInChat()}
               >
                 Scope Proposal
+              </button>
+              <button
+                type="button"
+                className="pnl-btn2"
+                data-testid="ai-open-est-bench-sov"
+                disabled={!hasDoc}
+                title="Open full-width Estimating & Bid-Leveling Bench (5D SOV, Alternates, OH&P, Retainage)"
+                onClick={() => openEstimatingBench("sov")}
+              >
+                Open Estimating Bench
               </button>
             </div>
             <div className="pnl-btnrow pnl-btnrow--wrap">
@@ -2791,6 +3014,51 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
                 >
                   Concrete / Rebar / Steel
                 </button>
+                <button
+                  type="button"
+                  className="pnl-btn2"
+                  data-testid="ai-elevation-siding-btn"
+                  disabled={!hasDoc}
+                  title="Trace exterior building elevation cladding envelopes, subtract window/door cutouts, and measure flashing trim LF"
+                  onClick={() => {
+                    void runExteriorElevationTakeoff().then((r) => {
+                      flashCiteNotice(`Elevation: ${r.facades} facade(s), ${r.cutouts} cutouts, ${r.netSqFt.toFixed(0)} SF net cladding.`);
+                      tradeResultsRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                    });
+                  }}
+                >
+                  Exterior Siding / Elevation
+                </button>
+                <button
+                  type="button"
+                  className="pnl-btn2"
+                  data-testid="ai-electrical-takeoff-btn"
+                  disabled={!hasDoc}
+                  title="Auto-count luminaires/panels/fire-alarm devices and trace branch conduit home-runs with wire-tick multipliers"
+                  onClick={() => {
+                    void runElectricalTakeoff().then((r) => {
+                      flashCiteNotice(`Electrical: ${r.devices} devices, ${r.conduitRuns} runs, ${r.wireLf.toFixed(0)} LF wire.`);
+                      tradeResultsRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                    });
+                  }}
+                >
+                  Electrical &amp; Home-Runs
+                </button>
+                <button
+                  type="button"
+                  className="pnl-btn2"
+                  data-testid="ai-plumbing-slope-btn"
+                  disabled={!hasDoc}
+                  title="Classify domestic CW/HW vs sloped gravity DWV sanitary/storm piping with fixture stub-out risers"
+                  onClick={() => {
+                    void runPlumbingSlopeTakeoff().then((r) => {
+                      flashCiteNotice(`Plumbing: ${r.dwvRuns} DWV, ${r.domesticRuns} domestic (${r.totalPipeLf.toFixed(0)} LF).`);
+                      tradeResultsRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                    });
+                  }}
+                >
+                  Plumbing DWV &amp; Slope
+                </button>
               </div>
             </details>
             {vectorTraceArmed && (
@@ -2813,6 +3081,15 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
               )}
               {structuralSummaryMd && (
                 <AiMarkdown text={structuralSummaryMd} onCite={handleCite} onClear={() => clearTradeResult("structural")} />
+              )}
+              {exteriorElevationSummaryMd && (
+                <AiMarkdown text={exteriorElevationSummaryMd} onCite={handleCite} onClear={() => clearTradeResult("elevation")} />
+              )}
+              {electricalSummaryMd && (
+                <AiMarkdown text={electricalSummaryMd} onCite={handleCite} onClear={() => clearTradeResult("electrical")} />
+              )}
+              {plumbingSlopeSummaryMd && (
+                <AiMarkdown text={plumbingSlopeSummaryMd} onCite={handleCite} onClear={() => clearTradeResult("plumbingSlope")} />
               )}
             </div>
             {vectorTraceCandidates.length > 0 ? (
@@ -2932,6 +3209,16 @@ export function AiPanel({ api }: { api: DockviewPanelApi }) {
                 onClick={() => void syncBidLevelingToSequence().then((r) => flashCiteNotice(r.message))}
               >
                 Sync Sequence
+              </button>
+              <button
+                type="button"
+                className="pnl-btn2"
+                data-testid="ai-open-est-bench-leveling"
+                disabled={!hasDoc}
+                title="Open full-width Bid Leveling & Estimating Bench"
+                onClick={() => openEstimatingBench("leveling")}
+              >
+                Open Estimating Bench
               </button>
               <button
                 type="button"

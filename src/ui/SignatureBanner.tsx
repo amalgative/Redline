@@ -7,7 +7,7 @@ import { readSignatures, type SignatureInfo } from "../engine/sign/signatures";
 import { useDocumentsStore } from "../state/documentsStore";
 import { useSettingsStore } from "../state/settingsStore";
 
-type Summary =
+export type SignatureSummary =
   | { kind: "none" }
   | { kind: "problem"; field: string; reasonKey: "sigban.reasonChanged" | "sigban.reasonModified" | "sigban.reasonRevoked" | "sigban.reasonExpired" | "sigban.reasonFailed" }
   | { kind: "verified"; count: number; certified: boolean }
@@ -15,7 +15,7 @@ type Summary =
   | { kind: "unverified"; who: string; extra: number; awaiting: number; desktop: boolean }
   | { kind: "awaiting"; count: number; nextField: string };
 
-function summarize(sigs: SignatureInfo[]): Summary {
+export function summarizeSignatures(sigs: SignatureInfo[]): SignatureSummary {
   if (!sigs.length) return { kind: "none" };
   const signed = sigs.filter((s) => s.signed);
   const unsigned = sigs.filter((s) => !s.signed);
@@ -78,11 +78,10 @@ function summarize(sigs: SignatureInfo[]): Summary {
   };
 }
 
-export function SignatureBanner() {
-  const tr = useT();
+export function useActiveDocSignatureSummary(): SignatureSummary {
   const activeDocId = useDocumentsStore((s) => s.activeDocId);
   const trustSystemRoots = useSettingsStore((s) => s.settings.trustSystemRoots);
-  const [summary, setSummary] = useState<Summary>({ kind: "none" });
+  const [summary, setSummary] = useState<SignatureSummary>({ kind: "none" });
 
   const refresh = useCallback(async () => {
     if (!activeDocId) {
@@ -96,7 +95,7 @@ export function SignatureBanner() {
     }
     try {
       const sigs = await readSignatures(rt.pdfBytes.slice(0), trustSystemRoots);
-      setSummary(summarize(sigs));
+      setSummary(summarizeSignatures(sigs));
     } catch {
       setSummary({ kind: "none" });
     }
@@ -116,6 +115,13 @@ export function SignatureBanner() {
       }),
     [activeDocId, refresh],
   );
+
+  return summary;
+}
+
+export function SignatureBanner() {
+  const tr = useT();
+  const summary = useActiveDocSignatureSummary();
 
   if (summary.kind === "none") return null;
 

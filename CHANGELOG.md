@@ -19,6 +19,28 @@ copy is always offered it. (`0.7.0 B1`, the first, kept its build number.)
 
 ---
 
+## 0.9.51 R — 2026-12-31
+### Added
+
+- **Menu-Bar Notification Center & Inline Quick-Reply**: Moved top-of-window import notices and signature status alerts into a dedicated menu-bar notification bell and floating popover so zero vertical canvas height is lost. Plan Room chat, Huddle chat, and AI Assistant notifications include an inline Quick-Reply box and `Reply` button directly inside the popover.
+- **Instant 5D/6D Auto-Pricing on Auto-Takeoff**: Auto-takeoff pipelines now automatically bind generated finish, partition, cladding, plumbing, and electrical markups to built-in commercial 5D/6D assemblies so live Direct Cost, `$/SF`, and embodied carbon (`tCO2e`) populate immediately.
+- **Full-Set Batch Auto-Takeoff & Double-Line Partitions/Cutouts**: Added multi-sheet batch takeoff planning across full bid sets (automatically skipping cover, general notes, and schedule-only sheets), parallel double-line partition wall framing with wall-type tag matching, and automatic interior room column/chase cutouts.
+- **Multi-Trade Auto-Takeoff (Elevations/Siding, Electrical & Plumbing Slope)**: Unlocked `A-2xx` Exterior Elevations for siding and masonry veneer takeoff with automatic window/door cutouts and perimeter flashing linear footage; added Electrical & Fire-Alarm device counts and conduit home-runs with wire-tick conductor multipliers (`3#12` → `4×` wire LF); and added Plumbing domestic vs. gravity DWV slope takeoff with automatic vertical fixture stub-out risers.
+- **On-Canvas Slip-Sheet Visual Diff & Click-to-Re-Snap**: Slip-sheet revision matching now paints revised CAD wall geometry as an emerald dashed overlay and clickable amber drift badges directly on the viewport so estimators can re-snap shifted takeoffs in one click.
+- **Estimating Bench v2**: Added a full-screen Estimating & Bid-Leveling Bench modal featuring live Overhead & Profit, Contingency, and Retainage sliders, an inline Unit-Rate (`$/unit`) editor with 1-click Reset Default Rates, a Goal-Seek Target Bid Solver (`Solve OH&P %` or value-engineering gap), 1-click `Promote Winners to SOV`, and `Export Pivot CSV`.
+
+### Changed
+
+- **Signed Linux APT & DNF Repositories & Faster macOS Builds**: Release deployments now publish signed APT (`.deb`) and DNF (`.rpm`) package repositories alongside installers, and macOS OCR sidecar builds broaden cache restoration keys to cut Intel build times.
+
+### Fixed
+
+- **Estimating Bench Selector Stability**: Fixed an infinite re-render in the Estimating Bench dialog when opening a document that has not yet initialized room spaces.
+
+### Removed
+
+---
+
 ## 0.9.50 R — 2026-12-30
 ### Added
 

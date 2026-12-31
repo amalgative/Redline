@@ -630,7 +630,25 @@ export function Viewport({
       recommendedKind: "polylength" | "area";
       label: string;
     } | null;
-  }>({ proposals: [], hoveredRoomId: null, graphEdges: [], vectorTraceArmed: false, hoveredVectorTrace: null });
+    slipSheetOverlayEnabled: boolean;
+    slipSheetResnapItems: readonly {
+      markupId: string;
+      label: string;
+      page: number;
+      type: "area" | "polylength" | "length";
+      deltaLabel: string;
+      updatedMarkup: Markup;
+    }[];
+  }>({
+    proposals: [],
+    hoveredRoomId: null,
+    graphEdges: [],
+    vectorTraceArmed: false,
+    hoveredVectorTrace: null,
+    slipSheetOverlayEnabled: true,
+    slipSheetResnapItems: [],
+  });
+  const slipSheetHitRectsRef = useRef<{ markupId: string; x: number; y: number; w: number; h: number }[]>([]);
   const [hoverSigField, setHoverSigField] = useState<string | null>(null);
   /** Where the pointer went down, to tell a click from a drag when following a link. */
   const downScreenRef = useRef<{ x: number; y: number } | null>(null);
@@ -2350,6 +2368,63 @@ export function Viewport({
         ctx.textBaseline = "middle";
         ctx.fillText(badge, cx, cy);
         ctx.restore();
+      }
+      // Track 3 (Wave 17): On-canvas Slip-Sheet Visual Diff Overlay & Clickable Re-Snap Drift Badges.
+      slipSheetHitRectsRef.current = [];
+      if (aiOv.slipSheetOverlayEnabled && aiOv.slipSheetResnapItems.length > 0) {
+        const curPg = pageIndexRef.current;
+        for (const item of aiOv.slipSheetResnapItems) {
+          if (item.page !== curPg) continue;
+          const m = item.updatedMarkup;
+          const pts: Point[] =
+            m.type === "length"
+              ? [{ x: m.x1, y: m.y1 }, { x: m.x2, y: m.y2 }]
+              : "points" in m && Array.isArray(m.points)
+                ? m.points
+                : [];
+          if (pts.length < 2) continue;
+          ctx.save();
+          ctx.beginPath();
+          let sxSum = 0;
+          let sySum = 0;
+          pts.forEach((pt, idx) => {
+            const sp = canonToScreen(pt.x, pt.y, curPg);
+            sxSum += sp.x;
+            sySum += sp.y;
+            if (idx === 0) ctx.moveTo(sp.x, sp.y);
+            else ctx.lineTo(sp.x, sp.y);
+          });
+          if (m.type === "area" && pts.length >= 3) {
+            ctx.closePath();
+            ctx.fillStyle = "rgba(16, 185, 129, 0.14)";
+            ctx.fill();
+          }
+          ctx.strokeStyle = "#10b981";
+          ctx.lineWidth = 2.2;
+          ctx.setLineDash([6, 4]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          const cx = sxSum / pts.length;
+          const cy = sySum / pts.length;
+          const pillText = `${item.label}: ${item.deltaLabel} · Re-Snap`;
+          ctx.font = "600 11px system-ui, sans-serif";
+          const tw = ctx.measureText(pillText).width;
+          const bx = cx - tw / 2 - 7;
+          const by = cy - 10;
+          const bw = tw + 14;
+          const bh = 20;
+          ctx.fillStyle = "rgba(217, 119, 6, 0.94)";
+          ctx.fillRect(bx, by, bw, bh);
+          ctx.strokeStyle = "#fef3c7";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(bx, by, bw, bh);
+          ctx.fillStyle = "#ffffff";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(pillText, cx, cy);
+          ctx.restore();
+          slipSheetHitRectsRef.current.push({ markupId: item.markupId, x: bx, y: by, w: bw, h: bh });
+        }
       }
       drawSearchHits(ctx);
       drawReplyIndicators(ctx);
@@ -5056,6 +5131,22 @@ export function Viewport({
 
   const onPointerDown = (e: ReactPointerEvent) => {
     if (isLikelyPalm({ pointerType: e.pointerType, width: e.width, height: e.height })) return;
+    if (e.button === 0 && slipSheetHitRectsRef.current.length > 0 && containerRef.current) {
+      const rect = containerRef.current.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      const hit = slipSheetHitRectsRef.current.find(
+        (b) => sx >= b.x && sx <= b.x + b.w && sy >= b.y && sy <= b.y + b.h,
+      );
+      if (hit) {
+        e.preventDefault();
+        e.stopPropagation();
+        void import("../state/aiPanelStore").then(({ useAiPanelStore }) =>
+          useAiPanelStore.getState().applySlipSheetResnap(hit.markupId),
+        );
+        return;
+      }
+    }
     if (e.pointerType === "pen") {
       lastPenMsRef.current = Date.now();
       const isBarrelEraser = e.button === 5 || (e.buttons & 32) === 32;
@@ -7140,6 +7231,8 @@ export function Viewport({
           graphEdges: st.drawingGraph?.edges ?? [],
           vectorTraceArmed: st.vectorTraceArmed,
           hoveredVectorTrace: st.hoveredVectorTrace,
+          slipSheetOverlayEnabled: st.slipSheetOverlayEnabled,
+          slipSheetResnapItems: st.slipSheetResnapItems,
         };
         drawGhostRef.current();
       };

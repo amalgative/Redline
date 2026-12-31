@@ -2,6 +2,7 @@ import type { SubpathBounds } from "../geometry/contentPoints";
 import type { AreaMarkup, PolylengthMarkup } from "../scene/markup";
 import type { DocCalibration } from "./calibration";
 import { buildAutoTraceMarkup, traceVectorFromPoint } from "./vectorAutoTrace";
+import { bindBuiltinAssemblies } from "./autoAssemblyBinder";
 
 export interface CalloutTextRun {
   str: string;
@@ -156,7 +157,7 @@ export function autoTraceMarkupsFromCallouts(opts: {
   }
 
   const summaryMd = formatCalloutVectorMarkdown(matchedCallouts, countsByCategory);
-  return { markups, matchedCallouts, countsByCategory, summaryMd };
+  return { markups: bindBuiltinAssemblies(markups), matchedCallouts, countsByCategory, summaryMd };
 }
 
 function formatCalloutVectorMarkdown(

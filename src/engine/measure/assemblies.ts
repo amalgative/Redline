@@ -142,6 +142,106 @@ export const BUILTIN_TAKEOFF_ASSEMBLIES: readonly TakeoffAssembly[] = [
       { id: "ridge-cap", name: "Ridge & Starter Strip", unit: "LF", formula: "ROUND(IF(Length > 0, Length, Area * 0.12) * 0.35, 1)", unitCost: 4.25 },
     ],
   },
+  {
+    id: "finish-floor-resilient",
+    name: "Resilient / LVT / Carpet Flooring (CSI 09)",
+    description: "Commercial resilient flooring with adhesive & 8% cutting waste",
+    components: [
+      { id: "resilient-sf", name: "Resilient / LVT Flooring (8% waste)", unit: "SF", formula: "ROUND(Area * 1.08, 1)", unitCost: 5.85 },
+      { id: "floor-prep", name: "Subfloor Prep & Adhesive", unit: "SF", formula: "ROUND(Area, 1)", unitCost: 0.95 },
+    ],
+  },
+  {
+    id: "finish-floor-concrete",
+    name: "Sealed / Polished Concrete Floor (CSI 09)",
+    description: "Exposed concrete floor densifier & satin sealer",
+    components: [
+      { id: "sealed-conc-sf", name: "Concrete Densifier & Sealer", unit: "SF", formula: "ROUND(Area, 1)", unitCost: 4.2 },
+    ],
+  },
+  {
+    id: "finish-floor-tile",
+    name: "Ceramic / Porcelain Floor Tile (CSI 09)",
+    description: "Porcelain floor tile with thinset mortar, grout & 10% waste",
+    components: [
+      { id: "tile-sf", name: "Porcelain Floor Tile (10% waste)", unit: "SF", formula: "ROUND(Area * 1.1, 1)", unitCost: 11.5 },
+      { id: "thinset-grout", name: "Thinset Mortar & Epoxy Grout", unit: "SF", formula: "ROUND(Area, 1)", unitCost: 1.85 },
+    ],
+  },
+  {
+    id: "finish-wall-paint",
+    name: "Interior Wall Paint 2-Coat (CSI 09)",
+    description: "Primer + 2 finish coats latex wall paint (uses WallArea or Length × 9 ft)",
+    components: [
+      { id: "paint-sf", name: "2-Coat Interior Wall Paint", unit: "SF", formula: "ROUND(IF(WallArea > 0, WallArea, Length * 9), 1)", unitCost: 1.65 },
+    ],
+  },
+  {
+    id: "finish-wall-base",
+    name: "4\" Rubber / Vinyl Cove Base (CSI 09)",
+    description: "4-inch resilient wall base with adhesive & 5% waste",
+    components: [
+      { id: "cove-base-lf", name: "4\" Rubber Cove Base (5% waste)", unit: "LF", formula: "ROUND(Length * 1.05, 1)", unitCost: 3.4 },
+    ],
+  },
+  {
+    id: "exterior-siding-cladding",
+    name: "Exterior Fiber-Cement / Metal Panel Siding (CSI 07)",
+    description: "Net elevation cladding area (after window/door cutouts) with WRB housewrap & fasteners",
+    components: [
+      { id: "siding-sf", name: "Fiber-Cement / Metal Siding (10% waste)", unit: "SF", formula: "ROUND(Area * 1.1, 1)", unitCost: 14.75 },
+      { id: "wrb-sf", name: "Weather-Resistive Barrier & Furring", unit: "SF", formula: "ROUND(Area * 1.08, 1)", unitCost: 1.95 },
+    ],
+  },
+  {
+    id: "exterior-masonry-veneer",
+    name: "Exterior Brick / CMU Masonry Veneer (CSI 04)",
+    description: "Running-bond masonry veneer with ties, mortar & cavity flashing",
+    components: [
+      { id: "masonry-sf", name: "Brick / Architectural CMU Veneer (6% waste)", unit: "SF", formula: "ROUND(Area * 1.06, 1)", unitCost: 26.5 },
+    ],
+  },
+  {
+    id: "exterior-trim-flashing",
+    name: "Exterior Window/Corner Trim, Flashing & Sealant (CSI 07)",
+    description: "Head/jamb/sill metal flashing, backer rod & elastomeric perimeter sealant",
+    components: [
+      { id: "flashing-lf", name: "Metal Flashing, Trim & Sealant (5% waste)", unit: "LF", formula: "ROUND(Length * 1.05, 1)", unitCost: 6.8 },
+    ],
+  },
+  {
+    id: "plumbing-sanitary-dwv",
+    name: "Plumbing Sanitary / Storm / Vent DWV Piping (CSI 22)",
+    description: "No-hub cast-iron / Schedule 40 PVC gravity DWV piping with hangers & couplings",
+    components: [
+      { id: "dwv-lf", name: "Sanitary / Storm DWV Pipe (6% waste)", unit: "LF", formula: "ROUND(Length * 1.06, 1)", unitCost: 22.4 },
+      { id: "dwv-hangers", name: "DWV Clevis Hangers @ 5' OC", unit: "ea", formula: "CEIL(Length / 5) + 1", unitCost: 11.0 },
+    ],
+  },
+  {
+    id: "plumbing-fixture-commercial",
+    name: "Commercial Plumbing Fixture Allowance (CSI 22)",
+    description: "Commercial fixture rough-in, carrier, valve & trim allowance",
+    components: [
+      { id: "fixture-ea", name: "Commercial Plumbing Fixture & Trim", unit: "ea", formula: "IF(Count > 0, Count, 1)", unitCost: 1150.0 },
+    ],
+  },
+  {
+    id: "electrical-luminaire-led",
+    name: "Commercial LED Luminaire & Whip (CSI 26)",
+    description: "LED fixture, seismic support wires & MC fixture whip",
+    components: [
+      { id: "luminaire-ea", name: "LED Luminaire & Fixture Whip", unit: "ea", formula: "IF(Count > 0, Count, 1)", unitCost: 285.0 },
+    ],
+  },
+  {
+    id: "electrical-device-branch",
+    name: "Electrical / Fire-Alarm Device & Box (CSI 26/28)",
+    description: "Commercial receptacle, switch, or fire-alarm device with 4S box & mud ring",
+    components: [
+      { id: "device-ea", name: "Branch Device, Backbox & Coverplate", unit: "ea", formula: "IF(Count > 0, Count, 1)", unitCost: 145.0 },
+    ],
+  },
 ];
 
 export function resolveAssemblies(custom?: readonly TakeoffAssembly[]): TakeoffAssembly[] {

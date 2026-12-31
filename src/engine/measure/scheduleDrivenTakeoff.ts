@@ -2,6 +2,7 @@ import { newId, type AreaMarkup, type Markup, type Point, type PolylengthMarkup 
 import { pointInPolygon, type Space } from "../spaces/spaces";
 import { resolveCalibration, type DocCalibration } from "./calibration";
 import { setDepth } from "./riseDrop";
+import { bindBuiltinAssemblies } from "./autoAssemblyBinder";
 
 export interface ScheduleTextRun {
   str: string;
@@ -467,7 +468,7 @@ export function generateScheduleDrivenRoomTakeoffs(opts: {
     parsedRooms,
     parsedOpenings,
     matchedRooms,
-    markups,
+    markups: bindBuiltinAssemblies(markups),
     totalDeductedOpeningSqFt,
   };
 }

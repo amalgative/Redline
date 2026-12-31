@@ -56,6 +56,22 @@ jobs:
           npm run audit
           cp dist/index.html dist/404.html
 
+      - name: Stage Linux APT/DNF repo under dist/repos
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/linux-pkgs"
+          gh release download --repo amalgative/Redline --pattern '*.deb' --pattern '*.rpm' --dir "$RUNNER_TEMP/linux-pkgs" || true
+          if find "$RUNNER_TEMP/linux-pkgs" -maxdepth 1 \( -name '*.deb' -o -name '*.rpm' \) | grep -q .; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends dpkg-dev createrepo-c
+            ver=$(node -p "require('./version.json').version")
+            bash src-tauri/linux/build-repo-site.sh "$RUNNER_TEMP/linux-pkgs" dist/repos "$ver"
+          else
+            echo "No .deb/.rpm assets found on latest release; skipping dist/repos staging."
+          fi
+
       - name: What was built
         id: artefact
         run: |

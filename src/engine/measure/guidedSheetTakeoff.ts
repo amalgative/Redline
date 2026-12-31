@@ -1,4 +1,12 @@
-export type SheetDiscipline = "architectural" | "structural" | "mechanical" | "plumbing" | "civil" | "general";
+export type SheetDiscipline =
+  | "architectural"
+  | "elevation"
+  | "structural"
+  | "mechanical"
+  | "plumbing"
+  | "electrical"
+  | "civil"
+  | "general";
 
 export interface DetectedSheetDiscipline {
   discipline: SheetDiscipline;
@@ -11,6 +19,10 @@ const DISCIPLINE_META: Record<SheetDiscipline, { label: string; steps: string[] 
     label: "Architectural Floor Plan",
     steps: ["Scale Check", "Auto-Room Segmentation", "Cross-Sheet Finish Schedule"],
   },
+  elevation: {
+    label: "Exterior Elevation / Siding",
+    steps: ["Scale Check", "Facade Cladding Envelope", "Window/Door Cutouts & Flashing Trim"],
+  },
   structural: {
     label: "Structural Framing / Foundation",
     steps: ["Scale Check", "Steel Callout-to-Vector (W/HSS)", "Concrete / Rebar / Steel"],
@@ -21,7 +33,11 @@ const DISCIPLINE_META: Record<SheetDiscipline, { label: string; steps: string[] 
   },
   plumbing: {
     label: "Plumbing Plan",
-    steps: ["Scale Check", "Fixture Schedule Auto-Count", "Pipe Callout-to-Vector", "MEP Fittings & Risers"],
+    steps: ["Scale Check", "Fixture Schedule Auto-Count", "DWV Slope & Domestic Piping", "MEP Fittings & Risers"],
+  },
+  electrical: {
+    label: "Electrical / Fire-Alarm Plan",
+    steps: ["Scale Check", "Luminaire & Device Auto-Count", "Conduit Home-Runs & Wire Multipliers"],
   },
   civil: {
     label: "Civil Grading / Site Plan",
@@ -51,6 +67,14 @@ export function detectSheetDiscipline(sheetLabel: string, pageText: string): Det
     discipline = "plumbing";
   } else if (/^M[-.\s]?\d/.test(lbl) || /\b(MECHANICAL|HVAC|SA\s+DUCT|EXHAUST\s+FAN|VAV|SUPPLY\s+AIR)\b/.test(txt)) {
     discipline = "mechanical";
+  } else if (/^(?:E|FA|T)[-.\s]?\d/.test(lbl) || /\b(LIGHTING\s+PLAN|POWER\s+PLAN|ELECTRICAL\s+PLAN|FIRE\s+ALARM|PANELBOARD)\b/.test(txt)) {
+    discipline = "electrical";
+  } else if (
+    (/^A[-.\s]?2\d\d\b/.test(lbl) && !/\bFLOOR\s+PLAN\b/.test(lbl)) ||
+    /\b(EXTERIOR\s+ELEVATIONS?|BUILDING\s+ELEVATIONS?|FACADE\s+ELEVATION|CLADDING\s+ELEVATION)\b/.test(lbl) ||
+    /\b(EXTERIOR\s+ELEVATIONS?|BUILDING\s+ELEVATIONS?)\b/.test(txt)
+  ) {
+    discipline = "elevation";
   } else if (/^[AI][-.\s]?\d/.test(lbl) || /\b(FLOOR\s+PLAN|FINISH\s+PLAN|REFLECTED\s+CEILING|ROOF\s+PLAN)\b/.test(txt)) {
     discipline = "architectural";
   }

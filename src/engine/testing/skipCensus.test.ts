@@ -379,7 +379,11 @@ const REGISTERED: Record<string, string> = {
  * `NO_CHARLES` guards replacing ad-hoc `!hasFhes` checks in `realDrawingsTakeoff.test.ts`,
  * `wave13RealDrawingPolish.test.ts`, and `wave14SchedulesAlternatesSubmittals.test.ts`.
  */
-const BASELINE_SITES = 367;
+/*
+ * ▶ **367 → 368, 2026-12-30: Wave 16 batch full-set Auto-Takeoff FHES test** — one
+ * `NO_FHES` guard in `wave16FullSuiteScaleup.test.ts`.
+ */
+const BASELINE_SITES = 368;
 
 test("⚠⚠ the census sees the suite — a scan of nothing registers everything", () => {
   const c = census();

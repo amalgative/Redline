@@ -27,9 +27,8 @@ import { useAppStore } from "../state/store";
 import { launchExternal } from "./launchExternal";
 import { bus } from "../ipc/bus";
 import { translateMenuLabelRuntime as translateMenuLabel, type MessageKey, type SupportedLocale } from "../engine/i18n/runtime";
-const ShortcutsCheatsheetDialog = lazy(() =>
-  import("./ShortcutsCheatsheetDialog").then((m) => ({ default: m.ShortcutsCheatsheetDialog })),
-);
+const ShortcutsCheatsheetDialog = lazy(() => import("./ShortcutsCheatsheetDialog").then((m) => ({ default: m.ShortcutsCheatsheetDialog })));
+import { NotificationCenterBell } from "./NotificationCenterBell";
 import { useLocale, useT } from "./useT";
 
 const TOP_MENU_KEYS: Record<string, MessageKey> = {
@@ -2202,6 +2201,9 @@ export function MenuBar() {
             </button>
           </div>
         )}
+        <div className="menubar-theme">
+          <NotificationCenterBell />
+        </div>
         <div className="menubar-theme">
           <SheetDisplaySelect />
         </div>

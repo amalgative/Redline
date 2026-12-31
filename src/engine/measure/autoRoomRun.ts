@@ -9,6 +9,7 @@ import { computeMeasurement } from "./measurement";
 import { FILL_SCALE, ringToCanonical, spaceFromFill } from "./dynamicFillRun";
 import { segmentRoomsFast } from "./dynamicFillNative";
 import { detectOpeningDeductionRatio, type AutoRoomSegmentOptions } from "./autoRoomSegment";
+import { buildOpeningDeductionMarkers, extractRoomInteriorCutouts } from "./partitionAndCutoutTakeoff";
 import { deduplicateSpaceName, suggestSpaceNameFromTextRuns } from "../ai/spaceAutoName";
 import type { TextRun } from "../render/PdfRenderer";
 
@@ -24,6 +25,7 @@ export interface AutoRoomProposal {
   perimeterLabel: string;
   openingGaps: number;
   deductionRatio: number;
+  cutouts?: Point[][];
   selected: boolean;
 }
 
@@ -102,6 +104,11 @@ export async function runAutoRoomTakeoff(
 
   const runs: TextRun[] = renderer.getPageTextRuns
     ? await renderer.getPageTextRuns(srcPage).catch(() => [])
+    : [];
+  const subpaths = renderer.getPageSubpaths
+    ? ((await renderer
+        .getPageSubpaths(srcPage, { minX: -1e6, minY: -1e6, maxX: 1e6, maxY: 1e6 })
+        .catch(() => null))?.subpaths ?? [])
     : [];
 
   const taken: { name: string }[] = [...(opts.existingSpaces ?? [])];
@@ -209,6 +216,8 @@ function polygonBbox(poly: readonly Point[]) {
       }
     }
 
+    const cutouts = subpaths.length > 0 ? extractRoomInteriorCutouts(poly, subpaths) : [];
+
     proposals.push({
       id: `ar-${page}-${i}-${Date.now().toString(36)}`,
       name,
@@ -221,6 +230,7 @@ function polygonBbox(poly: readonly Point[]) {
       perimeterLabel,
       openingGaps: r.openingGaps,
       deductionRatio,
+      ...(cutouts.length > 0 ? { cutouts } : {}),
       selected: true,
       _isNamed: isGenuineRoom || Boolean(suggestion?.code),
     });
@@ -247,6 +257,7 @@ export function buildAutoRoomTakeoffArtifacts(
     createAreas: boolean;
     createWalls: boolean;
     deductOpenings?: boolean;
+    includeOpeningMarkers?: boolean;
     page: number;
     layerId: string | null;
     author: string;
@@ -283,8 +294,19 @@ export function buildAutoRoomTakeoffArtifacts(
         fillOpacity: 0.14,
         lineStyle: "solid",
         points: p.polygon.map((pt) => ({ ...pt })),
+        ...(p.cutouts && p.cutouts.length > 0
+          ? { cutouts: p.cutouts.map((ring) => ring.map((pt) => ({ ...pt }))) }
+          : {}),
       };
       markups.push(area);
+    }
+    if (opts.includeOpeningMarkers && p.openingGaps > 0) {
+      markups.push(
+        ...buildOpeningDeductionMarkers(p.polygon, Math.min(4, p.openingGaps), opts.page, p.name, {
+          author: opts.author,
+          layerId: opts.layerId,
+        }),
+      );
     }
     if (opts.createWalls) {
       const closed = [...p.polygon.map((pt) => ({ ...pt })), { ...p.polygon[0]! }];

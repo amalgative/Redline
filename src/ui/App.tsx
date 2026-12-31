@@ -87,6 +87,7 @@ const HotFoldersDialog = lazy(() => import("./HotFoldersDialog").then((m) => ({ 
 import { useLegendStore } from "../state/legendStore";
 const LegendDialog = lazy(() => import("./LegendDialog").then((m) => ({ default: m.LegendDialog })));
 const QuantityLinkDialog = lazy(() => import("./QuantityLinkDialog").then((m) => ({ default: m.QuantityLinkDialog })));
+const EstimatingBenchDialog = lazy(() => import("./EstimatingBenchDialog").then((m) => ({ default: m.EstimatingBenchDialog })));
 const SendToSequenceDialog = lazy(() => import("./SendToSequenceDialog").then((m) => ({ default: m.SendToSequenceDialog })));
 import type { SendToSequenceInitial } from "./SendToSequenceDialog";
 import type { CollabHandoffTarget } from "../engine/interop/collabHandoff";
@@ -248,7 +249,6 @@ const DraftRevisionDialog = lazy(() => import("./DraftRevisionDialog").then((m) 
 const TitleBlockWizardDialog = lazy(() => import("./TitleBlockWizardDialog").then((m) => ({ default: m.TitleBlockWizardDialog })));
 const SignDocumentDialog = lazy(() => import("./SignDocumentDialog").then((m) => ({ default: m.SignDocumentDialog })));
 const ManageDigitalIdsDialog = lazy(() => import("./ManageDigitalIdsDialog").then((m) => ({ default: m.ManageDigitalIdsDialog })));
-const SignatureBanner = lazy(() => import("./SignatureBanner").then((m) => ({ default: m.SignatureBanner })));
 import { askPassword, usePasswordStore } from "../state/passwordStore";
 import { setAiHost } from "../engine/ai/aiHostRegistry";
 import { useAppStore } from "../state/store";
@@ -3189,7 +3189,16 @@ export default function App() {
               `still shows on the sheet but can't be selected or edited yet — ` +
               `left untouched in the file so nothing is lost on save.`,
           );
-          setError(parts.join(" "));
+          void import("../state/notificationsStore").then(({ useNotificationsStore }) => {
+            useNotificationsStore.getState().pushNotification({
+              docId: id,
+              severity: res.failedPages.length > 0 ? "warning" : "info",
+              message: parts.join(" "),
+              source: "import",
+              actionId: "openMarkups",
+              actionLabel: "Markups List",
+            });
+          });
         })
           // Symmetry with `importDocumentLinks` two calls up, which has always had
           // this. Without it a throw here was an unhandled rejection AND lost every
@@ -5397,9 +5406,6 @@ export default function App() {
             <PropertiesBar />
           </Suspense>
         )}
-        <Suspense fallback={null}>
-          <SignatureBanner />
-        </Suspense>
 
         <div className="stage-row">
           {quickSettingsEdge === "left" && (
@@ -5629,6 +5635,10 @@ export default function App() {
               onError={(m) => setError(m)}
             />
           )}
+          <EstimatingBenchDialogHost
+            onDone={(m) => { setError(null); setNotice(m); }}
+            onError={(m) => setError(m)}
+          />
           {sendSequenceReq && (
             <SendToSequenceDialog
               open
@@ -6719,5 +6729,43 @@ export default function App() {
         )}
       </div>
     </ShellContext.Provider>
+  );
+}
+
+function EstimatingBenchDialogHost({
+  onDone,
+  onError,
+}: {
+  onDone: (message: string) => void;
+  onError: (message: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const closeRef = useRef<() => void>(() => setOpen(false));
+  useEffect(() => {
+    let unsub: (() => void) | undefined;
+    let alive = true;
+    void import("../state/aiPanelStore").then(({ useAiPanelStore }) => {
+      if (!alive) return;
+      closeRef.current = () => useAiPanelStore.getState().closeEstimatingBench();
+      setOpen(useAiPanelStore.getState().estimatingBenchOpen);
+      unsub = useAiPanelStore.subscribe((s) => {
+        setOpen(s.estimatingBenchOpen);
+      });
+    });
+    return () => {
+      alive = false;
+      unsub?.();
+    };
+  }, []);
+  if (!open) return null;
+  return (
+    <Suspense fallback={null}>
+      <EstimatingBenchDialog
+        open
+        onClose={() => closeRef.current()}
+        onDone={onDone}
+        onError={onError}
+      />
+    </Suspense>
   );
 }

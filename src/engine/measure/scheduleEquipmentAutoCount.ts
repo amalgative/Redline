@@ -1,4 +1,5 @@
 import { newId, type CountMarkup } from "../scene/markup";
+import { bindBuiltinAssemblies } from "./autoAssemblyBinder";
 
 export interface EquipmentTextRun {
   str: string;
@@ -197,7 +198,7 @@ export function autoCountScheduledTagsOnPlan(opts: {
   return {
     scheduleItems: activeItems,
     rows,
-    markups,
+    markups: bindBuiltinAssemblies(markups),
     totalPlaced: markups.length,
     summaryMd,
   };
